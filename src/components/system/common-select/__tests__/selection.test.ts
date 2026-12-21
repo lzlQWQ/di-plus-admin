@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import CommonSelect from '../index.vue';
+import { COMMON_SELECT_LOADER_MAP } from '../loaders';
+import { errorReporter } from '/@/lib/error-reporter';
+import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
+
+vi.mock('../loaders', () => ({
+  COMMON_SELECT_LOADER_MAP: {
+    department: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '研发部' }]),
+    user: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '张三' }]),
+  },
+  excludeOptions: (options: unknown[]) => options,
+}));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanups.splice(0).forEach((cleanup) => cleanup());
+  vi.clearAllMocks();
+});
+
+async function mount(
+  multiple = false,
+  value: string | string[] = '90071992547409999',
+  type: 'department' | 'user' = 'department',
+  remoteSearch = false
+) {
+  const update = vi.fn();
+  const change = vi.fn();
+  const root = node('root');
+  const app = renderer.createApp(CommonSelect, { type, multiple, value, remoteSearch, 'onUpdate:value': update, onChange: change });
+  app.component('a-select', container('select'));
+  app.mount(root);
+  cleanups.push(() => app.unmount());
+  await settle();
+  return { select: () => all(root).find((item) => item.type === 'select')!, update, change };
+}
+
+describe('通用下拉单选和多选', () => {
+  it('单选沿用字符串值，清空发出undefined', async () => {
+    const view = await mount();
+    expect(COMMON_SELECT_LOADER_MAP.department).toHaveBeenCalledOnce();
+    expect(view.select().props.value).toBe('90071992547409999');
+    expect(view.select().props.mode).toBeUndefined();
+    view.select().props.onChange('8');
+    expect(view.update).toHaveBeenLastCalledWith('8');
+    view.select().props.onChange(undefined);
+    expect(view.change).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('多选回显字符串数组，选择和清空都发出数组', async () => {
+    const view = await mount(true, ['90071992547409999'], 'user');
+    expect(COMMON_SELECT_LOADER_MAP.user).toHaveBeenCalledOnce();
+    expect(view.select().props).toMatchObject({ mode: 'multiple', value: ['90071992547409999'] });
+    view.select().props.onChange(['90071992547409999', '8']);
+    expect(view.update).toHaveBeenLastCalledWith(['90071992547409999', '8']);
+    view.select().props.onChange(undefined);
+    expect(view.change).toHaveBeenLastCalledWith([]);
+  });
+
+  it('首次加载失败时通过 kebab-case 下拉展开事件重试加载', async () => {
+    const error = new Error('网络异常');
+    vi.mocked(COMMON_SELECT_LOADER_MAP.department)
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce([{ value: '90071992547409999', label: '研发部' }]);
+    const view = await mount();
+    expect(errorReporter.captureError).toHaveBeenCalledWith(error);
+    expect(view.select().props.onDropdownVisibleChange).toBeTypeOf('function');
+    view.select().props.onDropdownVisibleChange(true);
+    await settle();
+    expect(COMMON_SELECT_LOADER_MAP.department).toHaveBeenCalledTimes(2);
+    expect(view.select().props.options).toEqual([{ value: '90071992547409999', label: '研发部' }]);
+  });
+});
+
+it('远程检索把关键字和选中值交给既有loader，保留字符串主键', async () => {
+  const view = await mount(false, '90071992547409999', 'department', true);
+  view.select().props.onSearch('研发');
+  await new Promise((resolve) => setTimeout(resolve, 280));
+  await settle();
+  expect(COMMON_SELECT_LOADER_MAP.department).toHaveBeenLastCalledWith({ keyword: '研发', selectedId: '90071992547409999' });
+  expect(view.select().props['filter-option']).toBe(false);
+});

@@ -1,0 +1,25 @@
+import { departmentApi } from '/@/api/system/department-api';
+import { userApi } from '/@/api/system/user-api';
+import { userGroupApi } from '/@/api/system/user-group/user-group-api';
+import type { Id } from '/@/types/id';
+import type { SelectOption } from '/@/types/select-option';
+
+/** 通用下拉查询参数，不接受 URL 或请求函数。 */
+export interface CommonSelectParams {
+  keyword?: string;
+  selectedId?: string;
+}
+
+/** 平铺远程候选的统一加载入口。 */
+export const COMMON_SELECT_LOADER_MAP = {
+  department: async (params?: CommonSelectParams) => (await departmentApi.queryOptions(params?.keyword ? { keywords: params.keyword } : undefined)).data,
+  user: async () => (await userApi.queryOptions()).data,
+  userGroup: async () => (await userGroupApi.queryOptions()).data,
+} satisfies Record<string, (params?: CommonSelectParams) => Promise<SelectOption[]>>;
+
+export type CommonSelectType = keyof typeof COMMON_SELECT_LOADER_MAP;
+
+/** 只排除明确指定的字符串主键，保留后端顺序、标签和原始模型。 */
+export function excludeOptions<T extends SelectOption>(options: T[], excludeValues: Id[] = []): T[] {
+  return options.filter((option) => !excludeValues.includes(option.value as Id));
+}

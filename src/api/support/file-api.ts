@@ -1,0 +1,39 @@
+/* * 文件上传 * * @author lzl
+ * @date 2026-08-19
+ */ import { getRequest, getDownload, request } from '/@/lib/axios';
+export const fileApi = {
+  // 文件上传 @author lzl
+
+  uploadUrl: '/admin/support/file/upload',
+  // 业务主键按字符串传递，与存储子目录独立。
+  upload: (param: FormData, folder: number, subFolder?: string, businessId?: string) => {
+    return request({
+      url: '/admin/support/file/upload',
+      method: 'post',
+      data: param,
+      params: { folder, subFolder: subFolder || undefined, businessId: businessId || undefined },
+    });
+  },
+  /**   * 分页查询  @author lzl
+   */ queryPage: (param) => {
+    return getRequest('/admin/support/file/page', param);
+  },
+  /**   * 获取文件URL：根据fileKey @author lzl
+   */ queryUrl: (fileKey) => {
+    return getRequest(`/admin/support/file/url/${fileKey}`);
+  },
+  /**   * 下载文件流（根据fileKey） @author lzl
+   */ download: (fileKey) => {
+    return getDownload(`/admin/support/file/${fileKey}/content`);
+  },
+};
+
+/** 将持久文件标识或管理端内容路径换成访问链接。 */
+export async function resolveFileUrl(reference?: string): Promise<string | undefined> {
+  if (!reference) return undefined;
+  if (/^https?:\/\//i.test(reference)) return reference;
+  const contentPath = reference.match(/^\/admin\/support\/file\/(.+)\/content$/);
+  const fileKey = contentPath ? decodeURIComponent(contentPath[1]) : reference;
+  const result = await fileApi.queryUrl(fileKey.split('/').map(encodeURIComponent).join('/'));
+  return result.data;
+}

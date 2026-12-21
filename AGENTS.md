@@ -1,0 +1,31 @@
+# DiPlus管理端前端工程约束
+
+## 验证与静态检查
+
+- 提交或交付前按改动范围执行：`npm run check:api-paths`（接口路径契约检查）、`npx vue-tsc --noEmit`、`npx eslint src`、`npm run test:unit` 及 `npm run build:test`。
+- 单元测试放在相邻 `__tests__` 目录或 `*.spec.ts` 中。
+
+## 编码风格与命名约定
+
+- **模板与导入**：SFC 模板中自定义组件标签统一使用 PascalCase（如 `<EnumSelect />`、`<CommonSelect />`，保持自闭合），属性使用 kebab-case，禁止混用 kebab-case 组件标签；源码导入统一使用 `/@/` 路径别名。
+- **页面拆分与目录命名**：业务页面按功能建目录，文件固定命名为列表页 `list.vue`、新增/编辑/弹窗详情 `form.vue`、路由详情页 `detail.vue`，禁止在文件名重复上级模块名；列表页与表单/详情弹窗必须拆分为独立文件，父组件通过 `ref`（如 `showModal`）打开弹窗，子组件通过 `emit('reloadList')` 刷新列表；辅助子组件放入 `components/` 并用描述性 kebab-case 命名。
+- **表单按钮顺序**：表单页、模态框与抽屉底部操作按钮统一左对齐，取消在前、保存/确定在后，使用 `a-space` 分隔。
+- **枚举注册**：新增枚举常量文件后，必须在 `src/constants/index.ts` 中引入并展开注册，否则 `enumPlugin` 无法加载选项。
+- **生成器 5 文件基线**：常规业务模块收敛在 `src/views/business/<模块>/<功能>/list.vue`、`form.vue`、`src/api/business/<模块>/<功能>/<功能>-api.ts`、`<功能>-model.ts` 及 `src/constants/business/<模块>/<功能>/<功能>-const.ts` 5 个标准文件内演进，禁止无故拆出零散 `*-types.ts`、`*-helper.ts`、单处 `use-*.ts` 或微型子组件。修改疑似生成器产物前，先核对 `../di-plus-server/di-plus-base/src/main/resources/code-generator-template/`。
+- **菜单 SQL 同步**：新增菜单或按钮权限时，按 `../di-plus-server/sql/mysql/README.md` 同步服务端 `di_plus.sql` 及对应增量 SQL。
+- **主键与高精度数值类型**：后端响应 `id`/`xxxId` 一律按 `Id`（`string`）建模和比较，禁止对后端响应二次调用 `toId`/`toIdList`/`String`/`Number`（`toId` 仅用于路由参数或第三方 `number` 输入边界）；后端 `BigDecimal` 遵循根目录《跨端序列化契约》，高精度金额 `<a-input-number>` 开启 `:string-mode="true"`。
+
+## 上下文路由
+
+子约束存放在 `.project-rules/` 下，跨端架构与表结构文档查阅 `../di-plus-server/docs/`。当任务涉及以下任一场景时，**必须先读取对应的子约束文件**，再给出方案、修改文件或开展审查，并在交付前对照子约束核对全部受影响的页面、组件与模板：
+
+- **自定义组件复用与选用**：当涉及开发或修改页面、查询条件、表单项、文件上传预览、表格工具或通用组件时，必须先读取 `.project-rules/component-reuse.md`，确认复用 `src/components/**` 既有组件及源码契约后再修改代码。
+- **列表页、嵌入式列表与表格顶部工具区**：当涉及新增、修改或审查管理端列表页、嵌入式列表、表格顶部工具区及对应生成器模板或公共布局样式时，必须先读取 `.project-rules/list-page-standard.md`，再制定方案或修改文件。
+- **表单页、弹窗、抽屉及详情表单布局**：当涉及新增、修改或审查表单页、模态框、抽屉、详情表单及对应生成器模板时，必须先读取 `.project-rules/form-page-layout.md`，按默认宽度、多板块划分与窄屏适配要求开展设计与实现。
+- **平铺异步业务下拉与 `/options` 扩展**：当涉及实现平铺异步业务下拉、扩展 `CommonSelect` 的 `type` 或创建/修改 `/options` 请求时，必须先读取 `.project-rules/common-select.md`，再给出方案或修改代码。
+- **业务 Excel 导入与文件导出**：当涉及业务 Excel 导入、模板下载或错误行重传时，必须先读取 `.project-rules/excel-import.md`；当涉及列表导出按钮、`exportExcel` API 或文件流下载时，必须先读取 `.project-rules/excel-export.md`，读取后再给出方案或修改代码。
+- **防重复提交**：当涉及新建业务单据提交逻辑或按钮防连点、结果未明处理时，必须先读取 `.project-rules/duplicate-submission.md`，再给出方案或修改代码，并按末尾检查清单核对。
+
+## 提交与环境安全
+
+- Git 提交采用简短动词开头主题（如 `修复用户列表分页`），单次提交聚焦单一变更，不包含敏感环境配置或无关格式化改动；环境变量通过 `.env.*` 注入，禁止在源码中硬编码密钥或生产地址。

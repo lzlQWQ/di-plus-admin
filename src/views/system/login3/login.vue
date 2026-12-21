@@ -1,0 +1,173 @@
+<!--  * 登录  *  * @author lzl  * @date 2026-08-19  *-->
+<template>
+  <div class="login-container">
+    <div class="box-item desc">
+      <div class="welcome">
+        <p>欢迎登录 {{ websiteName }}</p>
+      </div>
+      <img class="welcome-img" :src="loginGif" />
+    </div>
+    <div class="box-item login">
+      <div class="login-title">账号登录</div>
+      <a-form ref="formRef" class="login-form" :model="loginForm" :rules="rules">
+        <a-form-item name="username"> <a-input v-model:value.trim="loginForm.username" placeholder="请输入用户名" /> </a-form-item>
+        <a-form-item name="emailCode" v-if="emailCodeShowFlag">
+          <a-input-group compact>
+            <a-input style="width: calc(100% - 110px)" v-model:value="loginForm.emailCode" autocomplete="on" placeholder="请输入邮箱验证码" />
+            <a-button @click="sendSmsCode" class="code-btn" type="primary" :disabled="emailCodeButtonDisabled"> {{ emailCodeTips }} </a-button>
+          </a-input-group>
+        </a-form-item>
+        <a-form-item name="password">
+          <a-input-password
+            v-model:value="loginForm.password"
+            autocomplete="on"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="请输入密码：至少三种字符，最小 8 位"
+          />
+        </a-form-item>
+        <a-form-item v-if="captchaEnabled" name="captchaCode">
+          <a-input class="captcha-input" v-model:value.trim="loginForm.captchaCode" placeholder="请输入验证码" />
+          <img class="captcha-img" :src="captchaBase64Image" @click="getCaptcha" />
+        </a-form-item>
+        <a-form-item> <a-button type="primary" class="btn" :loading="submitting" @click="onLogin">登录</a-button> </a-form-item>
+      </a-form>
+    </div>
+  </div>
+</template>
+<script setup lang="ts">
+  import { message } from 'ant-design-vue';
+  import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+  import { useRouter } from 'vue-router';
+  import { dictApi } from '/@/api/support/dict-api'; //--------------------- 登录表单 ---------------------------------
+  import { loginApi } from '/@/api/system/login-api';
+  import loginGif from '/@/assets/images/login/login-min.gif';
+  import { Loading } from '/@/components/framework/loading';
+  import LocalStorageKeyConst from '/@/constants/local-storage-key-const';
+  import { LOGIN_DEVICE_ENUM } from '/@/constants/system/login-device-const';
+  import { encryptData } from '/@/lib/encrypt';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { buildRoutes } from '/@/router/index';
+  import { useAppConfigStore } from '/@/store/modules/system/app-config';
+  import { useDictStore } from '/@/store/modules/system/dict';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { localSave } from '/@/utils/local-util';
+  const websiteName = computed(() => useAppConfigStore().websiteName);
+  // 开发和测试环境免图形验证码，预发和生产构建仍启用校验。
+  const captchaEnabled = !import.meta.env.DEV && import.meta.env.MODE !== 'test';
+  const loginForm = reactive({ username: '', emailCode: '', password: '', captchaCode: '', captchaUuid: '', loginDevice: LOGIN_DEVICE_ENUM.PC.value });
+  const rules = {
+    username: [{ required: true, message: '用户名不能为空' }],
+    password: [{ required: true, message: '密码不能为空' }],
+    captchaCode: [{ required: captchaEnabled, message: '验证码不能为空' }],
+  };
+  const showPassword = ref(false);
+  const router = useRouter();
+  const formRef = ref();
+  onMounted(() => {
+    document.onkeyup = (e) => {
+      if (e.key === 'Enter') {
+        onLogin();
+      }
+    };
+  });
+  onUnmounted(() => {
+    document.onkeyup = null;
+    stopRefreshCaptchaInterval();
+    if (countDownTimer) clearInterval(countDownTimer);
+  }); //登录
+  const submitting = ref(false);
+  async function onLogin() {
+    if (submitting.value) return;
+    submitting.value = true;
+    try { await formRef.value.validate(); } catch { submitting.value = false; return; }
+    Loading.show();
+    try {
+      const res = await loginApi.login({ ...loginForm, password: encryptData(loginForm.password) });
+      stopRefreshCaptchaInterval();
+      localSave(LocalStorageKeyConst.USER_TOKEN, res.data.token);
+      useUserStore().setUserLoginInfo(res.data);
+      buildRoutes();
+      if (useUserStore().hasPermission('support:dict:query')) {
+        try { const dictRes = await dictApi.queryDataList(); useDictStore().initData(dictRes.data); }
+        catch (error) { errorReporter.captureError(error); }
+      }
+      message.success('登录成功');
+      await router.push('/home');
+    } catch (error) {
+      loginForm.captchaCode = ''; void getCaptcha(); errorReporter.captureError(error);
+    } finally { submitting.value = false; Loading.hide(); }
+  } //--------------------- 验证码 ---------------------------------
+  const captchaBase64Image = ref('');
+  async function getCaptcha() {
+    // 统一阻止初始化、登录失败和定时刷新在开发和测试环境请求验证码。
+    if (!captchaEnabled) {
+      return;
+    }
+    try {
+      let captchaResult = await loginApi.queryCaptcha();
+      captchaBase64Image.value = captchaResult.data.captchaBase64Image;
+      loginForm.captchaUuid = captchaResult.data.captchaUuid;
+      beginRefreshCaptchaInterval(captchaResult.data.expireSeconds);
+    } catch (e) {
+      console.log(e);
+    }
+  }
+  let refreshCaptchaInterval = null;
+  function beginRefreshCaptchaInterval(expireSeconds) {
+    if (refreshCaptchaInterval === null) {
+      refreshCaptchaInterval = setInterval(getCaptcha, (expireSeconds - 5) * 1000);
+    }
+  }
+  function stopRefreshCaptchaInterval() {
+    if (refreshCaptchaInterval != null) {
+      clearInterval(refreshCaptchaInterval);
+      refreshCaptchaInterval = null;
+    }
+  }
+  onMounted(() => {
+    getCaptcha();
+    getTwoFactorLoginFlag();
+  }); //--------------------- 邮箱验证码 ---------------------------------
+  const emailCodeShowFlag = ref(false);
+  let emailCodeTips = ref('获取邮箱验证码');
+  let emailCodeButtonDisabled = ref(false); // 定时器
+  let countDownTimer = null; // 开始倒计时
+  function runCountDown() {
+    emailCodeButtonDisabled.value = true;
+    let countDown = 60;
+    emailCodeTips.value = `${countDown}秒后重新获取`;
+    countDownTimer = setInterval(() => {
+      if (countDown > 1) {
+        countDown--;
+        emailCodeTips.value = `${countDown}秒后重新获取`;
+      } else {
+        clearInterval(countDownTimer);
+        emailCodeButtonDisabled.value = false;
+        emailCodeTips.value = '获取验证码';
+      }
+    }, 1000);
+  } // 获取双因子登录标识
+  async function getTwoFactorLoginFlag() {
+    try {
+      let result = await loginApi.queryTwoFactorFlag();
+      emailCodeShowFlag.value = result.data;
+    } catch (e) {
+      errorReporter.captureError(e);
+    }
+  } // 发送邮箱验证码
+  async function sendSmsCode() {
+    try {
+      Loading.show();
+      await loginApi.sendEmailCode(loginForm.username);
+      message.success('验证码发送成功!请登录邮箱查看验证码~');
+      runCountDown();
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      Loading.hide();
+    }
+  }
+</script>
+<style lang="less" scoped>
+  @import './login.less';
+</style>

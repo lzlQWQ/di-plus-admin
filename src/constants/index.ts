@@ -1,0 +1,42 @@
+/*
+ * 所有常量入口
+ *
+ * @author lzl
+ * @date 2026-08-19
+ */
+import menu from '/@/constants/system/menu-const';
+import { LOGIN_DEVICE_ENUM } from '/@/constants/system/login-device-const';
+import userConst from '/@/constants/system/user-const';
+import userGroupConst from '/@/constants/system/user-group-const';
+import roleConst, { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
+import { ENABLE_STATUS_ENUM, FLAG_NUMBER_ENUM, GENDER_ENUM, USER_TYPE_ENUM } from '/@/constants/common-const';
+import { LAYOUT_ENUM } from '/@/constants/layout-const';
+import file from '/@/constants/support/file-const';
+import loginLog from '/@/constants/support/login-log-const';
+import message from '/@/constants/support/message-const';
+import codeGeneratorConst from '/@/constants/support/code-generator-const';
+import changeLogConst from '/@/constants/support/change-log-const';
+import dictConst from '/@/constants/support/dict-const';
+import dataChangeLogConst from '/@/constants/support/data-change-log-const';
+
+export { DATA_SCOPE_VIEW_TYPE_ENUM };
+
+export default {
+  ...userConst,
+  ...userGroupConst,
+  ...roleConst,
+  ENABLE_STATUS_ENUM,
+  FLAG_NUMBER_ENUM,
+  LOGIN_DEVICE_ENUM,
+  GENDER_ENUM,
+  USER_TYPE_ENUM,
+  LAYOUT_ENUM,
+  ...loginLog,
+  ...menu,
+  ...file,
+  ...message,
+  ...codeGeneratorConst,
+  ...changeLogConst,
+  ...dictConst,
+  ...dataChangeLogConst,
+};

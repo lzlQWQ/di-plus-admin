@@ -1,0 +1,146 @@
+<template>
+  <a-select
+    v-model:value="selectValue"
+    :allow-clear="true"
+    :mode="multiple ? 'multiple' : undefined"
+    :disabled="disabled"
+    :filter-option="remoteSearch ? false : filterByLabel"
+    :loading="loading"
+    :options="visibleOptions"
+    :placeholder="placeholder"
+    :show-search="true"
+    :size="size"
+    :style="{ width }"
+    @change="handleChange"
+    @search="handleSearch"
+    @dropdown-visible-change="handleDropdownVisibleChange"
+  />
+</template>
+
+<script setup lang="ts">
+  import type { DefaultOptionType, SelectValue } from 'ant-design-vue/es/select';
+  import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+  import { COMMON_SELECT_LOADER_MAP, excludeOptions, type CommonSelectType, type CommonSelectParams } from './loaders';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { toId, type Id, type IdInput } from '/@/types/id';
+  import type { SelectOption } from '/@/types/select-option';
+
+  defineOptions({ name: 'CommonSelect' });
+
+  interface CommonSelectProps {
+    type: CommonSelectType;
+    params?: CommonSelectParams;
+    value?: IdInput | IdInput[] | null;
+    multiple?: boolean;
+    placeholder?: string;
+    width?: string;
+    size?: 'large' | 'middle' | 'small';
+    disabled?: boolean;
+    remoteSearch?: boolean;
+    excludeValues?: Id[];
+  }
+
+  interface CommonSelectOption extends Omit<SelectOption, 'value'> {
+    value: Id;
+  }
+
+  const props = withDefaults(defineProps<CommonSelectProps>(), {
+    placeholder: '请选择',
+    width: '100%',
+    size: 'middle',
+    disabled: false,
+    multiple: false,
+    remoteSearch: false,
+    excludeValues: () => [],
+    params: () => ({}),
+  });
+
+  const emit = defineEmits<{
+    'update:value': [value: Id | Id[] | undefined];
+    change: [value: Id | Id[] | undefined];
+  }>();
+
+  const loading = ref(false);
+  const searchKeyword = ref('');
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let requestGeneration = 0;
+  onBeforeUnmount(() => {
+    clearTimeout(searchTimer);
+    requestGeneration += 1;
+  });
+  function handleSearch(value: string) {
+    if (!props.remoteSearch) return;
+    searchKeyword.value = value.slice(0, 100);
+    clearTimeout(searchTimer);
+    requestGeneration += 1;
+    searchTimer = setTimeout(() => void loadOptions(), 250);
+  }
+  const loadFailed = ref(false);
+  const options = ref<CommonSelectOption[]>([]);
+  const visibleOptions = computed(() => excludeOptions(options.value, props.excludeValues));
+  const selectValue = ref<Id | Id[] | undefined>(normalizeValue(props.value));
+
+  watch([() => props.value, () => props.multiple], () => {
+    selectValue.value = normalizeValue(props.value);
+    if (props.remoteSearch && typeof selectValue.value === 'string' && !options.value.some((item) => item.value === selectValue.value))
+      void loadOptions();
+  });
+
+  watch(
+    () => props.params,
+    () => {
+      void loadOptions();
+    },
+    { deep: true }
+  );
+
+  onMounted(() => {
+    void loadOptions();
+  });
+
+  async function loadOptions(): Promise<void> {
+    const generation = ++requestGeneration;
+    loading.value = true;
+    try {
+      const loader = COMMON_SELECT_LOADER_MAP[props.type];
+      const data = await loader(
+        props.remoteSearch
+          ? { ...props.params, keyword: searchKeyword.value, selectedId: typeof selectValue.value === 'string' ? selectValue.value : undefined }
+          : props.params
+      );
+      if (generation !== requestGeneration) return;
+      // 候选接口使用字符串主键；保留响应值，不重复格式化。
+      options.value = data as CommonSelectOption[];
+      loadFailed.value = false;
+    } catch (error) {
+      if (generation === requestGeneration) {
+        loadFailed.value = true;
+        errorReporter.captureError(error);
+      }
+    } finally {
+      if (generation === requestGeneration) loading.value = false;
+    }
+  }
+
+  function handleDropdownVisibleChange(open: boolean): void {
+    if (open && loadFailed.value) {
+      void loadOptions();
+    }
+  }
+
+  function handleChange(value: SelectValue): void {
+    const selectedId = normalizeValue(value as IdInput | IdInput[] | undefined);
+    selectValue.value = selectedId;
+    emit('update:value', selectedId);
+    emit('change', selectedId);
+  }
+
+  function filterByLabel(input: string, option?: DefaultOptionType): boolean {
+    return typeof option?.label === 'string' && option.label.toLocaleLowerCase().includes(input.toLocaleLowerCase());
+  }
+
+  function normalizeValue(value: IdInput | IdInput[] | null | undefined): Id | Id[] | undefined {
+    if (props.multiple) return Array.isArray(value) ? value.map(toId) : [];
+    return value === null || value === undefined || Array.isArray(value) ? undefined : toId(value);
+  }
+</script>

@@ -1,0 +1,190 @@
+<template>
+  <a-form v-privilege="'support:errorLog:query'" class="query-form">
+    <a-row class="query-form-row">
+      <a-form-item label="发生时间" class="query-form-item">
+        <a-range-picker v-model:value="dateRange" :presets="defaultTimeRanges" @change="changeDate" />
+      </a-form-item>
+      <a-form-item label="错误类型" class="query-form-item">
+        <a-select v-model:value="queryForm.errorType" allow-clear placeholder="全部类型" style="width: 140px">
+          <a-select-option v-for="item in errorTypes" :key="item.value" :value="item.value">{{ item.label }}</a-select-option>
+        </a-select>
+      </a-form-item>
+      <a-form-item label="错误码" class="query-form-item"><a-input v-model:value="queryForm.responseCode" /></a-form-item>
+      <a-form-item label="请求标识" class="query-form-item"><a-input v-model:value="queryForm.requestId" /></a-form-item>
+      <a-form-item label="关键词" class="query-form-item"><a-input v-model:value="queryForm.keywords" placeholder="模块/操作/地址/消息" /></a-form-item>
+      <a-form-item class="query-form-item">
+        <a-button-group>
+          <a-button type="primary" @click="search">
+            <template #icon><SearchOutlined /></template>查询
+          </a-button>
+          <a-button @click="reset">
+            <template #icon><ReloadOutlined /></template>重置
+          </a-button>
+        </a-button-group>
+      </a-form-item>
+    </a-row>
+  </a-form>
+  <a-card size="small" :bordered="false">
+    <a-row class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button v-privilege="'support:errorLog:export'" @click="exportData">
+          <template #icon><DownloadOutlined /></template> 导出
+        </a-button>
+      </div>
+    </a-row>
+    <a-table size="small" bordered :loading="loading" :data-source="rows" :columns="columns" :pagination="false" :row-key="$idRowKey">
+      <template #bodyCell="{ text, record, column }">
+        <template v-if="column.dataIndex === 'errorType'">{{ errorTypeLabel(text) }}</template>
+        <template v-else-if="column.dataIndex === 'errorLevel'">
+          <a-tag :color="text === 2 ? 'error' : 'warning'">{{ text === 2 ? 'ERROR' : 'WARN' }}</a-tag>
+        </template>
+        <template v-else-if="column.dataIndex === 'action'">
+          <a-button v-privilege="'support:errorLog:detail'" type="link" @click="showDetail(record.id)">详情</a-button>
+        </template>
+      </template>
+    </a-table>
+    <div v-if="userStore.hasPermission('support:errorLog:query')" class="query-table-page">
+      <a-pagination
+        v-model:current="queryForm.pageNum"
+        v-model:page-size="queryForm.pageSize"
+        show-size-changer
+        show-quick-jumper
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :total="total"
+        @change="query"
+      />
+    </div>
+  </a-card>
+  <a-modal v-model:open="detailOpen" title="错误日志详情" :footer="null" width="900px">
+    <a-descriptions v-if="detail" bordered size="small" :column="2">
+      <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="用户名称">{{ detail.userName || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="接口">{{ detail.url || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="错误码">{{ detail.responseCode || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="错误消息" :span="2">{{ detail.responseMessage || '-' }}</a-descriptions-item>
+      <a-descriptions-item v-if="detail.exceptionClass" label="异常类" :span="2">{{ detail.exceptionClass }}</a-descriptions-item>
+      <a-descriptions-item v-if="detail.stackTrace && userStore.hasPermission('support:errorLog:stack')" label="异常堆栈" :span="2">
+        <pre class="stack">{{ detail.stackTrace }}</pre>
+      </a-descriptions-item>
+    </a-descriptions>
+  </a-modal>
+</template>
+
+<script setup lang="ts">
+  import type { Dayjs } from 'dayjs';
+  import { onMounted, reactive, ref } from 'vue';
+  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { defaultTimeRanges } from '/@/lib/default-time-ranges';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { errorLogApi } from '/@/api/support/error-log-api';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+
+  interface ErrorLogDetail {
+    requestId?: string;
+    occurTime?: string;
+    createTime?: string;
+    userName?: string;
+    url?: string;
+    responseCode?: string | number;
+    responseMessage?: string;
+    exceptionClass?: string;
+    stackTrace?: string;
+  }
+
+  const userStore = useUserStore();
+  const errorTypes = [
+    { value: 1, label: '参数校验' },
+    { value: 2, label: '认证失败' },
+    { value: 3, label: '权限不足' },
+    { value: 4, label: '业务拒绝' },
+    { value: 5, label: '系统异常' },
+  ];
+  const columns = [
+    { title: '发生时间', dataIndex: 'occurTime', width: 170 },
+    { title: '用户', dataIndex: 'userName', width: 110 },
+    { title: '模块', dataIndex: 'module', width: 130 },
+    { title: '接口', dataIndex: 'url', ellipsis: true },
+    { title: '错误类型', dataIndex: 'errorType', width: 100 },
+    { title: '级别', dataIndex: 'errorLevel', width: 80 },
+    { title: '错误码', dataIndex: 'responseCode', width: 100 },
+    { title: '错误消息', dataIndex: 'responseMessage', ellipsis: true },
+    { title: '请求标识', dataIndex: 'requestId', ellipsis: true },
+    { title: '操作', dataIndex: 'action', width: 70 },
+  ];
+  const createInitialQuery = () => ({
+    errorType: undefined as number | undefined,
+    responseCode: undefined as string | undefined,
+    requestId: undefined as string | undefined,
+    keywords: undefined as string | undefined,
+    startDate: undefined as string | undefined,
+    endDate: undefined as string | undefined,
+    pageNum: 1,
+    pageSize: 10,
+  });
+  const queryForm = reactive(createInitialQuery());
+  const dateRange = ref<[Dayjs, Dayjs] | undefined>(undefined);
+  const loading = ref(false);
+  const rows = ref<Record<string, unknown>[]>([]);
+  const total = ref(0);
+  const detailOpen = ref(false);
+  const detail = ref<ErrorLogDetail>();
+
+  function errorTypeLabel(value: number) {
+    return errorTypes.find((item) => item.value === value)?.label || value;
+  }
+  function changeDate(_dates: [Dayjs, Dayjs] | [string, string] | null, strings: [string, string]) {
+    queryForm.startDate = strings?.[0] || undefined;
+    queryForm.endDate = strings?.[1] || undefined;
+  }
+  function search() {
+    queryForm.pageNum = 1;
+    void query();
+  }
+  function reset() {
+    Object.assign(queryForm, createInitialQuery());
+    dateRange.value = undefined;
+    void query();
+  }
+  async function query() {
+    if (!userStore.hasPermission('support:errorLog:query')) return;
+    loading.value = true;
+    try {
+      const response = await errorLogApi.queryPage(queryForm);
+      rows.value = response.data.list || [];
+      total.value = response.data.total || 0;
+    } catch (error) {
+      errorReporter.captureError(error);
+    } finally {
+      loading.value = false;
+    }
+  }
+  async function showDetail(id: Id) {
+    if (!userStore.hasPermission('support:errorLog:detail')) return;
+    try {
+      const response = await errorLogApi.queryDetail(id);
+      detail.value = response.data;
+      detailOpen.value = true;
+    } catch (error) {
+      errorReporter.captureError(error);
+    }
+  }
+  async function exportData() {
+    if (!userStore.hasPermission('support:errorLog:export')) return;
+    try {
+      await errorLogApi.exportExcel(queryForm);
+    } catch (error) {
+      errorReporter.captureError(error);
+    }
+  }
+  onMounted(query);
+</script>
+
+<style scoped>
+  .stack {
+    max-height: 360px;
+    overflow: auto;
+    white-space: pre-wrap;
+  }
+</style>
