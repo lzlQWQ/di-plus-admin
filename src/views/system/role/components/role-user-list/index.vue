@@ -6,23 +6,21 @@
 -->
 <template>
   <div>
-    <div class="header">
-      <div>
-        关键字： <a-input style="width: 250px" v-model:value="queryForm.keywords" placeholder="姓名/手机号/登录账号" />
-        <a-button class="button-style" v-if="selectRoleId" type="primary" @click="onSearch">搜索</a-button>
-        <a-button class="button-style" v-if="selectRoleId" type="default" @click="resetQueryRoleUser">重置</a-button>
-      </div>
-      <div>
-        <a-button class="button-style" v-if="selectRoleId" type="primary" @click="addRoleUser" v-privilege="'system:role:user:add'">添加员工</a-button>
-        <a-button
-          class="button-style"
-          v-if="selectRoleId"
-          type="primary"
-          danger
-          @click="batchDelete"
-          v-privilege="'system:role:user:batch:delete'"
+    <div class="role-query">
+      <a-input v-model:value="queryForm.keywords" class="keyword" allow-clear placeholder="姓名 / 手机号 / 登录账号" @press-enter="onSearch" />
+      <a-button type="primary" @click="onSearch">查询</a-button>
+      <a-button @click="resetQueryRoleUser">重置</a-button>
+    </div>
+    <div class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button v-privilege="'system:role:user:add'" type="primary" @click="addRoleUser">添加员工</a-button>
+        <a-button v-privilege="'system:role:user:batch:delete'" danger :disabled="!hasSelected || tableLoading" @click="batchDelete"
           >批量移除</a-button
         >
+      </div>
+      <div class="table-setting-block">
+        <!-- 角色内嵌列表仅本次调整列显示，不与系统用户列表共享列配置。 -->
+        <TableOperator v-model="columns" :refresh="queryRoleUser" :table-id="null" />
       </div>
     </div>
     <a-table
@@ -30,9 +28,11 @@
       :data-source="tableData"
       :columns="columns"
       :pagination="false"
-      :scroll="{ y: 400 }"
-      :row-key="idRowKey"
-      :row-selection="{ selectedRowKeys: selectedRowKeyList, onChange: onSelectChange }"
+      :scroll="{ x: 790, y: 400 }"
+      row-key="id"
+      :row-selection="
+        userStore.hasPermission('system:role:user:batch:delete') ? { selectedRowKeys: selectedRowKeyList, onChange: onSelectChange } : undefined
+      "
       size="small"
       bordered
     >
@@ -43,7 +43,9 @@
             :disabled="!canChangeStatus(record)"
             :loading="statusSavingIds.has(record.id)"
             :aria-label="`${record.realName || record.username || record.id}账号启用状态`"
-            :confirm-message="`确定${record.disabledFlag ? '启用' : '禁用'}员工「${record.realName || record.username || record.id}」的账号吗？此操作影响整个账号，不限于当前角色。`"
+            :confirm-message="`确定${record.disabledFlag ? '启用' : '禁用'}员工「${
+              record.realName || record.username || record.id
+            }」的账号吗？此操作影响整个账号，不限于当前角色。`"
             @change="changeStatus(record)"
           />
         </template>
@@ -86,7 +88,8 @@
   import { ENABLE_STATUS_ENUM, GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { idRowKey, toIdList, type Id } from '/@/types/id';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { type Id } from '/@/types/id';
 
   interface RoleUserRow {
     id: Id;
@@ -103,7 +106,9 @@
   watch(
     () => selectRoleId.value,
     () => {
-      void queryRoleUser();
+      tableData.value = [];
+      total.value = 0;
+      resetQueryRoleUser();
     }
   );
   onMounted(queryRoleUser);
@@ -140,7 +145,7 @@
 
   function resetQueryRoleUser() {
     queryForm.keywords = '';
-    void queryRoleUser();
+    onSearch();
   }
 
   function onSearch() {
@@ -148,18 +153,25 @@
     void queryRoleUser();
   }
 
+  let requestId = 0;
   async function queryRoleUser() {
-    if (!selectRoleId.value) return;
+    const current = ++requestId;
+    selectedRowKeyList.value = [];
+    if (!selectRoleId.value) {
+      tableLoading.value = false;
+      return;
+    }
     try {
       tableLoading.value = true;
       queryForm.roleId = selectRoleId.value;
-      const res = await roleApi.queryUserPage(queryForm);
+      const res = await roleApi.queryUserPage({ ...queryForm, keywords: queryForm.keywords?.trim() || undefined });
+      if (current !== requestId) return;
       tableData.value = res.data.list || [];
       total.value = res.data.total || 0;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (current === requestId) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (current === requestId) tableLoading.value = false;
     }
   }
 
@@ -168,7 +180,7 @@
     return entry?.desc || '-';
   }
 
-  const columns = reactive([
+  const columns = ref([
     { title: '姓名', dataIndex: 'realName' },
     { title: '手机号', dataIndex: 'phone' },
     { title: '登录账号', dataIndex: 'username' },
@@ -180,7 +192,9 @@
   const selectUserModal = ref<InstanceType<typeof UserTableSelectModal>>();
   async function addRoleUser() {
     if (!userStore.hasPermission('system:role:user:add') || !selectRoleId.value) return;
-    const res = await roleApi.queryUsers(selectRoleId.value);
+    const current = selectRoleId.value;
+    const res = await roleApi.queryUsers(current);
+    if (current !== selectRoleId.value) return;
     const selectedIdList = (res.data || []).map((e: { id: Id }) => e.id);
     selectUserModal.value?.showModal(selectedIdList);
   }
@@ -230,8 +244,8 @@
 
   const selectedRowKeyList = ref<Id[]>([]);
   const hasSelected = computed(() => selectedRowKeyList.value.length > 0);
-  function onSelectChange(selectedRowKeys: (string | number)[]) {
-    selectedRowKeyList.value = toIdList(selectedRowKeys);
+  function onSelectChange(selectedRowKeys: Id[]) {
+    selectedRowKeyList.value = selectedRowKeys;
   }
 
   function batchDelete() {
@@ -265,13 +279,8 @@
   }
 </script>
 <style scoped lang="less">
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 20px 0;
-  }
-  .button-style {
-    margin: 0 10px;
+  @import '../role-tree/index.less';
+  .query-table-page {
+    overflow: auto;
   }
 </style>
