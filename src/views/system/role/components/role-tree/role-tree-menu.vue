@@ -1,49 +1,71 @@
-<!--  * 角色 菜单  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <li v-for="module in props.tree" :key="module.id">
-    <div class="menu" :style="{ marginLeft: `${props.index * 4}%` }">
-      <a-checkbox @change="selectCheckbox(module)" class="checked-box-label" :value="module.id">{{ module.menuName }} </a-checkbox>
-      <div v-if="module.children && module.children.some((e) => e.menuType === MENU_TYPE_ENUM.POINTS.value)">
-        <RoleTreePoint :tree="module.children.filter((child) => child.menuType === MENU_TYPE_ENUM.POINTS.value)" @selectCheckbox="selectCheckbox" />
+  <template v-for="entry in tree" :key="entry.id">
+    <div class="permission-row" :class="{ catalog: entry.menuType === MENU_TYPE_ENUM.CATALOG.value }">
+      <div class="menu-name" :style="{ paddingInlineStart: Math.min(depth, 5) * 14 + 'px' }">
+        <RoleTreeCheckbox :node="entry" v-bind="controls" />
+      </div>
+      <div class="actions">
+        <RoleTreeCheckbox v-for="point in entry.children?.filter(isPoint)" :key="point.id" :node="point" v-bind="controls" />
       </div>
     </div>
-    <template v-if="module.children">
-      <RoleTreeMenu :tree="module.children.filter((child) => child.menuType !== MENU_TYPE_ENUM.POINTS.value)" :index="props.index + 1" />
-    </template>
-  </li>
+    <RoleTreeMenu v-if="entry.children?.length" :tree="entry.children.filter((child) => !isPoint(child))" :depth="depth + 1" :controls="controls" />
+  </template>
 </template>
 <script setup lang="ts">
-  import type { Id } from '/@/types/id';
   import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
-  import { useRoleStore } from '/@/store/modules/system/role';
-  import RoleTreePoint from './role-tree-point.vue';
-  import RoleTreeMenu from './role-tree-menu.vue';
-  interface RoleMenuNode {
-    id: Id;
-    menuName: string;
-    menuType: number;
-    contextMenuId?: Id;
-    children?: RoleMenuNode[];
+  import type { Id } from '/@/types/id';
+  import type { RoleMenuNode } from '/@/store/modules/system/role';
+  import RoleTreeCheckbox from '/@/views/system/role/components/role-tree/role-tree-checkbox.vue';
+
+  withDefaults(
+    defineProps<{
+      tree: RoleMenuNode[];
+      depth?: number;
+      controls?: { matches?: Set<Id>; codes: Map<Id, string>; showCode: boolean; disabled: boolean };
+    }>(),
+    { depth: 0 }
+  );
+  const isPoint = (item: RoleMenuNode) => item.menuType === MENU_TYPE_ENUM.POINTS.value;
+</script>
+<style scoped lang="less">
+  .permission-row {
+    display: grid;
+    grid-template-columns: minmax(180px, 23%) 1fr;
+    align-items: center;
+    padding: 12px 16px;
+    gap: 8px;
+    border-bottom: 1px solid #edf0f4;
+    overflow-wrap: anywhere;
   }
-  const props = withDefaults(defineProps<{ tree?: RoleMenuNode[]; index?: number }>(), { tree: () => [], index: 0 });
-  defineEmits(['update:value']);
-  let roleStore = useRoleStore();
-  function selectCheckbox(module: RoleMenuNode) {
-    if (!module.id) {
-      return;
-    } // 是否勾选
-    let checkedData = roleStore.checkedData as Id[];
-    let findIndex = checkedData.indexOf(module.id); // 选中
-    if (findIndex === -1) {
-      // 选中本级以及子级
-      roleStore.addCheckedDataAndChildren(module); // 选中上级
-      roleStore.selectUpperLevel(module); // 是否有关联菜单 有则选中
-      if (module.contextMenuId) {
-        roleStore.addCheckedData(module.contextMenuId);
-      }
-    } else {
-      // 取消选中本级以及子级
-      roleStore.deleteCheckedDataAndChildren(module);
+  .permission-row:hover {
+    background: #f8faff;
+  }
+  .catalog {
+    background: #f5f7fa;
+    font-weight: 600;
+  }
+  .menu-name {
+    min-width: 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 22px;
+    font-weight: 400;
+    min-width: 0;
+  }
+  .actions :deep(.ant-checkbox-wrapper) {
+    margin: 0;
+  }
+  @media (max-width: 900px) {
+    .permission-row {
+      grid-template-columns: 1fr;
+    }
+    .actions {
+      padding-inline-start: 24px;
+    }
+    .actions:empty {
+      display: none;
     }
   }
-</script>
+</style>

@@ -3,7 +3,7 @@ import { createSSRApp, defineComponent, h } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { createPinia } from 'pinia';
 import { describe, expect, it } from 'vitest';
-import RoleTreeMenu from '../role-tree-menu.vue';
+import RoleTreeMenu from '/@/views/system/role/components/role-tree/role-tree-menu.vue';
 import { useRoleStore } from '/@/store/modules/system/role';
 
 const tree = [
@@ -80,5 +80,41 @@ describe('角色权限混排树', () => {
     expect(store.checkedData).not.toContain('4');
     handlers.get('5')!();
     expect(store.checkedData).toEqual(expect.arrayContaining(['1', '5', '6', '7']));
+  });
+  it('按名称、权限码、类型和状态组合筛选，保留父级路径但只操作命中项', () => {
+    const store = useRoleStore(createPinia());
+    store.initTreeMap(tree, [{ id: '4', webPerms: 'system:user:query' }]);
+    store.initCheckedData(['1', '2', '90071992547409999']);
+    const result = store.match('系统管理 USER:query', 'missing', '1', 3);
+    expect(result).toEqual(['4']);
+    expect(store.pageTree(result)[0].children?.map((node) => node.id)).toEqual(['3']);
+    store.apply(store.plan(result, true));
+    expect(store.match('', 'changed')).toEqual(['3', '4']);
+    expect(store.checkedData).toContain('90071992547409999');
+    expect(store.plan(['1', '2'], false).sort()).toEqual(['1', '3', '4', '90071992547409999']);
+    store.undo();
+    expect(store.checkedData).toEqual(['1', '2', '90071992547409999']);
+  });
+
+  it('目录直属功能点与下级菜单分别成组，保留原编码并支持中文检索', () => {
+    const store = useRoleStore(createPinia());
+    store.initTreeMap([{ ...tree[0], children: [{ ...tree[0].children[0], menuName: 'support:dictData:add' }, ...tree[0].children.slice(1)] }]);
+    expect(store.match('字典数据 新增', 'all')).toEqual(['2']);
+    expect(store.match('DICTDATA:ADD', 'all')).toEqual(['2']);
+    const groups = store.groupMatches(store.match('', 'all'));
+    expect(groups).toEqual([['1', '2'], ['3', '4'], ['5'], ['6', '7']]);
+    expect(store.pageTree(groups[1])[0].children?.[0].children?.[0].id).toBe('4');
+    store.initTreeMap([tree[0].children[1]]);
+    expect(store.treeMap.has('1')).toBe(false);
+  });
+
+  it('跨菜单关联仅补齐依赖，撤销时保护其他功能仍使用的菜单', () => {
+    const store = useRoleStore(createPinia());
+    store.initTreeMap([{ ...tree[0], children: [{ ...tree[0].children[0], contextMenuId: '6' }, ...tree[0].children.slice(1)] }]);
+    store.initCheckedData([]);
+    store.apply(store.plan(['2'], true));
+    expect(store.checkedData.sort()).toEqual(['1', '2', '5', '6']);
+    expect(store.plan(['5', '6'], false).sort()).toEqual(['1', '2', '5', '6']);
+    expect(store.plan(['1', '2', '5', '6'], false)).toEqual([]);
   });
 });
