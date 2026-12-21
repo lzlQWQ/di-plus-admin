@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import RoleDataScope from '../index.vue';
+import RoleDataScope from '/@/views/system/role/components/role-data-scope/index.vue';
 import { roleApi } from '/@/api/system/role-api';
 import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
 import { errorReporter } from '/@/lib/error-reporter';
@@ -59,7 +59,21 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio']) app.component(name, container(name));
+  for (const name of [
+    'a-button',
+    'a-alert',
+    'a-spin',
+    'a-input',
+    'a-checkbox',
+    'a-select',
+    'a-select-option',
+    'a-pagination',
+    'SearchOutlined',
+    'a-empty',
+    'a-radio-group',
+    'a-radio',
+  ])
+    app.component(name, container(name));
   app.mount(root);
   cleanups.push(() => app.unmount());
   await settle();
@@ -90,6 +104,7 @@ describe('角色部门数据范围', () => {
     const options = all(view.groups()[0]).filter((item) => item.type === 'a-radio');
     expect(options.map((item) => item.props.value)).toEqual([undefined, 0, 1, 2, 3, 10]);
     view.groups()[0].props['onUpdate:value'](undefined);
+    await settle();
     await click(view.root, '保存');
     expect(roleApi.updateScope).toHaveBeenCalledWith({
       roleId: '600',
@@ -103,6 +118,7 @@ describe('角色部门数据范围', () => {
     });
     const view = await mount();
     view.groups().forEach((group) => group.props['onUpdate:value'](undefined));
+    await settle();
     await click(view.root, '保存');
     expect(roleApi.updateScope).toHaveBeenCalledWith({ roleId: '600', dataScopeItemList: [] });
   });
@@ -114,6 +130,7 @@ describe('角色部门数据范围', () => {
     const view = await mount();
     view.groups()[0].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value);
     view.groups()[1].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT_AND_SUB.value);
+    await settle();
     await click(view.root, '保存');
     expect(roleApi.updateScope).toHaveBeenCalledWith({
       roleId: '600',
@@ -128,6 +145,7 @@ describe('角色部门数据范围', () => {
     roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });
     const view = await mount();
     view.groups()[0].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value);
+    await settle();
     await click(view.root, '保存');
     expect(message.warning).toHaveBeenCalledWith('请为指定部门范围选择部门');
     expect(roleApi.updateScope).not.toHaveBeenCalled();
@@ -172,5 +190,24 @@ describe('角色部门数据范围', () => {
 
     expect(view.groups()[0].props.value).toBe(2);
     expect(all(view.root).find((item) => item.type === 'a-spin')!.props.spinning).toBe(false);
+  });
+  it('搜索后编辑第二项再保存，保留被筛掉的第一项和仅本人范围', async () => {
+    roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [{ dataScopeType: 1, viewType: 0, departmentIds: [] }] });
+    const view = await mount();
+    const input = all(view.root).find((item) => item.type === 'a-input')!;
+    input.props['onUpdate:value']('业务单据');
+    await settle();
+    expect(view.groups()).toHaveLength(1);
+    expect(view.groups()[0].props.value).toBeUndefined();
+    view.groups()[0].props['onUpdate:value'](2);
+    await settle();
+    await click(view.root, '保存');
+    expect(roleApi.updateScope).toHaveBeenCalledWith({
+      roleId: '600',
+      dataScopeItemList: [
+        { dataScopeType: 1, viewType: 0, departmentIds: [] },
+        { dataScopeType: 2, viewType: 2, departmentIds: [] },
+      ],
+    });
   });
 });
