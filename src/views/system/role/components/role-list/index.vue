@@ -1,92 +1,171 @@
-<!--  * 角色 列表  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <a-card title="角色列表" class="role-container" style="padding: 0">
-    <template #extra> <a-button type="primary" @click="showRoleFormModal()" v-privilege="'system:role:add'">添加</a-button> </template>
-    <a-menu mode="vertical" v-model:selectedKeys="selectedKeys">
-      <a-menu-item v-for="item in roleList" :key="item.id">
-        <a-popover placement="right">
-          <template #content>
-            <div style="display: flex; flex-direction: column">
-              <a-button type="text" @click="deleteRole(item.id)" v-privilege="'system:role:delete'">删除</a-button>
-              <a-button type="text" @click="showRoleFormModal(item)" v-privilege="'system:role:update'">编辑</a-button>
-            </div>
-          </template>
-          {{ item.roleName }}
-        </a-popover>
-      </a-menu-item>
-    </a-menu>
+  <a-card class="role-list" title="角色列表" size="small">
+    <template #extra><a-button v-privilege="'system:role:add'" type="primary" @click="showRoleFormModal()">新建</a-button></template>
+    <a-input v-model:value="keyword" allow-clear placeholder="搜索角色名称或编码">
+      <template #prefix><SearchOutlined /></template>
+    </a-input>
+    <a-spin :spinning="loading">
+      <div class="choices">
+        <div v-for="item in filtered" :key="item.id" class="choice" :class="{ active: selectRoleId === item.id }">
+          <button
+            type="button"
+            :aria-pressed="selectRoleId === item.id"
+            :title="item.roleName + ' ' + (item.roleCode || '')"
+            @click="select(item.id)"
+          >
+            <strong>{{ item.roleName }}</strong>
+            <small v-if="item.roleCode">{{ item.roleCode }}</small>
+          </button>
+          <a-popover v-if="user.hasPermission('system:role:delete') || user.hasPermission('system:role:update')" placement="right" trigger="click">
+            <template #content>
+              <a-button v-privilege="'system:role:update'" type="text" @click="showRoleFormModal(item)">编辑</a-button>
+              <a-button v-privilege="'system:role:delete'" danger type="text" @click="deleteRole(item)">删除</a-button>
+            </template>
+            <a-button type="text" aria-label="角色操作"><MoreOutlined /></a-button>
+          </a-popover>
+        </div>
+        <a-button v-if="failed" @click="queryAllRole">加载失败，重试</a-button>
+        <a-empty v-else-if="!loading && !filtered.length" description="没有匹配的角色" />
+      </div>
+    </a-spin>
   </a-card>
   <RoleFormModal ref="roleFormModal" @refresh="queryAllRole" />
 </template>
 <script setup lang="ts">
-  import { useUserStore } from '/@/store/modules/system/user';
-  import { message, Modal } from 'ant-design-vue';
-  import type { Id } from '/@/types/id';
   import { computed, onMounted, ref } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
   import { roleApi } from '/@/api/system/role-api';
   import { Loading } from '/@/components/framework/loading';
-  import RoleFormModal from '../role-form-modal/index.vue';
-  import { errorReporter } from '/@/lib/error-reporter'; // ----------------------- 角色列表显示 ---------------------
-const roleList = ref<{id:string;roleName:string;roleCode:string}[]>([]);
-onMounted(queryAllRole); // 查询列表
-  async function queryAllRole() {
-    let res = await roleApi.queryAll();
-    roleList.value = res.data;
-    if (res.data?.length && res.data[0].id) {
-      selectedKeys.value = [res.data[0].id];
-    }
-  }
-let selectedKeys = ref<string[]>([]);
-const selectRoleId = computed(() => {
-    if (!selectedKeys.value.length) {
-      return null;
-    }
-    return selectedKeys.value[0];
-  }); // ----------------------- 添加、修改、删除 ---------------------------------
-const roleFormModal = ref(); // 显示表单框
-  function showRoleFormModal(role?: {id:Id;roleName:string;roleCode:string}) {
-    roleFormModal.value.showModal(role);
-  } // 删除角色
-  function deleteRole(roleId:Id) {
-    if (!useUserStore().hasPermission('system:role:delete')) return;
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import RoleFormModal from '/@/views/system/role/components/role-form-modal/index.vue';
 
-    if (!roleId) {
+  interface Role {
+    id: Id;
+    roleName: string;
+    roleCode?: string;
+    remark?: string;
+  }
+  const props = defineProps<{ dirty: boolean }>();
+  const user = useUserStore();
+  const roles = ref<Role[]>([]);
+  const keyword = ref('');
+  const selectRoleId = ref<Id>();
+  const roleName = computed(() => roles.value.find((role) => role.id === selectRoleId.value)?.roleName);
+  const filtered = computed(() =>
+    roles.value.filter((role) => [role.roleName, role.roleCode, role.remark].join(' ').toLowerCase().includes(keyword.value.trim().toLowerCase()))
+  );
+  const loading = ref(false);
+  const failed = ref(false);
+  const roleFormModal = ref<InstanceType<typeof RoleFormModal>>();
+
+  function select(id: Id) {
+    if (id === selectRoleId.value) return;
+    if (!props.dirty) {
+      selectRoleId.value = id;
       return;
     }
     Modal.confirm({
-      title: '提示',
-      content: '确定要删除该角色么？',
-      okText: '确定',
+      title: '放弃「' + roleName.value + '」的未保存更改？',
+      content: '切换角色会丢弃功能权限和数据范围的未保存更改。',
+      okText: '放弃并切换',
+      cancelText: '留在当前角色',
+      onOk() {
+        selectRoleId.value = id;
+      },
+    });
+  }
+  onMounted(queryAllRole);
+  async function queryAllRole() {
+    loading.value = true;
+    failed.value = false;
+    try {
+      const res = await roleApi.queryAll();
+      roles.value = res.data;
+      if (!roles.value.some((role) => role.id === selectRoleId.value)) selectRoleId.value = roles.value[0]?.id;
+    } catch (error) {
+      failed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      loading.value = false;
+    }
+  }
+  function showRoleFormModal(role?: Role) {
+    if (user.hasPermission(role ? 'system:role:update' : 'system:role:add')) roleFormModal.value?.showModal(role);
+  }
+  function deleteRole(role: Role) {
+    if (!user.hasPermission('system:role:delete')) return;
+    Modal.confirm({
+      title: '确定删除「' + role.roleName + '」？',
+      okText: '删除',
       okType: 'danger',
+      cancelText: '取消',
       async onOk() {
         Loading.show();
         try {
-          await roleApi.delete(roleId);
-          message.info('删除成功');
-          queryAllRole();
-        } catch (e) {
-          errorReporter.captureError(e);
+          await roleApi.delete(role.id);
+          message.success('删除成功');
+          await queryAllRole();
+        } catch (error) {
+          errorReporter.captureError(error);
         } finally {
           Loading.hide();
         }
       },
-      cancelText: '取消',
-      onCancel() {},
     });
-  } // ----------------------- 以下是暴露的方法内容 ----------------------------
-defineExpose({ selectRoleId });
+  }
+  defineExpose({ selectRoleId, roleName });
 </script>
 <style scoped lang="less">
-  .role-container {
-    height: 100%;
-    overflow-y: auto;
-    :deep(.ant-card-body) {
-      padding: 5px;
-    }
+  .role-list {
+    min-width: 0;
   }
-  .ant-menu-inline,
-  .ant-menu-vertical,
-  .ant-menu-vertical-left {
-    border-right: none;
+  .choices {
+    margin-top: 10px;
+    max-height: max(280px, calc(100dvh - 260px));
+    overflow: auto;
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    border-radius: 5px;
+    margin-bottom: 3px;
+  }
+  .choice:hover {
+    background: #f5f7fa;
+  }
+  .choice.active {
+    background: #eaf3ff;
+    color: #165fbd;
+  }
+  .choice > button:first-child {
+    padding: 9px 10px;
+    text-align: left;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    border: none;
+    flex: 1;
+    min-width: 0;
+  }
+  .choice strong,
+  .choice small {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .choice strong {
+    font-weight: 500;
+  }
+  .choice small {
+    color: #65758c;
+    font-size: 12px;
+  }
+  @media (max-width: 800px) {
+    .choices {
+      max-height: 118px;
+    }
   }
 </style>
