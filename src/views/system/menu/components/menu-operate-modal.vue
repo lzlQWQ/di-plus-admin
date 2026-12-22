@@ -97,9 +97,27 @@
       </a-form-item>
     </a-form>
     <div class="footer">
-      <a-button style="margin-right: 8px" @click="onClose">取消</a-button>
-      <a-button v-if="$privilege(form.id ? 'system:menu:update' : 'system:menu:add')" style="margin-right: 8px" type="primary" @click="onSubmit(false)">提交 </a-button>
-      <a-button v-if="!form.id && $privilege('system:menu:add')" type="primary" @click="onSubmit(true)">提交并添加下一个 </a-button>
+      <a-space>
+        <a-button :disabled="submitting" @click="onClose">取消</a-button>
+        <a-button
+          v-if="$privilege(form.id ? 'system:menu:update' : 'system:menu:add')"
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="onSubmit(false)"
+        >
+          提交
+        </a-button>
+        <a-button
+          v-if="!form.id && $privilege('system:menu:add')"
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="onSubmit(true)"
+        >
+          提交并添加下一个
+        </a-button>
+      </a-space>
     </div>
   </a-drawer>
 </template>
@@ -113,12 +131,20 @@
   import IconSelect from '/@/components/framework/icon-select/index.vue';
   import { MENU_DEFAULT_PARENT_ID, MENU_PERMS_TYPE_ENUM, MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
   import { errorReporter } from '/@/lib/error-reporter';
+  import {
+    captureSession,
+    isCurrentSession,
+    readSaveFailure,
+    reportSessionCleanupIncomplete,
+  } from '/@/lib/session-response';
   import { Loading } from '/@/components/framework/loading'; // ----------------------- 以下是字段定义 emits props ------------------------
   import { ROOT_ID, toId } from '/@/types/id';
   // emit
   const emit = defineEmits(['reloadList']); // ----------------------- 展开、隐藏编辑窗口 ------------------------
+  const userStore = useUserStore();
   // 是否展示抽屉
   const visible = ref(false);
+  const submitting = ref(false);
 const contextMenuTreeSelect = ref();
 const parentMenuTreeSelect = ref(); //展开编辑窗口
   async function showDrawer(rowData) {
@@ -151,7 +177,7 @@ function refreshParentAndContext() {
   } // 隐藏窗口
   function onClose() {
     Object.assign(form, formDefault);
-    formRef.value.resetFields();
+    formRef.value?.resetFields();
     visible.value = false;
   } // ----------------------- form表单相关操作 ------------------------
 const formRef = ref();
@@ -234,25 +260,33 @@ const rules = {
         });
     });
   }
-const onSubmit = async (continueFlag) => {
-    if (!useUserStore().hasPermission(form.id ? 'system:menu:update' : 'system:menu:add')) return;
-    let validateFormRes = await validateForm(formRef.value);
-    if (!validateFormRes) {
-      message.error('参数验证错误，请仔细填写表单数据!');
-      return;
-    }
-    Loading.show();
+  const onSubmit = async (continueFlag: boolean) => {
+    const isUpdate = Boolean(form.id);
+    if (!userStore.hasPermission(isUpdate ? 'system:menu:update' : 'system:menu:add') || submitting.value) return;
+    const snapshot = captureSession(userStore.getToken);
+    submitting.value = true;
+    let loadingShown = false;
     try {
-      let params = _.cloneDeep(form); // 若无父级 ID 默认设置为根节点
+      const validateFormRes = await validateForm(formRef.value);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      if (!validateFormRes) {
+        message.error('参数验证错误，请仔细填写表单数据!');
+        return;
+      }
+      Loading.show();
+      loadingShown = true;
+      const params = _.cloneDeep(form); // 若无父级 ID 默认设置为根节点
       if (!params.parentId) {
         params.parentId = ROOT_ID;
       }
       params.menuNo = params.menuType === MENU_TYPE_ENUM.POINTS.value ? '' : params.menuNo.trim();
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       if (params.id) {
         await menuApi.update(params);
       } else {
         await menuApi.create(params);
       }
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success(`${params.id ? '修改' : '添加'}成功`);
       if (continueFlag) {
         continueResetForm();
@@ -261,9 +295,34 @@ const onSubmit = async (continueFlag) => {
       }
       emit('reloadList');
     } catch (error) {
-      errorReporter.captureError(error);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: `${isUpdate ? '菜单修改' : '菜单添加'}已保存，但部分受影响账号下线或缓存清理未完成`,
+          mode: 'saved',
+        });
+        onClose();
+        emit('reloadList');
+      } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
+        onClose();
+        emit('reloadList');
+        errorReporter.captureError(error);
+      } else if (failure.code === 30001 || failure.code === 30003) {
+        errorReporter.captureError(error);
+      } else if (failure.code === 30004 || !failure.code) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        onClose();
+        emit('reloadList');
+        errorReporter.captureError(error);
+      } else {
+        errorReporter.captureError(error);
+      }
     } finally {
-      Loading.hide();
+      if (loadingShown) {
+        Loading.hide();
+      }
+      submitting.value = false;
     }
   };
   function selectIcon(icon) {

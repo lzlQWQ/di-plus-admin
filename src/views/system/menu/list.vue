@@ -1,7 +1,7 @@
 <!--  * 菜单列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <div>
-    <a-form class="query-form">
+    <a-form v-if="canQueryMenu" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.keywords" placeholder="菜单名称/路由地址/组件路径/权限字符串" />
@@ -44,11 +44,11 @@
           <a-button v-privilege="'system:menu:add'" type="primary" @click="showDrawer">
             <template #icon> <PlusOutlined /> </template> 添加菜单
           </a-button>
-          <a-button v-privilege="'system:menu:batchDelete'" type="primary" danger @click="batchDelete" :disabled="!hasSelected">
+          <a-button v-privilege="'system:menu:batchDelete'" type="primary" danger :loading="batchDeleting" :disabled="!hasSelected || batchDeleting" @click="batchDelete">
             <template #icon> <DeleteOutlined /> </template> 批量删除
           </a-button>
         </div>
-        <div class="table-setting-block"><TableOperator v-model="columns" :tableId="TABLE_ID_CONST.SYSTEM.MENU" :refresh="query" /></div>
+        <div class="table-setting-block"><TableOperator v-if="canQueryMenu" v-model="columns" :tableId="TABLE_ID_CONST.SYSTEM.MENU" :refresh="query" /></div>
       </a-row>
       <a-table
         :row-selection="{ selectedRowKeys: selectedRowKeys, onChange: onSelectChange }"
@@ -106,8 +106,8 @@
               >
                 添加下级
               </a-button>
-              <a-button v-privilege="'system:menu:update'" type="link" size="small" :disabled="statusSavingIds.has(record.id)" @click="showDrawer(record)">编辑</a-button>
-              <a-button v-privilege="'system:menu:batchDelete'" danger type="link" @click="singleDelete(record)">删除</a-button>
+              <a-button v-privilege="'system:menu:update'" type="link" size="small" :disabled="statusSavingIds.has(record.id) || batchDeleting" @click="showDrawer(record)">编辑</a-button>
+              <a-button v-privilege="'system:menu:batchDelete'" danger type="link" :disabled="batchDeleting" @click="singleDelete(record)">删除</a-button>
             </div>
           </template>
         </template>
@@ -130,6 +130,13 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { Loading } from '/@/components/framework/loading';
   import { errorReporter } from '/@/lib/error-reporter';
+  import {
+    captureSession,
+    isCurrentSession,
+    readSaveFailure,
+    reportSessionCleanupIncomplete,
+    type SessionSnapshot,
+  } from '/@/lib/session-response';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const'; // ------------------------ 表格渲染 ------------------------
@@ -138,18 +145,44 @@
   import { ENABLE_STATUS_ENUM } from '/@/constants/common-const';
 
   const userStore = useUserStore();
+  const canQueryMenu = computed(
+    () =>
+      userStore.hasPermission('system:menu:query') ||
+      userStore.hasPermission('system:menu:add') ||
+      userStore.hasPermission('system:menu:update') ||
+      userStore.hasPermission('system:menu:batchDelete')
+  );
   const statusSavingIds = reactive(new Set<Id>());
+  const batchDeleting = ref(false);
 
   async function changeStatus(record: { id: Id; disabledFlag: boolean }, status: number) {
     if (!userStore.hasPermission('system:menu:update') || statusSavingIds.has(record.id)) return;
+    const snapshot = captureSession(userStore.getToken);
     statusSavingIds.add(record.id);
     try {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       await menuApi.updateStatus(record.id, status);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       record.disabledFlag = status === ENABLE_STATUS_ENUM.DISABLED.value;
       message.success(record.disabledFlag ? '禁用成功' : '启用成功');
       await query();
     } catch (error) {
-      errorReporter.captureError(error);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: '菜单状态已更新，但部分受影响账号下线或缓存清理未完成',
+          mode: 'saved',
+        });
+        await query();
+      } else if (failure.code === 30038) {
+        await query();
+      } else if (failure.code === 30004 || !failure.code) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        errorReporter.captureError(error);
+      } else {
+        errorReporter.captureError(error);
+      }
     } finally {
       statusSavingIds.delete(record.id);
     }
@@ -169,11 +202,16 @@ const queryFormState = {
 const tableLoading = ref(false);
 const tableData = ref([]);
 function resetQuery() {
+    if (!canQueryMenu.value) return;
     Object.assign(queryForm, queryFormState);
     query();
   }
 onMounted(query);
 async function query() {
+    if (!canQueryMenu.value) {
+      tableData.value = [];
+      return;
+    }
     try {
       tableLoading.value = true;
       let responseModel = await menuApi.queryList(); // 过滤搜索条件
@@ -198,8 +236,11 @@ function singleDelete(record) {
 function batchDelete() {
     confirmBatchDelete(selectedRows);
   }
-function confirmBatchDelete(menuArray) {
+  function confirmBatchDelete(menuArray) {
+    if (batchDeleting.value || !menuArray.length) return;
     const menuNameArray = menuArray.map((e) => e.menuName);
+    const idList = menuArray.map((e) => e.id);
+    const confirmSnapshot = captureSession(userStore.getToken);
     Modal.confirm({
       title: '确定要删除如下菜单吗?',
       icon: createVNode(ExclamationCircleOutlined),
@@ -207,27 +248,49 @@ function confirmBatchDelete(menuArray) {
       okText: '删除',
       okType: 'danger',
       onOk() {
-        console.log('OK');
-const idList = menuArray.map((e) => e.id);
-        requestBatchDelete(idList);
-        selectedRows = [];
+        return requestBatchDelete(idList, confirmSnapshot);
       },
       cancelText: '取消',
       onCancel() {},
     });
-async function requestBatchDelete(idList) {
-    if (!useUserStore().hasPermission('system:menu:batchDelete')) return;
+  }
 
-      Loading.show();
-      try {
-        await menuApi.batchDelete(idList);
-        message.success('删除成功!');
-        query();
-      } catch (e) {
-        errorReporter.captureError(e);
-      } finally {
-        Loading.hide();
+  async function requestBatchDelete(idList: Id[], snapshot: SessionSnapshot = captureSession(userStore.getToken)) {
+    if (!userStore.hasPermission('system:menu:batchDelete') || batchDeleting.value || !idList.length) return;
+    if (!isCurrentSession(snapshot, userStore.getToken)) return;
+    batchDeleting.value = true;
+    Loading.show();
+    try {
+      await menuApi.batchDelete(idList);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      message.success('删除成功!');
+      selectedRowKeys.value = [];
+      selectedRows = [];
+      await query();
+    } catch (error) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: '菜单已删除，但部分受影响账号下线或缓存清理未完成',
+          mode: 'saved',
+        });
+        selectedRowKeys.value = [];
+        selectedRows = [];
+        await query();
+      } else if (failure.code === 30038) {
+        selectedRowKeys.value = [];
+        selectedRows = [];
+        await query();
+      } else if (failure.code === 30004 || !failure.code) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        errorReporter.captureError(error);
+      } else {
+        errorReporter.captureError(error);
       }
+    } finally {
+      batchDeleting.value = false;
+      Loading.hide();
     }
   } // -------------- 添加、修改 右侧抽屉 --------------
 const menuOperateModal = ref();

@@ -1,30 +1,48 @@
-<!--  * 角色  *  * @author lzl  * @date 2026-08-19  *-->
+<!--
+  * 角色功能权限树选择控件
+  *
+  * @author lzl
+  * @date 2026-08-19
+-->
 <template>
   <div style="overflow: auto">
-    <a-checkbox-group v-model:value="checkedData">
-      <div class="checked-box">
-        <ul>
-          <!--li 菜单模块 start-->
-          <RoleTreeMenu :tree="props.tree" :index="0" />
-          <!--li 菜单模块 end-->
-        </ul>
-      </div>
-    </a-checkbox-group>
+    <div v-if="props.tree.length" class="checked-box">
+      <ul>
+        <RoleTreeMenu
+          :tree="props.tree"
+          :model-value="props.modelValue"
+          :readonly="props.readonly"
+          :index="0"
+          @update:model-value="emit('update:modelValue', $event)"
+        />
+      </ul>
+    </div>
+    <a-empty v-else description="暂无可配置的页面与操作" />
   </div>
 </template>
 <script setup lang="ts">
-  import { ref, watch } from 'vue';
-  import { useRoleStore } from '/@/store/modules/system/role';
+  import type { PermissionMenuNode } from '/@/api/system/permission-model';
+  import type { Id } from '/@/types/id';
   import RoleTreeMenu from './role-tree-menu.vue';
-  let props = defineProps({ tree: { type: Array, default: () => [] } });
-  defineEmits(['update:value']);
-let roleStore = useRoleStore();
-let checkedData = ref();
-watch(
-    () => roleStore.checkedData,
-    (e) => (checkedData.value = e),
-    { deep: true }
+
+  defineOptions({ name: 'RoleTreeCheckbox' });
+
+  const props = withDefaults(
+    defineProps<{
+      tree?: PermissionMenuNode[];
+      modelValue?: Id[];
+      readonly?: boolean;
+    }>(),
+    {
+      tree: () => [],
+      modelValue: () => [],
+      readonly: false,
+    }
   );
+
+  const emit = defineEmits<{
+    'update:modelValue': [value: Id[]];
+  }>();
 </script>
 <style scoped lang="less">
   @import 'index.less';

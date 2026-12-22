@@ -12,7 +12,7 @@
           <a-input style="width: 180px" v-model:value="params.keyword" placeholder="姓名/手机号/登录账号" allow-clear @press-enter="onSearch" />
         </a-form-item>
         <a-form-item label="所属部门" class="query-form-item">
-          <DepartmentTreeSelect v-model:value="params.departmentId" placeholder="全部部门" width="200px" />
+          <DepartmentTreeSelect v-model:value="params.departmentId" source="options" placeholder="全部部门" width="200px" />
         </a-form-item>
         <a-form-item v-if="!enabledOnly" label="状态" class="query-form-item">
           <a-select style="width: 120px" v-model:value="params.disabledFlag" placeholder="请选择状态" allow-clear>
@@ -50,7 +50,8 @@
     >
       <template #bodyCell="{ text, column }">
         <template v-if="column.dataIndex === 'disabledFlag'">
-          <a-tag :color="text ? 'error' : 'processing'">{{ text ? '禁用' : '启用' }}</a-tag>
+          <a-tag v-if="typeof text === 'boolean'" :color="text ? 'error' : 'processing'">{{ text ? '禁用' : '启用' }}</a-tag>
+          <span v-else>-</span>
         </template>
         <template v-else-if="column.dataIndex === 'realName' || column.dataIndex === 'phone' || column.dataIndex === 'departmentName'">
           <span>{{ text || '-' }}</span>
@@ -78,11 +79,13 @@
 </template>
 <script setup lang="ts">
   import { message } from 'ant-design-vue';
-  import { computed, reactive, ref } from 'vue';
+  import { computed, reactive, ref, watch } from 'vue';
   import { userApi } from '/@/api/system/user-api';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import { GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { idRowKey, toIdList, type Id } from '/@/types/id';
 
   interface UserTableRow {
@@ -96,20 +99,60 @@
     disabledFlag?: boolean;
   }
 
+  interface SelectTableColumn {
+    title: string;
+    dataIndex: string;
+    width?: number;
+    ellipsis?: boolean;
+    fieldCode?: string;
+  }
+
+  const SYSTEM_USER_RESOURCE = 'systemUser';
+  const BASE_COLUMNS: SelectTableColumn[] = [
+    { title: '姓名', dataIndex: 'realName', fieldCode: 'realName' },
+    { title: '手机号', dataIndex: 'phone', fieldCode: 'phone' },
+    { title: '性别', dataIndex: 'gender', width: 70, fieldCode: 'gender' },
+    { title: '登录账号', dataIndex: 'username', fieldCode: 'username' },
+    { title: '所属部门', dataIndex: 'departmentName', ellipsis: true, fieldCode: 'departmentId' },
+    { title: '状态', dataIndex: 'disabledFlag', width: 80, fieldCode: 'disabledFlag' },
+  ];
+
   const props = withDefaults(defineProps<{ enabledOnly?: boolean; replaceSelection?: boolean }>(), {
     enabledOnly: false,
     replaceSelection: false,
   });
 
+  const userStore = useUserStore();
   const selectedNames = new Map<string, string>();
   const emits = defineEmits(['selectData']);
-  defineExpose({ showModal });
+  defineExpose({ showModal, closeModal });
+
+  function canViewField(fieldCode: string): boolean {
+    return Boolean(userStore.permissionsReady) && userStore.canViewField(SYSTEM_USER_RESOURCE, fieldCode);
+  }
+
+  function hasAnyDisplayNamePermission(): boolean {
+    return canViewField('realName') || canViewField('nickname') || canViewField('username') || canViewField('phone');
+  }
+
+  const columns = computed(() => {
+    const visibleColumns = BASE_COLUMNS.filter((column) => !column.fieldCode || canViewField(column.fieldCode)).map(
+      ({ fieldCode: _fieldCode, ...column }) => ({ ...column })
+    );
+    return visibleColumns.length > 0 ? visibleColumns : [{ title: '员工ID', dataIndex: 'id' }];
+  });
 
   const visible = ref(false);
+  let querySeq = 0;
+
   async function showModal(selectUserId: string[] = [], names: string[] = []) {
     selectedNames.clear();
-    (selectUserId || []).forEach((id, index) => selectedNames.set(id, names[index] || id));
+    const allowProvidedNames = hasAnyDisplayNamePermission();
     const selectedIds = toIdList(selectUserId || []);
+    selectedIds.forEach((id, index) => {
+      const provided = allowProvidedNames ? names[index] : undefined;
+      selectedNames.set(id, provided || id);
+    });
     originalRowKeyList.value = selectedIds;
     selectedRowKeyList.value = selectedIds;
     visible.value = true;
@@ -117,8 +160,10 @@
   }
 
   function closeModal() {
+    querySeq += 1;
     Object.assign(params, createDefaultParams());
     selectedRowKeyList.value = [];
+    selectedNames.clear();
     visible.value = false;
   }
 
@@ -139,7 +184,8 @@
   const params = reactive(createDefaultParams());
 
   function reset() {
-    Object.assign(params, createDefaultParams());
+    const pageSize = params.pageSize;
+    Object.assign(params, createDefaultParams(), { pageSize });
     void queryUser();
   }
 
@@ -148,7 +194,11 @@
     void queryUser();
   }
 
+  const tableData = ref<UserTableRow[]>([]);
+
   async function queryUser() {
+    const seq = ++querySeq;
+    const snapshot = captureSession(userStore.getToken);
     tableLoading.value = true;
     try {
       const queryPayload = {
@@ -156,12 +206,23 @@
         ...(props.enabledOnly ? { disabledFlag: false } : {}),
       };
       const res = await userApi.queryPage(queryPayload);
-      tableData.value = res.data.list || [];
-      total.value = res.data.total || 0;
+      if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
+      const list: UserTableRow[] = res.data?.list || [];
+      tableData.value = list;
+      total.value = res.data?.total || 0;
+      const selectedSet = new Set(selectedRowKeyList.value);
+      list.forEach((row) => {
+        if (selectedSet.has(row.id)) {
+          selectedNames.set(row.id, formatDisplayName(row));
+        }
+      });
     } catch (error) {
+      if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       errorReporter.captureError(error);
     } finally {
-      tableLoading.value = false;
+      if (seq === querySeq) {
+        tableLoading.value = false;
+      }
     }
   }
 
@@ -169,21 +230,41 @@
   const selectedRowKeyList = ref<string[]>([]);
   const hasSelected = computed(() => selectedRowKeyList.value.length !== originalRowKeyList.value.length);
 
+  watch(
+    () => `${userStore.getToken}|${columns.value.map((col) => col.dataIndex).join(',')}`,
+    () => {
+      selectedNames.clear();
+      selectedRowKeyList.value = [];
+      originalRowKeyList.value = [];
+    }
+  );
+
   function formatDisplayName(row: UserTableRow): string {
-    return row.realName || row.nickname || row.phone || row.id;
+    if (canViewField('realName') && row.realName) return row.realName;
+    if (canViewField('nickname') && row.nickname) return row.nickname;
+    if (canViewField('username') && row.username) return row.username;
+    if (canViewField('phone') && row.phone) return row.phone;
+    return row.id;
   }
 
   function onSelectChange(selectedRowKeys: (string | number)[], selectedRows: UserTableRow[]) {
+    const nextIds = toIdList(selectedRowKeys);
     selectedRows.filter(Boolean).forEach((row) => selectedNames.set(row.id, formatDisplayName(row)));
-    selectedRowKeyList.value = toIdList(selectedRowKeys);
+    nextIds.forEach((id) => {
+      if (!selectedNames.has(id)) {
+        const matched = tableData.value.find((row) => row.id === id);
+        selectedNames.set(id, matched ? formatDisplayName(matched) : id);
+      }
+    });
+    selectedRowKeyList.value = nextIds;
   }
 
   function onSelectUser() {
     if (props.replaceSelection) {
       emits(
         'selectData',
-        selectedRowKeyList.value,
-        selectedRowKeyList.value.map((id) => selectedNames.get(id) || id)
+        [...selectedRowKeyList.value],
+        selectedRowKeyList.value.map((id) => (hasAnyDisplayNamePermission() ? selectedNames.get(id) || id : id))
       );
       closeModal();
       return;
@@ -207,14 +288,4 @@
     const entry = Object.values(GENDER_ENUM).find((item) => item.value === value);
     return entry?.desc || '-';
   }
-
-  const tableData = ref<UserTableRow[]>([]);
-  const columns = [
-    { title: '姓名', dataIndex: 'realName' },
-    { title: '手机号', dataIndex: 'phone' },
-    { title: '性别', dataIndex: 'gender', width: 70 },
-    { title: '登录账号', dataIndex: 'username' },
-    { title: '所属部门', dataIndex: 'departmentName', ellipsis: true },
-    { title: '状态', dataIndex: 'disabledFlag', width: 80 },
-  ];
 </script>

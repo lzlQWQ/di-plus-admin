@@ -9,12 +9,23 @@ import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router';
 import localKey from '/@/constants/local-storage-key-const';
 import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
 import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
-import { advanceSession } from '/@/lib/session-response';
+import {
+  advanceSession,
+  bindTabSession,
+  captureSession,
+  closeSessionCleanupDialog,
+  getCurrentLoginStamp,
+  getSessionGeneration,
+  isCurrentSession,
+  markSessionCleanupExpired,
+  unbindTabSession,
+  type SessionSnapshot,
+} from '/@/lib/session-response';
 import { messageApi } from '/@/api/support/message-api';
 import { errorReporter } from '/@/lib/error-reporter';
 import { localRead, localSave, localRemove } from '/@/utils/local-util';
 import { ROOT_ID, type Id } from '/@/types/id';
-import type { LoginResultInput, LoginResultVo, MenuVo, MenuVoInput, UserTagNav } from '/@/types/user';
+import type { FieldPermission, LoginResultInput, LoginResultVo, MenuVo, MenuVoInput, UserTagNav } from '/@/types/user';
 
 interface ParentMenuBreadcrumbItem {
   name: Id;
@@ -45,6 +56,7 @@ export const useUserStore = defineStore({
   id: 'userStore',
   state: () => ({
     token: '',
+    loginStamp: '',
     id: '' as Id,
     avatar: '',
     username: '',
@@ -63,6 +75,9 @@ export const useUserStore = defineStore({
     menuRouterInitFlag: false,
     menuParentIdListMap: new Map<Id, ParentMenuBreadcrumbItem[]>(),
     pointsList: [] as MenuVo[],
+    fieldPermissions: [] as FieldPermission[],
+    fieldPermissionMap: new Map<string, FieldPermission>(),
+    permissionsReady: false,
     tagNav: null as UserTagNav[] | null,
     keepAliveIncludes: [] as string[],
     unreadMessageCount: 0,
@@ -70,10 +85,10 @@ export const useUserStore = defineStore({
   }),
   getters: {
     getToken(state): string {
-      if (state.token) {
-        return state.token;
-      }
-      return localRead(localKey.USER_TOKEN);
+      return state.token;
+    },
+    sessionGeneration(): number {
+      return getSessionGeneration();
     },
     getNeedUpdatePwdFlag(state): boolean {
       return state.needUpdatePwdFlag;
@@ -104,26 +119,60 @@ export const useUserStore = defineStore({
     },
   },
   actions: {
-    logout() {
+    clearLocalSession(options?: { preserveCleanupNotice?: boolean }) {
+      unbindTabSession();
       advanceSession();
+      if (options?.preserveCleanupNotice) {
+        markSessionCleanupExpired();
+      } else {
+        closeSessionCleanupDialog();
+      }
       this.$reset();
       this.tagNav = [];
-      localRemove(localKey.USER_TOKEN);
-      localRemove(localKey.USER_POINTS);
-      localRemove(localKey.USER_TAG_NAV);
-      localRemove(localKey.APP_CONFIG);
-      localRemove(localKey.HOME_QUICK_ENTRY);
-      localRemove(localKey.NOTICE_READ);
-      localRemove(localKey.TO_BE_DONE);
+      this.keepAliveIncludes = [];
+    },
+    logout(expectedSnapshot?: SessionSnapshot, options?: { preserveCleanupNotice?: boolean }) {
+      const sharedToken = localRead(localKey.USER_TOKEN) || '';
+      const sharedStamp = getCurrentLoginStamp();
+      const expectedToken = expectedSnapshot ? expectedSnapshot.token : this.token;
+      const expectedStamp = expectedSnapshot ? expectedSnapshot.loginStamp : this.loginStamp;
+      const ownsSharedSession = expectedToken
+        ? sharedToken === expectedToken && sharedStamp === expectedStamp
+        : !sharedToken;
+
+      this.clearLocalSession(options);
+
+      if (ownsSharedSession) {
+        localRemove(localKey.USER_TOKEN);
+        localRemove(localKey.LOGIN_STAMP);
+        localRemove(localKey.USER_POINTS);
+        localRemove(localKey.USER_TAG_NAV);
+        localRemove(localKey.APP_CONFIG);
+        localRemove(localKey.HOME_QUICK_ENTRY);
+        localRemove(localKey.NOTICE_READ);
+        localRemove(localKey.TO_BE_DONE);
+      }
+    },
+    hasBoundSession(token: string, loginStamp: string): boolean {
+      return Boolean(this.token) && this.token === token && this.loginStamp === loginStamp;
     },
     hasPermission(permission: string): boolean {
       return this.administratorFlag || this.getPointList.some((point) => point.webPerms === permission);
     },
+    canViewField(resourceCode: string, fieldCode: string): boolean {
+      if (!this.permissionsReady) return false;
+      return Boolean(this.fieldPermissionMap.get(fieldPermissionKey(resourceCode, fieldCode))?.canView);
+    },
+    canEditField(resourceCode: string, fieldCode: string): boolean {
+      if (!this.permissionsReady) return false;
+      const grant = this.fieldPermissionMap.get(fieldPermissionKey(resourceCode, fieldCode));
+      return Boolean(grant?.canView && grant?.canEdit);
+    },
     async queryUnreadMessageCount() {
+      const snapshot = captureSession();
       try {
-        const token = this.getToken;
         const result = await messageApi.queryUnreadCount();
-        if (this.getToken === token) this.unreadMessageCount = result.data;
+        if (isCurrentSession(snapshot)) this.unreadMessageCount = result.data;
       } catch (e) {
         errorReporter.captureError(e);
       }
@@ -139,10 +188,28 @@ export const useUserStore = defineStore({
         errorReporter.captureError(err);
       }
     },
-    setUserLoginInfo(data: LoginResultInput) {
-      if (this.token !== data.token) advanceSession();
-      const loginInfo = normalizeLoginResult(data);
+    setUserLoginInfo(data: LoginResultInput, options?: { loginStamp?: string; newLogin?: boolean }) {
+      const targetStamp = options?.loginStamp !== undefined
+        ? options.loginStamp
+        : this.token === data.token
+          ? this.loginStamp
+          : getCurrentLoginStamp();
+      const sessionChanged = Boolean(options?.newLogin) || this.token !== data.token || this.loginStamp !== targetStamp;
+      if (sessionChanged) {
+        advanceSession();
+        closeSessionCleanupDialog();
+        this.tagNav = [];
+        this.keepAliveIncludes = [];
+        this.unreadMessageCount = 0;
+        this.toBeDoneCount = 0;
+        if (options?.newLogin) {
+          localRemove(localKey.USER_TAG_NAV);
+        }
+      }
+
+      const { loginInfo, permissionsReady, fieldPermissionMap } = normalizeLoginResult(data);
       this.token = loginInfo.token;
+      this.loginStamp = targetStamp;
       this.id = loginInfo.id;
       this.avatar = loginInfo.avatar;
       this.username = loginInfo.username;
@@ -157,19 +224,34 @@ export const useUserStore = defineStore({
       this.lastLoginUserAgent = loginInfo.lastLoginUserAgent;
       this.lastLoginTime = loginInfo.lastLoginTime;
 
+      this.fieldPermissions = loginInfo.fieldPermissions;
+      this.fieldPermissionMap = fieldPermissionMap;
+      this.permissionsReady = permissionsReady;
+
       this.menuTree = buildMenuTree(loginInfo.menuList);
-      this.menuRouterList = loginInfo.menuList.filter((e) => e.path || e.frameUrl);
-      this.menuParentIdListMap = buildMenuParentIdListMap(this.menuTree);
-      this.pointsList = loginInfo.menuList.filter(
-        (menu) => menu.menuType === MENU_TYPE_ENUM.POINTS.value && menu.visibleFlag && !menu.disabledFlag
+      this.menuRouterList = loginInfo.menuList.filter(
+        (menu) => Number(menu.menuType) === MENU_TYPE_ENUM.MENU.value && !menu.disabledFlag && !menu.deletedFlag && Boolean(menu.path || menu.frameUrl)
       );
+      this.menuParentIdListMap = buildMenuParentIdListMap(this.menuTree);
+      this.pointsList = deduplicatePoints(
+        loginInfo.menuList.filter(
+          (menu) => Number(menu.menuType) === MENU_TYPE_ENUM.POINTS.value && menu.visibleFlag && !menu.disabledFlag && !menu.deletedFlag
+        )
+      );
+
+      bindTabSession(this.token, this.loginStamp);
 
       if (this.hasPermission('support:message:query')) this.queryUnreadMessageCount();
       this.queryToBeDoneList();
     },
-    setToken(token: string) {
-      if (this.token !== token) advanceSession();
+    setToken(token: string, loginStamp?: string) {
+      const targetStamp = loginStamp !== undefined ? loginStamp : this.token === token ? this.loginStamp : getCurrentLoginStamp();
+      if (this.token !== token || this.loginStamp !== targetStamp) {
+        advanceSession();
+      }
       this.token = token;
+      this.loginStamp = targetStamp;
+      bindTabSession(this.token, this.loginStamp);
     },
     setTagNav(route: TagRouteLike, from: TagRouteLike) {
       if (this.tagNav === null) {
@@ -313,32 +395,97 @@ function recursiveBuildMenuParentIdListMap(
 
 /** 构建菜单树 */
 function buildMenuTree(menuList: MenuVo[]): MenuVo[] {
-  const catalogAndMenuList = menuList.filter(
-    (menu) => menu.menuType !== MENU_TYPE_ENUM.POINTS.value && menu.visibleFlag && !menu.disabledFlag
-  );
+  const catalogAndMenuList = menuList
+    .filter((menu) => Number(menu.menuType) !== MENU_TYPE_ENUM.POINTS.value && menu.visibleFlag && !menu.disabledFlag && !menu.deletedFlag)
+    .map((menu) => ({ ...menu, children: undefined as MenuVo[] | undefined }));
   const topCatalogList = catalogAndMenuList.filter((menu) => menu.parentId === ROOT_ID);
+  const visited = new Set<Id>();
   for (const topCatalog of topCatalogList) {
-    buildMenuChildren(topCatalog, catalogAndMenuList);
+    visited.add(topCatalog.id);
+    buildMenuChildren(topCatalog, catalogAndMenuList, visited);
   }
   return topCatalogList;
 }
 
-function buildMenuChildren(menu: MenuVo, allMenuList: MenuVo[]) {
-  const children = allMenuList.filter((e) => e.parentId === menu.id);
+function buildMenuChildren(menu: MenuVo, allMenuList: MenuVo[], visited: Set<Id>) {
+  const children = allMenuList.filter((e) => e.parentId === menu.id && !visited.has(e.id));
   if (children.length === 0) {
     return;
   }
   menu.children = children;
   for (const item of children) {
-    buildMenuChildren(item, allMenuList);
+    visited.add(item.id);
+    buildMenuChildren(item, allMenuList, visited);
   }
 }
 
-function normalizeLoginResult(data: LoginResultInput): LoginResultVo {
+function fieldPermissionKey(resourceCode: string, fieldCode: string): string {
+  return `${resourceCode}:${fieldCode}`;
+}
+
+function deduplicatePoints(points: MenuVo[]): MenuVo[] {
+  const seenIds = new Set<Id>();
+  const seenPerms = new Set<string>();
+  const result: MenuVo[] = [];
+  for (const point of points) {
+    if (seenIds.has(point.id)) continue;
+    const perm = point.webPerms?.trim();
+    if (perm && seenPerms.has(perm)) continue;
+    seenIds.add(point.id);
+    if (perm) seenPerms.add(perm);
+    result.push(point);
+  }
+  return result;
+}
+
+function normalizeFieldPermissions(list?: FieldPermission[]): {
+  ready: boolean;
+  items: FieldPermission[];
+  map: Map<string, FieldPermission>;
+} {
+  if (!Array.isArray(list)) {
+    return { ready: false, items: [], map: new Map() };
+  }
+  const map = new Map<string, FieldPermission>();
+  for (const item of list) {
+    if (!item || !item.resourceCode || !item.fieldCode) continue;
+    const key = fieldPermissionKey(item.resourceCode, item.fieldCode);
+    const prev = map.get(key);
+    const canView = Boolean(prev?.canView || item.canView);
+    const canEdit = canView && Boolean(prev?.canEdit || item.canEdit);
+    map.set(key, {
+      resourceCode: item.resourceCode,
+      fieldCode: item.fieldCode,
+      canView,
+      canEdit,
+    });
+  }
+  return { ready: true, items: Array.from(map.values()), map };
+}
+
+function normalizeLoginResult(data: LoginResultInput): {
+  loginInfo: LoginResultVo;
+  permissionsReady: boolean;
+  fieldPermissionMap: Map<string, FieldPermission>;
+} {
+  const seenMenuIds = new Set<Id>();
+  const normalizedMenus: MenuVo[] = [];
+  for (const rawMenu of data.menuList || []) {
+    if (!rawMenu || !rawMenu.id || seenMenuIds.has(rawMenu.id)) continue;
+    if (rawMenu.disabledFlag || rawMenu.deletedFlag) continue;
+    seenMenuIds.add(rawMenu.id);
+    normalizedMenus.push(normalizeMenu(rawMenu));
+  }
+  const fieldResult = normalizeFieldPermissions(data.fieldPermissions);
   return {
-    ...data,
-    id: data.id,
-    menuList: data.menuList.map(normalizeMenu),
+    loginInfo: {
+      ...data,
+      id: data.id,
+      menuList: normalizedMenus,
+      fieldPermissions: fieldResult.items,
+    },
+    permissionsReady: fieldResult.ready,
+    fieldPermissionMap: fieldResult.map,
   };
 }
 

@@ -1,25 +1,99 @@
-// 作者：lzl。检查目录下功能点与菜单混排时的递归显示和原勾选联动。
-import { createSSRApp, defineComponent, h } from 'vue';
-import { renderToString } from '@vue/server-renderer';
-import { createPinia } from 'pinia';
-import { describe, expect, it } from 'vitest';
+/*
+ * 角色功能权限树与配置容器单元测试
+ *
+ * @author lzl
+ * @date 2026-12-21
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import { message } from 'ant-design-vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as VueRuntime from 'vue';
+import { defineComponent, h, ref, ssrContextKey } from 'vue';
+import type { PermissionMenuNode } from '/@/api/system/permission-model';
+import { roleMenuApi } from '/@/api/system/role-menu-api';
+import { errorReporter } from '/@/lib/error-reporter';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import type { Id } from '/@/types/id';
+import RoleTree from '../index.vue';
+import RoleTreeCheckbox from '../role-tree-checkbox.vue';
 import RoleTreeMenu from '../role-tree-menu.vue';
-import { useRoleStore } from '/@/store/modules/system/role';
+import RoleTreePoint from '../role-tree-point.vue';
 
-const tree = [
+const menuMocks = vi.hoisted(() => ({
+  querySelected: vi.fn(),
+  update: vi.fn(),
+}));
+const permissionState = vi.hoisted(() => ({
+  token: 'token-1',
+  permissions: new Set<string>(['system:role:query', 'system:role:menu:update']),
+}));
+const sessionMocks = vi.hoisted(() => {
+  let generation = 0;
+  return {
+    advance: () => {
+      generation += 1;
+    },
+    captureSession: vi.fn((token = '') => ({ token, generation })),
+    isCurrentSession: vi.fn((snapshot: { token: string; generation: number }, token = '') => {
+      return snapshot.token === token && snapshot.generation === generation;
+    }),
+    readSaveFailure: vi.fn((error: unknown) => {
+      const data = (error as { data?: { code?: number; msg?: string; data?: { failedUserIds?: Id[] } } })?.data;
+      return {
+        code: data?.code,
+        msg: data?.msg,
+        failedUserIds: data?.data?.failedUserIds || [],
+      };
+    }),
+    reportSessionCleanupIncomplete: vi.fn(),
+  };
+});
+
+vi.mock('/@/api/system/role-menu-api', () => ({ roleMenuApi: menuMocks }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    getToken: permissionState.token,
+    hasPermission: (perm: string) => permissionState.permissions.has(perm),
+  }),
+}));
+vi.mock('/@/lib/axios', () => ({
+  getRequest: vi.fn(),
+  postRequest: vi.fn(),
+  putRequest: vi.fn(),
+  deleteRequest: vi.fn(),
+}));
+vi.mock('/@/lib/session-response', () => sessionMocks);
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+}));
+
+const sampleTree: PermissionMenuNode[] = [
   {
     id: '1',
-    parentId: null,
+    parentId: '0',
     menuName: '系统管理',
     menuType: 1,
     children: [
-      { id: '2', parentId: '1', menuName: '系统概览查询', menuType: 3, contextMenuId: '1' },
+      { id: '2', parentId: '1', menuName: '系统概览查询', menuType: 3, contextMenuId: '10' },
+      {
+        id: '10',
+        parentId: '1',
+        menuName: '关联页面',
+        menuType: 2,
+      },
       {
         id: '3',
         parentId: '1',
         menuName: '人员管理',
         menuType: 2,
-        children: [{ id: '4', parentId: '3', menuName: '人员查询', menuType: 3, contextMenuId: '3' }],
+        children: [
+          { id: '4', parentId: '3', menuName: '人员查询', menuType: 3, contextMenuId: '10' },
+          { id: '8', parentId: '3', menuName: '人员编辑', menuType: 3, contextMenuId: '3' },
+        ],
       },
       {
         id: '5',
@@ -40,45 +114,274 @@ const tree = [
   },
 ];
 
-async function renderTree() {
-  const pinia = createPinia();
-  const handlers = new Map<string, () => void>();
-  const app = createSSRApp({ render: () => h(RoleTreeMenu, { tree }) });
-  app.use(pinia);
-  app.component(
-    'a-checkbox',
+const testDir = dirname(fileURLToPath(import.meta.url));
+function ensureClientRender(component: Record<string, any>, relativeVuePath: string) {
+  if (!component.render && component.ssrRender) {
+    const filename = resolve(testDir, relativeVuePath);
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: relativeVuePath,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', compiled.code)(VueRuntime);
+  }
+  return component;
+}
+
+ensureClientRender(RoleTree as Record<string, any>, '../index.vue');
+ensureClientRender(RoleTreeCheckbox as Record<string, any>, '../role-tree-checkbox.vue');
+ensureClientRender(RoleTreeMenu as Record<string, any>, '../role-tree-menu.vue');
+ensureClientRender(RoleTreePoint as Record<string, any>, '../role-tree-point.vue');
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanups.splice(0).forEach((fn) => fn());
+  vi.clearAllMocks();
+  permissionState.token = 'token-1';
+  permissionState.permissions = new Set(['system:role:query', 'system:role:menu:update']);
+});
+
+function mountTreeMenu(initialSelected: Id[] = [], readonly = false) {
+  const selected = ref<Id[]>([...initialSelected]);
+  const root = node('root');
+  const app = renderer.createApp(
     defineComponent({
-      props: ['value'],
-      setup(props, { attrs, slots }) {
-        handlers.set(props.value, attrs.onChange as () => void);
-        return () => h('label', { 'data-id': props.value }, slots.default?.());
+      setup() {
+        return () =>
+          h(RoleTreeMenu, {
+            tree: sampleTree,
+            modelValue: selected.value,
+            readonly,
+            'onUpdate:modelValue': (val: Id[]) => {
+              selected.value = val;
+            },
+          });
       },
     })
   );
-  const store = useRoleStore(pinia);
-  store.initTreeMap(tree);
-  const html = await renderToString(app);
-  return { html, handlers, store };
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.component('a-checkbox', container('a-checkbox'));
+  app.mount(root);
+  cleanups.push(() => app.unmount());
+  return {
+    root,
+    selected,
+    checkboxes: () => all(root).filter((item) => item.type === 'a-checkbox'),
+    toggle: async (id: Id) => {
+      const box = all(root).find((item) => item.type === 'a-checkbox' && item.props.value === id);
+      expect(box, `应找到菜单复选框 ${id}`).toBeDefined();
+      box!.props.onChange();
+      await settle();
+    },
+  };
 }
 
-describe('角色权限混排树', () => {
-  it('同层查询功能点不隐藏人员、角色菜单及其下级权限', async () => {
-    const { html, handlers } = await renderTree();
-    for (const name of ['系统管理', '系统概览查询', '人员管理', '人员查询', '角色目录', '角色管理', '角色授权']) {
-      expect(html.split(name)).toHaveLength(2);
+async function mountRoleTree(roleIdRef = ref<Id | null>('100')) {
+  const root = node('root');
+  const app = renderer.createApp(RoleTree);
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.provide('selectRoleId', roleIdRef);
+  app.directive('privilege', () => {});
+  for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-checkbox', 'a-empty']) {
+    app.component(name, container(name));
+  }
+  app.mount(root);
+  cleanups.push(() => app.unmount());
+  await settle();
+  return {
+    root,
+    roleIdRef,
+    toggle: async (id: Id) => {
+      const box = all(root).find((item) => item.type === 'a-checkbox' && item.props.value === id);
+      expect(box, `应找到菜单复选框 ${id}`).toBeDefined();
+      box!.props.onChange();
+      await settle();
+    },
+  };
+}
+
+describe('角色功能权限树与单选不联动', () => {
+  it('同层操作、关联页面与下级子节点全部可见，目录仅导航不渲染复选框', () => {
+    const view = mountTreeMenu(['1', '999']);
+    const text = content(view.root);
+    for (const name of [
+      '系统管理',
+      '系统概览查询',
+      '关联页面',
+      '人员管理',
+      '人员查询',
+      '人员编辑',
+      '角色目录',
+      '角色管理',
+      '角色授权',
+    ]) {
+      expect(text).toContain(name);
     }
-    expect([...handlers.keys()].sort()).toEqual(['1', '2', '3', '4', '5', '6', '7']);
+    const checkboxValues = view.checkboxes().map((item) => item.props.value).sort();
+    expect(checkboxValues).toEqual(['10', '2', '3', '4', '6', '7', '8']);
+    expect(checkboxValues).not.toContain('1');
+    expect(checkboxValues).not.toContain('5');
   });
 
-  it('功能点勾选保留父级联动，取消菜单仍清除下级', async () => {
-    const { handlers, store } = await renderTree();
-    handlers.get('4')!();
-    expect(store.checkedData).toEqual(expect.arrayContaining(['1', '3', '4']));
-    expect(store.checkedData).not.toContain('2');
-    handlers.get('3')!();
-    expect(store.checkedData).not.toContain('3');
-    expect(store.checkedData).not.toContain('4');
-    handlers.get('5')!();
-    expect(store.checkedData).toEqual(expect.arrayContaining(['1', '5', '6', '7']));
+  it('单选不联动父子、同级或 contextMenuId，且原样保留历史目录和暂不可选历史项', async () => {
+    const view = mountTreeMenu(['1', '999', '3', '4']);
+    // 勾选带 contextMenuId='10' 的操作 '4' 不应已勾选关联页面 '10'；再勾选 '8' 仅增加 '8'
+    await view.toggle('8');
+    expect(view.selected.value).toEqual(expect.arrayContaining(['1', '999', '3', '4', '8']));
+    expect(view.selected.value).not.toContain('10');
+
+    // 取消页面 '3' 不清除下级操作 '4' 与 '8'，也不抹掉历史目录 '1' 和历史项 '999'
+    await view.toggle('3');
+    expect(view.selected.value).not.toContain('3');
+    expect(view.selected.value).toEqual(expect.arrayContaining(['1', '999', '4', '8']));
+
+    // 勾选页面 '6' 不联动勾选其下操作 '7' 或上级目录 '5'
+    await view.toggle('6');
+    expect(view.selected.value).toContain('6');
+    expect(view.selected.value).not.toContain('5');
+    expect(view.selected.value).not.toContain('7');
+  });
+
+  it('只读模式禁用所有复选框且点击不修改选中值', async () => {
+    const view = mountTreeMenu(['3'], true);
+    expect(view.checkboxes().every((item) => item.props.disabled === true)).toBe(true);
+    await view.toggle('4');
+    expect(view.selected.value).toEqual(['3']);
+  });
+});
+
+describe('角色功能权限保存、竞态与异常处理', () => {
+  it('仅查询权只读查看无保存按钮；有写权限时整栏替换传打开原值，清空整栏仍传两组数组', async () => {
+    permissionState.permissions = new Set(['system:role:query']);
+    menuMocks.querySelected.mockResolvedValue({
+      data: { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['1', '3', '4'] },
+    });
+    const readonlyView = await mountRoleTree();
+    expect(all(readonlyView.root).some((item) => item.type === 'a-button' && content(item).trim() === '保存')).toBe(
+      false
+    );
+    expect(all(readonlyView.root).filter((item) => item.type === 'a-checkbox').every((b) => b.props.disabled)).toBe(
+      true
+    );
+
+    // 切换为可编辑权限
+    permissionState.permissions = new Set(['system:role:menu:update']);
+    menuMocks.querySelected.mockResolvedValue({
+      data: { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['1', '3', '4'] },
+    });
+    menuMocks.update.mockResolvedValue({ code: 0, ok: true, data: null });
+    const editView = await mountRoleTree();
+
+    await click(editView.root, '清空');
+    await click(editView.root, '保存');
+
+    expect(roleMenuApi.update).toHaveBeenCalledTimes(1);
+    expect(roleMenuApi.update).toHaveBeenCalledWith({
+      roleId: '100',
+      beforeMenuIdList: ['1', '3', '4'],
+      menuIdList: [],
+    });
+  });
+
+  it('交错返回两个角色结果时忽略迟到旧响应，加载失败禁止保存', async () => {
+    let resolveFirst!: (val: unknown) => void;
+    menuMocks.querySelected
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockResolvedValueOnce({
+        data: { roleId: '200', menuTreeList: sampleTree, selectedMenuId: ['6'] },
+      });
+
+    const roleIdRef = ref<Id | null>('100');
+    const view = await mountRoleTree(roleIdRef);
+    roleIdRef.value = '200';
+    await settle();
+
+    // 迟到的角色 100 响应不污染角色 200
+    resolveFirst({ data: { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['3', '4'] } });
+    await settle();
+
+    const box6 = all(view.root).find((item) => item.type === 'a-checkbox' && item.props.value === '6');
+    const box3 = all(view.root).find((item) => item.type === 'a-checkbox' && item.props.value === '3');
+    expect(box6?.props.checked).toBe(true);
+    expect(box3?.props.checked).toBe(false);
+
+    // 加载失败时禁用保存按钮
+    menuMocks.querySelected.mockRejectedValueOnce(new Error('load failed'));
+    roleIdRef.value = '300';
+    await settle();
+    const saveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存');
+    expect(saveBtn?.props.disabled).toBe(true);
+    expect(errorReporter.captureError).toHaveBeenCalled();
+  });
+
+  it('连点仅发一次请求，分别正确处理 30038 冲突重载、30039 清理失败与断网结果未知', async () => {
+    menuMocks.querySelected.mockResolvedValue({
+      data: { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['3'] },
+    });
+    const view = await mountRoleTree();
+
+    // 连点防重
+    let resolveUpdate!: (val: unknown) => void;
+    menuMocks.update.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdate = resolve;
+        })
+    );
+    await view.toggle('4');
+    const saveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
+    const p1 = saveBtn.props.onClick();
+    const p2 = saveBtn.props.onClick();
+    expect(roleMenuApi.update).toHaveBeenCalledTimes(1);
+    resolveUpdate({ code: 0, ok: true, data: null });
+    await Promise.all([p1, p2]);
+    await settle();
+
+    // 30038 冲突：停用旧表单并重载最新数据
+    menuMocks.querySelected.mockResolvedValueOnce({
+      data: { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['8'] },
+    });
+    menuMocks.update.mockRejectedValueOnce({ data: { code: 30038, msg: '权限原值已变更' } });
+    await view.toggle('4');
+    await click(view.root, '保存');
+    expect(message.warning).toHaveBeenCalledWith(expect.stringContaining('重新加载'));
+    expect(all(view.root).find((item) => item.type === 'a-checkbox' && item.props.value === '8')?.props.checked).toBe(
+      true
+    );
+
+    // 30039 已保存但清理失败：上报失败账号、按已保存刷新、不重发原 PUT
+    menuMocks.querySelected.mockResolvedValueOnce({
+      data: { roleId: '100', menuTreeList: sampleTree, selectedMenuId: ['8', '4'] },
+    });
+    menuMocks.update.mockRejectedValueOnce({
+      data: { code: 30039, data: { failedUserIds: ['u1', 'u2'] } },
+    });
+    await view.toggle('4');
+    const callsBefore30039 = menuMocks.update.mock.calls.length;
+    await click(view.root, '保存');
+    expect(menuMocks.update).toHaveBeenCalledTimes(callsBefore30039 + 1);
+    expect(sessionMocks.reportSessionCleanupIncomplete).toHaveBeenCalledWith(
+      ['u1', 'u2'],
+      expect.objectContaining({ mode: 'saved' })
+    );
+
+    // 断网（无 code）：提示结果未知且不重发
+    menuMocks.update.mockRejectedValueOnce(new Error('Network Error'));
+    await view.toggle('6');
+    const callsBeforeNet = menuMocks.update.mock.calls.length;
+    await click(view.root, '保存');
+    expect(menuMocks.update).toHaveBeenCalledTimes(callsBeforeNet + 1);
+    expect(message.warning).toHaveBeenCalledWith(
+      expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
+    );
   });
 });

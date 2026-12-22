@@ -39,13 +39,25 @@
 
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'system:userGroup:member'" type="primary" :loading="adding" @click="openUserSelectModal">
+        <a-button
+          v-if="userStore.hasPermission('system:userGroup:member')"
+          v-privilege="'system:userGroup:member'"
+          type="primary"
+          :loading="adding"
+          @click="openUserSelectModal"
+        >
           <template #icon><UserAddOutlined /></template>
           添加成员
         </a-button>
       </div>
       <div class="table-setting-block">
-        <TableOperator v-model="columns" :table-id="null" :refresh="queryMembers" />
+        <TableOperator
+          :key="tableOperatorKey"
+          :model-value="columns"
+          :table-id="null"
+          :refresh="queryMembers"
+          @update:model-value="handleColumnsChange"
+        />
       </div>
     </a-row>
 
@@ -64,12 +76,22 @@
         <template v-else-if="column.dataIndex === 'actualName'">{{ record.actualName || '—' }}</template>
         <template v-else-if="column.dataIndex === 'phone'">{{ record.phone || '—' }}</template>
         <template v-else-if="column.dataIndex === 'status'">
-          <EnumTag enum-name="USER_GROUP_STATUS_ENUM" :value="record.status" />
+          <EnumTag v-if="typeof record.status === 'number'" enum-name="USER_GROUP_STATUS_ENUM" :value="record.status" />
+          <span v-else>—</span>
         </template>
         <template v-else-if="column.dataIndex === 'createTime'">{{ record.createTime || '—' }}</template>
         <template v-else-if="column.dataIndex === 'action'">
-          <a-popconfirm title="确定将该成员移出分组？" @confirm="removeMember(record)">
-            <a-button v-privilege="'system:userGroup:member'" type="link" size="small" danger>移出</a-button>
+          <a-popconfirm :title="buildRemoveConfirmTitle(record)" @confirm="removeMember(record)">
+            <a-button
+              v-if="userStore.hasPermission('system:userGroup:member')"
+              v-privilege="'system:userGroup:member'"
+              type="link"
+              size="small"
+              danger
+              :loading="removingUserIds.has(record.userId)"
+            >
+              移出
+            </a-button>
           </a-popconfirm>
         </template>
       </template>
@@ -105,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, reactive, ref } from 'vue';
+  import { computed, reactive, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { ReloadOutlined, SearchOutlined, UserAddOutlined } from '@ant-design/icons-vue';
   import { userGroupApi } from '/@/api/system/user-group/user-group-api';
@@ -115,8 +137,27 @@
   import UserTableSelectModal from '/@/components/system/user-table-select-modal/index.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+
+  interface MemberColumn {
+    title: string;
+    dataIndex: string;
+    width?: number;
+    fixed?: 'right';
+    fieldCode?: string;
+  }
+
+  const SYSTEM_USER_RESOURCE = 'systemUser';
+  const BASE_COLUMNS: MemberColumn[] = [
+    { title: '昵称', dataIndex: 'nickName', width: 150, fieldCode: 'nickname' },
+    { title: '真实姓名', dataIndex: 'actualName', width: 130, fieldCode: 'realName' },
+    { title: '手机号', dataIndex: 'phone', width: 150, fieldCode: 'phone' },
+    { title: '账号状态', dataIndex: 'status', width: 100, fieldCode: 'disabledFlag' },
+    { title: '入组时间', dataIndex: 'createTime', width: 180 },
+    { title: '操作', dataIndex: 'action', fixed: 'right', width: 100 },
+  ];
 
   const userStore = useUserStore();
   const emit = defineEmits<{ reloadList: [] }>();
@@ -125,9 +166,11 @@
   const currentGroup = ref<UserGroupVO>();
   const tableLoading = ref(false);
   const adding = ref(false);
+  const removingUserIds = ref(new Set<Id>());
   const tableData = ref<UserGroupMemberVO[]>([]);
   const total = ref(0);
   const userSelectModalRef = ref<InstanceType<typeof UserTableSelectModal>>();
+  let querySeq = 0;
 
   const queryFormState: UserGroupMemberQueryDTO = {
     keywords: undefined,
@@ -136,14 +179,44 @@
   };
   const queryForm = reactive<UserGroupMemberQueryDTO>({ ...queryFormState });
 
-  const columns = ref([
-    { title: '昵称', dataIndex: 'nickName', width: 150 },
-    { title: '真实姓名', dataIndex: 'actualName', width: 130 },
-    { title: '手机号', dataIndex: 'phone', width: 150 },
-    { title: '账号状态', dataIndex: 'status', width: 100 },
-    { title: '入组时间', dataIndex: 'createTime', width: 180 },
-    { title: '操作', dataIndex: 'action', fixed: 'right' as const, width: 100 },
-  ]);
+  function canViewField(fieldCode: string): boolean {
+    return Boolean(userStore.permissionsReady) && userStore.canViewField(SYSTEM_USER_RESOURCE, fieldCode);
+  }
+
+  function buildVisibleBaseColumns(): MemberColumn[] {
+    return BASE_COLUMNS.filter((column) => {
+      if (column.fieldCode) return canViewField(column.fieldCode);
+      if (column.dataIndex === 'action') return userStore.hasPermission('system:userGroup:member');
+      return true;
+    }).map(({ fieldCode: _fieldCode, ...column }) => ({ ...column }));
+  }
+
+  const allowedColumnKeys = computed(() => new Set(buildVisibleBaseColumns().map((column) => column.dataIndex)));
+  const visibleColumnSignature = computed(
+    () => `${userStore.getToken}|${userStore.permissionsReady ? '1' : '0'}|${[...allowedColumnKeys.value].join(',')}`
+  );
+  const columns = ref<MemberColumn[]>(buildVisibleBaseColumns());
+  const tableOperatorKey = ref(0);
+
+  watch(visibleColumnSignature, () => {
+    columns.value = buildVisibleBaseColumns();
+    tableOperatorKey.value += 1;
+  });
+
+  function handleColumnsChange(nextColumns: MemberColumn[]) {
+    columns.value = (nextColumns || []).filter((column) => allowedColumnKeys.value.has(column.dataIndex));
+  }
+
+  function getVisibleMemberLabel(record: UserGroupMemberVO): string {
+    if (canViewField('realName') && record.actualName) return record.actualName;
+    if (canViewField('nickname') && record.nickName) return record.nickName;
+    if (canViewField('phone') && record.phone) return record.phone;
+    return record.userId;
+  }
+
+  function buildRemoveConfirmTitle(record: UserGroupMemberVO): string {
+    return `确定将成员「${getVisibleMemberLabel(record)}」移出分组？`;
+  }
 
   const drawerTitle = computed(() =>
     currentGroup.value ? `分组成员管理 - ${currentGroup.value.groupName}` : '分组成员管理'
@@ -157,6 +230,7 @@
   }
 
   function onClose() {
+    querySeq += 1;
     visible.value = false;
   }
 
@@ -172,13 +246,17 @@
   }
 
   async function queryMembers() {
-    if (!currentGroup.value) return;
+    const groupId = currentGroup.value?.id;
+    if (!groupId) return;
+    const seq = ++querySeq;
+    const snapshot = captureSession(userStore.getToken);
     tableLoading.value = true;
     try {
-      const res = await userGroupApi.queryMembersPage(currentGroup.value.id, {
+      const res = await userGroupApi.queryMembersPage(groupId, {
         ...queryForm,
         keywords: queryForm.keywords?.trim() || undefined,
       });
+      if (seq !== querySeq || groupId !== currentGroup.value?.id || !isCurrentSession(snapshot, userStore.getToken)) return;
       total.value = res.data.total;
       const lastPage = Math.max(1, Math.ceil(total.value / queryForm.pageSize));
       if (queryForm.pageNum > lastPage) {
@@ -188,30 +266,42 @@
       }
       tableData.value = res.data.list || [];
     } catch (error) {
+      if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       errorReporter.captureError(error);
     } finally {
-      tableLoading.value = false;
+      if (seq === querySeq) {
+        tableLoading.value = false;
+      }
     }
   }
 
   function openUserSelectModal() {
+    if (!userStore.hasPermission('system:userGroup:member')) return;
     userSelectModalRef.value?.showModal([], []);
   }
 
   async function handleSelectUsers(selectedUserIds: Id[]) {
-    if (!currentGroup.value || !userStore.hasPermission('system:userGroup:member')) return;
+    const groupId = currentGroup.value?.id;
+    if (!groupId || !userStore.hasPermission('system:userGroup:member')) return;
     if (!selectedUserIds.length) {
       message.warning('请至少选择一名用户');
       return;
     }
     if (adding.value) return;
+    const snapshot = captureSession(userStore.getToken);
     adding.value = true;
     try {
-      await userGroupApi.addMembers(currentGroup.value.id, { userIds: selectedUserIds });
+      await userGroupApi.addMembers(groupId, { userIds: selectedUserIds });
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('添加成员成功');
       await queryMembers();
       emit('reloadList');
     } catch (error) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+      }
       errorReporter.captureError(error);
     } finally {
       adding.value = false;
@@ -219,16 +309,27 @@
   }
 
   async function removeMember(record: UserGroupMemberVO) {
-    if (!currentGroup.value || !userStore.hasPermission('system:userGroup:member')) return;
+    const groupId = currentGroup.value?.id;
+    if (!groupId || !userStore.hasPermission('system:userGroup:member') || removingUserIds.value.has(record.userId)) return;
+    const snapshot = captureSession(userStore.getToken);
+    removingUserIds.value.add(record.userId);
     try {
-      await userGroupApi.removeMember(currentGroup.value.id, record.userId);
+      await userGroupApi.removeMember(groupId, record.userId);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('已移出成员');
       await queryMembers();
       emit('reloadList');
     } catch (error) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+      }
       errorReporter.captureError(error);
+    } finally {
+      removingUserIds.value.delete(record.userId);
     }
   }
 
-  defineExpose({ showModal });
+  defineExpose({ showModal, onClose });
 </script>

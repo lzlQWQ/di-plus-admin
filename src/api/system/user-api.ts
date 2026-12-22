@@ -18,7 +18,7 @@ export interface UserCreateDTO {
   realName: string;
   username: string;
   phone: string;
-  gender: number;
+  gender?: number;
   disabledFlag: boolean;
   roleIdList?: Id[];
   positionId?: Id;
@@ -26,8 +26,18 @@ export interface UserCreateDTO {
   remark?: string;
 }
 
-export interface UserUpdateDTO extends UserCreateDTO {
+export interface UserUpdateDTO {
   id: Id;
+  departmentId?: Id;
+  realName?: string;
+  username?: string;
+  phone?: string;
+  gender?: number;
+  disabledFlag?: boolean;
+  roleIdList?: Id[] | null;
+  positionId?: Id | null;
+  email?: string | null;
+  remark?: string | null;
 }
 
 export interface UserVO {
@@ -35,17 +45,21 @@ export interface UserVO {
   departmentId?: Id;
   departmentName?: string;
   realName?: string;
+  nickname?: string;
+  avatar?: string;
   username?: string;
   phone?: string;
   email?: string;
   gender?: number;
   administratorFlag?: boolean;
-  disabledFlag: boolean;
+  disabledFlag?: boolean;
   positionId?: Id;
   positionName?: string;
   roleIdList?: Id[];
   roleNameList?: string[];
   remark?: string;
+  createTime?: string;
+  updateTime?: string;
   [key: string]: unknown;
 }
 
@@ -70,11 +84,11 @@ export const userApi = {
   /** 查询用户详情 */
   detail: (id: Id) => getRequest(`/admin/user/${id}`),
   /** 添加用户 */
-  create: (params: UserCreateDTO | Record<string, unknown>) => {
+  create: (params: UserCreateDTO) => {
     return postRequest('/admin/user', params);
   },
   /** 更新用户信息 */
-  update: (params: UserUpdateDTO | Record<string, unknown>) => {
+  update: (params: UserUpdateDTO) => {
     return putRequest('/admin/user', params);
   },
   /** 更新用户个人中心信息 */
@@ -108,5 +122,9 @@ export const userApi = {
   /** 更新用户禁用状态 */
   updateStatus: (id: IdInput) => {
     return putRequest('/admin/user/status', { id: toId(id) });
+  },
+  /** 强制注销指定账号的全部会话并清理权限缓存 */
+  revokeSessions: (id: Id): Promise<ResponseModel<null>> => {
+    return deleteRequest('/admin/user/sessions', { id }) as unknown as Promise<ResponseModel<null>>;
   },
 };

@@ -26,8 +26,28 @@ import { deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios
 import { all, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 
 const userState = vi.hoisted(() => ({
+  token: 'token-group-1',
+  permissionsReady: true,
   allow: (_permission: string): boolean => true,
+  allowViewField: (_resource: string, _field: string): boolean => true,
+  allowEditField: (_resource: string, _field: string): boolean => true,
   administratorFlag: true,
+}));
+
+const sessionState = vi.hoisted(() => ({
+  generation: 1,
+}));
+
+vi.mock('/@/lib/session-response', () => ({
+  captureSession: (token?: string) => ({ token: token ?? userState.token, generation: sessionState.generation }),
+  isCurrentSession: (snapshot: { token: string; generation: number }, token?: string) =>
+    snapshot.token === (token ?? userState.token) && snapshot.generation === sessionState.generation,
+  readSaveFailure: (error: any) => ({
+    code: error?.data?.code ?? error?.code,
+    failedUserIds: error?.data?.data?.failedUserIds ?? [],
+    msg: error?.data?.msg ?? error?.message,
+  }),
+  reportSessionCleanupIncomplete: vi.fn(),
 }));
 
 vi.mock('/@/lib/axios', () => ({
@@ -40,7 +60,15 @@ vi.mock('/@/lib/axios', () => ({
 
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
+    get getToken() {
+      return userState.token;
+    },
+    get permissionsReady() {
+      return userState.permissionsReady;
+    },
     hasPermission: (permission: string) => userState.allow(permission),
+    canViewField: (resource: string, field: string) => userState.allowViewField(resource, field),
+    canEditField: (resource: string, field: string) => userState.allowEditField(resource, field),
     administratorFlag: userState.administratorFlag,
   }),
 }));
@@ -224,8 +252,13 @@ const sampleGroup = {
 };
 
 beforeEach(() => {
+  userState.token = 'token-group-1';
+  userState.permissionsReady = true;
   userState.allow = () => true;
+  userState.allowViewField = () => true;
+  userState.allowEditField = () => true;
   userState.administratorFlag = true;
+  sessionState.generation = 1;
   validateDelay = undefined;
 });
 
@@ -300,7 +333,9 @@ describe('UserTableSelectModal 按部门筛选与启用过滤', () => {
     await settle();
 
     expect(getRequest).toHaveBeenLastCalledWith('/admin/user/page', expect.objectContaining({ disabledFlag: false }));
-    expect(all(root).find((item) => item.type === 'department-tree-select')).toBeDefined();
+    const deptSelect = all(root).find((item) => item.type === 'department-tree-select');
+    expect(deptSelect).toBeDefined();
+    expect(deptSelect!.props.source).toBe('options');
 
     const tableCols = all(root).find((item) => item.type === 'a-table')!.props.columns as Array<{ dataIndex: string }>;
     expect(tableCols.map((c) => c.dataIndex)).toEqual(['realName', 'phone', 'gender', 'username', 'departmentName', 'disabledFlag']);
@@ -447,5 +482,42 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     await settle();
     expect(deleteRequest).toHaveBeenCalledWith(`/admin/system/user-groups/${sampleGroup.id}/members/${memberRow.userId}`);
     expect(onReloadList).toHaveBeenCalledTimes(1);
+  });
+
+  it('成员管理抽屉按员工字段权限隐藏无权列，保留入组时间，缺失状态不推断启用且确认提示不泄露隐藏值', async () => {
+    userState.allowViewField = (_resource, field) => field === 'disabledFlag';
+    const memberRow = {
+      id: '1900000000000000502',
+      userGroupId: sampleGroup.id,
+      userId: '1900000000000000902',
+      nickName: '保密昵称',
+      actualName: '保密姓名',
+      phone: '139****9999',
+      status: undefined,
+      createTime: '2026-12-20 10:00:00',
+    };
+    vi.mocked(getRequest).mockResolvedValue({ data: { list: [memberRow], total: 1 } } as never);
+
+    const root = node('root');
+    const app = renderer.createApp(GroupMemberDrawer);
+    registerAntStubs(app);
+    const instance = app.mount(root) as unknown as { showModal: (group: typeof sampleGroup) => void };
+    cleanups.push(() => app.unmount());
+
+    instance.showModal(sampleGroup);
+    await settle();
+
+    const tableCols = all(root).find((item) => item.type === 'a-table')!.props.columns as Array<{ dataIndex: string }>;
+    expect(tableCols.map((c) => c.dataIndex)).toEqual(['status', 'createTime', 'action']);
+    expect(content(root)).not.toContain('保密昵称');
+    expect(content(root)).not.toContain('保密姓名');
+    expect(content(root)).not.toContain('139****9999');
+    expect(content(root)).toContain('2026-12-20 10:00:00');
+    expect(all(root).find((item) => item.type === 'enum-tag')).toBeUndefined();
+
+    const popconfirm = all(root).find((item) => item.type === 'a-popconfirm')!;
+    expect(popconfirm.props.title).toContain(memberRow.userId);
+    expect(popconfirm.props.title).not.toContain('保密姓名');
+    expect(popconfirm.props.title).not.toContain('139****9999');
   });
 });

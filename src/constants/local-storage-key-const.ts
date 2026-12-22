@@ -3,8 +3,9 @@
  */ /** * key前缀 */ const KEY_PREFIX = `di-plus-admin:${import.meta.env.MODE}:`;
 /** * localStorageKey集合 */ export default {
   // 用户token
-
-  USER_TOKEN: `${KEY_PREFIX}user_token`, // 用户权限点
+  USER_TOKEN: `${KEY_PREFIX}user_token`,
+  // 跨标签共享登录标记
+  LOGIN_STAMP: `${KEY_PREFIX}login_stamp`, // 用户权限点
 
   USER_POINTS: `${KEY_PREFIX}user_points`, // 用户的tag列表
 

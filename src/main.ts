@@ -24,30 +24,63 @@ import { localRead } from '/@/utils/local-util';
 import LocalStorageKeyConst from '/@/constants/local-storage-key-const';
 import '/@/utils/ployfill';
 import { useDictStore } from '/@/store/modules/system/dict';
-import { dictApi } from '/@/api/support/dict-api'; /* * -------------------- ※ 着重 解释说明下main.js的初始化逻辑 begin ※ -------------------- * * 1、在main.js里很多框架都是 直接调用初始化的vue方法，创建vue实例，然后挂载路由router、状态管理store等等，但是关于router这块是有问题的； * 2、因为现在大部分路由都是从后端接口返回的，如若直接初始化挂载路由，这时前端还没有从后端请求路由的数据，所以只能写到路由拦截器里，这样很绕很不清晰； *    正确的做法流程应该是： *      2.1）如果存在登录信息，则先ajax请求用户的所有路由，然后加载，再去创建vue实例和挂载路由 *      2.2）如果不存在路由信息，则创建vue实例和挂载路由（此时的路由应该只有login页面，因为用户拥有哪些路由是登录之后才知道的） * 3、以上，在main.js里两个方法，一个是 获取登录信息getLoginInfo，另一个初始化vue: initVue，在最下的if操作里 * * -------------------- ※ 着重 解释说明下main.js的初始化逻辑 end ※ -------------------- */ /** * 获取用户信息和用户权限对应的路由，构建动态路由 */
+import { dictApi } from '/@/api/support/dict-api';
+import {
+  captureSession,
+  getCurrentLoginStamp,
+  getSessionGeneration,
+  isCurrentSession,
+  isStaleSessionError,
+  type SessionSnapshot,
+} from '/@/lib/session-response';
 import { idRowKey } from '/@/types/id';
-async function getLoginInfo() {
+
+async function getLoginInfo(bootstrapToken: string, bootstrapStamp: string) {
+  const bootstrapSnapshot: SessionSnapshot = {
+    token: bootstrapToken,
+    generation: getSessionGeneration(),
+    loginStamp: bootstrapStamp,
+  };
   try {
-    //获取登录用户信息
-
-    const res = await loginApi.queryInfo();
-    useUserStore(store).setUserLoginInfo(res.data);
-    buildRoutes(res.data.menuList.filter((menu) => menu.path || menu.frameUrl));
-    if (useUserStore(store).hasPermission('support:dict:query')) {
-      try { const dictRes = await dictApi.queryDataList(); useDictStore(store).initData(dictRes.data); }
-      catch (error) { errorReporter.captureError(error); }
+    // 获取登录用户信息，启动校验只绑定核实过的标记，不算新登录
+    const res = await loginApi.queryInfo({
+      sessionMode: 'bootstrap',
+      sessionSnapshot: bootstrapSnapshot,
+    });
+    if (
+      localRead(LocalStorageKeyConst.USER_TOKEN) !== bootstrapToken ||
+      getCurrentLoginStamp() !== bootstrapStamp ||
+      getSessionGeneration() !== bootstrapSnapshot.generation
+    ) {
+      await initVue();
+      return;
     }
-    initVue(); // 初始化数据字典
-
-
+    useUserStore(store).setUserLoginInfo(res.data, { loginStamp: bootstrapStamp });
+    buildRoutes();
+    const activeSnapshot = captureSession();
+    if (useUserStore(store).hasPermission('support:dict:query')) {
+      try {
+        const dictRes = await dictApi.queryDataList();
+        if (isCurrentSession(activeSnapshot)) {
+          useDictStore(store).initData(dictRes.data);
+        }
+      } catch (error) {
+        if (!isStaleSessionError(error)) {
+          errorReporter.captureError(error);
+        }
+      }
+    }
+    await initVue();
   } catch (e) {
-    errorReporter.captureError(e);
-    initVue();
+    if (!isStaleSessionError(e)) {
+      errorReporter.captureError(e);
+    }
+    await initVue();
   }
 }
 async function initVue() {
-  let vueApp = createApp(App);
-let app = vueApp
+  const vueApp = createApp(App);
+  const app = vueApp
     .use(router)
     .use(store)
     .use(i18n)
@@ -73,9 +106,9 @@ let app = vueApp
 
   app.mount('#app');
 } //不需要获取用户信息、用户菜单、用户菜单动态路由，直接初始化vue即可
-let token = localRead(LocalStorageKeyConst.USER_TOKEN);
+const token = localRead(LocalStorageKeyConst.USER_TOKEN);
 if (!token) {
   await initVue();
 } else {
-  await getLoginInfo();
+  await getLoginInfo(token, getCurrentLoginStamp());
 }

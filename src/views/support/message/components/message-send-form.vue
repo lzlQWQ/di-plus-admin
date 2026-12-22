@@ -1,11 +1,24 @@
+<!--
+  * 发送消息表单弹窗
+  *
+  * @author lzl
+  * @date 2026-08-19
+-->
 <template>
-  <a-modal title="添加" :width="700" :open="visibleFlag" @cancel="onClose" :maskClosable="false" :destroyOnClose="true">
+  <a-modal title="添加" :width="700" :open="visibleFlag" @cancel="onClose" :mask-closable="false" :destroy-on-close="true">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
       <a-form-item label="标题" name="title">
         <a-input style="width: 100%" v-model:value="form.title" placeholder="标题" />
       </a-form-item>
       <a-form-item label="接收人" name="receiverUserIdList">
-        <a-button v-privilege="'system:user:query'" @click="selectReceiver" type="primary"> 选择接收人 </a-button>
+        <a-button
+          v-if="userStore.hasPermission('system:user:query')"
+          v-privilege="'system:user:query'"
+          @click="selectReceiver"
+          type="primary"
+        >
+          选择接收人
+        </a-button>
         <div>{{ nameListString }}</div>
       </a-form-item>
       <a-form-item label="消息渠道">站内信</a-form-item>
@@ -17,57 +30,60 @@
     <template #footer>
       <a-space>
         <a-button @click="onClose">取消</a-button>
-        <a-button v-privilege="'system:message:send'" type="primary" @click="onSubmit">保存</a-button>
+        <a-button
+          v-if="userStore.hasPermission('system:message:send')"
+          v-privilege="'system:message:send'"
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="onSubmit"
+        >
+          保存
+        </a-button>
       </a-space>
     </template>
   </a-modal>
-  <MessageReceiverModal ref="receiverModalRef" @reloadList="addReceiverIdList" />
+  <MessageReceiverModal ref="receiverModalRef" @reload-list="addReceiverIdList" />
 </template>
 <script setup lang="ts">
-  import { useUserStore } from '/@/store/modules/system/user';
-  import { nextTick, reactive, ref } from 'vue';
   import { message } from 'ant-design-vue';
-  import { Loading } from '/@/components/framework/loading';
-  import { errorReporter } from '/@/lib/error-reporter';
-  import MessageReceiverModal from './message-receiver-modal.vue';
-  import { USER_TYPE_ENUM } from '/@/constants/common-const';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import { messageApi } from '/@/api/support/message-api';
-  // ------------------------ 事件 ------------------------
+  import { Loading } from '/@/components/framework/loading';
+  import { USER_TYPE_ENUM } from '/@/constants/common-const';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import MessageReceiverModal from './message-receiver-modal.vue';
+
+  interface SelectedReceiver {
+    id: Id;
+    label: string;
+  }
+
+  const SYSTEM_USER_RESOURCE = 'systemUser';
+  const userStore = useUserStore();
   const emits = defineEmits(['reloadList']);
 
-  // ------------------------ 显示与隐藏 ------------------------
-
-  // 是否显示
-
   const visibleFlag = ref(false);
-  function show() {
-    Object.assign(form, formDefault);
-    nameListString.value = null;
-    visibleFlag.value = true;
-    nextTick(() => {
-      formRef.value.clearValidate();
-    });
-  }
-  function onClose() {
-    Object.assign(form, formDefault);
-    visibleFlag.value = false;
-  }
-
-  // ------------------------ 表单 ------------------------
-
-  // 组件ref
-
+  const submitting = ref(false);
   const formRef = ref();
-  const formDefault = {
-    title: undefined,
-    receiverUserIdList: [] as string[],
-    content: null,
-    messageChannel: 1,
-    businessType: 0,
-    receiverUserType: USER_TYPE_ENUM.ADMIN_USER.value,
-  };
+  const receiverModalRef = ref<InstanceType<typeof MessageReceiverModal>>();
+  const selectedReceivers = ref<SelectedReceiver[]>([]);
 
-  let form = reactive({ ...formDefault });
+  function createFormDefault() {
+    return {
+      title: undefined as string | undefined,
+      receiverUserIdList: [] as Id[],
+      content: undefined as string | undefined,
+      messageChannel: 1,
+      businessType: 0,
+      receiverUserType: USER_TYPE_ENUM.ADMIN_USER.value,
+    };
+  }
+
+  const form = reactive(createFormDefault());
   const rules = {
     title: [{ required: true, message: '标题 必填' }],
     content: [{ required: true, message: '推送内容 必填' }],
@@ -75,56 +91,97 @@
     messageChannel: [{ required: true, message: '消息渠道 必填' }],
   };
 
-  const nameListString = ref();
-  function addReceiverIdList(idList: string[], nameList: string[]) {
-    form.receiverUserIdList = idList;
-    nameListString.value = nameList.join(',');
-  }
-  const receiverModalRef = ref();
-  function selectReceiver() {
-    receiverModalRef.value.showModal(form.receiverUserIdList);
+  function canViewReceiverLabel(): boolean {
+    return (
+      Boolean(userStore.permissionsReady) &&
+      (userStore.canViewField(SYSTEM_USER_RESOURCE, 'realName') || userStore.canViewField(SYSTEM_USER_RESOURCE, 'phone'))
+    );
   }
 
-  // 点击确定，验证表单
+  const nameListString = computed(() =>
+    selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : item.id)).join(',')
+  );
+
+  function show() {
+    Object.assign(form, createFormDefault());
+    selectedReceivers.value = [];
+    visibleFlag.value = true;
+    void nextTick(() => {
+      formRef.value?.clearValidate();
+    });
+  }
+
+  function onClose() {
+    Object.assign(form, createFormDefault());
+    selectedReceivers.value = [];
+    visibleFlag.value = false;
+  }
+
+  function addReceiverIdList(idList: Id[], nameList: string[]) {
+    const ids = [...(idList || [])];
+    const allowLabel = canViewReceiverLabel();
+    form.receiverUserIdList = ids;
+    selectedReceivers.value = ids.map((id, index) => ({
+      id,
+      label: allowLabel && nameList?.[index] ? nameList[index] : id,
+    }));
+  }
+
+  function selectReceiver() {
+    if (!userStore.hasPermission('system:user:query')) return;
+    const labels = selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : item.id));
+    receiverModalRef.value?.showModal([...form.receiverUserIdList], labels);
+  }
 
   async function onSubmit() {
-    if (!useUserStore().hasPermission('system:message:send')) return;
+    if (submitting.value || !userStore.hasPermission('system:message:send')) return;
+    const snapshot = captureSession(userStore.getToken);
+    submitting.value = true;
+    let loadingShown = false;
     try {
-      await formRef.value.validateFields();
-      save();
-    } catch {
-      message.error('参数验证错误，请仔细填写表单数据!');
-    }
-  }
-
-  // 新建、编辑API
-
-  async function save() {
-    if (!useUserStore().hasPermission('system:message:send')) return;
-    Loading.show();
-    try {
-      let messageList = [];
-      for (const userId of form.receiverUserIdList) {
-        messageList.push({
-          title: form.title,
-          receiverUserId: userId,
-          content: form.content,
-          messageChannel: 1,
-          businessType: 0,
-          receiverUserType: USER_TYPE_ENUM.ADMIN_USER.value,
-        });
+      try {
+        await formRef.value?.validateFields();
+      } catch {
+        if (isCurrentSession(snapshot, userStore.getToken)) {
+          message.error('参数验证错误，请仔细填写表单数据!');
+        }
+        return;
       }
+      if (!isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission('system:message:send')) return;
+      Loading.show();
+      loadingShown = true;
+      const messageList = form.receiverUserIdList.map((userId) => ({
+        title: form.title,
+        receiverUserId: userId,
+        content: form.content,
+        messageChannel: 1,
+        businessType: 0,
+        receiverUserType: USER_TYPE_ENUM.ADMIN_USER.value,
+      }));
       await messageApi.send(messageList);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('操作成功');
       emits('reloadList');
       onClose();
     } catch (err) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(err);
+      if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        emits('reloadList');
+        onClose();
+      }
       errorReporter.captureError(err);
     } finally {
-      Loading.hide();
+      submitting.value = false;
+      if (loadingShown) {
+        Loading.hide();
+      }
     }
   }
+
   defineExpose({
     show,
+    onClose,
   });
 </script>

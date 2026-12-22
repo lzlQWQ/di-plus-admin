@@ -1,10 +1,11 @@
-/* * 角色 * * @author lzl * @date 2026-08-19 */ import { getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
-import { toId, type IdInput } from '/@/types/id';
+/* * 角色 * * @author lzl * @date 2026-08-19 */ import type { ResponseModel } from '/@/api/base-model/response-model';
+import { getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
+import { toId, type Id, type IdInput } from '/@/types/id';
 /** 各业务数据范围配置。 */
 export interface ScopeSelection {
   dataScopeType: number;
   viewType?: number;
-  departmentIds: string[];
+  departmentIds: Id[];
 }
 export const roleApi = {
   /**   * 获取所有角色   */ queryAll: () => {
@@ -19,8 +20,12 @@ export const roleApi = {
   /**   * 删除角色   */ delete: (id: IdInput) => {
     return deleteRequest(`/admin/role/${toId(id)}`);
   },
-  /**   * 批量设置某角色数据范围   */ updateScope: (data: { roleId: string; dataScopeItemList: ScopeSelection[] }) => {
-    return putRequest('/admin/role/dataScope', data);
+  /**   * 批量设置某角色数据范围   */ updateScope: (data: {
+    roleId: Id;
+    beforeDataScopeItemList: ScopeSelection[];
+    dataScopeItemList: ScopeSelection[];
+  }): Promise<ResponseModel<null>> => {
+    return putRequest('/admin/role/dataScope', data) as unknown as Promise<ResponseModel<null>>;
   },
   /**   * 获取当前系统所配置的所有数据范围   */ queryScopes: () => {
     return getRequest('/admin/dataScope/list');

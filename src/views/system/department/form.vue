@@ -26,7 +26,18 @@
         <a-input v-model:value.trim="form.departmentName" placeholder="请输入部门名称" :maxlength="50" />
       </a-form-item>
       <a-form-item label="负责人" name="managerId">
-        <CommonSelect v-model:value="form.managerId" type="user" placeholder="请选择部门负责人" />
+        <template v-if="canQueryUsers">
+          <CommonSelect
+            v-model:value="form.managerId"
+            type="user"
+            :placeholder="hasHiddenManager && !managerChanged ? '当前负责人不可见，重新选择后才会替换' : '请选择部门负责人'"
+            @change="onManagerChange"
+          />
+          <p v-if="hasHiddenManager && !managerChanged" class="manager-hint">
+            当前负责人姓名不可见或不在可查看范围内，未重新选择时将保留原负责人
+          </p>
+        </template>
+        <a-input v-else :value="readonlyManagerText" disabled placeholder="无" />
       </a-form-item>
       <a-form-item label="排序" name="sort">
         <a-input-number v-model:value="form.sort" :min="0" :step="1" :precision="0" style="width: 100%" placeholder="数字越小越靠前" />
@@ -39,29 +50,47 @@
     <template #footer>
       <a-space style="display: flex; justify-content: flex-start">
         <a-button @click="onClose">取消</a-button>
-        <a-button type="primary" :loading="submitting" @click="onSubmit">保存</a-button>
+        <a-button type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit">保存</a-button>
       </a-space>
     </template>
   </a-modal>
 </template>
 
 <script setup lang="ts">
-  import { nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import { departmentApi, type DepartmentForm, type DepartmentVO } from '/@/api/system/department-api';
   import { Loading } from '/@/components/framework/loading';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
   const emits = defineEmits(['reloadList']);
+  const userStore = useUserStore();
 
   const visibleFlag = ref(false);
   const submitting = ref(false);
   const formRef = ref();
   const departmentTreeSelectRef = ref();
+  const initialManagerId = ref<Id | null>(null);
+  const initialManagerName = ref('');
+  const managerChanged = ref(false);
+
+  const canViewManagerName = computed(
+    () => Boolean(userStore.permissionsReady) && userStore.canViewField('systemUser', 'realName')
+  );
+  const canQueryUsers = computed(() => userStore.hasPermission('system:user:query'));
+  const hasHiddenManager = computed(() =>
+    Boolean(form.id && initialManagerId.value && (!canViewManagerName.value || !initialManagerName.value))
+  );
+  const readonlyManagerText = computed(() => {
+    if (canViewManagerName.value && initialManagerName.value) return initialManagerName.value;
+    if (initialManagerId.value) return '已设置（当前权限不可查看）';
+    return '';
+  });
 
   const formDefault: DepartmentForm = {
     id: undefined,
@@ -78,20 +107,30 @@
     departmentName: [{ required: true, message: '请输入部门名称' }],
   };
 
+  function onManagerChange() {
+    managerChanged.value = true;
+  }
+
   function show(rowData?: DepartmentVO, parentId?: Id) {
     Object.assign(form, formDefault);
+    initialManagerId.value = null;
+    initialManagerName.value = '';
+    managerChanged.value = false;
     if (rowData) {
       form.id = rowData.id;
       form.parentId = rowData.parentId && rowData.parentId !== '0' ? rowData.parentId : undefined;
       form.departmentName = rowData.departmentName;
-      form.managerId = rowData.managerId ?? undefined;
+      initialManagerId.value = rowData.managerId ?? null;
+      initialManagerName.value = canViewManagerName.value ? rowData.managerName || '' : '';
+      // 负责人姓名不可见或负责人不在员工范围时，不把原 ID 回填给下拉避免从其他源补名或展示裸 ID
+      form.managerId = initialManagerId.value && initialManagerName.value ? initialManagerId.value : undefined;
       form.sort = rowData.sort ?? 0;
       form.remark = rowData.remark ?? undefined;
     } else if (parentId && parentId !== '0') {
       form.parentId = parentId;
     }
     visibleFlag.value = true;
-    nextTick(() => {
+    void nextTick(() => {
       formRef.value?.clearValidate();
       departmentTreeSelectRef.value?.queryDepartmentTree();
     });
@@ -99,28 +138,38 @@
 
   function onClose() {
     Object.assign(form, formDefault);
+    initialManagerId.value = null;
+    initialManagerName.value = '';
+    managerChanged.value = false;
     visibleFlag.value = false;
   }
 
   async function onSubmit() {
     if (submitting.value) return;
-    try {
-      await formRef.value.validateFields();
-    } catch {
-      message.error('参数验证错误，请仔细填写表单数据!');
-      return;
-    }
-
     const permission = form.id ? 'system:department:update' : 'system:department:add';
-    if (!useUserStore().hasPermission(permission)) return;
+    if (!userStore.hasPermission(permission)) return;
 
+    const snapshot = captureSession(userStore.getToken);
     submitting.value = true;
-    Loading.show();
+    let loadingShown = false;
     try {
+      try {
+        await formRef.value?.validateFields();
+      } catch {
+        if (isCurrentSession(snapshot, userStore.getToken)) {
+          message.error('参数验证错误，请仔细填写表单数据!');
+        }
+        return;
+      }
+      if (!isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission(permission)) return;
+
+      Loading.show();
+      loadingShown = true;
+      const resolvedManagerId = managerChanged.value ? form.managerId || null : initialManagerId.value ?? null;
       const payload: DepartmentForm = {
         departmentName: form.departmentName,
         parentId: form.parentId || '0',
-        managerId: form.managerId || null,
+        managerId: resolvedManagerId,
         sort: form.sort ?? 0,
         remark: form.remark,
       };
@@ -129,16 +178,35 @@
       } else {
         await departmentApi.add(payload);
       }
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('操作成功');
       emits('reloadList');
       onClose();
     } catch (err) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(err);
+      if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        emits('reloadList');
+        onClose();
+      }
       errorReporter.captureError(err);
     } finally {
       submitting.value = false;
-      Loading.hide();
+      if (loadingShown) {
+        Loading.hide();
+      }
     }
   }
 
-  defineExpose({ show });
+  defineExpose({ show, onClose });
 </script>
+
+<style scoped lang="less">
+  .manager-hint {
+    margin: 4px 0 0;
+    color: #8c8c8c;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+</style>

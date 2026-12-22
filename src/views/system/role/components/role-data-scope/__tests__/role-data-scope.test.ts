@@ -1,17 +1,65 @@
+/*
+ * 角色数据范围与复用范围选择控件单元测试
+ *
+ * @author lzl
+ * @date 2026-12-21
+ */
+import { message } from 'ant-design-vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
-import RoleDataScope from '../index.vue';
-import { roleApi } from '/@/api/system/role-api';
+import { defineComponent, h, ref } from 'vue';
+import type { DataScopeDefinitionVO } from '/@/api/system/permission-model';
+import { roleApi, type ScopeSelection as ScopeSelectionItem } from '/@/api/system/role-api';
 import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
 import { errorReporter } from '/@/lib/error-reporter';
-import { message } from 'ant-design-vue';
-import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import type { Id } from '/@/types/id';
+import RoleDataScope from '../index.vue';
+import ScopeSelection from '../scope-selection.vue';
 
-const roleMocks = vi.hoisted(() => ({ queryScopes: vi.fn(), queryRoleScope: vi.fn(), updateScope: vi.fn() }));
+const roleMocks = vi.hoisted(() => ({
+  queryScopes: vi.fn(),
+  queryRoleScope: vi.fn(),
+  updateScope: vi.fn(),
+}));
+const userState = vi.hoisted(() => ({
+  token: 'token-1',
+  permissions: new Set<string>(['system:role:query', 'system:role:dataScope:update']),
+}));
+const sessionMocks = vi.hoisted(() => {
+  const generation = 0;
+  return {
+    captureSession: vi.fn((token = '') => ({ token, generation, loginStamp: 's1' })),
+    isCurrentSession: vi.fn((snapshot: { token: string; generation: number }, token = '') => {
+      return snapshot.token === token && snapshot.generation === generation;
+    }),
+    readSaveFailure: vi.fn((error: unknown) => {
+      const data = (error as { data?: { code?: number; msg?: string; data?: { failedUserIds?: Id[] } } })?.data;
+      return {
+        code: data?.code,
+        msg: data?.msg,
+        failedUserIds: data?.data?.failedUserIds || [],
+      };
+    }),
+    reportSessionCleanupIncomplete: vi.fn(),
+  };
+});
+
 vi.mock('/@/api/system/role-api', () => ({ roleApi: roleMocks }));
-vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    getToken: userState.token,
+    hasPermission: (perm: string) => userState.permissions.has(perm),
+  }),
+}));
+vi.mock('/@/lib/axios', () => ({
+  getRequest: vi.fn(),
+  postRequest: vi.fn(),
+  putRequest: vi.fn(),
+  deleteRequest: vi.fn(),
+}));
+vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/components/system/department-tree-select/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -29,22 +77,27 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups.splice(0).forEach((cleanup) => cleanup());
   vi.clearAllMocks();
+  userState.token = 'token-1';
+  userState.permissions = new Set(['system:role:query', 'system:role:dataScope:update']);
 });
 
+function buildDefinitions(types = [1, 2]): DataScopeDefinitionVO[] {
+  return types.map((dataScopeType) => ({
+    dataScopeType,
+    dataScopeTypeName: ['系统用户', '业务单据'][dataScopeType - 1] || `业务${dataScopeType}`,
+    dataScopeTypeDesc: `说明${dataScopeType}`,
+    viewTypeList: [
+      DATA_SCOPE_VIEW_TYPE_ENUM.ME.value,
+      DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value,
+      DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT_AND_SUB.value,
+      DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value,
+      DATA_SCOPE_VIEW_TYPE_ENUM.ALL.value,
+    ].map((viewType) => ({ viewType, viewTypeName: `${viewType}` })),
+  }));
+}
+
 async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2]) {
-  roleMocks.queryScopes.mockResolvedValue({
-    data: types.map((dataScopeType) => ({
-      dataScopeType,
-      dataScopeTypeName: ['系统用户', '业务单据'][dataScopeType - 1] || `业务${dataScopeType}`,
-      viewTypeList: [
-        DATA_SCOPE_VIEW_TYPE_ENUM.ME.value,
-        DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value,
-        DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT_AND_SUB.value,
-        DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value,
-        DATA_SCOPE_VIEW_TYPE_ENUM.ALL.value,
-      ].map((viewType) => ({ viewType, viewTypeName: `${viewType}` })),
-    })),
-  });
+  roleMocks.queryScopes.mockResolvedValue({ data: buildDefinitions(types) });
   if (!roleMocks.queryRoleScope.getMockImplementation() && roleMocks.queryRoleScope.mock.results.length === 0) {
     roleMocks.queryRoleScope.mockResolvedValue({
       data: types.map((dataScopeType) => ({
@@ -54,12 +107,14 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
       })),
     });
   }
-  roleMocks.updateScope.mockResolvedValue({ data: true });
+  roleMocks.updateScope.mockResolvedValue({ code: 0, ok: true, data: null });
   const root = node('root');
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio']) app.component(name, container(name));
+  for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
+    app.component(name, container(name));
+  }
   app.mount(root);
   cleanups.push(() => app.unmount());
   await settle();
@@ -67,11 +122,12 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
     root,
     roleIdRef,
     groups: () => all(root).filter((item) => item.type === 'a-radio-group'),
+    deptSelects: () => all(root).filter((item) => item.type === 'department-tree-select'),
   };
 }
 
 describe('角色部门数据范围', () => {
-  it('展示部门数据范围说明，指定部门使用部门树多选，单项未授权从保存数据中省略', async () => {
+  it('指定部门使用 source=options 精简树，单项设为未设置不写成 0 且提交前后原值', async () => {
     roleMocks.queryRoleScope.mockResolvedValue({
       data: [1, 2].map((dataScopeType) => ({
         dataScopeType,
@@ -83,65 +139,104 @@ describe('角色部门数据范围', () => {
     const alertNode = all(view.root).find((item) => item.type === 'a-alert')!;
     expect(alertNode.props.message).toContain('本部门');
     expect(alertNode.props.message).toContain('指定部门');
-    expect(all(view.root).find((item) => item.type === 'department-tree-select')!.props).toMatchObject({
+    expect(view.deptSelects()[0].props).toMatchObject({
+      source: 'options',
       multiple: true,
       value: ['90071992547409999'],
     });
     const options = all(view.groups()[0]).filter((item) => item.type === 'a-radio');
     expect(options.map((item) => item.props.value)).toEqual([undefined, 0, 1, 2, 3, 10]);
+
     view.groups()[0].props['onUpdate:value'](undefined);
+    await settle();
     await click(view.root, '保存');
     expect(roleApi.updateScope).toHaveBeenCalledWith({
       roleId: '600',
+      beforeDataScopeItemList: [
+        { dataScopeType: 1, viewType: 3, departmentIds: ['90071992547409999'] },
+        { dataScopeType: 2, viewType: 3, departmentIds: ['90071992547409999'] },
+      ],
       dataScopeItemList: [{ dataScopeType: 2, viewType: 3, departmentIds: ['90071992547409999'] }],
     });
   });
 
-  it('所有业务均可设为未授权并提交空数组', async () => {
+  it('仅有角色查询权时允许只读查看但不展示保存按钮', async () => {
+    userState.permissions = new Set(['system:role:query']);
+    roleMocks.queryRoleScope.mockResolvedValue({
+      data: [{ dataScopeType: 1, viewType: 0, departmentIds: [] }],
+    });
+    const view = await mount();
+    expect(roleMocks.queryScopes).toHaveBeenCalledTimes(1);
+    expect(roleMocks.queryRoleScope).toHaveBeenCalledWith('600');
+    expect(view.groups()[0].props.disabled).toBe(true);
+    expect(all(view.root).some((item) => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
+  });
+
+  it('所有业务均可设为未设置清空整栏，提交时仍带 beforeDataScopeItemList 与空目标数组', async () => {
     roleMocks.queryRoleScope.mockResolvedValue({
       data: [1, 2].map((dataScopeType) => ({ dataScopeType, viewType: 3, departmentIds: ['90071992547409999'] })),
     });
     const view = await mount();
     view.groups().forEach((group) => group.props['onUpdate:value'](undefined));
-    await click(view.root, '保存');
-    expect(roleApi.updateScope).toHaveBeenCalledWith({ roleId: '600', dataScopeItemList: [] });
-  });
-
-  it('切换为本部门或本部门及以下时，保存自动清空指定部门数组', async () => {
-    roleMocks.queryRoleScope.mockResolvedValue({
-      data: [1, 2].map((dataScopeType) => ({ dataScopeType, viewType: 3, departmentIds: ['90071992547409999'] })),
-    });
-    const view = await mount();
-    view.groups()[0].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value);
-    view.groups()[1].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT_AND_SUB.value);
+    await settle();
     await click(view.root, '保存');
     expect(roleApi.updateScope).toHaveBeenCalledWith({
       roleId: '600',
-      dataScopeItemList: [
-        { dataScopeType: 1, viewType: 1, departmentIds: [] },
-        { dataScopeType: 2, viewType: 2, departmentIds: [] },
+      beforeDataScopeItemList: [
+        { dataScopeType: 1, viewType: 3, departmentIds: ['90071992547409999'] },
+        { dataScopeType: 2, viewType: 3, departmentIds: ['90071992547409999'] },
       ],
+      dataScopeItemList: [],
     });
   });
 
-  it('指定部门未选择部门时提示并阻止保存', async () => {
-    roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });
+  it('指定部门仅调整顺序时不发保存请求，切换为本部门或本部门及以下自动清空部门数组', async () => {
+    roleMocks.queryRoleScope.mockResolvedValue({
+      data: [{ dataScopeType: 1, viewType: 3, departmentIds: ['20', '10'] }],
+    });
+    const view = await mount(ref<string | undefined>('600'), [1]);
+
+    // 仅调整部门顺序 -> 无实际差异，保存按钮禁用且不发请求
+    view.deptSelects()[0].props['onUpdate:value'](['10', '20']);
+    await settle();
+    const saveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
+    expect(saveBtn.props.disabled).toBe(true);
+    await saveBtn.props.onClick();
+    expect(roleApi.updateScope).not.toHaveBeenCalled();
+
+    // 切换为本部门 -> 保存自动清空 departmentIds
+    view.groups()[0].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value);
+    await settle();
+    await click(view.root, '保存');
+    expect(roleApi.updateScope).toHaveBeenCalledWith({
+      roleId: '600',
+      beforeDataScopeItemList: [{ dataScopeType: 1, viewType: 3, departmentIds: ['10', '20'] }],
+      dataScopeItemList: [{ dataScopeType: 1, viewType: 1, departmentIds: [] }],
+    });
+  });
+
+  it('未设置不补为 0，指定部门未选择部门时提示并阻止保存', async () => {
+    roleMocks.queryRoleScope.mockResolvedValue({ data: [] });
     const view = await mount();
+    expect(view.groups()[0].props.value).toBeUndefined();
     view.groups()[0].props['onUpdate:value'](DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value);
+    await settle();
     await click(view.root, '保存');
     expect(message.warning).toHaveBeenCalledWith('请为指定部门范围选择部门');
     expect(roleApi.updateScope).not.toHaveBeenCalled();
   });
 
-  it('异步查询失败由 errorReporter 捕获并正常复位加载状态', async () => {
+  it('异步查询失败由 errorReporter 捕获并正常复位加载状态，同时阻止保存', async () => {
     const error = new Error('查询失败');
     roleMocks.queryRoleScope.mockRejectedValueOnce(error);
     const view = await mount();
     expect(errorReporter.captureError).toHaveBeenCalledWith(error);
     expect(all(view.root).find((item) => item.type === 'a-spin')!.props.spinning).toBe(false);
+    const saveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
+    expect(saveBtn.props.disabled).toBe(true);
   });
 
-  it('快速切换角色时忽略先发后至的旧角色范围响应，防止竞态覆盖', async () => {
+  it('快速切换角色先清空旧原值并忽略迟到旧角色响应', async () => {
     roleMocks.queryRoleScope.mockResolvedValueOnce({
       data: [{ dataScopeType: 1, viewType: 10, departmentIds: [] }],
     });
@@ -172,5 +267,88 @@ describe('角色部门数据范围', () => {
 
     expect(view.groups()[0].props.value).toBe(2);
     expect(all(view.root).find((item) => item.type === 'a-spin')!.props.spinning).toBe(false);
+  });
+
+  it('支持连点防重、30038 冲突重载、30039 清理失败刷新与断网结果未知提示', async () => {
+    roleMocks.queryRoleScope.mockResolvedValue({
+      data: [{ dataScopeType: 1, viewType: 0, departmentIds: [] }],
+    });
+    const view = await mount(ref<string | undefined>('600'), [1]);
+
+    // 30038 冲突：重新加载最新范围
+    roleMocks.queryRoleScope.mockResolvedValueOnce({
+      data: [{ dataScopeType: 1, viewType: 2, departmentIds: [] }],
+    });
+    roleMocks.updateScope.mockRejectedValueOnce({ data: { code: 30038 } });
+    view.groups()[0].props['onUpdate:value'](1);
+    await settle();
+    await click(view.root, '保存');
+    expect(message.warning).toHaveBeenCalledWith(expect.stringContaining('重新加载'));
+    expect(view.groups()[0].props.value).toBe(2);
+
+    // 30039 清理失败：上报失败账号并刷新，不重发原 PUT
+    roleMocks.queryRoleScope.mockResolvedValueOnce({
+      data: [{ dataScopeType: 1, viewType: 10, departmentIds: [] }],
+    });
+    roleMocks.updateScope.mockRejectedValueOnce({
+      data: { code: 30039, data: { failedUserIds: ['u9'] } },
+    });
+    view.groups()[0].props['onUpdate:value'](10);
+    await settle();
+    const callsBefore = roleMocks.updateScope.mock.calls.length;
+    await click(view.root, '保存');
+    expect(roleMocks.updateScope).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(sessionMocks.reportSessionCleanupIncomplete).toHaveBeenCalledWith(
+      ['u9'],
+      expect.objectContaining({ mode: 'saved' })
+    );
+
+    // 断网：提示结果未知不自动重发
+    roleMocks.updateScope.mockRejectedValueOnce(new Error('timeout'));
+    view.groups()[0].props['onUpdate:value'](0);
+    await settle();
+    const callsBeforeNet = roleMocks.updateScope.mock.calls.length;
+    await click(view.root, '保存');
+    expect(roleMocks.updateScope).toHaveBeenCalledTimes(callsBeforeNet + 1);
+    expect(message.warning).toHaveBeenCalledWith(
+      expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
+    );
+  });
+
+  it('只读有效范围模式可同时列出仅本人和指定部门', async () => {
+    const effectiveList: ScopeSelectionItem[] = [
+      { dataScopeType: 1, viewType: 0, departmentIds: [] },
+      { dataScopeType: 1, viewType: 3, departmentIds: ['101', '102'] },
+    ];
+    const root = node('root');
+    const app = renderer.createApp(
+      defineComponent({
+        setup() {
+          const defs = buildDefinitions([1]);
+          return () =>
+            h(ScopeSelection, {
+              definitions: defs,
+              modelValue: effectiveList,
+              readonly: true,
+              effectiveMode: true,
+            });
+        },
+      })
+    );
+    for (const name of ['a-row', 'a-col', 'a-tag', 'a-empty', 'a-radio-group', 'a-radio']) {
+      app.component(name, container(name));
+    }
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+
+    const tags = all(root).filter((item) => item.type === 'a-tag').map((item) => content(item).trim());
+    expect(tags).toEqual(['0', '3']);
+    const deptSelect = all(root).find((item) => item.type === 'department-tree-select');
+    expect(deptSelect?.props).toMatchObject({
+      source: 'options',
+      disabled: true,
+      value: ['101', '102'],
+    });
   });
 });

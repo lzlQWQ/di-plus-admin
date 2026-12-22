@@ -20,6 +20,8 @@
   import { useRouter } from 'vue-router';
   import { loginApi } from '/@/api/system/login-api';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { clearDynamicRoutes } from '/@/router';
   import { useUserStore } from '/@/store/modules/system/user';
   import { ACCOUNT_MENU } from '/@/views/system/account/account-menu';
   import HeaderResetPassword from './header-reset-password-modal/index.vue';
@@ -32,14 +34,17 @@
   const realName = computed(() => useUserStore().realName);
 
   async function onLogout() {
-    const token = useUserStore().getToken;
+    const snapshot = captureSession();
     try {
-      await loginApi.logout();
+      await loginApi.logout({ sessionSnapshot: snapshot });
     } catch (e) {
-      errorReporter.captureError(e);
+      if (!isStaleSessionError(e)) {
+        errorReporter.captureError(e);
+      }
     } finally {
-      if (useUserStore().getToken === token) {
-        useUserStore().logout();
+      if (isCurrentSession(snapshot)) {
+        useUserStore().logout(snapshot);
+        clearDynamicRoutes();
         router.replace('/login');
       }
     }

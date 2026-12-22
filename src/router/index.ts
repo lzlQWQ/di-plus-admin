@@ -1,14 +1,16 @@
 /* * 路由 * * @author lzl * @date 2026-08-19 */ import nProgress from 'nprogress';
 import 'nprogress/nprogress.css';
 import { nextTick } from 'vue';
-import { createRouter, createWebHashHistory } from 'vue-router';
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 import { routerArray } from './routers';
 import { PAGE_PATH_404, PAGE_PATH_LOGIN, HOME_PAGE_PATH } from '/@/constants/common-const';
+import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
 import AdminLayout from '../layout/index.vue';
 import { useUserStore } from '/@/store/modules/system/user';
 import { localRead } from '/@/utils/local-util';
 import _ from 'lodash';
 import LocalStorageKeyConst from '/@/constants/local-storage-key-const';
+import { getCurrentLoginStamp } from '/@/lib/session-response';
 import { toId, type Id } from '/@/types/id';
 import type { MenuVoInput } from '/@/types/user';
 export const router = createRouter({
@@ -24,10 +26,15 @@ async (to, from, next) => {
   if (to.path === PAGE_PATH_404) {
     next();
     return;
-  } // 验证登录
-  const token = localRead(LocalStorageKeyConst.USER_TOKEN);
-  if (!token) {
-    useUserStore().logout();
+  } // 验证本标签绑定会话与共享存储一致性
+  const sharedToken = localRead(LocalStorageKeyConst.USER_TOKEN);
+  const sharedStamp = getCurrentLoginStamp();
+  const userStore = useUserStore();
+  if (!sharedToken || !userStore.hasBoundSession(sharedToken, sharedStamp)) {
+    clearDynamicRoutes();
+    if (userStore.getToken) {
+      userStore.clearLocalSession();
+    }
     if (to.path === PAGE_PATH_LOGIN) {
       next();
     } else {
@@ -66,49 +73,80 @@ router.afterEach(() => {
 }); // ----------------------- 构建router对象 -----------------------
 const routerMap = new Map<Id, any>();
 let removeDynamicRoutes: (() => void) | undefined;
-export function buildRoutes(menuRouterList?: MenuVoInput[]) {
+
+export function clearDynamicRoutes() {
   removeDynamicRoutes?.();
+  removeDynamicRoutes = undefined;
   routerMap.clear();
-  const menuList = menuRouterList ? menuRouterList : useUserStore().getMenuRouterList || [];
-  /**   * 1、构建整个路由信息   * 2、添加到路由里   */ const routerList = []; // 获取所有vue组件引用地址 用于构建路由
-  const modules = import.meta.glob('../views/**/**.vue'); // 获取所有vue组件 用于注入name属性 name属性用于keep-alive
-  //1、构建整个路由信息
-  for (const e of menuList) {
-    if (!e.id) {
+}
+
+export function buildRoutes(menuRouterList?: MenuVoInput[]) {
+  clearDynamicRoutes();
+  const rawMenuList = menuRouterList ? menuRouterList : useUserStore().getMenuRouterList || [];
+  const seenIds = new Set<Id>();
+  const routerList: RouteRecordRaw[] = [];
+  const modules = import.meta.glob('../views/**/**.vue');
+
+  for (const e of rawMenuList) {
+    if (!e || !e.id || seenIds.has(e.id)) {
       continue;
     }
-    if (!e.path || e.disabledFlag) {
+    if (Number(e.menuType) !== MENU_TYPE_ENUM.MENU.value) {
       continue;
     }
-    if (e.deletedFlag && e.deletedFlag === true) {
+    if (!e.path || e.disabledFlag || e.deletedFlag === true) {
       continue;
     }
+    seenIds.add(e.id);
     const menuId = e.id;
-const route = {
-      path: e.path.startsWith('/') ? e.path : `/${e.path}`, // 使用【id】作为name唯一标识
+    const componentPath = e.component && e.component.startsWith('/') ? e.component : '/' + e.component;
+    const relativePath = `../views${componentPath}`;
+    const route: RouteRecordRaw = {
+      path: e.path.startsWith('/') ? e.path : `/${e.path}`,
       name: menuId,
       meta: {
-        // 数据库菜单(页面)id
-        id: menuId, // 组件名称
-        componentName: menuId, // 菜单展示
-        title: e.menuName, // 菜单图标展示
-        icon: e.icon, // 是否在菜单隐藏
-        hideInMenu: !e.visibleFlag, // 页面是否keep-alive缓存
-        keepAlive: e.cacheFlag, // 是否为外链
-        frameFlag: e.frameFlag, // 外链地址
-        frameUrl: e.frameUrl, // 是否 rename了组件的名字
+        id: menuId,
+        componentName: menuId,
+        title: e.menuName,
+        icon: e.icon,
+        hideInMenu: !e.visibleFlag,
+        keepAlive: e.cacheFlag,
+        frameFlag: e.frameFlag,
+        frameUrl: e.frameUrl,
         renameComponentFlag: false,
       },
+      component: e.frameFlag ? () => import('../components/framework/iframe/iframe-index.vue') : modules[relativePath],
     };
-    if (e.frameFlag) {
-      route.component = () => import('../components/framework/iframe/iframe-index.vue');
-    } else {
-      const componentPath = e.component && e.component.startsWith('/') ? e.component : '/' + e.component;
-      const relativePath = `../views${componentPath}`; //
-      route.component = modules[relativePath];
-    }
     routerList.push(route);
     routerMap.set(menuId, route);
-  } //2、添加到路由里
-  removeDynamicRoutes = router.addRoute({ path: '/', meta: {}, component: AdminLayout, children: routerList });
+  }
+  if (routerList.length > 0) {
+    removeDynamicRoutes = router.addRoute({ path: '/', meta: {}, component: AdminLayout, children: routerList });
+  }
+}
+
+export function handleCrossTabStorageChange(key: string | null) {
+  if (key !== null && key !== LocalStorageKeyConst.USER_TOKEN && key !== LocalStorageKeyConst.LOGIN_STAMP) {
+    return;
+  }
+  const userStore = useUserStore();
+  if (!userStore.getToken) {
+    return;
+  }
+  const sharedToken = localRead(LocalStorageKeyConst.USER_TOKEN);
+  const sharedStamp = getCurrentLoginStamp();
+  if (userStore.hasBoundSession(sharedToken, sharedStamp)) {
+    return;
+  }
+  clearDynamicRoutes();
+  userStore.clearLocalSession();
+  if (router.currentRoute.value.path !== PAGE_PATH_LOGIN) {
+    void router.replace(PAGE_PATH_LOGIN);
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    handleCrossTabStorageChange(event.key);
+  });
 }

@@ -55,7 +55,7 @@ export interface UserGroupMemberVO {
   nickName?: string | null;
   actualName?: string | null;
   phone?: string | null;
-  status: number;
+  status?: number | null;
   createTime?: string | null;
 }
 

@@ -11,17 +11,22 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { loginApi } from '/@/api/system/login-api';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { Loading } from '/@/components/framework/loading/index';
   /**   * 修改密码弹窗   */ const visible = computed(() => {
     return useUserStore().$state.needUpdatePwdFlag;
   });
   /**   * 刷新   */ async function refresh() {
+    const snapshot = captureSession();
     try {
       Loading.show(); //获取登录用户信息
-      const res = await loginApi.queryInfo(); //更新用户信息到pinia
+      const res = await loginApi.queryInfo({ sessionSnapshot: snapshot }); //更新用户信息到pinia
+      if (!isCurrentSession(snapshot)) return;
       useUserStore().setUserLoginInfo(res.data);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (!isStaleSessionError(e)) {
+        errorReporter.captureError(e);
+      }
     } finally {
       Loading.hide();
     }

@@ -7,52 +7,107 @@
 <template>
   <a-drawer :title="form.id ? '编辑' : '添加'" :width="600" :open="visible" :mask-closable="false" :destroy-on-close="true" @close="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
-      <a-form-item label="姓名" name="realName">
-        <a-input v-model:value.trim="form.realName" placeholder="请输入姓名" />
+      <a-form-item v-if="canView('realName')" label="姓名" name="realName">
+        <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName')" placeholder="请输入姓名" />
+        <p v-if="isReadonly('realName')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="手机号" name="phone">
-        <a-input v-model:value.trim="form.phone" placeholder="请输入手机号" />
+
+      <a-form-item v-if="canView('phone')" label="手机号" name="phone">
+        <a-input v-model:value.trim="form.phone" :disabled="isReadonly('phone')" placeholder="请输入手机号" />
+        <p v-if="isReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="所属部门" name="departmentId">
-        <DepartmentTreeSelect v-model:value="form.departmentId" placeholder="请选择所属部门" />
+
+      <a-form-item v-if="canView('departmentId')" label="所属部门" name="departmentId">
+        <DepartmentTreeSelect
+          v-if="canEdit('departmentId')"
+          v-model:value="form.departmentId"
+          source="options"
+          placeholder="请选择所属部门"
+        />
+        <a-input v-else :value="readonlyDisplay.departmentName" disabled placeholder="无" />
+        <p v-if="isReadonly('departmentId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="登录名" name="username">
-        <a-input v-model:value.trim="form.username" placeholder="请输入登录名" />
-        <p class="hint">初始密码默认为：随机</p>
+
+      <a-form-item v-if="canView('username')" label="登录名" name="username">
+        <a-input v-model:value.trim="form.username" :disabled="isReadonly('username')" placeholder="请输入登录名" />
+        <p v-if="!form.id" class="hint">初始密码默认为：随机</p>
+        <p v-if="isReadonly('username')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="邮箱" name="email">
-        <a-input v-model:value.trim="form.email" placeholder="请输入邮箱（选填）" />
+
+      <a-form-item v-if="canView('email')" label="邮箱" name="email">
+        <a-input v-model:value.trim="form.email" :disabled="isReadonly('email')" placeholder="请输入邮箱（选填）" />
+        <p v-if="isReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="性别" name="gender">
-        <EnumSelect style="width: 100%" v-model:value="form.gender" placeholder="请选择性别" enum-name="GENDER_ENUM" />
+
+      <a-form-item v-if="canView('gender')" label="性别" name="gender">
+        <EnumSelect
+          style="width: 100%"
+          v-model:value="form.gender"
+          :disabled="isReadonly('gender')"
+          placeholder="请选择性别"
+          enum-name="GENDER_ENUM"
+        />
+        <p v-if="isReadonly('gender')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="状态" name="disabledFlag">
-        <a-select v-model:value="form.disabledFlag" placeholder="请选择状态">
+
+      <a-form-item v-if="canView('disabledFlag')" label="状态" name="disabledFlag">
+        <a-select v-model:value="form.disabledFlag" :disabled="isReadonly('disabledFlag')" placeholder="请选择状态">
           <a-select-option :value="false">启用</a-select-option>
           <a-select-option :value="true">禁用</a-select-option>
         </a-select>
+        <p v-if="isReadonly('disabledFlag')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="职务" name="positionId">
-        <PositionSelect v-model:value="form.positionId" placeholder="请选择职务" />
+
+      <a-form-item v-if="canView('positionId')" label="职务" name="positionId">
+        <PositionSelect v-if="canEdit('positionId')" v-model:value="form.positionId" placeholder="请选择职务" />
+        <a-input v-else :value="readonlyDisplay.positionName" disabled placeholder="无" />
+        <p v-if="isReadonly('positionId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="角色" name="roleIdList">
-        <a-select mode="multiple" v-model:value="form.roleIdList" option-filter-prop="title" placeholder="请选择角色">
+
+      <a-form-item v-if="canView('roleIdList')" label="角色" name="roleIdList">
+        <a-select
+          v-if="canEdit('roleIdList')"
+          mode="multiple"
+          v-model:value="form.roleIdList"
+          option-filter-prop="title"
+          allow-clear
+          placeholder="请选择角色"
+        >
           <a-select-option v-for="item in roleList" :key="item.id" :value="item.id" :title="item.roleName">
             {{ item.roleName }}
           </a-select-option>
         </a-select>
+        <a-input v-else :value="readonlyDisplay.roleNames.join('，')" disabled placeholder="无" />
+        <p v-if="isReadonly('roleIdList')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
-      <a-form-item label="备注" name="remark">
-        <a-textarea v-model:value="form.remark" :maxlength="200" :rows="3" placeholder="请输入备注（选填）" />
+
+      <a-form-item v-if="canView('remark')" label="备注" name="remark">
+        <a-textarea v-model:value="form.remark" :disabled="isReadonly('remark')" :maxlength="200" :rows="3" placeholder="请输入备注（选填）" />
+        <p v-if="isReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
     </a-form>
+
     <template #footer>
       <a-space>
         <a-button @click="onClose">取消</a-button>
-        <a-button v-if="userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add')" type="primary" @click="onSubmit(false)">
+        <a-button
+          v-if="userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add')"
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="onSubmit(false)"
+        >
           保存
         </a-button>
-        <a-button v-if="!form.id && userStore.hasPermission('system:user:add')" type="primary" @click="onSubmit(true)"> 保存并继续添加 </a-button>
+        <a-button
+          v-if="!form.id && userStore.hasPermission('system:user:add')"
+          type="primary"
+          :loading="submitting"
+          :disabled="submitting"
+          @click="onSubmit(true)"
+        >
+          保存并继续添加
+        </a-button>
       </a-space>
     </template>
   </a-drawer>
@@ -60,15 +115,21 @@
 
 <script setup lang="ts">
   import { message, type FormInstance } from 'ant-design-vue';
-  import { nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import { roleApi } from '/@/api/system/role-api';
-  import { userApi, type UserVO } from '/@/api/system/user-api';
+  import { userApi, type UserCreateDTO, type UserUpdateDTO, type UserVO } from '/@/api/system/user-api';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { Loading } from '/@/components/framework/loading';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import PositionSelect from '/@/components/system/position-select/index.vue';
-  import { GENDER_ENUM } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
+  import {
+    captureSession,
+    isCurrentSession,
+    readSaveFailure,
+    reportSessionCleanupIncomplete,
+    type SessionSnapshot,
+  } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import { normalizePhone, phoneRule } from '/@/utils/identity-validation';
@@ -83,8 +144,8 @@
     id: Id | undefined;
     departmentId: Id | undefined;
     realName: string | undefined;
-    disabledFlag: boolean;
-    gender: number;
+    disabledFlag: boolean | undefined;
+    gender: number | undefined;
     username: string | undefined;
     phone: string | undefined;
     roleIdList: Id[];
@@ -93,6 +154,35 @@
     remark: string | undefined;
   }
 
+  interface InitialUserValues {
+    departmentId: Id | undefined;
+    realName: string | undefined;
+    disabledFlag: boolean | undefined;
+    gender: number | undefined;
+    username: string | undefined;
+    phone: string | undefined;
+    roleIdList: Id[];
+    positionId: Id | null;
+    email: string | null;
+    remark: string | null;
+  }
+
+  interface ReadonlyDisplayState {
+    departmentName: string;
+    positionName: string;
+    roleNames: string[];
+  }
+
+  const SYSTEM_USER_RESOURCE = 'systemUser';
+  const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const REQUIRED_CREATE_FIELDS = [
+    { fieldCode: 'realName', label: '姓名' },
+    { fieldCode: 'phone', label: '手机号' },
+    { fieldCode: 'departmentId', label: '所属部门' },
+    { fieldCode: 'username', label: '登录账号' },
+    { fieldCode: 'disabledFlag', label: '状态' },
+  ] as const;
+
   const emit = defineEmits<{
     refresh: [];
     'show-account': [accountName: string | undefined, password: string];
@@ -100,58 +190,220 @@
 
   const userStore = useUserStore();
   const visible = ref(false);
+  const submitting = ref(false);
   const roleList = ref<RoleOptionItem[]>([]);
   const formRef = ref<FormInstance>();
+  let roleLoadSeq = 0;
 
-  const createDefaults = (): UserFormState => ({
-    id: undefined,
-    departmentId: undefined,
-    realName: undefined,
-    disabledFlag: false,
-    gender: GENDER_ENUM.MAN.value,
-    username: undefined,
-    phone: undefined,
-    roleIdList: [],
-    positionId: undefined,
-    email: undefined,
-    remark: undefined,
+  function canView(fieldCode: string): boolean {
+    return Boolean(userStore.permissionsReady) && userStore.canViewField(SYSTEM_USER_RESOURCE, fieldCode);
+  }
+
+  function canEdit(fieldCode: string): boolean {
+    return Boolean(userStore.permissionsReady) && userStore.canEditField(SYSTEM_USER_RESOURCE, fieldCode);
+  }
+
+  function isReadonly(fieldCode: string): boolean {
+    return canView(fieldCode) && !canEdit(fieldCode);
+  }
+
+  function normalizeText(value?: string | null): string | undefined {
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+  }
+
+  function normalizeNullableText(value?: string | null): string | null {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+
+  function normalizeNullableId(value?: Id | null): Id | null {
+    return value !== undefined && value !== null && value !== '' ? value : null;
+  }
+
+  function normalizeUniqueIds(ids?: Id[] | null): Id[] {
+    if (!Array.isArray(ids)) return [];
+    const seen = new Set<Id>();
+    const result: Id[] = [];
+    for (const id of ids) {
+      if (id !== undefined && id !== null && id !== '' && !seen.has(id)) {
+        seen.add(id);
+        result.push(id);
+      }
+    }
+    return result;
+  }
+
+  function sameIdSet(left: Id[], right: Id[]): boolean {
+    if (left.length !== right.length) return false;
+    const rightSet = new Set(right);
+    return left.every((id) => rightSet.has(id));
+  }
+
+  function createDefaults(isCreateMode = true): UserFormState {
+    return {
+      id: undefined,
+      departmentId: undefined,
+      realName: undefined,
+      disabledFlag: isCreateMode && canEdit('disabledFlag') ? false : undefined,
+      gender: undefined,
+      username: undefined,
+      phone: undefined,
+      roleIdList: [],
+      positionId: undefined,
+      email: undefined,
+      remark: undefined,
+    };
+  }
+
+  function createEmptyInitialValues(): InitialUserValues {
+    return {
+      departmentId: undefined,
+      realName: undefined,
+      disabledFlag: undefined,
+      gender: undefined,
+      username: undefined,
+      phone: undefined,
+      roleIdList: [],
+      positionId: null,
+      email: null,
+      remark: null,
+    };
+  }
+
+  function createEmptyReadonlyDisplay(): ReadonlyDisplayState {
+    return {
+      departmentName: '',
+      positionName: '',
+      roleNames: [],
+    };
+  }
+
+  const form = reactive<UserFormState>(createDefaults(true));
+  const initialValues = ref<InitialUserValues>(createEmptyInitialValues());
+  const readonlyDisplay = ref<ReadonlyDisplayState>(createEmptyReadonlyDisplay());
+
+  const rules = computed(() => {
+    const activeRules: Record<string, Array<Record<string, unknown>>> = {};
+    if (canEdit('realName')) {
+      activeRules.realName = [
+        { required: true, whitespace: true, message: '姓名不能为空' },
+        { max: 30, message: '姓名不能大于30个字符', trigger: 'blur' },
+      ];
+    }
+    if (canEdit('phone')) {
+      activeRules.phone = [phoneRule()];
+    }
+    if (canEdit('departmentId')) {
+      activeRules.departmentId = [{ required: true, message: '请选择所属部门' }];
+    }
+    if (canEdit('username')) {
+      activeRules.username = [
+        { required: true, whitespace: true, message: '登录账号不能为空' },
+        { max: 30, message: '登录账号不能大于30个字符', trigger: 'blur' },
+      ];
+    }
+    if (canEdit('disabledFlag')) {
+      activeRules.disabledFlag = [
+        {
+          required: true,
+          validator: (_rule: unknown, value: unknown) =>
+            typeof value === 'boolean' ? Promise.resolve() : Promise.reject(new Error('状态不能为空')),
+        },
+      ];
+    }
+    if (canEdit('gender')) {
+      activeRules.gender = [
+        {
+          validator: (_rule: unknown, value: unknown) => {
+            if (form.id && initialValues.value.gender !== undefined && (value === undefined || value === null)) {
+              return Promise.reject(new Error('性别不能为空'));
+            }
+            return Promise.resolve();
+          },
+        },
+      ];
+    }
+    if (canEdit('email')) {
+      activeRules.email = [
+        {
+          trigger: 'blur',
+          validator: (_rule: unknown, value?: string | null) => {
+            const trimmed = typeof value === 'string' ? value.trim() : '';
+            if (!trimmed || EMAIL_PATTERN.test(trimmed)) return Promise.resolve();
+            return Promise.reject(new Error('邮箱格式不正确'));
+          },
+        },
+      ];
+    }
+    if (canEdit('remark')) {
+      activeRules.remark = [{ max: 200, message: '备注不能大于200个字符', trigger: 'blur' }];
+    }
+    return activeRules;
   });
 
-  const form = reactive<UserFormState>(createDefaults());
-
-  const rules = {
-    realName: [
-      { required: true, whitespace: true, message: '姓名不能为空' },
-      { max: 30, message: '姓名不能大于30个字符', trigger: 'blur' },
-    ],
-    phone: [phoneRule()],
-    departmentId: [{ required: true, message: '请选择所属部门' }],
-    username: [
-      { required: true, whitespace: true, message: '登录账号不能为空' },
-      { max: 30, message: '登录账号不能大于30个字符', trigger: 'blur' },
-    ],
-    gender: [{ required: true, message: '性别不能为空' }],
-    disabledFlag: [{ required: true, message: '状态不能为空' }],
-    email: [{ type: 'email', message: '邮箱格式不正确', trigger: 'blur' }],
-  };
+  function getMissingCreateFields(): string[] {
+    return REQUIRED_CREATE_FIELDS.filter((item) => !canEdit(item.fieldCode)).map((item) => item.label);
+  }
 
   function applyRowToForm(rowData?: UserVO) {
-    const defaults = createDefaults();
-    Object.assign(form, defaults);
+    const isCreate = !rowData;
+    Object.assign(form, createDefaults(isCreate));
+    initialValues.value = createEmptyInitialValues();
+    readonlyDisplay.value = createEmptyReadonlyDisplay();
     if (!rowData) {
       return;
     }
+
     form.id = rowData.id ?? undefined;
-    form.departmentId = rowData.departmentId ?? undefined;
-    form.realName = rowData.realName ?? undefined;
-    form.disabledFlag = rowData.disabledFlag !== undefined ? Boolean(rowData.disabledFlag) : defaults.disabledFlag;
-    form.gender = rowData.gender ?? defaults.gender;
-    form.username = rowData.username ?? undefined;
-    form.phone = rowData.phone ?? undefined;
-    form.roleIdList = Array.isArray(rowData.roleIdList) ? [...rowData.roleIdList] : [];
-    form.positionId = rowData.positionId ?? undefined;
-    form.email = rowData.email ?? undefined;
-    form.remark = rowData.remark ?? undefined;
+    if (canView('departmentId')) {
+      form.departmentId = rowData.departmentId ?? undefined;
+      initialValues.value.departmentId = rowData.departmentId ?? undefined;
+      readonlyDisplay.value.departmentName = rowData.departmentName || '';
+    }
+    if (canView('realName')) {
+      form.realName = rowData.realName ?? undefined;
+      initialValues.value.realName = normalizeText(rowData.realName);
+    }
+    if (canView('disabledFlag')) {
+      const value = typeof rowData.disabledFlag === 'boolean' ? rowData.disabledFlag : undefined;
+      form.disabledFlag = value;
+      initialValues.value.disabledFlag = value;
+    }
+    if (canView('gender')) {
+      const value = typeof rowData.gender === 'number' ? rowData.gender : undefined;
+      form.gender = value;
+      initialValues.value.gender = value;
+    }
+    if (canView('username')) {
+      form.username = rowData.username ?? undefined;
+      initialValues.value.username = normalizeText(rowData.username);
+    }
+    if (canView('phone')) {
+      form.phone = rowData.phone ?? undefined;
+      initialValues.value.phone = normalizePhone(rowData.phone);
+    }
+    if (canView('roleIdList')) {
+      const roleIds = normalizeUniqueIds(rowData.roleIdList);
+      form.roleIdList = [...roleIds];
+      initialValues.value.roleIdList = [...roleIds];
+      readonlyDisplay.value.roleNames = Array.isArray(rowData.roleNameList) ? [...rowData.roleNameList] : [];
+    }
+    if (canView('positionId')) {
+      form.positionId = rowData.positionId ?? undefined;
+      initialValues.value.positionId = normalizeNullableId(rowData.positionId);
+      readonlyDisplay.value.positionName = rowData.positionName || '';
+    }
+    if (canView('email')) {
+      form.email = rowData.email ?? undefined;
+      initialValues.value.email = normalizeNullableText(rowData.email);
+    }
+    if (canView('remark')) {
+      form.remark = rowData.remark ?? undefined;
+      initialValues.value.remark = normalizeNullableText(rowData.remark);
+    }
   }
 
   function reset() {
@@ -160,69 +412,205 @@
   }
 
   function onClose() {
+    roleLoadSeq += 1;
     reset();
     visible.value = false;
   }
 
   async function queryAllRole() {
-    if (!userStore.hasPermission('system:role:query')) return;
+    const requiredPermission = form.id ? 'system:user:update' : 'system:user:add';
+    if (!canEdit('roleIdList') || !userStore.hasPermission(requiredPermission)) return;
+    const seq = ++roleLoadSeq;
+    const snapshot = captureSession(userStore.getToken);
     try {
       const res = await roleApi.queryAll();
+      if (seq !== roleLoadSeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       roleList.value = res.data || [];
     } catch (error) {
+      if (seq !== roleLoadSeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       errorReporter.captureError(error);
     }
   }
 
   async function showDrawer(rowData?: UserVO) {
+    if (rowData) {
+      if (!userStore.hasPermission('system:user:update')) return;
+    } else {
+      if (!userStore.hasPermission('system:user:add')) return;
+      const missingFields = getMissingCreateFields();
+      if (missingFields.length > 0) {
+        message.warning(`缺少新增员工必填字段的修改权限：${missingFields.join('、')}`);
+        return;
+      }
+    }
     applyRowToForm(rowData);
     visible.value = true;
     void nextTick(() => {
       formRef.value?.clearValidate();
-      void queryAllRole();
+      if (canEdit('roleIdList')) {
+        void queryAllRole();
+      }
     });
   }
 
-  function buildPayload() {
-    const normalizedEmail = form.email?.trim() ? form.email.trim() : undefined;
-    const normalizedRemark = form.remark?.trim() ? form.remark.trim() : undefined;
-    const basePayload = {
-      departmentId: form.departmentId,
-      realName: form.realName,
+  function buildCreatePayload(): UserCreateDTO {
+    const payload: UserCreateDTO = {
+      departmentId: form.departmentId!,
+      realName: normalizeText(form.realName)!,
+      username: normalizeText(form.username)!,
+      phone: normalizePhone(form.phone)!,
       disabledFlag: Boolean(form.disabledFlag),
-      gender: form.gender,
-      username: form.username,
-      phone: form.phone,
-      roleIdList: [...form.roleIdList],
-      positionId: form.positionId,
-      email: normalizedEmail,
-      remark: normalizedRemark,
     };
-    return form.id ? { ...basePayload, id: form.id } : basePayload;
+    if (canEdit('gender') && typeof form.gender === 'number') {
+      payload.gender = form.gender;
+    }
+    if (canEdit('email')) {
+      const email = normalizeNullableText(form.email);
+      if (email !== null) payload.email = email;
+    }
+    if (canEdit('positionId')) {
+      const positionId = normalizeNullableId(form.positionId);
+      if (positionId !== null) payload.positionId = positionId;
+    }
+    if (canEdit('roleIdList')) {
+      const roleIds = normalizeUniqueIds(form.roleIdList);
+      if (roleIds.length > 0) payload.roleIdList = roleIds;
+    }
+    if (canEdit('remark')) {
+      const remark = normalizeNullableText(form.remark);
+      if (remark !== null) payload.remark = remark;
+    }
+    return payload;
+  }
+
+  function buildUpdatePayload(): UserUpdateDTO {
+    const payload: UserUpdateDTO = {
+      id: form.id!,
+    };
+    if (canEdit('realName')) {
+      const next = normalizeText(form.realName);
+      if (next !== undefined && next !== initialValues.value.realName) {
+        payload.realName = next;
+      }
+    }
+    if (canEdit('phone')) {
+      const next = normalizePhone(form.phone);
+      if (next !== undefined && next !== initialValues.value.phone) {
+        payload.phone = next;
+      }
+    }
+    if (canEdit('departmentId')) {
+      if (form.departmentId !== undefined && form.departmentId !== initialValues.value.departmentId) {
+        payload.departmentId = form.departmentId;
+      }
+    }
+    if (canEdit('username')) {
+      const next = normalizeText(form.username);
+      if (next !== undefined && next !== initialValues.value.username) {
+        payload.username = next;
+      }
+    }
+    if (canEdit('disabledFlag')) {
+      if (typeof form.disabledFlag === 'boolean' && form.disabledFlag !== initialValues.value.disabledFlag) {
+        payload.disabledFlag = form.disabledFlag;
+      }
+    }
+    if (canEdit('gender')) {
+      if (typeof form.gender === 'number' && form.gender !== initialValues.value.gender) {
+        payload.gender = form.gender;
+      }
+    }
+    if (canEdit('email')) {
+      const next = normalizeNullableText(form.email);
+      if (next !== initialValues.value.email) {
+        payload.email = next;
+      }
+    }
+    if (canEdit('positionId')) {
+      const next = normalizeNullableId(form.positionId);
+      if (next !== initialValues.value.positionId) {
+        payload.positionId = next;
+      }
+    }
+    if (canEdit('roleIdList')) {
+      const next = normalizeUniqueIds(form.roleIdList);
+      if (!sameIdSet(next, initialValues.value.roleIdList)) {
+        payload.roleIdList = next;
+      }
+    }
+    if (canEdit('remark')) {
+      const next = normalizeNullableText(form.remark);
+      if (next !== initialValues.value.remark) {
+        payload.remark = next;
+      }
+    }
+    return payload;
   }
 
   async function onSubmit(keepAdding: boolean) {
-    if (!userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add')) return;
-    form.phone = normalizePhone(form.phone || '');
-    try {
-      await formRef.value?.validate();
-    } catch {
-      message.error('参数验证错误，请仔细填写表单数据!');
-      return;
+    if (submitting.value) return;
+    const isEdit = Boolean(form.id);
+    const requiredPermission = isEdit ? 'system:user:update' : 'system:user:add';
+    if (!userStore.hasPermission(requiredPermission)) return;
+    if (!isEdit) {
+      const missingFields = getMissingCreateFields();
+      if (missingFields.length > 0) {
+        message.warning(`缺少新增员工必填字段的修改权限：${missingFields.join('、')}`);
+        return;
+      }
     }
-    Loading.show();
-    if (form.id) {
-      await updateUser(keepAdding);
-    } else {
-      await addUser(keepAdding);
+
+    const snapshot = captureSession(userStore.getToken);
+    submitting.value = true;
+    let loadingShown = false;
+    try {
+      if (canEdit('phone')) {
+        form.phone = normalizePhone(form.phone || '');
+      }
+      try {
+        await formRef.value?.validate();
+      } catch {
+        if (isCurrentSession(snapshot, userStore.getToken)) {
+          message.error('参数验证错误，请仔细填写表单数据!');
+        }
+        return;
+      }
+      if (!isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission(requiredPermission)) {
+        return;
+      }
+      if (isEdit) {
+        const updatePayload = buildUpdatePayload();
+        if (Object.keys(updatePayload).length <= 1) {
+          message.info('未修改任何内容');
+          return;
+        }
+        Loading.show();
+        loadingShown = true;
+        await updateUser(updatePayload, snapshot, keepAdding);
+      } else {
+        const missingFields = getMissingCreateFields();
+        if (missingFields.length > 0) {
+          message.warning(`缺少新增员工必填字段的修改权限：${missingFields.join('、')}`);
+          return;
+        }
+        Loading.show();
+        loadingShown = true;
+        await addUser(buildCreatePayload(), snapshot, keepAdding);
+      }
+    } finally {
+      submitting.value = false;
+      if (loadingShown) {
+        Loading.hide();
+      }
     }
   }
 
-  async function addUser(keepAdding: boolean) {
+  async function addUser(payload: UserCreateDTO, snapshot: SessionSnapshot, keepAdding: boolean) {
     try {
-      const { data } = await userApi.create(buildPayload());
+      const { data } = await userApi.create(payload);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('添加成功');
-      emit('show-account', form.username, data);
+      emit('show-account', canView('username') ? payload.username : undefined, data);
       if (keepAdding) {
         reset();
       } else {
@@ -230,15 +618,35 @@
       }
       emit('refresh');
     } catch (error) {
-      errorReporter.captureError(error);
-    } finally {
-      Loading.hide();
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: '员工已创建，但部分会话注销或缓存清理未完成，本次生成的初始密码无法取回；请先完成清理，仍需交付密码时请由有权人员另行重置',
+          passwordUnavailable: true,
+          mode: 'saved',
+        });
+        onClose();
+        emit('refresh');
+      } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
+        errorReporter.captureError(error);
+        onClose();
+        emit('refresh');
+      } else if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        errorReporter.captureError(error);
+        onClose();
+        emit('refresh');
+      } else {
+        errorReporter.captureError(error);
+      }
     }
   }
 
-  async function updateUser(keepAdding: boolean) {
+  async function updateUser(payload: UserUpdateDTO, snapshot: SessionSnapshot, keepAdding: boolean) {
     try {
-      await userApi.update(buildPayload());
+      await userApi.update(payload);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('更新成功');
       if (keepAdding) {
         reset();
@@ -247,17 +655,43 @@
       }
       emit('refresh');
     } catch (error) {
-      errorReporter.captureError(error);
-    } finally {
-      Loading.hide();
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: '员工资料已保存，但部分会话注销或缓存清理未完成',
+          mode: 'saved',
+        });
+        onClose();
+        emit('refresh');
+      } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
+        errorReporter.captureError(error);
+        onClose();
+        emit('refresh');
+      } else if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        errorReporter.captureError(error);
+        onClose();
+        emit('refresh');
+      } else {
+        errorReporter.captureError(error);
+      }
     }
   }
 
-  defineExpose({ showDrawer });
+  defineExpose({ showDrawer, onClose });
 </script>
+
 <style scoped lang="less">
   .hint {
     margin-top: 5px;
     color: #bfbfbf;
+  }
+
+  .field-readonly-tip {
+    margin: 4px 0 0;
+    color: #ff4d4f;
+    font-size: 12px;
+    line-height: 1.4;
   }
 </style>

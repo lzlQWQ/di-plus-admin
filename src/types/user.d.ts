@@ -21,7 +21,14 @@ export interface MenuVo {
 
 export type MenuVoInput = MenuVo;
 
-export interface LoginResultVo {
+export interface FieldPermission {
+  resourceCode: string;
+  fieldCode: string;
+  canView: boolean;
+  canEdit: boolean;
+}
+
+export interface LoginResultInput {
   token: string;
   departmentId?: Id;
   departmentName?: string;
@@ -37,10 +44,13 @@ export interface LoginResultVo {
   lastLoginUserAgent: string;
   lastLoginTime: string;
   menuList: MenuVo[];
+  fieldPermissions?: FieldPermission[];
   [key: string]: unknown;
 }
 
-export type LoginResultInput = LoginResultVo;
+export interface LoginResultVo extends LoginResultInput {
+  fieldPermissions: FieldPermission[];
+}
 
 export interface UserTagNav {
   menuName: string;

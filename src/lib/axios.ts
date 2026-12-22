@@ -1,24 +1,99 @@
 import { message, Modal } from 'ant-design-vue';
-import axios from 'axios';
+import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { h } from 'vue';
 import { localRead } from '/@/utils/local-util';
 import { useUserStore } from '/@/store/modules/system/user';
 import { store } from '/@/store';
 import { decryptData, encryptData } from './encrypt';
-import { captureSession, createSessionResponseHandler, isCurrentSession, type SessionSnapshot } from './session-response';
+import {
+  createSessionResponseHandler,
+  createStaleSessionError,
+  getBoundTabSession,
+  getCurrentLoginStamp,
+  getSessionGeneration,
+  isStaleSessionError,
+  reportSessionCleanupIncomplete,
+  type SessionSnapshot,
+} from './session-response';
 import { DATA_TYPE_ENUM } from '../constants/common-const';
 import LocalStorageKeyConst from '/@/constants/local-storage-key-const';
 
 const TOKEN_HEADER = 'Authorization';
-const currentToken = () => localRead(LocalStorageKeyConst.USER_TOKEN) || '';
+const currentSharedToken = () => localRead(LocalStorageKeyConst.USER_TOKEN) || '';
 const httpClient = axios.create({ baseURL: import.meta.env.VITE_APP_API_URL });
+
+export type SessionMode = 'authenticated' | 'anonymous' | 'bootstrap';
+export interface SessionRequestConfig extends AxiosRequestConfig {
+  sessionSnapshot?: SessionSnapshot;
+  sessionMode?: SessionMode;
+}
+
 function buildErrorMessageContent(text = '') {
   return h('span', text.split('|#|').map((item, index) => h('span', { key: index, style: { display: 'block' } }, item)));
 }
+
+function getActiveTabBinding(): { token: string; loginStamp: string; active: boolean } {
+  const bound = getBoundTabSession();
+  if (bound.active) {
+    return bound;
+  }
+  const userStore = useUserStore(store) as { getToken?: string; loginStamp?: string };
+  if (typeof userStore?.getToken === 'string' && userStore.getToken) {
+    return {
+      token: userStore.getToken,
+      loginStamp: typeof userStore.loginStamp === 'string' ? userStore.loginStamp : getCurrentLoginStamp(),
+      active: true,
+    };
+  }
+  return { token: '', loginStamp: '', active: false };
+}
+
+function isSnapshotValidForMode(snapshot: SessionSnapshot, mode: SessionMode): boolean {
+  if (snapshot.generation !== getSessionGeneration()) return false;
+  const sharedStamp = getCurrentLoginStamp();
+  if (snapshot.loginStamp !== sharedStamp) return false;
+  if (mode === 'anonymous') {
+    return true;
+  }
+  const sharedToken = currentSharedToken();
+  if (mode === 'bootstrap') {
+    return Boolean(snapshot.token) && snapshot.token === sharedToken;
+  }
+  const binding = getActiveTabBinding();
+  if (!binding.active) {
+    return !snapshot.token && !sharedToken;
+  }
+  return (
+    snapshot.token === binding.token &&
+    snapshot.loginStamp === binding.loginStamp &&
+    snapshot.token === sharedToken
+  );
+}
+
+function isCleanupRetryConfig(config?: SessionRequestConfig): boolean {
+  const method = (config?.method || 'get').toLowerCase();
+  const url = String(config?.url || '');
+  return method === 'delete' && url.endsWith('/admin/user/sessions');
+}
+
+let pendingInvalidateSnapshot: SessionSnapshot | undefined;
+let pendingCleanupRetry = false;
+
 const handleEnvelope = createSessionResponseHandler({
-  currentToken,
+  currentToken: () => {
+    if (pendingInvalidateSnapshot && !getActiveTabBinding().active) {
+      return currentSharedToken();
+    }
+    const binding = getActiveTabBinding();
+    const shared = currentSharedToken();
+    if (!binding.active) return shared;
+    return binding.token === shared ? binding.token : '';
+  },
   invalidate: () => {
-    useUserStore(store).logout();
+    const userStore = useUserStore(store) as {
+      logout: (snapshot?: SessionSnapshot, options?: { preserveCleanupNotice?: boolean }) => void;
+    };
+    userStore.logout(pendingInvalidateSnapshot, { preserveCleanupNotice: true });
     window.location.hash = '#/login';
   },
   notify: (kind, text) => {
@@ -26,55 +101,191 @@ const handleEnvelope = createSessionResponseHandler({
     else if (kind === 'warning') Modal.warning({ title: '安全提醒', content: buildErrorMessageContent(text) });
     else message.error({ key: 'request-error', content: buildErrorMessageContent(text) });
   },
-});
-type SessionConfig = { sessionSnapshot?: SessionSnapshot };
-httpClient.interceptors.request.use(config => {
-  const token = currentToken();
-  (config as typeof config & SessionConfig).sessionSnapshot = captureSession(token);
-  if (token) config.headers[TOKEN_HEADER] = 'Bearer ' + token;
-  else delete config.headers[TOKEN_HEADER];
-  return config;
-});
-httpClient.interceptors.response.use(async response => {
-  const snapshot = (response.config as SessionConfig).sessionSnapshot!;
-  if (!isCurrentSession(snapshot, currentToken())) return Promise.reject(response);
-  const contentType = response.headers['content-type'] || '';
-  if (!contentType.includes('application/json')) return response;
-  const body = response.data instanceof Blob ? JSON.parse(await response.data.text()) : response.data;
-  if (body.dataType === DATA_TYPE_ENUM.ENCRYPT.value) {
-    body.encryptData = body.data;
-    body.data = JSON.parse(decryptData(body.data));
-  }
-  if (!handleEnvelope(body, snapshot)) return Promise.reject({ ...response, data: body });
-  return body;
-}, error => {
-  const snapshot = (error.config as SessionConfig | undefined)?.sessionSnapshot;
-  if (!snapshot || isCurrentSession(snapshot, currentToken())) {
-    const method = (error.config?.method || 'get').toLowerCase();
-    const text = error.message || '';
-    const content = method !== 'get'
-      ? '请求结果未知，请刷新核对后再操作'
-      : text.includes('timeout')
-      ? '网络超时，请重试'
-      : '网络连接失败，请重试';
-    message.error({ key: 'network-error', content });
-  }
-  return Promise.reject(error);
+  onCleanupIncomplete: (failedUserIds, msg) => {
+    reportSessionCleanupIncomplete(failedUserIds, {
+      summary: msg,
+      mode: pendingCleanupRetry ? 'retry' : 'saved',
+    });
+  },
 });
 
-export const request = (config) => httpClient.request(config);
-export const getRequest = (url, params?) => request({ url, method: 'get', params, paramsSerializer: serializeParams });
-export const postRequest = (url, data?) => request({ url, method: 'post', data });
-export const putRequest = (url, data?) => request({ url, method: 'put', data });
-export const deleteRequest = (url, data?, params?) => request({ url, method: 'delete', data, params, paramsSerializer: serializeParams });
-export const postEncryptRequest = (url, data?) => postRequest(url, { encryptData: encryptData(data) });
-export const putEncryptRequest = (url, data?) => putRequest(url, { encryptData: encryptData(data) });
-export const postDownload = (url, data?) => request({ url, method: 'post', data, responseType: 'blob' }).then(handleDownloadData);
-export const getDownload = (url, params?) => request({ url, method: 'get', params, paramsSerializer: serializeParams, responseType: 'blob' }).then(handleDownloadData);
-function handleDownloadData(response) {
+httpClient.interceptors.request.use((rawConfig) => {
+  const config = rawConfig as typeof rawConfig & SessionRequestConfig;
+  const mode: SessionMode = config.sessionMode || 'authenticated';
+  const sharedToken = currentSharedToken();
+  const sharedStamp = getCurrentLoginStamp();
+
+  if (mode === 'anonymous') {
+    const snapshot = config.sessionSnapshot || {
+      token: '',
+      generation: getSessionGeneration(),
+      loginStamp: sharedStamp,
+    };
+    if (!isSnapshotValidForMode(snapshot, 'anonymous')) {
+      return Promise.reject(createStaleSessionError());
+    }
+    config.sessionSnapshot = snapshot;
+    delete config.headers[TOKEN_HEADER];
+    return config;
+  }
+
+  if (mode === 'bootstrap') {
+    const snapshot = config.sessionSnapshot || {
+      token: sharedToken,
+      generation: getSessionGeneration(),
+      loginStamp: sharedStamp,
+    };
+    if (!isSnapshotValidForMode(snapshot, 'bootstrap')) {
+      return Promise.reject(createStaleSessionError());
+    }
+    config.sessionSnapshot = snapshot;
+    config.headers[TOKEN_HEADER] = 'Bearer ' + snapshot.token;
+    return config;
+  }
+
+  const binding = getActiveTabBinding();
+  if (config.sessionSnapshot) {
+    const snapshot = config.sessionSnapshot;
+    if (!isSnapshotValidForMode(snapshot, 'authenticated')) {
+      return Promise.reject(createStaleSessionError());
+    }
+    if (snapshot.token) {
+      config.headers[TOKEN_HEADER] = 'Bearer ' + snapshot.token;
+    } else {
+      delete config.headers[TOKEN_HEADER];
+    }
+    return config;
+  }
+
+  if (binding.active) {
+    const snapshot: SessionSnapshot = {
+      token: binding.token,
+      generation: getSessionGeneration(),
+      loginStamp: binding.loginStamp,
+    };
+    if (!isSnapshotValidForMode(snapshot, 'authenticated')) {
+      return Promise.reject(createStaleSessionError());
+    }
+    config.sessionSnapshot = snapshot;
+    config.headers[TOKEN_HEADER] = 'Bearer ' + snapshot.token;
+    return config;
+  }
+
+  if (sharedToken) {
+    // 本标签未绑定身份或已清理时，禁止借用跨标签共享存储中的新令牌
+    return Promise.reject(createStaleSessionError());
+  }
+
+  config.sessionSnapshot = {
+    token: '',
+    generation: getSessionGeneration(),
+    loginStamp: sharedStamp,
+  };
+  delete config.headers[TOKEN_HEADER];
+  return config;
+});
+
+httpClient.interceptors.response.use(
+  async (response) => {
+    const config = response.config as SessionRequestConfig;
+    const mode: SessionMode = config.sessionMode || 'authenticated';
+    const snapshot = config.sessionSnapshot!;
+    if (!isSnapshotValidForMode(snapshot, mode)) {
+      return Promise.reject(createStaleSessionError());
+    }
+    const contentType = response.headers['content-type'] || '';
+    if (!contentType.includes('application/json')) return response;
+    const body = response.data instanceof Blob ? JSON.parse(await response.data.text()) : response.data;
+    if (!isSnapshotValidForMode(snapshot, mode)) {
+      return Promise.reject(createStaleSessionError());
+    }
+    if (body.dataType === DATA_TYPE_ENUM.ENCRYPT.value) {
+      body.encryptData = body.data;
+      body.data = JSON.parse(decryptData(body.data));
+      if (!isSnapshotValidForMode(snapshot, mode)) {
+        return Promise.reject(createStaleSessionError());
+      }
+    }
+    if (mode === 'anonymous') {
+      if (body.code === 0) {
+        return body;
+      }
+      if (body.code === 30010 || body.code === 30011) {
+        Modal.warning({
+          title: '安全提醒',
+          content: buildErrorMessageContent(body.msg || (body.code === 30010 ? '账号已锁定，请稍后重试' : '登录失败次数提醒')),
+        });
+      } else {
+        message.error({
+          key: 'request-error',
+          content: buildErrorMessageContent(body.msg || '请求失败，请稍后重试'),
+        });
+      }
+      return Promise.reject({ ...response, data: body });
+    }
+    pendingInvalidateSnapshot = snapshot;
+    pendingCleanupRetry = isCleanupRetryConfig(config);
+    try {
+      if (!handleEnvelope(body, snapshot)) {
+        return Promise.reject({ ...response, data: body });
+      }
+    } finally {
+      pendingInvalidateSnapshot = undefined;
+      pendingCleanupRetry = false;
+    }
+    return body;
+  },
+  (error) => {
+    if (isStaleSessionError(error)) {
+      return Promise.reject(error);
+    }
+    const config = error?.config as SessionRequestConfig | undefined;
+    const snapshot = config?.sessionSnapshot;
+    const mode: SessionMode = config?.sessionMode || 'authenticated';
+    if (!snapshot || isSnapshotValidForMode(snapshot, mode)) {
+      const method = (config?.method || 'get').toLowerCase();
+      const text = error?.message || '';
+      const content =
+        method !== 'get'
+          ? '请求结果未知，请刷新核对后再操作'
+          : text.includes('timeout')
+            ? '网络超时，请重试'
+            : '网络连接失败，请重试';
+      message.error({ key: 'network-error', content });
+    }
+    return Promise.reject(error);
+  }
+);
+
+export const request = (config: SessionRequestConfig) => httpClient.request(config);
+export const getRequest = (url: string, params?: unknown, config?: SessionRequestConfig) =>
+  request({ ...config, url, method: 'get', params, paramsSerializer: serializeParams });
+export const postRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>
+  request({ ...config, url, method: 'post', data });
+export const putRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>
+  request({ ...config, url, method: 'put', data });
+export const deleteRequest = (url: string, data?: unknown, params?: unknown, config?: SessionRequestConfig) =>
+  request({ ...config, url, method: 'delete', data, params, paramsSerializer: serializeParams });
+export const postEncryptRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>
+  postRequest(url, { encryptData: encryptData(data) }, config);
+export const putEncryptRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>
+  putRequest(url, { encryptData: encryptData(data) }, config);
+export const postDownload = (url: string, data?: unknown, config?: SessionRequestConfig) =>
+  request({ ...config, url, method: 'post', data, responseType: 'blob' }).then(handleDownloadData);
+export const getDownload = (url: string, params?: unknown, config?: SessionRequestConfig) =>
+  request({ ...config, url, method: 'get', params, paramsSerializer: serializeParams, responseType: 'blob' }).then(handleDownloadData);
+
+function handleDownloadData(response: AxiosResponse) {
+  const config = response?.config as SessionRequestConfig | undefined;
+  const snapshot = config?.sessionSnapshot;
+  const mode: SessionMode = config?.sessionMode || 'authenticated';
+  if (snapshot && !isSnapshotValidForMode(snapshot, mode)) {
+    return Promise.reject(createStaleSessionError());
+  }
   const contentType = response.headers['content-type'];
   const disposition = response.headers['content-disposition'] || '';
-  const filename = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1] || disposition.match(/filename="?([^";]+)/i)?.[1] || '下载文件';
+  const filename =
+    disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1] || disposition.match(/filename="?([^";]+)/i)?.[1] || '下载文件';
   const url = window.URL.createObjectURL(new Blob([response.data], { type: contentType }));
   const link = document.createElement('a');
   link.style.display = 'none';
@@ -85,11 +296,12 @@ function handleDownloadData(response) {
   link.remove();
   window.URL.revokeObjectURL(url);
 }
-function serializeParams(params) {
+
+function serializeParams(params?: Record<string, unknown>) {
   const search = new URLSearchParams();
   Object.entries(params || {}).forEach(([key, value]) => {
     if (value === undefined || value === null) return;
-    if (Array.isArray(value)) value.forEach(item => search.append(key, String(item)));
+    if (Array.isArray(value)) value.forEach((item) => search.append(key, String(item)));
     else search.append(key, String(value));
   });
   return search.toString();

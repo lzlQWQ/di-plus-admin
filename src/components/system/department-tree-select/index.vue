@@ -26,8 +26,9 @@
 
 <script setup lang="ts">
   import { computed, onMounted, ref, watch } from 'vue';
-  import { departmentApi, type DepartmentVO } from '/@/api/system/department-api';
+  import { departmentApi, type DepartmentOptionVO, type DepartmentVO } from '/@/api/system/department-api';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import type { Id } from '/@/types/id';
 
   defineOptions({ name: 'DepartmentTreeSelect' });
@@ -40,6 +41,7 @@
     disabled?: boolean;
     width?: string;
     excludeId?: Id;
+    source?: 'manage' | 'options';
   }
 
   const props = withDefaults(defineProps<DepartmentTreeSelectProps>(), {
@@ -50,6 +52,7 @@
     disabled: false,
     width: '100%',
     excludeId: undefined,
+    source: 'manage',
   });
 
   const emit = defineEmits<{
@@ -57,27 +60,39 @@
     change: [value: Id | Id[] | undefined];
   }>();
 
+  type DepartmentTreeItem = DepartmentVO | DepartmentOptionVO;
+
   const loading = ref(false);
   const loadFailed = ref(false);
-  const treeData = ref<DepartmentVO[]>([]);
+  const treeData = ref<DepartmentTreeItem[]>([]);
   const selectValue = ref<Id | Id[] | undefined>(normalizeValue(props.value));
+  let latestRequestSeq = 0;
 
   watch([() => props.value, () => props.multiple], () => {
     selectValue.value = normalizeValue(props.value);
   });
 
-  interface DepartmentTreeNode extends DepartmentVO {
+  watch(
+    () => props.source,
+    () => {
+      void queryDepartmentTree();
+    }
+  );
+
+  interface DepartmentTreeNode {
+    id: Id;
+    departmentName: string;
     disabled?: boolean;
     children?: DepartmentTreeNode[];
   }
 
-  function markExcludedSubtree(nodes: DepartmentVO[], excludeId?: Id, ancestorExcluded = false): DepartmentTreeNode[] {
+  function markExcludedSubtree(nodes: DepartmentTreeItem[], excludeId?: Id, ancestorExcluded = false): DepartmentTreeNode[] {
     return nodes.map((item) => {
       const isExcluded = ancestorExcluded || (excludeId !== undefined && item.id === excludeId);
       return {
         ...item,
         disabled: isExcluded,
-        children: item.children?.length ? markExcludedSubtree(item.children, excludeId, isExcluded) : undefined,
+        children: item.children?.length ? markExcludedSubtree(item.children, excludeId, isExcluded) : [],
       };
     });
   }
@@ -90,16 +105,26 @@
   });
 
   async function queryDepartmentTree(): Promise<void> {
+    const requestSeq = ++latestRequestSeq;
+    const snapshot = captureSession();
     loading.value = true;
     try {
-      const res = await departmentApi.queryTree();
+      const res = props.source === 'options' ? await departmentApi.queryTreeOptions() : await departmentApi.queryTree();
+      if (requestSeq !== latestRequestSeq || !isCurrentSession(snapshot)) {
+        return;
+      }
       treeData.value = res.data || [];
       loadFailed.value = false;
     } catch (error) {
+      if (requestSeq !== latestRequestSeq || !isCurrentSession(snapshot) || isStaleSessionError(error)) {
+        return;
+      }
       loadFailed.value = true;
       errorReporter.captureError(error);
     } finally {
-      loading.value = false;
+      if (requestSeq === latestRequestSeq) {
+        loading.value = false;
+      }
     }
   }
 

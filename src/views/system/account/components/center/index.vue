@@ -58,6 +58,7 @@
   import { message, theme } from 'ant-design-vue';
   const { token: themeToken } = theme.useToken();
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { userApi } from '/@/api/system/user-api';
   import { Loading } from '/@/components/framework/loading/index';
   import FileUpload from '/@/components/support/file-upload/index.vue';
@@ -98,8 +99,10 @@
   // 查询登录信息
 
   async function getLoginInfo() {
+    const snapshot = captureSession();
     try {
-      const res = await loginApi.queryInfo();
+      const res = await loginApi.queryInfo({ sessionSnapshot: snapshot });
+      if (!isCurrentSession(snapshot)) return;
       const data = res.data;
       useUserStore().setUserLoginInfo(data);
       departmentName.value = data.departmentName || '';
@@ -115,7 +118,9 @@
       avatarUrl.value = data.avatar;
       avatarFiles.value = createAvatarFiles(data.avatar);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (!isStaleSessionError(e)) {
+        errorReporter.captureError(e);
+      }
     }
   }
 
@@ -125,22 +130,35 @@
   async function changeAvatar(files: UploadPreviewFile[]) {
     const avatar = getAvatarStorageKey(files);
     if (avatar === undefined) return;
-    try { await userApi.updateAvatar({ avatar }); message.success('头像已更新'); await getLoginInfo(); }
-    catch (error) { errorReporter.captureError(error); }
+    const snapshot = captureSession();
+    try {
+      await userApi.updateAvatar({ avatar });
+      if (!isCurrentSession(snapshot)) return;
+      message.success('头像已更新');
+      await getLoginInfo();
+    } catch (error) {
+      if (!isStaleSessionError(error)) {
+        errorReporter.captureError(error);
+      }
+    }
   }
 
   // 更新员工信息
 
   async function updateUser() {
+    const snapshot = captureSession();
     Loading.show();
     try {
       await userApi.updateCenter(form);
+      if (!isCurrentSession(snapshot)) return;
       message.success('更新成功');
       // 重新获取详情，刷新整体缓存
 
       await getLoginInfo();
     } catch (error) {
-      errorReporter.captureError(error);
+      if (!isStaleSessionError(error)) {
+        errorReporter.captureError(error);
+      }
     } finally {
       Loading.hide();
     }

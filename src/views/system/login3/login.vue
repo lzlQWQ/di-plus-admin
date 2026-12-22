@@ -46,6 +46,14 @@
   import { LOGIN_DEVICE_ENUM } from '/@/constants/system/login-device-const';
   import { encryptData } from '/@/lib/encrypt';
   import { errorReporter } from '/@/lib/error-reporter';
+  import {
+    captureSession,
+    getCurrentLoginStamp,
+    getSessionGeneration,
+    isCurrentSession,
+    isStaleSessionError,
+    rotateLoginStamp,
+  } from '/@/lib/session-response';
   import { buildRoutes } from '/@/router/index';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useDictStore } from '/@/store/modules/system/dict';
@@ -70,7 +78,10 @@
       }
     };
   });
+  let isUnmounted = false;
+  let loginAttemptSeq = 0;
   onUnmounted(() => {
+    isUnmounted = true;
     document.onkeyup = null;
     stopRefreshCaptchaInterval();
     if (countDownTimer) clearInterval(countDownTimer);
@@ -79,23 +90,61 @@
   async function onLogin() {
     if (submitting.value) return;
     submitting.value = true;
-    try { await formRef.value.validate(); } catch { submitting.value = false; return; }
+    try {
+      await formRef.value.validate();
+    } catch {
+      submitting.value = false;
+      return;
+    }
+    const attemptId = ++loginAttemptSeq;
+    const attemptGeneration = getSessionGeneration();
+    const attemptStamp = getCurrentLoginStamp();
+    const loginSnapshot = { token: '', generation: attemptGeneration, loginStamp: attemptStamp };
     Loading.show();
     try {
-      const res = await loginApi.login({ ...loginForm, password: encryptData(loginForm.password) });
-      stopRefreshCaptchaInterval();
-      localSave(LocalStorageKeyConst.USER_TOKEN, res.data.token);
-      useUserStore().setUserLoginInfo(res.data);
-      buildRoutes();
-      if (useUserStore().hasPermission('support:dict:query')) {
-        try { const dictRes = await dictApi.queryDataList(); useDictStore().initData(dictRes.data); }
-        catch (error) { errorReporter.captureError(error); }
+      const res = await loginApi.login(
+        { ...loginForm, password: encryptData(loginForm.password) },
+        { sessionSnapshot: loginSnapshot }
+      );
+      if (
+        isUnmounted ||
+        attemptId !== loginAttemptSeq ||
+        getSessionGeneration() !== attemptGeneration ||
+        getCurrentLoginStamp() !== attemptStamp
+      ) {
+        return;
       }
+      stopRefreshCaptchaInterval();
+      const nextLoginStamp = rotateLoginStamp();
+      localSave(LocalStorageKeyConst.USER_TOKEN, res.data.token);
+      useUserStore().setUserLoginInfo(res.data, { loginStamp: nextLoginStamp, newLogin: true });
+      buildRoutes();
+      const activeSnapshot = captureSession();
+      if (useUserStore().hasPermission('support:dict:query')) {
+        try {
+          const dictRes = await dictApi.queryDataList();
+          if (isCurrentSession(activeSnapshot)) {
+            useDictStore().initData(dictRes.data);
+          }
+        } catch (error) {
+          if (!isStaleSessionError(error)) {
+            errorReporter.captureError(error);
+          }
+        }
+      }
+      if (!isCurrentSession(activeSnapshot)) return;
       message.success('登录成功');
       await router.push('/home');
     } catch (error) {
-      loginForm.captchaCode = ''; void getCaptcha(); errorReporter.captureError(error);
-    } finally { submitting.value = false; Loading.hide(); }
+      if (!isStaleSessionError(error)) {
+        loginForm.captchaCode = '';
+        void getCaptcha();
+        errorReporter.captureError(error);
+      }
+    } finally {
+      submitting.value = false;
+      Loading.hide();
+    }
   } //--------------------- 验证码 ---------------------------------
   const captchaBase64Image = ref('');
   async function getCaptcha() {

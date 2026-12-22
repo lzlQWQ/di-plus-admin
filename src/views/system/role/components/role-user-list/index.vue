@@ -13,16 +13,27 @@
         <a-button class="button-style" v-if="selectRoleId" type="default" @click="resetQueryRoleUser">重置</a-button>
       </div>
       <div>
-        <a-button class="button-style" v-if="selectRoleId" type="primary" @click="addRoleUser" v-privilege="'system:role:user:add'">添加员工</a-button>
         <a-button
           class="button-style"
-          v-if="selectRoleId"
+          v-if="selectRoleId && userStore.hasPermission('system:role:user:add')"
+          v-privilege="'system:role:user:add'"
+          type="primary"
+          :loading="memberSubmitting"
+          @click="addRoleUser"
+        >
+          添加员工
+        </a-button>
+        <a-button
+          class="button-style"
+          v-if="selectRoleId && userStore.hasPermission('system:role:user:batch:delete')"
+          v-privilege="'system:role:user:batch:delete'"
           type="primary"
           danger
+          :loading="memberSubmitting"
           @click="batchDelete"
-          v-privilege="'system:role:user:batch:delete'"
-          >批量移除</a-button
         >
+          批量移除
+        </a-button>
       </div>
     </div>
     <a-table
@@ -39,13 +50,15 @@
       <template #bodyCell="{ text, record, column }">
         <template v-if="column.dataIndex === 'disabledFlag'">
           <EnableSwitch
+            v-if="typeof record.disabledFlag === 'boolean'"
             :value="record.disabledFlag ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value"
             :disabled="!canChangeStatus(record)"
             :loading="statusSavingIds.has(record.id)"
-            :aria-label="`${record.realName || record.username || record.id}账号启用状态`"
-            :confirm-message="`确定${record.disabledFlag ? '启用' : '禁用'}员工「${record.realName || record.username || record.id}」的账号吗？此操作影响整个账号，不限于当前角色。`"
+            :aria-label="`${getVisibleUserLabel(record)}账号启用状态`"
+            :confirm-message="`确定${record.disabledFlag ? '启用' : '禁用'}员工「${getVisibleUserLabel(record)}」的账号吗？此操作影响整个账号，不限于当前角色。`"
             @change="changeStatus(record)"
           />
+          <span v-else>-</span>
         </template>
         <template v-else-if="column.dataIndex === 'gender'">
           <span>{{ getGenderDesc(text) }}</span>
@@ -54,7 +67,13 @@
           <span>{{ text || '-' }}</span>
         </template>
         <template v-else-if="column.dataIndex === 'operate'">
-          <a @click="deleteUserRole(record.id)" v-privilege="'system:role:user:delete'">移除</a>
+          <a
+            v-if="userStore.hasPermission('system:role:user:delete')"
+            v-privilege="'system:role:user:delete'"
+            @click="deleteUserRole(record.id)"
+          >
+            移除
+          </a>
         </template>
       </template>
     </a-table>
@@ -85,6 +104,7 @@
   import UserTableSelectModal from '/@/components/system/user-table-select-modal/index.vue';
   import { ENABLE_STATUS_ENUM, GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { idRowKey, toIdList, type Id } from '/@/types/id';
 
@@ -95,18 +115,51 @@
     username?: string;
     departmentName?: string;
     administratorFlag?: boolean;
-    disabledFlag: boolean;
+    disabledFlag?: boolean;
   }
+
+  interface RoleUserColumn {
+    title: string;
+    dataIndex: string;
+    width?: number;
+    ellipsis?: boolean;
+    fieldCode?: string;
+  }
+
+  const SYSTEM_USER_RESOURCE = 'systemUser';
+  const BASE_COLUMNS: RoleUserColumn[] = [
+    { title: '姓名', dataIndex: 'realName', fieldCode: 'realName' },
+    { title: '手机号', dataIndex: 'phone', fieldCode: 'phone' },
+    { title: '登录账号', dataIndex: 'username', fieldCode: 'username' },
+    { title: '所属部门', dataIndex: 'departmentName', ellipsis: true, fieldCode: 'departmentId' },
+    { title: '账号状态', dataIndex: 'disabledFlag', width: 96, fieldCode: 'disabledFlag' },
+    { title: '操作', dataIndex: 'operate', width: 60 },
+  ];
 
   const userStore = useUserStore();
   const selectRoleId = inject<Ref<Id | undefined>>('selectRoleId', ref(undefined));
-  watch(
-    () => selectRoleId.value,
-    () => {
-      void queryRoleUser();
-    }
+
+  function canViewField(fieldCode: string): boolean {
+    return Boolean(userStore.permissionsReady) && userStore.canViewField(SYSTEM_USER_RESOURCE, fieldCode);
+  }
+
+  function canEditField(fieldCode: string): boolean {
+    return Boolean(userStore.permissionsReady) && userStore.canEditField(SYSTEM_USER_RESOURCE, fieldCode);
+  }
+
+  function getVisibleUserLabel(record: RoleUserRow): string {
+    if (canViewField('realName') && record.realName) return record.realName;
+    if (canViewField('username') && record.username) return record.username;
+    return record.id;
+  }
+
+  const columns = computed(() =>
+    BASE_COLUMNS.filter((column) => {
+      if (column.fieldCode) return canViewField(column.fieldCode);
+      if (column.dataIndex === 'operate') return userStore.hasPermission('system:role:user:delete');
+      return true;
+    }).map(({ fieldCode: _fieldCode, ...column }) => ({ ...column }))
   );
-  onMounted(queryRoleUser);
 
   const defaultQueryForm = {
     pageNum: 1,
@@ -119,26 +172,75 @@
   const tableData = ref<RoleUserRow[]>([]);
   const tableLoading = ref(false);
   const statusSavingIds = ref(new Set<Id>());
+  const memberSubmitting = ref(false);
+  const selectedRowKeyList = ref<Id[]>([]);
+  let querySeq = 0;
+
+  watch(
+    () => selectRoleId.value,
+    () => {
+      selectedRowKeyList.value = [];
+      queryForm.pageNum = 1;
+      if (!selectRoleId.value) {
+        tableData.value = [];
+        total.value = 0;
+        return;
+      }
+      void queryRoleUser();
+    }
+  );
+  watch(
+    () => `${userStore.getToken}|${columns.value.map((col) => col.dataIndex).join(',')}`,
+    () => {
+      selectedRowKeyList.value = [];
+    }
+  );
+  onMounted(queryRoleUser);
 
   function canChangeStatus(record: RoleUserRow) {
-    return userStore.hasPermission('system:user:disabled') && !record.administratorFlag;
+    return (
+      userStore.hasPermission('system:user:disabled') &&
+      canEditField('disabledFlag') &&
+      typeof record.disabledFlag === 'boolean' &&
+      record.administratorFlag !== true
+    );
   }
 
   async function changeStatus(record: RoleUserRow) {
     if (!canChangeStatus(record) || statusSavingIds.value.has(record.id)) return;
+    const snapshot = captureSession(userStore.getToken);
     statusSavingIds.value.add(record.id);
     try {
       await userApi.updateStatus(record.id);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success(record.disabledFlag ? '启用成功' : '禁用成功');
       await queryRoleUser();
     } catch (error) {
-      errorReporter.captureError(error);
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: '账号状态已更新，但部分会话注销或缓存清理未完成',
+          mode: 'saved',
+        });
+        await queryRoleUser();
+      } else if (failure.code === 30038) {
+        errorReporter.captureError(error);
+        await queryRoleUser();
+      } else if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        errorReporter.captureError(error);
+        await queryRoleUser();
+      } else {
+        errorReporter.captureError(error);
+      }
     } finally {
       statusSavingIds.value.delete(record.id);
     }
   }
 
   function resetQueryRoleUser() {
+    queryForm.pageNum = 1;
     queryForm.keywords = '';
     void queryRoleUser();
   }
@@ -149,17 +251,28 @@
   }
 
   async function queryRoleUser() {
-    if (!selectRoleId.value) return;
+    const roleId = selectRoleId.value;
+    if (!roleId) {
+      tableData.value = [];
+      total.value = 0;
+      return;
+    }
+    const seq = ++querySeq;
+    const snapshot = captureSession(userStore.getToken);
     try {
       tableLoading.value = true;
-      queryForm.roleId = selectRoleId.value;
+      queryForm.roleId = roleId;
       const res = await roleApi.queryUserPage(queryForm);
-      tableData.value = res.data.list || [];
-      total.value = res.data.total || 0;
+      if (seq !== querySeq || roleId !== selectRoleId.value || !isCurrentSession(snapshot, userStore.getToken)) return;
+      tableData.value = res.data?.list || [];
+      total.value = res.data?.total || 0;
     } catch (e) {
+      if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
       errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === querySeq) {
+        tableLoading.value = false;
+      }
     }
   }
 
@@ -168,58 +281,110 @@
     return entry?.desc || '-';
   }
 
-  const columns = reactive([
-    { title: '姓名', dataIndex: 'realName' },
-    { title: '手机号', dataIndex: 'phone' },
-    { title: '登录账号', dataIndex: 'username' },
-    { title: '所属部门', dataIndex: 'departmentName', ellipsis: true },
-    { title: '账号状态', dataIndex: 'disabledFlag', width: 96 },
-    { title: '操作', dataIndex: 'operate', width: 60 },
-  ]);
-
   const selectUserModal = ref<InstanceType<typeof UserTableSelectModal>>();
   async function addRoleUser() {
-    if (!userStore.hasPermission('system:role:user:add') || !selectRoleId.value) return;
-    const res = await roleApi.queryUsers(selectRoleId.value);
-    const selectedIdList = (res.data || []).map((e: { id: Id }) => e.id);
-    selectUserModal.value?.showModal(selectedIdList);
+    const roleId = selectRoleId.value;
+    if (!userStore.hasPermission('system:role:user:add') || !roleId) return;
+    const snapshot = captureSession(userStore.getToken);
+    try {
+      const res = await roleApi.queryUsers(roleId);
+      if (roleId !== selectRoleId.value || !isCurrentSession(snapshot, userStore.getToken)) return;
+      const selectedIdList = (res.data || []).map((e: { id: Id }) => e.id);
+      selectUserModal.value?.showModal(selectedIdList);
+    } catch (error) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      errorReporter.captureError(error);
+    }
   }
 
   async function selectData(list: Id[]) {
-    if (!userStore.hasPermission('system:role:user:add') || !selectRoleId.value) return;
+    const roleId = selectRoleId.value;
+    if (memberSubmitting.value || !userStore.hasPermission('system:role:user:add') || !roleId) return;
     if (!list.length) {
       message.warning('请选择角色人员');
       return;
     }
+    const snapshot = captureSession(userStore.getToken);
+    memberSubmitting.value = true;
     Loading.show();
     try {
-      const params = { userIdList: list, roleId: selectRoleId.value };
-      await roleApi.batchAddUsers(params);
+      await roleApi.batchAddUsers({ userIdList: list, roleId });
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('添加成功');
       await queryRoleUser();
-    } catch (e) {
-      errorReporter.captureError(e);
+    } catch (error) {
+      if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, {
+          summary: '角色成员已添加，但部分会话注销或缓存清理未完成',
+          mode: 'saved',
+        });
+        await queryRoleUser();
+      } else if (failure.code === 30038) {
+        errorReporter.captureError(error);
+        await queryRoleUser();
+      } else if (failure.code === 30004 || failure.code === undefined) {
+        message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+        errorReporter.captureError(error);
+        await queryRoleUser();
+      } else {
+        errorReporter.captureError(error);
+      }
     } finally {
+      memberSubmitting.value = false;
       Loading.hide();
     }
   }
 
   async function deleteUserRole(userId: Id) {
-    if (!userStore.hasPermission('system:role:user:delete') || !selectRoleId.value) return;
+    const roleId = selectRoleId.value;
+    if (memberSubmitting.value || !userStore.hasPermission('system:role:user:delete') || !roleId) return;
+    const snapshot = captureSession(userStore.getToken);
+    const targetRow = tableData.value.find((row) => row.id === userId);
+    const targetLabel = targetRow ? getVisibleUserLabel(targetRow) : userId;
     Modal.confirm({
       title: '提示',
-      content: '确定要删除该角色成员么？',
+      content: `确定要移除角色成员「${targetLabel}」吗？`,
       okText: '确定',
       okType: 'danger',
       async onOk() {
+        if (
+          memberSubmitting.value ||
+          roleId !== selectRoleId.value ||
+          !isCurrentSession(snapshot, userStore.getToken) ||
+          !userStore.hasPermission('system:role:user:delete')
+        ) {
+          return;
+        }
+        memberSubmitting.value = true;
         Loading.show();
         try {
-          await roleApi.removeUser(userId, selectRoleId.value!);
+          await roleApi.removeUser(userId, roleId);
+          if (!isCurrentSession(snapshot, userStore.getToken)) return;
           message.success('移除成功');
           await queryRoleUser();
-        } catch (e) {
-          errorReporter.captureError(e);
+        } catch (error) {
+          if (!isCurrentSession(snapshot, userStore.getToken)) return;
+          const failure = readSaveFailure(error);
+          if (failure.code === 30039) {
+            reportSessionCleanupIncomplete(failure.failedUserIds, {
+              summary: '角色成员已移除，但部分会话注销或缓存清理未完成',
+              mode: 'saved',
+            });
+            await queryRoleUser();
+          } else if (failure.code === 30038) {
+            errorReporter.captureError(error);
+            await queryRoleUser();
+          } else if (failure.code === 30004 || failure.code === undefined) {
+            message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+            errorReporter.captureError(error);
+            await queryRoleUser();
+          } else {
+            errorReporter.captureError(error);
+          }
         } finally {
+          memberSubmitting.value = false;
           Loading.hide();
         }
       },
@@ -228,34 +393,64 @@
     });
   }
 
-  const selectedRowKeyList = ref<Id[]>([]);
   const hasSelected = computed(() => selectedRowKeyList.value.length > 0);
   function onSelectChange(selectedRowKeys: (string | number)[]) {
     selectedRowKeyList.value = toIdList(selectedRowKeys);
   }
 
   function batchDelete() {
-    if (!userStore.hasPermission('system:role:user:batch:delete') || !selectRoleId.value) return;
+    const roleId = selectRoleId.value;
+    if (memberSubmitting.value || !userStore.hasPermission('system:role:user:batch:delete') || !roleId) return;
     if (!hasSelected.value) {
       message.warning('请选择要删除的角色成员');
       return;
     }
+    const snapshot = captureSession(userStore.getToken);
+    const targetIds = [...selectedRowKeyList.value];
     Modal.confirm({
       title: '提示',
       content: '确定移除这些角色成员吗？',
       okText: '确定',
       okType: 'danger',
       async onOk() {
+        if (
+          memberSubmitting.value ||
+          roleId !== selectRoleId.value ||
+          !isCurrentSession(snapshot, userStore.getToken) ||
+          !userStore.hasPermission('system:role:user:batch:delete')
+        ) {
+          return;
+        }
+        memberSubmitting.value = true;
         Loading.show();
         try {
-          const params = { userIdList: selectedRowKeyList.value, roleId: selectRoleId.value! };
-          await roleApi.batchRemoveUsers(params);
+          await roleApi.batchRemoveUsers({ userIdList: targetIds, roleId });
+          if (!isCurrentSession(snapshot, userStore.getToken)) return;
           message.success('移除成功');
           selectedRowKeyList.value = [];
           await queryRoleUser();
-        } catch (e) {
-          errorReporter.captureError(e);
+        } catch (error) {
+          if (!isCurrentSession(snapshot, userStore.getToken)) return;
+          const failure = readSaveFailure(error);
+          if (failure.code === 30039) {
+            reportSessionCleanupIncomplete(failure.failedUserIds, {
+              summary: '所选角色成员已移除，但部分会话注销或缓存清理未完成',
+              mode: 'saved',
+            });
+            selectedRowKeyList.value = [];
+            await queryRoleUser();
+          } else if (failure.code === 30038) {
+            errorReporter.captureError(error);
+            await queryRoleUser();
+          } else if (failure.code === 30004 || failure.code === undefined) {
+            message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+            errorReporter.captureError(error);
+            await queryRoleUser();
+          } else {
+            errorReporter.captureError(error);
+          }
         } finally {
+          memberSubmitting.value = false;
           Loading.hide();
         }
       },

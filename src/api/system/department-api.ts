@@ -21,6 +21,12 @@ export interface DepartmentVO {
   children?: DepartmentVO[];
 }
 
+export interface DepartmentOptionVO {
+  id: Id;
+  departmentName: string;
+  children: DepartmentOptionVO[];
+}
+
 export interface DepartmentQuery {
   departmentName?: string;
   keywords?: string;
@@ -35,6 +41,23 @@ export interface DepartmentForm {
   remark?: string | null;
 }
 
+function flattenDepartmentOptions(nodes: DepartmentOptionVO[], keyword?: string): SelectOption[] {
+  const normalizedKeyword = keyword?.trim().toLowerCase();
+  const result: SelectOption[] = [];
+  const visit = (items: DepartmentOptionVO[]) => {
+    for (const item of items) {
+      if (!normalizedKeyword || item.departmentName.toLowerCase().includes(normalizedKeyword)) {
+        result.push({ value: item.id, label: item.departmentName });
+      }
+      if (item.children?.length) {
+        visit(item.children);
+      }
+    }
+  };
+  visit(nodes);
+  return result;
+}
+
 export const departmentApi = {
   /** 查询部门树 */
   queryTree: (param?: DepartmentQuery): Promise<{ data: DepartmentVO[] }> => {
@@ -44,9 +67,15 @@ export const departmentApi = {
   queryList: (param?: DepartmentQuery): Promise<{ data: DepartmentVO[] }> => {
     return getRequest('/admin/department/list', param);
   },
-  /** 查询部门下拉选项 */
-  queryOptions: (param?: DepartmentQuery): Promise<{ data: SelectOption[] }> => {
+  /** 查询部门下拉精简树 */
+  queryTreeOptions: (param?: DepartmentQuery): Promise<{ data: DepartmentOptionVO[] }> => {
     return getRequest('/admin/department/options', param);
+  },
+  /** 查询部门平铺下拉选项（展开精简树供 CommonSelect 使用） */
+  queryOptions: async (param?: DepartmentQuery): Promise<{ data: SelectOption[] }> => {
+    const res = await departmentApi.queryTreeOptions(param);
+    const keyword = param?.keywords ?? param?.departmentName;
+    return { ...res, data: flattenDepartmentOptions(res.data || [], keyword) };
   },
   /** 查询部门详情 */
   getDetail: (id: Id): Promise<{ data: DepartmentVO }> => {
