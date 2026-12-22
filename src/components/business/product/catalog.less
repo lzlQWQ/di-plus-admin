@@ -1,0 +1,37 @@
+// 小屏保留表格横向滚动，避免固定的操作列盖住首列。
+@media screen and (max-width: 767px) {
+  .product-catalog {
+    .ant-table-cell-fix-right {
+      position: static !important;
+      &::after {
+        display: none;
+      }
+    }
+    .query-form-item {
+      width: 100%;
+      max-width: 100%;
+      .ant-form-item-control {
+        min-width: 0;
+      }
+      .ant-input-affix-wrapper,
+      .ant-select {
+        max-width: 100%;
+      }
+      .ant-space {
+        flex-wrap: wrap;
+      }
+    }
+    .table-operate-block {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      .ant-btn {
+        margin-inline-end: 0;
+      }
+    }
+    .query-table-page {
+      overflow-x: auto;
+      justify-content: flex-start;
+    }
+  }
+}

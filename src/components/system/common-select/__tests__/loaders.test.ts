@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { productColorApi } from '/@/api/business/product/color/color-api';
 import { departmentApi } from '/@/api/system/department-api';
 import { userApi } from '/@/api/system/user-api';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/common-select/loaders';
 
+vi.mock('/@/api/business/product/color/color-api', () => ({ productColorApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/system/department-api', () => ({ departmentApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/system/user-api', () => ({ userApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/system/user-group/user-group-api', () => ({ userGroupApi: { queryOptions: vi.fn() } }));
@@ -40,6 +42,16 @@ describe('通用下拉加载与排除', () => {
     expect(options).toBe(rows);
     expect(excludeOptions(options, ['9007199254740993'])).toEqual([rows[1]]);
     expect(excludeOptions(options)).toEqual(rows);
+  });
+
+  it('颜色下拉只取服务端授权的可用候选，保留色号标签和长 ID', async () => {
+    const rows = [
+      { value: '90071992547409993', label: 'C101 · 藏蓝' },
+      { value: '8', label: 'C102 · 孔雀蓝' },
+    ];
+    vi.mocked(productColorApi.queryOptions).mockResolvedValueOnce({ data: rows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.productColor()).toBe(rows);
+    expect(productColorApi.queryOptions).toHaveBeenCalledOnce();
   });
 
   it('失败传给公共组件，组件可在再次展开时重试', async () => {

@@ -9,7 +9,7 @@
     show-search
     tree-node-filter-prop="title"
     tree-default-expand-all
-    style="width: 100%"
+    :style="{ width }"
     @change="change"
   />
   <a-button type="link" v-if="failed" @click="load">分类加载失败，点击重试</a-button>
@@ -23,9 +23,13 @@
   import type { ProductCategoryVO } from '/@/api/business/product/category/category-model';
   import type { Id } from '/@/types/id';
 
-  const props = withDefaults(defineProps<{ value?: Id | null; disabled?: boolean; placeholder?: string; excludeId?: Id; color?: boolean }>(), {
-    placeholder: '请选择分类',
-  });
+  const props = withDefaults(
+    defineProps<{ value?: Id | null; disabled?: boolean; placeholder?: string; excludeId?: Id; color?: boolean; width?: string }>(),
+    {
+      placeholder: '请选择分类',
+      width: '100%',
+    }
+  );
   const emit = defineEmits<{ 'update:value': [value: Id | undefined]; change: [value: Id | undefined] }>();
   const { api, label, view, can } = useCatalogAccess(props.color ? 'productColorCategory' : 'productCategory');
   const rows = shallowRef<ProductCategoryVO[]>([]);

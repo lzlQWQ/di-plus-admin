@@ -15,6 +15,7 @@ import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure 
 import { useUserStore } from '/@/store/modules/system/user';
 import { PAGE_SIZE } from '/@/constants/common-const';
 import type { Id } from '/@/types/id';
+import './catalog.less';
 
 // 共享读写流程，不向其他档案复制接口授权。表单仅使用自身声明的可编辑字段。
 const catalog = {
@@ -87,10 +88,24 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     mounted = false;
   });
   const allowed = computed(() => {
-    const visible = baseColumns.filter(({ dataIndex }) => dataIndex !== 'operate' && view(dataIndex));
+    const all: CatalogColumn[] = [
+      ...baseColumns,
+      { title: '创建人 ID', dataIndex: 'createBy', width: 205 },
+      { title: '创建时间', dataIndex: 'createTime', width: 180 },
+      { title: '更新人 ID', dataIndex: 'updateBy', width: 205 },
+      { title: '更新时间', dataIndex: 'updateTime', width: 180 },
+    ];
+    const visible = all.filter(({ dataIndex }) => dataIndex !== 'operate' && view(dataIndex));
     if (!visible.length) visible.push({ title: 'ID', dataIndex: 'id', width: 210 });
-    if (can('update') || can('delete') || (can('add') && tree) || (resource === 'productColor' && can('approve') && edit('approvedFlag'))) {
-      visible.push(...baseColumns.filter((c) => c.dataIndex === 'operate'));
+    if (
+      (resource === 'productSizeGroup' && user.canViewField('productSize', 'groupId')) ||
+      can('update') ||
+      can('delete') ||
+      (can('add') && tree && edit('parentId')) ||
+      (resource === 'productColor' && can('approve') && edit('approvedFlag'))
+    ) {
+      const actions = baseColumns.find((c) => c.dataIndex === 'operate');
+      if (actions) visible.push(actions);
     }
     return visible;
   });
@@ -143,7 +158,10 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     void refresh();
   }
   function reset() {
-    query.keyword = query.disabledFlag = query.approvedFlag = query.commonFlag = undefined;
+    query.keyword = undefined;
+    query.disabledFlag = undefined;
+    query.approvedFlag = undefined;
+    query.commonFlag = undefined;
     search();
   }
   const busy = ref(false);
@@ -167,7 +185,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       if (!current() || isStaleSessionError(error)) return;
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
-      if (!code || code === 30004 || code === 30038) await refresh();
+      if (!code || [30002, 30004, 30005, 30038].includes(code)) await refresh();
     } finally {
       busy.value = false;
     }
@@ -239,7 +257,13 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     draft.value = {};
   }
   onBeforeUnmount(close);
-  const canChange = (field: FieldSpec) => edit(field.key) && (!field.move || !original.value.id || can('move'));
+  function canChange(field: FieldSpec) {
+    if (!edit(field.key)) return false;
+    if (!field.move || !original.value.id) return true;
+    // 分类或组必填，但原关联可能因行级范围不可见，不能按空关联重设。
+    if (field.required && !original.value[field.key]) return false;
+    return can('move');
+  }
   const writable = (key: Field) => fields.some((field) => field.key === key && canChange(field));
   const missing = () => fields.filter((f) => f.required && !edit(f.key)).map((f) => f.title);
   async function showModal(row?: CatalogRow, seed: Values = {}) {
@@ -309,7 +333,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         return;
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
-      if (!code || code === 30004 || code === 30038) {
+      if (!code || code === 30004 || code === 30038 || (id && (code === 30002 || code === 30005))) {
         close();
         reload();
       }
@@ -318,4 +342,38 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     }
   }
   return { formRef, open, saving, loading, title, draft, original, writable, view, save, showModal, close };
+}
+
+// 关联名称只取本次查询可见的档案；停用记录仍能回显，不能用仅含启用项的下拉替代。
+export function useCatalogNames(sourceResource: 'productColorCategory' | 'productSizeGroup', visible: () => boolean, refresh: () => Promise<void>) {
+  const source = useCatalogAccess(sourceResource);
+  const names = ref(new Map<Id, string>());
+  const nameError = ref(false);
+  const pickerKey = ref(0);
+  let request = 0;
+  onBeforeUnmount(() => {
+    request++;
+  });
+  async function refreshNames() {
+    if (!source.can('query') || !visible()) return;
+    const session = captureSession();
+    const seq = ++request;
+    try {
+      const { data } = await source.api.queryList();
+      if (!isCurrentSession(session) || seq !== request || !visible()) return;
+      names.value = new Map(data.map((row) => [row.id, source.label(row)]));
+      nameError.value = false;
+    } catch (error) {
+      if (seq !== request || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      names.value.clear();
+      nameError.value = true;
+      errorReporter.captureError(error);
+    }
+  }
+  function reload() {
+    pickerKey.value++;
+    void refreshNames();
+    void refresh();
+  }
+  return { names, nameError, pickerKey, reload };
 }
