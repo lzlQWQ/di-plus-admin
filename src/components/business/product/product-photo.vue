@@ -2,7 +2,7 @@
   <div class="product-photo" :aria-label="label" :style="{ '--photo-size': width + 'px' }" @click.stop @dblclick.stop>
     <span v-if="label" class="caption">{{ label }}</span>
     <div class="frame">
-      <FilePreview v-if="file" :key="file.id" type="image" :file-list="[file]" :width="width" />
+      <FilePreview v-if="file" :key="file.id" class="photo-preview" type="image" :file-list="[file]" :width="width" />
       <PictureOutlined v-else class="placeholder" title="暂无图片" />
       <a-button
         v-if="editable && file"
@@ -97,6 +97,13 @@
       background: #8899aa10;
       box-shadow: inset 0 0 0 1px #8899aa30;
     }
+    // 只裁剪图片和遮罩，右上角移除按钮保留完整的点击区域。
+    .photo-preview {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      border-radius: inherit;
+    }
     .placeholder {
       opacity: 0.4;
       font-size: 19px;
@@ -115,8 +122,10 @@
       font-size: 12px;
       padding: 0 6px;
     }
-    :deep(.ant-space) {
-      display: flex;
-    }
+  }
+  td > .product-photo {
+    display: flex;
+    width: fit-content;
+    margin-inline: auto;
   }
 </style>

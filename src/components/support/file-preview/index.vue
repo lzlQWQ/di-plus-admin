@@ -3,29 +3,34 @@
   <div>
     <FilePreviewModal v-if="contentReader" ref="controlledPreview" :content-reader="contentReader" />
     <template v-if="type === 'text' || contentReader">
-      <a v-for="(item, index) in files" :key="index" @click="preview(item)">
+      <a v-for="(item, index) in files" :key="index" @click.stop="preview(item)" @dblclick.stop>
         {{ label || item.fileName }} <span v-if="index !== files.length - 1" v-html="separator"></span>
       </a>
     </template>
     <a-image-preview-group v-if="!contentReader" :preview="{ visible, onVisibleChange: setVisible, current: previewCurrent }">
-      <a-space>
+      <!-- 文本模式保留预览组用于点击放大，整组退出排版，不留下行内占位。 -->
+      <div v-show="type !== 'text'" class="file-thumbnails" @click.stop @dblclick.stop>
         <a-image
           v-for="(item, index) in imageFiles"
           :key="item.fileKey || index"
           loading="lazy"
           :alt="item.fileName || '图片'"
           :src="accessUrls[item.fileKey || ''] || item.fileUrl || item.url"
-          :style="{ display: type === 'text' ? 'none' : '', padding: '2px', objectFit: 'contain', boxSizing: 'border-box' }"
+          :style="{ display: 'block', width: '100%', height: '100%', padding: '2px', objectFit: 'contain', boxSizing: 'border-box' }"
           :width="width"
-          :height="width"
           @click="preview(item)"
-        />
-      </a-space>
+        >
+          <template #previewMask>
+            <span class="preview-icon" aria-label="放大预览" title="放大预览"><EyeOutlined /></span>
+          </template>
+        </a-image>
+      </div>
     </a-image-preview-group>
   </div>
 </template>
 <script setup lang="ts">
   import { computed, nextTick, ref } from 'vue';
+  import { EyeOutlined } from '@ant-design/icons-vue';
   import FilePreviewModal from '/@/components/support/file-preview-modal/index.vue';
   import { fileApi } from '/@/api/support/file-api';
   import {
@@ -86,3 +91,26 @@
     if (!value) visible.value = false;
   }
 </script>
+<style scoped lang="less">
+  .file-thumbnails {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    line-height: 0;
+    // 缩略图和悬停层共用一个方形容器，列宽小于图片宽度时等比缩小。
+    :deep(.ant-image) {
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+      aspect-ratio: 1;
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .preview-icon {
+      display: grid;
+      place-items: center;
+      font-size: 17px;
+    }
+  }
+</style>

@@ -5,7 +5,8 @@
       <iframe v-if="previewUrl" :src="previewUrl" title="PDF附件预览" style="width: 100%; height: 75vh; border: 0" />
     </a-spin>
   </RecordPanel>
-  <a-image v-else :style="{ display: 'none' }" :preview="{ visible, onVisibleChange: setVisible }" :src="previewUrl" />
+  <!-- 预览浮层由 Ant 挂到页面上，隐藏整个触发器，避免空包装元素挤占表格或表单行高。 -->
+  <a-image v-else :wrapper-style="{ display: 'none' }" :preview="{ visible, onVisibleChange: setVisible }" :src="previewUrl" />
 </template>
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';

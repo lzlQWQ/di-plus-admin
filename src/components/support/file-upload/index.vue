@@ -24,10 +24,10 @@
         </template>
       </div>
     </a-upload>
-    <FilePreviewModal ref="controlledPreview" :content-reader="contentReader" />
+    <FilePreviewModal v-if="contentReader" ref="controlledPreview" :content-reader="contentReader" />
     <RecordPanel v-if="previewVisible" :open="previewVisible" title="文件预览" :dirty="false" @close="handleCancel">
       <iframe v-if="previewFileType === 'pdf'" :src="previewUrl" style="width: 100%; height: 75vh; border: none" />
-      <img v-else :src="previewUrl" alt="example" style="width: 100%" />
+      <img v-else :src="previewUrl" alt="附件预览" style="display: block; max-width: 100%; height: auto; margin-inline: auto" />
     </RecordPanel>
   </div>
 </template>
