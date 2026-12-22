@@ -1,47 +1,70 @@
 <!--  * 帮助文档表单  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :busy="submitting" :title="formData.id ? '编辑系统手册' : '新建系统手册'" :open="visibleFlag" @close="onClose">
-    <a-form ref="formRef" :model="formData" :rules="formRules" :label-col="{ span: 3 }" :wrapper-col="{ span: 20 }">
+  <RecordPanel
+    ref="panel"
+    :tracking-ready="!loading"
+    :change-labels="{ relateHomeFlag: '首页显示', relationIdList: '关联菜单', attachment: '附件', contentHtml: '文档内容' }"
+    :navigation="formData.id ? navigation : undefined"
+    :draft="draft"
+    :save-changes="writable ? submitOnce : undefined"
+    :busy="submitting || loading"
+    :title="formData.id ? '帮助文档详情' : '新建帮助文档'"
+    :open="visibleFlag"
+    @close="onClose"
+  >
+    <a-descriptions v-if="metadata" size="small" :column="2">
+      <a-descriptions-item label="页面浏览量">{{ metadata.pageViewCount }}</a-descriptions-item>
+      <a-descriptions-item label="用户浏览量">{{ metadata.userViewCount }}</a-descriptions-item>
+      <a-descriptions-item label="创建时间">{{ metadata.createTime }}</a-descriptions-item>
+    </a-descriptions>
+    <a-form
+      v-if="!loading"
+      :disabled="!writable || submitting"
+      ref="formRef"
+      :model="formData"
+      :rules="formRules"
+      :label-col="{ span: 3 }"
+      :wrapper-col="{ span: 20 }"
+    >
       <a-form-item label="标题" name="title"> <a-input v-model:value="formData.title" placeholder="请输入标题" /> </a-form-item>
       <a-form-item label="目录" name="helpDocCatalogId">
-        <HelpDocCatalogTreeSelect v-model:value="formData.helpDocCatalogId" style="width: 100%" />
+        <span v-if="!fullDetail">{{ metadata?.helpDocCatalogName }}</span
+        ><HelpDocCatalogTreeSelect v-else :disabled="!writable || submitting" v-model:value="formData.helpDocCatalogId" style="width: 100%" />
       </a-form-item>
       <a-form-item label="作者" name="author"> <a-input v-model:value="formData.author" placeholder="请输入作者" /> </a-form-item>
       <a-form-item label="排序" name="sort">
         <a-input-number v-model:value="formData.sort" placeholder="值越小越靠前" />（值越小越靠前）
       </a-form-item>
-      <a-form-item label="是否首页显示">
-        <a-radio-group v-model:value="relateHomeFlag" button-style="solid">
-          <a-radio-button :value="true">首页显示</a-radio-button> <a-radio-button :value="false">首页不用显示</a-radio-button>
-        </a-radio-group>
-      </a-form-item>
-      <a-form-item label="关联菜单" v-if="!relateHomeFlag">
-        <MenuTreeSelect v-model:value="formData.relationIdList" ref="menuTreeSelect" />
-      </a-form-item>
-      <a-form-item label="公告内容" name="contentHtml">
-        <Wangeditor ref="contentRef" :modelValue="formData.contentHtml" :height="300" />
-      </a-form-item>
-      <a-form-item label="附件">
-        <Upload
-          :show-upload-btn="$privilege('support:file:upload')"
-          :defaultFileList="defaultFileList"
-          :maxUploadSize="10"
-          :folder="FILE_FOLDER_TYPE_ENUM.HELP_DOC.value"
-          buttonText="上传附件"
-          listType="text"
-          extraMsg="最多上传10个附件"
-          @change="changeAttachment"
-        />
-      </a-form-item>
-    </a-form>
+      <template v-if="fullDetail"
+        ><a-form-item label="是否首页显示" data-change-field="relateHomeFlag">
+          <a-radio-group v-model:value="relateHomeFlag" button-style="solid">
+            <a-radio-button :value="true">首页显示</a-radio-button> <a-radio-button :value="false">首页不用显示</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item name="relationIdList" label="关联菜单" v-if="!relateHomeFlag">
+          <MenuTreeSelect :disabled="!writable || submitting" v-model:value="formData.relationIdList" ref="menuTreeSelect" />
+        </a-form-item>
+        <a-form-item label="文档内容" name="contentHtml">
+          <Wangeditor ref="contentRef" v-model="formData.contentHtml" :disabled="!writable || submitting" :height="300" />
+        </a-form-item>
+        <a-form-item label="附件" name="attachment">
+          <Upload
+            :disabled="!writable || submitting"
+            :show-upload-btn="$privilege('support:file:upload')"
+            :defaultFileList="defaultFileList"
+            :maxUploadSize="10"
+            :folder="FILE_FOLDER_TYPE_ENUM.HELP_DOC.value"
+            buttonText="上传附件"
+            listType="text"
+            extraMsg="最多上传10个附件"
+            @change="changeAttachment"
+          />
+        </a-form-item> </template
+    ></a-form>
     <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="requestClose">取消</a-button>
-        <a-button
-          v-if="$privilege(formData.id ? 'support:helpDoc:update' : 'support:helpDoc:add')"
-          type="primary"
-          :loading="submitting"
-          @click="submitOnce"
+        <a-button @click="requestClose">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" :disabled="!!formData.id && panel?.dirty === false" type="primary" :loading="submitting" @click="submitOnce"
           >保存</a-button
         >
       </a-space>
@@ -49,9 +72,10 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import _ from 'lodash';
   import { Loading } from '/@/components/framework/loading';
@@ -66,21 +90,22 @@
   const emits = defineEmits(['reloadList']); // ------------------ 显示，关闭 ------------------
   // 显示
   const visibleFlag = ref(false);
-  function showModal(helpDocId) {
-    if (visibleFlag.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  const metadata = ref<Record<string, any>>();
+  const fullDetail = ref(false);
+  const loading = ref(false);
+  async function showModal(row?: Record<string, any>) {
+    if (visibleFlag.value && !(await requestClose())) return;
+    if (!user.hasPermission(row?.id ? 'support:helpDoc:query' : 'support:helpDoc:add')) return;
     relateHomeFlag.value = false;
     Object.assign(formData, defaultFormData);
     defaultFileList.value = [];
-    if (helpDocId) {
-      getDetail(helpDocId);
-    }
+    metadata.value = row;
+    fullDetail.value = !row?.id;
+    if (row?.id) Object.assign(formData, { id: row.id, title: row.title, author: row.author, sort: row.sort });
     visibleFlag.value = true;
-    nextTick(() => {
-      formRef.value.clearValidate();
-    });
+    if (row?.id && user.hasPermission('support:helpDoc:update')) await getDetail(row.id);
+    await nextTick();
+    formRef.value?.clearValidate();
   } // 关闭
   function onClose() {
     visibleFlag.value = false;
@@ -100,6 +125,7 @@
     contentText: '', // 纯文本内容
   };
   const formData = reactive({ ...defaultFormData });
+  const draft = computed(() => ({ ...formData, relateHomeFlag: relateHomeFlag.value }));
   const formRules = {
     title: [{ required: true, message: '请输入' }],
     helpDocCatalogId: [{ required: true, message: '请选择目录' }],
@@ -108,7 +134,7 @@
     contentHtml: [{ required: true, message: '请输入内容' }],
   }; // 查询详情
   async function getDetail(helpDocId) {
-    submitting.value = true;
+    loading.value = true;
     try {
       Loading.show();
       const result = await helpDocApi.queryDetail(helpDocId);
@@ -122,7 +148,8 @@
       } else {
         defaultFileList.value = [];
       }
-      Object.assign(formData, result.data);
+      Object.assign(formData, Object.fromEntries(Object.keys(defaultFormData).map((key) => [key, result.data[key]])));
+      fullDetail.value = true;
       formData.id = result.data.id;
       formData.helpDocCatalogId = result.data.helpDocCatalogId ?? ROOT_ID;
       formData.relationIdList = result.data.relationList ? result.data.relationList.map((e) => e.relationId) : [];
@@ -131,7 +158,7 @@
       onClose();
       errorReporter.captureError(err);
     } finally {
-      submitting.value = false;
+      loading.value = false;
       Loading.hide();
     }
   } // 点击确定，验证表单
@@ -139,7 +166,7 @@
     if (!useUserStore().hasPermission(formData.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
     try {
       formData.contentHtml = contentRef.value.getHtml();
-      formData.contentText = contentRef.value.getText();
+
       await formRef.value.validateFields();
       await save();
     } catch {
@@ -151,7 +178,11 @@
     if (!useUserStore().hasPermission(formData.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
     try {
       Loading.show();
-      let param = _.cloneDeep(formData); // 首页显示的话，为根节点
+      let param = {
+        ..._.cloneDeep(formData),
+        contentText: contentRef.value.getText(),
+        relationList: [] as { relationName: string; relationId: string }[],
+      }; // 首页显示的话，为根节点
       if (relateHomeFlag.value) {
         param.relationList = [{ relationName: '首页', relationId: ROOT_ID }];
       } else {
@@ -178,10 +209,24 @@
     defaultFileList.value = fileList;
     formData.attachment = _.isEmpty(fileList) ? [] : fileList;
   } // ----------------------- 以下是暴露的方法内容 ------------------------
-  defineExpose({ showModal });
+  defineProps<{ navigation?: RecordNavigation }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const user = useUserStore();
+  const writable = computed(
+    () =>
+      fullDetail.value &&
+      !loading.value &&
+      (formData.id
+        ? user.hasPermission('support:helpDoc:query') && user.hasPermission('support:helpDoc:update')
+        : user.hasPermission('support:helpDoc:add'))
+  );
+  function requestClose() {
+    return !visibleFlag.value || panel.value?.requestClose() || false;
+  }
+  defineExpose({ showModal, visible: visibleFlag, requestClose, editing: computed(() => !!formData.id) });
   const submitting = ref(false);
   async function submitOnce() {
-    if (submitting.value || !visibleFlag.value) return;
+    if (submitting.value || !visibleFlag.value || !writable.value || (formData.id && panel.value?.dirty === false)) return;
     submitting.value = true;
     try {
       await onSubmit();

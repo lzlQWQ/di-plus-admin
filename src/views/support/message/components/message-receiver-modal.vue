@@ -6,7 +6,10 @@
 -->
 <template>
   <RecordPanel
-    :dirty="false"
+    ref="panel"
+    :draft="{ receiverUserIdList: selectedRowKeyList }"
+    :save-changes="userStore.hasPermission('system:user:query') ? onSubmit : undefined"
+    :change-labels="{ receiverUserIdList: '接收人' }"
     v-model:open="visible"
     title="推送人"
     @cancel="onClose"
@@ -43,23 +46,25 @@
         <a-button v-privilege="'system:user:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
       </div></a-row
     >
-    <RecordTable
-      :custom-row="list.customRow"
-      :query="queryParam"
-      @query-change="searchQuery"
-      :row-key="idRowKey"
-      :loading="tableLoading"
-      :columns="columns"
-      :data-source="tableData"
-      size="small"
-      bordered
-      :pagination="false"
-      :row-selection="{
-        selectedRowKeys: selectedRowKeyList,
-        onChange: onSelectChange,
-        preserveSelectedRowKeys: true,
-      }"
-    />
+    <div data-change-field="receiverUserIdList">
+      <RecordTable
+        :custom-row="list.customRow"
+        :query="queryParam"
+        @query-change="searchQuery"
+        :row-key="idRowKey"
+        :loading="tableLoading"
+        :columns="columns"
+        :data-source="tableData"
+        size="small"
+        bordered
+        :pagination="false"
+        :row-selection="{
+          selectedRowKeys: selectedRowKeyList,
+          onChange: onSelectChange,
+          preserveSelectedRowKeys: true,
+        }"
+      />
+    </div>
     <RecordPreview :list="list" :columns="columns" title="收件人详情" />
     <div class="query-table-page">
       <span class="record-count">已选 {{ selectedRowKeyList.length }} 条</span>
@@ -243,6 +248,7 @@
   }
 
   function onSubmit() {
+    if (!visible.value || !userStore.hasPermission('system:user:query')) return;
     const ids = [...selectedRowKeyList.value];
     const allowNames = hasAnyReceiverLabelPermission();
     const labels = ids.map((id) => (allowNames ? selectedLabelMap.get(id) || id : id));
@@ -250,7 +256,10 @@
     emit('reloadList', ids, labels);
   }
 
+  const panel = ref<InstanceType<typeof RecordPanel>>();
   defineExpose({
+    visible,
+    requestClose: () => panel.value?.requestClose(),
     showModal,
     onClose,
   });

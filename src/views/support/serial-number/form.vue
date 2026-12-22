@@ -1,6 +1,6 @@
 <!--  * 生成  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :busy="submitting" :open="visible" title="生成单号" @cancel="onClose">
+  <RecordPanel ref="panel" :draft="form" :dirty="form.count !== confirmedCount" :busy="submitting" :open="visible" title="生成单号" @cancel="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="业务"> <a-input v-model:value="form.businessName" :disabled="true" /> </a-form-item>
       <a-form-item label="格式"> <a-input v-model:value="form.format" :disabled="true" /> </a-form-item>
@@ -27,20 +27,19 @@
   import _ from 'lodash';
   import { errorReporter } from '/@/lib/error-reporter'; // emit
   const emit = defineEmits(['refresh']);
-  defineExpose({ showModal }); // ----------------------- 表单 隐藏 与 显示 ------------------------
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  defineExpose({ showModal, requestClose: () => panel.value?.requestClose() }); // ----------------------- 表单 隐藏 与 显示 ------------------------
   // 是否展示
   const visible = ref(false);
-  function showModal(data) {
-    if (visible.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  async function showModal(data) {
+    if (visible.value && !(await panel.value?.requestClose())) return;
     form.id = data.id;
     form.businessName = data.businessName;
     form.format = data.format;
     form.ruleType = data.ruleType;
     form.lastNumber = data.lastNumber;
     form.count = 1;
+    confirmedCount.value = 1;
     generateResult.value = '';
     visible.value = true;
   }
@@ -51,7 +50,8 @@
   const rules = { count: [{ required: true, message: '请输入数量' }] }; //生成结果
   const generateResult = ref(''); //  组件
   const formRef = ref();
-  const form = reactive({ id: -1, businessName: '', format: '', ruleType: '', lastNumber: -1, count: 1 });
+  const confirmedCount = ref(1);
+  const form = reactive({ id: undefined as string | undefined, businessName: '', format: '', ruleType: '', lastNumber: -1, count: 1 });
   function onSubmit() {
     if (!useUserStore().hasPermission('support:serialNumber:generate')) return;
     return formRef.value
@@ -61,6 +61,7 @@
         Loading.show();
         try {
           let res = await serialNumberApi.generate(form);
+          confirmedCount.value = form.count;
           message.success('生成成功');
           generateResult.value = _.join(res.data, ', ');
         } catch (error) {

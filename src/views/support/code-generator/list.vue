@@ -21,13 +21,13 @@
     <a-card size="small" :bordered="false" :hoverable="true">
       <a-row class="table-btn-block"
         ><div class="table-operate-block">
-          <a-button v-privilege="'support:codeGenerator:manage'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
           <a-button
             v-privilege="'support:codeGenerator:manage'"
-            @click="list.single && showConfig(list.single)"
             :disabled="!list.single || tableLoading"
-            >代码配置</a-button
+            @click="list.single && list.open(list.single)"
+            >详情</a-button
           >
+
           <a-button
             v-privilege="'support:codeGenerator:manage'"
             @click="list.single && showPreview(list.single)"
@@ -63,7 +63,7 @@
         row-key="tableName"
         :pagination="false"
       />
-      <RecordPreview :list="list" :columns="columns" title="数据表详情" />
+
       <div class="query-table-page">
         <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
@@ -81,16 +81,15 @@
         />
       </div>
     </a-card>
-    <CodeGeneratorTableConfigForm ref="codeGeneratorTableConfigFormRef" @reloadList="ajaxQuery" />
+    <CodeGeneratorTableConfigForm ref="codeGeneratorTableConfigFormRef" :navigation="list.navigation" @reloadList="ajaxQuery" />
     <CodeGeneratorPreviewModal ref="codeGeneratorPreviewModalRef" />
   </div>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, reactive, ref } from 'vue';
   import { codeGeneratorApi } from '/@/api/support/code-generator-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -136,7 +135,7 @@
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const codeGeneratorTableConfigFormRef = ref();
   function showConfig(rowData) {
-    codeGeneratorTableConfigFormRef.value.showModal(rowData);
+    return codeGeneratorTableConfigFormRef.value.showModal(rowData);
   } // ------------------------- 预览 弹窗 ------------------------------
   const codeGeneratorPreviewModalRef = ref();
   function showPreview(rowData) {
@@ -147,5 +146,19 @@
     codeGeneratorApi.download(rowData.tableName);
   }
   onMounted(ajaxQuery);
-  const list = useRecordList(() => tableData.value, { key: (row) => row.tableName, disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    key: (row) => row.tableName,
+    disabled: () => tableLoading.value,
+    isOpen: () => !!codeGeneratorTableConfigFormRef.value?.visible,
+    beforeLeave: () => codeGeneratorTableConfigFormRef.value?.requestClose() ?? true,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:codeGenerator:manage')) return showConfig(row);
+    },
+  });
+  watch(
+    () => list.current,
+    (row, previous) => {
+      if (!row && previous && codeGeneratorTableConfigFormRef.value?.editing) void (codeGeneratorTableConfigFormRef.value?.requestClose() ?? true);
+    }
+  );
 </script>

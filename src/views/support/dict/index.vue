@@ -23,10 +23,10 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:dict:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-        <a-button @click="list.single && addOrUpdateDict(list.single)" v-privilege="'support:dict:update'" :disabled="!list.single || tableLoading"
-          >编辑</a-button
+        <a-button v-privilege="'support:dict:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)"
+          >详情</a-button
         >
+
         <a-button v-privilege="'support:dictData:query'" :disabled="!list.single || tableLoading" @click="list.single && showDictData(list.single)"
           >字典值</a-button
         >
@@ -78,12 +78,7 @@
         </template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="字典详情">
-      <template #value="{ column, value }"
-        ><template v-if="column.dataIndex === 'disabledFlag'">{{ value ? '停用' : '启用' }}</template>
-        <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value ?? '—' }}</span>
-      </template>
-    </RecordPreview>
+
     <div class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
@@ -100,19 +95,18 @@
         :show-total="(total) => `共${total}条`"
       />
     </div>
-    <DictFormModal ref="dictFormModalRef" @reloadList="ajaxQuery" />
+    <DictFormModal ref="dictFormModalRef" :navigation="list.navigation" @reloadList="ajaxQuery" />
     <!-- 值列表 -->
     <DictDataModal ref="dictDataModalRef" />
   </a-card>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import DictFormModal from './components/dict-form-modal.vue';
   import DictDataModal from './components/dict-data-modal.vue';
-  import { onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, reactive, ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { dictApi } from '/@/api/support/dict-api';
@@ -138,8 +132,8 @@
   const total = ref(0);
   const dictFormModalRef = ref();
   const dictDataModalRef = ref(); // 显示操作记录弹窗
-  function showDictData(dict) {
-    dictDataModalRef.value.showModal(dict.id, dict.dictCode);
+  async function showDictData(dict) {
+    if (await dictFormModalRef.value.requestClose()) dictDataModalRef.value.showModal(dict.id, dict.dictCode);
   }
 
   function resetQuery() {
@@ -221,8 +215,21 @@
     }
   } // ---------------- 添加/更新 -----------------
   function addOrUpdateDict(rowData?: Record<string, unknown>) {
-    dictFormModalRef.value.showModal(rowData);
+    if (!dictDataModalRef.value?.visible) return dictFormModalRef.value.showModal(rowData);
   }
   onMounted(ajaxQuery);
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value || !!dictDataModalRef.value?.visible,
+    isOpen: () => !!dictFormModalRef.value?.visible,
+    beforeLeave: () => dictFormModalRef.value?.requestClose() ?? true,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:dict:query')) return addOrUpdateDict(row);
+    },
+  });
+  watch(
+    () => list.current,
+    (row, previous) => {
+      if (!row && previous && dictFormModalRef.value?.editing) void (dictFormModalRef.value?.requestClose() ?? true);
+    }
+  );
 </script>

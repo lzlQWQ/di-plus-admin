@@ -5,7 +5,16 @@
   * @date 2026-08-19
 -->
 <template>
-  <RecordPanel title="添加" :open="visibleFlag" @cancel="onClose" :busy="submitting">
+  <RecordPanel
+    ref="panel"
+    save-label="发送消息"
+    :draft="form"
+    :save-changes="userStore.hasPermission('system:message:send') ? onSubmit : undefined"
+    title="发送消息"
+    :open="visibleFlag"
+    @cancel="onClose"
+    :busy="submitting || !!receiverModalRef?.visible"
+  >
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
       <a-form-item label="标题" name="title">
         <a-input style="width: 100%" v-model:value="form.title" placeholder="标题" />
@@ -98,11 +107,8 @@
     selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : item.id)).join(',')
   );
 
-  function show() {
-    if (visibleFlag.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  async function show() {
+    if (visibleFlag.value && !(await panel.value?.requestClose())) return;
     Object.assign(form, createFormDefault());
     selectedReceivers.value = [];
     visibleFlag.value = true;
@@ -134,7 +140,7 @@
   }
 
   async function onSubmit() {
-    if (submitting.value || !userStore.hasPermission('system:message:send')) return;
+    if (!visibleFlag.value || receiverModalRef.value?.visible || submitting.value || !userStore.hasPermission('system:message:send')) return;
     const snapshot = captureSession(userStore.getToken);
     submitting.value = true;
     let loadingShown = false;
@@ -180,7 +186,10 @@
     }
   }
 
+  const panel = ref<InstanceType<typeof RecordPanel>>();
   defineExpose({
+    visible: visibleFlag,
+    requestClose: () => panel.value?.requestClose(),
     show,
     onClose,
   });

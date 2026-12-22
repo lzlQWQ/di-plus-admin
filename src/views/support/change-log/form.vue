@@ -1,12 +1,27 @@
 <!--  * 系统更新日志  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :busy="submitting" :title="form.id ? '编辑' : '添加'" :open="visibleFlag" @close="onClose">
-    <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
+  <RecordPanel
+    ref="panel"
+    :navigation="form.id ? navigation : undefined"
+    :draft="form"
+    :save-changes="writable ? submitOnce : undefined"
+    :busy="submitting"
+    :title="form.id ? '更新日志详情' : '新建更新日志'"
+    :open="visibleFlag"
+    @close="onClose"
+  >
+    <a-form :disabled="!writable || submitting" ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="版本" name="updateVersion">
         <a-input style="width: 100%" v-model:value="form.updateVersion" placeholder="版本" />
       </a-form-item>
       <a-form-item label="更新类型" name="type">
-        <EnumSelect width="100%" v-model:value="form.type" enumName="CHANGE_LOG_TYPE_ENUM" placeholder="更新类型" />
+        <EnumSelect
+          :disabled="!writable || submitting"
+          width="100%"
+          v-model:value="form.type"
+          enumName="CHANGE_LOG_TYPE_ENUM"
+          placeholder="更新类型"
+        />
       </a-form-item>
       <a-form-item label="发布人" name="publishAuthor">
         <a-input style="width: 100%" v-model:value="form.publishAuthor" placeholder="发布人" />
@@ -14,19 +29,23 @@
       <a-form-item label="发布日期" name="publicDate">
         <a-date-picker valueFormat="YYYY-MM-DD" v-model:value="form.publicDate" style="width: 100%" placeholder="发布日期" />
       </a-form-item>
-      <a-form-item label="跳转链接" name="link"> <a-input style="width: 100%" v-model:value="form.link" placeholder="跳转链接" /> </a-form-item>
+      <a-form-item label="跳转链接" name="link">
+        <a-input style="width: 100%" v-model:value="form.link" placeholder="跳转链接" /><a
+          v-if="form.link && /^https?:\/\//i.test(form.link)"
+          :href="form.link"
+          target="_blank"
+          rel="noopener noreferrer"
+          >打开链接</a
+        >
+      </a-form-item>
       <a-form-item label="更新内容" name="content">
         <a-textarea style="width: 100%" :rows="15" v-model:value="form.content" placeholder="更新内容" />
       </a-form-item>
     </a-form>
     <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="requestClose">取消</a-button>
-        <a-button
-          v-if="$privilege(form.id ? 'support:changeLog:update' : 'support:changeLog:add')"
-          type="primary"
-          :loading="submitting"
-          @click="submitOnce"
+        <a-button @click="requestClose">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" :disabled="!!form.id && panel?.dirty === false" type="primary" :loading="submitting" @click="submitOnce"
           >保存</a-button
         >
       </a-space>
@@ -34,9 +53,10 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref, nextTick } from 'vue';
+  import { computed, reactive, ref, nextTick } from 'vue';
   import _ from 'lodash';
   import { message } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
@@ -46,14 +66,12 @@
   const emits = defineEmits(['reloadList']); // ------------------------ 显示与隐藏 ------------------------
   // 是否显示
   const visibleFlag = ref(false);
-  function show(rowData) {
-    if (visibleFlag.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  async function show(rowData) {
+    if (visibleFlag.value && !(await requestClose())) return;
+    if (!user.hasPermission(rowData?.id ? 'support:changeLog:query' : 'support:changeLog:add')) return;
     Object.assign(form, formDefault);
     if (rowData && !_.isEmpty(rowData)) {
-      Object.assign(form, rowData);
+      Object.assign(form, Object.fromEntries(Object.keys(formDefault).map((key) => [key, rowData[key]])));
     }
     visibleFlag.value = true;
     nextTick(() => {
@@ -110,10 +128,21 @@
       Loading.hide();
     }
   }
-  defineExpose({ show });
+  defineProps<{ navigation?: RecordNavigation }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const user = useUserStore();
+  const writable = computed(() =>
+    form.id
+      ? user.hasPermission('support:changeLog:query') && user.hasPermission('support:changeLog:update')
+      : user.hasPermission('support:changeLog:add')
+  );
+  function requestClose() {
+    return !visibleFlag.value || panel.value?.requestClose() || false;
+  }
+  defineExpose({ show, visible: visibleFlag, requestClose, editing: computed(() => !!form.id) });
   const submitting = ref(false);
   async function submitOnce() {
-    if (submitting.value || !visibleFlag.value) return;
+    if (submitting.value || !visibleFlag.value || !writable.value || (form.id && panel.value?.dirty === false)) return;
     submitting.value = true;
     try {
       await onSubmit();

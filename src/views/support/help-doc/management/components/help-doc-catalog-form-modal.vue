@@ -1,9 +1,24 @@
 <!--  * 目录表单  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :busy="submitting" :open="visible" @close="closeModal" :title="formState.id ? '编辑目录' : '添加目录'">
-    <a-form ref="formRef" :model="formState" :rules="rules" layout="vertical">
+  <RecordPanel
+    ref="panel"
+    :navigation="formState.id ? navigation : undefined"
+    :draft="formState"
+    :save-changes="writable ? submitOnce : undefined"
+    :busy="submitting"
+    :open="visible"
+    @close="closeModal"
+    :title="formState.id ? '帮助目录详情' : '新建帮助目录'"
+  >
+    <a-form :disabled="!writable || submitting" ref="formRef" :model="formState" :rules="rules" layout="vertical">
       <a-form-item label="上级目录" name="parentId" v-if="formState.parentId !== ROOT_ID">
-        <HelpDocCatalogTreeSelect ref="helpDocCatalogTreeSelect" v-model:value="formState.parentId" :defaultValueFlag="false" width="100%" />
+        <HelpDocCatalogTreeSelect
+          :disabled="!writable || submitting"
+          ref="helpDocCatalogTreeSelect"
+          v-model:value="formState.parentId"
+          :defaultValueFlag="false"
+          width="100%"
+        />
       </a-form-item>
       <a-form-item label="目录名称" name="name"> <a-input v-model:value.trim="formState.name" placeholder="请输入目录名称" /> </a-form-item>
       <a-form-item label="目录排序 （值越小越靠前！）" name="sort">
@@ -13,12 +28,8 @@
 
     <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="requestClose">取消</a-button>
-        <a-button
-          v-if="$privilege(formState.id ? 'support:helpDoc:update' : 'support:helpDoc:add')"
-          type="primary"
-          :loading="submitting"
-          @click="submitOnce"
+        <a-button @click="requestClose">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" :disabled="!!formState.id && panel?.dirty === false" type="primary" :loading="submitting" @click="submitOnce"
           >保存</a-button
         >
       </a-space>
@@ -26,23 +37,33 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import message from 'ant-design-vue/lib/message';
-  import { reactive, ref } from 'vue';
+  import { computed, reactive, ref } from 'vue';
   import { helpDocCatalogApi } from '/@/api/support/help-doc-catalog-api';
   import HelpDocCatalogTreeSelect from './help-doc-catalog-tree-select.vue';
   import { Loading } from '/@/components/framework/loading';
   import { errorReporter } from '/@/lib/error-reporter'; // ----------------------- 对外暴漏 ---------------------
-  import { ROOT_ID, toId } from '/@/types/id';
-  defineExpose({ showModal }); // ----------------------- modal 的显示与隐藏 ---------------------
-  const emits = defineEmits(['refresh']);
+  import { ROOT_ID } from '/@/types/id';
+  defineProps<{ navigation?: RecordNavigation }>();
   const visible = ref(false);
-  function showModal(data) {
-    if (visible.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const user = useUserStore();
+  const writable = computed(() =>
+    formState.id
+      ? user.hasPermission('support:helpDoc:query') && user.hasPermission('support:helpDoc:update')
+      : user.hasPermission('support:helpDoc:add')
+  );
+  function requestClose() {
+    return !visible.value || panel.value?.requestClose() || false;
+  }
+  defineExpose({ showModal, visible, requestClose, editing: computed(() => !!formState.id) }); // ----------------------- modal 的显示与隐藏 ---------------------
+  const emits = defineEmits(['refresh']);
+  async function showModal(data) {
+    if (visible.value && !(await requestClose())) return;
+    if (!user.hasPermission(data?.id ? 'support:helpDoc:query' : 'support:helpDoc:add')) return;
     visible.value = true;
     updateFormData(data);
   }
@@ -66,9 +87,10 @@
     Object.assign(formState, defaultHelpDocCatalogForm);
     if (data) {
       Object.assign(formState, {
-        ...data,
-        id: data.id == null ? undefined : toId(data.id),
-        parentId: data.parentId == null ? ROOT_ID : toId(data.parentId),
+        id: data.id,
+        name: data.name,
+        sort: data.sort ?? 0,
+        parentId: data.parentId ?? ROOT_ID,
       });
     }
     visible.value = true;
@@ -121,7 +143,7 @@
   }
   const submitting = ref(false);
   async function submitOnce() {
-    if (submitting.value || !visible.value) return;
+    if (submitting.value || !visible.value || !writable.value || (formState.id && panel.value?.dirty === false)) return;
     submitting.value = true;
     try {
       await handleOk();

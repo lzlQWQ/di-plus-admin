@@ -15,57 +15,59 @@
       <a-button :disabled="!list.single || !isJsonField(list.single)" @click="list.single && showJsonConfig(list.single)">配置 JSON</a-button>
     </div></a-row
   >
-  <RecordTable
-    :local-value="fieldValue"
-    v-bind="list.table"
-    @rows-change="displayedRows = $event"
-    :scroll="{ x: 1450 }"
-    size="small"
-    bordered
-    class="margin-top10"
-    :data-source="tableData"
-    :columns="columns"
-    row-key="columnName"
-    :pagination="false"
-  >
-    <template #bodyCell="{ text, record, column }">
-      <template v-if="column.dataIndex === 'columnName'">
-        <span>
-          <template v-if="record.primaryKeyFlag"><a-tag color="#f50" style="line-height: 12px">主键</a-tag></template>
-          <template v-if="record.autoIncreaseFlag"><a-tag color="#f50" style="line-height: 12px">自增</a-tag></template
-          ><br />
-          {{ text }}
-        </span>
+  <div data-change-field="fields">
+    <RecordTable
+      :local-value="fieldValue"
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
+      :scroll="{ x: 1450 }"
+      size="small"
+      bordered
+      class="margin-top10"
+      :data-source="tableData"
+      :columns="columns"
+      row-key="columnName"
+      :pagination="false"
+    >
+      <template #bodyCell="{ text, record, column }">
+        <template v-if="column.dataIndex === 'columnName'">
+          <span>
+            <template v-if="record.primaryKeyFlag"><a-tag color="#f50" style="line-height: 12px">主键</a-tag></template>
+            <template v-if="record.autoIncreaseFlag"><a-tag color="#f50" style="line-height: 12px">自增</a-tag></template
+            ><br />
+            {{ text }}
+          </span>
+        </template>
+        <template v-else-if="column.dataIndex === 'nullableFlag'"><a-tag v-if="!text" color="error">非空</a-tag></template>
+        <template v-else-if="column.dataIndex === 'fieldName'"><a-input v-model:value="record.fieldName" /></template>
+        <template v-else-if="column.dataIndex === 'label'"><a-input v-model:value="record.label" /></template>
+        <template v-else-if="column.dataIndex === 'javaType'">
+          <span v-if="isJsonField(record)" :class="{ 'pending-json-type': !record.javaType }">{{ record.javaType || '待配置' }}</span>
+          <a-select v-else v-model:value="record.javaType" style="width: 100%">
+            <a-select-option v-for="item in JavaTypeList" :key="item" :value="item">{{ item }}</a-select-option>
+          </a-select>
+        </template>
+        <template v-else-if="column.dataIndex === 'jsType'">
+          <span v-if="isJsonField(record)" :class="{ 'pending-json-type': !record.jsType }">{{ record.jsType || '待配置' }}</span>
+          <a-select v-else v-model:value="record.jsType" style="width: 100%">
+            <a-select-option v-for="item in JsTypeList" :key="item" :value="item">{{ item }}</a-select-option>
+          </a-select>
+        </template>
+        <template v-else-if="column.dataIndex === 'jsonConfig'">
+          <span v-if="isJsonField(record)">{{ record.jsonConfig ? '已配置' : '待配置' }}</span>
+          <span v-else>-</span>
+        </template>
+        <template v-else-if="column.dataIndex === 'dict'">
+          <span v-if="isJsonField(record)">-</span>
+          <DictCodeSelect v-else ref="dictRef" v-model:value="record.dict" />
+        </template>
+        <template v-else-if="column.dataIndex === 'enumName'">
+          <span v-if="isJsonField(record)">-</span>
+          <a-input v-else v-model:value="record.enumName" />
+        </template>
       </template>
-      <template v-else-if="column.dataIndex === 'nullableFlag'"><a-tag v-if="!text" color="error">非空</a-tag></template>
-      <template v-else-if="column.dataIndex === 'fieldName'"><a-input v-model:value="record.fieldName" /></template>
-      <template v-else-if="column.dataIndex === 'label'"><a-input v-model:value="record.label" /></template>
-      <template v-else-if="column.dataIndex === 'javaType'">
-        <span v-if="isJsonField(record)" :class="{ 'pending-json-type': !record.javaType }">{{ record.javaType || '待配置' }}</span>
-        <a-select v-else v-model:value="record.javaType" style="width: 100%">
-          <a-select-option v-for="item in JavaTypeList" :key="item" :value="item">{{ item }}</a-select-option>
-        </a-select>
-      </template>
-      <template v-else-if="column.dataIndex === 'jsType'">
-        <span v-if="isJsonField(record)" :class="{ 'pending-json-type': !record.jsType }">{{ record.jsType || '待配置' }}</span>
-        <a-select v-else v-model:value="record.jsType" style="width: 100%">
-          <a-select-option v-for="item in JsTypeList" :key="item" :value="item">{{ item }}</a-select-option>
-        </a-select>
-      </template>
-      <template v-else-if="column.dataIndex === 'jsonConfig'">
-        <span v-if="isJsonField(record)">{{ record.jsonConfig ? '已配置' : '待配置' }}</span>
-        <span v-else>-</span>
-      </template>
-      <template v-else-if="column.dataIndex === 'dict'">
-        <span v-if="isJsonField(record)">-</span>
-        <DictCodeSelect v-else ref="dictRef" v-model:value="record.dict" />
-      </template>
-      <template v-else-if="column.dataIndex === 'enumName'">
-        <span v-if="isJsonField(record)">-</span>
-        <a-input v-else v-model:value="record.enumName" />
-      </template>
-    </template>
-  </RecordTable>
+    </RecordTable>
+  </div>
   <div class="query-table-page">
     <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
   </div>
@@ -77,7 +79,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { inject, ref } from 'vue';
+  import { computed, inject, ref } from 'vue';
   import {
     checkExistEnum,
     convertJavaEnumName,
@@ -169,6 +171,7 @@
   }
 
   function showJsonConfig(record) {
+    if (jsonConfigModalRef.value?.visible) return;
     jsonConfigTargetColumnName.value = record.columnName;
     jsonConfigModalRef.value.showModal(record.jsonConfig);
   }
@@ -207,7 +210,7 @@
     });
   }
 
-  defineExpose({ setData, getFieldsForm });
+  defineExpose({ setData, getFieldsForm, nestedOpen: computed(() => !!jsonConfigModalRef.value?.visible) });
   const displayedRows = ref<Record<string, any>[]>([]);
   const list = useRecordList(() => displayedRows.value, { key: (row) => row.columnName });
   function fieldValue(row: Record<string, any>, field: string) {

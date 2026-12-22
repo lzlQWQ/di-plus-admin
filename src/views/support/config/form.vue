@@ -5,8 +5,22 @@
  * @date 2026-08-19
 -->
 <template>
-  <RecordPanel :busy="submitting" :open="visible" :title="form.id ? '编辑' : '添加'" @cancel="onClose">
-    <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
+  <RecordPanel
+    ref="panel"
+    :navigation="form.id ? navigation : undefined"
+    :draft="form"
+    :save-changes="writable ? submitOnce : undefined"
+    :busy="submitting"
+    :open="visible"
+    :title="form.id ? '配置项详情' : '新建配置项'"
+    @cancel="onClose"
+  >
+    <a-descriptions v-if="form.id" size="small" :column="2">
+      <a-descriptions-item label="ID">{{ form.id }}</a-descriptions-item>
+      <a-descriptions-item label="更新时间">{{ metadata?.updateTime }}</a-descriptions-item>
+      <a-descriptions-item label="创建时间">{{ metadata?.createTime }}</a-descriptions-item>
+    </a-descriptions>
+    <a-form :disabled="!writable || submitting" ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="参数Key" name="configKey">
         <a-input v-model:value="form.configKey" placeholder="请输入参数Key" :maxlength="255" />
       </a-form-item>
@@ -24,12 +38,8 @@
     <template #footer="{ close: requestClose }">
       <div style="text-align: left">
         <a-space>
-          <a-button @click="requestClose">取消</a-button>
-          <a-button
-            v-if="$privilege(form.id ? 'support:config:update' : 'support:config:add')"
-            type="primary"
-            :loading="submitting"
-            @click="submitOnce"
+          <a-button @click="requestClose">{{ writable ? '取消' : '关闭' }}</a-button>
+          <a-button v-if="writable" :disabled="!!form.id && panel?.dirty === false" type="primary" :loading="submitting" @click="submitOnce"
             >保存</a-button
           >
         </a-space>
@@ -38,10 +48,11 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
-  import { nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import { configApi, type ConfigAddDTO, type ConfigUpdateDTO, type ConfigVO } from '/@/api/support/config-api';
   import { Loading } from '/@/components/framework/loading';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -52,6 +63,7 @@
   const emit = defineEmits(['reloadList']);
   const formRef = ref<FormInstance>();
   const visible = ref(false);
+  const metadata = ref<{ updateTime?: string; createTime?: string; disabledFlag?: boolean }>();
 
   const formDefault = {
     id: undefined as string | undefined,
@@ -86,11 +98,10 @@
     ],
   };
 
-  function showModal(rowData?: ConfigVO) {
-    if (visible.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  async function showModal(rowData?: ConfigVO) {
+    if (visible.value && !(await requestClose())) return;
+    if (!user.hasPermission(rowData?.id ? 'support:config:query' : 'support:config:add')) return;
+    metadata.value = rowData;
     Object.assign(form, formDefault);
     if (rowData) {
       Object.assign(form, {
@@ -151,10 +162,19 @@
       });
   }
 
-  defineExpose({ showModal });
+  defineProps<{ navigation?: RecordNavigation }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const user = useUserStore();
+  const writable = computed(() =>
+    form.id ? user.hasPermission('support:config:query') && user.hasPermission('support:config:update') : user.hasPermission('support:config:add')
+  );
+  function requestClose() {
+    return !visible.value || panel.value?.requestClose() || false;
+  }
+  defineExpose({ showModal, visible, requestClose, editing: computed(() => !!form.id) });
   const submitting = ref(false);
   async function submitOnce() {
-    if (submitting.value || !visible.value) return;
+    if (submitting.value || !visible.value || !writable.value || (form.id && panel.value?.dirty === false)) return;
     submitting.value = true;
     try {
       await onSubmit();
