@@ -1,6 +1,6 @@
 <!--  * 设置模块  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-drawer :title="$t('setting.title')" placement="right" :width="450" :open="visible" @close="close">
+  <RecordPanel :title="$t('setting.title')" :open="visible" :dirty="false" @close="close">
     <a-form layout="horizontal" :label-col="{ span: 8 }">
       <a-form-item label="语言/Language">
         <a-select v-model:value="formState.language" @change="changeLanguage" style="width: 120px">
@@ -109,9 +109,10 @@
       <a-button style="margin-right: 8px" type="primary" @click="copy">复制配置信息</a-button>
       <a-button type="primary" danger @click="reset">恢复默认配置</a-button>
     </div>
-  </a-drawer>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { h, reactive, ref, watch } from 'vue';
   import { i18nList } from '/@/i18n/index';
   import { useI18n } from 'vue-i18n';

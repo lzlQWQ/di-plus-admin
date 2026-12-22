@@ -1,0 +1,238 @@
+import { computed, ref, shallowReactive, shallowRef, watch } from 'vue';
+import { Modal, message, theme } from 'ant-design-vue';
+import { captureSession, isCurrentSession } from '/@/lib/session-response';
+
+type Key = string | number;
+interface Options<T> {
+  key?: (row: T) => Key;
+  disabled?: () => boolean;
+  open?: (row: T) => unknown;
+  isOpen?: () => boolean;
+  beforeLeave?: (next: T) => boolean | Promise<boolean>;
+}
+
+export interface RecordNavigation {
+  previous?: () => void;
+  next?: () => void;
+}
+
+function confirmAction(title: string, content: string, okText: string) {
+  return new Promise<boolean>((resolve) => {
+    Modal.confirm({
+      title,
+      content,
+      okText,
+      cancelText: '取消',
+      okType: 'danger',
+      onOk: () => {
+        resolve(true);
+      },
+      onCancel: () => {
+        resolve(false);
+      },
+      afterClose: () => resolve(false),
+    });
+  });
+}
+
+export const confirmDiscard = () => confirmAction('放弃未保存的修改？', '继续后，当前修改将丢失。', '放弃修改');
+
+export async function runRecordBatch<T>(options: {
+  action: string;
+  rows: readonly T[];
+  label: (row: T) => unknown;
+  execute: (row: T) => Promise<unknown>;
+  refresh: () => unknown;
+  busy: { value: boolean };
+}) {
+  const { action, busy, label } = options;
+  const rows = [...options.rows];
+  if (!rows.length || busy.value) return;
+  const session = captureSession();
+  busy.value = true;
+  try {
+    const names = rows.slice(0, 5).map(label).join('、');
+    if (!(await confirmAction('确认' + action + ' ' + rows.length + ' 条记录？', names + (rows.length > 5 ? ' 等' : ''), action))) return;
+    let completed = 0;
+    try {
+      for (const row of rows) {
+        if (!isCurrentSession(session)) return;
+        await options.execute(row);
+        completed++;
+      }
+      if (isCurrentSession(session)) message.success('已' + action + ' ' + completed + ' 条');
+    } catch {
+      if (isCurrentSession(session)) {
+        message.error(
+          action +
+            '中止，已确认成功 ' +
+            completed +
+            ' 条，请核对「' +
+            label(rows[completed]) +
+            '」，剩余 ' +
+            (rows.length - completed - 1) +
+            ' 条未执行'
+        );
+      }
+    }
+    if (isCurrentSession(session)) {
+      try {
+        await options.refresh();
+      } catch {
+        message.warning('列表刷新失败，请手动刷新核对结果');
+      }
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+export function useRecordList<T extends object>(records: () => readonly T[], options: Options<T> = {}) {
+  const key = options.key ?? ((row: T) => (row as { id: Key }).id);
+  const currentKey = shallowRef<Key>();
+  const checked = shallowRef<Key[]>([]);
+  const preview = ref(false);
+  const switching = ref(false);
+  const disabled = () => switching.value || !!options.disabled?.();
+  const { token } = theme.useToken();
+  const style = computed(() => ({
+    '--record-surface': token.value.colorBgContainer,
+    '--record-ink': token.value.colorTextBase,
+    '--record-accent': token.value.colorPrimary,
+  }));
+  const rows = computed(() => {
+    const result: T[] = [];
+    const collect = (items: readonly T[]) => {
+      for (const row of items) {
+        result.push(row);
+        const children = (row as { children?: T[] }).children;
+        if (Array.isArray(children)) collect(children);
+      }
+    };
+    collect(records());
+    return result;
+  });
+  const current = computed(() => rows.value.find((row) => key(row) === currentKey.value));
+  const selected = computed(() => {
+    const keys = new Set(checked.value);
+    return rows.value.filter((row) => keys.has(key(row)));
+  });
+  const targets = computed(() => (selected.value.length ? selected.value : current.value ? [current.value] : []));
+  function clear() {
+    checked.value = [];
+  }
+  watch(rows, () => {
+    clear();
+    if (!current.value) {
+      currentKey.value = undefined;
+      preview.value = false;
+    }
+  });
+  const isOpen = () => options.isOpen?.() || preview.value;
+  async function select(row: T | undefined, explicit = false) {
+    if (!row || disabled()) return;
+    if (current.value === row && !explicit) return;
+    const show = explicit || isOpen();
+    if (options.beforeLeave && (show || current.value !== row)) {
+      switching.value = true;
+      try {
+        if (!(await options.beforeLeave(row))) return;
+      } finally {
+        switching.value = false;
+      }
+    }
+    if (disabled() || !rows.value.includes(row)) return;
+    currentKey.value = key(row);
+    if (show) {
+      if (options.open) await options.open(row);
+      else preview.value = true;
+    }
+  }
+  const open = (row = current.value) => select(row, true);
+  const navigation = computed<RecordNavigation>(() => {
+    const index = current.value ? rows.value.indexOf(current.value) : -1;
+    const neighbor = (offset: number) => {
+      const row = rows.value[index + offset];
+      return index >= 0 && row
+        ? () => {
+            void open(row);
+          }
+        : undefined;
+    };
+    return { previous: neighbor(-1), next: neighbor(1) };
+  });
+  function customRow(row: T, index = 0) {
+    const active = current.value === row;
+    function ignore(event: Event) {
+      return (event.target as Element)?.closest?.(
+        'a,button,input,textarea,select,label,[contenteditable=true],[role=button],.ant-select,.ant-switch,.ant-table-selection-column,.ant-table-row-expand-icon'
+      );
+    }
+    return {
+      class: ['record-row', { 'record-row-even': index % 2 === 1 }],
+      style: style.value,
+      'aria-current': active || undefined,
+      tabindex: active || (!current.value && index === 0) ? 0 : -1,
+      onClick(event: MouseEvent) {
+        if (!ignore(event) && event.detail < 2) void select(row);
+      },
+      onDblclick(event: MouseEvent) {
+        if (!ignore(event) && !(isOpen() && active)) void open(row);
+      },
+      onKeydown(event: KeyboardEvent) {
+        if (event.target !== event.currentTarget || disabled()) return;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          void open(row);
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const node = event.currentTarget as HTMLElement;
+          const all = Array.from(node.parentElement!.querySelectorAll<HTMLElement>(':scope > tr.record-row')).filter((el) => el.offsetHeight);
+          const next = all[all.indexOf(node) + (event.key === 'ArrowDown' ? 1 : -1)];
+          next?.focus();
+          next?.click();
+        }
+      },
+    };
+  }
+  const rowSelection = computed(() => ({
+    selectedRowKeys: checked.value,
+    checkStrictly: true,
+    getCheckboxProps: () => ({ disabled: disabled() }),
+    onChange(keys: Key[]) {
+      if (!disabled()) checked.value = keys;
+    },
+  }));
+  return shallowReactive({
+    get table() {
+      return { customRow, rowSelection: rowSelection.value };
+    },
+    get current() {
+      return current.value;
+    },
+    get selected() {
+      return selected.value;
+    },
+    get targets() {
+      return targets.value;
+    },
+    get single() {
+      return targets.value.length === 1 ? targets.value[0] : undefined;
+    },
+    get navigation() {
+      return navigation.value;
+    },
+    get previewOpen() {
+      return preview.value;
+    },
+    closePreview() {
+      preview.value = false;
+    },
+    locate(id: Key | undefined) {
+      currentKey.value = id;
+    },
+    customRow,
+    clear,
+    open,
+  });
+}

@@ -1,11 +1,12 @@
 <!--  *  客服人员弹窗   *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-modal :open="visible" width="600px" title="联系客服人员" :closable="false" :maskClosable="true">
+  <RecordPanel :open="visible" title="联系客服人员" :dirty="false" @close="hide">
     <a-row><div style="margin-left: 180px; font-weight: bolder">请通过公司内部服务台提交问题。</div> </a-row> <br />
     <template #footer> <a-button type="primary" @click="hide">知道了</a-button> </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { ref } from 'vue';
   defineExpose({ show });
 const visible = ref(false);

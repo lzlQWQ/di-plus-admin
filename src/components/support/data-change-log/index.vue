@@ -35,8 +35,8 @@
         :show-total="showTableTotal"
       />
     </div>
-    <a-modal v-model:open="visibleDiff" width="80%" title="数据比对" :footer="null">
-      <a-table
+    <RecordPanel v-model:open="visibleDiff" title="数据比对" :dirty="false">
+      <RecordTable
         v-if="structuredDiff.length"
         size="small"
         :data-source="structuredDiff"
@@ -50,12 +50,14 @@
         <template #bodyCell="{ text, record, column }">
           <template v-if="column.dataIndex === 'label'">{{ text || record.field }}</template>
         </template>
-      </a-table>
+      </RecordTable>
       <div v-else v-html="prettyHtml"></div>
-    </a-modal>
+    </RecordPanel>
   </a-card>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import * as Diff from 'diff';
   import * as Diff2Html from 'diff2html';
   import 'diff2html/bundles/css/diff2html.min.css';

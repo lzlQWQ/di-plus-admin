@@ -1,3 +1,4 @@
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Preview from '../index.vue';
 import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
@@ -24,7 +25,7 @@ describe('受控内容预览', () => {
     expect(all(root).find(n => n.type === 'iframe')!.props.src).toBe('blob:one');
     await vm.showPreview({ id: '82', fileName: '身份证人像面1' }); await settle();
     expect(revoke).toHaveBeenCalledWith('blob:one');
-    expect(all(root).some(n => n.type === 'a-modal')).toBe(false);
+    expect(all(root).some(n => n.type === 'record-panel')).toBe(false);
     expect(all(root).find(n => n.type === 'a-image')!.props).toMatchObject({ src: 'blob:two', preview: { visible: true } });
     vm.close(); await settle(); expect(revoke).toHaveBeenCalledWith('blob:two');
     expect(create).toHaveBeenCalledTimes(2); expect(reader).toHaveBeenCalledTimes(2);

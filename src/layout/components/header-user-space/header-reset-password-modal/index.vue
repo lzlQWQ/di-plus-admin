@@ -1,6 +1,6 @@
 <!--  * 修改密码  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-modal :open="visible" title="修改密码" ok-text="确认" cancel-text="取消" @ok="updatePwd" @cancel="cancelModal">
+  <RecordPanel :open="visible" title="修改密码" show-ok ok-text="确认" :busy="saving" @ok="updatePwd" @close="cancelModal">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="原密码" name="oldPassword">
         <a-input v-model:value.trim="form.oldPassword" type="password" placeholder="请输入原密码" />
@@ -12,9 +12,10 @@
         <a-input v-model:value.trim="form.confirmPwd" type="password" placeholder="请输入确认密码" />
       </a-form-item>
     </a-form>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { ref, reactive } from 'vue';
   import { message } from 'ant-design-vue';
   import { userApi } from '/@/api/system/user-api';
@@ -40,7 +41,9 @@ async () => {
           message.error('新密码与确认密码不一致');
           return;
         }
-        Loading.show();
+        if (saving.value) return;
+          saving.value = true;
+          Loading.show();
         try {
           await userApi.updatePassword(form);
           message.success('修改成功');
@@ -48,6 +51,7 @@ async () => {
         } catch (error) {
           errorReporter.captureError(error);
         } finally {
+          saving.value = false;
           Loading.hide();
         }
       })
@@ -66,4 +70,5 @@ function cancelModal() {
     visible.value = false;
   }
 defineExpose({ showModal });
+  const saving=ref(false);
 </script>

@@ -51,7 +51,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { reactive, ref } from 'vue';
   import { serialNumberApi } from '/@/api/support/serial-number-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   defineExpose({ showModal }); // ----------------------- 表单 隐藏 与 显示 ------------------------
   // 是否展示
@@ -81,7 +81,7 @@
     { title: '最后更新值', dataIndex: 'lastNumber' },
     { title: '上次生成时间', dataIndex: 'lastTime' },
   ]);
-  const queryForm = reactive({ serialNumberId: -1, pageNum: 1, pageSize: 10 });
+  const queryForm = reactive({ serialNumberId: -1, pageNum: 1, pageSize: PAGE_SIZE });
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);
   const total = ref(0);

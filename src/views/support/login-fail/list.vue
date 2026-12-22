@@ -107,7 +107,7 @@
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { loginFailApi } from '/@/api/support/login-fail-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges'; // ---------------------------- 表格列 ----------------------------
@@ -128,7 +128,7 @@
     loginLockBeginTimeBegin: undefined, //登录失败锁定时间 开始
     loginLockBeginTimeEnd: undefined, //登录失败锁定时间 结束
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据

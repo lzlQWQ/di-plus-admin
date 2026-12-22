@@ -116,7 +116,7 @@
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { dictApi } from '/@/api/support/dict-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -130,7 +130,7 @@
     { title: '状态', width: 90, dataIndex: 'disabledFlag' },
     { title: '更新时间', width: 160, dataIndex: 'updateTime' },
   ]); // ---------------- 查询数据 -----------------
-  const queryFormState = { keywords: '', disabledFlag: null, pageNum: 1, pageSize: 10 };
+  const queryFormState = { keywords: '', disabledFlag: null, pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
 

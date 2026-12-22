@@ -1,3 +1,4 @@
+vi.mock('/@/components/framework/record-panel/index.vue', async () => ({ default: (await import('/@/test-utils/renderer')).container('record-panel') }));
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Log from '../index.vue';
 import { renderer, node, settle } from '/@/test-utils/renderer';
@@ -49,7 +50,7 @@ it('重置保留每页条数和父记录范围，分页与比对宽度使用统�
   expect(query).toHaveBeenLastCalledWith(
     expect.objectContaining({ pageNum: 1, pageSize: 50, keywords: undefined, targetDataId: '90071992547409999', businessType: 11 })
   );
-  expect(all(root).find((item) => item.type === 'a-modal')!.props.width).toBe('80%');
+  expect(all(root).find((item) => item.type === 'record-panel')!.props.title).toBe('数据比对');
 });
 
 it('结构化安全差异和旧原文均能打开查看修改，没有差异不显示入口', async () => {

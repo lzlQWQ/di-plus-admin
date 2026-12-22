@@ -75,7 +75,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, onUnmounted, reactive, ref } from 'vue';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import uaparser from 'ua-parser-js';
   import { LOGIN_RESULT_ENUM } from '/@/constants/support/login-log-const';
@@ -96,7 +96,7 @@
     startDate: undefined as string | undefined,
     endDate: undefined as string | undefined,
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   };
   const queryForm = reactive({ ...queryFormState });
   const createDateRange = ref([]);

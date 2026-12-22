@@ -16,6 +16,7 @@
   <ChangeLogForm ref="modalRef" />
 </template>
 <script setup lang="ts">
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, ref } from 'vue';
   import { useRouter } from 'vue-router';
@@ -24,7 +25,7 @@
   import DefaultHomeCard from '/@/views/system/home/components/default-home-card.vue';
   import ChangeLogForm from '/@/views/support/change-log/view/form.vue';
   const router = useRouter();
-const queryForm = { pageNum: 1, pageSize: 8, searchCount: false };
+const queryForm = { pageNum: 1, pageSize: PAGE_SIZE, searchCount: false };
   let data = ref([]);
 const loading = ref(false); // 查询列表
   async function queryChangeLog() {
@@ -32,7 +33,7 @@ const loading = ref(false); // 查询列表
     loading.value = true;
     try {
       let queryResult = await changeLogApi.queryPage(queryForm);
-      data.value = queryResult.data.list;
+      data.value = queryResult.data.list.slice(0, 8);
     } catch (e) {
       errorReporter.captureError(e);
     } finally {

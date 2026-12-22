@@ -48,6 +48,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { computed, ref } from 'vue';
   import { BellOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -89,9 +90,9 @@
     messageList.value = [];
     try {
       loading.value = true;
-      let responseModel = await messageApi.queryPage({ pageNum: 1, pageSize: 3, readFlag: activeTab.value === 'read' });
+      let responseModel = await messageApi.queryPage({ pageNum: 1, pageSize: PAGE_SIZE, readFlag: activeTab.value === 'read' });
       if (requestId !== messageRequestId) return;
-      messageList.value = responseModel.data.list; // 若中途有新消息了 打开列表也能及时更新未读数量
+      messageList.value = responseModel.data.list.slice(0, 3); // 若中途有新消息了 打开列表也能及时更新未读数量
       useUserStore().queryUnreadMessageCount();
     } catch (e) {
       errorReporter.captureError(e);

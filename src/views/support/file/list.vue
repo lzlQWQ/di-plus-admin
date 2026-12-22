@@ -129,7 +129,7 @@
   import { fileApi } from '/@/api/support/file-api';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
   import FilePreviewModal from '/@/components/support/file-preview-modal/index.vue';
@@ -156,7 +156,7 @@
     createTimeBegin: undefined, //创建时间 开始
     createTimeEnd: undefined, //创建时间 结束
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据

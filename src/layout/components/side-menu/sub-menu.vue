@@ -1,7 +1,7 @@
 <!--  * 传统菜单-递归菜单  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-sub-menu :key="menuInfo.id">
-    <template #icon> <component :is="$antIcons[menuInfo.icon]" /> </template> <template #title>{{ menuInfo.menuName }}</template>
+  <a-sub-menu :key="menuInfo.id" :aria-label="menuInfo.menuName">
+    <template #icon> <component :is="$antIcons[menuInfo.icon] || railItem(menuInfo.menuName).icon" /> </template> <template #title><span :title="menuInfo.menuName">{{compact?railItem(menuInfo.menuName).label:menuInfo.menuName}}</span></template>
     <template v-for="item in menuInfo.children" :key="item.id">
       <template v-if="item.visibleFlag && !item.disabledFlag">
         <template v-if="!item.children">
@@ -15,7 +15,8 @@
   </a-sub-menu>
 </template>
 <script setup lang="ts">
-  const props = defineProps({ menuInfo: { type: Object, default: () => ({}) } });
+  import { railItem } from './rail';
+  defineProps({ compact:Boolean,menuInfo: { type: Object, default: () => ({}) } });
 const emits = defineEmits(['turnToPage']);
 const turnToPage = (menu) => {
     emits('turnToPage', menu);

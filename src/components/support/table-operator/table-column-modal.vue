@@ -1,6 +1,6 @@
 <!--  *  表格列设置  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <a-modal :width="800" :open="visible" title="设置列" :destroyOnClose="true" :closable="false">
+  <RecordPanel :open="visible" title="设置列" :busy="submitLoading" :dirty="dirty" @close="hide">
     <div v-if="!tableId">
       <a-alert type="error" show-icon class="margin-bottom10"> <template #message> 您尚未设置 TableOperator 组件的 tableId</template> </a-alert>
       <a-alert type="error" class="margin-bottom10">
@@ -20,37 +20,45 @@
         <template #icon><smile-outlined /></template>
         <template #message> 可以通过拖拽行直接修改顺序哦；（ <pushpin-outlined />为固定列，不可拖拽 ）</template>
       </a-alert>
-      <a-table
+      <a-space class="margin-bottom10">
+        <a-button :disabled="!movable || index <= 0" @click="up(index)">上移</a-button>
+        <a-button :disabled="!movable || index === tableData.length - 1" @click="down(index)">下移</a-button>
+      </a-space>
+      <RecordTable
+        :query="headerQuery"
+        :custom-row="customRow"
         id="tableColumnModalTable"
         rowKey="columnKey"
         row-class-name="column-row"
         :columns="tableColumns"
-        :dataSource="tableData"
+        :dataSource="shown"
         :rowSelection="{ checkStrictly: false, selectedRowKeys: selectedRowKeyList, onChange: onSelectChange }"
         :pagination="false"
         size="small"
         bordered
       >
-        <template #bodyCell="{ text, record, index, column }">
+        <template #bodyCell="{ text, record, column }">
           <template v-if="column.dataIndex === 'title'">
             <a-button type="text" :class="record.fixed ? '' : 'handle'" size="small" style="width: 100%; text-align: left">
               <template #icon> <drag-outlined v-if="!record.fixed" /> <pushpin-outlined v-else /> </template> {{ text }}
             </a-button>
           </template>
           <template v-if="column.dataIndex === 'width'">
-            <a-input-number v-model:value="record.width" style="width: 90px; margin-left: 10px; margin-right: 3px" size="small" />px
-          </template>
-          <template v-if="column.dataIndex === 'operate'">
-            <div class="table-operate" v-if="!record.fixed">
-              <a-button @click="up(index)" v-show="index > 0" type="link" class="handle" size="small" style="margin-right: 12px"> 上移 </a-button>
-              <a-button @click="down(index)" type="link" class="handle" size="small" v-show="index !== tableData.length - 1"> 下移</a-button>
-            </div>
+            <a-input-number
+              v-model:value="record.width"
+              :min="82"
+              :max="1600"
+              @change="dirty = true"
+              style="width: 90px; margin-left: 10px; margin-right: 3px"
+              size="small"
+            />px
           </template>
         </template>
-      </a-table>
+      </RecordTable>
+      <div class="query-table-page">共 {{ shown.length }} 列，已选 {{ selectedRowKeyList.length }} 列</div>
     </div>
-    <template #footer>
-      <a-button key="back" @click="hide">取消</a-button>
+    <template #footer="{ close: requestClose }">
+      <a-button key="back" @click="requestClose()">取消</a-button>
       <a-button v-if="tableId && $privilege('support:tableColumn:update')" key="submit" type="primary" :loading="submitLoading" @click="save"
         >保存</a-button
       >
@@ -64,9 +72,13 @@
         >恢复默认</a-button
       >
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { computed, reactive } from 'vue';
+  import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { Loading } from '/@/components/framework/loading';
   import { tableColumnApi } from '/@/api/support/table-column-api';
   import { getCurrentInstance, nextTick, ref } from 'vue';
@@ -82,6 +94,10 @@
   const visible = ref(false); //显示
   function show(columns, showTableId) {
     if (showTableId && !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
+    headerQuery.headerFilters = [];
+    headerQuery.headerSort = undefined;
+    active.value = undefined;
+    dirty.value = false;
     tableId.value = showTableId;
     visible.value = true;
     getUserTableColumns(tableId.value, _.cloneDeep(columns));
@@ -133,11 +149,33 @@
       initDrag();
     });
   } // --------------------- 表格渲染 --------------------------------
-  const tableData = ref([]);
+  const dirty = ref(false);
+  const active = ref<string>();
+  const headerQuery = reactive<HeaderQuery>({});
+  interface ColumnSetting {
+    columnKey: string;
+    title: string;
+    width?: number;
+    fixed?: unknown;
+    showFlag?: boolean;
+  }
+  const tableData = ref<ColumnSetting[]>([]);
+  const shown = computed(() => queryLocal(tableData.value, headerQuery));
+  const index = computed(() => tableData.value.findIndex((c) => c.columnKey === active.value));
+  const movable = computed(
+    () => index.value >= 0 && !tableData.value[index.value].fixed && !headerQuery.headerSort && !headerQuery.headerFilters?.length
+  );
+  function customRow(row: ColumnSetting) {
+    return {
+      'aria-current': row.columnKey === active.value || undefined,
+      onClick: () => {
+        active.value = row.columnKey;
+      },
+    };
+  }
   const tableColumns = [
     { title: '列', dataIndex: 'title' },
     { title: '宽度(像素)', dataIndex: 'width', width: 150 },
-    { title: '操作', dataIndex: 'operate', width: 150, rowDrag: true },
   ]; // --------------------- 表格移动【拖拽移动、上移、下移】 --------------------------------
   //初始化拖拽
   function initDrag() {
@@ -148,6 +186,9 @@
       ghostClass: 'ghost-class', //设置拖拽停靠样式类名
       chosenClass: 'ghost-class', //设置选中样式类名
       handle: '.handle',
+      onMove() {
+        return !headerQuery.headerSort && !headerQuery.headerFilters?.length;
+      },
       onEnd({ newIndex, oldIndex }) {
         if (newIndex === oldIndex) {
           return;
@@ -177,12 +218,15 @@
     moveTableData(oldIndex, newIndex);
   } //移动表格数据
   function moveTableData(oldIndex, newIndex) {
+    dirty.value = true;
     const currRow = tableData.value.splice(oldIndex, 1)[0];
     tableData.value.splice(newIndex, 0, currRow);
   } // ----------- table 批量操作 start -----------
-  const selectedRowKeyList = ref([]);
+  const selectedRowKeyList = ref<string[]>([]);
   function onSelectChange(keyArray) {
-    selectedRowKeyList.value = keyArray;
+    dirty.value = true;
+    const visibleKeys = new Set(shown.value.map((c) => c.columnKey));
+    selectedRowKeyList.value = [...new Set([...selectedRowKeyList.value.filter((key) => !visibleKeys.has(key)), ...keyArray])];
   } // -------------------------提交表单【恢复默认、保存、取消】 ------------------------
   const submitLoading = ref(false); //重置
   function reset() {
@@ -219,7 +263,7 @@
       let columnList = [];
       for (let index = 0; index < tableData.value.length; index++) {
         let item = tableData.value[index];
-        let column = { columnKey: item.columnKey, sort: index + 1 };
+        let column = { columnKey: item.columnKey, sort: index + 1, width: item.width, showFlag: false };
         if (item.width) {
           column.width = item.width;
         }
@@ -241,18 +285,7 @@
   }
 </script>
 <style scoped lang="less">
-  .column-row:hover {
-    background-color: red !important;
-  }
-  .column-row {
-    cursor: pointer;
-  }
-  .blue-background-class {
-    background-color: red !important;
-  }
-  :deep(.ant-table-tbody) {
-    .ant-table-row-selected > td {
-      background-color: #ffffff;
-    }
+  :deep(.column-row[aria-current='true'] > td) {
+    background: color-mix(in srgb, var(--record-accent) 12%, transparent);
   }
 </style>

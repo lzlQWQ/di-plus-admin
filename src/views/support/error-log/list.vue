@@ -91,7 +91,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { Dayjs } from 'dayjs';
   import { watch, onMounted, reactive, ref } from 'vue';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
   import { errorLogApi } from '/@/api/support/error-log-api';
@@ -137,7 +137,7 @@
     startDate: undefined as string | undefined,
     endDate: undefined as string | undefined,
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   });
   const queryForm = reactive(createInitialQuery());
   const dateRange = ref<[Dayjs, Dayjs] | undefined>(undefined);

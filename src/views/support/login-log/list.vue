@@ -109,7 +109,7 @@
   import { watch, onMounted, onUnmounted, reactive, ref } from 'vue';
   import uaparser from 'ua-parser-js';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { LOGIN_RESULT_ENUM } from '/@/constants/support/login-log-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
@@ -152,7 +152,7 @@
     startDate: undefined as string | undefined,
     endDate: undefined as string | undefined,
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   });
   const queryForm = reactive(queryFormState());
   const createDateRange = ref<[Dayjs, Dayjs] | undefined>(undefined);

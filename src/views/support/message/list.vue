@@ -122,7 +122,7 @@
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { messageApi } from '/@/api/support/message-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -176,7 +176,7 @@
     searchWord: undefined, //关键词
 
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
     createTime: undefined as [import('dayjs').Dayjs, import('dayjs').Dayjs] | undefined | null,
     readFlag: undefined as number | undefined,
     startDate: undefined as string | undefined,

@@ -1,3 +1,4 @@
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive } from 'vue';
 import { Modal } from 'ant-design-vue';
@@ -8,7 +9,7 @@ import { tableColumnApi } from '/@/api/support/table-column-api';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 
 vi.mock('/@/api/support/table-column-api', () => ({ tableColumnApi: { queryColumns: vi.fn(), update: vi.fn(), delete: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { success: vi.fn(), error: vi.fn() }, Modal: { confirm: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ theme:{useToken:()=>({token:{value:{}}})},message: { success: vi.fn(), error: vi.fn() }, Modal: { confirm: vi.fn() } }));
 vi.mock('sortablejs', () => ({ default: { create: vi.fn() } }));
 vi.mock('/@/components/framework/loading', () => ({ Loading: { show: vi.fn(), hide: vi.fn() } }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
@@ -50,16 +51,7 @@ async function mount(actions: string[], tableId: number | null = 10, standalone 
   ]) {
     app.component(name, { render: () => null });
   }
-  app.component(
-    'a-modal',
-    defineComponent({
-      props: ['open'],
-      setup:
-        (props, { slots }) =>
-        () =>
-          props.open ? h('modal', [...(slots.default?.() || []), ...(slots.footer?.() || [])]) : null,
-    })
-  );
+  app.component('a-space',container('a-space'));
   app.component(
     'a-table',
     defineComponent({
@@ -181,7 +173,7 @@ describe('表格列设置权限', () => {
   it('直接调用弹窗入口也检查权限', async () => {
     const view = await mount([], 10, true);
     await view.open();
-    expect(all(view.root).some((item) => item.type === 'modal')).toBe(false);
+    expect(all(view.root).some((item) => item.type === 'record-panel')).toBe(false);
     expect(tableColumnApi.queryColumns).not.toHaveBeenCalled();
   });
 
@@ -189,7 +181,7 @@ describe('表格列设置权限', () => {
     const view = await mount([], null);
     expect(view.hasTool('列设置')).toBe(true);
     await view.open();
-    expect(all(view.root).some((item) => item.type === 'modal')).toBe(true);
+    expect(all(view.root).some((item) => item.type === 'record-panel')).toBe(true);
     expect(view.hasButton('保存')).toBe(false);
     expect(view.hasButton('恢复默认')).toBe(false);
     expect(tableColumnApi.queryColumns).not.toHaveBeenCalled();

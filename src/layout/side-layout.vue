@@ -5,6 +5,7 @@
       :id="LAYOUT_ELEMENT_IDS.menu"
       class="side-menu"
       :width="sideMenuWidth"
+      :collapsed-width="74"
       v-model:collapsed="collapsed"
       :theme="theme"
       v-show="!fullScreenFlag"
@@ -25,10 +26,17 @@
             }"
           >
             <div class="layout-header-box">
-              <span class="collapsed-button">
-                <menu-unfold-outlined v-if="collapsed" class="trigger" @click="() => (collapsed = !collapsed)" />
-                <menu-fold-outlined v-else class="trigger" @click="() => (collapsed = !collapsed)" />
-              </span>
+              <button
+                type="button"
+                class="collapsed-button"
+                :title="collapsed ? '展开侧栏' : '收起侧栏'"
+                :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+                :aria-expanded="!collapsed"
+                @click="collapsed = !collapsed"
+              >
+                <DoubleRightOutlined v-if="collapsed" />
+                <DoubleLeftOutlined v-else />
+              </button>
               <a-tooltip placement="bottom">
                 <template #title>首页</template>
                 <span class="home-button" @click="goHome">
@@ -98,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+  import { DoubleRightOutlined, DoubleLeftOutlined } from '@ant-design/icons-vue';
   import { computed, onMounted, ref, watch, nextTick } from 'vue';
   import { useAppConfigStore } from '../store/modules/system/app-config';
   import HeaderUserSpace from './components/header-user-space/index.vue';
@@ -262,12 +271,32 @@ const { useToken } = antDesignTheme;
     }
 
     .collapsed-button {
-      margin-left: 10px;
-      line-height: @header-user-height;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      align-self: center;
+      flex: 0 0 32px;
+      padding: 0;
+      font-size: 15px;
+      line-height: 1;
+      margin-left: 5px;
+      :deep(.anticon) { display: inline-flex; line-height: 1; }
+      :deep(svg) { display: block; }
+      width: 32px;
+      height: 32px;
+      cursor: pointer;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: inherit;
+      &:hover, &:focus-visible { background: rgb(128 128 128 / 14%); }
     }
 
     .home-button {
-      margin-left: 15px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: 3px;
       cursor: pointer;
       padding: 0 5px;
       line-height: @header-user-height;

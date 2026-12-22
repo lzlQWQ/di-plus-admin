@@ -1,14 +1,5 @@
 <template>
-  <a-modal
-    v-model:open="showFlag"
-    :cancelText="null"
-    :width="800"
-    title="消息内容"
-    :closable="false"
-    :maskClosable="false"
-    :destroyOnClose="true"
-    @ok="showFlag = false"
-  >
+  <RecordPanel v-model:open="showFlag" title="消息内容" :dirty="false">
     <a-descriptions bordered :column="2" size="small">
       <a-descriptions-item :labelStyle="{ width: '80px' }" :span="1" label="消息渠道"
         >{{ $enumPlugin.getDescByValue('BUSINESS_MESSAGE_CHANNEL_ENUM', messageDetail.messageChannel) }}
@@ -25,9 +16,10 @@
     <template #footer>
       <a-button type="primary" @click="showFlag = false">关闭</a-button>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { reactive, ref } from 'vue';
   import { errorReporter } from '/@/lib/error-reporter';
   import { messageApi } from '/@/api/support/message-api';

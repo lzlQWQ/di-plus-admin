@@ -15,7 +15,7 @@
   </div>
   <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="logoImg" /></div>
   <!-- 2、下方菜单区域： 这里使用一个递归菜单解决 -->
-  <div class="menu"><RecursionMenu :collapsed="collapsed" ref="menuRef" /></div>
+  <div class="menu" :class="{'compact-rail':collapsed}"><RecursionMenu :collapsed="collapsed" ref="menuRef" /></div>
 </template>
 <script setup lang="ts">
   import { computed, nextTick, ref, watch } from 'vue';
@@ -64,7 +64,7 @@ const color = computed(() => {
       padding: 0px 15px 0px 15px;
       background-color: v-bind('color.background');
       position: fixed;
-      width: 80px;
+      width: 74px;
       z-index: 21;
       display: flex;
       justify-content: center;
@@ -116,5 +116,22 @@ const color = computed(() => {
   }
   .menu {
     margin-top: @header-user-height;
+  }
+
+  .compact-rail {
+    :deep(.ant-menu-inline-collapsed) {
+      width: 74px;
+      > .ant-menu-item, > .ant-menu-submenu > .ant-menu-submenu-title {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 44px;
+        gap: 6px;
+        padding-inline: 3px !important;
+        .ant-menu-item-icon { font-size: 17px; line-height: 1; }
+        .ant-menu-title-content { flex: none; display: block; font-size: 12px; opacity: 1; margin: 0; width: auto; }
+        .ant-menu-submenu-arrow { display: none; }
+      }
+    }
   }
 </style>

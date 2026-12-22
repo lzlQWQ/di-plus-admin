@@ -20,7 +20,8 @@
   - `a-date-picker`、`a-range-picker` 等可清空日期组件须将状态类型声明含 `null | undefined`，禁止未判空直接索引或解构。范围日期查询通过 `@change` 的 `dateStrings` 同步起止字段，清空时同步恢复为 `undefined`。
 - **文件上传与预览**：上传使用 `support/file-upload`（`default-file-list` 回显、`@change` 同步完整列表，按业务设 `folder`、`accept`、`max-size`、`max-upload-size`）；文件展示、图片预览与下载统一使用 `support/file-preview` 或 `support/file-preview-modal`。
 - **表格工具、审计与其他支撑组件**：
-  - 列刷新、全屏与列配置使用 `support/table-operator`（`v-model` 绑定响应式列数组，传入刷新函数及匹配的 `TABLE_ID_CONST`；明确不持久化列配置时传 `null`）；表头筛选使用 `support/table-header-cell`。
+  - 列刷新、全屏与列配置使用 `support/table-operator`（`v-model` 绑定响应式列数组，传入刷新函数及匹配的 `TABLE_ID_CONST`；明确不持久化列配置时传 `null`）；表头筛选、排序、调宽和表体滚动使用 `framework/record-list/record-table.vue`。
+  - 行选择、批量操作和详情导航使用 `framework/record-list`，侧边表单及详情使用 `framework/record-panel/index.vue`，参见[列表页统一规范](list-page-standard.md)和[表单页布局](form-page-layout.md)。
   - 富文本、数据变更记录、文本省略、复制、图标选择、Excel 导入分别复用 `framework/wangeditor`、`support/data-change-log`、`framework/text-ellipsis`、`framework/copy-icon`、`framework/icon-select`、`support/excel-import`。
   - 页面级全局加载使用 `framework/loading`，`Loading.show()` 必须与 `finally` 中的 `Loading.hide()` 成对出现，异常交由既有 `errorReporter` 处理。
 - **组件实例方法调用**：通过 `ref` 调用子组件时，仅调用其 `defineExpose` 已声明的方法（如业务弹窗 `showModal`、预览弹窗 `showPreview`/`close`、菜单树 `queryMenuTree`/`getMenuListByIdList`、部门树 `queryDepartmentTree`、上传组件 `clear`、导入组件 `open`）。

@@ -1,13 +1,14 @@
 <!-- 文件预览，受控内容每次重新读取，关闭和切换时释放Blob地址。 -->
 <template>
-  <a-modal v-if="contentReader && fileType === 'pdf'" :open="visible" :title="title" :footer="null" width="85%" @cancel="close">
+  <RecordPanel v-if="contentReader && fileType === 'pdf' && visible" :open="visible" :title="title" :dirty="false" @close="close">
     <a-spin :spinning="loading">
       <iframe v-if="previewUrl" :src="previewUrl" title="PDF附件预览" style="width: 100%; height: 75vh; border: 0" />
     </a-spin>
-  </a-modal>
+  </RecordPanel>
   <a-image v-else :style="{ display: 'none' }" :preview="{ visible, onVisibleChange: setVisible }" :src="previewUrl" />
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { onBeforeUnmount, ref, watch } from 'vue';
   import { fileApi } from '/@/api/support/file-api';
   import { errorReporter } from '/@/lib/error-reporter';

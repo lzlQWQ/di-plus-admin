@@ -81,7 +81,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { heartBeatApi } from '/@/api/support/heart-beat-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -99,7 +99,7 @@
     { title: '进程开启时间', dataIndex: 'processStartTime', width: 150 },
     { title: '心跳当前时间', dataIndex: 'heartBeatTime', width: 150 },
   ]);
-  const queryFormState = { pageNum: 1, pageSize: 10, keywords: '', startDate: undefined, endDate: undefined };
+  const queryFormState = { pageNum: 1, pageSize: PAGE_SIZE, keywords: '', startDate: undefined, endDate: undefined };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);

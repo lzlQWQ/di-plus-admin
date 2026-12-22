@@ -135,7 +135,7 @@
   const departments = ref<Id[]>([]);
   const page = ref(1);
   // 每个指定部门选择器会加载部门树，限制同一页的并发请求量。
-  const sizes = PAGE_SIZE_OPTIONS.filter((value) => Number(value) <= 30);
+  const sizes = PAGE_SIZE_OPTIONS;
   const size = ref(PAGE_SIZE);
   const list = ref<HTMLElement>();
 

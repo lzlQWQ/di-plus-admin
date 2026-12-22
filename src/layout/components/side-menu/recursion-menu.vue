@@ -4,16 +4,17 @@
     <template v-for="item in menuTree" :key="item.id">
       <template v-if="item.visibleFlag && !item.disabledFlag">
         <template v-if="$lodash.isEmpty(item.children)">
-          <a-menu-item :key="item.id" @click="turnToPage(item)">
-            <template #icon> <component :is="$antIcons[item.icon]" /> </template> {{ item.menuName }}
+          <a-menu-item :key="item.id" :title="item.menuName" :aria-label="item.menuName" @click="turnToPage(item)">
+            <template #icon> <component :is="$antIcons[item.icon] || railItem(item.menuName).icon" /> </template> {{ collapsed ? railItem(item.menuName).label : item.menuName }}
           </a-menu-item>
         </template>
-        <template v-else> <SubMenu :menu-info="item" :key="item.id" @turnToPage="turnToPage" /> </template>
+        <template v-else> <SubMenu :compact="collapsed" :menu-info="item" :key="item.id" @turnToPage="turnToPage" /> </template>
       </template>
     </template>
   </a-menu>
 </template>
 <script setup lang="ts">
+  import { railItem } from './rail';
   import _ from 'lodash';
   import { computed, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
@@ -40,6 +41,7 @@ const openKeys = ref([]); // 页面跳转
     let menuParentIdListMap = useUserStore().getMenuParentIdListMap;
     let parentList = menuParentIdListMap.get(currentRoute.name) || []; // 如果是折叠菜单的话，则不需要设置openkey
     if (props.collapsed) {
+      openKeys.value = [];
       return;
     }
 let needOpenKeys = _.map(parentList, 'name').map(toId);
@@ -58,7 +60,8 @@ watch(
     { immediate: true }
   );
 function onOpenChange(openKeysParams) {
-    if (!menuSingleExpandFlag.value) {
+    if (props.collapsed || !menuSingleExpandFlag.value) {
+      openKeys.value = openKeysParams;
       return;
     }
 const latestOpenKey = openKeysParams.find((key) => openKeys.value.indexOf(key) === -1);
@@ -68,6 +71,7 @@ const latestOpenKey = openKeysParams.find((key) => openKeys.value.indexOf(key) =
       openKeys.value = latestOpenKey ? [latestOpenKey] : [];
     }
   }
+watch(() => props.collapsed, value=>{if(value) openKeys.value=[];});
 defineExpose({ updateOpenKeysAndSelectKeys });
 </script>
 <style lang="less" scoped>

@@ -1,3 +1,4 @@
+import { applyPageSettings } from '/@/constants/common-const';
 import { message, Modal } from 'ant-design-vue';
 import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { h } from 'vue';
@@ -194,6 +195,10 @@ httpClient.interceptors.response.use(
     if (!isSnapshotValidForMode(snapshot, mode)) {
       return Promise.reject(createStaleSessionError());
     }
+    const settings = response.headers['x-page-settings'];
+    if (settings) {
+      try { applyPageSettings(JSON.parse(settings)); } catch { /* 保留最近一次合法的设置。 */ }
+    }
     const contentType = response.headers['content-type'] || '';
     if (!contentType.includes('application/json')) return response;
     const body = response.data instanceof Blob ? JSON.parse(await response.data.text()) : response.data;
@@ -244,6 +249,12 @@ httpClient.interceptors.response.use(
     const snapshot = config?.sessionSnapshot;
     const mode: SessionMode = config?.sessionMode || 'authenticated';
     if (!config?.backgroundProbe && (!snapshot || isSnapshotValidForMode(snapshot, mode))) {
+      if (error?.response?.status === 403) {
+        const body = error.response.data;
+        if (body?.code === 403 && body?.data?.options) applyPageSettings(body.data);
+        message.error({ key: 'forbidden', content: body?.msg || '无权执行该操作' });
+        return Promise.reject(error);
+      }
       const method = (config?.method || 'get').toLowerCase();
       const text = error?.message || '';
       const content =
@@ -302,7 +313,16 @@ function serializeParams(params?: Record<string, unknown>) {
   const search = new URLSearchParams();
   Object.entries(params || {}).forEach(([key, value]) => {
     if (value === undefined || value === null) return;
-    if (Array.isArray(value)) value.forEach((item) => search.append(key, String(item)));
+    if (key === 'headerFilters' && Array.isArray(value)) {
+      value.forEach((filter, index) => {
+        search.append(`headerFilters[${index}].field`, filter.field);
+        search.append(`headerFilters[${index}].value`, filter.value);
+      });
+    } else if (key === 'headerSort' && typeof value === 'object') {
+      const sort = value as { field: string; asc: boolean };
+      search.append('headerSort.field', sort.field);
+      search.append('headerSort.asc', String(sort.asc));
+    } else if (Array.isArray(value)) value.forEach((item) => search.append(key, String(item)));
     else search.append(key, String(value));
   });
   return search.toString();

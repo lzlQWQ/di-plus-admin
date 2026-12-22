@@ -1,15 +1,5 @@
 <template>
-  <a-drawer
-    :open="open"
-    :title="title"
-    width="80%"
-    destroy-on-close
-    :mask-closable="!busy"
-    :closable="!busy"
-    :keyboard="!busy"
-    :body-style="{ background: token.colorBgLayout, padding: token.padding + 'px' }"
-    @close="close"
-  >
+  <RecordPanel :open="open" :title="title" :busy="busy" :navigation="navigation" :dirty="dirty" @close="close">
     <a-spin :spinning="loading">
       <a-form v-if="ready" layout="vertical" class="item-editor" @submit.prevent>
         <a-alert
@@ -35,17 +25,19 @@
       </a-form>
       <a-result v-else-if="!loading" status="warning" title="款号资料已变更或无法加载，请重新打开核对" />
     </a-spin>
-    <template #footer>
+    <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button :disabled="busy" @click="close">{{ readonly ? '关闭' : '取消' }}</a-button>
+        <a-button :disabled="busy" @click="requestClose()">{{ readonly ? '关闭' : '取消' }}</a-button>
         <a-button v-if="ready && !readonly && allowed()" type="primary" :loading="busy" @click="save">保存</a-button>
       </a-space>
     </template>
-  </a-drawer>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
   import { computed, ref, shallowRef } from 'vue';
-  import { message, theme } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { buildItemInput, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
@@ -57,7 +49,7 @@
   import SetParts from './components/set-parts.vue';
 
   const emit = defineEmits<{ reloadList: [] }>();
-  const { token } = theme.useToken();
+  defineProps<{ navigation?: RecordNavigation }>();
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
@@ -119,6 +111,7 @@
       if (request !== seq || !isCurrentSession(session)) return;
       original.value = item;
       draft.value = draftOf(structuredClone(item));
+      baseline.value = JSON.stringify(draft.value);
       ready.value = true;
     } catch (error) {
       if (request === seq && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
@@ -178,7 +171,9 @@
       busy.value = false;
     }
   }
-  defineExpose({ showModal });
+  const baseline = ref('');
+  const dirty = computed(() => open.value && ready.value && !readonly.value && JSON.stringify(draft.value) !== baseline.value);
+  defineExpose({ showModal, close, open, busy, dirty });
 </script>
 <style scoped>
   .item-editor :deep(.ant-card + .ant-card) {

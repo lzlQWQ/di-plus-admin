@@ -28,6 +28,14 @@
           <a-button @click="toEditOrAdd()" v-privilege="'support:config:add'" type="primary">
             <template #icon> <PlusOutlined /> </template> 新建
           </a-button>
+          <a-button
+            v-if="
+              store.hasPermission('support:config:query') &&
+              (store.hasPermission('support:config:add') || store.hasPermission('support:config:update'))
+            "
+            @click="pageSettings?.show()"
+            >分页设置</a-button
+          >
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -68,6 +76,7 @@
         />
       </div>
     </a-card>
+    <PageSettingsPanel ref="pageSettings" @saved="reloadSettings" />
     <ConfigFormModal ref="configFormModal" @reload-list="ajaxQuery" />
   </div>
 </template>
@@ -78,8 +87,9 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { configApi, type ConfigVO } from '/@/api/support/config-api';
+  import PageSettingsPanel from './components/page-settings.vue';
   import ConfigFormModal from './form.vue';
-  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -93,7 +103,7 @@
     { title: '创建时间', dataIndex: 'createTime', width: 150 },
     { title: '修改时间', dataIndex: 'updateTime', width: 150 },
   ]); // ---------------- 查询数据 -----------------------
-  const queryFormState = { configKey: '', pageNum: 1, pageSize: 10 };
+  const queryFormState = { configKey: '', pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
   const tableData = ref<ConfigVO[]>([]);
@@ -125,7 +135,13 @@
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const configFormModal = ref();
+  const pageSettings = ref<InstanceType<typeof PageSettingsPanel>>();
+  function reloadSettings() {
+    queryForm.pageSize = PAGE_SIZE;
+    onSearch();
+  }
   function toEditOrAdd(rowData?: ConfigVO) {
+    if (rowData?.configKey === 'page_settings') return pageSettings.value?.show();
     configFormModal.value.showModal(rowData);
   }
   onMounted(ajaxQuery);

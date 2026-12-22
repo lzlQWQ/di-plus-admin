@@ -92,7 +92,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { codeGeneratorApi } from '/@/api/support/code-generator-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import CodeGeneratorTableConfigForm from './components/form/code-generator-table-config-form.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -103,7 +103,7 @@
     { title: '备注', dataIndex: 'tableComment', ellipsis: true },
     { title: '代码配置时间', dataIndex: 'configTime', width: 150 },
   ]); // ---------------- 查询数据 -----------------------
-  const queryFormState = { configKey: '', pageNum: 1, pageSize: 10, tableNameKeywords: undefined };
+  const queryFormState = { configKey: '', pageNum: 1, pageSize: PAGE_SIZE, tableNameKeywords: undefined };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);

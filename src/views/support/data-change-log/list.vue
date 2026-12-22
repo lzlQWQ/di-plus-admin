@@ -104,7 +104,7 @@
   import type { Dayjs } from 'dayjs';
   import { watch, onMounted, reactive, ref } from 'vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
   import { dataChangeLogApi } from '/@/api/support/data-change-log-api';
@@ -135,7 +135,7 @@
     startDate: undefined as string | undefined,
     endDate: undefined as string | undefined,
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   });
   const queryForm = reactive(createDefaultQueryForm());
   const occurTimeRange = ref<[Dayjs, Dayjs] | undefined>(undefined);

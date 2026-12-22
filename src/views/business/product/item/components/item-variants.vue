@@ -7,70 +7,71 @@
           <a-button :loading="pending" :disabled="!colorIds.length" @click="addColors">带入颜色</a-button>
         </template>
         <a-button type="primary" @click="draft.colors.push({ code: '', name: '', sortOrder: draft.colors.length + 1 })">添加款色</a-button>
+        <a-button danger :disabled="!colorList.targets.length || colorList.targets.some((row) => linked(row.id, 'color'))" @click="removeColor"
+          >移除所选</a-button
+        >
       </a-space>
     </template>
     <p v-if="!readonly && !edit('colors')" class="denied">【无修改权限】</p>
-    <div v-if="draft.colors.length" class="scroll">
-      <table class="variant">
-        <thead>
-          <tr>
-            <th>色号 *</th>
-            <th>色名 *</th>
-            <th>排序</th>
-            <th v-if="view('disabledFlag', 'productItemColor')">状态</th>
-            <th>色图</th>
-            <th>成衣图</th>
-            <th>附加信息</th>
-            <th v-if="edit('colors')">操作</th>
-          </tr>
-        </thead>
-        <tbody v-for="(row, i) in draft.colors" :key="row.id || row.colorId || i" v-bind="colorRow(row, i)">
-          <tr>
-            <td><a-input v-model:value="row.code" placeholder="色号" :disabled="!edit('colors') || linked(row.id, 'color')" :maxlength="64" /></td>
-            <td><a-input v-model:value="row.name" placeholder="色名" :disabled="!edit('colors')" :maxlength="160" /></td>
-            <td><a-input-number v-model:value="row.sortOrder" :disabled="!edit('colors')" :min="0" :precision="0" /></td>
-            <td v-if="view('disabledFlag', 'productItemColor')">
-              <BooleanSelect
-                v-model:value="row.disabledFlag"
-                true-label="停用"
-                false-label="启用"
-                placeholder="默认启用"
-                :disabled="!status('colors', 'productItemColor')"
-              />
-              <div v-if="!readonly && !status('colors', 'productItemColor')" class="denied">【无修改权限】</div>
-            </td>
-            <td v-for="key in imageKeys" :key="key">
-              <FileUpload
-                v-if="edit('colors')"
-                :default-file-list="row[key] ? [row[key]!] : []"
-                :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-                list-type="text"
-                button-text="上传"
-                accept=".jpg,.jpeg,.png,.webp"
-                :max-upload-size="1"
-                :max-size="10"
-                @change="setPhoto(row, key, $event)"
-              />
-              <FilePreview v-else-if="row[key]" :file-list="[row[key]!]" :width="40" />
-            </td>
-            <td>
-              <a @click="expanded = expanded === row ? undefined : row">{{ expanded === row ? '收起' : '译名与配色' }}</a>
-            </td>
-            <td v-if="edit('colors')">
-              <a-button type="link" danger :disabled="linked(row.id, 'color')" @click="draft.colors.splice(i, 1)">移除</a-button>
-            </td>
-          </tr>
-          <tr v-if="expanded === row">
-            <td colspan="8">
-              <a-row :gutter="12">
-                <a-col v-for="(label, key) in colorFields" :key="key" :span="6">
-                  <a-form-item :label="label"><a-input v-model:value="row[key]" :disabled="!edit('colors')" /></a-form-item>
-                </a-col>
-              </a-row>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="draft.colors.length" class="variant">
+      <a-button :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">{{
+        expanded && expanded === colorList.single ? '收起' : '译名与配色'
+      }}</a-button>
+      <a-button :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
+      <RecordTable
+        size="small"
+        bordered
+        :pagination="false"
+        v-bind="colorList.table"
+        :row-key="rowKey"
+        :data-source="draft.colors"
+        :columns="colorColumns"
+        @rows-change="visibleColors = $event"
+      >
+        <template #bodyCell="{ record: row, column }">
+          <template v-if="column.dataIndex === 'code'"
+            ><a-input v-model:value="row.code" placeholder="色号" :disabled="!edit('colors') || linked(row.id, 'color')" :maxlength="64"
+          /></template>
+          <template v-if="column.dataIndex === 'name'"
+            ><a-input v-model:value="row.name" placeholder="色名" :disabled="!edit('colors')" :maxlength="160"
+          /></template>
+          <template v-if="column.dataIndex === 'sortOrder'"
+            ><a-input-number v-model:value="row.sortOrder" :disabled="!edit('colors')" :min="0" :precision="0"
+          /></template>
+          <template v-if="column.dataIndex === 'disabledFlag'"
+            ><BooleanSelect
+              v-model:value="row.disabledFlag"
+              true-label="停用"
+              false-label="启用"
+              placeholder="默认启用"
+              :disabled="!status('colors', 'productItemColor')"
+            />
+            <div v-if="!readonly && !status('colors', 'productItemColor')" class="denied">【无修改权限】</div></template
+          >
+          <template v-if="imageKeys.includes(column.dataIndex)"
+            ><FileUpload
+              v-if="edit('colors')"
+              :default-file-list="row[column.dataIndex] ? [row[column.dataIndex]!] : []"
+              :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
+              list-type="text"
+              button-text="上传"
+              accept=".jpg,.jpeg,.png,.webp"
+              :max-upload-size="1"
+              :max-size="10"
+              @change="setPhoto(row, column.dataIndex, $event)" />
+            <FilePreview v-else-if="row[column.dataIndex]" :file-list="[row[column.dataIndex]!]" :width="40"
+          /></template>
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span>共 {{ visibleColors.length }} 条，已选 {{ colorList.selected.length }} 条</span>
+      </div>
+      <RecordPreview :list="colorList" :columns="colorColumns" title="款色详情" />
+      <a-row v-if="expanded && visibleColors.includes(expanded)" :gutter="12">
+        <a-col v-for="(label, key) in colorFields" :key="key" :xs="12" :lg="6">
+          <a-form-item :label="label"><a-input v-model:value="expanded[key]" :disabled="!edit('colors')" /></a-form-item>
+        </a-col>
+      </a-row>
     </div>
     <a-empty v-else description="暂无款色" />
   </a-card>
@@ -85,71 +86,78 @@
           >带入组内尺码</a-button
         >
         <a-button type="primary" @click="draft.sizes.push({ code: '', name: '', sortOrder: draft.sizes.length + 1 })">添加款码</a-button>
+        <a-button danger :disabled="!sizeList.targets.length || sizeList.targets.some((row) => linked(row.id, 'size'))" @click="removeSize"
+          >移除所选</a-button
+        >
       </a-space>
     </template>
     <p v-if="!readonly && !edit('sizes')" class="denied">【无修改权限】</p>
-    <div v-if="draft.sizes.length" class="scroll">
-      <table class="variant">
-        <thead>
-          <tr>
-            <th>尺码编码 *</th>
-            <th>尺码名称 *</th>
-            <th>号型</th>
-            <th>杯型</th>
-            <th v-if="view('outPrice', 'productItemSize')">出货价（元）</th>
-            <th>单重（克）</th>
-            <th>箱重（克）</th>
-            <th>每箱件数</th>
-            <th>排序</th>
-            <th v-if="view('disabledFlag', 'productItemSize')">状态</th>
-            <th v-if="edit('sizes')">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(row, i) in draft.sizes" :key="row.id || row.sizeId || i" v-bind="sizeRow(row, i)">
-            <td><a-input v-model:value="row.code" placeholder="尺码编码" :disabled="!edit('sizes') || linked(row.id, 'size')" /></td>
-            <td><a-input v-model:value="row.name" placeholder="尺码名称" :disabled="!edit('sizes')" /></td>
-            <td><a-input v-model:value="row.sizeSpec" :disabled="!edit('sizes')" /></td>
-            <td><a-input v-model:value="row.cupModel" :disabled="!edit('sizes')" /></td>
-            <td v-if="view('outPrice', 'productItemSize')">
-              <a-input-number
-                v-model:value="row.outPrice"
-                string-mode
-                :min="0"
-                :precision="4"
-                :disabled="!edit('sizes') || !edit('outPrice', 'productItemSize')"
-              />
-              <div v-if="!readonly && !edit('outPrice', 'productItemSize')" class="denied">【无修改权限】</div>
-            </td>
-            <td v-for="key in weightKeys" :key="key">
-              <a-input-number v-model:value="row[key]" :disabled="!edit('sizes')" :min="0" string-mode :precision="4" />
-            </td>
-            <td><a-input-number v-model:value="row.piecesPerCarton" :disabled="!edit('sizes')" :min="1" :precision="0" /></td>
-            <td><a-input-number v-model:value="row.sortOrder" :disabled="!edit('sizes')" :min="0" :precision="0" /></td>
-            <td v-if="view('disabledFlag', 'productItemSize')">
-              <BooleanSelect
-                v-model:value="row.disabledFlag"
-                true-label="停用"
-                false-label="启用"
-                placeholder="默认启用"
-                :disabled="!status('sizes', 'productItemSize')"
-              />
-              <div v-if="!readonly && !status('sizes', 'productItemSize')" class="denied">【无修改权限】</div>
-            </td>
-            <td v-if="edit('sizes')">
-              <a-button type="link" danger :disabled="linked(row.id, 'size')" @click="draft.sizes.splice(i, 1)">移除</a-button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="draft.sizes.length" class="variant">
+      <a-button :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
+      <RecordTable
+        size="small"
+        bordered
+        :pagination="false"
+        v-bind="sizeList.table"
+        :row-key="rowKey"
+        :data-source="draft.sizes"
+        :columns="sizeColumns"
+        @rows-change="visibleSizes = $event"
+      >
+        <template #bodyCell="{ record: row, column }">
+          <template v-if="column.dataIndex === 'code'"
+            ><a-input v-model:value="row.code" placeholder="尺码编码" :disabled="!edit('sizes') || linked(row.id, 'size')"
+          /></template>
+          <template v-if="column.dataIndex === 'name'"
+            ><a-input v-model:value="row.name" placeholder="尺码名称" :disabled="!edit('sizes')"
+          /></template>
+          <template v-if="column.dataIndex === 'sizeSpec'"><a-input v-model:value="row.sizeSpec" :disabled="!edit('sizes')" /></template>
+          <template v-if="column.dataIndex === 'cupModel'"><a-input v-model:value="row.cupModel" :disabled="!edit('sizes')" /></template>
+          <template v-if="column.dataIndex === 'outPrice'"
+            ><a-input-number
+              v-model:value="row.outPrice"
+              string-mode
+              :min="0"
+              :precision="4"
+              :disabled="!edit('sizes') || !edit('outPrice', 'productItemSize')"
+            />
+            <div v-if="!readonly && !edit('outPrice', 'productItemSize')" class="denied">【无修改权限】</div></template
+          >
+          <template v-if="weightKeys.includes(column.dataIndex)"
+            ><a-input-number v-model:value="row[column.dataIndex]" :disabled="!edit('sizes')" :min="0" string-mode :precision="4"
+          /></template>
+          <template v-if="column.dataIndex === 'piecesPerCarton'"
+            ><a-input-number v-model:value="row.piecesPerCarton" :disabled="!edit('sizes')" :min="1" :precision="0"
+          /></template>
+          <template v-if="column.dataIndex === 'sortOrder'"
+            ><a-input-number v-model:value="row.sortOrder" :disabled="!edit('sizes')" :min="0" :precision="0"
+          /></template>
+          <template v-if="column.dataIndex === 'disabledFlag'"
+            ><BooleanSelect
+              v-model:value="row.disabledFlag"
+              true-label="停用"
+              false-label="启用"
+              placeholder="默认启用"
+              :disabled="!status('sizes', 'productItemSize')"
+            />
+            <div v-if="!readonly && !status('sizes', 'productItemSize')" class="denied">【无修改权限】</div></template
+          >
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span>共 {{ visibleSizes.length }} 条，已选 {{ sizeList.selected.length }} 条</span>
+      </div>
+      <RecordPreview :list="sizeList" :columns="sizeColumns" title="款码详情" />
     </div>
     <a-empty v-else description="暂无款码" />
   </a-card>
 </template>
 <script setup lang="ts">
-  import { useProductRow } from '/@/components/business/product/table-row';
-  import { ref } from 'vue';
-  import { message, theme } from 'ant-design-vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import { ref, computed, shallowRef } from 'vue';
+  import { message } from 'ant-design-vue';
   import type { Draft, ItemColor } from '/@/api/business/product/item/item-model';
   import { productColorApi } from '/@/api/business/product/color/color-api';
   import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
@@ -165,9 +173,49 @@
 
   const props = defineProps<{ readonly: boolean }>();
   const draft = defineModel<Draft>({ required: true });
-  const { token } = theme.useToken();
-  const colorRow = useProductRow(() => draft.value.colors.slice());
-  const sizeRow = useProductRow(() => draft.value.sizes.slice());
+  const keys = new WeakMap<object, string>();
+  let serial = 0;
+  function rowKey(row: { id?: string }) {
+    if (row.id) return row.id;
+    if (!keys.has(row)) keys.set(row, 'draft-' + ++serial);
+    return keys.get(row)!;
+  }
+  const visibleColors = shallowRef<Draft['colors']>([]);
+  const visibleSizes = shallowRef<Draft['sizes']>([]);
+  const colorList = useRecordList(() => visibleColors.value, { key: rowKey });
+  const sizeList = useRecordList(() => visibleSizes.value, { key: rowKey });
+  function removeColor() {
+    const targets = colorList.targets;
+    if (!edit('colors') || targets.some((row) => linked(row.id, 'color'))) return;
+    draft.value.colors = draft.value.colors.filter((row) => !targets.includes(row));
+    expanded.value = undefined;
+  }
+  function removeSize() {
+    const targets = sizeList.targets;
+    if (!edit('sizes') || targets.some((row) => linked(row.id, 'size'))) return;
+    draft.value.sizes = draft.value.sizes.filter((row) => !targets.includes(row));
+  }
+  const column = (title: string, dataIndex: string, width = 150) => ({ title, dataIndex, width });
+  const colorColumns = computed(() => [
+    column('色号 *', 'code'),
+    column('色名 *', 'name'),
+    column('排序', 'sortOrder', 110),
+    ...(view('disabledFlag', 'productItemColor') ? [column('状态', 'disabledFlag')] : []),
+    column('色图', 'imageFile'),
+    column('成衣图', 'garmentFile'),
+  ]);
+  const sizeColumns = computed(() => [
+    column('尺码编码 *', 'code'),
+    column('尺码名称 *', 'name'),
+    column('号型', 'sizeSpec'),
+    column('杯型', 'cupModel'),
+    ...(view('outPrice', 'productItemSize') ? [column('出货价（元）', 'outPrice')] : []),
+    column('单重（克）', 'pieceWeight'),
+    column('箱重（克）', 'cartonWeight'),
+    column('每箱件数', 'piecesPerCarton'),
+    column('排序', 'sortOrder', 110),
+    ...(view('disabledFlag', 'productItemSize') ? [column('状态', 'disabledFlag')] : []),
+  ]);
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
   const edit = (key: string, resource = 'productItem') => !props.readonly && user.canEditField(resource, key);
@@ -261,30 +309,7 @@
   }
 </script>
 <style scoped>
-  .scroll {
-    overflow-x: auto;
-  }
-  .variant {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  .variant th,
-  .variant td {
-    padding: 8px;
-    min-width: 108px;
-    text-align: left;
-    border-bottom: 1px solid v-bind('token.colorBorderSecondary');
-    white-space: nowrap;
-  }
-  .variant th {
-    background: v-bind('token.colorFillAlter');
-    font-weight: 500;
-  }
   .variant :deep(.ant-input-number) {
     width: 100%;
-  }
-  .variant td:first-child,
-  .variant td:nth-child(2) {
-    min-width: 142px;
   }
 </style>

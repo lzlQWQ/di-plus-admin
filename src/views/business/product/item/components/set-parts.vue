@@ -4,6 +4,7 @@
       <a-space v-if="editable" wrap>
         <a-button v-if="canCreateChild" @click="add()">新建内建子款</a-button>
         <a-button type="primary" @click="choose">引用独立款</a-button>
+        <a-button danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
       </a-space>
     </template>
     <p v-if="!readonly && !editable" class="denied">【无修改权限】</p>
@@ -23,32 +24,44 @@
       <a-col><a-input-number v-model:value="part.quantity" addon-before="用量" :precision="0" :min="1" :disabled="!editable" /></a-col>
       <a-col><a-input-number v-model:value="part.sortOrder" addon-before="排序" :precision="0" :min="0" :disabled="!editable" /></a-col>
       <a-col><a-radio :checked="part.primaryFlag" :disabled="!editable" @change="primary(i)">主件</a-radio></a-col>
-      <a-col v-if="editable"><a-button type="link" danger @click="remove(i)">移除</a-button></a-col>
+      <a-col v-if="editable"><a-checkbox v-model:checked="checked[i]" /></a-col>
     </a-row>
   </a-card>
-  <a-modal v-model:open="open" title="选择独立普通款" width="80%" :footer="null" destroy-on-close>
+  <RecordPanel v-model:open="open" title="选择独立普通款" :dirty="false">
     <a-input-search v-model:value.trim="query.keyword" placeholder="输入款号或款名" enter-button="查询" @search="choose" />
-    <a-list :data-source="candidates" :loading="loading">
-      <template #renderItem="{ item }">
-        <a-list-item>
-          {{ [item.code, item.name].filter(Boolean).join(' · ') || item.id }}
-          <template #actions><a-button :disabled="draft.parts.some((p) => p.childItemId === item.id)" @click="add(item)">选用</a-button></template>
-        </a-list-item>
-      </template>
-    </a-list>
-    <a-pagination
-      v-model:current="query.pageNum"
-      v-model:page-size="query.pageSize"
-      :page-size-options="PAGE_SIZE_OPTIONS"
-      :total="total"
-      :show-total="showTableTotal"
-      show-size-changer
-      show-quick-jumper
-      @change="fetchItems"
-    />
-  </a-modal>
+    <a-space
+      ><a-button type="primary" :disabled="!canPick" @click="pick">选用</a-button
+      ><a-button :disabled="!list.current" @click="list.open()">详情</a-button></a-space
+    >
+    <RecordTable
+      :data-source="candidates"
+      :query="query"
+      @query-change="choose"
+      :loading="loading"
+      :columns="columns"
+      v-bind="list.table"
+      row-key="id"
+      :pagination="false" />
+    <RecordPreview :list="list" :columns="columns" title="独立款详情" />
+    <div class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-model:current="query.pageNum"
+        v-model:page-size="query.pageSize"
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :total="total"
+        :show-total="showTableTotal"
+        show-size-changer
+        show-quick-jumper
+        @change="fetchItems"
+      /></div
+  ></RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
   import { computed, ref } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import type { Draft, Item, ItemQuery } from '/@/api/business/product/item/item-model';
@@ -75,8 +88,24 @@
       p.primaryFlag = i === index;
     });
   }
-  function remove(index: number) {
-    if (draft.value.parts.splice(index, 1)[0].primaryFlag) primary(0);
+  const checked = ref<boolean[]>([]);
+  function remove() {
+    draft.value.parts = draft.value.parts.filter((_, i) => !checked.value[i]);
+    checked.value = [];
+    if (!draft.value.parts.some((p) => p.primaryFlag)) primary(0);
+  }
+  const list = useRecordList(() => candidates.value, { disabled: () => loading.value });
+  const columns = computed(() =>
+    [
+      { title: '款号', dataIndex: 'code' },
+      { title: '款名', dataIndex: 'name' },
+    ].filter((c) => user.canViewField('productItem', c.dataIndex))
+  );
+  const canPick = computed(
+    () => !loading.value && list.targets.length && list.targets.every((row) => !draft.value.parts.some((part) => part.childItemId === row.id))
+  );
+  function pick() {
+    if (canPick.value) list.targets.forEach((row) => add(row));
   }
   function add(item?: Item) {
     if (!editable.value || (!item && !canCreateChild.value)) return;

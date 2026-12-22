@@ -37,6 +37,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { onMounted, ref, watch, onUnmounted } from 'vue';
   import { useRoute } from 'vue-router';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -82,9 +83,9 @@
   async function queryFeedbackList() {
     if (!useUserStore().hasPermission('support:feedback:query')) return;
     try {
-      let param = { pageNum: 1, pageSize: 20 };
+      let param = { pageNum: 1, pageSize: PAGE_SIZE };
       let result = await feedbackApi.queryPage(param);
-      feedbackList = result.data.list;
+      feedbackList = result.data.list.slice(0,20);
     } catch (e) {
       errorReporter.captureError(e);
     }

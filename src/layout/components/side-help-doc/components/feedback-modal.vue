@@ -1,6 +1,6 @@
 <!--  *  意见反馈提交弹窗  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-modal :open="visible" title="意见反馈" :closable="false" :maskClosable="true">
+  <RecordPanel :open="visible" title="意见反馈" :busy="saving" @close="hide">
     <a-form :labelCol="{ span: 6 }">
       <a-form-item label="我要吐槽/建议：">
         <a-textarea v-model:value="form.feedbackContent" placeholder="请输入让您不满意的点，我们争取做到更好～" :rows="3" />
@@ -17,10 +17,11 @@
         />
       </a-form-item>
     </a-form>
-    <template #footer> <a-button @click="hide">取消</a-button> <a-button v-if="$privilege('support:feedback:add')" type="primary" @click="submit">提交</a-button> </template>
-  </a-modal>
+    <template #footer="{close:requestClose}"> <a-button @click="requestClose()">取消</a-button> <a-button v-if="$privilege('support:feedback:add')" type="primary" @click="submit">提交</a-button> </template>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { reactive, ref } from 'vue';
@@ -46,8 +47,10 @@
 
   async function submit() {
     if (!useUserStore().hasPermission('support:feedback:add')) return;
+    if (saving.value) return;
     try {
-      Loading.show();
+          saving.value = true;
+          Loading.show();
       if (!form.feedbackContent) {
         message.warn('请填写具体内容');
         return;
@@ -58,7 +61,8 @@
     } catch (e) {
       errorReporter.captureError(e);
     } finally {
-      Loading.hide();
+      saving.value = false;
+          Loading.hide();
     }
   }
 
@@ -67,4 +71,5 @@
   }
 
   defineExpose({ show });
+  const saving=ref(false);
 </script>

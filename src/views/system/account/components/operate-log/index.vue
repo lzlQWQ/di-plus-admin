@@ -74,7 +74,7 @@
   import { onMounted, reactive, ref, watch } from 'vue';
   import OperateLogDetailModal from '/@/views/support/operate-log/form.vue';
   import { operateLogApi } from '/@/api/support/operate-log-api';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import uaparser from 'ua-parser-js';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -92,7 +92,7 @@
     startDate: undefined as string | undefined,
     endDate: undefined as string | undefined,
     pageNum: 1,
-    pageSize: 10,
+    pageSize: PAGE_SIZE,
   };
   const queryForm = reactive({ ...queryFormState });
   const createDateRange = ref([]);

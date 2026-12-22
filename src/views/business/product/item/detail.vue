@@ -1,15 +1,5 @@
 <template>
-  <a-drawer
-    :open="open"
-    :title="title"
-    width="80%"
-    destroy-on-close
-    :closable="!busy"
-    :mask-closable="!busy"
-    :keyboard="!busy"
-    :body-style="{ background: token.colorBgLayout, padding: token.padding + 'px' }"
-    @close="close"
-  >
+  <RecordPanel :open="open" :title="title" :busy="busy" :navigation="navigation" :dirty="false" @close="close">
     <a-spin :spinning="loading || busy">
       <div v-if="item" class="workspace">
         <a-card v-if="view('parts') && item.parts?.length" size="small" title="套装组成" :bordered="false">
@@ -44,49 +34,62 @@
                 <a-popconfirm v-if="canPrice()" title="按款号及款码的当前价格更新所有未审核规格？" @confirm="act('price')">
                   <a-button :loading="busy">更新未审核价格</a-button>
                 </a-popconfirm>
+                <a-button :disabled="!list.current || busy" @click="list.open()">详情</a-button>
+                <template v-if="statusAllowed('productSku') && view('disabledFlag', 'productSku')">
+                  <a-button :disabled="!eligible('disabledFlag', false).length" @click="batch('disabledFlag', false)">启用</a-button>
+                  <a-button :disabled="!eligible('disabledFlag', true).length" @click="batch('disabledFlag', true)">停用</a-button>
+                </template>
+                <template v-if="canApprove() && view('priceApprovedFlag', 'productSku')">
+                  <a-button :disabled="!eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)">审核价格</a-button>
+                  <a-button :disabled="!eligible('priceApprovedFlag', false).length" @click="batch('priceApprovedFlag', false)">撤审价格</a-button>
+                </template>
+                <a-button
+                  v-if="item.setFlag && view('mappings') && view('parts')"
+                  :disabled="!list.single"
+                  @click="list.single && openMapping(list.single)"
+                  >套装对照</a-button
+                >
                 <a-input-search v-model:value="keyword" allow-clear placeholder="条码、颜色、尺码或品牌" @change="page = 1" />
               </a-space>
             </div>
             <div class="table-setting-block"><TableOperator v-model="columns" :table-id="null" :refresh="refresh" /></div>
           </div>
-          <a-table
+          <RecordTable
+            v-bind="list.table"
+            :local-page="{ current: page, pageSize }"
+            @rows-change="pageRows = $event"
+            @local-total="total = $event"
+            @query-change="page = 1"
+            :local-value="skuValue"
             :columns="columns"
-            :data-source="pageRows"
+            :data-source="filtered"
             size="small"
             bordered
             :pagination="false"
             row-key="id"
-            :custom-row="productRow"
             :scroll="{ x: 'max-content' }"
           >
-            <template #bodyCell="{ record, column, text }">
+            <template #bodyCell="{ column, text }">
               <template v-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
               <template v-else-if="column.dataIndex === 'itemSizeId'">{{ sizeName(text) }}</template>
               <template v-else-if="column.dataIndex === 'itemBrandId'">{{ brandName(text) }}</template>
               <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
-                <EnableSwitch v-if="statusAllowed('productSku')" :value="statusValue(text)" :disabled="busy" @change="act('status', record)" />
-                <a-tag v-else>{{ text ? '停用' : '启用' }}</a-tag>
+                <a-tag>{{ text ? '停用' : '启用' }}</a-tag>
               </template>
               <template v-else-if="column.dataIndex === 'priceApprovedFlag' && typeof text === 'boolean'">
                 <a-tag :color="text ? 'green' : 'default'">{{ text ? '已审核' : '未审核' }}</a-tag>
-                <a-popconfirm
-                  v-if="canApprove()"
-                  :title="text ? '撤销该规格的价格审核？' : '确认审核该规格的当前价格？'"
-                  @confirm="act('approval', record)"
-                >
-                  <a>{{ text ? '撤审' : '审核' }}</a>
-                </a-popconfirm>
-              </template>
-              <template v-else-if="column.dataIndex === 'mapping'">
-                <a @click="openMapping(record)">{{ canMap() && record.disabledFlag === true ? '维护对照' : '查看对照' }}</a>
               </template>
             </template>
-          </a-table>
+          </RecordTable>
+          <RecordPreview :list="list" :columns="columns" title="货品规格">
+            <template #value="{ record, column }">{{ skuValue(record as Sku, column.dataIndex!) ?? '—' }}</template>
+          </RecordPreview>
           <div class="query-table-page">
+            <span class="record-count">已选 {{ list.selected.length }} 条</span>
             <a-pagination
               v-model:current="page"
               v-model:page-size="pageSize"
-              :total="filtered.length"
+              :total="total"
               :page-size-options="PAGE_SIZE_OPTIONS"
               :show-total="showTableTotal"
               show-size-changer
@@ -101,10 +104,11 @@
       ><a-space><a-button :disabled="busy" @click="close">关闭</a-button></a-space></template
     >
     <ItemForm ref="form" @reload-list="changed" />
-    <a-modal v-model:open="generating" title="按组合补齐规格" width="80%" :closable="!busy" :mask-closable="false" :keyboard="!busy" destroy-on-close>
+    <RecordPanel v-model:open="generating" title="按组合补齐规格" :busy="busy">
       <a-alert type="info" show-icon message="只补齐启用款色、款码与可用品牌的新组合。新增规格默认停用，已有条码、价格和启停状态均保留。" />
       <p>未指定的条码由系统分配。如需使用外部条码，请选择相应组合并填写。</p>
       <a-button v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
+      <a-button danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
       <a-row v-for="(row, i) in manual" :key="i" class="barcode-line" :gutter="[10, 8]">
         <a-col :xs="12" :md="5"
           ><a-select v-model:value="row.itemColorId" placeholder="款色"
@@ -126,16 +130,16 @@
           ></a-col
         >
         <a-col :xs="12" :md="6"><a-input v-model:value.trim="row.barcode" placeholder="条码" /></a-col>
-        <a-col><a-button type="link" danger @click="manual.splice(i, 1)">移除</a-button></a-col>
+        <a-col><a-checkbox v-model:checked="manualSelection[i]" /></a-col>
       </a-row>
-      <template #footer
+      <template #footer="{ close: requestClose }"
         ><a-space style="display: flex"
-          ><a-button :disabled="busy" @click="generating = false">取消</a-button
+          ><a-button :disabled="busy" @click="requestClose()">取消</a-button
           ><a-button type="primary" :loading="busy" @click="act('generate')">确认生成</a-button></a-space
         ></template
       >
-    </a-modal>
-    <a-modal v-model:open="mapping" title="套装规格对照" width="80%" :closable="!busy" :mask-closable="false" :keyboard="!busy" destroy-on-close>
+    </RecordPanel>
+    <RecordPanel v-model:open="mapping" title="套装规格对照" :busy="busy">
       <a-alert v-if="mappedSku?.disabledFlag !== true" type="info" message="只允许为停用的套装规格调整对照。" show-icon />
       <a-form layout="vertical">
         <a-form-item v-for="part in item?.parts" :key="part.id" :label="childName(part) + ' × ' + part.quantity">
@@ -151,9 +155,9 @@
           />
         </a-form-item>
       </a-form>
-      <template #footer
+      <template #footer="{ close: requestClose }"
         ><a-space style="display: flex">
-          <a-button :disabled="busy" @click="mapping = false">取消</a-button>
+          <a-button :disabled="busy" @click="requestClose()">取消</a-button>
           <a-button
             v-if="canMap() && mappedSku?.disabledFlag === true"
             type="primary"
@@ -164,14 +168,18 @@
           >
         </a-space></template
       >
-    </a-modal>
-  </a-drawer>
+    </RecordPanel>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
-  import { useProductRow } from '/@/components/business/product/table-row';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import { computed, ref, shallowRef } from 'vue';
-  import { message, theme } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { identity, skuLabel, type Item, type Sku, type SetPart, type Combination } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -182,7 +190,7 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import ItemForm from './form.vue';
 
-  const { token } = theme.useToken();
+  defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const form = ref<InstanceType<typeof ItemForm>>();
   const user = useUserStore();
@@ -203,8 +211,17 @@
     const term = keyword.value.trim().toLowerCase();
     return (current.skus || []).filter((row) => !term || skuLabel(current, row).toLowerCase().includes(term));
   });
-  const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
-  const productRow = useProductRow(() => pageRows.value);
+  const total = ref(0);
+  const pageRows = shallowRef<Sku[]>([]);
+  const list = useRecordList(() => pageRows.value, { disabled: () => busy.value || loading.value });
+  function skuValue(row: Sku, field: string) {
+    const value = row[field as keyof Sku];
+    if (field === 'itemColorId') return colorName(String(value));
+    if (field === 'itemSizeId') return sizeName(String(value));
+    if (field === 'itemBrandId') return brandName(String(value || ''));
+    if (typeof value === 'boolean') return field === 'disabledFlag' ? (value ? '停用' : '启用') : value ? '已审核' : '未审核';
+    return value;
+  }
   const colorName = (id: string) => item.value?.colors?.find((c) => c.id === id)?.name || id;
   const sizeName = (id: string) => item.value?.sizes?.find((c) => c.id === id)?.name || id;
   const brandName = (id: string) => item.value?.brands?.find((c) => c.id === id)?.brandName || id || '—';
@@ -233,7 +250,6 @@
       { dataIndex: 'costPrice', title: '成本价', width: 115, visible: view('costPrice', 'productSku') },
       { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: view('priceApprovedFlag', 'productSku') },
       { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
-      { dataIndex: 'mapping', title: '套装对照', width: 115, visible: !!item.value?.setFlag && view('mappings') && view('parts') },
     ].filter((c) => c.visible)
   );
   // 套装和普通款的列不同，列偏好只保留到本次打开结束。
@@ -246,6 +262,11 @@
   });
   const generating = ref(false);
   const manual = ref<Combination[]>([]);
+  const manualSelection = ref<boolean[]>([]);
+  function removeManual() {
+    manual.value = manual.value.filter((_, i) => !manualSelection.value[i]);
+    manualSelection.value = [];
+  }
   const manualAllowed = computed(() => view('disabledFlag', 'productItemColor') && view('disabledFlag', 'productItemSize') && view('splitBrandFlag'));
   const mapping = ref(false);
   const mappedSku = shallowRef<Sku>();
@@ -257,6 +278,8 @@
   function close() {
     if (busy.value) return;
     ++seq;
+    list.closePreview();
+    pageRows.value = [];
     open.value = false;
     mapping.value = generating.value = false;
     item.value = undefined;
@@ -304,6 +327,7 @@
   function showGeneration() {
     if (!generateAllowed()) return;
     manual.value = [];
+    manualSelection.value = [];
     generating.value = true;
   }
   async function openMapping(sku: Sku) {
@@ -332,7 +356,7 @@
       if (mappedSku.value === sku) loadingChildren.value = false;
     }
   }
-  async function act(action: 'price' | 'approval' | 'status' | 'itemStatus' | 'generate' | 'mapping', sku?: Sku) {
+  async function act(action: 'price' | 'itemStatus' | 'generate' | 'mapping', sku?: Sku) {
     const current = item.value;
     if (
       busy.value ||
@@ -356,12 +380,8 @@
       } else if (action === 'price' && canPrice()) {
         const { data } = await itemApi.prices(id);
         notice = '已更新 ' + data + ' 个规格的价格';
-      } else if (action === 'status' && sku && statusAllowed('productSku') && typeof sku.disabledFlag === 'boolean') {
-        await itemApi.skuStatus(id, sku.id, !sku.disabledFlag);
       } else if (action === 'itemStatus' && statusAllowed('productItem') && typeof current.disabledFlag === 'boolean') {
         await itemApi.status(id, !current.disabledFlag);
-      } else if (action === 'approval' && sku && canApprove() && typeof sku.priceApprovedFlag === 'boolean') {
-        await itemApi.approval(id, sku.id, !sku.priceApprovedFlag);
       } else if (action === 'mapping' && canMap() && sku?.disabledFlag === true && !loadingChildren.value) {
         const mappings = (current.parts || []).map((part) => ({ partId: part.id!, childSkuId: picks.value[part.id!] }));
         if (!mappings.length || mappings.some((m) => !m.childSkuId)) return message.warning('每个组成均需指定子规格');
@@ -382,7 +402,47 @@
       busy.value = false;
     }
   }
-  defineExpose({ showModal });
+  type SkuFlag = 'disabledFlag' | 'priceApprovedFlag';
+  const eligible = (key: SkuFlag, next: boolean) => list.targets.filter((row) => row[key] === !next);
+  async function batch(key: SkuFlag, next: boolean) {
+    const current = item.value;
+    if (!current || busy.value || loading.value) return;
+    const status = key === 'disabledFlag';
+    let version = current.version;
+    await runRecordBatch({
+      rows: eligible(key, next),
+      busy,
+      action: status ? (next ? '停用' : '启用') : next ? '审核价格' : '撤审价格',
+      label: (row) => skuLabel(current, row),
+      async execute(row) {
+        // 上一条写入会推进聚合版本。重读并校验下一行，遇到外部并发写立即停止。
+        const latest = version === current.version ? current : (await itemApi.detail(current.id, current.ownerSetId)).data;
+        const sku = latest.skus?.find((s) => s.id === row.id);
+        if (
+          !isCurrentSession(session) ||
+          current !== item.value ||
+          !user.hasPermission('product:item:query') ||
+          !view('skus') ||
+          !view(key, 'productSku') ||
+          latest.version !== version ||
+          !sku ||
+          sku.version !== row.version ||
+          sku[key] !== !next
+        )
+          throw new Error('规格已变化');
+        if (status && statusAllowed('productSku')) await itemApi.skuStatus(identity(latest), row.id, next);
+        else if (!status && canApprove()) await itemApi.approval(identity(latest), row.id, next);
+        else throw new Error('操作权限已变化');
+        version++;
+      },
+      refresh() {
+        emit('reloadList');
+        return refresh();
+      },
+    });
+  }
+  const locked = computed(() => busy.value || !!form.value?.open || generating.value || mapping.value || list.previewOpen);
+  defineExpose({ showModal, close, open, locked });
 </script>
 <style scoped>
   .workspace {

@@ -25,13 +25,14 @@
       </div>
     </a-upload>
     <FilePreviewModal ref="controlledPreview" :content-reader="contentReader" />
-    <a-modal :footer="null" :open="previewVisible" :width="previewFileType === 'pdf' ? '80%' : 520" @cancel="handleCancel">
+    <RecordPanel v-if="previewVisible" :open="previewVisible" title="文件预览" :dirty="false" @close="handleCancel">
       <iframe v-if="previewFileType === 'pdf'" :src="previewUrl" style="width: 100%; height: 75vh; border: none" />
       <img v-else :src="previewUrl" alt="example" style="width: 100%" />
-    </a-modal>
+    </RecordPanel>
   </div>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, ref, watch, type PropType } from 'vue';
   import type { UploadListType } from 'ant-design-vue/es/upload/interface';
   import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';

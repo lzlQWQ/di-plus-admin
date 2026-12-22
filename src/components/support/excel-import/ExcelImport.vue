@@ -1,14 +1,5 @@
 <template>
-  <a-modal
-    :open="visible"
-    :title="title"
-    width="95%"
-    :footer="null"
-    :mask-closable="false"
-    :destroy-on-close="true"
-    :closable="!busy"
-    @cancel="close"
-  >
+  <RecordPanel :open="visible" :title="title" :busy="busy" :dirty="!!selectedFile || !!allRows.length" @close="close">
     <a-alert message="支持 .xls、.xlsx，单文件不超过 10 MB、1000 条有效数据。全部校验通过后自动保存，无二次确认。" type="info" show-icon />
     <div class="table-btn-block import-actions">
       <div class="table-operate-block import-file-actions">
@@ -37,17 +28,16 @@
     </div>
     <a-alert v-if="uncertain" type="warning" show-icon message="请求结果未知，请先关闭弹窗并核对业务列表，确认后再发起新的导入，避免重复保存。" />
     <div v-if="result" class="import-results">
-      <p class="import-summary">
-        共 {{ result.totalCount }} 条，正确 {{ result.validCount }} 条，错误 {{ result.invalidCount }} 条，已保存
-        {{ result.savedCount }} 条。修改后需重新校验全部数据。
-      </p>
-      <a-table
+      <RecordTable
         :columns="tableColumns"
         :data-source="invalidRows"
         row-key="rowNumber"
         :scroll="{ x: 'max-content', y: 480 }"
-        :pagination="{ current: page, pageSize: 20, total: invalidRows.length, showSizeChanger: false }"
-        @change="onPageChange"
+        :pagination="false"
+        :local-page="{ current: page, pageSize }"
+        @query-change="page = 1"
+        @local-total="matched = $event"
+        :local-value="cellValue"
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'reasons'">
@@ -78,11 +68,22 @@
             />
           </template>
         </template>
-      </a-table>
+      </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count">匹配 {{ matched }} 行</span>
+        <a-pagination v-model:current="page" v-model:page-size="pageSize" :page-size-options="PAGE_SIZE_OPTIONS" :total="matched" show-size-changer />
+      </div>
+      <p class="import-summary">
+        共 {{ result.totalCount }} 条，正确 {{ result.validCount }} 条，错误 {{ result.invalidCount }} 条，已保存
+        {{ result.savedCount }} 条。修改后需重新校验全部数据。
+      </p>
     </div>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts" generic="T extends Record<string, string>">
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
@@ -100,6 +101,7 @@
   const result = shallowRef<ExcelImportResultVO<T>>();
   const editedRows = ref(new Set<number>());
   const page = ref(1);
+  const pageSize = ref(PAGE_SIZE);
   let disposed = false;
   const invalidRows = computed(() => allRows.value.filter((row) => !row.valid));
   // 编辑使用不可变更新，响应快照始终保留本轮原值，供插槽固定编辑器类型。
@@ -129,7 +131,7 @@
     );
   }
   async function close() {
-    if (busy.value || !(await confirmDiscard())) return;
+    if (busy.value) return;
     visible.value = false;
     clear();
   }
@@ -145,8 +147,10 @@
     allRows.value = updateImportCell(allRows.value, rowNumber, field, value ?? '');
     editedRows.value.add(rowNumber);
   }
-  function onPageChange(pagination: { current?: number }) {
-    page.value = pagination.current || 1;
+  const matched = ref(0);
+  function cellValue(row: ExcelValidVO<T>, key: string) {
+    if (key === 'rowNumber') return row.rowNumber;
+    return key === 'reasons' ? row.validationFailureReasons : row.data[key];
   }
   async function downloadTemplate() {
     try {

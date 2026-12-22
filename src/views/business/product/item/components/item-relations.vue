@@ -7,6 +7,7 @@
         @click="draft.brands.push({ primaryFlag: !draft.brands.length })"
         >添加品牌</a-button
       >
+      <a-button v-if="edit('brands')" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
     </template>
     <p v-if="!readonly && !edit('brands')" class="denied">【无修改权限】</p>
     <a-empty v-if="!draft.brands.length" description="暂无关联品牌" />
@@ -22,14 +23,7 @@
       </a-col>
       <a-col>
         <a-radio :checked="row.primaryFlag" :disabled="!edit('brands')" @change="primary(draft.brands, i)">主品牌</a-radio>
-        <a-button
-          v-if="edit('brands')"
-          type="link"
-          danger
-          :disabled="!!row.id && draft.skus?.some((s) => s.itemBrandId === row.id)"
-          @click="remove(draft.brands, i)"
-          >移除</a-button
-        >
+        <a-checkbox v-if="edit('brands')" v-model:checked="checked[i]" :disabled="!!row.id && draft.skus?.some((s) => s.itemBrandId === row.id)" />
       </a-col>
     </a-row>
   </a-card>
@@ -57,6 +51,7 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { ref } from 'vue';
   import type { Draft } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import { ITEM_IMAGES } from '/@/constants/business/product/item/item-const';
@@ -75,9 +70,13 @@
       row.primaryFlag = i === index;
     });
   }
-  function remove(rows: Draft['brands'], index: number) {
-    const [old] = rows.splice(index, 1);
-    if (old.primaryFlag) primary(rows, 0);
+  const checked = ref<boolean[]>([]);
+  function remove() {
+    draft.value.brands = draft.value.brands.filter(
+      (row, i) => !checked.value[i] || (row.id && draft.value.skus?.some((s) => s.itemBrandId === row.id))
+    );
+    checked.value = [];
+    if (!draft.value.brands.some((row) => row.primaryFlag)) primary(draft.value.brands, 0);
   }
   function files(type: number) {
     return draft.value.images.flatMap((row) => (row.imageType === type && row.file ? [row.file] : []));

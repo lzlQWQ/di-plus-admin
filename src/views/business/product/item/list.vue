@@ -38,7 +38,15 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" @click="form?.showModal()"><PlusOutlined />新建</a-button>
+          <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
+          <a-button v-if="can('query')" :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button v-if="view('skus') && can('query')" :disabled="locked || !list.single" @click="edit(list.single, true)">规格</a-button>
+          <a-button v-if="can('update') && can('query')" :disabled="locked || !list.single" @click="edit(list.single)">编辑</a-button>
+          <template v-if="canStatus() && view('disabledFlag')">
+            <a-button :disabled="!canChange(false)" @click="change(false)">启用</a-button>
+            <a-button :disabled="!canChange(true)" @click="change(true)">停用</a-button>
+          </template>
+          <a-button v-if="can('delete')" danger :disabled="locked || !list.targets.length" @click="change('delete')">删除</a-button>
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -53,48 +61,31 @@
       <a-alert v-if="!can('query')" type="info" message="没有款号查询权限" show-icon />
       <a-alert v-else-if="failed" type="error" message="款号加载失败，请重新查询" show-icon />
       <template v-else>
-        <a-table
+        <RecordTable
+          :query="query"
+          @query-change="search"
           :columns="columns"
           :data-source="rows"
           row-key="id"
-          :custom-row="productRow"
+          v-bind="list.table"
           size="small"
           bordered
           :pagination="false"
           :loading="loading"
           :scroll="{ x: 'max-content' }"
         >
-          <template #bodyCell="{ record, column, text }">
-            <template v-if="column.dataIndex === 'code'"
-              ><a @click="show(record)">{{ text }}</a></template
-            >
-            <template v-else-if="column.dataIndex === 'setFlag' && typeof text === 'boolean'"
+          <template #bodyCell="{ column, text }">
+            <template v-if="column.dataIndex === 'setFlag' && typeof text === 'boolean'"
               ><a-tag :color="text ? 'blue' : undefined">{{ text ? '套装' : '普通款' }}</a-tag></template
             >
             <template v-else-if="column.dataIndex === 'splitBrandFlag' && typeof text === 'boolean'">{{ text ? '分品牌' : '不分品牌' }}</template>
             <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
-              <EnableSwitch
-                v-if="canStatus()"
-                :value="text ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value"
-                :loading="busy === record.id"
-                :disabled="!!busy"
-                @change="change(record, 'status')"
-              />
-              <a-tag v-else :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
-            </template>
-            <template v-else-if="column.dataIndex === 'operation'">
-              <a-space>
-                <a @click="show(record)">详情</a>
-                <a v-if="view('skus')" @click="show(record, true)">规格</a>
-                <a v-if="can('update')" @click="form?.showModal(record)">编辑</a>
-                <a-popconfirm v-if="can('delete')" title="确定删除该款号？已生成规格或被引用的款号不能删除。" @confirm="change(record, 'delete')">
-                  <a-button type="link" danger size="small" :disabled="!!busy">删除</a-button>
-                </a-popconfirm>
-              </a-space>
+              <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
             </template>
           </template>
-        </a-table>
+        </RecordTable>
         <div class="query-table-page">
+          <span class="record-count">已选 {{ list.selected.length }} 条</span>
           <a-pagination
             v-model:current="query.pageNum"
             v-model:page-size="query.pageSize"
@@ -107,26 +98,26 @@
           />
         </div>
       </template>
-      <ItemForm ref="form" @reload-list="load" />
-      <ItemDetail ref="detail" @reload-list="load" />
+      <ItemForm ref="form" :navigation="list.navigation" @reload-list="load" />
+      <ItemDetail ref="detail" :navigation="list.navigation" @reload-list="load" />
     </a-card>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { useProductRow } from '/@/components/business/product/table-row';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import '/@/components/business/product/catalog.less';
+  import { useRecordList, runRecordBatch, confirmDiscard } from '/@/components/framework/record-list';
   import { computed, onMounted, ref, watch } from 'vue';
-  import { message } from 'ant-design-vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { identity, type Item, type ItemQuery } from '/@/api/business/product/item/item-model';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
-  import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal, ENABLE_STATUS_ENUM } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -152,7 +143,7 @@
   const total = ref(0);
   const loading = ref(false);
   const failed = ref(false);
-  const busy = ref('');
+  const busy = ref(false);
   const filters = [
     { field: 'styleId', name: '款式风格', type: 'productStyle', permission: 'product:style:query' },
     { field: 'brandId', name: '品牌', type: 'productBrand', permission: 'product:brand:query' },
@@ -170,8 +161,7 @@
       { title: '出货价（元）', dataIndex: 'outPrice', width: 112 },
       { title: '状态', dataIndex: 'disabledFlag', width: 84 },
       { title: '创建时间', dataIndex: 'createTime', width: 159 },
-      { title: '操作', dataIndex: 'operation', width: 170, fixed: 'right' as const },
-    ].filter((col) => col.dataIndex === 'operation' || view(col.dataIndex))
+    ].filter((col) => view(col.dataIndex))
   );
   const columnKey = computed(() => visible.value.map((c) => c.dataIndex).join(','));
   const saved = ref(visible.value);
@@ -186,10 +176,25 @@
     saved.value = visible.value;
     rows.value = [];
   });
-  function show(row: Item, sku = false) {
-    if (!can('query')) return;
-    if (sku) detail.value?.showModal(row);
-    else form.value?.showModal(row, true);
+  const locked = computed(() => loading.value || busy.value || !!form.value?.busy || !!detail.value?.locked);
+  const leave = () => !form.value?.dirty || confirmDiscard();
+  const list = useRecordList(() => rows.value, {
+    disabled: () => locked.value,
+    beforeLeave: leave,
+    isOpen: () => !!(detail.value?.open || form.value?.open),
+    open(row) {
+      if (!can('query')) return;
+      if (detail.value?.open) detail.value.showModal(row);
+      else void form.value?.showModal(row, true);
+    },
+  });
+  async function edit(row?: Item, sku = false) {
+    if (locked.value || !(await leave()) || locked.value || (row && !rows.value.includes(row))) return;
+    form.value?.close();
+    detail.value?.close();
+    list.locate(row?.id);
+    if (sku && row) detail.value?.showModal(row);
+    else void form.value?.showModal(row);
   }
   function search() {
     query.value.pageNum = 1;
@@ -223,22 +228,29 @@
       if (current === seq) loading.value = false;
     }
   }
-  async function change(row: Item, action: 'delete' | 'status') {
-    if (busy.value || !can(action) || !can('query') || !rows.value.includes(row)) return;
-    if (action === 'status' && (!canStatus() || typeof row.disabledFlag !== 'boolean')) return;
-    const session = captureSession();
-    busy.value = row.id;
-    try {
-      if (action === 'delete') await itemApi.remove(identity(row));
-      else await itemApi.status(identity(row), !row.disabledFlag);
-      if (isCurrentSession(session)) message.success(action === 'delete' ? '款号已删除' : '款号状态已更新');
-    } catch (e) {
-      if (isCurrentSession(session) && !isStaleSessionError(e)) errorReporter.captureError(e);
-    } finally {
-      busy.value = '';
-      if (isCurrentSession(session)) await load();
-    }
+  function canChange(off: boolean) {
+    return !locked.value && canStatus() && list.targets.some((row) => row.disabledFlag === !off);
+  }
+  async function change(action: 'delete' | boolean) {
+    if (locked.value || !(await leave()) || locked.value) return;
+    const targets = list.targets.filter((row) => action === 'delete' || row.disabledFlag === !action);
+    await runRecordBatch({
+      action: action === 'delete' ? '删除' : action ? '停用' : '启用',
+      rows: targets,
+      busy,
+      label: (row) => row.code || row.name || row.id,
+      async execute(row) {
+        if (!can('query') || !rows.value.includes(row)) throw new Error('记录已变化');
+        if (action === 'delete' && can('delete')) await itemApi.remove(identity(row));
+        else if (action !== 'delete' && canStatus() && row.disabledFlag === !action) await itemApi.status(identity(row), action);
+        else throw new Error('操作权限已变化');
+      },
+      refresh() {
+        form.value?.close();
+        detail.value?.close();
+        return load();
+      },
+    });
   }
   onMounted(load);
-  const productRow = useProductRow(() => rows.value);
 </script>

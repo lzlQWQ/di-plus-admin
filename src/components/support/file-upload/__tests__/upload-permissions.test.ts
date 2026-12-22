@@ -19,6 +19,10 @@ const code = ts.transpileModule(compiled.content, {
 }).outputText;
 const modules: Record<string, unknown> = {
   vue: Vue,
+  '/@/components/framework/record-panel/index.vue': { default: defineComponent({
+    inheritAttrs: false,
+    setup: (_props, { attrs, slots }) => () => h('modal', attrs, slots.default?.()),
+  }) },
   '/@/components/support/file-preview-modal/index.vue': { default: defineComponent({ setup: () => () => null }) },
   'ant-design-vue': { Modal: { error: vi.fn() } },
   '/@/api/support/file-api': { fileApi: { upload, queryUrl, download } },
@@ -80,10 +84,6 @@ function mount(props: Record<string, unknown> = {}) {
     setup: (props, { attrs, slots }) => () => h('upload', { ...attrs, ...props }, slots.default?.()),
   }));
   app.component('a-button', defineComponent({ setup: (_props, { slots }) => () => h('button', {}, slots.default?.()) }));
-  app.component('a-modal', defineComponent({
-    inheritAttrs: false,
-    setup: (_props, { attrs, slots }) => () => h('modal', attrs, slots.default?.()),
-  }));
   app.component('upload-outlined', { render: () => null });
   app.component('PlusOutlined', { render: () => null });
   app.mount(root);

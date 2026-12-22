@@ -79,7 +79,7 @@
   import { roleMenuApi } from '/@/api/system/role-menu-api';
   import { menuApi } from '/@/api/system/menu-api';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
-  import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useRoleStore, type PermissionFilter, type MenuDetail } from '/@/store/modules/system/role';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -104,8 +104,8 @@
   const type = ref<number>();
   const page = ref(1);
   // 按菜单组翻页，匹配和变更按单项权限计数。
-  const sizes = PAGE_SIZE_OPTIONS.filter((value) => Number(value) <= 100);
-  const defaultGroups = 30;
+  const sizes = PAGE_SIZE_OPTIONS;
+  const defaultGroups = PAGE_SIZE;
   const size = ref(defaultGroups);
   const list = ref<HTMLElement>();
   const modules = computed(() =>
