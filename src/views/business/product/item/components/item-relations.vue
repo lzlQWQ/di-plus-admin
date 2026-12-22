@@ -27,38 +27,11 @@
       </a-col>
     </a-row>
   </a-card>
-  <a-card v-if="view('images')" data-change-field="images" title="款式图片" size="small" :bordered="false">
-    <p v-if="!readonly && !edit('images')" class="denied">【无修改权限】</p>
-    <a-row :gutter="[16, 16]">
-      <a-col v-for="group in ITEM_IMAGES" :key="group.type" :xs="24" :md="group.type === 3 ? 12 : 6">
-        <a-form-item :label="group.title">
-          <FileUpload
-            v-if="edit('images')"
-            :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-            :default-file-list="files(group.type)"
-            :multiple="group.limit > 1"
-            :max-upload-size="group.limit"
-            :max-size="10"
-            accept=".jpg,.jpeg,.png,.webp"
-            button-text="上传图片"
-            @change="changeFiles(group.type, $event)"
-          />
-          <FilePreview v-else-if="files(group.type).length" :file-list="files(group.type)" :width="85" />
-          <span v-else>—</span>
-        </a-form-item>
-      </a-col>
-    </a-row>
-  </a-card>
 </template>
 <script setup lang="ts">
   import { ref } from 'vue';
   import type { Draft } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { ITEM_IMAGES } from '/@/constants/business/product/item/item-const';
-  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
-  import FileUpload from '/@/components/support/file-upload/index.vue';
-  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
-  import FilePreview from '/@/components/support/file-preview/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   const props = defineProps<{ readonly: boolean }>();
   const draft = defineModel<Draft>({ required: true });
@@ -77,27 +50,6 @@
     );
     checked.value = [];
     if (!draft.value.brands.some((row) => row.primaryFlag)) primary(draft.value.brands, 0);
-  }
-  function files(type: number) {
-    return draft.value.images.flatMap((row) => (row.imageType === type && row.file ? [row.file] : []));
-  }
-  function changeFiles(type: number, list: UploadPreviewFile[]) {
-    if (!edit('images')) return;
-    const previous = draft.value.images;
-    const next = list.flatMap((file, i) =>
-      file.id
-        ? [
-            {
-              ...previous.find((img) => img.fileId === file.id),
-              fileId: file.id,
-              file,
-              imageType: type,
-              sortOrder: i + 1,
-            },
-          ]
-        : []
-    );
-    draft.value.images = [...previous.filter((row) => row.imageType !== type), ...next];
   }
 </script>
 <style scoped>

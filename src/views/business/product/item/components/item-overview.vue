@@ -1,7 +1,18 @@
 <template>
   <section class="item-overview" aria-label="款号概览">
-    <FilePreview v-if="cover" :file-list="[cover]" :width="78" type="image" class="cover" />
-    <div class="identity">
+    <div v-if="view('images')" class="photos" data-change-field="images">
+      <ProductPhoto
+        v-for="(slot, index) in slots"
+        :key="slot.key"
+        :label="slot.title"
+        :width="slot.row && index === 0 ? 124 : slots.length > 3 ? 76 : 94"
+        :file="slot.row?.file"
+        :editable="editable"
+        @pending="emit('pending', $event)"
+        @change="changePhoto(slot.type, slot.row, $event)"
+      />
+    </div>
+    <div v-if="existing" class="identity">
       <div class="name-line">
         <strong v-if="view('name')" class="name" data-change-field="name">{{ draft.name || '未填写款名' }}</strong>
         <a-tag v-if="view('disabledFlag') && typeof draft.disabledFlag === 'boolean'" :color="draft.disabledFlag ? 'default' : 'green'">
@@ -41,18 +52,36 @@
 <script setup lang="ts">
   import { computed } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { fieldNames, type Draft } from '/@/api/business/product/item/item-model';
-  import FilePreview from '/@/components/support/file-preview/index.vue';
+  import { fieldNames, replacePhoto, type ItemImage, type Draft } from '/@/api/business/product/item/item-model';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { ITEM_IMAGES } from '/@/constants/business/product/item/item-const';
 
-  defineProps<{ readonly: boolean }>();
+  const props = defineProps<{ readonly: boolean; existing: boolean }>();
+  const emit = defineEmits<{ pending: [busy: boolean] }>();
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
-  const cover = computed(() => {
-    if (!view('images')) return;
+  const editable = computed(() => !props.readonly && view('images') && user.canEditField('productItem', 'images'));
+  const slots = computed(() => {
     const images = draft.value.images;
-    return (images.find((row) => row.imageType === 1 && row.file) || images.find((row) => row.file))?.file;
+    return ITEM_IMAGES.flatMap(({ type, title, limit }) => {
+      const rows = images.filter((img) => img.imageType === type);
+      const slots: { key: string; title: string; type: number; row?: ItemImage }[] = rows.map((row, i) => ({
+        key: row.fileId,
+        title: limit === 1 ? title : '款图 ' + (i + 1),
+        type,
+        row,
+      }));
+      if (rows.length < limit && (limit === 1 || (editable.value && user.hasPermission('support:file:upload')))) {
+        slots.push({ key: 'add-' + type, title: limit === 1 ? title : '添加款图', type });
+      }
+      return slots;
+    }).sort((a, b) => Number(!!b.row) - Number(!!a.row));
   });
+  function changePhoto(type: number, row?: ItemImage, file?: UploadPreviewFile) {
+    if (editable.value) draft.value.images = replacePhoto(draft.value.images, type, row, file);
+  }
   const facts = computed(() => {
     const item = draft.value;
     const brands = view('brands') && user.canViewField('productBrand', 'name') ? item.brands.map((row) => row.brandName).filter(Boolean) : [];
@@ -75,7 +104,18 @@
     padding: 0 2px 12px;
     border-bottom: 1px solid var(--record-border);
   }
+  .photos {
+    flex-shrink: 0;
+    scrollbar-width: thin;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    max-width: min(100%, 394px);
+    overflow-x: auto;
+    padding: 0 6px 4px 0;
+  }
   .identity {
+    flex: 1;
     min-width: 0;
   }
   .name-line,
@@ -120,9 +160,10 @@
       font-weight: 600;
     }
   }
-  @container (max-width: 510px) {
+  @container (max-width: 680px) {
     .item-overview {
       align-items: start;
+      flex-direction: column;
     }
     .prices {
       gap: 6px 10px;

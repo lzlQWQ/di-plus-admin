@@ -72,8 +72,9 @@
           :loading="loading"
           :scroll="{ x: 'max-content' }"
         >
-          <template #bodyCell="{ column, text }">
-            <template v-if="column.dataIndex === 'setFlag' && typeof text === 'boolean'"
+          <template #bodyCell="{ column, text, record }">
+            <ProductPhoto v-if="column.dataIndex === 'images'" :file="record.images?.[0]?.file" />
+            <template v-else-if="column.dataIndex === 'setFlag' && typeof text === 'boolean'"
               ><a-tag :color="text ? 'blue' : undefined">{{ text ? '套装' : '普通款' }}</a-tag></template
             >
             <template v-else-if="column.dataIndex === 'splitBrandFlag' && typeof text === 'boolean'">{{ text ? '分品牌' : '不分品牌' }}</template>
@@ -102,6 +103,7 @@
 </template>
 
 <script setup lang="ts">
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import '/@/components/business/product/catalog.less';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
@@ -146,6 +148,7 @@
   ] as const;
   const visible = computed(() =>
     [
+      { title: '款图', dataIndex: 'images', width: 86 },
       { title: '款号', dataIndex: 'code', width: 130 },
       { title: '款名', dataIndex: 'name', width: 240 },
       { title: '类型', dataIndex: 'setFlag', width: 82 },

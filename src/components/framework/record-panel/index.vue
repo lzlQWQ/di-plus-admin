@@ -320,7 +320,7 @@
     else if (presetsOpen.value) hidePresets();
     else if (
       !document.querySelector(
-        '.ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-picker-focused, .ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)'
+        '.ant-image-preview-wrap:not([style*="display: none"]), .ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-picker-focused, .ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)'
       )
     )
       void requestClose();

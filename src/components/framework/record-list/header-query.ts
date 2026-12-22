@@ -4,6 +4,10 @@ export interface HeaderQuery {
 }
 
 export const headerLabels: Record<string, [string, string]> = {
+  images: ['无图', '有图'],
+  imageFileId: ['无图', '有图'],
+  imageFile: ['无图', '有图'],
+  garmentFile: ['无图', '有图'],
   disabledFlag: ['启用', '停用'],
   setFlag: ['普通款', '套装'],
   splitBrandFlag: ['不分品牌', '分品牌'],

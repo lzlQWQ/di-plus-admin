@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildItemInput, draftOf, identity, skuLabel, type Item } from '/@/api/business/product/item/item-model';
+import { buildItemInput, draftOf, identity, replacePhoto, skuLabel, type Item } from '/@/api/business/product/item/item-model';
 
 const allow = () => true;
 const item: Item = {
@@ -15,6 +15,21 @@ const item: Item = {
 };
 
 describe('款号编辑契约', () => {
+  it('替换款图重新建立关联，保留其他图的版本和排序，无修改权时不提交图片', () => {
+    const front = { id: '7', version: 2, imageType: 1, fileId: '88', sortOrder: 1 };
+    const other = { id: '8', version: 4, imageType: 3, fileId: '99', sortOrder: 5 };
+    const original = { ...item, images: [front, other] };
+    const draft = draftOf(original);
+    draft.images = replacePhoto(draft.images, 1, front, { id: '102', fileUrl: 'preview.png' });
+    expect(buildItemInput(draft, original, allow, true).images).toEqual([{ imageType: 1, fileId: '102', sortOrder: 1 }, other]);
+    expect(buildItemInput(draft, original, (key) => key !== 'images', true)).toEqual({});
+    expect(original.images).toEqual([front, other]);
+    const list = replacePhoto(draft.images, 3, undefined, { id: '103' });
+    expect(list[2]).toMatchObject({ imageType: 3, fileId: '103', sortOrder: 6 });
+    expect(replacePhoto(list, 3, other)).toEqual([list[0], list[2]]);
+    expect(replacePhoto(list, 1, front, { id: '104' })).toBe(list);
+  });
+
   it('新增保留零值和明确的否，去掉空白和无修改权的字段', () => {
     const draft = { ...draftOf(), code: ' A ', setFlag: false, tagPrice: '0', costPrice: '1', remark: '  ' };
     expect(buildItemInput(draft, undefined, (field) => field !== 'costPrice', false)).toEqual({ code: 'A', tagPrice: '0', setFlag: false });

@@ -19,10 +19,17 @@
     <a-spin :spinning="loading">
       <div v-if="ready" class="item-editor">
         <a-alert v-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
-        <ItemOverview v-if="original" v-model="draft" :readonly="readonly || locked || stale" />
+        <ItemOverview v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
         <a-tabs v-model:active-key="tab" :destroy-inactive-tab-pane="false" class="item-tabs">
           <a-tab-pane v-if="original && view('skus')" key="skus" :tab="'货品规格 · ' + (original.skus?.length || 0)">
-            <ItemSkus ref="specs" :item="original" :blocked="dirty || stale || busy" @navigate="navigate" @refresh="refresh" />
+            <ItemSkus
+              ref="specs"
+              :item="original"
+              :colors="draft.colors"
+              :blocked="dirty || stale || busy || !!uploads"
+              @navigate="navigate"
+              @refresh="refresh"
+            />
           </a-tab-pane>
           <a-tab-pane key="base" tab="基础资料">
             <a-alert
@@ -36,9 +43,9 @@
             </a-form>
           </a-tab-pane>
           <a-tab-pane v-if="view('colors') || view('sizes')" key="variants" :tab="'款色与款码' + variantCount">
-            <ItemVariants v-model="draft" :original="original" :readonly="readonly || locked || stale" />
+            <ItemVariants v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
-          <a-tab-pane v-if="view('brands') || view('images')" key="relations" tab="品牌与图片">
+          <a-tab-pane v-if="view('brands')" key="relations" tab="品牌">
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
@@ -93,18 +100,17 @@
   const busy = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const specs = ref<InstanceType<typeof ItemSkus>>();
-  const locked = computed(() => busy.value || !!specs.value?.locked);
+  const uploads = ref(0);
+  function pendingPhoto(start: boolean) {
+    uploads.value += start ? 1 : -1;
+  }
+  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked);
   const stale = ref(false);
   const labels = { ...fieldNames, colors: '款色', sizes: '款码', brands: '关联品牌', images: '款式图片', parts: '套装组成' };
   const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => edit(key)));
   function locate(key: string) {
-    tab.value = ['colors', 'sizes'].includes(key)
-      ? 'variants'
-      : ['images', 'brands'].includes(key)
-      ? 'relations'
-      : key === 'parts'
-      ? 'parts'
-      : 'base';
+    if (key === 'images') return;
+    tab.value = ['colors', 'sizes'].includes(key) ? 'variants' : key === 'brands' ? 'relations' : key === 'parts' ? 'parts' : 'base';
   }
   async function beforeLeave() {
     if (locked.value) return false;
@@ -145,7 +151,7 @@
     original.value = undefined;
   }
   async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>) {
-    if (busy.value || (row && !user.hasPermission('product:item:query'))) return;
+    if (locked.value || (row && !user.hasPermission('product:item:query'))) return;
     if (!row) {
       if (!user.hasPermission('product:item:add')) return;
       const missing = (['code', 'name'] as const).filter((key) => !edit(key)).map((key) => fieldNames[key]);

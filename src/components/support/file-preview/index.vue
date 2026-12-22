@@ -1,7 +1,7 @@
 <!-- 公共文件预览，访问时按稳定对象键刷新链接。外部PDF预览扩展：@author wwm @date 2026-11-12 -->
 <template>
   <div>
-    <FilePreviewModal ref="controlledPreview" :content-reader="contentReader" />
+    <FilePreviewModal v-if="contentReader" ref="controlledPreview" :content-reader="contentReader" />
     <template v-if="type === 'text' || contentReader">
       <a v-for="(item, index) in files" :key="index" @click="preview(item)">
         {{ label || item.fileName }} <span v-if="index !== files.length - 1" v-html="separator"></span>
@@ -12,6 +12,8 @@
         <a-image
           v-for="(item, index) in imageFiles"
           :key="item.fileKey || index"
+          loading="lazy"
+          :alt="item.fileName || '图片'"
           :src="accessUrls[item.fileKey || ''] || item.fileUrl || item.url"
           :style="{ display: type === 'text' ? 'none' : '', padding: '2px', objectFit: 'contain', boxSizing: 'border-box' }"
           :width="width"

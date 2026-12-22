@@ -101,7 +101,7 @@
           </template>
           <template v-else-if="column.dataIndex === 'commonFlag'">{{ text === true ? '是' : text === false ? '否' : '—' }}</template>
           <template v-else-if="column.dataIndex === 'imageFileId'">
-            <FilePreview v-if="record.imageFile && view('imageFileId')" :file-list="[record.imageFile]" type="image" :width="42" />
+            <ProductPhoto v-if="view('imageFileId')" :file="record.imageFile" />
             <span v-else>—</span>
           </template>
           <template v-else-if="column.dataIndex === 'disabledFlag'">
@@ -142,7 +142,7 @@
   import CatalogForm from './form.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
-  import FilePreview from '/@/components/support/file-preview/index.vue';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import CategoryList from '../category/list.vue';
   const tableId = TABLE_ID_CONST.BUSINESS.PRODUCT_COLOR;

@@ -29,6 +29,18 @@ export interface ItemImage extends Partial<Identity> {
   imageType: number;
   sortOrder: number;
 }
+// 替换图片会建立新的附件关系。只保留未改动行的关联 ID 和版本。
+export function replacePhoto(images: ItemImage[], type: number, row?: ItemImage, file?: UploadPreviewFile): ItemImage[] {
+  const index = row ? images.indexOf(row) : images.length;
+  if (index < 0 || (file && !file.id) || (row && file?.id === row.fileId)) return images;
+  const next = images.slice();
+  if (file?.id) {
+    const sortOrder = row?.sortOrder ?? 1 + Math.max(0, ...images.filter((img) => img.imageType === type).map((img) => img.sortOrder));
+    next.splice(index, row ? 1 : 0, { imageType: type, fileId: file.id, file, sortOrder });
+  } else if (row) next.splice(index, 1);
+  return next;
+}
+
 interface Variant extends Partial<Identity> {
   code: string;
   name: string;

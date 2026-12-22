@@ -41,8 +41,18 @@
       :columns="columns"
       v-bind="list.table"
       row-key="id"
-      :pagination="false" />
-    <RecordPreview :list="list" :columns="columns" title="独立款详情" />
+      :pagination="false"
+    >
+      <template #bodyCell="{ record, column }">
+        <ProductPhoto v-if="column.dataIndex === 'images'" :file="record.images?.[0]?.file" />
+      </template>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="独立款详情">
+      <template #value="{ column, record, value }">
+        <ProductPhoto v-if="column.dataIndex === 'images'" :file="(record as Item).images?.[0]?.file" :width="140" />
+        <span v-else>{{ value ?? '—' }}</span>
+      </template>
+    </RecordPreview>
     <div class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
@@ -58,6 +68,7 @@
   ></RecordPanel>
 </template>
 <script setup lang="ts">
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -97,6 +108,7 @@
   const list = useRecordList(() => candidates.value, { disabled: () => loading.value });
   const columns = computed(() =>
     [
+      { title: '款图', dataIndex: 'images', width: 86 },
       { title: '款号', dataIndex: 'code' },
       { title: '款名', dataIndex: 'name' },
     ].filter((c) => user.canViewField('productItem', c.dataIndex))

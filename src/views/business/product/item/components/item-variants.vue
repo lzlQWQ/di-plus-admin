@@ -26,6 +26,7 @@
         :row-key="rowKey"
         :data-source="draft.colors"
         :columns="colorColumns"
+        :local-value="colorValue"
         @rows-change="visibleColors = $event"
       >
         <template #bodyCell="{ record: row, column }">
@@ -48,25 +49,24 @@
             />
             <div v-if="!readonly && !status('colors', 'productItemColor')" class="denied">【无修改权限】</div></template
           >
-          <template v-if="imageKeys.includes(column.dataIndex)"
-            ><FileUpload
-              v-if="edit('colors')"
-              :default-file-list="row[column.dataIndex] ? [row[column.dataIndex]!] : []"
-              :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-              list-type="text"
-              button-text="上传"
-              accept=".jpg,.jpeg,.png,.webp"
-              :max-upload-size="1"
-              :max-size="10"
-              @change="setPhoto(row, column.dataIndex, $event)" />
-            <FilePreview v-else-if="row[column.dataIndex]" :file-list="[row[column.dataIndex]!]" :width="40"
-          /></template>
+          <ProductPhoto
+            v-if="imageKeys.includes(column.dataIndex)"
+            :editable="edit('colors')"
+            :file="row[column.dataIndex]"
+            @pending="emit('pending', $event)"
+            @change="setPhoto(row, column.dataIndex, $event)"
+          />
         </template>
       </RecordTable>
       <div class="query-table-page">
         <span>共 {{ visibleColors.length }} 条，已选 {{ colorList.selected.length }} 条</span>
       </div>
-      <RecordPreview :list="colorList" :columns="colorColumns" title="款色详情" />
+      <RecordPreview :list="colorList" :columns="colorColumns" title="款色详情">
+        <template #value="{ column, value }">
+          <ProductPhoto v-if="isPhoto(column.dataIndex)" :file="value as UploadPreviewFile" :width="140" />
+          <span v-else>{{ typeof value === 'boolean' ? (value ? '停用' : '启用') : value ?? '—' }}</span>
+        </template>
+      </RecordPreview>
       <a-row v-if="expanded && visibleColors.includes(expanded)" :gutter="12">
         <a-col v-for="(label, key) in colorFields" :key="key" :xs="12" :lg="6">
           <a-form-item :label="label"><a-input v-model:value="expanded[key]" :disabled="!edit('colors')" /></a-form-item>
@@ -161,16 +161,15 @@
   import type { Draft, Item, ItemColor } from '/@/api/business/product/item/item-model';
   import { productColorApi } from '/@/api/business/product/color/color-api';
   import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
-  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
-  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
-  import FilePreview from '/@/components/support/file-preview/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
+  const emit = defineEmits<{ pending: [busy: boolean] }>();
   const props = defineProps<{ readonly: boolean; original?: Item }>();
   const draft = defineModel<Draft>({ required: true });
   const keys = new WeakMap<object, string>();
@@ -212,12 +211,12 @@
   const colorColumn = variantColumns('colors');
   const sizeColumn = variantColumns('sizes');
   const colorColumns = computed(() => [
+    colorColumn('色图', 'imageFile', 110),
+    colorColumn('成衣图', 'garmentFile', 110),
     colorColumn('色号 *', 'code'),
     colorColumn('色名 *', 'name'),
     colorColumn('排序', 'sortOrder', 110),
     ...(view('disabledFlag', 'productItemColor') ? [colorColumn('状态', 'disabledFlag')] : []),
-    colorColumn('色图', 'imageFile'),
-    colorColumn('成衣图', 'garmentFile'),
   ]);
   const sizeColumns = computed(() => [
     sizeColumn('尺码编码 *', 'code'),
@@ -253,10 +252,17 @@
   const imageKeys = ['imageFile', 'garmentFile'] as const;
   const weightKeys = ['pieceWeight', 'cartonWeight'] as const;
 
-  function setPhoto(row: ItemColor, key: (typeof imageKeys)[number], files: UploadPreviewFile[]) {
+  function isPhoto(field?: string) {
+    return imageKeys.some((key) => key === field);
+  }
+  function colorValue(row: ItemColor, field: string) {
+    const value = row[field as keyof ItemColor];
+    return isPhoto(field) ? (value ? '有图' : '无图') : value;
+  }
+  function setPhoto(row: ItemColor, key: (typeof imageKeys)[number], file?: UploadPreviewFile) {
     if (!edit('colors')) return;
-    row[key] = files[0];
-    row[key === 'imageFile' ? 'imageFileId' : 'garmentFileId'] = files[0]?.id;
+    row[key] = file;
+    row[key === 'imageFile' ? 'imageFileId' : 'garmentFileId'] = file?.id;
   }
   async function addColors() {
     if (!edit('colors') || pending.value || !user.hasPermission('product:color:query')) return;

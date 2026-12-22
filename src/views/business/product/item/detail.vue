@@ -101,8 +101,9 @@
         row-key="id"
         :scroll="{ x: 'max-content' }"
       >
-        <template #bodyCell="{ column, text }">
-          <template v-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
+        <template #bodyCell="{ column, text, record }">
+          <ProductPhoto v-if="column.dataIndex === 'garmentFile'" :file="skuPhoto(record)" />
+          <template v-else-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
           <template v-else-if="column.dataIndex === 'itemSizeId'">{{ sizeName(text) }}</template>
           <template v-else-if="column.dataIndex === 'itemBrandId'">{{ brandName(text) }}</template>
           <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
@@ -115,7 +116,10 @@
         </template>
       </RecordTable>
       <RecordPreview :list="list" :columns="columns" title="货品规格">
-        <template #value="{ record, column }">{{ skuValue(record as Sku, column.dataIndex!) ?? '—' }}</template>
+        <template #value="{ record, column }">
+          <ProductPhoto v-if="column.dataIndex === 'garmentFile'" :file="skuPhoto(record as Sku)" :width="140" />
+          <span v-else>{{ skuValue(record as Sku, column.dataIndex!) ?? '—' }}</span>
+        </template>
       </RecordPreview>
       <div class="query-table-page">
         <span class="record-count">已选 {{ list.selected.length }} 条</span>
@@ -217,6 +221,7 @@
 
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
@@ -230,7 +235,7 @@
   import { ENABLE_STATUS_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  const props = defineProps<{ item: Item; blocked: boolean }>();
+  const props = defineProps<{ item: Item; colors: Item['colors']; blocked: boolean }>();
   const emit = defineEmits<{ refresh: []; navigate: [id: string, owner: string] }>();
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
@@ -313,7 +318,12 @@
   const total = ref(0);
   const pageRows = shallowRef<Sku[]>([]);
   const list = useRecordList(() => pageRows.value, { disabled: () => busy.value });
+  function skuPhoto(row: Sku) {
+    const color = row.itemColorId && view('colors') ? props.colors?.find((c) => c.id === row.itemColorId) : undefined;
+    return color?.garmentFile || color?.imageFile;
+  }
   function skuValue(row: Sku, field: string) {
+    if (field === 'garmentFile') return skuPhoto(row) ? '有图' : '无图';
     const value = row[field as keyof Sku];
     if (field === 'itemColorId') return colorName(String(value));
     if (field === 'itemSizeId') return sizeName(String(value));
@@ -341,8 +351,15 @@
   const generateAllowed = () =>
     user.hasPermission('product:item:generate') && edit('skus') && view('colors') && view('sizes') && (!item.value?.splitBrandFlag || view('brands'));
   const canMap = () => user.hasPermission('product:item:mapping') && edit('mappings') && view('parts');
+  // 已有款色图在草稿移除后保留表头，便于用户清除筛选。只有通用款图时不占用规格列。
+  const showColorPhoto = computed(() => {
+    if (!view('colors')) return false;
+    const used = new Set(item.value.skus?.map((sku) => sku.itemColorId));
+    return [props.colors, item.value.colors].some((colors) => colors?.some((c) => c.id && used.has(c.id) && (c.garmentFile || c.imageFile)));
+  });
   const allowedColumns = computed(() =>
     [
+      { dataIndex: 'garmentFile', title: '款色图', width: 96, visible: showColorPhoto.value },
       { dataIndex: 'barcode', title: '条码', width: 168, visible: view('skus') },
       { dataIndex: 'itemColorId', title: '款色', width: 120, visible: view('colors') },
       { dataIndex: 'itemSizeId', title: '款码', width: 100, visible: view('sizes') },

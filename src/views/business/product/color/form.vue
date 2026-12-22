@@ -14,6 +14,9 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
+      <div v-if="open && !loading && view('imageFileId')" class="color-photo" data-change-field="imageFileId">
+        <ProductPhoto label="色图" :width="104" :editable="writable('imageFileId')" :file="photo" @pending="saving = $event" @change="onImage" />
+      </div>
       <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('code')" :xs="24" :md="12">
@@ -95,23 +98,6 @@
               />
             </a-form-item>
           </a-col>
-          <a-col v-if="view('imageFileId')" :xs="24" :md="12">
-            <a-form-item label="色图" name="imageFileId" data-change-field="imageFileId">
-              <FileUpload
-                :default-file-list="images"
-                :upload-handler="upload"
-                :show-upload-btn="user.hasPermission('support:file:upload')"
-                append-upload-result
-                :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-                :max-size="10"
-                :max-upload-size="1"
-                accept=".png,.jpg,.jpeg,.webp"
-                :disabled="!writable('imageFileId') || saving"
-                button-text="上传色图"
-                @change="onImage"
-              />
-            </a-form-item>
-          </a-col>
           <template v-for="translation in translations" :key="translation.key">
             <a-col v-if="view(translation.key)" :xs="24" :md="12" :xl="6">
               <a-form-item :label="translation.title" :name="translation.key" :data-change-field="translation.key">
@@ -122,18 +108,12 @@
         </a-row>
       </a-form>
       <template v-if="open && !loading && original.id">
-        <a-descriptions v-if="details.length" :column="1" bordered size="small">
-          <a-descriptions-item v-for="field in details" :key="field.key" :label="field.title">
-            <FilePreview
-              v-if="field.key === 'imageFileId' && original.imageFile && view('imageFileId')"
-              :file-list="[original.imageFile]"
-              type="image"
-              :width="96"
-            />
-            <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
+        <a-descriptions v-if="visibleDetails.length" :column="1" bordered size="small">
+          <a-descriptions-item v-for="field in visibleDetails" :key="field.key" :label="field.title">
+            <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
           </a-descriptions-item>
         </a-descriptions>
-        <a-empty v-else-if="readOnly" description="暂无可查看字段" />
+        <a-empty v-else-if="readOnly && !view('imageFileId')" description="暂无可查看字段" />
       </template>
     </a-spin>
     <template #footer="{ close: closePanel }">
@@ -148,17 +128,12 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
-  import { fileApi } from '/@/api/support/file-api';
-  import FilePreview from '/@/components/support/file-preview/index.vue';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
-  import { computed } from 'vue';
-  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import { computed, shallowRef, watch } from 'vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
-  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { useCatalogEditor, translations } from '/@/components/business/product/catalog';
   const user = useUserStore();
   defineProps<{ navigation?: RecordNavigation }>();
@@ -199,25 +174,20 @@
     ],
     (id) => emit('reloadList', id)
   );
-  const images = computed(() => (original.value.imageFile ? [original.value.imageFile] : []));
-  async function upload(file: File) {
-    const session = captureSession();
-    if (saving.value || !open.value || !writable('imageFileId') || !user.hasPermission('support:file:upload')) return;
-    saving.value = true;
-    try {
-      const data = new FormData();
-      data.append('file', file);
-      const response = await fileApi.upload(data, FILE_FOLDER_TYPE_ENUM.COMMON.value);
-      if (isCurrentSession(session) && open.value && writable('imageFileId')) return response.data;
-    } catch (error) {
-      errorReporter.captureError(error);
-      throw error;
-    } finally {
-      saving.value = false;
-    }
-  }
-  function onImage(files: UploadPreviewFile[]) {
-    if (open.value && writable('imageFileId')) draft.value.imageFileId = files[0]?.id ?? null;
+  const visibleDetails = computed(() => details.value.filter((field) => field.key !== 'imageFileId'));
+  const photo = shallowRef<UploadPreviewFile>();
+  watch(original, (row) => {
+    photo.value = row.imageFile ?? undefined;
+  });
+  function onImage(file?: UploadPreviewFile) {
+    if (!open.value || !writable('imageFileId')) return;
+    photo.value = file;
+    draft.value.imageFileId = file?.id ?? null;
   }
   defineExpose({ showModal, open, dirty, saving, requestClose });
 </script>
+<style scoped>
+  .color-photo {
+    margin-bottom: 12px;
+  }
+</style>
