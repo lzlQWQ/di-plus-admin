@@ -11,7 +11,9 @@
       </a-form-item>
       <a-form-item label="错误码" class="query-form-item"><a-input v-model:value="queryForm.responseCode" /></a-form-item>
       <a-form-item label="请求标识" class="query-form-item"><a-input v-model:value="queryForm.requestId" /></a-form-item>
-      <a-form-item label="关键词" class="query-form-item"><a-input v-model:value="queryForm.keywords" placeholder="模块/操作/地址/消息" /></a-form-item>
+      <a-form-item label="关键词" class="query-form-item"
+        ><a-input v-model:value="queryForm.keywords" placeholder="模块/操作/地址/消息"
+      /></a-form-item>
       <a-form-item class="query-form-item">
         <a-button-group>
           <a-button type="primary" @click="search">
@@ -27,23 +29,33 @@
   <a-card size="small" :bordered="false">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
+        <a-button v-privilege="'support:errorLog:detail'" :disabled="!list.current || loading" @click="list.open()">详情</a-button>
         <a-button v-privilege="'support:errorLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
       </div>
     </a-row>
-    <a-table size="small" bordered :loading="loading" :data-source="rows" :columns="columns" :pagination="false" :row-key="$idRowKey">
-      <template #bodyCell="{ text, record, column }">
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="search"
+      size="small"
+      bordered
+      :loading="loading"
+      :data-source="rows"
+      :columns="columns"
+      :pagination="false"
+      :row-key="$idRowKey"
+    >
+      <template #bodyCell="{ text, column }">
         <template v-if="column.dataIndex === 'errorType'">{{ errorTypeLabel(text) }}</template>
         <template v-else-if="column.dataIndex === 'errorLevel'">
           <a-tag :color="text === 2 ? 'error' : 'warning'">{{ text === 2 ? 'ERROR' : 'WARN' }}</a-tag>
         </template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <a-button v-privilege="'support:errorLog:detail'" type="link" @click="showDetail(record.id)">详情</a-button>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
     <div v-if="userStore.hasPermission('support:errorLog:query')" class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-model:current="queryForm.pageNum"
         v-model:page-size="queryForm.pageSize"
@@ -55,8 +67,9 @@
       />
     </div>
   </a-card>
-  <a-modal v-model:open="detailOpen" title="错误日志详情" :footer="null" width="900px">
-    <a-descriptions v-if="detail" bordered size="small" :column="2">
+  <RecordPanel :navigation="list.navigation" @close="closeDetail" v-model:open="detailOpen" title="错误日志详情" :dirty="false">
+    <a-spin v-if="detailLoading" />
+    <a-descriptions v-else-if="detail" bordered size="small" :column="2">
       <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
       <a-descriptions-item label="用户名称">{{ detail.userName || '-' }}</a-descriptions-item>
@@ -68,12 +81,16 @@
         <pre class="stack">{{ detail.stackTrace }}</pre>
       </a-descriptions-item>
     </a-descriptions>
-  </a-modal>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { Dayjs } from 'dayjs';
-  import { onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, reactive, ref } from 'vue';
   import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -111,7 +128,6 @@
     { title: '错误码', dataIndex: 'responseCode', width: 100 },
     { title: '错误消息', dataIndex: 'responseMessage', ellipsis: true },
     { title: '请求标识', dataIndex: 'requestId', ellipsis: true },
-    { title: '操作', dataIndex: 'action', width: 70 },
   ];
   const createInitialQuery = () => ({
     errorType: undefined as number | undefined,
@@ -143,31 +159,56 @@
     void query();
   }
   function reset() {
-    Object.assign(queryForm, createInitialQuery());
+    Object.assign(queryForm, createInitialQuery(), { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     dateRange.value = undefined;
     void query();
   }
+  let requestSeq = 0;
   async function query() {
     if (!userStore.hasPermission('support:errorLog:query')) return;
+    const seq = ++requestSeq;
     loading.value = true;
     try {
       const response = await errorLogApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!userStore.hasPermission('support:errorLog:query')) return;
       rows.value = response.data.list || [];
       total.value = response.data.total || 0;
     } catch (error) {
-      errorReporter.captureError(error);
+      if (seq === requestSeq) errorReporter.captureError(error);
     } finally {
-      loading.value = false;
+      if (seq === requestSeq) loading.value = false;
     }
+  }
+  const detailLoading = ref(false);
+  let sequence = 0;
+  function closeDetail() {
+    sequence++;
+    detailOpen.value = false;
+    detail.value = undefined;
+    detailLoading.value = false;
   }
   async function showDetail(id: Id) {
     if (!userStore.hasPermission('support:errorLog:detail')) return;
+    const seq = ++sequence;
+    const session = captureSession(userStore.getToken);
+    detail.value = undefined;
+    detailOpen.value = true;
+    detailLoading.value = true;
     try {
       const response = await errorLogApi.queryDetail(id);
+      if (seq !== sequence || !isCurrentSession(session, userStore.getToken) || !userStore.hasPermission('support:errorLog:detail')) return;
+      if (response.data?.id != null && response.data.id !== id) {
+        closeDetail();
+        return;
+      }
       detail.value = response.data;
-      detailOpen.value = true;
     } catch (error) {
+      if (seq !== sequence) return;
+      closeDetail();
       errorReporter.captureError(error);
+    } finally {
+      if (seq === sequence) detailLoading.value = false;
     }
   }
   async function exportData() {
@@ -179,6 +220,19 @@
     }
   }
   onMounted(query);
+  const list = useRecordList(() => rows.value, {
+    disabled: () => loading.value,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:errorLog:detail')) return showDetail(row.id as Id);
+    },
+    isOpen: () => !!detailOpen.value,
+  });
+  watch(
+    () => [list.current, useUserStore().hasPermission('support:errorLog:detail')] as const,
+    ([row, allowed]) => {
+      if (!row || !allowed) closeDetail();
+    }
+  );
 </script>
 
 <style scoped>

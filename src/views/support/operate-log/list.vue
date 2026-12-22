@@ -36,6 +36,7 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
+        <a-button v-privilege="'support:operateLog:detail'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
         <a-button v-privilege="'support:operateLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
@@ -49,7 +50,18 @@
         />
       </div>
     </a-row>
-    <a-table size="small" :loading="tableLoading" :data-source="tableData" :columns="columns" bordered :row-key="$idRowKey" :pagination="false">
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
+      size="small"
+      :loading="tableLoading"
+      :data-source="tableData"
+      :columns="columns"
+      bordered
+      :row-key="$idRowKey"
+      :pagination="false"
+    >
       <template #bodyCell="{ text, record, column }">
         <template v-if="column.dataIndex === 'response'">
           <a-typography-text v-if="text && text.ok">{{ text ? text.msg : '-' }}</a-typography-text>
@@ -64,14 +76,10 @@
         <template v-if="column.dataIndex === 'operateUserType'">
           <div>{{ $enumPlugin.getDescByValue('USER_TYPE_ENUM', text) }}</div>
         </template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button v-privilege="'support:operateLog:detail'" type="link" @click="showDetail(record.id)">详情</a-button>
-          </div>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
     <div v-if="userStore.hasPermission('support:operateLog:query')" class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-model:current="queryForm.pageNum"
         v-model:page-size="queryForm.pageSize"
@@ -85,12 +93,14 @@
         @change="ajaxQuery"
       />
     </div>
-    <OperateLogDetailModal ref="detailModal" />
+    <OperateLogDetailModal :navigation="list.navigation" ref="detailModal" />
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { Dayjs } from 'dayjs';
-  import { onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, reactive, ref } from 'vue';
   import uaparser from 'ua-parser-js';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -114,7 +124,6 @@
     { title: '客户端', dataIndex: 'userAgent', ellipsis: true },
     { title: '操作时间', dataIndex: 'createTime', width: 150 },
     { title: '状态', dataIndex: 'successFlag', width: 60 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 60 },
   ]);
   const queryFormState = () => ({
     userName: '',
@@ -140,7 +149,7 @@
   const total = ref(0);
 
   function resetQuery() {
-    Object.assign(queryForm, queryFormState());
+    Object.assign(queryForm, queryFormState(), { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     createDateRange.value = undefined;
     void ajaxQuery();
   }
@@ -159,15 +168,23 @@
     }
   }
 
+  let requestSeq = 0;
   async function ajaxQuery() {
     if (!userStore.hasPermission('support:operateLog:query')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       const responseModel = await operateLogApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!userStore.hasPermission('support:operateLog:query')) return;
       const list = responseModel.data.list || [];
       for (const e of list) {
         if (typeof e.response === 'string' && e.response) {
-          e.response = JSON.parse(e.response);
+          try {
+            e.response = JSON.parse(e.response);
+          } catch {
+            e.response = { ok: false, msg: e.response };
+          }
         }
         if (!e.userAgent) {
           continue;
@@ -180,9 +197,9 @@
       total.value = responseModel.data.total || 0;
       tableData.value = list;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
 
@@ -192,4 +209,17 @@
   function showDetail(operateLogId: Id) {
     detailModal.value?.show(operateLogId);
   }
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:operateLog:detail')) return showDetail(row.id as Id);
+    },
+    isOpen: () => !!detailModal.value?.visible,
+  });
+  watch(
+    () => [list.current, useUserStore().hasPermission('support:operateLog:detail')] as const,
+    ([row, allowed]) => {
+      if (!row || !allowed) detailModal.value?.close();
+    }
+  );
 </script>

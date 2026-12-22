@@ -37,23 +37,28 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:protect:delete'" @click="confirmBatchDelete" danger :disabled="selectedRowKeyList.length === 0">
+        <a-button v-privilege="'support:protect:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:protect:delete'" @click="confirmBatchDelete" danger :disabled="tableLoading || !list.targets.length">
           <template #icon> <DeleteOutlined /> </template> 解除锁定
         </a-button>
       </div>
-      <div class="table-setting-block"><TableOperator v-if="$privilege('support:protect:query')" v-model="columns" :tableId="null" :refresh="queryData" /></div>
+      <div class="table-setting-block">
+        <TableOperator v-if="$privilege('support:protect:query')" v-model="columns" :tableId="null" :refresh="queryData" />
+      </div>
     </a-row>
     <!---------- 表格操作行 end ----------->
     <!---------- 表格 begin ----------->
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
       size="small"
-      :dataSource="tableData"
+      :data-source="tableData"
       :columns="columns"
-      :rowKey="$idRowKey"
+      :row-key="$idRowKey"
       bordered
       :loading="tableLoading"
       :pagination="false"
-      :row-selection="{ selectedRowKeys: selectedRowKeyList, onChange: onSelectChange }"
     >
       <template #bodyCell="{ text, column }">
         <template v-if="column.dataIndex === 'userType'">
@@ -64,10 +69,21 @@
           <template v-if="!text"> <a-tag color="success">未锁定</a-tag> </template>
         </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="登录失败详情">
+      <template #value="{ column, value }"
+        ><template v-if="column.dataIndex === 'lockFlag'">{{ value ? '已锁定' : '未锁定' }}</template
+        ><template v-else-if="column.dataIndex === 'userType'">{{
+          $enumPlugin.getDescByValue('USER_TYPE_ENUM', typeof value === 'number' || typeof value === 'string' ? value : undefined)
+        }}</template>
+        <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value ?? '—' }}</span>
+      </template>
+    </RecordPreview>
     <!---------- 表格 end ----------->
     <div class="query-table-page">
-      <a-pagination v-if="$privilege('support:protect:query')"
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-if="$privilege('support:protect:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -83,6 +99,9 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { reactive, ref, onMounted } from 'vue';
   import { message, Modal } from 'ant-design-vue';
@@ -92,8 +111,8 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges'; // ---------------------------- 表格列 ----------------------------
-  import { toIdList } from '/@/types/id';
-const columns = ref([
+
+  const columns = ref([
     { title: '登录名', dataIndex: 'username' },
     { title: '用户类型', dataIndex: 'userType' },
     { title: '登录失败次数', dataIndex: 'loginFailCount' },
@@ -102,7 +121,7 @@ const columns = ref([
     { title: '创建时间', dataIndex: 'createTime' },
     { title: '更新时间', dataIndex: 'updateTime' },
   ]); // ---------------------------- 查询数据表单和方法 ----------------------------
-const queryFormState = {
+  const queryFormState = {
     username: undefined, //登录名
     lockFlag: true, // 锁定状态
     loginLockBeginTime: [], //登录失败锁定时间
@@ -113,11 +132,11 @@ const queryFormState = {
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据
-  const tableData = ref([]); // 总数
+  const tableData = ref<Record<string, any>[]>([]); // 总数
   const total = ref(0); // 重置查询条件
   function resetQuery() {
     let pageSize = queryForm.pageSize;
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     queryForm.pageSize = pageSize;
     queryForm.lockFlag = undefined;
     queryData();
@@ -126,47 +145,49 @@ const queryFormState = {
     queryForm.pageNum = 1;
     queryData();
   }
-async function queryData() {
+  let requestSeq = 0;
+  async function queryData() {
     if (!useUserStore().hasPermission('support:protect:query')) return;
+    const seq = ++requestSeq;
     tableLoading.value = true;
     try {
       let queryResult = await loginFailApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:protect:query')) return;
       tableData.value = queryResult.data.list;
       total.value = queryResult.data.total;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
-function onChangeLoginLockBeginTime(dates, dateStrings) {
+  function onChangeLoginLockBeginTime(dates, dateStrings) {
     queryForm.loginLockBeginTimeBegin = dateStrings[0];
     queryForm.loginLockBeginTimeEnd = dateStrings[1];
   }
-onMounted(queryData); // ---------------------------- 批量解除锁定 ----------------------------
-  // 选择表格行
-  const selectedRowKeyList = ref([]);
-function onSelectChange(selectedRowKeys) {
-    selectedRowKeyList.value = toIdList(selectedRowKeys);
-  } // 批量解除锁定
+  onMounted(queryData); // ---------------------------- 批量解除锁定 ----------------------------
+  // 批量解除锁定
   function confirmBatchDelete() {
+    const ids = list.targets.map((row) => row.id);
+    if (!ids.length || tableLoading.value) return;
     Modal.confirm({
       title: '提示',
-      content: '确定要批量解除锁定这些数据吗?',
+      content: '确认解除所选 ' + ids.length + ' 条登录锁定？',
       okText: '解锁',
       okType: 'danger',
       onOk() {
-        requestBatchDelete();
+        return requestBatchDelete(ids);
       },
       cancelText: '取消',
       onCancel() {},
     });
   } //请求批量删除
-  async function requestBatchDelete() {
+  async function requestBatchDelete(ids: string[]) {
     if (!useUserStore().hasPermission('support:protect:delete')) return;
     try {
       Loading.show();
-      await loginFailApi.batchDelete(selectedRowKeyList.value);
+      await loginFailApi.batchDelete(ids);
       message.success('解锁成功');
       queryData();
     } catch (e) {
@@ -175,4 +196,5 @@ function onSelectChange(selectedRowKeys) {
       Loading.hide();
     }
   }
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>

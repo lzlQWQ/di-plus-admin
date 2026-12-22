@@ -5,15 +5,7 @@
  * @date 2026-08-19
 -->
 <template>
-  <a-modal
-    :open="visible"
-    :title="form.id ? '编辑' : '添加'"
-    :width="520"
-    ok-text="确认"
-    cancel-text="取消"
-    @ok="onSubmit"
-    @cancel="onClose"
-  >
+  <RecordPanel :busy="submitting" :open="visible" :title="form.id ? '编辑' : '添加'" @cancel="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="参数Key" name="configKey">
         <a-input v-model:value="form.configKey" placeholder="请输入参数Key" :maxlength="255" />
@@ -29,17 +21,24 @@
       </a-form-item>
     </a-form>
 
-    <template #footer>
+    <template #footer="{ close: requestClose }">
       <div style="text-align: left">
         <a-space>
-          <a-button @click="onClose">取消</a-button>
-          <a-button v-if="$privilege(form.id ? 'support:config:update' : 'support:config:add')" type="primary" @click="onSubmit">保存</a-button>
+          <a-button @click="requestClose">取消</a-button>
+          <a-button
+            v-if="$privilege(form.id ? 'support:config:update' : 'support:config:add')"
+            type="primary"
+            :loading="submitting"
+            @click="submitOnce"
+            >保存</a-button
+          >
         </a-space>
       </div>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
   import { nextTick, reactive, ref } from 'vue';
@@ -88,6 +87,10 @@
   };
 
   function showModal(rowData?: ConfigVO) {
+    if (visible.value) {
+      message.warning('请先完成或关闭当前表单');
+      return;
+    }
     Object.assign(form, formDefault);
     if (rowData) {
       Object.assign(form, {
@@ -109,9 +112,10 @@
 
   function onSubmit() {
     if (!useUserStore().hasPermission(form.id ? 'support:config:update' : 'support:config:add')) return;
-    formRef.value
+    return formRef.value
       ?.validate()
       .then(async () => {
+        if (!useUserStore().hasPermission(form.id ? 'support:config:update' : 'support:config:add')) return;
         Loading.show();
         try {
           if (form.id) {
@@ -148,4 +152,14 @@
   }
 
   defineExpose({ showModal });
+  const submitting = ref(false);
+  async function submitOnce() {
+    if (submitting.value || !visible.value) return;
+    submitting.value = true;
+    try {
+      await onSubmit();
+    } finally {
+      submitting.value = false;
+    }
+  }
 </script>

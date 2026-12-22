@@ -9,28 +9,54 @@
         >
       </template>
     </a-alert>
-    <a-table size="small" bordered class="margin-top10" :dataSource="tableData" :columns="columns" rowKey="tag" :pagination="false">
-      <template #bodyCell="{ record, column }">
-        <template v-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button @click="remove(record.key)" v-privilege="'support:cache:delete'" type="link">清除</a-button>
-            <a-button @click="getAllKeys(record.key)" v-privilege="'support:cache:keys'" type="link">获取所有key</a-button>
-          </div>
-        </template>
-      </template>
-    </a-table>
-  </a-card>
+    <a-row class="table-btn-block"
+      ><div class="table-operate-block">
+        <a-button v-privilege="'support:cache:keys'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button
+          @click="list.single && confirmRemove(list.single.key)"
+          v-privilege="'support:cache:delete'"
+          :disabled="!list.single || tableLoading"
+          danger
+          >清除</a-button
+        >
+        <a-button @click="list.single && getAllKeys(list.single.key)" v-privilege="'support:cache:keys'" :disabled="!list.single || tableLoading"
+          >获取所有键</a-button
+        >
+      </div></a-row
+    >
+    <RecordTable
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
+      size="small"
+      bordered
+      class="margin-top10"
+      :data-source="tableData"
+      :columns="columns"
+      row-key="key"
+      :loading="tableLoading"
+      :pagination="false" />
+    <RecordPreview :list="list" :columns="columns" title="缓存详情" />
+    <div class="query-table-page">
+      <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+    </div>
+    <RecordPanel v-model:open="keyOpen" :title="keyName + ' 的缓存键'" :dirty="false" @close="ajaxQuery">
+      <div v-for="(value, index) in keyValues" :key="index" style="overflow-wrap: anywhere">{{ value }}</div>
+      <a-empty v-if="!keyValues.length" description="没有缓存键" /> </RecordPanel
+  ></a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message } from 'ant-design-vue';
-  import { onMounted, reactive, ref, h } from 'vue';
+  import { onMounted, reactive, ref } from 'vue';
   import { cacheApi } from '/@/api/support/cache-api';
   import { Loading } from '/@/components/framework/loading';
   import { Modal } from 'ant-design-vue';
-  import _ from 'lodash';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { errorReporter } from '/@/lib/error-reporter'; //------------------------ 删除 ---------------------
-async function remove(key) {
+  async function remove(key) {
     if (!useUserStore().hasPermission('support:cache:delete')) return;
     try {
       await cacheApi.remove(key);
@@ -40,32 +66,31 @@ async function remove(key) {
       errorReporter.captureError(e);
     }
   } //------------------------ 获取所有key ---------------------
-async function getAllKeys(cacheName) {
+  const keyName = ref('');
+  const keyValues = ref<string[]>([]);
+  const keyOpen = ref(false);
+  function confirmRemove(key: string) {
+    Modal.confirm({ title: '确认清除缓存“' + key + '”？', okType: 'danger', okText: '清除', cancelText: '取消', onOk: () => remove(key) });
+  }
+  async function getAllKeys(cacheName: string) {
     if (!useUserStore().hasPermission('support:cache:keys')) return;
     Loading.show();
     try {
-      let res = await cacheApi.queryKeys(cacheName);
-      Loading.hide();
-      Modal.info({
-        title: '所有Key:' + cacheName,
-        content: h('div', {}, [h('p', _.join(res.data, ' , '))]),
-        onOk() {
-          ajaxQuery();
-        },
-      });
+      const res = await cacheApi.queryKeys(cacheName);
+      if (!useUserStore().hasPermission('support:cache:keys')) return;
+      keyName.value = cacheName;
+      keyValues.value = res.data || [];
+      keyOpen.value = true;
     } catch (e) {
       errorReporter.captureError(e);
     } finally {
       Loading.hide();
     }
-  } //------------------------ 表格渲染 ---------------------
-const columns = reactive([
-    { title: 'Key', dataIndex: 'key' },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 160 },
-  ]);
-const tableLoading = ref(false);
-const tableData = ref([]);
-async function ajaxQuery() {
+  }
+  const columns = reactive([{ title: 'Key', dataIndex: 'key' }]);
+  const tableLoading = ref(false);
+  const tableData = ref<Record<string, any>[]>([]);
+  async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:cache:keys')) return;
     try {
       tableLoading.value = true;
@@ -77,5 +102,7 @@ async function ajaxQuery() {
       tableLoading.value = false;
     }
   }
-onMounted(ajaxQuery);
+  onMounted(ajaxQuery);
+  const displayedRows = ref<typeof tableData.value>([]);
+  const list = useRecordList(() => displayedRows.value, { key: (row) => row.key, disabled: () => tableLoading.value });
 </script>

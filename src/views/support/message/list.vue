@@ -6,12 +6,7 @@
         <a-input style="width: 150px" v-model:value="queryForm.searchWord" placeholder="关键词" />
       </a-form-item>
       <a-form-item label="消息渠道" class="query-form-item">
-        <EnumSelect
-          style="width: 150px"
-          v-model:value="queryForm.messageChannel"
-          placeholder="消息渠道"
-          enum-name="BUSINESS_MESSAGE_CHANNEL_ENUM"
-        />
+        <EnumSelect style="width: 150px" v-model:value="queryForm.messageChannel" placeholder="消息渠道" enum-name="BUSINESS_MESSAGE_CHANNEL_ENUM" />
       </a-form-item>
       <a-form-item label="是否已读" class="query-form-item">
         <EnumSelect width="120px" enum-name="FLAG_NUMBER_ENUM" v-model:value="queryForm.readFlag" />
@@ -41,6 +36,10 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
+        <a-button v-privilege="'system:message:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'system:message:delete'" @click="list.single && onDelete(list.single)" danger :disabled="!list.single || tableLoading"
+          >删除</a-button
+        >
         <a-button v-privilege="'system:message:send'" @click="showForm" type="primary">
           <template #icon>
             <PlusOutlined />
@@ -55,28 +54,49 @@
     <!---------- 表格操作行 end ----------->
 
     <!---------- 表格 begin ----------->
-    <a-table size="small" :dataSource="tableData" :columns="columns" :rowKey="$idRowKey" bordered :loading="tableLoading" :pagination="false">
-      <template #bodyCell="{ record, column, text }">
-        <template v-if="column.dataIndex === 'businessType'">{{
-          $enumPlugin.getDescByValue('BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM', text)
-        }}</template>
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="searchQuery"
+      size="small"
+      :data-source="tableData"
+      :columns="columns"
+      :row-key="$idRowKey"
+      bordered
+      :loading="tableLoading"
+      :pagination="false"
+    >
+      <template #bodyCell="{ column, text }">
+        <template v-if="column.dataIndex === 'businessType'">{{ $enumPlugin.getDescByValue('BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM', text) }}</template>
         <template v-if="column.dataIndex === 'readFlag'">
           {{ text ? '已读' : '未读' }}
         </template>
         <template v-if="column.dataIndex === 'messageChannel'">
           {{ $enumPlugin.getDescByValue('BUSINESS_MESSAGE_CHANNEL_ENUM', text) }}
         </template>
-        <template v-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button v-privilege="'system:message:delete'" @click="onDelete(record)" danger type="link">删除</a-button>
-          </div>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="消息详情">
+      <template #value="{ column, value }"
+        ><template v-if="column.dataIndex === 'readFlag'">{{ value ? '已读' : '未读' }}</template
+        ><template v-else-if="column.dataIndex === 'businessType'">{{
+          $enumPlugin.getDescByValue(
+            'BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM',
+            typeof value === 'number' || typeof value === 'string' ? value : undefined
+          )
+        }}</template
+        ><template v-else-if="column.dataIndex === 'messageChannel'">{{
+          $enumPlugin.getDescByValue('BUSINESS_MESSAGE_CHANNEL_ENUM', typeof value === 'number' || typeof value === 'string' ? value : undefined)
+        }}</template>
+        <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value ?? '—' }}</span>
+      </template>
+    </RecordPreview>
     <!---------- 表格 end ----------->
 
     <div class="query-table-page">
-      <a-pagination v-if="$privilege('system:message:query')"
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-if="$privilege('system:message:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -94,6 +114,9 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
@@ -146,12 +169,6 @@
       dataIndex: 'createTime',
       width: 150,
     },
-    {
-      title: '操作',
-      dataIndex: 'action',
-      fixed: 'right',
-      width: 60,
-    },
   ]);
 
   // ---------------------------- 查询数据表单和方法 ----------------------------
@@ -178,7 +195,7 @@
   const tableLoading = ref(false);
   // 表格数据
 
-  const tableData = ref([]);
+  const tableData = ref<{ id: string }[]>([]);
   // 总数
 
   const total = ref(0);
@@ -187,7 +204,7 @@
 
   function resetQuery() {
     let pageSize = queryForm.pageSize;
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     queryForm.pageSize = pageSize;
     queryData();
   }
@@ -198,17 +215,21 @@
 
   // 查询数据
 
+  let requestSeq = 0;
   async function queryData() {
     if (!useUserStore().hasPermission('system:message:query')) return;
+    const seq = ++requestSeq;
     tableLoading.value = true;
     try {
       let queryResult = await messageApi.queryAdminPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('system:message:query')) return;
       tableData.value = queryResult.data.list;
       total.value = queryResult.data.total;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
   onMounted(queryData);
@@ -228,7 +249,7 @@
       okText: '删除',
       okType: 'danger',
       onOk() {
-        requestDelete(data);
+        return requestDelete(data);
       },
       cancelText: '取消',
       onCancel() {},
@@ -248,4 +269,5 @@
       Loading.hide();
     }
   }
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>

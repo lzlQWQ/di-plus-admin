@@ -3,34 +3,44 @@
   <a-alert :closable="true" message="请务必将每一个字段的 “ 字段名词 ” 填写完整！！！" type="success" show-icon>
     <template #icon><smile-outlined /></template>
   </a-alert>
-  <a-table
+  <a-row class="table-btn-block"
+    ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
+  >
+  <RecordTable
+    v-bind="list.table"
+    @rows-change="displayedRows = $event"
     size="small"
     bordered
     :scroll="{ x: 1000 }"
     class="margin-top10"
-    :dataSource="tableData"
+    :data-source="tableData"
     :columns="columns"
-    rowKey="columnName"
+    row-key="columnName"
     :pagination="false"
   >
-    <template #bodyCell="{ record, index, column }">
-      <template v-if="column.dataIndex === 'no'"> {{ index + 1 }} </template>
+    <template #bodyCell="{ record, column }">
       <template v-if="column.dataIndex === 'showFlag'"> <a-checkbox v-model:checked="record.showFlag" /> </template>
       <template v-if="column.dataIndex === 'fieldName'"> <a-input v-model:value="record.fieldName" /> </template>
       <template v-if="column.dataIndex === 'label'"> <a-input v-model:value="record.label" /> </template>
       <template v-if="column.dataIndex === 'width'"> <a-input-number v-model:value="record.width" /> </template>
       <template v-if="column.dataIndex === 'ellipsisFlag'">
-        <a-switch v-model:checked="record.ellipsisFlag" checked-children="自动省略" un-checked-children="换行显示" />
+        <a-checkbox v-model:checked="record.ellipsisFlag">自动省略</a-checkbox>
       </template>
     </template>
-  </a-table>
+  </RecordTable>
+  <div class="query-table-page">
+    <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+  </div>
+  <RecordPreview :list="list" :columns="columns" title="字段详情" />
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { ref } from 'vue';
   import { convertLowerCamel } from '/@/utils/str-util'; //------------------------ 全局数据 ---------------------
- //------------------------ 表格渲染 ---------------------
-const columns = ref([
-    { title: '序号', dataIndex: 'no', width: 60 },
+  //------------------------ 表格渲染 ---------------------
+  const columns = ref([
     { title: '列名', dataIndex: 'columnName', width: 120, ellipsis: true },
     { title: '列描述', dataIndex: 'columnComment', width: 120, ellipsis: true },
     { title: '显示', dataIndex: 'showFlag', width: 50 },
@@ -39,13 +49,13 @@ const columns = ref([
     { title: '宽度', dataIndex: 'width', width: 80 },
     { title: 'ellipsis', dataIndex: 'ellipsisFlag', width: 100 },
   ]);
-const tableData = ref([]); // -------------------  表格数据 -------------------
+  const tableData = ref<Record<string, any>[]>([]); // -------------------  表格数据 -------------------
   //初始化设置数据
   function setData(tableColumns, config) {
     let fields = [];
     for (let column of tableColumns) {
       let configField = getConfigField(config.tableFields, column.columnName);
-let field = {
+      let field = {
         columnName: column.columnName,
         columnComment: column.columnComment,
         dataType: column.dataType, //表单
@@ -63,7 +73,7 @@ let field = {
     if (!configFields) {
       return null;
     }
-let result = configFields.filter((e) => e.columnName === columnName);
+    let result = configFields.filter((e) => e.columnName === columnName);
     return result && result.length > 0 ? result[0] : null;
   } // 获取表单数据
   function getTaleFieldsForm() {
@@ -71,5 +81,7 @@ let result = configFields.filter((e) => e.columnName === columnName);
       return { columnName: e.columnName, label: e.label, fieldName: e.fieldName, showFlag: e.showFlag, width: e.width, ellipsisFlag: e.ellipsisFlag };
     });
   }
-defineExpose({ setData, getTaleFieldsForm });
+  defineExpose({ setData, getTaleFieldsForm });
+  const displayedRows = ref<Record<string, any>[]>([]);
+  const list = useRecordList(() => displayedRows.value, { key: (row) => row.columnName });
 </script>

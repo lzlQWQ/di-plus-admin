@@ -5,7 +5,7 @@
   * @date 2026-09-02
 -->
 <template>
-  <a-modal :open="visibleFlag" title="JSON 字段配置" width="880px" ok-text="保存配置" cancel-text="取消" @ok="save" @cancel="close">
+  <RecordPanel :open="visibleFlag" title="JSON 字段配置" @cancel="close" ok-text="保存配置" cancel-text="取消" @ok="save" :show-ok="true">
     <a-form ref="formRef" :label-col="{ span: 5 }" :wrapper-col="{ span: 17 }">
       <a-form-item label="JSON 结构">
         <a-radio-group v-model:value="formData.shape" button-style="solid">
@@ -34,16 +34,25 @@
             <a-input v-model:value="formData.generatedType.typeName" placeholder="例如 AliceInfo" />
           </a-form-item>
           <a-form-item label="对象属性">
-            <a-button type="dashed" block @click="addProperty">添加属性</a-button>
-            <a-table
+            <a-row class="table-btn-block"
+              ><div class="table-operate-block">
+                <a-button :disabled="!list.current" @click="list.open()">详情</a-button
+                ><a-button type="dashed" @click="addProperty">添加属性</a-button>
+                <a-button danger :disabled="!list.targets.length" @click="removeProperty">删除</a-button>
+              </div></a-row
+            >
+            <RecordTable
+              v-bind="list.table"
+              @rows-change="displayedRows = $event"
               :columns="propertyColumns"
               :data-source="formData.generatedType.properties"
               :pagination="false"
-              row-key="fieldName"
+              :row-key="propertyKey"
+              bordered
               size="small"
               class="margin-top10"
             >
-              <template #bodyCell="{ record, index, column }">
+              <template #bodyCell="{ record, column }">
                 <template v-if="column.dataIndex === 'fieldName'">
                   <a-input v-model:value="record.fieldName" placeholder="字段名，例如 name" />
                 </template>
@@ -55,18 +64,22 @@
                     <a-select-option v-for="type in JSON_SCALAR_TYPE_LIST" :key="type" :value="type">{{ type }}</a-select-option>
                   </a-select>
                 </template>
-                <template v-else-if="column.dataIndex === 'operate'">
-                  <a-button type="link" danger @click="removeProperty(index)">删除</a-button>
-                </template>
               </template>
-            </a-table>
+            </RecordTable>
+            <div class="query-table-page">
+              <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+            </div>
+            <RecordPreview :list="list" :columns="propertyColumns" title="字段详情" />
             <div class="form-item-help">生成对象仅支持一层标量属性；嵌套对象请先建模并选择“引用已有对象”。</div>
           </a-form-item>
         </template>
 
         <template v-else>
           <a-form-item label="Java 全限定名">
-            <a-input v-model:value="formData.referencedType.javaQualifiedName" placeholder="例如 com.diluxue.diplus.boot.module.user.domain.UserInfo" />
+            <a-input
+              v-model:value="formData.referencedType.javaQualifiedName"
+              placeholder="例如 com.diluxue.diplus.boot.module.user.domain.UserInfo"
+            />
           </a-form-item>
           <a-form-item label="TypeScript 类型名">
             <a-input v-model:value="formData.referencedType.typescriptTypeName" placeholder="例如 UserInfo" />
@@ -77,10 +90,14 @@
         </template>
       </template>
     </a-form>
-  </a-modal>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
   import cloneDeep from 'lodash/cloneDeep';
   import { computed, reactive, ref } from 'vue';
@@ -103,7 +120,6 @@
     { title: '字段名', dataIndex: 'fieldName', width: 200 },
     { title: '字段说明', dataIndex: 'label', width: 220 },
     { title: '标量类型', dataIndex: 'scalarType', width: 180 },
-    { title: '操作', dataIndex: 'operate', width: 80 },
   ];
 
   function createDefaultConfig(): JsonFieldConfig {
@@ -138,8 +154,18 @@
     formData.generatedType?.properties.push({ fieldName: '', label: '', scalarType: 'String' });
   }
 
-  function removeProperty(index: number) {
-    formData.generatedType?.properties.splice(index, 1);
+  const propertyKeys = new WeakMap<JsonGeneratedProperty, number>();
+  let nextPropertyKey = 1;
+  function propertyKey(row: JsonGeneratedProperty) {
+    if (!propertyKeys.has(row)) propertyKeys.set(row, nextPropertyKey++);
+    return propertyKeys.get(row)!;
+  }
+
+  function removeProperty() {
+    const generated = formData.generatedType;
+    if (!generated) return;
+    const removed = new Set(list.targets);
+    generated.properties = generated.properties.filter((row) => !removed.has(row));
   }
 
   function hasValidProperties(properties: JsonGeneratedProperty[]) {
@@ -211,6 +237,8 @@
   }
 
   defineExpose({ showModal });
+  const displayedRows = ref<JsonGeneratedProperty[]>([]);
+  const list = useRecordList(() => displayedRows.value, { key: propertyKey });
 </script>
 
 <style lang="less" scoped>

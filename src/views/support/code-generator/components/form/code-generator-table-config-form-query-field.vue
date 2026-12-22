@@ -5,8 +5,16 @@
   * @date 2026-08-19
 -->
 <template>
-  <a-row><a-button type="primary" @click="addQuery">添加查询条件</a-button></a-row>
-  <a-table
+  <a-row class="table-btn-block"
+    ><div class="table-operate-block">
+      <a-button :disabled="!list.current" @click="list.open()">详情</a-button><a-button type="primary" @click="addQuery">添加查询条件</a-button>
+      <a-button danger :disabled="!list.targets.length" @click="onDelete">删除</a-button>
+    </div></a-row
+  >
+  <RecordTable
+    :local-value="queryValue"
+    v-bind="list.table"
+    @rows-change="displayedRows = $event"
     id="codeQueryFieldsTable"
     size="small"
     bordered
@@ -17,11 +25,9 @@
     row-key="rowKey"
     :pagination="false"
   >
-    <template #bodyCell="{ record, index, column }">
+    <template #bodyCell="{ record, column }">
       <template v-if="column.dataIndex === 'drag'">
-        <a-button type="text" class="handle" size="small" style="width: 100%; text-align: left"
-          ><template #icon><drag-outlined /></template
-        ></a-button>
+        <span class="handle" title="拖动调整顺序" style="cursor: grab"><DragOutlined /></span>
       </template>
       <template v-else-if="column.dataIndex === 'label'"><a-input v-model:value="record.label" placeholder="关键字查询" /></template>
       <template v-else-if="column.dataIndex === 'fieldName'"><a-input v-model:value="record.fieldName" placeholder="keywords" /></template>
@@ -47,16 +53,20 @@
           </a-select-option>
         </a-select>
       </template>
-      <template v-else-if="column.dataIndex === 'operate'"
-        ><div class="table-operate"><a-button type="link" danger @click="onDelete(index)">删除</a-button></div></template
-      >
     </template>
-  </a-table>
+  </RecordTable>
+  <div class="query-table-page">
+    <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+  </div>
+  <RecordPreview :list="list" :columns="columns" title="字段详情" />
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import Sortable from 'sortablejs';
-  import { nextTick, ref } from 'vue';
+  import { nextTick, onBeforeUnmount, ref } from 'vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { CODE_QUERY_FIELD_QUERY_TYPE_ENUM } from '/@/constants/support/code-generator-const';
   import { isJsonDataType } from '../../code-generator-util';
@@ -69,9 +79,8 @@
     { title: '条件名称', dataIndex: 'label', width: 150 },
     { title: '字段命名', dataIndex: 'fieldName', width: 150 },
     { title: '宽度', dataIndex: 'width', width: 150 },
-    { title: '操作', dataIndex: 'operate', width: 60 },
   ];
-  const tableData = ref([]);
+  const tableData = ref<Record<string, any>[]>([]);
   const tableColumns = ref([]);
   let rowKeyCounter = 1;
 
@@ -95,32 +104,29 @@
     tableData.value.push({ rowKey: `rowKey${rowKeyCounter++}`, label: '', fieldName: '', queryTypeEnum: '', columnNameList: null, width: '200px' });
   }
 
-  function onDelete(index) {
-    const tempList = [...tableData.value];
-    tempList.splice(index, 1);
-    tableData.value = [];
-    nextTick(() => {
-      tableData.value = tempList;
-    });
+  function queryValue(row: Record<string, any>, field: string) {
+    return field === 'drag' ? tableData.value.indexOf(row) + 1 : row[field];
   }
-
+  function onDelete() {
+    const removed = new Set(list.targets);
+    tableData.value = tableData.value.filter((item) => !removed.has(item));
+  }
+  let sortable: Sortable | undefined;
+  onBeforeUnmount(() => sortable?.destroy());
   function initDrag() {
-    const tbody = document.querySelector('#codeQueryFieldsTable tbody');
-    if (!tbody) {
-      return;
-    }
-    Sortable.create(tbody, {
+    const tbody = document.querySelector<HTMLElement>('#codeQueryFieldsTable tbody');
+    if (!tbody) return;
+    sortable?.destroy();
+    sortable = Sortable.create(tbody, {
       animation: 300,
-      dragClass: 'ghost-class',
-      ghostClass: 'ghost-class',
-      chosenClass: 'ghost-class',
       handle: '.handle',
-      onEnd: ({ oldIndex, newIndex }) => {
-        if (oldIndex === undefined || newIndex === undefined) {
-          return;
-        }
-        const oldRow = tableData.value.splice(oldIndex - 1, 1)[0];
-        tableData.value.splice(newIndex - 1, 0, oldRow);
+      draggable: 'tr.record-row',
+      onMove: () =>
+        displayedRows.value.length === tableData.value.length && displayedRows.value.every((entry, index) => entry === tableData.value[index]),
+      onEnd: ({ oldDraggableIndex: from, newDraggableIndex: to }: { oldDraggableIndex?: number; newDraggableIndex?: number }) => {
+        if (from == null || to == null || from === to) return;
+        const [moved] = tableData.value.splice(from, 1);
+        tableData.value.splice(to, 0, moved);
       },
     });
   }
@@ -149,6 +155,8 @@
   }
 
   defineExpose({ setData, getFieldsForm });
+  const displayedRows = ref<Record<string, any>[]>([]);
+  const list = useRecordList(() => displayedRows.value, { key: (row) => row.rowKey });
 </script>
 
 <style lang="less" scoped></style>

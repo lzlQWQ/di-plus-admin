@@ -39,6 +39,7 @@ describe('页面请求按当前操作权限执行', () => {
       useUserStore: () => ({ hasPermission: (value: string) => permissions.has(value) }),
       [api]: { [method]: request },
       tableLoading: loading,
+      requestSeq: 0,
       tableData: { value: [] },
       total: { value: 0 },
       queryForm: { pageNum: 2, keyword: '测试查询' },

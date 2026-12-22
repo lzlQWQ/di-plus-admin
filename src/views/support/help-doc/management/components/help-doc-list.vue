@@ -23,40 +23,49 @@
   <a-card size="small" :bordered="false">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
+        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.single || tableLoading" @click="openDocument">阅读原文</a-button>
+        <a-button :disabled="!list.single || tableLoading" @click="list.single && addOrUpdate(list.single.id)" v-privilege="'support:helpDoc:update'"
+          >编辑</a-button
+        >
+        <a-button
+          :disabled="!list.single || tableLoading"
+          danger
+          @click="list.single && onDelete(list.single.id)"
+          v-privilege="'support:helpDoc:delete'"
+          >删除</a-button
+        >
         <a-button type="primary" @click="addOrUpdate()" v-privilege="'support:helpDoc:add'">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
       </div>
       <div class="table-setting-block">
-        <TableOperator v-if="$privilege('support:helpDoc:query')" v-model="tableColumns" :tableId="TABLE_ID_CONST.SUPPORT.HELP_DOC" :refresh="queryHelpDocList" />
+        <TableOperator
+          v-if="$privilege('support:helpDoc:query')"
+          v-model="tableColumns"
+          :tableId="TABLE_ID_CONST.SUPPORT.HELP_DOC"
+          :refresh="queryHelpDocList"
+        />
       </div>
     </a-row>
-    <a-table
-      :rowKey="$idRowKey"
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
+      :row-key="$idRowKey"
       :columns="tableColumns"
       :scroll="{ x: 1000 }"
-      :dataSource="tableData"
+      :data-source="tableData"
       :pagination="false"
       :loading="tableLoading"
       size="small"
       bordered
-    >
-      <template #bodyCell="{ column, record }">
-        <template v-if="column.dataIndex === 'title'">
-          <router-link target="_blank" :to="{ path: '/help-doc/detail', query: { id: record.id } }">{{
-            record.title
-          }}</router-link>
-        </template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button type="link" @click="addOrUpdate(record.id)" v-privilege="'support:helpDoc:update'">编辑</a-button>
-            <a-button type="link" danger @click="onDelete(record.id)" v-privilege="'support:helpDoc:delete'">删除</a-button>
-          </div>
-        </template>
-      </template>
-    </a-table>
+    />
+    <RecordPreview :list="list" :columns="tableColumns" title="帮助文档详情" />
     <div class="query-table-page">
-      <a-pagination v-if="$privilege('support:helpDoc:query')"
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-if="$privilege('support:helpDoc:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -73,9 +82,13 @@
   <HelpDocFormDrawer ref="helpDocFormDrawerRef" @reloadList="queryHelpDocList" />
 </template>
 <script setup lang="ts">
+  import { useRouter } from 'vue-router';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message, Modal } from 'ant-design-vue';
-  import { onMounted, reactive, ref, watch } from 'vue';
+  import { reactive, ref, watch } from 'vue';
   import HelpDocFormDrawer from './help-doc-form-drawer.vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -88,7 +101,7 @@
     // 目录id
     helpDocCatalogId: [String, Number],
   });
-const queryFormState = {
+  const queryFormState = {
     helpDocCatalogId: props.helpDocCatalogId == null ? undefined : toId(props.helpDocCatalogId), //目录
     keywords: '', //标题、作者
     createTimeBegin: null, //创建-开始时间
@@ -97,7 +110,7 @@ const queryFormState = {
     pageSize: PAGE_SIZE,
   };
   const queryForm = reactive({ ...queryFormState });
-const tableColumns = ref([
+  const tableColumns = ref([
     { title: `标题`, dataIndex: 'title', ellipsis: true },
     { title: '目录', dataIndex: 'helpDocCatalogName', width: 120, ellipsis: true },
     { title: `作者`, dataIndex: 'author', width: 110, ellipsis: true },
@@ -105,25 +118,26 @@ const tableColumns = ref([
     { title: '页面浏览量', dataIndex: 'pageViewCount', width: 90 },
     { title: '用户浏览量', dataIndex: 'userViewCount', width: 90 },
     { title: '创建时间', dataIndex: 'createTime', width: 150 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 90 },
   ]); // ------------------ 查询相关 ------------------
-const tableData = ref([]);
-const total = ref(0);
-const tableLoading = ref(false);
-onMounted(() => {
-    queryHelpDocList();
-  }); // 查询列表
+  const tableData = ref<Record<string, any>[]>([]);
+  const total = ref(0);
+  const tableLoading = ref(false);
+
+  let requestSeq = 0;
   async function queryHelpDocList() {
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       const result = await helpDocApi.query(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:helpDoc:query')) return;
       tableData.value = result.data.list;
       total.value = result.data.total;
     } catch (err) {
-      errorReporter.captureError(err);
+      if (seq === requestSeq) errorReporter.captureError(err);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   } // 点击查询
   function onSearch() {
@@ -131,21 +145,26 @@ onMounted(() => {
     queryHelpDocList();
   } // 点击重置
   function onReload() {
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, queryFormState, {
+      pageSize: queryForm.pageSize,
+      helpDocCatalogId: queryForm.helpDocCatalogId,
+      headerFilters: [],
+      headerSort: undefined,
+    });
     publishDate.value = [];
     createDate.value = [];
     queryHelpDocList();
   } // 发布日期选择
   const publishDate = ref([]);
- // 创建日期选择
+  // 创建日期选择
   const createDate = ref([]);
-function createDateChange(dates, dateStrings) {
+  function createDateChange(dates, dateStrings) {
     queryForm.createTimeBegin = dateStrings[0];
     queryForm.createTimeEnd = dateStrings[1];
   } // ------------------ 新建、编辑 ------------------
   // 新建、编辑
   const helpDocFormDrawerRef = ref();
-function addOrUpdate(helpDocId) {
+  function addOrUpdate(helpDocId?: string) {
     helpDocFormDrawerRef.value.showModal(helpDocId);
   } // ------------------ 删除 ------------------
   // 删除
@@ -154,7 +173,7 @@ function addOrUpdate(helpDocId) {
       title: '提示',
       content: '确认删除此数据吗?',
       onOk() {
-        deleteHelpDoc(helpDocId);
+        return deleteHelpDoc(helpDocId);
       },
     });
   } // 删除API
@@ -171,13 +190,22 @@ function addOrUpdate(helpDocId) {
       tableLoading.value = false;
     }
   }
-watch(
+  watch(
     () => props.helpDocCatalogId,
     () => {
+      tableData.value = [];
+      total.value = 0;
       queryForm.helpDocCatalogId = props.helpDocCatalogId == null ? undefined : toId(props.helpDocCatalogId);
       onSearch();
     },
     { immediate: true }
   );
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const router = useRouter();
+  function openDocument() {
+    if (!list.single || !useUserStore().hasPermission('support:helpDoc:query')) return;
+    const location = router.resolve({ path: '/help-doc/detail', query: { id: list.single.id } });
+    window.open(location.href, '_blank', 'noopener');
+  }
 </script>
 <style lang="less" scoped></style>

@@ -5,7 +5,16 @@
   * @date 2026-08-19
 -->
 <template>
-  <a-modal v-model:open="visible" title="推送人" width="1100px" ok-text="确定" cancel-text="取消" @ok="onSubmit" @cancel="onClose" :z-index="9999">
+  <RecordPanel
+    :dirty="false"
+    v-model:open="visible"
+    title="推送人"
+    @cancel="onClose"
+    ok-text="确定"
+    cancel-text="取消"
+    @ok="onSubmit"
+    :show-ok="true"
+  >
     <a-form class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键词搜索" class="query-form-item">
@@ -29,7 +38,15 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-table
+    <a-row class="table-btn-block"
+      ><div class="table-operate-block">
+        <a-button v-privilege="'system:user:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+      </div></a-row
+    >
+    <RecordTable
+      :custom-row="list.customRow"
+      :query="queryParam"
+      @query-change="searchQuery"
       :row-key="idRowKey"
       :loading="tableLoading"
       :columns="columns"
@@ -43,7 +60,9 @@
         preserveSelectedRowKeys: true,
       }"
     />
+    <RecordPreview :list="list" :columns="columns" title="收件人详情" />
     <div class="query-table-page">
+      <span class="record-count">已选 {{ selectedRowKeyList.length }} 条</span>
       <a-pagination
         show-size-changer
         show-quick-jumper
@@ -57,10 +76,14 @@
         :show-total="(totalCount: number) => `共${totalCount}条`"
       />
     </div>
-  </a-modal>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, reactive, ref, watch } from 'vue';
   import { userApi } from '/@/api/system/user-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -135,6 +158,9 @@
     () => {
       selectedLabelMap.clear();
       selectedRowKeyList.value = [];
+      list.closePreview();
+      list.locate(undefined);
+      Object.assign(queryParam, { headerFilters: [], headerSort: undefined });
     }
   );
 
@@ -145,7 +171,7 @@
 
   function searchReset() {
     const pageSize = queryParam.pageSize;
-    Object.assign(queryParam, queryParamState, { pageSize });
+    Object.assign(queryParam, queryParamState, { pageSize }, { pageSize: queryParam.pageSize, headerFilters: [], headerSort: undefined });
     void queryList();
   }
 
@@ -209,6 +235,10 @@
 
   function onClose() {
     querySeq += 1;
+    list.closePreview();
+    list.locate(undefined);
+    tableData.value = [];
+    tableLoading.value = false;
     visible.value = false;
   }
 
@@ -216,7 +246,7 @@
     const ids = [...selectedRowKeyList.value];
     const allowNames = hasAnyReceiverLabelPermission();
     const labels = ids.map((id) => (allowNames ? selectedLabelMap.get(id) || id : id));
-    visible.value = false;
+    onClose();
     emit('reloadList', ids, labels);
   }
 
@@ -224,6 +254,7 @@
     showModal,
     onClose,
   });
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>
 
 <style scoped lang="less"></style>

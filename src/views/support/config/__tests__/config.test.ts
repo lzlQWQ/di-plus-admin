@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import * as VueRuntime from 'vue';
+import { idRowKey } from '/@/types/id';
+import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, ssrContextKey } from 'vue';
 import ConfigList from '../list.vue';
 import ConfigForm from '../form.vue';
 import { configApi, type ConfigVO } from '/@/api/support/config-api';
@@ -34,6 +40,7 @@ vi.mock('/@/components/framework/loading', () => ({
 }));
 
 vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) },
   message: {
     success: vi.fn(),
     error: vi.fn(),
@@ -42,6 +49,42 @@ vi.mock('ant-design-vue', () => ({
 
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: { render: () => null } }));
 
+vi.mock('/@/components/framework/record-panel/index.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      props: ['open', 'title'],
+      emits: ['cancel', 'close'],
+      setup(props, { slots, emit }) {
+        const close = () => {
+          emit('cancel');
+          emit('close');
+        };
+        return () => (props.open ? h('panel', { title: props.title }, [...(slots.default?.() || []), ...(slots.footer?.({ close }) || [])]) : null);
+      },
+    }),
+  };
+});
+
+// 部分工作树路径被 Vitest 路由到 SSR，使用真实模板补齐内存渲染器所需的客户端渲染函数。
+function ensureClientRender(component: Record<string, any>, relativePath: string) {
+  if (component.render || !component.ssrRender) return;
+  const filename = fileURLToPath(new URL(relativePath, import.meta.url));
+  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+  const { bindings } = compileScript(descriptor, { id: relativePath });
+  const { code, errors } = compileTemplate({
+    source: descriptor.template!.content,
+    filename,
+    id: relativePath,
+    ssr: false,
+    compilerOptions: { mode: 'function', bindingMetadata: bindings },
+  });
+  expect(errors).toEqual([]);
+  component.render = new Function('Vue', code)(VueRuntime);
+}
+ensureClientRender(ConfigList, '../list.vue');
+ensureClientRender(ConfigForm, '../form.vue');
+ensureClientRender(RecordPreview, '../../../../components/framework/record-list/record-preview.vue');
 const cleanups: (() => void)[] = [];
 
 beforeEach(() => {
@@ -63,23 +106,11 @@ afterEach(() => {
 async function mountConfigForm(onReloadList = vi.fn()) {
   const root = node('root');
   const app = renderer.createApp(ConfigForm, { onReloadList });
+  app.provide(ssrContextKey, { modules: new Set() });
   app.config.globalProperties.$privilege = (permission: string) => userState.allow(permission);
   for (const name of ['a-form-item', 'a-space', 'a-button', 'a-input', 'a-textarea']) {
     app.component(name, container(name));
   }
-  app.component(
-    'a-modal',
-    defineComponent({
-      inheritAttrs: false,
-      props: ['open', 'title', 'width'],
-      setup:
-        (props, { slots, attrs }) =>
-        () =>
-          props.open
-            ? h('a-modal', { ...attrs, title: props.title, width: props.width }, [...(slots.default?.() || []), ...(slots.footer?.() || [])])
-            : null,
-    })
-  );
   app.component(
     'a-form',
     defineComponent({
@@ -111,7 +142,7 @@ async function mountConfigForm(onReloadList = vi.fn()) {
 }
 
 describe('系统配置接口与表单', () => {
-  it('列表展示配置项的编辑入口', async () => {
+  it('两条配置均可定位后从顶部编辑，勾选独立于连续只读核对', async () => {
     const list = [
       { id: '1', configKey: 'site.title' },
       { id: '2', configKey: 'site.slogan' },
@@ -119,10 +150,10 @@ describe('系统配置接口与表单', () => {
     vi.mocked(getRequest).mockResolvedValueOnce({ data: { list, total: 2 } } as never);
     const root = node('root');
     const app = renderer.createApp(ConfigList);
+    app.provide(ssrContextKey, { modules: new Set() });
     app.directive('privilege', () => {});
-    app.config.globalProperties.$idRowKey = (row: ConfigVO) => row.id;
+    app.config.globalProperties.$idRowKey = idRowKey;
     for (const name of [
-      'a-form',
       'a-form-item',
       'a-input',
       'a-button-group',
@@ -138,28 +169,106 @@ describe('系统配置接口与表单', () => {
     ]) {
       app.component(name, container(name));
     }
-    app.component('a-modal', { render: () => null });
+    app.config.globalProperties.$privilege = userState.allow;
+    app.component(
+      'a-form',
+      defineComponent({
+        setup(_, { attrs, slots, expose }) {
+          expose({ clearValidate: vi.fn() });
+          return () => h('a-form', attrs, slots.default?.());
+        },
+      })
+    );
+    app.component('a-descriptions', container('descriptions'));
+    app.component('a-descriptions-item', container('description'));
+    app.component('a-empty', container('empty'));
     app.component(
       'a-table',
       defineComponent({
-        props: ['dataSource'],
-        setup:
-          (props, { slots }) =>
-          () =>
+        props: ['dataSource', 'columns', 'customRow', 'rowSelection'],
+        setup(props, { slots }) {
+          return () =>
             h(
               'table',
-              props.dataSource.map((record: ConfigVO) => h('row', slots.bodyCell?.({ record, column: { dataIndex: 'action' } })))
-            ),
+              {
+                columns: props.columns,
+                selection: props.rowSelection,
+                header: slots.headerCell?.({ column: props.columns.find((column: { dataIndex: string }) => column.dataIndex === 'configKey') })[0]
+                  .props,
+              },
+              props.dataSource.map((row: ConfigVO, index: number) => h('row', props.customRow(row, index), row.configKey))
+            );
+        },
       })
     );
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();
-    expect(
-      all(root)
-        .filter((item) => item.type === 'row')
-        .map(content)
-    ).toEqual(['编辑', '编辑']);
+    const rows = () => all(root).filter((item) => item.type === 'row');
+    const table = () => all(root).find((item) => item.type === 'table')!;
+    const edit = () => all(root).find((item) => item.type === 'a-button' && content(item).trim() === '编辑')!;
+    const select = async (index: number) => {
+      rows()[index].props.onClick({ detail: 1 });
+      await settle();
+    };
+    expect(table().props.columns.some((column: { dataIndex: string }) => column.dataIndex === 'action')).toBe(false);
+    expect(rows().map(content)).toEqual(['site.title', 'site.slogan']);
+    expect(edit().props.disabled).toBe(true);
+    for (const [i, record] of list.entries()) {
+      await select(i);
+      expect(rows()[i].props['aria-current']).toBe(true);
+      await click(root, '编辑');
+      expect(all(root).find((item) => item.type === 'a-form' && item.props.model?.id)?.props.model.configKey).toBe(record.configKey);
+      await click(root, '取消');
+    }
+    table().props.selection.onChange(['1']);
+    await settle();
+    expect(rows()[1].props['aria-current']).toBe(true);
+    await click(root, '编辑');
+    expect(all(root).find((item) => item.type === 'a-form' && item.props.model?.id)?.props.model.id).toBe('1');
+    await click(root, '取消');
+    table().props.selection.onChange(['1', '2']);
+    await settle();
+    expect(edit().props.disabled).toBe(true);
+    rows()[1].props.onDblclick({});
+    await settle();
+    const panel = () => all(root).find((item) => item.type === 'panel')!;
+    expect(content(panel())).toContain('site.slogan');
+    await select(0);
+    expect(content(panel())).toContain('site.title');
+    expect(table().props.selection.selectedRowKeys).toEqual(['1', '2']);
+
+    // 操作真实表头，验证列宽不查询，筛选和排序提交服务端且重置页码。
+    const page = all(root).find((item) => item.type === 'a-pagination')!;
+    const response = { data: { list: [{ id: '2', configKey: 'site.slogan' }], total: 1 } };
+    vi.mocked(getRequest).mockResolvedValue(response as never);
+    table().props.header.onResize(265);
+    await settle();
+    expect(table().props.columns.find((column: { dataIndex: string }) => column.dataIndex === 'configKey').width).toBe(265);
+    expect(getRequest).toHaveBeenCalledTimes(1);
+    page.props['onUpdate:current'](3);
+    table().props.header.onFilter('slogan');
+    await settle();
+    expect(getRequest).toHaveBeenLastCalledWith(
+      '/admin/support/config/page',
+      expect.objectContaining({ pageNum: 1, headerFilters: [{ field: 'configKey', value: 'slogan' }] })
+    );
+    expect(rows().map(content)).toEqual(['site.slogan']);
+    expect(table().props.selection.selectedRowKeys).toEqual([]);
+    expect(panel()).toBeUndefined();
+    table().props.header.onSort();
+    await settle();
+    expect(getRequest).toHaveBeenLastCalledWith(
+      '/admin/support/config/page',
+      expect.objectContaining({ pageNum: 1, headerSort: { field: 'configKey', asc: true }, headerFilters: [{ field: 'configKey', value: 'slogan' }] })
+    );
+    await click(root, '重置');
+    expect(getRequest).toHaveBeenLastCalledWith(
+      '/admin/support/config/page',
+      expect.objectContaining({ pageNum: 1, headerSort: undefined, headerFilters: [] })
+    );
+    expect(postRequest).not.toHaveBeenCalled();
+    expect(putRequest).not.toHaveBeenCalled();
   });
 
   it('configApi 正确映射新增、修改与按键详情接口', async () => {

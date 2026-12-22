@@ -1,15 +1,6 @@
 <!--  * 代码生成 配置信息  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-drawer
-    title="代码配置"
-    style=""
-    :open="visibleFlag"
-    :width="1200"
-    :footerStyle="{ textAlign: 'right' }"
-    @close="onClose"
-    :maskClosable="false"
-    :destroyOnClose="true"
-  >
+  <RecordPanel :busy="submitting" title="代码配置" :open="visibleFlag" @close="onClose">
     <a-tabs v-model:activeKey="activeKey">
       <a-tab-pane key="1" :forceRender="true">
         <template #tab>
@@ -48,12 +39,16 @@
         <CodeGeneratorTableConfigFormTableField ref="tableFieldRef" />
       </a-tab-pane>
     </a-tabs>
-    <template #footer>
-      <a-space> <a-button @click="onClose">取消</a-button> <a-button v-privilege="'support:codeGenerator:manage'" type="primary" @click="save">保存</a-button> </a-space>
+    <template #footer="{ close: requestClose }">
+      <a-space>
+        <a-button @click="requestClose">取消</a-button>
+        <a-button v-privilege="'support:codeGenerator:manage'" type="primary" :loading="submitting" @click="submitOnce">保存</a-button>
+      </a-space>
     </template>
-  </a-drawer>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { reactive, ref, provide, nextTick } from 'vue';
   import { Loading } from '/@/components/framework/loading';
@@ -68,47 +63,112 @@
   import { message } from 'ant-design-vue'; // ------------------ 显示，关闭 ------------------
   // 显示
   const visibleFlag = ref(false);
-function showModal(table) {    Object.assign(tableInfo, table);    tableInfo.tableName = tableInfo.tableName.toLowerCase();    tableInfo.createTime = table.createTime ? table.createTime : new Date();    activeKey.value = '1';    visibleFlag.value = true;    nextTick(() => {      getTableColumns();    });  }  // 关闭
-  function onClose() {    visibleFlag.value = false;  }  // ------------------ 组件------------------
-const basicRef = ref();
-const fieldRef = ref();
-const insertAndUpdateRef = ref();
-const deleteRef = ref();
-const queryRef = ref();
-const tableFieldRef = ref();  // ------------------ 表的列信息 、配置信息------------------
-const tableColumns = ref([]);
-const tableConfig = ref({});  // 查询表的列
+  function showModal(table) {
+    if (visibleFlag.value) {
+      message.warning('请先完成或关闭当前表单');
+      return;
+    }
+    Object.assign(tableInfo, table);
+    tableInfo.tableName = tableInfo.tableName.toLowerCase();
+    tableInfo.createTime = table.createTime ? table.createTime : new Date();
+    activeKey.value = '1';
+    visibleFlag.value = true;
+    nextTick(() => {
+      getTableColumns();
+    });
+  } // 关闭
+  function onClose() {
+    visibleFlag.value = false;
+  } // ------------------ 组件------------------
+  const basicRef = ref();
+  const fieldRef = ref();
+  const insertAndUpdateRef = ref();
+  const deleteRef = ref();
+  const queryRef = ref();
+  const tableFieldRef = ref(); // ------------------ 表的列信息 、配置信息------------------
+  const tableColumns = ref([]);
+  const tableConfig = ref({}); // 查询表的列
   async function getTableColumns() {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
-    try {      Loading.show();
-    let columnResult = await codeGeneratorApi.queryColumns(tableInfo.tableName);      tableColumns.value = columnResult.data;      let configResult = await codeGeneratorApi.queryConfig(tableInfo.tableName);      tableConfig.value = configResult.data;      //基础命名
-      basicRef.value.setData(tableConfig.value);      //字段列表
-      fieldRef.value.setData(tableColumns.value, tableConfig.value);      //新增和修改
-      insertAndUpdateRef.value.setData(tableColumns.value, tableConfig.value);      //删除
-      deleteRef.value.setData(tableColumns.value, tableConfig.value);      //查询
-      queryRef.value.setData(tableColumns.value, tableConfig.value);      //表格列表
-      tableFieldRef.value.setData(tableColumns.value, tableConfig.value);    } catch (e) {      errorReporter.captureError(e);    } finally {      Loading.hide();    }  }  // ------------------ 表信息 ------------------
-const tableInfo = reactive({    tableName: '', //表名
+    submitting.value = true;
+    try {
+      Loading.show();
+      let columnResult = await codeGeneratorApi.queryColumns(tableInfo.tableName);
+      tableColumns.value = columnResult.data;
+      let configResult = await codeGeneratorApi.queryConfig(tableInfo.tableName);
+      tableConfig.value = configResult.data; //基础命名
+      basicRef.value.setData(tableConfig.value); //字段列表
+      fieldRef.value.setData(tableColumns.value, tableConfig.value); //新增和修改
+      insertAndUpdateRef.value.setData(tableColumns.value, tableConfig.value); //删除
+      deleteRef.value.setData(tableColumns.value, tableConfig.value); //查询
+      queryRef.value.setData(tableColumns.value, tableConfig.value); //表格列表
+      tableFieldRef.value.setData(tableColumns.value, tableConfig.value);
+    } catch (e) {
+      onClose();
+      errorReporter.captureError(e);
+    } finally {
+      submitting.value = false;
+      Loading.hide();
+    }
+  } // ------------------ 表信息 ------------------
+  const tableInfo = reactive({
+    tableName: '', //表名
     tableComment: '', //备注
     createTime: '', //表创建时间
     updateTime: '', //表修改时间
   });
   // ------------------ 标签页 ------------------
-const activeKey = ref('1');  // ------------------ 提交表单 ------------------
-const emits = defineEmits(['reloadList']);
-async function save() {
+  const activeKey = ref('1'); // ------------------ 提交表单 ------------------
+  const emits = defineEmits(['reloadList']);
+  async function save() {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
-    Loading.show();    try {      let basicValidated = await basicRef.value.validateForm();
-let insertAndUpdateValidated = await insertAndUpdateRef.value.validateForm();
-let deleteValidated = await deleteRef.value.validateForm();      if (!basicValidated || !insertAndUpdateValidated || !deleteValidated) {        return;      }
-let fields = fieldRef.value.getFieldsForm();
-let basic = basicRef.value.getBasicForm();
-let insertAndUpdate = insertAndUpdateRef.value.getFieldsForm();
-let deleteInfo = deleteRef.value.getForm();
-let queryFields = queryRef.value.getFieldsForm();
-let tableFields = tableFieldRef.value.getTaleFieldsForm();      await codeGeneratorApi.updateConfig({        tableName: tableInfo.tableName,        basic,        fields,        insertAndUpdate,        deleteInfo: deleteInfo,        queryFields,        tableFields,      });      message.success('保存成功');      emits('reloadList');      onClose();    } catch (e) {      errorReporter.captureError(e);    } finally {      Loading.hide();    }  }
-defineExpose({    showModal,  });  // ------------------ provide ------------------
-  provide('tableInfo', tableInfo);  provide('tableColumns', tableColumns);  provide('tableConfig', tableConfig);
+    Loading.show();
+    try {
+      let basicValidated = await basicRef.value.validateForm();
+      let insertAndUpdateValidated = await insertAndUpdateRef.value.validateForm();
+      let deleteValidated = await deleteRef.value.validateForm();
+      if (!basicValidated || !insertAndUpdateValidated || !deleteValidated) {
+        return;
+      }
+      let fields = fieldRef.value.getFieldsForm();
+      let basic = basicRef.value.getBasicForm();
+      let insertAndUpdate = insertAndUpdateRef.value.getFieldsForm();
+      let deleteInfo = deleteRef.value.getForm();
+      let queryFields = queryRef.value.getFieldsForm();
+      let tableFields = tableFieldRef.value.getTaleFieldsForm();
+      if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
+      await codeGeneratorApi.updateConfig({
+        tableName: tableInfo.tableName,
+        basic,
+        fields,
+        insertAndUpdate,
+        deleteInfo: deleteInfo,
+        queryFields,
+        tableFields,
+      });
+      message.success('保存成功');
+      emits('reloadList');
+      onClose();
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      Loading.hide();
+    }
+  }
+  defineExpose({ showModal }); // ------------------ provide ------------------
+  provide('tableInfo', tableInfo);
+  provide('tableColumns', tableColumns);
+  provide('tableConfig', tableConfig);
+  const submitting = ref(false);
+  async function submitOnce() {
+    if (submitting.value || !visibleFlag.value) return;
+    submitting.value = true;
+    try {
+      await save();
+    } finally {
+      submitting.value = false;
+    }
+  }
 </script>
 <style lang="less" scoped>
   .visible-list {

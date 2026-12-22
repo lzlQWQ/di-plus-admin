@@ -27,16 +27,45 @@
     </a-row>
   </a-form>
   <a-card size="small">
-    <a-table :rowKey="$idRowKey" :dataSource="tableData" :columns="tableColumns" :pagination="false" :loading="tableLoading" size="small" bordered>
+    <a-row class="table-btn-block"
+      ><div class="table-operate-block">
+        <a-button v-privilege="'support:feedback:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+      </div></a-row
+    >
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
+      :row-key="$idRowKey"
+      :data-source="tableData"
+      :columns="tableColumns"
+      :pagination="false"
+      :loading="tableLoading"
+      size="small"
+      bordered
+    >
       <template #bodyCell="{ text, column }">
         <template v-if="column.dataIndex === 'feedbackAttachment'"> <FilePreview :fileList="text" type="picture" /> </template>
         <template v-if="column.dataIndex === 'userType'">
           <span>{{ $enumPlugin.getDescByValue('USER_TYPE_ENUM', text) }}</span>
         </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="tableColumns" title="反馈详情">
+      <template #value="{ column, value }"
+        ><template v-if="column.dataIndex === 'userType'">{{
+          $enumPlugin.getDescByValue('USER_TYPE_ENUM', typeof value === 'number' || typeof value === 'string' ? value : undefined)
+        }}</template
+        ><template v-else-if="column.dataIndex === 'feedbackAttachment'"
+          ><FilePreview :file-list="Array.isArray(value) ? value : []" type="picture"
+        /></template>
+        <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value ?? '—' }}</span>
+      </template>
+    </RecordPreview>
     <div class="query-table-page">
-      <a-pagination v-if="$privilege('support:feedback:query')"
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-if="$privilege('support:feedback:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -52,6 +81,9 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -59,7 +91,7 @@
   import { feedbackApi } from '/@/api/support/feedback-api';
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import { errorReporter } from '/@/lib/error-reporter'; // ----------------------- 表格列 --------------------------------------
-const tableColumns = reactive([
+  const tableColumns = reactive([
     { title: '编号', dataIndex: 'id', width: 80 },
     { title: '反馈内容', dataIndex: 'feedbackContent' },
     { title: '反馈图片', dataIndex: 'feedbackAttachment' },
@@ -67,29 +99,33 @@ const tableColumns = reactive([
     { title: '反馈人类型', dataIndex: 'userType', width: 100 },
     { title: '反馈时间', dataIndex: 'createTime', width: 150 },
   ]); // ----------------------- 查询参数 ------------------------------------
-const defaultQueryForm = { startDate: undefined, endDate: undefined, searchWord: undefined, pageNum: 1, pageSize: PAGE_SIZE };
+  const defaultQueryForm = { startDate: undefined, endDate: undefined, searchWord: undefined, pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...defaultQueryForm });
-const tableLoading = ref(false);
-const tableData = ref([]);
-const total = ref(0);
-onMounted(() => {
+  const tableLoading = ref(false);
+  const tableData = ref<Record<string, any>[]>([]);
+  const total = ref(0);
+  onMounted(() => {
     queryList();
   });
-async function queryList() {
+  let requestSeq = 0;
+  async function queryList() {
     if (!useUserStore().hasPermission('support:feedback:query')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       const result = await feedbackApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:feedback:query')) return;
       tableData.value = result.data.list;
       total.value = result.data.total;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   } // 处理选择日期范围
   const chooseTimeRange = ref([]);
-function changeCreateDate(value, dateString) {
+  function changeCreateDate(value, dateString) {
     queryForm.startDate = dateString[0];
     queryForm.endDate = dateString[1];
   } // 点击查询
@@ -98,8 +134,9 @@ function changeCreateDate(value, dateString) {
     queryList();
   } // 点击重置
   function onReset() {
-    Object.assign(queryForm, defaultQueryForm);
+    Object.assign(queryForm, defaultQueryForm, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     chooseTimeRange.value = [];
     queryList();
   } // ----------------------- 分页方法 ------------------------------------
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>

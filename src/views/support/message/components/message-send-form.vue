@@ -5,18 +5,13 @@
   * @date 2026-08-19
 -->
 <template>
-  <a-modal title="添加" :width="700" :open="visibleFlag" @cancel="onClose" :mask-closable="false" :destroy-on-close="true">
+  <RecordPanel title="添加" :open="visibleFlag" @cancel="onClose" :busy="submitting">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
       <a-form-item label="标题" name="title">
         <a-input style="width: 100%" v-model:value="form.title" placeholder="标题" />
       </a-form-item>
       <a-form-item label="接收人" name="receiverUserIdList">
-        <a-button
-          v-if="userStore.hasPermission('system:user:query')"
-          v-privilege="'system:user:query'"
-          @click="selectReceiver"
-          type="primary"
-        >
+        <a-button v-if="userStore.hasPermission('system:user:query')" v-privilege="'system:user:query'" @click="selectReceiver" type="primary">
           选择接收人
         </a-button>
         <div>{{ nameListString }}</div>
@@ -27,9 +22,9 @@
         <a-textarea style="width: 100%" v-model:value="form.content" placeholder="推送内容" />
       </a-form-item>
     </a-form>
-    <template #footer>
+    <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="onClose">取消</a-button>
+        <a-button @click="requestClose">取消</a-button>
         <a-button
           v-if="userStore.hasPermission('system:message:send')"
           v-privilege="'system:message:send'"
@@ -42,10 +37,11 @@
         </a-button>
       </a-space>
     </template>
-  </a-modal>
+  </RecordPanel>
   <MessageReceiverModal ref="receiverModalRef" @reload-list="addReceiverIdList" />
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
   import { computed, nextTick, reactive, ref } from 'vue';
   import { messageApi } from '/@/api/support/message-api';
@@ -103,6 +99,10 @@
   );
 
   function show() {
+    if (visibleFlag.value) {
+      message.warning('请先完成或关闭当前表单');
+      return;
+    }
     Object.assign(form, createFormDefault());
     selectedReceivers.value = [];
     visibleFlag.value = true;

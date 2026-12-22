@@ -19,32 +19,55 @@
       </a-row>
     </a-form>
     <a-card size="small" :bordered="false" :hoverable="true">
-      <a-row justify="end">
-        <TableOperator v-if="$privilege('support:codeGenerator:manage')" class="margin-bottom5" v-model="columns" :tableId="TABLE_ID_CONST.SUPPORT.CONFIG" :refresh="ajaxQuery" />
-      </a-row>
-      <a-table
+      <a-row class="table-btn-block"
+        ><div class="table-operate-block">
+          <a-button v-privilege="'support:codeGenerator:manage'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+          <a-button
+            v-privilege="'support:codeGenerator:manage'"
+            @click="list.single && showConfig(list.single)"
+            :disabled="!list.single || tableLoading"
+            >代码配置</a-button
+          >
+          <a-button
+            v-privilege="'support:codeGenerator:manage'"
+            @click="list.single && showPreview(list.single)"
+            :disabled="!list.single || tableLoading"
+            >代码预览</a-button
+          >
+          <a-button
+            v-privilege="'support:codeGenerator:manage'"
+            @click="list.single && download(list.single)"
+            :disabled="!list.single || tableLoading"
+            >下载代码</a-button
+          >
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            v-if="$privilege('support:codeGenerator:manage')"
+            class="margin-bottom5"
+            v-model="columns"
+            :tableId="null"
+            :refresh="ajaxQuery"
+          /></div
+      ></a-row>
+      <RecordTable
+        v-bind="list.table"
+        :query="queryForm"
+        @query-change="onSearch"
         size="small"
         :scroll="{ x: 1000 }"
         :loading="tableLoading"
         bordered
-        :dataSource="tableData"
+        :data-source="tableData"
         :columns="columns"
-        rowKey="tableName"
+        row-key="tableName"
         :pagination="false"
-      >
-        <template #bodyCell="{ record, index, column }">
-          <template v-if="column.dataIndex === 'seq'"> {{ index + 1 }} </template>
-          <template v-if="column.dataIndex === 'action'">
-            <div class="table-operate">
-              <a-button v-privilege="'support:codeGenerator:manage'" @click="showConfig(record)" type="link">代码配置</a-button>
-              <a-button v-privilege="'support:codeGenerator:manage'" @click="showPreview(record)" type="link">代码预览</a-button>
-              <a-button v-privilege="'support:codeGenerator:manage'" @click="download(record)" type="link">下载代码</a-button>
-            </div>
-          </template>
-        </template>
-      </a-table>
+      />
+      <RecordPreview :list="list" :columns="columns" title="数据表详情" />
       <div class="query-table-page">
-        <a-pagination v-if="$privilege('support:codeGenerator:manage')"
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          v-if="$privilege('support:codeGenerator:manage')"
           showSizeChanger
           showQuickJumper
           show-less-items
@@ -63,6 +86,9 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { codeGeneratorApi } from '/@/api/support/code-generator-api';
@@ -70,52 +96,56 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import CodeGeneratorTableConfigForm from './components/form/code-generator-table-config-form.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+
   import CodeGeneratorPreviewModal from './components/preview/code-generator-preview-modal.vue';
   const columns = ref([
-    { title: '序号', width: 50, dataIndex: 'seq' },
     { title: '表名', dataIndex: 'tableName' },
     { title: '备注', dataIndex: 'tableComment', ellipsis: true },
     { title: '代码配置时间', dataIndex: 'configTime', width: 150 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 210 },
   ]); // ---------------- 查询数据 -----------------------
-const queryFormState = { configKey: '', pageNum: 1, pageSize: 10, tableNameKeywords: undefined };
+  const queryFormState = { configKey: '', pageNum: 1, pageSize: 10, tableNameKeywords: undefined };
   const queryForm = reactive({ ...queryFormState });
-const tableLoading = ref(false);
-const tableData = ref([]);
-const total = ref(0);
-function resetQuery() {
-    Object.assign(queryForm, queryFormState);
+  const tableLoading = ref(false);
+  const tableData = ref<Record<string, any>[]>([]);
+  const total = ref(0);
+  function resetQuery() {
+    Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     ajaxQuery();
   }
-function onSearch() {
+  function onSearch() {
     queryForm.pageNum = 1;
     ajaxQuery();
   }
-async function ajaxQuery() {
+  let requestSeq = 0;
+  async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       let responseModel = await codeGeneratorApi.queryPage(queryForm);
-const list = responseModel.data.list;
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
+      const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
-const codeGeneratorTableConfigFormRef = ref();
-function showConfig(rowData) {
+  const codeGeneratorTableConfigFormRef = ref();
+  function showConfig(rowData) {
     codeGeneratorTableConfigFormRef.value.showModal(rowData);
   } // ------------------------- 预览 弹窗 ------------------------------
-const codeGeneratorPreviewModalRef = ref();
-function showPreview(rowData) {
+  const codeGeneratorPreviewModalRef = ref();
+  function showPreview(rowData) {
     codeGeneratorPreviewModalRef.value.showModal(rowData);
   } // ------------------------- 下载 ------------------------------
-function download(rowData) {
+  function download(rowData) {
+    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
     codeGeneratorApi.download(rowData.tableName);
   }
-onMounted(ajaxQuery);
+  onMounted(ajaxQuery);
+  const list = useRecordList(() => tableData.value, { key: (row) => row.tableName, disabled: () => tableLoading.value });
 </script>

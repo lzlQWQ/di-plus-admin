@@ -18,14 +18,33 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-table :rowKey="$idRowKey" :columns="tableColumns" :dataSource="tableData" :pagination="false" :loading="tableLoading" size="small" bordered>
+    <a-row class="table-btn-block"
+      ><div class="table-operate-block">
+        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+      </div></a-row
+    >
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
+      :row-key="$idRowKey"
+      :columns="tableColumns"
+      :data-source="tableData"
+      :pagination="false"
+      :loading="tableLoading"
+      size="small"
+      bordered
+    >
       <template #bodyCell="{ column, record, text }">
         <template v-if="column.dataIndex === 'firstIp'"> {{ text }} ({{ record.firstDevice }}) </template>
         <template v-if="column.dataIndex === 'lastIp'"> {{ text }} ({{ record.lastDevice }}) </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="tableColumns" title="阅读记录详情" />
     <div class="query-table-page">
-      <a-pagination v-if="$privilege('support:helpDoc:query')"
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-if="$privilege('support:helpDoc:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -41,6 +60,9 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { reactive, ref } from 'vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
@@ -48,34 +70,38 @@
   import uaparser from 'ua-parser-js';
   import { errorReporter } from '/@/lib/error-reporter';
   const props = defineProps({ helpDocId: { type: [Number, String] } });
-defineExpose({ onSearch });
-const tableColumns = [
+  defineExpose({ onSearch });
+  const tableColumns = [
     { title: '用户名', dataIndex: 'userName' },
-    { title: '查看次数', dataIndex: 'pageViewCount', with: 100 },
+    { title: '查看次数', dataIndex: 'pageViewCount', width: 100 },
     { title: '首次查看设备', dataIndex: 'firstIp' },
-    { title: '首次查看时间', dataIndex: 'createTime', with: 120 },
+    { title: '首次查看时间', dataIndex: 'createTime', width: 120 },
     { title: '最后一次查看设备', dataIndex: 'lastIp' },
-    { title: '最后一次查看时间', dataIndex: 'updateTime', with: 120 },
+    { title: '最后一次查看时间', dataIndex: 'updateTime', width: 120 },
   ];
-  const tableData = ref([]);
-const total = ref(0);
-const tableLoading = ref(false);
-const defaultQueryForm = { helpDocId: props.helpDocId, keywords: '', pageNum: 1, pageSize: PAGE_SIZE };
+  const tableData = ref<Record<string, any>[]>([]);
+  const total = ref(0);
+  const tableLoading = ref(false);
+  const defaultQueryForm = { helpDocId: props.helpDocId, keywords: '', pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...defaultQueryForm });
-function buildDeviceInfo(userAgent) {
+  function buildDeviceInfo(userAgent) {
     if (!userAgent) {
       return '';
     }
-let ua = uaparser(userAgent);
-let browser = ua.browser.name;
+    let ua = uaparser(userAgent);
+    let browser = ua.browser.name;
     let os = ua.os.name;
     return browser + '/' + os + '/' + (ua.device.vendor ? ua.device.vendor + ua.device.model : '');
   }
-async function queryViewRecord() {
+  let requestSeq = 0;
+  async function queryViewRecord() {
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       const result = await helpDocApi.queryViewRecord(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:helpDoc:query')) return;
       for (const e of result.data.list) {
         e.firstDevice = buildDeviceInfo(e.firstUserAgent);
         e.lastDevice = buildDeviceInfo(e.lastUserAgent);
@@ -83,19 +109,26 @@ async function queryViewRecord() {
       tableData.value = result.data.list;
       total.value = result.data.total;
     } catch (err) {
-      errorReporter.captureError(err);
+      if (seq === requestSeq) errorReporter.captureError(err);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   } // 点击查询
   function onSearch() {
+    queryForm.helpDocId = props.helpDocId;
     queryForm.pageNum = 1;
     queryViewRecord();
   } // 点击重置
   function resetQuery() {
-    Object.assign(queryForm, defaultQueryForm);
+    Object.assign(queryForm, defaultQueryForm, {
+      helpDocId: props.helpDocId,
+      pageSize: queryForm.pageSize,
+      headerFilters: [],
+      headerSort: undefined,
+    });
     queryViewRecord();
   }
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>
 <style lang="less" scoped>
   .ant-table.ant-table-small .ant-table-title,

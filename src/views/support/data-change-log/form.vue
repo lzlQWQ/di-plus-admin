@@ -1,7 +1,8 @@
 <!-- 数据变更日志 详情弹窗，展示单条变更记录的结构化明细。 -->
 <template>
-  <a-modal v-model:open="detailVisible" title="数据变更详情" :footer="null" width="900px">
-    <a-descriptions v-if="detailRecord" bordered :column="2" size="small">
+  <RecordPanel @close="close" :navigation="navigation" v-model:open="detailVisible" title="数据变更详情" :dirty="false">
+    <a-spin v-if="loading" />
+    <a-descriptions v-else-if="detailRecord" bordered :column="2" size="small">
       <a-descriptions-item label="目标数据ID">{{ detailRecord.targetDataId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="操作者">{{ detailRecord.operatorUserName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="操作">{{
@@ -9,7 +10,13 @@
       }}</a-descriptions-item>
       <a-descriptions-item label="发生时间" :span="2">{{ detailRecord.occurTime || detailRecord.createTime || '-' }}</a-descriptions-item>
     </a-descriptions>
-    <a-table
+    <a-row v-if="detailFields.length" class="table-btn-block"
+      ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
+    >
+    <RecordTable
+      :local-value="fieldValue"
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
       v-if="detailFields.length"
       class="margin-top10"
       size="small"
@@ -23,12 +30,25 @@
         <template v-if="column.dataIndex === 'label'">{{ text || record.field }}</template>
         <template v-else-if="column.dataIndex === 'before' || column.dataIndex === 'after'">{{ formatFieldValue(text, record.field) }}</template>
       </template>
-    </a-table>
-    <a-empty v-else description="暂无结构化变更明细" />
-  </a-modal>
+    </RecordTable>
+    <div v-if="detailFields.length" class="query-table-page">
+      <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+    </div>
+    <RecordPreview v-if="detailFields.length" :list="list" :columns="detailColumns" title="字段详情">
+      <template #value="{ column }">{{ list.current && column.dataIndex ? fieldValue(list.current, column.dataIndex) : '-' }}</template>
+    </RecordPreview>
+    <a-empty v-if="!loading && !detailFields.length" description="暂无结构化变更明细" />
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  defineProps<{ navigation?: RecordNavigation }>();
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { ref } from 'vue';
   import dayjs from 'dayjs';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -78,19 +98,49 @@
     return text;
   }
 
-  // 打开详情弹窗：优先请求后端详情，失败时回退使用列表行数据
+  const loading = ref(false);
+  let sequence = 0;
+  function close() {
+    sequence++;
+    detailVisible.value = false;
+    detailRecord.value = undefined;
+    displayedRows.value = [];
+    detailFields.value = [];
+    loading.value = false;
+  }
   async function showModal(record: Record<string, unknown>) {
     if (!useUserStore().hasPermission('support:dataChangeLog:detail')) return;
-    const baseRecord = record as unknown as DataChangeLogRecord;
-    try {
-      const response = await dataChangeLogApi.queryDetail(baseRecord.id);
-      detailRecord.value = (response.data as DataChangeLogRecord) || baseRecord;
-    } catch (error) {
-      detailRecord.value = baseRecord;
-      errorReporter.captureError(error);
-    }
-    detailFields.value = detailRecord.value?.changeDetail?.fields || [];
+    const seq = ++sequence;
+    const session = captureSession();
+    const id = record.id as Id;
     detailVisible.value = true;
+    detailRecord.value = undefined;
+    displayedRows.value = [];
+    detailFields.value = [];
+    loading.value = true;
+    try {
+      const response = await dataChangeLogApi.queryDetail(id);
+      if (seq !== sequence || !isCurrentSession(session) || !useUserStore().hasPermission('support:dataChangeLog:detail')) return;
+      const value = response.data as DataChangeLogRecord;
+      if (!value || (value.id != null && value.id !== id)) {
+        close();
+        return;
+      }
+      detailRecord.value = value;
+      detailFields.value = value.changeDetail?.fields || [];
+    } catch (error) {
+      if (seq !== sequence) return;
+      close();
+      errorReporter.captureError(error);
+    } finally {
+      if (seq === sequence) loading.value = false;
+    }
   }
-  defineExpose({ showModal });
+  defineExpose({ showModal, detailVisible, close });
+  const displayedRows = ref<DataChangeFieldItem[]>([]);
+  const list = useRecordList(() => displayedRows.value, { key: (row) => row.field });
+  function fieldValue(row: DataChangeFieldItem, field: string) {
+    if (field === 'label') return row.label || row.field;
+    return formatFieldValue(row[field as keyof DataChangeFieldItem], row.field);
+  }
 </script>

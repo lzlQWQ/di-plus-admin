@@ -1,32 +1,25 @@
 <!--  * 代码生成 预览代码  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-drawer
-    title="代码预览"
-    :open="visibleFlag"
-    :width="1200"
-    :footerStyle="{ textAlign: 'right' }"
-    :bodyStyle="{ padding: '8px 24px' }"
-    @close="onClose"
-    :maskClosable="false"
-    :destroyOnClose="true"
-  >
+  <RecordPanel title="代码预览" :open="visibleFlag" @close="onClose" :dirty="false">
     <template v-if="configLoaded">
       <a-row justify="space-between" class="margin-bottom10">
         <a-radio-group v-model:value="languageType" button-style="solid" @change="onChangeLanguageType">
           <a-radio-button v-if="frontLanguage === JS_FRONT_LANGUAGE" :value="JS_FRONT_LANGUAGE">JavaScript代码</a-radio-button>
-          <a-radio-button v-else :value="TS_FRONT_LANGUAGE">TypeScript代码</a-radio-button> <a-radio-button :value="LANGUAGE_LIST[2]">Java代码</a-radio-button>
+          <a-radio-button v-else :value="TS_FRONT_LANGUAGE">TypeScript代码</a-radio-button>
+          <a-radio-button :value="LANGUAGE_LIST[2]">Java代码</a-radio-button>
           <a-radio-button :value="LANGUAGE_LIST[3]">SQL代码</a-radio-button>
         </a-radio-group>
-        <a-button v-privilege="'support:codeGenerator:manage'" type="link" @click="download" danger size="small"><strong>下载代码</strong></a-button>
+        <a-button v-privilege="'support:codeGenerator:manage'" type="primary" @click="download"><strong>下载代码</strong></a-button>
       </a-row>
       <a-tabs v-model:activeKey="fileKey" size="small" @change="onChangeTab"> <a-tab-pane v-for="item in tabList" :key="item" :tab="item" /> </a-tabs>
       <div>
         <pre><code :class="codeClass">{{resultCode}}</code></pre>
       </div>
     </template>
-  </a-drawer>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, nextTick, ref } from 'vue';
   import { codeGeneratorApi } from '/@/api/support/code-generator-api';
