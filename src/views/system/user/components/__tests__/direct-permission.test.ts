@@ -249,6 +249,7 @@ function mountModal() {
     'a-tag',
     'a-space',
     'a-empty',
+    'a-input',
   ]) {
     app.component(name, container(name));
   }
@@ -285,6 +286,7 @@ describe('用户管理父页与个人授权弹窗', () => {
       'a-tag',
       'a-space',
       'a-empty',
+      'a-input',
     ]) {
       app.component(name, container(name));
     }

@@ -7,50 +7,172 @@
 <template>
   <div class="field-selection">
     <template v-if="props.groups.length">
-      <div v-for="group in props.groups" :key="group.resourceCode" class="field-group">
-        <div class="field-group-title">{{ group.resourceName }}</div>
-        <RecordTable
-          :data-source="group.fields"
-          :columns="columns"
-          :pagination="false"
-          size="small"
-          row-key="fieldCode"
-          bordered
-          :local-value="(field, key) => fieldValue(group.resourceCode, field, key)"
-        >
-          <template #bodyCell="{ column, record: field }">
-            <template v-if="column.dataIndex === 'fieldName'">
-              <span>{{ field.fieldName }}</span>
-              <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue">已修改</a-tag>
-              <a-tag v-if="!field.editable" class="readonly-tag">仅查看</a-tag>
-            </template>
-            <template v-else-if="column.dataIndex === 'canView'">
-              <a-checkbox
-                :checked="getFieldState(group.resourceCode, field.fieldCode).canView"
-                :disabled="props.readonly"
-                :data-resource="group.resourceCode"
-                :data-field="field.fieldCode"
-                data-action="view"
-                @change="onViewChange(group.resourceCode, field.fieldCode, $event)"
-              >
-                查看
-              </a-checkbox>
-            </template>
-            <template v-else-if="column.dataIndex === 'canEdit'">
-              <a-checkbox
-                :checked="getFieldState(group.resourceCode, field.fieldCode).canEdit"
-                :disabled="props.readonly || !field.editable"
-                :data-resource="group.resourceCode"
-                :data-field="field.fieldCode"
-                data-action="edit"
-                @change="onEditChange(group.resourceCode, field.fieldCode, $event)"
-              >
-                修改
-              </a-checkbox>
-            </template>
+      <div class="field-toolbar">
+        <div class="field-toolbar-left">
+          <a-input
+            v-model:value="keyword"
+            allow-clear
+            placeholder="搜索模块名或字段名"
+            class="field-search-input"
+          />
+          <div class="field-filter-group" role="group" aria-label="字段状态筛选">
+            <button
+              v-for="option in filterOptions"
+              :key="option.value"
+              type="button"
+              class="field-filter-btn"
+              :class="{ 'is-active': statusFilter === option.value }"
+              :data-filter="option.value"
+              @click="statusFilter = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+        <div class="field-toolbar-right">
+          <template v-if="!props.readonly">
+            <button
+              type="button"
+              class="field-action-btn"
+              data-batch-action="all-edit"
+              :disabled="visibleFieldTargets.length === 0"
+              @click="applyGlobalEdit"
+            >
+              全部可改
+            </button>
+            <button
+              type="button"
+              class="field-action-btn"
+              data-batch-action="all-view"
+              :disabled="visibleFieldTargets.length === 0"
+              @click="applyGlobalViewOnly"
+            >
+              全部仅看
+            </button>
+            <button
+              type="button"
+              class="field-action-btn"
+              data-batch-action="clear-all"
+              :disabled="visibleFieldTargets.length === 0"
+              @click="applyGlobalClear"
+            >
+              清空全部
+            </button>
           </template>
-        </RecordTable>
+          <button
+            v-if="props.groups.length > 1"
+            type="button"
+            class="field-action-btn"
+            data-batch-action="toggle-collapse-all"
+            :disabled="isFiltering"
+            @click="toggleCollapseAll"
+          >
+            {{ allCollapsed ? '全部展开' : '全部收起' }}
+          </button>
+        </div>
       </div>
+
+      <template v-if="visibleGroups.length">
+        <div v-for="group in visibleGroups" :key="group.resourceCode" class="field-group" :data-resource-group="group.resourceCode">
+          <div class="field-group-header">
+            <button
+              type="button"
+              class="field-group-toggle"
+              :data-group-toggle="group.resourceCode"
+              @click="toggleGroupCollapse(group.resourceCode)"
+            >
+              <span class="field-group-arrow">{{ group.collapsed ? '▸' : '▾' }}</span>
+              <span class="field-group-title">{{ group.resourceName }}</span>
+              <span class="field-group-stats">
+                查看 {{ group.viewCount }}/{{ group.totalCount }} · 修改 {{ group.editCount }}/{{ group.editableFields.length }}
+              </span>
+              <a-tag v-if="group.changedCount > 0" color="blue" class="field-group-changed-tag">改动 {{ group.changedCount }}</a-tag>
+            </button>
+            <div v-if="!props.readonly" class="field-group-actions">
+              <a-checkbox
+                :checked="group.allViewChecked"
+                :indeterminate="group.viewIndeterminate"
+                :data-resource="group.resourceCode"
+                data-group-action="view"
+                @change="onGroupViewChange(group, $event)"
+              >
+                全选查看
+              </a-checkbox>
+              <a-checkbox
+                :checked="group.allEditChecked"
+                :indeterminate="group.editIndeterminate"
+                :disabled="group.editableFields.length === 0"
+                :data-resource="group.resourceCode"
+                data-group-action="edit"
+                @change="onGroupEditChange(group, $event)"
+              >
+                全选修改
+              </a-checkbox>
+              <button
+                type="button"
+                class="field-action-btn"
+                :data-resource="group.resourceCode"
+                data-group-quick="view-only"
+                @click="applyGroupViewOnly(group)"
+              >
+                全部仅看
+              </button>
+              <button
+                type="button"
+                class="field-action-btn"
+                :data-resource="group.resourceCode"
+                data-group-quick="clear"
+                @click="applyGroupClear(group)"
+              >
+                清空
+              </button>
+            </div>
+          </div>
+          <RecordTable
+            v-if="!group.collapsed"
+            :data-source="group.fields"
+            :columns="columns"
+            :pagination="false"
+            size="small"
+            row-key="fieldCode"
+            bordered
+            :local-value="(field, key) => fieldValue(group.resourceCode, field, key)"
+          >
+            <template #bodyCell="{ column, record: field }">
+              <template v-if="column.dataIndex === 'fieldName'">
+                <span>{{ field.fieldName }}</span>
+                <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue">已修改</a-tag>
+                <a-tag v-if="!field.editable" class="readonly-tag">仅查看</a-tag>
+              </template>
+              <template v-else-if="column.dataIndex === 'canView'">
+                <a-checkbox
+                  :checked="getFieldState(group.resourceCode, field.fieldCode).canView"
+                  :disabled="props.readonly"
+                  :data-resource="group.resourceCode"
+                  :data-field="field.fieldCode"
+                  data-action="view"
+                  @change="onViewChange(group.resourceCode, field.fieldCode, $event)"
+                >
+                  查看
+                </a-checkbox>
+              </template>
+              <template v-else-if="column.dataIndex === 'canEdit'">
+                <a-checkbox
+                  :checked="getFieldState(group.resourceCode, field.fieldCode).canEdit"
+                  :disabled="props.readonly || !field.editable"
+                  :data-resource="group.resourceCode"
+                  :data-field="field.fieldCode"
+                  data-action="edit"
+                  @change="onEditChange(group.resourceCode, field.fieldCode, $event)"
+                >
+                  修改
+                </a-checkbox>
+              </template>
+            </template>
+          </RecordTable>
+        </div>
+      </template>
+      <a-empty v-else description="暂无匹配的字段" />
     </template>
     <a-empty v-else description="暂无可配置的字段权限" />
   </div>
@@ -62,6 +184,31 @@
   import type { FieldPermission } from '/@/types/user';
 
   defineOptions({ name: 'FieldSelection' });
+
+  type StatusFilter = 'all' | 'changed' | 'unauthorized' | 'viewOnly';
+
+  interface VisibleFieldGroup {
+    resourceCode: string;
+    resourceName: string;
+    fields: FieldPermissionCatalogItem[];
+    editableFields: FieldPermissionCatalogItem[];
+    totalCount: number;
+    viewCount: number;
+    editCount: number;
+    changedCount: number;
+    allViewChecked: boolean;
+    viewIndeterminate: boolean;
+    allEditChecked: boolean;
+    editIndeterminate: boolean;
+    collapsed: boolean;
+  }
+
+  const filterOptions: { value: StatusFilter; label: string }[] = [
+    { value: 'all', label: '全部' },
+    { value: 'changed', label: '已修改' },
+    { value: 'unauthorized', label: '未授权' },
+    { value: 'viewOnly', label: '仅查看' },
+  ];
 
   const props = withDefaults(
     defineProps<{
@@ -87,6 +234,10 @@
     { title: '查看权限', dataIndex: 'canView', width: 136 },
     { title: '修改权限', dataIndex: 'canEdit', width: 136 },
   ];
+
+  const keyword = ref('');
+  const statusFilter = ref<StatusFilter>('all');
+  const collapsedGroups = ref<Set<string>>(new Set());
 
   function fieldValue(resourceCode: string, field: FieldPermissionCatalogItem, key: string) {
     const state = getFieldState(resourceCode, field.fieldCode);
@@ -128,6 +279,95 @@
     return fieldStateMap.value.get(`${resourceCode}\0${fieldCode}`) ?? { canView: false, canEdit: false };
   }
 
+  const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase());
+  const isFiltering = computed(() => trimmedKeyword.value.length > 0 || statusFilter.value !== 'all');
+
+  function matchesStatus(resourceCode: string, fieldCode: string): boolean {
+    if (statusFilter.value === 'all') return true;
+    const key = `${resourceCode}\0${fieldCode}`;
+    if (statusFilter.value === 'changed') return changed.value.has(key);
+    const state = getFieldState(resourceCode, fieldCode);
+    if (statusFilter.value === 'unauthorized') return !state.canView && !state.canEdit;
+    return state.canView && !state.canEdit;
+  }
+
+  const visibleGroups = computed<VisibleFieldGroup[]>(() => {
+    const kw = trimmedKeyword.value;
+    const result: VisibleFieldGroup[] = [];
+    for (const group of props.groups) {
+      const groupMatched = kw.length > 0 && group.resourceName.toLowerCase().includes(kw);
+      const fields = group.fields.filter((field) => {
+        if (kw.length > 0 && !groupMatched) {
+          const hitName = field.fieldName.toLowerCase().includes(kw);
+          const hitCode = field.fieldCode.toLowerCase().includes(kw);
+          if (!hitName && !hitCode) return false;
+        }
+        return matchesStatus(group.resourceCode, field.fieldCode);
+      });
+      if (fields.length === 0) continue;
+
+      const editableFields = fields.filter((field) => field.editable);
+      let viewCount = 0;
+      let editCount = 0;
+      let changedCount = 0;
+      for (const field of fields) {
+        const state = getFieldState(group.resourceCode, field.fieldCode);
+        if (state.canView) viewCount += 1;
+        if (field.editable && state.canEdit) editCount += 1;
+        if (changed.value.has(`${group.resourceCode}\0${field.fieldCode}`)) changedCount += 1;
+      }
+
+      const totalCount = fields.length;
+      const editableCount = editableFields.length;
+      result.push({
+        resourceCode: group.resourceCode,
+        resourceName: group.resourceName,
+        fields,
+        editableFields,
+        totalCount,
+        viewCount,
+        editCount,
+        changedCount,
+        allViewChecked: totalCount > 0 && viewCount === totalCount,
+        viewIndeterminate: viewCount > 0 && viewCount < totalCount,
+        allEditChecked: editableCount > 0 && editCount === editableCount,
+        editIndeterminate: editCount > 0 && editCount < editableCount,
+        collapsed: !isFiltering.value && collapsedGroups.value.has(group.resourceCode),
+      });
+    }
+    return result;
+  });
+
+  const visibleFieldTargets = computed(() =>
+    visibleGroups.value.flatMap((group) =>
+      group.fields.map((field) => ({ resourceCode: group.resourceCode, field }))
+    )
+  );
+
+  const allCollapsed = computed(
+    () => props.groups.length > 0 && props.groups.every((group) => collapsedGroups.value.has(group.resourceCode))
+  );
+
+  function toggleGroupCollapse(resourceCode: string) {
+    if (isFiltering.value) return;
+    const next = new Set(collapsedGroups.value);
+    if (next.has(resourceCode)) {
+      next.delete(resourceCode);
+    } else {
+      next.add(resourceCode);
+    }
+    collapsedGroups.value = next;
+  }
+
+  function toggleCollapseAll() {
+    if (isFiltering.value) return;
+    if (allCollapsed.value) {
+      collapsedGroups.value = new Set();
+    } else {
+      collapsedGroups.value = new Set(props.groups.map((group) => group.resourceCode));
+    }
+  }
+
   function resolveChecked(event: unknown, fallback: boolean): boolean {
     if (typeof event === 'boolean') return event;
     const target = (event as { target?: { checked?: boolean } } | null | undefined)?.target;
@@ -145,6 +385,102 @@
     const current = getFieldState(resourceCode, fieldCode);
     const checked = resolveChecked(event, current.canEdit);
     changeField(resourceCode, fieldCode, checked ? true : current.canView, checked);
+  }
+
+  /**
+   * 批量更新目标字段并合并为单次 update:modelValue 派发。
+   */
+  function applyBatchUpdate(
+    targets: { resourceCode: string; field: FieldPermissionCatalogItem }[],
+    updater: (prev: FieldActionState, field: FieldPermissionCatalogItem) => FieldActionState
+  ) {
+    if (props.readonly || targets.length === 0) return;
+
+    const nextMap = new Map<string, FieldPermission>();
+    for (const item of localValue.value) {
+      const canEdit = Boolean(item.canEdit);
+      const canView = Boolean(item.canView) || canEdit;
+      if (canView) {
+        nextMap.set(`${item.resourceCode}\0${item.fieldCode}`, {
+          resourceCode: item.resourceCode,
+          fieldCode: item.fieldCode,
+          canView,
+          canEdit,
+        });
+      }
+    }
+
+    for (const { resourceCode, field } of targets) {
+      const key = `${resourceCode}\0${field.fieldCode}`;
+      const prev = nextMap.get(key) ?? { canView: false, canEdit: false };
+      const rawNext = updater({ canView: prev.canView, canEdit: prev.canEdit }, field);
+      let nextEdit = field.editable ? Boolean(rawNext.canEdit) : false;
+      let nextView = Boolean(rawNext.canView);
+      if (nextEdit) {
+        nextView = true;
+      }
+      if (!nextView) {
+        nextEdit = false;
+      }
+      if (nextView) {
+        nextMap.set(key, {
+          resourceCode,
+          fieldCode: field.fieldCode,
+          canView: true,
+          canEdit: nextEdit,
+        });
+      } else {
+        nextMap.delete(key);
+      }
+    }
+
+    const nextList = [...nextMap.values()];
+    localValue.value = nextList;
+    emit('update:modelValue', nextList);
+  }
+
+  function onGroupViewChange(group: VisibleFieldGroup, event: unknown) {
+    const checked = resolveChecked(event, group.allViewChecked);
+    const targets = group.fields.map((field) => ({ resourceCode: group.resourceCode, field }));
+    applyBatchUpdate(targets, (prev) => ({
+      canView: checked,
+      canEdit: checked ? prev.canEdit : false,
+    }));
+  }
+
+  function onGroupEditChange(group: VisibleFieldGroup, event: unknown) {
+    if (group.editableFields.length === 0) return;
+    const checked = resolveChecked(event, group.allEditChecked);
+    const targets = group.editableFields.map((field) => ({ resourceCode: group.resourceCode, field }));
+    applyBatchUpdate(targets, (prev) => ({
+      canView: checked ? true : prev.canView,
+      canEdit: checked,
+    }));
+  }
+
+  function applyGroupViewOnly(group: VisibleFieldGroup) {
+    const targets = group.fields.map((field) => ({ resourceCode: group.resourceCode, field }));
+    applyBatchUpdate(targets, () => ({ canView: true, canEdit: false }));
+  }
+
+  function applyGroupClear(group: VisibleFieldGroup) {
+    const targets = group.fields.map((field) => ({ resourceCode: group.resourceCode, field }));
+    applyBatchUpdate(targets, () => ({ canView: false, canEdit: false }));
+  }
+
+  function applyGlobalEdit() {
+    applyBatchUpdate(visibleFieldTargets.value, (_prev, field) => ({
+      canView: true,
+      canEdit: field.editable,
+    }));
+  }
+
+  function applyGlobalViewOnly() {
+    applyBatchUpdate(visibleFieldTargets.value, () => ({ canView: true, canEdit: false }));
+  }
+
+  function applyGlobalClear() {
+    applyBatchUpdate(visibleFieldTargets.value, () => ({ canView: false, canEdit: false }));
   }
 
   /**
@@ -185,12 +521,119 @@
   defineExpose({ changeField });
 </script>
 <style scoped lang="less">
+  .field-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+  }
+  .field-toolbar-left,
+  .field-toolbar-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .field-search-input {
+    width: 220px;
+  }
+  .field-filter-group {
+    display: inline-flex;
+    border: 1px solid #d9d9d9;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .field-filter-btn {
+    border: 0;
+    border-right: 1px solid #d9d9d9;
+    background: #fff;
+    color: rgba(0, 0, 0, 0.88);
+    padding: 4px 10px;
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+    transition: all 0.2s;
+    &:last-child {
+      border-right: 0;
+    }
+    &:hover {
+      color: #1677ff;
+    }
+    &.is-active {
+      background: #e6f4ff;
+      color: #1677ff;
+      font-weight: 500;
+    }
+  }
+  .field-action-btn {
+    border: 1px solid #d9d9d9;
+    border-radius: 6px;
+    background: #fff;
+    color: rgba(0, 0, 0, 0.88);
+    padding: 3px 10px;
+    font-size: 12px;
+    line-height: 20px;
+    cursor: pointer;
+    transition: all 0.2s;
+    &:hover:not(:disabled) {
+      border-color: #1677ff;
+      color: #1677ff;
+    }
+    &:disabled {
+      cursor: not-allowed;
+      color: rgba(0, 0, 0, 0.25);
+      background: rgba(0, 0, 0, 0.04);
+    }
+  }
   .field-group {
     margin-bottom: 16px;
   }
+  .field-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    background: #fafafa;
+    border: 1px solid #f0f0f0;
+    border-radius: 6px;
+  }
+  .field-group-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    cursor: pointer;
+    color: rgba(0, 0, 0, 0.88);
+    text-align: left;
+  }
+  .field-group-arrow {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.45);
+    width: 12px;
+    text-align: center;
+  }
   .field-group-title {
     font-weight: 600;
-    margin-bottom: 8px;
+  }
+  .field-group-stats {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.55);
+  }
+  .field-group-changed-tag {
+    margin-inline-end: 0;
+  }
+  .field-group-actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .readonly-tag {
     margin-left: 8px;

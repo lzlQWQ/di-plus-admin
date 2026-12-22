@@ -22,6 +22,10 @@
     'roleName',
     computed(() => roleList.value?.roleName || '')
   );
+  provide(
+    'roles',
+    computed(() => roleList.value?.roles || [])
+  );
 </script>
 <style scoped lang="less">
   .roles {

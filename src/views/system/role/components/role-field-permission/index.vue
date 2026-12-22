@@ -9,7 +9,16 @@
     <div class="field-header">
       <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
       <a-space v-if="selectRoleId && canRead">
+        <a-tag v-if="hasChanges" color="blue">待保存 {{ pendingChanges.length }} 项</a-tag>
         <a-button :loading="loading" :disabled="saving" @click="reloadRoleFields">刷新</a-button>
+        <a-button
+          v-if="canEdit"
+          :disabled="loading || !loaded || loadFailed || conflictBlocked || saving"
+          @click="openCopyModal"
+        >
+          从角色复制
+        </a-button>
+        <a-button v-if="canEdit" :disabled="!hasChanges || saving" @click="discard">撤销改动</a-button>
         <a-button
           v-if="canEdit"
           v-privilege="'system:role:field:update'"
@@ -38,6 +47,7 @@
         :readonly="!canEdit || !loaded || loadFailed || conflictBlocked || saving"
       />
     </a-spin>
+    <CopyRoleFieldModal ref="copyModalRef" @apply="handleCopyApply" />
   </div>
 </template>
 <script setup lang="ts">
@@ -57,6 +67,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import type { FieldPermission } from '/@/types/user';
+  import CopyRoleFieldModal, { type CopyRoleFieldMode } from './copy-role-field-modal.vue';
   import FieldSelection from './field-selection.vue';
 
   const userStore = useUserStore();
@@ -70,6 +81,7 @@
   const conflictBlocked = ref(false);
   const loading = ref(false);
   const saving = ref(false);
+  const copyModalRef = ref<InstanceType<typeof CopyRoleFieldModal>>();
   let fieldRequestSeq = 0;
 
   const canRead = computed(() => userStore.hasPermission('system:role:query') || userStore.hasPermission('system:role:field:update'));
@@ -129,6 +141,7 @@
   watch(
     () => selectRoleId.value,
     (roleId) => {
+      copyModalRef.value?.closeModal();
       if (roleId) {
         void loadRoleFields(roleId);
       } else {
@@ -235,6 +248,86 @@
     } finally {
       saving.value = false;
     }
+  }
+
+  function openCopyModal() {
+    if (!canEdit.value || !selectRoleId.value || loading.value || !loaded.value || loadFailed.value || conflictBlocked.value || saving.value) {
+      return;
+    }
+    copyModalRef.value?.showModal(selectRoleId.value);
+  }
+
+  function handleCopyApply(payload: { targetRoleId: Id; fields: FieldPermission[]; mode: CopyRoleFieldMode }) {
+    if (
+      !canEdit.value ||
+      !loaded.value ||
+      loadFailed.value ||
+      conflictBlocked.value ||
+      saving.value ||
+      selectRoleId.value !== payload.targetRoleId
+    ) {
+      return;
+    }
+
+    const catalogMap = new Map<string, boolean>();
+    for (const group of fieldGroups.value) {
+      for (const field of group.fields) {
+        catalogMap.set(`${group.resourceCode}\0${field.fieldCode}`, field.editable);
+      }
+    }
+
+    const sanitizedSource: FieldPermission[] = [];
+    for (const item of payload.fields) {
+      const key = `${item.resourceCode}\0${item.fieldCode}`;
+      const editable = catalogMap.get(key);
+      if (editable === undefined) continue;
+      const canEditField = editable && Boolean(item.canEdit);
+      const canViewField = Boolean(item.canView) || canEditField;
+      if (canViewField) {
+        sanitizedSource.push({
+          resourceCode: item.resourceCode,
+          fieldCode: item.fieldCode,
+          canView: true,
+          canEdit: canEditField,
+        });
+      }
+    }
+
+    if (payload.mode === 'overwrite') {
+      currentFields.value = normalizeFieldPermissions(sanitizedSource);
+      message.success('已覆盖当前字段权限草稿，请核对后保存');
+      return;
+    }
+
+    const mergedMap = new Map<string, FieldPermission>();
+    for (const item of currentFields.value) {
+      const key = `${item.resourceCode}\0${item.fieldCode}`;
+      const editable = catalogMap.get(key);
+      if (editable === undefined) continue;
+      const canEditField = editable && Boolean(item.canEdit);
+      const canViewField = Boolean(item.canView) || canEditField;
+      if (canViewField) {
+        mergedMap.set(key, {
+          resourceCode: item.resourceCode,
+          fieldCode: item.fieldCode,
+          canView: true,
+          canEdit: canEditField,
+        });
+      }
+    }
+    for (const item of sanitizedSource) {
+      const key = `${item.resourceCode}\0${item.fieldCode}`;
+      const prev = mergedMap.get(key);
+      mergedMap.set(key, {
+        resourceCode: item.resourceCode,
+        fieldCode: item.fieldCode,
+        canView: true,
+        canEdit: Boolean(prev?.canEdit) || item.canEdit,
+      });
+    }
+
+    currentFields.value = normalizeFieldPermissions([...mergedMap.values()]);
+    message.success('已追加合并字段权限草稿，请核对后保存');
   }
 
   function discard() {

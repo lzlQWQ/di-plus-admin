@@ -24,6 +24,7 @@ import type { FieldPermission } from '/@/types/user';
 import RoleList from '../../role-list/index.vue';
 import RoleSetting from '../../role-setting/index.vue';
 import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+import CopyRoleFieldModal from '../copy-role-field-modal.vue';
 import FieldSelection from '../field-selection.vue';
 import RoleFieldPermission from '../index.vue';
 
@@ -149,6 +150,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
 ensureClientRender(RoleList as Record<string, any>, '../../role-list/index.vue');
 ensureClientRender(RoleSetting as Record<string, any>, '../../role-setting/index.vue');
 ensureClientRender(RecordPreview as Record<string, any>, '../../../../../../components/framework/record-list/record-preview.vue');
+ensureClientRender(CopyRoleFieldModal as Record<string, any>, '../copy-role-field-modal.vue');
 ensureClientRender(FieldSelection as Record<string, any>, '../field-selection.vue');
 ensureClientRender(RoleFieldPermission as Record<string, any>, '../index.vue');
 
@@ -160,8 +162,16 @@ afterEach(() => {
   userState.permissions = new Set(['system:role:query', 'system:role:field:update']);
 });
 
-function mountFieldSelection(initial: FieldPermission[] = [], readonly = false) {
+function mountFieldSelection(
+  initial: FieldPermission[] = [],
+  readonly = false,
+  options: {
+    groups?: FieldPermissionCatalogGroup[];
+    changedFields?: { resourceCode: string; fieldCode: string }[];
+  } = {}
+) {
   const model = ref<FieldPermission[]>([...initial]);
+  const emitSpy = vi.fn();
   const selectionRef = ref<InstanceType<typeof FieldSelection>>();
   const root = node('root');
   const app = renderer.createApp(
@@ -170,10 +180,12 @@ function mountFieldSelection(initial: FieldPermission[] = [], readonly = false) 
         return () =>
           h(FieldSelection, {
             ref: selectionRef,
-            groups: catalogGroups,
+            groups: options.groups ?? catalogGroups,
             modelValue: model.value,
+            changedFields: options.changedFields,
             readonly,
             'onUpdate:modelValue': (val: FieldPermission[]) => {
+              emitSpy(val);
               model.value = val;
             },
           });
@@ -181,7 +193,7 @@ function mountFieldSelection(initial: FieldPermission[] = [], readonly = false) 
     })
   );
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-checkbox', 'a-tag', 'a-empty']) {
+  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -190,6 +202,7 @@ function mountFieldSelection(initial: FieldPermission[] = [], readonly = false) 
   return {
     root,
     model,
+    emitSpy,
     selectionRef,
     findBox: (fieldCode: string, action: 'view' | 'edit') =>
       all(root).find(
@@ -198,16 +211,42 @@ function mountFieldSelection(initial: FieldPermission[] = [], readonly = false) 
           item.props['data-field'] === fieldCode &&
           item.props['data-action'] === action
       ),
+    findGroupBox: (resourceCode: string, action: 'view' | 'edit') =>
+      all(root).find(
+        (item) =>
+          item.type === 'a-checkbox' &&
+          item.props['data-resource'] === resourceCode &&
+          item.props['data-group-action'] === action
+      ),
   };
 }
 
-async function mountRoleFieldPage(roleIdRef = ref<Id | null>('10')) {
+async function mountRoleFieldPage(
+  roleIdRef = ref<Id | null>('10'),
+  rolesRef = ref<{ id: Id; roleName: string; roleCode?: string }[]>([])
+) {
   const root = node('root');
   const app = renderer.createApp(RoleFieldPermission);
   app.provide(ssrContextKey, { modules: new Set() });
   app.provide('selectRoleId', roleIdRef);
+  app.provide('roles', rolesRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-checkbox', 'a-tag', 'a-empty']) {
+  for (const name of [
+    'a-space',
+    'a-button',
+    'a-alert',
+    'a-spin',
+    'a-checkbox',
+    'a-tag',
+    'a-empty',
+    'a-input',
+    'a-modal',
+    'a-form',
+    'a-form-item',
+    'a-select',
+    'a-radio-group',
+    'a-radio',
+  ]) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -217,6 +256,7 @@ async function mountRoleFieldPage(roleIdRef = ref<Id | null>('10')) {
   return {
     root,
     roleIdRef,
+    rolesRef,
     toggle: async (fieldCode: string, action: 'view' | 'edit', checked: boolean) => {
       const box = all(root).find(
         (item) =>
@@ -278,6 +318,224 @@ describe('字段权限选择控件 FieldSelection', () => {
       { resourceCode: 'systemUser', fieldCode: 'createTime', canView: true, canEdit: false },
     ]);
   });
+
+  it('模块级全选查看/全选修改支持半选、跳过只读字段、撤查看同步撤修改并单次 emit', async () => {
+    const multiGroups: FieldPermissionCatalogGroup[] = [
+      ...catalogGroups,
+      {
+        resourceCode: 'auditLog',
+        resourceName: '审计日志',
+        fields: [{ fieldCode: 'ip', fieldName: '来源IP', editable: false }],
+      },
+    ];
+    const view = mountFieldSelection(
+      [{ resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: true }],
+      false,
+      { groups: multiGroups }
+    );
+
+    // 初始半选状态
+    expect(view.findGroupBox('systemUser', 'view')?.props.checked).toBe(false);
+    expect(view.findGroupBox('systemUser', 'view')?.props.indeterminate).toBe(true);
+    expect(view.findGroupBox('systemUser', 'edit')?.props.checked).toBe(false);
+    expect(view.findGroupBox('systemUser', 'edit')?.props.indeterminate).toBe(true);
+    // 无可编辑字段的分组，全选修改应禁用
+    expect(view.findGroupBox('auditLog', 'edit')?.props.disabled).toBe(true);
+
+    // 勾选组级全选修改 -> 仅作用于可编辑字段 phone/remark，跳过只读 createTime，且单次 emit
+    view.emitSpy.mockClear();
+    view.findGroupBox('systemUser', 'edit')!.props.onChange({ target: { checked: true } });
+    await settle();
+    expect(view.emitSpy).toHaveBeenCalledTimes(1);
+    expect(view.model.value).toEqual(
+      expect.arrayContaining([
+        { resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: true },
+        { resourceCode: 'systemUser', fieldCode: 'remark', canView: true, canEdit: true },
+      ])
+    );
+    expect(view.model.value.find((item) => item.fieldCode === 'createTime')).toBeUndefined();
+    expect(view.findGroupBox('systemUser', 'edit')?.props.checked).toBe(true);
+    expect(view.findGroupBox('systemUser', 'edit')?.props.indeterminate).toBe(false);
+
+    // 勾选组级全选查看 -> 补齐只读字段 createTime 查看权，保留 phone/remark 修改权
+    view.emitSpy.mockClear();
+    view.findGroupBox('systemUser', 'view')!.props.onChange({ target: { checked: true } });
+    await settle();
+    expect(view.emitSpy).toHaveBeenCalledTimes(1);
+    expect(view.model.value).toEqual(
+      expect.arrayContaining([
+        { resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: true },
+        { resourceCode: 'systemUser', fieldCode: 'remark', canView: true, canEdit: true },
+        { resourceCode: 'systemUser', fieldCode: 'createTime', canView: true, canEdit: false },
+      ])
+    );
+    expect(view.findGroupBox('systemUser', 'view')?.props.checked).toBe(true);
+
+    // 取消组级全选查看 -> 同步撤销修改权
+    view.emitSpy.mockClear();
+    view.findGroupBox('systemUser', 'view')!.props.onChange({ target: { checked: false } });
+    await settle();
+    expect(view.emitSpy).toHaveBeenCalledTimes(1);
+    expect(view.model.value).toEqual([]);
+  });
+
+  it('模块级全部仅看/清空与折叠展开正常工作', async () => {
+    const multiGroups: FieldPermissionCatalogGroup[] = [
+      ...catalogGroups,
+      {
+        resourceCode: 'orderInfo',
+        resourceName: '订单管理',
+        fields: [{ fieldCode: 'amount', fieldName: '金额', editable: true }],
+      },
+    ];
+    const view = mountFieldSelection(
+      [
+        { resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: true },
+        { resourceCode: 'orderInfo', fieldCode: 'amount', canView: true, canEdit: true },
+      ],
+      false,
+      { groups: multiGroups }
+    );
+
+    // 模块级全部仅看仅修改该模块
+    const groupViewOnlyBtn = all(view.root).find(
+      (item) => item.props['data-resource'] === 'systemUser' && item.props['data-group-quick'] === 'view-only'
+    )!;
+    groupViewOnlyBtn.props.onClick();
+    await settle();
+    expect(view.model.value).toEqual(
+      expect.arrayContaining([
+        { resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: false },
+        { resourceCode: 'systemUser', fieldCode: 'remark', canView: true, canEdit: false },
+        { resourceCode: 'systemUser', fieldCode: 'createTime', canView: true, canEdit: false },
+        { resourceCode: 'orderInfo', fieldCode: 'amount', canView: true, canEdit: true },
+      ])
+    );
+
+    // 模块级清空仅清空该模块
+    const groupClearBtn = all(view.root).find(
+      (item) => item.props['data-resource'] === 'systemUser' && item.props['data-group-quick'] === 'clear'
+    )!;
+    groupClearBtn.props.onClick();
+    await settle();
+    expect(view.model.value).toEqual([{ resourceCode: 'orderInfo', fieldCode: 'amount', canView: true, canEdit: true }]);
+
+    // 折叠单个模块
+    const toggleBtn = all(view.root).find((item) => item.props['data-group-toggle'] === 'systemUser')!;
+    toggleBtn.props.onClick();
+    await settle();
+    expect(view.findBox('phone', 'view')).toBeUndefined();
+    expect(view.findBox('amount', 'view')).toBeDefined();
+
+    // 全部收起 / 全部展开
+    const collapseAllBtn = all(view.root).find((item) => item.props['data-batch-action'] === 'toggle-collapse-all')!;
+    collapseAllBtn.props.onClick();
+    await settle();
+    expect(view.findBox('amount', 'view')).toBeUndefined();
+    expect(content(collapseAllBtn).trim()).toBe('全部展开');
+
+    collapseAllBtn.props.onClick();
+    await settle();
+    expect(view.findBox('phone', 'view')).toBeDefined();
+    expect(view.findBox('amount', 'view')).toBeDefined();
+  });
+
+  it('搜索与状态筛选正确过滤，筛选态批量操作仅作用于可见字段', async () => {
+    const view = mountFieldSelection(
+      [{ resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: false }],
+      false,
+      { changedFields: [{ resourceCode: 'systemUser', fieldCode: 'phone' }] }
+    );
+
+    // 先手动折叠分组，搜索时应自动展开
+    all(view.root)
+      .find((item) => item.props['data-group-toggle'] === 'systemUser')!
+      .props.onClick();
+    await settle();
+    expect(view.findBox('phone', 'view')).toBeUndefined();
+
+    // 按字段编码不区分大小写搜索 REM -> 仅命中 remark，且自动展开
+    const searchInput = all(view.root).find((item) => item.type === 'a-input')!;
+    searchInput.props['onUpdate:value']('REM');
+    await settle();
+    expect(view.findBox('remark', 'view')).toBeDefined();
+    expect(view.findBox('phone', 'view')).toBeUndefined();
+
+    // 筛选态下点全局“全部可改”，只修改可见字段 remark，不修改隐藏的 phone 和 createTime
+    all(view.root)
+      .find((item) => item.props['data-batch-action'] === 'all-edit')!
+      .props.onClick();
+    await settle();
+    expect(view.model.value).toEqual(
+      expect.arrayContaining([
+        { resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: false },
+        { resourceCode: 'systemUser', fieldCode: 'remark', canView: true, canEdit: true },
+      ])
+    );
+    expect(view.model.value.find((item) => item.fieldCode === 'createTime')).toBeUndefined();
+
+    // 无匹配关键词展示空状态
+    searchInput.props['onUpdate:value']('not-exists-xyz');
+    await settle();
+    expect(all(view.root).find((item) => item.type === 'a-empty')?.props.description).toBe('暂无匹配的字段');
+
+    // 清空关键词并切换状态筛选：已修改 / 仅查看 / 未授权
+    searchInput.props['onUpdate:value']('');
+    await settle();
+    all(view.root)
+      .find((item) => item.props['data-filter'] === 'changed')!
+      .props.onClick();
+    await settle();
+    expect(view.findBox('phone', 'view')).toBeDefined();
+    expect(view.findBox('remark', 'view')).toBeUndefined();
+
+    all(view.root)
+      .find((item) => item.props['data-filter'] === 'unauthorized')!
+      .props.onClick();
+    await settle();
+    expect(view.findBox('createTime', 'view')).toBeDefined();
+    expect(view.findBox('phone', 'view')).toBeUndefined();
+
+    all(view.root)
+      .find((item) => item.props['data-filter'] === 'viewOnly')!
+      .props.onClick();
+    await settle();
+    expect(view.findBox('phone', 'view')).toBeDefined();
+    expect(view.findBox('remark', 'view')).toBeUndefined();
+  });
+
+  it('全局批量操作遵循只读字段约束，只读态隐藏全部批量控件', async () => {
+    const view = mountFieldSelection();
+    all(view.root)
+      .find((item) => item.props['data-batch-action'] === 'all-edit')!
+      .props.onClick();
+    await settle();
+    expect(view.model.value).toEqual(
+      expect.arrayContaining([
+        { resourceCode: 'systemUser', fieldCode: 'phone', canView: true, canEdit: true },
+        { resourceCode: 'systemUser', fieldCode: 'remark', canView: true, canEdit: true },
+        { resourceCode: 'systemUser', fieldCode: 'createTime', canView: true, canEdit: false },
+      ])
+    );
+
+    all(view.root)
+      .find((item) => item.props['data-batch-action'] === 'all-view')!
+      .props.onClick();
+    await settle();
+    expect(view.model.value.every((item) => item.canView && !item.canEdit)).toBe(true);
+
+    all(view.root)
+      .find((item) => item.props['data-batch-action'] === 'clear-all')!
+      .props.onClick();
+    await settle();
+    expect(view.model.value).toEqual([]);
+
+    // 只读态不展示全局与组级批量控件
+    const roView = mountFieldSelection([], true);
+    expect(all(roView.root).find((item) => item.props['data-batch-action'] === 'all-edit')).toBeUndefined();
+    expect(roView.findGroupBox('systemUser', 'view')).toBeUndefined();
+    expect(roView.findGroupBox('systemUser', 'edit')).toBeUndefined();
+  });
 });
 
 describe('角色字段权限页与角色设置按权加载', () => {
@@ -301,6 +559,13 @@ describe('角色字段权限页与角色设置按权加载', () => {
       'a-spin',
       'a-checkbox',
       'a-tag',
+      'a-input',
+      'a-modal',
+      'a-form',
+      'a-form-item',
+      'a-select',
+      'a-radio-group',
+      'a-radio',
     ]) {
       app.component(name, container(name));
     }
@@ -438,5 +703,114 @@ describe('角色字段权限页与角色设置按权加载', () => {
     await modalNode!.props.onRefresh();
     await settle();
     expect(listRef.value?.selectRoleId).toBeNull();
+  });
+
+  it('角色字段权限页支持待保存计数、撤销改动及从角色复制（覆盖/合并、仅改草稿、切角丢弃过期响应）', async () => {
+    permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: makeRoleFieldVo('10', true, false) });
+    const rolesRef = ref([
+      { id: '10', roleName: '当前角色', roleCode: 'CUR' },
+      { id: '20', roleName: '模板角色', roleCode: 'TPL' },
+    ]);
+    const roleIdRef = ref<Id | null>('10');
+    const view = await mountRoleFieldPage(roleIdRef, rolesRef);
+
+    // 勾选修改后展示待保存计数，撤销改动可恢复原状
+    await view.toggle('phone', 'edit', true);
+    expect(all(view.root).some((item) => item.type === 'a-tag' && content(item).trim() === '待保存 1 项')).toBe(true);
+    await click(view.root, '撤销改动');
+    expect(all(view.root).some((item) => item.type === 'a-tag' && content(item).includes('待保存'))).toBe(false);
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'edit')?.props.checked
+    ).toBe(false);
+
+    // 打开从角色复制弹窗，底部按钮左对齐取消在前确定在后，不重复查 roleApi.queryAll
+    await click(view.root, '从角色复制');
+    expect(roleApi.queryAll).not.toHaveBeenCalled();
+    const modal = all(view.root).find((item) => item.type === 'a-modal')!;
+    expect(modal.props.open).toBe(true);
+    const footer = all(modal).find((item) => item.props.class === 'modal-footer-left')!;
+    expect(all(footer).filter((item) => item.type === 'a-button').map((b) => content(b).trim())).toEqual(['取消', '确定']);
+
+    // 覆盖模式：源角色只勾了 remark(edit) 和 createTime(view+错误edit)，应用后覆盖 phone 并剥离 createTime 修改权，不直接发保存请求
+    const sourceVo: RoleFieldPermissionVO = {
+      roleId: '20',
+      fieldGroups: [
+        {
+          resourceCode: 'systemUser',
+          resourceName: '用户管理',
+          fields: [
+            { fieldCode: 'phone', fieldName: '手机号', editable: true, canView: false, canEdit: false },
+            { fieldCode: 'remark', fieldName: '备注', editable: true, canView: true, canEdit: true },
+            { fieldCode: 'createTime', fieldName: '创建时间', editable: false, canView: true, canEdit: true },
+          ],
+        },
+      ],
+    };
+    permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: sourceVo });
+    const select = all(modal).find((item) => item.type === 'a-select')!;
+    expect(select.props.options).toEqual([{ value: '20', label: '模板角色（TPL）' }]);
+    select.props['onUpdate:value']('20');
+    await settle();
+    await click(modal, '确定');
+
+    expect(permissionApi.updateRoleFields).not.toHaveBeenCalled();
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'view')?.props.checked
+    ).toBe(false);
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'remark' && item.props['data-action'] === 'edit')?.props.checked
+    ).toBe(true);
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'createTime' && item.props['data-action'] === 'view')?.props.checked
+    ).toBe(true);
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'createTime' && item.props['data-action'] === 'edit')?.props.checked
+    ).toBe(false);
+    expect(all(view.root).some((item) => item.type === 'a-tag' && content(item).trim() === '待保存 3 项')).toBe(true);
+
+    // 撤销后验证追加合并模式：保留当前 phone(view)，并补齐源角色的 remark(edit)
+    await click(view.root, '撤销改动');
+    await click(view.root, '从角色复制');
+    permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: sourceVo });
+    const modal2 = all(view.root).find((item) => item.type === 'a-modal')!;
+    all(modal2).find((item) => item.type === 'a-select')!.props['onUpdate:value']('20');
+    all(modal2).find((item) => item.type === 'a-radio-group')!.props['onUpdate:value']('merge');
+    await settle();
+    await click(modal2, '确定');
+    expect(permissionApi.updateRoleFields).not.toHaveBeenCalled();
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'view')?.props.checked
+    ).toBe(true);
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'remark' && item.props['data-action'] === 'edit')?.props.checked
+    ).toBe(true);
+
+    // 切换角色后，过期复制响应必须被丢弃
+    await click(view.root, '从角色复制');
+    let resolveStaleCopy!: (val: unknown) => void;
+    permApiMocks.queryRoleFields.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleCopy = resolve;
+        })
+    );
+    const modal3 = all(view.root).find((item) => item.type === 'a-modal')!;
+    all(modal3).find((item) => item.type === 'a-select')!.props['onUpdate:value']('20');
+    await settle();
+    const confirmBtn = all(modal3).find((item) => item.type === 'a-button' && content(item).trim() === '确定')!;
+    const copyPromise = confirmBtn.props.onClick();
+
+    // 在复制请求未返回前切换目标角色到 20
+    permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: makeRoleFieldVo('20', false, false) });
+    roleIdRef.value = '20';
+    await settle();
+
+    // 过期复制响应到达，不应污染角色 20
+    resolveStaleCopy({ data: sourceVo });
+    await copyPromise;
+    await settle();
+    expect(
+      all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'remark' && item.props['data-action'] === 'edit')?.props.checked
+    ).toBe(false);
   });
 });

@@ -160,7 +160,7 @@
       },
     });
   }
-  defineExpose({ selectRoleId, roleName });
+  defineExpose({ selectRoleId, roleName, roles });
 </script>
 <style scoped lang="less">
   .role-list {
