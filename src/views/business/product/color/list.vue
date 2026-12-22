@@ -44,13 +44,6 @@
             新建
           </a-button>
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button
-            v-if="user.hasPermission('product:color:update')"
-            :disabled="locked || !list.single || list.single.approvedFlag === true"
-            @click="editOne()"
-          >
-            编辑
-          </a-button>
           <a-button :disabled="locked" @click="openCategories">
             <template #icon><ApartmentOutlined /></template>
             分类管理
@@ -133,7 +126,7 @@
       </div>
     </a-card>
     <CatalogForm ref="form" :navigation="list.navigation" @reload-list="saved" />
-    <RecordPanel title="颜色分类" :open="manage" :busy="nested?.locked" :dirty="false" @close="closeCategories">
+    <RecordPanel title="颜色分类" :open="manage" :busy="nested?.locked || nested?.editing" :dirty="false" @close="closeCategories">
       <CategoryList ref="nested" v-if="manage" color />
     </RecordPanel>
   </div>
@@ -168,7 +161,6 @@
     locked,
     saved,
     create,
-    editOne,
     batch,
     batchRows,
     user,

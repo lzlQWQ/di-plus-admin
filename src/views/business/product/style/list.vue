@@ -28,7 +28,6 @@
             新建
           </a-button>
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button v-if="user.hasPermission('product:style:update')" :disabled="locked || !list.single" @click="editOne()">编辑</a-button>
           <a-button
             v-if="user.hasPermission('product:style:delete')"
             danger
@@ -108,7 +107,6 @@
     locked,
     saved,
     create,
-    editOne,
     batch,
     batchRows,
     user,

@@ -40,7 +40,6 @@
             新建
           </a-button>
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button v-if="user.hasPermission('product:sizeGroup:update')" :disabled="locked || !list.single" @click="editOne()">编辑</a-button>
           <template v-if="user.hasPermission('product:sizeGroup:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
@@ -111,7 +110,7 @@
 </template>
 <script setup lang="ts">
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { onMounted } from 'vue';
+  import { computed, onMounted } from 'vue';
   import { useCatalogTable, useCatalogNames } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -137,7 +136,6 @@
     locked,
     saved,
     create,
-    editOne,
     batch,
     batchRows,
     user,
@@ -166,6 +164,6 @@
     if (await leave()) reload();
   }
   query.groupId = props.groupId;
-  defineExpose({ locked });
+  defineExpose({ locked, editing: computed(() => !!form.value?.open) });
   onMounted(reload);
 </script>

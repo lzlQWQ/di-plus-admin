@@ -34,13 +34,6 @@
           </a-button>
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
           <a-button
-            v-if="user.hasPermission(color ? 'product:color:update' : 'product:category:update')"
-            :disabled="locked || !list.single"
-            @click="editOne()"
-          >
-            编辑
-          </a-button>
-          <a-button
             v-if="user.hasPermission(color ? 'product:color:add' : 'product:category:add') && edit('parentId')"
             :disabled="locked || !list.single"
             @click="create({ parentId: list.single?.id })"
@@ -127,7 +120,6 @@
     locked,
     saved,
     create,
-    editOne,
     batch,
     batchRows,
     user,
@@ -157,6 +149,6 @@
     manualKeys.value = undefined;
     expanded.value = !expanded.value;
   }
-  defineExpose({ locked });
+  defineExpose({ locked, editing: computed(() => !!form.value?.open) });
   onMounted(refresh);
 </script>

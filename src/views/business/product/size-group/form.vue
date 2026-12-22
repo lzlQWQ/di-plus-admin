@@ -1,22 +1,20 @@
 <template>
   <RecordPanel
+    ref="panel"
     :open="open"
-    :title="readOnly ? title + '详情' : (original.id ? '编辑' : '新建') + title"
-    :navigation="readOnly || original.id ? navigation : undefined"
+    :draft="trackedDraft"
+    :change-labels="changeLabels"
+    :tracking-ready="!loading"
+    :save-changes="readOnly || blocked ? undefined : save"
+    :title="loading || original.id ? title + '详情' : '新建' + title"
+    :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
     @close="close"
   >
     <a-spin :spinning="loading">
-      <template v-if="readOnly && !loading">
-        <a-descriptions v-if="details.length" :column="1" bordered size="small">
-          <a-descriptions-item v-for="field in details" :key="field.key" :label="field.title">
-            <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
-          </a-descriptions-item>
-        </a-descriptions>
-        <a-empty v-else description="暂无可查看字段" />
-      </template>
-      <a-form v-else-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
+      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('code')" :xs="24" :md="12">
             <a-form-item
@@ -55,11 +53,19 @@
           </a-col>
         </a-row>
       </a-form>
+      <template v-if="open && !loading && original.id">
+        <a-descriptions v-if="details.length" :column="1" bordered size="small">
+          <a-descriptions-item v-for="field in details" :key="field.key" :label="field.title">
+            <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
+          </a-descriptions-item>
+        </a-descriptions>
+        <a-empty v-else-if="readOnly" description="暂无可查看字段" />
+      </template>
     </a-spin>
-    <template #footer="{ close: requestClose }">
+    <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
-        <a-button :disabled="saving" @click="requestClose()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading" @click="save">保存</a-button>
+        <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -71,15 +77,35 @@
   import { useCatalogEditor } from '/@/components/business/product/catalog';
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
-  const { formRef, open, saving, loading, title, dirty, readOnly, details, draft, original, writable, view, save, showModal, close } =
-    useCatalogEditor(
-      'productSizeGroup',
-      [
-        { key: 'code', title: '尺码组编码', required: true },
-        { key: 'name', title: '尺码组名称', required: true },
-        { key: 'sortOrder', title: '排序号' },
-      ],
-      (id) => emit('reloadList', id)
-    );
-  defineExpose({ showModal, open, dirty, saving, close });
+  const {
+    panel,
+    requestClose,
+    changeLabels,
+    trackedDraft,
+    blocked,
+    formRef,
+    open,
+    saving,
+    loading,
+    title,
+    dirty,
+    readOnly,
+    details,
+    draft,
+    original,
+    writable,
+    view,
+    save,
+    showModal,
+    close,
+  } = useCatalogEditor(
+    'productSizeGroup',
+    [
+      { key: 'code', title: '尺码组编码', required: true },
+      { key: 'name', title: '尺码组名称', required: true },
+      { key: 'sortOrder', title: '排序号' },
+    ],
+    (id) => emit('reloadList', id)
+  );
+  defineExpose({ showModal, open, dirty, saving, requestClose });
 </script>

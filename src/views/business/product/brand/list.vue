@@ -30,7 +30,6 @@
             新建
           </a-button>
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button v-if="user.hasPermission('product:brand:update')" :disabled="locked || !list.single" @click="editOne()">编辑</a-button>
           <template v-if="user.hasPermission('product:brand:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
@@ -122,7 +121,6 @@
     locked,
     saved,
     create,
-    editOne,
     batch,
     batchRows,
     user,

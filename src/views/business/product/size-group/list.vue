@@ -30,7 +30,6 @@
             新建
           </a-button>
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button v-if="user.hasPermission('product:sizeGroup:update')" :disabled="locked || !list.single" @click="editOne()">编辑</a-button>
           <a-button v-if="user.canViewField('productSize', 'groupId')" :disabled="locked || !list.single" @click="showSizes(list.single)">
             组内尺码
           </a-button>
@@ -104,7 +103,7 @@
     <RecordPanel
       :title="active ? '组内尺码 · ' + label(active) : '全部尺码'"
       :open="manage"
-      :busy="nested?.locked"
+      :busy="nested?.locked || nested?.editing"
       :dirty="false"
       @close="manage = false"
     >
@@ -141,7 +140,6 @@
     locked,
     saved,
     create,
-    editOne,
     batch,
     batchRows,
     user,
