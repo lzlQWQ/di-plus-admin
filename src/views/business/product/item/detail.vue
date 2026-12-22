@@ -1,219 +1,318 @@
 <template>
-  <RecordPanel :open="open" :title="title" :busy="busy" :navigation="navigation" :dirty="false" @close="close">
-    <a-spin :spinning="loading || busy">
-      <div v-if="item" class="workspace">
-        <a-card v-if="view('parts') && item.parts?.length" size="small" title="套装组成" :bordered="false">
-          <a-space wrap>
-            <template v-for="part in item.parts" :key="part.id">
-              <a-button v-if="part.ownerSetId === item.id && part.childItemId" @click="navigate(part.childItemId, item.id)">
-                {{ childName(part) }} × {{ part.quantity }} · 维护内建子款
-              </a-button>
-              <a-tag v-else>{{ childName(part) }} × {{ part.quantity }} · 独立款</a-tag>
-            </template>
-          </a-space>
-        </a-card>
-        <a-card size="small" :bordered="false" title="货品规格">
-          <template #extra>
-            <a-space wrap>
-              <a-button v-if="parent" @click="navigate(parent)">返回套装</a-button>
-              <a-button @click="form?.showModal(item, true)">款号详情</a-button>
-              <a-button v-if="user.hasPermission('product:item:update')" @click="form?.showModal(item)">编辑款号</a-button>
-              <EnableSwitch
-                v-if="parent && typeof item.disabledFlag === 'boolean' && statusAllowed('productItem')"
-                :value="statusValue(item.disabledFlag)"
-                confirm-message="确认变更内建子款启停状态？"
-                :disabled="busy"
-                @change="act('itemStatus')"
-              />
-            </a-space>
-          </template>
-          <div class="table-btn-block">
-            <div class="table-operate-block">
-              <a-space wrap>
-                <a-button v-if="generateAllowed()" type="primary" :disabled="busy" @click="showGeneration">生成规格</a-button>
-                <a-popconfirm v-if="canPrice()" title="按款号及款码的当前价格更新所有未审核规格？" @confirm="act('price')">
-                  <a-button :loading="busy">更新未审核价格</a-button>
-                </a-popconfirm>
-                <a-button :disabled="!list.current || busy" @click="list.open()">详情</a-button>
-                <template v-if="statusAllowed('productSku') && view('disabledFlag', 'productSku')">
-                  <a-button :disabled="!eligible('disabledFlag', false).length" @click="batch('disabledFlag', false)">启用</a-button>
-                  <a-button :disabled="!eligible('disabledFlag', true).length" @click="batch('disabledFlag', true)">停用</a-button>
-                </template>
-                <template v-if="canApprove() && view('priceApprovedFlag', 'productSku')">
-                  <a-button :disabled="!eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)">审核价格</a-button>
-                  <a-button :disabled="!eligible('priceApprovedFlag', false).length" @click="batch('priceApprovedFlag', false)">撤审价格</a-button>
-                </template>
-                <a-button
-                  v-if="item.setFlag && view('mappings') && view('parts')"
-                  :disabled="!list.single"
-                  @click="list.single && openMapping(list.single)"
-                  >套装对照</a-button
-                >
-                <a-input-search v-model:value="keyword" allow-clear placeholder="条码、颜色、尺码或品牌" @change="page = 1" />
-              </a-space>
-            </div>
-            <div class="table-setting-block"><TableOperator v-model="columns" :table-id="null" :refresh="refresh" /></div>
-          </div>
-          <RecordTable
-            v-bind="list.table"
-            :local-page="{ current: page, pageSize }"
-            @rows-change="pageRows = $event"
-            @local-total="total = $event"
-            @query-change="page = 1"
-            :local-value="skuValue"
-            :columns="columns"
-            :data-source="filtered"
-            size="small"
-            bordered
-            :pagination="false"
-            row-key="id"
-            :scroll="{ x: 'max-content' }"
-          >
-            <template #bodyCell="{ column, text }">
-              <template v-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
-              <template v-else-if="column.dataIndex === 'itemSizeId'">{{ sizeName(text) }}</template>
-              <template v-else-if="column.dataIndex === 'itemBrandId'">{{ brandName(text) }}</template>
-              <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
-                <a-tag>{{ text ? '停用' : '启用' }}</a-tag>
-              </template>
-              <template v-else-if="column.dataIndex === 'priceApprovedFlag' && typeof text === 'boolean'">
-                <a-tag :color="text ? 'green' : 'default'">{{ text ? '已审核' : '未审核' }}</a-tag>
-              </template>
-            </template>
-          </RecordTable>
-          <RecordPreview :list="list" :columns="columns" title="货品规格">
-            <template #value="{ record, column }">{{ skuValue(record as Sku, column.dataIndex!) ?? '—' }}</template>
-          </RecordPreview>
-          <div class="query-table-page">
-            <span class="record-count">已选 {{ list.selected.length }} 条</span>
-            <a-pagination
-              v-model:current="page"
-              v-model:page-size="pageSize"
-              :total="total"
-              :page-size-options="PAGE_SIZE_OPTIONS"
-              :show-total="showTableTotal"
-              show-size-changer
-              show-quick-jumper
-            />
-          </div>
-        </a-card>
+  <a-spin :spinning="busy">
+    <div class="sku-section">
+      <div v-if="view('parts') && item.parts?.length" class="sku-line">
+        <span>套装组成</span>
+        <template v-for="part in item.parts" :key="part.id">
+          <a-button v-if="part.ownerSetId === item.id && part.childItemId" :disabled="locked" @click="emit('navigate', part.childItemId, item.id)">
+            {{ childName(part) }} × {{ part.quantity }}
+          </a-button>
+          <a-tag v-else>{{ childName(part) }} × {{ part.quantity }} · 独立款</a-tag>
+        </template>
       </div>
-      <a-result v-else-if="!loading" status="warning" title="无法加载当前款号，请关闭后重新查询" />
-    </a-spin>
-    <template #footer
-      ><a-space><a-button :disabled="busy" @click="close">关闭</a-button></a-space></template
+      <div class="sku-summary" :class="{ compact: dimensions.every((group) => group.items.length <= 4) }" aria-label="规格概览">
+        <div v-for="group in dimensions" :key="group.key" class="sku-line sku-dimension">
+          <span>{{ group.label }} · {{ group.items.length }}</span>
+          <div class="sku-choices">
+            <button
+              v-for="option in group.items"
+              :key="option.id"
+              type="button"
+              :aria-pressed="selected[group.key] === option.id"
+              :title="option.title"
+              @click="toggle(group.key, option.id)"
+            >
+              {{ option.text }}<small v-if="option.disabled">停用</small>
+            </button>
+            <span v-if="!group.items.length">未维护</span>
+          </div>
+        </div>
+        <div class="sku-line">
+          <span>规格状态</span>
+          <div class="sku-choices">
+            <button
+              v-for="entry in stats"
+              :key="entry.key"
+              type="button"
+              :aria-pressed="state === entry.key"
+              @click="
+                state = entry.key;
+                page = 1;
+              "
+            >
+              {{ entry.text }} <b>{{ entry.count }}</b>
+            </button>
+          </div>
+          <a-input-search v-model:value="keyword" allow-clear placeholder="条码、色号或尺码" @change="page = 1" />
+          <a-button type="link" @click="resetFilters">重置</a-button>
+        </div>
+      </div>
+      <div class="table-btn-block sku-actions">
+        <div class="table-operate-block">
+          <a-space wrap :size="6">
+            <EnableSwitch
+              v-if="item.ownerSetId && typeof item.disabledFlag === 'boolean' && statusAllowed('productItem')"
+              :value="statusValue(item.disabledFlag)"
+              confirm-message="确认变更内建子款启停状态？"
+              :disabled="blocked || busy"
+              @change="act('itemStatus')"
+            />
+            <a-button v-if="generateAllowed()" type="primary" :disabled="busy || blocked" @click="showGeneration">生成规格</a-button>
+            <a-popconfirm v-if="canPrice()" title="按款号及款码的当前价格更新所有未审核规格？" @confirm="act('price')">
+              <a-button :disabled="blocked || busy || !item.skus?.length">更新未审核价格</a-button>
+            </a-popconfirm>
+            <a-button :disabled="!list.current || busy" @click="list.open()">规格详情</a-button>
+            <template v-if="statusAllowed('productSku') && view('disabledFlag', 'productSku')">
+              <a-button :disabled="blocked || !eligible('disabledFlag', false).length" @click="batch('disabledFlag', false)">启用</a-button>
+              <a-button :disabled="blocked || !eligible('disabledFlag', true).length" @click="batch('disabledFlag', true)">停用</a-button>
+            </template>
+            <template v-if="canApprove() && view('priceApprovedFlag', 'productSku')">
+              <a-button :disabled="blocked || !eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)"
+                >审核价格</a-button
+              >
+              <a-button :disabled="blocked || !eligible('priceApprovedFlag', false).length" @click="batch('priceApprovedFlag', false)"
+                >撤审价格</a-button
+              >
+            </template>
+            <a-button
+              v-if="item.setFlag && view('mappings') && view('parts')"
+              :disabled="blocked || !list.single"
+              @click="list.single && openMapping(list.single)"
+              >套装对照</a-button
+            >
+          </a-space>
+        </div>
+        <div class="table-setting-block"><TableOperator v-model="columns" :table-id="null" :refresh="refresh" /></div>
+      </div>
+      <a-alert v-if="blocked" type="warning" show-icon message="款号有未保存的修改，保存后再处理规格。" />
+      <RecordTable
+        ref="table"
+        v-bind="list.table"
+        :local-page="{ current: page, pageSize }"
+        @rows-change="pageRows = $event"
+        @local-total="total = $event"
+        @query-change="page = 1"
+        :local-value="skuValue"
+        :columns="columns"
+        :data-source="filtered"
+        size="small"
+        bordered
+        :pagination="false"
+        row-key="id"
+        :scroll="{ x: 'max-content' }"
+      >
+        <template #bodyCell="{ column, text }">
+          <template v-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
+          <template v-else-if="column.dataIndex === 'itemSizeId'">{{ sizeName(text) }}</template>
+          <template v-else-if="column.dataIndex === 'itemBrandId'">{{ brandName(text) }}</template>
+          <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
+            <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
+          </template>
+          <template v-else-if="column.dataIndex?.endsWith('Price')">{{ text ?? '—' }}</template>
+          <template v-else-if="column.dataIndex === 'priceApprovedFlag' && typeof text === 'boolean'">
+            <a-tag :color="text ? 'green' : 'orange'">{{ text ? '已审核' : '未审核' }}</a-tag>
+          </template>
+        </template>
+      </RecordTable>
+      <RecordPreview :list="list" :columns="columns" title="货品规格">
+        <template #value="{ record, column }">{{ skuValue(record as Sku, column.dataIndex!) ?? '—' }}</template>
+      </RecordPreview>
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          v-model:current="page"
+          v-model:page-size="pageSize"
+          :total="total"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+        />
+      </div>
+    </div>
+  </a-spin>
+  <RecordPanel
+    v-model:open="generating"
+    :draft="{ manual }"
+    :change-labels="{ manual: '外部条码' }"
+    :save-changes="!needsReview && generateAllowed() ? () => act('generate') : undefined"
+    title="按组合补齐规格"
+    save-label="生成规格"
+    :busy="busy"
+  >
+    <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
+    <a-alert type="info" show-icon message="只补齐启用款色、款码与可用品牌的新组合。新增规格默认停用，已有条码、价格和启停状态均保留。" />
+    <p>未指定的条码由系统分配。如需使用外部条码，请选择相应组合并填写。</p>
+    <a-button v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
+    <a-button danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
+    <a-row v-for="(row, i) in manual" :key="i" data-change-field="manual" class="barcode-line" :gutter="[10, 8]">
+      <a-col :xs="12" :md="5"
+        ><a-select v-model:value="row.itemColorId" placeholder="款色"
+          ><a-select-option v-for="c in item?.colors?.filter((c) => c.disabledFlag === false)" :key="c.id" :value="c.id"
+            >{{ c.code }} {{ c.name }}</a-select-option
+          ></a-select
+        ></a-col
+      >
+      <a-col :xs="12" :md="5"
+        ><a-select v-model:value="row.itemSizeId" placeholder="款码"
+          ><a-select-option v-for="s in item?.sizes?.filter((s) => s.disabledFlag === false)" :key="s.id" :value="s.id"
+            >{{ s.code }} {{ s.name }}</a-select-option
+          ></a-select
+        ></a-col
+      >
+      <a-col v-if="item?.splitBrandFlag" :xs="12" :md="5"
+        ><a-select v-model:value="row.itemBrandId" placeholder="品牌"
+          ><a-select-option v-for="b in item.brands" :key="b.id" :value="b.id">{{ b.brandName || b.brandId }}</a-select-option></a-select
+        ></a-col
+      >
+      <a-col :xs="12" :md="6"><a-input v-model:value.trim="row.barcode" placeholder="条码" /></a-col>
+      <a-col><a-checkbox v-model:checked="manualSelection[i]" /></a-col>
+    </a-row>
+    <template #footer="{ close: requestClose }"
+      ><a-space style="display: flex"
+        ><a-button :disabled="busy" @click="requestClose()">取消</a-button
+        ><a-button type="primary" :loading="busy" :disabled="needsReview" @click="act('generate')">确认生成</a-button></a-space
+      ></template
     >
-    <ItemForm ref="form" @reload-list="changed" />
-    <RecordPanel v-model:open="generating" title="按组合补齐规格" :busy="busy">
-      <a-alert type="info" show-icon message="只补齐启用款色、款码与可用品牌的新组合。新增规格默认停用，已有条码、价格和启停状态均保留。" />
-      <p>未指定的条码由系统分配。如需使用外部条码，请选择相应组合并填写。</p>
-      <a-button v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
-      <a-button danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
-      <a-row v-for="(row, i) in manual" :key="i" class="barcode-line" :gutter="[10, 8]">
-        <a-col :xs="12" :md="5"
-          ><a-select v-model:value="row.itemColorId" placeholder="款色"
-            ><a-select-option v-for="c in item?.colors?.filter((c) => c.disabledFlag === false)" :key="c.id" :value="c.id"
-              >{{ c.code }} {{ c.name }}</a-select-option
-            ></a-select
-          ></a-col
+  </RecordPanel>
+  <RecordPanel
+    v-model:open="mapping"
+    :draft="{ picks }"
+    :change-labels="{ picks: '子规格对照' }"
+    :save-changes="!needsReview && canMap() && mappedSku?.disabledFlag === true ? () => act('mapping', mappedSku) : undefined"
+    title="套装规格对照"
+    :busy="busy"
+  >
+    <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
+    <a-alert v-if="mappedSku?.disabledFlag !== true" type="info" message="只允许为停用的套装规格调整对照。" show-icon />
+    <a-form data-change-field="picks" layout="vertical">
+      <a-form-item v-for="part in item?.parts" :key="part.id" :label="childName(part) + ' × ' + part.quantity">
+        <a-select
+          v-if="part.id"
+          v-model:value="picks[part.id]"
+          :loading="loadingChildren"
+          :disabled="!canMap() || mappedSku?.disabledFlag !== true || loadingChildren"
+          :options="options[part.id]"
+          show-search
+          option-filter-prop="label"
+          placeholder="选择已启用的子规格"
+        />
+      </a-form-item>
+    </a-form>
+    <template #footer="{ close: requestClose }"
+      ><a-space style="display: flex">
+        <a-button :disabled="busy" @click="requestClose()">取消</a-button>
+        <a-button
+          v-if="canMap() && mappedSku?.disabledFlag === true"
+          type="primary"
+          :loading="busy"
+          :disabled="loadingChildren || needsReview"
+          @click="act('mapping', mappedSku)"
+          >保存</a-button
         >
-        <a-col :xs="12" :md="5"
-          ><a-select v-model:value="row.itemSizeId" placeholder="款码"
-            ><a-select-option v-for="s in item?.sizes?.filter((s) => s.disabledFlag === false)" :key="s.id" :value="s.id"
-              >{{ s.code }} {{ s.name }}</a-select-option
-            ></a-select
-          ></a-col
-        >
-        <a-col v-if="item?.splitBrandFlag" :xs="12" :md="5"
-          ><a-select v-model:value="row.itemBrandId" placeholder="品牌"
-            ><a-select-option v-for="b in item.brands" :key="b.id" :value="b.id">{{ b.brandName || b.brandId }}</a-select-option></a-select
-          ></a-col
-        >
-        <a-col :xs="12" :md="6"><a-input v-model:value.trim="row.barcode" placeholder="条码" /></a-col>
-        <a-col><a-checkbox v-model:checked="manualSelection[i]" /></a-col>
-      </a-row>
-      <template #footer="{ close: requestClose }"
-        ><a-space style="display: flex"
-          ><a-button :disabled="busy" @click="requestClose()">取消</a-button
-          ><a-button type="primary" :loading="busy" @click="act('generate')">确认生成</a-button></a-space
-        ></template
-      >
-    </RecordPanel>
-    <RecordPanel v-model:open="mapping" title="套装规格对照" :busy="busy">
-      <a-alert v-if="mappedSku?.disabledFlag !== true" type="info" message="只允许为停用的套装规格调整对照。" show-icon />
-      <a-form layout="vertical">
-        <a-form-item v-for="part in item?.parts" :key="part.id" :label="childName(part) + ' × ' + part.quantity">
-          <a-select
-            v-if="part.id"
-            v-model:value="picks[part.id]"
-            :loading="loadingChildren"
-            :disabled="!canMap() || mappedSku?.disabledFlag !== true || loadingChildren"
-            :options="options[part.id]"
-            show-search
-            option-filter-prop="label"
-            placeholder="选择已启用的子规格"
-          />
-        </a-form-item>
-      </a-form>
-      <template #footer="{ close: requestClose }"
-        ><a-space style="display: flex">
-          <a-button :disabled="busy" @click="requestClose()">取消</a-button>
-          <a-button
-            v-if="canMap() && mappedSku?.disabledFlag === true"
-            type="primary"
-            :loading="busy"
-            :disabled="loadingChildren"
-            @click="act('mapping', mappedSku)"
-            >保存</a-button
-          >
-        </a-space></template
-      >
-    </RecordPanel>
+      </a-space></template
+    >
   </RecordPanel>
 </template>
 
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
-  import { computed, ref, shallowRef } from 'vue';
+  import { computed, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { identity, skuLabel, type Item, type Sku, type SetPart, type Combination } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { ENABLE_STATUS_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import ItemForm from './form.vue';
-
-  defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
-  const form = ref<InstanceType<typeof ItemForm>>();
+  const props = defineProps<{ item: Item; blocked: boolean }>();
+  const emit = defineEmits<{ refresh: []; navigate: [id: string, owner: string] }>();
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
-  const open = ref(false);
-  const loading = ref(false);
+  const item = computed(() => props.item);
   const busy = ref(false);
-  const item = shallowRef<Item>();
-  const parent = ref<string>();
-  const title = computed(() => '规格管理 · ' + ([item.value?.code, item.value?.name].filter(Boolean).join(' · ') || item.value?.id || '款号档案'));
   const keyword = ref('');
   const pageSize = ref(PAGE_SIZE);
   const page = ref(1);
-  const filtered = computed(() => {
+  const table = ref<{ reset: () => void }>();
+  const selected = ref<{ colors?: string; sizes?: string }>({});
+  const dimensions = computed(() =>
+    (['colors', 'sizes'] as const)
+      .filter((key) => view(key))
+      .map((key) => ({
+        key,
+        label: key === 'colors' ? '款色' : '款码',
+        items: (item.value[key] || []).map((row) => ({
+          id: row.id,
+          text: variantName(row),
+          title: [row.code, row.name].filter(Boolean).join(' · '),
+          disabled: view('disabledFlag', key === 'colors' ? 'productItemColor' : 'productItemSize') && row.disabledFlag,
+        })),
+      }))
+  );
+  function toggle(key: 'colors' | 'sizes', id?: string) {
+    selected.value[key] = selected.value[key] === id ? undefined : id;
+    page.value = 1;
+  }
+  const state = ref('all');
+  function resetFilters() {
+    selected.value = {};
+    state.value = 'all';
+    keyword.value = '';
+    page.value = 1;
+    table.value?.reset();
+  }
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (!PAGE_SIZE_OPTIONS.includes(String(pageSize.value))) {
+        pageSize.value = PAGE_SIZE;
+        page.value = 1;
+      }
+    }
+  );
+  const candidates = computed(() => {
     const current = item.value;
-    if (!current || !view('skus')) return [];
+    if (!view('skus')) return [];
     const term = keyword.value.trim().toLowerCase();
-    return (current.skus || []).filter((row) => !term || skuLabel(current, row).toLowerCase().includes(term));
+    return (current.skus || []).filter((row) => {
+      if (view('colors') && selected.value.colors && row.itemColorId !== selected.value.colors) return false;
+      if (view('sizes') && selected.value.sizes && row.itemSizeId !== selected.value.sizes) return false;
+      return (
+        !term ||
+        [
+          row.barcode,
+          view('colors') && colorName(row.itemColorId),
+          view('sizes') && sizeName(row.itemSizeId),
+          view('brands') && row.itemBrandId && brandName(row.itemBrandId),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(term)
+      );
+    });
   });
+  const stats = computed(() => {
+    const tests = [{ key: 'all', text: '全部', match: (_row: Sku) => true }];
+    if (view('disabledFlag', 'productSku'))
+      tests.push(
+        { key: 'enabled', text: '启用', match: (row) => row.disabledFlag === false },
+        { key: 'disabled', text: '停用', match: (row) => row.disabledFlag === true }
+      );
+    if (view('priceApprovedFlag', 'productSku')) tests.push({ key: 'pending', text: '价格待审', match: (row) => row.priceApprovedFlag === false });
+    return tests.map((entry) => ({ ...entry, count: candidates.value.filter(entry.match).length }));
+  });
+  const filtered = computed(() => candidates.value.filter((stats.value.find((entry) => entry.key === state.value) || stats.value[0]).match));
   const total = ref(0);
   const pageRows = shallowRef<Sku[]>([]);
-  const list = useRecordList(() => pageRows.value, { disabled: () => busy.value || loading.value });
+  const list = useRecordList(() => pageRows.value, { disabled: () => busy.value });
   function skuValue(row: Sku, field: string) {
     const value = row[field as keyof Sku];
     if (field === 'itemColorId') return colorName(String(value));
@@ -222,9 +321,12 @@
     if (typeof value === 'boolean') return field === 'disabledFlag' ? (value ? '停用' : '启用') : value ? '已审核' : '未审核';
     return value;
   }
-  const colorName = (id: string) => item.value?.colors?.find((c) => c.id === id)?.name || id;
-  const sizeName = (id: string) => item.value?.sizes?.find((c) => c.id === id)?.name || id;
-  const brandName = (id: string) => item.value?.brands?.find((c) => c.id === id)?.brandName || id || '—';
+  function variantName(row?: { code: string; name: string }) {
+    return row ? [...new Set([row.code, row.name].filter(Boolean))].join(' · ') : '—';
+  }
+  const colorName = (id: string) => variantName(item.value.colors?.find((c) => c.id === id));
+  const sizeName = (id: string) => variantName(item.value.sizes?.find((c) => c.id === id));
+  const brandName = (id: string) => (view('name', 'productBrand') ? item.value.brands?.find((c) => c.id === id)?.brandName || '—' : '—');
   const childName = (p: SetPart) => [p.childCode, p.childName].filter(Boolean).join(' · ') || p.childItemId || '子款';
   const statusValue = (off: boolean) => (off ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value);
   const money = ['tagPrice', 'outPrice', 'costPrice'];
@@ -241,15 +343,20 @@
   const canMap = () => user.hasPermission('product:item:mapping') && edit('mappings') && view('parts');
   const allowedColumns = computed(() =>
     [
-      { dataIndex: 'barcode', title: '条码', width: 185, visible: view('skus') },
+      { dataIndex: 'barcode', title: '条码', width: 168, visible: view('skus') },
       { dataIndex: 'itemColorId', title: '款色', width: 120, visible: view('colors') },
-      { dataIndex: 'itemSizeId', title: '款码', width: 120, visible: view('sizes') },
-      { dataIndex: 'itemBrandId', title: '品牌', width: 120, visible: view('brands') && !!item.value?.splitBrandFlag },
+      { dataIndex: 'itemSizeId', title: '款码', width: 100, visible: view('sizes') },
+      {
+        dataIndex: 'itemBrandId',
+        title: '品牌',
+        width: 120,
+        visible: view('brands') && view('name', 'productBrand') && !!item.value?.splitBrandFlag,
+      },
+      { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: view('priceApprovedFlag', 'productSku') },
+      { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
       { dataIndex: 'tagPrice', title: '吊牌价', width: 115, visible: view('tagPrice', 'productSku') },
       { dataIndex: 'outPrice', title: '出货价', width: 115, visible: view('outPrice', 'productSku') },
       { dataIndex: 'costPrice', title: '成本价', width: 115, visible: view('costPrice', 'productSku') },
-      { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: view('priceApprovedFlag', 'productSku') },
-      { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
     ].filter((c) => c.visible)
   );
   // 套装和普通款的列不同，列偏好只保留到本次打开结束。
@@ -260,6 +367,7 @@
       saved.value = val;
     },
   });
+  const needsReview = ref(false);
   const generating = ref(false);
   const manual = ref<Combination[]>([]);
   const manualSelection = ref<boolean[]>([]);
@@ -273,66 +381,20 @@
   const loadingChildren = ref(false);
   const picks = ref<Record<string, string>>({});
   const options = ref<Record<string, { value: string; label: string }[]>>({});
-  let seq = 0;
-  let session = captureSession();
-  function close() {
-    if (busy.value) return;
-    ++seq;
-    list.closePreview();
-    pageRows.value = [];
-    open.value = false;
-    mapping.value = generating.value = false;
-    item.value = undefined;
-  }
-  function showModal(row: Item) {
-    if (!user.hasPermission('product:item:query')) return;
-    if (view('skus')) {
-      session = captureSession();
-      open.value = true;
-      void navigate(row.id);
-    }
-  }
-  async function navigate(id: string, owner?: string, reset = true) {
-    if (!isCurrentSession(session) || !user.hasPermission('product:item:query') || !view('skus')) return;
-    const request = ++seq;
-    if (reset) {
-      saved.value = undefined;
-      keyword.value = '';
-      page.value = 1;
-      item.value = undefined;
-    }
-    loading.value = true;
-    try {
-      const { data } = await itemApi.detail(id, owner);
-      if (request !== seq || !isCurrentSession(session)) return;
-      parent.value = owner;
-      item.value = data;
-      page.value = Math.min(page.value, Math.max(1, Math.ceil(filtered.value.length / pageSize.value)));
-    } catch (e) {
-      if (request === seq && isCurrentSession(session) && !isStaleSessionError(e)) {
-        item.value = undefined;
-        errorReporter.captureError(e);
-      }
-    } finally {
-      if (request === seq) loading.value = false;
-    }
-  }
+  const session = captureSession();
   function refresh() {
-    if (item.value) return navigate(item.value.id, parent.value, false);
-  }
-  function changed() {
-    emit('reloadList');
-    void refresh();
+    if (!props.blocked && !busy.value) emit('refresh');
+    else if (props.blocked) message.warning('请先保存款号修改再刷新');
   }
   function showGeneration() {
-    if (!generateAllowed()) return;
+    if (props.blocked || !generateAllowed()) return;
     manual.value = [];
     manualSelection.value = [];
     generating.value = true;
   }
   async function openMapping(sku: Sku) {
     const current = item.value;
-    if (!current || !view('parts') || !view('mappings') || !view('skus')) return;
+    if (props.blocked || !current || !view('parts') || !view('mappings') || !view('skus')) return;
     mappedSku.value = sku;
     picks.value = Object.fromEntries((current.mappings || []).filter((m) => m.setSkuId === sku.id).map((m) => [m.partId, m.childSkuId]));
     options.value = {};
@@ -361,7 +423,8 @@
     if (
       busy.value ||
       !current ||
-      loading.value ||
+      props.blocked ||
+      needsReview.value ||
       !isCurrentSession(session) ||
       !user.hasPermission('product:item:query') ||
       !view('skus') ||
@@ -390,13 +453,14 @@
       if (!isCurrentSession(session)) return;
       generating.value = mapping.value = false;
       message.success(notice);
-      emit('reloadList');
-      await refresh();
+      emit('refresh');
     } catch (e) {
       if (isCurrentSession(session) && !isStaleSessionError(e)) {
         errorReporter.captureError(e);
-        generating.value = mapping.value = false;
-        await refresh();
+        if (action === 'generate' || action === 'mapping') {
+          const { code } = readSaveFailure(e);
+          needsReview.value = !code || code === 30038 || code === 30004;
+        } else emit('refresh');
       }
     } finally {
       busy.value = false;
@@ -406,7 +470,7 @@
   const eligible = (key: SkuFlag, next: boolean) => list.targets.filter((row) => row[key] === !next);
   async function batch(key: SkuFlag, next: boolean) {
     const current = item.value;
-    if (!current || busy.value || loading.value) return;
+    if (!current || busy.value || props.blocked) return;
     const status = key === 'disabledFlag';
     let version = current.version;
     await runRecordBatch({
@@ -436,24 +500,112 @@
         version++;
       },
       refresh() {
-        emit('reloadList');
-        return refresh();
+        emit('refresh');
       },
     });
   }
-  const locked = computed(() => busy.value || !!form.value?.open || generating.value || mapping.value || list.previewOpen);
-  defineExpose({ showModal, close, open, locked });
+  watch([generating, mapping], ([gen, map]) => {
+    if (!gen && !map && needsReview.value) emit('refresh');
+  });
+  const locked = computed(() => busy.value || generating.value || mapping.value || list.previewOpen);
+  defineExpose({ locked });
 </script>
 <style scoped>
-  .workspace {
-    display: grid;
-    gap: 16px;
-    grid-template-columns: minmax(0, 1fr);
+  .sku-summary {
+    padding: 6px 12px;
+    background: color-mix(in srgb, var(--record-primary) 4%, var(--record-panel-bg));
+    border-radius: 6px;
+    margin-bottom: 12px;
   }
-  .workspace :deep(.ant-card-head-wrapper) {
+  .sku-line,
+  .sku-choices {
+    display: flex;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px 0;
+    gap: 6px;
+    min-width: 0;
+  }
+  .sku-line {
+    padding: 4px 0;
+  }
+  .sku-line > span:first-child {
+    min-width: 68px;
+    opacity: 0.75;
+    font-size: 13px;
+  }
+  .sku-choices {
+    flex: 1;
+    max-height: 96px;
+    overflow: auto;
+  }
+  .sku-choices button {
+    background: var(--record-panel-bg);
+    color: inherit;
+    font-size: 13px;
+    padding: 3px 9px;
+    min-height: 26px;
+    border: 1px solid var(--record-border);
+    border-radius: 4px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .sku-choices small {
+    margin-left: 6px;
+    color: var(--record-danger);
+  }
+  .sku-choices button:hover,
+  .sku-choices button[aria-pressed='true'] {
+    border-color: var(--record-primary);
+    color: var(--record-primary);
+  }
+  .sku-choices b {
+    margin-left: 4px;
+  }
+  .sku-line :deep(.ant-input-search) {
+    width: 190px;
+  }
+  .sku-line :deep(.ant-btn-link) {
+    padding: 0;
+  }
+  .sku-section .table-btn-block.sku-actions {
+    flex-wrap: nowrap;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .sku-section .table-operate-block {
+    flex: 1;
+    min-width: 0;
+  }
+  .sku-section .table-operate-block :deep(.ant-btn) {
+    padding-inline: 10px;
+    margin: 0;
+  }
+  .sku-section .table-setting-block {
+    flex: none;
+  }
+  @container (min-width: 610px) {
+    .sku-summary.compact {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 12px;
+    }
+    .sku-summary.compact > :not(.sku-dimension) {
+      grid-column: 1/-1;
+    }
+    .sku-summary.compact .sku-dimension:only-of-type {
+      grid-column: 1/-1;
+    }
+  }
+  @container (max-width: 680px) {
+    .sku-line .sku-choices {
+      flex-basis: calc(100% - 80px);
+    }
+    .sku-line :deep(.ant-input-search) {
+      flex: 1;
+    }
   }
   .barcode-line {
     margin-top: 12px;

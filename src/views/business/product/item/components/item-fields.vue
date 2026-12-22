@@ -2,7 +2,7 @@
   <a-card v-for="group in visibleGroups" :key="group.title" :title="group.title" size="small" :bordered="false">
     <a-row :gutter="16">
       <a-col v-for="key in group.fields" :key="key" :xs="24" :sm="12" :lg="wide.has(key) ? 12 : 8" :xxl="wide.has(key) ? 12 : 6">
-        <a-form-item :label="fieldNames[key]" :required="key === 'name' || key === 'code'">
+        <a-form-item :data-change-field="key" :label="fieldNames[key]" :required="key === 'name' || key === 'code'">
           <template v-if="key === 'categoryId'">
             <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
             <span v-else>{{ draft.categoryId || '—' }}</span>

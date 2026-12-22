@@ -1,5 +1,5 @@
 <template>
-  <a-card v-if="view('brands')" title="品牌" size="small" :bordered="false">
+  <a-card v-if="view('brands')" data-change-field="brands" title="品牌" size="small" :bordered="false">
     <template #extra>
       <a-button
         v-if="edit('brands') && user.hasPermission('product:brand:query')"
@@ -27,7 +27,7 @@
       </a-col>
     </a-row>
   </a-card>
-  <a-card v-if="view('images')" title="款式图片" size="small" :bordered="false">
+  <a-card v-if="view('images')" data-change-field="images" title="款式图片" size="small" :bordered="false">
     <p v-if="!readonly && !edit('images')" class="denied">【无修改权限】</p>
     <a-row :gutter="[16, 16]">
       <a-col v-for="group in ITEM_IMAGES" :key="group.type" :xs="24" :md="group.type === 3 ? 12 : 6">

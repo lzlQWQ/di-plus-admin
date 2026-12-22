@@ -39,9 +39,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
-          <a-button v-if="can('query')" :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button v-if="view('skus') && can('query')" :disabled="locked || !list.single" @click="edit(list.single, true)">规格</a-button>
-          <a-button v-if="can('update') && can('query')" :disabled="locked || !list.single" @click="edit(list.single)">编辑</a-button>
+          <a-button v-if="can('query')" :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
           <template v-if="canStatus() && view('disabledFlag')">
             <a-button :disabled="!canChange(false)" @click="change(false)">启用</a-button>
             <a-button :disabled="!canChange(true)" @click="change(true)">停用</a-button>
@@ -99,7 +97,6 @@
         </div>
       </template>
       <ItemForm ref="form" :navigation="list.navigation" @reload-list="load" />
-      <ItemDetail ref="detail" :navigation="list.navigation" @reload-list="load" />
     </a-card>
   </div>
 </template>
@@ -107,7 +104,7 @@
 <script setup lang="ts">
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import '/@/components/business/product/catalog.less';
-  import { useRecordList, runRecordBatch, confirmDiscard } from '/@/components/framework/record-list';
+  import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import { computed, onMounted, ref, watch } from 'vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
@@ -122,7 +119,6 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemForm from './form.vue';
-  import ItemDetail from './detail.vue';
 
   const user = useUserStore();
   const can = (key: 'query' | 'add' | 'update' | 'delete' | 'status') =>
@@ -136,7 +132,6 @@
   const view = (key: string) => user.canViewField('productItem', key);
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
   const form = ref<InstanceType<typeof ItemForm>>();
-  const detail = ref<InstanceType<typeof ItemDetail>>();
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const rows = ref<Item[]>([]);
   const expanded = ref(false);
@@ -176,25 +171,20 @@
     saved.value = visible.value;
     rows.value = [];
   });
-  const locked = computed(() => loading.value || busy.value || !!form.value?.busy || !!detail.value?.locked);
-  const leave = () => !form.value?.dirty || confirmDiscard();
+  const locked = computed(() => loading.value || busy.value || !!form.value?.locked);
+  const leave = () => form.value?.beforeLeave() ?? true;
   const list = useRecordList(() => rows.value, {
     disabled: () => locked.value,
     beforeLeave: leave,
-    isOpen: () => !!(detail.value?.open || form.value?.open),
+    isOpen: () => !!form.value?.open,
     open(row) {
-      if (!can('query')) return;
-      if (detail.value?.open) detail.value.showModal(row);
-      else void form.value?.showModal(row, true);
+      if (can('query')) return form.value?.showModal(row);
     },
   });
-  async function edit(row?: Item, sku = false) {
-    if (locked.value || !(await leave()) || locked.value || (row && !rows.value.includes(row))) return;
-    form.value?.close();
-    detail.value?.close();
-    list.locate(row?.id);
-    if (sku && row) detail.value?.showModal(row);
-    else void form.value?.showModal(row);
+  async function edit() {
+    if (locked.value || !(await leave())) return;
+    list.locate(undefined);
+    await form.value?.showModal();
   }
   function search() {
     query.value.pageNum = 1;
@@ -247,7 +237,6 @@
       },
       refresh() {
         form.value?.close();
-        detail.value?.close();
         return load();
       },
     });

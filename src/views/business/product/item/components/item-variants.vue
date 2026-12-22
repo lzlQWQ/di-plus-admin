@@ -1,5 +1,5 @@
 <template>
-  <a-card v-if="view('colors')" title="款色" :bordered="false" size="small">
+  <a-card v-if="view('colors')" data-change-field="colors" title="款色" :bordered="false" size="small">
     <template #extra>
       <a-space v-if="edit('colors')" wrap>
         <template v-if="user.hasPermission('product:color:query')">
@@ -75,7 +75,7 @@
     </div>
     <a-empty v-else description="暂无款色" />
   </a-card>
-  <a-card v-if="view('sizes')" title="款码" :bordered="false" size="small">
+  <a-card v-if="view('sizes')" data-change-field="sizes" title="款码" :bordered="false" size="small">
     <template #extra>
       <a-space v-if="edit('sizes')" wrap>
         <a-button
@@ -158,7 +158,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import { ref, computed, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
-  import type { Draft, ItemColor } from '/@/api/business/product/item/item-model';
+  import type { Draft, Item, ItemColor } from '/@/api/business/product/item/item-model';
   import { productColorApi } from '/@/api/business/product/color/color-api';
   import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
@@ -171,7 +171,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ readonly: boolean }>();
+  const props = defineProps<{ readonly: boolean; original?: Item }>();
   const draft = defineModel<Draft>({ required: true });
   const keys = new WeakMap<object, string>();
   let serial = 0;
@@ -195,26 +195,41 @@
     if (!edit('sizes') || targets.some((row) => linked(row.id, 'size'))) return;
     draft.value.sizes = draft.value.sizes.filter((row) => !targets.includes(row));
   }
-  const column = (title: string, dataIndex: string, width = 150) => ({ title, dataIndex, width });
+  // 按明细主键对照原值，筛选、排序后仍标记同一单元格。
+  function variantColumns(group: 'colors' | 'sizes') {
+    const originals = computed(() => new Map((props.original?.[group] ?? []).map((row) => [row.id, row])));
+    return (title: string, dataIndex: string, width = 150) => ({
+      title,
+      dataIndex,
+      width,
+      customCell(row: Record<string, unknown> & { id?: string }) {
+        const prior = originals.value.get(row.id) as Record<string, unknown> | undefined;
+        const changed = !prior || JSON.stringify(prior[dataIndex]) !== JSON.stringify(row[dataIndex]);
+        return changed ? { 'data-record-cell': title.replace(' *', '') } : {};
+      },
+    });
+  }
+  const colorColumn = variantColumns('colors');
+  const sizeColumn = variantColumns('sizes');
   const colorColumns = computed(() => [
-    column('色号 *', 'code'),
-    column('色名 *', 'name'),
-    column('排序', 'sortOrder', 110),
-    ...(view('disabledFlag', 'productItemColor') ? [column('状态', 'disabledFlag')] : []),
-    column('色图', 'imageFile'),
-    column('成衣图', 'garmentFile'),
+    colorColumn('色号 *', 'code'),
+    colorColumn('色名 *', 'name'),
+    colorColumn('排序', 'sortOrder', 110),
+    ...(view('disabledFlag', 'productItemColor') ? [colorColumn('状态', 'disabledFlag')] : []),
+    colorColumn('色图', 'imageFile'),
+    colorColumn('成衣图', 'garmentFile'),
   ]);
   const sizeColumns = computed(() => [
-    column('尺码编码 *', 'code'),
-    column('尺码名称 *', 'name'),
-    column('号型', 'sizeSpec'),
-    column('杯型', 'cupModel'),
-    ...(view('outPrice', 'productItemSize') ? [column('出货价（元）', 'outPrice')] : []),
-    column('单重（克）', 'pieceWeight'),
-    column('箱重（克）', 'cartonWeight'),
-    column('每箱件数', 'piecesPerCarton'),
-    column('排序', 'sortOrder', 110),
-    ...(view('disabledFlag', 'productItemSize') ? [column('状态', 'disabledFlag')] : []),
+    sizeColumn('尺码编码 *', 'code'),
+    sizeColumn('尺码名称 *', 'name'),
+    sizeColumn('号型', 'sizeSpec'),
+    sizeColumn('杯型', 'cupModel'),
+    ...(view('outPrice', 'productItemSize') ? [sizeColumn('出货价（元）', 'outPrice')] : []),
+    sizeColumn('单重（克）', 'pieceWeight'),
+    sizeColumn('箱重（克）', 'cartonWeight'),
+    sizeColumn('每箱件数', 'piecesPerCarton'),
+    sizeColumn('排序', 'sortOrder', 110),
+    ...(view('disabledFlag', 'productItemSize') ? [sizeColumn('状态', 'disabledFlag')] : []),
   ]);
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);

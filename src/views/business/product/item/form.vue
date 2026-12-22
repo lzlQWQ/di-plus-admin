@@ -1,34 +1,64 @@
 <template>
-  <RecordPanel :open="open" :title="title" :busy="busy" :navigation="navigation" :dirty="dirty" @close="close">
+  <RecordPanel
+    ref="panel"
+    :open="open"
+    :title="title"
+    :busy="locked"
+    :navigation="original && !original.ownerSetId ? navigation : undefined"
+    :dirty="dirty"
+    :draft="draft"
+    :change-labels="labels"
+    :tracking-ready="ready"
+    :save-changes="readonly || stale || !allowed() ? undefined : save"
+    @locate-change="locate"
+    @close="close"
+  >
+    <template v-if="original?.ownerSetId" #extra>
+      <a-button :disabled="locked" @click="navigate(original.ownerSetId)">返回套装</a-button>
+    </template>
     <a-spin :spinning="loading">
-      <a-form v-if="ready" layout="vertical" class="item-editor" @submit.prevent>
-        <a-alert
-          v-if="draft.skus?.length"
-          show-icon
-          type="info"
-          message="已生成规格，款号、款号类型、品牌规则和尺码组已锁定。调整默认价格后，可在规格页更新未审核价格。"
-        />
-        <a-tabs v-model:active-key="tab" size="large">
+      <div v-if="ready" class="item-editor">
+        <a-alert v-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
+        <ItemOverview v-if="original" v-model="draft" :readonly="readonly || locked || stale" />
+        <a-tabs v-model:active-key="tab" :destroy-inactive-tab-pane="false" class="item-tabs">
+          <a-tab-pane v-if="original && view('skus')" key="skus" :tab="'货品规格 · ' + (original.skus?.length || 0)">
+            <ItemSkus ref="specs" :item="original" :blocked="dirty || stale || busy" @navigate="navigate" @refresh="refresh" />
+          </a-tab-pane>
           <a-tab-pane key="base" tab="基础资料">
-            <ItemFields v-model="draft" :readonly="readonly" />
+            <a-alert
+              v-if="view('skus') && draft.skus?.length"
+              show-icon
+              type="info"
+              message="已生成规格，款号、类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
+            />
+            <a-form layout="vertical" @submit.prevent>
+              <ItemFields v-model="draft" :readonly="readonly || locked || stale" />
+            </a-form>
           </a-tab-pane>
           <a-tab-pane v-if="view('colors') || view('sizes')" key="variants" :tab="'款色与款码' + variantCount">
-            <ItemVariants v-model="draft" :readonly="readonly" />
+            <ItemVariants v-model="draft" :original="original" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('brands') || view('images')" key="relations" tab="品牌与图片">
-            <ItemRelations v-model="draft" :readonly="readonly" />
+            <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
-            <SetParts v-model="draft" :readonly="readonly" />
+            <SetParts v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
         </a-tabs>
-      </a-form>
+      </div>
       <a-result v-else-if="!loading" status="warning" title="款号资料已变更或无法加载，请重新打开核对" />
     </a-spin>
     <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button :disabled="busy" @click="requestClose()">{{ readonly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="ready && !readonly && allowed()" type="primary" :loading="busy" @click="save">保存</a-button>
+        <a-button :disabled="locked" @click="requestClose()">关闭</a-button>
+        <a-button
+          v-if="ready && !readonly && allowed()"
+          type="primary"
+          :loading="busy"
+          :disabled="locked || stale || (!!original && !dirty)"
+          @click="save"
+          >保存</a-button
+        >
       </a-space>
     </template>
   </RecordPanel>
@@ -36,13 +66,15 @@
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
-  import { computed, ref, shallowRef } from 'vue';
+  import { computed, nextTick, ref, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { buildItemInput, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
+  import ItemOverview from './components/item-overview.vue';
+  import ItemSkus from './detail.vue';
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
@@ -59,14 +91,37 @@
   const ready = ref(false);
   const loading = ref(false);
   const busy = ref(false);
-  const readonly = ref(false);
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const specs = ref<InstanceType<typeof ItemSkus>>();
+  const locked = computed(() => busy.value || !!specs.value?.locked);
+  const stale = ref(false);
+  const labels = { ...fieldNames, colors: '款色', sizes: '款码', brands: '关联品牌', images: '款式图片', parts: '套装组成' };
+  const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => edit(key)));
+  function locate(key: string) {
+    tab.value = ['colors', 'sizes'].includes(key)
+      ? 'variants'
+      : ['images', 'brands'].includes(key)
+      ? 'relations'
+      : key === 'parts'
+      ? 'parts'
+      : 'base';
+  }
+  async function beforeLeave() {
+    if (locked.value) return false;
+    if (!dirty.value) return true;
+    return (await panel.value?.requestClose()) ?? false;
+  }
+  async function navigate(id: string, ownerSetId?: string) {
+    if (await beforeLeave()) await showModal({ id, ownerSetId });
+  }
+  function refresh() {
+    if (!original.value || dirty.value) return;
+    emit('reloadList');
+    return showModal(original.value);
+  }
   const tab = ref('base');
   const title = computed(() =>
-    !ready.value
-      ? '款号档案'
-      : !original.value
-      ? '新建款号'
-      : (readonly.value ? '款号详情' : '编辑款号') + ' · ' + (original.value.code || original.value.id)
+    !ready.value ? '款号档案' : !original.value ? '新建款号' : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
   );
   const variantCount = computed(() =>
     [view('colors') ? draft.value.colors.length + ' 色' : '', view('sizes') ? draft.value.sizes.length + ' 码' : '']
@@ -89,8 +144,8 @@
     draft.value = draftOf();
     original.value = undefined;
   }
-  async function showModal(row?: Identity, display = false) {
-    if (busy.value || (row && (!user.hasPermission('product:item:query') || (!display && !user.hasPermission('product:item:update'))))) return;
+  async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>) {
+    if (busy.value || (row && !user.hasPermission('product:item:query'))) return;
     if (!row) {
       if (!user.hasPermission('product:item:add')) return;
       const missing = (['code', 'name'] as const).filter((key) => !edit(key)).map((key) => fieldNames[key]);
@@ -102,10 +157,10 @@
     session = captureSession();
     const request = ++seq;
     open.value = true;
-    readonly.value = display;
+    stale.value = false;
     ready.value = false;
     loading.value = !!row;
-    tab.value = 'base';
+    tab.value = row && view('skus') ? 'skus' : 'base';
     try {
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
@@ -113,6 +168,8 @@
       draft.value = draftOf(structuredClone(item));
       baseline.value = JSON.stringify(draft.value);
       ready.value = true;
+      await nextTick();
+      if (request === seq) panel.value?.resetChanges();
     } catch (error) {
       if (request === seq && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {
@@ -143,7 +200,7 @@
     return true;
   }
   async function save() {
-    if (!ready.value || busy.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
+    if (stale.value || !ready.value || locked.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
     busy.value = true;
     try {
       if (!validate()) return;
@@ -163,7 +220,7 @@
       if (!isCurrentSession(session) || isStaleSessionError(error)) return;
       const { code } = readSaveFailure(error);
       if (code === 30038 || code === 30004 || !code) {
-        ready.value = false;
+        stale.value = true;
         emit('reloadList');
       }
       errorReporter.captureError(error);
@@ -173,9 +230,21 @@
   }
   const baseline = ref('');
   const dirty = computed(() => open.value && ready.value && !readonly.value && JSON.stringify(draft.value) !== baseline.value);
-  defineExpose({ showModal, close, open, busy, dirty });
+  defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave });
 </script>
 <style scoped>
+  .item-editor {
+    container-type: inline-size;
+  }
+  .item-tabs :deep(.ant-tabs-tabpane) {
+    min-width: 0;
+  }
+  .item-tabs :deep(.ant-tabs-nav) {
+    margin-bottom: 10px;
+  }
+  .item-tabs :deep(.ant-tabs-tab) {
+    padding: 10px 0;
+  }
   .item-editor :deep(.ant-card + .ant-card) {
     margin-top: var(--ant-margin, 16px);
   }

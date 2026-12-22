@@ -1,5 +1,5 @@
 <template>
-  <a-card title="套装组成" size="small" :bordered="false">
+  <a-card data-change-field="parts" title="套装组成" size="small" :bordered="false">
     <template #extra>
       <a-space v-if="editable" wrap>
         <a-button v-if="canCreateChild" @click="add()">新建内建子款</a-button>
