@@ -1,3 +1,5 @@
+import { watch } from 'vue';
+
 /** 上传组件同时接收已有访问链接和带存储键的上传结果。 */
 export interface UploadPreviewFile {
   id?: string;
@@ -40,4 +42,20 @@ export async function resolveUploadPreviewUrl(
   if (!file.fileKey) return getPreviewUrl(file);
   const result = await queryUrl(file.fileKey);
   return result.data || getPreviewUrl(file);
+}
+
+/** 预览动画期间焦点还在原行或详情面板。预览接管焦点后交由组件自身处理 Esc。 */
+export function useImagePreviewEscape(isOpen: () => boolean, close: () => void) {
+  watch(isOpen, (open, _, cleanup) => {
+    if (!open || typeof document === 'undefined') return;
+    function onKeydown(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest('.ant-image-preview-wrap')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+    document.addEventListener('keydown', onKeydown, true);
+    cleanup(() => document.removeEventListener('keydown', onKeydown, true));
+  });
 }

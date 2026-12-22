@@ -1,8 +1,43 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getPreviewFileType, isImagePreview, normalizePreviewFiles, resolveUploadPreviewUrl } from '../file-preview';
+import { effectScope, nextTick, ref } from 'vue';
+import { getPreviewFileType, isImagePreview, normalizePreviewFiles, resolveUploadPreviewUrl, useImagePreviewEscape } from '../file-preview';
 import { createAvatarFiles, getAvatarStorageKey } from '/@/views/system/account/components/center/avatar-file';
 
 describe('公共上传预览与头像文件契约', () => {
+  it('大图在获取焦点前也可用 Esc 关闭，预览关闭或卸载后释放监听', async () => {
+    const scope = effectScope();
+    const visible = ref(false);
+    const close = vi.fn(() => { visible.value = false; });
+    const add = vi.fn();
+    const remove = vi.fn();
+    vi.stubGlobal('document', { addEventListener: add, removeEventListener: remove });
+    vi.stubGlobal('Element', class {});
+    try {
+      scope.run(() => useImagePreviewEscape(() => visible.value, close));
+      expect(add).not.toHaveBeenCalled();
+      visible.value = true;
+      await nextTick();
+      const handle = add.mock.calls[0][1];
+      const event = { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      handle({ ...event, key: 'Enter' });
+      handle({ ...event, defaultPrevented: true });
+      handle({ ...event, target: Object.assign(new Element(), { closest: () => true }) });
+      expect(close).not.toHaveBeenCalled();
+      handle(event);
+      expect(event.stopPropagation).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      await nextTick();
+      expect(remove).toHaveBeenCalledWith('keydown', handle, true);
+      visible.value = true;
+      await nextTick();
+      scope.stop();
+      expect(remove).toHaveBeenLastCalledWith('keydown', add.mock.calls[1][1], true);
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('空附件按空列表展示，有附件时保留顺序和原对象', () => {
     expect(normalizePreviewFiles(null)).toEqual([]);
     expect(normalizePreviewFiles(undefined)).toEqual([]);

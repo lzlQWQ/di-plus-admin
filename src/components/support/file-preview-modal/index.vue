@@ -13,13 +13,14 @@
   import { onBeforeUnmount, ref, watch } from 'vue';
   import { fileApi } from '/@/api/support/file-api';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { getPreviewFileType, isImagePreview, resolveUploadPreviewUrl, type UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { getPreviewFileType, isImagePreview, resolveUploadPreviewUrl, useImagePreviewEscape, type UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   const props = defineProps<{ contentReader?: (file: UploadPreviewFile) => Promise<Blob> }>();
   const visible = ref(false);
   const loading = ref(false);
   const previewUrl = ref('');
   const title = ref('附件预览');
   const fileType = ref('');
+  useImagePreviewEscape(() => visible.value && isImagePreview(fileType.value), close);
   // 请求序号阻止关闭或切换后，旧异步内容重新出现。
   let sequence = 0;
   let ownedUrl = '';

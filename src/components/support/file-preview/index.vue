@@ -39,6 +39,7 @@
     isImagePreview,
     normalizePreviewFiles,
     resolveUploadPreviewUrl,
+    useImagePreviewEscape,
     type UploadPreviewFile,
   } from '/@/components/support/file-upload/file-preview';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -54,6 +55,7 @@
   );
   const controlledPreview = ref();
   const visible = ref(false);
+  useImagePreviewEscape(() => visible.value, () => setVisible(false));
   const previewCurrent = ref(0);
   const accessUrls = ref<Record<string, string>>({});
   const files = computed(() => normalizePreviewFiles(props.fileList));
