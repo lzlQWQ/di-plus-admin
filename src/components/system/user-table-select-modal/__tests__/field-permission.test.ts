@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { Modal } from 'ant-design-vue';
-import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
+import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
 import TableOperator from '/@/components/support/table-operator/index.vue';
 import TableColumnModal from '/@/components/support/table-operator/table-column-modal.vue';
 import UserTableSelectModal from '../index.vue';
@@ -94,7 +94,9 @@ vi.mock('/@/store/modules/system/app-config', () => ({
 }));
 vi.mock('sortablejs', () => ({ default: { create: vi.fn() } }));
 
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) },
   message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   Modal: { confirm: vi.fn() },
 }));
@@ -142,7 +144,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
   return component;
 }
 
-ensureClientRender(EnableSwitch as Record<string, any>, '../../../framework/enable-switch/index.vue');
+ensureClientRender(RecordPreview as Record<string, any>, '../../../framework/record-list/record-preview.vue');
 ensureClientRender(TableOperator as Record<string, any>, '../../../support/table-operator/index.vue');
 ensureClientRender(TableColumnModal as Record<string, any>, '../../../support/table-operator/table-column-modal.vue');
 ensureClientRender(UserTableSelectModal as Record<string, any>, '../index.vue');
@@ -194,6 +196,9 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
     'a-pagination',
     'a-tag',
     'a-switch',
+    'a-empty',
+    'a-descriptions',
+    'a-descriptions-item',
     'a-tooltip',
     'a-alert',
     'SearchOutlined',
@@ -227,7 +232,7 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
         () =>
           h(
             'a-table',
-            { ...attrs, columns: props.columns, rowSelection: props.rowSelection },
+            { ...attrs, rows: props.dataSource, columns: props.columns, rowSelection: props.rowSelection },
             (props.dataSource || []).flatMap((row: Record<string, unknown>) =>
               (props.columns || []).map((column: any) =>
                 h(
@@ -319,7 +324,7 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
 
     table.props.rowSelection.onChange(['8001'], [{ id: '8001', realName: '隐藏姓名', phone: '138****0001' }]);
     await settle();
-    all(root).find((item) => item.type === 'a-modal')!.props.onOk();
+    all(root).find((item) => item.type === 'record-panel')!.props.onOk();
     await settle();
 
     expect(onSelectData).toHaveBeenCalledWith(['8001'], ['8001']);
@@ -384,8 +389,9 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     await settle();
 
     // 点确定写入手机号标签，不泄露保密姓名
-    const modals = all(root).filter((item) => item.type === 'a-modal');
-    modals[modals.length - 1].props.onOk();
+    const receiver = all(root).find(item => item.props.title === '推送人' && item.props.open)!;
+    expect(receiver.props.onOk).toBeTypeOf('function');
+    receiver.props.onOk();
     await settle();
     expect(content(root)).toContain('139****6001');
     expect(content(root)).not.toContain('保密人');
@@ -433,16 +439,18 @@ describe('角色成员与部门管理字段权限', () => {
     expect((table.props.columns as Array<{ dataIndex: string }>).map((col) => col.dataIndex)).toEqual([
       'realName',
       'disabledFlag',
-      'operate',
     ]);
-    // 无 disabledFlag 修改权时启停开关禁用
-    expect(all(root).find((item) => item.type === 'a-switch')!.props.disabled).toBe(true);
+    // 无 disabledFlag 修改权时，定位行后仍禁止启停。
+    table.props.customRow(table.props.rows[0]).onClick({ detail: 1 });
+    await settle();
+    expect(all(root).filter(item => item.type === 'a-switch')).toHaveLength(0);
+    expect(all(root).find(item => item.type === 'a-button' && content(item).trim() === '禁用')!.props.disabled).toBe(true);
 
     // 移除角色成员收到 30039：报告清理未完成并重查成员列表
     vi.mocked(deleteRequest).mockRejectedValueOnce({
       data: { code: 30039, data: { failedUserIds: ['5001'] } },
     });
-    const removeLink = all(root).find((item) => item.type === 'a' && content(item).trim() === '移除')!;
+    const removeLink = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '移除')!;
     removeLink.props.onClick();
     await vi.mocked(Modal.confirm).mock.lastCall![0].onOk!();
     await settle();

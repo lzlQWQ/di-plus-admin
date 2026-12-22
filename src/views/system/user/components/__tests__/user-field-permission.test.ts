@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ssrContextKey } from 'vue';
 import { message, Modal } from 'ant-design-vue';
-import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
+import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
 import TableOperator from '/@/components/support/table-operator/index.vue';
 import TableColumnModal from '/@/components/support/table-operator/table-column-modal.vue';
 import UserDepartmentFormModal from '../user-department-form-modal/index.vue';
@@ -133,7 +133,9 @@ vi.mock('/@/store/modules/system/app-config', () => ({
 }));
 vi.mock('sortablejs', () => ({ default: { create: vi.fn() } }));
 
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) },
   message: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   Modal: { confirm: vi.fn() },
 }));
@@ -219,7 +221,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
   return component;
 }
 
-ensureClientRender(EnableSwitch as Record<string, any>, '../../../../../components/framework/enable-switch/index.vue');
+ensureClientRender(RecordPreview as Record<string, any>, '../../../../../components/framework/record-list/record-preview.vue');
 ensureClientRender(TableOperator as Record<string, any>, '../../../../../components/support/table-operator/index.vue');
 ensureClientRender(TableColumnModal as Record<string, any>, '../../../../../components/support/table-operator/table-column-modal.vue');
 ensureClientRender(UserDepartmentFormModal as Record<string, any>, '../user-department-form-modal/index.vue');
@@ -268,6 +270,9 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
     'a-pagination',
     'a-tag',
     'a-switch',
+    'a-empty',
+    'a-descriptions',
+    'a-descriptions-item',
     'a-tooltip',
     'a-alert',
     'SearchOutlined',
@@ -309,7 +314,7 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
         () =>
           h(
             'a-table',
-            { ...attrs, columns: props.columns, rowSelection: props.rowSelection },
+            { ...attrs, rows: props.dataSource, columns: props.columns, rowSelection: props.rowSelection },
             (props.dataSource || []).flatMap((row: Record<string, unknown>) =>
               (props.columns || []).map((column: any) =>
                 h(
@@ -451,7 +456,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     const { root, instance } = await mountUserForm();
     await instance.showDrawer();
     await settle();
-    expect(all(root).find((item) => item.type === 'a-drawer')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
     expect(message.warning).toHaveBeenCalledWith(expect.stringContaining(expectedLabel));
     expect(postRequest).not.toHaveBeenCalled();
   });
@@ -499,7 +504,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     // 保存并继续添加后清空初值并保持抽屉打开
     expect(formNode.props.model.realName).toBeUndefined();
     expect(formNode.props.model.gender).toBeUndefined();
-    expect(all(root).find((item) => item.type === 'a-drawer')).toBeDefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeDefined();
 
     // 开启性别修改权后，显式选择 0（未知）应提交 gender: 0
     await syncStore({ editFields: ['realName', 'phone', 'departmentId', 'username', 'disabledFlag', 'gender'] });
@@ -613,7 +618,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     const denied = await mountUserForm();
     await denied.instance.showDrawer(sampleUser);
     await settle();
-    expect(all(denied.root).find((item) => item.type === 'a-drawer')).toBeUndefined();
+    expect(all(denied.root).find((item) => item.type === 'record-panel')).toBeUndefined();
     expect(putRequest).not.toHaveBeenCalled();
 
     // 恢复操作权，验证校验期防连点
@@ -639,7 +644,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     await Promise.all([p1, p2]);
     await settle();
     expect(putRequest).toHaveBeenCalledTimes(1);
-    expect(all(root).find((item) => item.type === 'a-drawer')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     // 再次打开表单时 loading 已无条件复位，且发生超时（结果未知）时提示核对、关闭并刷新
     validateDelay = undefined;
@@ -654,7 +659,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     expect(message.warning).toHaveBeenCalledWith(
       expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
     );
-    expect(all(root).find((item) => item.type === 'a-drawer')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     // 30038 冲突关闭表单并刷新
     await instance.showDrawer(sampleUser);
@@ -663,7 +668,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     await settle();
     vi.mocked(putRequest).mockRejectedValueOnce({ data: { code: 30038 } });
     await click(root, '保存');
-    expect(all(root).find((item) => item.type === 'a-drawer')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     // 新增收到 30039：不弹密码窗、不重发、带 passwordUnavailable: true 报告清理未完成并关闭刷新
     vi.mocked(postRequest).mockRejectedValueOnce({
@@ -684,7 +689,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
       ['9001'],
       expect.objectContaining({ passwordUnavailable: true, mode: 'saved' })
     );
-    expect(all(root).find((item) => item.type === 'a-drawer')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
     expect(onRefresh).toHaveBeenCalledTimes(4);
   });
 });
@@ -737,9 +742,20 @@ describe('员工列表列设置、快捷操作、个人授权与密码弹窗', (
     await click(root, '个人授权');
     expect(onOpenDirectPermissions).toHaveBeenCalledWith(sampleUser.id);
 
-    // 缺失 disabledFlag 的第二行不渲染启用开关
-    const switches = all(root).filter((item) => item.type === 'a-switch');
-    expect(switches).toHaveLength(1);
+    // 第二行缺失状态字段，不允许发起启停。勾选和当前行分离。
+    expect(all(root).filter(item => item.type === 'a-switch')).toHaveLength(0);
+    expect(tableNode.props.columns.map((column: any) => column.dataIndex)).not.toContain('operate');
+    tableNode.props.customRow(tableNode.props.rows[1]).onClick({ detail: 1 });
+    await settle();
+    expect(tableNode.props.rowSelection.selectedRowKeys).toEqual([sampleUser.id]);
+    tableNode.props.rowSelection.onChange([]);
+    await settle();
+    const statusButton = all(root).find(item => item.type === 'a-button' && content(item).trim() === '禁用')!;
+    expect(statusButton.props.disabled).toBe(true);
+    statusButton.props.onClick();
+    expect(Modal.confirm).not.toHaveBeenCalled();
+    tableNode.props.rowSelection.onChange([sampleUser.id]);
+    await settle();
 
     // 撤销 phone 查看权后，即使个人列设置含 phone 也绝不恢复，且清空旧选择
     await syncStore({ viewFields: ALL_VIEW_FIELDS.filter((field) => field !== 'phone') });
@@ -774,21 +790,24 @@ describe('员工列表列设置、快捷操作、个人授权与密码弹窗', (
     cleanups.push(() => app.unmount());
     await settle();
 
-    // 无 disabledFlag 修改权时开关禁用
-    const disabledSwitch = all(root).find((item) => item.type === 'a-switch')!;
+    // 无 disabledFlag 修改权时即使已定位员工也禁止启停。
+    const table = all(root).find(item => item.type === 'a-table')!;
+    table.props.customRow(table.props.rows[0]).onClick({ detail: 1 });
+    await settle();
+    const disabledSwitch = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '禁用')!;
     expect(disabledSwitch.props.disabled).toBe(true);
 
     // 授予 disabledFlag 修改权且缺少 administratorFlag 时可点击启停
     await syncStore({ editFields: ['disabledFlag'] });
     await settle();
-    const enabledSwitch = all(root).find((item) => item.type === 'a-switch')!;
+    const enabledSwitch = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '禁用')!;
     expect(enabledSwitch.props.disabled).toBe(false);
 
     // 启停收到 30039 报告清理失败并刷新列表
     vi.mocked(putRequest).mockRejectedValueOnce({
       data: { code: 30039, data: { failedUserIds: ['1900000000000000105'] } },
     });
-    enabledSwitch.props.onChange(false);
+    enabledSwitch.props.onClick();
     await vi.mocked(Modal.confirm).mock.lastCall![0].onOk!();
     await settle();
     expect(putRequest).toHaveBeenCalledWith('/admin/user/status', { id: '1900000000000000105' });

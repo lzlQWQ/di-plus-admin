@@ -5,7 +5,7 @@
   * @date 2026-08-19
 -->
 <template>
-  <a-drawer :title="form.id ? '编辑' : '添加'" :width="600" :open="visible" :mask-closable="false" :destroy-on-close="true" @close="onClose">
+  <RecordPanel :title="form.id ? '编辑' : '添加'" :open="visible" :busy="submitting" :dirty="dirty" @close="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
       <a-form-item v-if="canView('realName')" label="姓名" name="realName">
         <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName')" placeholder="请输入姓名" />
@@ -18,12 +18,7 @@
       </a-form-item>
 
       <a-form-item v-if="canView('departmentId')" label="所属部门" name="departmentId">
-        <DepartmentTreeSelect
-          v-if="canEdit('departmentId')"
-          v-model:value="form.departmentId"
-          source="options"
-          placeholder="请选择所属部门"
-        />
+        <DepartmentTreeSelect v-if="canEdit('departmentId')" v-model:value="form.departmentId" source="options" placeholder="请选择所属部门" />
         <a-input v-else :value="readonlyDisplay.departmentName" disabled placeholder="无" />
         <p v-if="isReadonly('departmentId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
@@ -87,9 +82,9 @@
       </a-form-item>
     </a-form>
 
-    <template #footer>
+    <template #footer="{ close }">
       <a-space>
-        <a-button @click="onClose">取消</a-button>
+        <a-button @click="close">取消</a-button>
         <a-button
           v-if="userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add')"
           type="primary"
@@ -110,10 +105,12 @@
         </a-button>
       </a-space>
     </template>
-  </a-drawer>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { usePanelDraft } from '/@/views/system/use-panel-draft';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import { computed, nextTick, reactive, ref } from 'vue';
   import { roleApi } from '/@/api/system/role-api';
@@ -282,6 +279,7 @@
   }
 
   const form = reactive<UserFormState>(createDefaults(true));
+  const { dirty, markSaved, canReplace } = usePanelDraft(form);
   const initialValues = ref<InitialUserValues>(createEmptyInitialValues());
   const readonlyDisplay = ref<ReadonlyDisplayState>(createEmptyReadonlyDisplay());
 
@@ -433,6 +431,7 @@
   }
 
   async function showDrawer(rowData?: UserVO) {
+    if (!canReplace(visible.value, submitting.value)) return;
     if (rowData) {
       if (!userStore.hasPermission('system:user:update')) return;
     } else {
@@ -444,6 +443,7 @@
       }
     }
     applyRowToForm(rowData);
+    markSaved();
     visible.value = true;
     void nextTick(() => {
       formRef.value?.clearValidate();
@@ -613,6 +613,7 @@
       emit('show-account', canView('username') ? payload.username : undefined, data);
       if (keepAdding) {
         reset();
+        markSaved();
       } else {
         onClose();
       }
@@ -650,6 +651,7 @@
       message.success('更新成功');
       if (keepAdding) {
         reset();
+        markSaved();
       } else {
         onClose();
       }

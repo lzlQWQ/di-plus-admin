@@ -5,29 +5,24 @@
   * @date 2026-12-18
 -->
 <template>
-  <a-modal
-    v-model:open="visible"
-    title="调整部门"
-    :width="520"
-    :mask-closable="false"
-    :destroy-on-close="true"
-    @cancel="closeModal"
-  >
+  <RecordPanel title="调整部门" :open="visible" :busy="submitting" :dirty="dirty" @close="closeModal">
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
       <a-form-item label="目标部门" name="departmentId">
         <DepartmentTreeSelect v-model:value="form.departmentId" source="options" placeholder="请选择目标部门" />
       </a-form-item>
     </a-form>
-    <template #footer>
+    <template #footer="{ close }">
       <a-space style="display: flex; justify-content: flex-start">
-        <a-button @click="closeModal">取消</a-button>
+        <a-button @click="close">取消</a-button>
         <a-button type="primary" :loading="submitting" :disabled="submitting" @click="handleOk">确定</a-button>
       </a-space>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { usePanelDraft } from '/@/views/system/use-panel-draft';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import { nextTick, reactive, ref } from 'vue';
   import { userApi } from '/@/api/system/user-api';
@@ -49,6 +44,7 @@
   const form = reactive<{ departmentId?: Id }>({
     departmentId: undefined,
   });
+  const { dirty, markSaved, canReplace } = usePanelDraft(form);
 
   const rules = {
     departmentId: [{ required: true, message: '请选择目标部门' }],
@@ -63,9 +59,11 @@
   }
 
   function showModal(selectUserIds: Id[]) {
+    if (!canReplace(visible.value, submitting.value)) return;
     if (!canUpdateDepartment()) return;
     userIdList.value = [...selectUserIds];
     form.departmentId = undefined;
+    markSaved();
     visible.value = true;
     void nextTick(() => {
       formRef.value?.clearValidate();

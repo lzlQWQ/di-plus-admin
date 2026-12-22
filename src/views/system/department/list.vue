@@ -27,6 +27,29 @@
         <a-button v-if="userStore.hasPermission('system:department:add')" v-privilege="'system:department:add'" @click="showForm()" type="primary">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
+        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button
+          v-if="userStore.hasPermission('system:department:add')"
+          v-privilege="'system:department:add'"
+          :disabled="!list.single || tableLoading"
+          @click="list.single && showAddChild(list.single)"
+          >新增子部门</a-button
+        >
+        <a-button
+          v-if="userStore.hasPermission('system:department:update')"
+          v-privilege="'system:department:update'"
+          :disabled="!list.single || tableLoading"
+          @click="list.single && showForm(list.single)"
+          >编辑</a-button
+        >
+        <a-button
+          v-if="userStore.hasPermission('system:department:delete')"
+          v-privilege="'system:department:delete'"
+          danger
+          :disabled="!list.single || tableLoading || deleting"
+          @click="list.single && onDelete(list.single)"
+          >删除</a-button
+        >
         <a-button @click="toggleExpandAll">
           {{ expandedRowKeys.length > 0 ? '全部折叠' : '全部展开' }}
         </a-button>
@@ -43,7 +66,10 @@
       </div>
     </a-row>
 
-    <a-table
+    <RecordTable
+      ref="tableRef"
+      v-bind="list.table"
+      @rows-change="displayRows = $event"
       size="small"
       :data-source="tableData"
       :columns="columns"
@@ -57,27 +83,22 @@
         <template v-if="column.dataIndex === 'managerName'">
           <span>{{ record.managerName || '-' }}</span>
         </template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button v-if="userStore.hasPermission('system:department:add')" v-privilege="'system:department:add'" @click="showAddChild(record)" type="link">
-              新增子部门
-            </a-button>
-            <a-button v-if="userStore.hasPermission('system:department:update')" v-privilege="'system:department:update'" @click="showForm(record)" type="link">
-              编辑
-            </a-button>
-            <a-button v-if="userStore.hasPermission('system:department:delete')" v-privilege="'system:department:delete'" @click="onDelete(record)" danger type="link">
-              删除
-            </a-button>
-          </div>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="部门详情" />
+    <div class="query-table-page">
+      <span class="record-count">共 {{ total }} 条，已选 {{ list.selected.length }} 条</span>
+    </div>
 
     <DepartmentForm ref="formRef" @reload-list="queryData" />
   </a-card>
 </template>
 
 <script setup lang="ts">
+  import { shallowRef } from 'vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { departmentApi, type DepartmentQuery, type DepartmentVO } from '/@/api/system/department-api';
@@ -105,7 +126,6 @@
     { title: '排序', dataIndex: 'sort', width: 90 },
     { title: '备注', dataIndex: 'remark', ellipsis: true },
     { title: '创建时间', dataIndex: 'createTime', width: 170, ellipsis: true },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 220 },
   ];
 
   const userStore = useUserStore();
@@ -115,18 +135,9 @@
     return Boolean(userStore.permissionsReady) && userStore.canViewField('systemUser', 'realName');
   }
 
-  function hasRowActionPermission(): boolean {
-    return (
-      userStore.hasPermission('system:department:add') ||
-      userStore.hasPermission('system:department:update') ||
-      userStore.hasPermission('system:department:delete')
-    );
-  }
-
   function buildVisibleBaseColumns(): DepartmentColumn[] {
     return BASE_COLUMNS.filter((column) => {
       if (column.requiresManagerName) return canViewManagerName();
-      if (column.dataIndex === 'action') return hasRowActionPermission();
       return true;
     }).map(({ requiresManagerName: _requiresManagerName, ...column }) => ({ ...column }));
   }
@@ -141,6 +152,8 @@
   watch(visibleColumnSignature, () => {
     columns.value = buildVisibleBaseColumns();
     tableOperatorKey.value += 1;
+    list.clear();
+    list.closePreview();
     formRef.value?.onClose?.();
   });
 
@@ -154,6 +167,15 @@
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
   const tableData = ref<DepartmentVO[]>([]);
+  const tableRef = ref<{ reset: () => void }>();
+  const total = computed(() => {
+    function count(rows: typeof tableData.value): number {
+      return rows.reduce((sum, row) => sum + 1 + count(row.children || []), 0);
+    }
+    return count(displayRows.value);
+  });
+  const displayRows = shallowRef<typeof tableData.value>([]);
+  const list = useRecordList(() => displayRows.value, { disabled: () => tableLoading.value });
   const expandedRowKeys = ref<Id[]>([]);
   const deleting = ref(false);
   let querySeq = 0;
@@ -169,6 +191,7 @@
   }
 
   function resetQuery() {
+    tableRef.value?.reset();
     Object.assign(queryForm, queryFormState);
     void queryData();
   }

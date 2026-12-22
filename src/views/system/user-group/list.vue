@@ -8,13 +8,7 @@
   <a-form v-if="userStore.hasPermission('system:userGroup:query')" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="分组名称" class="query-form-item">
-        <a-input
-          v-model:value="queryForm.groupName"
-          style="width: 220px"
-          placeholder="请输入分组名称"
-          allow-clear
-          @press-enter="onSearch"
-        />
+        <a-input v-model:value="queryForm.groupName" style="width: 220px" placeholder="请输入分组名称" allow-clear @press-enter="onSearch" />
       </a-form-item>
       <a-form-item label="状态" class="query-form-item">
         <EnumSelect v-model:value="queryForm.status" enum-name="USER_GROUP_STATUS_ENUM" placeholder="全部状态" width="140px" />
@@ -39,6 +33,23 @@
           <template #icon><PlusOutlined /></template>
           新建
         </a-button>
+        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'system:userGroup:update'" :disabled="!canModify" @click="list.single && openForm(list.single)">编辑</a-button>
+        <a-button v-privilege="'system:userGroup:update'" :disabled="!canModify" @click="list.single && confirmStatus(list.single)">
+          {{ list.single?.status === ENABLE_STATUS_ENUM.DISABLED.value ? '启用' : '禁用' }}
+        </a-button>
+        <a-button v-privilege="'system:userGroup:member'" :disabled="!list.single || tableLoading" @click="list.single && openMembers(list.single)"
+          >成员管理</a-button
+        >
+        <a-tooltip :title="hasMembers ? '分组下仍有成员，请先移出全部成员后再删除' : undefined">
+          <a-button
+            v-privilege="'system:userGroup:delete'"
+            danger
+            :disabled="!canModify || hasMembers"
+            @click="list.single && confirmDelete(list.single)"
+            >删除</a-button
+          >
+        </a-tooltip>
       </div>
       <div class="table-setting-block">
         <TableOperator
@@ -50,9 +61,12 @@
       </div>
     </a-row>
 
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
       size="small"
-      :columns="visibleColumns"
+      :columns="columns"
       :data-source="tableData"
       row-key="id"
       :loading="tableLoading"
@@ -62,33 +76,21 @@
     >
       <template #bodyCell="{ record, column }">
         <template v-if="column.dataIndex === 'status'">
-          <EnableSwitch
-            :value="record.status"
-            :disabled="!userStore.hasPermission('system:userGroup:update')"
-            :loading="statusSavingIds.has(record.id)"
-            :aria-label="`${record.groupName}启用状态`"
-            :confirm-message="`确定${record.status === ENABLE_STATUS_ENUM.ENABLED.value ? '禁用' : '启用'}用户分组「${record.groupName}」吗？`"
-            @change="changeStatus(record, $event)"
-          />
+          <EnumTag enum-name="USER_GROUP_STATUS_ENUM" :value="record.status" />
         </template>
         <template v-else-if="column.dataIndex === 'remark'">{{ record.remark || '—' }}</template>
         <template v-else-if="column.dataIndex === 'createTime'">{{ record.createTime || '—' }}</template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button v-privilege="'system:userGroup:update'" type="link" size="small" :disabled="statusSavingIds.has(record.id)" @click="openForm(record)">编辑</a-button>
-            <a-button v-privilege="'system:userGroup:member'" type="link" size="small" @click="openMembers(record)">成员管理</a-button>
-            <a-tooltip v-if="Number(record.memberCount) > 0" title="分组下仍有成员，请先移出全部成员后再删除">
-              <a-button v-privilege="'system:userGroup:delete'" type="link" size="small" danger :disabled="true">删除</a-button>
-            </a-tooltip>
-            <a-popconfirm v-else title="确定删除该用户分组？" @confirm="deleteGroup(record)">
-              <a-button v-privilege="'system:userGroup:delete'" type="link" size="small" danger>删除</a-button>
-            </a-popconfirm>
-          </div>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="用户分组详情"
+      ><template #value="{ column, value }">
+        <EnumTag v-if="column.dataIndex === 'status' && typeof value === 'number'" enum-name="USER_GROUP_STATUS_ENUM" :value="value" />
+        <span v-else>{{ value ?? '—' }}</span>
+      </template></RecordPreview
+    >
 
     <div v-if="userStore.hasPermission('system:userGroup:query')" class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-model:current="queryForm.pageNum"
         v-model:page-size="queryForm.pageSize"
@@ -108,13 +110,16 @@
 </template>
 
 <script setup lang="ts">
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted, reactive, ref } from 'vue';
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { userGroupApi } from '/@/api/system/user-group/user-group-api';
   import type { UserGroupQueryDTO, UserGroupVO } from '/@/api/system/user-group/user-group-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
-  import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import type { Id } from '/@/types/id';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { ENABLE_STATUS_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -133,22 +138,11 @@
     { title: '排序', dataIndex: 'sortOrder', width: 90 },
     { title: '备注', dataIndex: 'remark', ellipsis: true },
     { title: '创建时间', dataIndex: 'createTime', width: 180 },
-    { title: '操作', dataIndex: 'action', fixed: 'right' as const, width: 220 },
   ]);
-
-  const hasRowActionPermission = computed(
-    () =>
-      userStore.hasPermission('system:userGroup:update') ||
-      userStore.hasPermission('system:userGroup:member') ||
-      userStore.hasPermission('system:userGroup:delete')
-  );
-
-  const visibleColumns = computed(() =>
-    hasRowActionPermission.value ? columns.value : columns.value.filter((col) => col.dataIndex !== 'action')
-  );
 
   const tableLoading = ref(false);
   const tableData = ref<UserGroupVO[]>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
   const total = ref(0);
   const queryFormState: UserGroupQueryDTO = {
     groupName: undefined,
@@ -167,19 +161,23 @@
 
   function resetQuery() {
     const pageSize = queryForm.pageSize;
-    Object.assign(queryForm, queryFormState, { pageSize });
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState, { pageSize });
     void queryData();
   }
 
   function openForm(row?: UserGroupVO) {
+    if (!userStore.hasPermission(row ? 'system:userGroup:update' : 'system:userGroup:add')) return;
     formRef.value?.showModal(row);
   }
 
   function openMembers(row: UserGroupVO) {
+    if (!userStore.hasPermission('system:userGroup:member')) return;
     memberDrawerRef.value?.showModal(row);
   }
 
+  let requestSeq = 0;
   async function queryData() {
+    const seq = ++requestSeq;
     if (!userStore.hasPermission('system:userGroup:query')) return;
     tableLoading.value = true;
     try {
@@ -187,6 +185,7 @@
         ...queryForm,
         groupName: queryForm.groupName?.trim() || undefined,
       });
+      if (seq !== requestSeq) return;
       total.value = res.data.total;
       const lastPage = Math.max(1, Math.ceil(total.value / queryForm.pageSize));
       if (queryForm.pageNum > lastPage) {
@@ -196,14 +195,43 @@
       }
       tableData.value = res.data.list || [];
     } catch (error) {
+      if (seq !== requestSeq) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(error);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
 
   const statusSavingIds = reactive(new Set<Id>());
 
+  const canModify = computed(() => !!list.single && !tableLoading.value && !statusSavingIds.has(list.single.id));
+  const hasMembers = computed(() => Number(list.single?.memberCount) > 0);
+
+  function confirmDelete(row: UserGroupVO) {
+    if (!userStore.hasPermission('system:userGroup:delete') || Number(row.memberCount) > 0) return;
+    Modal.confirm({
+      title: '确定删除分组「' + row.groupName + '」？',
+      okText: '删除',
+      okType: 'danger',
+      cancelText: '取消',
+      onOk: () => deleteGroup(row),
+    });
+  }
+
+  function confirmStatus(row: UserGroupVO) {
+    if (!userStore.hasPermission('system:userGroup:update') || statusSavingIds.has(row.id)) return;
+    const action = row.status === ENABLE_STATUS_ENUM.ENABLED.value ? '禁用' : '启用';
+    Modal.confirm({
+      title: action + '用户分组',
+      content: '确定' + action + '「' + row.groupName + '」吗？',
+      okText: action,
+      cancelText: '取消',
+      onOk: () => changeStatus(row, action === '禁用' ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value),
+      onCancel() {},
+    });
+  }
   async function changeStatus(row: UserGroupVO, status: number) {
     if (!userStore.hasPermission('system:userGroup:update') || statusSavingIds.has(row.id)) return;
     statusSavingIds.add(row.id);

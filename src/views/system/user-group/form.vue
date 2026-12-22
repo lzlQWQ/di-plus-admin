@@ -5,16 +5,7 @@
   * @date 2026-12-09
 -->
 <template>
-  <a-drawer
-    :title="isEdit ? '编辑用户分组' : '新建用户分组'"
-    width="80%"
-    :open="visible"
-    :closable="!saving"
-    :mask-closable="false"
-    :keyboard="!saving"
-    :destroy-on-close="true"
-    @close="onClose"
-  >
+  <RecordPanel :title="isEdit ? '编辑用户分组' : '新建用户分组'" :open="visible" :busy="saving" :dirty="dirty" @close="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
       <a-row :gutter="24">
         <a-col :xs="24" :md="12">
@@ -40,16 +31,18 @@
       </a-row>
     </a-form>
 
-    <template #footer>
+    <template #footer="{ close }">
       <a-space>
-        <a-button :disabled="saving" @click="onClose">取消</a-button>
+        <a-button :disabled="saving" @click="close">取消</a-button>
         <a-button v-privilege="submitPermission" type="primary" :loading="saving" :disabled="saving" @click="onSubmit">确定</a-button>
       </a-space>
     </template>
-  </a-drawer>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { usePanelDraft } from '/@/views/system/use-panel-draft';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, nextTick, reactive, ref } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
@@ -87,6 +80,7 @@
   }
 
   const form = reactive<UserGroupFormState>(createDefaultForm());
+  const { dirty, markSaved, canReplace } = usePanelDraft(form);
   const isEdit = computed(() => Boolean(form.id));
   const submitPermission = computed(() => (isEdit.value ? 'system:userGroup:update' : 'system:userGroup:add'));
 
@@ -101,6 +95,7 @@
   };
 
   function showModal(row?: UserGroupVO) {
+    if (!canReplace(visible.value, saving.value)) return;
     Object.assign(form, createDefaultForm());
     if (row) {
       form.id = row.id;
@@ -109,6 +104,7 @@
       form.status = row.status;
       form.remark = row.remark || '';
     }
+    markSaved();
     visible.value = true;
     void nextTick(() => formRef.value?.clearValidate());
   }

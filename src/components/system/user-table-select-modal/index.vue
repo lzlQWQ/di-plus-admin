@@ -5,7 +5,15 @@
   * @date 2026-08-19
 -->
 <template>
-  <a-modal v-model:open="visible" :width="960" title="选择人员" @cancel="closeModal" @ok="onSelectUser">
+  <RecordPanel
+    :open="visible"
+    title="选择人员"
+    :dirty="hasSelected"
+    :show-ok="true"
+    :confirm-loading="tableLoading"
+    @cancel="closeModal"
+    @ok="onSelectUser"
+  >
     <a-form class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
@@ -32,7 +40,13 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-table
+    <div class="table-btn-block">
+      <div class="table-operate-block"><a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button></div>
+    </div>
+    <RecordTable
+      :custom-row="list.customRow"
+      :query="params"
+      @query-change="onSearch"
       :row-selection="{
         selectedRowKeys: selectedRowKeyList,
         onChange: onSelectChange,
@@ -60,8 +74,17 @@
           <span>{{ getGenderDesc(text) }}</span>
         </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="用户详情"
+      ><template #value="{ column, value }">
+        <span v-if="column.dataIndex === 'disabledFlag'">{{ typeof value === 'boolean' ? (value ? '禁用' : '启用') : '—' }}</span>
+        <span v-else-if="column.dataIndex === 'gender'">{{ getGenderDesc(typeof value === 'number' ? value : undefined) }}</span>
+        <span v-else-if="column.dataIndex === 'roleNameList'">{{ Array.isArray(value) ? value.join('，') : '—' }}</span>
+        <span v-else>{{ typeof value === 'boolean' ? (value ? '是' : '否') : value ?? '—' }}</span>
+      </template></RecordPreview
+    >
     <div class="query-table-page">
+      <span class="record-count">跨页已选 {{ selectedRowKeyList.length }} 条</span>
       <a-pagination
         show-size-changer
         show-quick-jumper
@@ -75,9 +98,13 @@
         :show-total="(totalCount: number) => `共${totalCount}条`"
       />
     </div>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { message } from 'ant-design-vue';
   import { computed, reactive, ref, watch } from 'vue';
   import { userApi } from '/@/api/system/user-api';
@@ -125,7 +152,7 @@
   const userStore = useUserStore();
   const selectedNames = new Map<string, string>();
   const emits = defineEmits(['selectData']);
-  defineExpose({ showModal, closeModal });
+
 
   function canViewField(fieldCode: string): boolean {
     return Boolean(userStore.permissionsReady) && userStore.canViewField(SYSTEM_USER_RESOURCE, fieldCode);
@@ -143,9 +170,14 @@
   });
 
   const visible = ref(false);
+  defineExpose({ showModal, closeModal, visible });
   let querySeq = 0;
 
   async function showModal(selectUserId: string[] = [], names: string[] = []) {
+    if (visible.value && hasSelected.value) {
+      message.warning('请先确认或关闭当前人员选择窗口');
+      return;
+    }
     selectedNames.clear();
     const allowProvidedNames = hasAnyDisplayNamePermission();
     const selectedIds = toIdList(selectUserId || []);
@@ -164,6 +196,8 @@
     Object.assign(params, createDefaultParams());
     selectedRowKeyList.value = [];
     selectedNames.clear();
+    tableData.value = [];
+    list.closePreview();
     visible.value = false;
   }
 
@@ -171,6 +205,8 @@
   const total = ref(0);
   function createDefaultParams() {
     return {
+      headerFilters: undefined,
+      headerSort: undefined,
       departmentId: undefined as Id | undefined,
       disabledFlag: undefined as boolean | undefined,
       idList: undefined as Id[] | undefined,
@@ -184,6 +220,7 @@
   const params = reactive(createDefaultParams());
 
   function reset() {
+    Object.assign(params, { headerFilters: undefined, headerSort: undefined });
     const pageSize = params.pageSize;
     Object.assign(params, createDefaultParams(), { pageSize });
     void queryUser();
@@ -195,6 +232,7 @@
   }
 
   const tableData = ref<UserTableRow[]>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 
   async function queryUser() {
     const seq = ++querySeq;
@@ -218,6 +256,8 @@
       });
     } catch (error) {
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(error);
     } finally {
       if (seq === querySeq) {
@@ -228,12 +268,17 @@
 
   const originalRowKeyList = ref<string[]>([]);
   const selectedRowKeyList = ref<string[]>([]);
-  const hasSelected = computed(() => selectedRowKeyList.value.length !== originalRowKeyList.value.length);
+  const hasSelected = computed(() => {
+    const original = new Set(originalRowKeyList.value);
+    return selectedRowKeyList.value.length !== original.size || selectedRowKeyList.value.some(id => !original.has(id));
+  });
 
   watch(
     () => `${userStore.getToken}|${columns.value.map((col) => col.dataIndex).join(',')}`,
     () => {
       selectedNames.clear();
+      list.closePreview();
+      Object.assign(params, { headerFilters: undefined, headerSort: undefined });
       selectedRowKeyList.value = [];
       originalRowKeyList.value = [];
     }
@@ -248,7 +293,8 @@
   }
 
   function onSelectChange(selectedRowKeys: (string | number)[], selectedRows: UserTableRow[]) {
-    const nextIds = toIdList(selectedRowKeys);
+    const keys = toIdList(selectedRowKeys);
+    const nextIds = props.replaceSelection ? keys : [...new Set([...originalRowKeyList.value, ...keys])];
     selectedRows.filter(Boolean).forEach((row) => selectedNames.set(row.id, formatDisplayName(row)));
     nextIds.forEach((id) => {
       if (!selectedNames.has(id)) {

@@ -24,12 +24,19 @@
         <a-button v-privilege="'system:position:add'" @click="showForm()" type="primary">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
+        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button v-privilege="'system:position:update'" :disabled="!list.single || tableLoading" @click="list.single && showForm(list.single)"
+          >编辑</a-button
+        >
+        <a-button v-privilege="'system:position:delete'" danger :disabled="!list.single || tableLoading" @click="list.single && onDelete(list.single)"
+          >删除</a-button
+        >
         <a-button
           v-privilege="'system:position:delete'"
           @click="confirmBatchDelete"
           type="primary"
           danger
-          :disabled="selectedRowKeyList.length === 0"
+          :disabled="!list.selected.length || tableLoading"
         >
           <template #icon> <DeleteOutlined /> </template> 批量删除
         </a-button>
@@ -45,7 +52,10 @@
     </a-row>
     <!---------- 表格操作行 end ----------->
     <!---------- 表格 begin ----------->
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
       size="small"
       :data-source="tableData"
       :columns="columns"
@@ -53,21 +63,12 @@
       bordered
       :loading="tableLoading"
       :pagination="false"
-      :row-selection="
-        useUserStore().hasPermission('system:position:delete') ? { selectedRowKeys: selectedRowKeyList, onChange: onSelectChange } : undefined
-      "
     >
-      <template #bodyCell="{ record, column }">
-        <template v-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button v-privilege="'system:position:update'" @click="showForm(record)" type="link">编辑</a-button>
-            <a-button v-privilege="'system:position:delete'" @click="onDelete(record)" danger type="link">删除</a-button>
-          </div>
-        </template>
-      </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="职务详情" />
     <!---------- 表格 end ----------->
     <div class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         showSizeChanger
         showQuickJumper
@@ -85,6 +86,9 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { reactive, ref, onMounted } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
@@ -103,7 +107,6 @@
     { title: '排序', dataIndex: 'sort', ellipsis: true },
     { title: '备注', dataIndex: 'remark', ellipsis: true },
     { title: '创建时间', dataIndex: 'createTime', ellipsis: true },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 150 },
   ]); // ---------------------------- 查询数据表单和方法 ----------------------------
   const queryFormState: PositionQuery = {
     keywords: undefined, //关键字查询
@@ -112,11 +115,12 @@
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据
-  const tableData = ref<PositionVO[]>([]); // 总数
+  const tableData = ref<PositionVO[]>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value }); // 总数
   const total = ref(0); // 重置查询条件
   function resetQuery() {
     let pageSize = queryForm.pageSize;
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState);
     queryForm.pageSize = pageSize;
     queryData();
   } // 查询数据
@@ -124,17 +128,23 @@
     queryForm.pageNum = 1;
     queryData();
   }
+  let requestSeq = 0;
   async function queryData() {
+    const seq = ++requestSeq;
     if (!useUserStore().hasPermission('system:position:query')) return;
     tableLoading.value = true;
     try {
       let queryResult = await positionApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
       tableData.value = queryResult.data.list;
       total.value = queryResult.data.total;
     } catch (e) {
+      if (seq !== requestSeq) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
   onMounted(queryData); // ---------------------------- 添加/修改 ----------------------------
@@ -148,11 +158,11 @@
     if (!useUserStore().hasPermission('system:position:delete')) return;
     Modal.confirm({
       title: '提示',
-      content: '确定删除这条职务吗？',
+      content: '确定删除职务「' + data.positionName + '」吗？',
       okText: '删除',
       okType: 'danger',
       onOk() {
-        requestDelete(data);
+        return requestDelete(data);
       },
       cancelText: '取消',
       onCancel() {},
@@ -171,34 +181,30 @@
       Loading.hide();
     }
   } // ---------------------------- 批量删除 ----------------------------
-  // 选择表格行
-  const selectedRowKeyList = ref<Id[]>([]);
-  function onSelectChange(selectedRowKeys: Id[]) {
-    selectedRowKeyList.value = selectedRowKeys;
-  } // 批量删除
   function confirmBatchDelete() {
     if (!useUserStore().hasPermission('system:position:delete')) return;
-    if (selectedRowKeyList.value.length === 0) {
+    const ids = list.selected.map(row => row.id);
+    if (ids.length === 0) {
       message.success('请选择要删除的数据');
       return;
     }
     Modal.confirm({
       title: '提示',
-      content: '确定要批量删除这些数据吗?',
+      content: '确定批量删除勾选的 ' + ids.length + ' 条职务吗？',
       okText: '删除',
       okType: 'danger',
       onOk() {
-        requestBatchDelete();
+        return requestBatchDelete(ids);
       },
       cancelText: '取消',
       onCancel() {},
     });
   } //请求批量删除
-  async function requestBatchDelete() {
+  async function requestBatchDelete(ids: Id[]) {
     if (!useUserStore().hasPermission('system:position:delete')) return;
     try {
       Loading.show();
-      await positionApi.batchDelete(selectedRowKeyList.value);
+      await positionApi.batchDelete(ids);
       message.success('删除成功');
       queryData();
     } catch (e) {

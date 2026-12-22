@@ -6,23 +6,24 @@
 -->
 <template>
   <div class="scope-selection">
-    <a-row class="scope-header" :gutter="[12, 8]">
-      <a-col :xs="24" :md="5" class="scope-col-label">业务单据</a-col>
-      <a-col :xs="24" :md="11" class="scope-col-control">{{ props.effectiveMode ? '有效数据范围' : '数据范围' }}</a-col>
-      <a-col :xs="24" :md="8" class="scope-col-desc">说明</a-col>
-    </a-row>
-    <div v-if="props.definitions.length" class="scope-list">
-      <a-row
-        v-for="item in props.definitions"
-        :key="item.dataScopeType"
-        class="scope-row"
-        :gutter="[12, 8]"
-        align="middle"
-      >
-        <a-col :xs="24" :md="5" class="scope-col-label">{{ item.dataScopeTypeName }}
+    <RecordTable
+      v-if="props.definitions.length || props.headerQuery"
+      :data-source="props.definitions"
+      :columns="columns"
+      :query="props.headerQuery"
+      :local-value="scopeValue"
+      @query-change="emit('query-change')"
+      row-key="dataScopeType"
+      :pagination="false"
+      size="small"
+      bordered
+    >
+      <template #bodyCell="{ column, record: item }">
+        <template v-if="column.dataIndex === 'dataScopeTypeName'"
+          >{{ item.dataScopeTypeName }}
           <a-tag v-if="props.changedTypes?.has(item.dataScopeType)" color="blue">已变更</a-tag>
-        </a-col>
-        <a-col :xs="24" :md="11" class="scope-col-control">
+        </template>
+        <template v-else-if="column.dataIndex === 'viewType'">
           <template v-if="props.effectiveMode">
             <div v-if="getEffectiveEntries(item.dataScopeType).length" class="effective-scope-group">
               <div
@@ -71,17 +72,19 @@
               @update:value="handleDepartmentChange(item.dataScopeType, $event)"
             />
           </template>
-        </a-col>
-        <a-col :xs="24" :md="8" class="scope-col-desc">
+        </template>
+        <template v-else-if="column.dataIndex === 'dataScopeTypeDesc'">
           <p class="scope-desc-text">{{ item.dataScopeTypeDesc }}</p>
-        </a-col>
-      </a-row>
-    </div>
+        </template>
+      </template>
+    </RecordTable>
     <a-empty v-else description="暂无可配置的数据范围" />
   </div>
 </template>
 <script setup lang="ts">
-  import { ref, watch } from 'vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { computed, ref, watch } from 'vue';
   import type { DataScopeDefinitionVO } from '/@/api/system/permission-model';
   import type { ScopeSelection } from '/@/api/system/role-api';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
@@ -92,6 +95,7 @@
 
   const props = withDefaults(
     defineProps<{
+      headerQuery?: HeaderQuery;
       definitions?: DataScopeDefinitionVO[];
       modelValue?: ScopeSelection[];
       readonly?: boolean;
@@ -107,8 +111,25 @@
   );
 
   const emit = defineEmits<{
+    'query-change': [];
     'update:modelValue': [value: ScopeSelection[]];
   }>();
+
+  const columns = computed(() => [
+    { title: '业务单据', dataIndex: 'dataScopeTypeName', width: 166 },
+    { title: props.effectiveMode ? '有效数据范围' : '数据范围', dataIndex: 'viewType', width: 290 },
+    { title: '说明', dataIndex: 'dataScopeTypeDesc', width: 235 },
+  ]);
+
+  function scopeValue(row: DataScopeDefinitionVO, key: string) {
+    if (key === 'dataScopeTypeName') return row.dataScopeTypeName;
+    if (key === 'dataScopeTypeDesc') return row.dataScopeTypeDesc;
+    return (
+      getEffectiveEntries(row.dataScopeType)
+        .map((entry) => getViewTypeName(row, entry.viewType))
+        .join('、') || (props.effectiveMode ? '无访问范围' : '未设置')
+    );
+  }
 
   const localValue = ref<ScopeSelection[]>(props.modelValue);
 
@@ -132,9 +153,7 @@
   }
 
   function getEffectiveEntries(dataScopeType: number): ScopeSelection[] {
-    return localValue.value.filter(
-      (entry) => entry.dataScopeType === dataScopeType && entry.viewType !== undefined && entry.viewType !== null
-    );
+    return localValue.value.filter((entry) => entry.dataScopeType === dataScopeType && entry.viewType !== undefined && entry.viewType !== null);
   }
 
   function getViewTypeName(definition: DataScopeDefinitionVO, viewType?: number): string {
@@ -180,18 +199,6 @@
   }
 </script>
 <style scoped lang="less">
-  .scope-header {
-    border-bottom: 1px solid #f0f0f0;
-    font-weight: 600;
-    padding: 8px 0;
-  }
-  .scope-row {
-    border-bottom: 1px solid #f0f0f0;
-    padding: 12px 0;
-  }
-  .scope-col-label {
-    font-weight: 500;
-  }
   .radio-style {
     display: block;
     line-height: 30px;

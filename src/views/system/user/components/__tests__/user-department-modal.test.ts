@@ -54,7 +54,9 @@ vi.mock('/@/lib/session-response', () => ({
 }));
 vi.mock('/@/components/framework/loading', () => ({ Loading: { show: vi.fn(), hide: vi.fn() } }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
+vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn() } }));
 vi.mock('/@/components/system/department-tree-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -157,13 +159,13 @@ describe('批量调整用户所属部门弹窗', () => {
 
     instance.showModal(['101']);
     await settle();
-    expect(all(root).find((item) => item.type === 'a-modal')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     userStoreState.allowEditField = () => true;
     userStoreState.allowPermission = () => false;
     instance.showModal(['101']);
     await settle();
-    expect(all(root).find((item) => item.type === 'a-modal')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
     expect(userApi.batchUpdateUserDepartment).not.toHaveBeenCalled();
   });
 
@@ -205,7 +207,7 @@ describe('批量调整用户所属部门弹窗', () => {
       expect.objectContaining({ mode: 'saved' })
     );
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(all(root).find((item) => item.type === 'a-modal')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     // 30038 冲突关闭并刷新
     instance.showModal(['101']);
@@ -217,7 +219,7 @@ describe('批量调整用户所属部门弹窗', () => {
     userApiMocks.batchUpdateUserDepartment.mockRejectedValueOnce({ data: { code: 30038 } });
     await click(root, '确定');
     expect(onRefresh).toHaveBeenCalledTimes(2);
-    expect(all(root).find((item) => item.type === 'a-modal')).toBeUndefined();
+    expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     // 超时结果未知提示核对、关闭并刷新
     instance.showModal(['101']);

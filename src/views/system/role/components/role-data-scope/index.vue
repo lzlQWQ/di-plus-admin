@@ -33,6 +33,22 @@
         </div>
       </div>
     </template>
+    <div v-if="selectRoleId && canRead" class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button :loading="loading" :disabled="saving" @click="refresh">刷新</a-button>
+        <template v-if="canEdit">
+          <a-button v-if="hasChanges" :disabled="saving" @click="discard">放弃更改</a-button>
+          <a-button
+            v-privilege="'system:role:dataScope:update'"
+            type="primary"
+            :loading="saving"
+            :disabled="loading || !loaded || loadFailed || conflictBlocked || !hasChanges"
+            @click="updateDataScope"
+            >保存</a-button
+          >
+        </template>
+      </div>
+    </div>
     <a-alert
       class="scope-tip"
       type="info"
@@ -52,25 +68,15 @@
         <ScopeSelection
           v-model="selectedDataScopeList"
           :definitions="pageRows"
+          :header-query="headerQuery"
+          @query-change="page = 1"
           :changed-types="changedTypes"
           :readonly="!canEdit || !loaded || loadFailed || conflictBlocked || saving"
         />
       </div>
     </a-spin>
     <div v-if="selectRoleId && canRead" class="role-footer">
-      <a-button :loading="loading" :disabled="saving" @click="refresh">刷新</a-button>
-      <template v-if="canEdit">
-        <span>已变更 {{ changedTypes.size }} 项</span>
-        <a-button v-if="hasChanges" :disabled="saving" @click="discard">放弃更改</a-button>
-        <a-button
-          v-privilege="'system:role:dataScope:update'"
-          type="primary"
-          :loading="saving"
-          :disabled="loading || !loaded || loadFailed || conflictBlocked || !hasChanges"
-          @click="updateDataScope"
-          >保存</a-button
-        >
-      </template>
+      <span v-if="canEdit">已变更 {{ changedTypes.size }} 项</span>
       <a-pagination
         v-if="filtered.length"
         v-model:current="page"
@@ -87,6 +93,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { message, Modal } from 'ant-design-vue';
   import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';
   import { areScopeListsEqual, normalizeScopeList, type DataScopeDefinitionVO } from '/@/api/system/permission-model';
@@ -144,14 +151,22 @@
     }
     return changed;
   });
+  const headerQuery = ref<HeaderQuery>({});
   const filtered = computed(() => {
     const term = keyword.value.trim().toLowerCase();
-    return dataScopeList.value.filter((row) => {
+    const matches = dataScopeList.value.filter((row) => {
       const value = selections.value.get(row.dataScopeType)?.viewType ?? 'none';
       if (filter.value !== undefined && filter.value !== value) return false;
       if (onlyChanged.value && !changedTypes.value.has(row.dataScopeType)) return false;
       const name = options.find((option) => option.value === value)?.desc;
       return [row.dataScopeTypeName, row.dataScopeTypeDesc, name].join(' ').toLowerCase().includes(term);
+    });
+    // 表头条件同时约束分页和“应用到全部匹配项”，避免误改被筛掉的业务。
+    return queryLocal(matches, headerQuery.value, (row, key) => {
+      if (key === 'dataScopeTypeName') return row.dataScopeTypeName;
+      if (key === 'dataScopeTypeDesc') return row.dataScopeTypeDesc;
+      const value = selections.value.get(row.dataScopeType)?.viewType;
+      return row.viewTypeList.find(item => item.viewType === value)?.viewTypeName ?? '未设置';
     });
   });
   const available = computed(() =>
@@ -171,6 +186,7 @@
     if (list.value) list.value.scrollTop = 0;
   }
   function reset() {
+    headerQuery.value = {};
     keyword.value = '';
     filter.value = undefined;
     onlyChanged.value = false;

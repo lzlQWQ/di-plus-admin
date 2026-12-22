@@ -23,7 +23,7 @@
 <style scoped lang="less">
   .roles {
     display: grid;
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: minmax(270px, 28%) minmax(0, 1fr);
     gap: 12px;
     align-items: start;
   }

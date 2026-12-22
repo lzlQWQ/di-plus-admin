@@ -5,24 +5,11 @@
   * @date 2026-12-09
 -->
 <template>
-  <a-drawer
-    :title="drawerTitle"
-    width="80%"
-    :open="visible"
-    :mask-closable="false"
-    :destroy-on-close="true"
-    @close="onClose"
-  >
+  <RecordPanel :title="drawerTitle" :open="visible" :dirty="false" :busy="adding || removingUserIds.size > 0" @close="onClose">
     <a-form class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
-          <a-input
-            v-model:value="queryForm.keywords"
-            style="width: 240px"
-            placeholder="昵称、真实姓名或手机号"
-            allow-clear
-            @press-enter="onSearch"
-          />
+          <a-input v-model:value="queryForm.keywords" style="width: 240px" placeholder="昵称、真实姓名或手机号" allow-clear @press-enter="onSearch" />
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-button type="primary" @click="onSearch">
@@ -49,6 +36,17 @@
           <template #icon><UserAddOutlined /></template>
           添加成员
         </a-button>
+        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-popconfirm
+          v-if="userStore.hasPermission('system:userGroup:member')"
+          :title="list.single ? buildRemoveConfirmTitle(list.single) : ''"
+          :disabled="!list.single || tableLoading || adding || removingUserIds.size > 0"
+          @confirm="list.single && removeMember(list.single)"
+        >
+          <a-button v-privilege="'system:userGroup:member'" danger :disabled="!list.single || tableLoading || adding || removingUserIds.size > 0"
+            >移出</a-button
+          >
+        </a-popconfirm>
       </div>
       <div class="table-setting-block">
         <TableOperator
@@ -61,7 +59,10 @@
       </div>
     </a-row>
 
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
       size="small"
       :columns="columns"
       :data-source="tableData"
@@ -80,24 +81,17 @@
           <span v-else>—</span>
         </template>
         <template v-else-if="column.dataIndex === 'createTime'">{{ record.createTime || '—' }}</template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <a-popconfirm :title="buildRemoveConfirmTitle(record)" @confirm="removeMember(record)">
-            <a-button
-              v-if="userStore.hasPermission('system:userGroup:member')"
-              v-privilege="'system:userGroup:member'"
-              type="link"
-              size="small"
-              danger
-              :loading="removingUserIds.has(record.userId)"
-            >
-              移出
-            </a-button>
-          </a-popconfirm>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="分组成员详情"
+      ><template #value="{ column, value }">
+        <EnumTag v-if="column.dataIndex === 'status' && typeof value === 'number'" enum-name="USER_GROUP_STATUS_ENUM" :value="value" />
+        <span v-else>{{ value ?? '—' }}</span>
+      </template></RecordPreview
+    >
 
     <div class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-model:current="queryForm.pageNum"
         v-model:page-size="queryForm.pageSize"
@@ -111,22 +105,21 @@
       />
     </div>
 
-    <template #footer>
+    <template #footer="{ close }">
       <a-space>
-        <a-button @click="onClose">关闭</a-button>
+        <a-button @click="close">关闭</a-button>
       </a-space>
     </template>
 
-    <UserTableSelectModal
-      ref="userSelectModalRef"
-      :enabled-only="true"
-      :replace-selection="true"
-      @select-data="handleSelectUsers"
-    />
-  </a-drawer>
+    <UserTableSelectModal ref="userSelectModalRef" :enabled-only="true" :replace-selection="true" @select-data="handleSelectUsers" />
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, reactive, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { ReloadOutlined, SearchOutlined, UserAddOutlined } from '@ant-design/icons-vue';
@@ -156,7 +149,6 @@
     { title: '手机号', dataIndex: 'phone', width: 150, fieldCode: 'phone' },
     { title: '账号状态', dataIndex: 'status', width: 100, fieldCode: 'disabledFlag' },
     { title: '入组时间', dataIndex: 'createTime', width: 180 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 100 },
   ];
 
   const userStore = useUserStore();
@@ -168,6 +160,7 @@
   const adding = ref(false);
   const removingUserIds = ref(new Set<Id>());
   const tableData = ref<UserGroupMemberVO[]>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
   const total = ref(0);
   const userSelectModalRef = ref<InstanceType<typeof UserTableSelectModal>>();
   let querySeq = 0;
@@ -186,7 +179,6 @@
   function buildVisibleBaseColumns(): MemberColumn[] {
     return BASE_COLUMNS.filter((column) => {
       if (column.fieldCode) return canViewField(column.fieldCode);
-      if (column.dataIndex === 'action') return userStore.hasPermission('system:userGroup:member');
       return true;
     }).map(({ fieldCode: _fieldCode, ...column }) => ({ ...column }));
   }
@@ -201,6 +193,9 @@
   watch(visibleColumnSignature, () => {
     columns.value = buildVisibleBaseColumns();
     tableOperatorKey.value += 1;
+    list.clear();
+    list.closePreview();
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined });
   });
 
   function handleColumnsChange(nextColumns: MemberColumn[]) {
@@ -223,14 +218,24 @@
   );
 
   function showModal(group: UserGroupVO) {
+    if (adding.value || removingUserIds.value.size || !userStore.hasPermission('system:userGroup:member')) return;
+    if (userSelectModalRef.value?.visible) {
+      message.warning('请先确认或关闭当前人员选择窗口');
+      return;
+    }
+    tableData.value = [];
+    total.value = 0;
     currentGroup.value = group;
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState);
     visible.value = true;
     void queryMembers();
   }
 
   function onClose() {
     querySeq += 1;
+    list.closePreview();
+    currentGroup.value = undefined;
+    tableData.value = [];
     visible.value = false;
   }
 
@@ -241,7 +246,7 @@
 
   function resetQuery() {
     const pageSize = queryForm.pageSize;
-    Object.assign(queryForm, queryFormState, { pageSize });
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState, { pageSize });
     void queryMembers();
   }
 
@@ -267,6 +272,8 @@
       tableData.value = res.data.list || [];
     } catch (error) {
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(error);
     } finally {
       if (seq === querySeq) {
