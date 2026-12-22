@@ -90,6 +90,9 @@
   );
   const hasChanges = computed(() => pendingChanges.value.length > 0);
 
+  const emit = defineEmits<{ dirty: [value: boolean] }>();
+  watch(hasChanges, (value) => emit('dirty', value));
+
   function extractRoleFields(groups: RoleFieldPermissionGroup[] = []): FieldPermission[] {
     const list: FieldPermission[] = [];
     for (const group of groups) {
@@ -207,17 +210,18 @@
       return;
     }
     const roleId = selectRoleId.value;
+    const requestId = fieldRequestSeq;
     const changes = pendingChanges.value;
     const snapshot = captureSession(userStore.getToken);
     saving.value = true;
     try {
-      if (!isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const res = await permissionApi.updateRoleFields({ roleId, changes });
-      if (!isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       applyRoleFieldResponse(res.data);
       message.success('保存成功');
     } catch (error) {
-      if (!isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const failure = readSaveFailure(error);
       if (failure.code === 30038) {
         conflictBlocked.value = true;

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import { createPinia } from 'pinia';
 import { message } from 'ant-design-vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
@@ -17,6 +18,8 @@ import { roleMenuApi } from '/@/api/system/role-menu-api';
 import { errorReporter } from '/@/lib/error-reporter';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { Id } from '/@/types/id';
+import SearchMenu from '../search-menu.vue';
+import SearchCheckbox from '../search-checkbox.vue';
 import RoleTree from '../index.vue';
 import RoleTreeCheckbox from '../role-tree-checkbox.vue';
 import RoleTreeMenu from '../role-tree-menu.vue';
@@ -59,6 +62,10 @@ vi.mock('/@/store/modules/system/user', () => ({
     hasPermission: (perm: string) => permissionState.permissions.has(perm),
   }),
 }));
+vi.mock('/@/components/framework/enum-select/index.vue', async () => {
+  const { h } = await import('vue');
+  return { default: { inheritAttrs: false, setup: () => () => h('enum-select') } };
+});
 vi.mock('/@/lib/axios', () => ({
   getRequest: vi.fn(),
   postRequest: vi.fn(),
@@ -68,6 +75,7 @@ vi.mock('/@/lib/axios', () => ({
 vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({
+  Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
   message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
 
@@ -132,6 +140,8 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
   return component;
 }
 
+ensureClientRender(SearchMenu as Record<string, any>, '../search-menu.vue');
+ensureClientRender(SearchCheckbox as Record<string, any>, '../search-checkbox.vue');
 ensureClientRender(RoleTree as Record<string, any>, '../index.vue');
 ensureClientRender(RoleTreeCheckbox as Record<string, any>, '../role-tree-checkbox.vue');
 ensureClientRender(RoleTreeMenu as Record<string, any>, '../role-tree-menu.vue');
@@ -183,6 +193,10 @@ function mountTreeMenu(initialSelected: Id[] = [], readonly = false) {
 async function mountRoleTree(roleIdRef = ref<Id | null>('100')) {
   const root = node('root');
   const app = renderer.createApp(RoleTree);
+  app.use(createPinia());
+  for (const name of ['a-input', 'a-select', 'a-pagination', 'a-radio-group', 'a-radio-button', 'SearchOutlined']) {
+    app.component(name, container(name));
+  }
   app.provide(ssrContextKey, { modules: new Set() });
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
@@ -319,7 +333,8 @@ describe('角色功能权限保存、竞态与异常处理', () => {
     roleIdRef.value = '300';
     await settle();
     const saveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存');
-    expect(saveBtn?.props.disabled).toBe(true);
+    expect(saveBtn).toBeUndefined();
+    expect(all(view.root).some((item) => item.type === 'a-checkbox')).toBe(false);
     expect(errorReporter.captureError).toHaveBeenCalled();
   });
 

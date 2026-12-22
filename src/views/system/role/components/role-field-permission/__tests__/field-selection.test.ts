@@ -63,6 +63,7 @@ const sessionMocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: { render: () => null } }));
 vi.mock('/@/api/system/permission-api', () => ({ permissionApi: permApiMocks }));
 vi.mock('/@/api/system/role-api', () => ({ roleApi: roleApiMocks }));
 vi.mock('/@/api/system/role-menu-api', () => ({ roleMenuApi: roleMenuApiMocks }));
@@ -301,7 +302,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
     await settle();
 
     const tabPanes = all(root).filter((item) => item.type === 'a-tab-pane');
-    expect(tabPanes.map((p) => p.props.tab)).toEqual(['角色-字段权限']);
+    expect(tabPanes.map((p) => p.props.tab)).toEqual(['字段权限']);
     expect(permissionApi.queryRoleFields).toHaveBeenCalledWith('10');
     expect(roleMenuApi.querySelected).not.toHaveBeenCalled();
     expect(roleApi.queryScopes).not.toHaveBeenCalled();
@@ -411,7 +412,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
     );
     app.provide(ssrContextKey, { modules: new Set() });
     app.directive('privilege', () => {});
-    for (const name of ['a-card', 'a-button', 'a-menu', 'a-menu-item', 'a-popover', 'a-modal', 'a-form', 'a-form-item', 'a-input', 'a-textarea']) {
+    for (const name of ['a-card', 'a-button', 'a-spin', 'a-empty', 'SearchOutlined', 'MoreOutlined', 'a-popover', 'a-modal', 'a-form', 'a-form-item', 'a-input', 'a-textarea']) {
       app.component(name, container(name));
     }
     app.mount(root);

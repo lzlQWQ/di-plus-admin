@@ -6,34 +6,40 @@
 -->
 <template>
   <div>
-    <div class="btn-group">
-      <a-space v-if="selectRoleId && canRead">
-        <a-button :loading="loading" :disabled="saving" @click="getDataScope">刷新</a-button>
-        <a-button
-          v-if="canEdit"
-          v-privilege="'system:role:dataScope:update'"
-          type="primary"
-          :loading="saving"
-          :disabled="loading || !loaded || loadFailed || conflictBlocked || !hasChanges"
-          @click="updateDataScope"
-        >
-          保存
-        </a-button>
-      </a-space>
-    </div>
+    <template v-if="loaded">
+      <div class="role-query">
+        <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"
+          ><template #prefix><SearchOutlined /></template
+        ></a-input>
+        <EnumSelect v-model:value="filter" :options="options" placeholder="所有数据范围" width="156px" />
+        <a-checkbox v-model:checked="onlyChanged">只看变更</a-checkbox>
+        <a-button @click="reset">重置</a-button>
+      </div>
+      <div class="table-btn-block">
+        <div v-if="canEdit" class="table-operate-block">
+          <EnumSelect v-model:value="target" :options="available" placeholder="批量设置范围" width="155px" />
+          <DepartmentTreeSelect
+            v-if="target === custom"
+            source="options"
+            v-model:value="departments"
+            :multiple="true"
+            width="200px"
+            placeholder="选择指定部门"
+          />
+          <a-button :disabled="!filtered.length || target === undefined || saving" @click="batch">应用到 {{ filtered.length }} 项</a-button>
+        </div>
+        <div class="table-setting-block">
+          <span>匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</span>
+        </div>
+      </div>
+    </template>
     <a-alert
       class="scope-tip"
       type="info"
       show-icon
       message="数据范围说明：可按业务类型配置角色的可见与可改数据范围，支持未设置、仅本人、本部门、本部门及以下、指定部门与全部。"
     />
-    <a-alert
-      v-if="loadFailed"
-      class="scope-tip"
-      type="error"
-      show-icon
-      message="角色数据范围加载失败，请刷新后重试"
-    />
+    <a-alert v-if="loadFailed" class="scope-tip" type="error" show-icon message="角色数据范围加载失败，请刷新后重试" />
     <a-alert
       v-else-if="conflictBlocked"
       class="scope-tip"
@@ -42,40 +48,60 @@
       message="角色数据范围已变更，当前表单已停用，请重新加载后核对再改"
     />
     <a-spin :spinning="loading">
-      <div class="data-container">
+      <div ref="list" class="role-scroll">
         <ScopeSelection
           v-model="selectedDataScopeList"
-          :definitions="dataScopeList"
+          :definitions="pageRows"
+          :changed-types="changedTypes"
           :readonly="!canEdit || !loaded || loadFailed || conflictBlocked || saving"
         />
       </div>
     </a-spin>
+    <div v-if="selectRoleId && canRead" class="role-footer">
+      <a-button :loading="loading" :disabled="saving" @click="refresh">刷新</a-button>
+      <template v-if="canEdit">
+        <span>已变更 {{ changedTypes.size }} 项</span>
+        <a-button v-if="hasChanges" :disabled="saving" @click="discard">放弃更改</a-button>
+        <a-button
+          v-privilege="'system:role:dataScope:update'"
+          type="primary"
+          :loading="saving"
+          :disabled="loading || !loaded || loadFailed || conflictBlocked || !hasChanges"
+          @click="updateDataScope"
+          >保存</a-button
+        >
+      </template>
+      <a-pagination
+        v-if="filtered.length"
+        v-model:current="page"
+        v-model:page-size="size"
+        :total="filtered.length"
+        :page-size-options="sizes"
+        size="small"
+        show-size-changer
+        show-less-items
+        show-quick-jumper
+        :show-total="showTableTotal"
+      />
+    </div>
   </div>
 </template>
 <script setup lang="ts">
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
   import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';
-  import {
-    areScopeListsEqual,
-    normalizeScopeList,
-    type DataScopeDefinitionVO,
-  } from '/@/api/system/permission-model';
+  import { areScopeListsEqual, normalizeScopeList, type DataScopeDefinitionVO } from '/@/api/system/permission-model';
   import { roleApi, type ScopeSelection as ScopeSelectionItem } from '/@/api/system/role-api';
+  import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
   import { errorReporter } from '/@/lib/error-reporter';
-  import {
-    captureSession,
-    isCurrentSession,
-    readSaveFailure,
-    reportSessionCleanupIncomplete,
-  } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ScopeSelection from './scope-selection.vue';
 
-  defineProps({ value: Number });
-  defineEmits(['update:value']);
-
+  const emit = defineEmits<{ dirty: [value: boolean] }>();
   const userStore = useUserStore();
   const selectRoleId = inject<Ref<Id | null | undefined>>('selectRoleId', ref(null));
 
@@ -89,19 +115,119 @@
   const saving = ref(false);
   let scopeRequestSeq = 0;
 
-  const canRead = computed(
-    () => userStore.hasPermission('system:role:query') || userStore.hasPermission('system:role:dataScope:update')
-  );
+  const canRead = computed(() => userStore.hasPermission('system:role:query') || userStore.hasPermission('system:role:dataScope:update'));
   const canEdit = computed(() => userStore.hasPermission('system:role:dataScope:update'));
-  const hasChanges = computed(
-    () => loaded.value && !areScopeListsEqual(originalDataScopeList.value, selectedDataScopeList.value)
-  );
+  const hasChanges = computed(() => loaded.value && !areScopeListsEqual(originalDataScopeList.value, selectedDataScopeList.value));
 
+  const custom = DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value;
+  const options = [{ value: 'none', desc: '未设置' }, ...Object.values(DATA_SCOPE_VIEW_TYPE_ENUM)];
+  const keyword = ref('');
+  const filter = ref<number | string>();
+  const onlyChanged = ref(false);
+  const target = ref<number | string>();
+  const departments = ref<Id[]>([]);
+  const page = ref(1);
+  // 每个指定部门选择器会加载部门树，限制同一页的并发请求量。
+  const sizes = PAGE_SIZE_OPTIONS.filter((value) => Number(value) <= 30);
+  const size = ref(PAGE_SIZE);
+  const list = ref<HTMLElement>();
+
+  watch(hasChanges, (value) => emit('dirty', value));
+  const selections = computed(() => new Map(selectedDataScopeList.value.map((item) => [item.dataScopeType, item])));
+  const changedTypes = computed(() => {
+    const original = new Map(originalDataScopeList.value.map((item) => [item.dataScopeType, item]));
+    const changed = new Set<number>();
+    for (const { dataScopeType } of dataScopeList.value) {
+      const before = original.get(dataScopeType);
+      const after = selections.value.get(dataScopeType);
+      if (!areScopeListsEqual(before ? [before] : [], after ? [after] : [])) changed.add(dataScopeType);
+    }
+    return changed;
+  });
+  const filtered = computed(() => {
+    const term = keyword.value.trim().toLowerCase();
+    return dataScopeList.value.filter((row) => {
+      const value = selections.value.get(row.dataScopeType)?.viewType ?? 'none';
+      if (filter.value !== undefined && filter.value !== value) return false;
+      if (onlyChanged.value && !changedTypes.value.has(row.dataScopeType)) return false;
+      const name = options.find((option) => option.value === value)?.desc;
+      return [row.dataScopeTypeName, row.dataScopeTypeDesc, name].join(' ').toLowerCase().includes(term);
+    });
+  });
+  const available = computed(() =>
+    options.filter(({ value }) => value === 'none' || filtered.value.every((row) => row.viewTypeList.some((item) => item.viewType === value)))
+  );
+  const pageRows = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
+  watch([keyword, filter, onlyChanged, size], () => {
+    page.value = 1;
+    scrollTop();
+  });
+  watch(page, scrollTop);
+  watch(filtered, (items) => {
+    page.value = Math.min(page.value, Math.ceil(items.length / size.value) || 1);
+    if (!available.value.some((item) => item.value === target.value)) target.value = undefined;
+  });
+  function scrollTop() {
+    if (list.value) list.value.scrollTop = 0;
+  }
+  function reset() {
+    keyword.value = '';
+    filter.value = undefined;
+    onlyChanged.value = false;
+    page.value = 1;
+    scrollTop();
+  }
+
+  function discard() {
+    selectedDataScopeList.value = normalizeScopeList(originalDataScopeList.value);
+    reset();
+  }
+  function refresh() {
+    if (!hasChanges.value) return getDataScope();
+    const request = scopeRequestSeq;
+    const snapshot = captureSession(userStore.getToken);
+    Modal.confirm({
+      title: '刷新将丢弃未保存的数据范围更改',
+      okText: '刷新',
+      cancelText: '取消',
+      onOk() {
+        if (request === scopeRequestSeq && !saving.value && isCurrentSession(snapshot, userStore.getToken)) return getDataScope();
+      },
+    });
+  }
+  function batch() {
+    const value = target.value;
+    const choice = available.value.find((entry) => entry.value === value);
+    if (!choice || !canEdit.value || !loaded.value || !filtered.value.length || saving.value) return;
+    if (value === custom && !departments.value.length) return message.warning('请为指定部门范围选择部门');
+    const types = new Set(filtered.value.map((item) => item.dataScopeType));
+    const request = scopeRequestSeq;
+    const snapshot = captureSession(userStore.getToken);
+    Modal.confirm({
+      title: '将 ' + types.size + ' 项业务设为「' + choice.desc + '」？',
+      content: '应用到全部查询结果，含其他页。保存后生效。',
+      okText: '应用更改',
+      cancelText: '取消',
+      onOk() {
+        if (request !== scopeRequestSeq || !canEdit.value || saving.value || !isCurrentSession(snapshot, userStore.getToken)) return;
+        const next = selectedDataScopeList.value.filter((item) => !types.has(item.dataScopeType));
+        if (typeof value === 'number') {
+          types.forEach((dataScopeType) =>
+            next.push({
+              dataScopeType,
+              viewType: value,
+              departmentIds: value === custom ? [...departments.value] : [],
+            })
+          );
+        }
+        selectedDataScopeList.value = next;
+        target.value = undefined;
+        departments.value = [];
+      },
+    });
+  }
   /** 仅保留后端实际配置过的范围项，绝不为未设业务补默认「仅本人」。 */
-  function buildScopeSelection(
-    _definitions: DataScopeDefinitionVO[],
-    roleScopes: ScopeSelectionItem[] = []
-  ): ScopeSelectionItem[] {
+  function buildScopeSelection(_definitions: DataScopeDefinitionVO[], roleScopes: ScopeSelectionItem[] = []): ScopeSelectionItem[] {
     return normalizeScopeList(roleScopes).map((item) => ({
       dataScopeType: item.dataScopeType,
       viewType: item.viewType,
@@ -110,6 +236,9 @@
   }
 
   function resetScopeState() {
+    reset();
+    departments.value = [];
+    target.value = undefined;
     originalDataScopeList.value = [];
     selectedDataScopeList.value = [];
     loaded.value = false;
@@ -147,11 +276,7 @@
         return;
       }
       const roleResult = await roleApi.queryRoleScope(currentRoleId);
-      if (
-        requestId !== scopeRequestSeq ||
-        selectRoleId.value !== currentRoleId ||
-        !isCurrentSession(snapshot, userStore.getToken)
-      ) {
+      if (requestId !== scopeRequestSeq || selectRoleId.value !== currentRoleId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
       const configured = buildScopeSelection(definitions, roleResult.data || []);
@@ -203,11 +328,7 @@
     loading.value = true;
     try {
       const result = await roleApi.queryRoleScope(currentRoleId);
-      if (
-        requestId !== scopeRequestSeq ||
-        selectRoleId.value !== currentRoleId ||
-        !isCurrentSession(snapshot, userStore.getToken)
-      ) {
+      if (requestId !== scopeRequestSeq || selectRoleId.value !== currentRoleId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
       const configured = buildScopeSelection(dataScopeList.value, result.data || []);
@@ -236,26 +357,20 @@
   }
 
   async function updateDataScope() {
-    if (
-      saving.value ||
-      loading.value ||
-      !loaded.value ||
-      loadFailed.value ||
-      conflictBlocked.value ||
-      !selectRoleId.value ||
-      !canEdit.value
-    ) {
+    if (saving.value || loading.value || !loaded.value || loadFailed.value || conflictBlocked.value || !selectRoleId.value || !canEdit.value) {
       return;
     }
     const roleId = selectRoleId.value;
+    const request = scopeRequestSeq;
     const snapshot = captureSession(userStore.getToken);
     saving.value = true;
     try {
       const missing = selectedDataScopeList.value.find(
-        (item) =>
-          item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value && !item.departmentIds.length
+        (item) => item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value && !item.departmentIds.length
       );
       if (missing) {
+        reset();
+        keyword.value = dataScopeList.value.find((item) => item.dataScopeType === missing.dataScopeType)?.dataScopeTypeName ?? '';
         message.warning('请为指定部门范围选择部门');
         return;
       }
@@ -267,13 +382,13 @@
         beforeDataScopeItemList: normalizeScopeList(originalDataScopeList.value),
         dataScopeItemList: normalizeScopeList(selectedDataScopeList.value),
       };
-      if (!isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       await roleApi.updateScope(data);
-      if (!isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       message.success('保存成功');
       await getRoleDataScope();
     } catch (error) {
-      if (!isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
+      if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const failure = readSaveFailure(error);
       if (failure.code === 30038) {
         conflictBlocked.value = true;
@@ -304,14 +419,11 @@
   defineExpose({ getDataScope, getRoleDataScope, buildScopeSelection, updateDataScope });
 </script>
 <style scoped lang="less">
-  .btn-group {
-    text-align: right;
-  }
+  @import '../role-tree/index.less';
   .scope-tip {
     margin: 10px 0;
   }
-  .data-container {
-    max-height: 680px;
-    overflow-y: auto;
+  .table-operate-block {
+    column-gap: 10px;
   }
 </style>

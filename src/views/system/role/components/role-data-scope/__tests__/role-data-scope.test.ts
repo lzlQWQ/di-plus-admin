@@ -51,6 +51,10 @@ vi.mock('/@/store/modules/system/user', () => ({
     hasPermission: (perm: string) => userState.permissions.has(perm),
   }),
 }));
+vi.mock('/@/components/framework/enum-select/index.vue', async () => {
+  const { container } = await import('/@/test-utils/renderer');
+  return { default: container('enum-select') };
+});
 vi.mock('/@/lib/axios', () => ({
   getRequest: vi.fn(),
   postRequest: vi.fn(),
@@ -59,7 +63,7 @@ vi.mock('/@/lib/axios', () => ({
 }));
 vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/components/system/department-tree-select/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -112,7 +116,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
+  for (const name of ['a-input', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
   app.mount(root);
@@ -313,6 +317,29 @@ describe('角色部门数据范围', () => {
     expect(message.warning).toHaveBeenCalledWith(
       expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
     );
+  });
+
+  it('批量设置覆盖所有匹配页，保留筛选外范围和整栏原值', async () => {
+    const original = [{ dataScopeType: 1, viewType: 0, departmentIds: [] }];
+    roleMocks.queryRoleScope.mockResolvedValue({ data: original });
+    const view = await mount(ref('600'), Array.from({ length: 13 }, (_, i) => i + 1));
+    const search = all(view.root).find((item) => item.type === 'a-input')!;
+    search.props['onUpdate:value']('业务');
+    await settle();
+    expect(view.groups()).toHaveLength(10);
+    const target = all(view.root).find((item) => item.props.placeholder === '批量设置范围')!;
+    target.props['onUpdate:value'](1);
+    await settle();
+    await click(view.root, '应用到 12 项');
+    await click(view.root, '保存');
+    expect(roleMocks.updateScope).toHaveBeenCalledWith({
+      roleId: '600',
+      beforeDataScopeItemList: original,
+      dataScopeItemList: [
+        ...original,
+        ...Array.from({ length: 12 }, (_, i) => ({ dataScopeType: i + 2, viewType: 1, departmentIds: [] })),
+      ],
+    });
   });
 
   it('只读有效范围模式可同时列出仅本人和指定部门', async () => {

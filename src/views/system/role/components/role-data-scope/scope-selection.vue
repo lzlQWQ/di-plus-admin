@@ -19,7 +19,9 @@
         :gutter="[12, 8]"
         align="middle"
       >
-        <a-col :xs="24" :md="5" class="scope-col-label">{{ item.dataScopeTypeName }}</a-col>
+        <a-col :xs="24" :md="5" class="scope-col-label">{{ item.dataScopeTypeName }}
+          <a-tag v-if="props.changedTypes?.has(item.dataScopeType)" color="blue">已变更</a-tag>
+        </a-col>
         <a-col :xs="24" :md="11" class="scope-col-control">
           <template v-if="props.effectiveMode">
             <div v-if="getEffectiveEntries(item.dataScopeType).length" class="effective-scope-group">
@@ -94,6 +96,7 @@
       modelValue?: ScopeSelection[];
       readonly?: boolean;
       effectiveMode?: boolean;
+      changedTypes?: Set<number>;
     }>(),
     {
       definitions: () => [],

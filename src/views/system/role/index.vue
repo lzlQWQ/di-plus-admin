@@ -1,32 +1,35 @@
-<!--  * 角色 管理  *   * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <div class="height100">
-    <a-row :gutter="10" type="flex" class="height100">
-      <a-col flex="200px"> <RoleList ref="roleList" /> </a-col> <a-col flex="1" class="role-setting"> <RoleSetting /> </a-col>
-    </a-row>
+  <div class="roles">
+    <RoleList ref="roleList" :dirty="!!settings?.dirty" />
+    <RoleSetting ref="settings" />
   </div>
 </template>
 <script setup lang="ts">
   import { computed, provide, ref } from 'vue';
-  import RoleList from './components/role-list/index.vue';
-  import RoleSetting from './components/role-setting/index.vue';
-  defineProps({ value: Object });
-  defineEmits(['update:value']);
-let roleList = ref();
-const selectRoleId = computed(() => {
-    if (!roleList.value) {
-      return null;
-    }
-    return roleList.value.selectRoleId;
-  });
-  provide('selectRoleId', selectRoleId);
+  import RoleList from '/@/views/system/role/components/role-list/index.vue';
+  import RoleSetting from '/@/views/system/role/components/role-setting/index.vue';
+
+  const roleList = ref<InstanceType<typeof RoleList>>();
+  const settings = ref<InstanceType<typeof RoleSetting>>();
+  provide(
+    'selectRoleId',
+    computed(() => roleList.value?.selectRoleId)
+  );
+  provide(
+    'roleName',
+    computed(() => roleList.value?.roleName || '')
+  );
 </script>
 <style scoped lang="less">
-  .height100 {
-    height: 100%;
-    flex-wrap: nowrap;
+  .roles {
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
   }
-  .role-setting {
-    width: calc(100% - 250px);
+  @media (max-width: 800px) {
+    .roles {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

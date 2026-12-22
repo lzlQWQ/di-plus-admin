@@ -6,34 +6,21 @@
 -->
 <template>
   <div>
-    <div class="header">
-      <div>
-        关键字： <a-input style="width: 250px" v-model:value="queryForm.keywords" placeholder="姓名/手机号/登录账号" />
-        <a-button class="button-style" v-if="selectRoleId" type="primary" @click="onSearch">搜索</a-button>
-        <a-button class="button-style" v-if="selectRoleId" type="default" @click="resetQueryRoleUser">重置</a-button>
+    <div class="role-query">
+      <a-input v-model:value="queryForm.keywords" class="keyword" allow-clear placeholder="姓名 / 手机号 / 登录账号" @press-enter="onSearch" />
+      <a-button type="primary" @click="onSearch">查询</a-button>
+      <a-button @click="resetQueryRoleUser">重置</a-button>
+    </div>
+    <div class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button :loading="memberSubmitting" v-privilege="'system:role:user:add'" type="primary" @click="addRoleUser">添加员工</a-button>
+        <a-button :loading="memberSubmitting" v-privilege="'system:role:user:batch:delete'" danger :disabled="!hasSelected || tableLoading" @click="batchDelete"
+          >批量移除</a-button
+        >
       </div>
-      <div>
-        <a-button
-          class="button-style"
-          v-if="selectRoleId && userStore.hasPermission('system:role:user:add')"
-          v-privilege="'system:role:user:add'"
-          type="primary"
-          :loading="memberSubmitting"
-          @click="addRoleUser"
-        >
-          添加员工
-        </a-button>
-        <a-button
-          class="button-style"
-          v-if="selectRoleId && userStore.hasPermission('system:role:user:batch:delete')"
-          v-privilege="'system:role:user:batch:delete'"
-          type="primary"
-          danger
-          :loading="memberSubmitting"
-          @click="batchDelete"
-        >
-          批量移除
-        </a-button>
+      <div class="table-setting-block">
+        <!-- 角色内嵌列表仅本次调整列显示，不与系统用户列表共享列配置。 -->
+        <TableOperator :key="columnKey" :model-value="columns" @update:model-value="handleColumnsChange" :refresh="queryRoleUser" :table-id="null" />
       </div>
     </div>
     <a-table
@@ -41,9 +28,11 @@
       :data-source="tableData"
       :columns="columns"
       :pagination="false"
-      :scroll="{ y: 400 }"
-      :row-key="idRowKey"
-      :row-selection="{ selectedRowKeys: selectedRowKeyList, onChange: onSelectChange }"
+      :scroll="{ x: 790, y: 400 }"
+      row-key="id"
+      :row-selection="
+        userStore.hasPermission('system:role:user:batch:delete') ? { selectedRowKeys: selectedRowKeyList, onChange: onSelectChange } : undefined
+      "
       size="small"
       bordered
     >
@@ -106,7 +95,8 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { idRowKey, toIdList, type Id } from '/@/types/id';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { type Id } from '/@/types/id';
 
   interface RoleUserRow {
     id: Id;
@@ -153,13 +143,21 @@
     return record.id;
   }
 
-  const columns = computed(() =>
+  const visibleColumns = computed(() =>
     BASE_COLUMNS.filter((column) => {
       if (column.fieldCode) return canViewField(column.fieldCode);
       if (column.dataIndex === 'operate') return userStore.hasPermission('system:role:user:delete');
       return true;
     }).map(({ fieldCode: _fieldCode, ...column }) => ({ ...column }))
   );
+
+  const columnKey = computed(() => visibleColumns.value.map((column) => column.dataIndex).join(','));
+  const columns = ref<RoleUserColumn[]>([]);
+  watch(visibleColumns, (allowed) => { columns.value = allowed; }, { immediate: true });
+  function handleColumnsChange(next: RoleUserColumn[]) {
+    const allowed = new Set(visibleColumns.value.map((column) => column.dataIndex));
+    columns.value = next.filter((column) => allowed.has(column.dataIndex));
+  }
 
   const defaultQueryForm = {
     pageNum: 1,
@@ -179,14 +177,9 @@
   watch(
     () => selectRoleId.value,
     () => {
-      selectedRowKeyList.value = [];
-      queryForm.pageNum = 1;
-      if (!selectRoleId.value) {
-        tableData.value = [];
-        total.value = 0;
-        return;
-      }
-      void queryRoleUser();
+      tableData.value = [];
+      total.value = 0;
+      resetQueryRoleUser();
     }
   );
   watch(
@@ -251,6 +244,7 @@
   }
 
   async function queryRoleUser() {
+    selectedRowKeyList.value = [];
     const roleId = selectRoleId.value;
     if (!roleId) {
       tableData.value = [];
@@ -262,7 +256,7 @@
     try {
       tableLoading.value = true;
       queryForm.roleId = roleId;
-      const res = await roleApi.queryUserPage(queryForm);
+      const res = await roleApi.queryUserPage({ ...queryForm, keywords: queryForm.keywords?.trim() || undefined });
       if (seq !== querySeq || roleId !== selectRoleId.value || !isCurrentSession(snapshot, userStore.getToken)) return;
       tableData.value = res.data?.list || [];
       total.value = res.data?.total || 0;
@@ -394,8 +388,8 @@
   }
 
   const hasSelected = computed(() => selectedRowKeyList.value.length > 0);
-  function onSelectChange(selectedRowKeys: (string | number)[]) {
-    selectedRowKeyList.value = toIdList(selectedRowKeys);
+  function onSelectChange(selectedRowKeys: Id[]) {
+    selectedRowKeyList.value = selectedRowKeys;
   }
 
   function batchDelete() {
@@ -460,13 +454,8 @@
   }
 </script>
 <style scoped lang="less">
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 20px 0;
-  }
-  .button-style {
-    margin: 0 10px;
+  @import '../role-tree/index.less';
+  .query-table-page {
+    overflow: auto;
   }
 </style>
