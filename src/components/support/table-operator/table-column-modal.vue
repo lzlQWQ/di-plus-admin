@@ -1,6 +1,15 @@
 <!--  *  表格列设置  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <RecordPanel :open="visible" title="设置列" :busy="submitLoading" :dirty="dirty" @close="hide">
+  <RecordPanel
+    :tracking-ready="ready"
+    :open="visible"
+    title="设置列"
+    :busy="submitLoading"
+    :draft="{ columns: tableData, visibleKeys: selectedRowKeyList }"
+    :change-labels="{ columns: '列顺序及宽度', visibleKeys: '显示列' }"
+    :save-changes="tableId && privilege('support:tableColumn:update') ? save : undefined"
+    @close="hide"
+  >
     <div v-if="!tableId">
       <a-alert type="error" show-icon class="margin-bottom10"> <template #message> 您尚未设置 TableOperator 组件的 tableId</template> </a-alert>
       <a-alert type="error" class="margin-bottom10">
@@ -15,7 +24,7 @@
         </template>
       </a-alert>
     </div>
-    <div v-else>
+    <div v-else data-change-field="columns">
       <a-alert type="info" show-icon class="margin-bottom10">
         <template #icon><smile-outlined /></template>
         <template #message> 可以通过拖拽行直接修改顺序哦；（ <pushpin-outlined />为固定列，不可拖拽 ）</template>
@@ -28,6 +37,7 @@
         :query="headerQuery"
         :custom-row="customRow"
         id="tableColumnModalTable"
+        data-change-field="visibleKeys"
         rowKey="columnKey"
         row-class-name="column-row"
         :columns="tableColumns"
@@ -48,7 +58,6 @@
               v-model:value="record.width"
               :min="82"
               :max="1600"
-              @change="dirty = true"
               style="width: 90px; margin-left: 10px; margin-right: 3px"
               size="small"
             />px
@@ -59,11 +68,11 @@
     </div>
     <template #footer="{ close: requestClose }">
       <a-button key="back" @click="requestClose()">取消</a-button>
-      <a-button v-if="tableId && $privilege('support:tableColumn:update')" key="submit" type="primary" :loading="submitLoading" @click="save"
+      <a-button v-if="tableId && privilege('support:tableColumn:update')" key="submit" type="primary" :loading="submitLoading" @click="save"
         >保存</a-button
       >
       <a-button
-        v-if="tableId && $privilege('support:tableColumn:delete')"
+        v-if="tableId && privilege('support:tableColumn:delete')"
         key="back"
         :loading="submitLoading"
         @click="reset"
@@ -91,16 +100,19 @@
   const emit = defineEmits(['change']);
   defineExpose({ show }); // ---------------- 显示 / 隐藏 --------------------
   const tableId = ref<number | null>(null);
+  const ready = ref(false);
   const visible = ref(false); //显示
   function show(columns, showTableId) {
     if (showTableId && !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
     headerQuery.headerFilters = [];
     headerQuery.headerSort = undefined;
     active.value = undefined;
-    dirty.value = false;
     tableId.value = showTableId;
+    ready.value = false;
     visible.value = true;
-    getUserTableColumns(tableId.value, _.cloneDeep(columns));
+    void getUserTableColumns(tableId.value, _.cloneDeep(columns)).finally(() => {
+      ready.value = visible.value;
+    });
   } //隐藏
   function hide() {
     visible.value = false;
@@ -149,7 +161,6 @@
       initDrag();
     });
   } // --------------------- 表格渲染 --------------------------------
-  const dirty = ref(false);
   const active = ref<string>();
   const headerQuery = reactive<HeaderQuery>({});
   interface ColumnSetting {
@@ -218,13 +229,11 @@
     moveTableData(oldIndex, newIndex);
   } //移动表格数据
   function moveTableData(oldIndex, newIndex) {
-    dirty.value = true;
     const currRow = tableData.value.splice(oldIndex, 1)[0];
     tableData.value.splice(newIndex, 0, currRow);
   } // ----------- table 批量操作 start -----------
   const selectedRowKeyList = ref<string[]>([]);
   function onSelectChange(keyArray) {
-    dirty.value = true;
     const visibleKeys = new Set(shown.value.map((c) => c.columnKey));
     selectedRowKeyList.value = [...new Set([...selectedRowKeyList.value.filter((key) => !visibleKeys.has(key)), ...keyArray])];
   } // -------------------------提交表单【恢复默认、保存、取消】 ------------------------

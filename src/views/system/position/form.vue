@@ -89,7 +89,7 @@
   let form = reactive({ ...formDefault });
   const submitting = ref(false);
   const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visibleFlag, submitting);
-  const writable = computed(() => !blocked.value && useUserStore().hasPermission(form.id ? 'system:position:update' : 'system:position:add'));
+  const writable = computed(() => !blocked.value && (form.id ? useUserStore().hasPermission('system:position:update') : useUserStore().hasPermission('system:position:add')));
   const rules = { positionName: [{ required: true, message: '请输入职务名称' }] }; // 点击确定，验证表单
 
   async function onSubmit() {

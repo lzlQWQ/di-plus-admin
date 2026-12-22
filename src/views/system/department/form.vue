@@ -117,7 +117,7 @@
 
   const form = reactive<DepartmentForm>({ ...formDefault });
   const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visibleFlag, submitting);
-  const writable = computed(() => !blocked.value && userStore.hasPermission(form.id ? 'system:department:update' : 'system:department:add'));
+  const writable = computed(() => !blocked.value && (form.id ? userStore.hasPermission('system:department:update') : userStore.hasPermission('system:department:add')));
 
   const rules = {
     departmentName: [{ required: true, message: '请输入部门名称' }],

@@ -27,7 +27,7 @@
     </a-form>
     <template #footer="{ close }">
       <a-button @click="close">取消</a-button>
-      <a-button type="primary" :loading="submitting" @click="onSubmit">提交</a-button>
+      <a-button type="primary" :loading="submitting" @click="onSubmit">保存</a-button>
     </template>
   </RecordPanel>
 </template>

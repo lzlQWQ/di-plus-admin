@@ -65,7 +65,15 @@
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked" @click="save">保存</a-button>
+        <a-button
+          v-if="!readOnly"
+          v-privilege="original.id ? 'product:sizeGroup:update' : 'product:sizeGroup:add'"
+          type="primary"
+          :loading="saving"
+          :disabled="loading || !!blocked"
+          @click="save"
+          >保存</a-button
+        >
       </a-space>
     </template>
   </RecordPanel>

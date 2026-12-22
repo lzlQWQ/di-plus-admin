@@ -35,8 +35,6 @@ function confirmAction(title: string, content: string, okText: string) {
   });
 }
 
-export const confirmDiscard = () => confirmAction('放弃未保存的修改？', '继续后，当前修改将丢失。', '放弃修改');
-
 export async function runRecordBatch<T>(options: {
   action: string;
   rows: readonly T[];
@@ -141,10 +139,13 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
         switching.value = false;
       }
     }
-    if (disabled() || !rows.value.includes(row)) return;
-    currentKey.value = key(row);
+    // 保存可能触发重新分页并替换对象。只允许切到原目标对应的最新可见记录。
+    const targetKey = key(row);
+    const target = rows.value.find((entry) => key(entry) === targetKey);
+    if (!target) return;
+    currentKey.value = targetKey;
     if (show) {
-      if (options.open) await options.open(row);
+      if (options.open) await options.open(target);
       else preview.value = true;
     }
   }

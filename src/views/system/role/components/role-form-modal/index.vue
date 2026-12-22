@@ -25,7 +25,7 @@
     </a-form>
     <template #footer="{ close }">
       <a-button style="margin-right: 8px" @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
-      <a-button v-if="writable" type="primary" :loading="submitting" @click="submitForm">提交</a-button>
+      <a-button v-if="writable" type="primary" :loading="submitting" @click="submitForm">保存</a-button>
     </template>
   </RecordPanel>
 </template>
@@ -61,7 +61,7 @@
   let form = reactive({ ...formDefault });
   const submitting = ref(false);
   const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, modalVisible, submitting);
-  const writable = computed(() => !blocked.value && useUserStore().hasPermission(form.id ? 'system:role:update' : 'system:role:add')); // 表单规则
+  const writable = computed(() => !blocked.value && (form.id ? useUserStore().hasPermission('system:role:update') : useUserStore().hasPermission('system:role:add'))); // 表单规则
   const rules = { roleName: [{ required: true, message: '请输入角色名称' }], roleCode: [{ required: true, message: '请输入角色编码' }] }; // 提交表单
 
   async function submitForm() {

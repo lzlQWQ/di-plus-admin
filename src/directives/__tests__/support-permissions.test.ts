@@ -19,7 +19,7 @@ const catalogFile = 'src/views/support/help-doc/management/components/help-doc-c
 const cases = [
   { label: '新建帮助目录', file: catalogFile, click: 'addTop', permission: 'support:helpDoc:add', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
   { label: '添加下级目录', file: catalogFile, click: 'addHelpDocCatalog(', permission: 'support:helpDoc:add', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
-  { label: '修改帮助目录', file: catalogFile, click: 'updateHelpDocCatalog(', permission: 'support:helpDoc:update', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
+  { label: '查看帮助目录', file: catalogFile, click: 'showHelpDocCatalog(', permission: 'support:helpDoc:query', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
   { label: '删除帮助目录', file: catalogFile, click: 'deleteHelpDocCatalog(', permission: 'support:helpDoc:delete', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
   { label: '执行热加载', file: 'src/views/support/reload/list.vue', click: 'doReload(', permission: 'support:reload:update', controller: 'reload/controller/admin/AdminReloadController.java' },
   { label: '查询与重置反馈', file: 'src/views/support/feedback/list.vue', tag: 'a-button-group', permission: 'support:feedback:query', controller: 'feedback/controller/admin/FeedbackController.java' },
@@ -39,6 +39,12 @@ beforeEach(() => {
 });
 
 describe('支撑页面真实模板与普通管理员权限', () => {
+  it('帮助目录详情与保存分别检查查询和更新权限', () => {
+    const form = readFileSync(new URL(catalogFile.replace('catalog-tree', 'catalog-form-modal'), projectRoot), 'utf8');
+    expect(form).toContain("user.hasPermission('support:helpDoc:update')");
+    expect(form).toContain(':save-changes="writable ? submitOnce : undefined"');
+  });
+
   it.each(cases)('$label：当前权限允许显示，未授权则隐藏', entry => {
     const source = readFileSync(new URL(entry.file, projectRoot), 'utf8');
     const template = parse(source).descriptor.template!.content;

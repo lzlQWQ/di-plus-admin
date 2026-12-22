@@ -111,9 +111,9 @@
     <template #footer="{ close }">
       <a-space>
         <a-button :disabled="submitting" @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit(false)"> 提交 </a-button>
+        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit(false)"> 保存 </a-button>
         <a-button v-if="writable && !form.id" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit(true)">
-          提交并添加下一个
+          保存并添加下一个
         </a-button>
       </a-space>
     </template>
@@ -209,7 +209,7 @@
   };
   let form = reactive({ ...formDefault });
   const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, submitting);
-  const writable = computed(() => !blocked.value && useUserStore().hasPermission(form.id ? 'system:menu:update' : 'system:menu:add'));
+  const writable = computed(() => !blocked.value && (form.id ? useUserStore().hasPermission('system:menu:update') : useUserStore().hasPermission('system:menu:add')));
   function continueResetForm() {
     refreshParentAndContext();
     const menuType = form.menuType;
@@ -220,7 +220,7 @@
     form.menuType = menuType;
     form.parentId = parentId;
     if (form.menuType === MENU_TYPE_ENUM.POINTS.value) {
-      form.contextMenuId = parentId;
+      form.contextMenuId = parentId ?? undefined;
     } // 移除最后一个：后面的内容
     if (webPerms && webPerms.includes(':')) {
       form.webPerms = webPerms.substring(0, webPerms.lastIndexOf(':') + 1);

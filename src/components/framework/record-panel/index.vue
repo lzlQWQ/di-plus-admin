@@ -77,6 +77,10 @@
         </a-button>
         <a-button type="text" aria-label="关闭窗口" title="关闭" :disabled="locked" @click="requestClose"><CloseOutlined /></a-button>
       </header>
+      <div v-if="hasChanges && draft" class="record-dirty" role="status">
+        <strong>未保存</strong>
+        <button v-for="field in changedFields" :key="field.key" type="button" @click="locate(field.key)">{{ field.name }}</button>
+      </div>
       <div class="record-panel-body" @input="changed = true" @change="changed = true"><slot /></div>
       <footer v-if="$slots.footer || showOk" class="record-panel-footer">
         <slot name="footer" :close="requestClose">
@@ -115,7 +119,8 @@
   import { matchedRouteKey, onBeforeRouteLeave } from 'vue-router';
   import { theme } from 'ant-design-vue';
   import { CloseOutlined, DownOutlined, UpOutlined, FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons-vue';
-  import { confirmDiscard, type RecordNavigation } from '../record-list';
+  import { snapshot, changedKeys, confirmChanges, markChanges } from './changes';
+  import { type RecordNavigation } from '../record-list';
   import { MIN_WIDTH, MOBILE, panelWidth, resizeIntent } from './width';
 
   defineOptions({ inheritAttrs: false });
@@ -126,14 +131,19 @@
       navigation?: RecordNavigation;
       busy?: boolean;
       dirty?: boolean;
+      draft?: object;
+      changeLabels?: Record<string, string>;
+      saveChanges?: () => unknown;
+      saveLabel?: string;
+      trackingReady?: boolean;
       showOk?: boolean;
       confirmLoading?: boolean;
       okText?: string;
       cancelText?: string;
     }>(),
-    { dirty: undefined }
+    { dirty: undefined, trackingReady: true }
   );
-  const emit = defineEmits(['update:open', 'cancel', 'close', 'ok']);
+  const emit = defineEmits(['update:open', 'cancel', 'close', 'ok', 'locateChange']);
   const { token } = theme.useToken();
   const root = ref<HTMLElement>();
   const active = ref(true);
@@ -157,12 +167,56 @@
   const changed = ref(false);
   const asking = ref(false);
   const locked = computed(() => asking.value || props.busy || props.confirmLoading);
+  const baseline = ref<ReturnType<typeof snapshot>>();
+  const changedFields = ref<{ key: string; name: string }[]>([]);
+  function resetChanges() {
+    baseline.value = visible.value && props.trackingReady && props.draft ? snapshot(props.draft) : undefined;
+    changed.value = false;
+  }
+  watch([visible, () => props.trackingReady, () => !!props.draft], resetChanges, { immediate: true });
+  const keys = computed(() => (baseline.value && props.draft ? changedKeys(baseline.value, props.draft) : []));
+  const hasChanges = computed(() => visible.value && props.trackingReady && (props.dirty ?? (props.draft ? keys.value.length > 0 : changed.value)));
+  function mark() {
+    const el = root.value;
+    if (!el || !props.draft) return;
+    const fields = markChanges(el, hasChanges.value ? keys.value : [], props.changeLabels || {});
+    if (JSON.stringify(fields) !== JSON.stringify(changedFields.value)) changedFields.value = fields;
+  }
+  watch([root, keys, hasChanges], mark, { flush: 'post' });
+  async function locate(key: string) {
+    emit('locateChange', key);
+    await nextTick();
+    mark();
+    const targets = Array.from(root.value?.querySelectorAll<HTMLElement>('[data-record-modified]') || []).reverse();
+    const target = targets.find(
+      (el) => el.offsetWidth && (el.dataset.changeField === key || el.querySelector('label')?.htmlFor?.endsWith('_' + key))
+    );
+    (target?.querySelector<HTMLElement>('[data-record-cell]') || target)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  function beforeUnload(event: BeforeUnloadEvent) {
+    if (!hasChanges.value) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }
   async function requestClose() {
+    if (!visible.value) return true;
+    if (root.value && stack[stack.length - 1] !== root.value) return false;
     if (locked.value) return false;
-    if (props.dirty ?? changed.value) {
+    if (hasChanges.value) {
       asking.value = true;
+      const node = root.value;
       try {
-        if (!(await confirmDiscard())) return false;
+        mark();
+        const labels = [...new Set(changedFields.value.map((field) => field.name))];
+        const decision = await confirmChanges(labels, !!props.saveChanges, props.saveLabel);
+        if (decision === 'stay' || node !== root.value || props.busy || props.confirmLoading) return false;
+        if (decision === 'save') {
+          if (!props.saveChanges) return false;
+          await props.saveChanges();
+          await nextTick();
+          // 业务表单只有确认成功才会自行关闭。校验不通过或保存失败时保留原窗口。
+          return !visible.value;
+        }
       } finally {
         asking.value = false;
       }
@@ -171,9 +225,10 @@
     emit('update:open', false);
     emit('cancel');
     emit('close');
-    return true;
+    await nextTick();
+    return !visible.value;
   }
-  defineExpose({ requestClose, dirty: computed(() => props.dirty ?? changed.value) });
+  defineExpose({ requestClose, resetChanges, dirty: hasChanges });
   const intent = ref<ReturnType<typeof resizeIntent>>('resize');
   const splitter = ref<HTMLElement>();
   const dragging = ref(false);
@@ -283,6 +338,7 @@
     const index = stack.indexOf(element);
     if (index >= 0) stack.splice(index, 1);
     window.removeEventListener('resize', resize);
+    window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('keydown', keydown);
     updateBackground();
     if (element.contains(document.activeElement) || document.activeElement === document.body) previous?.focus({ preventScroll: true });
@@ -301,6 +357,7 @@
       guards.set(el, requestClose);
       updateBackground();
       window.addEventListener('resize', resize);
+      window.addEventListener('beforeunload', beforeUnload);
       window.addEventListener('keydown', keydown);
       el.focus({ preventScroll: true });
     },
@@ -326,6 +383,41 @@
   onBeforeUnmount(detach);
 </script>
 <style scoped lang="less">
+  .record-dirty {
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+    flex: none;
+    gap: 8px;
+    padding: 7px 16px;
+    white-space: nowrap;
+    background: color-mix(in srgb, #faad14 15%, var(--record-panel-bg));
+    border-bottom: 1px solid #e3a427;
+    button {
+      color: inherit;
+      background: var(--record-panel-bg);
+      border: 1px solid #db9319;
+      padding: 1px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+  }
+  .record-panel-body :deep([data-record-modified]) {
+    box-shadow: inset 0 0 0 2px #ed9e13;
+    border-radius: 4px;
+    background-color: color-mix(in srgb, #faad14 13%, var(--record-panel-bg));
+  }
+  .record-panel-body :deep([data-record-modified] .ant-form-item-label > label) {
+    color: #b46000;
+    font-weight: 600;
+  }
+  .record-panel-body :deep(td[data-record-cell]) {
+    box-shadow: inset 0 0 0 2px #ed9e13 !important;
+    background: color-mix(in srgb, #faad14 24%, var(--record-panel-bg)) !important;
+  }
+  .record-panel-body :deep([data-record-modified]:not(.ant-card) input:enabled) {
+    background-color: color-mix(in srgb, #faad14 10%, var(--record-panel-bg));
+  }
   .record-panel {
     position: fixed;
     z-index: 999;
@@ -449,5 +541,33 @@
     .record-panel-header {
       gap: 0;
     }
+  }
+</style>
+
+<style>
+  .record-change-list,
+  .record-change-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .record-change-list {
+    max-height: 32vh;
+    overflow: auto;
+  }
+  .record-change-list strong {
+    border-radius: 4px;
+    background: #fff1cc;
+    color: #8b4105;
+    padding: 3px 10px;
+    border: 1px solid #ec9a15;
+  }
+  .record-change-actions {
+    justify-content: flex-end;
+    margin-top: 24px;
+  }
+  .record-change-actions > :first-child {
+    margin-right: auto;
   }
 </style>

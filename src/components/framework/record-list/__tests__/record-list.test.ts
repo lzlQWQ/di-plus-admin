@@ -33,6 +33,23 @@ describe('统一记录交互', () => {
     await nextTick();
     expect(list.current).toBeUndefined();
   });
+  it('保存刷新后读取目标行的最新对象，已移出列表的行不会误开', async () => {
+    const refreshed = { ...second, name: '乙（新）' };
+    const data = shallowRef([first, second]);
+    const open = vi.fn();
+    const list = useRecordList(() => data.value, {
+      open,
+      beforeLeave: () => {
+        data.value = [refreshed];
+        return true;
+      },
+    });
+    await list.open(second);
+    expect(open).toHaveBeenCalledWith(refreshed);
+    await list.open(first);
+    expect(open).toHaveBeenCalledOnce();
+    expect(list.current).toBe(refreshed);
+  });
   it('无主键的临时行可独立定位，拒绝切换保留明细', async () => {
     const data = [{}, {}];
     const keys = new Map(data.map((row, i) => [row, i]));
