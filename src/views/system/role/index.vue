@@ -1,16 +1,19 @@
 <template>
   <div class="roles">
-    <RoleList ref="roleList" :dirty="!!settings?.dirty" />
+    <RoleList ref="roleList" :before-switch="beforeSwitch" />
     <RoleSetting ref="settings" />
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, provide, ref } from 'vue';
+  import { matchedRouteKey, onBeforeRouteLeave } from 'vue-router';
+  import { computed, inject, provide, ref } from 'vue';
   import RoleList from '/@/views/system/role/components/role-list/index.vue';
   import RoleSetting from '/@/views/system/role/components/role-setting/index.vue';
 
   const roleList = ref<InstanceType<typeof RoleList>>();
   const settings = ref<InstanceType<typeof RoleSetting>>();
+  const beforeSwitch = () => settings.value?.requestLeave() ?? true;
+  if (inject(matchedRouteKey, null)) onBeforeRouteLeave(beforeSwitch);
   provide(
     'selectRoleId',
     computed(() => roleList.value?.selectRoleId)

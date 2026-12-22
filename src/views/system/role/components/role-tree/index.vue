@@ -72,6 +72,7 @@
   </a-spin>
 </template>
 <script setup lang="ts">
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { computed, inject, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
@@ -192,18 +193,14 @@
   }
   watch(roleId, load, { immediate: true });
 
-  function refresh() {
+  async function refresh() {
     if (!dirty.value) return load();
     const request = sequence;
     const snapshot = captureSession(user.getToken);
-    Modal.confirm({
-      title: '刷新将丢弃未保存的功能权限更改',
-      okText: '刷新',
-      cancelText: '取消',
-      onOk() {
-        if (request === sequence && !saving.value && isCurrentSession(snapshot, user.getToken)) return load();
-      },
-    });
+    const decision = await confirmChanges(['功能权限'], editable.value);
+    if (request !== sequence || saving.value || !isCurrentSession(snapshot, user.getToken)) return;
+    if (decision === 'discard') return load();
+    if (decision === 'save') return save();
   }
   function batch(grant: boolean) {
     const snapshot = captureSession(user.getToken);
@@ -236,57 +233,64 @@
     const valid = () => request === sequence && roleId.value === current && isCurrentSession(snapshot, user.getToken);
     const menuIdList = [...store.checkedData];
     const beforeMenuIdList = [...store.original];
-    Modal.confirm({
-      title: '保存「' + roleName.value + '」的功能权限？',
-      content:
-        (menuIdList.length ? '' : '将清空该角色的全部功能权限。') +
-        '新增 ' +
-        added.value.length +
-        ' 项，移除 ' +
-        removed.value.length +
-        ' 项，包含筛选外的更改。相关员工的权限将自动更新。',
-      okText: '保存',
-      cancelText: '取消',
-      async onOk() {
-        if (!valid() || !editable.value || saving.value) return;
-        saving.value = true;
-        try {
-          await roleMenuApi.update({ roleId: current, beforeMenuIdList, menuIdList });
-          if (!valid()) return;
-          message.success('功能权限已保存');
-          await load();
-        } catch (error) {
-          if (!valid()) return;
-          const failure = readSaveFailure(error);
-          if (failure.code === 30038) {
-            ready.value = false;
-            message.warning('角色功能权限已变更，正在重新加载最新配置，请核对后再修改');
+    return new Promise<boolean>((resolve) =>
+      Modal.confirm({
+        onCancel: () => resolve(false),
+        afterClose: () => resolve(false),
+        title: '保存「' + roleName.value + '」的功能权限？',
+        content:
+          (menuIdList.length ? '' : '将清空该角色的全部功能权限。') +
+          '新增 ' +
+          added.value.length +
+          ' 项，移除 ' +
+          removed.value.length +
+          ' 项，包含筛选外的更改。相关员工的权限将自动更新。',
+        okText: '保存',
+        cancelText: '取消',
+        async onOk() {
+          if (!valid() || !editable.value || saving.value) return resolve(false);
+          saving.value = true;
+          try {
+            await roleMenuApi.update({ roleId: current, beforeMenuIdList, menuIdList });
+            if (!valid()) return;
+            message.success('功能权限已保存');
             await load();
-          } else if (failure.code === 30039) {
-            reportSessionCleanupIncomplete(failure.failedUserIds, {
-              summary: '角色功能权限已保存，但部分账号权限缓存刷新未完成',
-              mode: 'saved',
-            });
-            await load();
-          } else if (failure.code === 30002 || failure.code === 30005) {
-            store.$reset();
-            ready.value = false;
-            failed.value = true;
-            errorReporter.captureError(error);
-          } else if (failure.code === 30001 || failure.code === 30003) {
-            errorReporter.captureError(error);
-          } else if (failure.code === 30004 || !failure.code) {
-            message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
-            errorReporter.captureError(error);
-          } else {
-            errorReporter.captureError(error);
+            resolve(true);
+          } catch (error) {
+            if (!valid()) return;
+            const failure = readSaveFailure(error);
+            if (failure.code === 30038) {
+              ready.value = false;
+              message.warning('角色功能权限已变更，正在重新加载最新配置，请核对后再修改');
+              await load();
+            } else if (failure.code === 30039) {
+              reportSessionCleanupIncomplete(failure.failedUserIds, {
+                summary: '角色功能权限已保存，但部分账号权限缓存刷新未完成',
+                mode: 'saved',
+              });
+              await load();
+            } else if (failure.code === 30002 || failure.code === 30005) {
+              store.$reset();
+              ready.value = false;
+              failed.value = true;
+              errorReporter.captureError(error);
+            } else if (failure.code === 30001 || failure.code === 30003) {
+              errorReporter.captureError(error);
+            } else if (failure.code === 30004 || !failure.code) {
+              message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
+              errorReporter.captureError(error);
+            } else {
+              errorReporter.captureError(error);
+            }
+          } finally {
+            saving.value = false;
+            resolve(false);
           }
-        } finally {
-          saving.value = false;
-        }
-      },
-    });
+        },
+      })
+    );
   }
+  defineExpose({ saving, discard, save });
 </script>
 <style scoped lang="less">
   @import './index.less';

@@ -93,6 +93,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { message, Modal } from 'ant-design-vue';
   import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';
@@ -166,7 +167,7 @@
       if (key === 'dataScopeTypeName') return row.dataScopeTypeName;
       if (key === 'dataScopeTypeDesc') return row.dataScopeTypeDesc;
       const value = selections.value.get(row.dataScopeType)?.viewType;
-      return row.viewTypeList.find(item => item.viewType === value)?.viewTypeName ?? '未设置';
+      return row.viewTypeList.find((item) => item.viewType === value)?.viewTypeName ?? '未设置';
     });
   });
   const available = computed(() =>
@@ -198,18 +199,14 @@
     selectedDataScopeList.value = normalizeScopeList(originalDataScopeList.value);
     reset();
   }
-  function refresh() {
+  async function refresh() {
     if (!hasChanges.value) return getDataScope();
     const request = scopeRequestSeq;
     const snapshot = captureSession(userStore.getToken);
-    Modal.confirm({
-      title: '刷新将丢弃未保存的数据范围更改',
-      okText: '刷新',
-      cancelText: '取消',
-      onOk() {
-        if (request === scopeRequestSeq && !saving.value && isCurrentSession(snapshot, userStore.getToken)) return getDataScope();
-      },
-    });
+    const decision = await confirmChanges(['数据范围'], canEdit.value);
+    if (request !== scopeRequestSeq || saving.value || !isCurrentSession(snapshot, userStore.getToken)) return;
+    if (decision === 'discard') return getDataScope();
+    if (decision === 'save') return updateDataScope();
   }
   function batch() {
     const value = target.value;
@@ -403,6 +400,7 @@
       if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       message.success('保存成功');
       await getRoleDataScope();
+      return true;
     } catch (error) {
       if (request !== scopeRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const failure = readSaveFailure(error);
@@ -432,7 +430,7 @@
     }
   }
 
-  defineExpose({ getDataScope, getRoleDataScope, buildScopeSelection, updateDataScope });
+  defineExpose({ saving, discard, save: updateDataScope, getDataScope, getRoleDataScope, buildScopeSelection, updateDataScope });
 </script>
 <style scoped lang="less">
   @import '../role-tree/index.less';

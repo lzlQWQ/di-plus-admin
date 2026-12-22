@@ -5,20 +5,22 @@
         ><strong class="current-role" :title="roleName">{{ roleName }}</strong></template
       >
       <a-tab-pane v-if="menu" key="menu" :tab="menuDirty ? '功能权限 •' : '功能权限'">
-        <RoleTree @dirty="menuDirty = $event" />
+        <RoleTree ref="menuPanel" @dirty="menuDirty = $event" />
       </a-tab-pane>
       <a-tab-pane v-if="scope" key="scope" :tab="scopeDirty ? '数据范围 •' : '数据范围'">
-        <RoleDataScope @dirty="scopeDirty = $event" />
+        <RoleDataScope ref="scopePanel" @dirty="scopeDirty = $event" />
       </a-tab-pane>
       <a-tab-pane v-if="field" key="field" :tab="fieldDirty ? '字段权限 •' : '字段权限'">
-        <RoleFieldPermission @dirty="fieldDirty = $event" />
+        <RoleFieldPermission ref="fieldPanel" @dirty="fieldDirty = $event" />
       </a-tab-pane>
-      <a-tab-pane v-if="users" key="users" tab="员工列表"><RoleUserList /></a-tab-pane>
+      <a-tab-pane v-if="users" key="users" tab="员工列表"><RoleUserList ref="members" /></a-tab-pane>
     </a-tabs>
     <a-empty v-else-if="roleId" description="无权查看此角色的设置" /><a-empty v-else description="请选择角色" />
   </a-card>
 </template>
 <script setup lang="ts">
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { computed, inject, ref, type Ref } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
@@ -39,7 +41,40 @@
   const active = ref<string>();
   const menuDirty = ref(false);
   const scopeDirty = ref(false);
-  defineExpose({ dirty: computed(() => menuDirty.value || scopeDirty.value || fieldDirty.value) });
+  const menuPanel = ref<InstanceType<typeof RoleTree>>();
+  const scopePanel = ref<InstanceType<typeof RoleDataScope>>();
+  const fieldPanel = ref<InstanceType<typeof RoleFieldPermission>>();
+  const members = ref<InstanceType<typeof RoleUserList>>();
+  const leaving = ref(false);
+  async function requestLeave() {
+    if (leaving.value || menuPanel.value?.saving || scopePanel.value?.saving || fieldPanel.value?.saving) return false;
+    leaving.value = true;
+    const role = roleId.value;
+    const session = captureSession(user.getToken);
+    const current = () => role === roleId.value && isCurrentSession(session, user.getToken);
+    try {
+      if (members.value && !(await members.value.requestLeave())) return false;
+      const pending = [
+        { label: '功能权限', action: 'menu:update', panel: menuPanel.value, dirty: menuDirty.value },
+        { label: '数据范围', action: 'dataScope:update', panel: scopePanel.value, dirty: scopeDirty.value },
+        { label: '字段权限', action: 'field:update', panel: fieldPanel.value, dirty: fieldDirty.value },
+      ].filter((item) => item.dirty);
+      if (!pending.length) return current();
+      const decision = await confirmChanges(
+        pending.map((item) => item.label),
+        pending.every((item) => item.panel && has(item.action))
+      );
+      if (decision === 'stay' || !current()) return false;
+      for (const { panel, action } of pending) {
+        if (decision === 'discard') panel?.discard();
+        else if (!has(action) || !(await panel?.save()) || !current()) return false;
+      }
+      return true;
+    } finally {
+      leaving.value = false;
+    }
+  }
+  defineExpose({ requestLeave });
 </script>
 <style scoped lang="less">
   .role-setting :deep(.ant-card-body) {

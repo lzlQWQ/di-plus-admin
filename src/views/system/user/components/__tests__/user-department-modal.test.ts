@@ -90,7 +90,7 @@ afterEach(() => {
 async function mountModal(onRefresh = vi.fn()) {
   const root = node('root');
   const app = renderer.createApp(UserDepartmentFormModal, { onRefresh });
-  for (const name of ['a-form-item', 'a-space', 'a-button']) app.component(name, container(name));
+  for (const name of ['a-form-item', 'a-alert', 'a-space', 'a-button']) app.component(name, container(name));
   app.component(
     'a-modal',
     defineComponent({
@@ -209,7 +209,7 @@ describe('批量调整用户所属部门弹窗', () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
-    // 30038 冲突关闭并刷新
+    // 30038 冲突锁定并刷新
     instance.showModal(['101']);
     await settle();
     all(root)
@@ -219,9 +219,13 @@ describe('批量调整用户所属部门弹窗', () => {
     userApiMocks.batchUpdateUserDepartment.mockRejectedValueOnce({ data: { code: 30038 } });
     await click(root, '确定');
     expect(onRefresh).toHaveBeenCalledTimes(2);
+    expect(all(root).some(item => item.type === 'a-button' && content(item).trim() === '确定')).toBe(false);
+    expect(all(root).find(item => item.type === 'department-tree-select')!.props.disabled).toBe(true);
+    instance.closeModal();
+    await settle();
     expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
-    // 超时结果未知提示核对、关闭并刷新
+    // 超时结果未知提示核对、锁定并刷新
     instance.showModal(['101']);
     await settle();
     all(root)

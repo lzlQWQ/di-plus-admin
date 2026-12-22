@@ -1,51 +1,66 @@
 <!--  * 菜单 表单弹窗  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :title="form.id ? '编辑' : '添加'" :open="visible" :busy="submitting" :dirty="dirty" @close="onClose">
-    <a-form ref="formRef" :labelCol="{ span: 5 }" :labelWrap="true" :model="form" :rules="rules">
+  <RecordPanel
+    ref="panel"
+    :draft="form"
+    :save-changes="writable ? () => onSubmit(false) : undefined"
+    :title="form.id ? '菜单详情' : '新建菜单'"
+    :navigation="form.id ? navigation : undefined"
+    :open="visible"
+    :busy="submitting"
+    :dirty="dirty"
+    @close="onClose"
+  >
+    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-form ref="formRef" :disabled="!writable || submitting" :labelCol="{ span: 5 }" :labelWrap="true" :model="form" :rules="rules">
       <a-form-item label="菜单类型" name="menuType">
-        <a-radio-group v-model:value="form.menuType" button-style="solid">
+        <a-radio-group :disabled="!writable || submitting" v-model:value="form.menuType" button-style="solid">
           <a-radio-button v-for="item in MENU_TYPE_ENUM" :key="item.value" :value="item.value"> {{ item.desc }} </a-radio-button>
         </a-radio-group>
       </a-form-item>
-      <a-form-item :label="form.menuType === MENU_TYPE_ENUM.CATALOG.value ? '上级目录' : '上级菜单'">
-        <MenuTreeSelect ref="parentMenuTreeSelect" v-model:value="form.parentId" />
+      <a-form-item name="parentId" data-change-field="parentId" :label="form.menuType === MENU_TYPE_ENUM.CATALOG.value ? '上级目录' : '上级菜单'">
+        <MenuTreeSelect :disabled="!writable || submitting" ref="parentMenuTreeSelect" v-model:value="form.parentId" />
       </a-form-item>
       <!--      目录 菜单 start   -->
       <template v-if="form.menuType === MENU_TYPE_ENUM.CATALOG.value || form.menuType === MENU_TYPE_ENUM.MENU.value">
         <a-form-item label="菜单编码" name="menuNo">
-          <a-input v-model:value="form.menuNo" :maxlength="50" placeholder="请输入菜单编码" />
+          <a-input :disabled="!writable || submitting" v-model:value="form.menuNo" :maxlength="50" placeholder="请输入菜单编码" />
         </a-form-item>
-        <a-form-item label="菜单名称" name="menuName"> <a-input v-model:value="form.menuName" placeholder="请输入菜单名称" /> </a-form-item>
-        <a-form-item label="菜单图标" name="icon">
-          <IconSelect @updateIcon="selectIcon">
+        <a-form-item label="菜单名称" name="menuName">
+          <a-input :disabled="!writable || submitting" v-model:value="form.menuName" placeholder="请输入菜单名称" />
+        </a-form-item>
+        <a-form-item label="菜单图标" name="icon" data-change-field="icon">
+          <IconSelect v-if="writable" @updateIcon="selectIcon">
             <template #iconSelect>
-              <a-input v-model:value="form.icon" placeholder="请输入菜单图标" style="width: 200px" />
-              <component :is="$antIcons[form.icon]" class="margin-left15" style="font-size: 20px" />
+              <a-input :disabled="!writable || submitting" v-model:value="form.icon" placeholder="请输入菜单图标" style="width: 200px" />
+              <component v-if="form.icon" :is="($antIcons as Record<string, unknown>)[form.icon]" class="margin-left15" style="font-size: 20px" />
             </template>
           </IconSelect>
+          <a-input v-else :value="form.icon" disabled />
         </a-form-item>
         <a-form-item v-if="form.menuType === MENU_TYPE_ENUM.MENU.value" label="路由地址" name="path">
-          <a-input v-model:value="form.path" placeholder="请输入路由地址" />
+          <a-input :disabled="!writable || submitting" v-model:value="form.path" placeholder="请输入路由地址" />
         </a-form-item>
         <template v-if="form.menuType === MENU_TYPE_ENUM.MENU.value">
           <a-form-item v-if="form.frameFlag" label="外链地址" name="frameUrl">
-            <a-input v-model:value="form.frameUrl" placeholder="请输入外链地址" />
+            <a-input :disabled="!writable || submitting" v-model:value="form.frameUrl" placeholder="请输入外链地址" />
           </a-form-item>
           <a-form-item v-else label="组件地址" name="component" help="比如 菜单管理：/system/menu/list.vue">
-            <a-input v-model:value="form.component" placeholder="请输入组件地址 默认带有开头/@/views" />
+            <a-input :disabled="!writable || submitting" v-model:value="form.component" placeholder="请输入组件地址 默认带有开头/@/views" />
           </a-form-item>
         </template>
         <a-form-item v-if="form.menuType === MENU_TYPE_ENUM.MENU.value" label="是否缓存" name="cacheFlag">
-          <a-switch v-model:checked="form.cacheFlag" checked-children="开启缓存" un-checked-children="不缓存" />
+          <a-switch :disabled="!writable || submitting" v-model:checked="form.cacheFlag" checked-children="开启缓存" un-checked-children="不缓存" />
         </a-form-item>
         <a-form-item v-if="form.menuType === MENU_TYPE_ENUM.MENU.value" label="是否外链" name="frameFlag">
-          <a-switch v-model:checked="form.frameFlag" checked-children="是外链" un-checked-children="不是外链" />
+          <a-switch :disabled="!writable || submitting" v-model:checked="form.frameFlag" checked-children="是外链" un-checked-children="不是外链" />
         </a-form-item>
         <a-form-item label="显示状态" name="visibleFlag">
-          <a-switch v-model:checked="form.visibleFlag" checked-children="显示" un-checked-children="不显示" />
+          <a-switch :disabled="!writable || submitting" v-model:checked="form.visibleFlag" checked-children="显示" un-checked-children="不显示" />
         </a-form-item>
         <a-form-item label="禁用状态" name="disabledFlag">
           <a-switch
+            :disabled="!writable || submitting"
             v-model:checked="form.disabledFlag"
             :checkedValue="false"
             :unCheckedValue="true"
@@ -57,10 +72,15 @@
       <!--      目录 菜单 end   -->
       <!--      功能点 start   -->
       <template v-if="form.menuType === MENU_TYPE_ENUM.POINTS.value">
-        <a-form-item label="功能点名称" name="menuName"> <a-input v-model:value="form.menuName" placeholder="请输入功能点名称" /> </a-form-item>
-        <a-form-item label="功能点关联菜单"> <MenuTreeSelect ref="contextMenuTreeSelect" v-model:value="form.contextMenuId" /> </a-form-item>
-        <a-form-item label="功能点状态" name="funcDisabledFlag">
+        <a-form-item label="功能点名称" name="menuName">
+          <a-input :disabled="!writable || submitting" v-model:value="form.menuName" placeholder="请输入功能点名称" />
+        </a-form-item>
+        <a-form-item label="功能点关联菜单" name="contextMenuId" data-change-field="contextMenuId">
+          <MenuTreeSelect :disabled="!writable || submitting" ref="contextMenuTreeSelect" v-model:value="form.contextMenuId" />
+        </a-form-item>
+        <a-form-item label="功能点状态" name="disabledFlag">
           <a-switch
+            :disabled="!writable || submitting"
             v-model:checked="form.disabledFlag"
             :checkedValue="false"
             :unCheckedValue="true"
@@ -69,44 +89,30 @@
           />
         </a-form-item>
         <a-form-item label="权限类型" name="permsType">
-          <a-radio-group v-model:value="form.permsType">
+          <a-radio-group :disabled="!writable || submitting" v-model:value="form.permsType">
             <a-radio v-for="item in MENU_PERMS_TYPE_ENUM" :key="item.value" :value="item.value"> {{ item.desc }} </a-radio>
           </a-radio-group>
         </a-form-item>
         <a-form-item label="前端权限" name="webPerms" help="用于前端按钮等功能的展示和隐藏，搭配v-privilege使用">
-          <a-input v-model:value="form.webPerms" placeholder="请输入前端权限" />
+          <a-input :disabled="!writable || submitting" v-model:value="form.webPerms" placeholder="请输入前端权限" />
         </a-form-item>
         <a-form-item label="后端权限" name="apiPerms" help="后端@SaCheckPermission中的权限字符串，多个以英文逗号,分割">
-          <a-input v-model:value="form.apiPerms" placeholder="请输入后端权限" />
+          <a-input :disabled="!writable || submitting" v-model:value="form.apiPerms" placeholder="请输入后端权限" />
         </a-form-item>
       </template>
       <!--      功能点 end   -->
       <a-form-item label="排序" name="sort" help="值越小越靠前">
-        <a-input-number v-model:value="form.sort" :min="0" placeholder="请输入排序" style="width: 100px" />
+        <a-input-number :disabled="!writable || submitting" v-model:value="form.sort" :min="0" placeholder="请输入排序" style="width: 100px" />
       </a-form-item>
       <a-form-item label="备注" name="remark">
-        <a-textarea v-model:value="form.remark" :maxlength="500" :rows="3" show-count placeholder="请输入备注" />
+        <a-textarea :disabled="!writable || submitting" v-model:value="form.remark" :maxlength="500" :rows="3" show-count placeholder="请输入备注" />
       </a-form-item>
     </a-form>
     <template #footer="{ close }">
       <a-space>
-        <a-button :disabled="submitting" @click="close">取消</a-button>
-        <a-button
-          v-if="$privilege(form.id ? 'system:menu:update' : 'system:menu:add')"
-          type="primary"
-          :loading="submitting"
-          :disabled="submitting"
-          @click="onSubmit(false)"
-        >
-          提交
-        </a-button>
-        <a-button
-          v-if="!form.id && $privilege('system:menu:add')"
-          type="primary"
-          :loading="submitting"
-          :disabled="submitting"
-          @click="onSubmit(true)"
-        >
+        <a-button :disabled="submitting" @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit(false)"> 提交 </a-button>
+        <a-button v-if="writable && !form.id" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit(true)">
           提交并添加下一个
         </a-button>
       </a-space>
@@ -114,23 +120,19 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  defineProps<{ navigation?: RecordNavigation }>();
   import { usePanelDraft } from '/@/views/system/use-panel-draft';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message } from 'ant-design-vue';
-  import _ from 'lodash';
-  import { nextTick, reactive, ref, watch } from 'vue';
+  import { computed, nextTick, reactive, ref, watch } from 'vue';
   import MenuTreeSelect from './menu-tree-select.vue';
   import { menuApi } from '/@/api/system/menu-api';
   import IconSelect from '/@/components/framework/icon-select/index.vue';
   import { MENU_DEFAULT_PARENT_ID, MENU_PERMS_TYPE_ENUM, MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
   import { errorReporter } from '/@/lib/error-reporter';
-  import {
-    captureSession,
-    isCurrentSession,
-    readSaveFailure,
-    reportSessionCleanupIncomplete,
-  } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { Loading } from '/@/components/framework/loading'; // ----------------------- 以下是字段定义 emits props ------------------------
   import { ROOT_ID, toId } from '/@/types/id';
   // emit
@@ -139,18 +141,25 @@
   // 是否展示抽屉
   const visible = ref(false);
   const submitting = ref(false);
-const contextMenuTreeSelect = ref();
-const parentMenuTreeSelect = ref(); //展开编辑窗口
-  async function showDrawer(rowData) {
-    if (!canReplace(visible.value, submitting.value)) return;
+  const contextMenuTreeSelect = ref();
+  const parentMenuTreeSelect = ref(); //展开编辑窗口
+  async function showDrawer(rowData?: {
+    id?: string;
+    menuNo?: string;
+    menuType: number;
+    parentId?: string;
+    contextMenuId?: string;
+    remark?: string;
+  }) {
+    if (visible.value && !(await requestClose())) return;
     Object.assign(form, formDefault);
-    if (rowData && !_.isEmpty(rowData)) {
+    if (rowData) {
       Object.assign(form, {
         ...rowData,
         id: rowData.id == null ? undefined : toId(rowData.id),
         parentId: rowData.parentId == null ? ROOT_ID : toId(rowData.parentId),
         contextMenuId: rowData.contextMenuId == null ? undefined : toId(rowData.contextMenuId),
-        menuNo: rowData.menuNo ?? '',
+        menuNo: rowData.menuType === MENU_TYPE_ENUM.POINTS.value ? '' : rowData.menuNo ?? '',
         remark: rowData.remark ?? '',
       });
       if (form.parentId === MENU_DEFAULT_PARENT_ID) {
@@ -161,7 +170,7 @@ const parentMenuTreeSelect = ref(); //展开编辑窗口
     visible.value = true;
     refreshParentAndContext();
   }
-function refreshParentAndContext() {
+  function refreshParentAndContext() {
     nextTick(() => {
       if (contextMenuTreeSelect.value) {
         contextMenuTreeSelect.value.queryMenuTree();
@@ -176,33 +185,34 @@ function refreshParentAndContext() {
     formRef.value?.resetFields();
     visible.value = false;
   } // ----------------------- form表单相关操作 ------------------------
-const formRef = ref();
-const formDefault = {
+  const formRef = ref();
+  const formDefault = {
     id: undefined,
     menuNo: '',
     remark: '',
     menuName: undefined,
     menuType: MENU_TYPE_ENUM.CATALOG.value,
-    icon: undefined,
-    parentId: undefined,
+    icon: undefined as string | undefined,
+    parentId: undefined as string | null | undefined,
     path: undefined,
     permsType: MENU_PERMS_TYPE_ENUM.SA_TOKEN.value,
-    webPerms: undefined,
+    webPerms: undefined as string | undefined,
     apiPerms: undefined,
     sort: undefined,
     visibleFlag: true,
     cacheFlag: false,
     component: undefined,
-    contextMenuId: undefined,
+    contextMenuId: undefined as string | undefined,
     disabledFlag: false,
     frameFlag: false,
     frameUrl: undefined,
   };
   let form = reactive({ ...formDefault });
-  const { dirty, markSaved, canReplace } = usePanelDraft(form);
-function continueResetForm() {
+  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, submitting);
+  const writable = computed(() => !blocked.value && useUserStore().hasPermission(form.id ? 'system:menu:update' : 'system:menu:add'));
+  function continueResetForm() {
     refreshParentAndContext();
-const menuType = form.menuType;
+    const menuType = form.menuType;
     const parentId = form.parentId;
     const webPerms = form.webPerms;
     Object.assign(form, formDefault);
@@ -212,11 +222,11 @@ const menuType = form.menuType;
     if (form.menuType === MENU_TYPE_ENUM.POINTS.value) {
       form.contextMenuId = parentId;
     } // 移除最后一个：后面的内容
-    if (webPerms && webPerms.lastIndexOf(':')) {
+    if (webPerms && webPerms.includes(':')) {
       form.webPerms = webPerms.substring(0, webPerms.lastIndexOf(':') + 1);
     }
   }
-const rules = {
+  const rules = {
     remark: [{ max: 500, message: '备注最多500个字符', trigger: 'blur' }],
     menuType: [{ required: true, message: '菜单类型不能为空' }],
     permsType: [{ required: true, message: '权限类型不能为空' }],
@@ -245,7 +255,7 @@ const rules = {
       }
     }
   );
-  function validateForm(formRef) {
+  function validateForm(formRef: { validate(): Promise<unknown> }) {
     return new Promise((resolve) => {
       formRef
         .validate()
@@ -259,7 +269,7 @@ const rules = {
   }
   const onSubmit = async (continueFlag: boolean) => {
     const isUpdate = Boolean(form.id);
-    if (!userStore.hasPermission(isUpdate ? 'system:menu:update' : 'system:menu:add') || submitting.value) return;
+    if (!writable.value || !userStore.hasPermission(isUpdate ? 'system:menu:update' : 'system:menu:add') || submitting.value) return;
     const snapshot = captureSession(userStore.getToken);
     submitting.value = true;
     let loadingShown = false;
@@ -272,12 +282,13 @@ const rules = {
       }
       Loading.show();
       loadingShown = true;
-      const params = _.cloneDeep(form); // 若无父级 ID 默认设置为根节点
+      const params = { ...form }; // 若无父级 ID 默认设置为根节点
       if (!params.parentId) {
         params.parentId = ROOT_ID;
       }
       params.menuNo = params.menuType === MENU_TYPE_ENUM.POINTS.value ? '' : params.menuNo.trim();
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
+      if (!writable.value) return;
       if (params.id) {
         await menuApi.update(params);
       } else {
@@ -303,14 +314,14 @@ const rules = {
         onClose();
         emit('reloadList');
       } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
-        onClose();
+        blocked.value = true;
         emit('reloadList');
         errorReporter.captureError(error);
       } else if (failure.code === 30001 || failure.code === 30003) {
         errorReporter.captureError(error);
       } else if (failure.code === 30004 || !failure.code) {
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
-        onClose();
+        blocked.value = true;
         emit('reloadList');
         errorReporter.captureError(error);
       } else {
@@ -323,8 +334,9 @@ const rules = {
       submitting.value = false;
     }
   };
-  function selectIcon(icon) {
+  function selectIcon(icon: string) {
+    if (!writable.value || submitting.value) return;
     form.icon = icon;
   } // ----------------------- 以下是暴露的方法内容 ------------------------
-defineExpose({ showDrawer });
+  defineExpose({ visible, requestClose, showDrawer });
 </script>

@@ -5,16 +5,26 @@
   * @date 2026-12-18
 -->
 <template>
-  <RecordPanel title="调整部门" :open="visible" :busy="submitting" :dirty="dirty" @close="closeModal">
-    <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
-      <a-form-item label="目标部门" name="departmentId">
-        <DepartmentTreeSelect v-model:value="form.departmentId" source="options" placeholder="请选择目标部门" />
+  <RecordPanel
+    ref="panel"
+    :draft="form"
+    :save-changes="writable ? handleOk : undefined"
+    title="调整部门"
+    :open="visible"
+    :busy="submitting"
+    :dirty="dirty"
+    @close="closeModal"
+  >
+    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" layout="vertical">
+      <a-form-item label="目标部门" name="departmentId" data-change-field="departmentId">
+        <DepartmentTreeSelect :disabled="!writable || submitting" v-model:value="form.departmentId" source="options" placeholder="请选择目标部门" />
       </a-form-item>
     </a-form>
     <template #footer="{ close }">
       <a-space style="display: flex; justify-content: flex-start">
-        <a-button @click="close">取消</a-button>
-        <a-button type="primary" :loading="submitting" :disabled="submitting" @click="handleOk">确定</a-button>
+        <a-button @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="handleOk">确定</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -24,7 +34,7 @@
   import { usePanelDraft } from '/@/views/system/use-panel-draft';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
-  import { nextTick, reactive, ref } from 'vue';
+  import { computed, nextTick, reactive, ref } from 'vue';
   import { userApi } from '/@/api/system/user-api';
   import { Loading } from '/@/components/framework/loading';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
@@ -44,7 +54,8 @@
   const form = reactive<{ departmentId?: Id }>({
     departmentId: undefined,
   });
-  const { dirty, markSaved, canReplace } = usePanelDraft(form);
+  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, submitting);
+  const writable = computed(() => !blocked.value && canUpdateDepartment());
 
   const rules = {
     departmentId: [{ required: true, message: '请选择目标部门' }],
@@ -58,8 +69,8 @@
     );
   }
 
-  function showModal(selectUserIds: Id[]) {
-    if (!canReplace(visible.value, submitting.value)) return;
+  async function showModal(selectUserIds: Id[]) {
+    if (visible.value && !(await requestClose())) return;
     if (!canUpdateDepartment()) return;
     userIdList.value = [...selectUserIds];
     form.departmentId = undefined;
@@ -77,7 +88,7 @@
   }
 
   async function handleOk() {
-    if (submitting.value || !canUpdateDepartment()) return;
+    if (!writable.value || submitting.value || !canUpdateDepartment()) return;
     if (!userIdList.value.length) {
       message.warning('请选择要调整部门的员工');
       return;
@@ -119,12 +130,12 @@
       } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
         errorReporter.captureError(error);
         emit('refresh');
-        closeModal();
+        blocked.value = true;
       } else if (failure.code === 30004 || failure.code === undefined) {
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
         errorReporter.captureError(error);
         emit('refresh');
-        closeModal();
+        blocked.value = true;
       } else {
         errorReporter.captureError(error);
       }
@@ -136,5 +147,5 @@
     }
   }
 
-  defineExpose({ showModal, closeModal });
+  defineExpose({ visible, requestClose, showModal, closeModal });
 </script>

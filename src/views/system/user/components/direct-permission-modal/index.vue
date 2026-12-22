@@ -5,7 +5,18 @@
   * @date 2026-12-21
 -->
 <template>
-  <RecordPanel title="个人授权" :open="visible" :busy="saving" :dirty="hasChanges" @close="closeModal">
+  <RecordPanel
+    ref="panel"
+    :draft="draftDirect"
+    :change-labels="{ menuIdList: '功能权限', dataScopeItemList: '数据范围', fieldPermissions: '字段权限' }"
+    :tracking-ready="loaded && !loading"
+    :save-changes="canSave ? saveChanges : undefined"
+    title="个人授权"
+    :open="visible"
+    :busy="saving"
+    :dirty="hasChanges"
+    @close="closeModal"
+  >
     <template #extra
       ><span>用户 ID {{ targetUserId }}</span></template
     >
@@ -34,30 +45,29 @@
           <a-col :xs="24" :xl="12">
             <section class="permission-panel direct-permission-panel">
               <div class="panel-header">
-                <div class="panel-title">个人权限（可编辑）</div>
+                <div class="panel-title">个人权限（{{ canEdit ? '可编辑' : '只读' }}）</div>
                 <div class="panel-subtitle">仅展示与保存该用户的直接授权项</div>
               </div>
               <a-tabs v-model:activeKey="activeTab">
                 <a-tab-pane key="menu" tab="功能权限">
-                  <RoleTreeCheckbox
-                    v-model="draftDirect.menuIdList"
-                    :tree="menuTreeList"
-                    :readonly="!loaded || loadFailed || conflictBlocked || saving"
-                  />
+                  <div data-change-field="menuIdList">
+                    <RoleTreeCheckbox v-model="draftDirect.menuIdList" :tree="menuTreeList" :readonly="!canSave || saving" />
+                  </div>
                 </a-tab-pane>
                 <a-tab-pane key="scope" tab="数据范围">
-                  <ScopeSelection
-                    v-model="draftDirect.dataScopeItemList"
-                    :definitions="dataScopeList"
-                    :readonly="!loaded || loadFailed || conflictBlocked || saving"
-                  />
+                  <div data-change-field="dataScopeItemList">
+                    <ScopeSelection v-model="draftDirect.dataScopeItemList" :definitions="dataScopeList" :readonly="!canSave || saving" />
+                  </div>
                 </a-tab-pane>
                 <a-tab-pane key="field" tab="字段权限">
-                  <FieldSelection
-                    v-model="draftDirect.fieldPermissions"
-                    :groups="fieldGroups"
-                    :readonly="!loaded || loadFailed || conflictBlocked || saving"
-                  />
+                  <div data-change-field="fieldPermissions">
+                    <FieldSelection
+                      v-model="draftDirect.fieldPermissions"
+                      :changed-fields="changedFields"
+                      :groups="fieldGroups"
+                      :readonly="!canSave || saving"
+                    />
+                  </div>
                 </a-tab-pane>
               </a-tabs>
             </section>
@@ -95,14 +105,7 @@
       <div class="modal-footer-left">
         <a-space>
           <a-button :disabled="saving" @click="close">取消</a-button>
-          <a-button
-            type="primary"
-            :loading="saving"
-            :disabled="loading || !loaded || loadFailed || conflictBlocked || !hasChanges"
-            @click="saveChanges"
-          >
-            保存
-          </a-button>
+          <a-button type="primary" :loading="saving" v-if="canEdit" :disabled="!canSave || !hasChanges" @click="saveChanges"> 保存 </a-button>
         </a-space>
       </div>
     </template>
@@ -127,12 +130,7 @@
   } from '/@/api/system/permission-model';
   import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
   import { errorReporter } from '/@/lib/error-reporter';
-  import {
-    captureSession,
-    isCurrentSession,
-    readSaveFailure,
-    reportSessionCleanupIncomplete,
-  } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ScopeSelection from '/@/views/system/role/components/role-data-scope/scope-selection.vue';
@@ -188,6 +186,7 @@
 
   const userStore = useUserStore();
 
+  const panel = ref<{ requestClose(): Promise<boolean> }>();
   const visible = ref(false);
   const activeTab = ref<'menu' | 'scope' | 'field'>('menu');
   const targetUserId = ref<Id | null>(null);
@@ -204,9 +203,12 @@
   const saving = ref(false);
   let directRequestSeq = 0;
 
+  const canEdit = computed(() => userStore.hasPermission('system:user:permission:update'));
+  const canSave = computed(() => canEdit.value && loaded.value && !loading.value && !loadFailed.value && !conflictBlocked.value);
   const pendingChanges = computed(() =>
     loaded.value ? buildDirectPermissionChanges(fieldGroups.value, originalDirect.value, draftDirect.value) : []
   );
+  const changedFields = computed(() => pendingChanges.value.filter((item) => 'fieldCode' in item));
   const hasChanges = computed(() => pendingChanges.value.length > 0);
 
   function resetPermissionState(clearCatalog: boolean) {
@@ -251,22 +253,12 @@
     loading.value = true;
     try {
       const res = await permissionApi.queryDirect(userId);
-      if (
-        requestId !== directRequestSeq ||
-        !visible.value ||
-        targetUserId.value !== userId ||
-        !isCurrentSession(snapshot, userStore.getToken)
-      ) {
+      if (requestId !== directRequestSeq || !visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
       applyQueryResult(res.data);
     } catch (error) {
-      if (
-        requestId !== directRequestSeq ||
-        !visible.value ||
-        targetUserId.value !== userId ||
-        !isCurrentSession(snapshot, userStore.getToken)
-      ) {
+      if (requestId !== directRequestSeq || !visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
       loadFailed.value = true;
@@ -282,10 +274,8 @@
   async function showModal(userId: Id): Promise<void> {
     if (!userStore.hasPermission('system:user:permission:update') || !userId) return;
     if (saving.value) return;
-    if (visible.value && hasChanges.value) {
-      message.warning('请先保存或关闭当前授权窗口');
-      return;
-    }
+    if (visible.value && hasChanges.value && !(await panel.value?.requestClose())) return;
+    if (!canEdit.value) return;
     const switchedTarget = targetUserId.value !== userId;
     targetUserId.value = userId;
     activeTab.value = 'menu';
@@ -293,10 +283,11 @@
     await loadDirectPermissions(userId, switchedTarget);
   }
 
-  function reloadDirectPermissions() {
-    if (targetUserId.value) {
-      void loadDirectPermissions(targetUserId.value, false);
-    }
+  async function reloadDirectPermissions() {
+    const id = targetUserId.value;
+    if (!id || saving.value) return;
+    if (hasChanges.value) return showModal(id);
+    await loadDirectPermissions(id);
   }
 
   function closeModal() {
@@ -324,8 +315,7 @@
     saving.value = true;
     try {
       const missingDept = draftDirect.value.dataScopeItemList.find(
-        (item) =>
-          item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value && !item.departmentIds.length
+        (item) => item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value && !item.departmentIds.length
       );
       if (missingDept) {
         message.warning('请为指定部门范围选择部门');
@@ -344,6 +334,7 @@
       }
       applyGrantResult(res.data);
       message.success('保存成功');
+      closeModal();
     } catch (error) {
       if (!visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
@@ -358,7 +349,7 @@
           summary: '个人授权已保存，但部分账号权限缓存刷新未完成',
           mode: 'saved',
         });
-        await loadDirectPermissions(userId, false);
+        closeModal();
       } else if (failure.code === 30002 || failure.code === 30005) {
         errorReporter.captureError(error);
         closeModal();

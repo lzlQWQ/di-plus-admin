@@ -21,6 +21,7 @@
           <template #bodyCell="{ column, record: field }">
             <template v-if="column.dataIndex === 'fieldName'">
               <span>{{ field.fieldName }}</span>
+              <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue">已修改</a-tag>
               <a-tag v-if="!field.editable" class="readonly-tag">仅查看</a-tag>
             </template>
             <template v-else-if="column.dataIndex === 'canView'">
@@ -57,11 +58,7 @@
 <script setup lang="ts">
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, ref, watch } from 'vue';
-  import type {
-    FieldActionState,
-    FieldPermissionCatalogGroup,
-    FieldPermissionCatalogItem,
-  } from '/@/api/system/permission-model';
+  import type { FieldActionState, FieldPermissionCatalogGroup, FieldPermissionCatalogItem } from '/@/api/system/permission-model';
   import type { FieldPermission } from '/@/types/user';
 
   defineOptions({ name: 'FieldSelection' });
@@ -70,6 +67,7 @@
     defineProps<{
       groups?: FieldPermissionCatalogGroup[];
       modelValue?: FieldPermission[];
+      changedFields?: { resourceCode: string; fieldCode: string }[];
       readonly?: boolean;
     }>(),
     {
@@ -79,6 +77,7 @@
     }
   );
 
+  const changed = computed(() => new Set(props.changedFields?.map((item) => item.resourceCode + '\0' + item.fieldCode)));
   const emit = defineEmits<{
     'update:modelValue': [value: FieldPermission[]];
   }>();
@@ -177,13 +176,8 @@
       nextView = true;
     }
 
-    const others = localValue.value.filter(
-      (item) => !(item.resourceCode === resourceCode && item.fieldCode === fieldCode)
-    );
-    const nextList =
-      nextView || nextEdit
-        ? [...others, { resourceCode, fieldCode, canView: nextView, canEdit: nextEdit }]
-        : others;
+    const others = localValue.value.filter((item) => !(item.resourceCode === resourceCode && item.fieldCode === fieldCode));
+    const nextList = nextView || nextEdit ? [...others, { resourceCode, fieldCode, canView: nextView, canEdit: nextEdit }] : others;
     localValue.value = nextList;
     emit('update:modelValue', nextList);
   }

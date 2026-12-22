@@ -5,17 +5,35 @@
   * @date 2026-12-18
 -->
 <template>
-  <RecordPanel :title="form.id ? '编辑部门' : '新建部门'" :open="visibleFlag" :busy="submitting" :dirty="dirty" @close="onClose">
-    <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
-      <a-form-item label="上级部门" name="parentId">
-        <DepartmentTreeSelect ref="departmentTreeSelectRef" v-model:value="form.parentId" :exclude-id="form.id" placeholder="留空则为顶级部门" />
+  <RecordPanel
+    ref="panel"
+    :draft="form"
+    :save-changes="writable ? onSubmit : undefined"
+    :title="form.id ? '部门详情' : '新建部门'"
+    :navigation="form.id ? navigation : undefined"
+    :open="visibleFlag"
+    :busy="submitting"
+    :dirty="dirty"
+    @close="onClose"
+  >
+    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" :label-col="{ span: 5 }">
+      <a-form-item label="上级部门" name="parentId" data-change-field="parentId">
+        <DepartmentTreeSelect
+          :disabled="!writable || submitting"
+          ref="departmentTreeSelectRef"
+          v-model:value="form.parentId"
+          :exclude-id="form.id"
+          placeholder="留空则为顶级部门"
+        />
       </a-form-item>
       <a-form-item label="部门名称" name="departmentName">
-        <a-input v-model:value.trim="form.departmentName" placeholder="请输入部门名称" :maxlength="50" />
+        <a-input :disabled="!writable || submitting" v-model:value.trim="form.departmentName" placeholder="请输入部门名称" :maxlength="50" />
       </a-form-item>
-      <a-form-item label="负责人" name="managerId">
-        <template v-if="canQueryUsers">
+      <a-form-item label="负责人" name="managerId" data-change-field="managerId">
+        <template v-if="canQueryUsers && writable">
           <CommonSelect
+            :disabled="submitting"
             v-model:value="form.managerId"
             type="user"
             :placeholder="hasHiddenManager && !managerChanged ? '当前负责人不可见，重新选择后才会替换' : '请选择部门负责人'"
@@ -26,23 +44,34 @@
         <a-input v-else :value="readonlyManagerText" disabled placeholder="无" />
       </a-form-item>
       <a-form-item label="排序" name="sort">
-        <a-input-number v-model:value="form.sort" :min="0" :step="1" :precision="0" style="width: 100%" placeholder="数字越小越靠前" />
+        <a-input-number
+          :disabled="!writable || submitting"
+          v-model:value="form.sort"
+          :min="0"
+          :step="1"
+          :precision="0"
+          style="width: 100%"
+          placeholder="数字越小越靠前"
+        />
       </a-form-item>
       <a-form-item label="备注" name="remark">
-        <a-textarea v-model:value="form.remark" :rows="3" :maxlength="200" placeholder="请输入备注" />
+        <a-textarea :disabled="!writable || submitting" v-model:value="form.remark" :rows="3" :maxlength="200" placeholder="请输入备注" />
       </a-form-item>
+      <a-form-item v-if="form.id" label="创建时间">{{ createTime || '—' }}</a-form-item>
     </a-form>
 
     <template #footer="{ close }">
       <a-space style="display: flex; justify-content: flex-start">
-        <a-button @click="close">取消</a-button>
-        <a-button type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit">保存</a-button>
+        <a-button @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  defineProps<{ navigation?: RecordNavigation }>();
   import { usePanelDraft } from '/@/views/system/use-panel-draft';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, nextTick, reactive, ref } from 'vue';
@@ -59,6 +88,7 @@
   const emits = defineEmits(['reloadList']);
   const userStore = useUserStore();
 
+  const createTime = ref<string>();
   const visibleFlag = ref(false);
   const submitting = ref(false);
   const formRef = ref();
@@ -67,13 +97,9 @@
   const initialManagerName = ref('');
   const managerChanged = ref(false);
 
-  const canViewManagerName = computed(
-    () => Boolean(userStore.permissionsReady) && userStore.canViewField('systemUser', 'realName')
-  );
+  const canViewManagerName = computed(() => Boolean(userStore.permissionsReady) && userStore.canViewField('systemUser', 'realName'));
   const canQueryUsers = computed(() => userStore.hasPermission('system:user:query'));
-  const hasHiddenManager = computed(() =>
-    Boolean(form.id && initialManagerId.value && (!canViewManagerName.value || !initialManagerName.value))
-  );
+  const hasHiddenManager = computed(() => Boolean(form.id && initialManagerId.value && (!canViewManagerName.value || !initialManagerName.value)));
   const readonlyManagerText = computed(() => {
     if (canViewManagerName.value && initialManagerName.value) return initialManagerName.value;
     if (initialManagerId.value) return '已设置（当前权限不可查看）';
@@ -90,7 +116,8 @@
   };
 
   const form = reactive<DepartmentForm>({ ...formDefault });
-  const { dirty, markSaved, canReplace } = usePanelDraft(form);
+  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visibleFlag, submitting);
+  const writable = computed(() => !blocked.value && userStore.hasPermission(form.id ? 'system:department:update' : 'system:department:add'));
 
   const rules = {
     departmentName: [{ required: true, message: '请输入部门名称' }],
@@ -100,8 +127,8 @@
     managerChanged.value = true;
   }
 
-  function show(rowData?: DepartmentVO, parentId?: Id) {
-    if (!canReplace(visibleFlag.value, submitting.value)) return;
+  async function show(rowData?: DepartmentVO, parentId?: Id) {
+    if (visibleFlag.value && !(await requestClose())) return;
     Object.assign(form, formDefault);
     initialManagerId.value = null;
     initialManagerName.value = '';
@@ -119,6 +146,7 @@
     } else if (parentId && parentId !== '0') {
       form.parentId = parentId;
     }
+    createTime.value = rowData?.createTime;
     markSaved();
     visibleFlag.value = true;
     void nextTick(() => {
@@ -136,7 +164,7 @@
   }
 
   async function onSubmit() {
-    if (submitting.value) return;
+    if (!writable.value || submitting.value) return;
     const permission = form.id ? 'system:department:update' : 'system:department:add';
     if (!userStore.hasPermission(permission)) return;
 
@@ -179,7 +207,7 @@
       if (failure.code === 30004 || failure.code === undefined) {
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
         emits('reloadList');
-        onClose();
+        blocked.value = true;
       }
       errorReporter.captureError(err);
     } finally {
@@ -190,7 +218,7 @@
     }
   }
 
-  defineExpose({ show, onClose });
+  defineExpose({ visible: visibleFlag, requestClose, show, onClose });
 </script>
 
 <style scoped lang="less">

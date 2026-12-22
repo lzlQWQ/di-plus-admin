@@ -621,6 +621,14 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     expect(all(denied.root).find((item) => item.type === 'record-panel')).toBeUndefined();
     expect(putRequest).not.toHaveBeenCalled();
 
+    await syncStore({ permissions: ['system:user:query'], viewFields: ALL_VIEW_FIELDS, editFields: ALL_EDIT_FIELDS });
+    const readonly = await mountUserForm();
+    await readonly.instance.showDrawer(sampleUser);
+    await settle();
+    expect(all(readonly.root).find(item => item.type === 'form')!.props.disabled).toBe(true);
+    expect(all(readonly.root).some(item => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
+    expect(putRequest).not.toHaveBeenCalled();
+
     // 恢复操作权，验证校验期防连点
     await syncStore({ permissions: ['system:user:add', 'system:user:update'] });
     let release!: () => void;
@@ -646,7 +654,7 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     expect(putRequest).toHaveBeenCalledTimes(1);
     expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
-    // 再次打开表单时 loading 已无条件复位，且发生超时（结果未知）时提示核对、关闭并刷新
+    // 再次打开表单时 loading 已无条件复位，且发生超时（结果未知）时提示核对、锁定并刷新
     validateDelay = undefined;
     await instance.showDrawer(sampleUser);
     await settle();
@@ -659,15 +667,23 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     expect(message.warning).toHaveBeenCalledWith(
       expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
     );
+    expect(all(root).find(item => item.type === 'form')!.props.model.remark).toBe('超时测试');
+    expect(all(root).some(item => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
+    instance.onClose();
+    await settle();
     expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
-    // 30038 冲突关闭表单并刷新
+    // 30038 冲突保留草稿、锁定表单并刷新
     await instance.showDrawer(sampleUser);
     await settle();
     all(root).find((item) => item.type === 'form')!.props.model.remark = '冲突测试';
     await settle();
     vi.mocked(putRequest).mockRejectedValueOnce({ data: { code: 30038 } });
     await click(root, '保存');
+    expect(all(root).find(item => item.type === 'form')!.props.model.remark).toBe('冲突测试');
+    expect(all(root).some(item => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
+    instance.onClose();
+    await settle();
     expect(all(root).find((item) => item.type === 'record-panel')).toBeUndefined();
 
     // 新增收到 30039：不弹密码窗、不重发、带 passwordUnavailable: true 报告清理未完成并关闭刷新

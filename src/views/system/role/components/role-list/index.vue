@@ -3,9 +3,6 @@
     <a-space wrap>
       <a-button v-privilege="'system:role:add'" type="primary" @click="showRoleFormModal()">新建</a-button>
       <a-button :disabled="!list.current || loading" @click="list.open()">详情</a-button>
-      <a-button v-privilege="'system:role:update'" :disabled="!list.single || loading" @click="list.single && showRoleFormModal(list.single)"
-        >编辑</a-button
-      >
       <a-button v-privilege="'system:role:delete'" :disabled="!list.single || loading" danger @click="list.single && deleteRole(list.single)"
         >删除</a-button
       >
@@ -29,14 +26,12 @@
     <div class="query-table-page">
       <span class="record-count">共 {{ shown.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
-    <RecordPreview :list="list" :columns="details" title="角色详情" />
   </a-card>
-  <RoleFormModal ref="roleFormModal" @refresh="queryAllRole" />
+  <RoleFormModal ref="roleFormModal" :navigation="list.navigation" @refresh="queryAllRole" />
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { computed, onMounted, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { roleApi } from '/@/api/system/role-api';
@@ -66,7 +61,7 @@
     roleCode?: string;
     remark?: string;
   }
-  const props = defineProps<{ dirty?: boolean }>();
+  const props = defineProps<{ beforeSwitch?: () => boolean | Promise<boolean> }>();
   const user = useUserStore();
   const roles = ref<Role[]>([]);
   const keyword = ref('');
@@ -83,9 +78,16 @@
     { title: '角色名称', dataIndex: 'roleName', width: 150, ellipsis: true },
     { title: '角色编码', dataIndex: 'roleCode', width: 140, ellipsis: true },
   ];
-  const details = [...columns, { title: '备注', dataIndex: 'remark' }];
   const shown = shallowRef<Role[]>([]);
-  const list = useRecordList(() => shown.value, { disabled: () => loading.value, beforeLeave: confirmSwitch });
+  const list = useRecordList(() => shown.value, {
+    disabled: () => loading.value,
+    isOpen: () => !!roleFormModal.value?.visible,
+    open: showRoleFormModal,
+    beforeLeave: async (role) => {
+      if (roleFormModal.value?.visible && !(await roleFormModal.value.requestClose())) return false;
+      return confirmSwitch(role);
+    },
+  });
   // 筛掉当前角色时保留右侧权限草稿，只有主动切换才触发放弃确认。
   watch(
     () => list.current,
@@ -96,26 +98,10 @@
   watch([shown, selectRoleId], () => {
     list.locate(shown.value.find((role) => role.id === selectRoleId.value)?.id);
   });
-  function confirmSwitch(role: Role) {
-    if (role.id === selectRoleId.value || !props.dirty) return true;
+  async function confirmSwitch(role: Role) {
+    if (role.id === selectRoleId.value || !props.beforeSwitch) return true;
     const snapshot = captureSession(user.getToken);
-    return new Promise<boolean>((resolve) => {
-      Modal.confirm({
-        title: '放弃「' + roleName.value + '」的未保存更改？',
-        content: '切换角色会丢弃功能权限、数据范围和字段权限的未保存更改。',
-        okText: '放弃并切换',
-        cancelText: '留在当前角色',
-        onOk() {
-          resolve(isCurrentSession(snapshot, user.getToken));
-        },
-        onCancel() {
-          resolve(false);
-        },
-        afterClose() {
-          resolve(false);
-        },
-      });
-    });
+    return (await props.beforeSwitch()) && isCurrentSession(snapshot, user.getToken);
   }
   let roleListRequestSeq = 0;
   onMounted(queryAllRole);
@@ -147,7 +133,8 @@
     }
   }
   function showRoleFormModal(role?: Role) {
-    if (user.hasPermission(role ? 'system:role:update' : 'system:role:add')) roleFormModal.value?.showModal(role);
+    if (role ? ROLE_LIST_PERMISSIONS.some((permission) => user.hasPermission(permission)) : user.hasPermission('system:role:add'))
+      roleFormModal.value?.showModal(role);
   }
   function deleteRole(role: Role) {
     if (!user.hasPermission('system:role:delete')) return;

@@ -2,7 +2,7 @@
   <div class="account-container">
     <!--菜单列-->
     <div class="account-menu-list">
-      <a-menu v-model:selectedKeys="selectedKeys" mode="inline" @click="selectMenu($event.key)">
+      <a-menu :selected-keys="[selectedMenu.menuId]" mode="inline" @click="selectMenu($event.key)">
         <a-menu-item v-for="item in menuList" :key="item.menuId">
           <span v-if="item.menuId === 'message'">
             {{ item.menuName }}
@@ -14,71 +14,34 @@
     </div>
     <!--内容区域-->
     <div class="account-content">
-      <component :is="selectedMenu.components" />
+      <component ref="content" :is="selectedMenu.components" />
     </div>
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, onMounted, ref, watch } from 'vue';
-  import _ from 'lodash';
+  import { computed, ref, shallowRef, watch } from 'vue';
   import { ACCOUNT_MENU } from '/@/views/system/account/account-menu';
-  import { useRoute } from 'vue-router';
+  import { onBeforeRouteLeave, useRoute } from 'vue-router';
   import { useUserStore } from '/@/store/modules/system/user';
   import { theme as antDesignTheme } from 'ant-design-vue';
 
-  // 菜单展示
-
-  let menuList = computed(() => {
-    return _.values(ACCOUNT_MENU).filter(item => !('permission' in item) || useUserStore().hasPermission(item.permission));
-  });
-  // 选中的菜单
-
-  let selectedMenu = ref({ menuId: 0 });
-let selectedKeys = ref([]);
-watch(
-    () => selectedMenu.value,
-    (newQuery, oldQuery) => {
-      selectedKeys.value = _.isEmpty(selectedMenu.value) ? [] : [selectedMenu.value.menuId];
-    }
-  );
-function selectMenu(menuId) {
-    selectedMenu.value = menuList.value.find((e) => e.menuId === menuId) || menuList.value[0];
+  const userStore = useUserStore();
+  const route = useRoute();
+  const unreadMessageCount = computed(() => userStore.unreadMessageCount);
+  const menuList = computed(() => Object.values(ACCOUNT_MENU).filter((item) => !('permission' in item) || userStore.hasPermission(item.permission)));
+  const selectedMenu = shallowRef<(typeof menuList.value)[number]>(ACCOUNT_MENU.CENTER);
+  const content = ref<{ requestLeave?: () => Promise<boolean> }>();
+  const requestLeave = () => content.value?.requestLeave?.() ?? true;
+  async function selectMenu(menuId: unknown) {
+    const target = menuList.value.find((item) => item.menuId === menuId) ?? ACCOUNT_MENU.CENTER;
+    if (target !== selectedMenu.value && (await requestLeave())) selectedMenu.value = target;
   }
-
-  // ------------------------- 未读消息数量  -------------------------
-const unreadMessageCount = computed(() => {
-    return useUserStore().unreadMessageCount;
+  onBeforeRouteLeave(requestLeave);
+  watch(() => route.query.menuId, selectMenu, { immediate: true });
+  watch(menuList, (items) => {
+    if (!items.includes(selectedMenu.value)) selectedMenu.value = ACCOUNT_MENU.CENTER;
   });
-
-  // ------------------------- 绑定路由参数  -------------------------
-const route = useRoute();
-onMounted(() => {
-    if (_.isEmpty(menuList.value)) {
-      return;
-    }
-let menuId;
-    if (route.query.menuId) {
-      menuId = route.query.menuId;
-    } else {
-      let firstMenu = menuList.value[0];
-      menuId = firstMenu.menuId;
-    }
-    selectMenu(menuId);
-  });
-watch(
-    () => route.query,
-    (newQuery, oldQuery) => {
-      let menuId;
-      if (route.query.menuId) {
-        menuId = route.query.menuId;
-      } else {
-        let firstMenu = menuList.value[0];
-        menuId = firstMenu.menuId;
-      }
-      selectMenu(menuId);
-    }
-  );
-const { useToken } = antDesignTheme;
+  const { useToken } = antDesignTheme;
   const { token } = useToken();
 </script>
 <style lang="less" scoped>

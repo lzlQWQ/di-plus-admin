@@ -6,7 +6,12 @@
 -->
 <template>
   <RecordPanel
+    ref="panel"
     :open="visible"
+    :draft="{ selectedRowKeyList }"
+    :change-labels="{ selectedRowKeyList: '选择人员' }"
+    :save-changes="onSelectUser"
+    :busy="saving"
     title="选择人员"
     :dirty="hasSelected"
     :show-ok="true"
@@ -84,7 +89,7 @@
       </template></RecordPreview
     >
     <div class="query-table-page">
-      <span class="record-count">跨页已选 {{ selectedRowKeyList.length }} 条</span>
+      <span class="record-count" data-change-field="selectedRowKeyList">跨页已选 {{ selectedRowKeyList.length }} 条</span>
       <a-pagination
         show-size-changer
         show-quick-jumper
@@ -144,15 +149,17 @@
     { title: '状态', dataIndex: 'disabledFlag', width: 80, fieldCode: 'disabledFlag' },
   ];
 
-  const props = withDefaults(defineProps<{ enabledOnly?: boolean; replaceSelection?: boolean }>(), {
-    enabledOnly: false,
-    replaceSelection: false,
-  });
+  const props = withDefaults(
+    defineProps<{ enabledOnly?: boolean; replaceSelection?: boolean; commitSelection?: (ids: Id[]) => Promise<boolean | undefined> }>(),
+    {
+      enabledOnly: false,
+      replaceSelection: false,
+    }
+  );
 
   const userStore = useUserStore();
   const selectedNames = new Map<string, string>();
   const emits = defineEmits(['selectData']);
-
 
   function canViewField(fieldCode: string): boolean {
     return Boolean(userStore.permissionsReady) && userStore.canViewField(SYSTEM_USER_RESOURCE, fieldCode);
@@ -170,14 +177,16 @@
   });
 
   const visible = ref(false);
-  defineExpose({ showModal, closeModal, visible });
+  const panel = ref<{ requestClose(): Promise<boolean> }>();
+  const saving = ref(false);
+  async function requestClose() {
+    return !visible.value || !!(await panel.value?.requestClose());
+  }
+  defineExpose({ showModal, closeModal, visible, requestClose });
   let querySeq = 0;
 
   async function showModal(selectUserId: string[] = [], names: string[] = []) {
-    if (visible.value && hasSelected.value) {
-      message.warning('请先确认或关闭当前人员选择窗口');
-      return;
-    }
+    if (visible.value && !(await requestClose())) return;
     selectedNames.clear();
     const allowProvidedNames = hasAnyDisplayNamePermission();
     const selectedIds = toIdList(selectUserId || []);
@@ -193,7 +202,8 @@
 
   function closeModal() {
     querySeq += 1;
-    Object.assign(params, createDefaultParams());
+    tableLoading.value = false;
+    Object.assign(params, { headerFilters: undefined, headerSort: undefined }, createDefaultParams());
     selectedRowKeyList.value = [];
     selectedNames.clear();
     tableData.value = [];
@@ -270,7 +280,7 @@
   const selectedRowKeyList = ref<string[]>([]);
   const hasSelected = computed(() => {
     const original = new Set(originalRowKeyList.value);
-    return selectedRowKeyList.value.length !== original.size || selectedRowKeyList.value.some(id => !original.has(id));
+    return selectedRowKeyList.value.length !== original.size || selectedRowKeyList.value.some((id) => !original.has(id));
   });
 
   watch(
@@ -293,6 +303,7 @@
   }
 
   function onSelectChange(selectedRowKeys: (string | number)[], selectedRows: UserTableRow[]) {
+    if (saving.value) return;
     const keys = toIdList(selectedRowKeys);
     const nextIds = props.replaceSelection ? keys : [...new Set([...originalRowKeyList.value, ...keys])];
     selectedRows.filter(Boolean).forEach((row) => selectedNames.set(row.id, formatDisplayName(row)));
@@ -305,28 +316,37 @@
     selectedRowKeyList.value = nextIds;
   }
 
-  function onSelectUser() {
-    if (props.replaceSelection) {
-      emits(
-        'selectData',
-        [...selectedRowKeyList.value],
-        selectedRowKeyList.value.map((id) => (hasAnyDisplayNamePermission() ? selectedNames.get(id) || id : id))
-      );
-      closeModal();
-      return;
-    }
-    if (!hasSelected.value) {
+  async function onSelectUser() {
+    if (saving.value || tableLoading.value) return;
+    if (!props.replaceSelection && !hasSelected.value) {
       message.warning('请选择角色人员');
       return;
     }
-    const newUserIdList = selectedRowKeyList.value.filter((id) => !originalRowKeyList.value.includes(id));
-    emits('selectData', newUserIdList);
+    const ids = props.replaceSelection
+      ? [...selectedRowKeyList.value]
+      : selectedRowKeyList.value.filter((id) => !originalRowKeyList.value.includes(id));
+    if (props.commitSelection) {
+      saving.value = true;
+      try {
+        if (!(await props.commitSelection(ids))) return;
+      } finally {
+        saving.value = false;
+      }
+    } else if (props.replaceSelection) {
+      emits(
+        'selectData',
+        ids,
+        ids.map((id) => (hasAnyDisplayNamePermission() ? selectedNames.get(id) || id : id))
+      );
+    } else {
+      emits('selectData', ids);
+    }
     closeModal();
   }
 
   function getCheckboxProps(record: UserTableRow) {
     return {
-      disabled: !props.replaceSelection && originalRowKeyList.value.includes(record.id),
+      disabled: saving.value || (!props.replaceSelection && originalRowKeyList.value.includes(record.id)),
     };
   }
 

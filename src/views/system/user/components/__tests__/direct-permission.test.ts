@@ -391,8 +391,12 @@ describe('用户管理父页与个人授权弹窗', () => {
       ],
     });
 
-    // 保存后不重新查询目录，保留目录并替换个人和有效集合（角色授予依然有效）
+    // 保存会关闭窗口，重新打开时直接权限为空，角色授权仍生效。
     expect(permissionApi.queryDirect).toHaveBeenCalledTimes(1);
+    expect(all(view.root).find(item => item.type === 'record-panel')).toBeUndefined();
+    permApiMocks.queryDirect.mockResolvedValueOnce({data: buildDirectVo('u-100', afterSave)});
+    await view.modalRef.value!.showModal('u-100');
+    await settle();
     expect(
       all(view.directPanel()).find((item) => item.type === 'a-checkbox' && item.props.value === '101')?.props.checked
     ).toBe(false);
@@ -477,6 +481,15 @@ describe('用户管理父页与个人授权弹窗', () => {
     await Promise.all([s1, s2]);
     await settle();
 
+    expect(all(view.root).find(item => item.type === 'record-panel')).toBeUndefined();
+    permApiMocks.queryDirect.mockResolvedValueOnce({
+      data: buildDirectVo('u-2', { directPermissions: {
+        menuIdList: ['102'], dataScopeItemList: [{ dataScopeType: 1, viewType: 0, departmentIds: [] }], fieldPermissions: []
+      } }),
+    });
+    await view.modalRef.value!.showModal('u-2');
+    await settle();
+
     // 30038 冲突：停用旧表单并重新加载
     permApiMocks.queryDirect.mockResolvedValueOnce({
       data: buildDirectVo('u-2', {
@@ -512,6 +525,10 @@ describe('用户管理父页与个人授权弹窗', () => {
       expect.objectContaining({ mode: 'saved' })
     );
 
+    expect(all(view.root).find(item => item.type === 'record-panel')).toBeUndefined();
+    await view.modalRef.value!.showModal('u-2');
+    await settle();
+
     // 断网：提示结果未知不自动重发
     permApiMocks.updateDirect.mockRejectedValueOnce(new Error('Network Error'));
     all(view.directPanel())
@@ -529,7 +546,8 @@ describe('用户管理父页与个人授权弹窗', () => {
     const oldCount = permApiMocks.queryDirect.mock.calls.length;
     await view.modalRef.value!.showModal('u-3');
     expect(permApiMocks.queryDirect).toHaveBeenCalledTimes(oldCount);
-    expect(message.warning).toHaveBeenCalledWith('请先保存或关闭当前授权窗口');
+    expect(all(view.root).find(item => item.type === 'record-panel')?.props.dirty).toBe(true);
+    expect(all(view.directPanel()).find(item => item.type === 'a-checkbox' && item.props.value === '102')?.props.checked).toBe(true);
     view.modalRef.value!.closeModal();
     await settle();
     // 加载失败：阻止提交

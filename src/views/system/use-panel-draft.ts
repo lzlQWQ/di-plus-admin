@@ -1,16 +1,22 @@
-import { computed, ref } from 'vue';
-import { message } from 'ant-design-vue';
+import { computed, nextTick, ref, type Ref } from 'vue';
 
-// 选择器、开关和树控件不一定触发原生 input/change。以填充后的值为基准，撤销更改后不再提示。
-export function usePanelDraft(form: object) {
+export function usePanelDraft(form: object, visible: Ref<boolean>, busy: Ref<boolean>) {
+  const panel = ref<{ requestClose(): Promise<boolean>; resetChanges?(): void }>();
   const saved = ref('');
-  const markSaved = () => { saved.value = JSON.stringify(form); };
-  const dirty = computed(() => saved.value !== JSON.stringify(form));
-  function canReplace(open: boolean, busy: boolean) {
-    if (busy) return false;
-    if (!open || !dirty.value) return true;
-    message.warning('请先保存或关闭当前编辑窗口');
-    return false;
+  const blocked = ref(false);
+  function markSaved() {
+    blocked.value = false;
+    saved.value = JSON.stringify(form);
+    if (visible.value) panel.value?.resetChanges?.();
   }
-  return { dirty, markSaved, canReplace };
+  const dirty = computed(() => saved.value !== JSON.stringify(form));
+  // 等待原窗口完全关闭，避免新行沿用上一行的校验状态及变更基准。
+  async function requestClose() {
+    if (busy.value) return false;
+    if (!visible.value) return true;
+    if (!(await panel.value?.requestClose())) return false;
+    await nextTick();
+    return !visible.value;
+  }
+  return { panel, blocked, dirty, markSaved, requestClose };
 }

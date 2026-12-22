@@ -5,7 +5,13 @@
   * @date 2026-12-09
 -->
 <template>
-  <RecordPanel :title="drawerTitle" :open="visible" :dirty="false" :busy="adding || removingUserIds.size > 0" @close="onClose">
+  <RecordPanel
+    :title="drawerTitle"
+    :open="visible"
+    :dirty="false"
+    :busy="adding || removingUserIds.size > 0 || !!userSelectModalRef?.visible"
+    @close="onClose"
+  >
     <a-form class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
@@ -111,7 +117,7 @@
       </a-space>
     </template>
 
-    <UserTableSelectModal ref="userSelectModalRef" :enabled-only="true" :replace-selection="true" @select-data="handleSelectUsers" />
+    <UserTableSelectModal ref="userSelectModalRef" :enabled-only="true" :replace-selection="true" :commit-selection="handleSelectUsers" />
   </RecordPanel>
 </template>
 
@@ -213,16 +219,11 @@
     return `确定将成员「${getVisibleMemberLabel(record)}」移出分组？`;
   }
 
-  const drawerTitle = computed(() =>
-    currentGroup.value ? `分组成员管理 - ${currentGroup.value.groupName}` : '分组成员管理'
-  );
+  const drawerTitle = computed(() => (currentGroup.value ? `分组成员管理 - ${currentGroup.value.groupName}` : '分组成员管理'));
 
-  function showModal(group: UserGroupVO) {
+  async function showModal(group: UserGroupVO) {
     if (adding.value || removingUserIds.value.size || !userStore.hasPermission('system:userGroup:member')) return;
-    if (userSelectModalRef.value?.visible) {
-      message.warning('请先确认或关闭当前人员选择窗口');
-      return;
-    }
+    if (userSelectModalRef.value?.visible && !(await userSelectModalRef.value.requestClose())) return;
     tableData.value = [];
     total.value = 0;
     currentGroup.value = group;
@@ -303,6 +304,7 @@
       message.success('添加成员成功');
       await queryMembers();
       emit('reloadList');
+      return true;
     } catch (error) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(error);

@@ -5,40 +5,57 @@
   * @date 2026-08-19
 -->
 <template>
-  <RecordPanel :title="form.id ? '编辑' : '添加'" :open="visible" :busy="submitting" :dirty="dirty" @close="onClose">
-    <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+  <RecordPanel
+    ref="panel"
+    :draft="form"
+    :save-changes="writable ? () => onSubmit(false) : undefined"
+    :title="form.id ? '用户详情' : '新建用户'"
+    :navigation="form.id ? navigation : undefined"
+    :open="visible"
+    :busy="submitting"
+    :dirty="dirty"
+    @close="onClose"
+  >
+    <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" layout="vertical">
       <a-form-item v-if="canView('realName')" label="姓名" name="realName">
-        <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName')" placeholder="请输入姓名" />
+        <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName') || submitting" placeholder="请输入姓名" />
         <p v-if="isReadonly('realName')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('phone')" label="手机号" name="phone">
-        <a-input v-model:value.trim="form.phone" :disabled="isReadonly('phone')" placeholder="请输入手机号" />
+        <a-input v-model:value.trim="form.phone" :disabled="isReadonly('phone') || submitting" placeholder="请输入手机号" />
         <p v-if="isReadonly('phone')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
-      <a-form-item v-if="canView('departmentId')" label="所属部门" name="departmentId">
-        <DepartmentTreeSelect v-if="canEdit('departmentId')" v-model:value="form.departmentId" source="options" placeholder="请选择所属部门" />
+      <a-form-item v-if="canView('departmentId')" label="所属部门" name="departmentId" data-change-field="departmentId">
+        <DepartmentTreeSelect
+          v-if="canEdit('departmentId')"
+          :disabled="submitting"
+          v-model:value="form.departmentId"
+          source="options"
+          placeholder="请选择所属部门"
+        />
         <a-input v-else :value="readonlyDisplay.departmentName" disabled placeholder="无" />
         <p v-if="isReadonly('departmentId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('username')" label="登录名" name="username">
-        <a-input v-model:value.trim="form.username" :disabled="isReadonly('username')" placeholder="请输入登录名" />
+        <a-input v-model:value.trim="form.username" :disabled="isReadonly('username') || submitting" placeholder="请输入登录名" />
         <p v-if="!form.id" class="hint">初始密码默认为：随机</p>
         <p v-if="isReadonly('username')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('email')" label="邮箱" name="email">
-        <a-input v-model:value.trim="form.email" :disabled="isReadonly('email')" placeholder="请输入邮箱（选填）" />
+        <a-input v-model:value.trim="form.email" :disabled="isReadonly('email') || submitting" placeholder="请输入邮箱（选填）" />
         <p v-if="isReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
-      <a-form-item v-if="canView('gender')" label="性别" name="gender">
+      <a-form-item v-if="canView('gender')" label="性别" name="gender" data-change-field="gender">
         <EnumSelect
           style="width: 100%"
           v-model:value="form.gender"
-          :disabled="isReadonly('gender')"
+          :disabled="isReadonly('gender') || submitting"
           placeholder="请选择性别"
           enum-name="GENDER_ENUM"
         />
@@ -46,20 +63,20 @@
       </a-form-item>
 
       <a-form-item v-if="canView('disabledFlag')" label="状态" name="disabledFlag">
-        <a-select v-model:value="form.disabledFlag" :disabled="isReadonly('disabledFlag')" placeholder="请选择状态">
+        <a-select v-model:value="form.disabledFlag" :disabled="isReadonly('disabledFlag') || submitting" placeholder="请选择状态">
           <a-select-option :value="false">启用</a-select-option>
           <a-select-option :value="true">禁用</a-select-option>
         </a-select>
         <p v-if="isReadonly('disabledFlag')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
-      <a-form-item v-if="canView('positionId')" label="职务" name="positionId">
-        <PositionSelect v-if="canEdit('positionId')" v-model:value="form.positionId" placeholder="请选择职务" />
+      <a-form-item v-if="canView('positionId')" label="职务" name="positionId" data-change-field="positionId">
+        <PositionSelect v-if="canEdit('positionId')" :disabled="submitting" v-model:value="form.positionId" placeholder="请选择职务" />
         <a-input v-else :value="readonlyDisplay.positionName" disabled placeholder="无" />
         <p v-if="isReadonly('positionId')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
-      <a-form-item v-if="canView('roleIdList')" label="角色" name="roleIdList">
+      <a-form-item v-if="canView('roleIdList')" label="角色" name="roleIdList" data-change-field="roleIdList">
         <a-select
           v-if="canEdit('roleIdList')"
           mode="multiple"
@@ -77,25 +94,26 @@
       </a-form-item>
 
       <a-form-item v-if="canView('remark')" label="备注" name="remark">
-        <a-textarea v-model:value="form.remark" :disabled="isReadonly('remark')" :maxlength="200" :rows="3" placeholder="请输入备注（选填）" />
+        <a-textarea
+          v-model:value="form.remark"
+          :disabled="isReadonly('remark') || submitting"
+          :maxlength="200"
+          :rows="3"
+          placeholder="请输入备注（选填）"
+        />
         <p v-if="isReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
+      </a-form-item>
+      <a-form-item v-if="form.id && canView('administratorFlag')" label="超级管理员">
+        {{ administrator == null ? '—' : administrator ? '是' : '否' }}
       </a-form-item>
     </a-form>
 
     <template #footer="{ close }">
       <a-space>
-        <a-button @click="close">取消</a-button>
+        <a-button @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="writable" type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit(false)"> 保存 </a-button>
         <a-button
-          v-if="userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add')"
-          type="primary"
-          :loading="submitting"
-          :disabled="submitting"
-          @click="onSubmit(false)"
-        >
-          保存
-        </a-button>
-        <a-button
-          v-if="!form.id && userStore.hasPermission('system:user:add')"
+          v-if="writable && !form.id && userStore.hasPermission('system:user:add')"
           type="primary"
           :loading="submitting"
           :disabled="submitting"
@@ -109,6 +127,8 @@
 </template>
 
 <script setup lang="ts">
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  defineProps<{ navigation?: RecordNavigation }>();
   import { usePanelDraft } from '/@/views/system/use-panel-draft';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message, type FormInstance } from 'ant-design-vue';
@@ -120,13 +140,7 @@
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import PositionSelect from '/@/components/system/position-select/index.vue';
   import { errorReporter } from '/@/lib/error-reporter';
-  import {
-    captureSession,
-    isCurrentSession,
-    readSaveFailure,
-    reportSessionCleanupIncomplete,
-    type SessionSnapshot,
-  } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete, type SessionSnapshot } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import { normalizePhone, phoneRule } from '/@/utils/identity-validation';
@@ -187,6 +201,7 @@
 
   const userStore = useUserStore();
   const visible = ref(false);
+  const administrator = ref<boolean>();
   const submitting = ref(false);
   const roleList = ref<RoleOptionItem[]>([]);
   const formRef = ref<FormInstance>();
@@ -197,7 +212,7 @@
   }
 
   function canEdit(fieldCode: string): boolean {
-    return Boolean(userStore.permissionsReady) && userStore.canEditField(SYSTEM_USER_RESOURCE, fieldCode);
+    return writable.value && canView(fieldCode) && userStore.canEditField(SYSTEM_USER_RESOURCE, fieldCode);
   }
 
   function isReadonly(fieldCode: string): boolean {
@@ -244,7 +259,7 @@
       id: undefined,
       departmentId: undefined,
       realName: undefined,
-      disabledFlag: isCreateMode && canEdit('disabledFlag') ? false : undefined,
+      disabledFlag: isCreateMode && userStore.canEditField(SYSTEM_USER_RESOURCE, 'disabledFlag') ? false : undefined,
       gender: undefined,
       username: undefined,
       phone: undefined,
@@ -279,7 +294,8 @@
   }
 
   const form = reactive<UserFormState>(createDefaults(true));
-  const { dirty, markSaved, canReplace } = usePanelDraft(form);
+  const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, submitting);
+  const writable = computed(() => !blocked.value && userStore.hasPermission(form.id ? 'system:user:update' : 'system:user:add'));
   const initialValues = ref<InitialUserValues>(createEmptyInitialValues());
   const readonlyDisplay = ref<ReadonlyDisplayState>(createEmptyReadonlyDisplay());
 
@@ -307,8 +323,7 @@
       activeRules.disabledFlag = [
         {
           required: true,
-          validator: (_rule: unknown, value: unknown) =>
-            typeof value === 'boolean' ? Promise.resolve() : Promise.reject(new Error('状态不能为空')),
+          validator: (_rule: unknown, value: unknown) => (typeof value === 'boolean' ? Promise.resolve() : Promise.reject(new Error('状态不能为空'))),
         },
       ];
     }
@@ -343,10 +358,13 @@
   });
 
   function getMissingCreateFields(): string[] {
-    return REQUIRED_CREATE_FIELDS.filter((item) => !canEdit(item.fieldCode)).map((item) => item.label);
+    return REQUIRED_CREATE_FIELDS.filter((item) => !canView(item.fieldCode) || !userStore.canEditField(SYSTEM_USER_RESOURCE, item.fieldCode)).map(
+      (item) => item.label
+    );
   }
 
   function applyRowToForm(rowData?: UserVO) {
+    administrator.value = canView('administratorFlag') ? rowData?.administratorFlag : undefined;
     const isCreate = !rowData;
     Object.assign(form, createDefaults(isCreate));
     initialValues.value = createEmptyInitialValues();
@@ -431,9 +449,9 @@
   }
 
   async function showDrawer(rowData?: UserVO) {
-    if (!canReplace(visible.value, submitting.value)) return;
+    if (visible.value && !(await requestClose())) return;
     if (rowData) {
-      if (!userStore.hasPermission('system:user:update')) return;
+      if (!userStore.hasPermission('system:user:query') && !userStore.hasPermission('system:user:update')) return;
     } else {
       if (!userStore.hasPermission('system:user:add')) return;
       const missingFields = getMissingCreateFields();
@@ -548,7 +566,7 @@
   }
 
   async function onSubmit(keepAdding: boolean) {
-    if (submitting.value) return;
+    if (!writable.value || submitting.value) return;
     const isEdit = Boolean(form.id);
     const requiredPermission = isEdit ? 'system:user:update' : 'system:user:add';
     if (!userStore.hasPermission(requiredPermission)) return;
@@ -631,12 +649,12 @@
         emit('refresh');
       } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
         errorReporter.captureError(error);
-        onClose();
+        blocked.value = true;
         emit('refresh');
       } else if (failure.code === 30004 || failure.code === undefined) {
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
         errorReporter.captureError(error);
-        onClose();
+        blocked.value = true;
         emit('refresh');
       } else {
         errorReporter.captureError(error);
@@ -668,12 +686,12 @@
         emit('refresh');
       } else if (failure.code === 30038 || failure.code === 30002 || failure.code === 30005) {
         errorReporter.captureError(error);
-        onClose();
+        blocked.value = true;
         emit('refresh');
       } else if (failure.code === 30004 || failure.code === undefined) {
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
         errorReporter.captureError(error);
-        onClose();
+        blocked.value = true;
         emit('refresh');
       } else {
         errorReporter.captureError(error);
@@ -681,7 +699,7 @@
     }
   }
 
-  defineExpose({ showDrawer, onClose });
+  defineExpose({ visible, requestClose, showDrawer, onClose });
 </script>
 
 <style scoped lang="less">

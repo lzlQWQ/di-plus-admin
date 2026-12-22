@@ -97,7 +97,7 @@
         :show-total="showTableTotal"
       />
     </div>
-    <UserTableSelectModal ref="selectUserModal" @select-data="selectData" />
+    <UserTableSelectModal ref="selectUserModal" :commit-selection="selectData" />
   </div>
 </template>
 <script setup lang="ts">
@@ -170,7 +170,13 @@
 
   const columnKey = computed(() => visibleColumns.value.map((column) => column.dataIndex).join(','));
   const columns = ref<RoleUserColumn[]>([]);
-  watch(visibleColumns, (allowed) => { columns.value = allowed; }, { immediate: true });
+  watch(
+    visibleColumns,
+    (allowed) => {
+      columns.value = allowed;
+    },
+    { immediate: true }
+  );
   function handleColumnsChange(next: RoleUserColumn[]) {
     const allowed = new Set(visibleColumns.value.map((column) => column.dataIndex));
     columns.value = next.filter((column) => allowed.has(column.dataIndex));
@@ -253,6 +259,7 @@
           mode: 'saved',
         });
         await queryRoleUser();
+        return true;
       } else if (failure.code === 30038) {
         errorReporter.captureError(error);
         await queryRoleUser();
@@ -315,6 +322,11 @@
   }
 
   const selectUserModal = ref<InstanceType<typeof UserTableSelectModal>>();
+  async function requestLeave() {
+    if (memberSubmitting.value) return false;
+    return selectUserModal.value?.requestClose() ?? true;
+  }
+  defineExpose({ requestLeave });
   async function addRoleUser() {
     const roleId = selectRoleId.value;
     if (!userStore.hasPermission('system:role:user:add') || !roleId) return;
@@ -345,6 +357,7 @@
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       message.success('添加成功');
       await queryRoleUser();
+      return true;
     } catch (error) {
       if (!isCurrentSession(snapshot, userStore.getToken)) return;
       const failure = readSaveFailure(error);
@@ -436,7 +449,7 @@
       return;
     }
     const snapshot = captureSession(userStore.getToken);
-    const targetIds = list.selected.map(row => row.id);
+    const targetIds = list.selected.map((row) => row.id);
     Modal.confirm({
       title: '提示',
       content: '确定移除这些角色成员吗？',
