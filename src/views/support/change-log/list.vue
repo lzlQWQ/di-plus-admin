@@ -32,46 +32,55 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button @click="showForm" type="primary" v-privilege="'support:changeLog:add'">
+        <a-button v-privilege="'support:changeLog:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button @click="list.single && showForm(list.single)" :disabled="!list.single || tableLoading" v-privilege="'support:changeLog:update'"
+          >编辑</a-button
+        >
+        <a-button
+          @click="list.single && onDelete(list.single)"
+          danger
+          :disabled="!list.single || tableLoading"
+          v-privilege="'support:changeLog:delete'"
+          >删除</a-button
+        >
+        <a-button @click="showForm()" type="primary" v-privilege="'support:changeLog:add'">
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
-        <a-button @click="confirmBatchDelete" danger :disabled="selectedRowKeyList.length === 0" v-privilege="'support:changeLog:batchDelete'">
+        <a-button @click="confirmBatchDelete" danger :disabled="tableLoading || !list.selected.length" v-privilege="'support:changeLog:batchDelete'">
           <template #icon> <DeleteOutlined /> </template> 批量删除
         </a-button>
       </div>
-      <div class="table-setting-block"><TableOperator v-if="$privilege('support:changeLog:query')" v-model="columns" :tableId="null" :refresh="queryData" /></div>
+      <div class="table-setting-block">
+        <TableOperator v-if="$privilege('support:changeLog:query')" v-model="columns" :tableId="null" :refresh="queryData" />
+      </div>
     </a-row>
     <!---------- 表格操作行 end ----------->
     <!---------- 表格 begin ----------->
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :loading="tableLoading"
+      :query="queryForm"
+      @query-change="onSearch"
       size="small"
-      :dataSource="tableData"
+      :data-source="tableData"
       :columns="columns"
-      :rowKey="$idRowKey"
+      :row-key="$idRowKey"
       bordered
       :pagination="false"
-      :row-selection="{ selectedRowKeys: selectedRowKeyList, onChange: onSelectChange }"
     >
-      <template #bodyCell="{ text, record, column }">
-        <template v-if="column.dataIndex === 'updateVersion'">
-          <a-button @click="showModal(record)" type="link">{{ text }}</a-button>
-        </template>
+      <template #bodyCell="{ text, column }">
         <template v-if="column.dataIndex === 'type'">
           <a-tag color="success">
             <template #icon> <check-circle-outlined /> </template> {{ $enumPlugin.getDescByValue('CHANGE_LOG_TYPE_ENUM', text) }}
           </a-tag>
         </template>
-        <template v-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button @click="showForm(record)" type="link" v-privilege="'support:changeLog:update'">编辑</a-button>
-            <a-button @click="onDelete(record)" danger type="link" v-privilege="'support:changeLog:delete'">删除</a-button>
-          </div>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
     <!---------- 表格 end ----------->
     <div class="query-table-page">
-      <a-pagination v-if="$privilege('support:changeLog:query')"
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        v-if="$privilege('support:changeLog:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -84,12 +93,14 @@
         :show-total="(total) => `共${total}条`"
       />
     </div>
-    <ChangeLogForm ref="formRef" @reloadList="queryData" /> <ChangeLogModal ref="modalRef" />
+    <ChangeLogForm ref="formRef" @reloadList="queryData" /> <ChangeLogModal :navigation="list.navigation" ref="modalRef" />
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref, onMounted } from 'vue';
+  import { watch, reactive, ref, onMounted } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { changeLogApi } from '/@/api/support/change-log-api';
@@ -101,8 +112,8 @@
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import ChangeLogModal from './view/form.vue';
   import ChangeLogForm from './form.vue'; // ---------------------------- 表格列 ----------------------------
-  import { toIdList } from '/@/types/id';
-const columns = ref([
+
+  const columns = ref([
     { title: '版本', dataIndex: 'updateVersion', ellipsis: true },
     { title: '更新类型', dataIndex: 'type', ellipsis: true },
     { title: '发布人', dataIndex: 'publishAuthor', ellipsis: true },
@@ -111,9 +122,8 @@ const columns = ref([
     { title: '跳转链接', dataIndex: 'link', ellipsis: true },
     { title: '创建时间', dataIndex: 'createTime', ellipsis: true },
     { title: '更新时间', dataIndex: 'updateTime', ellipsis: true },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 90 },
   ]); // ---------------------------- 查询数据表单和方法 ----------------------------
-const queryFormState = {
+  const queryFormState = {
     type: undefined, //更新类型:[1:特大版本功能更新;2:功能更新;3:bug修复]
     keyword: undefined, //关键字
     publicDate: [], //发布日期
@@ -126,11 +136,11 @@ const queryFormState = {
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据
-  const tableData = ref([]); // 总数
+  const tableData = ref<Record<string, any>[]>([]); // 总数
   const total = ref(0); // 重置查询条件
   function resetQuery() {
     let pageSize = queryForm.pageSize;
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     queryForm.pageSize = pageSize;
     queryData();
   } // 搜索
@@ -138,41 +148,45 @@ const queryFormState = {
     queryForm.pageNum = 1;
     queryData();
   } // 查询数据
+  let requestSeq = 0;
   async function queryData() {
     if (!useUserStore().hasPermission('support:changeLog:query')) return;
+    const seq = ++requestSeq;
     tableLoading.value = true;
     try {
       let queryResult = await changeLogApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:changeLog:query')) return;
       tableData.value = queryResult.data.list;
       total.value = queryResult.data.total;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
-function onChangePublicDate(dates, dateStrings) {
+  function onChangePublicDate(dates, dateStrings) {
     queryForm.publicDateBegin = dateStrings[0];
     queryForm.publicDateEnd = dateStrings[1];
   }
-onMounted(queryData); // ---------------------------- 查看 ----------------------------
-const modalRef = ref();
-function showModal(data) {
+  onMounted(queryData); // ---------------------------- 查看 ----------------------------
+  const modalRef = ref();
+  function showModal(data) {
     modalRef.value.show(data);
   } // ---------------------------- 添加/修改 ----------------------------
-const formRef = ref();
-function showForm(data) {
+  const formRef = ref();
+  function showForm(data?: Record<string, unknown>) {
     formRef.value.show(data);
   } // ---------------------------- 单个删除 ----------------------------
   //确认删除
   function onDelete(data) {
     Modal.confirm({
       title: '提示',
-      content: '确定要删除选吗?',
+      content: '确定删除更新日志“' + data.updateVersion + '”？',
       okText: '删除',
       okType: 'danger',
       onOk() {
-        requestDelete(data);
+        return requestDelete(data);
       },
       cancelText: '取消',
       onCancel() {},
@@ -191,29 +205,27 @@ function showForm(data) {
       Loading.hide();
     }
   } // ---------------------------- 批量删除 ----------------------------
-  // 选择表格行
-  const selectedRowKeyList = ref([]);
-function onSelectChange(selectedRowKeys) {
-    selectedRowKeyList.value = toIdList(selectedRowKeys);
-  } // 批量删除
+  // 批量删除
   function confirmBatchDelete() {
+    const ids = list.selected.map((row) => row.id);
+    if (!ids.length || tableLoading.value) return;
     Modal.confirm({
       title: '提示',
-      content: '确定要批量删除这些数据吗?',
+      content: '确定批量删除 ' + ids.length + ' 条更新日志？',
       okText: '删除',
       okType: 'danger',
       onOk() {
-        requestBatchDelete();
+        return requestBatchDelete(ids);
       },
       cancelText: '取消',
       onCancel() {},
     });
   } //请求批量删除
-  async function requestBatchDelete() {
+  async function requestBatchDelete(ids: string[]) {
     if (!useUserStore().hasPermission('support:changeLog:batchDelete')) return;
     try {
       Loading.show();
-      await changeLogApi.batchDelete(selectedRowKeyList.value);
+      await changeLogApi.batchDelete(ids);
       message.success('删除成功');
       queryData();
     } catch (e) {
@@ -222,4 +234,17 @@ function onSelectChange(selectedRowKeys) {
       Loading.hide();
     }
   }
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:changeLog:query')) return showModal(row);
+    },
+    isOpen: () => !!modalRef.value?.visibleFlag,
+  });
+  watch(
+    () => [list.current, useUserStore().hasPermission('support:changeLog:query')] as const,
+    ([row, allowed]) => {
+      if (!row || !allowed) modalRef.value?.close();
+    }
+  );
 </script>

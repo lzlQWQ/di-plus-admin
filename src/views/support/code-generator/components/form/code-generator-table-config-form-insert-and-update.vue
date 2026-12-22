@@ -52,7 +52,12 @@
       </div>
     </a-col>
   </a-row>
-  <a-table
+  <a-row v-if="formData.isSupportInsertAndUpdate" class="table-btn-block"
+    ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
+  >
+  <RecordTable
+    v-bind="list.table"
+    @rows-change="displayedRows = $event"
     v-if="formData.isSupportInsertAndUpdate"
     size="small"
     :scroll="{ x: 1000 }"
@@ -63,9 +68,8 @@
     row-key="columnName"
     :pagination="false"
   >
-    <template #bodyCell="{ text, record, index, column }">
-      <template v-if="column.dataIndex === 'no'">{{ index + 1 }}</template>
-      <template v-else-if="column.dataIndex === 'columnName'">
+    <template #bodyCell="{ text, record, column }">
+      <template v-if="column.dataIndex === 'columnName'">
         <span>
           <template v-if="record.primaryKeyFlag"><a-tag color="#f50" style="line-height: 12px">主键</a-tag></template>
           <template v-if="record.autoIncreaseFlag"><a-tag color="#f50" style="line-height: 12px">自增</a-tag></template
@@ -74,7 +78,7 @@
         </span>
       </template>
       <template v-else-if="column.dataIndex === 'nullableFlag'"><a-tag v-if="!text" color="error">非空</a-tag></template>
-      <template v-else-if="column.dataIndex === 'required'"><a-checkbox v-model:checked="record.requiredFlag" /></template>
+      <template v-else-if="column.dataIndex === 'requiredFlag'"><a-checkbox v-model:checked="record.requiredFlag" /></template>
       <template v-else-if="column.dataIndex === 'insertFlag'"><a-checkbox v-model:checked="record.insertFlag" /></template>
       <template v-else-if="column.dataIndex === 'updateFlag'"><a-checkbox v-model:checked="record.updateFlag" /></template>
       <template v-else-if="column.dataIndex === 'frontComponent'">
@@ -82,10 +86,17 @@
         <EnumSelect v-else v-model:value="record.frontComponent" width="100%" enum-name="CODE_FRONT_COMPONENT_ENUM" />
       </template>
     </template>
-  </a-table>
+  </RecordTable>
+  <div v-if="formData.isSupportInsertAndUpdate" class="query-table-page">
+    <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+  </div>
+  <RecordPreview v-if="formData.isSupportInsertAndUpdate" :list="list" :columns="columns" title="字段详情" />
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, reactive, ref } from 'vue';
   import { checkExistEnum, getFrontComponent, isJsonDataType } from '../../code-generator-util';
   import { CODE_FRONT_COMPONENT_ENUM, CODE_INSERT_AND_UPDATE_PAGE_ENUM } from '/@/constants/support/code-generator-const';
@@ -115,12 +126,12 @@
     { title: '列描述', dataIndex: 'columnComment', width: 120, ellipsis: true },
     { title: '列类型', dataIndex: 'dataType', width: 100, ellipsis: true },
     { title: '非空', dataIndex: 'nullableFlag', width: 60 },
-    { title: '必填', dataIndex: 'required', width: 35 },
+    { title: '必填', dataIndex: 'requiredFlag', width: 35 },
     { title: '新增', dataIndex: 'insertFlag', width: 35 },
     { title: '更新', dataIndex: 'updateFlag', width: 35 },
     { title: '前端组件', dataIndex: 'frontComponent', width: 100 },
   ];
-  const tableData = ref([]);
+  const tableData = ref<Record<string, any>[]>([]);
   const DEFAULT_EXCLUDED_COLUMNS = new Set(['id', 'deleted', 'create_by', 'create_time', 'update_by', 'update_time']);
 
   function isJsonField(record) {
@@ -193,6 +204,8 @@
   }
 
   defineExpose({ setData, getFieldsForm, validateForm });
+  const displayedRows = ref<Record<string, any>[]>([]);
+  const list = useRecordList(() => displayedRows.value, { key: (row) => row.columnName });
 </script>
 
 <style scoped lang="less">

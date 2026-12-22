@@ -2,8 +2,8 @@
 <template>
   <div class="height100">
     <a-row :gutter="16" class="height100">
-      <a-col :span="6"> <HelpDocCatalogTree ref="helpDocCatalogTreeRef" /> </a-col>
-      <a-col :span="18" class="height100">
+      <a-col :xs="24" :lg="6"> <HelpDocCatalogTree ref="helpDocCatalogTreeRef" /> </a-col>
+      <a-col :xs="24" :lg="18" class="height100">
         <div class="help-doc-box height100"><HelpDocList :helpDocCatalogId="selectedHelpDocCatalogId" /></div>
       </a-col>
     </a-row>

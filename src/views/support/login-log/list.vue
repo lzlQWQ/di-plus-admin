@@ -26,6 +26,7 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row ref="tableOperatorRef" class="table-btn-block">
       <div class="table-operate-block">
+        <a-button v-privilege="'support:loginLog:detail'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
         <a-button v-privilege="'support:loginLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
@@ -39,7 +40,10 @@
         />
       </div>
     </a-row>
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
       size="small"
       :data-source="tableData"
       :columns="columns"
@@ -61,12 +65,10 @@
         <template v-if="column.dataIndex === 'userType'">
           <span>{{ $enumPlugin.getDescByValue('USER_TYPE_ENUM', text) }}</span>
         </template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <a-button v-privilege="'support:loginLog:detail'" type="link" @click="showDetail(record.id)">详情</a-button>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
     <div v-if="userStore.hasPermission('support:loginLog:query')" class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-model:current="queryForm.pageNum"
         v-model:page-size="queryForm.pageSize"
@@ -81,8 +83,9 @@
       />
     </div>
   </a-card>
-  <a-modal v-model:open="detailOpen" title="登录日志详情" :footer="null" width="760px">
-    <a-descriptions v-if="detail" bordered size="small" :column="2">
+  <RecordPanel :navigation="list.navigation" @close="closeDetail" v-model:open="detailOpen" title="登录日志详情" :dirty="false">
+    <a-spin v-if="detailLoading" />
+    <a-descriptions v-else-if="detail" bordered size="small" :column="2">
       <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
       <a-descriptions-item label="登录账号">{{ detail.loginName || '-' }}</a-descriptions-item>
@@ -95,11 +98,15 @@
       <a-descriptions-item label="User-Agent" :span="2">{{ detail.userAgent || '-' }}</a-descriptions-item>
       <a-descriptions-item label="备注" :span="2">{{ detail.remark || '-' }}</a-descriptions-item>
     </a-descriptions>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { Dayjs } from 'dayjs';
-  import { onMounted, onUnmounted, reactive, ref } from 'vue';
+  import { watch, onMounted, onUnmounted, reactive, ref } from 'vue';
   import uaparser from 'ua-parser-js';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -138,7 +145,6 @@
     { title: '结果', dataIndex: 'loginResult', ellipsis: true },
     { title: '备注', dataIndex: 'remark', ellipsis: true },
     { title: '时间', dataIndex: 'createTime', width: 150 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 60 },
   ]);
   const queryFormState = () => ({
     userName: '',
@@ -163,17 +169,37 @@
   const detailOpen = ref(false);
   const detail = ref<LoginLogDetail>();
 
+  const detailLoading = ref(false);
+  let sequence = 0;
+  function closeDetail() {
+    sequence++;
+    detailOpen.value = false;
+    detail.value = undefined;
+    detailLoading.value = false;
+  }
   async function showDetail(id: Id) {
     if (!userStore.hasPermission('support:loginLog:detail')) return;
+    const seq = ++sequence;
+    const session = captureSession(userStore.getToken);
+    detail.value = undefined;
+    detailOpen.value = true;
+    detailLoading.value = true;
     try {
       const response = await loginLogApi.queryDetail(id);
+      if (seq !== sequence || !isCurrentSession(session, userStore.getToken) || !userStore.hasPermission('support:loginLog:detail')) return;
+      if (response.data?.id != null && response.data.id !== id) {
+        closeDetail();
+        return;
+      }
       detail.value = response.data;
-      detailOpen.value = true;
     } catch (error) {
+      if (seq !== sequence) return;
+      closeDetail();
       errorReporter.captureError(error);
+    } finally {
+      if (seq === sequence) detailLoading.value = false;
     }
   }
-
   async function exportData() {
     if (!userStore.hasPermission('support:loginLog:export')) return;
     try {
@@ -184,7 +210,7 @@
   }
 
   function resetQuery() {
-    Object.assign(queryForm, queryFormState());
+    Object.assign(queryForm, queryFormState(), { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     createDateRange.value = undefined;
     void ajaxQuery();
   }
@@ -194,11 +220,15 @@
     void ajaxQuery();
   }
 
+  let requestSeq = 0;
   async function ajaxQuery() {
     if (!userStore.hasPermission('support:loginLog:query')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       const responseModel = await loginLogApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!userStore.hasPermission('support:loginLog:query')) return;
       const list = responseModel.data.list || [];
       for (const e of list) {
         if (!e.userAgent) {
@@ -212,9 +242,9 @@
       total.value = responseModel.data.total || 0;
       tableData.value = list;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
 
@@ -232,4 +262,17 @@
   onUnmounted(() => {
     window.removeEventListener('resize', autoCalcTableHeight);
   });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:loginLog:detail')) return showDetail(row.id as Id);
+    },
+    isOpen: () => !!detailOpen.value,
+  });
+  watch(
+    () => [list.current, useUserStore().hasPermission('support:loginLog:detail')] as const,
+    ([row, allowed]) => {
+      if (!row || !allowed) closeDetail();
+    }
+  );
 </script>

@@ -50,13 +50,25 @@
   <a-card size="small" :bordered="false" :hoverable="true">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
+        <a-button v-privilege="'support:dataChangeLog:detail'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
         <a-button v-privilege="'support:dataChangeLog:export'" @click="exportData">
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
       </div>
     </a-row>
-    <a-table size="small" :loading="tableLoading" :data-source="tableData" :columns="columns" :pagination="false" bordered :row-key="$idRowKey">
-      <template #bodyCell="{ text, record, column }">
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
+      size="small"
+      :loading="tableLoading"
+      :data-source="tableData"
+      :columns="columns"
+      :pagination="false"
+      bordered
+      :row-key="$idRowKey"
+    >
+      <template #bodyCell="{ text, column }">
         <template v-if="column.dataIndex === 'businessType'">
           {{ $enumPlugin.getDescByValue('DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM', text) }}
         </template>
@@ -66,12 +78,10 @@
         <template v-else-if="column.dataIndex === 'sourceType'">
           {{ SOURCE_LABELS[text] || text }}
         </template>
-        <template v-else-if="column.dataIndex === 'action'">
-          <a-button v-privilege="'support:dataChangeLog:detail'" type="link" @click="showDetail(record)">详情</a-button>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
     <div v-if="userStore.hasPermission('support:dataChangeLog:query')" class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-model:current="queryForm.pageNum"
         v-model:page-size="queryForm.pageSize"
@@ -85,12 +95,14 @@
     </div>
   </a-card>
 
-  <DataChangeLogDetailModal ref="detailModalRef" />
+  <DataChangeLogDetailModal :navigation="list.navigation" ref="detailModalRef" />
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { Dayjs } from 'dayjs';
-  import { onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, reactive, ref } from 'vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
@@ -111,7 +123,6 @@
     { title: '来源', dataIndex: 'sourceType', width: 90 },
     { title: '变更摘要', dataIndex: 'changeSummary', ellipsis: true },
     { title: '请求标识', dataIndex: 'requestId', ellipsis: true },
-    { title: '操作', dataIndex: 'action', width: 70, fixed: 'right' },
   ];
   const createDefaultQueryForm = () => ({
     businessType: undefined as string | number | undefined,
@@ -138,7 +149,7 @@
     queryForm.endDate = dateStrings?.[1] || undefined;
   }
   function resetQuery() {
-    Object.assign(queryForm, createDefaultQueryForm());
+    Object.assign(queryForm, createDefaultQueryForm(), { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     occurTimeRange.value = undefined;
     void queryData();
   }
@@ -146,17 +157,21 @@
     queryForm.pageNum = 1;
     void queryData();
   }
+  let requestSeq = 0;
   async function queryData() {
     if (!userStore.hasPermission('support:dataChangeLog:query')) return;
+    const seq = ++requestSeq;
     tableLoading.value = true;
     try {
       const response = await dataChangeLogApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
+      if (!userStore.hasPermission('support:dataChangeLog:query')) return;
       tableData.value = response.data.list || [];
       total.value = response.data.total || 0;
     } catch (error) {
-      errorReporter.captureError(error);
+      if (seq === requestSeq) errorReporter.captureError(error);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
   function showDetail(record: Record<string, unknown>) {
@@ -171,4 +186,17 @@
     }
   }
   onMounted(queryData);
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:dataChangeLog:detail')) return showDetail(row);
+    },
+    isOpen: () => !!detailModalRef.value?.detailVisible,
+  });
+  watch(
+    () => [list.current, useUserStore().hasPermission('support:dataChangeLog:detail')] as const,
+    ([row, allowed]) => {
+      if (!row || !allowed) detailModalRef.value?.close();
+    }
+  );
 </script>

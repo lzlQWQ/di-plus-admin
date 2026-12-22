@@ -2,10 +2,19 @@
 <template>
   <a-card class="tree-container" size="small">
     <a-row> <a-input v-model:value.trim="keywords" placeholder="请输入目录名称" /> </a-row>
-    <a-row class="sort-flag-row" v-if="props.showMenu">
-      <span> 排序 <template v-if="showSortFlag"> （越小越靠前） </template> ：<a-switch v-model:checked="showSortFlag" /> </span>
+    <a-space wrap class="sort-flag-row" v-if="props.showMenu">
+      <a-checkbox v-model:checked="showSortFlag">显示排序值</a-checkbox>
       <a-button type="primary" @click="addTop" v-privilege="'support:helpDoc:add'">新建</a-button>
-    </a-row>
+      <a-button v-privilege="'support:helpDoc:add'" :disabled="!currentCatalog" @click="addHelpDocCatalog(currentCatalog)">添加下级</a-button>
+      <a-button v-privilege="'support:helpDoc:update'" :disabled="!currentCatalog" @click="updateHelpDocCatalog(currentCatalog)">编辑</a-button>
+      <a-button
+        danger
+        v-privilege="'support:helpDoc:delete'"
+        :disabled="!currentCatalog || currentCatalog.id === topHelpDocCatalogId"
+        @click="deleteHelpDocCatalog(currentCatalog?.id)"
+        >删除</a-button
+      >
+    </a-space>
     <a-tree
       v-if="!_.isEmpty(helpDocCatalogTreeData)"
       v-model:selectedKeys="selectedKeys"
@@ -23,27 +32,7 @@
       @select="treeSelectChange"
     >
       <template #title="item">
-        <a-popover placement="right" v-if="props.showMenu">
-          <template #content>
-            <div style="display: flex; flex-direction: column">
-              <a-button type="text" @click="addHelpDocCatalog(item.dataRef)" v-privilege="'support:helpDoc:add'">添加下级</a-button>
-              <a-button type="text" @click="updateHelpDocCatalog(item.dataRef)" v-privilege="'support:helpDoc:update'">修改</a-button>
-              <a-button
-                type="text"
-                v-if="item.id !== topHelpDocCatalogId"
-                @click="deleteHelpDocCatalog(item.id)"
-                v-privilege="'support:helpDoc:delete'"
-                >删除</a-button
-              >
-            </div>
-          </template>
-          {{ item.name }}
-          <!--显示排序字段-->
-          <template v-if="showSortFlag">
-            <span class="sort-span">({{ item.sort }})</span>
-          </template>
-        </a-popover>
-        <div v-else>{{ item.name }}</div>
+        {{ item.name }} <span class="sort-span" v-if="showSortFlag">({{ item.sort }})</span>
       </template>
     </a-tree>
     <div class="no-data" v-else>暂无结果</div>
@@ -54,7 +43,7 @@
 <script setup lang="ts">
   import { useUserStore } from '/@/store/modules/system/user';
   import { ExclamationCircleOutlined } from '@ant-design/icons-vue';
-  import { ref } from 'vue';
+  import { computed, ref } from 'vue';
   import { onUnmounted, watch } from 'vue';
   import { Modal } from 'ant-design-vue';
   import _ from 'lodash';
@@ -66,19 +55,19 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { ROOT_ID, toId } from '/@/types/id';
   const HELP_DOC_CATALOG_PARENT_ID = ROOT_ID; // ----------------------- 组件参数 ---------------------
-const props = defineProps({
+  const props = defineProps({
     // 是否可以选中
     checkable: { type: Boolean, default: false }, // 父子节点选中状态不再关联
     checkStrictly: { type: Boolean, default: false }, // 树高度 超出出滚动条
     height: Number, // 显示菜单
     showMenu: { type: Boolean, default: true },
   }); // ----------------------- 目录树的展示 ---------------------
-const topHelpDocCatalogId = ref(); // 所有目录列表
+  const topHelpDocCatalogId = ref(); // 所有目录列表
   const helpDocCatalogList = ref([]); // 目录树形数据
   const helpDocCatalogTreeData = ref([]); // 存放目录id和目录，用于查找
   const idInfoMap = ref(new Map()); // 是否显示排序字段
   const showSortFlag = ref(false);
-onMounted(() => {
+  onMounted(() => {
     queryHelpDocCatalogTree();
   }); // 刷新
   async function refresh() {
@@ -90,9 +79,10 @@ onMounted(() => {
   async function queryHelpDocCatalogTree() {
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
     let res = await helpDocCatalogApi.queryAll();
-let data = res.data.map(normalizeHelpDocCatalog);
+    let data = res.data.map(normalizeHelpDocCatalog);
     helpDocCatalogList.value = data;
     helpDocCatalogTreeData.value = buildHelpDocCatalogTree(data, HELP_DOC_CATALOG_PARENT_ID);
+    idInfoMap.value.clear();
     data.forEach((e) => {
       idInfoMap.value.set(e.id, e);
     }); // 默认显示 最顶级ID为列表中返回的第一条数据的ID
@@ -125,30 +115,30 @@ let data = res.data.map(normalizeHelpDocCatalog);
       data[index].nextId = data[index + 1].id;
     }
   } // ----------------------- 树的选中 ---------------------
-const selectedKeys = ref([]);
-const checkedKeys = ref([]);
-const breadcrumb = ref([]);
-const currentSelectedHelpDocCatalogId = ref();
-const selectedHelpDocCatalogChildren = ref([]);
+  const selectedKeys = ref([]);
+  const checkedKeys = ref([]);
+  const breadcrumb = ref([]);
+  const currentSelectedHelpDocCatalogId = ref();
+  const selectedHelpDocCatalogChildren = ref([]);
   helpDocCatalogEmitter.on('selectTree', selectTree);
-function selectTree(id) {
+  function selectTree(id) {
     selectedKeys.value = [id];
     treeSelectChange(selectedKeys.value);
   }
-function treeSelectChange(idList) {
+  function treeSelectChange(idList) {
     if (_.isEmpty(idList)) {
       breadcrumb.value = [];
       selectedHelpDocCatalogChildren.value = [];
       return;
     }
-let id = idList[0];
+    let id = idList[0];
     selectedHelpDocCatalogChildren.value = helpDocCatalogList.value.filter((e) => e.parentId === id);
-let filterHelpDocCatalogList = [];
+    let filterHelpDocCatalogList = [];
     recursionFilterHelpDocCatalog(filterHelpDocCatalogList, id, true);
     breadcrumb.value = filterHelpDocCatalogList.map((e) => e.name);
   } // -----------------------  筛选 ---------------------
-const keywords = ref('');
-watch(
+  const keywords = ref('');
+  watch(
     () => keywords.value,
     () => {
       onSearch();
@@ -159,12 +149,12 @@ watch(
       helpDocCatalogTreeData.value = buildHelpDocCatalogTree(helpDocCatalogList.value, HELP_DOC_CATALOG_PARENT_ID);
       return;
     }
-let originData = helpDocCatalogList.value.concat();
+    let originData = helpDocCatalogList.value.concat();
     if (!originData) {
       return;
     } // 筛选出名称符合的目录
     let filterDepartmenet = originData.filter((e) => e.name.indexOf(keywords.value) > -1);
-let filterHelpDocCatalogList = []; // 循环筛选出的目录 构建目录树
+    let filterHelpDocCatalogList = []; // 循环筛选出的目录 构建目录树
     filterDepartmenet.forEach((e) => {
       recursionFilterHelpDocCatalog(filterHelpDocCatalogList, e.id, false);
     });
@@ -184,8 +174,9 @@ let filterHelpDocCatalogList = []; // 循环筛选出的目录 构建目录树
       recursionFilterHelpDocCatalog(resList, info.parentId, unshift);
     }
   } // ----------------------- 表单操作：添加目录/修改目录/删除目录/上下移动 ---------------------
-const helpDocCatalogFormModal = ref(); // 添加
+  const helpDocCatalogFormModal = ref(); // 添加
   function addHelpDocCatalog(e) {
+    if (!e) return;
     if (!useUserStore().hasPermission('support:helpDoc:add')) return;
     let data = { id: undefined, name: '', parentId: toId(e.id) };
     currentSelectedHelpDocCatalogId.value = e.id;
@@ -197,11 +188,13 @@ const helpDocCatalogFormModal = ref(); // 添加
     helpDocCatalogFormModal.value.showModal(data);
   } // 编辑
   function updateHelpDocCatalog(e) {
+    if (!e) return;
     if (!useUserStore().hasPermission('support:helpDoc:update')) return;
     currentSelectedHelpDocCatalogId.value = e.id;
     helpDocCatalogFormModal.value.showModal(e);
   } // 删除
   function deleteHelpDocCatalog(id) {
+    if (!id || id === topHelpDocCatalogId.value) return;
     if (!useUserStore().hasPermission('support:helpDoc:delete')) return;
     Modal.confirm({
       title: '提醒',
@@ -210,6 +203,7 @@ const helpDocCatalogFormModal = ref(); // 添加
       okText: '删除',
       okType: 'danger',
       async onOk() {
+        if (id === topHelpDocCatalogId.value || !useUserStore().hasPermission('support:helpDoc:delete')) return;
         Loading.show();
         try {
           // 若删除的是当前的目录 先找到上级目录
@@ -241,10 +235,11 @@ const helpDocCatalogFormModal = ref(); // 添加
   function normalizeHelpDocCatalog(catalog) {
     return { ...catalog, id: toId(catalog.id), parentId: catalog.parentId == null ? ROOT_ID : toId(catalog.parentId) };
   }
-onUnmounted(() => {
+  onUnmounted(() => {
     helpDocCatalogEmitter.all.clear();
   }); // ----------------------- 以下是暴露的方法内容 ----------------------------
-defineExpose({ queryHelpDocCatalogTree, selectedHelpDocCatalogChildren, breadcrumb, selectedKeys, checkedKeys, keywords });
+  defineExpose({ queryHelpDocCatalogTree, selectedHelpDocCatalogChildren, breadcrumb, selectedKeys, checkedKeys, keywords });
+  const currentCatalog = computed(() => idInfoMap.value.get(selectedKeys.value[0]));
 </script>
 <style scoped lang="less">
   .tree-container {

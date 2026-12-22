@@ -1,6 +1,6 @@
 <!--  * 字典 数据 表单 弹窗  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-modal :open="visible" :title="form.id ? '编辑字典值' : '添加字典值'" ok-text="确认" cancel-text="取消" @ok="onSubmit" @cancel="onClose">
+  <RecordPanel :busy="submitting" :open="visible" :title="form.id ? '编辑字典值' : '添加字典值'" @cancel="onClose">
     <br />
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
       <a-form-item label="字典项名称" name="dataLabel"> <a-input v-model:value="form.dataLabel" placeholder="请输入 字典项名称" /> </a-form-item>
@@ -22,15 +22,22 @@
       </a-form-item>
     </a-form>
 
-    <template #footer>
+    <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="onClose">取消</a-button>
-        <a-button v-if="$privilege(form.id ? 'support:dictData:update' : 'support:dictData:add')" type="primary" @click="onSubmit">保存</a-button>
+        <a-button @click="requestClose">取消</a-button>
+        <a-button
+          v-if="$privilege(form.id ? 'support:dictData:update' : 'support:dictData:add')"
+          type="primary"
+          :loading="submitting"
+          @click="submitOnce"
+          >保存</a-button
+        >
       </a-space>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { ref, reactive } from 'vue';
   import { message, theme } from 'ant-design-vue';
@@ -42,7 +49,7 @@
   const { token } = useToken(); // emit
   const emit = defineEmits(['reloadList']); //  组件
   const formRef = ref();
-const formDefault = {
+  const formDefault = {
     dictId: undefined,
     dictCode: undefined,
     id: undefined,
@@ -53,13 +60,17 @@ const formDefault = {
     remark: '',
   };
   let form = reactive({ ...formDefault });
-const rules = {
+  const rules = {
     dataValue: [{ required: true, message: '请输入 字典项值' }],
     dataLabel: [{ required: true, message: '请输入 字典项名称' }],
     sortOrder: [{ required: true, message: '请输入排序' }],
   }; // 是否展示
   const visible = ref(false);
-function showModal(rowData, dictId, dictCode) {
+  function showModal(rowData, dictId, dictCode) {
+    if (visible.value) {
+      message.warning('请先完成或关闭当前表单');
+      return;
+    }
     Object.assign(form, formDefault);
     if (rowData) {
       Object.assign(form, rowData);
@@ -68,16 +79,16 @@ function showModal(rowData, dictId, dictCode) {
     form.dictCode = dictCode;
     visible.value = true;
   }
-function onClose() {
+  function onClose() {
     Object.assign(form, formDefault);
     visible.value = false;
   }
-function onSubmit() {
+  function onSubmit() {
     if (!useUserStore().hasPermission(form.id ? 'support:dictData:update' : 'support:dictData:add')) return;
-    formRef.value
+    return formRef.value
       .validate()
-      .then(
-async () => {
+      .then(async () => {
+        if (!useUserStore().hasPermission(form.id ? 'support:dictData:update' : 'support:dictData:add')) return;
         Loading.show();
         try {
           if (form.id) {
@@ -99,5 +110,15 @@ async () => {
         message.error('参数验证错误，请仔细填写表单数据!');
       });
   }
-defineExpose({ showModal });
+  defineExpose({ showModal });
+  const submitting = ref(false);
+  async function submitOnce() {
+    if (submitting.value || !visible.value) return;
+    submitting.value = true;
+    try {
+      await onSubmit();
+    } finally {
+      submitting.value = false;
+    }
+  }
 </script>

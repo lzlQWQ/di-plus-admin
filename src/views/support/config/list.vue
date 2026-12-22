@@ -21,24 +21,38 @@
     <a-card size="small" :bordered="false" :hoverable="true">
       <a-row class="table-btn-block">
         <div class="table-operate-block">
+          <a-button v-privilege="'support:config:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+          <a-button @click="list.single && toEditOrAdd(list.single)" v-privilege="'support:config:update'" :disabled="!list.single || tableLoading"
+            >编辑</a-button
+          >
           <a-button @click="toEditOrAdd()" v-privilege="'support:config:add'" type="primary">
             <template #icon> <PlusOutlined /> </template> 新建
           </a-button>
         </div>
         <div class="table-setting-block">
-          <TableOperator v-if="store.hasPermission('support:config:query')" v-model="columns" :table-id="TABLE_ID_CONST.SUPPORT.CONFIG" :refresh="ajaxQuery" />
+          <TableOperator
+            v-if="store.hasPermission('support:config:query')"
+            v-model="columns"
+            :table-id="TABLE_ID_CONST.SUPPORT.CONFIG"
+            :refresh="ajaxQuery"
+          />
         </div>
       </a-row>
-      <a-table size="small" :loading="tableLoading" bordered :dataSource="tableData" :columns="columns" :rowKey="$idRowKey" :pagination="false">
-        <template #bodyCell="{ record, column }">
-          <template v-if="column.dataIndex === 'action'">
-            <div class="table-operate">
-              <a-button @click="toEditOrAdd(record)" v-privilege="'support:config:update'" type="link">编辑</a-button>
-            </div>
-          </template>
-        </template>
-      </a-table>
+      <RecordTable
+        v-bind="list.table"
+        :query="queryForm"
+        @query-change="onSearch"
+        size="small"
+        :loading="tableLoading"
+        bordered
+        :data-source="tableData"
+        :columns="columns"
+        :row-key="$idRowKey"
+        :pagination="false"
+      />
+      <RecordPreview :list="list" :columns="columns" title="配置项详情" />
       <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           v-if="store.hasPermission('support:config:query')"
           showSizeChanger
@@ -54,10 +68,13 @@
         />
       </div>
     </a-card>
-    <ConfigFormModal ref="configFormModal" @reloadList="resetQuery" />
+    <ConfigFormModal ref="configFormModal" @reload-list="ajaxQuery" />
   </div>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, reactive, ref } from 'vue';
   import { configApi, type ConfigVO } from '/@/api/support/config-api';
@@ -75,7 +92,6 @@
     { title: '备注', dataIndex: 'remark', ellipsis: true, width: 150 },
     { title: '创建时间', dataIndex: 'createTime', width: 150 },
     { title: '修改时间', dataIndex: 'updateTime', width: 150 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 60 },
   ]); // ---------------- 查询数据 -----------------------
   const queryFormState = { configKey: '', pageNum: 1, pageSize: 10 };
   const queryForm = reactive({ ...queryFormState });
@@ -83,25 +99,29 @@
   const tableData = ref<ConfigVO[]>([]);
   const total = ref(0);
   function resetQuery() {
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     ajaxQuery();
   }
   function onSearch() {
     queryForm.pageNum = 1;
     ajaxQuery();
   }
+  let requestSeq = 0;
   async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:config:query')) return;
+    const seq = ++requestSeq;
     try {
       tableLoading.value = true;
       let responseModel = await configApi.queryList(queryForm);
+      if (seq !== requestSeq) return;
+      if (!useUserStore().hasPermission('support:config:query')) return;
       const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const configFormModal = ref();
@@ -109,4 +129,5 @@
     configFormModal.value.showModal(rowData);
   }
   onMounted(ajaxQuery);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
 </script>

@@ -14,33 +14,44 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
         </div>
       </template>
     </a-alert>
-    <a-row justify="end">
-      <TableOperator v-if="$privilege('support:serialNumber:query')"
-        class="margin-bottom5 margin-top5"
-        v-model="columns"
-        :tableId="TABLE_ID_CONST.SUPPORT.SERIAL_NUMBER"
-        :refresh="ajaxQuery"
-      />
-    </a-row>
-    <a-table
+    <a-row class="table-btn-block"
+      ><div class="table-operate-block">
+        <a-button v-privilege="'support:serialNumber:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button @click="list.single && generate(list.single)" v-privilege="'support:serialNumber:generate'" :disabled="!list.single || tableLoading"
+          >生成</a-button
+        >
+        <a-button
+          @click="list.single && showRecord(list.single.id)"
+          v-privilege="'support:serialNumber:record'"
+          :disabled="!list.single || tableLoading"
+          >查看记录</a-button
+        >
+      </div>
+      <div class="table-setting-block">
+        <TableOperator
+          v-if="$privilege('support:serialNumber:query')"
+          class="margin-bottom5 margin-top5"
+          v-model="columns"
+          :tableId="TABLE_ID_CONST.SUPPORT.SERIAL_NUMBER"
+          :refresh="ajaxQuery"
+        /></div
+    ></a-row>
+    <RecordTable
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
       size="small"
       :loading="tableLoading"
       bordered
       class="margin-top10"
-      :dataSource="tableData"
+      :data-source="tableData"
       :columns="columns"
-      rowKey="tag"
+      :row-key="$idRowKey"
       :pagination="false"
-    >
-      <template #bodyCell="{ record, column }">
-        <template v-if="column.dataIndex === 'action'">
-          <div class="table-operate">
-            <a-button @click="generate(record)" v-privilege="'support:serialNumber:generate'" type="link">生成</a-button>
-            <a-button @click="showRecord(record.id)" v-privilege="'support:serialNumber:record'" type="link">查看记录</a-button>
-          </div>
-        </template>
-      </template>
-    </a-table>
+    />
+    <RecordPreview :list="list" :columns="columns" title="单号定义详情" />
+    <div class="query-table-page">
+      <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+    </div>
   </a-card>
   <!---生成表单--->
   <SerialNumberGenerateFormModal ref="generateForm" @refresh="ajaxQuery" />
@@ -48,6 +59,9 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
   <SerialNumberRecordList ref="recordList" />
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, ref } from 'vue';
   import SerialNumberGenerateFormModal from './form.vue';
@@ -56,7 +70,7 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { errorReporter } from '/@/lib/error-reporter'; //------------------------ 表格渲染 ---------------------
-const columns = ref([
+  const columns = ref([
     { title: 'ID', dataIndex: 'id' },
     { title: '业务', dataIndex: 'businessName' },
     { title: '格式', dataIndex: 'format' },
@@ -66,11 +80,10 @@ const columns = ref([
     { title: '备注', dataIndex: 'remark' },
     { title: '上次产生单号', dataIndex: 'lastNumber' },
     { title: '上次产生时间', dataIndex: 'lastTime' },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 140 },
   ]);
-const tableLoading = ref(false);
-const tableData = ref([]);
-async function ajaxQuery() {
+  const tableLoading = ref(false);
+  const tableData = ref<Record<string, any>[]>([]);
+  async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:serialNumber:query')) return;
     try {
       tableLoading.value = true;
@@ -82,13 +95,15 @@ async function ajaxQuery() {
       tableLoading.value = false;
     }
   }
-onMounted(ajaxQuery); // ------------------------------ 表格操作列： 生成 ------------------------------
-const generateForm = ref();
-function generate(record) {
+  onMounted(ajaxQuery); // ------------------------------ 表格操作列： 生成 ------------------------------
+  const generateForm = ref();
+  function generate(record) {
     generateForm.value.showModal(record);
   } // ------------------------------ 表格操作列： 查看结果 ------------------------------
-const recordList = ref();
-function showRecord(serialNumberId) {
+  const recordList = ref();
+  function showRecord(serialNumberId) {
     recordList.value.showModal(serialNumberId);
   }
+  const displayedRows = ref<typeof tableData.value>([]);
+  const list = useRecordList(() => displayedRows.value, { disabled: () => tableLoading.value });
 </script>

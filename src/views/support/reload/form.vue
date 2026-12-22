@@ -1,50 +1,72 @@
 <!--  * reload 表单  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-modal :open="visible" title="执行Reload" ok-text="确认" cancel-text="取消" @ok="onSubmit" @cancel="onClose">
+  <RecordPanel :busy="submitting" :open="visible" title="执行Reload" @cancel="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="标签"> <a-input v-model:value="form.tag" :disabled="true" /> </a-form-item>
       <a-form-item label="运行标识" name="identification"> <a-input v-model:value="form.identification" placeholder="请输入运行标识" /> </a-form-item>
       <a-form-item label="参数" name="args"> <a-input v-model:value="form.args" placeholder="请输入参数" /> </a-form-item>
     </a-form>
-    <template #footer>
+    <template #footer="{ close: requestClose }">
       <a-space>
-        <a-button @click="onClose">取消</a-button>
-        <a-button v-if="$privilege('support:reload:update')" type="primary" @click="onSubmit">确认</a-button>
+        <a-button @click="requestClose">取消</a-button>
+        <a-button v-if="$privilege('support:reload:update')" type="primary" :loading="submitting" @click="submitOnce">确认</a-button>
       </a-space>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
   import { reactive, ref } from 'vue';
   import { reloadApi } from '/@/api/support/reload-api';
   import { errorReporter } from '/@/lib/error-reporter';
   import { Loading } from '/@/components/framework/loading'; // emit
   const emit = defineEmits(['refresh']);
-defineExpose({ showModal }); // ----------------------- 表单 隐藏 与 显示 ------------------------
+  defineExpose({ showModal }); // ----------------------- 表单 隐藏 与 显示 ------------------------
   // 是否展示
   const visible = ref(false);
-function showModal(tag) {
+  function showModal(tag) {
+    if (visible.value) {
+      message.warning('请先完成或关闭当前表单');
+      return;
+    }
     form.tag = tag;
     form.identification = '';
     form.args = '';
     visible.value = true;
   }
-function onClose() {
+  function onClose() {
     Object.assign(form, formDefault);
     visible.value = false;
   } //  组件
   const formRef = ref();
-const formDefault = { tag: '', identification: '', args: '' };
+  const formDefault = { tag: '', identification: '', args: '' };
   let form = reactive({ ...formDefault });
-const rules = { identification: [{ required: true, message: '请输入运行标识' }], args: [{ required: true, message: '请输入参数值' }] }; // ----------------------- 提交 ------------------------
-function onSubmit() {
+  const rules = { identification: [{ required: true, message: '请输入运行标识' }], args: [{ required: true, message: '请输入参数值' }] }; // ----------------------- 提交 ------------------------
+  function onSubmit() {
     if (!useUserStore().hasPermission('support:reload:update')) return;
-    formRef.value
+    return formRef.value
       .validate()
-      .then(
-async () => {
+      .then(async () => {
+        if (!useUserStore().hasPermission('support:reload:update')) return;
+        const confirmed = await new Promise<boolean>((resolve) => {
+          Modal.confirm({
+            title: '确认执行热加载？',
+            content: form.tag,
+            okText: '执行',
+            cancelText: '取消',
+            okType: 'danger',
+            onOk: () => {
+              resolve(true);
+            },
+            onCancel: () => {
+              resolve(false);
+            },
+            afterClose: () => resolve(false),
+          });
+        });
+        if (!confirmed || !useUserStore().hasPermission('support:reload:update')) return;
         Loading.show();
         try {
           await reloadApi.execute(form);
@@ -61,5 +83,15 @@ async () => {
         console.log('error', error);
         message.error('参数验证错误，请仔细填写表单数据!');
       });
+  }
+  const submitting = ref(false);
+  async function submitOnce() {
+    if (submitting.value || !visible.value) return;
+    submitting.value = true;
+    try {
+      await onSubmit();
+    } finally {
+      submitting.value = false;
+    }
   }
 </script>

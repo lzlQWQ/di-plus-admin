@@ -20,24 +20,39 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-table
+    <a-row class="table-btn-block"
+      ><div class="table-operate-block">
+        <a-button v-privilege="'support:dataMasking:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+      </div></a-row
+    >
+    <RecordTable
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
+      :row-key="rowKey"
       size="small"
       bordered
       :scroll="{ x: 1100 }"
       :loading="tableLoading"
       class="margin-top10"
-      :dataSource="tableData"
+      :data-source="tableData"
       :columns="columns"
       :pagination="false"
     />
+    <RecordPreview :list="list" :columns="columns" title="脱敏样例详情" />
+    <div class="query-table-page">
+      <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+    </div>
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, ref } from 'vue';
   import { errorReporter } from '/@/lib/error-reporter';
   import { dataMaskingApi } from '/@/api/support/data-masking-api'; //------------------------ 表格渲染 ---------------------
-const columns = ref([
+  const columns = ref([
     { title: '用户ID', dataIndex: 'userId', width: 70 },
     { title: '默认', dataIndex: 'other', width: 100 },
     { title: '手机号', dataIndex: 'phone', width: 100 },
@@ -48,12 +63,12 @@ const columns = ref([
     { title: '银行卡', dataIndex: 'bankCard', width: 170 },
     { title: '地址', dataIndex: 'address', width: 210 },
   ]);
-const tableLoading = ref(false);
-const tableData = ref([]);
-function onSearch() {
+  const tableLoading = ref(false);
+  const tableData = ref<Record<string, any>[]>([]);
+  function onSearch() {
     ajaxQuery();
   }
-async function ajaxQuery() {
+  async function ajaxQuery() {
     if (!useUserStore().hasPermission('support:dataMasking:query')) return;
     try {
       tableLoading.value = true;
@@ -65,5 +80,14 @@ async function ajaxQuery() {
       tableLoading.value = false;
     }
   }
-onMounted(ajaxQuery);
+  onMounted(ajaxQuery);
+  const displayedRows = ref<typeof tableData.value>([]);
+  // 返回结果没有可依赖的唯一标识，按本次对象分配键；筛选或排序时不改变键。
+  const rowKeys = new WeakMap<object, number>();
+  let rowSequence = 0;
+  function rowKey(row: object) {
+    if (!rowKeys.has(row)) rowKeys.set(row, ++rowSequence);
+    return rowKeys.get(row)!;
+  }
+  const list = useRecordList(() => displayedRows.value, { key: rowKey, disabled: () => tableLoading.value });
 </script>

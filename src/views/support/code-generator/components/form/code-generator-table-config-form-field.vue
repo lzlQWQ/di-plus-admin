@@ -8,8 +8,17 @@
   <a-alert :closable="true" message="请务必将每一个字段的“字段名词”填写完整。" type="success" show-icon>
     <template #icon><smile-outlined /></template>
   </a-alert>
-  <div style="float: right; padding: 10px 0"><a-button type="primary" @click="refreshDict">刷新字典</a-button></div>
-  <a-table
+
+  <a-row class="table-btn-block"
+    ><div class="table-operate-block">
+      <a-button :disabled="!list.current" @click="list.open()">详情</a-button><a-button type="primary" @click="refreshDict">刷新字典</a-button>
+      <a-button :disabled="!list.single || !isJsonField(list.single)" @click="list.single && showJsonConfig(list.single)">配置 JSON</a-button>
+    </div></a-row
+  >
+  <RecordTable
+    :local-value="fieldValue"
+    v-bind="list.table"
+    @rows-change="displayedRows = $event"
     :scroll="{ x: 1450 }"
     size="small"
     bordered
@@ -19,9 +28,8 @@
     row-key="columnName"
     :pagination="false"
   >
-    <template #bodyCell="{ text, record, index, column }">
-      <template v-if="column.dataIndex === 'no'">{{ index + 1 }}</template>
-      <template v-else-if="column.dataIndex === 'columnName'">
+    <template #bodyCell="{ text, record, column }">
+      <template v-if="column.dataIndex === 'columnName'">
         <span>
           <template v-if="record.primaryKeyFlag"><a-tag color="#f50" style="line-height: 12px">主键</a-tag></template>
           <template v-if="record.autoIncreaseFlag"><a-tag color="#f50" style="line-height: 12px">自增</a-tag></template
@@ -45,7 +53,7 @@
         </a-select>
       </template>
       <template v-else-if="column.dataIndex === 'jsonConfig'">
-        <a-button v-if="isJsonField(record)" type="link" @click="showJsonConfig(record)">{{ record.jsonConfig ? '修改配置' : '配置 JSON' }}</a-button>
+        <span v-if="isJsonField(record)">{{ record.jsonConfig ? '已配置' : '待配置' }}</span>
         <span v-else>-</span>
       </template>
       <template v-else-if="column.dataIndex === 'dict'">
@@ -57,11 +65,18 @@
         <a-input v-else v-model:value="record.enumName" />
       </template>
     </template>
-  </a-table>
+  </RecordTable>
+  <div class="query-table-page">
+    <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
+  </div>
+  <RecordPreview :list="list" :columns="columns" title="字段详情" />
   <CodeGeneratorJsonFieldConfigModal ref="jsonConfigModalRef" @save="saveJsonConfig" />
 </template>
 
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { inject, ref } from 'vue';
   import {
     checkExistEnum,
@@ -97,7 +112,7 @@
     { title: '字典', dataIndex: 'dict', width: 150 },
     { title: '枚举', dataIndex: 'enumName', width: 150 },
   ];
-  const tableData = ref([]);
+  const tableData = ref<Record<string, any>[]>([]);
 
   function refreshDict() {
     useDictStore().refreshData();
@@ -193,6 +208,13 @@
   }
 
   defineExpose({ setData, getFieldsForm });
+  const displayedRows = ref<Record<string, any>[]>([]);
+  const list = useRecordList(() => displayedRows.value, { key: (row) => row.columnName });
+  function fieldValue(row: Record<string, any>, field: string) {
+    if (field === 'jsonConfig') return isJsonField(row) ? (row.jsonConfig ? '已配置' : '待配置') : '-';
+    if (field === 'nullableFlag') return row.nullableFlag ? '' : '非空';
+    return row[field];
+  }
 </script>
 
 <style lang="less" scoped>
