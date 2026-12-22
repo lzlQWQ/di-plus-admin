@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
-import { message, Modal, type FormInstance } from 'ant-design-vue';
+import { message, type FormInstance } from 'ant-design-vue';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import { productColorApi, productColorCategoryApi } from '/@/api/business/product/color/color-api';
@@ -15,7 +15,13 @@ import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure 
 import { useUserStore } from '/@/store/modules/system/user';
 import { PAGE_SIZE } from '/@/constants/common-const';
 import type { Id } from '/@/types/id';
+import { useRecordList, confirmDiscard, runRecordBatch } from '/@/components/framework/record-list';
+import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
+import { buildTree } from './category-tree-select/tree';
 import './catalog.less';
+
+type BatchAction = 'disabled' | 'approve' | 'delete';
+type CatalogAction = BatchAction | 'up' | 'down';
 
 // 共享读写流程，不向其他档案复制接口授权。表单仅使用自身声明的可编辑字段。
 const catalog = {
@@ -43,7 +49,7 @@ export interface FieldSpec {
   required?: boolean;
   move?: boolean;
 }
-export type CatalogColumn = { title: string; dataIndex: Field | 'operate'; width: number; fixed?: 'right'; ellipsis?: boolean };
+export type CatalogColumn = { title: string; dataIndex: Field; width: number; fixed?: 'right'; ellipsis?: boolean };
 export const translations = [
   { title: '繁体中文名', key: 'nameTw', width: 150 },
   { title: '英文名', key: 'nameEn', width: 150 },
@@ -66,20 +72,35 @@ export function useCatalogAccess(resource: CatalogResource) {
 
 export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogColumn[], tree = false) {
   const { user, can, view, edit, label, api } = useCatalogAccess(resource);
-  const query = reactive<{
-    pageNum: number;
-    pageSize: number;
-    keyword?: string;
-    categoryId?: Id;
-    groupId?: Id;
-    approvedFlag?: boolean;
-    disabledFlag?: boolean;
-    commonFlag?: boolean;
-  }>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const query = reactive<
+    HeaderQuery & {
+      pageNum: number;
+      pageSize: number;
+      keyword?: string;
+      categoryId?: Id;
+      groupId?: Id;
+      approvedFlag?: boolean;
+      disabledFlag?: boolean;
+      commonFlag?: boolean;
+    }
+  >({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    headerFilters: [],
+    headerSort: undefined,
+    keyword: undefined,
+    categoryId: undefined,
+    groupId: undefined,
+    approvedFlag: undefined,
+    disabledFlag: undefined,
+    commonFlag: undefined,
+  });
+  // 把查询草稿和最后一次实际检索分开。翻页、刷新和操作后重查不提交正在键入的关键字。
+  let applied = { ...query };
   const loading = ref(false);
   const failed = ref(false);
   const rows = shallowRef<CatalogRow[]>([]);
-  const total = ref(0);
+  const pageTotal = ref(0);
   let sequence = 0;
   const session = captureSession();
   let mounted = true;
@@ -95,18 +116,8 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       { title: '更新人 ID', dataIndex: 'updateBy', width: 205 },
       { title: '更新时间', dataIndex: 'updateTime', width: 180 },
     ];
-    const visible = all.filter(({ dataIndex }) => dataIndex !== 'operate' && view(dataIndex));
+    const visible = all.filter(({ dataIndex }) => view(dataIndex));
     if (!visible.length) visible.push({ title: 'ID', dataIndex: 'id', width: 210 });
-    if (
-      (resource === 'productSizeGroup' && user.canViewField('productSize', 'groupId')) ||
-      can('update') ||
-      can('delete') ||
-      (can('add') && tree && edit('parentId')) ||
-      (resource === 'productColor' && can('approve') && edit('approvedFlag'))
-    ) {
-      const actions = baseColumns.find((c) => c.dataIndex === 'operate');
-      if (actions) visible.push(actions);
-    }
     return visible;
   });
   const columns = ref<CatalogColumn[]>([]);
@@ -121,25 +132,25 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   function changeColumns(order: CatalogColumn[]) {
     columns.value = order.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
   }
-  async function refresh() {
+  async function refresh(retry = true) {
     if (!current()) return;
+    if (sequence === 0) applied = { ...query };
     const request = ++sequence;
     loading.value = true;
     failed.value = false;
     try {
       if (tree) {
-        const response = await api.queryList({ keyword: query.keyword });
+        const response = await api.queryList({ keyword: applied.keyword });
         if (request !== sequence || !current()) return;
         rows.value = response.data;
-        total.value = response.data.length;
       } else {
-        const { data } = await api.queryPage({ ...query });
+        const { data } = await api.queryPage({ ...applied, pageNum: query.pageNum, pageSize: query.pageSize });
         if (request !== sequence || !current()) return;
-        total.value = data.total;
+        pageTotal.value = data.total;
         const last = Math.max(1, Math.ceil(data.total / query.pageSize));
-        if (query.pageNum > last) {
+        if (retry && query.pageNum > last) {
           query.pageNum = last;
-          return await refresh();
+          return await refresh(false);
         }
         rows.value = data.list;
       }
@@ -153,52 +164,153 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       if (request === sequence) loading.value = false;
     }
   }
-  function search() {
-    query.pageNum = 1;
-    void refresh();
-  }
-  function reset() {
-    query.keyword = undefined;
-    query.disabledFlag = undefined;
-    query.approvedFlag = undefined;
-    query.commonFlag = undefined;
-    search();
-  }
+  const headerActive = computed(() => !!query.headerSort || !!query.headerFilters?.length);
+  const displayRows = computed(() => {
+    if (!tree) return rows.value;
+    const nodes = buildTree(rows.value, label, view('parentId'));
+    return queryLocal(nodes, applied);
+  });
+  const total = computed(() => {
+    if (!tree) return pageTotal.value;
+    const count = (items: readonly CatalogRow[]): number =>
+      items.reduce((sum, row) => sum + 1 + count((row as { children?: CatalogRow[] }).children ?? []), 0);
+    return count(displayRows.value);
+  });
   const busy = ref(false);
-  async function perform(row: CatalogRow, action: 'disabled' | 'approve' | 'delete' | 'up' | 'down') {
-    if (!current() || busy.value || !rows.value.some((item) => item.id === row.id && item.version === row.version)) return;
-    const { id, version } = row;
-    busy.value = true;
+  const asking = ref(false);
+  const form = shallowRef<{
+    open: boolean;
+    dirty: boolean;
+    saving: boolean;
+    close: () => void;
+    showModal: (row?: CatalogRow, seed?: Values, readOnly?: boolean) => Promise<void>;
+  }>();
+  const manage = ref(false);
+  const locked = computed(() => !current() || loading.value || busy.value || asking.value || !!form.value?.saving || manage.value);
+  const list = useRecordList(() => displayRows.value, {
+    disabled: () => locked.value,
+    open: (row) => form.value?.showModal(row, {}, true),
+    isOpen: () => !!form.value?.open,
+    beforeLeave: mayLeave,
+  });
+  async function mayLeave() {
+    if (locked.value) return false;
+    if (!form.value?.dirty) return true;
+    asking.value = true;
     try {
-      if (action === 'delete' && can('delete')) await api.delete({ id, version });
-      else if (action === 'disabled' && can('disabled') && edit('disabledFlag') && typeof row.disabledFlag === 'boolean' && 'updateDisabled' in api) {
-        await api.updateDisabled({ id, version, disabledFlag: !row.disabledFlag });
-      } else if (action === 'approve' && can('approve') && edit('approvedFlag') && typeof row.approvedFlag === 'boolean' && 'updateApproval' in api) {
-        await api.updateApproval({ id, version, approvedFlag: !row.approvedFlag });
-      } else if ((action === 'up' || action === 'down') && can('update') && edit('sortOrder') && 'updatePosition' in api) {
-        await api.updatePosition({ id, version, direction: action });
-      } else return;
-      if (!current()) return;
-      message.success(action === 'delete' ? '删除成功' : '更新成功');
-      await refresh();
-    } catch (error) {
-      if (!current() || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-      const { code } = readSaveFailure(error);
-      if (!code || [30002, 30004, 30005, 30038].includes(code)) await refresh();
+      return await confirmDiscard();
     } finally {
-      busy.value = false;
+      asking.value = false;
     }
   }
-  function confirm(row: CatalogRow, action: 'delete' | 'approve') {
-    if (!current() || busy.value) return;
-    const verb = action === 'delete' ? '删除' : row.approvedFlag ? '撤销审核' : '审核';
-    Modal.confirm({
-      title: `确定${verb}「${label(row)}」？`,
-      okText: verb,
-      okType: action === 'delete' ? 'danger' : 'primary',
-      cancelText: '取消',
-      onOk: () => perform(row, action),
+  function valid(row: CatalogRow) {
+    return current() && rows.value.some((r) => r.id === row.id && r.version === row.version);
+  }
+  async function leave() {
+    if (!(await mayLeave()) || locked.value) return false;
+    form.value?.close();
+    return true;
+  }
+  async function search() {
+    if (!(await leave())) {
+      Object.assign(query, applied, { pageNum: query.pageNum, pageSize: query.pageSize });
+      return;
+    }
+    query.pageNum = 1;
+    applied = { ...query };
+    await refresh();
+  }
+  async function reset(scope: { groupId?: Id } = { groupId: query.groupId }) {
+    if (!(await leave())) return;
+    Object.assign(query, {
+      pageNum: 1,
+      keyword: undefined,
+      disabledFlag: undefined,
+      approvedFlag: undefined,
+      commonFlag: undefined,
+      categoryId: undefined,
+      groupId: scope.groupId,
+      headerSort: undefined,
+      headerFilters: [],
+    });
+    applied = { ...query };
+    await refresh();
+  }
+  async function pageChange(pageNum: number, pageSize: number) {
+    if (!(await leave())) return;
+    query.pageNum = pageNum;
+    query.pageSize = pageSize;
+    await refresh();
+  }
+  async function requestRefresh() {
+    if (await leave()) await refresh();
+  }
+  async function saved(id?: Id) {
+    await refresh();
+    if (id && current() && rows.value.some((r) => r.id === id)) list.locate(id);
+  }
+  async function create(seed: Values = {}) {
+    if (!can('add') || !(await leave())) return;
+    list.locate(undefined);
+    await form.value?.showModal(undefined, seed);
+  }
+  async function editOne() {
+    const row = list.single;
+    if (!row || !can('update') || !(await leave()) || !valid(row)) return;
+    list.locate(row.id);
+    await form.value?.showModal(row);
+  }
+  function applicable(row: CatalogRow, action: CatalogAction, target?: boolean) {
+    if (action === 'delete') return can('delete') && !(resource === 'productColor' && row.approvedFlag === true);
+    if (action === 'disabled') return can('disabled') && edit('disabledFlag') && typeof row.disabledFlag === 'boolean' && row.disabledFlag !== target;
+    if (action === 'approve') return can('approve') && edit('approvedFlag') && typeof row.approvedFlag === 'boolean' && row.approvedFlag !== target;
+    return can('update') && edit('sortOrder') && !applied.keyword && !query.keyword && !headerActive.value;
+  }
+  async function execute(row: CatalogRow, action: CatalogAction, target?: boolean) {
+    if (!valid(row) || !applicable(row, action, target)) throw new Error('记录或权限已变更，请刷新核对');
+    const { id, version } = row;
+    if (action === 'delete') return api.delete({ id, version });
+    if (action === 'disabled' && 'updateDisabled' in api) return api.updateDisabled({ id, version, disabledFlag: target ?? !row.disabledFlag });
+    if (action === 'approve' && 'updateApproval' in api) return api.updateApproval({ id, version, approvedFlag: target ?? !row.approvedFlag });
+    if ((action === 'up' || action === 'down') && 'updatePosition' in api) return api.updatePosition({ id, version, direction: action });
+    throw new Error('当前档案不支持此操作');
+  }
+  async function perform(row: CatalogRow | undefined, action: CatalogAction) {
+    if (!row || !valid(row) || !applicable(row, action) || !(await leave()) || !valid(row) || busy.value) return;
+    busy.value = true;
+    try {
+      await execute(row, action);
+      if (current()) message.success('更新成功');
+    } catch (error) {
+      if (current() && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      try {
+        if (current()) await refresh();
+      } finally {
+        busy.value = false;
+      }
+    }
+  }
+  function batchRows(action: BatchAction, target?: boolean) {
+    const selection = list.targets;
+    if (action === 'delete') {
+      if (selection.some((row) => !applicable(row, action))) return [];
+      // 树节点按先子后父的顺序提交，勾选父级不隐式勾选后代。
+      return tree ? [...selection].reverse() : [...selection];
+    }
+    return selection.filter((row) => applicable(row, action, target));
+  }
+  async function batch(action: BatchAction, target?: boolean) {
+    const selected = batchRows(action, target);
+    if (!selected.length || !(await leave()) || !selected.every(valid)) return;
+    const verb = action === 'delete' ? '删除' : action === 'disabled' ? (target ? '停用' : '启用') : target ? '审核' : '撤审';
+    await runRecordBatch({
+      action: verb,
+      rows: selected,
+      label,
+      execute: (row) => execute(row, action, target),
+      refresh,
+      busy,
     });
   }
   return {
@@ -206,13 +318,26 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     loading,
     failed,
     rows,
+    displayRows,
+    headerActive,
     total,
     refresh,
+    requestRefresh,
+    pageChange,
     search,
     reset,
     busy,
-    confirm,
+    form,
+    list,
+    locked,
+    saved,
+    create,
+    editOne,
+    batch,
+    batchRows,
     perform,
+    manage,
+    leave,
     columns,
     signature,
     changeColumns,
@@ -239,7 +364,7 @@ export function changes(fields: FieldSpec[], draft: Values, original: Values, wr
   return result;
 }
 
-export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: () => void) {
+export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id) => void) {
   const { can, view, edit, api, title } = useCatalogAccess(resource);
   const formRef = ref<FormInstance>();
   const open = ref(false);
@@ -248,9 +373,51 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const draft = ref<Values>({});
   const original = shallowRef<Values>({});
   const session = captureSession();
+  const readOnly = ref(false);
+  const initial = shallowRef<Values>({});
+  const dirty = computed(
+    () => open.value && !readOnly.value && !loading.value && fields.some(({ key }) => normalize(draft.value[key]) !== normalize(initial.value[key]))
+  );
+  const related = shallowRef<CatalogRow>();
+  const source = useCatalogAccess(resource === 'productColor' ? 'productColorCategory' : resource === 'productSize' ? 'productSizeGroup' : resource);
+  const detailSpecs: FieldSpec[] = [
+    ...fields,
+    { key: 'disabledFlag', title: '状态' },
+    { key: 'approvedFlag', title: '审核状态' },
+    { key: 'approvedBy', title: '审核人 ID' },
+    { key: 'approvedTime', title: '审核时间' },
+    { key: 'createBy', title: '创建人 ID' },
+    { key: 'createTime', title: '创建时间' },
+    { key: 'updateBy', title: '更新人 ID' },
+    { key: 'updateTime', title: '更新时间' },
+  ];
+  const relation = fields.find((field) => field.move);
+  const details = computed(() => {
+    if (!readOnly.value || !can('query')) return [];
+    const record = original.value;
+    return detailSpecs
+      .filter(({ key }) => view(key) && key in record)
+      .map(({ key, title }) => {
+        const value = record[key];
+        let text = '—';
+        if (key === relation?.key) {
+          if (source.can('query') && related.value && related.value.id === value) text = source.label(related.value);
+        } else if (typeof value === 'boolean') {
+          if (key === 'approvedFlag') text = value ? '已审核' : '未审核';
+          else if (key === 'disabledFlag') text = value ? '停用' : '启用';
+          else text = value ? '是' : '否';
+        } else if (key !== 'imageFileId' && (typeof value === 'number' || typeof value === 'string')) text = String(value) || '—';
+        return { key, title, text };
+      });
+  });
+  let target: Id | undefined;
   let epoch = 0;
+
   function close() {
     epoch++;
+    target = undefined;
+    related.value = undefined;
+    initial.value = {};
     open.value = false;
     loading.value = false;
     original.value = {};
@@ -258,7 +425,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   }
   onBeforeUnmount(close);
   function canChange(field: FieldSpec) {
-    if (!edit(field.key)) return false;
+    if (readOnly.value || !edit(field.key)) return false;
     if (!field.move || !original.value.id) return true;
     // 分类或组必填，但原关联可能因行级范围不可见，不能按空关联重设。
     if (field.required && !original.value[field.key]) return false;
@@ -266,14 +433,17 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   }
   const writable = (key: Field) => fields.some((field) => field.key === key && canChange(field));
   const missing = () => fields.filter((f) => f.required && !edit(f.key)).map((f) => f.title);
-  async function showModal(row?: CatalogRow, seed: Values = {}) {
-    if (saving.value || !isCurrentSession(session) || !can(row ? 'update' : 'add')) return;
+  async function showModal(row?: CatalogRow, seed: Values = {}, detail = false) {
+    if (saving.value || !isCurrentSession(session) || !can('query') || (!detail && !can(row ? 'update' : 'add'))) return;
+    if (detail && (!row || (target === row.id && readOnly.value && open.value))) return;
     if (!row && missing().length) {
       message.warning('缺少必填字段修改权限：' + missing().join('、'));
       return;
     }
     close();
     const request = epoch;
+    readOnly.value = detail;
+    target = row?.id;
     open.value = true;
     loading.value = !!row;
     try {
@@ -281,48 +451,70 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         if (!can('query')) return close();
         const { data } = await api.queryDetail(row.id);
         if (request !== epoch || !isCurrentSession(session)) return;
-        if (data.id !== row.id || !can('update')) return close();
+        if (data.id !== row.id || !can('query') || (!detail && !can('update'))) {
+          close();
+          reload();
+          return;
+        }
+        if (detail) {
+          original.value = data;
+          const id = relation && view(relation.key) && original.value[relation.key];
+          if (typeof id === 'string' && id && id !== '0' && source.can('query')) {
+            try {
+              const linked = await source.api.queryDetail(id);
+              if (request !== epoch || !isCurrentSession(session) || !can('query')) return;
+              if (linked.data.id === id && source.can('query')) related.value = linked.data;
+            } catch (error) {
+              if (request === epoch && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+            }
+          }
+          return;
+        }
         if (resource === 'productColor' && 'approvedFlag' in data && data.approvedFlag) {
           message.warning('请先撤销审核再编辑颜色');
           return close();
         }
         original.value = data;
         draft.value = { ...data };
+        initial.value = data;
       } else {
         for (const field of fields) {
           if (canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
         }
+        initial.value = { ...draft.value };
       }
     } catch (error) {
       if (request === epoch && isCurrentSession(session) && !isStaleSessionError(error)) {
         errorReporter.captureError(error);
         close();
+        reload();
       }
     } finally {
       if (request === epoch) loading.value = false;
     }
   }
   async function save() {
-    if (!open.value || !formRef.value || saving.value || loading.value || !isCurrentSession(session)) return;
+    if (readOnly.value || !open.value || !formRef.value || saving.value || loading.value || !isCurrentSession(session)) return;
     const request = epoch;
     const { id, version } = original.value;
     saving.value = true;
     try {
       await formRef.value.validateFields();
-      if (request !== epoch || !isCurrentSession(session) || !can(id ? 'update' : 'add') || (!id && missing().length)) return;
+      if (request !== epoch || !isCurrentSession(session) || !can('query') || !can(id ? 'update' : 'add') || (!id && missing().length)) return;
       const body = changes(fields, draft.value, original.value, canChange);
+      let savedId = id;
       if (id && version !== undefined) {
         if (!Object.keys(body).length) {
           message.info('没有需要保存的修改');
           return;
         }
         await api.update({ id, version, ...body });
-      } else if (!id) await api.create(body);
+      } else if (!id) savedId = (await api.create(body))?.data;
       else throw new Error('编辑数据没有版本号，请刷新后再操作');
       if (request !== epoch || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
-      reload();
+      reload(savedId);
     } catch (error) {
       if (
         request !== epoch ||
@@ -341,7 +533,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       saving.value = false;
     }
   }
-  return { formRef, open, saving, loading, title, draft, original, writable, view, save, showModal, close };
+  return { formRef, open, saving, loading, title, dirty, readOnly, details, draft, original, writable, view, save, showModal, close };
 }
 
 // 关联名称只取本次查询可见的档案；停用记录仍能回显，不能用仅含启用项的下拉替代。

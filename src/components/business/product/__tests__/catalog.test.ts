@@ -12,12 +12,14 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
   updateDisabled: vi.fn(),
   updateApproval: vi.fn(),
+  delete: vi.fn(),
+  categoryDetail: vi.fn(),
 }));
-const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), info: vi.fn() }));
+const notices = vi.hoisted(() => ({ error: vi.fn(), confirm: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 const access = reactive({ view: new Set<string>(), edit: new Set<string>(), actions: new Set<string>(), active: true });
-vi.mock('/@/api/business/product/color/color-api', () => ({ productColorApi: api, productColorCategoryApi: {} }));
+vi.mock('/@/api/business/product/color/color-api', () => ({ productColorApi: api, productColorCategoryApi: { queryDetail: api.categoryDetail } }));
 vi.mock('/@/lib/axios', () => ({}));
-vi.mock('ant-design-vue', () => ({ message: notices, Modal: {} }));
+vi.mock('ant-design-vue', () => ({ message: notices, theme: { useToken: () => ({ token: { value: {} } }) }, Modal: { confirm: notices.confirm } }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({
   captureSession: () => ({}),
@@ -76,7 +78,6 @@ function table() {
     useCatalogTable('productColor', [
       { title: '色号', dataIndex: 'code', width: 100 },
       { title: '色名', dataIndex: 'name', width: 100 },
-      { title: '操作', dataIndex: 'operate', width: 170 },
     ])
   );
 }
@@ -87,6 +88,8 @@ beforeEach(() => {
   access.view = new Set([...fields.map((f) => f.key), 'disabledFlag', 'approvedFlag']);
   access.edit = new Set(access.view);
   api.queryDetail.mockResolvedValue({ data: { ...row } });
+  api.categoryDetail.mockResolvedValue({ data: { id: row.categoryId, version: 0 } });
+  notices.confirm.mockImplementation(({ onOk }) => onOk());
   api.queryPage.mockResolvedValue({ data: { list: [row], total: 1 } });
 });
 afterEach(() => {
@@ -223,5 +226,115 @@ describe('产品基础档案', () => {
     finish({ data: { list: [], total: 0 } });
     await initial;
     expect(page.rows.value).toEqual([row]);
+  });
+  it('仅查询权可看已审核详情，缺少查看权时不请求关系、不展示状态、不进入保存', async () => {
+    access.actions = new Set(['product:color:query']);
+    access.view.delete('categoryId');
+    access.view.delete('disabledFlag');
+    access.edit.clear();
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, approvedFlag: true } });
+    const form = editor();
+    await form.showModal(row, {}, true);
+    expect(form.open.value).toBe(true);
+    expect(form.details.value.map((f) => f.text)).toEqual(expect.arrayContaining(['藏蓝', '已审核']));
+    expect(form.details.value.map((f) => f.key)).not.toContain('disabledFlag');
+    expect(api.categoryDetail).not.toHaveBeenCalled();
+    expect(form.writable('name')).toBe(false);
+    await form.save();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled();
+  });
+  it('读详情时旧行与旧关联响应不能串行，禁止按同名匹配错行', async () => {
+    const form = editor();
+    let resolve!: (value: unknown) => void;
+    api.categoryDetail.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    const first = form.showModal(row, {}, true);
+    await settle();
+    const other = { ...row, id: 'P2', name: '新颜色', categoryId: null };
+    api.queryDetail.mockResolvedValueOnce({ data: other });
+    await form.showModal(other, {}, true);
+    resolve({ data: { id: row.categoryId, name: '旧分类' } });
+    await first;
+    expect(form.original.value.id).toBe(other.id);
+    expect(form.details.value.find((f) => f.key === 'categoryId')?.text).toBe('—');
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, name: other.name, id: 'P3' } });
+    await form.showModal(row, {}, true);
+    expect(form.open.value).toBe(false);
+    expect(form.original.value).toEqual({});
+    expect(reload).toHaveBeenCalledOnce();
+  });
+  it('有未保存改动，取消切页或切换目标时保留表单和当前行', async () => {
+    const page = table();
+    const form = editor();
+    page.form.value = reactive(form);
+    const other = { ...row, id: 'P2' };
+    api.queryPage.mockResolvedValueOnce({ data: { list: [row, other], total: 100 } });
+    await page.refresh();
+    page.list.locate(row.id);
+    await page.editOne();
+    expect(form.dirty.value).toBe(false);
+    form.draft.value.name = '未保存';
+    expect(form.dirty.value).toBe(true);
+    notices.confirm.mockImplementation(({ onCancel }) => onCancel());
+    await page.pageChange(2, 10);
+    await page.list.open(other);
+    await page.create();
+    expect(page.query.pageNum).toBe(1);
+    expect(page.list.current?.id).toBe(row.id);
+    expect(form.draft.value.name).toBe('未保存');
+    expect(api.queryPage).toHaveBeenCalledOnce();
+    expect(api.queryDetail).toHaveBeenCalledOnce();
+  });
+  it('表头筛选和排序随分页请求发送，翻页不提交关键词草稿，重置清空表头条件', async () => {
+    const page = table();
+    const headerFilters = [{ field: 'code', value: 'C' }],
+      headerSort = { field: 'code', asc: false };
+    Object.assign(page.query, { pageNum: 3, keyword: '已查询', headerFilters, headerSort });
+    await page.search();
+    expect(api.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, headerFilters, headerSort }));
+    page.query.keyword = '草稿';
+    api.queryPage.mockResolvedValueOnce({ data: { list: [row], total: 100 } });
+    await page.pageChange(2, 20);
+    expect(api.queryPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageNum: 2, pageSize: 20, headerFilters, headerSort, keyword: '已查询' })
+    );
+    await page.reset();
+    expect(api.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 20, headerFilters: [], headerSort: undefined }));
+  });
+  it('批量设置状态跳过同状态记录、失败中止，勾选与定位互不干扰且禁止双击重放', async () => {
+    const page = table();
+    const records = [row, { ...row, id: '2', disabledFlag: true }, { ...row, id: '3' }, { ...row, id: '4' }];
+    api.queryPage.mockResolvedValueOnce({ data: { list: records, total: 4 } });
+    await page.refresh();
+    page.list.locate(row.id);
+    page.list.table.rowSelection.onChange(records.map((r) => r.id));
+    expect(page.list.single).toBeUndefined();
+    expect(page.list.current?.id).toBe(row.id);
+    api.updateDisabled.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: 30038 });
+    await Promise.all([page.batch('disabled', true), page.batch('disabled', true)]);
+    expect(api.updateDisabled).toHaveBeenCalledTimes(2);
+    expect(api.updateDisabled).toHaveBeenLastCalledWith({ id: '3', version: 0, disabledFlag: true });
+    expect(notices.error).toHaveBeenCalledOnce();
+    expect(page.list.selected.length).toBe(0);
+    expect(page.busy.value).toBe(false);
+  });
+  it('批量删除取消不发请求，颜色已审核不能删除，审批缺权不开放批量操作', async () => {
+    const page = table();
+    const approved = { ...row, id: '2', approvedFlag: true };
+    api.queryPage.mockResolvedValueOnce({ data: { list: [row, approved], total: 2 } });
+    await page.refresh();
+    page.list.table.rowSelection.onChange([row.id, approved.id]);
+    expect(page.batchRows('delete')).toHaveLength(0);
+    access.edit.delete('approvedFlag');
+    expect(page.batchRows('approve', true)).toHaveLength(0);
+    page.list.table.rowSelection.onChange([row.id]);
+    notices.confirm.mockImplementationOnce(({ onCancel }) => onCancel());
+    await page.batch('delete');
+    expect(api.delete).not.toHaveBeenCalled();
+    expect(page.list.selected).toHaveLength(1);
   });
 });

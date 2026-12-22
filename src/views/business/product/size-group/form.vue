@@ -1,16 +1,22 @@
 <template>
-  <a-modal
+  <RecordPanel
     :open="open"
-    :title="(original.id ? '编辑' : '新建') + title"
-    width="80%"
-    :mask-closable="false"
-    :closable="!saving"
-    :keyboard="!saving"
-    destroy-on-close
-    @cancel="close"
+    :title="readOnly ? title + '详情' : (original.id ? '编辑' : '新建') + title"
+    :navigation="readOnly || original.id ? navigation : undefined"
+    :dirty="dirty"
+    :busy="saving"
+    @close="close"
   >
     <a-spin :spinning="loading">
-      <a-form v-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <template v-if="readOnly && !loading">
+        <a-descriptions v-if="details.length" :column="1" bordered size="small">
+          <a-descriptions-item v-for="field in details" :key="field.key" :label="field.title">
+            <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
+          </a-descriptions-item>
+        </a-descriptions>
+        <a-empty v-else description="暂无可查看字段" />
+      </template>
+      <a-form v-else-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('code')" :xs="24" :md="12">
             <a-form-item
@@ -19,7 +25,6 @@
               :rules="writable('code') ? [{ required: true, whitespace: true, message: '请填写尺码组编码' }] : []"
             >
               <a-input v-model:value="draft.code" :disabled="!writable('code')" :maxlength="64" allow-clear />
-              <span v-if="!writable('code')" class="ant-form-item-explain-error">【无修改权限】</span>
             </a-form-item>
           </a-col>
           <a-col v-if="view('name')" :xs="24" :md="12">
@@ -29,7 +34,6 @@
               :rules="writable('name') ? [{ required: true, whitespace: true, message: '请填写尺码组名称' }] : []"
             >
               <a-input v-model:value="draft.name" :disabled="!writable('name')" :maxlength="160" allow-clear />
-              <span v-if="!writable('name')" class="ant-form-item-explain-error">【无修改权限】</span>
             </a-form-item>
           </a-col>
           <a-col v-if="view('sortOrder')" :xs="24" :md="12">
@@ -47,33 +51,35 @@
                 placeholder="默认为 0"
                 style="width: 100%"
               />
-              <span v-if="!writable('sortOrder')" class="ant-form-item-explain-error">【无修改权限】</span>
             </a-form-item>
           </a-col>
         </a-row>
       </a-form>
     </a-spin>
-    <template #footer>
-      <div style="text-align: left">
-        <a-space>
-          <a-button :disabled="saving" @click="close">取消</a-button>
-          <a-button type="primary" :loading="saving" :disabled="loading" @click="save">保存</a-button>
-        </a-space>
-      </div>
+    <template #footer="{ close: requestClose }">
+      <a-space style="margin-right: auto">
+        <a-button :disabled="saving" @click="requestClose()">{{ readOnly ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading" @click="save">保存</a-button>
+      </a-space>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import type { Id } from '/@/types/id';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
-  const emit = defineEmits<{ reloadList: [] }>();
-  const { formRef, open, saving, loading, title, draft, original, writable, view, save, showModal, close } = useCatalogEditor(
-    'productSizeGroup',
-    [
-      { key: 'code', title: '尺码组编码', required: true },
-      { key: 'name', title: '尺码组名称', required: true },
-      { key: 'sortOrder', title: '排序号' },
-    ],
-    () => emit('reloadList')
-  );
-  defineExpose({ showModal });
+  defineProps<{ navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
+  const { formRef, open, saving, loading, title, dirty, readOnly, details, draft, original, writable, view, save, showModal, close } =
+    useCatalogEditor(
+      'productSizeGroup',
+      [
+        { key: 'code', title: '尺码组编码', required: true },
+        { key: 'name', title: '尺码组名称', required: true },
+        { key: 'sortOrder', title: '排序号' },
+      ],
+      (id) => emit('reloadList', id)
+    );
+  defineExpose({ showModal, open, dirty, saving, close });
 </script>
