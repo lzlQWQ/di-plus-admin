@@ -1,4 +1,6 @@
 /* * 通用常量 * * @author lzl * @date 2026-08-19 */ import { EnumDefinition } from '/@/types/enum';
+// 树形下拉保留多级缩进和名称空间。数值宽度支持自动避让视口边缘及虚拟滚动。
+export const TREE_SELECT_POPUP_WIDTH = 336;
 export const PAGE_SIZE = 10;
 export const PAGE_SIZE_OPTIONS = ['5', '10', '15', '20', '30', '40', '50', '75', '100', '150', '200', '300', '500']; //登录页面名字
 export const PAGE_PATH_LOGIN = '/login'; //首页页面名字

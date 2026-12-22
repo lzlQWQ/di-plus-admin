@@ -1,6 +1,7 @@
 <!--  * 菜单 表单 树形下拉框  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-tree-select
+    :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
     :value="props.value"
     :treeData="treeData"
     :fieldNames="{ label: 'menuName', key: 'id', value: 'id' }"
@@ -15,6 +16,7 @@
   />
 </template>
 <script setup lang="ts">
+  import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { onMounted, ref } from 'vue';
   import { menuApi } from '/@/api/system/menu-api';
   const props = defineProps({ value: Number });

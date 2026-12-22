@@ -1,15 +1,15 @@
 <template>
-  <div>
-    <a-form v-if="can('query')" class="query-form" @finish="search">
+  <div class="product-catalog">
+    <a-form v-if="can('query')" class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item class="query-form-item" label="关键词">
-          <a-input v-model:value.trim="query.keyword" allow-clear placeholder="款号 / 款名" />
+          <a-input v-model:value.trim="query.keyword" allow-clear style="width: 180px" placeholder="款号 / 款名" />
         </a-form-item>
         <a-form-item class="query-form-item" label="条码"
-          ><a-input v-model:value.trim="query.barcode" allow-clear placeholder="规格条码"
+          ><a-input v-model:value.trim="query.barcode" allow-clear style="width: 170px" placeholder="规格条码"
         /></a-form-item>
         <a-form-item v-if="view('categoryId') && user.hasPermission('product:category:query')" class="query-form-item" label="款号分类">
-          <CategoryTreeSelect v-model:value="query.categoryId" style="min-width: 180px" />
+          <CategoryTreeSelect v-model:value="query.categoryId" width="216px" />
         </a-form-item>
         <a-form-item class="query-form-item" label="状态"
           ><BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部"
@@ -57,6 +57,7 @@
           :columns="columns"
           :data-source="rows"
           row-key="id"
+          :custom-row="productRow"
           size="small"
           bordered
           :pagination="false"
@@ -113,6 +114,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useProductRow } from '/@/components/business/product/table-row';
   import { computed, onMounted, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
@@ -159,7 +161,7 @@
   const visible = computed(() =>
     [
       { title: '款号', dataIndex: 'code', width: 130 },
-      { title: '款名', dataIndex: 'name', width: 145 },
+      { title: '款名', dataIndex: 'name', width: 240 },
       { title: '类型', dataIndex: 'setFlag', width: 82 },
       { title: '规格规则', dataIndex: 'splitBrandFlag', width: 92 },
       { title: '设计款号', dataIndex: 'designNo', width: 108 },
@@ -238,4 +240,5 @@
     }
   }
   onMounted(load);
+  const productRow = useProductRow(() => rows.value);
 </script>

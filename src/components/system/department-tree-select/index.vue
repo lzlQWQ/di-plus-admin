@@ -6,6 +6,7 @@
 -->
 <template>
   <a-tree-select
+    :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
     :value="selectValue"
     :tree-data="filteredTreeData"
     :field-names="{ label: 'departmentName', value: 'id', children: 'children' }"
@@ -25,6 +26,7 @@
 </template>
 
 <script setup lang="ts">
+  import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { computed, onMounted, ref, watch } from 'vue';
   import { departmentApi, type DepartmentOptionVO, type DepartmentVO } from '/@/api/system/department-api';
   import { errorReporter } from '/@/lib/error-reporter';

@@ -58,6 +58,7 @@
         size="small"
         bordered
         row-key="id"
+        :custom-row="productRow"
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ record, column, text }">
@@ -106,6 +107,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useProductRow } from '/@/components/business/product/table-row';
   import { ref, onMounted, computed } from 'vue';
   import { useCatalogTable, translationColumns } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -137,4 +139,5 @@
     expanded.value = !expanded.value;
   }
   onMounted(refresh);
+  const productRow = useProductRow(() => rows.value);
 </script>

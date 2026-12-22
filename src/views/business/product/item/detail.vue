@@ -51,11 +51,12 @@
           </div>
           <a-table
             :columns="columns"
-            :data-source="filtered.slice((page - 1) * pageSize, page * pageSize)"
+            :data-source="pageRows"
             size="small"
             bordered
             :pagination="false"
             row-key="id"
+            :custom-row="productRow"
             :scroll="{ x: 'max-content' }"
           >
             <template #bodyCell="{ record, column, text }">
@@ -168,6 +169,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useProductRow } from '/@/components/business/product/table-row';
   import { computed, ref, shallowRef } from 'vue';
   import { message, theme } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
@@ -201,6 +203,8 @@
     const term = keyword.value.trim().toLowerCase();
     return (current.skus || []).filter((row) => !term || skuLabel(current, row).toLowerCase().includes(term));
   });
+  const pageRows = computed(() => filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value));
+  const productRow = useProductRow(() => pageRows.value);
   const colorName = (id: string) => item.value?.colors?.find((c) => c.id === id)?.name || id;
   const sizeName = (id: string) => item.value?.sizes?.find((c) => c.id === id)?.name || id;
   const brandName = (id: string) => item.value?.brands?.find((c) => c.id === id)?.brandName || id || '—';

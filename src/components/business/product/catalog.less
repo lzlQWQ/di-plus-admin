@@ -35,3 +35,30 @@
     }
   }
 }
+
+// 按可见行号交替着色，不计入 Ant Table 的测量行。固定列也使用不透明底色。
+.ant-table-wrapper .ant-table-tbody > tr.product-row,
+.variant > tbody.product-row,
+.variant > tbody > tr.product-row {
+  --product-row-bg: var(--product-surface);
+
+  &.product-row-even {
+    --product-row-bg: color-mix(in srgb, var(--product-ink) 2.8%, var(--product-surface));
+  }
+  &:hover {
+    --product-row-bg: color-mix(in srgb, var(--product-accent) 7%, var(--product-surface));
+  }
+  &[aria-current='true'] {
+    --product-row-bg: color-mix(in srgb, var(--product-accent) 13%, var(--product-surface));
+
+    > td:first-child,
+    > tr > td:first-child {
+      box-shadow: inset 3px 0 var(--product-accent);
+    }
+  }
+  > td.ant-table-cell,
+  > td,
+  > tr > td {
+    background-color: var(--product-row-bg);
+  }
+}

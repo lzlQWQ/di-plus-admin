@@ -44,6 +44,21 @@ body {
   background-color: #fafafa;
 }
 
+// 树形下拉独立于输入框宽度，长名称在可用区域内换行。
+.ant-select-dropdown.ant-tree-select-dropdown {
+  max-width: calc(100vw - 24px);
+
+  .ant-select-tree-treenode {
+    min-width: 0;
+  }
+  .ant-select-tree-node-content-wrapper {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-block: 3px;
+  }
+}
+
 /**********************************  ant design form **********************************/
 .ant-form-inline .ant-form-item-with-help {
   margin-bottom: 0px !important;

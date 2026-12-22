@@ -1,5 +1,6 @@
 <template>
   <a-tree-select
+    :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
     :value="value ?? undefined"
     :tree-data="nodes"
     :placeholder="placeholder"
@@ -15,6 +16,7 @@
   <a-button type="link" v-if="failed" @click="load">分类加载失败，点击重试</a-button>
 </template>
 <script setup lang="ts">
+  import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { computed, onMounted, ref, shallowRef } from 'vue';
   import { useCatalogAccess } from '../catalog';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';

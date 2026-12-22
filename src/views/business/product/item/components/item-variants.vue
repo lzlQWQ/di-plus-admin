@@ -24,7 +24,7 @@
             <th v-if="edit('colors')">操作</th>
           </tr>
         </thead>
-        <tbody v-for="(row, i) in draft.colors" :key="row.id || row.colorId || i">
+        <tbody v-for="(row, i) in draft.colors" :key="row.id || row.colorId || i" v-bind="colorRow(row, i)">
           <tr>
             <td><a-input v-model:value="row.code" placeholder="色号" :disabled="!edit('colors') || linked(row.id, 'color')" :maxlength="64" /></td>
             <td><a-input v-model:value="row.name" placeholder="色名" :disabled="!edit('colors')" :maxlength="160" /></td>
@@ -106,7 +106,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, i) in draft.sizes" :key="row.id || row.sizeId || i">
+          <tr v-for="(row, i) in draft.sizes" :key="row.id || row.sizeId || i" v-bind="sizeRow(row, i)">
             <td><a-input v-model:value="row.code" placeholder="尺码编码" :disabled="!edit('sizes') || linked(row.id, 'size')" /></td>
             <td><a-input v-model:value="row.name" placeholder="尺码名称" :disabled="!edit('sizes')" /></td>
             <td><a-input v-model:value="row.sizeSpec" :disabled="!edit('sizes')" /></td>
@@ -147,8 +147,9 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { useProductRow } from '/@/components/business/product/table-row';
   import { ref } from 'vue';
-  import { message } from 'ant-design-vue';
+  import { message, theme } from 'ant-design-vue';
   import type { Draft, ItemColor } from '/@/api/business/product/item/item-model';
   import { productColorApi } from '/@/api/business/product/color/color-api';
   import { productSizeApi } from '/@/api/business/product/size-group/size-group-api';
@@ -164,6 +165,9 @@
 
   const props = defineProps<{ readonly: boolean }>();
   const draft = defineModel<Draft>({ required: true });
+  const { token } = theme.useToken();
+  const colorRow = useProductRow(() => draft.value.colors.slice());
+  const sizeRow = useProductRow(() => draft.value.sizes.slice());
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
   const edit = (key: string, resource = 'productItem') => !props.readonly && user.canEditField(resource, key);
@@ -269,11 +273,11 @@
     padding: 8px;
     min-width: 108px;
     text-align: left;
-    border-bottom: 1px solid var(--ant-color-border-secondary, #eee);
+    border-bottom: 1px solid v-bind('token.colorBorderSecondary');
     white-space: nowrap;
   }
   .variant th {
-    background: var(--ant-color-fill-alter, #fafafa);
+    background: v-bind('token.colorFillAlter');
     font-weight: 500;
   }
   .variant :deep(.ant-input-number) {

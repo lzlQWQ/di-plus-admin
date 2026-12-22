@@ -1,75 +1,52 @@
 <template>
-  <div :class="className">
-    <div v-if="overflow" class="ellipsis-box">
-      <a-popover>
-        <template #content>
-          {{ text }}
-          <CopyIcon :value="text" />
-        </template>
-        <div>
-          <slot>
-            {{ text }}
-          </slot>
-        </div>
-      </a-popover>
-    </div>
-    <div v-else>
-      <slot>
-        {{ text }}
-      </slot>
-    </div>
+  <div ref="container" :class="classKey">
+    <a-popover v-if="overflow">
+      <template #content>
+        <span class="full-text">{{ text }}</span>
+        <CopyIcon :value="text" />
+      </template>
+      <div ref="content" class="ellipsis-box"><slot>{{ text }}</slot></div>
+    </a-popover>
+    <div v-else ref="content" class="ellipsis-box"><slot>{{ text }}</slot></div>
   </div>
 </template>
+
 <script setup lang="ts">
-  import { onMounted, ref, nextTick } from 'vue';
-  import { Modal } from 'ant-design-vue';
-  import { v4 as uuid } from 'uuid';
+  import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import CopyIcon from '/@/components/framework/copy-icon/index.vue';
 
-  const props = defineProps({
-    text: {
-      type: String,
-      default: '',
-    },
-    classKey: {
-      type: String,
-      default: '',
-    },
-  });
-const overflow = ref(false);
-const className = ref();
-onMounted(() => {
-    className.value = props.classKey + uuid();
-    nextTick(() => {
-      let doc = document.querySelector(`.${className.value}`);
-let fontSize = window.getComputedStyle(doc).fontSize.replace('px', '');
-let clientWidth = doc.clientWidth;
-      let span = document.createElement('span');
-      document.body.appendChild(span);
-      span.style.fontSize = `${fontSize}px`;
-      span.innerText = props.text;
-      let width = span.offsetWidth;
-      document.body.removeChild(span);
-      overflow.value = width > clientWidth;
-    });
-  });
-function showModel() {
-    Modal.info({
-      content: props.text,
-      icon: '',
-      okText: '关闭',
-    });
+  const props = withDefaults(defineProps<{ text?: string; classKey?: string }>(), { text: '', classKey: '' });
+  const container = ref<HTMLElement>();
+  const content = ref<HTMLElement>();
+  const overflow = ref(false);
+  let observer: ResizeObserver | undefined;
+
+  // 直接测量当前单元格，列宽或文本变化后重新确认是否需要展开完整内容。
+  function measure() {
+    const el = content.value;
+    overflow.value = !!el && el.scrollWidth > el.clientWidth;
   }
+  onMounted(() => {
+    measure();
+    if (container.value && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(container.value);
+    }
+  });
+  watch(() => props.text, measure, { flush: 'post' });
+  onBeforeUnmount(() => observer?.disconnect());
 </script>
 
-<style lang="less" scoped>
+<style scoped>
   .ellipsis-box {
-    display: flex;
-    align-items: center;
-    div {
-      flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .full-text {
+    display: inline-block;
+    max-width: min(32rem, 75vw);
+    overflow-wrap: anywhere;
+    vertical-align: middle;
   }
 </style>
