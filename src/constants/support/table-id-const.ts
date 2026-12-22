@@ -29,5 +29,14 @@ export const TABLE_ID_CONST = {
   },
 
   /** 业务 */
-  BUSINESS: {},
+  BUSINESS: {
+    PRODUCT_CATEGORY: 30001, // 款号分类
+    PRODUCT_STYLE: 30002, // 款式风格
+    PRODUCT_BRAND: 30003, // 品牌档案
+    PRODUCT_COLOR_CATEGORY: 30004, // 颜色分类
+    PRODUCT_COLOR: 30005, // 颜色档案
+    PRODUCT_SIZE_GROUP: 30006, // 尺码组
+    PRODUCT_SIZE: 30007, // 尺码
+    PRODUCT_ITEM: 30008, // 款号档案
+  },
 };

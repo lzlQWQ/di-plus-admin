@@ -1,3 +1,8 @@
+import { productCategoryApi } from '/@/api/business/product/category/category-api';
+import { productStyleApi } from '/@/api/business/product/style/style-api';
+import { productBrandApi } from '/@/api/business/product/brand/brand-api';
+import { productColorApi } from '/@/api/business/product/color/color-api';
+import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
 import { departmentApi } from '/@/api/system/department-api';
 import { userApi } from '/@/api/system/user-api';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
@@ -12,7 +17,13 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
-  department: async (params?: CommonSelectParams) => (await departmentApi.queryOptions(params?.keyword ? { keywords: params.keyword } : undefined)).data,
+  productCategory: async () => (await productCategoryApi.queryOptions()).data,
+  productStyle: async () => (await productStyleApi.queryOptions()).data,
+  productBrand: async () => (await productBrandApi.queryOptions()).data,
+  productColor: async () => (await productColorApi.queryOptions()).data,
+  productSizeGroup: async () => (await productSizeGroupApi.queryOptions()).data,
+  department: async (params?: CommonSelectParams) =>
+    (await departmentApi.queryOptions(params?.keyword ? { keywords: params.keyword } : undefined)).data,
   user: async () => (await userApi.queryOptions()).data,
   userGroup: async () => (await userGroupApi.queryOptions()).data,
 } satisfies Record<string, (params?: CommonSelectParams) => Promise<SelectOption[]>>;
