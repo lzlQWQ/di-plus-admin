@@ -19,6 +19,7 @@
   - 选择类组件默认使用 `v-model:value` 并以 `@change` 承接联动；富文本 `framework/wangeditor` 使用 `modelValue` / `update:modelValue`。
   - `a-date-picker`、`a-range-picker` 等可清空日期组件须将状态类型声明含 `null | undefined`，禁止未判空直接索引或解构。范围日期查询通过 `@change` 的 `dateStrings` 同步起止字段，清空时同步恢复为 `undefined`。
 - **文件上传与预览**：上传使用 `support/file-upload`（`default-file-list` 回显、`@change` 同步完整列表，按业务设 `folder`、`accept`、`max-size`、`max-upload-size`）；文件展示、图片预览与下载统一使用 `support/file-preview` 或 `support/file-preview-modal`。
+- **图片布局验收**：产品图片使用 `business/product/product-photo.vue`，其他图片复用公共预览。缩略图等比居中，图片、占位和悬停遮罩共用同一尺寸，隐藏的预览触发器不能占行。检查窄列、多图换行、页面缩放和详情换行。点击放大或按 Esc 关闭预览不得触发行操作或关闭底层详情。
 - **表格工具、审计与其他支撑组件**：
   - 列刷新、全屏与列配置使用 `support/table-operator`（`v-model` 绑定响应式列数组，传入刷新函数及匹配的 `TABLE_ID_CONST`；明确不持久化列配置时传 `null`）；表头筛选、排序、调宽和表体滚动使用 `framework/record-list/record-table.vue`。
   - 行选择、批量操作和详情导航使用 `framework/record-list`，侧边表单及详情使用 `framework/record-panel/index.vue`，参见[列表页统一规范](list-page-standard.md)和[表单页布局](form-page-layout.md)。
