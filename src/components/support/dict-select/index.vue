@@ -11,7 +11,12 @@
       @change="onChange"
       :disabled="disabled"
     >
-      <a-select-option v-for="item in dictDataList" :key="item.dataValue" :value="item.dataValue" :disabled="disabledOption.includes(item.valueCode)">
+      <a-select-option
+        v-for="item in dictDataList"
+        :key="useId ? item.id : item.dataValue"
+        :value="useId ? item.id : item.dataValue"
+        :disabled="disabledOption.includes(useId ? item.id : item.valueCode)"
+      >
         {{ item.dataLabel }}
       </a-select-option>
     </a-select>
@@ -22,6 +27,8 @@
   import { useDictStore } from '/@/store/modules/system/dict';
   const props = defineProps({
     dictCode: String,
+    // 按字典项主键关联的业务表须保留字符串 ID，既有页面仍使用字典值。
+    useId: { type: Boolean, default: false },
     value: [Array, String, Number],
     mode: { type: String, default: 'combobox' },
     width: { type: String, default: '200px' },
@@ -31,13 +38,16 @@
     disabledOption: { type: Array, default: () => [] }, // 需要隐藏的选项字典值编码
     hiddenOption: { type: Array, default: () => [] },
   }); // -------------------------- 查询 字典数据 --------------------------
-const dictDataList = computed(() =>
+  const dictDataList = computed(() =>
     useDictStore()
       .getDictData(props.dictCode)
-      .filter((item) => !props.hiddenOption.includes(item.dataValue) && !item.disabledFlag)
+      .filter(
+        (item: { id: string; dataValue: string; disabledFlag: boolean; dictDisabledFlag?: boolean }) =>
+          !props.hiddenOption.includes(props.useId ? item.id : item.dataValue) && !item.disabledFlag && (!props.useId || !item.dictDisabledFlag)
+      )
   ); // -------------------------- 选中 相关、事件 --------------------------
-const selectValue = ref(props.value);
-watch(
+  const selectValue = ref(props.value);
+  watch(
     () => props.value,
     (newValue) => {
       // 如果传入的值是被禁用或被隐藏的选项，则移除这些选项
@@ -49,8 +59,8 @@ watch(
     },
     { immediate: true }
   );
-const emit = defineEmits(['update:value', 'change']);
-function onChange(value) {
+  const emit = defineEmits(['update:value', 'change']);
+  function onChange(value: unknown) {
     emit('update:value', value);
     emit('change', value);
   }

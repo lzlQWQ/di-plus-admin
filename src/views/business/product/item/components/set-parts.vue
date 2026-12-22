@@ -1,0 +1,124 @@
+<template>
+  <a-card title="套装组成" size="small" :bordered="false">
+    <template #extra>
+      <a-space v-if="editable" wrap>
+        <a-button v-if="canCreateChild" @click="add()">新建内建子款</a-button>
+        <a-button type="primary" @click="choose">引用独立款</a-button>
+      </a-space>
+    </template>
+    <p v-if="!readonly && !editable" class="denied">【无修改权限】</p>
+    <a-alert v-if="!readonly" message="每套只选一个主件。保存后到规格页维护内建子款，逐个套装规格指定子规格。" type="info" show-icon />
+    <a-empty v-if="!draft.parts.length" description="暂无组成" />
+    <a-row v-for="(part, i) in draft.parts" :key="part.id || part.childItemId || i" :gutter="[12, 8]" class="part" align="middle">
+      <a-col :xs="24" :lg="11">
+        <a-space v-if="part.childItemId" wrap>
+          <a-tag>{{ part.ownerSetId ? '内建子款' : '独立款' }}</a-tag>
+          <span>{{ [part.childCode, part.childName].filter(Boolean).join(' · ') || part.childItemId }}</span>
+        </a-space>
+        <a-space v-else>
+          <a-input v-model:value="part.childCode" placeholder="内建子款款号" :disabled="!canCreateChild" />
+          <a-input v-model:value="part.childName" placeholder="子款名称" :disabled="!canCreateChild" />
+        </a-space>
+      </a-col>
+      <a-col><a-input-number v-model:value="part.quantity" addon-before="用量" :precision="0" :min="1" :disabled="!editable" /></a-col>
+      <a-col><a-input-number v-model:value="part.sortOrder" addon-before="排序" :precision="0" :min="0" :disabled="!editable" /></a-col>
+      <a-col><a-radio :checked="part.primaryFlag" :disabled="!editable" @change="primary(i)">主件</a-radio></a-col>
+      <a-col v-if="editable"><a-button type="link" danger @click="remove(i)">移除</a-button></a-col>
+    </a-row>
+  </a-card>
+  <a-modal v-model:open="open" title="选择独立普通款" width="80%" :footer="null" destroy-on-close>
+    <a-input-search v-model:value.trim="query.keyword" placeholder="输入款号或款名" enter-button="查询" @search="choose" />
+    <a-list :data-source="candidates" :loading="loading">
+      <template #renderItem="{ item }">
+        <a-list-item>
+          {{ [item.code, item.name].filter(Boolean).join(' · ') || item.id }}
+          <template #actions><a-button :disabled="draft.parts.some((p) => p.childItemId === item.id)" @click="add(item)">选用</a-button></template>
+        </a-list-item>
+      </template>
+    </a-list>
+    <a-pagination
+      v-model:current="query.pageNum"
+      v-model:page-size="query.pageSize"
+      :page-size-options="PAGE_SIZE_OPTIONS"
+      :total="total"
+      :show-total="showTableTotal"
+      show-size-changer
+      show-quick-jumper
+      @change="fetchItems"
+    />
+  </a-modal>
+</template>
+<script setup lang="ts">
+  import { computed, ref } from 'vue';
+  import { itemApi } from '/@/api/business/product/item/item-api';
+  import type { Draft, Item, ItemQuery } from '/@/api/business/product/item/item-model';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { useUserStore } from '/@/store/modules/system/user';
+
+  const props = defineProps<{ readonly: boolean }>();
+  const draft = defineModel<Draft>({ required: true });
+  const user = useUserStore();
+  const editable = computed(() => !props.readonly && user.canEditField('productItem', 'parts'));
+  const canCreateChild = computed(
+    () => editable.value && user.hasPermission('product:item:add') && ['code', 'name'].every((k) => user.canEditField('productItem', k))
+  );
+  const open = ref(false);
+  const loading = ref(false);
+  const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE, setFlag: false, disabledFlag: false });
+  const total = ref(0);
+  const candidates = ref<Item[]>([]);
+  let sequence = 0;
+  function primary(index: number) {
+    draft.value.parts.forEach((p, i) => {
+      p.primaryFlag = i === index;
+    });
+  }
+  function remove(index: number) {
+    if (draft.value.parts.splice(index, 1)[0].primaryFlag) primary(0);
+  }
+  function add(item?: Item) {
+    if (!editable.value || (!item && !canCreateChild.value)) return;
+    draft.value.parts.push({
+      childItemId: item?.id,
+      childCode: item?.code,
+      childName: item?.name,
+      primaryFlag: !draft.value.parts.length,
+      quantity: 1,
+      sortOrder: draft.value.parts.length + 1,
+    });
+    open.value = false;
+  }
+  function choose() {
+    open.value = true;
+    query.value.pageNum = 1;
+    void fetchItems();
+  }
+  async function fetchItems() {
+    if (!editable.value || !user.hasPermission('product:item:query')) return;
+    const session = captureSession();
+    const seq = ++sequence;
+    loading.value = true;
+    candidates.value = [];
+    try {
+      const { data } = await itemApi.page({ ...query.value });
+      if (seq !== sequence || !isCurrentSession(session)) return;
+      candidates.value = data.list.filter((item) => item.id !== draft.value.id);
+      total.value = data.total;
+    } catch (e) {
+      if (isCurrentSession(session) && !isStaleSessionError(e)) errorReporter.captureError(e);
+    } finally {
+      if (seq === sequence) loading.value = false;
+    }
+  }
+</script>
+<style scoped>
+  .part {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--ant-color-border-secondary, #eee);
+  }
+  .part :deep(.ant-input-number-group-wrapper) {
+    width: 132px;
+  }
+</style>
