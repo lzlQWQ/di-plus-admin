@@ -55,38 +55,40 @@
   <a-row v-if="formData.isSupportInsertAndUpdate" class="table-btn-block"
     ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
   >
-  <RecordTable
-    v-bind="list.table"
-    @rows-change="displayedRows = $event"
-    v-if="formData.isSupportInsertAndUpdate"
-    size="small"
-    :scroll="{ x: 1000 }"
-    bordered
-    class="margin-top10"
-    :data-source="tableData"
-    :columns="columns"
-    row-key="columnName"
-    :pagination="false"
-  >
-    <template #bodyCell="{ text, record, column }">
-      <template v-if="column.dataIndex === 'columnName'">
-        <span>
-          <template v-if="record.primaryKeyFlag"><a-tag color="#f50" style="line-height: 12px">主键</a-tag></template>
-          <template v-if="record.autoIncreaseFlag"><a-tag color="#f50" style="line-height: 12px">自增</a-tag></template
-          ><br />
-          {{ text }}
-        </span>
+  <div data-change-field="fieldList">
+    <RecordTable
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
+      v-if="formData.isSupportInsertAndUpdate"
+      size="small"
+      :scroll="{ x: 1000 }"
+      bordered
+      class="margin-top10"
+      :data-source="tableData"
+      :columns="columns"
+      row-key="columnName"
+      :pagination="false"
+    >
+      <template #bodyCell="{ text, record, column }">
+        <template v-if="column.dataIndex === 'columnName'">
+          <span>
+            <template v-if="record.primaryKeyFlag"><a-tag color="#f50" style="line-height: 12px">主键</a-tag></template>
+            <template v-if="record.autoIncreaseFlag"><a-tag color="#f50" style="line-height: 12px">自增</a-tag></template
+            ><br />
+            {{ text }}
+          </span>
+        </template>
+        <template v-else-if="column.dataIndex === 'nullableFlag'"><a-tag v-if="!text" color="error">非空</a-tag></template>
+        <template v-else-if="column.dataIndex === 'requiredFlag'"><a-checkbox v-model:checked="record.requiredFlag" /></template>
+        <template v-else-if="column.dataIndex === 'insertFlag'"><a-checkbox v-model:checked="record.insertFlag" /></template>
+        <template v-else-if="column.dataIndex === 'updateFlag'"><a-checkbox v-model:checked="record.updateFlag" /></template>
+        <template v-else-if="column.dataIndex === 'frontComponent'">
+          <span v-if="isJsonField(record)">不生成</span>
+          <EnumSelect v-else v-model:value="record.frontComponent" width="100%" enum-name="CODE_FRONT_COMPONENT_ENUM" />
+        </template>
       </template>
-      <template v-else-if="column.dataIndex === 'nullableFlag'"><a-tag v-if="!text" color="error">非空</a-tag></template>
-      <template v-else-if="column.dataIndex === 'requiredFlag'"><a-checkbox v-model:checked="record.requiredFlag" /></template>
-      <template v-else-if="column.dataIndex === 'insertFlag'"><a-checkbox v-model:checked="record.insertFlag" /></template>
-      <template v-else-if="column.dataIndex === 'updateFlag'"><a-checkbox v-model:checked="record.updateFlag" /></template>
-      <template v-else-if="column.dataIndex === 'frontComponent'">
-        <span v-if="isJsonField(record)">不生成</span>
-        <EnumSelect v-else v-model:value="record.frontComponent" width="100%" enum-name="CODE_FRONT_COMPONENT_ENUM" />
-      </template>
-    </template>
-  </RecordTable>
+    </RecordTable>
+  </div>
   <div v-if="formData.isSupportInsertAndUpdate" class="query-table-page">
     <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
   </div>

@@ -23,11 +23,11 @@
   <a-card size="small" :bordered="false">
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.single || tableLoading" @click="openDocument">阅读原文</a-button>
-        <a-button :disabled="!list.single || tableLoading" @click="list.single && addOrUpdate(list.single.id)" v-privilege="'support:helpDoc:update'"
-          >编辑</a-button
+        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)"
+          >详情</a-button
         >
+        <a-button v-privilege="'support:helpDoc:query'" :disabled="!list.single || tableLoading" @click="openDocument">阅读原文</a-button>
+
         <a-button
           :disabled="!list.single || tableLoading"
           danger
@@ -61,7 +61,7 @@
       size="small"
       bordered
     />
-    <RecordPreview :list="list" :columns="tableColumns" title="帮助文档详情" />
+
     <div class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
@@ -79,12 +79,11 @@
       />
     </div>
   </a-card>
-  <HelpDocFormDrawer ref="helpDocFormDrawerRef" @reloadList="queryHelpDocList" />
+  <HelpDocFormDrawer ref="helpDocFormDrawerRef" :navigation="list.navigation" @reloadList="queryHelpDocList" />
 </template>
 <script setup lang="ts">
   import { useRouter } from 'vue-router';
   import { useRecordList } from '/@/components/framework/record-list';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message, Modal } from 'ant-design-vue';
@@ -164,8 +163,8 @@
   } // ------------------ 新建、编辑 ------------------
   // 新建、编辑
   const helpDocFormDrawerRef = ref();
-  function addOrUpdate(helpDocId?: string) {
-    helpDocFormDrawerRef.value.showModal(helpDocId);
+  function addOrUpdate(row?: Record<string, any>) {
+    return helpDocFormDrawerRef.value.showModal(row);
   } // ------------------ 删除 ------------------
   // 删除
   function onDelete(helpDocId) {
@@ -200,7 +199,20 @@
     },
     { immediate: true }
   );
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!helpDocFormDrawerRef.value?.visible,
+    beforeLeave: () => helpDocFormDrawerRef.value?.requestClose() ?? true,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:helpDoc:query')) return addOrUpdate(row);
+    },
+  });
+  watch(
+    () => list.current,
+    (row, previous) => {
+      if (!row && previous && helpDocFormDrawerRef.value?.editing) void (helpDocFormDrawerRef.value?.requestClose() ?? true);
+    }
+  );
   const router = useRouter();
   function openDocument() {
     if (!list.single || !useUserStore().hasPermission('support:helpDoc:query')) return;

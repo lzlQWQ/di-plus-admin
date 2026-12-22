@@ -1,6 +1,22 @@
 <!--  * 代码生成 配置信息  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :busy="submitting" title="代码配置" :open="visibleFlag" @close="onClose">
+  <RecordPanel
+    ref="panel"
+    :draft="draft"
+    :tracking-ready="!loading"
+    :navigation="navigation"
+    :change-labels="labels"
+    @locate-change="locateChange"
+    :save-changes="writable ? submitOnce : undefined"
+    :busy="submitting || loading || !!fieldRef?.nestedOpen"
+    title="代码配置"
+    :open="visibleFlag"
+    @close="onClose"
+  >
+    <a-descriptions :column="2" size="small">
+      <a-descriptions-item label="创建时间">{{ tableInfo.createTime }}</a-descriptions-item>
+      <a-descriptions-item label="修改时间">{{ tableInfo.updateTime }}</a-descriptions-item>
+    </a-descriptions>
     <a-tabs v-model:activeKey="activeKey">
       <a-tab-pane key="1" :forceRender="true">
         <template #tab>
@@ -42,7 +58,14 @@
     <template #footer="{ close: requestClose }">
       <a-space>
         <a-button @click="requestClose">取消</a-button>
-        <a-button v-privilege="'support:codeGenerator:manage'" type="primary" :loading="submitting" @click="submitOnce">保存</a-button>
+        <a-button
+          v-privilege="'support:codeGenerator:manage'"
+          type="primary"
+          :disabled="loading || !!fieldRef?.nestedOpen"
+          :loading="submitting"
+          @click="submitOnce"
+          >保存</a-button
+        >
       </a-space>
     </template>
   </RecordPanel>
@@ -50,7 +73,8 @@
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref, provide, nextTick } from 'vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { computed, reactive, ref, provide, nextTick } from 'vue';
   import { Loading } from '/@/components/framework/loading';
   import { errorReporter } from '/@/lib/error-reporter';
   import CodeGeneratorTableConfigFormBasic from './code-generator-table-config-form-basic.vue';
@@ -63,19 +87,25 @@
   import { message } from 'ant-design-vue'; // ------------------ 显示，关闭 ------------------
   // 显示
   const visibleFlag = ref(false);
-  function showModal(table) {
-    if (visibleFlag.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  defineProps<{ navigation?: RecordNavigation }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const loading = ref(false);
+  const user = useUserStore();
+  const writable = computed(() => !loading.value && !fieldRef.value?.nestedOpen && user.hasPermission('support:codeGenerator:manage'));
+  function requestClose() {
+    return !visibleFlag.value || panel.value?.requestClose() || false;
+  }
+  async function showModal(table) {
+    if (visibleFlag.value && !(await requestClose())) return;
+    if (!user.hasPermission('support:codeGenerator:manage')) return;
+    loading.value = true;
     Object.assign(tableInfo, table);
     tableInfo.tableName = tableInfo.tableName.toLowerCase();
     tableInfo.createTime = table.createTime ? table.createTime : new Date();
     activeKey.value = '1';
     visibleFlag.value = true;
-    nextTick(() => {
-      getTableColumns();
-    });
+    await nextTick();
+    await getTableColumns();
   } // 关闭
   function onClose() {
     visibleFlag.value = false;
@@ -89,14 +119,14 @@
   const tableColumns = ref([]);
   const tableConfig = ref({}); // 查询表的列
   async function getTableColumns() {
-    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
-    submitting.value = true;
     try {
       Loading.show();
       let columnResult = await codeGeneratorApi.queryColumns(tableInfo.tableName);
+      if (!user.hasPermission('support:codeGenerator:manage')) return onClose();
       tableColumns.value = columnResult.data;
       let configResult = await codeGeneratorApi.queryConfig(tableInfo.tableName);
-      tableConfig.value = configResult.data; //基础命名
+      if (!user.hasPermission('support:codeGenerator:manage')) return onClose();
+      tableConfig.value = configResult.data ?? {}; //基础命名
       basicRef.value.setData(tableConfig.value); //字段列表
       fieldRef.value.setData(tableColumns.value, tableConfig.value); //新增和修改
       insertAndUpdateRef.value.setData(tableColumns.value, tableConfig.value); //删除
@@ -107,7 +137,7 @@
       onClose();
       errorReporter.captureError(e);
     } finally {
-      submitting.value = false;
+      loading.value = false;
       Loading.hide();
     }
   } // ------------------ 表信息 ------------------
@@ -155,13 +185,30 @@
       Loading.hide();
     }
   }
-  defineExpose({ showModal }); // ------------------ provide ------------------
+  const labels = { fields: '字段列表', fieldList: '录入字段', queryFields: '查询条件', tableFields: '列表配置' };
+  const draft = computed(() => ({
+    ...basicRef.value?.getBasicForm(),
+    ...insertAndUpdateRef.value?.getFieldsForm(),
+    ...deleteRef.value?.getForm(),
+    fields: fieldRef.value?.getFieldsForm(),
+    queryFields: queryRef.value?.getFieldsForm(),
+    tableFields: tableFieldRef.value?.getTaleFieldsForm(),
+  }));
+  function locateChange(key: string) {
+    if (key === 'fields') activeKey.value = '2';
+    else if (key === 'queryFields') activeKey.value = '5';
+    else if (key === 'tableFields') activeKey.value = '6';
+    else if (key in insertAndUpdateRef.value.getFieldsForm()) activeKey.value = '3';
+    else if (key in deleteRef.value.getForm()) activeKey.value = '4';
+    else activeKey.value = '1';
+  }
+  defineExpose({ showModal, visible: visibleFlag, editing: visibleFlag, requestClose }); // ------------------ provide ------------------
   provide('tableInfo', tableInfo);
   provide('tableColumns', tableColumns);
   provide('tableConfig', tableConfig);
   const submitting = ref(false);
   async function submitOnce() {
-    if (submitting.value || !visibleFlag.value) return;
+    if (submitting.value || !visibleFlag.value || !writable.value) return;
     submitting.value = true;
     try {
       await save();

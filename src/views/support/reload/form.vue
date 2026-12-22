@@ -1,6 +1,15 @@
 <!--  * reload 表单  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :busy="submitting" :open="visible" title="执行Reload" @cancel="onClose">
+  <RecordPanel
+    ref="panel"
+    save-label="确认执行"
+    :draft="form"
+    :save-changes="user.hasPermission('support:reload:update') ? submitOnce : undefined"
+    :busy="submitting"
+    :open="visible"
+    title="执行Reload"
+    @cancel="onClose"
+  >
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="标签"> <a-input v-model:value="form.tag" :disabled="true" /> </a-form-item>
       <a-form-item label="运行标识" name="identification"> <a-input v-model:value="form.identification" placeholder="请输入运行标识" /> </a-form-item>
@@ -23,14 +32,13 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { Loading } from '/@/components/framework/loading'; // emit
   const emit = defineEmits(['refresh']);
-  defineExpose({ showModal }); // ----------------------- 表单 隐藏 与 显示 ------------------------
+  const user = useUserStore();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  defineExpose({ showModal, requestClose: () => panel.value?.requestClose() }); // ----------------------- 表单 隐藏 与 显示 ------------------------
   // 是否展示
   const visible = ref(false);
-  function showModal(tag) {
-    if (visible.value) {
-      message.warning('请先完成或关闭当前表单');
-      return;
-    }
+  async function showModal(tag) {
+    if (visible.value && !(await panel.value?.requestClose())) return;
     form.tag = tag;
     form.identification = '';
     form.args = '';

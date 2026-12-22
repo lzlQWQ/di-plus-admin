@@ -21,21 +21,14 @@
     <a-card size="small" :bordered="false" :hoverable="true">
       <a-row class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-privilege="'support:config:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-          <a-button @click="list.single && toEditOrAdd(list.single)" v-privilege="'support:config:update'" :disabled="!list.single || tableLoading"
-            >编辑</a-button
+          <a-button v-privilege="'support:config:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)"
+            >详情</a-button
           >
+
           <a-button @click="toEditOrAdd()" v-privilege="'support:config:add'" type="primary">
             <template #icon> <PlusOutlined /> </template> 新建
           </a-button>
-          <a-button
-            v-if="
-              store.hasPermission('support:config:query') &&
-              (store.hasPermission('support:config:add') || store.hasPermission('support:config:update'))
-            "
-            @click="pageSettings?.show()"
-            >分页设置</a-button
-          >
+          <a-button v-if="store.hasPermission('support:config:query')" @click="showPageSettings()">分页设置</a-button>
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -58,7 +51,7 @@
         :row-key="$idRowKey"
         :pagination="false"
       />
-      <RecordPreview :list="list" :columns="columns" title="配置项详情" />
+
       <div class="query-table-page">
         <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
@@ -76,16 +69,19 @@
         />
       </div>
     </a-card>
-    <PageSettingsPanel ref="pageSettings" @saved="reloadSettings" />
-    <ConfigFormModal ref="configFormModal" @reload-list="ajaxQuery" />
+    <PageSettingsPanel
+      ref="pageSettings"
+      :navigation="list.current?.configKey === 'page_settings' ? list.navigation : undefined"
+      @saved="reloadSettings"
+    />
+    <ConfigFormModal ref="configFormModal" :navigation="list.navigation" @reload-list="ajaxQuery" />
   </div>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { onMounted, reactive, ref } from 'vue';
+  import { watch, onMounted, reactive, ref } from 'vue';
   import { configApi, type ConfigVO } from '/@/api/support/config-api';
   import PageSettingsPanel from './components/page-settings.vue';
   import ConfigFormModal from './form.vue';
@@ -140,10 +136,33 @@
     queryForm.pageSize = PAGE_SIZE;
     onSearch();
   }
-  function toEditOrAdd(rowData?: ConfigVO) {
+  function closeCurrent() {
+    if (pageSettings.value?.visible || pageSettings.value?.busy) return pageSettings.value.requestClose();
+    return configFormModal.value?.requestClose() ?? true;
+  }
+  async function showPageSettings() {
+    if (!(await closeCurrent())) return;
+    list.locate(tableData.value.find((row) => row.configKey === 'page_settings')?.id);
+    return pageSettings.value?.show();
+  }
+  async function toEditOrAdd(rowData?: ConfigVO) {
     if (rowData?.configKey === 'page_settings') return pageSettings.value?.show();
-    configFormModal.value.showModal(rowData);
+    if (!rowData && !(await closeCurrent())) return;
+    return configFormModal.value.showModal(rowData);
   }
   onMounted(ajaxQuery);
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!configFormModal.value?.visible || !!pageSettings.value?.visible,
+    beforeLeave: () => closeCurrent(),
+    open: (row) => {
+      if (useUserStore().hasPermission('support:config:query')) return toEditOrAdd(row);
+    },
+  });
+  watch(
+    () => list.current,
+    (row, previous) => {
+      if (!row && previous && (configFormModal.value?.editing || pageSettings.value?.visible)) void closeCurrent();
+    }
+  );
 </script>

@@ -6,28 +6,30 @@
   <a-row class="table-btn-block"
     ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row
   >
-  <RecordTable
-    v-bind="list.table"
-    @rows-change="displayedRows = $event"
-    size="small"
-    bordered
-    :scroll="{ x: 1000 }"
-    class="margin-top10"
-    :data-source="tableData"
-    :columns="columns"
-    row-key="columnName"
-    :pagination="false"
-  >
-    <template #bodyCell="{ record, column }">
-      <template v-if="column.dataIndex === 'showFlag'"> <a-checkbox v-model:checked="record.showFlag" /> </template>
-      <template v-if="column.dataIndex === 'fieldName'"> <a-input v-model:value="record.fieldName" /> </template>
-      <template v-if="column.dataIndex === 'label'"> <a-input v-model:value="record.label" /> </template>
-      <template v-if="column.dataIndex === 'width'"> <a-input-number v-model:value="record.width" /> </template>
-      <template v-if="column.dataIndex === 'ellipsisFlag'">
-        <a-checkbox v-model:checked="record.ellipsisFlag">自动省略</a-checkbox>
+  <div data-change-field="tableFields">
+    <RecordTable
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
+      size="small"
+      bordered
+      :scroll="{ x: 1000 }"
+      class="margin-top10"
+      :data-source="tableData"
+      :columns="columns"
+      row-key="columnName"
+      :pagination="false"
+    >
+      <template #bodyCell="{ record, column }">
+        <template v-if="column.dataIndex === 'showFlag'"> <a-checkbox v-model:checked="record.showFlag" /> </template>
+        <template v-if="column.dataIndex === 'fieldName'"> <a-input v-model:value="record.fieldName" /> </template>
+        <template v-if="column.dataIndex === 'label'"> <a-input v-model:value="record.label" /> </template>
+        <template v-if="column.dataIndex === 'width'"> <a-input-number v-model:value="record.width" /> </template>
+        <template v-if="column.dataIndex === 'ellipsisFlag'">
+          <a-checkbox v-model:checked="record.ellipsisFlag">自动省略</a-checkbox>
+        </template>
       </template>
-    </template>
-  </RecordTable>
+    </RecordTable>
+  </div>
   <div class="query-table-page">
     <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
   </div>

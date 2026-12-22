@@ -5,9 +5,21 @@
   * @date 2026-09-02
 -->
 <template>
-  <RecordPanel :open="visibleFlag" title="JSON 字段配置" @cancel="close" ok-text="保存配置" cancel-text="取消" @ok="save" :show-ok="true">
+  <RecordPanel
+    ref="panel"
+    :draft="draft"
+    :save-changes="save"
+    :change-labels="{ properties: '对象属性' }"
+    :open="visibleFlag"
+    title="JSON 字段配置"
+    @cancel="close"
+    ok-text="保存配置"
+    cancel-text="取消"
+    @ok="save"
+    :show-ok="true"
+  >
     <a-form ref="formRef" :label-col="{ span: 5 }" :wrapper-col="{ span: 17 }">
-      <a-form-item label="JSON 结构">
+      <a-form-item label="JSON 结构" data-change-field="shape">
         <a-radio-group v-model:value="formData.shape" button-style="solid">
           <a-radio-button :value="JSON_FIELD_SHAPE.BASIC_ARRAY">基础类型数组</a-radio-button>
           <a-radio-button :value="JSON_FIELD_SHAPE.OBJECT">对象</a-radio-button>
@@ -15,14 +27,14 @@
         </a-radio-group>
       </a-form-item>
 
-      <a-form-item v-if="formData.shape === JSON_FIELD_SHAPE.BASIC_ARRAY" label="数组元素类型">
+      <a-form-item v-if="formData.shape === JSON_FIELD_SHAPE.BASIC_ARRAY" label="数组元素类型" data-change-field="scalarType">
         <a-select v-model:value="formData.scalarType" placeholder="请选择数组元素类型">
           <a-select-option v-for="type in JSON_SCALAR_TYPE_LIST" :key="type" :value="type">{{ type }}</a-select-option>
         </a-select>
       </a-form-item>
 
       <template v-else>
-        <a-form-item label="对象来源">
+        <a-form-item label="对象来源" data-change-field="objectSource">
           <a-radio-group v-model:value="formData.objectSource" button-style="solid">
             <a-radio-button :value="JSON_OBJECT_SOURCE.GENERATED">生成对象</a-radio-button>
             <a-radio-button :value="JSON_OBJECT_SOURCE.REFERENCED">引用已有对象</a-radio-button>
@@ -30,10 +42,10 @@
         </a-form-item>
 
         <template v-if="formData.objectSource === JSON_OBJECT_SOURCE.GENERATED">
-          <a-form-item label="对象类型名">
+          <a-form-item label="对象类型名" data-change-field="typeName">
             <a-input v-model:value="formData.generatedType.typeName" placeholder="例如 AliceInfo" />
           </a-form-item>
-          <a-form-item label="对象属性">
+          <a-form-item label="对象属性" data-change-field="properties">
             <a-row class="table-btn-block"
               ><div class="table-operate-block">
                 <a-button :disabled="!list.current" @click="list.open()">详情</a-button
@@ -75,16 +87,16 @@
         </template>
 
         <template v-else>
-          <a-form-item label="Java 全限定名">
+          <a-form-item label="Java 全限定名" data-change-field="javaQualifiedName">
             <a-input
               v-model:value="formData.referencedType.javaQualifiedName"
               placeholder="例如 com.diluxue.diplus.boot.module.user.domain.UserInfo"
             />
           </a-form-item>
-          <a-form-item label="TypeScript 类型名">
+          <a-form-item label="TypeScript 类型名" data-change-field="typescriptTypeName">
             <a-input v-model:value="formData.referencedType.typescriptTypeName" placeholder="例如 UserInfo" />
           </a-form-item>
-          <a-form-item label="TypeScript 导入路径">
+          <a-form-item label="TypeScript 导入路径" data-change-field="typescriptImportPath">
             <a-input v-model:value="formData.referencedType.typescriptImportPath" placeholder="例如 /@/types/user" />
           </a-form-item>
         </template>
@@ -236,7 +248,15 @@
     };
   }
 
-  defineExpose({ showModal });
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const draft = computed(() => ({
+    shape: formData.shape,
+    scalarType: formData.scalarType,
+    objectSource: formData.objectSource,
+    ...formData.generatedType,
+    ...formData.referencedType,
+  }));
+  defineExpose({ showModal, visible: visibleFlag, requestClose: () => panel.value?.requestClose() });
   const displayedRows = ref<JsonGeneratedProperty[]>([]);
   const list = useRecordList(() => displayedRows.value, { key: propertyKey });
 </script>

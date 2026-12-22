@@ -6,7 +6,7 @@
       <a-checkbox v-model:checked="showSortFlag">显示排序值</a-checkbox>
       <a-button type="primary" @click="addTop" v-privilege="'support:helpDoc:add'">新建</a-button>
       <a-button v-privilege="'support:helpDoc:add'" :disabled="!currentCatalog" @click="addHelpDocCatalog(currentCatalog)">添加下级</a-button>
-      <a-button v-privilege="'support:helpDoc:update'" :disabled="!currentCatalog" @click="updateHelpDocCatalog(currentCatalog)">编辑</a-button>
+      <a-button v-privilege="'support:helpDoc:query'" :disabled="!currentCatalog" @click="showHelpDocCatalog(currentCatalog)">详情</a-button>
       <a-button
         danger
         v-privilege="'support:helpDoc:delete'"
@@ -17,7 +17,7 @@
     </a-space>
     <a-tree
       v-if="!_.isEmpty(helpDocCatalogTreeData)"
-      v-model:selectedKeys="selectedKeys"
+      :selected-keys="selectedKeys"
       v-model:checkedKeys="checkedKeys"
       class="tree"
       :treeData="helpDocCatalogTreeData"
@@ -29,10 +29,12 @@
       :checkStrictly="props.checkStrictly"
       :selectable="!props.checkable"
       :defaultExpandAll="true"
-      @select="treeSelectChange"
+      @select="onTreeSelect"
     >
       <template #title="item">
-        {{ item.name }} <span class="sort-span" v-if="showSortFlag">({{ item.sort }})</span>
+        <span @dblclick.stop="showHelpDocCatalog(item)"
+          >{{ item.name }} <span class="sort-span" v-if="showSortFlag">({{ item.sort }})</span></span
+        >
       </template>
     </a-tree>
     <div class="no-data" v-else>暂无结果</div>
@@ -121,6 +123,13 @@
   const currentSelectedHelpDocCatalogId = ref();
   const selectedHelpDocCatalogChildren = ref([]);
   helpDocCatalogEmitter.on('selectTree', selectTree);
+  async function onTreeSelect(ids: string[]) {
+    if (!ids.length || ids[0] === selectedKeys.value[0]) return;
+    const opened = helpDocCatalogFormModal.value?.visible;
+    if (opened && !(await helpDocCatalogFormModal.value.requestClose())) return;
+    selectTree(ids[0]);
+    if (opened) showHelpDocCatalog(idInfoMap.value.get(ids[0]));
+  }
   function selectTree(id) {
     selectedKeys.value = [id];
     treeSelectChange(selectedKeys.value);
@@ -175,21 +184,23 @@
     }
   } // ----------------------- 表单操作：添加目录/修改目录/删除目录/上下移动 ---------------------
   const helpDocCatalogFormModal = ref(); // 添加
-  function addHelpDocCatalog(e) {
+  async function addHelpDocCatalog(e) {
     if (!e) return;
     if (!useUserStore().hasPermission('support:helpDoc:add')) return;
-    let data = { id: undefined, name: '', parentId: toId(e.id) };
+    if (!(await helpDocCatalogFormModal.value.requestClose())) return;
+    let data = { id: undefined, name: '', parentId: e.id };
     currentSelectedHelpDocCatalogId.value = e.id;
     helpDocCatalogFormModal.value.showModal(data);
   } // 添加
-  function addTop() {
+  async function addTop() {
     if (!useUserStore().hasPermission('support:helpDoc:add')) return;
+    if (!(await helpDocCatalogFormModal.value.requestClose())) return;
     let data = { id: undefined, name: '', parentId: ROOT_ID };
     helpDocCatalogFormModal.value.showModal(data);
   } // 编辑
-  function updateHelpDocCatalog(e) {
-    if (!e) return;
-    if (!useUserStore().hasPermission('support:helpDoc:update')) return;
+  function showHelpDocCatalog(e) {
+    if (!props.showMenu || props.checkable || !e || e.id !== selectedKeys.value[0]) return;
+    if (!useUserStore().hasPermission('support:helpDoc:query')) return;
     currentSelectedHelpDocCatalogId.value = e.id;
     helpDocCatalogFormModal.value.showModal(e);
   } // 删除

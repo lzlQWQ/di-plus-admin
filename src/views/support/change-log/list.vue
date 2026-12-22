@@ -32,10 +32,10 @@
     <!---------- 表格操作行 begin ----------->
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:changeLog:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-        <a-button @click="list.single && showForm(list.single)" :disabled="!list.single || tableLoading" v-privilege="'support:changeLog:update'"
-          >编辑</a-button
+        <a-button v-privilege="'support:changeLog:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)"
+          >详情</a-button
         >
+
         <a-button
           @click="list.single && onDelete(list.single)"
           danger
@@ -93,7 +93,7 @@
         :show-total="(total) => `共${total}条`"
       />
     </div>
-    <ChangeLogForm ref="formRef" @reloadList="queryData" /> <ChangeLogModal :navigation="list.navigation" ref="modalRef" />
+    <ChangeLogForm ref="formRef" :navigation="list.navigation" @reloadList="queryData" />
   </a-card>
 </template>
 <script setup lang="ts">
@@ -110,7 +110,6 @@
 
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
-  import ChangeLogModal from './view/form.vue';
   import ChangeLogForm from './form.vue'; // ---------------------------- 表格列 ----------------------------
 
   const columns = ref([
@@ -170,13 +169,9 @@
     queryForm.publicDateEnd = dateStrings[1];
   }
   onMounted(queryData); // ---------------------------- 查看 ----------------------------
-  const modalRef = ref();
-  function showModal(data) {
-    modalRef.value.show(data);
-  } // ---------------------------- 添加/修改 ----------------------------
   const formRef = ref();
   function showForm(data?: Record<string, unknown>) {
-    formRef.value.show(data);
+    return formRef.value.show(data);
   } // ---------------------------- 单个删除 ----------------------------
   //确认删除
   function onDelete(data) {
@@ -236,15 +231,16 @@
   }
   const list = useRecordList(() => tableData.value, {
     disabled: () => tableLoading.value,
+    isOpen: () => !!formRef.value?.visible,
+    beforeLeave: () => formRef.value?.requestClose() ?? true,
     open: (row) => {
-      if (useUserStore().hasPermission('support:changeLog:query')) return showModal(row);
+      if (useUserStore().hasPermission('support:changeLog:query')) return showForm(row);
     },
-    isOpen: () => !!modalRef.value?.visibleFlag,
   });
   watch(
-    () => [list.current, useUserStore().hasPermission('support:changeLog:query')] as const,
-    ([row, allowed]) => {
-      if (!row || !allowed) modalRef.value?.close();
+    () => list.current,
+    (row, previous) => {
+      if (!row && previous && formRef.value?.editing) void (formRef.value?.requestClose() ?? true);
     }
   );
 </script>

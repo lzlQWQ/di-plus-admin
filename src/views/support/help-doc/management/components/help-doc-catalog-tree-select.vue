@@ -16,6 +16,7 @@
   />
 </template>
 <script setup lang="ts">
+  import { ROOT_ID } from '/@/types/id';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, ref } from 'vue';
@@ -23,16 +24,16 @@
   import { helpDocCatalogApi } from '/@/api/support/help-doc-catalog-api';
   const props = defineProps({
     // 绑定值
-    value: Number, // 单选多选
+    value: [String, Array], // 单选多选
     multiple: { type: Boolean, default: false },
   });
-const emit = defineEmits(['update:value']);
-let treeData = ref([]);
-onMounted(queryCatalogTree); // 外部调用初始化
+  const emit = defineEmits(['update:value']);
+  let treeData = ref([]);
+  onMounted(queryCatalogTree); // 外部调用初始化
   async function queryCatalogTree() {
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
     let res = await helpDocCatalogApi.queryAll();
-let children = buildHelpDocCatalogTree(res.data, 0);
+    let children = buildHelpDocCatalogTree(res.data, ROOT_ID);
     treeData.value = children;
   } // 构建目录树
   function buildHelpDocCatalogTree(data, parentId) {
@@ -59,8 +60,8 @@ let children = buildHelpDocCatalogTree(res.data, 0);
       data[index].nextId = data[index + 1].id;
     }
   }
-function treeSelectChange(e) {
+  function treeSelectChange(e) {
     emit('update:value', e);
   } // ----------------------- 以下是暴露的方法内容 ------------------------
-defineExpose({ queryCatalogTree });
+  defineExpose({ queryCatalogTree });
 </script>

@@ -11,50 +11,52 @@
       <a-button danger :disabled="!list.targets.length" @click="onDelete">删除</a-button>
     </div></a-row
   >
-  <RecordTable
-    :local-value="queryValue"
-    v-bind="list.table"
-    @rows-change="displayedRows = $event"
-    id="codeQueryFieldsTable"
-    size="small"
-    bordered
-    class="margin-top10"
-    :data-source="tableData"
-    row-class-name="column-row"
-    :columns="columns"
-    row-key="rowKey"
-    :pagination="false"
-  >
-    <template #bodyCell="{ record, column }">
-      <template v-if="column.dataIndex === 'drag'">
-        <span class="handle" title="拖动调整顺序" style="cursor: grab"><DragOutlined /></span>
+  <div data-change-field="queryFields">
+    <RecordTable
+      :local-value="queryValue"
+      v-bind="list.table"
+      @rows-change="displayedRows = $event"
+      id="codeQueryFieldsTable"
+      size="small"
+      bordered
+      class="margin-top10"
+      :data-source="tableData"
+      row-class-name="column-row"
+      :columns="columns"
+      row-key="rowKey"
+      :pagination="false"
+    >
+      <template #bodyCell="{ record, column }">
+        <template v-if="column.dataIndex === 'drag'">
+          <span class="handle" title="拖动调整顺序" style="cursor: grab"><DragOutlined /></span>
+        </template>
+        <template v-else-if="column.dataIndex === 'label'"><a-input v-model:value="record.label" placeholder="关键字查询" /></template>
+        <template v-else-if="column.dataIndex === 'fieldName'"><a-input v-model:value="record.fieldName" placeholder="keywords" /></template>
+        <template v-else-if="column.dataIndex === 'width'"><a-input v-model:value="record.width" placeholder="150px" /></template>
+        <template v-else-if="column.dataIndex === 'queryTypeEnum'">
+          <EnumSelect
+            v-model:value="record.queryTypeEnum"
+            width="100%"
+            enum-name="CODE_QUERY_FIELD_QUERY_TYPE_ENUM"
+            @change="(value) => onChangeQueryType(value, record)"
+          />
+        </template>
+        <template v-else-if="column.dataIndex === 'columnNameList'">
+          <a-select
+            v-model:value="record.columnNameList"
+            show-search
+            style="width: 100%"
+            :mode="record.queryTypeEnum === CODE_QUERY_FIELD_QUERY_TYPE_ENUM.LIKE.value ? 'multiple' : ''"
+            @change="onSelectColumn(record)"
+          >
+            <a-select-option v-for="item in tableColumns" :key="item.columnName" :value="item.columnName">
+              {{ item.columnName }} <span v-show="item.columnComment">（{{ item.columnComment }}）</span>
+            </a-select-option>
+          </a-select>
+        </template>
       </template>
-      <template v-else-if="column.dataIndex === 'label'"><a-input v-model:value="record.label" placeholder="关键字查询" /></template>
-      <template v-else-if="column.dataIndex === 'fieldName'"><a-input v-model:value="record.fieldName" placeholder="keywords" /></template>
-      <template v-else-if="column.dataIndex === 'width'"><a-input v-model:value="record.width" placeholder="150px" /></template>
-      <template v-else-if="column.dataIndex === 'queryTypeEnum'">
-        <EnumSelect
-          v-model:value="record.queryTypeEnum"
-          width="100%"
-          enum-name="CODE_QUERY_FIELD_QUERY_TYPE_ENUM"
-          @change="(value) => onChangeQueryType(value, record)"
-        />
-      </template>
-      <template v-else-if="column.dataIndex === 'columnNameList'">
-        <a-select
-          v-model:value="record.columnNameList"
-          show-search
-          style="width: 100%"
-          :mode="record.queryTypeEnum === CODE_QUERY_FIELD_QUERY_TYPE_ENUM.LIKE.value ? 'multiple' : ''"
-          @change="onSelectColumn(record)"
-        >
-          <a-select-option v-for="item in tableColumns" :key="item.columnName" :value="item.columnName">
-            {{ item.columnName }} <span v-show="item.columnComment">（{{ item.columnComment }}）</span>
-          </a-select-option>
-        </a-select>
-      </template>
-    </template>
-  </RecordTable>
+    </RecordTable>
+  </div>
   <div class="query-table-page">
     <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
   </div>

@@ -1,6 +1,6 @@
 <!--  * 字典数据 弹窗  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :open="visible" :title="'字典值 · ' + dictCode" @close="onClose" :dirty="false">
+  <RecordPanel :busy="!!dictDataFormModalRef?.visible" :open="visible" :title="'字典值 · ' + dictCode" @close="onClose" :dirty="false">
     <a-form v-privilege="'support:dictData:query'" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
@@ -21,13 +21,10 @@
     </a-form>
     <a-row class="table-btn-block">
       <div class="table-operate-block">
-        <a-button v-privilege="'support:dictData:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-        <a-button
-          @click="list.single && addOrUpdateData(list.single)"
-          :disabled="!list.single || tableLoading"
-          v-privilege="'support:dictData:update'"
-          >编辑</a-button
+        <a-button v-privilege="'support:dictData:query'" :disabled="!list.single || tableLoading" @click="list.single && list.open(list.single)"
+          >详情</a-button
         >
+
         <a-button
           v-privilege="'support:dictData:updateDisabled'"
           :disabled="typeof list.single?.disabledFlag !== 'boolean' || tableLoading"
@@ -70,26 +67,20 @@
         </template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="字典值详情">
-      <template #value="{ column, value }"
-        ><template v-if="column.dataIndex === 'disabledFlag'">{{ value ? '停用' : '启用' }}</template>
-        <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value ?? '—' }}</span>
-      </template>
-    </RecordPreview>
+
     <div class="query-table-page">
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
 
-    <DictDataFormModal ref="dictDataFormModalRef" @reloadList="queryData" />
+    <DictDataFormModal ref="dictDataFormModalRef" :navigation="list.navigation" @reloadList="queryData" />
   </RecordPanel>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref } from 'vue';
+  import { watch, reactive, ref } from 'vue';
   import DictDataFormModal from './dict-data-form-modal.vue';
   import { dictApi } from '/@/api/support/dict-api';
   import { Loading } from '/@/components/framework/loading';
@@ -235,9 +226,22 @@
   } // ----------------------- 弹窗表单操作 ------------------------
   const dictDataFormModalRef = ref();
   function addOrUpdateData(rowData?: Record<string, unknown>) {
-    dictDataFormModalRef.value.showModal(rowData, dictId.value, dictCode.value);
+    return dictDataFormModalRef.value.showModal(rowData, dictId.value, dictCode.value);
   }
-  defineExpose({ showModal });
+  defineExpose({ showModal, visible });
   const displayedRows = ref<typeof tableData.value>([]);
-  const list = useRecordList(() => displayedRows.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => displayedRows.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!dictDataFormModalRef.value?.visible,
+    beforeLeave: () => dictDataFormModalRef.value?.requestClose() ?? true,
+    open: (row) => {
+      if (useUserStore().hasPermission('support:dictData:query')) return addOrUpdateData(row);
+    },
+  });
+  watch(
+    () => list.current,
+    (row, previous) => {
+      if (!row && previous && dictDataFormModalRef.value?.editing) void (dictDataFormModalRef.value?.requestClose() ?? true);
+    }
+  );
 </script>
