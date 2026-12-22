@@ -13,7 +13,7 @@
       </a-form-item>
       <a-form-item class="query-form-item margin-left10">
         <a-button-group>
-          <a-button type="primary" @click="ajaxQuery">
+          <a-button type="primary" @click="onSearch">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="resetQuery">
@@ -23,7 +23,23 @@
       </a-form-item>
     </a-row>
   </a-form>
-  <a-table size="small" :loading="tableLoading" :dataSource="tableData" :columns="columns" bordered :rowKey="$idRowKey" :pagination="false">
+  <div class="table-btn-block">
+    <div class="table-operate-block">
+      <a-button v-privilege="'support:operateLog:detail'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+    </div>
+  </div>
+  <RecordTable
+    v-bind="list.table"
+    :query="queryForm"
+    @query-change="onSearch"
+    size="small"
+    :loading="tableLoading"
+    :dataSource="tableData"
+    :columns="columns"
+    bordered
+    :rowKey="$idRowKey"
+    :pagination="false"
+  >
     <template #bodyCell="{ text, record, column }">
       <template v-if="column.dataIndex === 'successFlag'">
         <a-tag :color="text ? 'success' : 'error'">{{ text ? '成功' : '失败' }}</a-tag>
@@ -31,13 +47,12 @@
       <template v-if="column.dataIndex === 'userAgent'">
         <div>{{ record.browser }} / {{ record.os }} / {{ record.device }}</div>
       </template>
-      <template v-if="column.dataIndex === 'action'">
-        <div class="table-operate"><a-button v-privilege="'support:operateLog:detail'" @click="showDetail(record.id)" type="link">详情</a-button></div>
-      </template>
     </template>
-  </a-table>
+  </RecordTable>
   <div class="query-table-page">
-    <a-pagination v-if="$privilege('support:operateLog:query')"
+    <span class="record-count">已选 {{ list.selected.length }} 条</span>
+    <a-pagination
+      v-if="useUserStore().hasPermission('support:operateLog:query')"
       showSizeChanger
       showQuickJumper
       show-less-items
@@ -47,14 +62,16 @@
       v-model:pageSize="queryForm.pageSize"
       :total="total"
       @change="ajaxQuery"
-      :show-total="(total) => `共${total}条`"
+      :show-total="(total: number) => `共${total}条`"
     />
   </div>
-  <OperateLogDetailModal ref="detailModal" />
+  <OperateLogDetailModal ref="detailModal" :navigation="list.navigation" />
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { onMounted, reactive, ref } from 'vue';
+  import { onMounted, reactive, ref, watch } from 'vue';
   import OperateLogDetailModal from '/@/views/support/operate-log/form.vue';
   import { operateLogApi } from '/@/api/support/operate-log-api';
   import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -68,54 +85,77 @@
     { title: '客户端', dataIndex: 'userAgent', ellipsis: true, width: 140 },
     { title: '时间', dataIndex: 'createTime', width: 150 },
     { title: '结果', dataIndex: 'successFlag', width: 60 },
-    { title: '操作', dataIndex: 'action', fixed: 'right', width: 60 },
   ]);
-const queryFormState = { userName: '', successFlag: undefined, startDate: undefined, endDate: undefined, pageNum: 1, pageSize: 10 };
+  const queryFormState = {
+    userName: '',
+    successFlag: undefined,
+    startDate: undefined as string | undefined,
+    endDate: undefined as string | undefined,
+    pageNum: 1,
+    pageSize: 10,
+  };
   const queryForm = reactive({ ...queryFormState });
-const createDateRange = ref([]);
-const defaultChooseTimeRange = defaultTimeRanges; // 时间变动
-  function changeCreateDate(dates, dateStrings) {
+  const createDateRange = ref([]);
+  const defaultChooseTimeRange = defaultTimeRanges; // 时间变动
+  function changeCreateDate(_dates: unknown, dateStrings: string[]) {
     queryForm.startDate = dateStrings[0];
     queryForm.endDate = dateStrings[1];
   }
-const tableLoading = ref(false);
-const tableData = ref([]);
-const total = ref(0);
-function resetQuery() {
-    Object.assign(queryForm, queryFormState);
+  const tableLoading = ref(false);
+  const tableData = ref<Array<{ id: string }>>([]);
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    open: (row) => showDetail(row.id),
+    isOpen: () => !!detailModal.value?.visible,
+  });
+  const total = ref(0);
+  function resetQuery() {
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState);
     createDateRange.value = [];
     ajaxQuery();
   }
-function onSearch() {
+  function onSearch() {
     queryForm.pageNum = 1;
     ajaxQuery();
   }
-async function ajaxQuery() {
+  let requestSeq = 0;
+  async function ajaxQuery() {
+    const seq = ++requestSeq;
     if (!useUserStore().hasPermission('support:operateLog:query')) return;
     try {
       tableLoading.value = true;
       let responseModel = await operateLogApi.queryLoginPage(queryForm);
+      if (seq !== requestSeq) return;
       for (const e of responseModel.data.list) {
         if (!e.userAgent) {
           continue;
         }
-let ua = uaparser(e.userAgent);
+        let ua = uaparser(e.userAgent);
         e.browser = ua.browser.name;
         e.os = ua.os.name;
         e.device = ua.device.vendor ? ua.device.vendor + ua.device.model : '';
       }
-const list = responseModel.data.list;
+      const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
+      if (seq !== requestSeq) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
-onMounted(ajaxQuery); // ---------------------- 详情 ----------------------
-const detailModal = ref();
-function showDetail(operateLogId) {
-    detailModal.value.show(operateLogId);
+  onMounted(ajaxQuery); // ---------------------- 详情 ----------------------
+  const detailModal = ref();
+  watch(
+    () => list.current,
+    (row) => {
+      if (!row) detailModal.value?.close();
+    }
+  );
+  function showDetail(operateLogId: string) {
+    if (useUserStore().hasPermission('support:operateLog:detail')) detailModal.value.show(operateLogId);
   }
 </script>

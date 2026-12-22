@@ -1,14 +1,6 @@
 <!--  * 菜单 表单弹窗  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-drawer
-    :body-style="{ paddingBottom: '80px' }"
-    :maskClosable="true"
-    :title="form.id ? '编辑' : '添加'"
-    :open="visible"
-    :width="600"
-    @close="onClose"
-    destroyOnClose
-  >
+  <RecordPanel :title="form.id ? '编辑' : '添加'" :open="visible" :busy="submitting" :dirty="dirty" @close="onClose">
     <a-form ref="formRef" :labelCol="{ span: 5 }" :labelWrap="true" :model="form" :rules="rules">
       <a-form-item label="菜单类型" name="menuType">
         <a-radio-group v-model:value="form.menuType" button-style="solid">
@@ -96,9 +88,9 @@
         <a-textarea v-model:value="form.remark" :maxlength="500" :rows="3" show-count placeholder="请输入备注" />
       </a-form-item>
     </a-form>
-    <div class="footer">
+    <template #footer="{ close }">
       <a-space>
-        <a-button :disabled="submitting" @click="onClose">取消</a-button>
+        <a-button :disabled="submitting" @click="close">取消</a-button>
         <a-button
           v-if="$privilege(form.id ? 'system:menu:update' : 'system:menu:add')"
           type="primary"
@@ -118,10 +110,12 @@
           提交并添加下一个
         </a-button>
       </a-space>
-    </div>
-  </a-drawer>
+    </template>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { usePanelDraft } from '/@/views/system/use-panel-draft';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message } from 'ant-design-vue';
   import _ from 'lodash';
@@ -148,6 +142,7 @@
 const contextMenuTreeSelect = ref();
 const parentMenuTreeSelect = ref(); //展开编辑窗口
   async function showDrawer(rowData) {
+    if (!canReplace(visible.value, submitting.value)) return;
     Object.assign(form, formDefault);
     if (rowData && !_.isEmpty(rowData)) {
       Object.assign(form, {
@@ -162,6 +157,7 @@ const parentMenuTreeSelect = ref(); //展开编辑窗口
         form.parentId = null;
       }
     }
+    markSaved();
     visible.value = true;
     refreshParentAndContext();
   }
@@ -203,6 +199,7 @@ const formDefault = {
     frameUrl: undefined,
   };
   let form = reactive({ ...formDefault });
+  const { dirty, markSaved, canReplace } = usePanelDraft(form);
 function continueResetForm() {
     refreshParentAndContext();
 const menuType = form.menuType;
@@ -290,6 +287,7 @@ const rules = {
       message.success(`${params.id ? '修改' : '添加'}成功`);
       if (continueFlag) {
         continueResetForm();
+        markSaved();
       } else {
         onClose();
       }
@@ -330,16 +328,3 @@ const rules = {
   } // ----------------------- 以下是暴露的方法内容 ------------------------
 defineExpose({ showDrawer });
 </script>
-<style lang="less" scoped>
-  .footer {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    border-top: 1px solid #e9e9e9;
-    padding: 10px 16px;
-    background: #fff;
-    text-align: left;
-    z-index: 1;
-  }
-</style>

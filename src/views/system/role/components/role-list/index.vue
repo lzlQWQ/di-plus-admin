@@ -1,38 +1,43 @@
 <template>
   <a-card class="role-list" title="角色列表" size="small">
-    <template #extra><a-button v-privilege="'system:role:add'" type="primary" @click="showRoleFormModal()">新建</a-button></template>
-    <a-input v-model:value="keyword" allow-clear placeholder="搜索角色名称或编码">
+    <a-space wrap>
+      <a-button v-privilege="'system:role:add'" type="primary" @click="showRoleFormModal()">新建</a-button>
+      <a-button :disabled="!list.current || loading" @click="list.open()">详情</a-button>
+      <a-button v-privilege="'system:role:update'" :disabled="!list.single || loading" @click="list.single && showRoleFormModal(list.single)"
+        >编辑</a-button
+      >
+      <a-button v-privilege="'system:role:delete'" :disabled="!list.single || loading" danger @click="list.single && deleteRole(list.single)"
+        >删除</a-button
+      >
+    </a-space>
+    <a-input v-model:value="keyword" class="role-query" allow-clear placeholder="搜索角色名称或编码">
       <template #prefix><SearchOutlined /></template>
     </a-input>
-    <a-spin :spinning="loading">
-      <div class="choices">
-        <div v-for="item in filtered" :key="item.id" class="choice" :class="{ active: selectRoleId === item.id }">
-          <button
-            type="button"
-            :aria-pressed="selectRoleId === item.id"
-            :title="item.roleName + ' ' + (item.roleCode || '')"
-            @click="select(item.id)"
-          >
-            <strong>{{ item.roleName }}</strong>
-            <small v-if="item.roleCode">{{ item.roleCode }}</small>
-          </button>
-          <a-popover v-if="user.hasPermission('system:role:delete') || user.hasPermission('system:role:update')" placement="right" trigger="click">
-            <template #content>
-              <a-button v-privilege="'system:role:update'" type="text" @click="showRoleFormModal(item)">编辑</a-button>
-              <a-button v-privilege="'system:role:delete'" danger type="text" @click="deleteRole(item)">删除</a-button>
-            </template>
-            <a-button type="text" aria-label="角色操作"><MoreOutlined /></a-button>
-          </a-popover>
-        </div>
-        <a-button v-if="failed" @click="queryAllRole">加载失败，重试</a-button>
-        <a-empty v-else-if="!loading && !filtered.length" description="没有匹配的角色" />
-      </div>
-    </a-spin>
+    <a-button v-if="failed" @click="queryAllRole">加载失败，重试</a-button>
+    <RecordTable
+      v-bind="list.table"
+      size="small"
+      :loading="loading"
+      row-key="id"
+      :columns="columns"
+      :data-source="filtered"
+      :scroll="{ y: 'max(180px, calc(100dvh - 366px))' }"
+      :pagination="false"
+      bordered
+      @rows-change="shown = $event"
+    />
+    <div class="query-table-page">
+      <span class="record-count">共 {{ shown.length }} 条，已选 {{ list.selected.length }} 条</span>
+    </div>
+    <RecordPreview :list="list" :columns="details" title="角色详情" />
   </a-card>
   <RoleFormModal ref="roleFormModal" @refresh="queryAllRole" />
 </template>
 <script setup lang="ts">
-  import { computed, onMounted, ref } from 'vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { computed, onMounted, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { roleApi } from '/@/api/system/role-api';
   import { Loading } from '/@/components/framework/loading';
@@ -74,21 +79,42 @@
   const failed = ref(false);
   const roleFormModal = ref<InstanceType<typeof RoleFormModal>>();
 
-  function select(id: Id) {
-    if (id === selectRoleId.value) return;
-    if (!props.dirty) {
-      selectRoleId.value = id;
-      return;
+  const columns = [
+    { title: '角色名称', dataIndex: 'roleName', width: 150, ellipsis: true },
+    { title: '角色编码', dataIndex: 'roleCode', width: 140, ellipsis: true },
+  ];
+  const details = [...columns, { title: '备注', dataIndex: 'remark' }];
+  const shown = shallowRef<Role[]>([]);
+  const list = useRecordList(() => shown.value, { disabled: () => loading.value, beforeLeave: confirmSwitch });
+  // 筛掉当前角色时保留右侧权限草稿，只有主动切换才触发放弃确认。
+  watch(
+    () => list.current,
+    (role) => {
+      if (role) selectRoleId.value = role.id;
     }
+  );
+  watch([shown, selectRoleId], () => {
+    list.locate(shown.value.find((role) => role.id === selectRoleId.value)?.id);
+  });
+  function confirmSwitch(role: Role) {
+    if (role.id === selectRoleId.value || !props.dirty) return true;
     const snapshot = captureSession(user.getToken);
-    Modal.confirm({
-      title: '放弃「' + roleName.value + '」的未保存更改？',
-      content: '切换角色会丢弃功能权限、数据范围和字段权限的未保存更改。',
-      okText: '放弃并切换',
-      cancelText: '留在当前角色',
-      onOk() {
-        if (isCurrentSession(snapshot, user.getToken)) selectRoleId.value = id;
-      },
+    return new Promise<boolean>((resolve) => {
+      Modal.confirm({
+        title: '放弃「' + roleName.value + '」的未保存更改？',
+        content: '切换角色会丢弃功能权限、数据范围和字段权限的未保存更改。',
+        okText: '放弃并切换',
+        cancelText: '留在当前角色',
+        onOk() {
+          resolve(isCurrentSession(snapshot, user.getToken));
+        },
+        onCancel() {
+          resolve(false);
+        },
+        afterClose() {
+          resolve(false);
+        },
+      });
     });
   }
   let roleListRequestSeq = 0;
@@ -153,51 +179,10 @@
   .role-list {
     min-width: 0;
   }
-  .choices {
-    margin-top: 10px;
-    max-height: max(280px, calc(100dvh - 260px));
-    overflow: auto;
+  .role-query {
+    margin: 10px 0;
   }
-  .choice {
-    display: flex;
-    align-items: center;
-    border-radius: 5px;
-    margin-bottom: 3px;
-  }
-  .choice:hover {
-    background: #f5f7fa;
-  }
-  .choice.active {
-    background: #eaf3ff;
-    color: #165fbd;
-  }
-  .choice > button:first-child {
-    padding: 9px 10px;
-    text-align: left;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    border: none;
-    flex: 1;
-    min-width: 0;
-  }
-  .choice strong,
-  .choice small {
-    display: block;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .choice strong {
-    font-weight: 500;
-  }
-  .choice small {
-    color: #65758c;
-    font-size: 12px;
-  }
-  @media (max-width: 800px) {
-    .choices {
-      max-height: 118px;
-    }
+  .role-list :deep(.ant-card-body) {
+    padding: 12px;
   }
 </style>

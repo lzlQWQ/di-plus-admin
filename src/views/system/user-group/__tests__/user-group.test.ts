@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ssrContextKey } from 'vue';
 import { Modal } from 'ant-design-vue';
-import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
+import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
 import UserGroupList from '../list.vue';
 import UserGroupForm from '../form.vue';
 import GroupMemberDrawer from '../components/group-member-drawer.vue';
@@ -84,10 +84,17 @@ vi.mock('@ant-design/icons-vue', () => ({
   UserAddOutlined: { render: () => null },
 }));
 
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) },
   message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
   Modal: { confirm: vi.fn() },
 }));
+
+vi.mock('/@/components/framework/record-list/record-header.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return { default: defineComponent({ inheritAttrs: false, setup: (_, { attrs }) => () => h('record-header', attrs) }) };
+});
 
 vi.mock('/@/components/framework/enum-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
@@ -140,7 +147,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
   return component;
 }
 
-ensureClientRender(EnableSwitch as Record<string, any>, '../../../../components/framework/enable-switch/index.vue');
+ensureClientRender(RecordPreview as Record<string, any>, '../../../../components/framework/record-list/record-preview.vue');
 ensureClientRender(UserGroupList as Record<string, any>, '../list.vue');
 ensureClientRender(UserGroupForm as Record<string, any>, '../form.vue');
 ensureClientRender(GroupMemberDrawer as Record<string, any>, '../components/group-member-drawer.vue');
@@ -164,6 +171,9 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
     'a-pagination',
     'a-tag',
     'a-switch',
+    'a-empty',
+    'a-descriptions',
+    'a-descriptions-item',
     'a-tooltip',
     'a-popconfirm',
     'SearchOutlined',
@@ -198,8 +208,10 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
         () =>
           h(
             'a-table',
-            { ...attrs, columns: props.columns },
-            (props.dataSource || []).flatMap((row: Record<string, unknown>) =>
+            { ...attrs, rows: props.dataSource, columns: props.columns },
+            [
+              ...(props.columns || []).map((column: any) => slots.headerCell?.({ column })),
+              ...(props.dataSource || []).flatMap((row: Record<string, unknown>) =>
               (props.columns || []).map((column: any) =>
                 h(
                   'cell',
@@ -207,7 +219,7 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
                   slots.bodyCell?.({ text: row[column.dataIndex], record: row, column }) || String(row[column.dataIndex] ?? '')
                 )
               )
-            )
+            )]
           ),
     })
   );
@@ -344,6 +356,45 @@ describe('UserTableSelectModal 按部门筛选与启用过滤', () => {
 });
 
 describe('用户分组列表、表单防连点与成员管理抽屉', () => {
+  it('表头排序与筛选均从第一页联查，重置清空表头，重新查询不携带上页勾选', async () => {
+    vi.mocked(getRequest).mockImplementation(async () => ({ data: { list: [{ ...sampleGroup }], total: 21 } }) as never);
+    const root = node('root');
+    const app = renderer.createApp(UserGroupList);
+    registerAntStubs(app);
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const table = all(root).find(item => item.type === 'a-table')!;
+    const pagination = all(root).find(item => item.type === 'a-pagination')!;
+    const header = () => all(root).find(item => item.type === 'record-header' && item.props.field === 'groupName')!;
+    pagination.props['onUpdate:current'](2);
+    await pagination.props.onChange();
+    await settle();
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/system/user-groups/page', expect.objectContaining({ pageNum: 2 }));
+    table.props.rowSelection.onChange([sampleGroup.id]);
+    await settle();
+    expect(table.props.rowSelection.selectedRowKeys).toEqual([sampleGroup.id]);
+    header().props.onSort();
+    await settle();
+    expect(table.props.rowSelection.selectedRowKeys).toEqual([]);
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/system/user-groups/page', expect.objectContaining({
+      pageNum: 1,
+      headerSort: { field: 'groupName', asc: true },
+    }));
+    header().props.onFilter('高潜');
+    await settle();
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/system/user-groups/page', expect.objectContaining({
+      pageNum: 1,
+      headerSort: { field: 'groupName', asc: true },
+      headerFilters: [{ field: 'groupName', value: '高潜' }],
+    }));
+    all(root).find(item => item.type === 'a-button' && content(item).trim() === '重置')!.props.onClick();
+    await settle();
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/system/user-groups/page', expect.objectContaining({
+      pageNum: 1, headerSort: undefined, headerFilters: undefined,
+    }));
+  });
+
   it('取消启停不提交，确认后只写入主键和目标状态并按当前条件刷新', async () => {
     vi.mocked(getRequest).mockResolvedValue({ data: { list: [{ ...sampleGroup }], total: 1 } } as never);
     const root = node('root');
@@ -352,15 +403,21 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();
-    const toggle = all(root).find((item) => item.type === 'a-switch')!;
-    expect(toggle.props.checked).toBe(true);
-    toggle.props.onChange(false);
+    const table = all(root).find(item => item.type === 'a-table')!;
+    expect(table.props.columns.map((column: any) => column.dataIndex)).not.toContain('action');
+    expect(all(root).filter(item => item.type === 'a-switch')).toHaveLength(0);
+    table.props.customRow(table.props.rows[0]).onClick({ detail: 1 });
+    await settle();
+    const toggle = all(root).find(item => item.type === 'a-button' && content(item).trim() === '禁用')!;
+    expect(toggle.props.disabled).toBe(false);
+    expect(table.props.rowSelection.selectedRowKeys).toEqual([]);
+    toggle.props.onClick();
     expect(Modal.confirm).toHaveBeenCalledOnce();
     const first = vi.mocked(Modal.confirm).mock.lastCall![0];
     expect(first.content).toContain(sampleGroup.groupName);
     first.onCancel!();
     expect(putRequest).not.toHaveBeenCalled();
-    toggle.props.onChange(false);
+    toggle.props.onClick();
     vi.mocked(Modal.confirm).mock.lastCall![0].onOk!();
     await settle();
     expect(putRequest).toHaveBeenCalledOnce();
@@ -387,9 +444,27 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     const newBtn = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '新建')!;
     expect(newBtn.props.size).toBeUndefined();
 
-    const deleteButtons = all(root).filter((item) => item.type === 'a-button' && content(item).trim() === '删除');
-    expect(deleteButtons[0].props.disabled).toBe(true);
-    expect(deleteButtons[1].props.disabled).toBeUndefined();
+    const table = all(root).find(item => item.type === 'a-table')!;
+    const remove = () => all(root).find(item => item.type === 'a-button' && content(item).trim() === '删除')!;
+    expect(remove().props.disabled).toBe(true);
+    table.props.customRow(table.props.rows[0]).onClick({ detail: 1 });
+    await settle();
+    expect(remove().props.disabled).toBe(true);
+    expect(all(root).some(item => item.type === 'record-panel')).toBe(false);
+    table.props.customRow(table.props.rows[0]).onDblclick({});
+    await settle();
+    expect(all(root).find(item => item.type === 'record-panel')?.props.title).toBe('用户分组详情');
+    expect(content(root)).toContain(sampleGroup.groupName);
+    table.props.customRow(table.props.rows[1]).onClick({ detail: 1 });
+    await settle();
+    expect(remove().props.disabled).toBe(false);
+    const preview = all(root).find(item => item.type === 'record-panel')!;
+    expect(content(preview)).toContain('空分组');
+    expect(content(preview)).not.toContain(sampleGroup.groupName);
+    table.props.rowSelection.onChange([sampleGroup.id]);
+    await settle();
+    expect(remove().props.disabled).toBe(true);
+    expect(content(preview)).toContain('空分组');
 
     vi.clearAllMocks();
     userState.allow = () => false;
@@ -477,6 +552,9 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     );
     expect(content(root)).toContain('138****0001');
 
+    const memberTable = all(root).find(item => item.type === 'a-table')!;
+    memberTable.props.customRow(memberTable.props.rows[0]).onClick({ detail: 1 });
+    await settle();
     const popconfirm = all(root).find((item) => item.type === 'a-popconfirm')!;
     await popconfirm.props.onConfirm();
     await settle();
@@ -508,13 +586,16 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     await settle();
 
     const tableCols = all(root).find((item) => item.type === 'a-table')!.props.columns as Array<{ dataIndex: string }>;
-    expect(tableCols.map((c) => c.dataIndex)).toEqual(['status', 'createTime', 'action']);
+    expect(tableCols.map((c) => c.dataIndex)).toEqual(['status', 'createTime']);
     expect(content(root)).not.toContain('保密昵称');
     expect(content(root)).not.toContain('保密姓名');
     expect(content(root)).not.toContain('139****9999');
     expect(content(root)).toContain('2026-12-20 10:00:00');
     expect(all(root).find((item) => item.type === 'enum-tag')).toBeUndefined();
 
+    const memberTable = all(root).find(item => item.type === 'a-table')!;
+    memberTable.props.customRow(memberTable.props.rows[0]).onClick({ detail: 1 });
+    await settle();
     const popconfirm = all(root).find((item) => item.type === 'a-popconfirm')!;
     expect(popconfirm.props.title).toContain(memberRow.userId);
     expect(popconfirm.props.title).not.toContain('保密姓名');

@@ -11,5 +11,4 @@ export const columns = ref([
   { title: '前端权限', dataIndex: 'webPerms', ellipsis: true },
   { title: '顺序', dataIndex: 'sort', width: 80 },
   { title: '备注', dataIndex: 'remark', width: 200 },
-  { title: '操作', dataIndex: 'operate', width: 170, align: 'center' },
 ]);

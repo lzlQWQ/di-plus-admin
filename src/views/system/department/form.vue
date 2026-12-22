@@ -5,22 +5,10 @@
   * @date 2026-12-18
 -->
 <template>
-  <a-modal
-    :title="form.id ? '编辑部门' : '新建部门'"
-    width="600px"
-    :open="visibleFlag"
-    @cancel="onClose"
-    :mask-closable="false"
-    :destroy-on-close="true"
-  >
+  <RecordPanel :title="form.id ? '编辑部门' : '新建部门'" :open="visibleFlag" :busy="submitting" :dirty="dirty" @close="onClose">
     <a-form ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }">
       <a-form-item label="上级部门" name="parentId">
-        <DepartmentTreeSelect
-          ref="departmentTreeSelectRef"
-          v-model:value="form.parentId"
-          :exclude-id="form.id"
-          placeholder="留空则为顶级部门"
-        />
+        <DepartmentTreeSelect ref="departmentTreeSelectRef" v-model:value="form.parentId" :exclude-id="form.id" placeholder="留空则为顶级部门" />
       </a-form-item>
       <a-form-item label="部门名称" name="departmentName">
         <a-input v-model:value.trim="form.departmentName" placeholder="请输入部门名称" :maxlength="50" />
@@ -33,9 +21,7 @@
             :placeholder="hasHiddenManager && !managerChanged ? '当前负责人不可见，重新选择后才会替换' : '请选择部门负责人'"
             @change="onManagerChange"
           />
-          <p v-if="hasHiddenManager && !managerChanged" class="manager-hint">
-            当前负责人姓名不可见或不在可查看范围内，未重新选择时将保留原负责人
-          </p>
+          <p v-if="hasHiddenManager && !managerChanged" class="manager-hint">当前负责人姓名不可见或不在可查看范围内，未重新选择时将保留原负责人</p>
         </template>
         <a-input v-else :value="readonlyManagerText" disabled placeholder="无" />
       </a-form-item>
@@ -47,16 +33,18 @@
       </a-form-item>
     </a-form>
 
-    <template #footer>
+    <template #footer="{ close }">
       <a-space style="display: flex; justify-content: flex-start">
-        <a-button @click="onClose">取消</a-button>
+        <a-button @click="close">取消</a-button>
         <a-button type="primary" :loading="submitting" :disabled="submitting" @click="onSubmit">保存</a-button>
       </a-space>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import { usePanelDraft } from '/@/views/system/use-panel-draft';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { computed, nextTick, reactive, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import { departmentApi, type DepartmentForm, type DepartmentVO } from '/@/api/system/department-api';
@@ -102,6 +90,7 @@
   };
 
   const form = reactive<DepartmentForm>({ ...formDefault });
+  const { dirty, markSaved, canReplace } = usePanelDraft(form);
 
   const rules = {
     departmentName: [{ required: true, message: '请输入部门名称' }],
@@ -112,6 +101,7 @@
   }
 
   function show(rowData?: DepartmentVO, parentId?: Id) {
+    if (!canReplace(visibleFlag.value, submitting.value)) return;
     Object.assign(form, formDefault);
     initialManagerId.value = null;
     initialManagerName.value = '';
@@ -129,6 +119,7 @@
     } else if (parentId && parentId !== '0') {
       form.parentId = parentId;
     }
+    markSaved();
     visibleFlag.value = true;
     void nextTick(() => {
       formRef.value?.clearValidate();

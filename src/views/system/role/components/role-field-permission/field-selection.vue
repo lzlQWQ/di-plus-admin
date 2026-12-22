@@ -9,55 +9,53 @@
     <template v-if="props.groups.length">
       <div v-for="group in props.groups" :key="group.resourceCode" class="field-group">
         <div class="field-group-title">{{ group.resourceName }}</div>
-        <div class="field-table-wrap">
-          <table class="field-table">
-            <thead>
-              <tr>
-                <th class="col-name">字段名称</th>
-                <th class="col-action">查看权限</th>
-                <th class="col-action">修改权限</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="field in group.fields" :key="`${group.resourceCode}-${field.fieldCode}`">
-                <td class="col-name">
-                  <span>{{ field.fieldName }}</span>
-                  <a-tag v-if="!field.editable" class="readonly-tag">仅查看</a-tag>
-                </td>
-                <td class="col-action">
-                  <a-checkbox
-                    :checked="getFieldState(group.resourceCode, field.fieldCode).canView"
-                    :disabled="props.readonly"
-                    :data-resource="group.resourceCode"
-                    :data-field="field.fieldCode"
-                    data-action="view"
-                    @change="onViewChange(group.resourceCode, field.fieldCode, $event)"
-                  >
-                    查看
-                  </a-checkbox>
-                </td>
-                <td class="col-action">
-                  <a-checkbox
-                    :checked="getFieldState(group.resourceCode, field.fieldCode).canEdit"
-                    :disabled="props.readonly || !field.editable"
-                    :data-resource="group.resourceCode"
-                    :data-field="field.fieldCode"
-                    data-action="edit"
-                    @change="onEditChange(group.resourceCode, field.fieldCode, $event)"
-                  >
-                    修改
-                  </a-checkbox>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <RecordTable
+          :data-source="group.fields"
+          :columns="columns"
+          :pagination="false"
+          size="small"
+          row-key="fieldCode"
+          bordered
+          :local-value="(field, key) => fieldValue(group.resourceCode, field, key)"
+        >
+          <template #bodyCell="{ column, record: field }">
+            <template v-if="column.dataIndex === 'fieldName'">
+              <span>{{ field.fieldName }}</span>
+              <a-tag v-if="!field.editable" class="readonly-tag">仅查看</a-tag>
+            </template>
+            <template v-else-if="column.dataIndex === 'canView'">
+              <a-checkbox
+                :checked="getFieldState(group.resourceCode, field.fieldCode).canView"
+                :disabled="props.readonly"
+                :data-resource="group.resourceCode"
+                :data-field="field.fieldCode"
+                data-action="view"
+                @change="onViewChange(group.resourceCode, field.fieldCode, $event)"
+              >
+                查看
+              </a-checkbox>
+            </template>
+            <template v-else-if="column.dataIndex === 'canEdit'">
+              <a-checkbox
+                :checked="getFieldState(group.resourceCode, field.fieldCode).canEdit"
+                :disabled="props.readonly || !field.editable"
+                :data-resource="group.resourceCode"
+                :data-field="field.fieldCode"
+                data-action="edit"
+                @change="onEditChange(group.resourceCode, field.fieldCode, $event)"
+              >
+                修改
+              </a-checkbox>
+            </template>
+          </template>
+        </RecordTable>
       </div>
     </template>
     <a-empty v-else description="暂无可配置的字段权限" />
   </div>
 </template>
 <script setup lang="ts">
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, ref, watch } from 'vue';
   import type {
     FieldActionState,
@@ -84,6 +82,19 @@
   const emit = defineEmits<{
     'update:modelValue': [value: FieldPermission[]];
   }>();
+
+  const columns = [
+    { title: '字段名称', dataIndex: 'fieldName', width: 190 },
+    { title: '查看权限', dataIndex: 'canView', width: 136 },
+    { title: '修改权限', dataIndex: 'canEdit', width: 136 },
+  ];
+
+  function fieldValue(resourceCode: string, field: FieldPermissionCatalogItem, key: string) {
+    const state = getFieldState(resourceCode, field.fieldCode);
+    if (key === 'canView') return state.canView;
+    if (key === 'canEdit') return state.canEdit;
+    return field.fieldName;
+  }
 
   const localValue = ref<FieldPermission[]>(props.modelValue);
 
@@ -186,27 +197,6 @@
   .field-group-title {
     font-weight: 600;
     margin-bottom: 8px;
-  }
-  .field-table-wrap {
-    overflow-x: auto;
-  }
-  .field-table {
-    width: 100%;
-    border-collapse: collapse;
-    th,
-    td {
-      border: 1px solid #f0f0f0;
-      padding: 8px 12px;
-      text-align: left;
-    }
-    th {
-      background-color: #fafafa;
-      font-weight: 600;
-    }
-    .col-action {
-      width: 120px;
-      white-space: nowrap;
-    }
   }
   .readonly-tag {
     margin-left: 8px;

@@ -14,7 +14,30 @@
     <div class="table-btn-block">
       <div class="table-operate-block">
         <a-button :loading="memberSubmitting" v-privilege="'system:role:user:add'" type="primary" @click="addRoleUser">添加员工</a-button>
-        <a-button :loading="memberSubmitting" v-privilege="'system:role:user:batch:delete'" danger :disabled="!hasSelected || tableLoading" @click="batchDelete"
+        <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+        <a-button
+          v-if="userStore.hasPermission('system:user:disabled') && canViewField('disabledFlag')"
+          v-privilege="'system:user:disabled'"
+          :disabled="!list.single || !canChangeStatus(list.single) || tableLoading || statusSavingIds.has(list.single.id)"
+          :loading="!!list.single && statusSavingIds.has(list.single.id)"
+          @click="list.single && confirmStatus(list.single)"
+        >
+          {{ list.single?.disabledFlag ? '启用' : '禁用' }}
+        </a-button>
+        <a-button
+          v-if="userStore.hasPermission('system:role:user:delete')"
+          v-privilege="'system:role:user:delete'"
+          danger
+          :disabled="!list.single || tableLoading || memberSubmitting"
+          @click="list.single && deleteUserRole(list.single.id)"
+          >移除</a-button
+        >
+        <a-button
+          :loading="memberSubmitting"
+          v-privilege="'system:role:user:batch:delete'"
+          danger
+          :disabled="!hasSelected || tableLoading"
+          @click="batchDelete"
           >批量移除</a-button
         >
       </div>
@@ -23,30 +46,24 @@
         <TableOperator :key="columnKey" :model-value="columns" @update:model-value="handleColumnsChange" :refresh="queryRoleUser" :table-id="null" />
       </div>
     </div>
-    <a-table
+    <RecordTable
+      v-bind="list.table"
+      :query="queryForm"
+      @query-change="onSearch"
       :loading="tableLoading"
       :data-source="tableData"
       :columns="columns"
       :pagination="false"
       :scroll="{ x: 790, y: 400 }"
       row-key="id"
-      :row-selection="
-        userStore.hasPermission('system:role:user:batch:delete') ? { selectedRowKeys: selectedRowKeyList, onChange: onSelectChange } : undefined
-      "
       size="small"
       bordered
     >
       <template #bodyCell="{ text, record, column }">
         <template v-if="column.dataIndex === 'disabledFlag'">
-          <EnableSwitch
-            v-if="typeof record.disabledFlag === 'boolean'"
-            :value="record.disabledFlag ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value"
-            :disabled="!canChangeStatus(record)"
-            :loading="statusSavingIds.has(record.id)"
-            :aria-label="`${getVisibleUserLabel(record)}账号启用状态`"
-            :confirm-message="`确定${record.disabledFlag ? '启用' : '禁用'}员工「${getVisibleUserLabel(record)}」的账号吗？此操作影响整个账号，不限于当前角色。`"
-            @change="changeStatus(record)"
-          />
+          <a-tag v-if="typeof record.disabledFlag === 'boolean'" :color="record.disabledFlag ? 'error' : 'processing'">{{
+            record.disabledFlag ? '禁用' : '启用'
+          }}</a-tag>
           <span v-else>-</span>
         </template>
         <template v-else-if="column.dataIndex === 'gender'">
@@ -55,18 +72,18 @@
         <template v-else-if="column.dataIndex === 'departmentName'">
           <span>{{ text || '-' }}</span>
         </template>
-        <template v-else-if="column.dataIndex === 'operate'">
-          <a
-            v-if="userStore.hasPermission('system:role:user:delete')"
-            v-privilege="'system:role:user:delete'"
-            @click="deleteUserRole(record.id)"
-          >
-            移除
-          </a>
-        </template>
       </template>
-    </a-table>
+    </RecordTable>
+    <RecordPreview :list="list" :columns="columns" title="角色成员详情"
+      ><template #value="{ column, value }">
+        <span v-if="column.dataIndex === 'disabledFlag'">{{ typeof value === 'boolean' ? (value ? '禁用' : '启用') : '—' }}</span>
+        <span v-else-if="column.dataIndex === 'gender'">{{ getGenderDesc(typeof value === 'number' ? value : undefined) }}</span>
+        <span v-else-if="column.dataIndex === 'roleNameList'">{{ Array.isArray(value) ? value.join('，') : '—' }}</span>
+        <span v-else>{{ typeof value === 'boolean' ? (value ? '是' : '否') : value ?? '—' }}</span>
+      </template></RecordPreview
+    >
     <div class="query-table-page">
+      <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         show-size-changer
         show-quick-jumper
@@ -84,14 +101,16 @@
   </div>
 </template>
 <script setup lang="ts">
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { message, Modal } from 'ant-design-vue';
   import { computed, inject, onMounted, reactive, ref, watch, type Ref } from 'vue';
   import { roleApi } from '/@/api/system/role-api';
   import { userApi } from '/@/api/system/user-api';
-  import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import { Loading } from '/@/components/framework/loading';
   import UserTableSelectModal from '/@/components/system/user-table-select-modal/index.vue';
-  import { ENABLE_STATUS_ENUM, GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -123,7 +142,6 @@
     { title: '登录账号', dataIndex: 'username', fieldCode: 'username' },
     { title: '所属部门', dataIndex: 'departmentName', ellipsis: true, fieldCode: 'departmentId' },
     { title: '账号状态', dataIndex: 'disabledFlag', width: 96, fieldCode: 'disabledFlag' },
-    { title: '操作', dataIndex: 'operate', width: 60 },
   ];
 
   const userStore = useUserStore();
@@ -146,7 +164,6 @@
   const visibleColumns = computed(() =>
     BASE_COLUMNS.filter((column) => {
       if (column.fieldCode) return canViewField(column.fieldCode);
-      if (column.dataIndex === 'operate') return userStore.hasPermission('system:role:user:delete');
       return true;
     }).map(({ fieldCode: _fieldCode, ...column }) => ({ ...column }))
   );
@@ -168,15 +185,16 @@
   const queryForm = reactive({ ...defaultQueryForm });
   const total = ref(0);
   const tableData = ref<RoleUserRow[]>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
   const tableLoading = ref(false);
   const statusSavingIds = ref(new Set<Id>());
   const memberSubmitting = ref(false);
-  const selectedRowKeyList = ref<Id[]>([]);
   let querySeq = 0;
 
   watch(
     () => selectRoleId.value,
     () => {
+      selectUserModal.value?.closeModal();
       tableData.value = [];
       total.value = 0;
       resetQueryRoleUser();
@@ -185,7 +203,9 @@
   watch(
     () => `${userStore.getToken}|${columns.value.map((col) => col.dataIndex).join(',')}`,
     () => {
-      selectedRowKeyList.value = [];
+      list.clear();
+      list.closePreview();
+      Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined });
     }
   );
   onMounted(queryRoleUser);
@@ -193,10 +213,26 @@
   function canChangeStatus(record: RoleUserRow) {
     return (
       userStore.hasPermission('system:user:disabled') &&
+      canViewField('disabledFlag') &&
       canEditField('disabledFlag') &&
       typeof record.disabledFlag === 'boolean' &&
       record.administratorFlag !== true
     );
+  }
+
+  function confirmStatus(record: RoleUserRow) {
+    if (!canChangeStatus(record) || statusSavingIds.value.has(record.id)) return;
+    const snapshot = captureSession(userStore.getToken);
+    const action = record.disabledFlag ? '启用' : '禁用';
+    Modal.confirm({
+      title: action + '账号',
+      content: '确定' + action + '员工「' + getVisibleUserLabel(record) + '」的账号吗？此操作影响整个账号，不限于当前角色。',
+      okText: action,
+      cancelText: '取消',
+      onOk: () => {
+        if (isCurrentSession(snapshot, userStore.getToken) && tableData.value.includes(record)) return changeStatus(record);
+      },
+    });
   }
 
   async function changeStatus(record: RoleUserRow) {
@@ -233,6 +269,7 @@
   }
 
   function resetQueryRoleUser() {
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined });
     queryForm.pageNum = 1;
     queryForm.keywords = '';
     void queryRoleUser();
@@ -244,7 +281,7 @@
   }
 
   async function queryRoleUser() {
-    selectedRowKeyList.value = [];
+    list.clear();
     const roleId = selectRoleId.value;
     if (!roleId) {
       tableData.value = [];
@@ -262,6 +299,8 @@
       total.value = res.data?.total || 0;
     } catch (e) {
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(e);
     } finally {
       if (seq === querySeq) {
@@ -387,10 +426,7 @@
     });
   }
 
-  const hasSelected = computed(() => selectedRowKeyList.value.length > 0);
-  function onSelectChange(selectedRowKeys: Id[]) {
-    selectedRowKeyList.value = selectedRowKeys;
-  }
+  const hasSelected = computed(() => list.selected.length > 0);
 
   function batchDelete() {
     const roleId = selectRoleId.value;
@@ -400,7 +436,7 @@
       return;
     }
     const snapshot = captureSession(userStore.getToken);
-    const targetIds = [...selectedRowKeyList.value];
+    const targetIds = list.selected.map(row => row.id);
     Modal.confirm({
       title: '提示',
       content: '确定移除这些角色成员吗？',
@@ -421,7 +457,7 @@
           await roleApi.batchRemoveUsers({ userIdList: targetIds, roleId });
           if (!isCurrentSession(snapshot, userStore.getToken)) return;
           message.success('移除成功');
-          selectedRowKeyList.value = [];
+          list.clear();
           await queryRoleUser();
         } catch (error) {
           if (!isCurrentSession(snapshot, userStore.getToken)) return;
@@ -431,7 +467,7 @@
               summary: '所选角色成员已移除，但部分账号权限缓存刷新未完成',
               mode: 'saved',
             });
-            selectedRowKeyList.value = [];
+            list.clear();
             await queryRoleUser();
           } else if (failure.code === 30038) {
             errorReporter.captureError(error);

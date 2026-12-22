@@ -6,12 +6,7 @@
       </a-form-item>
 
       <a-form-item label="消息渠道" class="query-form-item">
-        <EnumSelect
-          style="width: 150px"
-          v-model:value="queryForm.messageChannel"
-          placeholder="消息渠道"
-          enum-name="BUSINESS_MESSAGE_CHANNEL_ENUM"
-        />
+        <EnumSelect style="width: 150px" v-model:value="queryForm.messageChannel" placeholder="消息渠道" enum-name="BUSINESS_MESSAGE_CHANNEL_ENUM" />
       </a-form-item>
 
       <a-form-item label="消息时间" class="query-form-item">
@@ -47,7 +42,23 @@
     </a-row>
   </a-form>
 
-  <a-table size="small" :dataSource="tableData" :columns="columns" :rowKey="$idRowKey" :pagination="false" bordered>
+  <div class="table-btn-block">
+    <div class="table-operate-block">
+      <a-button v-privilege="'support:message:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+    </div>
+  </div>
+  <RecordTable
+    :loading="tableLoading"
+    v-bind="list.table"
+    :query="queryForm"
+    @query-change="quickQuery"
+    size="small"
+    :dataSource="tableData"
+    :columns="columns"
+    :rowKey="$idRowKey"
+    :pagination="false"
+    bordered
+  >
     <template #bodyCell="{ text, record, column }">
       <template v-if="column.dataIndex === 'messageChannel'">
         <span>{{ $enumPlugin.getDescByValue('BUSINESS_MESSAGE_CHANNEL_ENUM', text) }}</span>
@@ -58,20 +69,15 @@
         <span v-show="!record.readFlag" style="color: red">未读</span>
       </template>
       <template v-if="column.dataIndex === 'title'">
-        <span v-show="record.readFlag">
-          <a @click="toDetail(record)" style="color: #8c8c8c"
-            >【{{ $enumPlugin.getDescByValue('BUSINESS_MESSAGE_CHANNEL_ENUM', record.messageChannel) }}】{{ text }}</a
-          >
-        </span>
-        <span v-show="!record.readFlag">
-          <a @click="toDetail(record)">【{{ $enumPlugin.getDescByValue('BUSINESS_MESSAGE_CHANNEL_ENUM', record.messageChannel) }}】{{ text }} </a>
-        </span>
+        <span :class="{ 'read-message': record.readFlag }">{{ text }}</span>
       </template>
     </template>
-  </a-table>
+  </RecordTable>
 
   <div class="query-table-page">
-    <a-pagination v-if="$privilege('support:message:query')"
+    <span class="record-count">已选 {{ list.selected.length }} 条</span>
+    <a-pagination
+      v-if="useUserStore().hasPermission('support:message:query')"
       showSizeChanger
       showQuickJumper
       show-less-items
@@ -85,11 +91,13 @@
     />
   </div>
 
-  <MessageDetail ref="messageDetailRef" @refresh="ajaxQuery" />
+  <MessageDetail ref="messageDetailRef" :navigation="list.navigation" @refresh="handleRead" @close="refreshReadStatus" />
 </template>
 <script setup lang="ts">
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref, onMounted } from 'vue';
+  import { reactive, ref, onMounted, watch } from 'vue';
   import { messageApi } from '/@/api/support/message-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -130,7 +138,12 @@
   };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
-  const tableData = ref([]);
+  const tableData = ref<Array<{ id: string }>>([]);
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    open: (row) => toDetail(row),
+    isOpen: () => !!messageDetailRef.value?.visible,
+  });
   const total = ref(0);
 
   // 日期选择
@@ -142,7 +155,7 @@
   }
   function resetQuery() {
     searchDate.value = [];
-    Object.assign(queryForm, queryFormState);
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState);
     ajaxQuery();
   }
   function quickQuery() {
@@ -152,25 +165,55 @@
 
   // 查询
 
+  let requestSeq = 0;
   async function ajaxQuery() {
+    const seq = ++requestSeq;
     if (!useUserStore().hasPermission('support:message:query')) return;
     try {
       tableLoading.value = true;
       let responseModel = await messageApi.queryPage(queryForm);
+      if (seq !== requestSeq) return;
       const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
+      if (seq !== requestSeq) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   }
 
   // -------------------- 详情 -----------------------------------
   const messageDetailRef = ref();
+  let readPending = false;
+  watch(
+    () => list.current,
+    (row) => {
+      if (!row) {
+        messageDetailRef.value?.close();
+        readPending = false;
+      }
+    }
+  );
+  function handleRead() {
+    if (messageDetailRef.value?.visible) readPending = true;
+    else void ajaxQuery();
+  }
+  function refreshReadStatus() {
+    if (readPending) void ajaxQuery();
+    readPending = false;
+  }
   function toDetail(message: any) {
-    messageDetailRef.value.show(message);
+    if (useUserStore().hasPermission('support:message:query')) messageDetailRef.value.show(message);
   }
   onMounted(ajaxQuery);
 </script>
+
+<style scoped>
+  .read-message {
+    opacity: 0.7;
+  }
+</style>

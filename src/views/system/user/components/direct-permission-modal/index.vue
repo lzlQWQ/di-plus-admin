@@ -5,14 +5,10 @@
   * @date 2026-12-21
 -->
 <template>
-  <a-modal
-    :open="visible"
-    title="个人授权"
-    width="80%"
-    :mask-closable="false"
-    :destroy-on-close="true"
-    @cancel="closeModal"
-  >
+  <RecordPanel title="个人授权" :open="visible" :busy="saving" :dirty="hasChanges" @close="closeModal">
+    <template #extra
+      ><span>用户 ID {{ targetUserId }}</span></template
+    >
     <div class="direct-permission-body">
       <div class="direct-toolbar">
         <a-alert
@@ -24,13 +20,7 @@
         <a-button :loading="loading" :disabled="saving || !targetUserId" @click="reloadDirectPermissions">刷新</a-button>
       </div>
 
-      <a-alert
-        v-if="loadFailed"
-        type="error"
-        show-icon
-        message="个人授权加载失败，请刷新后重试"
-        class="direct-status-alert"
-      />
+      <a-alert v-if="loadFailed" type="error" show-icon message="个人授权加载失败，请刷新后重试" class="direct-status-alert" />
       <a-alert
         v-else-if="conflictBlocked"
         type="warning"
@@ -92,11 +82,7 @@
                   />
                 </a-tab-pane>
                 <a-tab-pane key="field" tab="字段权限">
-                  <FieldSelection
-                    :groups="fieldGroups"
-                    :model-value="effectivePermissions.fieldPermissions"
-                    :readonly="true"
-                  />
+                  <FieldSelection :groups="fieldGroups" :model-value="effectivePermissions.fieldPermissions" :readonly="true" />
                 </a-tab-pane>
               </a-tabs>
             </section>
@@ -105,10 +91,10 @@
       </a-spin>
     </div>
 
-    <template #footer>
+    <template #footer="{ close }">
       <div class="modal-footer-left">
         <a-space>
-          <a-button :disabled="saving" @click="closeModal">取消</a-button>
+          <a-button :disabled="saving" @click="close">取消</a-button>
           <a-button
             type="primary"
             :loading="saving"
@@ -120,9 +106,10 @@
         </a-space>
       </div>
     </template>
-  </a-modal>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
   import { computed, ref } from 'vue';
   import { permissionApi } from '/@/api/system/permission-api';
@@ -294,6 +281,11 @@
 
   async function showModal(userId: Id): Promise<void> {
     if (!userStore.hasPermission('system:user:permission:update') || !userId) return;
+    if (saving.value) return;
+    if (visible.value && hasChanges.value) {
+      message.warning('请先保存或关闭当前授权窗口');
+      return;
+    }
     const switchedTarget = targetUserId.value !== userId;
     targetUserId.value = userId;
     activeTab.value = 'menu';

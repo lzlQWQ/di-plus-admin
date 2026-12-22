@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { message } from 'ant-design-vue';
+import PermissionTableStub from '/@/views/system/__tests__/permission-table-stub';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
@@ -83,7 +84,9 @@ vi.mock('/@/lib/axios', () => ({
 }));
 vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
+vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/components/system/department-tree-select/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -249,6 +252,7 @@ function mountModal() {
   ]) {
     app.component(name, container(name));
   }
+  app.component('a-table', PermissionTableStub);
   app.mount(root);
   cleanups.push(() => app.unmount());
   return {
@@ -284,6 +288,7 @@ describe('用户管理父页与个人授权弹窗', () => {
     ]) {
       app.component(name, container(name));
     }
+    app.component('a-table', PermissionTableStub);
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();
@@ -294,9 +299,12 @@ describe('用户管理父页与个人授权弹窗', () => {
     expect(roleApi.queryScopes).not.toHaveBeenCalled();
     expect(departmentApi.queryTree).not.toHaveBeenCalled();
 
-    const modalNode = all(root).find((item) => item.type === 'a-modal')!;
+    const modalNode = all(root).find((item) => item.type === 'record-panel')!;
     expect(modalNode.props.open).toBe(true);
-    expect(modalNode.props.width).toBe('80%');
+    expect(modalNode.props.title).toBe('个人授权');
+    expect(modalNode.props.width).toBeUndefined();
+    expect(modalNode.props.dirty).toBe(false);
+    expect(modalNode.props.busy).toBe(false);
 
     // 底部按钮左对齐，取消在前、保存在后
     const footer = all(root).find((item) => item.props.class === 'modal-footer-left')!;
@@ -517,6 +525,13 @@ describe('用户管理父页与个人授权弹窗', () => {
       expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
     );
 
+    // 断网后未保存的授权不应被重复打开覆盖。
+    const oldCount = permApiMocks.queryDirect.mock.calls.length;
+    await view.modalRef.value!.showModal('u-3');
+    expect(permApiMocks.queryDirect).toHaveBeenCalledTimes(oldCount);
+    expect(message.warning).toHaveBeenCalledWith('请先保存或关闭当前授权窗口');
+    view.modalRef.value!.closeModal();
+    await settle();
     // 加载失败：阻止提交
     permApiMocks.queryDirect.mockRejectedValueOnce(new Error('query failed'));
     await view.modalRef.value!.showModal('u-3');

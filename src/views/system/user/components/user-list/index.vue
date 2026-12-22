@@ -42,10 +42,52 @@
           <a-button v-if="userStore.hasPermission('system:user:add')" v-privilege="'system:user:add'" type="primary" @click="showCreateDrawer">
             添加成员
           </a-button>
-          <a-button v-if="canBatchUpdateDepartment" v-privilege="'system:user:updateDepartment'" @click="updateUserDepartment">
+          <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+          <a-button
+            v-if="userStore.hasPermission('system:user:disabled') && canViewField('disabledFlag')"
+            v-privilege="'system:user:disabled'"
+            :disabled="!list.single || !canChangeStatus(list.single) || tableLoading || statusSavingIds.has(list.single.id)"
+            :loading="!!list.single && statusSavingIds.has(list.single.id)"
+            @click="list.single && confirmStatus(list.single)"
+          >
+            {{ list.single?.disabledFlag ? '启用' : '禁用' }}
+          </a-button>
+          <a-button
+            v-if="userStore.hasPermission('system:user:update')"
+            v-privilege="'system:user:update'"
+            :disabled="!list.single || tableLoading"
+            @click="list.single && showDrawer(list.single)"
+            >编辑</a-button
+          >
+          <a-button
+            v-if="userStore.hasPermission('system:user:permission:update')"
+            v-privilege="'system:user:permission:update'"
+            :disabled="!list.single || tableLoading"
+            @click="list.single && openDirectPermissions(list.single.id)"
+            >个人授权</a-button
+          >
+          <a-button
+            v-if="userStore.hasPermission('system:user:password:reset')"
+            v-privilege="'system:user:password:reset'"
+            :disabled="!list.single || tableLoading || resettingIds.has(list.single.id)"
+            @click="list.single && resetPassword(list.single.id, list.single.username)"
+            >重置密码</a-button
+          >
+          <a-button
+            v-if="canBatchUpdateDepartment"
+            v-privilege="'system:user:updateDepartment'"
+            :disabled="!hasSelected || tableLoading"
+            @click="updateUserDepartment"
+          >
             调整部门
           </a-button>
-          <a-button v-if="userStore.hasPermission('system:user:delete')" v-privilege="'system:user:delete'" @click="batchDelete">
+          <a-button
+            v-if="userStore.hasPermission('system:user:delete')"
+            v-privilege="'system:user:delete'"
+            :disabled="!hasSelected || tableLoading || deleting"
+            danger
+            @click="batchDelete"
+          >
             批量删除
           </a-button>
         </div>
@@ -61,8 +103,10 @@
         </div>
       </div>
       <a-alert v-if="errorMessage" :message="errorMessage" type="error" show-icon />
-      <a-table
-        :row-selection="{ selectedRowKeys: selectedRowKeys, onChange: onSelectChange }"
+      <RecordTable
+        v-bind="list.table"
+        :query="params"
+        @query-change="onSearch"
         size="small"
         :columns="columns"
         :data-source="tableData"
@@ -78,55 +122,27 @@
             <a-tag v-if="text === true" color="error">超管</a-tag>
           </template>
           <template v-else-if="column.dataIndex === 'disabledFlag'">
-            <EnableSwitch
-              v-if="typeof record.disabledFlag === 'boolean'"
-              :value="record.disabledFlag ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value"
-              :disabled="!canChangeStatus(record)"
-              :loading="statusSavingIds.has(record.id)"
-              :aria-label="`${getVisibleUserLabel(record)}账号启用状态`"
-              :confirm-message="`确定${record.disabledFlag ? '启用' : '禁用'}员工「${getVisibleUserLabel(record)}」的账号吗？`"
-              @change="changeStatus(record)"
-            />
+            <a-tag v-if="typeof record.disabledFlag === 'boolean'" :color="record.disabledFlag ? 'error' : 'processing'">{{
+              record.disabledFlag ? '禁用' : '启用'
+            }}</a-tag>
             <span v-else>-</span>
           </template>
           <template v-else-if="column.dataIndex === 'gender'">
             <span>{{ getGenderDesc(text) }}</span>
           </template>
           <template v-else-if="column.dataIndex === 'roleNameList'">{{ (text || []).join('，') }}</template>
-          <template v-else-if="column.dataIndex === 'operate'">
-            <div class="table-operate">
-              <a-button
-                v-if="userStore.hasPermission('system:user:update')"
-                v-privilege="'system:user:update'"
-                type="link"
-                size="small"
-                @click="showDrawer(record)"
-              >
-                编辑
-              </a-button>
-              <a-button
-                v-if="userStore.hasPermission('system:user:permission:update')"
-                v-privilege="'system:user:permission:update'"
-                type="link"
-                size="small"
-                @click="openDirectPermissions(record.id)"
-              >
-                个人授权
-              </a-button>
-              <a-button
-                v-if="userStore.hasPermission('system:user:password:reset')"
-                v-privilege="'system:user:password:reset'"
-                type="link"
-                size="small"
-                @click="resetPassword(record.id, record.username)"
-              >
-                重置密码
-              </a-button>
-            </div>
-          </template>
         </template>
-      </a-table>
+      </RecordTable>
+      <RecordPreview :list="list" :columns="columns" title="用户详情"
+        ><template #value="{ column, value }">
+          <span v-if="column.dataIndex === 'disabledFlag'">{{ typeof value === 'boolean' ? (value ? '禁用' : '启用') : '—' }}</span>
+          <span v-else-if="column.dataIndex === 'gender'">{{ getGenderDesc(typeof value === 'number' ? value : undefined) }}</span>
+          <span v-else-if="column.dataIndex === 'roleNameList'">{{ Array.isArray(value) ? value.join('，') : '—' }}</span>
+          <span v-else>{{ typeof value === 'boolean' ? (value ? '是' : '否') : value ?? '—' }}</span>
+        </template></RecordPreview
+      >
       <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           v-if="userStore.hasPermission('system:user:query')"
           show-size-changer
@@ -149,20 +165,22 @@
 </template>
 
 <script setup lang="ts">
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { ExclamationCircleOutlined } from '@ant-design/icons-vue';
   import { message, Modal } from 'ant-design-vue';
   import { computed, createVNode, onMounted, reactive, ref, watch } from 'vue';
   import { userApi, type UserQueryDTO, type UserVO } from '/@/api/system/user-api';
-  import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import { Loading } from '/@/components/framework/loading';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
-  import { ENABLE_STATUS_ENUM, GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { toIdList, type Id } from '/@/types/id';
+  import type { Id } from '/@/types/id';
   import UserDepartmentFormModal from '/@/views/system/user/components/user-department-form-modal/index.vue';
   import UserFormModal from '/@/views/system/user/components/user-form-modal/index.vue';
   import UserPasswordDialog from '/@/views/system/user/components/user-password-dialog/index.vue';
@@ -196,7 +214,6 @@
     { title: '状态', dataIndex: 'disabledFlag', width: 96, fieldCode: 'disabledFlag' },
     { title: '职务', dataIndex: 'positionName', width: 110, ellipsis: true, fieldCode: 'positionId' },
     { title: '角色', dataIndex: 'roleNameList', width: 140, ellipsis: true, fieldCode: 'roleIdList' },
-    { title: '操作', dataIndex: 'operate', width: 210 },
   ];
 
   const emit = defineEmits<{
@@ -213,18 +230,9 @@
     return Boolean(userStore.permissionsReady) && userStore.canEditField(SYSTEM_USER_RESOURCE, fieldCode);
   }
 
-  function hasRowOperationPermission(): boolean {
-    return (
-      userStore.hasPermission('system:user:update') ||
-      userStore.hasPermission('system:user:permission:update') ||
-      userStore.hasPermission('system:user:password:reset')
-    );
-  }
-
   function buildVisibleBaseColumns(): UserTableColumn[] {
     return BASE_COLUMNS.filter((column) => {
       if (column.fieldCode) return canViewField(column.fieldCode);
-      if (column.dataIndex === 'operate') return hasRowOperationPermission();
       return true;
     }).map(({ fieldCode: _fieldCode, ...column }) => ({ ...column }));
   }
@@ -262,11 +270,10 @@
   });
 
   const tableData = ref<UserVO[]>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
   const total = ref(0);
   const tableLoading = ref(false);
   const errorMessage = ref('');
-  const selectedRowKeys = ref<Id[]>([]);
-  const selectedRows = ref<UserVO[]>([]);
   const statusSavingIds = ref(new Set<Id>());
   const deleting = ref(false);
   const resettingIds = ref(new Set<Id>());
@@ -275,8 +282,9 @@
   watch(visibleColumnSignature, () => {
     columns.value = buildVisibleBaseColumns();
     tableOperatorKey.value += 1;
-    selectedRowKeys.value = [];
-    selectedRows.value = [];
+    list.clear();
+    list.closePreview();
+    Object.assign(params, { headerFilters: undefined, headerSort: undefined });
     userFormModal.value?.onClose?.();
     userDepartmentFormModal.value?.closeModal?.();
     userPasswordDialog.value?.closeModal?.();
@@ -294,6 +302,7 @@
   }
 
   function reset() {
+    Object.assign(params, { headerFilters: undefined, headerSort: undefined });
     params.pageNum = 1;
     params.keyword = undefined;
     params.departmentId = undefined;
@@ -306,6 +315,7 @@
     const seq = ++querySeq;
     const snapshot = captureSession(userStore.getToken);
     tableLoading.value = true;
+    list.clear();
     errorMessage.value = '';
     try {
       const res = await userApi.queryPage(params);
@@ -314,6 +324,8 @@
       total.value = res.data?.total || 0;
     } catch (error) {
       if (seq !== querySeq || !isCurrentSession(snapshot, userStore.getToken)) return;
+      tableData.value = [];
+      total.value = 0;
       errorMessage.value = error instanceof Error ? error.message : '加载失败';
       errorReporter.captureError(error);
     } finally {
@@ -332,19 +344,31 @@
     void queryUser();
   });
 
-  const hasSelected = computed(() => selectedRowKeys.value.length > 0);
-  function onSelectChange(keyArray: (string | number)[], selectRows: UserVO[]) {
-    selectedRowKeys.value = toIdList(keyArray);
-    selectedRows.value = selectRows;
-  }
+  const hasSelected = computed(() => list.selected.length > 0);
 
   function canChangeStatus(record: UserVO) {
     return (
       userStore.hasPermission('system:user:disabled') &&
+      canViewField('disabledFlag') &&
       canEditField('disabledFlag') &&
       typeof record.disabledFlag === 'boolean' &&
       record.administratorFlag !== true
     );
+  }
+
+  function confirmStatus(record: UserVO) {
+    if (!canChangeStatus(record) || statusSavingIds.value.has(record.id)) return;
+    const snapshot = captureSession(userStore.getToken);
+    const action = record.disabledFlag ? '启用' : '禁用';
+    Modal.confirm({
+      title: action + '账号',
+      content: '确定' + action + '员工「' + getVisibleUserLabel(record) + '」的账号吗？',
+      okText: action,
+      cancelText: '取消',
+      onOk: () => {
+        if (isCurrentSession(snapshot, userStore.getToken) && tableData.value.includes(record)) return changeStatus(record);
+      },
+    });
   }
 
   async function changeStatus(record: UserVO) {
@@ -387,8 +411,8 @@
       return;
     }
     const snapshot = captureSession(userStore.getToken);
-    const labelArray = selectedRows.value.map((row) => getVisibleUserLabel(row));
-    const userIdArray = [...selectedRowKeys.value];
+    const labelArray = list.selected.map((row) => getVisibleUserLabel(row));
+    const userIdArray = list.selected.map(row => row.id);
     Modal.confirm({
       title: '确定要删除如下员工吗?',
       icon: createVNode(ExclamationCircleOutlined),
@@ -405,8 +429,7 @@
           await userApi.batchDelete(userIdArray);
           if (!isCurrentSession(snapshot, userStore.getToken)) return;
           message.success('删除成功');
-          selectedRowKeys.value = [];
-          selectedRows.value = [];
+          list.clear();
           await queryUser();
         } catch (error) {
           if (!isCurrentSession(snapshot, userStore.getToken)) return;
@@ -416,8 +439,7 @@
               summary: '所选员工已删除，但部分会话注销或缓存清理未完成',
               mode: 'saved',
             });
-            selectedRowKeys.value = [];
-            selectedRows.value = [];
+            list.clear();
             await queryUser();
           } else if (failure.code === 30038) {
             errorReporter.captureError(error);
@@ -445,7 +467,7 @@
       message.warning('请选择要调整部门的员工');
       return;
     }
-    userDepartmentFormModal.value?.showModal([...selectedRowKeys.value]);
+    userDepartmentFormModal.value?.showModal(list.selected.map(row => row.id));
   }
 
   function showCreateDrawer() {
@@ -474,7 +496,7 @@
     Modal.confirm({
       title: '提醒',
       icon: createVNode(ExclamationCircleOutlined),
-      content: '确定要重置密码吗?',
+      content: '确定要重置「' + (canViewField('username') && name ? name : id) + '」的密码吗？',
       okText: '确定',
       okType: 'danger',
       async onOk() {

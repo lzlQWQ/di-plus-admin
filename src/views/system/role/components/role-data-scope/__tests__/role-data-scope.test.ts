@@ -5,6 +5,7 @@
  * @date 2026-12-21
  */
 import { message } from 'ant-design-vue';
+import PermissionTableStub from '/@/views/system/__tests__/permission-table-stub';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import type { DataScopeDefinitionVO } from '/@/api/system/permission-model';
@@ -63,7 +64,7 @@ vi.mock('/@/lib/axios', () => ({
 }));
 vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) }, Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/components/system/department-tree-select/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -119,6 +120,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   for (const name of ['a-input', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
+  app.component('a-table', PermissionTableStub);
   app.mount(root);
   cleanups.push(() => app.unmount());
   await settle();
@@ -365,6 +367,7 @@ describe('角色部门数据范围', () => {
     for (const name of ['a-row', 'a-col', 'a-tag', 'a-empty', 'a-radio-group', 'a-radio']) {
       app.component(name, container(name));
     }
+    app.component('a-table', PermissionTableStub);
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();

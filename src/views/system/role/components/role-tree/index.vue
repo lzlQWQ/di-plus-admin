@@ -33,6 +33,10 @@
       </div>
       <div class="table-btn-block">
         <div v-if="editable" class="table-operate-block">
+          <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
+          <a-button v-if="dirty" :disabled="saving" @click="discard">放弃更改</a-button>
+          <a-button :disabled="saving || !store.checkedData.length" @click="store.apply([])">清空</a-button>
+          <a-button v-privilege="'system:role:menu:update'" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</a-button>
           <a-button :disabled="!canGrant || saving" @click="batch(true)">批量授权</a-button>
           <a-button :disabled="!canRemove || saving" @click="batch(false)">批量取消授权</a-button>
           <a-button :disabled="!store.previous || saving" @click="store.undo()">撤销上一步</a-button>
@@ -51,12 +55,6 @@
       </div>
       <div class="role-footer">
         <span>已授权 {{ grantedCount }} 项</span>
-        <template v-if="editable">
-          <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
-          <a-button v-if="dirty" :disabled="saving" @click="discard">放弃更改</a-button>
-          <a-button :disabled="saving || !store.checkedData.length" @click="store.apply([])">清空</a-button>
-          <a-button v-privilege="'system:role:menu:update'" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</a-button>
-        </template>
         <a-pagination
           v-if="groups.length > size || size !== defaultGroups"
           v-model:current="page"

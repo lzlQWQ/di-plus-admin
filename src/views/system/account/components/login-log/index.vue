@@ -17,7 +17,23 @@
       </a-form-item>
     </a-row>
   </a-form>
-  <a-table size="small" :dataSource="tableData" :columns="columns" bordered :rowKey="$idRowKey" :pagination="false" :loading="tableLoading">
+  <div class="table-btn-block">
+    <div class="table-operate-block">
+      <a-button v-privilege="'support:loginLog:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+    </div>
+  </div>
+  <RecordTable
+    v-bind="list.table"
+    :query="queryForm"
+    @query-change="onSearch"
+    size="small"
+    :dataSource="tableData"
+    :columns="columns"
+    bordered
+    :rowKey="$idRowKey"
+    :pagination="false"
+    :loading="tableLoading"
+  >
     <template #bodyCell="{ text, record, column }">
       <template v-if="column.dataIndex === 'loginResult'">
         <template v-if="text === LOGIN_RESULT_ENUM.LOGIN_SUCCESS.value"> <a-tag color="success">登录成功</a-tag> </template>
@@ -28,9 +44,18 @@
         <div>{{ record.browser }} / {{ record.os }} / {{ record.device }}</div>
       </template>
     </template>
-  </a-table>
+  </RecordTable>
+  <RecordPreview :list="list" :columns="columns" title="登录记录详情"
+    ><template #value="{ column, value }">
+      <span v-if="column.dataIndex === 'loginResult'">{{ Object.values(LOGIN_RESULT_ENUM).find((item) => item.value === value)?.desc ?? '—' }}</span>
+      <span v-else-if="column.dataIndex === 'userAgent'">{{ list.current?.browser }} / {{ list.current?.os }} / {{ list.current?.device }}</span>
+      <span v-else>{{ value ?? '—' }}</span>
+    </template></RecordPreview
+  >
   <div class="query-table-page">
-    <a-pagination v-if="$privilege('support:loginLog:query')"
+    <span class="record-count">已选 {{ list.selected.length }} 条</span>
+    <a-pagination
+      v-if="useUserStore().hasPermission('support:loginLog:query')"
       showSizeChanger
       showQuickJumper
       show-less-items
@@ -40,11 +65,14 @@
       v-model:pageSize="queryForm.pageSize"
       :total="total"
       @change="ajaxQuery"
-      :show-total="(total) => `共${total}条`"
+      :show-total="(total: number) => `共${total}条`"
     />
   </div>
 </template>
 <script setup lang="ts">
+  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, onUnmounted, reactive, ref } from 'vue';
   import { PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
@@ -62,60 +90,74 @@
     { title: 'IP', dataIndex: 'loginIp', ellipsis: true, width: 120 },
     { title: '结果', dataIndex: 'loginResult', ellipsis: true, width: 90 },
   ]);
-const queryFormState = { userName: '', ip: '', startDate: undefined, endDate: undefined, pageNum: 1, pageSize: 10 };
+  const queryFormState = {
+    userName: '',
+    ip: '',
+    startDate: undefined as string | undefined,
+    endDate: undefined as string | undefined,
+    pageNum: 1,
+    pageSize: 10,
+  };
   const queryForm = reactive({ ...queryFormState });
-const createDateRange = ref([]);
-const defaultChooseTimeRange = defaultTimeRanges; // 时间变动
-  function changeCreateDate(dates, dateStrings) {
+  const createDateRange = ref([]);
+  const defaultChooseTimeRange = defaultTimeRanges; // 时间变动
+  function changeCreateDate(_dates: unknown, dateStrings: string[]) {
     queryForm.startDate = dateStrings[0];
     queryForm.endDate = dateStrings[1];
   }
-const tableLoading = ref(false);
-const tableData = ref([]);
-const total = ref(0);
-function resetQuery() {
-    Object.assign(queryForm, queryFormState);
+  const tableLoading = ref(false);
+  const tableData = ref<Array<{ id: string; browser?: string; os?: string; device?: string }>>([]);
+  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const total = ref(0);
+  function resetQuery() {
+    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState);
     createDateRange.value = [];
     ajaxQuery();
   }
-function onSearch() {
+  function onSearch() {
     queryForm.pageNum = 1;
     ajaxQuery();
   }
-async function ajaxQuery() {
+  let requestSeq = 0;
+  async function ajaxQuery() {
+    const seq = ++requestSeq;
     if (!useUserStore().hasPermission('support:loginLog:query')) return;
     try {
       tableLoading.value = true;
       let responseModel = await loginLogApi.queryLoginPage(queryForm);
+      if (seq !== requestSeq) return;
       for (const e of responseModel.data.list) {
         if (!e.userAgent) {
           continue;
         }
-let ua = uaparser(e.userAgent);
+        let ua = uaparser(e.userAgent);
         e.browser = ua.browser.name;
         e.os = ua.os.name;
         e.device = ua.device.vendor ? ua.device.vendor + ua.device.model : '';
       }
-const list = responseModel.data.list;
+      const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
+      if (seq !== requestSeq) return;
+      tableData.value = [];
+      total.value = 0;
       errorReporter.captureError(e);
     } finally {
-      tableLoading.value = false;
+      if (seq === requestSeq) tableLoading.value = false;
     }
   } // ----------------- 表格自适应高度 --------------------
-const scrollY = ref(100);
-const queryFormRef = ref();
-function autoCalcTableHeight() {
+  const scrollY = ref(100);
+  const queryFormRef = ref();
+  function autoCalcTableHeight() {
     calcTableHeight(scrollY, [queryFormRef], 10);
   }
   window.addEventListener('resize', autoCalcTableHeight);
-onMounted(() => {
+  onMounted(() => {
     ajaxQuery();
     autoCalcTableHeight();
   });
-onUnmounted(() => {
+  onUnmounted(() => {
     window.removeEventListener('resize', autoCalcTableHeight);
   });
 </script>

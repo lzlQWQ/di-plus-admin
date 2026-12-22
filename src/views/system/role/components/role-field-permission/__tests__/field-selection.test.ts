@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { message } from 'ant-design-vue';
+import PermissionTableStub from '/@/views/system/__tests__/permission-table-stub';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
@@ -22,6 +23,7 @@ import type { Id } from '/@/types/id';
 import type { FieldPermission } from '/@/types/user';
 import RoleList from '../../role-list/index.vue';
 import RoleSetting from '../../role-setting/index.vue';
+import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
 import FieldSelection from '../field-selection.vue';
 import RoleFieldPermission from '../index.vue';
 
@@ -81,7 +83,9 @@ vi.mock('/@/lib/axios', () => ({
 }));
 vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
+vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/views/system/role/components/role-form-modal/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -144,6 +148,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
 
 ensureClientRender(RoleList as Record<string, any>, '../../role-list/index.vue');
 ensureClientRender(RoleSetting as Record<string, any>, '../../role-setting/index.vue');
+ensureClientRender(RecordPreview as Record<string, any>, '../../../../../../components/framework/record-list/record-preview.vue');
 ensureClientRender(FieldSelection as Record<string, any>, '../field-selection.vue');
 ensureClientRender(RoleFieldPermission as Record<string, any>, '../index.vue');
 
@@ -179,6 +184,7 @@ function mountFieldSelection(initial: FieldPermission[] = [], readonly = false) 
   for (const name of ['a-checkbox', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
+  app.component('a-table', PermissionTableStub);
   app.mount(root);
   cleanups.push(() => app.unmount());
   return {
@@ -204,6 +210,7 @@ async function mountRoleFieldPage(roleIdRef = ref<Id | null>('10')) {
   for (const name of ['a-space', 'a-button', 'a-alert', 'a-spin', 'a-checkbox', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
+  app.component('a-table', PermissionTableStub);
   app.mount(root);
   cleanups.push(() => app.unmount());
   await settle();
@@ -297,6 +304,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
     ]) {
       app.component(name, container(name));
     }
+    app.component('a-table', PermissionTableStub);
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();
@@ -412,9 +420,10 @@ describe('角色字段权限页与角色设置按权加载', () => {
     );
     app.provide(ssrContextKey, { modules: new Set() });
     app.directive('privilege', () => {});
-    for (const name of ['a-card', 'a-button', 'a-spin', 'a-empty', 'SearchOutlined', 'MoreOutlined', 'a-popover', 'a-modal', 'a-form', 'a-form-item', 'a-input', 'a-textarea']) {
+    for (const name of ['a-card', 'a-descriptions', 'a-descriptions-item', 'a-space', 'a-button', 'a-spin', 'a-empty', 'SearchOutlined', 'MoreOutlined', 'a-popover', 'a-modal', 'a-form', 'a-form-item', 'a-input', 'a-textarea']) {
       app.component(name, container(name));
     }
+    app.component('a-table', PermissionTableStub);
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();
