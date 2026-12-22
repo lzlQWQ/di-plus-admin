@@ -34,7 +34,6 @@
           新建
         </a-button>
         <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-        <a-button v-privilege="'system:userGroup:update'" :disabled="!canModify" @click="list.single && openForm(list.single)">编辑</a-button>
         <a-button v-privilege="'system:userGroup:update'" :disabled="!canModify" @click="list.single && confirmStatus(list.single)">
           {{ list.single?.status === ENABLE_STATUS_ENUM.DISABLED.value ? '启用' : '禁用' }}
         </a-button>
@@ -82,12 +81,6 @@
         <template v-else-if="column.dataIndex === 'createTime'">{{ record.createTime || '—' }}</template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="用户分组详情"
-      ><template #value="{ column, value }">
-        <EnumTag v-if="column.dataIndex === 'status' && typeof value === 'number'" enum-name="USER_GROUP_STATUS_ENUM" :value="value" />
-        <span v-else>{{ value ?? '—' }}</span>
-      </template></RecordPreview
-    >
 
     <div v-if="userStore.hasPermission('system:userGroup:query')" class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
@@ -104,14 +97,13 @@
       />
     </div>
 
-    <UserGroupForm ref="formRef" @reload-list="queryData" />
+    <UserGroupForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
     <GroupMemberDrawer ref="memberDrawerRef" @reload-list="queryData" />
   </a-card>
 </template>
 
 <script setup lang="ts">
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted, reactive, ref } from 'vue';
@@ -142,7 +134,12 @@
 
   const tableLoading = ref(false);
   const tableData = ref<UserGroupVO[]>([]);
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!formRef.value?.visible,
+    open: openForm,
+    beforeLeave: () => (formRef.value?.visible ? formRef.value.requestClose() : true),
+  });
   const total = ref(0);
   const queryFormState: UserGroupQueryDTO = {
     groupName: undefined,
@@ -166,7 +163,7 @@
   }
 
   function openForm(row?: UserGroupVO) {
-    if (!userStore.hasPermission(row ? 'system:userGroup:update' : 'system:userGroup:add')) return;
+    if (!userStore.hasPermission(row ? 'system:userGroup:query' : 'system:userGroup:add')) return;
     formRef.value?.showModal(row);
   }
 

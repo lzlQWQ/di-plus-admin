@@ -19,16 +19,16 @@
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { onMounted, ref } from 'vue';
   import { menuApi } from '/@/api/system/menu-api';
-  const props = defineProps({ value: Number });
-let treeData = ref([]);
-async function queryMenuTree() {
+  const props = defineProps<{ value?: string | null }>();
+  let treeData = ref([]);
+  async function queryMenuTree() {
     let res = await menuApi.queryTree(true);
     treeData.value = res.data;
   }
-onMounted(queryMenuTree);
-const emit = defineEmits(['update:value']);
-function treeSelectChange(e) {
+  onMounted(queryMenuTree);
+  const emit = defineEmits(['update:value']);
+  function treeSelectChange(e?: string) {
     emit('update:value', e);
   }
-defineExpose({ queryMenuTree });
+  defineExpose({ queryMenuTree });
 </script>

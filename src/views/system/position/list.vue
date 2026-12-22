@@ -25,9 +25,6 @@
           <template #icon> <PlusOutlined /> </template> 新建
         </a-button>
         <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-        <a-button v-privilege="'system:position:update'" :disabled="!list.single || tableLoading" @click="list.single && showForm(list.single)"
-          >编辑</a-button
-        >
         <a-button v-privilege="'system:position:delete'" danger :disabled="!list.single || tableLoading" @click="list.single && onDelete(list.single)"
           >删除</a-button
         >
@@ -65,7 +62,6 @@
       :pagination="false"
     >
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="职务详情" />
     <!---------- 表格 end ----------->
     <div class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
@@ -82,11 +78,10 @@
         :show-total="showTableTotal"
       />
     </div>
-    <PositionForm ref="formRef" @reload-list="queryData" />
+    <PositionForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
   </a-card>
 </template>
 <script setup lang="ts">
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { reactive, ref, onMounted } from 'vue';
@@ -116,7 +111,12 @@
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据
   const tableData = ref<PositionVO[]>([]);
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value }); // 总数
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!formRef.value?.visible,
+    open: showForm,
+    beforeLeave: () => (formRef.value?.visible ? formRef.value.requestClose() : true),
+  }); // 总数
   const total = ref(0); // 重置查询条件
   function resetQuery() {
     let pageSize = queryForm.pageSize;
@@ -150,7 +150,7 @@
   onMounted(queryData); // ---------------------------- 添加/修改 ----------------------------
   const formRef = ref();
   function showForm(data?: PositionVO) {
-    if (!useUserStore().hasPermission(data?.id ? 'system:position:update' : 'system:position:add')) return;
+    if (!useUserStore().hasPermission(data?.id ? 'system:position:query' : 'system:position:add')) return;
     formRef.value.show(data);
   } // ---------------------------- 单个删除 ----------------------------
   //确认删除
@@ -183,7 +183,7 @@
   } // ---------------------------- 批量删除 ----------------------------
   function confirmBatchDelete() {
     if (!useUserStore().hasPermission('system:position:delete')) return;
-    const ids = list.selected.map(row => row.id);
+    const ids = list.selected.map((row) => row.id);
     if (ids.length === 0) {
       message.success('请选择要删除的数据');
       return;

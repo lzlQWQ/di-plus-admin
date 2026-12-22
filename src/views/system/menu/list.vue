@@ -51,7 +51,6 @@
             @click="list.single && showAddSub(list.single)"
             >添加下级</a-button
           >
-          <a-button v-privilege="'system:menu:update'" :disabled="!canModify" @click="list.single && showDrawer(list.single)">编辑</a-button>
           <a-button v-privilege="'system:menu:update'" :disabled="!canModify" @click="list.single && confirmStatus(list.single)">
             {{ list.single?.disabledFlag ? '启用' : '禁用' }}
           </a-button>
@@ -110,27 +109,21 @@
           <template v-if="column.dataIndex === 'disabledFlag'">
             <a-tag :color="record.disabledFlag ? 'error' : 'processing'">{{ record.disabledFlag ? '禁用' : '启用' }}</a-tag>
           </template>
-          <template v-if="column.dataIndex === 'icon'"> <component :is="$antIcons[text]" /> </template>
+          <template v-if="column.dataIndex === 'icon'"> <component :is="($antIcons as Record<string, unknown>)[text]" /> </template>
           <template v-if="column.dataIndex === 'remark'">
             <TextEllipsis :key="record.remark" :text="record.remark || '-'" />
           </template>
         </template>
       </RecordTable>
-      <RecordPreview :list="list" :columns="columns" title="菜单详情"
-        ><template #value="{ column }">
-          <span v-if="list.current && column.dataIndex">{{ menuValue(list.current, column.dataIndex) ?? '—' }}</span>
-        </template></RecordPreview
-      >
       <div class="query-table-page">
         <span class="record-count">共 {{ total }} 条，已选 {{ list.selected.length }} 条</span>
       </div>
     </a-card>
-    <MenuOperateModal ref="menuOperateModal" @reloadList="query" />
+    <MenuOperateModal ref="menuOperateModal" :navigation="list.navigation" @reloadList="query" />
   </div>
 </template>
 <script setup lang="ts">
   import { shallowRef } from 'vue';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -246,7 +239,12 @@
     return count(displayRows.value);
   });
   const displayRows = shallowRef<typeof tableData.value>([]);
-  const list = useRecordList(() => displayRows.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => displayRows.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!menuOperateModal.value?.visible,
+    open: showDrawer,
+    beforeLeave: () => (menuOperateModal.value?.visible ? menuOperateModal.value.requestClose() : true),
+  });
   function resetQuery() {
     tableRef.value?.reset();
     if (!canQueryMenu.value) return;
@@ -332,7 +330,7 @@
   } // -------------- 添加、修改 右侧抽屉 --------------
   const menuOperateModal = ref();
   function showDrawer(rowData?: MenuRow) {
-    if (!userStore.hasPermission(rowData ? 'system:menu:update' : 'system:menu:add')) return;
+    if (!(rowData ? canQueryMenu.value : userStore.hasPermission('system:menu:add'))) return;
     if (!rowData) {
       menuOperateModal.value.showDrawer();
       return;

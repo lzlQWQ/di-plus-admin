@@ -159,6 +159,7 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
   for (const name of [
     'a-row',
     'a-col',
+    'a-alert',
     'a-form-item',
     'a-space',
     'a-card',
@@ -454,17 +455,43 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     table.props.customRow(table.props.rows[0]).onDblclick({});
     await settle();
     expect(all(root).find(item => item.type === 'record-panel')?.props.title).toBe('用户分组详情');
-    expect(content(root)).toContain(sampleGroup.groupName);
+    const currentForm = () => all(root).find(item => item.type === 'form' && item.props.model?.groupName !== undefined)!;
+    expect(currentForm().props.model.groupName).toBe(sampleGroup.groupName);
+    expect(currentForm().props.disabled).toBe(false);
+    expect(all(root).some(item => item.type === 'a-button' && content(item).trim() === '编辑')).toBe(false);
+    currentForm().props.model.remark = '未保存的备注';
+    await settle();
+    table.props.customRow(table.props.rows[1]).onClick({ detail: 1 });
+    await settle();
+    expect(currentForm().props.model.groupName).toBe(sampleGroup.groupName);
+    expect(currentForm().props.model.remark).toBe('未保存的备注');
+    expect(remove().props.disabled).toBe(true);
+    currentForm().props.model.remark = sampleGroup.remark || '';
+    await settle();
     table.props.customRow(table.props.rows[1]).onClick({ detail: 1 });
     await settle();
     expect(remove().props.disabled).toBe(false);
-    const preview = all(root).find(item => item.type === 'record-panel')!;
-    expect(content(preview)).toContain('空分组');
-    expect(content(preview)).not.toContain(sampleGroup.groupName);
+    expect(currentForm().props.model.groupName).toBe('空分组');
+    expect(currentForm().props.model.groupName).not.toBe(sampleGroup.groupName);
     table.props.rowSelection.onChange([sampleGroup.id]);
     await settle();
     expect(remove().props.disabled).toBe(true);
-    expect(content(preview)).toContain('空分组');
+    expect(currentForm().props.model.groupName).toBe('空分组');
+
+    userState.allow = (permission) => permission === 'system:userGroup:query';
+    const readonlyRoot = node('root');
+    const readonlyApp = renderer.createApp(UserGroupList);
+    registerAntStubs(readonlyApp);
+    readonlyApp.mount(readonlyRoot);
+    cleanups.push(() => readonlyApp.unmount());
+    await settle();
+    const readonlyTable = all(readonlyRoot).find(item => item.type === 'a-table')!;
+    readonlyTable.props.customRow(readonlyTable.props.rows[0]).onDblclick({});
+    await settle();
+    const detail = all(readonlyRoot).find(item => item.type === 'record-panel')!;
+    expect(all(detail).find(item => item.type === 'form')!.props.disabled).toBe(true);
+    expect(all(detail).some(item => item.type === 'a-button' && content(item).trim() === '确定')).toBe(false);
+    expect(putRequest).not.toHaveBeenCalled();
 
     vi.clearAllMocks();
     userState.allow = () => false;

@@ -7,39 +7,48 @@
     <div class="center-form-area">
       <a-row class="profile-grid">
         <a-col :xs="24" :lg="14" class="profile-section">
-          <a-form ref="formRef" :model="form" :rules="rules" layout="vertical">
+          <a-form ref="formRef" :disabled="!form.id || submitting" :model="form" :rules="rules" layout="vertical">
             <a-form-item label="登录账号" name="username">
               <a-input class="form-item" v-model:value.trim="form.username" placeholder="请输入登录账号" disabled />
             </a-form-item>
             <a-form-item label="所属部门">
               <a-input class="form-item" :value="departmentName || '-'" disabled />
             </a-form-item>
-            <a-form-item label="员工名称" name="realName">
+            <a-form-item label="员工名称" name="realName" :class="{ changed: modified.includes('realName') }">
               <a-input class="form-item" v-model:value.trim="form.realName" placeholder="请输入员工名称" />
             </a-form-item>
-            <a-form-item label="性别" name="gender">
+            <a-form-item label="性别" name="gender" :class="{ changed: modified.includes('gender') }">
               <EnumSelect class="form-item" v-model:value="form.gender" placeholder="请选择性别" enum-name="GENDER_ENUM" />
             </a-form-item>
-            <a-form-item label="手机号码" name="phone">
+            <a-form-item label="手机号码" name="phone" :class="{ changed: modified.includes('phone') }">
               <a-input class="form-item" v-model:value.trim="form.phone" placeholder="请输入手机号码" />
             </a-form-item>
-            <a-form-item label="邮箱" name="email">
+            <a-form-item label="邮箱" name="email" :class="{ changed: modified.includes('email') }">
               <a-input v-model:value.trim="form.email" placeholder="请输入邮箱" />
             </a-form-item>
-            <a-form-item label="职务" name="positionId">
+            <a-form-item label="职务" name="positionId" :class="{ changed: modified.includes('positionId') }">
               <PositionSelect v-model:value="form.positionId" placeholder="请选择职务" />
             </a-form-item>
-            <a-form-item label="备注" name="remark">
+            <a-form-item label="备注" name="remark" :class="{ changed: modified.includes('remark') }">
               <a-textarea class="form-item" v-model:value="form.remark" placeholder="请输入备注" :rows="4" />
             </a-form-item>
           </a-form>
-          <a-button type="primary" @click="onSubmit">更新个人信息</a-button>
+          <a-button type="primary" :loading="submitting" :disabled="!form.id" @click="onSubmit">更新个人信息</a-button>
         </a-col>
         <a-col :xs="24" :lg="10" class="profile-section">
-          <a-form  layout="vertical">
+          <a-form layout="vertical">
             <a-form-item label="头像" name="avatar">
               <br />
-              <FileUpload v-if="useUserStore().hasPermission('support:file:upload')" :default-file-list="avatarFiles" :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value" accept=".jpg,.jpeg,.png,.gif" :max-size="10" :max-upload-size="1" button-text="上传头像" @change="changeAvatar" />
+              <FileUpload
+                v-if="useUserStore().hasPermission('support:file:upload')"
+                :default-file-list="avatarFiles"
+                :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
+                accept=".jpg,.jpeg,.png,.gif"
+                :max-size="10"
+                :max-upload-size="1"
+                button-text="上传头像"
+                @change="changeAvatar"
+              />
               <a-avatar v-else :src="avatarUrl" :size="100" />
             </a-form-item>
           </a-form>
@@ -49,8 +58,9 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { phoneRule, normalizePhone } from '/@/utils/identity-validation';
-  import { onMounted, reactive, ref } from 'vue';
+  import { computed, onMounted, reactive, ref } from 'vue';
   import PositionSelect from '/@/components/system/position-select/index.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { loginApi } from '/@/api/system/login-api';
@@ -82,7 +92,27 @@
     disabledFlag: undefined as boolean | undefined,
     remark: '',
   };
-  let form = reactive({ ...formDefault });
+  const form = reactive({ ...formDefault });
+  const baseline = ref({ ...formDefault });
+  const submitting = ref(false);
+  const labels = { realName: '员工名称', gender: '性别', phone: '手机号码', email: '邮箱', positionId: '职务', remark: '备注' };
+  const fields = Object.keys(labels) as (keyof typeof labels)[];
+  const modified = computed(() => fields.filter((field) => form[field] !== baseline.value[field]));
+  async function requestLeave() {
+    if (submitting.value) return false;
+    if (!modified.value.length) return true;
+    const session = captureSession();
+    const action = await confirmChanges(
+      modified.value.map((key) => labels[key]),
+      true
+    );
+    if (action === 'stay' || !isCurrentSession(session)) return false;
+    if (action === 'save') return onSubmit();
+    Object.assign(form, baseline.value);
+    formRef.value?.clearValidate();
+    return true;
+  }
+  defineExpose({ requestLeave });
   const rules = {
     realName: [
       { required: true, message: '姓名不能为空' },
@@ -98,13 +128,16 @@
 
   // 查询登录信息
 
-  async function getLoginInfo() {
+  async function getLoginInfo(avatarOnly = false) {
     const snapshot = captureSession();
     try {
       const res = await loginApi.queryInfo({ sessionSnapshot: snapshot });
       if (!isCurrentSession(snapshot)) return;
       const data = res.data;
       useUserStore().setUserLoginInfo(data);
+      avatarUrl.value = data.avatar;
+      avatarFiles.value = createAvatarFiles(data.avatar);
+      if (avatarOnly) return;
       departmentName.value = data.departmentName || '';
       form.id = data.id;
       form.username = data.username;
@@ -115,8 +148,7 @@
       form.positionId = data.positionId;
       form.remark = data.remark;
       form.disabledFlag = data.disabledFlag;
-      avatarUrl.value = data.avatar;
-      avatarFiles.value = createAvatarFiles(data.avatar);
+      baseline.value = { ...form };
     } catch (e) {
       if (!isStaleSessionError(e)) {
         errorReporter.captureError(e);
@@ -135,7 +167,7 @@
       await userApi.updateAvatar({ avatar });
       if (!isCurrentSession(snapshot)) return;
       message.success('头像已更新');
-      await getLoginInfo();
+      await getLoginInfo(true);
     } catch (error) {
       if (!isStaleSessionError(error)) {
         errorReporter.captureError(error);
@@ -145,43 +177,51 @@
 
   // 更新员工信息
 
-  async function updateUser() {
+  async function onSubmit() {
+    if (submitting.value || !form.id) return false;
     const snapshot = captureSession();
-    Loading.show();
+    submitting.value = true;
     try {
-      await userApi.updateCenter(form);
-      if (!isCurrentSession(snapshot)) return;
-      message.success('更新成功');
-      // 重新获取详情，刷新整体缓存
-
-      await getLoginInfo();
-    } catch (error) {
-      if (!isStaleSessionError(error)) {
-        errorReporter.captureError(error);
+      form.phone = normalizePhone(form.phone);
+      try {
+        await formRef.value.validate();
+      } catch {
+        message.error('参数验证错误，请仔细填写表单数据!');
+        return false;
       }
+      if (!isCurrentSession(snapshot)) return false;
+      Loading.show();
+      try {
+        await userApi.updateCenter({ ...form });
+        if (!isCurrentSession(snapshot)) return false;
+        baseline.value = { ...form };
+        message.success('更新成功');
+        await getLoginInfo();
+        return isCurrentSession(snapshot);
+      } finally {
+        Loading.hide();
+      }
+    } catch (error) {
+      if (!isStaleSessionError(error)) errorReporter.captureError(error);
+      return false;
     } finally {
-      Loading.hide();
+      submitting.value = false;
     }
   }
 
-  // 表单提交
-
-  function onSubmit() {
-    form.phone = normalizePhone(form.phone);
-    formRef.value
-      .validate()
-      .then(() => {
-        updateUser();
-      })
-      .catch(() => {
-        message.error('参数验证错误，请仔细填写表单数据!');
-      });
-  }
-onMounted(() => {
-    getLoginInfo();
-  });
+  onMounted(() => getLoginInfo());
 </script>
 <style lang="less" scoped>
+  .changed :deep(.ant-form-item-label label) {
+    color: v-bind('themeToken.colorPrimary');
+    font-weight: 600;
+    &::after {
+      display: inline;
+      content: '已修改';
+      margin-left: 8px;
+      font-size: 12px;
+    }
+  }
   .center-container {
     height: 100%;
     display: flex;
@@ -194,9 +234,23 @@ onMounted(() => {
 
     .center-form-area {
       background: v-bind('themeToken.colorBgLayout');
-      .profile-grid { display: grid; grid-template-columns: 7fr 5fr; gap: 16px; }
-      .profile-section { max-width: 100%; min-width: 0; background: v-bind('themeToken.colorBgContainer'); border-radius: 6px; padding: 20px; }
-      @media (max-width: 991px) { .profile-grid { grid-template-columns: 1fr; } }
+      .profile-grid {
+        display: grid;
+        grid-template-columns: 7fr 5fr;
+        gap: 16px;
+      }
+      .profile-section {
+        max-width: 100%;
+        min-width: 0;
+        background: v-bind('themeToken.colorBgContainer');
+        border-radius: 6px;
+        padding: 20px;
+      }
+      @media (max-width: 991px) {
+        .profile-grid {
+          grid-template-columns: 1fr;
+        }
+      }
 
       margin-top: 20px;
       flex: 1;

@@ -22,13 +22,7 @@
         </a-button>
       </a-space>
     </div>
-    <a-alert
-      v-if="loadFailed"
-      type="error"
-      show-icon
-      message="角色字段权限加载失败，请刷新后重试"
-      style="margin-bottom: 12px"
-    />
+    <a-alert v-if="loadFailed" type="error" show-icon message="角色字段权限加载失败，请刷新后重试" style="margin-bottom: 12px" />
     <a-alert
       v-else-if="conflictBlocked"
       type="warning"
@@ -39,6 +33,7 @@
     <a-spin :spinning="loading">
       <FieldSelection
         v-model="currentFields"
+        :changed-fields="pendingChanges"
         :groups="fieldGroups"
         :readonly="!canEdit || !loaded || loadFailed || conflictBlocked || saving"
       />
@@ -46,6 +41,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { message } from 'ant-design-vue';
   import { computed, inject, ref, watch, type Ref } from 'vue';
   import { permissionApi } from '/@/api/system/permission-api';
@@ -57,12 +53,7 @@
     type RoleFieldPermissionVO,
   } from '/@/api/system/permission-model';
   import { errorReporter } from '/@/lib/error-reporter';
-  import {
-    captureSession,
-    isCurrentSession,
-    readSaveFailure,
-    reportSessionCleanupIncomplete,
-  } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import type { FieldPermission } from '/@/types/user';
@@ -81,9 +72,7 @@
   const saving = ref(false);
   let fieldRequestSeq = 0;
 
-  const canRead = computed(
-    () => userStore.hasPermission('system:role:query') || userStore.hasPermission('system:role:field:update')
-  );
+  const canRead = computed(() => userStore.hasPermission('system:role:query') || userStore.hasPermission('system:role:field:update'));
   const canEdit = computed(() => userStore.hasPermission('system:role:field:update'));
   const pendingChanges = computed(() =>
     loaded.value ? buildFieldPermissionChanges(fieldGroups.value, originalFields.value, currentFields.value) : []
@@ -152,10 +141,16 @@
     { immediate: true }
   );
 
-  function reloadRoleFields() {
-    if (selectRoleId.value) {
-      void loadRoleFields(selectRoleId.value);
-    }
+  async function reloadRoleFields() {
+    const role = selectRoleId.value;
+    if (!role) return;
+    if (!hasChanges.value) return loadRoleFields(role);
+    const request = fieldRequestSeq;
+    const snapshot = captureSession(userStore.getToken);
+    const decision = await confirmChanges(['字段权限'], canEdit.value);
+    if (request !== fieldRequestSeq || saving.value || !isCurrentSession(snapshot, userStore.getToken)) return;
+    if (decision === 'discard') return loadRoleFields(role);
+    if (decision === 'save') return saveRoleFields();
   }
 
   async function loadRoleFields(roleId: Id): Promise<void> {
@@ -170,20 +165,12 @@
     loading.value = true;
     try {
       const res = await permissionApi.queryRoleFields(roleId);
-      if (
-        requestId !== fieldRequestSeq ||
-        selectRoleId.value !== roleId ||
-        !isCurrentSession(snapshot, userStore.getToken)
-      ) {
+      if (requestId !== fieldRequestSeq || selectRoleId.value !== roleId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
       applyRoleFieldResponse(res.data);
     } catch (error) {
-      if (
-        requestId !== fieldRequestSeq ||
-        selectRoleId.value !== roleId ||
-        !isCurrentSession(snapshot, userStore.getToken)
-      ) {
+      if (requestId !== fieldRequestSeq || selectRoleId.value !== roleId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
       loadFailed.value = true;
@@ -196,7 +183,7 @@
     }
   }
 
-  async function saveRoleFields(): Promise<void> {
+  async function saveRoleFields() {
     if (
       !canEdit.value ||
       saving.value ||
@@ -220,6 +207,7 @@
       if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       applyRoleFieldResponse(res.data);
       message.success('保存成功');
+      return true;
     } catch (error) {
       if (requestId !== fieldRequestSeq || !isCurrentSession(snapshot, userStore.getToken) || selectRoleId.value !== roleId) return;
       const failure = readSaveFailure(error);
@@ -249,7 +237,10 @@
     }
   }
 
-  defineExpose({ loadRoleFields, saveRoleFields });
+  function discard() {
+    currentFields.value = normalizeFieldPermissions(originalFields.value);
+  }
+  defineExpose({ loadRoleFields, saveRoleFields, saving, discard, save: saveRoleFields });
 </script>
 <style scoped lang="less">
   .field-header {

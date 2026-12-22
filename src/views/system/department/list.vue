@@ -36,13 +36,6 @@
           >新增子部门</a-button
         >
         <a-button
-          v-if="userStore.hasPermission('system:department:update')"
-          v-privilege="'system:department:update'"
-          :disabled="!list.single || tableLoading"
-          @click="list.single && showForm(list.single)"
-          >编辑</a-button
-        >
-        <a-button
           v-if="userStore.hasPermission('system:department:delete')"
           v-privilege="'system:department:delete'"
           danger
@@ -85,18 +78,16 @@
         </template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="部门详情" />
     <div class="query-table-page">
       <span class="record-count">共 {{ total }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
 
-    <DepartmentForm ref="formRef" @reload-list="queryData" />
+    <DepartmentForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
   </a-card>
 </template>
 
 <script setup lang="ts">
   import { shallowRef } from 'vue';
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted, reactive, ref, watch } from 'vue';
@@ -153,7 +144,6 @@
     columns.value = buildVisibleBaseColumns();
     tableOperatorKey.value += 1;
     list.clear();
-    list.closePreview();
     formRef.value?.onClose?.();
   });
 
@@ -175,7 +165,12 @@
     return count(displayRows.value);
   });
   const displayRows = shallowRef<typeof tableData.value>([]);
-  const list = useRecordList(() => displayRows.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => displayRows.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!formRef.value?.visible,
+    open: showForm,
+    beforeLeave: () => (formRef.value?.visible ? formRef.value.requestClose() : true),
+  });
   const expandedRowKeys = ref<Id[]>([]);
   const deleting = ref(false);
   let querySeq = 0;
@@ -229,7 +224,7 @@
   });
 
   function showForm(data?: DepartmentVO) {
-    if (!userStore.hasPermission(data?.id ? 'system:department:update' : 'system:department:add')) return;
+    if (!userStore.hasPermission(data?.id ? 'system:department:query' : 'system:department:add')) return;
     formRef.value?.show(data);
   }
 

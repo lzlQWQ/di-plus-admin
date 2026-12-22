@@ -53,13 +53,6 @@
             {{ list.single?.disabledFlag ? '启用' : '禁用' }}
           </a-button>
           <a-button
-            v-if="userStore.hasPermission('system:user:update')"
-            v-privilege="'system:user:update'"
-            :disabled="!list.single || tableLoading"
-            @click="list.single && showDrawer(list.single)"
-            >编辑</a-button
-          >
-          <a-button
             v-if="userStore.hasPermission('system:user:permission:update')"
             v-privilege="'system:user:permission:update'"
             :disabled="!list.single || tableLoading"
@@ -133,14 +126,6 @@
           <template v-else-if="column.dataIndex === 'roleNameList'">{{ (text || []).join('，') }}</template>
         </template>
       </RecordTable>
-      <RecordPreview :list="list" :columns="columns" title="用户详情"
-        ><template #value="{ column, value }">
-          <span v-if="column.dataIndex === 'disabledFlag'">{{ typeof value === 'boolean' ? (value ? '禁用' : '启用') : '—' }}</span>
-          <span v-else-if="column.dataIndex === 'gender'">{{ getGenderDesc(typeof value === 'number' ? value : undefined) }}</span>
-          <span v-else-if="column.dataIndex === 'roleNameList'">{{ Array.isArray(value) ? value.join('，') : '—' }}</span>
-          <span v-else>{{ typeof value === 'boolean' ? (value ? '是' : '否') : value ?? '—' }}</span>
-        </template></RecordPreview
-      >
       <div class="query-table-page">
         <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
@@ -157,7 +142,7 @@
           :show-total="showTableTotal"
         />
       </div>
-      <UserFormModal ref="userFormModal" @refresh="queryUser" @show-account="showAccount" />
+      <UserFormModal ref="userFormModal" :navigation="list.navigation" @refresh="queryUser" @show-account="showAccount" />
       <UserDepartmentFormModal ref="userDepartmentFormModal" @refresh="queryUser" />
       <UserPasswordDialog ref="userPasswordDialog" />
     </a-card>
@@ -165,7 +150,6 @@
 </template>
 
 <script setup lang="ts">
-  import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { ExclamationCircleOutlined } from '@ant-design/icons-vue';
@@ -238,15 +222,13 @@
   }
 
   const allowedColumnKeys = computed(() => new Set(buildVisibleBaseColumns().map((column) => column.dataIndex)));
-  const visibleColumnSignature = computed(() =>
-    `${userStore.getToken}|${userStore.permissionsReady ? '1' : '0'}|${[...allowedColumnKeys.value].join(',')}`
+  const visibleColumnSignature = computed(
+    () => `${userStore.getToken}|${userStore.permissionsReady ? '1' : '0'}|${[...allowedColumnKeys.value].join(',')}`
   );
   const columns = ref<UserTableColumn[]>(buildVisibleBaseColumns());
   const tableOperatorKey = ref(0);
 
-  const canBatchUpdateDepartment = computed(
-    () => userStore.hasPermission('system:user:updateDepartment') && canEditField('departmentId')
-  );
+  const canBatchUpdateDepartment = computed(() => userStore.hasPermission('system:user:updateDepartment') && canEditField('departmentId'));
 
   const userFormModal = ref<InstanceType<typeof UserFormModal>>();
   const userDepartmentFormModal = ref<InstanceType<typeof UserDepartmentFormModal>>();
@@ -270,7 +252,12 @@
   });
 
   const tableData = ref<UserVO[]>([]);
-  const list = useRecordList(() => tableData.value, { disabled: () => tableLoading.value });
+  const list = useRecordList(() => tableData.value, {
+    disabled: () => tableLoading.value,
+    isOpen: () => !!userFormModal.value?.visible,
+    open: showDrawer,
+    beforeLeave: () => (userFormModal.value?.visible ? userFormModal.value.requestClose() : true),
+  });
   const total = ref(0);
   const tableLoading = ref(false);
   const errorMessage = ref('');
@@ -283,7 +270,6 @@
     columns.value = buildVisibleBaseColumns();
     tableOperatorKey.value += 1;
     list.clear();
-    list.closePreview();
     Object.assign(params, { headerFilters: undefined, headerSort: undefined });
     userFormModal.value?.onClose?.();
     userDepartmentFormModal.value?.closeModal?.();
@@ -412,7 +398,7 @@
     }
     const snapshot = captureSession(userStore.getToken);
     const labelArray = list.selected.map((row) => getVisibleUserLabel(row));
-    const userIdArray = list.selected.map(row => row.id);
+    const userIdArray = list.selected.map((row) => row.id);
     Modal.confirm({
       title: '确定要删除如下员工吗?',
       icon: createVNode(ExclamationCircleOutlined),
@@ -467,7 +453,7 @@
       message.warning('请选择要调整部门的员工');
       return;
     }
-    userDepartmentFormModal.value?.showModal(list.selected.map(row => row.id));
+    userDepartmentFormModal.value?.showModal(list.selected.map((row) => row.id));
   }
 
   function showCreateDrawer() {
@@ -481,7 +467,7 @@
   }
 
   function showDrawer(rowData: UserVO) {
-    if (!userStore.hasPermission('system:user:update')) return;
+    if (!userStore.hasPermission('system:user:query') && !userStore.hasPermission('system:user:update')) return;
     userFormModal.value?.showDrawer(rowData);
   }
 
@@ -500,11 +486,7 @@
       okText: '确定',
       okType: 'danger',
       async onOk() {
-        if (
-          resettingIds.value.has(id) ||
-          !isCurrentSession(snapshot, userStore.getToken) ||
-          !userStore.hasPermission('system:user:password:reset')
-        ) {
+        if (resettingIds.value.has(id) || !isCurrentSession(snapshot, userStore.getToken) || !userStore.hasPermission('system:user:password:reset')) {
           return;
         }
         resettingIds.value.add(id);

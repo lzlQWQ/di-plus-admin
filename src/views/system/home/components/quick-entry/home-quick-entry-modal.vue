@@ -1,11 +1,20 @@
 <template>
-  <RecordPanel :open="visible" title="新建快捷入口" :busy="submitting" :dirty="dirty" @close="onClose">
-    <a-form ref="formRef" :model="form" :rules="rules">
-      <a-form-item label="图标" name="icon">
+  <RecordPanel
+    ref="panel"
+    :draft="form"
+    :save-changes="onSubmit"
+    :open="visible"
+    title="新建快捷入口"
+    :busy="submitting"
+    :dirty="dirty"
+    @close="onClose"
+  >
+    <a-form ref="formRef" :disabled="submitting" :model="form" :rules="rules">
+      <a-form-item label="图标" name="icon" data-change-field="icon">
         <IconSelect @updateIcon="selectIcon">
           <template #iconSelect>
             <a-input v-model:value="form.icon" placeholder="请输入菜单图标" style="width: 200px" />
-            <component :is="$antIcons[form.icon]" class="margin-left15" style="font-size: 20px" />
+            <component v-if="form.icon" :is="($antIcons as Record<string, unknown>)[form.icon]" class="margin-left15" style="font-size: 20px" />
           </template>
         </IconSelect>
       </a-form-item>
@@ -28,18 +37,14 @@
   import { reactive, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import IconSelect from '/@/components/framework/icon-select/index.vue';
-  import _ from 'lodash';
 
-  defineExpose({
-    showModal,
-  });
   const emit = defineEmits(['addQuickEntry']);
 
   // 组件ref
 
   const formRef = ref();
   const formDefault = {
-    icon: undefined,
+    icon: '',
     title: '',
     path: '',
   };
@@ -51,14 +56,15 @@
   };
 
   const visible = ref(false);
-  const { dirty, markSaved, canReplace } = usePanelDraft(form);
   const submitting = ref(false);
-  function showModal() {
-    if (!canReplace(visible.value, submitting.value)) return;
+  const { panel, dirty, markSaved, requestClose } = usePanelDraft(form, visible, submitting);
+
+  async function showModal() {
+    if (visible.value && !(await requestClose())) return;
     markSaved();
     visible.value = true;
   }
-  function selectIcon(icon) {
+  function selectIcon(icon: string) {
     form.icon = icon;
   }
   function onClose() {
@@ -68,19 +74,19 @@
   function onSubmit() {
     if (submitting.value) return;
     submitting.value = true;
-    formRef.value
+    return formRef.value
       .validate()
       .then(() => {
-        emit('addQuickEntry', _.cloneDeep(form));
+        emit('addQuickEntry', { ...form });
         onClose();
       })
-      .catch((error) => {
-        console.log('error', error);
+      .catch(() => {
         message.error('参数验证错误，请仔细填写表单数据!');
       })
       .finally(() => {
         submitting.value = false;
       });
   }
+  defineExpose({ showModal, requestClose });
 </script>
 <style lang="less" scoped></style>
