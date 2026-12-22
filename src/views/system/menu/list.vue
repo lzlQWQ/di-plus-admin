@@ -171,7 +171,7 @@
       const failure = readSaveFailure(error);
       if (failure.code === 30039) {
         reportSessionCleanupIncomplete(failure.failedUserIds, {
-          summary: '菜单状态已更新，但部分受影响账号下线或缓存清理未完成',
+          summary: '菜单状态已更新，但部分账号权限缓存刷新未完成',
           mode: 'saved',
         });
         await query();
@@ -272,7 +272,7 @@ function batchDelete() {
       const failure = readSaveFailure(error);
       if (failure.code === 30039) {
         reportSessionCleanupIncomplete(failure.failedUserIds, {
-          summary: '菜单已删除，但部分受影响账号下线或缓存清理未完成',
+          summary: '菜单已删除，但部分账号权限缓存刷新未完成',
           mode: 'saved',
         });
         selectedRowKeys.value = [];

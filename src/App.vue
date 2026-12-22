@@ -26,7 +26,8 @@
     <!---全局loading--->
     <a-spin :spinning="spinning" tip="稍等片刻，我在拼命加载中..." size="large">
       <!--- 路由 -->
-      <RouterView :key="sessionGeneration" />
+      <a-result v-if="userStore.permissionRefreshing" status="info" title="正在同步最新权限" sub-title="连接恢复后将自动继续" />
+      <RouterView v-else :key="sessionGeneration" />
     </a-spin>
     <a-modal
       :open="sessionCleanupState.open"

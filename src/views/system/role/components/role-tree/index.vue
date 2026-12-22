@@ -246,7 +246,7 @@
         added.value.length +
         ' 项，移除 ' +
         removed.value.length +
-        ' 项，包含筛选外的更改。相关员工可能需要重新登录。',
+        ' 项，包含筛选外的更改。相关员工的权限将自动更新。',
       okText: '保存',
       cancelText: '取消',
       async onOk() {
@@ -266,7 +266,7 @@
             await load();
           } else if (failure.code === 30039) {
             reportSessionCleanupIncomplete(failure.failedUserIds, {
-              summary: '角色功能权限已保存，但部分受影响账号下线或缓存清理未完成',
+              summary: '角色功能权限已保存，但部分账号权限缓存刷新未完成',
               mode: 'saved',
             });
             await load();

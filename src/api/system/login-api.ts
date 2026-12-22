@@ -18,6 +18,10 @@ export const loginApi = {
   queryInfo: (config?: SessionRequestConfig) => {
     return getRequest('/admin/login', undefined, config);
   },
+  /** 仅检查当前账号的权限版本，不更新会话活跃时间。 */
+  queryPermissionVersion: (config?: SessionRequestConfig) => {
+    return getRequest('/admin/login/permission-version', undefined, { ...config, backgroundProbe: true });
+  },
   /** 获取邮箱登录验证码 @author lzl */
   sendEmailCode: (username: string, config?: SessionRequestConfig) => {
     return postRequest(`/admin/login/email-code/${username}`, undefined, { ...config, sessionMode: 'anonymous' });

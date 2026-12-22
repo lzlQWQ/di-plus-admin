@@ -311,7 +311,7 @@
       const failure = readSaveFailure(error);
       if (failure.code === 30039) {
         reportSessionCleanupIncomplete(failure.failedUserIds, {
-          summary: '角色成员已添加，但部分会话注销或缓存清理未完成',
+          summary: '角色成员已添加，但部分账号权限缓存刷新未完成',
           mode: 'saved',
         });
         await queryRoleUser();
@@ -363,7 +363,7 @@
           const failure = readSaveFailure(error);
           if (failure.code === 30039) {
             reportSessionCleanupIncomplete(failure.failedUserIds, {
-              summary: '角色成员已移除，但部分会话注销或缓存清理未完成',
+              summary: '角色成员已移除，但部分账号权限缓存刷新未完成',
               mode: 'saved',
             });
             await queryRoleUser();
@@ -428,7 +428,7 @@
           const failure = readSaveFailure(error);
           if (failure.code === 30039) {
             reportSessionCleanupIncomplete(failure.failedUserIds, {
-              summary: '所选角色成员已移除，但部分会话注销或缓存清理未完成',
+              summary: '所选角色成员已移除，但部分账号权限缓存刷新未完成',
               mode: 'saved',
             });
             selectedRowKeyList.value = [];

@@ -26,6 +26,7 @@ export type SessionMode = 'authenticated' | 'anonymous' | 'bootstrap';
 export interface SessionRequestConfig extends AxiosRequestConfig {
   sessionSnapshot?: SessionSnapshot;
   sessionMode?: SessionMode;
+  backgroundProbe?: boolean;
 }
 
 function buildErrorMessageContent(text = '') {
@@ -242,7 +243,7 @@ httpClient.interceptors.response.use(
     const config = error?.config as SessionRequestConfig | undefined;
     const snapshot = config?.sessionSnapshot;
     const mode: SessionMode = config?.sessionMode || 'authenticated';
-    if (!snapshot || isSnapshotValidForMode(snapshot, mode)) {
+    if (!config?.backgroundProbe && (!snapshot || isSnapshotValidForMode(snapshot, mode))) {
       const method = (config?.method || 'get').toLowerCase();
       const text = error?.message || '';
       const content =

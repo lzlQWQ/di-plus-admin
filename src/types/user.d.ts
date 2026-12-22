@@ -29,6 +29,7 @@ export interface FieldPermission {
 }
 
 export interface LoginResultInput {
+  permissionVersion?: string;
   token: string;
   departmentId?: Id;
   departmentName?: string;

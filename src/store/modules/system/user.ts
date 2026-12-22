@@ -78,6 +78,8 @@ export const useUserStore = defineStore({
     fieldPermissions: [] as FieldPermission[],
     fieldPermissionMap: new Map<string, FieldPermission>(),
     permissionsReady: false,
+    permissionVersion: '',
+    permissionRefreshing: false,
     tagNav: null as UserTagNav[] | null,
     keepAliveIncludes: [] as string[],
     unreadMessageCount: 0,
@@ -208,6 +210,9 @@ export const useUserStore = defineStore({
       }
 
       const { loginInfo, permissionsReady, fieldPermissionMap } = normalizeLoginResult(data);
+      // 普通资料回读不能抢先确认新版本，须待路由与页面也更新后才能完成同步。
+      if (sessionChanged || !this.permissionVersion) this.permissionVersion = loginInfo.permissionVersion || '';
+      if (sessionChanged) this.permissionRefreshing = false;
       this.token = loginInfo.token;
       this.loginStamp = targetStamp;
       this.id = loginInfo.id;
@@ -243,6 +248,26 @@ export const useUserStore = defineStore({
 
       if (this.hasPermission('support:message:query')) this.queryUnreadMessageCount();
       this.queryToBeDoneList();
+    },
+    suspendPermissions() {
+      // 使旧请求和对话框失效，但不改变共享令牌、登录时间戳或其他标签页的会话。
+      this.permissionRefreshing = true;
+      advanceSession();
+      this.permissionsReady = false;
+      this.administratorFlag = false;
+      this.fieldPermissions = [];
+      this.fieldPermissionMap.clear();
+      this.pointsList = [];
+      this.menuTree = [];
+      this.menuParentIdListMap.clear();
+      this.menuRouterList = [];
+      this.keepAliveIncludes = [];
+      this.unreadMessageCount = 0;
+    },
+    prunePermissionTabs(allowed: Set<string>) {
+      // 首页为固定入口，不写入本地标签列表。
+      this.tagNav = this.getTagNav.filter((tag) => tag.menuName !== HOME_PAGE_NAME && allowed.has(tag.menuName));
+      localSave(localKey.USER_TAG_NAV, JSON.stringify(this.tagNav));
     },
     setToken(token: string, loginStamp?: string) {
       const targetStamp = loginStamp !== undefined ? loginStamp : this.token === token ? this.loginStamp : getCurrentLoginStamp();

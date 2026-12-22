@@ -33,6 +33,7 @@ import {
   isStaleSessionError,
   type SessionSnapshot,
 } from '/@/lib/session-response';
+import { startPermissionSync } from '/@/lib/permission-sync';
 import { idRowKey } from '/@/types/id';
 
 async function getLoginInfo(bootstrapToken: string, bootstrapStamp: string) {
@@ -105,6 +106,8 @@ async function initVue() {
   app.config.globalProperties.$idRowKey = idRowKey;
 
   app.mount('#app');
+  const stopPermissionSync = startPermissionSync();
+  if (import.meta.hot) import.meta.hot.dispose(stopPermissionSync);
 } //不需要获取用户信息、用户菜单、用户菜单动态路由，直接初始化vue即可
 const token = localRead(LocalStorageKeyConst.USER_TOKEN);
 if (!token) {

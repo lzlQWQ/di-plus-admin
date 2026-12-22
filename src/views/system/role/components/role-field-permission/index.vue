@@ -229,7 +229,7 @@
         await loadRoleFields(roleId);
       } else if (failure.code === 30039) {
         reportSessionCleanupIncomplete(failure.failedUserIds, {
-          summary: '角色字段权限已保存，但部分受影响账号下线或缓存清理未完成',
+          summary: '角色字段权限已保存，但部分账号权限缓存刷新未完成',
           mode: 'saved',
         });
         await loadRoleFields(roleId);

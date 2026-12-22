@@ -299,7 +299,7 @@ const rules = {
       const failure = readSaveFailure(error);
       if (failure.code === 30039) {
         reportSessionCleanupIncomplete(failure.failedUserIds, {
-          summary: `${isUpdate ? '菜单修改' : '菜单添加'}已保存，但部分受影响账号下线或缓存清理未完成`,
+          summary: `${isUpdate ? '菜单修改' : '菜单添加'}已保存，但部分账号权限缓存刷新未完成`,
           mode: 'saved',
         });
         onClose();

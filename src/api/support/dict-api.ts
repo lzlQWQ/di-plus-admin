@@ -1,6 +1,6 @@
 /* * 字典 * * @author lzl
  * @date 2026-08-19
- */ import { postRequest, getRequest, putRequest, deleteRequest } from '/@/lib/axios';
+ */ import { postRequest, getRequest, putRequest, deleteRequest, type SessionRequestConfig } from '/@/lib/axios';
 import { toId, toIdList, type IdInput, type IdListInput } from '/@/types/id';
 export const dictApi = {
   // 获取所有字典code @author lzl
@@ -9,8 +9,8 @@ export const dictApi = {
     return getRequest('/admin/support/dict/list');
   }, // 获取全部字典数据 @author lzl
 
-  queryDataList: () => {
-    return getRequest('/admin/support/dict/data/list');
+  queryDataList: (config?: SessionRequestConfig) => {
+    return getRequest('/admin/support/dict/data/list', undefined, config);
   }, // 分页查询 @author lzl
 
   queryPage: (param) => {
