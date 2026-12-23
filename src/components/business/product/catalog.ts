@@ -1,5 +1,11 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { message, type FormInstance } from 'ant-design-vue';
+import { materialCategoryApi } from '/@/api/business/material/category/category-api';
+import type { MaterialCategoryVO } from '/@/api/business/material/category/category-model';
+import { materialConversionApi } from '/@/api/business/material/conversion/conversion-api';
+import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
+import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
+import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import { productColorApi, productColorCategoryApi } from '/@/api/business/product/color/color-api';
@@ -27,6 +33,10 @@ type CatalogAction = BatchAction | 'up' | 'down';
 const catalog = {
   productCategory: { api: productCategoryApi, permission: 'category', title: '款号分类' },
   productStyle: { api: productStyleApi, permission: 'style', title: '款式风格' },
+  materialCategory: { api: materialCategoryApi, permission: 'category', title: '物料分类' },
+  materialConversion: { api: materialConversionApi, permission: 'conversion', title: '单位换算' },
+  materialItem: { api: materialItemApi, permission: 'item', title: '面料档案' },
+  materialAccessory: { api: materialAccessoryApi, permission: 'accessory', title: '辅料档案' },
   productBrand: { api: productBrandApi, permission: 'brand', title: '品牌' },
   productColorCategory: { api: productColorCategoryApi, permission: 'color', title: '颜色分类' },
   productColor: { api: productColorApi, permission: 'color', title: '颜色' },
@@ -36,6 +46,9 @@ const catalog = {
 export type CatalogResource = keyof typeof catalog;
 export type CatalogRow = ProductCategoryVO &
   ProductStyleVO &
+  MaterialCategoryVO &
+  MaterialConversionVO &
+  MaterialItemVO &
   ProductBrandVO &
   ProductColorCategoryVO &
   ProductColorVO &
@@ -61,9 +74,13 @@ export const translationColumns: CatalogColumn[] = translations.map(({ key, titl
 export function useCatalogAccess(resource: CatalogResource) {
   const user = useUserStore();
   const { permission, api, title } = catalog[resource];
-  const can = (action: string) => user.hasPermission(`product:${permission}:${action}`);
-  const view = (key: Field) => user.canViewField(resource, key);
-  const edit = (key: Field) => user.canEditField(resource, key);
+  const can = (action: string) => user.hasPermission(`${resource.startsWith('material') ? 'material' : 'product'}:${permission}:${action}`);
+  const relatedFields: Partial<Record<Field, Field>> =
+    resource === 'materialItem' || resource === 'materialAccessory'
+      ? { specs: 'specifications', elements: 'composition', imageNotes: 'imageIds', attachmentNotes: 'attachmentIds' }
+      : {};
+  const view = (key: Field) => user.canViewField(resource, relatedFields[key] ?? key);
+  const edit = (key: Field) => user.canEditField(resource, relatedFields[key] ?? key);
   function label(row: CatalogRow) {
     return [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ') || row.id;
   }
@@ -82,6 +99,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       approvedFlag?: boolean;
       disabledFlag?: boolean;
       commonFlag?: boolean;
+      hasImage?: boolean;
     }
   >({
     pageNum: 1,
@@ -94,6 +112,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     approvedFlag: undefined,
     disabledFlag: undefined,
     commonFlag: undefined,
+    hasImage: undefined,
   });
   // 把查询草稿和最后一次实际检索分开。翻页、刷新和操作后重查不提交正在键入的关键字。
   let applied = { ...query };
@@ -139,8 +158,11 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     loading.value = true;
     failed.value = false;
     try {
-      if (tree) {
-        const response = await api.queryList({ keyword: applied.keyword });
+      if (tree && 'queryList' in api) {
+        const response = await api.queryList({
+          keyword: applied.keyword,
+          ...(resource === 'materialCategory' ? { disabledFlag: applied.disabledFlag } : {}),
+        });
         if (request !== sequence || !current()) return;
         rows.value = response.data;
       } else {
@@ -229,6 +251,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       disabledFlag: undefined,
       approvedFlag: undefined,
       commonFlag: undefined,
+      hasImage: undefined,
       categoryId: undefined,
       groupId: scope.groupId,
       headerSort: undefined,
@@ -312,6 +335,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   }
   return {
     query,
+    appliedQuery: () => ({ ...applied }),
     loading,
     failed,
     rows,
@@ -355,12 +379,13 @@ export function changes(fields: FieldSpec[], draft: Values, original: Values, wr
   for (const field of fields) {
     if (!writable(field)) continue;
     const value = normalize(draft[field.key]);
+    if (Array.isArray(value) && JSON.stringify(value) === JSON.stringify(original[field.key] ?? [])) continue;
     if (value !== normalize(original[field.key])) Object.assign(result, { [field.key]: value });
   }
   return result;
 }
 
-export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id) => void) {
+export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void) {
   const { can, view, edit, api, title } = useCatalogAccess(resource);
   const formRef = ref<FormInstance>();
   const open = ref(false);
@@ -427,6 +452,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   onBeforeUnmount(close);
   function canChange(field: FieldSpec) {
     if (!can('query') || !can(original.value.id ? 'update' : 'add') || !edit(field.key)) return false;
+    if (field.key === 'code' && (original.value.autoCode || ((resource === 'materialItem' || resource === 'materialAccessory') && original.value.id)))
+      return false;
     if (resource === 'productColor' && original.value.approvedFlag === true) return false;
     if (!field.move || !original.value.id) return true;
     // 分类或组必填，但原关联可能因行级范围不可见，不能按空关联重设。
@@ -487,7 +514,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         }
       } else {
         for (const field of fields) {
-          if (canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
+          if (field.key !== 'code' && canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
+        }
+        if (resource === 'materialItem' || resource === 'materialAccessory') {
+          if (canChange({ key: 'imageIds', title: '物料图片' })) draft.value.imageFiles = seed.imageFiles;
+          if (canChange({ key: 'attachmentIds', title: '附件' })) draft.value.attachmentFiles = seed.attachmentFiles;
         }
         initial.value = { ...draft.value };
       }
@@ -530,7 +561,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       if (request !== epoch || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
-      reload(savedId);
+      reload(savedId, !!id);
     } catch (error) {
       if (
         request !== epoch ||
@@ -574,7 +605,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
 }
 
 // 关联名称只取本次查询可见的档案；停用记录仍能回显，不能用仅含启用项的下拉替代。
-export function useCatalogNames(sourceResource: 'productColorCategory' | 'productSizeGroup', visible: () => boolean, refresh: () => Promise<void>) {
+export function useCatalogNames(
+  sourceResource: 'productColorCategory' | 'productSizeGroup' | 'materialCategory',
+  visible: () => boolean,
+  refresh: () => Promise<void>
+) {
   const source = useCatalogAccess(sourceResource);
   const names = ref(new Map<Id, string>());
   const nameError = ref(false);
@@ -584,7 +619,7 @@ export function useCatalogNames(sourceResource: 'productColorCategory' | 'produc
     request++;
   });
   async function refreshNames() {
-    if (!source.can('query') || !visible()) return;
+    if (!source.can('query') || !visible() || !('queryList' in source.api)) return;
     const session = captureSession();
     const seq = ++request;
     try {
