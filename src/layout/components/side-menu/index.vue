@@ -16,8 +16,10 @@
   <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="logoImg" /></div>
   <!-- 2、下方菜单区域： 这里使用一个递归菜单解决 -->
   <div class="menu" :class="{'compact-rail':collapsed}"><RecursionMenu :collapsed="collapsed" ref="menuRef" /></div>
+  <MenuSearch :collapsed="collapsed" />
 </template>
 <script setup lang="ts">
+  import MenuSearch from './menu-search.vue';
   import { computed, nextTick, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import RecursionMenu from './recursion-menu.vue';
@@ -115,7 +117,11 @@ const color = computed(() => {
     }
   }
   .menu {
-    margin-top: @header-user-height;
+    padding-top: @header-user-height;
+    height: calc(100dvh - 54px);
+    overflow: auto;
+    scrollbar-width: thin;
+    box-sizing: border-box;
   }
 
   .compact-rail {
