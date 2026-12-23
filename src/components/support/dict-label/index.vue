@@ -1,7 +1,8 @@
 <template>
-  <template v-if="props.showStyle">
+  <span v-if="props.useId">{{ dataList }}</span>
+  <template v-else-if="props.showStyle">
     <template v-for="(item, index) in dataList" :key="item.id">
-      <span v-if="item.color" :style="{ color: token[item.color] }"> {{ item.dataLabel }} </span>
+      <span v-if="item.color" :style="{ color: token[item.color as keyof typeof token] as string }"> {{ item.dataLabel }} </span>
       <span v-else>{{ item.dataLabel }}</span>
       {{ index < dataList.length - 1 ? ',' : '' }}
     </template>
@@ -20,24 +21,33 @@
 
   const props = defineProps({
     dictCode: String,
+    useId: Boolean,
     dataValue: [String, Number],
     showStyle: { type: Boolean, default: false },
   });
-const dataList = computed(() => {
+  const dataList = computed(() => {
+    if (props.useId) {
+      const item = useDictStore()
+        .getDictData(props.dictCode)
+        .find((entry: { id: string }) => entry.id === props.dataValue);
+      return item?.dataLabel ?? (props.dataValue ? '已失效' : '—');
+    }
     if (!props.showStyle) {
       return useDictStore().getDataLabels(props.dictCode, props.dataValue);
     }
-let dictDataList = useDictStore().getDataList(props.dictCode, props.dataValue);
-let dataList = [];
+    let dictDataList = useDictStore().getDataList(props.dictCode, props.dataValue);
+    let dataList = [];
     for (const item of dictDataList) {
       if (item.dataStyle) {
-        dataList.push(Object.assign({}, item, { color: DICT_DATA_STYLE_ENUM[item.dataStyle.toUpperCase()].color }));
+        dataList.push(
+          Object.assign({}, item, { color: DICT_DATA_STYLE_ENUM[item.dataStyle.toUpperCase() as keyof typeof DICT_DATA_STYLE_ENUM]?.color })
+        );
       } else {
         dataList.push(Object.assign({}, item));
       }
     }
     return dataList;
   });
-const { useToken } = theme;
+  const { useToken } = theme;
   const { token } = useToken();
 </script>

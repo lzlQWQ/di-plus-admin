@@ -1,4 +1,10 @@
-/** * 字典key 编码 常量 * * 该常量来自于 字典管理中的数据，写在该文件目的是为了统一引用，将来好修改 * * @author lzl * @date 2026-08-19 */ export const DICT_SPLIT =
+/** * 字典key 编码 常量 * * 该常量来自于 字典管理中的数据，写在该文件目的是为了统一引用，将来好修改 * * @author lzl * @date 2026-08-19 */ export const MATERIAL_UNIT = 'product_unit';
+export const MATERIAL_COLOR = 'material_color';
+export const MATERIAL_YEAR = 'material_year';
+export const MATERIAL_SEASON = 'product_season';
+export const MATERIAL_KIND = 'material_kind';
+
+export const DICT_SPLIT =
   ',';
 export const DICT_DATA_STYLE_ENUM = {
   DEFAULT: { value: 'default', desc: '默认', color: 'colorText' },
