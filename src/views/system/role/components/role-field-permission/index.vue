@@ -346,6 +346,6 @@
   }
   .field-tip-text {
     margin: 0;
-    color: rgba(0, 0, 0, 0.65);
+    color: var(--di-secondary);
   }
 </style>

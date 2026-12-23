@@ -705,12 +705,12 @@
 <style scoped lang="less">
   .hint {
     margin-top: 5px;
-    color: #bfbfbf;
+    color: var(--di-subtle);
   }
 
   .field-readonly-tip {
     margin: 4px 0 0;
-    color: #ff4d4f;
+    color: var(--di-danger);
     font-size: 12px;
     line-height: 1.4;
   }

@@ -208,7 +208,7 @@
   }
   .scope-desc-text {
     margin: 0;
-    color: rgba(0, 0, 0, 0.65);
+    color: var(--di-secondary);
     line-height: 24px;
   }
   .effective-scope-group {

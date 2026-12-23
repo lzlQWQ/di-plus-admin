@@ -52,11 +52,11 @@
     font-size: 12px;
     margin-left: 5px;
     font-weight: 400;
-    color: #62718a;
+    color: var(--di-secondary);
     font-variant-numeric: tabular-nums;
   }
   .code {
-    color: #66758b;
+    color: var(--di-secondary);
     display: block;
     font-size: 12px;
     overflow-wrap: anywhere;
@@ -67,9 +67,9 @@
     font-weight: 400;
   }
   .added {
-    color: #087549;
+    color: var(--di-success);
   }
   .removed {
-    color: #c63831;
+    color: var(--di-danger);
   }
 </style>

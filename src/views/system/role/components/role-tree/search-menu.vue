@@ -38,10 +38,10 @@
     overflow-wrap: anywhere;
   }
   .permission-row:hover {
-    background: #f8faff;
+    background: var(--di-selected);
   }
   .catalog {
-    background: #f5f7fa;
+    background: var(--di-muted);
     font-weight: 600;
   }
   .menu-name {

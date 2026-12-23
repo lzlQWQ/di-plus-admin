@@ -541,15 +541,15 @@
   }
   .field-filter-group {
     display: inline-flex;
-    border: 1px solid #d9d9d9;
+    border: 1px solid var(--di-border);
     border-radius: 6px;
     overflow: hidden;
   }
   .field-filter-btn {
     border: 0;
-    border-right: 1px solid #d9d9d9;
-    background: #fff;
-    color: rgba(0, 0, 0, 0.88);
+    border-right: 1px solid var(--di-border);
+    background: var(--di-surface);
+    color: var(--di-text);
     padding: 4px 10px;
     font-size: 13px;
     line-height: 20px;
@@ -559,31 +559,31 @@
       border-right: 0;
     }
     &:hover {
-      color: #1677ff;
+      color: var(--di-link);
     }
     &.is-active {
-      background: #e6f4ff;
-      color: #1677ff;
+      background: var(--di-selected);
+      color: var(--di-link);
       font-weight: 500;
     }
   }
   .field-action-btn {
-    border: 1px solid #d9d9d9;
+    border: 1px solid var(--di-border);
     border-radius: 6px;
-    background: #fff;
-    color: rgba(0, 0, 0, 0.88);
+    background: var(--di-surface);
+    color: var(--di-text);
     padding: 3px 10px;
     font-size: 12px;
     line-height: 20px;
     cursor: pointer;
     transition: all 0.2s;
     &:hover:not(:disabled) {
-      border-color: #1677ff;
-      color: #1677ff;
+      border-color: var(--di-link);
+      color: var(--di-link);
     }
     &:disabled {
       cursor: not-allowed;
-      color: rgba(0, 0, 0, 0.25);
+      color: var(--di-subtle);
       background: rgba(0, 0, 0, 0.04);
     }
   }
@@ -598,8 +598,8 @@
     gap: 8px 12px;
     padding: 6px 10px;
     margin-bottom: 8px;
-    background: #fafafa;
-    border: 1px solid #f0f0f0;
+    background: var(--di-muted);
+    border: 1px solid var(--di-line);
     border-radius: 6px;
   }
   .field-group-toggle {
@@ -610,12 +610,12 @@
     background: transparent;
     padding: 0;
     cursor: pointer;
-    color: rgba(0, 0, 0, 0.88);
+    color: var(--di-text);
     text-align: left;
   }
   .field-group-arrow {
     font-size: 12px;
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--di-subtle);
     width: 12px;
     text-align: center;
   }
@@ -624,7 +624,7 @@
   }
   .field-group-stats {
     font-size: 12px;
-    color: rgba(0, 0, 0, 0.55);
+    color: var(--di-secondary);
   }
   .field-group-changed-tag {
     margin-inline-end: 0;
