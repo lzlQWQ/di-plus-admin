@@ -1,36 +1,36 @@
 <!--  * 登录  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
   <div class="login-container">
-    <div class="box-item desc">
-      <div class="welcome">
-        <p>欢迎登录 {{ websiteName }}</p>
+    <div class="login-card">
+      <div class="brand-panel">
+        <img class="brand-mark" :src="config.appearanceMode === 'dark' ? '/brand/mark-white.svg' : '/brand/mark.svg'" alt="" />
+        <span>{{ websiteName }}</span>
       </div>
-      <img class="welcome-img" :src="loginGif" />
-    </div>
-    <div class="box-item login">
-      <div class="login-title">账号登录</div>
-      <a-form ref="formRef" class="login-form" :model="loginForm" :rules="rules">
-        <a-form-item name="username"> <a-input v-model:value.trim="loginForm.username" placeholder="请输入用户名" /> </a-form-item>
-        <a-form-item name="emailCode" v-if="emailCodeShowFlag">
-          <a-input-group compact>
-            <a-input style="width: calc(100% - 110px)" v-model:value="loginForm.emailCode" autocomplete="on" placeholder="请输入邮箱验证码" />
-            <a-button @click="sendSmsCode" class="code-btn" type="primary" :disabled="emailCodeButtonDisabled"> {{ emailCodeTips }} </a-button>
-          </a-input-group>
-        </a-form-item>
-        <a-form-item name="password">
-          <a-input-password
-            v-model:value="loginForm.password"
-            autocomplete="on"
-            :type="showPassword ? 'text' : 'password'"
-            placeholder="请输入密码：至少三种字符，最小 8 位"
-          />
-        </a-form-item>
-        <a-form-item v-if="captchaEnabled" name="captchaCode">
-          <a-input class="captcha-input" v-model:value.trim="loginForm.captchaCode" placeholder="请输入验证码" />
-          <img class="captcha-img" :src="captchaBase64Image" @click="getCaptcha" />
-        </a-form-item>
-        <a-form-item> <a-button type="primary" class="btn" :loading="submitting" @click="onLogin">登录</a-button> </a-form-item>
-      </a-form>
+      <div class="login">
+        <h1 class="login-title">账号登录</h1>
+        <a-form ref="formRef" class="login-form" :model="loginForm" :rules="rules">
+          <a-form-item name="username"> <a-input v-model:value.trim="loginForm.username" placeholder="请输入用户名" /> </a-form-item>
+          <a-form-item name="emailCode" v-if="emailCodeShowFlag">
+            <a-input-group compact>
+              <a-input style="width: calc(100% - 110px)" v-model:value="loginForm.emailCode" autocomplete="on" placeholder="请输入邮箱验证码" />
+              <a-button @click="sendSmsCode" class="code-btn" type="primary" :disabled="emailCodeButtonDisabled"> {{ emailCodeTips }} </a-button>
+            </a-input-group>
+          </a-form-item>
+          <a-form-item name="password">
+            <a-input-password
+              v-model:value="loginForm.password"
+              autocomplete="on"
+              :type="showPassword ? 'text' : 'password'"
+              placeholder="请输入密码：至少三种字符，最小 8 位"
+            />
+          </a-form-item>
+          <a-form-item v-if="captchaEnabled" name="captchaCode">
+            <a-input class="captcha-input" v-model:value.trim="loginForm.captchaCode" placeholder="请输入验证码" />
+            <img class="captcha-img" :src="captchaBase64Image" @click="getCaptcha" />
+          </a-form-item>
+          <a-form-item> <a-button type="primary" class="btn" :loading="submitting" @click="onLogin">登录</a-button> </a-form-item>
+        </a-form>
+      </div>
     </div>
   </div>
 </template>
@@ -40,7 +40,6 @@
   import { useRouter } from 'vue-router';
   import { dictApi } from '/@/api/support/dict-api'; //--------------------- 登录表单 ---------------------------------
   import { loginApi } from '/@/api/system/login-api';
-  import loginGif from '/@/assets/images/login/login-min.gif';
   import { Loading } from '/@/components/framework/loading';
   import LocalStorageKeyConst from '/@/constants/local-storage-key-const';
   import { LOGIN_DEVICE_ENUM } from '/@/constants/system/login-device-const';
@@ -59,7 +58,8 @@
   import { useDictStore } from '/@/store/modules/system/dict';
   import { useUserStore } from '/@/store/modules/system/user';
   import { localSave } from '/@/utils/local-util';
-  const websiteName = computed(() => useAppConfigStore().websiteName);
+  const config = useAppConfigStore();
+  const websiteName = computed(() => config.websiteName);
   // 开发和测试环境免图形验证码，预发和生产构建仍启用校验。
   const captchaEnabled = !import.meta.env.DEV && import.meta.env.MODE !== 'test';
   const loginForm = reactive({ username: '', emailCode: '', password: '', captchaCode: '', captchaUuid: '', loginDevice: LOGIN_DEVICE_ENUM.PC.value });
