@@ -17,10 +17,9 @@
         ref="splitter"
         class="record-splitter"
         :class="{ dragging, closing: intent === 'close' }"
-        title="单击选择宽度，左右拖动调节，拖窄后松开关闭"
+        title="左右拖动调节宽度，拖窄后松开关闭"
         :aria-valuetext="intent === 'close' ? '松开关闭' : intent === 'full' ? '放手全屏' : width + ' 像素'"
-        aria-description="单击或按空格选择宽度，方向键微调，拖动中按 Esc 取消"
-        @click="showPresets"
+        aria-description="方向键微调，回车切换全屏，拖动中按 Esc 取消"
         role="separator"
         tabindex="0"
         aria-label="调整窗口宽度"
@@ -46,18 +45,6 @@
         <FullscreenOutlined v-if="intent === 'full'" /><CloseOutlined v-else />
         <strong>{{ intent === 'full' ? '放手全屏' : '松开关闭' }}</strong>
         <span>拉回分隔线或按 Esc 取消</span>
-      </div>
-      <div
-        v-if="presetsOpen && !mobile"
-        class="record-presets"
-        role="group"
-        aria-label="窗口宽度预设"
-        @keydown.esc.stop.prevent="hidePresets"
-        @focusout="blurPresets"
-      >
-        <a-button v-for="preset in presets" :key="preset" :type="width === preset ? 'primary' : 'text'" @click="chooseWidth(preset)"
-          >{{ preset }} 像素</a-button
-        >
       </div>
       <header class="record-panel-header">
         <strong
@@ -232,30 +219,9 @@
   const intent = ref<ReturnType<typeof resizeIntent>>('resize');
   const splitter = ref<HTMLElement>();
   const dragging = ref(false);
-  const presetsOpen = ref(false);
-  const presets = computed(() => [...new Set([0.5, 0.6, 0.75].map((ratio) => panelWidth(viewport.value, viewport.value * ratio)))]);
-  let tapped = false;
-  function showPresets(event?: MouseEvent) {
-    if (event?.detail && !tapped) return;
-    presetsOpen.value = true;
-    void nextTick(() => root.value?.querySelector<HTMLElement>('.record-presets button')?.focus());
-  }
-  function hidePresets() {
-    presetsOpen.value = false;
-    splitter.value?.focus({ preventScroll: true });
-  }
-  function blurPresets(event: FocusEvent) {
-    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) presetsOpen.value = false;
-  }
-  function chooseWidth(size: number) {
-    maximized.value = false;
-    preferred.value = size;
-    hidePresets();
-  }
   let drag: { id: number; x: number; width: number; preferred?: number; full: boolean; moved: boolean } | undefined;
   function start(e: PointerEvent) {
     if (drag || e.button !== 0 || !e.isPrimary) return;
-    tapped = false;
     splitter.value?.focus({ preventScroll: true });
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -284,7 +250,6 @@
   function finish(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return;
     move(e);
-    tapped = !drag.moved;
     dragging.value = false;
     const action = intent.value;
     if (action === 'resize') drag = undefined;
@@ -294,11 +259,6 @@
   }
   function resizeKey(e: KeyboardEvent) {
     if (drag || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === ' ') {
-      e.preventDefault();
-      if (!e.repeat) showPresets();
-      return;
-    }
     const step = e.shiftKey ? 8 : 32;
     const values: Record<string, number> = {
       ArrowLeft: width.value + step,
@@ -317,7 +277,6 @@
   function keydown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== root.value) return;
     if (drag) cancelDrag();
-    else if (presetsOpen.value) hidePresets();
     else if (
       !document.querySelector(
         '.ant-image-preview-wrap:not([style*="display: none"]), .ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-picker-focused, .ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)'
@@ -326,7 +285,6 @@
       void requestClose();
   }
   function resize() {
-    presetsOpen.value = false;
     cancelDrag();
     viewport.value = window.innerWidth;
   }
@@ -487,14 +445,6 @@
       color: var(--record-danger);
     }
   }
-  .record-presets {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    white-space: nowrap;
-    background: var(--record-panel-bg);
-    border-radius: 5px;
-  }
   .record-resize-preview {
     position: fixed;
     inset-block: 0;
@@ -525,13 +475,6 @@
     span:last-child {
       font-size: 14px;
     }
-  }
-  .record-presets {
-    left: 23px;
-    padding: 4px;
-    border: 1px solid var(--record-border);
-    box-shadow: 0 4px 12px rgb(0 0 0 / 14%);
-    z-index: 3;
   }
   @media (max-width: 540px) {
     .record-panel-header,

@@ -1,3 +1,4 @@
+import { draftValue } from '/@/components/framework/record-panel/draft-value';
 import { computed, nextTick, ref, type Ref } from 'vue';
 
 export function usePanelDraft(form: object, visible: Ref<boolean>, busy: Ref<boolean>) {
@@ -6,10 +7,10 @@ export function usePanelDraft(form: object, visible: Ref<boolean>, busy: Ref<boo
   const blocked = ref(false);
   function markSaved() {
     blocked.value = false;
-    saved.value = JSON.stringify(form);
+    saved.value = draftValue(form);
     if (visible.value) panel.value?.resetChanges?.();
   }
-  const dirty = computed(() => saved.value !== JSON.stringify(form));
+  const dirty = computed(() => saved.value !== draftValue(form));
   // 等待原窗口完全关闭，避免新行沿用上一行的校验状态及变更基准。
   async function requestClose() {
     if (busy.value) return false;
