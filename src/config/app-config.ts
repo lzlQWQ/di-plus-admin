@@ -11,13 +11,9 @@ export const appDefaultConfig: Omit<AppConfig, 'fullScreenFlag'> = {
 
   sideMenuWidth: 200, //标签页位置
 
-  pageTagLocation: 'center', // 夜间模式
-
-  darkModeFlag: false, // 菜单主题
-
-  sideMenuTheme: 'dark', // 主题颜色索引
-
-  colorIndex: 0, // 顶部菜单页面宽度
+  pageTagLocation: 'center',
+  appearance: 'system',
+  menuMode: 'auto',
 
   pageWidth: '99%', // 圆角
 
@@ -39,9 +35,6 @@ export const appDefaultConfig: Omit<AppConfig, 'fullScreenFlag'> = {
 
   watermarkFlag: true, // 网站名称
 
-  websiteName: 'DiPlus管理平台', // 主题颜色
-
-  primaryColor: '#1677ff', // 紧凑
-
+  websiteName: 'DiPlus管理平台',
   compactFlag: false,
 };

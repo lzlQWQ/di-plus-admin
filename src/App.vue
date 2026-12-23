@@ -2,25 +2,7 @@
 <template>
   <a-config-provider
     :locale="antdLocale"
-    :theme="{
-      algorithm: themeAlgorithm,
-      token: {
-        colorPrimary: themeColors[colorIndex].primaryColor,
-        colorLink: themeColors[colorIndex].primaryColor,
-        colorLinkActive: themeColors[colorIndex].activeColor,
-        colorLinkHover: themeColors[colorIndex].hoverColor,
-        colorIcon: themeColors[colorIndex].primaryColor,
-        borderRadius: borderRadius,
-      },
-      components: {
-        Button: {
-          colorLink: themeColors[colorIndex].primaryColor,
-          colorLinkActive: themeColors[colorIndex].activeColor,
-          colorLinkHover: themeColors[colorIndex].hoverColor,
-        },
-        Icon: { colorIcon: themeColors[colorIndex].primaryColor },
-      },
-    }"
+    :theme="brandTheme"
     :transformCellText="transformCellText"
   >
     <!---全局loading--->
@@ -106,8 +88,8 @@
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useSpinStore } from '/@/store/modules/system/spin';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { message, Popover, theme } from 'ant-design-vue';
-  import { themeColors } from '/@/theme/color';
+  import { message, Popover } from 'ant-design-vue';
+  import { useBrandTheme } from '/@/theme/color';
   import CopyIcon from '/@/components/framework/copy-icon/index.vue';
   import { userApi } from '/@/api/system/user-api';
   import type { Id } from '/@/types/id';
@@ -175,20 +157,7 @@ const dayjsLocale = computed(() => messages[useAppConfigStore().language].dayjsL
   dayjs.locale(dayjsLocale); // 全局loading
   let spinStore = useSpinStore();
 const spinning = computed(() => spinStore.loading); // 主题颜色
-  const colorIndex = computed(() => {
-    return useAppConfigStore().colorIndex;
-  }); // 主题
-  const themeAlgorithm = computed(() => {
-    let themeArray = [];
-    themeArray.push(useAppConfigStore().darkModeFlag ? theme.darkAlgorithm : theme.defaultAlgorithm);
-    if (useAppConfigStore().compactFlag) {
-      themeArray.push(theme.compactAlgorithm);
-    }
-    return themeArray;
-  }); // 圆角
-  const borderRadius = computed(() => {
-    return useAppConfigStore().borderRadius;
-  });
+  const brandTheme = useBrandTheme(useAppConfigStore());
 function transformCellText({ text, column, record, index }) {
     if (column && column.textEllipsisFlag === true) {
       return h(
@@ -208,12 +177,10 @@ function transformCellText({ text, column, record, index }) {
       return text;
     }
   }
-const { useToken } = theme;
-  const { token } = useToken();
 </script>
 <style lang="less">
-  @color-bg-container: v-bind('token.colorBgContainer');
-  :deep(.ant-table-column-sorters) {
+  @color-bg-container: var(--di-surface);
+  .ant-table-column-sorters {
     align-items: flex-start !important;
   }
   .query-form {
@@ -238,7 +205,7 @@ const { useToken } = theme;
     align-items: center;
     justify-content: space-between;
     padding: 8px 12px;
-    border: 1px solid #f0f0f0;
+    border: 1px solid var(--di-line);
     border-radius: 6px;
   }
   .cleanup-item-id {
@@ -247,12 +214,12 @@ const { useToken } = theme;
     gap: 6px;
   }
   .cleanup-tip {
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--di-subtle);
     font-size: 12px;
     margin-top: 4px;
   }
   .cleanup-done {
-    color: #52c41a;
+    color: var(--di-success);
     padding: 8px 0;
   }
   .cleanup-footer {
