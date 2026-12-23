@@ -103,7 +103,16 @@
     align-items: center;
     justify-content: center;
   }
+  .dark :deep(.ant-select-selector) {
+    background-color: var(--di-menu-muted);
+    border-color: var(--di-menu-border);
+    color: var(--di-menu-text);
+  }
+  .dark :deep(.ant-select-selection-placeholder),
+  .dark :deep(.ant-input-prefix) {
+    color: var(--di-menu-secondary);
+  }
   .dark :deep(.ant-btn) {
-    color: #fff;
+    color: var(--di-menu-text);
   }
 </style>

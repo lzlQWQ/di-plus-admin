@@ -21,7 +21,7 @@
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useUserStore } from '/@/store/modules/system/user';
   import { toId } from '/@/types/id';
-  const theme = computed(() => useAppConfigStore().$state.sideMenuTheme);
+  const theme = computed(() => useAppConfigStore().sideMenuTheme);
 const menuTree = computed(() => useUserStore().getMenuTree || []); //展开的菜单
   let currentRoute = useRoute();
 const selectedKeys = ref([]);

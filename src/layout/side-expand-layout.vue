@@ -90,7 +90,7 @@
   const appConfigStore = useAppConfigStore();
 const windowHeight = ref(window.innerHeight); //是否全屏
   const fullScreenFlag = computed(() => useAppConfigStore().$state.fullScreenFlag); //主题颜色
-  const theme = computed(() => useAppConfigStore().$state.sideMenuTheme); //是否显示标签页
+  const theme = computed(() => useAppConfigStore().sideMenuTheme); //是否显示标签页
   const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag); // 是否显示帮助文档
   const helpDocFlag = computed(() => useAppConfigStore().$state.helpDocFlag); // 是否默认展开帮助文档
   const helpDocExpandFlag = computed(() => useAppConfigStore().$state.helpDocExpandFlag); // 是否显示页脚

@@ -149,7 +149,7 @@ const borderRadius = computed(() => {
     .page-tag-close {
       margin-left: 5px;
       font-size: 10px;
-      color: #666666;
+      color: var(--di-secondary);
     } /**  覆盖 ant design vue的 tabs 样式，变小一点 **/
     :deep(.ant-tabs-nav) {
       margin: 0;

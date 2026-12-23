@@ -3,8 +3,8 @@
   <div class="top-menu-container">
     <!-- 顶部logo区域 -->
     <div class="logo" @click="onGoHome">
-      <img class="logo-img" :src="logoImg" />
-      <div class="title logo">{{ websiteName }}</div>
+      <img class="logo-img" :src="config.menuLogo" alt="" />
+      <div class="title" :title="websiteName">{{ websiteName === 'DiPlus管理平台' ? 'DiPlus' : websiteName }}</div>
     </div>
     <!-- 一级菜单展示 -->
     <a-menu :selectedKeys="selectedKeys" mode="inline" :theme="theme">
@@ -26,11 +26,11 @@
   import { router } from '/@/router';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useUserStore } from '/@/store/modules/system/user';
-  import logoImg from '/@/assets/images/logo/admin-logo.png';
   import menuEmitter from './side-expand-menu-mitt';
   import { toId } from '/@/types/id';
+  const config = useAppConfigStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
-const theme = computed(() => useAppConfigStore().$state.sideMenuTheme);
+const theme = computed(() => useAppConfigStore().sideMenuTheme);
 const menuTree = computed(() => useUserStore().getMenuTree || []); // 展开菜单的顶级目录名字适配，只展示两个字为好
   function menuNameAdapter(name) {
     return name.substr(0, 2);
@@ -63,24 +63,26 @@ defineExpose({ updateSelectKey });
   .logo {
     height: @header-user-height;
     line-height: @header-user-height;
-    padding: 0px 15px 0px 15px;
+    padding: 0 8px;
     width: 100%;
     z-index: 100;
     display: flex;
-    justify-content: space-between;
+    justify-content: center;
+    gap: 8px;
     align-items: center;
     cursor: pointer;
     .logo-img {
+      object-fit: contain;
       width: 30px;
       height: 30px;
     }
     .title {
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 600;
       overflow: hidden;
-      word-wrap: break-word;
+      text-overflow: ellipsis;
       white-space: nowrap;
-      color: v-bind('theme === "light" ? "#001529": "#ffffff"');
+      color: var(--di-menu-text);
     }
   }
 </style>

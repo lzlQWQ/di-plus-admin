@@ -2,7 +2,7 @@
 <template>
   <a-layout class="admin-layout" style="min-height: 100%">
     <!-- 侧边菜单 side-menu -->
-    <a-layout-sider theme="light" class="side-menu" :collapsed="collapsed" :trigger="null">
+    <a-layout-sider :theme="theme" class="side-menu" :collapsed="collapsed" :trigger="null">
       <!-- 左侧菜单 -->
       <TopExpandMenu :collapsed="collapsed" />
     </a-layout-sider>
@@ -79,7 +79,7 @@
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import { theme as antDesignTheme } from 'ant-design-vue';
   const windowHeight = ref(window.innerHeight); //主题颜色
-  const theme = computed(() => useAppConfigStore().$state.sideMenuTheme); //是否显示标签页
+  const theme = computed(() => useAppConfigStore().sideMenuTheme); //是否显示标签页
   const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag); // 是否显示帮助文档
   const helpDocFlag = computed(() => useAppConfigStore().$state.helpDocExpandFlag); // 是否显示页脚
   const footerFlag = computed(() => useAppConfigStore().$state.footerFlag); // 是否显示水印

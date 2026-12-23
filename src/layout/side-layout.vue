@@ -134,7 +134,7 @@ const windowHeight = ref(window.innerHeight);
   const sideMenuWidth = computed(() => useAppConfigStore().$state.sideMenuWidth);
   //主题颜色
 
-  const theme = computed(() => useAppConfigStore().$state.sideMenuTheme);
+  const theme = computed(() => useAppConfigStore().sideMenuTheme);
   //是否显示标签页
 
   const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag);

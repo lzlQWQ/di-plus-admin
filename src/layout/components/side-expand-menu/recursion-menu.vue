@@ -63,7 +63,7 @@ const { useToken } = theme;
   const { token } = useToken();
 </script>
 <style scoped lang="less">
-  @color-bg-container: v-bind('token.colorBgContainer');
+  @color-bg-container: var(--di-menu-bg);
   @color-border-secondary: v-bind('token.colorBorderSecondary');
   .recursion-container {
     height: 100vh;
@@ -76,7 +76,7 @@ const { useToken } = theme;
     overflow: auto;
     display: flex;
     height: 90%;
-    color: #515a6e;
+    color: var(--di-menu-text);
   }
   .top-menu {
     overflow: hidden;
