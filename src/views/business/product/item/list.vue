@@ -1,5 +1,12 @@
 <template>
   <div class="product-catalog">
+    <CategoryTreeSelect
+      v-if="wide && can('query') && view('categoryId') && user.hasPermission('product:category:query')"
+      sidebar="款号分类"
+      v-model:value="query.categoryId"
+      :disabled="locked"
+      @change="search"
+    />
     <a-form v-if="can('query')" class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item class="query-form-item" label="关键词">
@@ -8,8 +15,8 @@
         <a-form-item class="query-form-item" label="条码"
           ><a-input v-model:value.trim="query.barcode" allow-clear style="width: 170px" placeholder="规格条码"
         /></a-form-item>
-        <a-form-item v-if="view('categoryId') && user.hasPermission('product:category:query')" class="query-form-item" label="款号分类">
-          <CategoryTreeSelect v-model:value="query.categoryId" width="216px" />
+        <a-form-item v-if="!wide && view('categoryId') && user.hasPermission('product:category:query')" class="query-form-item" label="款号分类">
+          <CategoryTreeSelect v-model:value="query.categoryId" width="216px" @change="search" />
         </a-form-item>
         <a-form-item class="query-form-item" label="状态"
           ><BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部"
@@ -202,6 +209,7 @@
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { identity, type Item, type ItemQuery } from '/@/api/business/product/item/item-model';
+  import { useCategorySidebar } from '/@/components/business/product/category-tree-select/sidebar';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -218,6 +226,7 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import type { Id } from '/@/types/id';
+  const wide = useCategorySidebar();
   const user = useUserStore();
   const router = useRouter();
   const applied = ref<ItemQuery>();

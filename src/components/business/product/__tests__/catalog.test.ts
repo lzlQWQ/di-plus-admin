@@ -3,7 +3,7 @@ import { h, reactive } from 'vue';
 import type { FormInstance } from 'ant-design-vue';
 import { renderer, node, settle } from '/@/test-utils/renderer';
 import { changes, writableMaterialRows, useCatalogEditor, useCatalogTable, type CatalogRow, type FieldSpec } from '../catalog';
-import { buildTree } from '../category-tree-select/tree';
+import { buildTree, filterCategories } from '../category-tree-select/tree';
 
 const api = vi.hoisted(() => ({
   queryDetail: vi.fn(),
@@ -104,7 +104,11 @@ describe('产品基础档案', () => {
       { ...row, id: 'sibling', parentId: 'parent' },
     ];
     const label = (r: CatalogRow) => r.id;
-    expect(buildTree(rows, label, true)).toMatchObject([{ id: 'child', children: [{ id: 'leaf' }] }, { id: 'sibling' }]);
+    const tree = buildTree(rows, label, true);
+    expect(filterCategories(tree, ' LEAF ')).toMatchObject([{ id: 'child', children: [{ id: 'leaf' }] }]);
+    expect(filterCategories(tree, 'parent')).toEqual([]);
+    expect(filterCategories(tree, '')).toBe(tree);
+    expect(tree).toMatchObject([{ id: 'child', children: [{ id: 'leaf' }] }, { id: 'sibling' }]);
     expect(buildTree(rows, label, true, 'child').map((r) => r.id)).toEqual(['sibling']);
     expect(buildTree(rows, label, false).map((r) => r.id)).toEqual(['child', 'leaf', 'sibling']);
   });

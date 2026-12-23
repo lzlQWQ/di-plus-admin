@@ -22,3 +22,14 @@ export function buildTree(rows: ProductCategoryVO[], label: (row: ProductCategor
   }
   return roots;
 }
+
+// 只检索已经过权限与物料类型过滤的显示名称。保留祖先，避免同名分类失去上下文。
+export function filterCategories(nodes: CategoryNode[], keyword: string): CategoryNode[] {
+  const term = keyword.trim().toLowerCase();
+  if (!term) return nodes;
+  return nodes.flatMap((node) => {
+    if (node.title.toLowerCase().includes(term)) return [node];
+    const children = filterCategories(node.children ?? [], term);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}

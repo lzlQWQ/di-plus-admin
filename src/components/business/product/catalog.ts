@@ -242,7 +242,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   }>();
   const manage = ref(false);
   const locked = computed(() => !current() || loading.value || busy.value || asking.value || !!form.value?.saving || manage.value);
-  const list = useRecordList(() => displayRows.value, {
+  const list = useRecordList<CatalogRow>(() => displayRows.value, {
     disabled: () => locked.value,
     open: (row) => form.value?.showModal(row),
     isOpen: () => !!form.value?.open,

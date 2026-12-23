@@ -3,12 +3,19 @@
     class="product-catalog material-catalog"
     v-if="props.accessory ? user.hasPermission('material:accessory:query') : user.hasPermission('material:item:query')"
   >
+    <CategoryTreeSelect
+      v-if="wide && view('categoryId') && user.hasPermission('material:category:query')"
+      sidebar="物料分类"
+      :archive="resource" material v-model:value="query.categoryId"
+      :disabled="locked"
+      @change="search"
+    />
     <a-form class="query-form" :disabled="locked" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" allow-clear style="width: 200px" placeholder="编码 / 名称 / 成分 / 供应商" />
         </a-form-item>
-        <a-form-item v-if="view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
+        <a-form-item v-if="!wide && view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
           <CategoryTreeSelect :archive="resource" v-model:value="query.categoryId" material width="200px" @change="search" />
         </a-form-item>
         <a-form-item v-if="view('imageIds')" label="图片" class="query-form-item">
@@ -214,6 +221,8 @@
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import '/@/components/business/product/catalog.less';
+  import { useCategorySidebar } from '/@/components/business/product/category-tree-select/sidebar';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import { useCatalogNames } from '/@/components/business/product/catalog';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
@@ -233,6 +242,7 @@
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { useRouter } from 'vue-router';
+  const wide = useCategorySidebar();
   const router = useRouter();
   import { provide } from 'vue';
   const props = defineProps<{ accessory?: boolean }>();
