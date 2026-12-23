@@ -14,8 +14,9 @@ import { defineComponent, h, ssrContextKey } from 'vue';
 import { Modal } from 'ant-design-vue';
 import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
 import UserGroupList from '../list.vue';
+import RecordSection from '../../../../components/framework/record-panel/record-section.vue';
 import UserGroupForm from '../form.vue';
-import GroupMemberDrawer from '../components/group-member-drawer.vue';
+import GroupMemberList from '../components/group-member-list.vue';
 import UserTableSelectModal from '/@/components/system/user-table-select-modal/index.vue';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import { COMMON_SELECT_LOADER_MAP } from '/@/components/system/common-select/loaders';
@@ -149,8 +150,9 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
 
 ensureClientRender(RecordPreview as Record<string, any>, '../../../../components/framework/record-list/record-preview.vue');
 ensureClientRender(UserGroupList as Record<string, any>, '../list.vue');
+ensureClientRender(RecordSection as Record<string, any>, '../../../../components/framework/record-panel/record-section.vue');
 ensureClientRender(UserGroupForm as Record<string, any>, '../form.vue');
-ensureClientRender(GroupMemberDrawer as Record<string, any>, '../components/group-member-drawer.vue');
+ensureClientRender(GroupMemberList as Record<string, any>, '../components/group-member-list.vue');
 ensureClientRender(UserTableSelectModal as Record<string, any>, '../../../../components/system/user-table-select-modal/index.vue');
 
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
@@ -356,7 +358,7 @@ describe('UserTableSelectModal 按部门筛选与启用过滤', () => {
   });
 });
 
-describe('用户分组列表、表单防连点与成员管理抽屉', () => {
+describe('用户分组列表、表单防连点与成员列表', () => {
   it('表头排序与筛选均从第一页联查，重置清空表头，重新查询不携带上页勾选', async () => {
     vi.mocked(getRequest).mockImplementation(async () => ({ data: { list: [{ ...sampleGroup }], total: 21 } }) as never);
     const root = node('root');
@@ -458,6 +460,9 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     const currentForm = () => all(root).find(item => item.type === 'form' && item.props.model?.groupName !== undefined)!;
     expect(currentForm().props.model.groupName).toBe(sampleGroup.groupName);
     expect(currentForm().props.disabled).toBe(false);
+    expect(getRequest).toHaveBeenCalledWith(
+      `/admin/system/user-groups/${sampleGroup.id}/members/page`, expect.objectContaining({ pageNum: 1 })
+    );
     expect(all(root).some(item => item.type === 'a-button' && content(item).trim() === '编辑')).toBe(false);
     currentForm().props.model.remark = '未保存的备注';
     await settle();
@@ -478,6 +483,7 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     expect(remove().props.disabled).toBe(true);
     expect(currentForm().props.model.groupName).toBe('空分组');
 
+    vi.mocked(getRequest).mockClear();
     userState.allow = (permission) => permission === 'system:userGroup:query';
     const readonlyRoot = node('root');
     const readonlyApp = renderer.createApp(UserGroupList);
@@ -490,7 +496,9 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     await settle();
     const detail = all(readonlyRoot).find(item => item.type === 'record-panel')!;
     expect(all(detail).find(item => item.type === 'form')!.props.disabled).toBe(true);
-    expect(all(detail).some(item => item.type === 'a-button' && content(item).trim() === '确定')).toBe(false);
+    expect(content(detail)).not.toContain('分组成员');
+    expect(getRequest).not.toHaveBeenCalledWith(expect.stringContaining('/members/page'), expect.anything());
+    expect(all(detail).some(item => item.type === 'a-button' && content(item).trim() === '保存')).toBe(false);
     expect(putRequest).not.toHaveBeenCalled();
 
     vi.clearAllMocks();
@@ -525,7 +533,7 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     instance.showModal();
     await settle();
 
-    const okBtn = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '确定')!;
+    const okBtn = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
     const p1 = okBtn.props.onClick();
     await settle();
     expect(okBtn.props.loading).toBe(true);
@@ -549,7 +557,7 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     expect(remarkInput.props.maxlength).toBe(200);
   });
 
-  it('成员管理抽屉加载分组成员列表并支持拉入与移出成员', async () => {
+  it('成员列表加载分组成员列表并支持拉入与移出成员', async () => {
     const memberRow = {
       id: '1900000000000000501',
       userGroupId: sampleGroup.id,
@@ -565,12 +573,11 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
 
     const onReloadList = vi.fn();
     const root = node('root');
-    const app = renderer.createApp(GroupMemberDrawer, { onReloadList });
+    const app = renderer.createApp(GroupMemberList, { group: sampleGroup, onReloadList });
     registerAntStubs(app);
-    const instance = app.mount(root) as unknown as { showModal: (group: typeof sampleGroup) => void };
+    app.mount(root);
     cleanups.push(() => app.unmount());
 
-    instance.showModal(sampleGroup);
     await settle();
 
     expect(getRequest).toHaveBeenCalledWith(
@@ -589,7 +596,7 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     expect(onReloadList).toHaveBeenCalledTimes(1);
   });
 
-  it('成员管理抽屉按员工字段权限隐藏无权列，保留入组时间，缺失状态不推断启用且确认提示不泄露隐藏值', async () => {
+  it('成员列表按员工字段权限隐藏无权列，保留入组时间，缺失状态不推断启用且确认提示不泄露隐藏值', async () => {
     userState.allowViewField = (_resource, field) => field === 'disabledFlag';
     const memberRow = {
       id: '1900000000000000502',
@@ -604,12 +611,11 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     vi.mocked(getRequest).mockResolvedValue({ data: { list: [memberRow], total: 1 } } as never);
 
     const root = node('root');
-    const app = renderer.createApp(GroupMemberDrawer);
+    const app = renderer.createApp(GroupMemberList, { group: sampleGroup });
     registerAntStubs(app);
-    const instance = app.mount(root) as unknown as { showModal: (group: typeof sampleGroup) => void };
+    app.mount(root);
     cleanups.push(() => app.unmount());
 
-    instance.showModal(sampleGroup);
     await settle();
 
     const tableCols = all(root).find((item) => item.type === 'a-table')!.props.columns as Array<{ dataIndex: string }>;
@@ -624,7 +630,7 @@ describe('用户分组列表、表单防连点与成员管理抽屉', () => {
     memberTable.props.customRow(memberTable.props.rows[0]).onClick({ detail: 1 });
     await settle();
     const popconfirm = all(root).find((item) => item.type === 'a-popconfirm')!;
-    expect(popconfirm.props.title).toContain(memberRow.userId);
+    expect(popconfirm.props.title).not.toContain(memberRow.userId);
     expect(popconfirm.props.title).not.toContain('保密姓名');
     expect(popconfirm.props.title).not.toContain('139****9999');
   });

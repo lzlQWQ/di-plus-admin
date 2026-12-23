@@ -1,6 +1,6 @@
 <!--  * reload 结果  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <RecordPanel :open="visible" title="reload结果列表" @cancel="onClose" :dirty="false">
+  <div>
     <a-row class="table-btn-block"
       ><div class="table-operate-block">
         <a-button v-privilege="'support:reload:result'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button
@@ -40,37 +40,22 @@
     <div class="query-table-page">
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
-  </RecordPanel>
+  </div>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref } from 'vue';
+  import { reactive, ref, onMounted, onBeforeUnmount } from 'vue';
   import { reloadApi } from '/@/api/support/reload-api';
   import { errorReporter } from '/@/lib/error-reporter';
-  defineExpose({ showModal }); // ----------------------- 表单 隐藏 与 显示 ------------------------
-  // 是否展示
+  const props = defineProps<{ tag: string }>();
   let requestSeq = 0;
-  const visible = ref(false);
-  function showModal(tag) {
-    if (visible.value) return;
-    queryTag = tag;
-    ajaxQuery();
-    visible.value = true;
-  }
-  function onClose() {
-    requestSeq++;
-    list.clear();
-    list.locate(undefined);
-    list.closePreview();
-    tableData.value = [];
-    tableLoading.value = false;
-    visible.value = false;
-  } //------------------------ 表格查询 ---------------------
-  let queryTag = '';
+  onMounted(ajaxQuery);
+  onBeforeUnmount(() => {
+    ++requestSeq;
+  });
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);
   async function ajaxQuery() {
@@ -78,11 +63,11 @@
     const seq = ++requestSeq;
     try {
       tableLoading.value = true;
-      let res = await reloadApi.queryResult(queryTag);
-      if (seq !== requestSeq || !visible.value) return;
+      let res = await reloadApi.queryResult(props.tag);
+      if (seq !== requestSeq) return;
       tableData.value = res.data;
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq) errorReporter.captureError(e);
     } finally {
       if (seq === requestSeq) tableLoading.value = false;
     }

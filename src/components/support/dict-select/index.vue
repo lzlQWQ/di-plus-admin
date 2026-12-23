@@ -6,7 +6,7 @@
       :show-search="!!options"
       :filter-option="options ? filterOption : undefined"
       :loading="loading"
-      @search="search = $event"
+      :on-search="options ? onSearch : undefined"
       @dropdown-visible-change="visibilityChanged"
       :style="`width: ${width}`"
       :placeholder="props.placeholder"
@@ -27,9 +27,7 @@
       </a-select-option>
       <template v-if="allowAdd && !disabled" #dropdownRender="{ menuNode }">
         <component :is="menuNode" />
-        <a-button class="dict-add" type="link" block @mousedown.prevent @click.stop="requestAdd">
-          <PlusOutlined />新增{{ optionName }}
-        </a-button>
+        <a-button class="dict-add" type="link" block @mousedown.prevent @click.stop="requestAdd"> <PlusOutlined />新增{{ optionName }} </a-button>
       </template>
     </a-select>
   </div>
@@ -56,16 +54,18 @@
     disabledOption: { type: Array, default: () => [] }, // 需要隐藏的选项字典值编码
     hiddenOption: { type: Array, default: () => [] },
   }); // -------------------------- 查询 字典数据 --------------------------
-  const dictDataList = computed(() =>
-    props.options?.filter((item) => {
-      const value = props.useId ? item.id : item.dataValue;
-      return !props.hiddenOption.includes(value) && (!item.disabledFlag || props.value === value);
-    }) ?? useDictStore()
-      .getDictData(props.dictCode)
-      .filter(
-        (item: { id: string; dataValue: string; disabledFlag: boolean; dictDisabledFlag?: boolean }) =>
-          !props.hiddenOption.includes(props.useId ? item.id : item.dataValue) && !item.disabledFlag && (!props.useId || !item.dictDisabledFlag)
-      )
+  const dictDataList = computed(
+    () =>
+      props.options?.filter((item) => {
+        const value = props.useId ? item.id : item.dataValue;
+        return !props.hiddenOption.includes(value) && (!item.disabledFlag || props.value === value);
+      }) ??
+      useDictStore()
+        .getDictData(props.dictCode)
+        .filter(
+          (item: { id: string; dataValue: string; disabledFlag: boolean; dictDisabledFlag?: boolean }) =>
+            !props.hiddenOption.includes(props.useId ? item.id : item.dataValue) && !item.disabledFlag && (!props.useId || !item.dictDisabledFlag)
+        )
   ); // -------------------------- 选中 相关、事件 --------------------------
   const selectValue = ref(props.value);
   watch(
@@ -82,6 +82,9 @@
   );
   const emit = defineEmits(['update:value', 'change', 'add', 'open']);
   const search = ref('');
+  const onSearch = (value: string) => {
+    search.value = value;
+  };
   function visibilityChanged(open: boolean) {
     if (open) {
       search.value = '';

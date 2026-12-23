@@ -5,8 +5,8 @@
       <a-form-item label="关键字" class="query-form-item">
         <a-input style="width: 300px" v-model:value="queryForm.keywords" placeholder="编码/名称/备注" />
       </a-form-item>
-      <a-form-item label="禁用" class="query-form-item">
-        <BooleanSelect v-model:value="queryForm.disabledFlag" style="width: 150px" />
+      <a-form-item label="状态" class="query-form-item">
+        <BooleanSelect v-model:value="queryForm.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" />
       </a-form-item>
       <a-form-item class="query-form-item margin-left10">
         <a-button-group>
@@ -27,9 +27,6 @@
           >详情</a-button
         >
 
-        <a-button v-privilege="'support:dictData:query'" :disabled="!list.single || tableLoading" @click="list.single && showDictData(list.single)"
-          >字典值</a-button
-        >
         <a-button
           v-privilege="'support:dict:updateDisabled'"
           :disabled="typeof list.single?.disabledFlag !== 'boolean' || tableLoading"
@@ -52,7 +49,7 @@
       </div>
       <div class="table-setting-block">
         <TableOperator
-          v-if="$privilege('support:dict:query')"
+          v-if="user.hasPermission('support:dict:query')"
           class="margin-bottom5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.DICT"
@@ -82,7 +79,7 @@
     <div class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
-        v-if="$privilege('support:dict:query')"
+        v-if="user.hasPermission('support:dict:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -92,12 +89,10 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="ajaxQuery"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
     <DictFormModal ref="dictFormModalRef" :navigation="list.navigation" @reloadList="ajaxQuery" />
-    <!-- 值列表 -->
-    <DictDataModal ref="dictDataModalRef" />
   </a-card>
 </template>
 <script setup lang="ts">
@@ -105,7 +100,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import DictFormModal from './components/dict-form-modal.vue';
-  import DictDataModal from './components/dict-data-modal.vue';
+  import { useDictStore } from '/@/store/modules/system/dict';
   import { watch, onMounted, reactive, ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
@@ -116,6 +111,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
 
+  const user = useUserStore();
   const columns = ref([
     { title: 'ID', width: 90, dataIndex: 'id' },
     { title: '编码', dataIndex: 'dictCode' },
@@ -124,18 +120,13 @@
     { title: '状态', width: 90, dataIndex: 'disabledFlag' },
     { title: '更新时间', width: 160, dataIndex: 'updateTime' },
   ]); // ---------------- 查询数据 -----------------
-  const queryFormState = { keywords: '', disabledFlag: null, pageNum: 1, pageSize: PAGE_SIZE };
+  const queryFormState = { keywords: '', disabledFlag: undefined as boolean | undefined, pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
 
   const tableData = ref<Record<string, any>[]>([]);
   const total = ref(0);
   const dictFormModalRef = ref();
-  const dictDataModalRef = ref(); // 显示操作记录弹窗
-  async function showDictData(dict) {
-    if (await dictFormModalRef.value.requestClose()) dictDataModalRef.value.showModal(dict.id, dict.dictCode);
-  }
-
   function resetQuery() {
     Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
     ajaxQuery();
@@ -177,7 +168,7 @@
         try {
           await dictApi.updateStatus(row.id);
           message.success('操作成功');
-          await ajaxQuery();
+          await Promise.all([ajaxQuery(), useDictStore().refreshData()]);
         } catch (error) {
           errorReporter.captureError(error);
         } finally {
@@ -207,7 +198,7 @@
       Loading.show();
       await dictApi.batchDelete(ids);
       message.success('删除成功');
-      await ajaxQuery();
+      await Promise.all([ajaxQuery(), useDictStore().refreshData()]);
     } catch (e) {
       errorReporter.captureError(e);
     } finally {
@@ -215,11 +206,11 @@
     }
   } // ---------------- 添加/更新 -----------------
   function addOrUpdateDict(rowData?: Record<string, unknown>) {
-    if (!dictDataModalRef.value?.visible) return dictFormModalRef.value.showModal(rowData);
+    if (!dictFormModalRef.value?.childBusy) return dictFormModalRef.value.showModal(rowData);
   }
   onMounted(ajaxQuery);
   const list = useRecordList(() => tableData.value, {
-    disabled: () => tableLoading.value || !!dictDataModalRef.value?.visible,
+    disabled: () => tableLoading.value || !!dictFormModalRef.value?.childBusy,
     isOpen: () => !!dictFormModalRef.value?.visible,
     beforeLeave: () => dictFormModalRef.value?.requestClose() ?? true,
     open: (row) => {

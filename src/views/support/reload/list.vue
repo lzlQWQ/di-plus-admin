@@ -13,16 +13,10 @@
       ><div class="table-operate-block">
         <a-button v-privilege="'support:reload:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
         <a-button @click="doReload(list.single?.tag)" v-privilege="'support:reload:update'" :disabled="!list.single || tableLoading">执行</a-button>
-        <a-button
-          @click="list.single && showResultList(list.single.tag)"
-          v-privilege="'support:reload:result'"
-          :disabled="!list.single || tableLoading"
-          >查看结果</a-button
-        >
       </div>
       <div class="table-setting-block">
         <TableOperator
-          v-if="$privilege('support:reload:query')"
+          v-if="user.hasPermission('support:reload:query')"
           class="margin-bottom5 margin-top5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.RELOAD"
@@ -41,15 +35,22 @@
       row-key="tag"
       :pagination="false"
     />
-    <RecordPreview :list="list" :columns="columns" title="热加载详情" />
+    <RecordPreview :list="list" :columns="columns" title="热加载详情">
+      <template v-if="user.hasPermission('support:reload:result')" #children>
+        <RecordSection v-if="list.current?.tag" child title="执行结果">
+          <ReloadResultList :key="list.current.tag" :tag="list.current.tag" />
+        </RecordSection>
+      </template>
+    </RecordPreview>
     <div class="query-table-page">
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
-    <DoReloadForm @refresh="ajaxQuery" ref="doReloadForm" /> <ReloadResultList ref="reloadResultList" />
+    <DoReloadForm @refresh="ajaxQuery" ref="doReloadForm" />
   </a-card>
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -86,11 +87,8 @@
   function doReload(tag?: string) {
     if (!tag || !useUserStore().hasPermission('support:reload:update')) return;
     doReloadForm.value.showModal(tag);
-  } // ------------------------------ 表格操作列： 查看执行结果 ------------------------------
-  const reloadResultList = ref();
-  function showResultList(tag) {
-    reloadResultList.value.showModal(tag);
   }
+  const user = useUserStore();
   const displayedRows = ref<typeof tableData.value>([]);
   const list = useRecordList(() => displayedRows.value, { key: (row) => row.tag, disabled: () => tableLoading.value });
 </script>

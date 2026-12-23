@@ -37,9 +37,6 @@
         <a-button v-privilege="'system:userGroup:update'" :disabled="!canModify" @click="list.single && confirmStatus(list.single)">
           {{ list.single?.status === ENABLE_STATUS_ENUM.DISABLED.value ? '启用' : '禁用' }}
         </a-button>
-        <a-button v-privilege="'system:userGroup:member'" :disabled="!list.single || tableLoading" @click="list.single && openMembers(list.single)"
-          >成员管理</a-button
-        >
         <a-tooltip :title="hasMembers ? '分组下仍有成员，请先移出全部成员后再删除' : undefined">
           <a-button
             v-privilege="'system:userGroup:delete'"
@@ -98,7 +95,6 @@
     </div>
 
     <UserGroupForm ref="formRef" :navigation="list.navigation" @reload-list="queryData" />
-    <GroupMemberDrawer ref="memberDrawerRef" @reload-list="queryData" />
   </a-card>
 </template>
 
@@ -119,7 +115,6 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
   import UserGroupForm from './form.vue';
-  import GroupMemberDrawer from './components/group-member-drawer.vue';
 
   const userStore = useUserStore();
 
@@ -135,7 +130,7 @@
   const tableLoading = ref(false);
   const tableData = ref<UserGroupVO[]>([]);
   const list = useRecordList(() => tableData.value, {
-    disabled: () => tableLoading.value,
+    disabled: () => tableLoading.value || !!formRef.value?.memberBusy,
     isOpen: () => !!formRef.value?.visible,
     open: openForm,
     beforeLeave: () => (formRef.value?.visible ? formRef.value.requestClose() : true),
@@ -149,7 +144,6 @@
   };
   const queryForm = reactive<UserGroupQueryDTO>({ ...queryFormState });
   const formRef = ref<InstanceType<typeof UserGroupForm>>();
-  const memberDrawerRef = ref<InstanceType<typeof GroupMemberDrawer>>();
 
   function onSearch() {
     queryForm.pageNum = 1;
@@ -165,11 +159,6 @@
   function openForm(row?: UserGroupVO) {
     if (!userStore.hasPermission(row ? 'system:userGroup:query' : 'system:userGroup:add')) return;
     formRef.value?.showModal(row);
-  }
-
-  function openMembers(row: UserGroupVO) {
-    if (!userStore.hasPermission('system:userGroup:member')) return;
-    memberDrawerRef.value?.showModal(row);
   }
 
   let requestSeq = 0;

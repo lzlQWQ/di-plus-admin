@@ -10,64 +10,83 @@
     :draft="form"
     :save-changes="writable ? onSubmit : undefined"
     :title="form.id ? '用户分组详情' : '新建用户分组'"
-    :navigation="form.id ? navigation : undefined"
+    :navigation="form.id && !createdHere ? navigation : undefined"
     :open="visible"
-    :busy="saving"
+    :busy="saving || memberBusy"
     :dirty="dirty"
     @close="onClose"
   >
     <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
-    <a-form ref="formRef" :disabled="!writable || saving" :model="form" :rules="rules" layout="vertical">
-      <a-row :gutter="24">
-        <a-col :xs="24" :md="12">
-          <a-form-item label="分组名称" name="groupName">
-            <a-input :disabled="!writable || saving" v-model:value="form.groupName" :maxlength="50" placeholder="请输入分组名称（全局唯一）" />
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24" :md="12">
-          <a-form-item label="排序" name="sortOrder" extra="数值越小越靠前">
-            <a-input-number
-              :disabled="!writable || saving"
-              v-model:value="form.sortOrder"
-              :min="0"
-              :max="999999"
-              :precision="0"
-              style="width: 100%"
-            />
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24" :md="12">
-          <a-form-item label="状态" name="status" data-change-field="status">
-            <EnumRadio :disabled="!writable || saving" v-model:value="form.status" enum-name="USER_GROUP_STATUS_ENUM" />
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24">
-          <a-form-item label="备注" name="remark">
-            <a-textarea
-              :disabled="!writable || saving"
-              v-model:value="form.remark"
-              :rows="3"
-              :maxlength="200"
-              show-count
-              placeholder="请输入分组用途说明（选填）"
-            />
-          </a-form-item>
-        </a-col>
-      </a-row>
-      <a-form-item v-if="record" label="成员数">{{ record.memberCount ?? '—' }}</a-form-item>
-      <a-form-item v-if="record" label="创建时间">{{ record.createTime || '—' }}</a-form-item>
-    </a-form>
-
+    <RecordSection title="基本信息" :hint="record?.createTime ? '创建于 ' + record.createTime : undefined">
+      <a-form ref="formRef" :disabled="!writable || saving || memberBusy" :model="form" :rules="rules" layout="vertical">
+        <a-row :gutter="16">
+          <a-col :xs="24" :md="8">
+            <a-form-item label="分组名称" name="groupName">
+              <a-input
+                :disabled="!writable || saving || memberBusy"
+                v-model:value="form.groupName"
+                :maxlength="50"
+                placeholder="请输入分组名称（全局唯一）"
+              />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :md="8">
+            <a-form-item label="排序" name="sortOrder" extra="数值越小越靠前">
+              <a-input-number
+                :disabled="!writable || saving || memberBusy"
+                v-model:value="form.sortOrder"
+                :min="0"
+                :max="999999"
+                :precision="0"
+                style="width: 100%"
+              />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :md="8">
+            <a-form-item label="状态" name="status" data-change-field="status">
+              <EnumRadio :disabled="!writable || saving || memberBusy" v-model:value="form.status" enum-name="USER_GROUP_STATUS_ENUM" />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24">
+            <a-form-item label="备注" name="remark">
+              <a-textarea
+                :disabled="!writable || saving || memberBusy"
+                v-model:value="form.remark"
+                :auto-size="{ minRows: 1, maxRows: 3 }"
+                :maxlength="200"
+                show-count
+                placeholder="请输入分组用途说明（选填）"
+              />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <a-form-item v-if="record && !canManage" label="成员数">{{ record.memberCount ?? '—' }}</a-form-item>
+      </a-form>
+    </RecordSection>
+    <RecordSection v-if="canManage" title="分组成员" child :hint="record ? '添加或移出成员后立即生效' : '保存分组后即可维护成员'">
+      <GroupMemberList v-if="visible && record" :key="record.id" ref="members" :group="record" :locked="saving" @reload-list="emit('reloadList')" />
+    </RecordSection>
     <template #footer="{ close }">
-      <a-space>
-        <a-button :disabled="saving" @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="writable" v-privilege="submitPermission" type="primary" :loading="saving" :disabled="saving" @click="onSubmit">确定</a-button>
+      <a-space wrap>
+        <a-button :disabled="saving || memberBusy" @click="close">{{ writable ? '取消' : '关闭' }}</a-button>
+        <a-button
+          v-if="writable"
+          v-privilege="submitPermission"
+          :type="canContinue ? 'default' : 'primary'"
+          :loading="saving"
+          :disabled="saving || memberBusy"
+          @click="onSubmit()"
+          >保存</a-button
+        >
+        <a-button v-if="canContinue" type="primary" :loading="saving" @click="onSubmit(true)">保存并维护成员</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 
 <script setup lang="ts">
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import GroupMemberList from './components/group-member-list.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   defineProps<{ navigation?: RecordNavigation }>();
   import { usePanelDraft } from '/@/views/system/use-panel-draft';
@@ -96,6 +115,9 @@
 
   const visible = ref(false);
   const saving = ref(false);
+  const members = ref<InstanceType<typeof GroupMemberList>>();
+  const memberBusy = computed(() => !!members.value?.busy);
+  const canManage = computed(() => userStore.hasPermission('system:userGroup:query') && userStore.hasPermission('system:userGroup:member'));
   const record = ref<UserGroupVO>();
   const formRef = ref<FormInstance>();
 
@@ -112,6 +134,8 @@
   const form = reactive<UserGroupFormState>(createDefaultForm());
   const { panel, dirty, markSaved, blocked, requestClose } = usePanelDraft(form, visible, saving);
   const writable = computed(() => !blocked.value && userStore.hasPermission(form.id ? 'system:userGroup:update' : 'system:userGroup:add'));
+  const createdHere = ref(false);
+  const canContinue = computed(() => !form.id && writable.value && canManage.value);
   const isEdit = computed(() => Boolean(form.id));
   const submitPermission = computed(() => (isEdit.value ? 'system:userGroup:update' : 'system:userGroup:add'));
 
@@ -127,6 +151,7 @@
 
   async function showModal(row?: UserGroupVO) {
     if (visible.value && !(await requestClose())) return;
+    createdHere.value = false;
     record.value = row;
     Object.assign(form, createDefaultForm());
     if (row) {
@@ -147,8 +172,8 @@
   }
 
   /** 校验前置位 saving 消除异步连点窗口，finally 中无条件复位。 */
-  async function onSubmit() {
-    if (!writable.value || saving.value || !userStore.hasPermission(submitPermission.value)) return;
+  async function onSubmit(keepOpen = false) {
+    if (memberBusy.value || !writable.value || saving.value || !userStore.hasPermission(submitPermission.value)) return;
     saving.value = true;
     try {
       form.groupName = form.groupName.trim();
@@ -169,13 +194,21 @@
         });
         message.success('保存成功');
       } else {
-        await userGroupApi.create({
+        const result = await userGroupApi.create({
           groupName: form.groupName,
           sortOrder: form.sortOrder ?? 0,
           status: form.status,
           remark: remark || undefined,
         });
         message.success('新建成功');
+        if (keepOpen && canContinue.value && result.data) {
+          createdHere.value = true;
+          form.id = String(result.data);
+          record.value = { ...form, id: form.id, memberCount: 0, sortOrder: form.sortOrder ?? 0 };
+          markSaved();
+          emit('reloadList');
+          return;
+        }
       }
       visible.value = false;
       emit('reloadList');
@@ -186,5 +219,5 @@
     }
   }
 
-  defineExpose({ visible, requestClose, showModal });
+  defineExpose({ memberBusy, visible, requestClose, showModal });
 </script>

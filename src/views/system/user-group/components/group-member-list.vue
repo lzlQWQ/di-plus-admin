@@ -1,17 +1,11 @@
 <!--
-  * 系统管理 - 用户分组成员管理抽屉
+  * 系统管理 - 用户分组成员列表
   *
   * @author lzl
   * @date 2026-12-09
 -->
 <template>
-  <RecordPanel
-    :title="drawerTitle"
-    :open="visible"
-    :dirty="false"
-    :busy="adding || removingUserIds.size > 0 || !!userSelectModalRef?.visible"
-    @close="onClose"
-  >
+  <div class="group-members">
     <a-form class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
@@ -111,22 +105,15 @@
       />
     </div>
 
-    <template #footer="{ close }">
-      <a-space>
-        <a-button @click="close">关闭</a-button>
-      </a-space>
-    </template>
-
     <UserTableSelectModal ref="userSelectModalRef" :enabled-only="true" :replace-selection="true" :commit-selection="handleSelectUsers" />
-  </RecordPanel>
+  </div>
 </template>
 
 <script setup lang="ts">
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { computed, reactive, ref, watch } from 'vue';
+  import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { ReloadOutlined, SearchOutlined, UserAddOutlined } from '@ant-design/icons-vue';
   import { userGroupApi } from '/@/api/system/user-group/user-group-api';
@@ -160,8 +147,7 @@
   const userStore = useUserStore();
   const emit = defineEmits<{ reloadList: [] }>();
 
-  const visible = ref(false);
-  const currentGroup = ref<UserGroupVO>();
+  const props = defineProps<{ group: UserGroupVO; locked?: boolean }>();
   const tableLoading = ref(false);
   const adding = ref(false);
   const removingUserIds = ref(new Set<Id>());
@@ -212,33 +198,20 @@
     if (canViewField('realName') && record.actualName) return record.actualName;
     if (canViewField('nickname') && record.nickName) return record.nickName;
     if (canViewField('phone') && record.phone) return record.phone;
-    return record.userId;
+    return '—';
   }
 
   function buildRemoveConfirmTitle(record: UserGroupMemberVO): string {
     return `确定将成员「${getVisibleMemberLabel(record)}」移出分组？`;
   }
 
-  const drawerTitle = computed(() => (currentGroup.value ? `分组成员管理 - ${currentGroup.value.groupName}` : '分组成员管理'));
-
-  async function showModal(group: UserGroupVO) {
-    if (adding.value || removingUserIds.value.size || !userStore.hasPermission('system:userGroup:member')) return;
-    if (userSelectModalRef.value?.visible && !(await userSelectModalRef.value.requestClose())) return;
-    tableData.value = [];
-    total.value = 0;
-    currentGroup.value = group;
-    Object.assign(queryForm, { headerFilters: undefined, headerSort: undefined }, queryFormState);
-    visible.value = true;
-    void queryMembers();
-  }
-
-  function onClose() {
-    querySeq += 1;
-    list.closePreview();
-    currentGroup.value = undefined;
-    tableData.value = [];
-    visible.value = false;
-  }
+  const busy = computed(() => adding.value || !!removingUserIds.value.size || !!userSelectModalRef.value?.visible || list.previewOpen);
+  let active = true;
+  onMounted(queryMembers);
+  onBeforeUnmount(() => {
+    active = false;
+    ++querySeq;
+  });
 
   function onSearch() {
     queryForm.pageNum = 1;
@@ -252,8 +225,8 @@
   }
 
   async function queryMembers() {
-    const groupId = currentGroup.value?.id;
-    if (!groupId) return;
+    const groupId = props.group.id;
+    if (!active || !groupId || !userStore.hasPermission('system:userGroup:member')) return;
     const seq = ++querySeq;
     const snapshot = captureSession(userStore.getToken);
     tableLoading.value = true;
@@ -262,7 +235,7 @@
         ...queryForm,
         keywords: queryForm.keywords?.trim() || undefined,
       });
-      if (seq !== querySeq || groupId !== currentGroup.value?.id || !isCurrentSession(snapshot, userStore.getToken)) return;
+      if (seq !== querySeq || groupId !== props.group.id || !isCurrentSession(snapshot, userStore.getToken)) return;
       total.value = res.data.total;
       const lastPage = Math.max(1, Math.ceil(total.value / queryForm.pageSize));
       if (queryForm.pageNum > lastPage) {
@@ -284,13 +257,13 @@
   }
 
   function openUserSelectModal() {
-    if (!userStore.hasPermission('system:userGroup:member')) return;
+    if (!active || props.locked || !userStore.hasPermission('system:userGroup:member')) return;
     userSelectModalRef.value?.showModal([], []);
   }
 
   async function handleSelectUsers(selectedUserIds: Id[]) {
-    const groupId = currentGroup.value?.id;
-    if (!groupId || !userStore.hasPermission('system:userGroup:member')) return;
+    const groupId = props.group.id;
+    if (!active || props.locked || !groupId || !userStore.hasPermission('system:userGroup:member')) return;
     if (!selectedUserIds.length) {
       message.warning('请至少选择一名用户');
       return;
@@ -318,8 +291,9 @@
   }
 
   async function removeMember(record: UserGroupMemberVO) {
-    const groupId = currentGroup.value?.id;
-    if (!groupId || !userStore.hasPermission('system:userGroup:member') || removingUserIds.value.has(record.userId)) return;
+    const groupId = props.group.id;
+    if (!active || props.locked || !groupId || !userStore.hasPermission('system:userGroup:member') || removingUserIds.value.has(record.userId))
+      return;
     const snapshot = captureSession(userStore.getToken);
     removingUserIds.value.add(record.userId);
     try {
@@ -340,5 +314,5 @@
     }
   }
 
-  defineExpose({ showModal, onClose });
+  defineExpose({ busy });
 </script>

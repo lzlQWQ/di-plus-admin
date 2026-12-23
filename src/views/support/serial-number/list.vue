@@ -20,16 +20,10 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
         <a-button @click="list.single && generate(list.single)" v-privilege="'support:serialNumber:generate'" :disabled="!list.single || tableLoading"
           >生成</a-button
         >
-        <a-button
-          @click="list.single && showRecord(list.single.id)"
-          v-privilege="'support:serialNumber:record'"
-          :disabled="!list.single || tableLoading"
-          >查看记录</a-button
-        >
       </div>
       <div class="table-setting-block">
         <TableOperator
-          v-if="$privilege('support:serialNumber:query')"
+          v-if="user.hasPermission('support:serialNumber:query')"
           class="margin-bottom5 margin-top5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.SERIAL_NUMBER"
@@ -48,18 +42,23 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
       :row-key="$idRowKey"
       :pagination="false"
     />
-    <RecordPreview :list="list" :columns="columns" title="单号定义详情" />
+    <RecordPreview :list="list" :columns="columns" title="单号定义详情">
+      <template v-if="user.hasPermission('support:serialNumber:record')" #children>
+        <RecordSection v-if="list.current?.id" child title="每日生成记录">
+          <SerialNumberRecordList :key="list.current.id" :serial-number-id="list.current.id" />
+        </RecordSection>
+      </template>
+    </RecordPreview>
     <div class="query-table-page">
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
   </a-card>
   <!---生成表单--->
   <SerialNumberGenerateFormModal ref="generateForm" @refresh="ajaxQuery" />
-  <!---生成记录--->
-  <SerialNumberRecordList ref="recordList" />
 </template>
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -97,13 +96,10 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
   }
   onMounted(ajaxQuery); // ------------------------------ 表格操作列： 生成 ------------------------------
   const generateForm = ref();
-  function generate(record) {
+  function generate(record: Record<string, unknown>) {
     generateForm.value.showModal(record);
-  } // ------------------------------ 表格操作列： 查看结果 ------------------------------
-  const recordList = ref();
-  function showRecord(serialNumberId) {
-    recordList.value.showModal(serialNumberId);
   }
+  const user = useUserStore();
   const displayedRows = ref<typeof tableData.value>([]);
   const list = useRecordList(() => displayedRows.value, { disabled: () => tableLoading.value });
 </script>

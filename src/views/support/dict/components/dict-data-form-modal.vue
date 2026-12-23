@@ -7,23 +7,22 @@
     :save-changes="writable ? submitOnce : undefined"
     :busy="submitting"
     :open="visible"
-    :title="form.id ? '字典值详情' : '新建字典值'"
+    :title="(form.id ? '字典值详情' : '新建字典值') + (form.dictCode ? ' · ' + form.dictCode : '')"
     @cancel="onClose"
   >
-    <br />
     <a-descriptions v-if="form.id" size="small" :column="2">
       <a-descriptions-item label="ID">{{ form.id }}</a-descriptions-item>
       <a-descriptions-item label="更新时间">{{ metadata?.updateTime }}</a-descriptions-item>
-      <a-descriptions-item label="状态">{{ metadata?.disabledFlag == null ? '—' : metadata.disabledFlag ? '禁用' : '启用' }}</a-descriptions-item>
+      <a-descriptions-item label="状态">{{ metadata?.disabledFlag == null ? '—' : metadata.disabledFlag ? '停用' : '启用' }}</a-descriptions-item>
     </a-descriptions>
     <a-form :disabled="!writable || submitting" ref="formRef" :model="form" :rules="rules" :label-col="{ span: 5 }" :wrapper-col="{ span: 16 }">
-      <a-form-item label="字典项名称" name="dataLabel"> <a-input v-model:value="form.dataLabel" placeholder="请输入 字典项名称" /> </a-form-item>
-      <a-form-item label="字典项值" name="dataValue"> <a-input v-model:value="form.dataValue" placeholder="请输入 字典项值" /> </a-form-item>
+      <a-form-item label="字典项名称" name="dataLabel"> <a-input v-model:value="form.dataLabel" placeholder="请输入字典项名称" /> </a-form-item>
+      <a-form-item label="字典项值" name="dataValue"> <a-input v-model:value="form.dataValue" placeholder="请输入字典项值" /> </a-form-item>
       <a-form-item label="显示样式" name="dataStyle">
         <a-select ref="dataStyleSelect" v-model:value="form.dataStyle" :allowClear="true">
           <template v-for="item in DICT_DATA_STYLE_ENUM" :key="item.value">
             <a-select-option :value="item.value">
-              <div :style="{ color: token[item.color] }">{{ item.desc }}({{ item.value }})</div>
+              <div :style="{ color: String(token[item.color as keyof typeof token]) }">{{ item.desc }}({{ item.value }})</div>
             </a-select-option>
           </template>
         </a-select>
@@ -61,24 +60,24 @@
   const emit = defineEmits(['reloadList']); //  组件
   const formRef = ref();
   const formDefault = {
-    dictId: undefined,
-    dictCode: undefined,
+    dictId: undefined as string | undefined,
+    dictCode: undefined as string | undefined,
     id: undefined,
     sortOrder: 0,
     dataValue: '',
     dataLabel: '',
-    dataStyle: '',
+    dataStyle: DICT_DATA_STYLE_ENUM.DEFAULT.value,
     remark: '',
   };
   let form = reactive({ ...formDefault });
   const rules = {
-    dataValue: [{ required: true, message: '请输入 字典项值' }],
-    dataLabel: [{ required: true, message: '请输入 字典项名称' }],
+    dataValue: [{ required: true, message: '请输入字典项值' }],
+    dataLabel: [{ required: true, message: '请输入字典项名称' }],
     sortOrder: [{ required: true, message: '请输入排序' }],
   }; // 是否展示
   const visible = ref(false);
   const metadata = ref<{ updateTime?: string; createTime?: string; disabledFlag?: boolean }>();
-  async function showModal(rowData, dictId, dictCode) {
+  async function showModal(rowData: Record<string, unknown> | undefined, dictId: string, dictCode?: string) {
     if (visible.value && !(await requestClose())) return;
     if (!user.hasPermission(rowData?.id ? 'support:dictData:query' : 'support:dictData:add')) return;
     metadata.value = rowData;
@@ -105,7 +104,8 @@
           if (form.id) {
             await dictApi.updateData(form);
           } else {
-            await dictApi.createData(form);
+            const { dictId, dataValue, dataLabel, dataStyle, remark, sortOrder } = form;
+            await dictApi.createData({ dictId, dataValue, dataLabel, dataStyle, remark, sortOrder });
           }
           message.success(`${form.id ? '修改' : '添加'}成功`);
           emit('reloadList');
@@ -116,8 +116,7 @@
           Loading.hide();
         }
       })
-      .catch((error) => {
-        console.log('error', error);
+      .catch(() => {
         message.error('参数验证错误，请仔细填写表单数据!');
       });
   }
