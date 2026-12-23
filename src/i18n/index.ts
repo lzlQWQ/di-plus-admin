@@ -1,7 +1,7 @@
 /* * 国际化入口文件 * * @author lzl * @date 2026-08-19 */ import en_US from './lang/en-US/index';
 import zh_CN from './lang/zh-CN/index';
 import { createI18n } from 'vue-i18n';
-import { getInitializedLanguage } from '/@/store/modules/system/app-config'; // 语言选择数组
+import { appDefaultConfig } from '/@/config/app-config'; // 语言选择数组
 export const i18nList = [
   { text: '简体中文', value: 'zh_CN' },
   { text: 'English', value: 'en_US' },
@@ -13,7 +13,7 @@ const i18n = createI18n({
   globalInjection: true,
   legacy: false, //
 
-  locale: getInitializedLanguage(), //默认初始化的语言
+  locale: appDefaultConfig.language, //默认初始化的语言
 
   messages, //
 });

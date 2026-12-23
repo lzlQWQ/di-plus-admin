@@ -82,7 +82,7 @@
 </template>
 <script setup lang="ts">
   import dayjs from 'dayjs';
-  import { computed, h, reactive } from 'vue';
+  import { computed, h, reactive, watchEffect } from 'vue';
   import { messages } from '/@/i18n';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useSpinStore } from '/@/store/modules/system/spin';
@@ -152,8 +152,9 @@
 
   defineExpose({ retrySessionCleanup });
   const antdLocale = computed(() => messages[useAppConfigStore().language].antdLocale);
-const dayjsLocale = computed(() => messages[useAppConfigStore().language].dayjsLocale);
-  dayjs.locale(dayjsLocale); // 全局loading
+  watchEffect(() => {
+    dayjs.locale(messages[useAppConfigStore().language].dayjsLocale);
+  }); // 全局loading
   let spinStore = useSpinStore();
 const spinning = computed(() => spinStore.loading); // 主题颜色
   const brandTheme = useBrandTheme(useAppConfigStore());

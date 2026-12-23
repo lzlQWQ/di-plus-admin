@@ -1,6 +1,7 @@
 /* * 项目启动入口方法 * * @author lzl
  * @date 2026-08-19
- */ import { createApp } from 'vue';
+ */ import { createApp, watch } from 'vue';
+import { bindAppPreferences, useAppConfigStore } from '/@/store/modules/system/app-config';
 import Antd from 'ant-design-vue';
 import * as antIcons from '@ant-design/icons-vue';
 import lodash from 'lodash';
@@ -105,6 +106,15 @@ async function initVue() {
   app.config.globalProperties.$lodash = lodash; //挂载
   app.config.globalProperties.$idRowKey = idRowKey;
 
+  const config = useAppConfigStore(store);
+  const stopPreferences = bindAppPreferences(config);
+  const stopLanguage = watch(() => config.language, (language) => {
+    i18n.global.locale.value = language;
+  }, { immediate: true, flush: 'sync' });
+  if (import.meta.hot) import.meta.hot.dispose(() => {
+    stopPreferences();
+    stopLanguage();
+  });
   app.mount('#app');
   const stopPermissionSync = startPermissionSync();
   if (import.meta.hot) import.meta.hot.dispose(stopPermissionSync);

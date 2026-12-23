@@ -149,7 +149,6 @@ export const useUserStore = defineStore({
         localRemove(localKey.LOGIN_STAMP);
         localRemove(localKey.USER_POINTS);
         localRemove(localKey.USER_TAG_NAV);
-        localRemove(localKey.APP_CONFIG);
         localRemove(localKey.HOME_QUICK_ENTRY);
         localRemove(localKey.NOTICE_READ);
         localRemove(localKey.TO_BE_DONE);

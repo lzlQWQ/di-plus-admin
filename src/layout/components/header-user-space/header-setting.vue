@@ -3,7 +3,7 @@
   <RecordPanel :title="$t('setting.title')" :open="visible" :dirty="false" @close="close">
     <a-form layout="horizontal" :label-col="{ span: 8 }">
       <a-form-item label="语言/Language">
-        <a-select v-model:value="formState.language" @change="locale = formState.language" style="width: 120px">
+        <a-select v-model:value="formState.language" style="width: 120px">
           <a-select-option v-for="item in i18nList" :key="item.value" :value="item.value">{{ item.text }} </a-select-option>
         </a-select>
       </a-form-item>
@@ -86,10 +86,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { h, ref } from 'vue';
   import { i18nList } from '/@/i18n/index';
-  import { useI18n } from 'vue-i18n';
-  import localStorageKeyConst from '/@/constants/local-storage-key-const';
   import { LAYOUT_ENUM } from '/@/constants/layout-const';
-  import { localSave } from '/@/utils/local-util';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { Modal } from 'ant-design-vue';
   const visible = ref(false);
@@ -112,14 +109,6 @@
   }
   function reset() {
     formState.reset();
-    locale.value = formState.language;
   }
-  const { locale } = useI18n();
   const formState = useAppConfigStore();
-  formState.$subscribe(
-    (_, state) => {
-      localSave(localStorageKeyConst.APP_CONFIG, JSON.stringify(state));
-    },
-    { flush: 'sync' }
-  );
 </script>
