@@ -1,5 +1,5 @@
 <!--
-  * 往来单位供应商档案管理主页面（左树右表：左侧可维护供应商分类树 + 右侧行内编辑/调序/三类审核/导入导出列表）
+  * 往来单位供应商档案管理主页面（左树右表：左侧可维护供应商分类树 + 右侧只读列表/调序/三类审核/导入导出，统一双击或点击详情进入表单维护）
   *
   * @author lzl
   * @since 2026-12-23
@@ -111,16 +111,6 @@
                 详情
               </a-button>
               <a-button
-                v-if="canInlineRows"
-                type="primary"
-                :loading="busy"
-                :disabled="locked || !dirtyRowCount"
-                @click="handleSaveInlineRows"
-              >
-                <template #icon><SaveOutlined /></template>
-                保存修改{{ dirtyRowCount ? `(${dirtyRowCount})` : '' }}
-              </a-button>
-              <a-button
                 v-if="canOrderUp"
                 :disabled="locked || !canMoveCurrent('up')"
                 :title="orderBlockedTip"
@@ -210,20 +200,9 @@
             @query-change="handleSearch"
             :scroll="{ x: 'max-content' }"
           >
-            <template #headerCell="{ column, title }">
-              <span v-if="isRequiredInlineColumn(column.dataIndex)" class="required-col-mark" aria-hidden="true">*</span>{{ title ?? column.title }}
-            </template>
             <template #bodyCell="{ column, record }">
               <template v-if="column.dataIndex === 'supplierType'">
-                <a-select
-                  v-if="canInlineEditCell(record, 'supplierType')"
-                  :value="record.supplierType"
-                  :options="supplierTypeOptions"
-                  size="small"
-                  style="width: 100%"
-                  @change="(val: number) => updateInlineCell(record, 'supplierType', val)"
-                />
-                <a-tag v-else-if="record.supplierType === 1" :color="PARTNER_SUPPLIER_TYPE_ENUM.FABRIC.color">
+                <a-tag v-if="record.supplierType === 1" :color="PARTNER_SUPPLIER_TYPE_ENUM.FABRIC.color">
                   {{ PARTNER_SUPPLIER_TYPE_ENUM.FABRIC.desc }}
                 </a-tag>
                 <a-tag v-else-if="record.supplierType === 2" :color="PARTNER_SUPPLIER_TYPE_ENUM.ACCESSORY.color">
@@ -263,16 +242,6 @@
               </template>
               <template v-else-if="column.dataIndex === 'pcRoleNames'">
                 <span>{{ (record.pcRoleNames || []).join('、') || '—' }}</span>
-              </template>
-              <template v-else-if="isInlineTextColumn(column.dataIndex) && canInlineEditCell(record, column.dataIndex)">
-                <a-input
-                  :value="record[column.dataIndex]"
-                  size="small"
-                  allow-clear
-                  @click.stop
-                  @dblclick.stop
-                  @update:value="(val: string) => updateInlineCell(record, column.dataIndex, val)"
-                />
               </template>
             </template>
           </RecordTable>
@@ -365,7 +334,6 @@
     PlusOutlined,
     ReloadOutlined,
     RollbackOutlined,
-    SaveOutlined,
     SearchOutlined,
     StopOutlined,
   } from '@ant-design/icons-vue';
@@ -379,7 +347,6 @@
   import {
     isExternalSupplier,
     type PartnerConfigurationVO,
-    type PartnerSupplierInlineRowDTO,
     type PartnerSupplierQueryModel,
     type PartnerSupplierTargetModel,
     type PartnerSupplierVO,
@@ -415,23 +382,6 @@
   const RESOURCE_CODE = 'partnerSupplier';
   const tableId = TABLE_ID_CONST.BUSINESS.PARTNER_SUPPLIER;
 
-  const INLINE_TEXT_COLUMNS = new Set<string>([
-    'name',
-    'shortName',
-    'contactName',
-    'contactPhone',
-    'address',
-    'payee',
-    'bankName1',
-    'bankAccount1',
-    'enterpriseTaxNumber',
-    'extendStr1',
-    'extendStr2',
-    'extendStr3',
-    'remark',
-  ]);
-  const RENAME_REQUIRED_FIELDS = new Set<string>(['name', 'shortName', 'nameTw', 'nameEn', 'nameVi', 'nameJa']);
-
   const route = useRoute();
   const router = useRouter();
   const userStore = useUserStore();
@@ -442,7 +392,6 @@
   const total = ref(0);
   const rows = ref<PartnerSupplierVO[]>([]);
   const categories = shallowRef<PartnerCategoryVO[]>([]);
-  const inlineDirtyMap = ref<Map<Id, Set<string>>>(new Map());
 
   const configuration = ref<PartnerConfigurationVO>({
     autoCodeEnabled: true,
@@ -499,8 +448,6 @@
   const canQuery = computed(() => userStore.hasPermission('partner:supplier:query'));
   const canDetail = computed(() => userStore.hasPermission('partner:supplier:detail'));
   const canCreate = computed(() => userStore.hasPermission('partner:supplier:create'));
-  const canInlineRows = computed(() => userStore.hasPermission('partner:supplier:rows'));
-  const canRename = computed(() => userStore.hasPermission('partner:supplier:rename'));
   const canOrderUp = computed(() => userStore.hasPermission('partner:supplier:up') && userStore.canEditField(RESOURCE_CODE, 'sortOrder'));
   const canOrderDown = computed(() => userStore.hasPermission('partner:supplier:down') && userStore.canEditField(RESOURCE_CODE, 'sortOrder'));
   const canEnable = computed(() => userStore.hasPermission('partner:supplier:enable') && userStore.canEditField(RESOURCE_CODE, 'status'));
@@ -518,7 +465,6 @@
   const canManual = computed(() => userStore.hasPermission('partner:supplier:manual'));
 
   const locked = computed(() => !mounted || loading.value || busy.value || Boolean(formRef.value?.saving));
-  const dirtyRowCount = computed(() => inlineDirtyMap.value.size);
 
   const BASE_COLUMNS: SupplierColumn[] = [
     { title: '编码', dataIndex: 'code', width: 150 },
@@ -670,42 +616,6 @@
     return !isExternalSupplier(currentRow) && !isExternalSupplier(adjacentRow);
   }
 
-  function isInlineTextColumn(field: unknown): boolean {
-    return typeof field === 'string' && INLINE_TEXT_COLUMNS.has(field);
-  }
-
-  function isRequiredInlineColumn(field: unknown): boolean {
-    if (!canInlineRows.value) return false;
-    if (field === 'name') {
-      return canRename.value && userStore.canEditField(RESOURCE_CODE, 'name');
-    }
-    if (field === 'supplierType') {
-      return userStore.canEditField(RESOURCE_CODE, 'supplierType');
-    }
-    return false;
-  }
-
-  /** 判断某行某列是否允许列表行内编辑：需具备 rows 权、字段修改权、改名权（改名称/简称/译名时）且为启用未审的本地记录 */
-  function canInlineEditCell(row: PartnerSupplierVO, field: keyof PartnerSupplierVO): boolean {
-    if (!canInlineRows.value || locked.value) return false;
-    if (isExternalSupplier(row)) return false;
-    if (row.status !== PARTNER_SUPPLIER_STATUS_ENUM.ENABLED.value) return false;
-    if (row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value) return false;
-    const fieldKey = String(field);
-    if (!userStore.canEditField(RESOURCE_CODE, fieldKey)) return false;
-    if (RENAME_REQUIRED_FIELDS.has(fieldKey) && !canRename.value) return false;
-    return true;
-  }
-
-  function updateInlineCell(row: PartnerSupplierVO, field: keyof PartnerSupplierVO, value: unknown) {
-    (row as unknown as Record<string, unknown>)[String(field)] = value;
-    const nextMap = new Map(inlineDirtyMap.value);
-    const dirtyFields = new Set(nextMap.get(row.id) ?? []);
-    dirtyFields.add(String(field));
-    nextMap.set(row.id, dirtyFields);
-    inlineDirtyMap.value = nextMap;
-  }
-
   /** 列配置更新时强按当前已授权可见列过滤，杜绝撤权后从持久化列设置恢复受限列 */
   function handleColumnsChange(next: SupplierColumn[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
@@ -748,7 +658,6 @@
       if (!mounted || seq !== pageSeq || !isCurrentSession(session)) return;
       rows.value = (res.data?.list ?? []).map((item) => ({ ...item }));
       total.value = Number(res.data?.total ?? 0);
-      inlineDirtyMap.value = new Map();
       list.clear();
     } catch (error) {
       if (!mounted || seq !== pageSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -761,21 +670,11 @@
     }
   }
 
-  /** 切换筛选、重置、翻页或左侧分类树前统一守护未保存表单抽屉与行内修改草稿 */
+  /** 切换筛选、重置、翻页或左侧分类树前统一守护未保存表单抽屉 */
   async function leaveEditor(): Promise<boolean> {
     if (formRef.value?.open) {
       const closed = await formRef.value.requestClose();
       if (!closed) return false;
-    }
-    if (dirtyRowCount.value > 0) {
-      return new Promise((resolve) => {
-        Modal.confirm({
-          title: '确认放弃未保存的行内修改？',
-          content: `当前页存在 ${dirtyRowCount.value} 条未保存的行内修改，继续操作将会丢失。`,
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      });
     }
     return true;
   }
@@ -826,42 +725,6 @@
   function handleOpenDetail() {
     if (!list.current) return;
     void formRef.value?.openDetail(list.current.id);
-  }
-
-  /** 列表行内批量保存发生变更且启用未审的供应商行 */
-  async function handleSaveInlineRows() {
-    if (!canInlineRows.value || locked.value || !inlineDirtyMap.value.size) return;
-    const payloadRows: PartnerSupplierInlineRowDTO[] = [];
-    for (const [id, dirtyFields] of inlineDirtyMap.value.entries()) {
-      const row = rows.value.find((item) => item.id === id);
-      if (!row || !dirtyFields.size) continue;
-      const patch: PartnerSupplierInlineRowDTO = {
-        id: row.id,
-        version: row.version,
-        extensionVersion: row.extensionVersion,
-      };
-      for (const field of dirtyFields) {
-        (patch as unknown as Record<string, unknown>)[field] = (row as unknown as Record<string, unknown>)[field] ?? null;
-      }
-      payloadRows.push(patch);
-    }
-    if (!payloadRows.length) return;
-
-    const session = captureSession();
-    busy.value = true;
-    try {
-      await supplierApi.updateRows({ rows: payloadRows });
-      if (!mounted || !isCurrentSession(session)) return;
-      message.success(`成功保存 ${payloadRows.length} 条行内修改`);
-      await requestRefresh();
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    } finally {
-      if (mounted) {
-        busy.value = false;
-      }
-    }
   }
 
   /** 本页相邻两行上移/下移调序 */
@@ -1142,12 +1005,5 @@
   .supplier-modal-footer {
     display: flex;
     justify-content: flex-start;
-  }
-
-  .required-col-mark {
-    color: var(--ant-color-error, #ff4d4f);
-    margin-right: 4px;
-    font-family: SimSun, sans-serif;
-    line-height: 1;
   }
 </style>

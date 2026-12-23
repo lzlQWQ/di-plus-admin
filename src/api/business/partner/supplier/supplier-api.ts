@@ -56,11 +56,6 @@ export const supplierApi = {
     return putRequest('/admin/partner/supplier', data) as unknown as Promise<ResponseModel<void>>;
   },
 
-  /** 列表行内批量保存发生变更且启用未审的供应商行 */
-  updateRows: (data: Pick<PartnerSupplierActionDTO, 'rows'>): Promise<ResponseModel<void>> => {
-    return putRequest('/admin/partner/supplier/rows', data) as unknown as Promise<ResponseModel<void>>;
-  },
-
   /** 批量启停供应商档案 */
   changeStatus: (data: Pick<PartnerSupplierActionDTO, 'targets' | 'status'>): Promise<ResponseModel<void>> => {
     return putRequest('/admin/partner/supplier/status', data) as unknown as Promise<ResponseModel<void>>;

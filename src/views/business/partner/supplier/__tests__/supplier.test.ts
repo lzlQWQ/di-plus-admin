@@ -34,7 +34,6 @@ const {
   queryDetailMock,
   createMock,
   updateMock,
-  updateRowsMock,
   changeStatusMock,
   changeExtensionMock,
   changeOrderMock,
@@ -66,7 +65,6 @@ const {
   queryDetailMock: vi.fn(),
   createMock: vi.fn(),
   updateMock: vi.fn(),
-  updateRowsMock: vi.fn(),
   changeStatusMock: vi.fn(),
   changeExtensionMock: vi.fn(),
   changeOrderMock: vi.fn(),
@@ -129,7 +127,6 @@ vi.mock('/@/api/business/partner/supplier/supplier-api', () => ({
     queryDetail: queryDetailMock,
     create: createMock,
     update: updateMock,
-    updateRows: updateRowsMock,
     changeStatus: changeStatusMock,
     changeExtension: changeExtensionMock,
     changeOrder: changeOrderMock,
@@ -591,7 +588,6 @@ function grantFullSupplierAccess() {
     'partner:supplier:create',
     'partner:supplier:update',
     'partner:supplier:rename',
-    'partner:supplier:rows',
     'partner:supplier:enable',
     'partner:supplier:disable',
     'partner:supplier:extension',
@@ -715,7 +711,6 @@ describe('供应商档案管理端组件与契约测试', () => {
       })
     );
     queryDetailMock.mockResolvedValue(okResponse(makeSupplier()));
-    updateRowsMock.mockResolvedValue(okResponse(undefined));
     changeStatusMock.mockResolvedValue(okResponse(undefined));
     changeExtensionMock.mockResolvedValue(okResponse(undefined));
     changeOrderMock.mockResolvedValue(okResponse(undefined));
@@ -793,7 +788,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     second.unmount();
   });
 
-  it('列表启用未审行支持行内编辑脏行保存，已审或停用行禁止行内编辑；支持本页调序与审核流转', async () => {
+  it('列表页全表只读展示（不渲染行内编辑控件与保存修改按钮），支持本页调序与审核流转', async () => {
     queryPageMock.mockResolvedValue(
       okResponse<PageResultModel<PartnerSupplierVO>>({
         pageNum: 1,
@@ -811,44 +806,16 @@ describe('供应商档案管理端组件与契约测试', () => {
     const { root, unmount } = mountComponent(SupplierList);
     await settle();
 
-    // 找到第一行 extendStr1 行内输入框修改并保存
+    // 列表页不再支持行内编辑：所有行均不渲染行内输入框或供货类型下拉，顶部工具栏不渲染“保存修改”按钮
     const rows = all(root).filter((item) => item.type === 'record-row');
-    const firstRow = rows[0];
-    const thirdRow = rows[2];
-    const firstExtendCell = all(firstRow)
-      .filter((item) => item.type === 'record-cell')
-      .find((cell) => cell.props.field === 'extendStr1');
-    const thirdExtendCell = all(thirdRow)
-      .filter((item) => item.type === 'record-cell')
-      .find((cell) => cell.props.field === 'extendStr1');
-    const firstInput = all(firstExtendCell!).find((item) => item.type === 'a-input');
-    const thirdInput = all(thirdExtendCell!).find((item) => item.type === 'a-input');
-    expect(firstInput).toBeDefined();
-    expect(thirdInput).toBeUndefined();
-
-    (firstInput?.props['onUpdate:value'] as ((v: string) => void) | undefined)?.('行内新备用1');
-    await settle();
-
+    expect(rows.every((row) => all(row).every((item) => item.type !== 'a-input' && item.type !== 'a-select'))).toBe(true);
     const saveRowsBtn = all(root)
       .filter((item) => item.type === 'a-button')
       .find((btn) => content(btn).includes('保存修改'));
-    (saveRowsBtn?.props.onClick as (() => void) | undefined)?.();
-    await settle();
-
-    expect(updateRowsMock).toHaveBeenCalledWith({
-      rows: [
-        {
-          id: '1933058779095904301',
-          version: 2,
-          extensionVersion: 1,
-          extendStr1: '行内新备用1',
-        },
-      ],
-    });
+    expect(saveRowsBtn).toBeUndefined();
 
     // 选中第二行执行上移，验证带双版本与当前页查询条件
-    const refreshedRows = all(root).filter((item) => item.type === 'record-row');
-    const secondRow = refreshedRows[1];
+    const secondRow = rows[1];
     (secondRow.props.onClick as (() => void) | undefined)?.();
     await settle();
 
@@ -1217,7 +1184,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     noDetailWrap.unmount();
   });
 
-  it('列表顶部 6 个筛选项受字段查看权控制，切换左侧分类树或查询拦截未保存行内草稿', async () => {
+  it('列表顶部 6 个筛选项受字段查看权控制，切换左侧分类树直接按分类刷新列表', async () => {
     // 撤销 6 个筛选项查看权后，顶部筛选区不再渲染对应表单项
     ['supplierType', 'supplierCategory', 'status', 'checkState', 'financeState', 'filesState'].forEach((field) => {
       permState.viewFields.delete(`partnerSupplier.${field}`);
@@ -1237,27 +1204,17 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(filterLabels).not.toContain('财务审核');
     expect(filterLabels).not.toContain('附件审核');
 
-    // 制造一条行内未保存修改草稿，然后切换左侧分类树并取消确认，必须拦截不刷新列表
-    const firstRow = all(root).filter((item) => item.type === 'record-row')[0];
-    const extendCell = all(firstRow)
-      .filter((item) => item.type === 'record-cell')
-      .find((cell) => cell.props.field === 'extendStr1');
-    const inlineInput = all(extendCell!).find((item) => item.type === 'a-input');
-    (inlineInput?.props['onUpdate:value'] as ((v: string) => void) | undefined)?.('未保存行内草稿');
-    await settle();
-
+    // 切换左侧分类树时携带所选分类 ID 回到第一页刷新列表
     queryPageMock.mockClear();
-    modalConfirmMock.mockImplementationOnce((opts: { onCancel?: () => void }) => opts.onCancel?.());
     const tree = all(root).find((item) => item.type === 'category-tree');
     (tree?.props.onSelectCategory as ((id: Id | null) => void) | undefined)?.('301');
     await settle();
 
-    expect(modalConfirmMock).toHaveBeenCalledTimes(1);
-    expect(queryPageMock).not.toHaveBeenCalled();
+    expect(queryPageMock).toHaveBeenCalledWith(expect.objectContaining({ categoryId: '301', pageNum: 1 }));
     unmount();
   });
 
-  it('付款方式、附件列表与供应商主列表表头按写入权限渲染必填红星且不污染列标题', async () => {
+  it('付款方式与附件列表表头按写入权限渲染必填红星，只读供应商主列表不渲染必填红星', async () => {
     const getHeaderCell = (rootNode: ReturnType<typeof node>, field: string) =>
       all(rootNode).find((item) => item.type === 'record-header-cell' && item.props.field === field);
     const hasRequiredStar = (rootNode: ReturnType<typeof node>, field: string) => {
@@ -1330,27 +1287,15 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(hasRequiredStar(attExternal.root, 'name')).toBe(false);
     attExternal.unmount();
 
-    // 3. 供应商主列表：具备 rows+rename+字段写权时 name 与 supplierType 渲染红星；撤 rename 仅剩 supplierType；撤 rows 全无红星
+    // 3. 供应商主列表：已取消行内编辑，整表只读展示，任何列头均不渲染必填红星
     const listWrap = mountComponent(SupplierList);
     await settle();
     const listCols = (all(listWrap.root).find((el) => el.type === 'record-table')?.props.columns ?? []) as Array<{ title: string }>;
     expect(listCols.every((c) => !c.title.includes('*'))).toBe(true);
-    expect(hasRequiredStar(listWrap.root, 'name')).toBe(true);
-    expect(hasRequiredStar(listWrap.root, 'supplierType')).toBe(true);
-    expect(hasRequiredStar(listWrap.root, 'code')).toBe(false);
-    expect(content(getHeaderCell(listWrap.root, 'code')!)).toContain('编码');
-
-    permState.grantedPermissions.delete('partner:supplier:rename');
-    permState.bump();
-    await settle();
-    expect(hasRequiredStar(listWrap.root, 'name')).toBe(false);
-    expect(hasRequiredStar(listWrap.root, 'supplierType')).toBe(true);
-
-    permState.grantedPermissions.delete('partner:supplier:rows');
-    permState.bump();
-    await settle();
     expect(hasRequiredStar(listWrap.root, 'name')).toBe(false);
     expect(hasRequiredStar(listWrap.root, 'supplierType')).toBe(false);
+    expect(hasRequiredStar(listWrap.root, 'code')).toBe(false);
+    expect(content(getHeaderCell(listWrap.root, 'code')!)).toContain('编码');
     listWrap.unmount();
   });
 });

@@ -229,40 +229,7 @@ export interface PartnerSupplierUpdateDTO extends Partial<PartnerSupplierAddDTO>
   extensionVersion: number;
 }
 
-/** 列表行内编辑单行变更载体 */
-export interface PartnerSupplierInlineRowDTO {
-  id: Id;
-  version: number;
-  extensionVersion: number;
-  code?: string | null;
-  externalCode?: string | null;
-  name?: string | null;
-  shortName?: string | null;
-  supplierType?: number | null;
-  supplierCategory?: string | null;
-  sortOrder?: number | null;
-  nameTw?: string | null;
-  nameEn?: string | null;
-  nameVi?: string | null;
-  nameJa?: string | null;
-  contactName?: string | null;
-  contactPhone?: string | null;
-  address?: string | null;
-  payee?: string | null;
-  bankName1?: string | null;
-  bankAccount1?: string | null;
-  bankAccount2?: string | null;
-  enterpriseTaxNumber?: string | null;
-  deliveryType?: string | null;
-  taxRate?: DecimalFieldValue;
-  invoiceTax?: DecimalFieldValue;
-  extendStr1?: string | null;
-  extendStr2?: string | null;
-  extendStr3?: string | null;
-  remark?: string | null;
-}
-
-/** 供应商行内保存、启停、修改备用字段1、调序及三类审核请求体 */
+/** 供应商启停、修改备用字段1、调序及三类审核请求体 */
 export interface PartnerSupplierActionDTO {
   targets?: PartnerSupplierTargetModel[];
   status?: number;
@@ -276,7 +243,6 @@ export interface PartnerSupplierActionDTO {
   adjacentExtensionVersion?: number;
   direction?: 'up' | 'down';
   query?: PartnerSupplierQueryModel;
-  rows?: PartnerSupplierInlineRowDTO[];
 }
 
 /** 供应商当前页受控导出请求体 */
