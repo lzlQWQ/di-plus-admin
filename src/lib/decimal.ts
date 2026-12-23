@@ -23,3 +23,9 @@ export function decimalInput(value: string | number | undefined, info: { userTyp
   if (info.userTyping) return info.input;
   return value == null || value === '' ? '' : displayDecimal(value);
 }
+
+// InputNumber 首次收到指数形式的字符串时会绕过 formatter。仅展开控件入参，不改变草稿。
+export function decimalControlValue(value: string | number | null | undefined) {
+  if (value == null) return undefined;
+  return /[eE]/.test(String(value)) ? displayDecimal(value) : value;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decimalInput, displayDecimal } from '../decimal';
+import { decimalControlValue, decimalInput, displayDecimal } from '../decimal';
 
 describe('高精度数值展示', () => {
   it.each([
@@ -17,6 +17,14 @@ describe('高精度数值展示', () => {
     ['-1.209E+3', '-1209'],
     ['1e9999999', '1e9999999'],
   ])('%s 显示为 %s', (input, expected) => expect(displayDecimal(input)).toBe(expected));
+
+  it('首次填入高精度控件时展开指数，普通输入中的小数点和零不变', () => {
+    expect(decimalControlValue('1.1E-7')).toBe('0.00000011');
+    expect(decimalControlValue('0E-8')).toBe('0');
+    expect(decimalControlValue('1.00')).toBe('1.00');
+    expect(decimalControlValue('0.')).toBe('0.');
+    expect(decimalControlValue(null)).toBeUndefined();
+  });
 
   it('保留输入中间态，清空与零不同', () => {
     expect(decimalInput('1', { userTyping: true, input: '1.00' })).toBe('1.00');

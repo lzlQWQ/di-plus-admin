@@ -108,12 +108,11 @@
             :options="row.snapshot.specs.map((v) => ({ value: v.name, label: [v.code, v.name].filter(Boolean).join(' · ') }))"
         /></label>
         <label
-          >损耗率（%）<a-input-number :formatter="decimalInput" v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" string-mode style="width: 100%"
+          >损耗率（%）<DecimalNumber v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" style="width: 100%"
         /></label>
         <label>使用部位<a-input :disabled="readonly" v-model:value="row.usageName" :maxlength="120" placeholder="例如领口" /></label>
         <label
-          >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<a-input-number :formatter="decimalInput"
-            string-mode
+          >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<DecimalNumber
             :precision="8"
             style="width: 100%"
             v-model:value="row.quantity"
@@ -143,6 +142,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import type { MaterialSpec } from '/@/api/business/material/item/item-model';
   function describeSpec(spec: MaterialSpec) {
     return [
@@ -160,7 +160,7 @@
       spec.specNameJa != null ? '规格日文名 ' + spec.specNameJa : undefined,
     ].filter(Boolean).join(' · ');
   }
-  import { decimalInput, displayDecimal } from '/@/lib/decimal';
+  import { displayDecimal } from '/@/lib/decimal';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { computed, ref, onBeforeUnmount } from 'vue';
