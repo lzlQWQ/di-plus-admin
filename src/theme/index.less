@@ -13,7 +13,7 @@
   margin: 0;
   padding: 0;
   box-sizing: border-box;
-  outline: none !important;
+  outline-offset: 2px;
 }
 
 html,
@@ -24,9 +24,37 @@ body {
   height: 100%;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-  background-color: #f8f8f8;
+  background-color: var(--di-canvas);
+  color: var(--di-text);
   font-size: 14px;
   position: relative;
+}
+
+html[data-theme='dark'] #adminWaterMark {
+  opacity: .46;
+}
+
+::selection {
+  color: #211b38;
+  background: var(--di-yellow);
+}
+
+:focus-visible {
+  outline: 2px solid var(--di-purple);
+}
+
+.admin-layout .side-menu.ant-layout-sider {
+  background: var(--di-menu-bg);
+  color: var(--di-menu-text);
+  box-shadow: 1px 0 var(--di-line);
+
+  .ant-menu-item-selected {
+    font-weight: 600;
+    box-shadow: inset 3px 0 var(--di-purple);
+  }
+  .ant-menu-dark .ant-menu-item-selected {
+    box-shadow: inset 3px 0 var(--di-yellow);
+  }
 }
 
 #app {
@@ -40,8 +68,8 @@ body {
 }
 
 /**********************************  ant design table **********************************/
-.ant-table-tbody :deep(.table-striped) {
-  background-color: #fafafa;
+.ant-table-tbody .table-striped {
+  background-color: var(--di-muted);
 }
 
 // 树形下拉独立于输入框宽度，长名称在可用区域内换行。
@@ -84,35 +112,35 @@ body {
 .html-content {
   /* table 样式 */
   table {
-    border-top: 1px solid #ccc;
-    border-left: 1px solid #ccc;
+    border-top: 1px solid var(--di-border);
+    border-left: 1px solid var(--di-border);
   }
   table td,
   table th {
-    border-bottom: 1px solid #ccc;
-    border-right: 1px solid #ccc;
+    border-bottom: 1px solid var(--di-border);
+    border-right: 1px solid var(--di-border);
     padding: 3px 5px;
   }
   table th {
-    border-bottom: 2px solid #ccc;
+    border-bottom: 2px solid var(--di-border);
     text-align: center;
   }
 
   /* blockquote 样式 */
   blockquote {
     display: block;
-    border-left: 8px solid #d0e5f2;
+    border-left: 8px solid var(--di-selected);
     padding: 5px 10px;
     margin: 10px 0;
     line-height: 1.4;
     font-size: 100%;
-    background-color: #f1f1f1;
+    background-color: var(--di-muted);
   }
 
   /* code 样式 */
   code {
     display: inline-block;
-    background-color: #f1f1f1;
+    background-color: var(--di-muted);
     border-radius: 3px;
     padding: 3px 5px;
     margin: 0 3px;

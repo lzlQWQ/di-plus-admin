@@ -3,33 +3,30 @@
   <!--左侧菜单分为两部分：1、顶部logo区域，包含 logo和名称;2、下方菜单区域-->
   <!-- 1、顶部logo区域 -->
   <div class="logo" @click="onGoHome" :style="sideMenuWidth" v-if="!collapsed">
-    <img class="logo-img" :src="logoImg" />
-    <div class="title logo title-light" v-if="sideMenuTheme === 'light'">
-      <span class="website-name">{{ websiteName }}</span>
-      <span class="identity-name" v-if="identityLabel">{{ identityLabel }}</span>
-    </div>
-    <div class="title logo title-dark" v-if="sideMenuTheme === 'dark'">
+    <img class="logo-img" :src="config.menuLogo" alt="" />
+    <div class="title">
       <span class="website-name">{{ websiteName }}</span>
       <span class="identity-name" v-if="identityLabel">{{ identityLabel }}</span>
     </div>
   </div>
-  <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="logoImg" /></div>
+  <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="config.menuLogo" alt="" /></div>
   <!-- 2、下方菜单区域： 这里使用一个递归菜单解决 -->
-  <div class="menu" :class="{'compact-rail':collapsed}"><RecursionMenu :collapsed="collapsed" ref="menuRef" /></div>
+  <div class="menu-scroll" :class="{'compact-rail':collapsed}"><RecursionMenu :collapsed="collapsed" ref="menuRef" /></div>
+  <MenuSearch :collapsed="collapsed" />
 </template>
 <script setup lang="ts">
+  import MenuSearch from './menu-search.vue';
   import { computed, nextTick, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import RecursionMenu from './recursion-menu.vue';
-  import logoImg from '/@/assets/images/logo/admin-logo.png';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useUserStore } from '/@/store/modules/system/user';
+  const config = useAppConfigStore();
   const userStore = useUserStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
   const identityLabel = computed(() => userStore.departmentName || '');
 const sideMenuWidth = computed(() => 'width:' + useAppConfigStore().sideMenuWidth + 'px');
-const sideMenuTheme = computed(() => useAppConfigStore().sideMenuTheme);
 const props = defineProps({ collapsed: { type: Boolean, required: false, default: false } });
 const menuRef = ref();
 watch(
@@ -45,10 +42,6 @@ const router = useRouter();
 function onGoHome() {
     router.push({ name: HOME_PAGE_NAME });
   }
-const color = computed(() => {
-    let isLight = useAppConfigStore().$state.sideMenuTheme === 'light';
-    return { background: isLight ? '#FFFFFF' : '#001529' };
-  });
 </script>
 <style lang="less" scoped>
   .shadow {
@@ -62,7 +55,7 @@ const color = computed(() => {
       height: @header-user-height;
       line-height: @header-user-height;
       padding: 0px 15px 0px 15px;
-      background-color: v-bind('color.background');
+      background-color: var(--di-menu-bg);
       position: fixed;
       width: 74px;
       z-index: 21;
@@ -70,6 +63,7 @@ const color = computed(() => {
       justify-content: center;
       align-items: center;
       .logo-img {
+        object-fit: contain;
         width: 30px;
         height: 30px;
       }
@@ -77,7 +71,7 @@ const color = computed(() => {
     .logo {
       height: @header-user-height;
       line-height: @header-user-height;
-      background-color: v-bind('color.background');
+      background-color: var(--di-menu-bg);
       padding: 0px 15px 0px 15px;
       position: fixed;
       z-index: 21;
@@ -86,10 +80,12 @@ const color = computed(() => {
       justify-content: center;
       align-items: center;
       .logo-img {
+        object-fit: contain;
         width: 30px;
         height: 30px;
       }
       .title {
+        color: var(--di-menu-text);
         margin-left: 8px;
         display: flex;
         flex-direction: column;
@@ -106,16 +102,14 @@ const color = computed(() => {
           opacity: 0.75;
         }
       }
-      .title-light {
-        color: #001529;
-      }
-      .title-dark {
-        color: #ffffff;
-      }
     }
   }
-  .menu {
-    margin-top: @header-user-height;
+  .menu-scroll {
+    padding-top: @header-user-height;
+    height: calc(100dvh - 54px);
+    overflow: auto;
+    scrollbar-width: thin;
+    box-sizing: border-box;
   }
 
   .compact-rail {

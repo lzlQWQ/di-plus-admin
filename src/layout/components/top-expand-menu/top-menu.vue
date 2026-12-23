@@ -2,7 +2,7 @@
 <template>
   <div class="top-menu-container">
     <!-- 一级菜单展示 -->
-    <a-menu :selectedKeys="selectedKeys" mode="horizontal" theme="dark">
+    <a-menu :selectedKeys="selectedKeys" mode="horizontal" :theme="config.sideMenuTheme">
       <template v-for="item in menuTree" :key="item.id">
         <template v-if="item.visibleFlag">
           <a-menu-item :key="item.id.toString()" @click="onSelectMenu(item)">
@@ -21,6 +21,8 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { toId } from '/@/types/id';
   import menuEmitter from './top-expand-menu-mitt';
+  import { useAppConfigStore } from '/@/store/modules/system/app-config';
+  const config = useAppConfigStore();
   const menuTree = computed(() => useUserStore().getMenuTree || []);
 const props = defineProps({ collapsed: { type: Boolean, default: false } }); // 展开菜单的顶级目录名字适配，只展示两个字为好
   function menuNameAdapter(name) {
@@ -72,17 +74,6 @@ const menuInfo = computed(() => {
     right: v-bind('menuInfo.right');
     width: v-bind('menuInfo.width');
     flex-shrink: 0;
-  }
-
-  :deep(.ant-menu-dark),
-  :deep(.ant-menu-light) {
-    background: #1677ff;
-    color: #fff;
-  }
-
-  :deep(.ant-menu-item-selected) {
-    background: #0958d9 !important;
-    color: #fff !important;
   }
 
   .top-menu-container {

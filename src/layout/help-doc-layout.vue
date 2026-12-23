@@ -47,7 +47,7 @@
   import AdminFooter from './components/admin-footer/index.vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
   import { helpDocCatalogApi } from '/@/api/support/help-doc-catalog-api';
-  import logoImg from '/@/assets/images/logo/admin-logo-white.png';
+  const logoImg = '/brand/mark-white.svg';
   import { Loading } from '/@/components/framework/loading';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import watermark from '../lib/watermark';
@@ -185,7 +185,7 @@ let helpDocList = helpDocMap.get(parentId);
     overflow-x: hidden;
   }
   .layout-header {
-    background: @primary-color;
+    background: #6541c8;
     padding: 0;
     z-index: 999;
     color: white;
@@ -211,7 +211,7 @@ let helpDocList = helpDocMap.get(parentId);
         font-weight: 600;
         margin-left: 10px;
         text-align: center;
-        color: '#001529';
+        color: inherit;
       }
       .avatar {
         position: fixed;
@@ -229,7 +229,7 @@ let helpDocList = helpDocMap.get(parentId);
     height: 100vh;
     overflow: scroll;
     .help-doc-tree {
-      color: #001529;
+      color: var(--di-text);
       margin-top: 10px;
       font-size: 16px;
     }

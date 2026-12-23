@@ -17,7 +17,7 @@
     },
     color: {
       type: String,
-      default: '#1890ff',
+      default: 'var(--di-link)',
     },
   });
 function copy() {

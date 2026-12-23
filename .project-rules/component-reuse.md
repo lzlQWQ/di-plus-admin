@@ -12,6 +12,7 @@
 
 - **枚举与布尔**：枚举字段使用 `framework/enum-select`、`framework/enum-radio`、`framework/enum-checkbox` 或只读标签 `framework/enum-tag`；布尔字段使用 `framework/boolean-select` 或启停开关 `framework/enable-switch`。传入注册在常量中的 `enum-name`，禁用或隐藏项使用组件既有的 `disabled-option`、`hidden-option` 属性。
 - **数据字典**：字典值选择、字典编码选择和只读展示分别使用 `support/dict-select`、`support/dict-code-select`、`support/dict-label`，传入项目常量中的 `dict-code`，禁止在页面内重复请求字典或手写字典映射。
+  - 受业务字段权限控制的分类使用 `DictSelect` 的 `options` 接收业务接口裁剪结果。一次加载当前可见分类，空列表不得回退全量字典。新增入口用 `allow-add`、`option-name` 和 `@add`，同时核对业务操作、字段修改和新增选项权。明确告知共享生效范围，确认后回填，取消不提交。款号示例见 [item-fields.vue](../src/views/business/product/item/components/item-fields.vue)。
 - **系统与业务下拉选择**：
   - 菜单树、部门树与职位选择分别使用 `system/menu-tree-select`、`system/department-tree-select`、`system/position-select`。
   - 平铺远程实体下拉（包括人员 `user`、用户组 `userGroup`、部门 `department` 等）统一使用 `<CommonSelect type="..." v-model:value="..." />`（扩展规则见 `.project-rules/common-select.md`）。`system/user-select` 为历史存量组件，新增功能禁止继续使用；需表格多选人员时使用 `system/user-table-select-modal`。
@@ -30,3 +31,14 @@
 ## 新增通用组件边界
 
 新增通用组件前必须确认现有组件无法通过 `props`、`slots`、`events` 或向后兼容的小范围扩展满足需求。确需新增时按职责归入 `src/components/` 下的 `framework`（基础通用）、`support`（平台支撑）、`system`（系统管理）或 `business`（具体业务领域），禁止建立语义含糊的杂项公共目录。
+
+## 侧栏功能搜索
+
+传统和展开侧栏共用 `layout/components/side-menu/menu-search.vue`。基于当前会话的可见菜单树与可路由页面取交集。禁用、隐藏、未授权的页面和按钮不参搜。菜单授权刷新后同步重算，跳转复用原路由及缓存处理。
+
+## 品牌外观与亮暗模式
+
+- 《品牌色彩规范》2.1 至 2.3 的数字应用色为星环紫 `#9F82FD`、光遇黄 `#FEDE45`。标志及登录辅助图形取自原始矢量稿，放在 `public/brand/`。浅底使用彩色稿，深底使用反白稿。保留告警、成功、失败等语义色和用户录入的色号、图片原色。
+- 网站设置的外观默认为跟随系统，可固定亮色或暗色。旧配置的颜色索引和夜间开关不参与新外观计算。菜单可跟随外观或固定暗色。不得把系统偏好计算结果持久化为手动模式。切换时不重载路由、不重建业务组件、不清空表单。
+- [主题入口](../src/theme/color.ts) 统一配置 Ant Design Vue、静态弹窗和页面变量。组件优先使用响应式 `theme.useToken()`，公共样式可使用 `--di-surface`、`--di-canvas`、`--di-text`、`--di-secondary`、`--di-line`、`--di-link` 等语义变量。小字号正文、主按钮及选中文字与背景对比度至少为 4.5。
+- 检查系统切换、手动覆盖、刷新、恢复默认、菜单折叠、表格选中、抽屉草稿和浮层。表单提交、权限及自定义内容的颜色语义保持原有行为。

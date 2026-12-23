@@ -1,3 +1,4 @@
+import { draftValue } from '/@/components/framework/record-panel/draft-value';
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -143,8 +144,54 @@ export interface ItemFields {
   developmentPrice?: string;
   bulkPrice?: string;
 }
+export interface ProductOption {
+  field: keyof typeof import('/@/constants/business/product/item/item-const').PRODUCT_DICT;
+  id: Id;
+  dataValue: string;
+  dataLabel: string;
+  disabledFlag: boolean;
+}
+export type OptionInput = Pick<ProductOption, 'field' | 'dataValue' | 'dataLabel'> & Partial<Pick<Identity, 'id' | 'ownerSetId'>>;
+
+export interface StyleMaterial {
+  id?: Id;
+  fromLineId?: Id;
+  specName?: string;
+  colorNumber?: string;
+  styleColor?: string;
+  styleSize?: string;
+  lossRate?: string;
+  materialId: Id;
+  sourceVersion: number;
+  primaryFlag?: boolean;
+  usageName?: string;
+  remark?: string;
+  quantity?: string;
+  snapshot?: {
+    accessory?: boolean;
+    code?: string;
+    name?: string;
+    colors?: string[];
+    specs?: { code?: string | null; name?: string; remark?: string | null }[];
+    purchaseUnit?: string;
+    purchasePrice?: string;
+    processUnit?: string;
+    units?: string[];
+    seasons?: string[];
+    composition?: string;
+    gramWeight?: string;
+    fabricWidth?: string;
+  };
+}
 export interface Item extends ItemFields, Identity {
+  autoCode?: boolean;
   disabledFlag?: boolean;
+  measurements?: { position?: string; sizeCode?: string; length?: string; tolerance?: string; remark?: string }[];
+  operations?: { name?: string; position?: string; quantity?: string; remark?: string }[];
+  crafts?: { position?: string; instruction?: string }[];
+  attachments?: string[];
+  attachmentFiles?: UploadPreviewFile[];
+  materials?: StyleMaterial[];
   brands?: ItemBrand[];
   colors?: ItemColor[];
   sizes?: ItemSize[];
@@ -155,7 +202,8 @@ export interface Item extends ItemFields, Identity {
   createTime?: string;
   updateTime?: string;
 }
-export type Draft = Partial<Item> & Required<Pick<Item, 'brands' | 'colors' | 'sizes' | 'images' | 'parts'>>;
+export type Draft = Partial<Item> &
+  Required<Pick<Item, 'brands' | 'colors' | 'sizes' | 'images' | 'parts' | 'materials' | 'measurements' | 'operations' | 'crafts' | 'attachments'>>;
 export type ItemInput = Partial<Record<keyof Draft, unknown>>;
 
 export const fieldNames = {
@@ -214,12 +262,41 @@ export function identity(row: Identity): Identity {
 export function draftOf(item?: Item): Draft {
   return {
     ...item,
+    measurements: item?.measurements ?? [],
+    crafts: item?.crafts ?? [],
+    operations: item?.operations ?? [],
+    attachments: item?.attachments ?? [],
+    materials: item?.materials ?? [],
     brands: item?.brands ?? [],
     colors: item?.colors ?? [],
     sizes: item?.sizes ?? [],
     images: item?.images ?? [],
     parts: item?.parts ?? [],
   };
+}
+
+/** 复制业务值，去掉主档、子表和审核身份。内建子款按名称新建。 */
+export function copyDraft(source: Item, writable: FieldCheck): Draft {
+  const copy = draftOf(structuredClone(source));
+  for (const key of ['id', 'version', 'ownerSetId', 'code', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime'] as const)
+    delete copy[key];
+  for (const key of Object.keys(fieldNames) as (keyof ItemFields)[]) if (!writable(key)) delete copy[key];
+  for (const key of ['materials', 'colors', 'sizes', 'brands', 'images', 'parts', 'measurements', 'operations', 'crafts', 'attachments'] as const) {
+    if (!writable(key)) copy[key] = [];
+  }
+  if (!writable('attachments')) delete copy.attachmentFiles;
+  for (const row of [...copy.colors, ...copy.sizes, ...copy.brands, ...copy.images, ...copy.parts, ...copy.materials]) {
+    delete row.id;
+    if ('version' in row) delete row.version;
+    if ('disabledFlag' in row) delete row.disabledFlag;
+  }
+  for (const row of copy.parts)
+    if (row.ownerSetId) {
+      delete row.ownerSetId;
+      delete row.childItemId;
+      delete row.childCode;
+    }
+  return copy;
 }
 
 // 只允许后端填写契约内的明细字段回传。关联名称、文件对象、审核结果等只在展示时使用。
@@ -233,6 +310,41 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean) {
     ...(canStatus && edit('disabledFlag', resource) && row.disabledFlag != null ? { disabledFlag: row.disabledFlag } : {}),
   });
   return {
+    measurements: draft.measurements,
+    crafts: draft.crafts,
+    operations: draft.operations,
+    attachments: draft.attachments,
+    materials: draft.materials.map(
+      ({
+        id,
+        materialId,
+        sourceVersion,
+        primaryFlag,
+        usageName,
+        remark,
+        quantity,
+        fromLineId,
+        specName,
+        colorNumber,
+        styleSize,
+        styleColor,
+        lossRate,
+      }) => ({
+        fromLineId,
+        specName,
+        colorNumber,
+        styleSize,
+        styleColor,
+        lossRate,
+        id,
+        materialId,
+        sourceVersion,
+        primaryFlag,
+        usageName,
+        remark,
+        quantity,
+      })
+    ),
     brands: draft.brands.map((row) => ({ ...keys(row), brandId: row.brandId, primaryFlag: row.primaryFlag })),
     colors: draft.colors.map((row) => ({
       ...variant(row, 'productItemColor'),
@@ -273,7 +385,7 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
   const result: ItemInput = {};
   const normalize = (value: unknown) => (typeof value === 'string' ? value.trim() || null : value ?? null);
   for (const field of Object.keys(fieldNames) as (keyof ItemFields)[]) {
-    if (!edit(field) || (original?.ownerSetId && field === 'setFlag')) continue;
+    if (!edit(field) || (original?.autoCode && field === 'code') || (original?.ownerSetId && field === 'setFlag')) continue;
     const next = normalize(draft[field]);
     if (next !== normalize(original?.[field])) result[field] = next;
   }
@@ -281,7 +393,7 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
   const before = details(draftOf(original), edit, canStatus);
   for (const key of Object.keys(next) as (keyof typeof next)[]) {
     if (!edit(key)) continue;
-    if (JSON.stringify(next[key]) !== JSON.stringify(before[key])) result[key] = next[key];
+    if (draftValue(next[key]) !== draftValue(before[key])) result[key] = next[key];
   }
   if (original && Object.keys(result).length) Object.assign(result, identity(original));
   return result;
@@ -292,4 +404,36 @@ export function skuLabel(item: Item, row: Sku) {
   const size = item.sizes?.find((s) => s.id === row.itemSizeId);
   const brand = row.itemBrandId ? item.brands?.find((b) => b.id === row.itemBrandId) : undefined;
   return [color?.name || color?.code, size?.name || size?.code, brand?.brandName, row.barcode].filter(Boolean).join(' / ') || row.id;
+}
+
+// 用整数保留两组八位小数，汇总后只做一次四舍五入。
+const precision = 100000000n;
+function fixed(value?: string) {
+  if (!value || !/^\d+(\.\d{0,8})?$/.test(value)) return 0n;
+  const [integer, decimal = ''] = value.split('.');
+  return BigInt(integer) * precision + BigInt(decimal.padEnd(8, '0'));
+}
+function usage(row: StyleMaterial) {
+  return fixed(row.quantity) * (100n * precision + fixed(row.lossRate));
+}
+function displayUsage(raw: bigint) {
+  const value = (raw + 50n * precision) / (100n * precision);
+  return (value / precision).toString() + ('.' + (value % precision).toString().padStart(8, '0')).replace(/0+$/, '').replace(/\.$/, '');
+}
+export function gross(row: StyleMaterial) {
+  return displayUsage(usage(row));
+}
+export function usageTotals(rows: StyleMaterial[], pieces: number) {
+  const result = new Map<string, { key: string; name: string; spec?: string; color?: string; unit?: string; amount: bigint }>();
+  if (!Number.isSafeInteger(pieces) || pieces < 1) return [];
+  for (const row of rows) {
+    if (!row.quantity) continue;
+    const { materialId, sourceVersion, specName: spec, colorNumber: color, snapshot } = row;
+    const unit = snapshot?.processUnit;
+    const key = JSON.stringify([materialId, sourceVersion, spec, color, unit]);
+    const entry = result.get(key) ?? { key, spec, color, unit, amount: 0n, name: [snapshot?.code, snapshot?.name].filter(Boolean).join(' · ') };
+    entry.amount += usage(row) * BigInt(pieces);
+    result.set(key, entry);
+  }
+  return Array.from(result.values(), ({ amount, ...entry }) => ({ ...entry, gross: displayUsage(amount) }));
 }

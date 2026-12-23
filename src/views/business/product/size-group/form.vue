@@ -20,9 +20,15 @@
             <a-form-item
               label="尺码组编码"
               name="code"
-              :rules="writable('code') ? [{ required: true, whitespace: true, message: '请填写尺码组编码' }] : []"
+              :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写尺码组编码' }] : []"
             >
-              <a-input v-model:value="draft.code" :disabled="!writable('code')" :maxlength="64" allow-clear />
+              <a-input
+                v-model:value="draft.code"
+                :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
+                :disabled="!writable('code')"
+                :maxlength="64"
+                allow-clear
+              />
             </a-form-item>
           </a-col>
           <a-col v-if="view('name')" :xs="24" :md="12">
@@ -109,7 +115,7 @@
   } = useCatalogEditor(
     'productSizeGroup',
     [
-      { key: 'code', title: '尺码组编码', required: true },
+      { key: 'code', title: '尺码组编码' },
       { key: 'name', title: '尺码组名称', required: true },
       { key: 'sortOrder', title: '排序号' },
     ],

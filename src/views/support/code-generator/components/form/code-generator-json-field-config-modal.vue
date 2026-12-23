@@ -264,7 +264,7 @@
 <style lang="less" scoped>
   .form-item-help {
     margin-top: 4px;
-    color: #8c8c8c;
+    color: var(--di-subtle);
     line-height: 20px;
   }
 </style>

@@ -76,7 +76,7 @@ let newWin = window.open(''); //新打开一个空窗口
     flex-wrap: wrap;
     .visible-item {
       margin-right: 10px;
-      color: #666;
+      color: var(--di-secondary);
     }
   }
   .content-header {
@@ -89,7 +89,7 @@ let newWin = window.open(''); //新打开一个空窗口
     .content-header-info {
       margin: 10px 0px;
       font-size: 14px;
-      color: #888;
+      color: var(--di-subtle);
       text-align: center;
       span {
         margin: 0 10px;
@@ -120,7 +120,7 @@ let newWin = window.open(''); //新打开一个空窗口
     h4,
     h5,
     h6 {
-      color: #0d366f;
+      color: var(--di-secondary);
       font-weight: bold;
       margin-top: 20px;
       margin-bottom: 10px;
@@ -226,7 +226,7 @@ let newWin = window.open(''); //新打开一个空窗口
       margin: 1em 0;
       border: none;
       height: 2px;
-      background-color: #4c5562;
+      background-color: var(--di-secondary);
     }
     table {
       padding: 0;
@@ -234,7 +234,7 @@ let newWin = window.open(''); //新打开一个空窗口
       border-collapse: collapse;
     }
     table tr {
-      border-top: 1px solid #4c5562;
+      border-top: 1px solid var(--di-secondary);
       margin: 0;
       padding: 0;
     }
@@ -244,12 +244,12 @@ let newWin = window.open(''); //新打开一个空窗口
     table tr th {
       font-weight: bold;
       background-color: #90bfff;
-      border: 1px solid #4c5562;
+      border: 1px solid var(--di-secondary);
       margin: 0;
       padding: 6px 13px;
     }
     table tr td {
-      border: 1px solid #4c5562;
+      border: 1px solid var(--di-secondary);
       margin: 0;
       padding: 6px 13px;
     }

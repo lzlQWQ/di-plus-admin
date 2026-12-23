@@ -10,6 +10,7 @@ export const PRODUCT_DICT = {
   seriesId: 'product_series',
   waveId: 'product_wave',
   genderId: 'product_gender',
+  theme: 'product_theme',
   sampleStageId: 'product_sample_stage',
   fabricSeriesId: 'product_fabric_series',
 };

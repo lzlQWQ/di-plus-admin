@@ -5,6 +5,7 @@ export interface ProductSizeGroupVO {
   id: Id;
   version: number;
   code?: string | null;
+  readonly autoCode?: boolean;
   name?: string | null;
   sortOrder?: number | null;
   disabledFlag?: boolean | null;
@@ -27,6 +28,7 @@ export interface ProductSizeVO {
   version: number;
   groupId?: Id | null;
   code?: string | null;
+  readonly autoCode?: boolean;
   name?: string | null;
   aliasName?: string | null;
   sizeSpec?: string | null;

@@ -45,11 +45,22 @@
           <a-tab-pane v-if="view('colors') || view('sizes')" key="variants" :tab="'款色与款码' + variantCount">
             <ItemVariants v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
+          <a-tab-pane v-if="view('materials') && !original?.ownerSetId" key="materials" :tab="'面辅料（' + draft.materials.length + '）'">
+            <StyleMaterials
+              :colors="draft.colors"
+              :sizes="draft.sizes"
+              v-model="draft.materials"
+              :readonly="readonly || locked || stale || !edit('materials')"
+            />
+          </a-tab-pane>
           <a-tab-pane v-if="view('brands')" key="relations" tab="品牌">
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
             <SetParts v-model="draft" :readonly="readonly || locked || stale" />
+          </a-tab-pane>
+          <a-tab-pane v-if="['measurements', 'crafts', 'operations', 'attachments'].some(view)" key="tech" tab="尺寸与工艺">
+            <ItemTechnical v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
         </a-tabs>
       </div>
@@ -71,6 +82,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import { computed, nextTick, ref, shallowRef } from 'vue';
@@ -85,6 +97,9 @@
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
+  import { copyDraft } from '/@/api/business/product/item/item-model';
+  import ItemTechnical from './components/item-technical.vue';
+  import StyleMaterials from '/@/views/business/product/item/components/style-materials.vue';
   import SetParts from './components/set-parts.vue';
 
   const emit = defineEmits<{ reloadList: [] }>();
@@ -106,11 +121,35 @@
   }
   const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked);
   const stale = ref(false);
-  const labels = { ...fieldNames, colors: '款色', sizes: '款码', brands: '关联品牌', images: '款式图片', parts: '套装组成' };
+  const labels = {
+    ...fieldNames,
+    measurements: '尺寸表',
+    operations: '二次工艺',
+    crafts: '工艺说明',
+    attachments: '技术附件',
+    materials: '面辅料',
+    colors: '款色',
+    sizes: '款码',
+    brands: '关联品牌',
+    images: '款式图片',
+    parts: '套装组成',
+  };
   const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => edit(key)));
   function locate(key: string) {
     if (key === 'images') return;
-    tab.value = ['colors', 'sizes'].includes(key) ? 'variants' : key === 'brands' ? 'relations' : key === 'parts' ? 'parts' : 'base';
+    if (['measurements', 'crafts', 'operations', 'attachments'].includes(key)) {
+      tab.value = 'tech';
+      return;
+    }
+    tab.value = ['colors', 'sizes'].includes(key)
+      ? 'variants'
+      : key === 'materials'
+      ? 'materials'
+      : key === 'brands'
+      ? 'relations'
+      : key === 'parts'
+      ? 'parts'
+      : 'base';
   }
   async function beforeLeave() {
     if (locked.value) return false;
@@ -150,11 +189,11 @@
     draft.value = draftOf();
     original.value = undefined;
   }
-  async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>) {
+  async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>, copying = false) {
     if (locked.value || (row && !user.hasPermission('product:item:query'))) return;
-    if (!row) {
+    if (!row || copying) {
       if (!user.hasPermission('product:item:add')) return;
-      const missing = (['code', 'name'] as const).filter((key) => !edit(key)).map((key) => fieldNames[key]);
+      const missing = (['name'] as const).filter((key) => !edit(key)).map((key) => fieldNames[key]);
       if (missing.length) {
         message.warning('缺少必填字段修改权：' + missing.join('、'));
         return;
@@ -166,13 +205,13 @@
     stale.value = false;
     ready.value = false;
     loading.value = !!row;
-    tab.value = row && view('skus') ? 'skus' : 'base';
+    tab.value = row && !copying && view('skus') ? 'skus' : 'base';
     try {
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
-      original.value = item;
-      draft.value = draftOf(structuredClone(item));
-      baseline.value = JSON.stringify(draft.value);
+      original.value = copying ? undefined : item;
+      draft.value = copying && item ? copyDraft(item, edit) : draftOf(structuredClone(item));
+      baseline.value = draftValue(draft.value);
       ready.value = true;
       await nextTick();
       if (request === seq) panel.value?.resetChanges();
@@ -190,7 +229,7 @@
   function validate() {
     const d = draft.value;
     for (const key of ['code', 'name'] as const) {
-      if (edit(key) && !d[key]?.trim()) return invalid('base', '请填写' + fieldNames[key]);
+      if ((key !== 'code' || original.value) && edit(key) && !d[key]?.trim()) return invalid('base', '请填写' + fieldNames[key]);
     }
     for (const key of ['colors', 'sizes'] as const) {
       if (!edit(key)) continue;
@@ -201,8 +240,7 @@
     if (edit('colors') && d.colors.some((row) => !!row.liningColorCode?.trim() !== !!row.liningColorName?.trim()))
       return invalid('variants', '内胆色号和色名须同时填写或清空');
     if (edit('brands') && d.brands.some((row) => !row.brandId)) return invalid('relations', '请选择关联品牌');
-    if (edit('parts') && d.parts.some((row) => !row.childItemId && (!row.childCode?.trim() || !row.childName?.trim())))
-      return invalid('parts', '内建子款须填写款号和款名');
+    if (edit('parts') && d.parts.some((row) => !row.childItemId && !row.childName?.trim())) return invalid('parts', '内建子款须填写款名');
     return true;
   }
   async function save() {
@@ -235,7 +273,7 @@
     }
   }
   const baseline = ref('');
-  const dirty = computed(() => open.value && ready.value && !readonly.value && JSON.stringify(draft.value) !== baseline.value);
+  const dirty = computed(() => open.value && ready.value && !readonly.value && draftValue(draft.value) !== baseline.value);
   defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave });
 </script>
 <style scoped>
@@ -258,7 +296,7 @@
     margin-bottom: 12px;
   }
   .item-editor :deep(.denied) {
-    color: var(--ant-color-error, #ff4d4f);
+    color: var(--di-danger);
     font-size: 12px;
   }
   .item-editor :deep(.ant-card-head) {

@@ -4,9 +4,9 @@
   <div class="header-main">
     <!-- 1、logo区域 -->
     <div class="logo" @click="onGoHome">
-      <img class="logo-img" :src="logoImg" />
-      <div class="title logo title-light" v-if="sideMenuTheme === 'light'">{{ websiteName }}</div>
-      <div class="title logo title-dark" v-if="sideMenuTheme === 'dark'">{{ websiteName }}</div>
+      <img class="logo-img" :src="config.menuLogo" alt="" />
+      <div class="title title-light" v-if="sideMenuTheme === 'light'">{{ websiteName }}</div>
+      <div class="title title-dark" v-if="sideMenuTheme === 'dark'">{{ websiteName }}</div>
     </div>
     <!-- 2、菜单区域 -->
     <RecursionMenu ref="menuRef" />
@@ -16,7 +16,7 @@
         <!---消息通知--->
         <HeaderMessage ref="headerMessage" />
         <!---设置--->
-        <a-button type="text" @click="showSetting" class="operate-icon">
+        <a-button type="text" :aria-label="$t('setting.title')" @click="showSetting" class="operate-icon">
           <template #icon><setting-outlined /></template>
         </a-button>
       </div>
@@ -30,13 +30,13 @@
   import { computed, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import RecursionMenu from './recursion-menu.vue';
-  import logoImg from '/@/assets/images/logo/admin-logo.png';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import HeaderAvatar from '../header-user-space/header-avatar.vue';
   import HeaderSetting from '../header-user-space/header-setting.vue';
   import HeaderMessage from '../header-user-space/header-message.vue';
   import { theme } from 'ant-design-vue'; // 设置
+  const config = useAppConfigStore();
   const headerSetting = ref();
 function showSetting() {
     headerSetting.value.show();
@@ -58,10 +58,6 @@ watch(
       }
     }
   );
-const color = computed(() => {
-    let isLight = useAppConfigStore().$state.sideMenuTheme === 'light';
-    return { color: isLight ? '#001529' : '#FFFFFF', background: isLight ? '#FFFFFF' : '#001529' };
-  });
 const router = useRouter();
 function onGoHome() {
     router.push({ name: HOME_PAGE_NAME });
@@ -87,6 +83,7 @@ const { useToken } = theme;
       justify-content: center;
       align-items: center;
       .logo-img {
+        object-fit: contain;
         display: inline-block;
         height: 30px;
         vertical-align: middle;
@@ -97,7 +94,7 @@ const { useToken } = theme;
         margin-left: 8px;
       }
       .title-light {
-        color: #001529;
+        color: var(--di-text);
       }
       .title-dark {
         color: #ffffff;
@@ -107,7 +104,7 @@ const { useToken } = theme;
       min-width: 208px;
       margin-left: auto;
       padding-right: 10px;
-      color: v-bind('color.color');
+      color: var(--di-menu-text);
       display: flex;
       flex-direction: row;
       vertical-align: middle;
@@ -120,12 +117,12 @@ const { useToken } = theme;
         display: flex;
         align-items: center;
         :deep(.ant-badge) {
-          color: v-bind('color.color');
+          color: var(--di-menu-text);
         }
       }
       .operate-icon {
         margin-left: 20px;
-        color: v-bind('color.color');
+        color: var(--di-menu-text);
       }
       .user-space-item {
         margin-left: 10px;

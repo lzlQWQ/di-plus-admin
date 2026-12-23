@@ -19,6 +19,7 @@ const code = ts.transpileModule(compiled.content, {
 }).outputText;
 const modules: Record<string, unknown> = {
   vue: Vue,
+  '/@/lib/session-response': { captureSession: () => ({}), isCurrentSession: () => true },
   '/@/components/framework/record-panel/index.vue': { default: defineComponent({
     inheritAttrs: false,
     setup: (_props, { attrs, slots }) => () => h('modal', attrs, slots.default?.()),
@@ -108,6 +109,20 @@ describe('普通上传权限与自定义文件选择', () => {
     const legacy = mount({ uploadHandler: handler });
     await legacy.uploader().props.customRequest({ file });
     expect(legacy.changes).not.toHaveBeenCalled(); legacy.unmount();
+  });
+  it('单图替换走文件管理，连续上传不积累附件，完成后解除保存锁', async () => {
+    state.uploadAllowed = true;
+    const onUploaded = vi.fn();
+    const onPending = vi.fn();
+    const view = mount({ singleSlot: true, maxUploadSize: 1, onUploaded, onPending });
+    const file = new File(['图片'], 'test.png');
+    await view.uploader().props.customRequest({ file });
+    await view.uploader().props.customRequest({ file });
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(onUploaded).toHaveBeenCalledWith(expect.objectContaining({ id: '123' }));
+    expect(onPending.mock.calls).toEqual([[true], [false], [true], [false]]);
+    expect(view.uploader().props.fileList).toEqual([]);
+    view.unmount();
   });
   it('没有文件上传权限时隐藏上传按钮，两个上传入口都不发送请求', async () => {
     const view = mount();

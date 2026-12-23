@@ -233,7 +233,7 @@
     margin: 0 0 12px;
   }
   .import-error {
-    color: var(--ant-color-error, #ff4d4f);
+    color: var(--di-danger);
     white-space: normal;
   }
 </style>

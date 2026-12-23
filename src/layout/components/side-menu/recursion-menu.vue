@@ -23,7 +23,7 @@
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useUserStore } from '/@/store/modules/system/user';
   import { toId } from '/@/types/id';
-  const theme = computed(() => useAppConfigStore().$state.sideMenuTheme);
+  const theme = computed(() => useAppConfigStore().sideMenuTheme);
 const menuSingleExpandFlag = computed(() => useAppConfigStore().$state.menuSingleExpandFlag);
 const props = defineProps({ collapsed: { type: Boolean, default: false } });
 const menuTree = computed(() => useUserStore().getMenuTree || []);

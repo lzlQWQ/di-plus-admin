@@ -153,6 +153,7 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -203,7 +204,7 @@
       width,
       customCell(row: Record<string, unknown> & { id?: string }) {
         const prior = originals.value.get(row.id) as Record<string, unknown> | undefined;
-        const changed = !prior || JSON.stringify(prior[dataIndex]) !== JSON.stringify(row[dataIndex]);
+        const changed = !prior || draftValue(prior[dataIndex]) !== draftValue(row[dataIndex]);
         return changed ? { 'data-record-cell': title.replace(' *', '') } : {};
       },
     });

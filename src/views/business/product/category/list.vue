@@ -32,6 +32,12 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
+          <ArchiveImport
+            v-if="user.hasPermission(color ? 'product:color:import' : 'product:category:import')"
+            :target="color ? 'productColorCategory' : 'productCategory'"
+            :disabled="locked"
+            @success="requestRefresh"
+          />
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
           <a-button
             v-if="user.hasPermission(color ? 'product:color:add' : 'product:category:add') && edit('parentId')"
@@ -97,6 +103,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { ref, onMounted, computed } from 'vue';
   import { useCatalogTable, translationColumns } from '/@/components/business/product/catalog';

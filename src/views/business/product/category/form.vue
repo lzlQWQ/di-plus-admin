@@ -31,9 +31,15 @@
             <a-form-item
               label="分类编码"
               name="code"
-              :rules="writable('code') ? [{ required: true, whitespace: true, message: '请填写分类编码' }] : []"
+              :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写分类编码' }] : []"
             >
-              <a-input v-model:value="draft.code" :disabled="!writable('code')" :maxlength="64" allow-clear />
+              <a-input
+                v-model:value="draft.code"
+                :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
+                :disabled="!writable('code')"
+                :maxlength="64"
+                allow-clear
+              />
             </a-form-item>
           </a-col>
           <a-col v-if="view('name')" :xs="24" :md="12">
@@ -145,7 +151,7 @@
     props.color ? 'productColorCategory' : 'productCategory',
     [
       { key: 'parentId', title: '上级分类', move: true },
-      { key: 'code', title: '分类编码', required: true },
+      { key: 'code', title: '分类编码' },
       { key: 'name', title: '分类名称', required: true },
       { key: 'sortOrder', title: '排序号' },
       { key: 'threadFlag', title: '线色分类' },

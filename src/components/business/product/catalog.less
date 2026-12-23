@@ -29,3 +29,15 @@
     }
   }
 }
+
+// 侧边详情将列表压窄时，让业务按钮换行，列工具保留在右侧。
+.admin-content .material-catalog .table-btn-block {
+  align-items: flex-start;
+  .table-operate-block {
+    min-width: 0;
+    flex-wrap: wrap !important;
+    gap: 6px;
+    .ant-btn { margin-inline-end: 0; }
+  }
+  .table-setting-block { flex-shrink: 0; }
+}

@@ -65,7 +65,7 @@ let nextJieqi = next.getName() + ' ' + next.getSolar().toYmd();
     .left-content {
       width: 100%;
       h3 {
-        color: rgba(0, 0, 0, 0.75);
+        color: var(--di-text);
       }
     }
     .content {
@@ -74,7 +74,7 @@ let nextJieqi = next.getName() + ' ' + next.getSolar().toYmd();
     }
     .workbench-message {
       font-size: 13px;
-      color: #333;
+      color: var(--di-text);
       overflow-wrap: break-word;
       padding: 0;
       margin: 1px 0 0 0;

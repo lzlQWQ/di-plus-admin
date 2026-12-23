@@ -1,0 +1,398 @@
+<template>
+  <div
+    class="product-catalog material-catalog"
+    v-if="props.accessory ? user.hasPermission('material:accessory:query') : user.hasPermission('material:item:query')"
+  >
+    <a-form class="query-form" :disabled="locked" :model="query" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item label="关键字" class="query-form-item">
+          <a-input v-model:value.trim="query.keyword" allow-clear style="width: 200px" placeholder="编码 / 名称 / 成分 / 供应商" />
+        </a-form-item>
+        <a-form-item v-if="view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
+          <CategoryTreeSelect :archive="resource" v-model:value="query.categoryId" material width="200px" @change="search" />
+        </a-form-item>
+        <a-form-item v-if="view('imageIds')" label="图片" class="query-form-item">
+          <BooleanSelect v-model:value="query.hasImage" true-label="有图" false-label="无图" placeholder="全部" @change="search" />
+        </a-form-item>
+        <a-form-item v-if="view('disabledFlag')" label="状态" class="query-form-item">
+          <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" @change="search" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space>
+            <a-button type="primary" html-type="submit">
+              <template #icon><SearchOutlined /></template>
+              查询
+            </a-button>
+            <a-button @click="reset()">
+              <template #icon><ReloadOutlined /></template>
+              重置
+            </a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button
+            v-if="props.accessory ? user.hasPermission('material:accessory:add') : user.hasPermission('material:item:add')"
+            type="primary"
+            :disabled="locked"
+            @click="create()"
+          >
+            <template #icon><PlusOutlined /></template>
+            新建
+          </a-button>
+          <a-button
+            v-if="props.accessory ? user.hasPermission('material:accessory:add') : user.hasPermission('material:item:add')"
+            :disabled="locked || !list.current"
+            @click="copyItem"
+            >复制新增</a-button
+          >
+          <a-button v-if="canMove" :disabled="locked || !list.selected.length" @click="startMove">批量移动分类</a-button>
+          <ArchiveImport
+            v-if="props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import')"
+            :target="resource"
+            :disabled="locked"
+            @success="reload"
+          />
+          <a-button
+            v-privilege="props.accessory ? 'material:accessory:export' : 'material:item:export'"
+            :disabled="locked"
+            :loading="exporting"
+            @click="download"
+            >导出</a-button
+          >
+          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button v-if="canSync" :disabled="locked || !list.current" @click="list.current && promptTargets(list.current.id, true)"
+            >同步款号</a-button
+          >
+          <a-button
+            v-if="user.hasPermission('support:dataChangeLog:query')"
+            :disabled="locked || !list.current"
+            @click="
+              list.current && router.push({ path: '/support/data-change-log/list', query: { businessType: '201', targetDataId: list.current.id } })
+            "
+            >变更记录</a-button
+          >
+          <template
+            v-if="
+              (props.accessory ? user.hasPermission('material:accessory:disabled') : user.hasPermission('material:item:disabled')) &&
+              edit('disabledFlag')
+            "
+          >
+            <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
+            <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
+          </template>
+          <a-button
+            v-if="props.accessory ? user.hasPermission('material:accessory:delete') : user.hasPermission('material:item:delete')"
+            danger
+            :disabled="locked || !batchRows('delete').length"
+            @click="batch('delete')"
+          >
+            删除
+          </a-button>
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            v-if="user.permissionsReady"
+            :key="signature"
+            :model-value="columns"
+            :table-id="tableId"
+            :refresh="reload"
+            @update:model-value="changeColumns"
+          />
+        </div>
+      </div>
+
+      <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
+      <RecordTable
+        v-else
+        :columns="columns"
+        :data-source="displayRows"
+        :pagination="false"
+        :loading="loading"
+        size="small"
+        bordered
+        row-key="id"
+        v-bind="list.table"
+        :query="query"
+        @query-change="search"
+        :scroll="{ x: 'max-content' }"
+      >
+        <template #bodyCell="{ column, text, record }">
+          <template v-if="column.dataIndex === 'disabledFlag'">
+            <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag>
+            <span v-else>—</span>
+          </template>
+          <DictLabel
+            v-else-if="['purchaseUnitId', 'processUnitId'].includes(column.dataIndex)"
+            use-id
+            :dict-code="MATERIAL_UNIT"
+            :data-value="text"
+          /><span v-else-if="column.dataIndex === 'categoryId'">{{ text ? names.get(text) || text : '—' }}</span
+          ><ProductPhoto v-else-if="column.dataIndex === 'imageIds'" :file="record.imageFiles?.[0]" />
+          <span v-else-if="Array.isArray(text)">{{ text.join('、') }}</span
+          ><span v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</span>
+        </template>
+      </RecordTable>
+      <div class="query-table-page" v-if="!failed">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          :total="total"
+          @change="pageChange"
+        />
+      </div>
+    </a-card>
+    <CatalogForm ref="form" :navigation="list.navigation" @reload-list="onSaved" />
+    <a-modal
+      v-if="canMove"
+      v-model:open="moving"
+      title="批量移动分类"
+      :mask-closable="false"
+      :closable="!working"
+      :keyboard="!working"
+      destroy-on-close
+    >
+      <p>将已勾选的 {{ moveRows.length }} 条面辅料移至以下分类。原编码保持不变。</p>
+      <CategoryTreeSelect :archive="resource" material v-model:value="destination" :disabled="working" />
+      <template #footer
+        ><a-space style="display: flex"
+          ><a-button :disabled="working" @click="moving = false">取消</a-button>
+          <a-button type="primary" :disabled="!destination" :loading="working" @click="move">确认移动</a-button></a-space
+        ></template
+      >
+    </a-modal>
+    <a-modal
+      v-if="canSync"
+      v-model:open="syncing"
+      title="是否同步引用此面辅料的款号？"
+      :mask-closable="false"
+      :closable="!working"
+      :keyboard="!working"
+      destroy-on-close
+    >
+      <p>
+        <strong>{{ source?.name || source?.code || source?.id }}</strong> · 来源版本 {{ source?.version }}
+      </p>
+      <p>仅更新勾选款号内该面辅料的快照。使用部位、用量数值和备注保留，若工艺单位变化请核对用量。未选款号继续使用原快照。</p>
+      <a-checkbox
+        :disabled="working || targets.length > 500"
+        :checked="selected.length === targets.length"
+        :indeterminate="!!selected.length && selected.length < targets.length"
+        @change="selected = $event.target.checked ? targets.map((row) => row.id) : []"
+        >全部选择（{{ targets.length }}）</a-checkbox
+      >
+      <a-checkbox-group
+        v-model:value="selected"
+        :disabled="working"
+        style="display: grid; gap: 10px; max-height: 320px; overflow: auto; margin: 14px 0"
+      >
+        <a-checkbox v-for="row in targets" :key="row.id" :value="row.id">{{ [row.code, row.name].filter(Boolean).join(' · ') || row.id }}</a-checkbox>
+      </a-checkbox-group>
+      <a-alert v-if="targets.length > 500" type="info" message="一次最多同步 500 个款号，可在列表再次选择同步款号。" />
+      <template #footer
+        ><a-space style="display: flex">
+          <a-button :disabled="working" @click="syncing = false">暂不同步</a-button>
+          <a-button type="primary" :loading="working" :disabled="!selected.length || selected.length > 500" @click="sync"
+            >同步所选（{{ selected.length }}）</a-button
+          >
+        </a-space></template
+      >
+    </a-modal>
+  </div>
+  <a-result v-else status="403" title="没有查询权限" />
+</template>
+<script setup lang="ts">
+  import ArchiveImport from '/@/components/business/product/archive-import.vue';
+  import DictLabel from '/@/components/support/dict-label/index.vue';
+  import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
+  import { useCatalogNames } from '/@/components/business/product/catalog';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { computed, onMounted, ref, onBeforeUnmount } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { materialItemApi as fabricApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
+  import type { MaterialTarget, MaterialItemVO } from '/@/api/business/material/item/item-model';
+  import type { Id } from '/@/types/id';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import CatalogForm from '/@/views/business/material/item/form.vue';
+  import { columns as baseColumns } from '/@/constants/business/material/item/item-const';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import { useRouter } from 'vue-router';
+  const router = useRouter();
+  import { provide } from 'vue';
+  const props = defineProps<{ accessory?: boolean }>();
+  const resource = props.accessory ? 'materialAccessory' : 'materialItem';
+  const materialItemApi = props.accessory ? materialAccessoryApi : fabricApi;
+  provide('accessoryArchive', !!props.accessory);
+  const tableId = props.accessory ? TABLE_ID_CONST.BUSINESS.MATERIAL_ACCESSORY : TABLE_ID_CONST.BUSINESS.MATERIAL_ITEM;
+  const {
+    query,
+    appliedQuery,
+    busy,
+    leave,
+    search,
+    reset,
+    displayRows,
+    loading,
+    failed,
+    columns,
+    changeColumns,
+    signature,
+    list,
+    form,
+    locked,
+    saved,
+    create,
+    batch,
+    batchRows,
+    user,
+    total,
+    requestRefresh,
+    pageChange,
+    edit,
+    view,
+  } = useCatalogTable(resource, baseColumns);
+  const { names, reload } = useCatalogNames('materialCategory', () => view('categoryId'), requestRefresh);
+  onMounted(reload);
+  const canMove = computed(
+    () =>
+      (props.accessory ? user.hasPermission('material:accessory:move') : user.hasPermission('material:item:move')) &&
+      (props.accessory ? user.hasPermission('material:accessory:update') : user.hasPermission('material:item:update')) &&
+      user.hasPermission('material:category:query') &&
+      edit('categoryId')
+  );
+  const canSync = computed(
+    () =>
+      user.hasPermission('product:item:query') &&
+      user.hasPermission('product:item:update') &&
+      (props.accessory ? user.hasPermission('material:accessory:update') : user.hasPermission('material:item:update')) &&
+      user.canEditField('productItem', 'materials')
+  );
+  const working = ref(false),
+    exporting = ref(false),
+    moving = ref(false),
+    syncing = ref(false);
+  const moveRows = ref<MaterialTarget[]>([]),
+    targets = ref<MaterialTarget[]>([]),
+    selected = ref<Id[]>([]);
+  const source = ref<MaterialItemVO>(),
+    destination = ref<Id>();
+  const session = captureSession();
+  let mounted = true;
+  onBeforeUnmount(() => {
+    mounted = false;
+  });
+  const active = () =>
+    mounted &&
+    isCurrentSession(session) &&
+    (props.accessory ? user.hasPermission('material:accessory:query') : user.hasPermission('material:item:query'));
+  const keys = ({ id, version }: { id: Id; version: number }) => ({ id, version });
+  async function download() {
+    if (locked.value || exporting.value) return;
+    exporting.value = true;
+    try {
+      await materialItemApi.exportExcel(appliedQuery());
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      exporting.value = false;
+    }
+  }
+  async function copyItem() {
+    const current = list.current;
+    if (!current || locked.value || !(await leave())) return;
+    busy.value = true;
+    try {
+      const { data } = await materialItemApi.queryDetail(current.id);
+      busy.value = false;
+      if (active() && (props.accessory ? user.hasPermission('material:accessory:add') : user.hasPermission('material:item:add'))) await create(data);
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function startMove() {
+    if (locked.value || !canMove.value || !(await leave())) return;
+    moveRows.value = list.selected.map(keys);
+    if (!moveRows.value.length) return;
+    destination.value = undefined;
+    moving.value = true;
+  }
+  async function move() {
+    if (working.value || !destination.value || !canMove.value) return;
+    working.value = true;
+    try {
+      await materialItemApi.move(destination.value, moveRows.value);
+      if (active()) {
+        message.success('分类已更新');
+        moving.value = false;
+        await saved();
+      }
+    } catch (e) {
+      errorReporter.captureError(e);
+      moving.value = false;
+      await saved();
+    } finally {
+      working.value = false;
+    }
+  }
+  async function onSaved(id?: Id, updated?: boolean) {
+    await saved(id);
+    if (id && updated && active() && canSync.value) await promptTargets(id);
+  }
+  async function promptTargets(id: Id, manual = false) {
+    if (!canSync.value || busy.value || !active() || (manual && !(await leave()))) return;
+    busy.value = true;
+    try {
+      const { data } = await materialItemApi.queryDetail(id);
+      const response = await materialItemApi.references(id);
+      if (!active() || !canSync.value) return;
+      if (!response.data.length) {
+        if (manual) message.info('没有可同步的待更新款号');
+        return;
+      }
+      source.value = data;
+      targets.value = response.data;
+      selected.value = [];
+      syncing.value = true;
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function sync() {
+    if (!canSync.value || working.value || !source.value || !selected.value.length) return;
+    working.value = true;
+    try {
+      const rows = targets.value.filter((row) => selected.value.includes(row.id)).map(keys);
+      await materialItemApi.sync(source.value.id, source.value.version, rows);
+      if (active()) {
+        message.success('已同步 ' + rows.length + ' 个款号');
+        syncing.value = false;
+      }
+    } catch (e) {
+      errorReporter.captureError(e);
+      syncing.value = false;
+      message.warning('请重新查询款号快照状态后再操作');
+    } finally {
+      working.value = false;
+    }
+  }
+</script>

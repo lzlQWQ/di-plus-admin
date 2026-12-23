@@ -4,6 +4,7 @@ export interface HeaderQuery {
 }
 
 export const headerLabels: Record<string, [string, string]> = {
+  imageIds: ['无图', '有图'],
   images: ['无图', '有图'],
   imageFileId: ['无图', '有图'],
   imageFile: ['无图', '有图'],

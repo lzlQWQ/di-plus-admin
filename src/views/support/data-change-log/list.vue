@@ -68,9 +68,12 @@
       bordered
       :row-key="$idRowKey"
     >
-      <template #bodyCell="{ text, column }">
+      <template #bodyCell="{ text, column, record }">
         <template v-if="column.dataIndex === 'businessType'">
           {{ $enumPlugin.getDescByValue('DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM', text) }}
+        </template>
+        <template v-else-if="column.dataIndex === 'changeSummary'">
+          <span v-if="record.targetDataName">{{ record.targetDataName }} · </span>{{ text }}
         </template>
         <template v-else-if="column.dataIndex === 'changeAction'">
           {{ ACTION_LABELS[text] || text }}
@@ -101,8 +104,9 @@
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import type { Dayjs } from 'dayjs';
-  import { watch, onMounted, reactive, ref } from 'vue';
+  import dayjs, { type Dayjs } from 'dayjs';
+  import { useRoute } from 'vue-router';
+  import { watch, reactive, ref } from 'vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
@@ -185,7 +189,28 @@
       errorReporter.captureError(error);
     }
   }
-  onMounted(queryData);
+  const route = useRoute();
+  watch(
+    () => route.fullPath,
+    () => {
+      if (route.path !== '/support/data-change-log/list') return;
+      const { businessType, targetDataId } = route.query;
+      Object.assign(queryForm, createDefaultQueryForm(), { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
+      occurTimeRange.value = undefined;
+      if (businessType === '201' && typeof targetDataId === 'string' && /^[1-9]\d{0,18}$/.test(targetDataId)) {
+        queryForm.businessType = 201;
+        queryForm.targetDataId = targetDataId;
+        // 从档案直达时展示近期历史，允许继续往前选择时间范围。
+        const today = dayjs();
+        const start = today.subtract(3, 'month').add(1, 'day');
+        occurTimeRange.value = [start, today];
+        queryForm.startDate = start.format('YYYY-MM-DD');
+        queryForm.endDate = today.format('YYYY-MM-DD');
+      }
+      void queryData();
+    },
+    { immediate: true }
+  );
   const list = useRecordList(() => tableData.value, {
     disabled: () => tableLoading.value,
     open: (row) => {

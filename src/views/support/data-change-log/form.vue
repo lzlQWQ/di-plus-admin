@@ -3,6 +3,7 @@
   <RecordPanel @close="close" :navigation="navigation" v-model:open="detailVisible" title="数据变更详情" :dirty="false">
     <a-spin v-if="loading" />
     <a-descriptions v-else-if="detailRecord" bordered :column="2" size="small">
+      <a-descriptions-item v-if="detailRecord.targetDataName" label="目标名称" :span="2">{{ detailRecord.targetDataName }}</a-descriptions-item>
       <a-descriptions-item label="目标数据ID">{{ detailRecord.targetDataId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="操作者">{{ detailRecord.operatorUserName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="操作">{{
@@ -66,6 +67,7 @@
   interface DataChangeLogRecord {
     id: Id;
     targetDataId?: string;
+    targetDataName?: string;
     operatorUserName?: string;
     operation?: string;
     changeAction?: number;

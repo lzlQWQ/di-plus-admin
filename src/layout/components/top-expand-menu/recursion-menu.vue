@@ -3,12 +3,12 @@
   <div class="recursion-container" v-show="topMenu.children && topMenu.children.length > 0">
     <!-- 顶部logo区域 -->
     <div class="logo" @click="onGoHome" :style="sideMenuWidth" v-if="!collapsed">
-      <img class="logo-img" :src="logoImg" />
+      <img class="logo-img" :src="config.menuLogo" alt="" />
       <div class="title">{{ websiteName }}</div>
     </div>
-    <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="logoImg" /></div>
+    <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="config.menuLogo" alt="" /></div>
     <!-- 次级菜单展示 -->
-    <a-menu :selectedKeys="selectedKeys" theme="light" :openKeys="openKeys" mode="inline">
+    <a-menu :selectedKeys="selectedKeys" :theme="theme" :openKeys="openKeys" mode="inline">
       <template v-for="item in topMenu.children" :key="item.id">
         <template v-if="item.visibleFlag">
           <template v-if="$lodash.isEmpty(item.children)">
@@ -32,9 +32,9 @@
   import menuEmitter from './top-expand-menu-mitt';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useUserStore } from '/@/store/modules/system/user';
-  import logoImg from '/@/assets/images/logo/admin-logo.png';
+  const config = useAppConfigStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
-const theme = computed(() => useAppConfigStore().$state.sideMenuTheme);
+const theme = computed(() => useAppConfigStore().sideMenuTheme);
 const props = defineProps({ collapsed: { type: Boolean, default: false } }); //菜单宽度
   const sideMenuWidth = computed(() => useAppConfigStore().$state.sideMenuWidth); // 选中的顶级菜单
   let topMenu = ref({});
@@ -81,7 +81,6 @@ function onGoHome() {
     router.push({ name: HOME_PAGE_NAME });
   }
 defineExpose({ updateSelectKeyAndOpenKey });
-const darkModeFlag = computed(() => useAppConfigStore().$state.darkModeFlag);
 const logoHeight = computed(() => {
     if (useAppConfigStore().$state.compactFlag) {
       return '40px';
@@ -104,6 +103,7 @@ const logoHeight = computed(() => {
     justify-content: center;
     align-items: center;
     .logo-img {
+        object-fit: contain;
       width: 30px;
       height: 30px;
     }
@@ -115,9 +115,9 @@ const logoHeight = computed(() => {
     justify-content: center;
     height: v-bind(logoHeight);
     font-size: 16px;
-    color: #515a6e;
-    border-bottom: 1px solid #f3f3f3;
-    border-right: 1px solid #f3f3f3;
+    color: var(--di-secondary);
+    border-bottom: 1px solid var(--di-line);
+    border-right: 1px solid var(--di-line);
   }
   .logo {
     height: v-bind(logoHeight);
@@ -129,8 +129,9 @@ const logoHeight = computed(() => {
     justify-content: space-between;
     align-items: center;
     cursor: pointer;
-    background-color: #001529;
+    background-color: var(--di-menu-bg);
     .logo-img {
+        object-fit: contain;
       width: 30px;
       height: 30px;
     }
@@ -140,7 +141,7 @@ const logoHeight = computed(() => {
       overflow: hidden;
       word-wrap: break-word;
       white-space: nowrap;
-      color: #ffffff;
+      color: var(--di-menu-text);
     }
   }
 </style>

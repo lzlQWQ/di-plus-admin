@@ -3,9 +3,11 @@ import { Button, Modal } from 'ant-design-vue';
 
 export type LeaveDecision = 'stay' | 'discard' | 'save';
 
+import { draftValue } from './draft-value';
+
 // 只在窗口内比较表单草稿，提示与日志均不输出字段值。
 export function snapshot(draft?: object) {
-  return Object.fromEntries(Object.entries(draft || {}).map(([key, value]) => [key, JSON.stringify(value)]));
+  return Object.fromEntries(Object.entries(draft || {}).map(([key, value]) => [key, draftValue(value)]));
 }
 
 export function changedKeys(before: ReturnType<typeof snapshot>, draft: object) {

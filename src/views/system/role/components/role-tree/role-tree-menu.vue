@@ -104,6 +104,6 @@
 <style scoped lang="less">
   .catalog-label {
     font-weight: 500;
-    color: rgba(0, 0, 0, 0.85);
+    color: var(--di-text);
   }
 </style>

@@ -279,6 +279,13 @@ describe('未保存变更', () => {
     expect(changedKeys(previous, { price: null, enabled: true, rows: draft.rows, extra: 0 })).toEqual(['price', 'enabled', 'notes', 'extra']);
   });
 
+  it('清空回到初始状态不算修改，保留原来有值的清空、零、否和清空集合', () => {
+    const previous = snapshot({ theme: null, rows: [{ code: 'A', name: '' }], unit: '原值' });
+    expect(changedKeys(previous, { theme: '', rows: [{ code: 'A' }], unit: '原值', other: null })).toEqual([]);
+    expect(changedKeys(previous, { rows: [{ code: 'A', name: null }], unit: '', qty: 0, flag: false, links: [] })).toEqual([
+      'unit', 'qty', 'flag', 'links',
+    ]);
+  });
   it.each([
     ['stay', 1],
     ['discard', 0],

@@ -19,7 +19,8 @@ export const TABLE_ID_CONST = {
   SUPPORT: {
     CONFIG: supportInitTableId + 1, // 参数配置
     DICT: supportInitTableId + 2, // 字典
-    SERIAL_NUMBER: supportInitTableId + 3, // 单号
+    SERIAL_NUMBER: supportInitTableId + 3, // 序列号
+    BIZ_NO: supportInitTableId + 12, // 通用单号
     OPERATE_LOG: supportInitTableId + 4, // 请求监控
     HEART_BEAT: supportInitTableId + 5, // 心跳
     LOGIN_LOG: supportInitTableId + 6, // 登录日志
@@ -30,6 +31,10 @@ export const TABLE_ID_CONST = {
 
   /** 业务 */
   BUSINESS: {
+    MATERIAL_CATEGORY: 30101, // 物料分类
+    MATERIAL_CONVERSION: 30103, // 单位换算
+    MATERIAL_ITEM: 30104, // 面料档案
+    MATERIAL_ACCESSORY: 30105, // 辅料档案
     PRODUCT_CATEGORY: 30001, // 款号分类
     PRODUCT_STYLE: 30002, // 款式风格
     PRODUCT_BRAND: 30003, // 品牌档案

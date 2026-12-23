@@ -1,8 +1,9 @@
 /* * 应用默认配置 * * @author lzl
  * @date 2026-08-19
  */ /** *  语言 i18n */ export type LanguageType = 'zh_CN' | 'en_US';
-/** * 四种布局: 左侧、左侧展开、顶部、混合 */ export type LayoutType = 'side' | 'side-expand';
-/** * 主题： 亮色，暗色，夜色 */ export type ThemeType = 'light' | 'dark';
+/** * 四种布局: 左侧、左侧展开、顶部、混合 */ export type LayoutType = 'side' | 'side-expand' | 'top' | 'top-expand';
+export type Appearance = 'system' | 'light' | 'dark';
+export type ThemeType = 'light' | 'dark';
 /** * 应用信息配置 */ export interface AppConfig {
   // i18n 语言选择
 
@@ -10,17 +11,13 @@
 
   layout: LayoutType; // 主题
 
-  sideMenuTheme: ThemeType; //标签页位置
+  menuMode: 'auto' | 'dark'; //标签页位置
 
   pageTagLocation: string; // 侧边菜单宽度 ， 默认为256px
 
-  sideMenuWidth: number; // 主题颜色索引
-
-  darkModeFlag: boolean; // 菜单单一展开
-
+  sideMenuWidth: number;
+  appearance: Appearance;
   menuSingleExpandFlag: boolean;
-
-  colorIndex: number; // 顶部菜单页面宽度
 
   pageWidth: string; // 圆角
 
@@ -40,10 +37,7 @@
 
   watermarkFlag: boolean; // 网站名称
 
-  websiteName: string; // 主题颜色
-
-  primaryColor: string; // 紧凑
-
+  websiteName: string;
   compactFlag: boolean;
 
   // 全屏

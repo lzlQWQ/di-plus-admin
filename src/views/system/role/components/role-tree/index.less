@@ -10,7 +10,7 @@
 .col-desc {
   margin: 20px 0;
   font-size: 15px;
-  color: #95a5a6;
+  color: var(--di-subtle);
   padding: 0 20px;
 }
 .button-style {
@@ -22,21 +22,21 @@
   margin-right: 20px;
 }
 .row-border {
-  border: 1px solid #f0f0f0;
+  border: 1px solid var(--di-line);
 }
 .col-border {
   line-height: 50px;
   padding-left: 20px;
-  border-right: 1px solid #f0f0f0;
+  border-right: 1px solid var(--di-line);
 }
 .col-left {
   line-height: 50px;
   padding-left: 40px;
-  border-right: 1px solid #f0f0f0;
+  border-right: 1px solid var(--di-line);
 }
 .col-right {
   padding-left: 20px;
-  border-right: 1px solid #f0f0f0;
+  border-right: 1px solid var(--di-line);
 }
 .checked-box {
   padding: 0 15px;
@@ -98,7 +98,7 @@
   width: 150px;
 }
 .role-query :deep(.ant-input-prefix) {
-  color: #8390a2;
+  color: var(--di-subtle);
   margin-right: 8px;
 }
 .table-btn-block {
@@ -109,17 +109,17 @@
   column-gap: 0;
 }
 .table-setting-block {
-  color: #596982;
+  color: var(--di-secondary);
   flex-shrink: 1;
 }
 .role-scroll {
   max-height: max(280px, calc(100dvh - 390px));
   overflow: auto;
-  border-block: 1px solid #e9edf3;
+  border-block: 1px solid var(--di-line);
 }
 .role-footer {
   padding-top: 14px;
-  color: #58677d;
+  color: var(--di-secondary);
 }
 .role-footer .ant-pagination {
   margin-inline-start: auto;
@@ -152,7 +152,7 @@
   overflow: auto;
 }
 .role-scroll :deep(.ant-checkbox-wrapper-disabled span:last-child) {
-  color: #62718a;
+  color: var(--di-secondary);
 }
 @media (max-width: 600px) {
   .role-query :deep(.ant-radio-button-wrapper) {

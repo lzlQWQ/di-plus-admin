@@ -20,9 +20,15 @@
             <a-form-item
               label="品牌编码"
               name="code"
-              :rules="writable('code') ? [{ required: true, whitespace: true, message: '请填写品牌编码' }] : []"
+              :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写品牌编码' }] : []"
             >
-              <a-input v-model:value="draft.code" :disabled="!writable('code')" :maxlength="64" allow-clear />
+              <a-input
+                v-model:value="draft.code"
+                :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
+                :disabled="!writable('code')"
+                :maxlength="64"
+                allow-clear
+              />
             </a-form-item>
           </a-col>
           <a-col v-if="view('name')" :xs="24" :md="12">
@@ -122,7 +128,7 @@
   } = useCatalogEditor(
     'productBrand',
     [
-      { key: 'code', title: '品牌编码', required: true },
+      { key: 'code', title: '品牌编码' },
       { key: 'name', title: '品牌名称', required: true },
       { key: 'tianxinCode', title: '天心代码' },
       { key: 'grossMarginRate', title: '目标毛利率（%）' },

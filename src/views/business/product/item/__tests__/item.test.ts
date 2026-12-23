@@ -14,7 +14,72 @@ const item: Item = {
   skus: [{ id: '4', version: 1, itemColorId: '1', itemSizeId: '2', itemBrandId: '3', barcode: 'B1', priceApprovedFlag: true }],
 };
 
+import { usageTotals, copyDraft } from '/@/api/business/product/item/item-model';
 describe('款号编辑契约', () => {
+  it('用料试算按物料版本和规格分别汇总，损耗按百分比计算', () => {
+    const line = { materialId: '10', sourceVersion: 2, quantity: '1.2', lossRate: '3', specName: '150' };
+    const values = usageTotals([line, line, { ...line, sourceVersion: 1 }, { ...line, specName: '160' }], 10);
+    expect(values.map((v) => v.gross)).toEqual(['24.72', '12.36', '12.36']);
+    expect(usageTotals([{ ...line, quantity: '0.00000001', lossRate: '50' }], 3)[0].gross).toBe('0.00000005');
+  });
+  it('复制保留选用规格和历史来源，重置档案与明细身份', () => {
+    const source = {
+      ...item,
+      autoCode: true,
+      materials: [
+        {
+          id: '20',
+          fromLineId: '20',
+          materialId: '2',
+          sourceVersion: 4,
+          specName: '50cm',
+          styleSize: 'S',
+          quantity: '2.5',
+          snapshot: { name: '拉链', accessory: true },
+        },
+      ],
+    };
+    const copy = copyDraft(source, allow);
+    expect(copy.id).toBeUndefined();
+    expect(copy.code).toBeUndefined();
+    expect(copy.materials[0].id).toBeUndefined();
+    expect(source.materials[0].id).toBe('20');
+    const input = buildItemInput(copy, undefined, allow, false);
+    expect(input.materials).toEqual([expect.objectContaining({ fromLineId: '20', specName: '50cm', styleSize: 'S' })]);
+    expect(JSON.stringify(input)).not.toContain('snapshot');
+    expect(copyDraft(source, (key) => key !== 'materials').materials).toEqual([]);
+  });
+  it('只提交来源标识和款号自有值，快照由服务端复制', () => {
+    const draft = draftOf();
+    draft.materials.push({ materialId: '8', sourceVersion: 3, usageName: '领口', snapshot: { name: '不可回写', specs: [{ name: '001' }] } });
+    const body = buildItemInput(draft, undefined, allow, false);
+    expect(body.materials).toEqual([{ materialId: '8', sourceVersion: 3, usageName: '领口' }]);
+    expect(buildItemInput(draft, undefined, (key) => key !== 'materials', false)).not.toHaveProperty('materials');
+  });
+  it('新建可留空或录入旧款号，自动款号只读', () => {
+    const draft = draftOf();
+    draft.name = '首件';
+    expect(buildItemInput(draft, undefined, allow, false)).not.toHaveProperty('code');
+    draft.code = '  000/旧-A  ';
+    expect(buildItemInput(draft, undefined, allow, false).code).toBe('000/旧-A');
+    expect(buildItemInput(draft, undefined, (field) => field !== 'code', false)).not.toHaveProperty('code');
+    const generated = { ...item, autoCode: true };
+    const edit = draftOf(generated);
+    edit.code = '覆盖';
+    expect(buildItemInput(edit, generated, allow, false)).not.toHaveProperty('code');
+  });
+
+  it('字典和明细空值复原不提交，清除原有主题提交 null，无修改权时跳过', () => {
+    const original = structuredClone(item);
+    const draft = draftOf(structuredClone(original));
+    draft.theme = '';
+    draft.colors[0].customerColorCode = '';
+    expect(buildItemInput(draft, original, allow, false)).toEqual({});
+    original.theme = 'spring';
+    expect(buildItemInput(draft, original, allow, false)).toMatchObject({ theme: null });
+    expect(buildItemInput(draft, original, (key) => key !== 'theme', false)).toEqual({});
+  });
+
   it('替换款图重新建立关联，保留其他图的版本和排序，无修改权时不提交图片', () => {
     const front = { id: '7', version: 2, imageType: 1, fileId: '88', sortOrder: 1 };
     const other = { id: '8', version: 4, imageType: 3, fileId: '99', sortOrder: 5 };

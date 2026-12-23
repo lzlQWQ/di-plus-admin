@@ -69,15 +69,7 @@
   const windowHeight = ref(window.innerHeight);
   //主题颜色
 
-  const theme = computed(() => useAppConfigStore().$state.sideMenuTheme);
-const color = computed(() => {
-    let isLight = useAppConfigStore().$state.sideMenuTheme === 'light';
-    return {
-      color: isLight ? '#001529' : '#FFFFFF',
-      background: isLight ? '#FFFFFF' : '#001529',
-    };
-  });
-
+  const theme = computed(() => useAppConfigStore().sideMenuTheme);
   //是否全屏
 
   const fullScreenFlag = computed(() => useAppConfigStore().$state.fullScreenFlag);
@@ -188,7 +180,7 @@ const { useToken } = antDesignTheme;
       z-index: 3;
       right: 0;
       position: fixed;
-      background-color: v-bind('color.background');
+      background-color: var(--di-menu-bg);
     }
 
     .admin-layout-content {

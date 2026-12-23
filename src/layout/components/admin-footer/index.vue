@@ -14,9 +14,9 @@
 <style lang="less" scoped>
   .version {
     font-size: 14px;
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--di-subtle);
     span {
-      color: rgba(0, 0, 0, 0.45);
+      color: var(--di-subtle);
     }
     span:hover {
       color: @primary-color;

@@ -301,12 +301,12 @@
 
       .ant-upload-select-picture-card i {
         font-size: 32px;
-        color: #999;
+        color: var(--di-subtle);
       }
 
       .ant-upload-select-picture-card .ant-upload-text {
         margin-top: 8px;
-        color: #666;
+        color: var(--di-secondary);
       }
     }
   }

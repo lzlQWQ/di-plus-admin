@@ -154,7 +154,7 @@ function compileAppComponent(mockUserStore: {
     dayjs: { default: { locale: vi.fn() } },
     '/@/i18n': { messages: { zh_CN: { antdLocale: {}, dayjsLocale: 'zh-cn' } } },
     '/@/store/modules/system/app-config': {
-      useAppConfigStore: () => ({ language: 'zh_CN', colorIndex: 0, darkModeFlag: false, compactFlag: false, borderRadius: 6 }),
+      useAppConfigStore: () => ({ language: 'zh_CN', appearance: 'system', compactFlag: false, borderRadius: 6 }),
     },
     '/@/store/modules/system/spin': { useSpinStore: () => ({ loading: false }) },
     '/@/store/modules/system/user': { useUserStore: () => mockUserStore },
@@ -163,7 +163,7 @@ function compileAppComponent(mockUserStore: {
       Popover: defineComponent({ setup: () => () => null }),
       theme: { defaultAlgorithm: {}, darkAlgorithm: {}, compactAlgorithm: {}, useToken: () => ({ token: { colorBgContainer: '#fff' } }) },
     },
-    '/@/theme/color': { themeColors: [{ primaryColor: '#1677ff', activeColor: '#0958d9', hoverColor: '#4096ff' }] },
+    '/@/theme/color': { useBrandTheme: () => Vue.computed(() => ({})) },
     '/@/components/framework/copy-icon/index.vue': { default: defineComponent({ props: ['value'], setup: () => () => h('copy-icon') }) },
     '/@/api/system/user-api': { userApi: { revokeSessions: effects.revokeSessions } },
     '/@/lib/error-reporter': { errorReporter: { captureError: vi.fn() } },

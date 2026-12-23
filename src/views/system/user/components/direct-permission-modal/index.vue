@@ -370,7 +370,7 @@
 </script>
 <style scoped lang="less">
   .direct-permission-body {
-    background: #f5f5f5;
+    background: var(--di-muted);
     padding: 16px;
     border-radius: 6px;
   }
@@ -390,7 +390,7 @@
     margin-bottom: 12px;
   }
   .permission-panel {
-    background: #fff;
+    background: var(--di-surface);
     border-radius: 6px;
     padding: 16px;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -399,17 +399,17 @@
   .panel-header {
     margin-bottom: 12px;
     padding-bottom: 8px;
-    border-bottom: 1px solid #f0f0f0;
+    border-bottom: 1px solid var(--di-line);
   }
   .panel-title {
     font-size: 15px;
     font-weight: 600;
-    color: rgba(0, 0, 0, 0.88);
+    color: var(--di-text);
   }
   .panel-subtitle {
     margin-top: 4px;
     font-size: 12px;
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--di-subtle);
   }
   .modal-footer-left {
     text-align: left;

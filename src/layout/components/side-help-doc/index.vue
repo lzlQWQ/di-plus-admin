@@ -118,7 +118,7 @@
 </script>
 <style scoped lang="less">
   .help-doc-wrapper {
-    border-left: 1px solid #ededed;
+    border-left: 1px solid var(--di-line);
     height: 100vh;
     padding: 0 10px;
     .help-doc-header {
@@ -126,7 +126,7 @@
       display: flex;
       justify-content: space-between;
       height: @header-user-height;
-      border-bottom: 1px solid #f6f6f6;
+      border-bottom: 1px solid var(--di-line);
       .help-doc-close {
         cursor: pointer;
       }
@@ -145,7 +145,7 @@
         margin-top: 10px;
         width: calc(100% - 40px);
         .help-doc-contac-time {
-          color: #888;
+          color: var(--di-subtle);
           font-size: 12px;
           margin-top: 10px;
         }
@@ -159,7 +159,7 @@
         overflow: hidden;
         .feedback-message {
           margin: 10px 2px;
-          color: #a9a9a9;
+          color: var(--di-subtle);
           font-size: 12px;
         }
       }
@@ -172,7 +172,7 @@
       .help-doc-item {
         margin-top: 20px;
         a {
-          color: #444;
+          color: var(--di-text);
         }
         a:hover {
           color: @primary-color;
