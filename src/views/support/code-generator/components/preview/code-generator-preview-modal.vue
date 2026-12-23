@@ -228,8 +228,8 @@
   :deep(.hljs) {
     .hljs-ln-numbers {
       text-align: center;
-      color: #ccc;
-      border-right: 1px solid #ccc;
+      color: var(--di-subtle);
+      border-right: 1px solid var(--di-border);
       vertical-align: top;
       padding-right: 5px !important;
     }

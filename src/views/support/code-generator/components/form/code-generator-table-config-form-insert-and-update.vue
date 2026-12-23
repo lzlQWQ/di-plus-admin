@@ -213,19 +213,19 @@
 <style scoped lang="less">
   .form-preview {
     padding: 15px 20px;
-    background-color: #efefef;
+    background-color: var(--di-line);
   }
 
   .form-item {
     padding: 5px 0;
     color: white;
     text-align: center;
-    background: #00a0e9;
+    background: #6541c8;
   }
 
   .form-item-help {
     margin-top: 4px;
-    color: #8c8c8c;
+    color: var(--di-subtle);
     line-height: 20px;
   }
 </style>
