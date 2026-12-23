@@ -33,12 +33,13 @@
 </template>
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import { computed, ref, watch, type PropType } from 'vue';
+  import { computed, ref, watch, onBeforeUnmount, type PropType } from 'vue';
   import type { UploadListType } from 'ant-design-vue/es/upload/interface';
   import type { UploadRequestOption } from 'ant-design-vue/es/vc-upload/interface';
   import type { UploadPreviewFile } from './file-preview';
   import FilePreviewModal from '/@/components/support/file-preview-modal/index.vue';
   import { Modal } from 'ant-design-vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { fileApi } from '/@/api/support/file-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { Loading } from '/@/components/framework/loading';
@@ -47,6 +48,8 @@
   import { getPreviewFileType, getPreviewUrl, isImagePreview, resolveUploadPreviewUrl } from './file-preview';
   const props = defineProps({
     value: String,
+    // 单图槽位由父组件展示图片，上传结果不占用下次替换的名额。
+    singleSlot: Boolean,
     buttonText: { type: String, default: '点击上传附件' },
     showUploadBtn: { type: Boolean, default: true },
     disabled: { type: Boolean, default: false },
@@ -93,7 +96,13 @@
     },
     { immediate: true }
   );
-  const emit = defineEmits(['update:value', 'change', 'uploaded']);
+  const emit = defineEmits(['update:value', 'change', 'uploaded', 'pending']);
+  let active = true;
+  let pending = 0;
+  onBeforeUnmount(() => {
+    active = false;
+    if (pending) emit('pending', false);
+  });
   const customRequest = async (options: UploadRequestOption) => {
     if (!canUpload.value) {
       options.onError?.(new Error('没有文件上传权限'));
@@ -115,12 +124,21 @@
       }
       return;
     }
+    if (!active || props.disabled || pending + fileList.value.length >= props.maxUploadSize) return;
+    const session = captureSession();
+    if (++pending === 1) emit('pending', true);
     Loading.show();
     try {
       const formData = new FormData();
       formData.append('file', options.file as File);
       const res = await fileApi.upload(formData, props.folder, props.subFolder, props.businessId);
+      if (!active || !isCurrentSession(session) || !canUpload.value) return;
       const file = res.data;
+      if (!file?.id) throw new Error('文件上传缺少文件编号');
+      if (props.singleSlot) {
+        emit('uploaded', file);
+        return;
+      }
       file.url = file.fileUrl;
       file.name = file.fileName;
       file.uid = file.id;
@@ -128,8 +146,9 @@
       emit('change', fileList.value);
       emit('uploaded', file);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (active && isCurrentSession(session)) errorReporter.captureError(e);
     } finally {
+      if (--pending === 0 && active) emit('pending', false);
       Loading.hide();
     }
   };

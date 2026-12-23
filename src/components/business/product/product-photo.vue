@@ -21,8 +21,11 @@
     </div>
     <a-spin v-if="pending" size="small" />
     <FileUpload
-      v-else-if="canUpload"
-      :upload-handler="upload"
+      v-if="canUpload"
+      single-slot
+      :disabled="pending"
+      @pending="setPending"
+      @uploaded="onUploaded"
       list-type="text"
       :max-upload-size="1"
       :max-size="10"
@@ -32,13 +35,9 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref } from 'vue';
+  import { computed, ref } from 'vue';
   import { PictureOutlined, CloseOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { errorReporter } from '/@/lib/error-reporter';
-  import { fileApi } from '/@/api/support/file-api';
-  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -48,31 +47,12 @@
   const user = useUserStore();
   const canUpload = computed(() => props.editable && user.hasPermission('support:file:upload'));
   const pending = ref(false);
-  let active = true;
   function setPending(value: boolean) {
     pending.value = value;
     emit('pending', value);
   }
-  onBeforeUnmount(() => {
-    active = false;
-    if (pending.value) setPending(false);
-  });
-  async function upload(file: File) {
-    if (!active || pending.value || !canUpload.value) return;
-    const session = captureSession();
-    setPending(true);
-    try {
-      const data = new FormData();
-      data.append('file', file);
-      const { data: result } = await fileApi.upload(data, FILE_FOLDER_TYPE_ENUM.COMMON.value);
-      if (!result?.id) throw new Error('图片上传缺少文件编号');
-      if (active && isCurrentSession(session) && canUpload.value) emit('change', result);
-    } catch (error) {
-      if (active && isCurrentSession(session)) errorReporter.captureError(error);
-      throw error;
-    } finally {
-      if (active) setPending(false);
-    }
+  function onUploaded(file: UploadPreviewFile) {
+    if (canUpload.value) emit('change', file);
   }
 </script>
 <style scoped lang="less">
