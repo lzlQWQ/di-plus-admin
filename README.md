@@ -22,3 +22,5 @@ npm run check:api-paths
 通用底座管理端提供部门管理、用户管理、用户组管理、岗位管理、角色与数据范围管理、菜单管理及通用支撑模块。
 
 Vitest 使用 Node 环境，源码相邻测试命名为 `*.test.ts` 或 `*.spec.ts`。
+
+外观回归参见[品牌主题与亮暗模式 Playwright 验收记录](docs/品牌主题与亮暗模式-Playwright验收.md)，包含测试清单、截图、复现步骤及未覆盖范围。
