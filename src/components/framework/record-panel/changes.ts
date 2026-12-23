@@ -44,23 +44,26 @@ export function confirmChanges(labels: string[], canSave: boolean, action = '保
 }
 
 export function markChanges(root: HTMLElement, keys: string[], labels: Record<string, string>) {
+  if (!keys.length) return [];
   const names = new Map<string, string>();
-  const fields = root.querySelectorAll<HTMLElement>('.ant-form-item,[data-change-field]');
-  for (const element of Array.from(fields)) {
+  const fields = Array.from(root.querySelectorAll<HTMLElement>('.ant-form-item,[data-change-field]'));
+  for (const element of fields) {
     const label = element.querySelector<HTMLLabelElement>('.ant-form-item-label label');
     const id = label?.htmlFor || element.querySelector<HTMLElement>('[id]')?.id || '';
     const key = element.dataset.changeField || keys.find((entry) => id === entry || id.endsWith('_' + entry));
-    const active = !!key && keys.includes(key);
-    element.toggleAttribute('data-record-modified', active);
-    if (active && key) {
+    if (key && keys.includes(key)) {
       const text = label?.textContent?.replace(/[：:*\s]+$/g, '');
       if (text) names.set(key, text);
     }
   }
   return keys.map((key) => {
     const name = labels[key] || names.get(key) || '其他资料';
-    const group = Array.from(fields).find((element) => element.dataset.changeField === key);
-    const cells = new Set(Array.from(group?.querySelectorAll<HTMLElement>('[data-record-cell]') || [], (cell) => cell.dataset.recordCell));
+    const group = fields.find((element) => element.dataset.changeField === key);
+    const cells = new Set(
+      Array.from(group?.querySelectorAll<HTMLElement>('[data-record-cell]') || [], (cell) => cell.dataset.recordCell).filter(
+        (value): value is string => !!value
+      )
+    );
     return { key, name: cells.size && cells.size <= 3 ? name + ' · ' + [...cells].join('、') : name };
   });
 }

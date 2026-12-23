@@ -1,0 +1,2187 @@
+<!--
+  * 加工厂档案详情与新建/编辑多页签面板（托管基本信息、收款账户、生产线、操作日志四页签）
+  *
+  * @author lzl
+  * @since 2026-12-23
+-->
+<template>
+  <RecordPanel
+    ref="panelRef"
+    :open="open"
+    :draft="trackedDraft"
+    :change-labels="CHANGE_LABELS"
+    :tracking-ready="open && !loadingDetail"
+    :save-changes="activeTab === 'basic' && canSubmitBasic ? handleSave : undefined"
+    :title="panelTitle"
+    :navigation="original ? navigation : undefined"
+    :dirty="isPanelDirty"
+    :busy="saving || loadingDetail"
+    @close="close"
+  >
+    <a-spin :spinning="loadingDetail">
+      <a-tabs v-model:activeKey="activeTab" :destroy-inactive-tab-pane="false">
+        <a-tab-pane key="basic" tab="基本信息">
+          <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
+          <a-alert
+            v-if="loadFailed"
+            type="error"
+            show-icon
+            message="加工厂详情加载失败，请关闭重试或刷新列表"
+            style="margin-bottom: 12px"
+          />
+
+          <a-form
+            v-if="open && !loadFailed"
+            ref="formRef"
+            :model="draft"
+            layout="vertical"
+            :disabled="saving || formReadonly"
+            class="factory-form"
+          >
+            <!-- 板块一：基础身份与分类类型 -->
+            <div class="form-section-card">
+              <div class="form-section-title">基本资料</div>
+              <a-row :gutter="16">
+                <a-col v-if="canView('code')" :xs="24" :md="8">
+                  <a-form-item
+                    label="编码"
+                    name="code"
+                    :rules="codeRules"
+                  >
+                    <a-input
+                      v-model:value="draft.code"
+                      :disabled="isFieldReadonly('code') || saving"
+                      :maxlength="64"
+                      allow-clear
+                      :placeholder="original ? '请输入加工厂编码' : '留空自动生成 PF 编号'"
+                    />
+                    <p v-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('externalCode')" :xs="24" :md="8">
+                  <a-form-item label="外部编码" name="externalCode">
+                    <a-input
+                      v-model:value="draft.externalCode"
+                      :disabled="isFieldReadonly('externalCode') || saving"
+                      :maxlength="100"
+                      allow-clear
+                      placeholder="选填"
+                    />
+                    <p v-if="isFieldReadonly('externalCode')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('status') && original" :xs="24" :md="8">
+                  <a-form-item label="状态">
+                    <a-tag
+                      v-if="original.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value"
+                      :color="PARTNER_FACTORY_STATUS_ENUM.ENABLED.color"
+                    >
+                      {{ PARTNER_FACTORY_STATUS_ENUM.ENABLED.desc }}
+                    </a-tag>
+                    <a-tag v-else :color="PARTNER_FACTORY_STATUS_ENUM.DISABLED.color">
+                      {{ PARTNER_FACTORY_STATUS_ENUM.DISABLED.desc }}
+                    </a-tag>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('name')" :xs="24" :md="8">
+                  <a-form-item
+                    label="名称"
+                    name="name"
+                    :rules="nameRules"
+                  >
+                    <a-input
+                      v-model:value="draft.name"
+                      :disabled="isNameFieldReadonly('name') || saving"
+                      :maxlength="160"
+                      allow-clear
+                      placeholder="请输入加工厂名称（不可重名）"
+                    />
+                    <p v-if="isNameFieldReadonly('name')" class="field-readonly-tip">
+                      {{ !canEdit('name') ? '【无修改权限】' : '【无改名权限】' }}
+                    </p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('shortName')" :xs="24" :md="8">
+                  <a-form-item
+                    label="简称"
+                    name="shortName"
+                    :rules="editableRequiredRules('shortName', '请输入加工厂简称')"
+                  >
+                    <a-input
+                      v-model:value="draft.shortName"
+                      :disabled="isNameFieldReadonly('shortName') || saving"
+                      :maxlength="100"
+                      allow-clear
+                      placeholder="请输入加工厂简称"
+                    />
+                    <p v-if="isNameFieldReadonly('shortName')" class="field-readonly-tip">
+                      {{ !canEdit('shortName') ? '【无修改权限】' : '【无改名权限】' }}
+                    </p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('typeIds')" :xs="24" :md="8">
+                  <a-form-item label="加工类型" name="typeIds">
+                    <a-select
+                      v-model:value="draft.typeIds"
+                      mode="multiple"
+                      allow-clear
+                      show-search
+                      option-filter-prop="label"
+                      :options="factoryTypeOptions"
+                      :disabled="isFieldReadonly('typeIds') || saving"
+                      placeholder="请选择加工类型（按选择顺序保存）"
+                    />
+                    <p v-if="isFieldReadonly('typeIds')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('categoryIds')" :xs="24" :md="12">
+                  <a-form-item label="加工厂分类" name="categoryIds">
+                    <a-tree-select
+                      v-model:value="draft.categoryIds"
+                      multiple
+                      allow-clear
+                      show-search
+                      tree-default-expand-all
+                      tree-node-filter-prop="title"
+                      :tree-data="categoryTreeOptions"
+                      :disabled="isFieldReadonly('categoryIds') || saving || !categoryTreeOptions.length"
+                      placeholder="请选择加工厂分类（可多选）"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('categoryIds')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('handoverPoint')" :xs="24" :md="12">
+                  <a-form-item label="交接点" name="handoverPoint">
+                    <a-select
+                      v-model:value="draft.handoverPoint"
+                      allow-clear
+                      :options="handoverSelectOptions"
+                      :disabled="isFieldReadonly('handoverPoint') || saving"
+                      placeholder="手工可选：裁片加工 / 外发加工 / 洗水 / 成衣外购"
+                    />
+                    <p v-if="isFieldReadonly('handoverPoint')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </div>
+
+            <!-- 板块二：联系与地址 -->
+            <div class="form-section-card">
+              <div class="form-section-title">联系与地址</div>
+              <a-row :gutter="16">
+                <a-col v-if="canView('email')" :xs="24" :md="8">
+                  <a-form-item
+                    label="档案邮箱"
+                    name="email"
+                    :rules="editableRequiredRules('email', '请输入档案邮箱地址')"
+                  >
+                    <a-input
+                      v-model:value="draft.email"
+                      :disabled="isFieldReadonly('email') || saving"
+                      :maxlength="255"
+                      allow-clear
+                      placeholder="必填，与主联系人邮箱独立"
+                    />
+                    <p v-if="isFieldReadonly('email')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('contactName')" :xs="24" :md="8">
+                  <a-form-item
+                    label="主联系人"
+                    name="contactName"
+                    :rules="editableRequiredRules('contactName', '请输入主联系人姓名')"
+                  >
+                    <a-input
+                      v-model:value="draft.contactName"
+                      :disabled="isFieldReadonly('contactName') || saving"
+                      :maxlength="100"
+                      allow-clear
+                      placeholder="请输入主联系人姓名"
+                    />
+                    <p v-if="isFieldReadonly('contactName')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('contactPhone')" :xs="24" :md="8">
+                  <a-form-item
+                    label="联系电话"
+                    name="contactPhone"
+                    :rules="editableRequiredRules('contactPhone', '请输入联系电话')"
+                  >
+                    <a-input
+                      v-model:value="draft.contactPhone"
+                      :disabled="isFieldReadonly('contactPhone') || saving"
+                      :maxlength="64"
+                      allow-clear
+                      placeholder="请输入主联系人电话"
+                    />
+                    <p v-if="isFieldReadonly('contactPhone')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('contactEmail')" :xs="24" :md="8">
+                  <a-form-item label="主联系人邮箱" name="contactEmail">
+                    <a-input
+                      v-model:value="draft.contactEmail"
+                      :disabled="isFieldReadonly('contactEmail') || saving"
+                      :maxlength="255"
+                      allow-clear
+                      placeholder="选填"
+                    />
+                    <p v-if="isFieldReadonly('contactEmail')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('contactPosition')" :xs="24" :md="8">
+                  <a-form-item label="主联系人职务" name="contactPosition">
+                    <a-input
+                      v-model:value="draft.contactPosition"
+                      :disabled="isFieldReadonly('contactPosition') || saving"
+                      :maxlength="100"
+                      allow-clear
+                      placeholder="选填"
+                    />
+                    <p v-if="isFieldReadonly('contactPosition')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('contactRemark')" :xs="24" :md="8">
+                  <a-form-item label="主联系人备注" name="contactRemark">
+                    <a-input
+                      v-model:value="draft.contactRemark"
+                      :disabled="isFieldReadonly('contactRemark') || saving"
+                      :maxlength="500"
+                      allow-clear
+                      placeholder="选填"
+                    />
+                    <p v-if="isFieldReadonly('contactRemark')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('address')" :xs="24" :md="12">
+                  <a-form-item
+                    label="联系地址"
+                    name="address"
+                    :rules="editableRequiredRules('address', '请输入联系地址')"
+                  >
+                    <a-input
+                      v-model:value="draft.address"
+                      :disabled="isFieldReadonly('address') || saving"
+                      :maxlength="500"
+                      allow-clear
+                      placeholder="请输入联系地址"
+                    />
+                    <p v-if="isFieldReadonly('address')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('otherAddress')" :xs="24" :md="12">
+                  <a-form-item label="其他地址" name="otherAddress">
+                    <a-input
+                      v-model:value="draft.otherAddress"
+                      :disabled="isFieldReadonly('otherAddress') || saving"
+                      :maxlength="255"
+                      allow-clear
+                      placeholder="选填"
+                    />
+                    <p v-if="isFieldReadonly('otherAddress')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('countryRegion')" :xs="24" :md="6">
+                  <a-form-item label="国家地区" name="countryRegion">
+                    <a-input
+                      v-model:value="draft.countryRegion"
+                      :disabled="isFieldReadonly('countryRegion') || saving"
+                      :maxlength="200"
+                      allow-clear
+                      placeholder="手填国家地区文本"
+                    />
+                    <p v-if="isFieldReadonly('countryRegion')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('wechat')" :xs="24" :md="6">
+                  <a-form-item label="微信" name="wechat">
+                    <a-input
+                      v-model:value="draft.wechat"
+                      :disabled="isFieldReadonly('wechat') || saving"
+                      :maxlength="100"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('wechat')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('qq')" :xs="24" :md="6">
+                  <a-form-item label="QQ" name="qq">
+                    <a-input
+                      v-model:value="draft.qq"
+                      :disabled="isFieldReadonly('qq') || saving"
+                      :maxlength="50"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('qq')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('fax')" :xs="24" :md="6">
+                  <a-form-item label="传真" name="fax">
+                    <a-input
+                      v-model:value="draft.fax"
+                      :disabled="isFieldReadonly('fax') || saving"
+                      :maxlength="64"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('fax')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+
+              <!-- 其他联系人按槽位维护，保留历史空位 -->
+              <div v-if="canViewContact('otherContactSlot')" class="contacts-block">
+                <div class="contacts-block__header">
+                  <span class="contacts-block__title">其他联系人（按原始位置号保存，保留历史空位）</span>
+                  <a-button
+                    v-if="canEditContact('otherContactSlot') && !formReadonly"
+                    :disabled="saving"
+                    @click="handleAddContact"
+                  >
+                    <template #icon><PlusOutlined /></template>
+                    添加联系人
+                  </a-button>
+                </div>
+                <a-empty v-if="!draftContacts.length" description="暂无其他联系人" />
+                <div v-else class="contacts-list">
+                  <div v-for="(contact, idx) in draftContacts" :key="contact.slot" class="contacts-row">
+                    <span class="contacts-row__slot">位置 #{{ contact.slot }}</span>
+                    <a-input
+                      v-if="canViewContact('otherContactName')"
+                      v-model:value="contact.name"
+                      :disabled="!canEditContact('otherContactName') || formReadonly || saving"
+                      :maxlength="100"
+                      placeholder="姓名"
+                    />
+                    <a-input
+                      v-if="canViewContact('otherContactPhone')"
+                      v-model:value="contact.phone"
+                      :disabled="!canEditContact('otherContactPhone') || formReadonly || saving"
+                      :maxlength="64"
+                      placeholder="电话"
+                    />
+                    <a-input
+                      v-if="canViewContact('otherContactEmail')"
+                      v-model:value="contact.email"
+                      :disabled="!canEditContact('otherContactEmail') || formReadonly || saving"
+                      :maxlength="255"
+                      placeholder="邮箱"
+                    />
+                    <a-input
+                      v-if="canViewContact('otherContactPosition')"
+                      v-model:value="contact.position"
+                      :disabled="!canEditContact('otherContactPosition') || formReadonly || saving"
+                      :maxlength="100"
+                      placeholder="职务"
+                    />
+                    <a-input
+                      v-if="canViewContact('otherContactRemark')"
+                      v-model:value="contact.remark"
+                      :disabled="!canEditContact('otherContactRemark') || formReadonly || saving"
+                      :maxlength="500"
+                      placeholder="备注"
+                    />
+                    <a-button
+                      v-if="canEditContact('otherContactSlot') && !formReadonly"
+                      danger
+                      :disabled="saving"
+                      @click="handleRemoveContact(idx)"
+                    >
+                      删除
+                    </a-button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 板块三：财务、银行与税票 -->
+            <div class="form-section-card">
+              <div class="form-section-title">财务与银行资料（不自动建立收款账户）</div>
+              <a-row :gutter="16">
+                <a-col v-if="canView('creditCode')" :xs="24" :md="8">
+                  <a-form-item label="统一社会信用代码" name="creditCode">
+                    <a-input
+                      v-model:value="draft.creditCode"
+                      :disabled="isFieldReadonly('creditCode') || saving"
+                      :maxlength="64"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('creditCode')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('payee')" :xs="24" :md="8">
+                  <a-form-item label="档案收款人" name="payee">
+                    <a-input
+                      v-model:value="draft.payee"
+                      :disabled="isFieldReadonly('payee') || saving"
+                      :maxlength="160"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('alipayAccount')" :xs="24" :md="8">
+                  <a-form-item label="支付宝账号" name="alipayAccount">
+                    <a-input
+                      v-model:value="draft.alipayAccount"
+                      :disabled="isFieldReadonly('alipayAccount') || saving"
+                      :maxlength="100"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('alipayAccount')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('bankName1')" :xs="24" :md="6">
+                  <a-form-item label="开户银行" name="bankName1">
+                    <a-input
+                      v-model:value="draft.bankName1"
+                      :disabled="isFieldReadonly('bankName1') || saving"
+                      :maxlength="160"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('bankName1')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('bankAccount1')" :xs="24" :md="6">
+                  <a-form-item label="银行账号" name="bankAccount1">
+                    <a-input
+                      v-model:value="draft.bankAccount1"
+                      :disabled="isFieldReadonly('bankAccount1') || saving"
+                      :maxlength="100"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('bankAccount1')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('bankName2')" :xs="24" :md="6">
+                  <a-form-item label="开户银行2" name="bankName2">
+                    <a-input
+                      v-model:value="draft.bankName2"
+                      :disabled="isFieldReadonly('bankName2') || saving"
+                      :maxlength="160"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('bankName2')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('bankAccount2')" :xs="24" :md="6">
+                  <a-form-item label="银行账号2" name="bankAccount2">
+                    <a-input
+                      v-model:value="draft.bankAccount2"
+                      :disabled="isFieldReadonly('bankAccount2') || saving"
+                      :maxlength="100"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('bankAccount2')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('payTypeId')" :xs="24" :md="6">
+                  <a-form-item label="付款方式" name="payTypeId">
+                    <DictSelect
+                      v-model:value="draft.payTypeId"
+                      :dict-code="PARTNER_FACTORY_DICT_CODES.PAY_TYPE"
+                      :use-id="true"
+                      width="100%"
+                      :disabled="isFieldReadonly('payTypeId') || saving"
+                      placeholder="请选择付款方式"
+                    />
+                    <p v-if="isFieldReadonly('payTypeId')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('invoiceTypeId')" :xs="24" :md="6">
+                  <a-form-item label="发票类型" name="invoiceTypeId">
+                    <DictSelect
+                      v-model:value="draft.invoiceTypeId"
+                      :dict-code="PARTNER_FACTORY_DICT_CODES.INVOICE_TYPE"
+                      :use-id="true"
+                      width="100%"
+                      :disabled="isFieldReadonly('invoiceTypeId') || saving"
+                      placeholder="请选择发票类型"
+                    />
+                    <p v-if="isFieldReadonly('invoiceTypeId')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('taxNumber')" :xs="24" :md="6">
+                  <a-form-item label="税号" name="taxNumber">
+                    <a-input
+                      v-model:value="draft.taxNumber"
+                      :disabled="isFieldReadonly('taxNumber') || saving"
+                      :maxlength="100"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('taxNumber')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('vatRegNumber')" :xs="24" :md="6">
+                  <a-form-item label="增值税登记号" name="vatRegNumber">
+                    <a-input
+                      v-model:value="draft.vatRegNumber"
+                      :disabled="isFieldReadonly('vatRegNumber') || saving"
+                      :maxlength="50"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('vatRegNumber')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('taxRate')" :xs="24" :md="6">
+                  <a-form-item label="税率(%)" name="taxRate">
+                    <a-input-number
+                      v-model:value="draft.taxRate"
+                      :string-mode="true"
+                      :min="'0'"
+                      :precision="4"
+                      :disabled="isFieldReadonly('taxRate') || saving"
+                      placeholder="如 13"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('taxRate')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('invoiceTax')" :xs="24" :md="6">
+                  <a-form-item label="票点(%)" name="invoiceTax">
+                    <a-input-number
+                      v-model:value="draft.invoiceTax"
+                      :string-mode="true"
+                      :min="'0'"
+                      :precision="4"
+                      :disabled="isFieldReadonly('invoiceTax') || saving"
+                      placeholder="如 13"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('invoiceTax')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('discountRate')" :xs="24" :md="6">
+                  <a-form-item label="折扣率(%)" name="discountRate">
+                    <a-input-number
+                      v-model:value="draft.discountRate"
+                      :string-mode="true"
+                      :min="'0'"
+                      :precision="4"
+                      :disabled="isFieldReadonly('discountRate') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('discountRate')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('isInvoice')" :xs="24" :md="6">
+                  <a-form-item label="是否开票" name="isInvoice">
+                    <EnumSelect
+                      v-model:value="draft.isInvoice"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('isInvoice') || saving"
+                      placeholder="请选择"
+                    />
+                    <p v-if="isFieldReadonly('isInvoice')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('trade')" :xs="24" :md="8">
+                  <a-form-item label="贸易条件" name="trade">
+                    <a-select
+                      v-model:value="draft.trade"
+                      allow-clear
+                      show-search
+                      :options="tradeOptions"
+                      :disabled="isFieldReadonly('trade') || saving"
+                      placeholder="请选择贸易条件"
+                    />
+                    <p v-if="isFieldReadonly('trade')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('payTaxType')" :xs="24" :md="8">
+                  <a-form-item label="纳税类型" name="payTaxType">
+                    <a-select
+                      v-model:value="draft.payTaxType"
+                      allow-clear
+                      show-search
+                      :options="payTaxTypeOptions"
+                      :disabled="isFieldReadonly('payTaxType') || saving"
+                      placeholder="请选择纳税类型"
+                    />
+                    <p v-if="isFieldReadonly('payTaxType')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </div>
+
+            <!-- 板块四：生产、产能与排产参数 -->
+            <div class="form-section-card">
+              <div class="form-section-title">生产与排产参数</div>
+              <a-row :gutter="16">
+                <a-col v-if="canView('produceEfficiency')" :xs="24" :md="6">
+                  <a-form-item
+                    label="生产效率"
+                    name="produceEfficiency"
+                    :rules="efficiencyRules"
+                  >
+                    <a-input-number
+                      v-model:value="draft.produceEfficiency"
+                      :string-mode="true"
+                      :precision="2"
+                      :disabled="isFieldReadonly('produceEfficiency') || saving"
+                      placeholder="大于 0 且不超过 2"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('produceEfficiency')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('dailyQty')" :xs="24" :md="6">
+                  <a-form-item label="日产量" name="dailyQty">
+                    <a-input-number
+                      v-model:value="draft.dailyQty"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('dailyQty') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('dailyQty')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('produceUnit')" :xs="24" :md="6">
+                  <a-form-item label="生产单位" name="produceUnit">
+                    <a-select
+                      v-model:value="draft.produceUnit"
+                      allow-clear
+                      show-search
+                      :options="produceUnitOptions"
+                      :disabled="isFieldReadonly('produceUnit') || saving"
+                      placeholder="按字典显示文字存储"
+                    />
+                    <p v-if="isFieldReadonly('produceUnit')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('cpm')" :xs="24" :md="6">
+                  <a-form-item label="CPM" name="cpm">
+                    <a-input-number
+                      v-model:value="draft.cpm"
+                      :string-mode="true"
+                      :min="'0'"
+                      :precision="4"
+                      :disabled="isFieldReadonly('cpm') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('cpm')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('workLineQty')" :xs="24" :md="6">
+                  <a-form-item label="生产线数量（独立手填）" name="workLineQty">
+                    <a-input-number
+                      v-model:value="draft.workLineQty"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('workLineQty') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('workLineQty')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('latheOperatorQty')" :xs="24" :md="6">
+                  <a-form-item label="车工人数" name="latheOperatorQty">
+                    <a-input-number
+                      v-model:value="draft.latheOperatorQty"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('latheOperatorQty') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('latheOperatorQty')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('otherStaffQty')" :xs="24" :md="6">
+                  <a-form-item label="其他人员数量" name="otherStaffQty">
+                    <a-input-number
+                      v-model:value="draft.otherStaffQty"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('otherStaffQty') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('otherStaffQty')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('totalStaffQty')" :xs="24" :md="6">
+                  <a-form-item label="总人数（独立手填）" name="totalStaffQty">
+                    <a-input-number
+                      v-model:value="draft.totalStaffQty"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('totalStaffQty') || saving"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('totalStaffQty')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('outsourceType')" :xs="24" :md="6">
+                  <a-form-item label="外发模式" name="outsourceType">
+                    <EnumSelect
+                      v-model:value="draft.outsourceType"
+                      enum-name="PARTNER_FACTORY_OUTSOURCE_TYPE_ENUM"
+                      :options="PARTNER_FACTORY_OUTSOURCE_TYPE_OPTIONS"
+                      :disabled="isFieldReadonly('outsourceType') || saving"
+                      placeholder="CMT / FOB"
+                    />
+                    <p v-if="isFieldReadonly('outsourceType')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('isMaterial')" :xs="24" :md="6">
+                  <a-form-item label="是否向总部买料" name="isMaterial">
+                    <EnumSelect
+                      v-model:value="draft.isMaterial"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('isMaterial') || saving"
+                      placeholder="请选择"
+                    />
+                    <p v-if="isFieldReadonly('isMaterial')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('certificationRequire')" :xs="24" :md="6">
+                  <a-form-item label="认证要求" name="certificationRequire">
+                    <a-select
+                      v-model:value="draft.certificationRequire"
+                      mode="multiple"
+                      allow-clear
+                      :options="certRequireOptions"
+                      :disabled="isFieldReadonly('certificationRequire') || saving"
+                      placeholder="可多选认证要求"
+                    />
+                    <p v-if="isFieldReadonly('certificationRequire')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('qualityRequirement')" :xs="24" :md="6">
+                  <a-form-item label="品质情况" name="qualityRequirement">
+                    <a-select
+                      v-model:value="draft.qualityRequirement"
+                      mode="multiple"
+                      allow-clear
+                      :options="qualityReqOptions"
+                      :disabled="isFieldReadonly('qualityRequirement') || saving"
+                      placeholder="可多选品质情况"
+                    />
+                    <p v-if="isFieldReadonly('qualityRequirement')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('scheduleCount')" :xs="24" :md="6">
+                  <a-form-item label="排产人数" name="scheduleCount">
+                    <a-input-number
+                      v-model:value="draft.scheduleCount"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('scheduleCount') || saving"
+                      placeholder="新档可空"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('scheduleCount')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('apsIdx')" :xs="24" :md="6">
+                  <a-form-item label="排产顺序" name="apsIdx">
+                    <a-input-number
+                      v-model:value="draft.apsIdx"
+                      :min="0"
+                      :precision="0"
+                      :disabled="isFieldReadonly('apsIdx') || saving"
+                      placeholder="新档默认 0"
+                      style="width: 100%"
+                    />
+                    <p v-if="isFieldReadonly('apsIdx')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('isAutoAps')" :xs="24" :md="4">
+                  <a-form-item label="参与自动排产" name="isAutoAps">
+                    <EnumSelect
+                      v-model:value="draft.isAutoAps"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('isAutoAps') || saving"
+                    />
+                    <p v-if="isFieldReadonly('isAutoAps')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('sendRefuse')" :xs="24" :md="4">
+                  <a-form-item label="发出超期拒收" name="sendRefuse">
+                    <EnumSelect
+                      v-model:value="draft.sendRefuse"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('sendRefuse') || saving"
+                    />
+                    <p v-if="isFieldReadonly('sendRefuse')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('returnRefuse')" :xs="24" :md="4">
+                  <a-form-item label="返工超期拒收" name="returnRefuse">
+                    <EnumSelect
+                      v-model:value="draft.returnRefuse"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('returnRefuse') || saving"
+                    />
+                    <p v-if="isFieldReadonly('returnRefuse')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('isGroupSchedule')" :xs="24" :md="6">
+                  <a-form-item label="集团排产" name="isGroupSchedule">
+                    <EnumSelect
+                      v-model:value="draft.isGroupSchedule"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('isGroupSchedule') || saving"
+                      placeholder="未设置（存量空值）"
+                    />
+                    <p v-if="isFieldReadonly('isGroupSchedule')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('isFactorySchedule')" :xs="24" :md="6">
+                  <a-form-item label="工厂排产" name="isFactorySchedule">
+                    <EnumSelect
+                      v-model:value="draft.isFactorySchedule"
+                      enum-name="PARTNER_FACTORY_YES_NO_ENUM"
+                      :options="PARTNER_FACTORY_YES_NO_OPTIONS"
+                      :disabled="isFieldReadonly('isFactorySchedule') || saving"
+                      placeholder="未设置（存量空值）"
+                    />
+                    <p v-if="isFieldReadonly('isFactorySchedule')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('pcRoleIds')" :xs="24" :md="12">
+                  <a-form-item label="PC 端角色" name="pcRoleIds">
+                    <a-select
+                      v-if="canEditPcRoles"
+                      v-model:value="draft.pcRoleIds"
+                      mode="multiple"
+                      allow-clear
+                      show-search
+                      option-filter-prop="label"
+                      :options="roleOptions"
+                      :disabled="saving || !roleOptions.length"
+                      placeholder="仅登记档案关联角色，不直接授权账号"
+                    />
+                    <a-input v-else :value="pcRoleDisplayText" disabled />
+                    <p v-if="isFieldReadonly('pcRoleIds')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-else-if="!hasRoleManagePermission" class="field-readonly-tip">【缺少角色查询权限，仅展示已关联角色】</p>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </div>
+
+            <!-- 板块五：基本图片与扩展备注 -->
+            <div class="form-section-card">
+              <div class="form-section-title">基本图片与备注</div>
+              <a-row :gutter="16">
+                <a-col v-if="canView('imageFileId1')" :xs="24" :md="8">
+                  <a-form-item label="基本图片一" name="imageFileId1">
+                    <FileUpload
+                      :folder="FILE_FOLDER_TYPE_ENUM.PARTNER_ARCHIVE.value"
+                      :default-file-list="imageFileList1"
+                      :max-upload-size="1"
+                      accept="image/*"
+                      button-text="上传图片一"
+                      :disabled="isFieldReadonly('imageFileId1') || saving"
+                      @change="handleImageChange(1, $event)"
+                    />
+                    <p v-if="isFieldReadonly('imageFileId1')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('imageFileId2')" :xs="24" :md="8">
+                  <a-form-item label="基本图片二" name="imageFileId2">
+                    <FileUpload
+                      :folder="FILE_FOLDER_TYPE_ENUM.PARTNER_ARCHIVE.value"
+                      :default-file-list="imageFileList2"
+                      :max-upload-size="1"
+                      accept="image/*"
+                      button-text="上传图片二"
+                      :disabled="isFieldReadonly('imageFileId2') || saving"
+                      @change="handleImageChange(2, $event)"
+                    />
+                    <p v-if="isFieldReadonly('imageFileId2')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('imageFileId3')" :xs="24" :md="8">
+                  <a-form-item label="基本图片三" name="imageFileId3">
+                    <FileUpload
+                      :folder="FILE_FOLDER_TYPE_ENUM.PARTNER_ARCHIVE.value"
+                      :default-file-list="imageFileList3"
+                      :max-upload-size="1"
+                      accept="image/*"
+                      button-text="上传图片三"
+                      :disabled="isFieldReadonly('imageFileId3') || saving"
+                      @change="handleImageChange(3, $event)"
+                    />
+                    <p v-if="isFieldReadonly('imageFileId3')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('extendStr1')" :xs="24" :md="8">
+                  <a-form-item label="备用字段1" name="extendStr1">
+                    <a-input
+                      v-model:value="draft.extendStr1"
+                      :disabled="isFieldReadonly('extendStr1') || saving"
+                      :maxlength="255"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('extendStr1')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('extendStr2')" :xs="24" :md="8">
+                  <a-form-item label="备用字段2" name="extendStr2">
+                    <a-input
+                      v-model:value="draft.extendStr2"
+                      :disabled="isFieldReadonly('extendStr2') || saving"
+                      :maxlength="255"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('extendStr2')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('extendStr3')" :xs="24" :md="8">
+                  <a-form-item label="备用字段3" name="extendStr3">
+                    <a-input
+                      v-model:value="draft.extendStr3"
+                      :disabled="isFieldReadonly('extendStr3') || saving"
+                      :maxlength="255"
+                      allow-clear
+                    />
+                    <p v-if="isFieldReadonly('extendStr3')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="canView('remark')" :xs="24" :md="24">
+                  <a-form-item label="备注" name="remark">
+                    <a-textarea
+                      v-model:value="draft.remark"
+                      :disabled="isFieldReadonly('remark') || saving"
+                      :maxlength="500"
+                      :rows="3"
+                      show-count
+                    />
+                    <p v-if="isFieldReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
+              </a-row>
+            </div>
+          </a-form>
+        </a-tab-pane>
+
+        <a-tab-pane key="account" tab="收款账户" :disabled="!savedId">
+          <AccountList
+            ref="accountListRef"
+            archive-type="factory"
+            :archive-id="savedId"
+            :archive-version="original?.version"
+            :extension-version="original?.extensionVersion"
+            @updated="handleChildReload"
+          />
+        </a-tab-pane>
+
+        <a-tab-pane key="lines" tab="生产线" :disabled="!savedId">
+          <FactoryLines
+            ref="linesRef"
+            :archive-id="savedId"
+            :archive-version="original?.version"
+            :extension-version="original?.extensionVersion"
+            @changed="handleChildReload"
+          />
+        </a-tab-pane>
+
+        <a-tab-pane key="logs" tab="操作日志" :disabled="!savedId">
+          <ArchiveLog archive-type="factory" :archive-id="savedId" />
+        </a-tab-pane>
+      </a-tabs>
+    </a-spin>
+
+    <template #footer="{ close: closePanel }">
+      <div class="factory-form-footer">
+        <a-space>
+          <a-button :disabled="saving" @click="closePanel">取消</a-button>
+          <a-button
+            v-if="activeTab === 'basic' && canSubmitBasic"
+            type="primary"
+            :loading="saving"
+            :disabled="!!blocked || loadFailed || loadingDetail"
+            @click="handleSave"
+          >
+            保存
+          </a-button>
+        </a-space>
+      </div>
+    </template>
+  </RecordPanel>
+</template>
+
+<script setup lang="ts">
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { message, type FormInstance } from 'ant-design-vue';
+  import type { Rule } from 'ant-design-vue/es/form';
+  import { PlusOutlined } from '@ant-design/icons-vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import DictSelect from '/@/components/support/dict-select/index.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import AccountList from '/@/views/business/partner/account/list.vue';
+  import ArchiveLog from '/@/views/business/partner/archive/components/archive-log.vue';
+  import FactoryLines from './components/lines.vue';
+  import { factoryApi } from '/@/api/business/partner/factory/factory-api';
+  import type {
+    PartnerConfigurationVO,
+    PartnerContactModel,
+    PartnerFactoryAddDTO,
+    PartnerFactoryFileVO,
+    PartnerFactoryUpdateDTO,
+    PartnerFactoryVO,
+  } from '/@/api/business/partner/factory/factory-model';
+  import { categoryApi } from '/@/api/business/partner/category/category-api';
+  import {
+    buildCategoryTree,
+    formatCategoryLabel,
+    getCategoryResourceCode,
+    type PartnerCategoryTreeNode,
+    type PartnerFactoryTypeVO,
+  } from '/@/api/business/partner/category/category-model';
+  import { roleApi } from '/@/api/system/role-api';
+  import {
+    PARTNER_FACTORY_DICT_CODES,
+    PARTNER_FACTORY_HANDOVER_POINT_OPTIONS,
+    PARTNER_FACTORY_LEGACY_HANDOVER_POINTS,
+    PARTNER_FACTORY_OUTSOURCE_TYPE_OPTIONS,
+    PARTNER_FACTORY_STATUS_ENUM,
+    PARTNER_FACTORY_YES_NO_OPTIONS,
+  } from '/@/constants/business/partner/factory/factory-const';
+  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useDictStore } from '/@/store/modules/system/dict';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+
+  const RESOURCE_CODE = 'partnerFactory';
+  const ROLE_LIST_PERMISSIONS = [
+    'system:role:query',
+    'system:role:add',
+    'system:role:update',
+    'system:role:delete',
+    'system:user:add',
+    'system:user:update',
+  ] as const;
+
+  const CHANGE_LABELS: Record<string, string> = {
+    code: '编码',
+    externalCode: '外部编码',
+    name: '名称',
+    shortName: '简称',
+    typeIds: '加工类型',
+    categoryIds: '加工厂分类',
+    handoverPoint: '交接点',
+    email: '档案邮箱',
+    contactName: '主联系人',
+    contactPhone: '联系电话',
+    contactEmail: '主联系人邮箱',
+    contactPosition: '主联系人职务',
+    contactRemark: '主联系人备注',
+    otherContacts: '其他联系人',
+    address: '联系地址',
+    otherAddress: '其他地址',
+    countryRegion: '国家地区',
+    wechat: '微信',
+    qq: 'QQ',
+    creditCode: '统一社会信用代码',
+    fax: '传真',
+    payee: '档案收款人',
+    payTypeId: '付款方式',
+    discountRate: '折扣率',
+    bankName1: '开户银行',
+    bankAccount1: '银行账号',
+    bankName2: '开户银行2',
+    bankAccount2: '银行账号2',
+    alipayAccount: '支付宝账号',
+    taxNumber: '税号',
+    invoiceTypeId: '发票类型',
+    invoiceTax: '票点',
+    taxRate: '税率',
+    isInvoice: '是否开票',
+    vatRegNumber: '增值税登记号',
+    trade: '贸易条件',
+    payTaxType: '纳税类型',
+    produceEfficiency: '生产效率',
+    scheduleCount: '排产人数',
+    apsIdx: '排产顺序',
+    isAutoAps: '参与自动排产',
+    sendRefuse: '发出超期拒收',
+    returnRefuse: '返工超期拒收',
+    isGroupSchedule: '集团排产',
+    isFactorySchedule: '工厂排产',
+    dailyQty: '日产量',
+    produceUnit: '生产单位',
+    cpm: 'CPM',
+    outsourceType: '外发模式',
+    isMaterial: '是否向总部买料',
+    certificationRequire: '认证要求',
+    qualityRequirement: '品质情况',
+    workLineQty: '生产线数量',
+    latheOperatorQty: '车工人数',
+    otherStaffQty: '其他人员数量',
+    totalStaffQty: '总人数',
+    pcRoleIds: 'PC端角色',
+    imageFileId1: '基本图片一',
+    imageFileId2: '基本图片二',
+    imageFileId3: '基本图片三',
+    extendStr1: '备用字段1',
+    extendStr2: '备用字段2',
+    extendStr3: '备用字段3',
+    remark: '备注',
+  };
+
+  type FactoryEditableField = keyof PartnerFactoryAddDTO;
+
+  const SCALAR_EDITABLE_FIELDS: FactoryEditableField[] = [
+    'code',
+    'externalCode',
+    'name',
+    'shortName',
+    'email',
+    'contactName',
+    'contactPhone',
+    'contactEmail',
+    'contactPosition',
+    'contactRemark',
+    'address',
+    'otherAddress',
+    'countryRegion',
+    'wechat',
+    'qq',
+    'creditCode',
+    'fax',
+    'payee',
+    'payTypeId',
+    'discountRate',
+    'bankName1',
+    'bankAccount1',
+    'bankName2',
+    'bankAccount2',
+    'alipayAccount',
+    'taxNumber',
+    'invoiceTypeId',
+    'invoiceTax',
+    'taxRate',
+    'isInvoice',
+    'vatRegNumber',
+    'trade',
+    'payTaxType',
+    'handoverPoint',
+    'produceEfficiency',
+    'scheduleCount',
+    'apsIdx',
+    'isAutoAps',
+    'sendRefuse',
+    'returnRefuse',
+    'isGroupSchedule',
+    'isFactorySchedule',
+    'dailyQty',
+    'produceUnit',
+    'cpm',
+    'outsourceType',
+    'isMaterial',
+    'workLineQty',
+    'latheOperatorQty',
+    'otherStaffQty',
+    'totalStaffQty',
+    'imageFileId1',
+    'imageFileId2',
+    'imageFileId3',
+    'extendStr1',
+    'extendStr2',
+    'extendStr3',
+    'remark',
+  ];
+
+  const ARRAY_EDITABLE_FIELDS: FactoryEditableField[] = [
+    'typeIds',
+    'categoryIds',
+    'certificationRequire',
+    'qualityRequirement',
+    'pcRoleIds',
+  ];
+
+  type FactoryFormDraft = Omit<
+    Partial<PartnerFactoryAddDTO>,
+    | 'payTypeId'
+    | 'invoiceTypeId'
+    | 'isInvoice'
+    | 'outsourceType'
+    | 'isMaterial'
+    | 'isAutoAps'
+    | 'sendRefuse'
+    | 'returnRefuse'
+    | 'isGroupSchedule'
+    | 'isFactorySchedule'
+  > & {
+    payTypeId?: Id;
+    invoiceTypeId?: Id;
+    isInvoice?: number;
+    outsourceType?: number;
+    isMaterial?: number;
+    isAutoAps?: number;
+    sendRefuse?: number;
+    returnRefuse?: number;
+    isGroupSchedule?: number;
+    isFactorySchedule?: number;
+  };
+
+  const props = withDefaults(
+    defineProps<{
+      configuration?: PartnerConfigurationVO | null;
+      factoryTypes?: PartnerFactoryTypeVO[];
+      navigation?: RecordNavigation;
+    }>(),
+    {
+      configuration: null,
+      factoryTypes: () => [],
+      navigation: undefined,
+    }
+  );
+
+  const emit = defineEmits<{
+    reloadList: [];
+  }>();
+
+  const userStore = useUserStore();
+  const dictStore = useDictStore();
+
+  const open = ref(false);
+  const activeTab = ref<'basic' | 'account' | 'lines' | 'logs'>('basic');
+  const loadingDetail = ref(false);
+  const loadFailed = ref(false);
+  const saving = ref(false);
+  const blocked = ref('');
+  const detailOnlyMode = ref(false);
+
+  const panelRef = ref<{ requestClose: () => Promise<boolean>; resetChanges?: () => void }>();
+  const formRef = ref<FormInstance>();
+  const accountListRef = ref<{ requestClose: () => Promise<boolean>; refresh: () => Promise<void> }>();
+  const linesRef = ref<{ requestClose: () => Promise<boolean>; isDirty: () => boolean; refresh: () => Promise<void> }>();
+
+  const original = shallowRef<PartnerFactoryVO | null>(null);
+  const draft = ref<FactoryFormDraft>({});
+  const draftContacts = ref<PartnerContactModel[]>([]);
+  const imageFileList1 = ref<UploadPreviewFile[]>([]);
+  const imageFileList2 = ref<UploadPreviewFile[]>([]);
+  const imageFileList3 = ref<UploadPreviewFile[]>([]);
+
+  const localFactoryTypes = shallowRef<PartnerFactoryTypeVO[]>([]);
+  const categoryTreeOptions = shallowRef<PartnerCategoryTreeNode[]>([]);
+  const roleOptions = shallowRef<Array<{ label: string; value: Id }>>([]);
+
+  let mounted = true;
+  let openSeq = 0;
+
+  const savedId = computed<Id | null>(() => original.value?.id ?? null);
+  const canCreate = computed(() => userStore.hasPermission('partner:factory:create'));
+  const canUpdate = computed(() => userStore.hasPermission('partner:factory:update'));
+  const canRename = computed(() => userStore.hasPermission('partner:factory:rename'));
+  const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
+  const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
+  const canEdit = (field: FactoryEditableField) => userStore.canEditField(RESOURCE_CODE, field);
+  const canViewContact = (field: string) => userStore.canViewField(RESOURCE_CODE, field);
+  const canEditContact = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
+
+  const formReadonly = computed(() => {
+    if (detailOnlyMode.value || !!blocked.value) return true;
+    return original.value ? !canUpdate.value : !canCreate.value;
+  });
+
+  const canEditPcRoles = computed(
+    () => !formReadonly.value && canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleManagePermission.value
+  );
+
+  const pcRoleDisplayText = computed(() => {
+    const names = original.value?.pcRoleNames;
+    return Array.isArray(names) && names.length ? names.join('、') : '—';
+  });
+
+  function isFieldReadonly(field: FactoryEditableField): boolean {
+    if (formReadonly.value) return true;
+    return !canEdit(field);
+  }
+
+  function canEditNameField(field: 'name' | 'shortName'): boolean {
+    if (!canEdit(field)) return false;
+    if (original.value && !canRename.value) return false;
+    return true;
+  }
+
+  function isNameFieldReadonly(field: 'name' | 'shortName'): boolean {
+    if (formReadonly.value) return true;
+    return !canEditNameField(field);
+  }
+
+  const canSubmitBasic = computed(() => {
+    if (formReadonly.value || loadFailed.value) return false;
+    const anyScalarWritable = SCALAR_EDITABLE_FIELDS.some((field) => {
+      if (field === 'name' || field === 'shortName') return canEditNameField(field);
+      return canEdit(field);
+    });
+    const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => canEdit(field));
+    const anyContactWritable = canEditContact('otherContactSlot') ||
+      ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some(
+        (key) => canEditContact(key)
+      );
+    return anyScalarWritable || anyArrayWritable || anyContactWritable;
+  });
+
+  const panelTitle = computed(() => {
+    if (!original.value) return '新增加工厂';
+    const label = original.value.name || original.value.code || original.value.id;
+    return `加工厂详情 - ${label}`;
+  });
+
+  const factoryTypeOptions = computed(() => {
+    const source = props.factoryTypes?.length ? props.factoryTypes : localFactoryTypes.value;
+    return source.map((item) => ({
+      value: item.id,
+      label: item.name || item.id,
+    }));
+  });
+
+  /** 交接点下拉：手工仅开放 2/4/7/8；若存量档案原值为历史 1/3/5，以禁用项回显防止丢失 */
+  const handoverSelectOptions = computed(() => {
+    const legacySet = new Set<number>(PARTNER_FACTORY_LEGACY_HANDOVER_POINTS);
+    const currentOrigin = original.value?.handoverPoint;
+    return PARTNER_FACTORY_HANDOVER_POINT_OPTIONS.filter((opt) => {
+      if (!legacySet.has(opt.value)) return true;
+      return currentOrigin === opt.value || draft.value.handoverPoint === opt.value;
+    }).map((opt) => ({
+      value: opt.value,
+      label: legacySet.has(opt.value) ? `${opt.desc}（历史只读）` : opt.desc,
+      disabled: legacySet.has(opt.value),
+    }));
+  });
+
+  function dictLabelOptions(dictCode: string) {
+    return dictStore
+      .getDictData(dictCode)
+      .filter((item: { disabledFlag?: boolean }) => !item.disabledFlag)
+      .map((item: { dataLabel: string }) => ({ value: item.dataLabel, label: item.dataLabel }));
+  }
+
+  const tradeOptions = computed(() => dictLabelOptions(PARTNER_FACTORY_DICT_CODES.TRADE));
+  const payTaxTypeOptions = computed(() => dictLabelOptions(PARTNER_FACTORY_DICT_CODES.PAY_TAX_TYPE));
+  const produceUnitOptions = computed(() => dictLabelOptions(PARTNER_FACTORY_DICT_CODES.PRODUCE_UNIT));
+  const certRequireOptions = computed(() => dictLabelOptions(PARTNER_FACTORY_DICT_CODES.CERT_REQUIRE));
+  const qualityReqOptions = computed(() => dictLabelOptions(PARTNER_FACTORY_DICT_CODES.QUALITY_REQ));
+
+  const codeRules = computed<Rule[]>(() => {
+    if (formReadonly.value || !canEdit('code')) return [];
+    // 新建时若未开启平台自动编号，或编辑态，则要求编码非空；新建允许留空走平台 PF 自动发号
+    if (original.value || props.configuration?.autoCodeEnabled === false) {
+      return [{ required: true, whitespace: true, message: '请输入加工厂编码' }];
+    }
+    return [];
+  });
+
+  const nameRules = computed<Rule[]>(() => {
+    if (formReadonly.value || !canEditNameField('name')) return [];
+    return [{ required: true, whitespace: true, message: '请输入加工厂名称' }];
+  });
+
+  /**
+   * 构造简称/邮箱/主联系人/联系电话/联系地址 5 项标星字段规则：
+   * 新建保持强制必填；编辑态下原值本就为空（导入或历史缺项）且未修改时不阻断局部保存，
+   * 原值非空或用户主动键入空白则仍强制非空。
+   */
+  function editableRequiredRules(
+    field: 'shortName' | 'email' | 'contactName' | 'contactPhone' | 'address',
+    messageText: string
+  ): Rule[] {
+    if (formReadonly.value) return [];
+    const editable = field === 'shortName' ? canEditNameField('shortName') : canEdit(field);
+    if (!editable) return [];
+    if (!original.value) {
+      return [{ required: true, whitespace: true, message: messageText }];
+    }
+    const origVal = normalizeText(original.value[field]);
+    if (origVal !== null) {
+      return [{ required: true, whitespace: true, message: messageText }];
+    }
+    return [
+      {
+        validator: async (_rule: unknown, value: unknown) => {
+          if (value === undefined || value === null || value === '') return Promise.resolve();
+          if (typeof value === 'string' && !value.trim()) {
+            return Promise.reject(new Error(messageText));
+          }
+          return Promise.resolve();
+        },
+      },
+    ];
+  }
+
+  const efficiencyRules = computed<Rule[]>(() => {
+    if (formReadonly.value || !canEdit('produceEfficiency')) return [];
+    return [
+      {
+        validator: async (_rule: unknown, value: unknown) => {
+          if (value === undefined || value === null || value === '') return Promise.resolve();
+          const num = Number(value);
+          if (!Number.isFinite(num) || num <= 0 || num > 2) {
+            return Promise.reject(new Error('生产效率必须大于 0 且不超过 2'));
+          }
+          return Promise.resolve();
+        },
+      },
+    ];
+  });
+
+  const trackedDraft = computed(() => ({
+    ...draft.value,
+    otherContacts: draftContacts.value,
+  }));
+
+  function toPreviewFiles(file?: PartnerFactoryFileVO | null): UploadPreviewFile[] {
+    if (!file?.id) return [];
+    return [
+      {
+        id: file.id,
+        uid: file.id,
+        fileKey: file.fileKey ?? undefined,
+        fileName: file.fileName ?? undefined,
+        fileUrl: file.fileUrl ?? undefined,
+        fileType: file.fileType ?? undefined,
+        name: file.fileName ?? file.id,
+        url: file.fileUrl ?? undefined,
+      },
+    ];
+  }
+
+  function handleImageChange(slot: 1 | 2 | 3, files: UploadPreviewFile[]) {
+    const nextFile = Array.isArray(files) && files.length ? files[0] : null;
+    const nextId = (nextFile?.id as Id | undefined) ?? null;
+    if (slot === 1) {
+      imageFileList1.value = nextFile ? [nextFile] : [];
+      draft.value.imageFileId1 = nextId;
+    } else if (slot === 2) {
+      imageFileList2.value = nextFile ? [nextFile] : [];
+      draft.value.imageFileId2 = nextId;
+    } else {
+      imageFileList3.value = nextFile ? [nextFile] : [];
+      draft.value.imageFileId3 = nextId;
+    }
+  }
+
+  function handleAddContact() {
+    const maxSlot = draftContacts.value.reduce((max, item) => Math.max(max, Number(item.slot || 0)), 0);
+    draftContacts.value = [
+      ...draftContacts.value,
+      { slot: maxSlot + 1, name: null, phone: null, email: null, position: null, remark: null },
+    ];
+  }
+
+  function handleRemoveContact(index: number) {
+    draftContacts.value = draftContacts.value.filter((_, idx) => idx !== index);
+  }
+
+  function normalizeText(val: unknown): string | null {
+    if (typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return trimmed ? trimmed : null;
+  }
+
+  function normalizeDecimalText(val: unknown): string | null {
+    if (val === undefined || val === null || val === '') return null;
+    return String(val).trim() || null;
+  }
+
+  function normalizeInt(val: unknown): number | null {
+    if (val === undefined || val === null || val === '') return null;
+    const num = Number(val);
+    return Number.isFinite(num) ? Math.trunc(num) : null;
+  }
+
+  function normalizeStringArray(val: unknown): string[] {
+    if (!Array.isArray(val)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of val) {
+      const text = String(item ?? '').trim();
+      if (text && !seen.has(text)) {
+        seen.add(text);
+        out.push(text);
+      }
+    }
+    return out;
+  }
+
+  function sameStringArray(left: unknown, right: unknown): boolean {
+    const a = normalizeStringArray(left);
+    const b = normalizeStringArray(right);
+    if (a.length !== b.length) return false;
+    return a.every((item, idx) => item === b[idx]);
+  }
+
+  function normalizeContacts(list: PartnerContactModel[]): PartnerContactModel[] {
+    return list
+      .map((item) => ({
+        slot: Number(item.slot),
+        name: normalizeText(item.name),
+        phone: normalizeText(item.phone),
+        email: normalizeText(item.email),
+        position: normalizeText(item.position),
+        remark: normalizeText(item.remark),
+      }))
+      .sort((a, b) => a.slot - b.slot);
+  }
+
+  function contactsChanged(): boolean {
+    const current = normalizeContacts(draftContacts.value);
+    const base = normalizeContacts(original.value?.otherContacts ?? []);
+    return JSON.stringify(current) !== JSON.stringify(base);
+  }
+
+  const DECIMAL_FIELDS = new Set<FactoryEditableField>(['discountRate', 'invoiceTax', 'taxRate', 'produceEfficiency', 'cpm']);
+  const INT_FIELDS = new Set<FactoryEditableField>([
+    'isInvoice',
+    'handoverPoint',
+    'scheduleCount',
+    'apsIdx',
+    'isAutoAps',
+    'sendRefuse',
+    'returnRefuse',
+    'isGroupSchedule',
+    'isFactorySchedule',
+    'dailyQty',
+    'outsourceType',
+    'isMaterial',
+    'workLineQty',
+    'latheOperatorQty',
+    'otherStaffQty',
+    'totalStaffQty',
+  ]);
+
+  function normalizeFieldValue(field: FactoryEditableField, raw: unknown): unknown {
+    if (DECIMAL_FIELDS.has(field)) return normalizeDecimalText(raw);
+    if (INT_FIELDS.has(field)) return normalizeInt(raw);
+    if (ARRAY_EDITABLE_FIELDS.includes(field)) return normalizeStringArray(raw);
+    return normalizeText(raw);
+  }
+
+  function isFieldChanged(field: FactoryEditableField): boolean {
+    if (!original.value) return true;
+    const current = draft.value[field];
+    const base = (original.value as unknown as Record<string, unknown>)[field];
+    if (ARRAY_EDITABLE_FIELDS.includes(field)) {
+      return !sameStringArray(current, base);
+    }
+    const left = normalizeFieldValue(field, current);
+    const right = normalizeFieldValue(field, base);
+    if (DECIMAL_FIELDS.has(field) && left !== null && right !== null) {
+      return Number(left) !== Number(right);
+    }
+    return left !== right;
+  }
+
+  function buildCreatePayload(): PartnerFactoryAddDTO {
+    const payload: Record<string, unknown> = {};
+    for (const field of SCALAR_EDITABLE_FIELDS) {
+      if (!canEdit(field)) continue;
+      const val = normalizeFieldValue(field, draft.value[field]);
+      if (val !== null && val !== undefined) {
+        payload[field] = val;
+      }
+    }
+    for (const field of ARRAY_EDITABLE_FIELDS) {
+      if (!canEdit(field)) continue;
+      const arr = normalizeStringArray(draft.value[field]);
+      if (arr.length) {
+        payload[field] = arr;
+      }
+    }
+    if (draftContacts.value.length && canEditContact('otherContactSlot')) {
+      payload.otherContacts = normalizeContacts(draftContacts.value);
+    }
+    return payload as PartnerFactoryAddDTO;
+  }
+
+  function buildUpdatePayload(): { payload: PartnerFactoryUpdateDTO; hasChange: boolean } {
+    const base = original.value!;
+    const payload: Record<string, unknown> = {
+      id: base.id,
+      version: base.version,
+      extensionVersion: base.extensionVersion,
+    };
+    let hasChange = false;
+    for (const field of SCALAR_EDITABLE_FIELDS) {
+      if (field === 'name' || field === 'shortName') {
+        if (!canEditNameField(field)) continue;
+      } else if (!canEdit(field)) {
+        continue;
+      }
+      if (isFieldChanged(field)) {
+        payload[field] = normalizeFieldValue(field, draft.value[field]);
+        hasChange = true;
+      }
+    }
+    for (const field of ARRAY_EDITABLE_FIELDS) {
+      if (!canEdit(field)) continue;
+      if (isFieldChanged(field)) {
+        payload[field] = normalizeStringArray(draft.value[field]);
+        hasChange = true;
+      }
+    }
+    if (contactsChanged()) {
+      const anyContactEditable =
+        canEditContact('otherContactSlot') ||
+        ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some(
+          (key) => canEditContact(key)
+        );
+      if (anyContactEditable) {
+        payload.otherContacts = normalizeContacts(draftContacts.value);
+        hasChange = true;
+      }
+    }
+    return { payload: payload as unknown as PartnerFactoryUpdateDTO, hasChange };
+  }
+
+  const basicDirty = computed(() => {
+    if (!open.value || loadFailed.value) return false;
+    if (!original.value) {
+      return Boolean(
+        normalizeText(draft.value.name) ||
+          normalizeText(draft.value.shortName) ||
+          normalizeText(draft.value.code) ||
+          normalizeText(draft.value.email) ||
+          normalizeText(draft.value.contactName) ||
+          normalizeText(draft.value.contactPhone) ||
+          normalizeText(draft.value.address)
+      );
+    }
+    return buildUpdatePayload().hasChange;
+  });
+
+  const isPanelDirty = computed(() => basicDirty.value || Boolean(linesRef.value?.isDirty()));
+
+  function buildCreateDefaults(seedTypeId?: Id | null): FactoryFormDraft {
+    return {
+      code: null,
+      externalCode: null,
+      name: null,
+      shortName: null,
+      typeIds: seedTypeId ? [seedTypeId] : [],
+      categoryIds: [],
+      email: null,
+      contactName: null,
+      contactPhone: null,
+      contactEmail: null,
+      contactPosition: null,
+      contactRemark: null,
+      address: null,
+      otherAddress: null,
+      countryRegion: null,
+      wechat: null,
+      qq: null,
+      creditCode: null,
+      fax: null,
+      payee: null,
+      payTypeId: undefined,
+      discountRate: null,
+      bankName1: null,
+      bankAccount1: null,
+      bankName2: null,
+      bankAccount2: null,
+      alipayAccount: null,
+      taxNumber: null,
+      invoiceTypeId: undefined,
+      invoiceTax: null,
+      taxRate: null,
+      isInvoice: undefined,
+      vatRegNumber: null,
+      trade: null,
+      payTaxType: null,
+      handoverPoint: null,
+      produceEfficiency: null,
+      scheduleCount: null,
+      apsIdx: 0,
+      isAutoAps: 0,
+      sendRefuse: 0,
+      returnRefuse: 0,
+      isGroupSchedule: 0,
+      isFactorySchedule: 0,
+      dailyQty: null,
+      produceUnit: null,
+      cpm: null,
+      outsourceType: undefined,
+      isMaterial: undefined,
+      certificationRequire: [],
+      qualityRequirement: [],
+      workLineQty: null,
+      latheOperatorQty: null,
+      otherStaffQty: null,
+      totalStaffQty: null,
+      pcRoleIds: [],
+      imageFileId1: null,
+      imageFileId2: null,
+      imageFileId3: null,
+      extendStr1: null,
+      extendStr2: null,
+      extendStr3: null,
+      remark: null,
+    };
+  }
+
+  function hydrateFromDetail(vo: PartnerFactoryVO) {
+    original.value = vo;
+    draft.value = {
+      code: vo.code ?? null,
+      externalCode: vo.externalCode ?? null,
+      name: vo.name ?? null,
+      shortName: vo.shortName ?? null,
+      typeIds: vo.typeIds ? [...vo.typeIds] : [],
+      categoryIds: vo.categoryIds ? [...vo.categoryIds] : [],
+      email: vo.email ?? null,
+      contactName: vo.contactName ?? null,
+      contactPhone: vo.contactPhone ?? null,
+      contactEmail: vo.contactEmail ?? null,
+      contactPosition: vo.contactPosition ?? null,
+      contactRemark: vo.contactRemark ?? null,
+      address: vo.address ?? null,
+      otherAddress: vo.otherAddress ?? null,
+      countryRegion: vo.countryRegion ?? null,
+      wechat: vo.wechat ?? null,
+      qq: vo.qq ?? null,
+      creditCode: vo.creditCode ?? null,
+      fax: vo.fax ?? null,
+      payee: vo.payee ?? null,
+      payTypeId: vo.payTypeId ?? undefined,
+      discountRate: vo.discountRate ?? null,
+      bankName1: vo.bankName1 ?? null,
+      bankAccount1: vo.bankAccount1 ?? null,
+      bankName2: vo.bankName2 ?? null,
+      bankAccount2: vo.bankAccount2 ?? null,
+      alipayAccount: vo.alipayAccount ?? null,
+      taxNumber: vo.taxNumber ?? null,
+      invoiceTypeId: vo.invoiceTypeId ?? undefined,
+      invoiceTax: vo.invoiceTax ?? null,
+      taxRate: vo.taxRate ?? null,
+      isInvoice: vo.isInvoice ?? undefined,
+      vatRegNumber: vo.vatRegNumber ?? null,
+      trade: vo.trade ?? null,
+      payTaxType: vo.payTaxType ?? null,
+      handoverPoint: vo.handoverPoint ?? null,
+      produceEfficiency: vo.produceEfficiency ?? null,
+      scheduleCount: vo.scheduleCount ?? null,
+      apsIdx: vo.apsIdx ?? null,
+      isAutoAps: vo.isAutoAps ?? undefined,
+      sendRefuse: vo.sendRefuse ?? undefined,
+      returnRefuse: vo.returnRefuse ?? undefined,
+      isGroupSchedule: vo.isGroupSchedule ?? undefined,
+      isFactorySchedule: vo.isFactorySchedule ?? undefined,
+      dailyQty: vo.dailyQty ?? null,
+      produceUnit: vo.produceUnit ?? null,
+      cpm: vo.cpm ?? null,
+      outsourceType: vo.outsourceType ?? undefined,
+      isMaterial: vo.isMaterial ?? undefined,
+      certificationRequire: vo.certificationRequire ? [...vo.certificationRequire] : [],
+      qualityRequirement: vo.qualityRequirement ? [...vo.qualityRequirement] : [],
+      workLineQty: vo.workLineQty ?? null,
+      latheOperatorQty: vo.latheOperatorQty ?? null,
+      otherStaffQty: vo.otherStaffQty ?? null,
+      totalStaffQty: vo.totalStaffQty ?? null,
+      pcRoleIds: vo.pcRoleIds ? [...vo.pcRoleIds] : [],
+      imageFileId1: vo.imageFileId1 ?? null,
+      imageFileId2: vo.imageFileId2 ?? null,
+      imageFileId3: vo.imageFileId3 ?? null,
+      extendStr1: vo.extendStr1 ?? null,
+      extendStr2: vo.extendStr2 ?? null,
+      extendStr3: vo.extendStr3 ?? null,
+      remark: vo.remark ?? null,
+    };
+    draftContacts.value = (vo.otherContacts ?? []).map((item) => ({ ...item }));
+    imageFileList1.value = toPreviewFiles(vo.imageFile1);
+    imageFileList2.value = toPreviewFiles(vo.imageFile2);
+    imageFileList3.value = toPreviewFiles(vo.imageFile3);
+  }
+
+  async function loadReferenceOptions(
+    seq: number,
+    session: ReturnType<typeof captureSession>,
+    isCreateMode: boolean,
+    detailOnly: boolean
+  ) {
+    const tasks: Promise<void>[] = [];
+    if (!props.factoryTypes?.length && canView('typeIds') && userStore.hasPermission('partner:factoryType:query')) {
+      tasks.push(
+        categoryApi
+          .queryTypes()
+          .then((res) => {
+            if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+            localFactoryTypes.value = Array.isArray(res.data) ? res.data : [];
+          })
+          .catch((error) => {
+            if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+            errorReporter.captureError(error);
+          })
+      );
+    }
+    if (canView('categoryIds') && userStore.hasPermission('partner:factoryCategory:query')) {
+      tasks.push(
+        categoryApi
+          .queryTree('factory')
+          .then((res) => {
+            if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+            const catResource = getCategoryResourceCode('factory');
+            const canViewCatCode = userStore.canViewField(catResource, 'code');
+            const canViewCatName = userStore.canViewField(catResource, 'name');
+            const canViewCatParent = userStore.canViewField(catResource, 'parentId');
+            categoryTreeOptions.value = buildCategoryTree(
+              Array.isArray(res.data) ? res.data : [],
+              (row) => formatCategoryLabel(row, canViewCatCode, canViewCatName),
+              canViewCatParent
+            );
+          })
+          .catch((error) => {
+            if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+            errorReporter.captureError(error);
+          })
+      );
+    }
+    // 仅当表单处于可编辑 pcRoleIds 且具备角色管理操作权时才请求 /admin/role/list，避免只读或无权账号触发 403
+    const canRequestRoles =
+      !detailOnly &&
+      (isCreateMode ? userStore.hasPermission('partner:factory:create') : userStore.hasPermission('partner:factory:update')) &&
+      canView('pcRoleIds') &&
+      canEdit('pcRoleIds') &&
+      ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm));
+    if (canRequestRoles) {
+      tasks.push(
+        roleApi
+          .queryAll()
+          .then((res: { data?: Array<{ id: Id; roleName?: string; name?: string }> }) => {
+            if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+            const list = Array.isArray(res?.data) ? res.data : [];
+            roleOptions.value = list.map((item) => ({ value: item.id, label: item.roleName || item.name || item.id }));
+          })
+          .catch((error) => {
+            if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+            errorReporter.captureError(error);
+          })
+      );
+    } else {
+      roleOptions.value = [];
+    }
+    await Promise.all(tasks);
+  }
+
+  /** 打开新建加工厂面板，须自动带入左侧已选加工类型 */
+  async function showCreate(seedTypeId?: Id | null) {
+    const seq = ++openSeq;
+    const session = captureSession();
+    blocked.value = '';
+    loadFailed.value = false;
+    detailOnlyMode.value = false;
+    original.value = null;
+    activeTab.value = 'basic';
+    draft.value = buildCreateDefaults(seedTypeId);
+    draftContacts.value = [];
+    imageFileList1.value = [];
+    imageFileList2.value = [];
+    imageFileList3.value = [];
+    open.value = true;
+    await loadReferenceOptions(seq, session, true, false);
+    await nextTick();
+    panelRef.value?.resetChanges?.();
+  }
+
+  /** 打开已有加工厂详情/编辑面板，按 ID 重新读取受控完整详情 */
+  async function showDetail(id: Id, detailOnly = false) {
+    const seq = ++openSeq;
+    const session = captureSession();
+    blocked.value = '';
+    loadFailed.value = false;
+    detailOnlyMode.value = detailOnly;
+    activeTab.value = 'basic';
+    open.value = true;
+    loadingDetail.value = true;
+    try {
+      const [detailRes] = await Promise.all([
+        factoryApi.queryDetail(id),
+        loadReferenceOptions(seq, session, false, detailOnly),
+      ]);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+      hydrateFromDetail(detailRes.data);
+      await nextTick();
+      panelRef.value?.resetChanges?.();
+    } catch (error) {
+      if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      loadFailed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted && seq === openSeq) {
+        loadingDetail.value = false;
+      }
+    }
+  }
+
+  async function handleSave(): Promise<boolean> {
+    if (saving.value || formReadonly.value || loadFailed.value) return false;
+    saving.value = true;
+    const session = captureSession();
+    try {
+      await formRef.value?.validate();
+      // 防御性校验交接点不可手工新选历史值 1/3/5
+      const legacySet = new Set<number>(PARTNER_FACTORY_LEGACY_HANDOVER_POINTS);
+      const nextHandover = draft.value.handoverPoint;
+      if (nextHandover !== undefined && nextHandover !== null && legacySet.has(nextHandover)) {
+        if (!original.value || original.value.handoverPoint !== nextHandover) {
+          message.warning('手工仅允许选择裁片加工、外发加工、洗水或成衣外购');
+          return false;
+        }
+      }
+
+      if (!original.value) {
+        const payload = buildCreatePayload();
+        const res = await factoryApi.create(payload);
+        if (!mounted || !isCurrentSession(session)) return false;
+        const createdId = res.data;
+        message.success('加工厂已创建，现可继续维护收款账户与生产线');
+        emit('reloadList');
+        if (createdId && userStore.hasPermission('partner:factory:detail')) {
+          await showDetail(createdId, false);
+        } else {
+          close();
+        }
+        return true;
+      }
+
+      const { payload, hasChange } = buildUpdatePayload();
+      if (!hasChange) {
+        message.info('当前没有未保存的基本信息修改');
+        return true;
+      }
+      await factoryApi.update(payload);
+      if (!mounted || !isCurrentSession(session)) return false;
+      message.success('加工厂信息已保存');
+      emit('reloadList');
+      if (userStore.hasPermission('partner:factory:detail')) {
+        await showDetail(original.value.id, detailOnlyMode.value);
+      } else {
+        close();
+      }
+      return true;
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (error && typeof error === 'object' && 'errorFields' in error) {
+        return false;
+      }
+      errorReporter.captureError(error);
+      const { code, msg } = readSaveFailure(error);
+      if (!code || code === 30004) {
+        blocked.value = '请求结果未知，请刷新核对后再操作';
+      } else if (code === 30038 || code === 30002 || code === 30005) {
+        blocked.value = msg || '加工厂数据或权限已发生变化，请关闭窗口后刷新核对';
+      }
+      return false;
+    } finally {
+      if (mounted) {
+        saving.value = false;
+      }
+    }
+  }
+
+  async function handleChildReload() {
+    emit('reloadList');
+    if (original.value?.id && userStore.hasPermission('partner:factory:detail')) {
+      const seq = ++openSeq;
+      const session = captureSession();
+      try {
+        const res = await factoryApi.queryDetail(original.value.id);
+        if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+        // 仅同步最新两级版本，避免覆盖用户在基本信息页签中未保存的输入
+        if (original.value) {
+          original.value = {
+            ...original.value,
+            version: res.data.version,
+            extensionVersion: res.data.extensionVersion,
+          };
+        }
+      } catch {
+        // 静默忽略后台版本同步失败
+      }
+    }
+  }
+
+  async function requestClose(): Promise<boolean> {
+    if (!open.value) return true;
+    if (saving.value || loadingDetail.value) return false;
+    const accountOk = accountListRef.value ? await accountListRef.value.requestClose() : true;
+    if (!accountOk) return false;
+    const linesOk = linesRef.value ? await linesRef.value.requestClose() : true;
+    if (!linesOk) return false;
+    if (panelRef.value) {
+      return panelRef.value.requestClose();
+    }
+    close();
+    return true;
+  }
+
+  function close() {
+    openSeq += 1;
+    open.value = false;
+    blocked.value = '';
+    loadFailed.value = false;
+    original.value = null;
+    draft.value = {};
+    draftContacts.value = [];
+    imageFileList1.value = [];
+    imageFileList2.value = [];
+    imageFileList3.value = [];
+  }
+
+  onBeforeUnmount(() => {
+    mounted = false;
+    openSeq += 1;
+  });
+
+  defineExpose({
+    open,
+    saving,
+    draft,
+    showCreate,
+    showDetail,
+    handleSave,
+    requestClose,
+    close,
+  });
+</script>
+
+<style scoped lang="less">
+  .factory-form {
+    background: #f5f7fa;
+    padding: 12px;
+    border-radius: 6px;
+  }
+
+  .form-section-card {
+    background: #ffffff;
+    border-radius: 6px;
+    padding: 16px 16px 4px;
+    margin-bottom: 12px;
+    border: 1px solid #f0f0f0;
+  }
+
+  .form-section-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(0, 0, 0, 0.88);
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #f0f0f0;
+  }
+
+  .field-readonly-tip {
+    margin: 4px 0 0;
+    color: #ff4d4f;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .contacts-block {
+    margin-top: 8px;
+    margin-bottom: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed #e8e8e8;
+  }
+
+  .contacts-block__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+
+  .contacts-block__title {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(0, 0, 0, 0.75);
+  }
+
+  .contacts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .contacts-row {
+    display: grid;
+    grid-template-columns: 76px repeat(5, minmax(0, 1fr)) auto;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .contacts-row__slot {
+    font-size: 12px;
+    color: rgba(0, 0, 0, 0.65);
+  }
+
+  .factory-form-footer {
+    display: flex;
+    justify-content: flex-start;
+  }
+</style>

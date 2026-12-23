@@ -1,0 +1,62 @@
+/*
+ * 往来单位收款账户管理端接口，按固定工厂/供应商路由分发，严禁由请求体指定身份
+ *
+ * @author lzl
+ * @since 2026-12-23
+ */
+import { deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
+import type { Id } from '/@/types/id';
+import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { PartnerArchiveType } from '/@/api/business/partner/archive/archive-model';
+import type {
+  PartnerAccountAddDTO,
+  PartnerAccountDeleteDTO,
+  PartnerAccountStatusDTO,
+  PartnerAccountUpdateDTO,
+  PartnerAccountVO,
+} from './account-model';
+
+/** 往来单位收款账户接口 */
+export const accountApi = {
+  /** 按固定身份与档案主键查询本档全部有效收款账户 */
+  queryList: (type: PartnerArchiveType, archiveId: Id): Promise<ResponseModel<PartnerAccountVO[]>> => {
+    if (type === 'factory') {
+      return getRequest(`/admin/partner/factory/${archiveId}/accounts`) as unknown as Promise<ResponseModel<PartnerAccountVO[]>>;
+    }
+    return getRequest(`/admin/partner/supplier/${archiveId}/accounts`) as unknown as Promise<ResponseModel<PartnerAccountVO[]>>;
+  },
+
+  /** 按固定身份新增收款账户 */
+  create: (type: PartnerArchiveType, data: PartnerAccountAddDTO): Promise<ResponseModel<void>> => {
+    if (type === 'factory') {
+      return postRequest('/admin/partner/factory/accounts', data) as unknown as Promise<ResponseModel<void>>;
+    }
+    return postRequest('/admin/partner/supplier/accounts', data) as unknown as Promise<ResponseModel<void>>;
+  },
+
+  /** 按固定身份批量保存（更新或混合新增）收款账户 */
+  update: (type: PartnerArchiveType, data: PartnerAccountUpdateDTO): Promise<ResponseModel<void>> => {
+    if (type === 'factory') {
+      return putRequest('/admin/partner/factory/accounts', data) as unknown as Promise<ResponseModel<void>>;
+    }
+    return putRequest('/admin/partner/supplier/accounts', data) as unknown as Promise<ResponseModel<void>>;
+  },
+
+  /** 按固定身份批量逻辑删除收款账户 */
+  delete: (type: PartnerArchiveType, data: PartnerAccountDeleteDTO): Promise<ResponseModel<void>> => {
+    if (type === 'factory') {
+      return deleteRequest('/admin/partner/factory/accounts', data) as unknown as Promise<ResponseModel<void>>;
+    }
+    return deleteRequest('/admin/partner/supplier/accounts', data) as unknown as Promise<ResponseModel<void>>;
+  },
+
+  /** 按固定身份批量切换收款账户启停状态 */
+  changeStatus: (type: PartnerArchiveType, data: PartnerAccountStatusDTO): Promise<ResponseModel<void>> => {
+    if (type === 'factory') {
+      return putRequest('/admin/partner/factory/accounts/status', data) as unknown as Promise<ResponseModel<void>>;
+    }
+    return putRequest('/admin/partner/supplier/accounts/status', data) as unknown as Promise<ResponseModel<void>>;
+  },
+};
+
+export const partnerAccountApi = accountApi;

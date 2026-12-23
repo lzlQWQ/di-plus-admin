@@ -7,6 +7,7 @@ export const FILE_FOLDER_TYPE_ENUM: EnumDefinition<number> = {
   COMMON: { value: 1, desc: '通用' },
   HELP_DOC: { value: 3, desc: '帮助中心' },
   FEEDBACK: { value: 4, desc: '意见反馈' },
+  PARTNER_ARCHIVE: { value: 13, desc: '往来单位档案' },
 };
 
 export default { FILE_FOLDER_TYPE_ENUM };

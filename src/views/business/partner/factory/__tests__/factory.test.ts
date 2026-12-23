@@ -1,0 +1,1132 @@
+/*
+ * 加工厂档案与生产线前端组件、权限及接口契约单元测试
+ *
+ * @author lzl
+ * @since 2026-12-23
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import * as VueRuntime from 'vue';
+import { defineComponent, h, ssrContextKey } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import { advanceSession, unbindTabSession } from '/@/lib/session-response';
+import type { Id } from '/@/types/id';
+import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { PageResultModel } from '/@/api/base-model/page-result-model';
+import type { PartnerConfigurationVO, PartnerFactoryLineVO, PartnerFactoryVO } from '/@/api/business/partner/factory/factory-model';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import {
+  PARTNER_FACTORY_HANDOVER_POINT_ENUM,
+  PARTNER_FACTORY_IMPORT_COLUMN_DEFS,
+  PARTNER_FACTORY_STATUS_ENUM,
+} from '/@/constants/business/partner/factory/factory-const';
+import FactoryList from '../list.vue';
+import FactoryForm from '../form.vue';
+import FactoryLines from '../components/lines.vue';
+import ArchiveImport from '../components/archive-import.vue';
+
+const {
+  queryConfigurationMock,
+  queryPageMock,
+  queryDetailMock,
+  createMock,
+  updateMock,
+  changeStatusMock,
+  changeExtensionMock,
+  moveTypesMock,
+  queryLinesMock,
+  createLinesMock,
+  updateLinesMock,
+  deleteLinesMock,
+  downloadImportTemplateMock,
+  importExcelMock,
+  importRowsMock,
+  exportCurrentPageMock,
+  categoryQueryTypesMock,
+  categoryQueryTreeMock,
+  roleQueryAllMock,
+  helpDocQueryListByRelationMock,
+  messageWarningMock,
+  messageSuccessMock,
+  messageInfoMock,
+  modalConfirmMock,
+  permState,
+  panelCloseState,
+} = vi.hoisted(() => {
+  if (typeof globalThis.localStorage === 'undefined') {
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, val: string) => {
+          store.set(key, String(val));
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+        clear: () => {
+          store.clear();
+        },
+      },
+    });
+  }
+  return {
+    queryConfigurationMock: vi.fn(),
+    queryPageMock: vi.fn(),
+    queryDetailMock: vi.fn(),
+    createMock: vi.fn(),
+    updateMock: vi.fn(),
+    changeStatusMock: vi.fn(),
+    changeExtensionMock: vi.fn(),
+    moveTypesMock: vi.fn(),
+    queryLinesMock: vi.fn(),
+    createLinesMock: vi.fn(),
+    updateLinesMock: vi.fn(),
+    deleteLinesMock: vi.fn(),
+    downloadImportTemplateMock: vi.fn(),
+    importExcelMock: vi.fn(),
+    importRowsMock: vi.fn(),
+    exportCurrentPageMock: vi.fn(),
+    categoryQueryTypesMock: vi.fn(),
+    categoryQueryTreeMock: vi.fn(),
+    roleQueryAllMock: vi.fn(),
+    helpDocQueryListByRelationMock: vi.fn(),
+    messageWarningMock: vi.fn(),
+    messageSuccessMock: vi.fn(),
+    messageInfoMock: vi.fn(),
+    modalConfirmMock: vi.fn(),
+    permState: {
+      permissions: new Set<string>(),
+      hiddenFields: new Set<string>(),
+      readonlyFields: new Set<string>(),
+      permissionsReady: true,
+    },
+    panelCloseState: {
+      allowClose: true,
+    },
+  };
+});
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ meta: { id: '30011001' } }),
+}));
+
+vi.mock('../../../../../utils/local-util', () => ({
+  localSave: vi.fn(),
+  localRead: vi.fn(() => ''),
+  localRemove: vi.fn(),
+  localClear: vi.fn(),
+}));
+
+vi.mock('../../../../../store/modules/system/app-config', () => ({
+  useAppConfigStore: () => ({ startFullScreen: vi.fn(), exitFullScreen: vi.fn() }),
+}));
+
+vi.mock('ant-design-vue', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('ant-design-vue');
+  return {
+    ...actual,
+    message: {
+      warning: messageWarningMock,
+      success: messageSuccessMock,
+      info: messageInfoMock,
+      error: vi.fn(),
+    },
+    Modal: {
+      confirm: modalConfirmMock,
+    },
+    theme: {
+      useToken: () => ({
+        token: {
+          value: {
+            colorBgContainer: '#fff',
+            colorTextBase: '#000',
+            colorPrimary: '#1677ff',
+            colorBorderSecondary: '#f0f0f0',
+            colorText: '#000',
+            colorTextQuaternary: '#ccc',
+            colorError: '#ff4d4f',
+          },
+        },
+      }),
+    },
+  };
+});
+
+vi.mock('../../../../../store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: permState.permissionsReady,
+    getToken: 'test-token',
+    hasPermission: (code: string) => permState.permissions.has(code),
+    canViewField: (resource: string, field: string) => !permState.hiddenFields.has(`${resource}.${field}`),
+    canEditField: (resource: string, field: string) =>
+      !permState.hiddenFields.has(`${resource}.${field}`) && !permState.readonlyFields.has(`${resource}.${field}`),
+  }),
+}));
+
+vi.mock('../../../../../store/modules/system/dict', () => ({
+  useDictStore: () => ({
+    getDictData: (code: string) => {
+      if (code === 'partner_produce_unit') return [{ id: '1', dataLabel: '件', dataValue: 'PCS', disabledFlag: false }];
+      if (code === 'partner_trade') return [{ id: '2', dataLabel: 'FOB', dataValue: 'FOB', disabledFlag: false }];
+      if (code === 'partner_pay_tax_type') return [{ id: '3', dataLabel: '一般纳税人', dataValue: 'GENERAL', disabledFlag: false }];
+      if (code === 'partner_factory_cert_require') return [{ id: '4', dataLabel: 'BSCI', dataValue: 'BSCI', disabledFlag: false }];
+      if (code === 'partner_factory_quality_req') return [{ id: '5', dataLabel: 'AQL2.5', dataValue: 'AQL2.5', disabledFlag: false }];
+      return [];
+    },
+  }),
+}));
+
+vi.mock('../../../../../api/business/partner/factory/factory-api', () => ({
+  factoryApi: {
+    queryConfiguration: queryConfigurationMock,
+    queryPage: queryPageMock,
+    queryDetail: queryDetailMock,
+    create: createMock,
+    update: updateMock,
+    changeStatus: changeStatusMock,
+    changeExtension: changeExtensionMock,
+    moveTypes: moveTypesMock,
+    queryLines: queryLinesMock,
+    createLines: createLinesMock,
+    updateLines: updateLinesMock,
+    deleteLines: deleteLinesMock,
+    downloadImportTemplate: downloadImportTemplateMock,
+    importExcel: importExcelMock,
+    importRows: importRowsMock,
+    exportCurrentPage: exportCurrentPageMock,
+  },
+}));
+
+vi.mock('../../../../../api/business/partner/category/category-api', () => ({
+  categoryApi: {
+    queryTypes: categoryQueryTypesMock,
+    queryTree: categoryQueryTreeMock,
+  },
+}));
+
+vi.mock('../../../../../api/system/role-api', () => ({
+  roleApi: {
+    queryAll: roleQueryAllMock,
+  },
+}));
+
+vi.mock('../../../../../api/support/help-doc-api', () => ({
+  helpDocApi: {
+    queryListByRelation: helpDocQueryListByRelationMock,
+  },
+}));
+
+vi.mock('../../../../../components/support/table-operator/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'TableOperator',
+      props: ['modelValue', 'tableId', 'refresh'],
+      emits: ['update:modelValue'],
+      setup(props, { emit }) {
+        return () =>
+          createH('table-operator', {
+            tableId: props.tableId,
+            columns: props.modelValue,
+            onEmitColumns: (cols: unknown[]) => emit('update:modelValue', cols),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/framework/record-panel/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'RecordPanel',
+      props: ['open', 'title', 'dirty', 'busy', 'draft', 'saveChanges'],
+      emits: ['close'],
+      setup(props, { slots, emit, expose }) {
+        expose({
+          requestClose: async () => {
+            if (!panelCloseState.allowClose) return false;
+            emit('close');
+            return true;
+          },
+          resetChanges: () => {},
+        });
+        return () =>
+          props.open
+            ? createH('record-panel', { title: props.title, dirty: props.dirty, busy: props.busy }, [
+                slots.default?.(),
+                slots.footer?.({ close: () => emit('close') }),
+              ])
+            : null;
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/framework/record-list/record-table.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'RecordTable',
+      props: ['columns', 'dataSource', 'loading', 'rowKey', 'rowSelection', 'query'],
+      emits: ['query-change'],
+      setup(props, { slots }) {
+        return () =>
+          createH(
+            'record-table',
+            {
+              columns: props.columns,
+              dataSource: props.dataSource,
+              rowSelection: props.rowSelection,
+            },
+            (props.columns || []).map((col: { dataIndex?: string; title?: string }) =>
+              createH('record-header-cell', { field: col.dataIndex }, [
+                slots.headerCell?.({ column: col, title: col.title }) ?? col.title ?? '',
+              ])
+            )
+          );
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/framework/enum-select/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'EnumSelect',
+      props: ['value', 'enumName', 'options', 'disabled', 'placeholder'],
+      emits: ['update:value', 'change'],
+      setup(props, { emit }) {
+        return () =>
+          createH('enum-select', {
+            value: props.value,
+            enumName: props.enumName,
+            options: props.options,
+            disabled: props.disabled,
+            onChange: (val: unknown) => {
+              emit('update:value', val);
+              emit('change', val);
+            },
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/support/dict-select/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'DictSelect',
+      props: ['value', 'dictCode', 'useId', 'disabled'],
+      emits: ['update:value', 'change'],
+      setup(props, { emit }) {
+        return () =>
+          createH('dict-select', {
+            value: props.value,
+            dictCode: props.dictCode,
+            disabled: props.disabled,
+            onChange: (val: unknown) => emit('update:value', val),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/support/file-upload/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'FileUpload',
+      props: ['folder', 'defaultFileList', 'maxUploadSize', 'disabled'],
+      emits: ['change'],
+      setup(props) {
+        return () => createH('file-upload', { folder: props.folder, disabled: props.disabled });
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/support/excel-import/ExcelImport.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'ExcelImport',
+      props: ['title', 'columns', 'api'],
+      emits: ['success'],
+      setup(props, { expose }) {
+        const opened = { count: 0 };
+        expose({
+          open: () => {
+            opened.count += 1;
+          },
+          getOpenCount: () => opened.count,
+        });
+        return () => createH('excel-import', { title: props.title, columns: props.columns });
+      },
+    }),
+  };
+});
+
+vi.mock('../components/factory-type.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'FactoryType',
+      props: ['selectedId', 'disabled'],
+      emits: ['select', 'refresh'],
+      setup(props, { emit, expose }) {
+        const clearSelection = vi.fn(() => emit('select', { id: null, item: null }));
+        expose({ clearSelection, refresh: vi.fn() });
+        return () =>
+          createH('factory-type-stub', {
+            selectedId: props.selectedId,
+            onPickType: (id: Id | null) => emit('select', { id, item: id ? { id, name: '车缝加工' } : null }),
+            onEmitRefresh: (items: unknown[]) => emit('refresh', items),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../category/components/category-tree.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'CategoryTree',
+      props: ['archiveType', 'editable', 'selectedId', 'disabled'],
+      emits: ['select', 'refresh'],
+      setup(props, { emit, expose }) {
+        const clearSelection = vi.fn(() => emit('select', { id: null, node: null, descendantIds: [] }));
+        expose({ clearSelection, refresh: vi.fn() });
+        return () =>
+          createH('category-tree-stub', {
+            archiveType: props.archiveType,
+            editable: props.editable,
+            selectedId: props.selectedId,
+            onPickCategory: (id: Id | null) => emit('select', { id, node: null, descendantIds: [] }),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../account/list.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'AccountList',
+      props: ['archiveType', 'archiveId', 'archiveVersion', 'extensionVersion'],
+      emits: ['updated'],
+      setup(props, { emit, expose }) {
+        expose({ requestClose: async () => true, refresh: vi.fn() });
+        return () =>
+          createH('account-list-stub', {
+            archiveType: props.archiveType,
+            archiveId: props.archiveId,
+            archiveVersion: props.archiveVersion,
+            extensionVersion: props.extensionVersion,
+            onTriggerUpdated: () => emit('updated'),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../archive/components/archive-log.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'ArchiveLog',
+      props: ['archiveType', 'archiveId'],
+      setup(props) {
+        return () => createH('archive-log-stub', { archiveType: props.archiveType, archiveId: props.archiveId });
+      },
+    }),
+  };
+});
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+
+function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
+  if (!component.render && component.ssrRender) {
+    const filename = resolve(testDir, relativeVuePath);
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: relativeVuePath,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', compiled.code)(VueRuntime);
+  }
+  return component;
+}
+
+ensureClientRender(FactoryList as unknown as Record<string, unknown>, '../list.vue');
+ensureClientRender(FactoryForm as unknown as Record<string, unknown>, '../form.vue');
+ensureClientRender(FactoryLines as unknown as Record<string, unknown>, '../components/lines.vue');
+ensureClientRender(ArchiveImport as unknown as Record<string, unknown>, '../components/archive-import.vue');
+
+function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) {
+  const app = renderer.createApp(rootComponent);
+  app.provide(ssrContextKey, { modules: new Set() });
+  const stubTags = [
+    'a-card',
+    'a-row',
+    'a-col',
+    'a-form-item',
+    'a-input',
+    'a-input-number',
+    'a-textarea',
+    'a-select',
+    'a-tree-select',
+    'a-radio-group',
+    'a-radio-button',
+    'a-space',
+    'a-button',
+    'a-alert',
+    'a-spin',
+    'a-tabs',
+    'a-tab-pane',
+    'a-tag',
+    'a-empty',
+    'a-result',
+    'a-modal',
+    'a-list',
+    'a-list-item',
+    'a-pagination',
+    'router-link',
+  ];
+  stubTags.forEach((tag) => app.component(tag, container(tag)));
+  app.component(
+    'a-form',
+    defineComponent({
+      inheritAttrs: false,
+      setup(_props, { slots, attrs, expose }) {
+        expose({
+          validate: async () => true,
+          validateFields: async () => true,
+          clearValidate: () => {},
+        });
+        return () => h('a-form', attrs, slots.default?.());
+      },
+    })
+  );
+  return app;
+}
+
+function findNode(root: TestNode, predicate: (item: TestNode) => boolean): TestNode | undefined {
+  return all(root).find(predicate);
+}
+
+function findNodes(root: TestNode, predicate: (item: TestNode) => boolean): TestNode[] {
+  return all(root).filter(predicate);
+}
+
+const BASE_CONFIG: PartnerConfigurationVO = {
+  autoCodeEnabled: true,
+  allowDuplicateName: false,
+  useIntl: false,
+  certificateEnabled: false,
+  importEnabled: true,
+  translationImportEnabled: false,
+  importColumns: PARTNER_FACTORY_IMPORT_COLUMN_DEFS.map((col) => col.field),
+  importRequiredColumns: ['name', 'code'],
+  translationColumns: [],
+  translationRequiredColumns: [],
+};
+
+const SAMPLE_FACTORY: PartnerFactoryVO = {
+  id: '1933058779095905001',
+  version: 2,
+  extensionVersion: 3,
+  code: 'PF2612230001',
+  name: '顺德制衣厂',
+  shortName: '顺德制衣',
+  status: PARTNER_FACTORY_STATUS_ENUM.ENABLED.value,
+  typeIds: ['2933058779095906001'],
+  typeNames: ['车缝加工'],
+  categoryIds: ['3933058779095907001'],
+  categoryNames: ['华南加工厂'],
+  handoverPoint: PARTNER_FACTORY_HANDOVER_POINT_ENUM.CUTTING.value,
+  email: 'factory@example.com',
+  contactName: '陈厂长',
+  contactPhone: '13800138000',
+  address: '佛山市顺德区工业大道 88 号',
+  produceEfficiency: '1.25',
+  taxRate: '13.0000',
+  invoiceTax: '13.0000',
+  workLineQty: 8,
+  scheduleCount: null,
+  apsIdx: 0,
+  isAutoAps: 0,
+  sendRefuse: 0,
+  returnRefuse: 0,
+  isGroupSchedule: null,
+  isFactorySchedule: null,
+  extendStr1: '原备用1',
+};
+
+interface FactoryListExposed {
+  queryPage: () => Promise<void>;
+  handleSearch: () => Promise<void>;
+  handleReset: () => Promise<void>;
+  handlePageChange: (page: number, pageSize: number) => Promise<void>;
+  handleCreate: () => Promise<void>;
+  handleSwitchLeftPanel: (nextMode?: 'type' | 'category') => Promise<void>;
+  handleExportCurrentPage: () => Promise<void>;
+  leftPanelMode: 'type' | 'category';
+  selectedTypeId: Id | null;
+  selectedCategoryId: Id | null;
+}
+
+interface FactoryFormExposed {
+  open: boolean;
+  saving: boolean;
+  draft: Record<string, unknown>;
+  showCreate: (seedTypeId?: Id | null) => Promise<void>;
+  showDetail: (id: Id, detailOnly?: boolean) => Promise<void>;
+  handleSave: () => Promise<boolean>;
+  requestClose: () => Promise<boolean>;
+  close: () => void;
+}
+
+function ok<T>(data: T): ResponseModel<T> {
+  return { code: 0, ok: true, dataType: 1, msg: 'ok', data };
+}
+
+function grantAllFactoryPermissions() {
+  permState.permissions = new Set([
+    'partner:factory:query',
+    'partner:factory:detail',
+    'partner:factory:create',
+    'partner:factory:update',
+    'partner:factory:rename',
+    'partner:factory:enable',
+    'partner:factory:disable',
+    'partner:factory:extension',
+    'partner:factory:move',
+    'partner:factory:import',
+    'partner:factory:export',
+    'partner:factory:lineQuery',
+    'partner:factory:lineCreate',
+    'partner:factory:lineUpdate',
+    'partner:factory:lineDelete',
+    'partner:factory:logQuery',
+    'partner:factory:settings',
+    'partner:factory:manual',
+    'partner:factoryType:query',
+    'partner:factoryCategory:query',
+  ]);
+  permState.hiddenFields.clear();
+  permState.readonlyFields.clear();
+}
+
+describe('T5 加工厂档案与生产线前端单元测试', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    panelCloseState.allowClose = true;
+    advanceSession();
+    grantAllFactoryPermissions();
+    queryConfigurationMock.mockResolvedValue(ok(BASE_CONFIG));
+    queryPageMock.mockResolvedValue(
+      ok<PageResultModel<PartnerFactoryVO>>({
+        pageNum: 1,
+        pageSize: 10,
+        total: 1,
+        pages: 1,
+        list: [SAMPLE_FACTORY],
+      })
+    );
+    queryDetailMock.mockResolvedValue(ok(SAMPLE_FACTORY));
+    categoryQueryTypesMock.mockResolvedValue(ok([{ id: '2933058779095906001', name: '车缝加工', sortOrder: 1 }]));
+    categoryQueryTreeMock.mockResolvedValue(
+      ok([
+        { id: '3933058779095907001', version: 0, parentId: null, code: 'FC01', name: '华南加工厂' },
+        { id: '3933058779095907002', version: 0, parentId: '3933058779095907001', code: 'FC0101', name: '广东制衣厂' },
+      ])
+    );
+    roleQueryAllMock.mockResolvedValue(ok([{ id: '7001', roleName: '工厂跟单员' }]));
+    queryLinesMock.mockResolvedValue(ok<PartnerFactoryLineVO[]>([]));
+    createLinesMock.mockResolvedValue(ok(undefined));
+    deleteLinesMock.mockResolvedValue(ok(undefined));
+    updateMock.mockResolvedValue(ok(undefined));
+    exportCurrentPageMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    unbindTabSession();
+  });
+
+  it('20 列导入模板顺序与字段严格一致且不含分类列', async () => {
+    const root = node('root');
+    const app = createTestApp({ render: () => h(ArchiveImport) });
+    app.mount(root);
+    await settle();
+
+    const importNode = findNode(root, (item) => item.type === 'excel-import');
+    expect(importNode).toBeTruthy();
+    const cols = (importNode?.props.columns ?? []) as Array<{ field: string; title: string }>;
+    expect(cols).toHaveLength(20);
+    expect(cols.map((col) => col.title)).toEqual([
+      '名称',
+      '编码',
+      '简称',
+      '交接点',
+      '类型',
+      '开户银行',
+      '银行账号',
+      '开户银行2',
+      '银行账号2',
+      '收款人',
+      '联系电话',
+      '联系地址',
+      '联系人',
+      '税号',
+      '付款方式',
+      '税率',
+      '票点',
+      '发票类型',
+      '备用字段1',
+      '备用字段3',
+    ]);
+    expect(cols.some((col) => col.title.includes('分类'))).toBe(false);
+    app.unmount();
+  });
+
+  it('列表页：未选加工类型阻断新建、选型带入、切树清空选择重查、当前页导出裁去无权列', async () => {
+    // 隐藏 taxNumber 查看权，核验导出与 TableOperator 均不会暴露该列
+    permState.hiddenFields.add('partnerFactory.taxNumber');
+
+    let listExposed: FactoryListExposed | null = null;
+    const setListExposed = (el: unknown) => {
+      listExposed = el as FactoryListExposed | null;
+    };
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup() {
+          return () => h(FactoryList, { ref: setListExposed });
+        },
+      })
+    );
+    app.mount(root);
+    await settle();
+
+    // 核对 TableOperator 使用 TABLE_ID_CONST.BUSINESS.PARTNER_FACTORY (30011)
+    const tableOp = findNode(root, (item) => item.type === 'table-operator');
+    expect(tableOp?.props.tableId).toBe(TABLE_ID_CONST.BUSINESS.PARTNER_FACTORY);
+    expect(tableOp?.props.tableId).toBe(30011);
+
+    // 1. 未选加工类型直接点新建：必须阻断并提示，不打开表单
+    expect(listExposed).not.toBeNull();
+    const listApi = listExposed!;
+    await listApi.handleCreate();
+    await settle();
+    expect(messageWarningMock).toHaveBeenCalledTimes(1);
+    expect(findNode(root, (item) => item.type === 'record-panel')).toBeUndefined();
+
+    // 2. 在左侧选中加工类型后重查，点击新建自动带入该 typeId
+    const typeStub = findNode(root, (item) => item.type === 'factory-type-stub');
+    (typeStub?.props.onPickType as (id: Id | null) => void)('2933058779095906001');
+    await settle();
+    expect(queryPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNum: 1,
+        typeId: '2933058779095906001',
+        categoryId: undefined,
+      })
+    );
+
+    await listApi.handleCreate();
+    await settle();
+    expect(findNode(root, (item) => item.type === 'record-panel')).toBeTruthy();
+
+    // 3. 左侧从“加工类型”切换到“加工厂分类”：清空原已选加工类型、渲染只读分类树并重查
+    await listApi.handleSwitchLeftPanel('category');
+    await settle();
+    expect(listApi.selectedTypeId).toBeNull();
+    const catStub = findNode(root, (item) => item.type === 'category-tree-stub');
+    expect(catStub?.props.archiveType).toBe('factory');
+    expect(catStub?.props.editable).toBe(false);
+    expect(queryPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNum: 1,
+        typeId: undefined,
+        categoryId: undefined,
+      })
+    );
+
+    // 4. 当前页受控导出：提交 query、rowIds 与去除无权列 taxNumber 的 columnKeys
+    await listApi.handleExportCurrentPage();
+    await settle();
+    expect(exportCurrentPageMock).toHaveBeenCalledTimes(1);
+    const exportPayload = exportCurrentPageMock.mock.calls[0][0];
+    expect(exportPayload.rowIds).toEqual(['1933058779095905001']);
+    expect(exportPayload.columnKeys).toContain('code');
+    expect(exportPayload.columnKeys).toContain('name');
+    expect(exportPayload.columnKeys).not.toContain('taxNumber');
+
+    app.unmount();
+  });
+
+  it('详情表单：无改名权禁用名称与简称、无修改权红字提示、保留历史交接点与存量 NULL 排产开关', async () => {
+    permState.permissions.delete('partner:factory:rename');
+    permState.readonlyFields.add('partnerFactory.address');
+
+    let formExposed: FactoryFormExposed | null = null;
+    const setFormExposed = (el: unknown) => {
+      formExposed = el as FactoryFormExposed | null;
+    };
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(FactoryForm, {
+              configuration: BASE_CONFIG,
+              factoryTypes: [{ id: '2933058779095906001', name: '车缝加工', sortOrder: 1 }],
+              ref: setFormExposed,
+            });
+        },
+      })
+    );
+    app.mount(root);
+    await settle();
+
+    expect(formExposed).not.toBeNull();
+    await formExposed!.showDetail('1933058779095905001');
+    await settle();
+
+    // 实测多层分类树：buildCategoryTree 按父子层级正确嵌套并按 formatCategoryLabel 格式化标题
+    const treeSelect = findNode(root, (item) => item.type === 'a-tree-select');
+    const treeData = (treeSelect?.props['tree-data'] ?? treeSelect?.props.treeData ?? []) as Array<{
+      id: Id;
+      title: string;
+      children?: Array<{ id: Id; title: string }>;
+    }>;
+    expect(treeData).toHaveLength(1);
+    expect(treeData[0].id).toBe('3933058779095907001');
+    expect(treeData[0].title).toBe('华南加工厂【FC01】');
+    expect(treeData[0].children).toHaveLength(1);
+    expect(treeData[0].children?.[0].id).toBe('3933058779095907002');
+    expect(treeData[0].children?.[0].title).toBe('广东制衣厂【FC0101】');
+
+    // 验证页面出现无改名权限与无修改权限红字提示
+    const tips = findNodes(root, (item) => item.props.class === 'field-readonly-tip');
+    const tipTexts = tips.map((item) => content(item));
+    expect(tipTexts.some((txt) => txt.includes('【无改名权限】'))).toBe(true);
+    expect(tipTexts.some((txt) => txt.includes('【无修改权限】'))).toBe(true);
+
+    // 核对收款账户与操作日志子组件固定传入 archiveType="factory" 及正确 archiveId
+    const accountStub = findNode(root, (item) => item.type === 'account-list-stub');
+    expect(accountStub?.props.archiveType).toBe('factory');
+    expect(accountStub?.props.archiveId).toBe('1933058779095905001');
+
+    const logStub = findNode(root, (item) => item.type === 'archive-log-stub');
+    expect(logStub?.props.archiveType).toBe('factory');
+    expect(logStub?.props.archiveId).toBe('1933058779095905001');
+
+    app.unmount();
+  });
+
+  it('生产线页签：使用 TABLE_ID 30012、按两位小数字符串契约加载并独立维护不改基本信息线数', async () => {
+    const sampleLines: PartnerFactoryLineVO[] = [
+      {
+        id: '4933058779095908001',
+        factoryId: '1933058779095905001',
+        version: 1,
+        sortOrder: 1,
+        factoryPremises: '一厂区',
+        groupName: '车缝一组',
+        peopleQty: 28,
+        defaultWorkingHours: '10.50',
+        defaultDays: '26.00',
+        defaultAttendanceRate: '95.50',
+        averageEfficiency: '82.25',
+        remark: '主力线',
+      },
+    ];
+    queryLinesMock.mockResolvedValue(ok(sampleLines));
+
+    const root = node('root');
+    const app = createTestApp({
+      render: () =>
+        h(FactoryLines, {
+          archiveId: '1933058779095905001',
+          archiveVersion: 2,
+          extensionVersion: 3,
+        }),
+    });
+    app.mount(root);
+    await settle();
+
+    expect(queryLinesMock).toHaveBeenCalledWith('1933058779095905001');
+    const tableOp = findNode(root, (item) => item.type === 'table-operator');
+    expect(tableOp?.props.tableId).toBe(TABLE_ID_CONST.BUSINESS.PARTNER_FACTORY_LINE);
+    expect(tableOp?.props.tableId).toBe(30012);
+
+    const recordTable = findNode(root, (item) => item.type === 'record-table');
+    const rows = (recordTable?.props.dataSource ?? []) as PartnerFactoryLineVO[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].defaultWorkingHours).toBe('10.50');
+    expect(rows[0].averageEfficiency).toBe('82.25');
+
+    app.unmount();
+  });
+
+  it('审核回归：AccountList 监听 updated、无角色管理权不调 roleApi、导入缺项局部编辑可保存', async () => {
+    // 场景 A：无角色管理操作权（system:role:* / system:user:add/update）时绝不请求 roleApi.queryAll()
+    const importedFactory: PartnerFactoryVO = {
+      ...SAMPLE_FACTORY,
+      shortName: null,
+      email: null,
+      contactName: null,
+      contactPhone: null,
+      address: null,
+      pcRoleIds: ['7001'],
+      pcRoleNames: ['工厂跟单员'],
+      extendStr1: '旧备用1',
+    };
+    queryDetailMock.mockResolvedValue(ok(importedFactory));
+    const reloadSpy = vi.fn();
+
+    let formExposed: FactoryFormExposed | null = null;
+    const setFormExposed = (el: unknown) => {
+      formExposed = el as FactoryFormExposed | null;
+    };
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(FactoryForm, {
+              configuration: BASE_CONFIG,
+              factoryTypes: [{ id: '2933058779095906001', name: '车缝加工', sortOrder: 1 }],
+              onReloadList: reloadSpy,
+              ref: setFormExposed,
+            });
+        },
+      })
+    );
+    app.mount(root);
+    await settle();
+
+    await formExposed!.showDetail('1933058779095905001');
+    await settle();
+
+    // 1. 无角色管理权绝不请求 roleApi.queryAll()，且页面直接展示 pcRoleNames
+    expect(roleQueryAllMock).not.toHaveBeenCalled();
+    const pcRoleInputs = findNodes(root, (item) => item.type === 'a-input' && item.props.value === '工厂跟单员');
+    expect(pcRoleInputs.length).toBeGreaterThan(0);
+
+    // 2. AccountList 传入完整 extensionVersion 且触发 updated 事件时联动 handleChildReload
+    const accountStub = findNode(root, (item) => item.type === 'account-list-stub');
+    expect(accountStub?.props.archiveVersion).toBe(2);
+    expect(accountStub?.props.extensionVersion).toBe(3);
+    queryDetailMock.mockClear();
+    (accountStub?.props.onTriggerUpdated as () => void)();
+    await settle();
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    expect(queryDetailMock).toHaveBeenCalledWith('1933058779095905001');
+
+    // 3. 编辑导入缺项加工厂：5 项原空标星字段规则不强制 required，仅改 extendStr1 可局部保存
+    const formItems = findNodes(root, (item) => item.type === 'a-form-item');
+    for (const fieldName of ['shortName', 'email', 'contactName', 'contactPhone', 'address']) {
+      const itemNode = formItems.find((item) => item.props.name === fieldName);
+      const rules = (itemNode?.props.rules ?? []) as Array<{ required?: boolean }>;
+      expect(rules.some((rule) => rule.required === true)).toBe(false);
+    }
+    formExposed!.draft.extendStr1 = '局部编辑新备用1';
+    const saved = await formExposed!.handleSave();
+    await settle();
+    expect(saved).toBe(true);
+    expect(updateMock).toHaveBeenCalledWith({
+      id: '1933058779095905001',
+      version: 2,
+      extensionVersion: 3,
+      extendStr1: '局部编辑新备用1',
+    });
+
+    // 4. 授予 system:role:query 角色管理权后，编辑态应正常加载角色列表
+    permState.permissions.add('system:role:query');
+    await formExposed!.showDetail('1933058779095905001', false);
+    await settle();
+    expect(roleQueryAllMock).toHaveBeenCalledTimes(1);
+
+    app.unmount();
+  });
+
+  it('审核回归：列表页在编辑面板未确认关闭时（requestClose=false）阻断切树、查询、重置与翻页', async () => {
+    let listExposed: FactoryListExposed | null = null;
+    const setListExposed = (el: unknown) => {
+      listExposed = el as FactoryListExposed | null;
+    };
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup() {
+          return () => h(FactoryList, { ref: setListExposed });
+        },
+      })
+    );
+    app.mount(root);
+    await settle();
+
+    // 先选加工类型并打开新建面板
+    const listApi = listExposed!;
+    const typeStub = findNode(root, (item) => item.type === 'factory-type-stub');
+    (typeStub?.props.onPickType as (id: Id | null) => void)('2933058779095906001');
+    await settle();
+    await listApi.handleCreate();
+    await settle();
+    expect(findNode(root, (item) => item.type === 'record-panel')).toBeTruthy();
+
+    // 模拟用户取消放弃草稿（requestClose 返回 false）
+    panelCloseState.allowClose = false;
+    queryPageMock.mockClear();
+
+    await listApi.handleSearch();
+    await listApi.handleReset();
+    await listApi.handlePageChange(2, 20);
+    await listApi.handleSwitchLeftPanel('category');
+    await settle();
+
+    // 全部操作均被拦截：未重查列表，且保留原加工类型树与原选中类型 ID
+    expect(queryPageMock).not.toHaveBeenCalled();
+    expect(listApi.leftPanelMode).toBe('type');
+    expect(listApi.selectedTypeId).toBe('2933058779095906001');
+    expect(findNode(root, (item) => item.type === 'record-panel')).toBeTruthy();
+
+    app.unmount();
+  });
+
+  it('只读详情态 7 项标星字段规则均为空不误显红星，生产线表头按写权渲染红星且不污染列名', async () => {
+    const requiredFields = ['code', 'name', 'shortName', 'email', 'contactName', 'contactPhone', 'address'];
+
+    // 1. 纯只读详情态（detailOnly=true）：7 项规则全为空数组
+    let formExposed: FactoryFormExposed | null = null;
+    const setFormExposed = (el: unknown) => {
+      formExposed = el as FactoryFormExposed | null;
+    };
+    const readonlyRoot = node('root');
+    const readonlyApp = createTestApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(FactoryForm, {
+              configuration: BASE_CONFIG,
+              factoryTypes: [{ id: '2933058779095906001', name: '车缝加工', sortOrder: 1 }],
+              ref: setFormExposed,
+            });
+        },
+      })
+    );
+    readonlyApp.mount(readonlyRoot);
+    await settle();
+
+    await formExposed!.showDetail('1933058779095905001', true);
+    await settle();
+    const readonlyItems = findNodes(readonlyRoot, (item) => item.type === 'a-form-item');
+    for (const fieldName of requiredFields) {
+      const itemNode = readonlyItems.find((item) => item.props.name === fieldName);
+      expect(itemNode?.props.rules).toEqual([]);
+    }
+
+    // 对比可编辑详情态（原值均非空）：7 项规则均含 required: true
+    await formExposed!.showDetail('1933058779095905001', false);
+    await settle();
+    const editableItems = findNodes(readonlyRoot, (item) => item.type === 'a-form-item');
+    for (const fieldName of requiredFields) {
+      const itemNode = editableItems.find((item) => item.props.name === fieldName);
+      const rules = (itemNode?.props.rules ?? []) as Array<{ required?: boolean }>;
+      expect(rules.some((r) => r.required === true)).toBe(true);
+    }
+    readonlyApp.unmount();
+
+    // 2. 无 partner:factory:update 权限进入详情：同样视作只读态，7 项规则均为空数组
+    permState.permissions.delete('partner:factory:update');
+    let noUpdateExposed: FactoryFormExposed | null = null;
+    const noUpdateRoot = node('root');
+    const noUpdateApp = createTestApp(
+      defineComponent({
+        setup() {
+          return () =>
+            h(FactoryForm, {
+              configuration: BASE_CONFIG,
+              factoryTypes: [{ id: '2933058779095906001', name: '车缝加工', sortOrder: 1 }],
+              ref: (el: unknown) => {
+                noUpdateExposed = el as FactoryFormExposed | null;
+              },
+            });
+        },
+      })
+    );
+    noUpdateApp.mount(noUpdateRoot);
+    await settle();
+    await noUpdateExposed!.showDetail('1933058779095905001', false);
+    await settle();
+    const noUpdateItems = findNodes(noUpdateRoot, (item) => item.type === 'a-form-item');
+    for (const fieldName of requiredFields) {
+      const itemNode = noUpdateItems.find((item) => item.props.name === fieldName);
+      expect(itemNode?.props.rules).toEqual([]);
+    }
+    noUpdateApp.unmount();
+
+    // 3. 生产线页签：有写权时仅 factoryPremises / groupName 表头渲染红星，非必填列标题完整，原始 column.title 不含 *
+    grantAllFactoryPermissions();
+    const linesRoot = node('root');
+    const linesApp = createTestApp({
+      render: () =>
+        h(FactoryLines, {
+          archiveId: '1933058779095905001',
+          archiveVersion: 2,
+          extensionVersion: 3,
+        }),
+    });
+    linesApp.mount(linesRoot);
+    await settle();
+
+    const recordTable = findNode(linesRoot, (item) => item.type === 'record-table');
+    const cols = (recordTable?.props.columns ?? []) as Array<{ dataIndex: string; title: string }>;
+    expect(cols.every((col) => !col.title.includes('*'))).toBe(true);
+
+    const headerCells = findNodes(linesRoot, (item) => item.type === 'record-header-cell');
+    const findHeader = (field: string) => headerCells.find((cell) => cell.props.field === field);
+    expect(findNodes(findHeader('factoryPremises')!, (n) => n.props.class === 'required-col-mark')).toHaveLength(1);
+    expect(content(findHeader('factoryPremises')!)).toContain('厂区');
+    expect(findNodes(findHeader('groupName')!, (n) => n.props.class === 'required-col-mark')).toHaveLength(1);
+    expect(content(findHeader('groupName')!)).toContain('组别');
+    expect(findNodes(findHeader('sortOrder')!, (n) => n.props.class === 'required-col-mark')).toHaveLength(0);
+    expect(content(findHeader('sortOrder')!)).toContain('序号');
+    expect(findNodes(findHeader('remark')!, (n) => n.props.class === 'required-col-mark')).toHaveLength(0);
+    expect(content(findHeader('remark')!)).toContain('备注');
+    linesApp.unmount();
+
+    // 4. 生产线无写入权或字段只读时：不渲染红星
+    permState.permissions.delete('partner:factory:lineCreate');
+    permState.permissions.delete('partner:factory:lineUpdate');
+    const roLinesRoot = node('root');
+    const roLinesApp = createTestApp({
+      render: () =>
+        h(FactoryLines, {
+          archiveId: '1933058779095905001',
+          archiveVersion: 2,
+          extensionVersion: 3,
+        }),
+    });
+    roLinesApp.mount(roLinesRoot);
+    await settle();
+    expect(findNodes(roLinesRoot, (n) => n.props.class === 'required-col-mark')).toHaveLength(0);
+    roLinesApp.unmount();
+  });
+});

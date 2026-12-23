@@ -1,8 +1,272 @@
-import { describe, expect, it, vi } from 'vitest';
-import { changedKeys, confirmChanges, snapshot } from '../changes';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import * as VueRuntime from 'vue';
+import { createRenderer, defineComponent, h, nextTick, reactive, ref, ssrContextKey } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { changedKeys, confirmChanges, markChanges, snapshot } from '../changes';
+import RecordPanel from '../index.vue';
 
 const modal = vi.hoisted(() => ({ confirm: vi.fn() }));
-vi.mock('ant-design-vue', () => ({ Button: 'button', Modal: modal }));
+vi.mock('ant-design-vue', () => ({
+  Button: 'button',
+  Modal: modal,
+  theme: {
+    useToken: () => ({
+      token: {
+        value: {
+          colorBgContainer: '#fff',
+          colorText: '#000',
+          colorBorderSecondary: '#f0f0f0',
+          colorTextQuaternary: '#ccc',
+          colorError: '#ff4d4f',
+          colorPrimary: '#1677ff',
+        },
+      },
+    }),
+  },
+}));
+vi.mock('@ant-design/icons-vue', () => ({
+  CloseOutlined: 'close-icon',
+  DownOutlined: 'down-icon',
+  UpOutlined: 'up-icon',
+  FullscreenExitOutlined: 'fullscreen-exit-icon',
+  FullscreenOutlined: 'fullscreen-icon',
+}));
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+function ensureClientRender(component: Record<string, any>, relativeVuePath: string) {
+  if (!component.render && component.ssrRender) {
+    const filename = resolve(testDir, relativeVuePath);
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: relativeVuePath,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', compiled.code)(VueRuntime);
+  }
+  return component;
+}
+ensureClientRender(RecordPanel as Record<string, any>, '../index.vue');
+
+interface MockFieldSpec {
+  changeField?: string;
+  labelText?: string;
+  labelFor?: string;
+  controlId?: string;
+  cells?: string[];
+}
+
+function createFieldElement(spec: MockFieldSpec) {
+  const attributes = new Map<string, string>();
+  const toggleAttribute = vi.fn((name: string, force?: boolean) => {
+    const next = force ?? !attributes.has(name);
+    if (next) attributes.set(name, '');
+    else attributes.delete(name);
+    return next;
+  });
+  const labelNode = spec.labelText || spec.labelFor ? { htmlFor: spec.labelFor || '', textContent: spec.labelText || '' } : null;
+  const controlNode = spec.controlId ? { id: spec.controlId } : null;
+  const cellNodes = (spec.cells || []).map((cell) => ({ dataset: { recordCell: cell } }));
+  return {
+    dataset: spec.changeField ? { changeField: spec.changeField } : {},
+    toggleAttribute,
+    hasAttribute: (name: string) => attributes.has(name),
+    querySelector: (selector: string) => {
+      if (selector === '.ant-form-item-label label') return labelNode;
+      if (selector === '[id]') return controlNode;
+      return null;
+    },
+    querySelectorAll: (selector: string) => (selector === '[data-record-cell]' ? cellNodes : []),
+  };
+}
+
+interface PanelTestNode {
+  type: string;
+  text: string;
+  props: Record<string, any>;
+  children: PanelTestNode[];
+  parent: PanelTestNode | null;
+  style: Record<string, string>;
+  inert?: boolean;
+  getAttribute: (name: string) => string | null;
+  focus: ReturnType<typeof vi.fn>;
+  contains: () => boolean;
+  querySelector: ReturnType<typeof vi.fn>;
+  querySelectorAll: ReturnType<typeof vi.fn>;
+}
+
+function createPanelNode(type: string, text = ''): PanelTestNode {
+  const item: PanelTestNode = {
+    type,
+    text,
+    props: {},
+    children: [],
+    parent: null,
+    style: {},
+    getAttribute: (name: string) => {
+      const val = item.props[name];
+      return val === undefined || val === null ? null : String(val);
+    },
+    focus: vi.fn(),
+    contains: () => false,
+    querySelector: vi.fn(() => null),
+    querySelectorAll: vi.fn(() => []),
+  };
+  return item;
+}
+
+function flatten(root: PanelTestNode): PanelTestNode[] {
+  return [root, ...root.children.flatMap(flatten)];
+}
+
+function textContent(target: PanelTestNode): string {
+  return target.type === 'comment' ? '' : target.text + target.children.map(textContent).join('');
+}
+
+function classList(node: PanelTestNode): string[] {
+  const raw = node.props.class;
+  if (typeof raw === 'string') return raw.split(/\s+/).filter(Boolean);
+  if (Array.isArray(raw)) {
+    return raw.flatMap((entry) => {
+      if (typeof entry === 'string') return entry.split(/\s+/).filter(Boolean);
+      if (entry && typeof entry === 'object') {
+        return Object.entries(entry)
+          .filter(([, enabled]) => !!enabled)
+          .map(([name]) => name);
+      }
+      return [];
+    });
+  }
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw)
+      .filter(([, enabled]) => !!enabled)
+      .map(([name]) => name);
+  }
+  return [];
+}
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  cleanups.splice(0).forEach((fn) => fn());
+  vi.unstubAllGlobals();
+});
+
+function mountRecordPanel(initial: {
+  draft: Record<string, any>;
+  changeLabels?: Record<string, string>;
+  saveChanges?: () => unknown;
+}) {
+  const body = createPanelNode('body');
+  const host = createPanelNode('div');
+  const listeners = new Map<string, Set<(...args: any[]) => void>>();
+  vi.stubGlobal('window', {
+    innerWidth: 1200,
+    addEventListener: vi.fn((type: string, fn: (...args: any[]) => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(fn);
+    }),
+    removeEventListener: vi.fn((type: string, fn: (...args: any[]) => void) => {
+      listeners.get(type)?.delete(fn);
+    }),
+  });
+  vi.stubGlobal('document', {
+    getElementById: vi.fn(() => null),
+    activeElement: null,
+    body,
+    querySelector: vi.fn(() => null),
+  });
+
+  const panelRenderer = createRenderer<PanelTestNode, PanelTestNode>({
+    createElement: (type) => createPanelNode(type),
+    createText: (text) => createPanelNode('text', text),
+    createComment: (text) => createPanelNode('comment', text),
+    setText: (target, text) => {
+      target.text = text;
+    },
+    setElementText: (target, text) => {
+      target.text = text;
+      target.children = [];
+    },
+    patchProp: (target, key, _old, value) => {
+      if (key === 'style' && value && typeof value === 'object') {
+        target.style = { ...value };
+      }
+      target.props[key] = value;
+    },
+    parentNode: (target) => target.parent,
+    nextSibling: (target) => target.parent?.children[target.parent.children.indexOf(target) + 1] || null,
+    insert(target, parent, anchor = null) {
+      if (target.parent) {
+        const prev = target.parent.children.indexOf(target);
+        if (prev >= 0) target.parent.children.splice(prev, 1);
+      }
+      const index = anchor ? parent.children.indexOf(anchor) : parent.children.length;
+      parent.children.splice(index >= 0 ? index : parent.children.length, 0, target);
+      target.parent = parent;
+    },
+    remove(target) {
+      if (!target.parent) return;
+      const idx = target.parent.children.indexOf(target);
+      if (idx >= 0) target.parent.children.splice(idx, 1);
+      target.parent = null;
+    },
+    querySelector: () => body,
+  });
+
+  const open = ref(true);
+  const draft = reactive(initial.draft);
+  const panelRef = ref<{ requestClose: () => Promise<boolean>; resetChanges: () => void; dirty: boolean }>();
+  const closed = vi.fn();
+
+  const Wrapper = defineComponent({
+    setup() {
+      return () =>
+        h(
+          RecordPanel,
+          {
+            ref: panelRef,
+            open: open.value,
+            title: '测试记录',
+            draft,
+            changeLabels: initial.changeLabels,
+            saveChanges: initial.saveChanges,
+            'onUpdate:open': (val: boolean) => {
+              open.value = val;
+            },
+            onClose: closed,
+          },
+          { default: () => h('div', { class: 'form-content' }, '表单正文') }
+        );
+    },
+  });
+
+  const app = panelRenderer.createApp(Wrapper);
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.component(
+    'a-button',
+    defineComponent({
+      inheritAttrs: false,
+      setup: (_props, { slots, attrs }) => () => h('button', attrs, slots.default?.()),
+    })
+  );
+  app.component(
+    'a-space',
+    defineComponent({
+      inheritAttrs: false,
+      setup: (_props, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
+    })
+  );
+  app.mount(host);
+  cleanups.push(() => app.unmount());
+
+  return { body, open, draft, panelRef, closed, listeners };
+}
 
 describe('未保存变更', () => {
   it('捕获增加、删除、零值、布尔和嵌套变化，还原后取消标记', () => {
@@ -14,6 +278,7 @@ describe('未保存变更', () => {
     expect(changedKeys(previous, draft)).toEqual([]);
     expect(changedKeys(previous, { price: null, enabled: true, rows: draft.rows, extra: 0 })).toEqual(['price', 'enabled', 'notes', 'extra']);
   });
+
   it.each([
     ['stay', 1],
     ['discard', 0],
@@ -26,11 +291,104 @@ describe('未保存变更', () => {
     args.footer.children[index].props.onClick();
     expect(await response).toBe(choice);
   });
+
   it('无写权时不提供保存，关闭提示框默认继续留在原记录', async () => {
     const response = confirmChanges(['数量'], false);
     const args = modal.confirm.mock.lastCall![0];
     expect(args.footer.children[2]).toBeFalsy();
     args.afterClose();
     expect(await response).toBe('stay');
+  });
+
+  it('markChanges 提取字段名与明细单元格名，且不向 DOM 写入 data-record-modified 属性', () => {
+    const nameField = createFieldElement({ labelFor: 'form_item_name', labelText: '款名：*' });
+    const colorGroup = createFieldElement({ changeField: 'colors', cells: ['颜色', '色号', '颜色'] });
+    const sizeGroup = createFieldElement({ changeField: 'sizes', cells: ['尺码', '排序', '状态', '备注'] });
+    const untouchedField = createFieldElement({ labelFor: 'form_item_code', labelText: '款号' });
+    const root = {
+      querySelectorAll: vi.fn(() => [nameField, colorGroup, sizeGroup, untouchedField]),
+    } as unknown as HTMLElement;
+
+    const result = markChanges(root, ['name', 'colors', 'sizes', 'extra'], { colors: '款色', sizes: '款码' });
+    expect(result).toEqual([
+      { key: 'name', name: '款名' },
+      { key: 'colors', name: '款色 · 颜色、色号' },
+      { key: 'sizes', name: '款码' },
+      { key: 'extra', name: '其他资料' },
+    ]);
+
+    for (const field of [nameField, colorGroup, sizeGroup, untouchedField]) {
+      expect(field.toggleAttribute).not.toHaveBeenCalled();
+      expect(field.hasAttribute('data-record-modified')).toBe(false);
+    }
+
+    expect(markChanges(root, [], { colors: '款色' })).toEqual([]);
+  });
+
+  it('RecordPanel 编辑时不渲染顶部 .record-dirty 条且不扫描 DOM，关闭时仍弹出变更确认弹窗', async () => {
+    const saveChanges = vi.fn();
+    const { body, open, draft, panelRef, closed } = mountRecordPanel({
+      draft: { name: '经典款', remark: '初版' },
+      changeLabels: { name: '款名', remark: '备注' },
+      saveChanges,
+    });
+    await nextTick();
+
+    const section = flatten(body).find((item) => item.type === 'section');
+    expect(section).toBeDefined();
+    section!.querySelectorAll.mockClear();
+
+    // 修改草稿：记录脏状态，但不渲染顶部未保存条，也不在编辑期无谓扫描 DOM
+    draft.name = '新款';
+    await nextTick();
+
+    expect(panelRef.value?.dirty).toBe(true);
+    const nodes = flatten(body);
+    expect(nodes.some((item) => classList(item).includes('record-dirty'))).toBe(false);
+    expect(textContent(body)).not.toContain('未保存');
+    expect(section!.querySelectorAll).not.toHaveBeenCalled();
+
+    // 关闭时仅在 requestClose 中收集变更名称并弹出确认框
+    modal.confirm.mockImplementationOnce(({ afterClose }) => ({ destroy: afterClose }));
+    const stayPromise = panelRef.value!.requestClose();
+    await nextTick();
+    expect(section!.querySelectorAll).toHaveBeenCalledTimes(1);
+    const args = modal.confirm.mock.lastCall![0];
+    const strongLabels = args.content.children[1].children.map((vnode: { children: string }) => vnode.children);
+    expect(strongLabels).toEqual(['款名']);
+    args.footer.children[1].props.onClick(); // 继续编辑
+    expect(await stayPromise).toBe(false);
+    expect(open.value).toBe(true);
+
+    // 选择放弃修改后关闭窗口
+    modal.confirm.mockImplementationOnce(({ afterClose }) => ({ destroy: afterClose }));
+    const discardPromise = panelRef.value!.requestClose();
+    await nextTick();
+    modal.confirm.mock.lastCall![0].footer.children[0].props.onClick(); // 放弃修改
+    expect(await discardPromise).toBe(true);
+    expect(open.value).toBe(false);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(saveChanges).not.toHaveBeenCalled();
+  });
+
+  it('RecordPanel 草稿还原后自动清除脏状态，关闭时直接退出不弹窗', async () => {
+    const { open, draft, panelRef, closed } = mountRecordPanel({
+      draft: { name: '经典款' },
+      changeLabels: { name: '款名' },
+    });
+    await nextTick();
+
+    draft.name = '临时改动';
+    await nextTick();
+    expect(panelRef.value?.dirty).toBe(true);
+
+    draft.name = '经典款';
+    await nextTick();
+    expect(panelRef.value?.dirty).toBe(false);
+
+    expect(await panelRef.value!.requestClose()).toBe(true);
+    expect(modal.confirm).not.toHaveBeenCalled();
+    expect(open.value).toBe(false);
+    expect(closed).toHaveBeenCalledOnce();
   });
 });

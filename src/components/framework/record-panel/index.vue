@@ -77,10 +77,6 @@
         </a-button>
         <a-button type="text" aria-label="关闭窗口" title="关闭" :disabled="locked" @click="requestClose"><CloseOutlined /></a-button>
       </header>
-      <div v-if="hasChanges && draft" class="record-dirty" role="status">
-        <strong>未保存</strong>
-        <button v-for="field in changedFields" :key="field.key" type="button" @click="locate(field.key)">{{ field.name }}</button>
-      </div>
       <div class="record-panel-body" @input="changed = true" @change="changed = true"><slot /></div>
       <footer v-if="$slots.footer || showOk" class="record-panel-footer">
         <slot name="footer" :close="requestClose">
@@ -168,7 +164,6 @@
   const asking = ref(false);
   const locked = computed(() => asking.value || props.busy || props.confirmLoading);
   const baseline = ref<ReturnType<typeof snapshot>>();
-  const changedFields = ref<{ key: string; name: string }[]>([]);
   function resetChanges() {
     baseline.value = visible.value && props.trackingReady && props.draft ? snapshot(props.draft) : undefined;
     changed.value = false;
@@ -176,22 +171,11 @@
   watch([visible, () => props.trackingReady, () => !!props.draft], resetChanges, { immediate: true });
   const keys = computed(() => (baseline.value && props.draft ? changedKeys(baseline.value, props.draft) : []));
   const hasChanges = computed(() => visible.value && props.trackingReady && (props.dirty ?? (props.draft ? keys.value.length > 0 : changed.value)));
-  function mark() {
+  function collectChangedLabels() {
     const el = root.value;
-    if (!el || !props.draft) return;
-    const fields = markChanges(el, hasChanges.value ? keys.value : [], props.changeLabels || {});
-    if (JSON.stringify(fields) !== JSON.stringify(changedFields.value)) changedFields.value = fields;
-  }
-  watch([root, keys, hasChanges], mark, { flush: 'post' });
-  async function locate(key: string) {
-    emit('locateChange', key);
-    await nextTick();
-    mark();
-    const targets = Array.from(root.value?.querySelectorAll<HTMLElement>('[data-record-modified]') || []).reverse();
-    const target = targets.find(
-      (el) => el.offsetWidth && (el.dataset.changeField === key || el.querySelector('label')?.htmlFor?.endsWith('_' + key))
-    );
-    (target?.querySelector<HTMLElement>('[data-record-cell]') || target)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (!el || !props.draft || !hasChanges.value) return [];
+    const fields = markChanges(el, keys.value, props.changeLabels || {});
+    return [...new Set(fields.map((field) => field.name))];
   }
   function beforeUnload(event: BeforeUnloadEvent) {
     if (!hasChanges.value) return;
@@ -206,8 +190,7 @@
       asking.value = true;
       const node = root.value;
       try {
-        mark();
-        const labels = [...new Set(changedFields.value.map((field) => field.name))];
+        const labels = collectChangedLabels();
         const decision = await confirmChanges(labels, !!props.saveChanges, props.saveLabel);
         if (decision === 'stay' || node !== root.value || props.busy || props.confirmLoading) return false;
         if (decision === 'save') {
@@ -383,41 +366,6 @@
   onBeforeUnmount(detach);
 </script>
 <style scoped lang="less">
-  .record-dirty {
-    display: flex;
-    align-items: center;
-    overflow-x: auto;
-    flex: none;
-    gap: 8px;
-    padding: 7px 16px;
-    white-space: nowrap;
-    background: color-mix(in srgb, #faad14 15%, var(--record-panel-bg));
-    border-bottom: 1px solid #e3a427;
-    button {
-      color: inherit;
-      background: var(--record-panel-bg);
-      border: 1px solid #db9319;
-      padding: 1px 8px;
-      border-radius: 4px;
-      cursor: pointer;
-    }
-  }
-  .record-panel-body :deep([data-record-modified]) {
-    box-shadow: inset 0 0 0 2px #ed9e13;
-    border-radius: 4px;
-    background-color: color-mix(in srgb, #faad14 13%, var(--record-panel-bg));
-  }
-  .record-panel-body :deep([data-record-modified] .ant-form-item-label > label) {
-    color: #b46000;
-    font-weight: 600;
-  }
-  .record-panel-body :deep(td[data-record-cell]) {
-    box-shadow: inset 0 0 0 2px #ed9e13 !important;
-    background: color-mix(in srgb, #faad14 24%, var(--record-panel-bg)) !important;
-  }
-  .record-panel-body :deep([data-record-modified]:not(.ant-card) input:enabled) {
-    background-color: color-mix(in srgb, #faad14 10%, var(--record-panel-bg));
-  }
   .record-panel {
     position: fixed;
     z-index: 999;
@@ -558,10 +506,11 @@
   }
   .record-change-list strong {
     border-radius: 4px;
-    background: #fff1cc;
-    color: #8b4105;
+    background: rgba(0, 0, 0, 0.04);
+    color: inherit;
+    font-weight: 500;
     padding: 3px 10px;
-    border: 1px solid #ec9a15;
+    border: 1px solid #d9d9d9;
   }
   .record-change-actions {
     justify-content: flex-end;

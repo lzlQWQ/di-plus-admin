@@ -1,14 +1,15 @@
 /* * 数据变动记录 * * @author lzl
  * @date 2026-08-19
- */ import { EnumDefinition } from '/@/types/enum'; // 业务类型
+ */
+import type { EnumDefinition } from '/@/types/enum';
+
+// 数据变更日志业务类型，与后端 DataChangeLogBusinessTypeEnum 严格一致
 export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
-  PAY_WITHDRAWAL_RULE: { value: 33, desc: '映币提现规则' },
-  VIP_CONFIG: { value: 13, desc: '会员配置' },
-  VIP_CASHBACK: { value: 18, desc: '服务费异常处理' },
-  USER_PROFILE: { value: 6, desc: '用户个人资料' },
-  POLICY: { value: 7, desc: '协议配置' },
-  PRODUCT_CATEGORY: { value: 5, desc: '产品分类' },
-  GOODS: { value: 1, desc: '商品' },
-  CATEGORY: { value: 4, desc: '商品分类' },
+  USER_PROFILE: { value: 1, desc: '用户个人资料' },
+  USER_GROUP: { value: 2, desc: '用户分组' },
+  DEPARTMENT: { value: 3, desc: '部门' },
+  PARTNER_FACTORY: { value: 4, desc: '加工厂档案' },
+  PARTNER_SUPPLIER: { value: 5, desc: '供应商档案' },
 };
+
 export default { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM };
