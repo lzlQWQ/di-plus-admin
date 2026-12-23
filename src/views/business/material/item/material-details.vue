@@ -1,5 +1,5 @@
 <template>
-  <a-card v-if="view('composition')" size="small" title="成分明细">
+  <a-card v-if="view('composition')" size="small" data-section="成分明细" title="成分明细">
     <template #extra
       ><a-button v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
         >添加成分</a-button
@@ -64,7 +64,7 @@
       ><span class="empty">每层合计须为 100%，保存后更新成分摘要</span></a-space
     ></a-card
   >
-  <a-card v-if="view('attributes')" size="small" title="扩展属性">
+  <a-card v-if="view('attributes')" size="small" data-section="扩展属性" title="扩展属性">
     <template #extra
       ><a-button v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
         >添加属性</a-button
@@ -98,7 +98,7 @@
       </a-space>
     </div>
   </a-card>
-  <a-card v-if="view('risks')" size="small" title="风险评估">
+  <a-card v-if="view('risks')" size="small" data-section="风险评估" title="风险评估">
     <template #extra
       ><a-button v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
         >添加风险</a-button
