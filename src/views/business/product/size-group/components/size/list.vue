@@ -39,6 +39,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
+          <ArchiveImport v-if="user.hasPermission('product:sizeGroup:import')" target="productSize" :disabled="locked" @success="refreshAll" />
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
           <template v-if="user.hasPermission('product:sizeGroup:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
@@ -109,6 +110,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted } from 'vue';
   import { useCatalogTable, useCatalogNames } from '/@/components/business/product/catalog';

@@ -1,0 +1,313 @@
+import { getDownload, postRequest } from '/@/lib/axios';
+import type { ExcelImportApi, ExcelImportRowDTO, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
+
+export type ArchiveRow = Record<
+  | 'nameEn'
+  | 'nameTw'
+  | 'nameVi'
+  | 'nameJa'
+  | 'setFlag'
+  | 'splitBrandFlag'
+  | 'categoryId'
+  | 'styleId'
+  | 'designNo'
+  | 'designer'
+  | 'designDescription'
+  | 'unitId'
+  | 'productYear'
+  | 'seasonId'
+  | 'seriesId'
+  | 'waveId'
+  | 'genderId'
+  | 'theme'
+  | 'sampleStageId'
+  | 'sizeGroupId'
+  | 'productionType'
+  | 'technologistId'
+  | 'markerMakerId'
+  | 'patternMakerId'
+  | 'draftsmanId'
+  | 'productionMinutes'
+  | 'fabricSeriesId'
+  | 'composition1'
+  | 'composition2'
+  | 'composition3'
+  | 'washing'
+  | 'executionStandard'
+  | 'safetyCategory'
+  | 'description'
+  | 'referenceUrl'
+  | 'tagPrice'
+  | 'outPrice'
+  | 'processingPrice'
+  | 'developmentPrice'
+  | 'bulkPrice'
+  | 'brands'
+  | 'sizes'
+  | 'images'
+  | 'parts'
+  | 'materials'
+  | 'measurements'
+  | 'crafts'
+  | 'operations'
+  | 'attachments'
+  | 'name'
+  | 'code'
+  | 'parentCode'
+  | 'kind'
+  | 'unit'
+  | 'processUnit'
+  | 'specs'
+  | 'colors'
+  | 'units'
+  | 'seasons'
+  | 'composition'
+  | 'elements'
+  | 'gramWeight'
+  | 'fabricWidth'
+  | 'shrinkWarp'
+  | 'shrinkWeft'
+  | 'lossRate'
+  | 'supplierName'
+  | 'supplierCode'
+  | 'costPrice'
+  | 'purchasePrice'
+  | 'netPrice'
+  | 'minOrder'
+  | 'leadDays'
+  | 'safetyStock'
+  | 'attributes'
+  | 'risks'
+  | 'imageIds'
+  | 'attachmentIds'
+  | 'remark'
+  | 'disabledFlag',
+  string
+>;
+
+export const archives = {
+  productItem: {
+    title: '款号',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/item/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/item/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/item/imports', { rows })),
+    },
+    permission: 'product:item',
+    columns: [
+      { field: 'nameEn', title: '英文名' },
+      { field: 'nameTw', title: '繁体中文名' },
+      { field: 'nameVi', title: '越南语名' },
+      { field: 'nameJa', title: '日文名' },
+      { field: 'setFlag', title: '套装标记' },
+      { field: 'splitBrandFlag', title: '品牌分规格标记' },
+      { field: 'categoryId', title: '款号分类ID' },
+      { field: 'styleId', title: '风格ID' },
+      { field: 'designNo', title: '设计款号' },
+      { field: 'designer', title: '设计师' },
+      { field: 'designDescription', title: '设计说明' },
+      { field: 'unitId', title: '计量单位' },
+      { field: 'productYear', title: '产品年份' },
+      { field: 'seasonId', title: '季节' },
+      { field: 'seriesId', title: '系列' },
+      { field: 'waveId', title: '波段' },
+      { field: 'genderId', title: '适用性别' },
+      { field: 'theme', title: '主题' },
+      { field: 'sampleStageId', title: '样衣阶段' },
+      { field: 'sizeGroupId', title: '尺码组ID' },
+      { field: 'productionType', title: '生产类型' },
+      { field: 'technologistId', title: '工艺师员工 ID' },
+      { field: 'markerMakerId', title: '排版师员工 ID' },
+      { field: 'patternMakerId', title: '打版师员工 ID' },
+      { field: 'draftsmanId', title: '绘图师员工 ID' },
+      { field: 'productionMinutes', title: '生产工时（分钟/计量单位）' },
+      { field: 'fabricSeriesId', title: '面料系列' },
+      { field: 'composition1', title: '成分说明 1' },
+      { field: 'composition2', title: '成分说明 2' },
+      { field: 'composition3', title: '成分说明 3' },
+      { field: 'washing', title: '洗涤说明' },
+      { field: 'executionStandard', title: '执行标准' },
+      { field: 'safetyCategory', title: '安全类别' },
+      { field: 'description', title: '款号说明' },
+      { field: 'referenceUrl', title: '参考链接' },
+      { field: 'remark', title: '备注' },
+      { field: 'tagPrice', title: '吊牌价（元）' },
+      { field: 'outPrice', title: '出货价（元）' },
+      { field: 'costPrice', title: '成本价（元）' },
+      { field: 'processingPrice', title: '指定加工单价（元）' },
+      { field: 'developmentPrice', title: '开发核价（元，手填）' },
+      { field: 'bulkPrice', title: '大货核价（元，手填）' },
+      { field: 'brands', title: '款号品牌明细' },
+      { field: 'colors', title: '款色明细' },
+      { field: 'sizes', title: '款码明细' },
+      { field: 'images', title: '款号图片明细' },
+      { field: 'parts', title: '套装组成明细' },
+      { field: 'materials', title: '面辅料用量' },
+      { field: 'measurements', title: '尺寸表' },
+      { field: 'crafts', title: '工艺说明' },
+      { field: 'operations', title: '二次工艺' },
+      { field: 'attachments', title: '技术附件' },
+    ],
+  },
+  productBrand: {
+    title: '品牌',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/brand/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/brand/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/brand/imports', { rows })),
+    },
+    permission: 'product:brand',
+    columns: [],
+  },
+  productCategory: {
+    title: '款号分类',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/category/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/category/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/category/imports', { rows })),
+    },
+    permission: 'product:category',
+    columns: [{ field: 'parentCode', title: '上级分类编码' }],
+  },
+  productColorCategory: {
+    title: '颜色分类',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/color-category/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/color-category/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/color-category/imports', { rows })),
+    },
+    permission: 'product:color',
+    columns: [{ field: 'parentCode', title: '上级分类编码' }],
+  },
+  productColor: {
+    title: '颜色',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/color/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/color/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/color/imports', { rows })),
+    },
+    permission: 'product:color',
+    columns: [{ field: 'parentCode', title: '分类编码' }],
+  },
+  productSizeGroup: {
+    title: '尺码组',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/size-group/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/size-group/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/size-group/imports', { rows })),
+    },
+    permission: 'product:sizeGroup',
+    columns: [],
+  },
+  productSize: {
+    title: '尺码',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/size/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/size/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/size/imports', { rows })),
+    },
+    permission: 'product:sizeGroup',
+    columns: [{ field: 'parentCode', title: '尺码组编码' }],
+  },
+  materialCategory: {
+    title: '物料分类',
+    api: {
+      downloadTemplate: () => getDownload('/admin/material/category/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/material/category/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/material/category/imports', { rows })),
+    },
+    permission: 'material:category',
+    columns: [
+      { field: 'parentCode', title: '上级分类编码' },
+      { field: 'kind', title: '物料类型' },
+    ],
+  },
+  materialItem: {
+    title: '面料',
+    api: {
+      downloadTemplate: () => getDownload('/admin/material/item/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/material/item/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/material/item/imports', { rows })),
+    },
+    permission: 'material:item',
+    columns: [
+      { field: 'parentCode', title: '分类编码' },
+      { field: 'unit', title: '计量单位' },
+      { field: 'processUnit', title: '工艺单位' },
+      { field: 'specs', title: '规格明细' },
+      { field: 'colors', title: '颜色色号' },
+      { field: 'units', title: '辅助单位' },
+      { field: 'seasons', title: '年份季节' },
+      { field: 'composition', title: '成分摘要' },
+      { field: 'elements', title: '成分明细' },
+      { field: 'gramWeight', title: '克重（g/㎡）' },
+      { field: 'fabricWidth', title: '幅宽（cm）' },
+      { field: 'shrinkWarp', title: '经缩率（%）' },
+      { field: 'shrinkWeft', title: '纬缩率（%）' },
+      { field: 'lossRate', title: '损耗率（%）' },
+      { field: 'supplierName', title: '供应商' },
+      { field: 'supplierCode', title: '供应商料号' },
+      { field: 'costPrice', title: '成本价' },
+      { field: 'purchasePrice', title: '含税采购价' },
+      { field: 'netPrice', title: '未税采购价' },
+      { field: 'minOrder', title: '起订量' },
+      { field: 'leadDays', title: '采购周期（天）' },
+      { field: 'safetyStock', title: '安全库存' },
+      { field: 'attributes', title: '扩展属性' },
+      { field: 'risks', title: '风险评估' },
+      { field: 'imageIds', title: '物料图片' },
+      { field: 'attachmentIds', title: '附件' },
+      { field: 'remark', title: '备注' },
+      { field: 'disabledFlag', title: '状态' },
+    ],
+  },
+  materialAccessory: {
+    title: '辅料',
+    api: {
+      downloadTemplate: () => getDownload('/admin/material/accessory/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/material/accessory/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/material/accessory/imports', { rows })),
+    },
+    permission: 'material:accessory',
+    columns: [
+      { field: 'parentCode', title: '分类编码' },
+      { field: 'unit', title: '计量单位' },
+      { field: 'processUnit', title: '工艺单位' },
+      { field: 'specs', title: '规格明细' },
+      { field: 'colors', title: '颜色色号' },
+      { field: 'units', title: '辅助单位' },
+      { field: 'seasons', title: '年份季节' },
+      { field: 'composition', title: '成分摘要' },
+      { field: 'elements', title: '成分明细' },
+      { field: 'gramWeight', title: '克重（g/㎡）' },
+      { field: 'fabricWidth', title: '幅宽（cm）' },
+      { field: 'shrinkWarp', title: '经缩率（%）' },
+      { field: 'shrinkWeft', title: '纬缩率（%）' },
+      { field: 'lossRate', title: '损耗率（%）' },
+      { field: 'supplierName', title: '供应商' },
+      { field: 'supplierCode', title: '供应商料号' },
+      { field: 'costPrice', title: '成本价' },
+      { field: 'purchasePrice', title: '含税采购价' },
+      { field: 'netPrice', title: '未税采购价' },
+      { field: 'minOrder', title: '起订量' },
+      { field: 'leadDays', title: '采购周期（天）' },
+      { field: 'safetyStock', title: '安全库存' },
+      { field: 'attributes', title: '扩展属性' },
+      { field: 'risks', title: '风险评估' },
+      { field: 'imageIds', title: '物料图片' },
+      { field: 'attachmentIds', title: '附件' },
+      { field: 'remark', title: '备注' },
+      { field: 'disabledFlag', title: '状态' },
+    ],
+  },
+} satisfies Record<string, { title: string; api: ExcelImportApi<ArchiveRow>; permission: string; columns: ExcelImportColumn<ArchiveRow>[] }>;
+
+function upload(file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return body;
+}
+
+async function result(request: ReturnType<typeof postRequest>) {
+  return (await request).data as ExcelImportResultVO<ArchiveRow>;
+}

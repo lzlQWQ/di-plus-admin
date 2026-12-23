@@ -5,6 +5,7 @@ export interface ProductBrandVO {
   id: Id;
   version: number;
   code?: string | null;
+  readonly autoCode?: boolean;
   name?: string | null;
   nameEn?: string | null;
   nameTw?: string | null;
