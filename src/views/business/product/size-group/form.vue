@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    :dialog-width="1050"
     ref="panel"
     :open="open"
     :draft="trackedDraft"

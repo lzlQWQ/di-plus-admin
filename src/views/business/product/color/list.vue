@@ -127,7 +127,7 @@
       </div>
     </a-card>
     <CatalogForm ref="form" :navigation="list.navigation" @reload-list="saved" />
-    <RecordPanel title="颜色分类" :open="manage" :busy="nested?.locked || nested?.editing" :dirty="false" @close="closeCategories">
+    <RecordPanel :dialog-width="1080" title="颜色分类" :open="manage" :busy="nested?.locked || nested?.editing" :dirty="false" @close="closeCategories">
       <CategoryList ref="nested" v-if="manage" color />
     </RecordPanel>
   </div>
