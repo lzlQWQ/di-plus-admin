@@ -204,13 +204,13 @@
     gap: 12px;
     align-items: center;
     padding: 8px 0;
-    border-bottom: 1px solid var(--ant-color-split, #eee);
+    border-bottom: 1px solid var(--ant-color-split, var(--di-line));
     margin-bottom: 8px;
   }
   .number,
   .empty,
   label span {
-    color: var(--ant-color-text-secondary, #666);
+    color: var(--ant-color-text-secondary, var(--di-secondary));
     font-size: 13px;
   }
   .inputs {

@@ -186,11 +186,11 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    background: var(--ant-color-bg-layout, #f5f6f8);
+    background: var(--ant-color-bg-layout, var(--di-muted));
     padding: 12px;
     margin-bottom: 12px;
   }
   .denied {
-    color: var(--ant-color-error, #cf1322);
+    color: var(--di-danger);
   }
 </style>

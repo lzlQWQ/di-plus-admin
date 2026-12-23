@@ -230,7 +230,7 @@
     flex: 1;
   }
   .empty {
-    color: var(--ant-color-text-secondary, #666);
+    color: var(--ant-color-text-secondary, var(--di-secondary));
     font-size: 13px;
   }
 </style>

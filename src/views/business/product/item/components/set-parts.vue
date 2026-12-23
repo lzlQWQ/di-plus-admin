@@ -160,7 +160,7 @@
 <style scoped>
   .part {
     padding: 12px 0;
-    border-bottom: 1px solid var(--ant-color-border-secondary, #eee);
+    border-bottom: 1px solid var(--ant-color-border-secondary, var(--di-line));
   }
   .part :deep(.ant-input-number-group-wrapper) {
     width: 132px;

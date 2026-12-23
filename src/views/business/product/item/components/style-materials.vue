@@ -280,7 +280,7 @@
 </script>
 <style scoped>
   .muted {
-    color: var(--ant-color-text-secondary, #666);
+    color: var(--ant-color-text-secondary, var(--di-secondary));
   }
   .usage {
     display: grid;

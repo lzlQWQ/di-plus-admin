@@ -296,7 +296,7 @@
     margin-bottom: 12px;
   }
   .item-editor :deep(.denied) {
-    color: var(--ant-color-error, #ff4d4f);
+    color: var(--di-danger);
     font-size: 12px;
   }
   .item-editor :deep(.ant-card-head) {
