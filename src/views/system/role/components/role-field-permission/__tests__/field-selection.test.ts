@@ -168,6 +168,7 @@ function mountFieldSelection(
   options: {
     groups?: FieldPermissionCatalogGroup[];
     changedFields?: { resourceCode: string; fieldCode: string }[];
+    defaultPageSize?: number;
   } = {}
 ) {
   const model = ref<FieldPermission[]>([...initial]);
@@ -184,6 +185,7 @@ function mountFieldSelection(
             modelValue: model.value,
             changedFields: options.changedFields,
             readonly,
+            defaultPageSize: options.defaultPageSize,
             'onUpdate:modelValue': (val: FieldPermission[]) => {
               emitSpy(val);
               model.value = val;
@@ -193,17 +195,26 @@ function mountFieldSelection(
     })
   );
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input']) {
+  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input', 'a-pagination']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
   app.mount(root);
   cleanups.push(() => app.unmount());
+  const expandGroup = async (resourceCode: string) => {
+    const toggleBtn = all(root).find((item) => item.props['data-group-toggle'] === resourceCode);
+    expect(toggleBtn, `应找到模块折叠按钮 ${resourceCode}`).toBeDefined();
+    if (toggleBtn!.props['aria-expanded'] !== true) {
+      toggleBtn!.props.onClick();
+      await settle();
+    }
+  };
   return {
     root,
     model,
     emitSpy,
     selectionRef,
+    expandGroup,
     findBox: (fieldCode: string, action: 'view' | 'edit') =>
       all(root).find(
         (item) =>
@@ -246,6 +257,7 @@ async function mountRoleFieldPage(
     'a-select',
     'a-radio-group',
     'a-radio',
+    'a-pagination',
   ]) {
     app.component(name, container(name));
   }
@@ -253,11 +265,20 @@ async function mountRoleFieldPage(
   app.mount(root);
   cleanups.push(() => app.unmount());
   await settle();
+  const expandGroup = async (resourceCode: string) => {
+    const toggleBtn = all(root).find((item) => item.props['data-group-toggle'] === resourceCode);
+    if (toggleBtn && toggleBtn.props['aria-expanded'] !== true) {
+      toggleBtn.props.onClick();
+      await settle();
+    }
+  };
   return {
     root,
     roleIdRef,
     rolesRef,
-    toggle: async (fieldCode: string, action: 'view' | 'edit', checked: boolean) => {
+    expandGroup,
+    toggle: async (fieldCode: string, action: 'view' | 'edit', checked: boolean, resourceCode = 'systemUser') => {
+      await expandGroup(resourceCode);
       const box = all(root).find(
         (item) =>
           item.type === 'a-checkbox' &&
@@ -303,6 +324,7 @@ describe('字段权限选择控件 FieldSelection', () => {
 
   it('只读业务字段禁止授予修改，只读控件不可操作', async () => {
     const view = mountFieldSelection();
+    await view.expandGroup('systemUser');
     const createTimeEditBox = view.findBox('createTime', 'edit');
     expect(createTimeEditBox?.props.disabled).toBe(true);
 
@@ -420,24 +442,92 @@ describe('字段权限选择控件 FieldSelection', () => {
     await settle();
     expect(view.model.value).toEqual([{ resourceCode: 'orderInfo', fieldCode: 'amount', canView: true, canEdit: true }]);
 
-    // 折叠单个模块
+    // 默认全部折叠：初始不渲染字段复选框，顶部按钮显示“全部展开”
+    expect(view.findBox('phone', 'view')).toBeUndefined();
+    expect(view.findBox('amount', 'view')).toBeUndefined();
+    const collapseAllBtn = all(view.root).find((item) => item.props['data-batch-action'] === 'toggle-collapse-all')!;
+    expect(content(collapseAllBtn).trim()).toBe('全部展开');
+
+    // 展开单个模块，再收起
     const toggleBtn = all(view.root).find((item) => item.props['data-group-toggle'] === 'systemUser')!;
     toggleBtn.props.onClick();
     await settle();
-    expect(view.findBox('phone', 'view')).toBeUndefined();
-    expect(view.findBox('amount', 'view')).toBeDefined();
-
-    // 全部收起 / 全部展开
-    const collapseAllBtn = all(view.root).find((item) => item.props['data-batch-action'] === 'toggle-collapse-all')!;
-    collapseAllBtn.props.onClick();
-    await settle();
+    expect(view.findBox('phone', 'view')).toBeDefined();
     expect(view.findBox('amount', 'view')).toBeUndefined();
-    expect(content(collapseAllBtn).trim()).toBe('全部展开');
 
+    // 全部展开 / 全部收起
     collapseAllBtn.props.onClick();
     await settle();
     expect(view.findBox('phone', 'view')).toBeDefined();
     expect(view.findBox('amount', 'view')).toBeDefined();
+    expect(content(collapseAllBtn).trim()).toBe('全部收起');
+
+    collapseAllBtn.props.onClick();
+    await settle();
+    expect(view.findBox('phone', 'view')).toBeUndefined();
+    expect(view.findBox('amount', 'view')).toBeUndefined();
+    expect(content(collapseAllBtn).trim()).toBe('全部展开');
+  });
+
+  it('前端按模块分页切片、切页、搜索回第一页，且全局批量覆盖跨页匹配模块', async () => {
+    const pagedGroups: FieldPermissionCatalogGroup[] = [
+      {
+        resourceCode: 'modA',
+        resourceName: '模块A',
+        fields: [{ fieldCode: 'fA', fieldName: '字段A', editable: true }],
+      },
+      {
+        resourceCode: 'modB',
+        resourceName: '模块B',
+        fields: [{ fieldCode: 'fB', fieldName: '字段B', editable: true }],
+      },
+      {
+        resourceCode: 'modC',
+        resourceName: '模块C',
+        fields: [{ fieldCode: 'fC', fieldName: '字段C', editable: false }],
+      },
+    ];
+    const view = mountFieldSelection([], false, { groups: pagedGroups, defaultPageSize: 2 });
+
+    // 第 1 页仅展示模块A、模块B，且默认折叠
+    expect(all(view.root).filter((item) => item.props['data-resource-group']).map((n) => n.props['data-resource-group'])).toEqual([
+      'modA',
+      'modB',
+    ]);
+    expect(view.findBox('fA', 'view')).toBeUndefined();
+
+    // 切换到第 2 页展示模块C
+    const pagination = all(view.root).find((item) => item.type === 'a-pagination')!;
+    expect(pagination.props.total).toBe(3);
+    pagination.props.onChange(2, 2);
+    await settle();
+    expect(all(view.root).filter((item) => item.props['data-resource-group']).map((n) => n.props['data-resource-group'])).toEqual([
+      'modC',
+    ]);
+
+    // 搜索关键词自动回到第 1 页并自动展开命中模块
+    const searchInput = all(view.root).find((item) => item.type === 'a-input')!;
+    searchInput.props['onUpdate:value']('字段A');
+    await settle();
+    expect(all(view.root).filter((item) => item.props['data-resource-group']).map((n) => n.props['data-resource-group'])).toEqual([
+      'modA',
+    ]);
+    expect(view.findBox('fA', 'view')).toBeDefined();
+
+    // 清空关键词后，点击全局“全部可改”应覆盖所有页的匹配模块（含第 2 页只读字段 fC 仅授查看）
+    searchInput.props['onUpdate:value']('');
+    await settle();
+    all(view.root)
+      .find((item) => item.props['data-batch-action'] === 'all-edit')!
+      .props.onClick();
+    await settle();
+    expect(view.model.value).toEqual(
+      expect.arrayContaining([
+        { resourceCode: 'modA', fieldCode: 'fA', canView: true, canEdit: true },
+        { resourceCode: 'modB', fieldCode: 'fB', canView: true, canEdit: true },
+        { resourceCode: 'modC', fieldCode: 'fC', canView: true, canEdit: false },
+      ])
+    );
   });
 
   it('搜索与状态筛选正确过滤，筛选态批量操作仅作用于可见字段', async () => {
@@ -447,11 +537,7 @@ describe('字段权限选择控件 FieldSelection', () => {
       { changedFields: [{ resourceCode: 'systemUser', fieldCode: 'phone' }] }
     );
 
-    // 先手动折叠分组，搜索时应自动展开
-    all(view.root)
-      .find((item) => item.props['data-group-toggle'] === 'systemUser')!
-      .props.onClick();
-    await settle();
+    // 初始默认折叠，不渲染字段复选框
     expect(view.findBox('phone', 'view')).toBeUndefined();
 
     // 按字段编码不区分大小写搜索 REM -> 仅命中 remark，且自动展开
@@ -566,6 +652,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
       'a-select',
       'a-radio-group',
       'a-radio',
+      'a-pagination',
     ]) {
       app.component(name, container(name));
     }
@@ -625,6 +712,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
 
     resolveStale({ data: makeRoleFieldVo('10', true, true) });
     await settle();
+    await view.expandGroup('systemUser');
     expect(
       all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'view')?.props.checked
     ).toBe(false);
@@ -809,6 +897,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
     resolveStaleCopy({ data: sourceVo });
     await copyPromise;
     await settle();
+    await view.expandGroup('systemUser');
     expect(
       all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'remark' && item.props['data-action'] === 'edit')?.props.checked
     ).toBe(false);

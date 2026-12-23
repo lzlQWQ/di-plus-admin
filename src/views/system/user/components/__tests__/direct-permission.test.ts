@@ -250,6 +250,7 @@ function mountModal() {
     'a-space',
     'a-empty',
     'a-input',
+    'a-pagination',
   ]) {
     app.component(name, container(name));
   }
@@ -287,6 +288,7 @@ describe('用户管理父页与个人授权弹窗', () => {
       'a-space',
       'a-empty',
       'a-input',
+      'a-pagination',
     ]) {
       app.component(name, container(name));
     }
@@ -364,6 +366,12 @@ describe('用户管理父页与个人授权弹窗', () => {
     directMenu101.props.onChange();
     const directRadioGroup = all(direct).find((item) => item.type === 'a-radio-group')!;
     directRadioGroup.props['onUpdate:value'](undefined);
+    // 字段权限默认全部折叠，展开后取消手机号查看
+    expect(
+      all(direct).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'view')
+    ).toBeUndefined();
+    all(direct).find((item) => item.props['data-group-toggle'] === 'systemUser')!.props.onClick();
+    await settle();
     const directPhoneView = all(direct).find(
       (item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'view'
     )!;
@@ -405,6 +413,8 @@ describe('用户管理父页与个人授权弹窗', () => {
     expect(
       all(view.effectivePanel()).find((item) => item.type === 'a-checkbox' && item.props.value === '101')?.props.checked
     ).toBe(true);
+    all(view.effectivePanel()).find((item) => item.props['data-group-toggle'] === 'systemUser')!.props.onClick();
+    await settle();
     expect(
       all(view.effectivePanel()).find(
         (item) =>

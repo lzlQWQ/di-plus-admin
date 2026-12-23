@@ -41,6 +41,7 @@
     />
     <a-spin :spinning="loading">
       <FieldSelection
+        :key="selectRoleId ?? 'empty'"
         v-model="currentFields"
         :changed-fields="pendingChanges"
         :groups="fieldGroups"
@@ -342,7 +343,7 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    margin: 12px 0 16px;
+    margin: 4px 0 12px;
   }
   .field-tip-text {
     margin: 0;

@@ -60,116 +60,147 @@
             </button>
           </template>
           <button
-            v-if="props.groups.length > 1"
+            v-if="paginatedGroups.length > 1"
             type="button"
             class="field-action-btn"
             data-batch-action="toggle-collapse-all"
             :disabled="isFiltering"
             @click="toggleCollapseAll"
           >
-            {{ allCollapsed ? '全部展开' : '全部收起' }}
+            {{ allCurrentPageExpanded ? '全部收起' : '全部展开' }}
           </button>
         </div>
       </div>
 
-      <template v-if="visibleGroups.length">
-        <div v-for="group in visibleGroups" :key="group.resourceCode" class="field-group" :data-resource-group="group.resourceCode">
-          <div class="field-group-header">
-            <button
-              type="button"
-              class="field-group-toggle"
-              :data-group-toggle="group.resourceCode"
-              @click="toggleGroupCollapse(group.resourceCode)"
-            >
-              <span class="field-group-arrow">{{ group.collapsed ? '▸' : '▾' }}</span>
-              <span class="field-group-title">{{ group.resourceName }}</span>
-              <span class="field-group-stats">
-                查看 {{ group.viewCount }}/{{ group.totalCount }} · 修改 {{ group.editCount }}/{{ group.editableFields.length }}
-              </span>
-              <a-tag v-if="group.changedCount > 0" color="blue" class="field-group-changed-tag">改动 {{ group.changedCount }}</a-tag>
-            </button>
-            <div v-if="!props.readonly" class="field-group-actions">
-              <a-checkbox
-                :checked="group.allViewChecked"
-                :indeterminate="group.viewIndeterminate"
-                :data-resource="group.resourceCode"
-                data-group-action="view"
-                @change="onGroupViewChange(group, $event)"
-              >
-                全选查看
-              </a-checkbox>
-              <a-checkbox
-                :checked="group.allEditChecked"
-                :indeterminate="group.editIndeterminate"
-                :disabled="group.editableFields.length === 0"
-                :data-resource="group.resourceCode"
-                data-group-action="edit"
-                @change="onGroupEditChange(group, $event)"
-              >
-                全选修改
-              </a-checkbox>
+      <template v-if="paginatedGroups.length">
+        <div class="field-group-list">
+          <div
+            v-for="group in paginatedGroups"
+            :key="group.resourceCode"
+            class="field-group"
+            :class="{ 'is-expanded': !group.collapsed, 'has-changes': group.changedCount > 0 }"
+            :data-resource-group="group.resourceCode"
+          >
+            <div class="field-group-header">
               <button
                 type="button"
-                class="field-action-btn"
-                :data-resource="group.resourceCode"
-                data-group-quick="view-only"
-                @click="applyGroupViewOnly(group)"
+                class="field-group-toggle"
+                :data-group-toggle="group.resourceCode"
+                :aria-expanded="!group.collapsed"
+                @click="toggleGroupCollapse(group.resourceCode)"
               >
-                全部仅看
+                <span class="field-group-arrow" :class="{ 'is-expanded': !group.collapsed }">▸</span>
+                <span class="field-group-title">{{ group.resourceName }}</span>
+                <span class="field-group-stats">
+                  <span class="field-stat-pill" :class="statTone(group.viewCount, group.totalCount)">
+                    查看 {{ group.viewCount }}/{{ group.totalCount }}
+                  </span>
+                  <span class="field-stat-pill" :class="statTone(group.editCount, group.editableFields.length)">
+                    修改 {{ group.editCount }}/{{ group.editableFields.length }}
+                  </span>
+                </span>
+                <a-tag v-if="group.changedCount > 0" color="blue" class="field-group-changed-tag">改动 {{ group.changedCount }}</a-tag>
               </button>
-              <button
-                type="button"
-                class="field-action-btn"
-                :data-resource="group.resourceCode"
-                data-group-quick="clear"
-                @click="applyGroupClear(group)"
+              <div v-if="!props.readonly" class="field-group-actions">
+                <a-checkbox
+                  :checked="group.allViewChecked"
+                  :indeterminate="group.viewIndeterminate"
+                  :data-resource="group.resourceCode"
+                  data-group-action="view"
+                  @change="onGroupViewChange(group, $event)"
+                >
+                  全选查看
+                </a-checkbox>
+                <a-checkbox
+                  :checked="group.allEditChecked"
+                  :indeterminate="group.editIndeterminate"
+                  :disabled="group.editableFields.length === 0"
+                  :data-resource="group.resourceCode"
+                  data-group-action="edit"
+                  @change="onGroupEditChange(group, $event)"
+                >
+                  全选修改
+                </a-checkbox>
+                <button
+                  type="button"
+                  class="field-action-btn is-compact"
+                  :data-resource="group.resourceCode"
+                  data-group-quick="view-only"
+                  @click="applyGroupViewOnly(group)"
+                >
+                  全部仅看
+                </button>
+                <button
+                  type="button"
+                  class="field-action-btn is-compact"
+                  :data-resource="group.resourceCode"
+                  data-group-quick="clear"
+                  @click="applyGroupClear(group)"
+                >
+                  清空
+                </button>
+              </div>
+            </div>
+            <div v-if="!group.collapsed" class="field-group-body">
+              <a-table
+                :data-source="group.fields"
+                :columns="columns"
+                :pagination="false"
+                size="small"
+                row-key="fieldCode"
+                class="field-table"
               >
-                清空
-              </button>
+                <template #bodyCell="{ column, record: field }">
+                  <template v-if="column.dataIndex === 'fieldName'">
+                    <div class="field-name-cell">
+                      <span class="field-name-text">{{ field.fieldName }}</span>
+                      <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue" class="field-cell-tag">
+                        已修改
+                      </a-tag>
+                      <a-tag v-if="!field.editable" class="field-cell-tag readonly-tag">仅查看</a-tag>
+                    </div>
+                  </template>
+                  <template v-else-if="column.dataIndex === 'canView'">
+                    <a-checkbox
+                      :checked="getFieldState(group.resourceCode, field.fieldCode).canView"
+                      :disabled="props.readonly"
+                      :data-resource="group.resourceCode"
+                      :data-field="field.fieldCode"
+                      data-action="view"
+                      @change="onViewChange(group.resourceCode, field.fieldCode, $event)"
+                    >
+                      查看
+                    </a-checkbox>
+                  </template>
+                  <template v-else-if="column.dataIndex === 'canEdit'">
+                    <a-checkbox
+                      :checked="getFieldState(group.resourceCode, field.fieldCode).canEdit"
+                      :disabled="props.readonly || !field.editable"
+                      :data-resource="group.resourceCode"
+                      :data-field="field.fieldCode"
+                      data-action="edit"
+                      @change="onEditChange(group.resourceCode, field.fieldCode, $event)"
+                    >
+                      修改
+                    </a-checkbox>
+                  </template>
+                </template>
+              </a-table>
             </div>
           </div>
-          <RecordTable
-            v-if="!group.collapsed"
-            :data-source="group.fields"
-            :columns="columns"
-            :pagination="false"
+        </div>
+        <div class="field-pagination-bar">
+          <span class="field-pagination-summary">共 {{ visibleGroups.length }} 个模块 · {{ visibleFieldTargets.length }} 个字段</span>
+          <a-pagination
+            v-if="visibleGroups.length > pageSize || pageNum > 1"
+            v-model:current="pageNum"
+            v-model:page-size="pageSize"
+            :total="visibleGroups.length"
+            :page-size-options="pageSizeOptions"
+            show-size-changer
             size="small"
-            row-key="fieldCode"
-            bordered
-            :local-value="(field, key) => fieldValue(group.resourceCode, field, key)"
-          >
-            <template #bodyCell="{ column, record: field }">
-              <template v-if="column.dataIndex === 'fieldName'">
-                <span>{{ field.fieldName }}</span>
-                <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue">已修改</a-tag>
-                <a-tag v-if="!field.editable" class="readonly-tag">仅查看</a-tag>
-              </template>
-              <template v-else-if="column.dataIndex === 'canView'">
-                <a-checkbox
-                  :checked="getFieldState(group.resourceCode, field.fieldCode).canView"
-                  :disabled="props.readonly"
-                  :data-resource="group.resourceCode"
-                  :data-field="field.fieldCode"
-                  data-action="view"
-                  @change="onViewChange(group.resourceCode, field.fieldCode, $event)"
-                >
-                  查看
-                </a-checkbox>
-              </template>
-              <template v-else-if="column.dataIndex === 'canEdit'">
-                <a-checkbox
-                  :checked="getFieldState(group.resourceCode, field.fieldCode).canEdit"
-                  :disabled="props.readonly || !field.editable"
-                  :data-resource="group.resourceCode"
-                  :data-field="field.fieldCode"
-                  data-action="edit"
-                  @change="onEditChange(group.resourceCode, field.fieldCode, $event)"
-                >
-                  修改
-                </a-checkbox>
-              </template>
-            </template>
-          </RecordTable>
+            @change="handlePageChange"
+          />
         </div>
       </template>
       <a-empty v-else description="暂无匹配的字段" />
@@ -178,7 +209,6 @@
   </div>
 </template>
 <script setup lang="ts">
-  import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, ref, watch } from 'vue';
   import type { FieldActionState, FieldPermissionCatalogGroup, FieldPermissionCatalogItem } from '/@/api/system/permission-model';
   import type { FieldPermission } from '/@/types/user';
@@ -210,17 +240,21 @@
     { value: 'viewOnly', label: '仅查看' },
   ];
 
+  const pageSizeOptions = ['10', '20', '50'];
+
   const props = withDefaults(
     defineProps<{
       groups?: FieldPermissionCatalogGroup[];
       modelValue?: FieldPermission[];
       changedFields?: { resourceCode: string; fieldCode: string }[];
       readonly?: boolean;
+      defaultPageSize?: number;
     }>(),
     {
       groups: () => [],
       modelValue: () => [],
       readonly: false,
+      defaultPageSize: 10,
     }
   );
 
@@ -230,21 +264,17 @@
   }>();
 
   const columns = [
-    { title: '字段名称', dataIndex: 'fieldName', width: 190 },
-    { title: '查看权限', dataIndex: 'canView', width: 136 },
-    { title: '修改权限', dataIndex: 'canEdit', width: 136 },
+    { title: '字段名称', dataIndex: 'fieldName' },
+    { title: '查看权限', dataIndex: 'canView', width: 140 },
+    { title: '修改权限', dataIndex: 'canEdit', width: 140 },
   ];
 
   const keyword = ref('');
   const statusFilter = ref<StatusFilter>('all');
-  const collapsedGroups = ref<Set<string>>(new Set());
-
-  function fieldValue(resourceCode: string, field: FieldPermissionCatalogItem, key: string) {
-    const state = getFieldState(resourceCode, field.fieldCode);
-    if (key === 'canView') return state.canView;
-    if (key === 'canEdit') return state.canEdit;
-    return field.fieldName;
-  }
+  // 默认全部折叠：仅记录用户主动展开的模块编码
+  const expandedGroups = ref<Set<string>>(new Set());
+  const pageNum = ref(1);
+  const pageSize = ref(props.defaultPageSize > 0 ? props.defaultPageSize : 10);
 
   const localValue = ref<FieldPermission[]>(props.modelValue);
 
@@ -252,6 +282,20 @@
     () => props.modelValue,
     (val) => {
       localValue.value = val;
+    }
+  );
+
+  watch(
+    () => props.groups,
+    (groups) => {
+      const validCodes = new Set(groups.map((group) => group.resourceCode));
+      if (expandedGroups.value.size > 0) {
+        const retained = new Set<string>();
+        for (const code of expandedGroups.value) {
+          if (validCodes.has(code)) retained.add(code);
+        }
+        expandedGroups.value = retained;
+      }
     }
   );
 
@@ -279,8 +323,18 @@
     return fieldStateMap.value.get(`${resourceCode}\0${fieldCode}`) ?? { canView: false, canEdit: false };
   }
 
+  function statTone(granted: number, total: number): string {
+    if (total === 0 || granted === 0) return 'is-none';
+    if (granted === total) return 'is-full';
+    return 'is-partial';
+  }
+
   const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase());
   const isFiltering = computed(() => trimmedKeyword.value.length > 0 || statusFilter.value !== 'all');
+
+  watch([trimmedKeyword, statusFilter], () => {
+    pageNum.value = 1;
+  });
 
   function matchesStatus(resourceCode: string, fieldCode: string): boolean {
     if (statusFilter.value === 'all') return true;
@@ -332,10 +386,25 @@
         viewIndeterminate: viewCount > 0 && viewCount < totalCount,
         allEditChecked: editableCount > 0 && editCount === editableCount,
         editIndeterminate: editCount > 0 && editCount < editableCount,
-        collapsed: !isFiltering.value && collapsedGroups.value.has(group.resourceCode),
+        collapsed: !isFiltering.value && !expandedGroups.value.has(group.resourceCode),
       });
     }
     return result;
+  });
+
+  watch(
+    () => [visibleGroups.value.length, pageSize.value] as const,
+    ([total, size]) => {
+      const maxPage = Math.max(1, Math.ceil(total / Math.max(1, size)));
+      if (pageNum.value > maxPage) {
+        pageNum.value = maxPage;
+      }
+    }
+  );
+
+  const paginatedGroups = computed<VisibleFieldGroup[]>(() => {
+    const start = (pageNum.value - 1) * pageSize.value;
+    return visibleGroups.value.slice(start, start + pageSize.value);
   });
 
   const visibleFieldTargets = computed(() =>
@@ -344,28 +413,44 @@
     )
   );
 
-  const allCollapsed = computed(
-    () => props.groups.length > 0 && props.groups.every((group) => collapsedGroups.value.has(group.resourceCode))
+  const allCurrentPageExpanded = computed(
+    () =>
+      paginatedGroups.value.length > 0 &&
+      paginatedGroups.value.every((group) => expandedGroups.value.has(group.resourceCode))
   );
+
+  function handlePageChange(nextPage: number, nextPageSize?: number) {
+    pageNum.value = nextPage;
+    if (nextPageSize && nextPageSize !== pageSize.value) {
+      pageSize.value = nextPageSize;
+      pageNum.value = 1;
+    }
+  }
 
   function toggleGroupCollapse(resourceCode: string) {
     if (isFiltering.value) return;
-    const next = new Set(collapsedGroups.value);
+    const next = new Set(expandedGroups.value);
     if (next.has(resourceCode)) {
       next.delete(resourceCode);
     } else {
       next.add(resourceCode);
     }
-    collapsedGroups.value = next;
+    expandedGroups.value = next;
   }
 
   function toggleCollapseAll() {
     if (isFiltering.value) return;
-    if (allCollapsed.value) {
-      collapsedGroups.value = new Set();
+    const next = new Set(expandedGroups.value);
+    if (allCurrentPageExpanded.value) {
+      for (const group of paginatedGroups.value) {
+        next.delete(group.resourceCode);
+      }
     } else {
-      collapsedGroups.value = new Set(props.groups.map((group) => group.resourceCode));
+      for (const group of paginatedGroups.value) {
+        next.add(group.resourceCode);
+      }
     }
+    expandedGroups.value = next;
   }
 
   function resolveChecked(event: unknown, fallback: boolean): boolean {
@@ -527,7 +612,11 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 12px;
+    padding: 10px 12px;
     margin-bottom: 12px;
+    background: var(--di-muted);
+    border: 1px solid var(--di-line);
+    border-radius: 8px;
   }
   .field-toolbar-left,
   .field-toolbar-right {
@@ -544,6 +633,7 @@
     border: 1px solid var(--di-border);
     border-radius: 6px;
     overflow: hidden;
+    background: var(--di-surface);
   }
   .field-filter-btn {
     border: 0;
@@ -577,6 +667,9 @@
     line-height: 20px;
     cursor: pointer;
     transition: all 0.2s;
+    &.is-compact {
+      padding: 1px 8px;
+    }
     &:hover:not(:disabled) {
       border-color: var(--di-link);
       color: var(--di-link);
@@ -587,8 +680,27 @@
       background: rgba(0, 0, 0, 0.04);
     }
   }
+  .field-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
   .field-group {
-    margin-bottom: 16px;
+    border: 1px solid var(--di-line);
+    border-radius: 8px;
+    background: var(--di-surface);
+    overflow: hidden;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    &:hover {
+      border-color: var(--di-border);
+    }
+    &.is-expanded {
+      border-color: var(--di-border);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+    &.has-changes {
+      border-color: var(--di-link);
+    }
   }
   .field-group-header {
     display: flex;
@@ -596,16 +708,19 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px 12px;
-    padding: 6px 10px;
-    margin-bottom: 8px;
+    padding: 9px 12px;
     background: var(--di-muted);
-    border: 1px solid var(--di-line);
-    border-radius: 6px;
+    .field-group.is-expanded & {
+      border-bottom: 1px solid var(--di-line);
+    }
   }
   .field-group-toggle {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
+    flex: 1;
+    min-width: 200px;
     border: 0;
     background: transparent;
     padding: 0;
@@ -614,17 +729,48 @@
     text-align: left;
   }
   .field-group-arrow {
+    display: inline-block;
     font-size: 12px;
     color: var(--di-subtle);
-    width: 12px;
+    width: 14px;
     text-align: center;
+    transition: transform 0.2s;
+    &.is-expanded {
+      transform: rotate(90deg);
+      color: var(--di-link);
+    }
   }
   .field-group-title {
     font-weight: 600;
+    font-size: 14px;
   }
   .field-group-stats {
-    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: var(--di-secondary);
+  }
+  .field-stat-pill {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-size: 12px;
+    line-height: 18px;
+    &.is-full {
+      background: rgba(82, 196, 26, 0.12);
+      color: #52c41a;
+      border: 1px solid rgba(82, 196, 26, 0.35);
+    }
+    &.is-partial {
+      background: var(--di-selected);
+      color: var(--di-link);
+      border: 1px solid var(--di-border);
+    }
+    &.is-none {
+      background: var(--di-surface);
+      color: var(--di-subtle);
+      border: 1px solid var(--di-line);
+    }
   }
   .field-group-changed-tag {
     margin-inline-end: 0;
@@ -635,7 +781,50 @@
     flex-wrap: wrap;
     gap: 8px;
   }
+  .field-group-body {
+    max-height: 440px;
+    overflow-y: auto;
+  }
+  .field-table {
+    :deep(.ant-table) {
+      border-radius: 0;
+    }
+    :deep(.ant-table-thead > tr > th) {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      font-weight: 500;
+    }
+    :deep(.ant-table-tbody > tr:last-child > td) {
+      border-bottom: 0;
+    }
+  }
+  .field-name-cell {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .field-name-text {
+    color: var(--di-text);
+  }
+  .field-cell-tag {
+    margin-inline-end: 0;
+  }
   .readonly-tag {
-    margin-left: 8px;
+    color: var(--di-secondary);
+  }
+  .field-pagination-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-top: 12px;
+    padding-top: 4px;
+  }
+  .field-pagination-summary {
+    font-size: 12px;
+    color: var(--di-secondary);
   }
 </style>

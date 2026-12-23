@@ -62,6 +62,7 @@
                 <a-tab-pane key="field" tab="字段权限">
                   <div data-change-field="fieldPermissions">
                     <FieldSelection
+                      :key="targetUserId ?? 'empty'"
                       v-model="draftDirect.fieldPermissions"
                       :changed-fields="changedFields"
                       :groups="fieldGroups"
@@ -92,7 +93,12 @@
                   />
                 </a-tab-pane>
                 <a-tab-pane key="field" tab="字段权限">
-                  <FieldSelection :groups="fieldGroups" :model-value="effectivePermissions.fieldPermissions" :readonly="true" />
+                  <FieldSelection
+                    :key="targetUserId ?? 'empty'"
+                    :groups="fieldGroups"
+                    :model-value="effectivePermissions.fieldPermissions"
+                    :readonly="true"
+                  />
                 </a-tab-pane>
               </a-tabs>
             </section>
