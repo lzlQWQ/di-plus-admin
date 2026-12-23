@@ -4,7 +4,7 @@
   import { theme } from 'ant-design-vue';
   import { queryLocal, type HeaderQuery } from './header-query';
   import RecordHeader from './record-header.vue';
-  import { observeTableSpace } from './table-space';
+  import { observeTableSpace, selectionColumnWidth } from './table-space';
   import './record-table.less';
 
   type Column = { headerQuery?: boolean; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
@@ -72,6 +72,7 @@
         emit('queryChange');
       }
       expose({
+        hasQuery: computed(() => !!query.value.headerFilters?.length || !!query.value.headerSort),
         reset() {
           Object.assign(query.value, { headerFilters: [], headerSort: undefined });
         },
@@ -141,7 +142,7 @@
             scroll: {
               ...props.scroll,
               y: bodyHeight.value ?? props.scroll?.y,
-              x: columns.value.reduce((n, c) => n + (Number(c.width) || 160), attrs.rowSelection || attrs['row-selection'] ? 48 : 0),
+              x: columns.value.reduce((n, c) => n + (Number(c.width) || 160), attrs.rowSelection || attrs['row-selection'] ? selectionColumnWidth : 0),
             },
           },
           { ...slots, headerCell }

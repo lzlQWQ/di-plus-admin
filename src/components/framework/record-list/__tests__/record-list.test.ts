@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { nextTick, shallowRef } from 'vue';
+import { fittingColumns } from '../table-space';
 import { useRecordList, runRecordBatch } from '../index';
 import { queryLocal } from '../header-query';
 import { panelWidth, resizeIntent } from '../../record-panel/width';
@@ -111,4 +112,16 @@ it('所有管理、业务、配置和嵌入表格使用公共实现，分页数�
     expect(source, path).not.toMatch(/\bpageSize:\s*\d+\b/);
     if (source.includes('<RecordTable')) expect(source, path).not.toMatch(/dataIndex:\s*['"](?:operation|operate|action)['"]/);
   }
+});
+
+describe('分栏明细按可用空间选列', () => {
+  const columns = [98, 98, 96, 100].map((width) => ({ width }));
+  it.each([[268, 2], [359, 2], [360, 3], [459, 3], [460, 4], [800, 4]])('表体可用宽度 %i 时保留 %i 列', (width, count) => {
+    expect(fittingColumns(width, columns, 2)).toBe(count);
+  });
+  it('窄栏保留必填列，不补出被字段权限裁掉的列', () => {
+    expect(fittingColumns(150, columns, 2)).toBe(2);
+    expect(fittingColumns(150, columns.slice(0, 1), 2)).toBe(1);
+    expect(fittingColumns(150, [], 2)).toBe(0);
+  });
 });
