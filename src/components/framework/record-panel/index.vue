@@ -349,7 +349,7 @@
     gap: 8px;
     padding: 7px 16px;
     white-space: nowrap;
-    background: color-mix(in srgb, #faad14 15%, var(--record-panel-bg));
+    background: color-mix(in srgb, var(--di-yellow) 15%, var(--record-panel-bg));
     border-bottom: 1px solid #e3a427;
     button {
       color: inherit;
@@ -363,18 +363,18 @@
   .record-panel-body :deep([data-record-modified]) {
     box-shadow: inset 0 0 0 2px #ed9e13;
     border-radius: 4px;
-    background-color: color-mix(in srgb, #faad14 13%, var(--record-panel-bg));
+    background-color: color-mix(in srgb, var(--di-yellow) 13%, var(--record-panel-bg));
   }
   .record-panel-body :deep([data-record-modified] .ant-form-item-label > label) {
-    color: #b46000;
+    color: var(--di-onHighlight);
     font-weight: 600;
   }
   .record-panel-body :deep(td[data-record-cell]) {
     box-shadow: inset 0 0 0 2px #ed9e13 !important;
-    background: color-mix(in srgb, #faad14 24%, var(--record-panel-bg)) !important;
+    background: color-mix(in srgb, var(--di-yellow) 24%, var(--record-panel-bg)) !important;
   }
   .record-panel-body :deep([data-record-modified]:not(.ant-card) input:enabled) {
-    background-color: color-mix(in srgb, #faad14 10%, var(--record-panel-bg));
+    background-color: color-mix(in srgb, var(--di-yellow) 10%, var(--record-panel-bg));
   }
   .record-panel {
     position: fixed;
@@ -459,7 +459,7 @@
     pointer-events: none;
     user-select: none;
     backdrop-filter: blur(3px);
-    background: rgb(12 57 114 / 76%);
+    background: rgb(74 47 144 / 88%);
     border-right: 3px solid var(--record-primary);
     &.close {
       background: rgb(93 30 36 / 74%);
@@ -501,10 +501,10 @@
   }
   .record-change-list strong {
     border-radius: 4px;
-    background: #fff1cc;
-    color: #8b4105;
+    background: var(--di-highlight);
+    color: var(--di-onHighlight);
     padding: 3px 10px;
-    border: 1px solid #ec9a15;
+    border: 1px solid var(--di-yellow);
   }
   .record-change-actions {
     justify-content: flex-end;

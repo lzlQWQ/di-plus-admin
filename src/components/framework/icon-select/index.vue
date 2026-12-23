@@ -87,13 +87,13 @@ function handleClick(icon) {
     cursor: pointer;
     text-align: center;
     border-radius: 6px;
-    border: 1px solid #ccc;
+    border: 1px solid var(--di-border);
     .more-icon {
       font-size: 14px;
       margin: 5px;
     }
   }
   .icon-content:hover {
-    background: #1890ff;
+    background: #6541c8;
   }
 </style>

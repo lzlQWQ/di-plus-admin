@@ -216,6 +216,22 @@
 </script>
 <style scoped lang="less">
   .hy-wangeditor {
+    --w-e-textarea-bg-color: var(--di-surface);
+    --w-e-textarea-color: var(--di-text);
+    --w-e-textarea-border-color: var(--di-border);
+    --w-e-textarea-slight-color: var(--di-secondary);
+    --w-e-textarea-slight-bg-color: var(--di-muted);
+    --w-e-textarea-slight-border-color: var(--di-line);
+    --w-e-textarea-selected-border-color: var(--di-link);
+    --w-e-textarea-handler-bg-color: var(--di-purple);
+    --w-e-toolbar-bg-color: var(--di-surface);
+    --w-e-toolbar-color: var(--di-secondary);
+    --w-e-toolbar-active-bg-color: var(--di-selected);
+    --w-e-toolbar-active-color: var(--di-link);
+    --w-e-toolbar-disabled-color: var(--di-subtle);
+    --w-e-toolbar-border-color: var(--di-line);
+    --w-e-modal-button-bg-color: var(--di-muted);
+    --w-e-modal-button-border-color: var(--di-border);
     border: 1px solid var(--editor-border);
     border-radius: var(--editor-radius);
     overflow: hidden;
