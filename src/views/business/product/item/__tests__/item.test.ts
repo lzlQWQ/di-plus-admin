@@ -113,6 +113,18 @@ describe('款号编辑契约', () => {
     expect(input).toEqual({ ...identity(child), ownerSetId: '42', name: '子款' });
   });
 
+  it('款色款码新增列独立提交，保留前导零、零和六位小数', () => {
+    const draft = draftOf(structuredClone(item));
+    Object.assign(draft.colors[0], { embroideryColorCode: '0005', embroideryColorName: '禁止提交' });
+    Object.assign(draft.sizes[0], { netWeight: '0.000011', pieceWidth: '0', customerCode: '禁止提交' });
+    const edit = (key: string) => !['embroideryColorName', 'customerCode'].includes(key);
+    const input = buildItemInput(draft, item, edit, false);
+    expect(input.colors).toMatchObject([{ embroideryColorCode: '0005' }]);
+    expect(input.sizes).toMatchObject([{ netWeight: '0.000011', pieceWidth: '0' }]);
+    expect(JSON.stringify(input)).not.toMatch(/embroideryColorName|customerCode|禁止提交/);
+    expect(buildItemInput(draft, item, (_, resource) => !resource, false)).toEqual({});
+  });
+
   it('无操作或明细字段修改权时不提交状态、款码价和未变更的明细', () => {
     const draft = draftOf(structuredClone(item));
     draft.colors[0].disabledFlag = true;
@@ -131,5 +143,21 @@ describe('款号编辑契约', () => {
     expect(buildItemInput(draft, item, allow, true)).toEqual({});
     expect(skuLabel(item, item.skus![0])).toBe('红 / 中 / 品牌甲 / B1');
     expect(skuLabel({ ...item, colors: [], sizes: [], brands: [] }, item.skus![0])).toBe('B1');
+  });
+});
+
+describe('指定加工厂', () => {
+  const source = { ...item, factories: [{ factoryId: '4234567890123456789', factoryName: '云帆', factoryCode: 'F1', factoryItemCode: '001.0000' }] };
+  it('复制新增仅传关联和厂方编号，保留文本中有效的零', () => {
+    const copy = copyDraft(source, allow);
+    expect(buildItemInput(copy, undefined, allow, false).factories).toEqual([{ factoryId: '4234567890123456789', factoryItemCode: '001.0000' }]);
+    expect(copyDraft(source, (key) => key !== 'factories').factories).toEqual([]);
+  });
+  it('未改、无权与显式清空分别处理', () => {
+    const draft = draftOf(source);
+    expect(buildItemInput(draft, source, allow, false)).not.toHaveProperty('factories');
+    draft.factories = [];
+    expect(buildItemInput(draft, source, (k) => k !== 'factories', false)).not.toHaveProperty('factories');
+    expect(buildItemInput(draft, source, allow, false)).toMatchObject({ id: item.id, version: item.version, factories: [] });
   });
 });

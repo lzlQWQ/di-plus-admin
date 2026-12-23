@@ -30,7 +30,7 @@
       <p class="muted">按当前款色、款码包含通用用料。相同物料、版本、规格、色号和工艺单位合并。试算不写入采购或库存。</p>
       <a-alert v-if="!ready" type="info" message="请先选择款色、款码并填写件数" />
       <template v-else>
-        <a-alert v-if="missing" type="warning" :message="missing + ' 行没有填写用量，未计入试算'" />
+        <a-alert v-if="missing" class="margin-bottom10" type="warning" :message="missing + ' 行没有填写用量，未计入试算'" />
         <RecordTable :columns="previewColumns" :data-source="totals" row-key="key" size="small" :pagination="false" :scroll="{ x: 670, y: 380 }" />
       </template>
     </a-modal>
@@ -55,20 +55,20 @@
       <a-descriptions size="small" :column="{ xs: 1, sm: 1, md: 2 }">
         <a-descriptions-item v-if="row.snapshot?.specs?.length" label="规格" :span="2">
           <a-space wrap
-            ><a-tag v-for="s in row.snapshot.specs" :key="s.name">{{ [s.code, s.name, s.remark].filter(Boolean).join(' · ') }}</a-tag></a-space
+            ><a-tag v-for="s in row.snapshot.specs" :key="s.name" class="spec-label">{{ describeSpec(s) }}</a-tag></a-space
           >
         </a-descriptions-item>
         <a-descriptions-item v-if="row.snapshot?.colors?.length" label="颜色色号">{{ row.snapshot.colors.join('、') }}</a-descriptions-item>
         <a-descriptions-item v-if="row.snapshot?.composition" label="成分">{{ row.snapshot.composition }}</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.gramWeight" label="克重">{{ row.snapshot.gramWeight }} g/㎡</a-descriptions-item>
-        <a-descriptions-item v-if="row.snapshot?.fabricWidth" label="幅宽">{{ row.snapshot.fabricWidth }} cm</a-descriptions-item>
+        <a-descriptions-item v-if="row.snapshot?.gramWeight" label="克重">{{ displayDecimal(row.snapshot.gramWeight) }} g/㎡</a-descriptions-item>
+        <a-descriptions-item v-if="row.snapshot?.fabricWidth" label="幅宽">{{ displayDecimal(row.snapshot.fabricWidth) }} cm</a-descriptions-item>
         <a-descriptions-item v-if="row.snapshot?.purchaseUnit" label="采购单位">{{ row.snapshot.purchaseUnit }}</a-descriptions-item>
         <a-descriptions-item
           v-if="
             row.snapshot?.purchasePrice != null && user.canViewField(row.snapshot?.accessory ? 'materialAccessory' : 'materialItem', 'purchasePrice')
           "
           label="含税采购价"
-          >{{ row.snapshot.purchasePrice }}</a-descriptions-item
+          >{{ displayDecimal(row.snapshot.purchasePrice) }}</a-descriptions-item
         >
         <a-descriptions-item v-if="row.snapshot?.processUnit" label="工艺单位">{{ row.snapshot.processUnit }}</a-descriptions-item>
         <a-descriptions-item v-if="row.snapshot?.units?.length" label="辅助单位">{{ row.snapshot.units.join('、') }}</a-descriptions-item>
@@ -108,11 +108,11 @@
             :options="row.snapshot.specs.map((v) => ({ value: v.name, label: [v.code, v.name].filter(Boolean).join(' · ') }))"
         /></label>
         <label
-          >损耗率（%）<a-input-number v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" string-mode style="width: 100%"
+          >损耗率（%）<a-input-number :formatter="decimalInput" v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" string-mode style="width: 100%"
         /></label>
         <label>使用部位<a-input :disabled="readonly" v-model:value="row.usageName" :maxlength="120" placeholder="例如领口" /></label>
         <label
-          >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<a-input-number
+          >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<a-input-number :formatter="decimalInput"
             string-mode
             :precision="8"
             style="width: 100%"
@@ -143,6 +143,24 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import type { MaterialSpec } from '/@/api/business/material/item/item-model';
+  function describeSpec(spec: MaterialSpec) {
+    return [
+      spec.defaultSpec ? '默认' : undefined, spec.code, spec.name, spec.remark,
+      spec.specPrice != null ? '规格单价 ' + displayDecimal(spec.specPrice) : undefined,
+      spec.specWeight != null ? '规格克重 ' + displayDecimal(spec.specWeight) : undefined,
+      spec.specLength != null ? '长 ' + spec.specLength : undefined,
+      spec.specWidth != null ? '宽 ' + spec.specWidth : undefined,
+      spec.specHeight != null ? '高 ' + spec.specHeight : undefined,
+      spec.specDiameter != null ? '直径 ' + spec.specDiameter : undefined,
+      spec.specThickness != null ? '厚度 ' + spec.specThickness : undefined,
+      spec.innerDiameter != null ? '内径 ' + spec.innerDiameter : undefined,
+      spec.holeDiameter != null ? '孔径 ' + spec.holeDiameter : undefined,
+      spec.webbingHole != null ? '织带孔 ' + spec.webbingHole : undefined,
+      spec.specNameJa != null ? '规格日文名 ' + spec.specNameJa : undefined,
+    ].filter(Boolean).join(' · ');
+  }
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { computed, ref, onBeforeUnmount } from 'vue';
@@ -250,6 +268,7 @@
         {
           materialId: r.id,
           sourceVersion: r.version,
+          specName: r.specs?.find((spec) => spec.defaultSpec)?.name,
           snapshot: {
             accessory: accessory.value,
             code: r.code ?? undefined,
@@ -265,7 +284,7 @@
             purchaseUnit,
             purchasePrice: r.purchasePrice ?? undefined,
             processUnit: label(MATERIAL_UNIT, r.processUnitId),
-            units: purchaseUnit ? r.units?.map((u) => u.purchaseQty + purchaseUnit + ' = ' + u.unitQty + label(MATERIAL_UNIT, u.unitId)) : undefined,
+            units: purchaseUnit ? r.units?.map((u) => displayDecimal(u.purchaseQty) + purchaseUnit + ' = ' + displayDecimal(u.unitQty) + label(MATERIAL_UNIT, u.unitId)) : undefined,
             seasons: r.seasons?.map((s) => label(MATERIAL_YEAR, s.yearId) + ' ' + label(MATERIAL_SEASON, s.seasonId)),
           },
         },
@@ -279,6 +298,11 @@
   }
 </script>
 <style scoped>
+  .spec-label {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .muted {
     color: var(--ant-color-text-secondary, var(--di-secondary));
   }

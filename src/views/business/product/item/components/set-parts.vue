@@ -34,10 +34,12 @@
   </a-card>
   <RecordPanel v-model:open="open" title="选择独立普通款" :dirty="false">
     <a-input-search v-model:value.trim="query.keyword" placeholder="输入款号或款名" enter-button="查询" @search="choose" />
-    <a-space
-      ><a-button type="primary" :disabled="!canPick" @click="pick">选用</a-button
-      ><a-button :disabled="!list.current" @click="list.open()">详情</a-button></a-space
-    >
+    <div class="table-btn-block margin-top10">
+      <div class="table-operate-block">
+        <a-button type="primary" :disabled="!canPick" @click="pick">选用</a-button>
+        <a-button :disabled="!list.current" @click="list.open()">详情</a-button>
+      </div>
+    </div>
     <RecordTable
       :data-source="candidates"
       :query="query"

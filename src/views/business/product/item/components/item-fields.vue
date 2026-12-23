@@ -78,14 +78,16 @@
           </template>
           <template v-else-if="key.endsWith('Id')">
             <CommonSelect
-              v-if="user.hasPermission('system:user:query')"
+              v-if="!locked(key) && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName')"
               :value="textValue(key)"
               type="user"
               :disabled="locked(key)"
               @change="setText(key, $event)"
             />
+            <span v-else>{{ staffName(key) }}</span>
+            <span v-if="draft.id && user.administratorFlag && draft[key]">（ID {{ draft[key] }}）</span>
           </template>
-          <a-input-number
+          <a-input-number :formatter="decimalInput"
             v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
             :value="textValue(key)"
             string-mode
@@ -144,6 +146,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import type { ProductOption, OptionInput } from '/@/api/business/product/item/item-model';
@@ -216,6 +219,16 @@
     },
     { title: '其他资料', fields: ['referenceUrl', 'description', 'remark'] },
   ];
+  function staffName(key: Field) {
+    if (!user.canViewField('systemUser', 'realName')) return '—';
+    const names = {
+      technologistId: draft.value.technologistName,
+      markerMakerId: draft.value.markerMakerName,
+      patternMakerId: draft.value.patternMakerName,
+      draftsmanId: draft.value.draftsmanName,
+    };
+    return names[key as keyof typeof names] || '—';
+  }
   const visibleGroups = computed(() =>
     groups.map((g) => ({ ...g, fields: g.fields.filter((key) => user.canViewField('productItem', key)) })).filter((g) => g.fields.length)
   );

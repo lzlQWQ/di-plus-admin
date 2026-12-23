@@ -109,7 +109,7 @@
           <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
             <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
           </template>
-          <template v-else-if="column.dataIndex?.endsWith('Price')">{{ text ?? '—' }}</template>
+          <template v-else-if="column.dataIndex?.endsWith('Price')">{{ displayDecimal(text) }}</template>
           <template v-else-if="column.dataIndex === 'priceApprovedFlag' && typeof text === 'boolean'">
             <a-tag :color="text ? 'green' : 'orange'">{{ text ? '已审核' : '未审核' }}</a-tag>
           </template>
@@ -220,6 +220,7 @@
 </template>
 
 <script setup lang="ts">
+  import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -325,6 +326,7 @@
   function skuValue(row: Sku, field: string) {
     if (field === 'garmentFile') return skuPhoto(row) ? '有图' : '无图';
     const value = row[field as keyof Sku];
+    if (field.endsWith('Price') && typeof value === 'string') return displayDecimal(value);
     if (field === 'itemColorId') return colorName(String(value));
     if (field === 'itemSizeId') return sizeName(String(value));
     if (field === 'itemBrandId') return brandName(String(value || ''));
@@ -589,8 +591,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 6px;
-    margin-bottom: 10px;
+    gap: 8px;
+    margin-bottom: 12px;
   }
   .sku-section .table-operate-block {
     flex: 1;

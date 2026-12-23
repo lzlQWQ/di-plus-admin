@@ -30,13 +30,13 @@
       <div v-if="primary && view('materials')" class="facts" data-change-field="materials">
         <span v-if="primary.name && user.canViewField('materialItem', 'name')">主面料 {{ primary.name }}</span>
         <span v-if="primary.purchasePrice != null && user.canViewField('materialItem', 'purchasePrice')"
-          >含税采购价 {{ primary.purchasePrice }}{{ primary.purchaseUnit ? ' / ' + primary.purchaseUnit : '' }}</span
+          >含税采购价 {{ displayDecimal(primary.purchasePrice) }}{{ primary.purchaseUnit ? ' / ' + primary.purchaseUnit : '' }}</span
         >
       </div>
       <div v-if="prices.length" class="prices">
         <label v-for="field in prices" :key="field" :data-change-field="field">
           <span>{{ fieldNames[field] }}</span>
-          <a-input-number
+          <a-input-number :formatter="decimalInput"
             v-if="!readonly && user.canEditField('productItem', field)"
             v-model:value="draft[field]"
             size="small"
@@ -56,6 +56,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { computed } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { fieldNames, replacePhoto, type ItemImage, type Draft } from '/@/api/business/product/item/item-model';
@@ -101,7 +102,7 @@
     ].filter(Boolean) as string[];
   });
   const prices = computed(() => (['tagPrice', 'outPrice', 'costPrice'] as const).filter(view));
-  const money = (value?: string) => (value == null || value === '' ? '—' : '¥' + value);
+  const money = (value?: string) => (value == null || value === '' ? '—' : '¥' + displayDecimal(value));
 </script>
 <style scoped lang="less">
   .item-overview {

@@ -41,6 +41,14 @@
             <a-form layout="vertical" @submit.prevent>
               <ItemFields v-model="draft" :readonly="readonly || locked || stale" />
             </a-form>
+            <a-descriptions v-if="original && (view('createBy') || view('updateBy'))" size="small" bordered :column="{ xs: 1, sm: 2 }">
+              <a-descriptions-item v-if="view('createBy')" label="创建人">
+                {{ original.createByName || '—' }}<span v-if="user.administratorFlag && original.createBy && original.createBy !== '0'">（ID {{ original.createBy }}）</span>
+              </a-descriptions-item>
+              <a-descriptions-item v-if="view('updateBy')" label="更新人">
+                {{ original.updateByName || '—' }}<span v-if="user.administratorFlag && original.updateBy && original.updateBy !== '0'">（ID {{ original.updateBy }}）</span>
+              </a-descriptions-item>
+            </a-descriptions>
           </a-tab-pane>
           <a-tab-pane v-if="view('colors') || view('sizes')" key="variants" :tab="'款色与款码' + variantCount">
             <ItemVariants v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
@@ -52,6 +60,24 @@
               v-model="draft.materials"
               :readonly="readonly || locked || stale || !edit('materials')"
             />
+          </a-tab-pane>
+          <a-tab-pane v-if="view('factories') && canReference('factory')" key="factories" :tab="'指定加工厂（' + draft.factories.length + '）'">
+            <section data-change-field="factories" class="factory-panel">
+              <div v-if="factoryEditable && draft.factories.length < 200" class="factory-picker">
+                <PartnerSelect
+                  kind="factory"
+                  placeholder="搜索编码或名称，选择后添加"
+                  :exclude="draft.factories.map((row) => row.factoryId)"
+                  @pick="(row) => row && draft.factories.push({ factoryId: row.id, factoryCode: row.code, factoryName: row.name })"
+                />
+              </div>
+              <a-empty v-if="!draft.factories.length" description="尚未指定加工厂" />
+              <div v-for="(row, index) in draft.factories" :key="row.factoryId" class="factory-row">
+                <strong>{{ row.factoryCode }} · {{ row.factoryName }}</strong>
+                <label>工厂款号<a-input v-model:value="row.factoryItemCode" :disabled="!factoryEditable" :maxlength="64" placeholder="选填" /></label>
+                <a-button v-if="factoryEditable" type="link" danger @click="draft.factories.splice(index, 1)">移除</a-button>
+              </div>
+            </section>
           </a-tab-pane>
           <a-tab-pane v-if="view('brands')" key="relations" tab="品牌">
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
@@ -99,6 +125,8 @@
   import ItemRelations from './components/item-relations.vue';
   import { copyDraft } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
+  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
+  import { canReference } from '/@/components/business/partner/reference';
   import StyleMaterials from '/@/views/business/product/item/components/style-materials.vue';
   import SetParts from './components/set-parts.vue';
 
@@ -127,6 +155,7 @@
     operations: '二次工艺',
     crafts: '工艺说明',
     attachments: '技术附件',
+    factories: '指定加工厂',
     materials: '面辅料',
     colors: '款色',
     sizes: '款码',
@@ -143,6 +172,8 @@
     }
     tab.value = ['colors', 'sizes'].includes(key)
       ? 'variants'
+      : key === 'factories'
+      ? 'factories'
       : key === 'materials'
       ? 'materials'
       : key === 'brands'
@@ -164,6 +195,7 @@
     emit('reloadList');
     return showModal(original.value);
   }
+  const factoryEditable = computed(() => !readonly.value && !locked.value && !stale.value && edit('factories'));
   const tab = ref('base');
   const title = computed(() =>
     !ready.value ? '款号档案' : !original.value ? '新建款号' : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')
@@ -279,6 +311,38 @@
 <style scoped>
   .item-editor {
     container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--record-section-gap);
+  }
+  .item-tabs :deep(.ant-alert + .ant-form) {
+    margin-block-start: var(--record-section-gap);
+  }
+  .factory-panel {
+    display: grid;
+    gap: 12px;
+  }
+  .factory-picker {
+    width: min(100%, 360px);
+  }
+  .factory-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--ant-color-border-secondary);
+  }
+  .factory-row strong {
+    flex: 1 1 220px;
+    overflow-wrap: anywhere;
+  }
+  .factory-row label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    flex: 1 1 240px;
   }
   .item-tabs :deep(.ant-tabs-tabpane) {
     min-width: 0;
@@ -290,7 +354,7 @@
     padding: 10px 0;
   }
   .item-editor :deep(.ant-card + .ant-card) {
-    margin-top: var(--ant-margin, 16px);
+    margin-block-start: var(--record-section-gap);
   }
   .item-editor :deep(.ant-form-item) {
     margin-bottom: 12px;
@@ -301,10 +365,23 @@
   }
   .item-editor :deep(.ant-card-head) {
     flex-wrap: wrap;
+    padding-block: 8px;
+  }
+  .item-editor :deep(.ant-card-head-title) {
+    flex: 0 0 auto;
+    padding: 0;
+  }
+  .item-editor :deep(.ant-card-extra) {
+    min-width: 0;
+    max-width: 100%;
+    padding: 0;
+  }
+  .item-editor :deep(.ant-card-extra .ant-space) {
+    max-width: 100%;
   }
   .item-editor :deep(.ant-card-head-wrapper) {
     flex-wrap: wrap;
-    padding: 8px 0;
+    padding: 0;
     gap: 8px;
   }
 </style>

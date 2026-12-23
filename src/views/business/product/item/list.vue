@@ -17,6 +17,16 @@
         <a-form-item v-if="expanded" class="query-form-item" label="类型"
           ><BooleanSelect v-model:value="query.setFlag" true-label="套装" false-label="普通款" placeholder="全部"
         /></a-form-item>
+        <a-form-item v-if="expanded && view('factories') && canReference('factory')" label="指定加工厂" class="query-form-item">
+          <PartnerSelect
+            kind="factory"
+            placeholder="全部加工厂"
+            style="width: 220px"
+            include-disabled
+            :value="query.factoryId"
+            @pick="(row) => (query.factoryId = row?.id)"
+          />
+        </a-form-item>
         <template v-for="filter in filters" :key="filter.field">
           <a-form-item
             v-if="expanded && view(filter.field === 'brandId' ? 'brands' : filter.field) && user.hasPermission(filter.permission)"
@@ -97,6 +107,13 @@
         >
           <template #bodyCell="{ column, text, record }">
             <ProductPhoto v-if="column.dataIndex === 'images'" :file="record.images?.[0]?.file" />
+            <template v-else-if="column.dataIndex === 'factories'">
+              <div v-for="factory in record.factories" :key="factory.factoryId">
+                {{ factory.factoryCode }} · {{ factory.factoryName }}<span v-if="factory.factoryItemCode">（{{ factory.factoryItemCode }}）</span>
+              </div>
+            </template>
+            <template v-else-if="column.dataIndex?.endsWith('Price')">{{ displayDecimal(text) }}</template>
+            <template v-else-if="['createByName', 'updateByName'].includes(column.dataIndex)">{{ text || '—' }}</template>
             <template v-else-if="column.dataIndex === 'setFlag' && typeof text === 'boolean'"
               ><a-tag :color="text ? 'blue' : undefined">{{ text ? '套装' : '普通款' }}</a-tag></template
             >
@@ -173,6 +190,9 @@
 </template>
 
 <script setup lang="ts">
+  import { displayDecimal } from '/@/lib/decimal';
+  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
+  import { canReference } from '/@/components/business/partner/reference';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -307,13 +327,16 @@
       { title: '款名', dataIndex: 'name', width: 240 },
       { title: '类型', dataIndex: 'setFlag', width: 82 },
       { title: '规格规则', dataIndex: 'splitBrandFlag', width: 92 },
+      ...(canReference('factory') ? [{ title: '指定加工厂 / 工厂款号', dataIndex: 'factories', width: 230, headerQuery: false }] : []),
       { title: '设计款号', dataIndex: 'designNo', width: 108 },
       { title: '年份', dataIndex: 'productYear', width: 64 },
       { title: '吊牌价（元）', dataIndex: 'tagPrice', width: 112 },
       { title: '出货价（元）', dataIndex: 'outPrice', width: 112 },
       { title: '状态', dataIndex: 'disabledFlag', width: 84 },
+      { title: '创建人', dataIndex: 'createByName', width: 128 },
+      { title: '更新人', dataIndex: 'updateByName', width: 128 },
       { title: '创建时间', dataIndex: 'createTime', width: 159 },
-    ].filter((col) => view(col.dataIndex))
+    ].filter((col) => view(col.dataIndex === 'createByName' ? 'createBy' : col.dataIndex === 'updateByName' ? 'updateBy' : col.dataIndex))
   );
   const columnKey = computed(() => visible.value.map((c) => c.dataIndex).join(','));
   const saved = ref(visible.value);

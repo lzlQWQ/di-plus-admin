@@ -14,10 +14,14 @@
     </template>
     <p v-if="!readonly && !edit('colors')" class="denied">【无修改权限】</p>
     <div v-if="draft.colors.length" class="variant">
-      <a-button :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">{{
-        expanded && expanded === colorList.single ? '收起' : '译名与配色'
-      }}</a-button>
-      <a-button :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">{{
+            expanded && expanded === colorList.single ? '收起' : '译名与配色'
+          }}</a-button>
+          <a-button :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
+        </div>
+      </div>
       <RecordTable
         size="small"
         bordered
@@ -36,6 +40,12 @@
           <template v-if="column.dataIndex === 'name'"
             ><a-input v-model:value="row.name" placeholder="色名" :disabled="!edit('colors')" :maxlength="160"
           /></template>
+          <template v-if="column.dataIndex === 'embroideryColorCode'">
+            <a-input v-model:value="row.embroideryColorCode" :disabled="!edit('colors') || !edit('embroideryColorCode', 'productItemColor')" :maxlength="50" />
+          </template>
+          <template v-if="column.dataIndex === 'embroideryColorName'">
+            <a-input v-model:value="row.embroideryColorName" :disabled="!edit('colors') || !edit('embroideryColorName', 'productItemColor')" :maxlength="50" />
+          </template>
           <template v-if="column.dataIndex === 'sortOrder'"
             ><a-input-number v-model:value="row.sortOrder" :disabled="!edit('colors')" :min="0" :precision="0"
           /></template>
@@ -93,7 +103,11 @@
     </template>
     <p v-if="!readonly && !edit('sizes')" class="denied">【无修改权限】</p>
     <div v-if="draft.sizes.length" class="variant">
-      <a-button :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
+        </div>
+      </div>
       <RecordTable
         size="small"
         bordered
@@ -114,7 +128,7 @@
           <template v-if="column.dataIndex === 'sizeSpec'"><a-input v-model:value="row.sizeSpec" :disabled="!edit('sizes')" /></template>
           <template v-if="column.dataIndex === 'cupModel'"><a-input v-model:value="row.cupModel" :disabled="!edit('sizes')" /></template>
           <template v-if="column.dataIndex === 'outPrice'"
-            ><a-input-number
+            ><a-input-number :formatter="decimalInput"
               v-model:value="row.outPrice"
               string-mode
               :min="0"
@@ -124,11 +138,32 @@
             <div v-if="!readonly && !edit('outPrice', 'productItemSize')" class="denied">【无修改权限】</div></template
           >
           <template v-if="weightKeys.includes(column.dataIndex)"
-            ><a-input-number v-model:value="row[column.dataIndex]" :disabled="!edit('sizes')" :min="0" string-mode :precision="4"
+            ><a-input-number :formatter="decimalInput" v-model:value="row[column.dataIndex]" :disabled="!edit('sizes')" :min="0" string-mode :precision="4"
           /></template>
           <template v-if="column.dataIndex === 'piecesPerCarton'"
             ><a-input-number v-model:value="row.piecesPerCarton" :disabled="!edit('sizes')" :min="1" :precision="0"
           /></template>
+          <template v-if="column.dataIndex === 'customerCode'">
+            <a-input v-model:value="row.customerCode" :disabled="!edit('sizes') || !edit('customerCode', 'productItemSize')" :maxlength="50" />
+          </template>
+          <template v-if="column.dataIndex === 'customerProductName'">
+            <a-input v-model:value="row.customerProductName" :disabled="!edit('sizes') || !edit('customerProductName', 'productItemSize')" :maxlength="100" />
+          </template>
+          <template v-if="column.dataIndex === 'pieceLength'">
+            <a-input-number v-model:value="row.pieceLength" :disabled="!edit('sizes') || !edit('pieceLength', 'productItemSize')" :formatter="decimalInput" string-mode :min="0" :precision="4" />
+          </template>
+          <template v-if="column.dataIndex === 'pieceWidth'">
+            <a-input-number v-model:value="row.pieceWidth" :disabled="!edit('sizes') || !edit('pieceWidth', 'productItemSize')" :formatter="decimalInput" string-mode :min="0" :precision="4" />
+          </template>
+          <template v-if="column.dataIndex === 'pieceHeight'">
+            <a-input-number v-model:value="row.pieceHeight" :disabled="!edit('sizes') || !edit('pieceHeight', 'productItemSize')" :formatter="decimalInput" string-mode :min="0" :precision="4" />
+          </template>
+          <template v-if="column.dataIndex === 'pieceVolume'">
+            <a-input-number v-model:value="row.pieceVolume" :disabled="!edit('sizes') || !edit('pieceVolume', 'productItemSize')" :formatter="decimalInput" string-mode :min="0" :precision="4" />
+          </template>
+          <template v-if="column.dataIndex === 'netWeight'">
+            <a-input-number v-model:value="row.netWeight" :disabled="!edit('sizes') || !edit('netWeight', 'productItemSize')" :formatter="decimalInput" string-mode :min="0" :precision="6" />
+          </template>
           <template v-if="column.dataIndex === 'sortOrder'"
             ><a-input-number v-model:value="row.sortOrder" :disabled="!edit('sizes')" :min="0" :precision="0"
           /></template>
@@ -147,12 +182,18 @@
       <div class="query-table-page">
         <span>共 {{ visibleSizes.length }} 条，已选 {{ sizeList.selected.length }} 条</span>
       </div>
-      <RecordPreview :list="sizeList" :columns="sizeColumns" title="款码详情" />
+      <RecordPreview :list="sizeList" :columns="sizeColumns" title="款码详情">
+        <template #value="{ column, value }">
+          <span v-if="['pieceWeight', 'cartonWeight', 'outPrice', 'pieceLength', 'pieceWidth', 'pieceHeight', 'pieceVolume', 'netWeight'].includes(column.dataIndex || '')">{{ displayDecimal(value) }}</span>
+          <span v-else>{{ typeof value === 'boolean' ? (value ? '停用' : '启用') : value ?? '—' }}</span>
+        </template>
+      </RecordPreview>
     </div>
     <a-empty v-else description="暂无款码" />
   </a-card>
 </template>
 <script setup lang="ts">
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
@@ -216,6 +257,8 @@
     colorColumn('成衣图', 'garmentFile', 110),
     colorColumn('色号 *', 'code'),
     colorColumn('色名 *', 'name'),
+    ...(view('embroideryColorCode', 'productItemColor') ? [colorColumn('印绣花色号', 'embroideryColorCode', 168)] : []),
+    ...(view('embroideryColorName', 'productItemColor') ? [colorColumn('印绣花色名', 'embroideryColorName', 168)] : []),
     colorColumn('排序', 'sortOrder', 110),
     ...(view('disabledFlag', 'productItemColor') ? [colorColumn('状态', 'disabledFlag')] : []),
   ]);
@@ -228,6 +271,13 @@
     sizeColumn('单重（克）', 'pieceWeight'),
     sizeColumn('箱重（克）', 'cartonWeight'),
     sizeColumn('每箱件数', 'piecesPerCarton'),
+    ...(view('customerCode', 'productItemSize') ? [sizeColumn('客户编码', 'customerCode', 168)] : []),
+    ...(view('customerProductName', 'productItemSize') ? [sizeColumn('客户产品名称', 'customerProductName', 168)] : []),
+    ...(view('pieceLength', 'productItemSize') ? [sizeColumn('单件长', 'pieceLength', 168)] : []),
+    ...(view('pieceWidth', 'productItemSize') ? [sizeColumn('单件宽', 'pieceWidth', 168)] : []),
+    ...(view('pieceHeight', 'productItemSize') ? [sizeColumn('单件高', 'pieceHeight', 168)] : []),
+    ...(view('pieceVolume', 'productItemSize') ? [sizeColumn('单件体积', 'pieceVolume', 168)] : []),
+    ...(view('netWeight', 'productItemSize') ? [sizeColumn('净重', 'netWeight', 168)] : []),
     sizeColumn('排序', 'sortOrder', 110),
     ...(view('disabledFlag', 'productItemSize') ? [sizeColumn('状态', 'disabledFlag')] : []),
   ]);
@@ -272,7 +322,7 @@
     const ids = new Set(colorIds.value);
     pending.value = true;
     try {
-      const { data } = await productColorApi.queryList({ approvedFlag: true, disabledFlag: false });
+      const { data } = await productColorApi.queryList({ garmentOnly: true, approvedFlag: true, disabledFlag: false });
       if (!isCurrentSession(session) || target !== draft.value) return;
       const selected = data.filter((c) => ids.has(c.id));
       if (selected.length !== ids.size || selected.some((c) => !c.code || !c.name)) return message.warning('所选颜色不可用或无权查看色号、色名');
@@ -320,6 +370,8 @@
           code: s.code!,
           name: s.name!,
           sizeSpec: s.sizeSpec ?? undefined,
+          customerCode: edit('customerCode', 'productItemSize') && view('customerCode', 'productSize') ? s.customerCode ?? undefined : undefined,
+          customerProductName: edit('customerProductName', 'productItemSize') && view('customerProductName', 'productSize') ? s.customerProductName ?? undefined : undefined,
           cupModel: s.cupModel ?? undefined,
           sortOrder: s.sortOrder ?? target.sizes.length + 1,
         });

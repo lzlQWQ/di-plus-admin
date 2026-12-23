@@ -11,8 +11,8 @@
           :options="model.sizes.filter((s) => s.code).map((s) => ({ value: s.code, label: s.name + ' · ' + s.code }))"
           :disabled="!edit('measurements')"
         />
-        <a-input-number v-model:value="row.length" :min="0" :precision="4" string-mode placeholder="尺寸" :disabled="!edit('measurements')" />
-        <a-input-number
+        <a-input-number :formatter="decimalInput" v-model:value="row.length" :min="0" :precision="4" string-mode placeholder="尺寸" :disabled="!edit('measurements')" />
+        <a-input-number :formatter="decimalInput"
           v-model:value="row.tolerance"
           :min="0"
           :precision="4"
@@ -46,7 +46,7 @@
       <div class="tech-row" v-for="(row, i) in model.operations" :key="i">
         <a-input v-model:value="row.name" placeholder="印花、刺绣等" :maxlength="100" :disabled="!edit('operations')" />
         <a-input v-model:value="row.position" placeholder="加工部位" :maxlength="100" :disabled="!edit('operations')" />
-        <a-input-number v-model:value="row.quantity" placeholder="数量" :precision="4" :min="0" string-mode :disabled="!edit('operations')" />
+        <a-input-number :formatter="decimalInput" v-model:value="row.quantity" placeholder="数量" :precision="4" :min="0" string-mode :disabled="!edit('operations')" />
         <a-input v-model:value="row.remark" placeholder="工艺要求" :maxlength="500" :disabled="!edit('operations')" />
         <a-button v-if="edit('operations')" danger type="link" @click="model.operations.splice(i, 1)">移除</a-button>
       </div>
@@ -68,6 +68,7 @@
   </a-space>
 </template>
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import type { Draft } from '/@/api/business/product/item/item-model';

@@ -1,13 +1,15 @@
 <template>
   <a-card v-if="view('brands')" data-change-field="brands" title="品牌" size="small" :bordered="false">
     <template #extra>
-      <a-button
-        v-if="edit('brands') && user.hasPermission('product:brand:query')"
-        type="primary"
-        @click="draft.brands.push({ primaryFlag: !draft.brands.length })"
-        >添加品牌</a-button
-      >
-      <a-button v-if="edit('brands')" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
+      <a-space wrap>
+        <a-button
+          v-if="edit('brands') && user.hasPermission('product:brand:query')"
+          type="primary"
+          @click="draft.brands.push({ primaryFlag: !draft.brands.length })"
+          >添加品牌</a-button
+        >
+        <a-button v-if="edit('brands')" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
+      </a-space>
     </template>
     <p v-if="!readonly && !edit('brands')" class="denied">【无修改权限】</p>
     <a-empty v-if="!draft.brands.length" description="暂无关联品牌" />

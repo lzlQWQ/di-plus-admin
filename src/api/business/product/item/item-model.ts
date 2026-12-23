@@ -8,6 +8,7 @@ export interface ItemQuery extends PageParamModel {
   barcode?: string;
   categoryId?: Id;
   styleId?: Id;
+  factoryId?: Id;
   brandId?: Id;
   sizeGroupId?: Id;
   disabledFlag?: boolean;
@@ -19,6 +20,13 @@ export interface Identity {
   version: number;
   ownerSetId?: Id | null;
 }
+export interface ItemFactory {
+  factoryId: Id;
+  factoryCode?: string;
+  factoryName?: string;
+  factoryItemCode?: string | null;
+}
+
 export interface ItemBrand extends Partial<Identity> {
   brandId?: Id;
   brandName?: string;
@@ -49,6 +57,8 @@ interface Variant extends Partial<Identity> {
   disabledFlag?: boolean;
 }
 export interface ItemColor extends Variant {
+  embroideryColorCode?: string;
+  embroideryColorName?: string;
   colorId?: Id;
   nameTw?: string;
   nameEn?: string;
@@ -64,6 +74,13 @@ export interface ItemColor extends Variant {
   garmentFile?: UploadPreviewFile;
 }
 export interface ItemSize extends Variant {
+  customerCode?: string;
+  customerProductName?: string;
+  pieceLength?: string;
+  pieceWidth?: string;
+  pieceHeight?: string;
+  pieceVolume?: string;
+  netWeight?: string;
   sizeId?: Id;
   sizeSpec?: string;
   cupModel?: string;
@@ -172,7 +189,7 @@ export interface StyleMaterial {
     code?: string;
     name?: string;
     colors?: string[];
-    specs?: { code?: string | null; name?: string; remark?: string | null }[];
+    specs?: import('/@/api/business/material/item/item-model').MaterialSpec[];
     purchaseUnit?: string;
     purchasePrice?: string;
     processUnit?: string;
@@ -184,6 +201,14 @@ export interface StyleMaterial {
   };
 }
 export interface Item extends ItemFields, Identity {
+  createBy?: Id;
+  updateBy?: Id;
+  createByName?: string;
+  updateByName?: string;
+  technologistName?: string;
+  markerMakerName?: string;
+  patternMakerName?: string;
+  draftsmanName?: string;
   autoCode?: boolean;
   disabledFlag?: boolean;
   measurements?: { position?: string; sizeCode?: string; length?: string; tolerance?: string; remark?: string }[];
@@ -191,6 +216,7 @@ export interface Item extends ItemFields, Identity {
   crafts?: { position?: string; instruction?: string }[];
   attachments?: string[];
   attachmentFiles?: UploadPreviewFile[];
+  factories?: ItemFactory[];
   materials?: StyleMaterial[];
   brands?: ItemBrand[];
   colors?: ItemColor[];
@@ -203,7 +229,7 @@ export interface Item extends ItemFields, Identity {
   updateTime?: string;
 }
 export type Draft = Partial<Item> &
-  Required<Pick<Item, 'brands' | 'colors' | 'sizes' | 'images' | 'parts' | 'materials' | 'measurements' | 'operations' | 'crafts' | 'attachments'>>;
+  Required<Pick<Item, 'factories' | 'brands' | 'colors' | 'sizes' | 'images' | 'parts' | 'materials' | 'measurements' | 'operations' | 'crafts' | 'attachments'>>;
 export type ItemInput = Partial<Record<keyof Draft, unknown>>;
 
 export const fieldNames = {
@@ -267,6 +293,7 @@ export function draftOf(item?: Item): Draft {
     operations: item?.operations ?? [],
     attachments: item?.attachments ?? [],
     materials: item?.materials ?? [],
+    factories: item?.factories ?? [],
     brands: item?.brands ?? [],
     colors: item?.colors ?? [],
     sizes: item?.sizes ?? [],
@@ -278,10 +305,10 @@ export function draftOf(item?: Item): Draft {
 /** 复制业务值，去掉主档、子表和审核身份。内建子款按名称新建。 */
 export function copyDraft(source: Item, writable: FieldCheck): Draft {
   const copy = draftOf(structuredClone(source));
-  for (const key of ['id', 'version', 'ownerSetId', 'code', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime'] as const)
+  for (const key of ['id', 'version', 'ownerSetId', 'code', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime', 'createBy', 'updateBy', 'createByName', 'updateByName'] as const)
     delete copy[key];
   for (const key of Object.keys(fieldNames) as (keyof ItemFields)[]) if (!writable(key)) delete copy[key];
-  for (const key of ['materials', 'colors', 'sizes', 'brands', 'images', 'parts', 'measurements', 'operations', 'crafts', 'attachments'] as const) {
+  for (const key of ['factories', 'materials', 'colors', 'sizes', 'brands', 'images', 'parts', 'measurements', 'operations', 'crafts', 'attachments'] as const) {
     if (!writable(key)) copy[key] = [];
   }
   if (!writable('attachments')) delete copy.attachmentFiles;
@@ -345,9 +372,12 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean) {
         quantity,
       })
     ),
+    factories: draft.factories.map(({ factoryId, factoryItemCode }) => ({ factoryId, factoryItemCode: factoryItemCode?.trim() || null })),
     brands: draft.brands.map((row) => ({ ...keys(row), brandId: row.brandId, primaryFlag: row.primaryFlag })),
     colors: draft.colors.map((row) => ({
       ...variant(row, 'productItemColor'),
+      ...(edit('embroideryColorCode', 'productItemColor') ? { embroideryColorCode: row.embroideryColorCode ?? null } : {}),
+      ...(edit('embroideryColorName', 'productItemColor') ? { embroideryColorName: row.embroideryColorName ?? null } : {}),
       colorId: row.colorId,
       nameTw: row.nameTw,
       nameEn: row.nameEn,
@@ -362,6 +392,13 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean) {
     })),
     sizes: draft.sizes.map((row) => ({
       ...variant(row, 'productItemSize'),
+      ...(edit('customerCode', 'productItemSize') ? { customerCode: row.customerCode ?? null } : {}),
+      ...(edit('customerProductName', 'productItemSize') ? { customerProductName: row.customerProductName ?? null } : {}),
+      ...(edit('pieceLength', 'productItemSize') ? { pieceLength: row.pieceLength ?? null } : {}),
+      ...(edit('pieceWidth', 'productItemSize') ? { pieceWidth: row.pieceWidth ?? null } : {}),
+      ...(edit('pieceHeight', 'productItemSize') ? { pieceHeight: row.pieceHeight ?? null } : {}),
+      ...(edit('pieceVolume', 'productItemSize') ? { pieceVolume: row.pieceVolume ?? null } : {}),
+      ...(edit('netWeight', 'productItemSize') ? { netWeight: row.netWeight ?? null } : {}),
       sizeId: row.sizeId,
       sizeSpec: row.sizeSpec,
       cupModel: row.cupModel,
