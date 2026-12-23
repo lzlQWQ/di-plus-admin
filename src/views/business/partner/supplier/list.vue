@@ -201,7 +201,10 @@
             :scroll="{ x: 'max-content' }"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="column.dataIndex === 'supplierType'">
+              <template v-if="['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'score', 'produceEfficiency', 'cpm'].includes(column.dataIndex)">
+                {{ displayDecimal(record[column.dataIndex]) }}
+              </template>
+              <template v-else-if="column.dataIndex === 'supplierType'">
                 <a-tag v-if="record.supplierType === 1" :color="PARTNER_SUPPLIER_TYPE_ENUM.FABRIC.color">
                   {{ PARTNER_SUPPLIER_TYPE_ENUM.FABRIC.desc }}
                 </a-tag>
@@ -318,6 +321,7 @@
 </template>
 
 <script setup lang="ts">
+  import { displayDecimal } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';
@@ -477,7 +481,7 @@
     { title: '排序号', dataIndex: 'sortOrder', width: 90 },
     { title: '状态', dataIndex: 'status', width: 90 },
     { title: '审核状态', dataIndex: 'checkState', width: 100 },
-    { title: '审核人', dataIndex: 'checkByName', resourceCode: 'systemUser', fieldCode: 'realName', width: 100 },
+    { title: '审核人', dataIndex: 'checkByName', resourceCode: 'partnerSupplier', fieldCode: 'checkBy', width: 100 },
     { title: '审核时间', dataIndex: 'checkTime', width: 170 },
     { title: '财务审核', dataIndex: 'financeState', width: 100 },
     { title: '财务审核人', dataIndex: 'financeName', width: 110 },
@@ -506,9 +510,9 @@
     { title: '英文名', dataIndex: 'nameEn', width: 180, ellipsis: true },
     { title: '越南语名', dataIndex: 'nameVi', width: 180, ellipsis: true },
     { title: '日文名', dataIndex: 'nameJa', width: 180, ellipsis: true },
-    { title: '创建人', dataIndex: 'createByName', resourceCode: 'systemUser', fieldCode: 'realName', width: 100 },
+    { title: '创建人', dataIndex: 'createByName', resourceCode: 'partnerSupplier', fieldCode: 'createBy', width: 100 },
     { title: '创建时间', dataIndex: 'createTime', width: 170 },
-    { title: '更新人', dataIndex: 'updateByName', resourceCode: 'systemUser', fieldCode: 'realName', width: 100 },
+    { title: '更新人', dataIndex: 'updateByName', resourceCode: 'partnerSupplier', fieldCode: 'updateBy', width: 100 },
     { title: '更新时间', dataIndex: 'updateTime', width: 170 },
   ];
 
@@ -1005,5 +1009,22 @@
   .supplier-modal-footer {
     display: flex;
     justify-content: flex-start;
+  }
+
+  @media (max-width: 1100px) {
+    .supplier-layout {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .supplier-main, .supplier-tree-card {
+      width: 100%;
+      min-width: 0;
+    }
+
+    .supplier-tree-card {
+      max-height: min(35vh, 280px);
+      overflow: auto;
+    }
   }
 </style>

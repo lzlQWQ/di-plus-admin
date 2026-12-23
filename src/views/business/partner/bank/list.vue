@@ -290,14 +290,14 @@
     { title: '开户银行', dataIndex: 'bankName', width: 220, ellipsis: true },
     { title: '银行代码', dataIndex: 'bankCode', width: 150 },
     { title: '开户行行号', dataIndex: 'bankNumber', width: 180 },
-    { title: '创建人 ID', dataIndex: 'createBy', width: 190 },
+    { title: '创建人', dataIndex: 'createByName', width: 190 },
     { title: '创建时间', dataIndex: 'createTime', width: 175 },
-    { title: '更新人 ID', dataIndex: 'updateBy', width: 190 },
+    { title: '更新人', dataIndex: 'updateByName', width: 190 },
     { title: '更新时间', dataIndex: 'updateTime', width: 175 },
   ];
 
   const allowedColumns = computed<BankColumn[]>(() => {
-    const visible = BASE_COLUMNS.filter((col) => userStore.canViewField(RESOURCE_CODE, col.dataIndex));
+    const visible = BASE_COLUMNS.filter((col) => userStore.canViewField(RESOURCE_CODE, col.dataIndex.replace(/ByName$/, 'By')));
     if (!visible.length) {
       return [{ title: 'ID', dataIndex: 'id', width: 210 }];
     }

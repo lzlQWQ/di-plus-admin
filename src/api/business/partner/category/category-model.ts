@@ -22,12 +22,17 @@ export interface PartnerCategoryVO {
   nameVi?: string | null;
   nameJa?: string | null;
   erpMappingId?: string | null;
+  customized?: boolean | null;
+  industryCode?: string | null;
+  remark?: string | null;
   sortOrder?: number | null;
   sourceTenantId?: string | null;
   sourceId?: string | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
@@ -49,6 +54,9 @@ export interface PartnerCategoryAddDTO {
   nameVi?: string | null;
   nameJa?: string | null;
   erpMappingId?: string | null;
+  customized?: boolean | null;
+  industryCode?: string | null;
+  remark?: string | null;
   sortOrder?: number | null;
 }
 
@@ -62,6 +70,9 @@ export interface PartnerCategoryUpdateDTO {
   nameVi?: string | null;
   nameJa?: string | null;
   erpMappingId?: string | null;
+  customized?: boolean | null;
+  industryCode?: string | null;
+  remark?: string | null;
   sortOrder?: number | null;
 }
 
@@ -94,8 +105,10 @@ export interface PartnerFactoryTypeVO {
   sortOrder?: number | null;
   remark?: string | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 

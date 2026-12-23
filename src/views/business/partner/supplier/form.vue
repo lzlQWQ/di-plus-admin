@@ -359,6 +359,7 @@
                     v-model:value="draft.purchasePeriod"
                     string-mode
                     :min="'0'"
+                    :formatter="decimalInput"
                     :precision="2"
                     :disabled="isFieldReadonly('purchasePeriod') || saving"
                     style="width: 100%"
@@ -520,6 +521,7 @@
                     v-model:value="draft.discountRate"
                     string-mode
                     :min="'0'"
+                    :formatter="decimalInput"
                     :precision="4"
                     :disabled="isFieldReadonly('discountRate') || saving"
                     style="width: 100%"
@@ -555,6 +557,7 @@
                     v-model:value="draft.taxRate"
                     string-mode
                     :min="'0'"
+                    :formatter="decimalInput"
                     :precision="4"
                     :disabled="isFieldReadonly('taxRate') || saving"
                     style="width: 100%"
@@ -568,6 +571,7 @@
                     v-model:value="draft.invoiceTax"
                     string-mode
                     :min="'0'"
+                    :formatter="decimalInput"
                     :precision="4"
                     :disabled="isFieldReadonly('invoiceTax') || saving"
                     style="width: 100%"
@@ -725,6 +729,7 @@
                     v-model:value="draft.score"
                     string-mode
                     :min="'0'"
+                    :formatter="decimalInput"
                     :precision="2"
                     :disabled="isFieldReadonly('score') || saving"
                     style="width: 100%"
@@ -938,6 +943,7 @@
 </template>
 
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';

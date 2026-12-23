@@ -99,6 +99,7 @@
         @query-change="handleSearch"
       >
         <template #bodyCell="{ column, record }">
+          <template v-if="column.dataIndex === 'customized'">{{ record.customized == null ? '—' : record.customized ? '是' : '否' }}</template>
           <template v-if="column.dataIndex === 'sourceTenantId'">
             <a-tag v-if="isExternalCategory(record)" color="orange">外部下发</a-tag>
             <span v-else>{{ record.sourceTenantId || '—' }}</span>
@@ -212,7 +213,7 @@
   );
 
   const can = (action: string) => userStore.hasPermission(`${permissionPrefix.value}:${action}`);
-  const view = (field: keyof PartnerCategoryVO) => userStore.canViewField(resourceCode.value, field);
+  const view = (field: keyof PartnerCategoryVO) => userStore.canViewField(resourceCode.value, field.replace(/ByName$/, 'By'));
   const edit = (field: keyof PartnerCategoryVO) => userStore.canEditField(resourceCode.value, field);
 
   const query = reactive<HeaderQuery & { keyword?: string }>({
@@ -270,6 +271,9 @@
       { title: '分类名称', dataIndex: 'name', width: 240 },
       { title: '分类编码', dataIndex: 'code', width: 160 },
       { title: '同级排序号', dataIndex: 'sortOrder', width: 110 },
+      { title: '是否定制', dataIndex: 'customized', width: 110 },
+      { title: '行业编码', dataIndex: 'industryCode', width: 150, ellipsis: true },
+      { title: '备注', dataIndex: 'remark', width: 210, ellipsis: true },
       { title: 'ERP 分类标识', dataIndex: 'erpMappingId', width: 150, ellipsis: true },
     ];
     if (configuration.value.useIntl) {
@@ -282,9 +286,9 @@
     }
     all.push(
       { title: '来源企业标识', dataIndex: 'sourceTenantId', width: 150, ellipsis: true },
-      { title: '创建人 ID', dataIndex: 'createBy', width: 195 },
+      { title: '创建人', dataIndex: 'createByName', width: 195 },
       { title: '创建时间', dataIndex: 'createTime', width: 175 },
-      { title: '更新人 ID', dataIndex: 'updateBy', width: 195 },
+      { title: '更新人', dataIndex: 'updateByName', width: 195 },
       { title: '更新时间', dataIndex: 'updateTime', width: 175 }
     );
     const visible = all.filter((col) => view(col.dataIndex));

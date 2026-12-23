@@ -225,7 +225,7 @@
       </a-row>
     </a-form>
 
-    <a-descriptions v-if="open && original && readonlyMetaItems.length" :column="1" bordered size="small" style="margin-top: 8px">
+    <a-descriptions v-if="open && original && readonlyMetaItems.length" :column="1" bordered size="small">
       <a-descriptions-item v-for="item in readonlyMetaItems" :key="item.key" :label="item.label">
         {{ item.text }}
       </a-descriptions-item>
@@ -371,7 +371,7 @@
   const isExternalSync = computed(() => original.value?.externalSync === PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.EXTERNAL.value);
   const hasActionWritePerm = computed(() => (original.value ? canUpdate.value && !isExternalSync.value : canCreate.value));
 
-  const canView = (field: AccountField) => userStore.canViewField(RESOURCE_CODE, field);
+  const canView = (field: AccountField) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
   const canEditField = (field: AccountField) => hasActionWritePerm.value && userStore.canEditField(RESOURCE_CODE, field);
   const isFieldReadonly = (field: AccountField) => canView(field) && !canEditField(field);
 
@@ -519,7 +519,7 @@
     if (!rec) return [];
     const items: { key: string; label: string; text: string }[] = [];
     const pushIfView = (field: keyof PartnerAccountVO, label: string, formatter?: (value: unknown) => string) => {
-      if (!userStore.canViewField(RESOURCE_CODE, field) || !(field in rec)) return;
+      if (!userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By')) || !(field in rec)) return;
       const val = rec[field];
       const text = formatter ? formatter(val) : val == null || val === '' ? '—' : String(val);
       items.push({ key: field, label, text });
@@ -532,9 +532,9 @@
     pushIfView('erpId', '外部系统 ID');
     pushIfView('sourceTenantId', '来源企业标识');
     pushIfView('sourceId', '来源记录标识');
-    pushIfView('createBy', '创建人 ID');
+    pushIfView('createByName', '创建人');
     pushIfView('createTime', '创建时间');
-    pushIfView('updateBy', '更新人 ID');
+    pushIfView('updateByName', '更新人');
     pushIfView('updateTime', '更新时间');
     return items;
   });

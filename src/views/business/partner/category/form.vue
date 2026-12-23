@@ -96,6 +96,24 @@
           </a-form-item>
         </a-col>
 
+        <a-col v-if="view('customized')" :xs="24" :md="12">
+          <a-form-item label="是否定制" name="customized" data-change-field="customized">
+            <BooleanSelect :value="draft.customized ?? undefined" :disabled="!writable('customized')" style="width: 100%" @update:value="draft.customized = $event" />
+            <div v-if="!edit('customized')" class="field-readonly-tip">【无修改权限】</div>
+          </a-form-item>
+        </a-col>
+        <a-col v-if="view('industryCode')" :xs="24" :md="12">
+          <a-form-item label="行业编码" name="industryCode" data-change-field="industryCode">
+            <a-input v-model:value="draft.industryCode" :disabled="!writable('industryCode')" :maxlength="20" allow-clear />
+            <div v-if="!edit('industryCode')" class="field-readonly-tip">【无修改权限】</div>
+          </a-form-item>
+        </a-col>
+        <a-col v-if="view('remark')" :xs="24" :md="24">
+          <a-form-item label="备注" name="remark" data-change-field="remark">
+            <a-textarea v-model:value="draft.remark" :disabled="!writable('remark')" :maxlength="255" :rows="2" show-count />
+            <div v-if="!edit('remark')" class="field-readonly-tip">【无修改权限】</div>
+          </a-form-item>
+        </a-col>
         <a-col v-if="view('erpMappingId')" :xs="24" :md="12">
           <a-form-item label="ERP 分类标识" name="erpMappingId" data-change-field="erpMappingId">
             <a-input
@@ -145,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -166,7 +185,7 @@
     type PartnerCategoryVO,
   } from '/@/api/business/partner/category/category-model';
 
-  type EditableFieldKey = 'parentId' | 'code' | 'name' | 'sortOrder' | 'erpMappingId' | 'nameTw' | 'nameEn' | 'nameVi' | 'nameJa';
+  type EditableFieldKey = 'parentId' | 'code' | 'name' | 'sortOrder' | 'erpMappingId' | 'nameTw' | 'nameEn' | 'nameVi' | 'nameJa' | 'customized' | 'industryCode' | 'remark';
   type CategoryFieldKey = keyof PartnerCategoryVO;
 
   const props = withDefaults(
@@ -216,6 +235,9 @@
       { key: 'name', title: '分类名称', createRequired: true },
       { key: 'sortOrder', title: '同级排序号' },
       { key: 'erpMappingId', title: 'ERP 分类标识' },
+      { key: 'customized', title: '是否定制' },
+      { key: 'industryCode', title: '行业编码' },
+      { key: 'remark', title: '备注' },
     ];
     if (props.useIntl) {
       for (const spec of translationSpecs) {
@@ -230,7 +252,7 @@
   );
 
   const can = (action: string) => userStore.hasPermission(`${permissionPrefix.value}:${action}`);
-  const view = (field: CategoryFieldKey) => userStore.canViewField(resourceCode.value, field);
+  const view = (field: CategoryFieldKey) => userStore.canViewField(resourceCode.value, field.replace(/ByName$/, 'By'));
   const edit = (field: CategoryFieldKey) => userStore.canEditField(resourceCode.value, field);
 
   const externalReadOnly = computed(() => Boolean(original.value.id && isExternalCategory(original.value)));
@@ -261,7 +283,8 @@
     )
   );
 
-  function normalizeFieldValue(value: unknown): string | number | null {
+  function normalizeFieldValue(value: unknown): string | number | boolean | null {
+    if (typeof value === 'boolean') return value;
     if (typeof value === 'string') {
       const trimmed = value.trim();
       return trimmed.length ? trimmed : null;
@@ -291,9 +314,9 @@
   const readonlyMetaSpecs: Array<{ key: CategoryFieldKey; title: string }> = [
     { key: 'sourceTenantId', title: '来源企业标识' },
     { key: 'sourceId', title: '来源分类标识' },
-    { key: 'createBy', title: '创建人 ID' },
+    { key: 'createByName', title: '创建人' },
     { key: 'createTime', title: '创建时间' },
-    { key: 'updateBy', title: '更新人 ID' },
+    { key: 'updateByName', title: '更新人' },
     { key: 'updateTime', title: '更新时间' },
   ];
 
@@ -315,6 +338,8 @@
           } else {
             text = '一级分类';
           }
+        } else if (typeof raw === 'boolean') {
+          text = raw ? '是' : '否';
         } else if (typeof raw === 'number' || (typeof raw === 'string' && raw.length > 0)) {
           text = String(raw);
         }

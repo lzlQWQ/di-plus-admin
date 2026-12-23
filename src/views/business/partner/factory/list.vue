@@ -186,7 +186,10 @@
             :scroll="{ x: 'max-content' }"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="column.dataIndex === 'typeNames'">
+              <template v-if="['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'score', 'produceEfficiency', 'cpm'].includes(column.dataIndex)">
+                {{ displayDecimal(record[column.dataIndex]) }}
+              </template>
+              <template v-else-if="column.dataIndex === 'typeNames'">
                 <span>{{ formatArrayText(record.typeNames) }}</span>
               </template>
               <template v-else-if="column.dataIndex === 'categoryNames'">
@@ -352,6 +355,7 @@
 </template>
 
 <script setup lang="ts">
+  import { displayDecimal } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';
@@ -454,9 +458,9 @@
     { title: '备用字段2', dataIndex: 'extendStr2', width: 150, ellipsis: true, permField: 'extendStr2' },
     { title: '备用字段3', dataIndex: 'extendStr3', width: 150, ellipsis: true, permField: 'extendStr3' },
     { title: '备注', dataIndex: 'remark', width: 200, ellipsis: true, permField: 'remark' },
-    { title: '创建人', dataIndex: 'createByName', width: 110, permResource: 'systemUser', permField: 'realName' },
+    { title: '创建人', dataIndex: 'createByName', width: 110, permResource: 'partnerFactory', permField: 'createBy' },
     { title: '创建时间', dataIndex: 'createTime', width: 165, permField: 'createTime' },
-    { title: '更新人', dataIndex: 'updateByName', width: 110, permResource: 'systemUser', permField: 'realName' },
+    { title: '更新人', dataIndex: 'updateByName', width: 110, permResource: 'partnerFactory', permField: 'updateBy' },
     { title: '更新时间', dataIndex: 'updateTime', width: 165, permField: 'updateTime' },
   ];
 
@@ -1014,13 +1018,20 @@
     justify-content: flex-start;
   }
 
-  @media (max-width: 960px) {
+  @media (max-width: 1100px) {
     .partner-factory-layout {
       flex-direction: column;
+      align-items: stretch;
+    }
+
+    .partner-factory-main, .partner-factory-sider {
+      width: 100%;
+      min-width: 0;
     }
 
     .partner-factory-sider {
-      width: 100%;
+      max-height: min(35vh, 280px);
+      overflow: auto;
     }
   }
 </style>

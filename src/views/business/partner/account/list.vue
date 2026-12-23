@@ -309,14 +309,14 @@
     { title: '外部系统 ID', dataIndex: 'erpId', width: 140 },
     { title: '来源企业标识', dataIndex: 'sourceTenantId', width: 140 },
     { title: '来源记录标识', dataIndex: 'sourceId', width: 140 },
-    { title: '创建人 ID', dataIndex: 'createBy', width: 180 },
+    { title: '创建人', dataIndex: 'createByName', width: 180 },
     { title: '创建时间', dataIndex: 'createTime', width: 175 },
-    { title: '更新人 ID', dataIndex: 'updateBy', width: 180 },
+    { title: '更新人', dataIndex: 'updateByName', width: 180 },
     { title: '更新时间', dataIndex: 'updateTime', width: 175 },
   ];
 
   const allowedColumns = computed<AccountColumn[]>(() => {
-    const visible = BASE_COLUMNS.filter((col) => userStore.canViewField(RESOURCE_CODE, col.dataIndex));
+    const visible = BASE_COLUMNS.filter((col) => userStore.canViewField(RESOURCE_CODE, col.dataIndex.replace(/ByName$/, 'By')));
     if (!visible.length) {
       return [{ title: 'ID', dataIndex: 'id', width: 210 }];
     }

@@ -316,7 +316,7 @@
   const allowedColumns = computed<AttachmentColumn[]>(() => {
     const visible = BASE_COLUMNS.filter((col) => {
       if (col.dataIndex === 'uploadName') {
-        return userStore.canViewField('systemUser', 'realName');
+        return userStore.canViewField(RESOURCE_CODE, 'uploadBy');
       }
       return userStore.canViewField(RESOURCE_CODE, col.dataIndex);
     });

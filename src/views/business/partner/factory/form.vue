@@ -558,6 +558,7 @@
                       v-model:value="draft.taxRate"
                       :string-mode="true"
                       :min="'0'"
+                      :formatter="decimalInput"
                       :precision="4"
                       :disabled="isFieldReadonly('taxRate') || saving"
                       placeholder="如 13"
@@ -573,6 +574,7 @@
                       v-model:value="draft.invoiceTax"
                       :string-mode="true"
                       :min="'0'"
+                      :formatter="decimalInput"
                       :precision="4"
                       :disabled="isFieldReadonly('invoiceTax') || saving"
                       placeholder="如 13"
@@ -588,6 +590,7 @@
                       v-model:value="draft.discountRate"
                       :string-mode="true"
                       :min="'0'"
+                      :formatter="decimalInput"
                       :precision="4"
                       :disabled="isFieldReadonly('discountRate') || saving"
                       style="width: 100%"
@@ -652,6 +655,7 @@
                     <a-input-number
                       v-model:value="draft.produceEfficiency"
                       :string-mode="true"
+                      :formatter="decimalInput"
                       :precision="2"
                       :disabled="isFieldReadonly('produceEfficiency') || saving"
                       placeholder="大于 0 且不超过 2"
@@ -694,6 +698,7 @@
                       v-model:value="draft.cpm"
                       :string-mode="true"
                       :min="'0'"
+                      :formatter="decimalInput"
                       :precision="4"
                       :disabled="isFieldReadonly('cpm') || saving"
                       style="width: 100%"
@@ -1068,6 +1073,7 @@
 </template>
 
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';

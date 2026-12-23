@@ -118,12 +118,13 @@
               v-model:value="record.defaultWorkingHours"
               :string-mode="true"
               :min="'0'"
+              :formatter="decimalInput"
               :precision="2"
               :disabled="locked"
               style="width: 100%"
               placeholder="两位小数"
             />
-            <span v-else>{{ formatDisplay(record.defaultWorkingHours) }}</span>
+            <span v-else>{{ displayDecimal(record.defaultWorkingHours) }}</span>
           </template>
           <template v-else-if="column.dataIndex === 'defaultDays'">
             <a-input-number
@@ -131,12 +132,13 @@
               v-model:value="record.defaultDays"
               :string-mode="true"
               :min="'0'"
+              :formatter="decimalInput"
               :precision="2"
               :disabled="locked"
               style="width: 100%"
               placeholder="两位小数"
             />
-            <span v-else>{{ formatDisplay(record.defaultDays) }}</span>
+            <span v-else>{{ displayDecimal(record.defaultDays) }}</span>
           </template>
           <template v-else-if="column.dataIndex === 'defaultAttendanceRate'">
             <a-input-number
@@ -144,12 +146,13 @@
               v-model:value="record.defaultAttendanceRate"
               :string-mode="true"
               :min="'0'"
+              :formatter="decimalInput"
               :precision="2"
               :disabled="locked"
               style="width: 100%"
               placeholder="两位小数"
             />
-            <span v-else>{{ formatDisplay(record.defaultAttendanceRate) }}</span>
+            <span v-else>{{ displayDecimal(record.defaultAttendanceRate) }}</span>
           </template>
           <template v-else-if="column.dataIndex === 'averageEfficiency'">
             <a-input-number
@@ -157,12 +160,13 @@
               v-model:value="record.averageEfficiency"
               :string-mode="true"
               :min="'0'"
+              :formatter="decimalInput"
               :precision="2"
               :disabled="locked"
               style="width: 100%"
               placeholder="两位小数"
             />
-            <span v-else>{{ formatDisplay(record.averageEfficiency) }}</span>
+            <span v-else>{{ displayDecimal(record.averageEfficiency) }}</span>
           </template>
           <template v-else-if="column.dataIndex === 'remark'">
             <a-input
@@ -186,6 +190,7 @@
 </template>
 
 <script setup lang="ts">
+  import { displayDecimal, decimalInput } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons-vue';
@@ -306,7 +311,7 @@
   const canCreate = computed(() => userStore.hasPermission('partner:factory:lineCreate'));
   const canUpdate = computed(() => userStore.hasPermission('partner:factory:lineUpdate'));
   const canDelete = computed(() => userStore.hasPermission('partner:factory:lineDelete'));
-  const canView = (field: keyof PartnerFactoryLineVO) => userStore.canViewField(RESOURCE_CODE, field);
+  const canView = (field: keyof PartnerFactoryLineVO) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
   const canEdit = (field: EditableLineField) => userStore.canEditField(RESOURCE_CODE, field);
   const canCreateLineFields = computed(() => canEdit('factoryPremises') && canEdit('groupName'));
   const locked = computed(() => loading.value || saving.value || deleting.value);
