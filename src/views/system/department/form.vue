@@ -224,7 +224,7 @@
 <style scoped lang="less">
   .manager-hint {
     margin: 4px 0 0;
-    color: #8c8c8c;
+    color: var(--di-subtle);
     font-size: 12px;
     line-height: 1.4;
   }

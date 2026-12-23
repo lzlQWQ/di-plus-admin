@@ -130,9 +130,9 @@ function toDelete(data) {
     }
     &.done {
       text-decoration: line-through;
-      color: #8c8c8c;
+      color: var(--di-subtle);
       .task {
-        color: #8c8c8c;
+        color: var(--di-subtle);
       }
     }
   }

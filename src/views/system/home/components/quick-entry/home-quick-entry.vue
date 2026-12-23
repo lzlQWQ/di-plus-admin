@@ -109,7 +109,7 @@ const { useToken } = theme;
       }
 
       &:hover {
-        background-color: #f0ffff;
+        background-color: var(--di-selected);
       }
 
       .delete-icon {
@@ -128,15 +128,15 @@ const { useToken } = theme;
       .add-icon {
         width: 70px;
         height: 70px;
-        background-color: #fafafa;
-        border: 1px dashed #d9d9d9;
+        background-color: var(--di-muted);
+        border: 1px dashed var(--di-border);
         border-radius: 2px;
         cursor: pointer;
         transition: border-color 0.3s;
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #a9a9a9;
+        color: var(--di-subtle);
 
         &:hover {
           border-color: v-bind('token.colorPrimary');
