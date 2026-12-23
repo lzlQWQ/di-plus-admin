@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    :dialog-width="860"
     ref="panel"
     :open="open"
     :draft="trackedDraft"
@@ -84,10 +85,9 @@
             >
             <a-col v-if="view('purchaseQty') && !draft.byWeight" :xs="24" :md="12"
               ><a-form-item name="purchaseQty" label="采购数量"
-                ><a-input-number :formatter="decimalInput"
+                ><DecimalNumber
                   v-model:value="draft.purchaseQty"
                   :disabled="!writable('purchaseQty') || busy"
-                  :string-mode="true"
                   :precision="8"
                   :min="0"
                   style="width: 100%"
@@ -97,10 +97,9 @@
             >
             <a-col v-if="view('processQty') && !draft.byWeight" :xs="24" :md="12"
               ><a-form-item name="processQty" label="工艺数量"
-                ><a-input-number :formatter="decimalInput"
+                ><DecimalNumber
                   v-model:value="draft.processQty"
                   :disabled="!writable('processQty') || busy"
-                  :string-mode="true"
                   :precision="8"
                   :min="0"
                   style="width: 100%"
@@ -173,6 +172,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { fields } from '/@/constants/business/material/conversion/conversion-const';
   import { computed, ref, watch } from 'vue';
@@ -269,6 +269,13 @@
   const calculating = ref(false),
     result = ref<string>();
   let revision = 0;
+  // 换算方向和试算参数只属于当前规则，切换记录时不能带到另一组单位。
+  watch(original, () => {
+    quantity.value = '1';
+    reverse.value = false;
+    gramWeight.value = undefined;
+    fabricWidth.value = undefined;
+  });
   watch(
     [original, quantity, gramWeight, fabricWidth, reverse, dirty],
     () => {
