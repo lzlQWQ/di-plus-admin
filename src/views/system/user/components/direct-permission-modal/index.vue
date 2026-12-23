@@ -18,7 +18,7 @@
     @close="closeModal"
   >
     <template #extra
-      ><span>用户 ID {{ targetUserId }}</span></template
+      ><span v-if="userStore.administratorFlag">用户 ID {{ targetUserId }}</span></template
     >
     <div class="direct-permission-body">
       <div class="direct-toolbar">

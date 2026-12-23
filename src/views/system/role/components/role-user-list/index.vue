@@ -158,7 +158,7 @@
   function getVisibleUserLabel(record: RoleUserRow): string {
     if (canViewField('realName') && record.realName) return record.realName;
     if (canViewField('username') && record.username) return record.username;
-    return record.id;
+    return '—';
   }
 
   const visibleColumns = computed(() =>
@@ -388,7 +388,7 @@
     if (memberSubmitting.value || !userStore.hasPermission('system:role:user:delete') || !roleId) return;
     const snapshot = captureSession(userStore.getToken);
     const targetRow = tableData.value.find((row) => row.id === userId);
-    const targetLabel = targetRow ? getVisibleUserLabel(targetRow) : userId;
+    const targetLabel = targetRow ? getVisibleUserLabel(targetRow) : '—';
     Modal.confirm({
       title: '提示',
       content: `确定要移除角色成员「${targetLabel}」吗？`,
@@ -504,7 +504,4 @@
 </script>
 <style scoped lang="less">
   @import '../role-tree/index.less';
-  .query-table-page {
-    overflow: auto;
-  }
 </style>

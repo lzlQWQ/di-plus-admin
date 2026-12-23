@@ -142,13 +142,15 @@
               </div>
             </div>
             <div v-if="!group.collapsed" class="field-group-body">
-              <a-table
+              <RecordTable
                 :data-source="group.fields"
                 :columns="columns"
                 :pagination="false"
                 size="small"
                 row-key="fieldCode"
                 class="field-table"
+                bordered
+                :local-value="(field, key) => fieldValue(group.resourceCode, field, key)"
               >
                 <template #bodyCell="{ column, record: field }">
                   <template v-if="column.dataIndex === 'fieldName'">
@@ -185,7 +187,7 @@
                     </a-checkbox>
                   </template>
                 </template>
-              </a-table>
+              </RecordTable>
             </div>
           </div>
         </div>
@@ -196,7 +198,7 @@
             v-model:current="pageNum"
             v-model:page-size="pageSize"
             :total="visibleGroups.length"
-            :page-size-options="pageSizeOptions"
+            :page-size-options="PAGE_SIZE_OPTIONS"
             show-size-changer
             size="small"
             @change="handlePageChange"
@@ -209,6 +211,8 @@
   </div>
 </template>
 <script setup lang="ts">
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { computed, ref, watch } from 'vue';
   import type { FieldActionState, FieldPermissionCatalogGroup, FieldPermissionCatalogItem } from '/@/api/system/permission-model';
   import type { FieldPermission } from '/@/types/user';
@@ -240,8 +244,6 @@
     { value: 'viewOnly', label: '仅查看' },
   ];
 
-  const pageSizeOptions = ['10', '20', '50'];
-
   const props = withDefaults(
     defineProps<{
       groups?: FieldPermissionCatalogGroup[];
@@ -254,7 +256,7 @@
       groups: () => [],
       modelValue: () => [],
       readonly: false,
-      defaultPageSize: 10,
+      defaultPageSize: () => PAGE_SIZE,
     }
   );
 
@@ -274,7 +276,14 @@
   // 默认全部折叠：仅记录用户主动展开的模块编码
   const expandedGroups = ref<Set<string>>(new Set());
   const pageNum = ref(1);
-  const pageSize = ref(props.defaultPageSize > 0 ? props.defaultPageSize : 10);
+  const pageSize = ref(props.defaultPageSize > 0 ? props.defaultPageSize : PAGE_SIZE);
+
+  function fieldValue(resourceCode: string, field: FieldPermissionCatalogItem, key: string) {
+    const state = getFieldState(resourceCode, field.fieldCode);
+    if (key === 'canView') return state.canView;
+    if (key === 'canEdit') return state.canEdit;
+    return field.fieldName;
+  }
 
   const localValue = ref<FieldPermission[]>(props.modelValue);
 
