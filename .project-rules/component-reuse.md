@@ -12,6 +12,7 @@
 
 - **枚举与布尔**：枚举字段使用 `framework/enum-select`、`framework/enum-radio`、`framework/enum-checkbox` 或只读标签 `framework/enum-tag`；布尔字段使用 `framework/boolean-select` 或启停开关 `framework/enable-switch`。传入注册在常量中的 `enum-name`，禁用或隐藏项使用组件既有的 `disabled-option`、`hidden-option` 属性。
 - **数据字典**：字典值选择、字典编码选择和只读展示分别使用 `support/dict-select`、`support/dict-code-select`、`support/dict-label`，传入项目常量中的 `dict-code`，禁止在页面内重复请求字典或手写字典映射。
+  - 受业务字段权限控制的分类使用 `DictSelect` 的 `options` 接收业务接口裁剪结果。一次加载当前可见分类，空列表不得回退全量字典。新增入口用 `allow-add`、`option-name` 和 `@add`，同时核对业务操作、字段修改和新增选项权。明确告知共享生效范围，确认后回填，取消不提交。款号示例见 [item-fields.vue](../src/views/business/product/item/components/item-fields.vue)。
 - **系统与业务下拉选择**：
   - 菜单树、部门树与职位选择分别使用 `system/menu-tree-select`、`system/department-tree-select`、`system/position-select`。
   - 平铺远程实体下拉（包括人员 `user`、用户组 `userGroup`、部门 `department` 等）统一使用 `<CommonSelect type="..." v-model:value="..." />`（扩展规则见 `.project-rules/common-select.md`）。`system/user-select` 为历史存量组件，新增功能禁止继续使用；需表格多选人员时使用 `system/user-table-select-modal`。
@@ -30,3 +31,7 @@
 ## 新增通用组件边界
 
 新增通用组件前必须确认现有组件无法通过 `props`、`slots`、`events` 或向后兼容的小范围扩展满足需求。确需新增时按职责归入 `src/components/` 下的 `framework`（基础通用）、`support`（平台支撑）、`system`（系统管理）或 `business`（具体业务领域），禁止建立语义含糊的杂项公共目录。
+
+## 侧栏功能搜索
+
+传统和展开侧栏共用 `layout/components/side-menu/menu-search.vue`。基于当前会话的可见菜单树与可路由页面取交集。禁用、隐藏、未授权的页面和按钮不参搜。菜单授权刷新后同步重算，跳转复用原路由及缓存处理。
