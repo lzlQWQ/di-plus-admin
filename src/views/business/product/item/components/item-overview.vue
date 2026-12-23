@@ -107,10 +107,10 @@
 <style scoped lang="less">
   .item-overview {
     display: flex;
-    align-items: center;
     gap: 14px;
     padding: 0 2px 12px;
-    border-bottom: 1px solid var(--record-border);
+    flex-direction: column;
+    align-items: stretch;
   }
   .photos {
     flex-shrink: 0;
@@ -118,7 +118,8 @@
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    max-width: min(100%, 394px);
+    max-width: 100%;
+    flex-wrap: wrap;
     overflow-x: auto;
     padding: 0 6px 4px 0;
   }
@@ -168,11 +169,16 @@
       font-weight: 600;
     }
   }
-  @container (max-width: 680px) {
+  @container overview (min-width: 720px) {
     .item-overview {
-      align-items: start;
-      flex-direction: column;
+      align-items: center;
+      flex-direction: row;
     }
+    .photos {
+      max-width: 50%;
+    }
+  }
+  @container (max-width: 680px) {
     .prices {
       gap: 6px 10px;
     }

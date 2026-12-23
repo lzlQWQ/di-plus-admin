@@ -1,122 +1,133 @@
 <template>
-  <a-card v-for="group in visibleGroups" :key="group.title" :title="group.title" size="small" :bordered="false">
-    <a-row :gutter="16">
-      <a-col v-for="key in group.fields" :key="key" :xs="24" :sm="12" :lg="wide.has(key) ? 12 : 8" :xxl="wide.has(key) ? 12 : 6">
-        <a-form-item
-          :data-change-field="key"
-          :label="fieldNames[key]"
-          :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
+  <component :is="group.main ? ArchiveColumns : 'div'" v-for="group in visibleGroups" :key="group.title">
+    <a-card v-if="group.fields.length" :title="group.title" size="small" :bordered="false">
+      <a-row :gutter="16">
+        <a-col
+          v-for="key in group.fields"
+          :key="key"
+          :xs="24"
+          :sm="group.main ? 24 : 12"
+          :lg="group.main ? 24 : wide.has(key) ? 12 : 8"
+          :xxl="group.main ? 24 : wide.has(key) ? 12 : 6"
         >
-          <template v-if="key === 'categoryId'">
-            <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
-            <span v-else>{{ draft.categoryId || '—' }}</span>
-          </template>
-          <template v-else-if="key === 'styleId'">
-            <a-space-compact v-if="user.hasPermission('product:style:query')" block>
-              <CommonSelect v-model:value="draft.styleId" type="productStyle" :disabled="locked(key)" />
-              <a-button
-                v-if="!readonly && !locked('productionMinutes') && user.canViewField('productStyle', 'workMinutes')"
-                :disabled="!draft.styleId"
-                :loading="copying"
-                @click="copyMinutes"
-                >带入工时</a-button
-              >
-            </a-space-compact>
-            <span v-else>{{ draft.styleId || '—' }}</span>
-          </template>
-          <template v-else-if="key === 'sizeGroupId'">
-            <CommonSelect
-              v-if="user.hasPermission('product:sizeGroup:query')"
-              v-model:value="draft.sizeGroupId"
-              type="productSizeGroup"
+          <a-form-item
+            :data-change-field="key"
+            :label="fieldNames[key]"
+            :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
+          >
+            <template v-if="key === 'categoryId'">
+              <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
+              <span v-else>{{ draft.categoryId || '—' }}</span>
+            </template>
+            <template v-else-if="key === 'styleId'">
+              <a-space-compact v-if="user.hasPermission('product:style:query')" block>
+                <CommonSelect v-model:value="draft.styleId" type="productStyle" :disabled="locked(key)" />
+                <a-button
+                  v-if="!readonly && !locked('productionMinutes') && user.canViewField('productStyle', 'workMinutes')"
+                  :disabled="!draft.styleId"
+                  :loading="copying"
+                  @click="copyMinutes"
+                  >带入工时</a-button
+                >
+              </a-space-compact>
+              <span v-else>{{ draft.styleId || '—' }}</span>
+            </template>
+            <template v-else-if="key === 'sizeGroupId'">
+              <CommonSelect
+                v-if="user.hasPermission('product:sizeGroup:query')"
+                v-model:value="draft.sizeGroupId"
+                type="productSizeGroup"
+                :disabled="locked(key)"
+              />
+              <span v-else>{{ draft.sizeGroupId || '—' }}</span>
+            </template>
+            <template v-else-if="key === 'setFlag' || key === 'splitBrandFlag'">
+              <BooleanSelect
+                v-model:value="draft[key]"
+                :true-label="key === 'setFlag' ? '套装' : '按品牌生成'"
+                :false-label="key === 'setFlag' ? '普通款' : '不分品牌'"
+                :placeholder="key === 'setFlag' ? '默认普通款' : '默认不分品牌'"
+                :width="165"
+                :disabled="locked(key)"
+              />
+            </template>
+            <EnumSelect
+              v-else-if="key === 'productionType'"
+              v-model:value="draft.productionType"
+              enum-name="PRODUCT_PRODUCTION_ENUM"
               :disabled="locked(key)"
             />
-            <span v-else>{{ draft.sizeGroupId || '—' }}</span>
-          </template>
-          <template v-else-if="key === 'setFlag' || key === 'splitBrandFlag'">
-            <BooleanSelect
-              v-model:value="draft[key]"
-              :true-label="key === 'setFlag' ? '套装' : '按品牌生成'"
-              :false-label="key === 'setFlag' ? '普通款' : '不分品牌'"
-              :placeholder="key === 'setFlag' ? '默认普通款' : '默认不分品牌'"
-              :width="165"
+            <a-select
+              v-else-if="key === 'productYear'"
+              v-model:value="draft.productYear"
+              allow-clear
+              show-search
+              option-filter-prop="label"
+              :options="years"
               :disabled="locked(key)"
+              style="width: 100%"
             />
-          </template>
-          <EnumSelect
-            v-else-if="key === 'productionType'"
-            v-model:value="draft.productionType"
-            enum-name="PRODUCT_PRODUCTION_ENUM"
-            :disabled="locked(key)"
-          />
-          <a-select
-            v-else-if="key === 'productYear'"
-            v-model:value="draft.productYear"
-            allow-clear
-            show-search
-            option-filter-prop="label"
-            :options="years"
-            :disabled="locked(key)"
-            style="width: 100%"
-          />
-          <template v-else-if="isDict(key)">
-            <DictSelect
-              :value="draft[key]"
-              :options="choices.filter((row) => row.field === key)"
-              :loading="loading"
-              :allow-add="canAdd(key)"
-              :option-name="fieldNames[key]"
-              @open="loadOptions"
-              @add="startAdd(key, $event)"
-              @change="setText(key, $event)"
-              :dict-code="PRODUCT_DICT[key]"
-              :use-id="key !== 'theme'"
-              mode=""
-              width="100%"
-              :disabled="locked(key)"
-            />
-          </template>
-          <template v-else-if="key.endsWith('Id')">
-            <CommonSelect
-              v-if="!locked(key) && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName')"
+            <template v-else-if="isDict(key)">
+              <DictSelect
+                :value="draft[key]"
+                :options="choices.filter((row) => row.field === key)"
+                :loading="loading"
+                :allow-add="canAdd(key)"
+                :option-name="fieldNames[key]"
+                @open="loadOptions"
+                @add="startAdd(key, $event)"
+                @change="setText(key, $event)"
+                :dict-code="PRODUCT_DICT[key]"
+                :use-id="key !== 'theme'"
+                mode=""
+                width="100%"
+                :disabled="locked(key)"
+              />
+            </template>
+            <template v-else-if="key.endsWith('Id')">
+              <CommonSelect
+                v-if="!locked(key) && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName')"
+                :value="textValue(key)"
+                type="user"
+                :disabled="locked(key)"
+                @change="setText(key, $event)"
+              />
+              <span v-else>{{ staffName(key) }}</span>
+              <span v-if="draft.id && user.administratorFlag && draft[key]">（ID {{ draft[key] }}）</span>
+            </template>
+            <a-input-number
+              :formatter="decimalInput"
+              v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
               :value="textValue(key)"
-              type="user"
+              string-mode
+              :precision="4"
+              :min="0"
               :disabled="locked(key)"
+              style="width: 100%"
               @change="setText(key, $event)"
             />
-            <span v-else>{{ staffName(key) }}</span>
-            <span v-if="draft.id && user.administratorFlag && draft[key]">（ID {{ draft[key] }}）</span>
-          </template>
-          <a-input-number :formatter="decimalInput"
-            v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
-            :value="textValue(key)"
-            string-mode
-            :precision="4"
-            :min="0"
-            :disabled="locked(key)"
-            style="width: 100%"
-            @change="setText(key, $event)"
-          />
-          <a-textarea
-            v-else-if="wide.has(key)"
-            :value="textValue(key)"
-            :disabled="locked(key)"
-            :auto-size="{ minRows: 1, maxRows: 4 }"
-            @update:value="setText(key, $event)"
-          />
-          <a-input
-            v-else
-            :value="textValue(key)"
-            :placeholder="key === 'code' && !draft.id ? '留空自动生成，也可输入旧款号' : undefined"
-            allow-clear
-            :disabled="locked(key)"
-            @update:value="setText(key, $event)"
-          />
-          <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
-        </a-form-item>
-      </a-col>
-    </a-row>
-  </a-card>
+            <a-textarea
+              v-else-if="wide.has(key)"
+              :value="textValue(key)"
+              :disabled="locked(key)"
+              :auto-size="{ minRows: 1, maxRows: 4 }"
+              @update:value="setText(key, $event)"
+            />
+            <a-input
+              v-else
+              :value="textValue(key)"
+              :placeholder="key === 'code' && !draft.id ? '留空自动生成，也可输入旧款号' : undefined"
+              allow-clear
+              :disabled="locked(key)"
+              @update:value="setText(key, $event)"
+            />
+            <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
+          </a-form-item>
+        </a-col>
+      </a-row>
+    </a-card>
+    <slot v-if="group.main" name="adjacent" />
+  </component>
   <a-modal
     v-if="adding"
     :open="true"
@@ -146,6 +157,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ArchiveColumns from '/@/components/business/archive-columns.vue';
   import { decimalInput } from '/@/lib/decimal';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
@@ -230,7 +242,9 @@
     return names[key as keyof typeof names] || '—';
   }
   const visibleGroups = computed(() =>
-    groups.map((g) => ({ ...g, fields: g.fields.filter((key) => user.canViewField('productItem', key)) })).filter((g) => g.fields.length)
+    groups
+      .map((g, index) => ({ ...g, main: index === 0, fields: g.fields.filter((key) => user.canViewField('productItem', key)) }))
+      .filter((g) => g.main || g.fields.length)
   );
   const wide = new Set<Field>([
     'designDescription',

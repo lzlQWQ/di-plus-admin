@@ -1,35 +1,38 @@
 <template>
   <a-card v-if="view('colors')" data-change-field="colors" title="款色" :bordered="false" size="small">
     <template #extra>
-      <a-space v-if="edit('colors')" wrap>
-        <template v-if="user.hasPermission('product:color:query')">
-          <CommonSelect v-model:value="colorIds" type="productColor" multiple width="220px" placeholder="已审核的启用颜色" />
+      <a-button size="small" type="link" :aria-label="compact ? '展开款色' : '返回基本信息'" @click="emit('expand', 'colors')">
+        {{ compact ? '展开全部字段' : '返回基本信息' }}
+      </a-button>
+    </template>
+    <div v-if="edit('colors') || draft.colors.length" class="variant-tools" :class="{ compact }">
+      <template v-if="edit('colors')">
+        <div v-if="user.hasPermission('product:color:query')" class="color-picker">
+          <CommonSelect v-model:value="colorIds" type="productColor" multiple width="100%" placeholder="已审核的启用颜色" />
           <a-button :loading="pending" :disabled="!colorIds.length" @click="addColors">带入颜色</a-button>
-        </template>
+        </div>
         <a-button type="primary" @click="draft.colors.push({ code: '', name: '', sortOrder: draft.colors.length + 1 })">添加款色</a-button>
         <a-button danger :disabled="!colorList.targets.length || colorList.targets.some((row) => linked(row.id, 'color'))" @click="removeColor"
           >移除所选</a-button
         >
-      </a-space>
-    </template>
+      </template>
+      <a-button v-if="draft.colors.length" :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">
+        {{ expanded && expanded === colorList.single ? '收起' : '译名与配色' }}
+      </a-button>
+      <a-button v-if="draft.colors.length" :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
+      <a-button v-if="colorTable?.hasQuery" @click="colorTable.reset()">重置筛选</a-button>
+    </div>
     <p v-if="!readonly && !edit('colors')" class="denied">【无修改权限】</p>
-    <div v-if="draft.colors.length" class="variant">
-      <div class="table-btn-block">
-        <div class="table-operate-block">
-          <a-button :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">{{
-            expanded && expanded === colorList.single ? '收起' : '译名与配色'
-          }}</a-button>
-          <a-button :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
-        </div>
-      </div>
+    <div v-if="draft.colors.length" ref="colorPane" class="variant">
       <RecordTable
+        ref="colorTable"
         size="small"
         bordered
         :pagination="false"
         v-bind="colorList.table"
         :row-key="rowKey"
         :data-source="draft.colors"
-        :columns="colorColumns"
+        :columns="compact ? colorSummary : colorColumns"
         :local-value="colorValue"
         @rows-change="visibleColors = $event"
       >
@@ -63,7 +66,7 @@
             v-if="imageKeys.includes(column.dataIndex)"
             :editable="edit('colors')"
             :file="row[column.dataIndex]"
-            @pending="emit('pending', $event)"
+            @pending="photoPending"
             @change="setPhoto(row, column.dataIndex, $event)"
           />
         </template>
@@ -78,7 +81,7 @@
         </template>
       </RecordPreview>
       <a-row v-if="expanded && visibleColors.includes(expanded)" :gutter="12">
-        <a-col v-for="(label, key) in colorFields" :key="key" :xs="12" :lg="6">
+        <a-col v-for="(label, key) in colorFields" :key="key" :xs="12" :lg="compact ? 12 : 6">
           <a-form-item :label="label"><a-input v-model:value="expanded[key]" :disabled="!edit('colors')" /></a-form-item>
         </a-col>
       </a-row>
@@ -87,11 +90,17 @@
   </a-card>
   <a-card v-if="view('sizes')" data-change-field="sizes" title="款码" :bordered="false" size="small">
     <template #extra>
-      <a-space v-if="edit('sizes')" wrap>
+      <a-button size="small" type="link" :aria-label="compact ? '展开款码' : '返回基本信息'" @click="emit('expand', 'sizes')">
+        {{ compact ? '展开全部字段' : '返回基本信息' }}
+      </a-button>
+    </template>
+    <div v-if="edit('sizes') || draft.sizes.length" class="variant-tools" :class="{ compact }">
+      <template v-if="edit('sizes')">
         <a-button
           v-if="user.hasPermission('product:sizeGroup:query') && view('sizeGroupId')"
           :disabled="!draft.sizeGroupId"
           :loading="pending"
+          class="size-picker"
           @click="addSizes"
           >带入组内尺码</a-button
         >
@@ -99,23 +108,21 @@
         <a-button danger :disabled="!sizeList.targets.length || sizeList.targets.some((row) => linked(row.id, 'size'))" @click="removeSize"
           >移除所选</a-button
         >
-      </a-space>
-    </template>
+      </template>
+      <a-button v-if="draft.sizes.length" :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
+      <a-button v-if="sizeTable?.hasQuery" @click="sizeTable.reset()">重置筛选</a-button>
+    </div>
     <p v-if="!readonly && !edit('sizes')" class="denied">【无修改权限】</p>
-    <div v-if="draft.sizes.length" class="variant">
-      <div class="table-btn-block">
-        <div class="table-operate-block">
-          <a-button :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
-        </div>
-      </div>
+    <div v-if="draft.sizes.length" ref="sizePane" class="variant">
       <RecordTable
+        ref="sizeTable"
         size="small"
         bordered
         :pagination="false"
         v-bind="sizeList.table"
         :row-key="rowKey"
         :data-source="draft.sizes"
-        :columns="sizeColumns"
+        :columns="compact ? sizeSummary : sizeColumns"
         @rows-change="visibleSizes = $event"
       >
         <template #bodyCell="{ record: row, column }">
@@ -195,10 +202,11 @@
 <script setup lang="ts">
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { fittingColumns } from '/@/components/framework/record-list/table-space';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
-  import { ref, computed, shallowRef } from 'vue';
+  import { ref, computed, shallowRef, watch, type Ref } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Draft, Item, ItemColor } from '/@/api/business/product/item/item-model';
   import { productColorApi } from '/@/api/business/product/color/color-api';
@@ -211,8 +219,11 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const emit = defineEmits<{ pending: [busy: boolean] }>();
-  const props = defineProps<{ readonly: boolean; original?: Item }>();
+  const emit = defineEmits<{ pending: [busy: boolean]; expand: [group: 'sizes' | 'colors'] }>();
+  type TableControls = { readonly hasQuery: boolean; reset: () => void };
+  const sizeTable = ref<TableControls>();
+  const colorTable = ref<TableControls>();
+  const props = defineProps<{ readonly: boolean; original?: Item; compact?: boolean }>();
   const draft = defineModel<Draft>({ required: true });
   const keys = new WeakMap<object, string>();
   let serial = 0;
@@ -252,11 +263,41 @@
   }
   const colorColumn = variantColumns('colors');
   const sizeColumn = variantColumns('sizes');
+  const uploads = ref(0);
+  function photoPending(active: boolean) {
+    uploads.value += active ? 1 : -1;
+    emit('pending', active);
+  }
+  const colorPane = ref<HTMLElement>();
+  const sizePane = ref<HTMLElement>();
+
+  // 按表格真实宽度决定附加列。始终保留编码和名称，上传期间不卸载图片控件。
+  function summary(pane: Ref<HTMLElement | undefined>, fields: ReturnType<typeof colorColumn>[]) {
+    const count = ref(2);
+    watch([pane, uploads, () => props.compact], ([el, busy, compact], _, cleanup) => {
+      if (!el || busy || !compact || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        if (!el.clientWidth || uploads.value) return;
+        count.value = fittingColumns(el.clientWidth, fields, 2);
+      });
+      observer.observe(el);
+      cleanup(() => observer.disconnect());
+    }, { flush: 'post' });
+    return computed(() => fields.slice(0, count.value));
+  }
+  const colorSummary = summary(colorPane, [
+    colorColumn('色号*', 'code', 98), colorColumn('色名*', 'name', 98),
+    colorColumn('色图', 'imageFile', 96), colorColumn('成衣图', 'garmentFile', 100),
+  ]);
+  const sizeSummary = summary(sizePane, [
+    sizeColumn('编码*', 'code', 98), sizeColumn('名称*', 'name', 98),
+    sizeColumn('号型', 'sizeSpec', 96), sizeColumn('杯型', 'cupModel', 96),
+  ]);
   const colorColumns = computed(() => [
-    colorColumn('色图', 'imageFile', 110),
-    colorColumn('成衣图', 'garmentFile', 110),
     colorColumn('色号 *', 'code'),
     colorColumn('色名 *', 'name'),
+    colorColumn('色图', 'imageFile', 110),
+    colorColumn('成衣图', 'garmentFile', 110),
     ...(view('embroideryColorCode', 'productItemColor') ? [colorColumn('印绣花色号', 'embroideryColorCode', 168)] : []),
     ...(view('embroideryColorName', 'productItemColor') ? [colorColumn('印绣花色名', 'embroideryColorName', 168)] : []),
     colorColumn('排序', 'sortOrder', 110),
@@ -383,6 +424,33 @@
   }
 </script>
 <style scoped>
+  .variant-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .variant-tools.compact {
+    gap: 8px 6px;
+  }
+  .variant-tools.compact > .ant-btn:not(.size-picker) {
+    font-size: 13px;
+    height: 28px;
+    padding-inline: 6px;
+  }
+  .compact .size-picker,
+  .compact .color-picker {
+    width: 100%;
+  }
+  .color-picker {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    width: min(100%, 320px);
+    min-width: 0;
+  }
   .variant :deep(.ant-input-number) {
     width: 100%;
   }

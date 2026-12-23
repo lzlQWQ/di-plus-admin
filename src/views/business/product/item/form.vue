@@ -1,5 +1,6 @@
 <template>
   <RecordPanel
+    page
     ref="panel"
     :open="open"
     :title="title"
@@ -17,29 +18,27 @@
       <a-button :disabled="locked" @click="navigate(original.ownerSetId)">返回套装</a-button>
     </template>
     <a-spin :spinning="loading">
-      <div v-if="ready" class="item-editor">
+      <div v-if="ready" ref="editor" class="item-editor">
         <a-alert v-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
-        <ItemOverview v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
-        <a-tabs v-model:active-key="tab" :destroy-inactive-tab-pane="false" class="item-tabs">
-          <a-tab-pane v-if="original && view('skus')" key="skus" :tab="'货品规格 · ' + (original.skus?.length || 0)">
-            <ItemSkus
-              ref="specs"
-              :item="original"
-              :colors="draft.colors"
-              :blocked="dirty || stale || busy || !!uploads"
-              @navigate="navigate"
-              @refresh="refresh"
-            />
-          </a-tab-pane>
-          <a-tab-pane key="base" tab="基础资料">
+        <a-tabs :active-key="tab" @change="changeTab" :destroy-inactive-tab-pane="false" class="item-tabs">
+          <a-tab-pane key="base" tab="基本信息">
             <a-alert
               v-if="view('skus') && draft.skus?.length"
               show-icon
               type="info"
               message="已生成规格，款号、类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
             />
-            <a-form layout="vertical" @submit.prevent>
-              <ItemFields v-model="draft" :readonly="readonly || locked || stale" />
+            <a-form class="item-profile" layout="vertical" @submit.prevent>
+              <ItemFields v-model="draft" :readonly="readonly || locked || stale">
+                <template #adjacent>
+                  <Teleport :disabled="tab !== 'variants' || !variantHost" :to="variantHost || 'body'">
+                    <ItemVariants :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+                  </Teleport>
+                  <a-card v-if="view('images') || original" class="item-overview-card" size="small" title="款号概览">
+                    <ItemOverview v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
+                  </a-card>
+                </template>
+              </ItemFields>
             </a-form>
             <a-descriptions v-if="original && (view('createBy') || view('updateBy'))" size="small" bordered :column="{ xs: 1, sm: 2 }">
               <a-descriptions-item v-if="view('createBy')" label="创建人">
@@ -51,7 +50,17 @@
             </a-descriptions>
           </a-tab-pane>
           <a-tab-pane v-if="view('colors') || view('sizes')" key="variants" :tab="'款色与款码' + variantCount">
-            <ItemVariants v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+            <div ref="variantHost" class="variant-detail"></div>
+          </a-tab-pane>
+          <a-tab-pane v-if="original && view('skus')" key="skus" :tab="'货品规格 · ' + (original.skus?.length || 0)">
+            <ItemSkus
+              ref="specs"
+              :item="original"
+              :colors="draft.colors"
+              :blocked="dirty || stale || busy || !!uploads"
+              @navigate="navigate"
+              @refresh="refresh"
+            />
           </a-tab-pane>
           <a-tab-pane v-if="view('materials') && !original?.ownerSetId" key="materials" :tab="'面辅料（' + draft.materials.length + '）'">
             <StyleMaterials
@@ -164,8 +173,23 @@
     parts: '套装组成',
   };
   const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => edit(key)));
+  function changeTab(key: string | number) {
+    if (uploads.value && (tab.value === 'variants' || key === 'variants')) {
+      message.info('请等待图片上传完成');
+      return;
+    }
+    tab.value = String(key);
+  }
+  const variantHost = ref<HTMLElement>();
+  const editor = ref<HTMLElement>();
+  async function toggleVariants(group: 'colors' | 'sizes') {
+    if (locked.value) return;
+    tab.value = tab.value === 'variants' ? 'base' : 'variants';
+    await nextTick();
+    const card = editor.value?.querySelector<HTMLElement>('[data-change-field="' + group + '"]');
+    card?.scrollIntoView({ block: 'start' });
+  }
   function locate(key: string) {
-    if (key === 'images') return;
     if (['measurements', 'crafts', 'operations', 'attachments'].includes(key)) {
       tab.value = 'tech';
       return;
@@ -237,7 +261,7 @@
     stale.value = false;
     ready.value = false;
     loading.value = !!row;
-    tab.value = row && !copying && view('skus') ? 'skus' : 'base';
+    tab.value = 'base';
     try {
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
@@ -315,6 +339,23 @@
     flex-direction: column;
     gap: var(--record-section-gap);
   }
+  .item-overview-card {
+    container: overview / inline-size;
+  }
+  .item-profile {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--record-section-gap);
+  }
+  .item-editor :deep(.archive-columns > [data-change-field="sizes"]) {
+    order: -1;
+  }
+  .item-editor :deep(.archive-columns > .ant-card:first-child:not([data-change-field])) {
+    order: -2;
+  }
+  .item-editor :deep([data-change-field]) {
+    scroll-margin-top: 60px;
+  }
   .item-tabs :deep(.ant-alert + .ant-form) {
     margin-block-start: var(--record-section-gap);
   }
@@ -347,13 +388,20 @@
   .item-tabs :deep(.ant-tabs-tabpane) {
     min-width: 0;
   }
-  .item-tabs :deep(.ant-tabs-nav) {
+  .item-tabs :deep(> .ant-tabs-nav) {
+    position: sticky;
+    top: -16px;
+    @media (max-width: 540px) {
+      top: -8px;
+    }
+    z-index: 5;
+    background: var(--record-panel-bg);
     margin-bottom: 10px;
   }
   .item-tabs :deep(.ant-tabs-tab) {
     padding: 10px 0;
   }
-  .item-editor :deep(.ant-card + .ant-card) {
+  .item-editor :deep(:not(.archive-columns) > .ant-card + .ant-card) {
     margin-block-start: var(--record-section-gap);
   }
   .item-editor :deep(.ant-form-item) {
