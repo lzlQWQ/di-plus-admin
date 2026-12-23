@@ -988,6 +988,7 @@
 <style scoped lang="less">
   .partner-supplier-page {
     width: 100%;
+    container: partner-list / inline-size;
   }
 
   .supplier-layout {
@@ -1011,7 +1012,8 @@
     justify-content: flex-start;
   }
 
-  @media (max-width: 1100px) {
+  // 右侧详情停靠时，列表实际宽度可能远小于浏览器宽度。
+  @container partner-list (max-width: 880px) {
     .supplier-layout {
       flex-direction: column;
       align-items: stretch;

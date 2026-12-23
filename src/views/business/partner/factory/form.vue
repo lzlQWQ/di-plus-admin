@@ -6,6 +6,7 @@
 -->
 <template>
   <RecordPanel
+    :dialog-width="1200"
     ref="panelRef"
     :open="open"
     :draft="trackedDraft"

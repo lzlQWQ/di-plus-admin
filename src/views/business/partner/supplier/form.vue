@@ -10,6 +10,7 @@
   -->
 <template>
   <RecordPanel
+    :dialog-width="1240"
     ref="panelRef"
     :open="open"
     :title="original ? `供应商档案详情${original.code ? ` · ${original.code}` : ''}` : '新建供应商档案'"
