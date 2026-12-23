@@ -1,19 +1,19 @@
 <template>
-  <Teleport to="body">
+  <Teleport :to="pageHost || 'body'">
     <section
       v-if="visible"
       ref="root"
-      :class="{ docked: !mobile }"
+      :class="{ docked: resizable, workspace: !!pageHost, centered }"
       v-bind="$attrs"
       class="record-panel"
       role="dialog"
-      :aria-modal="full"
+      :aria-modal="full || centered"
       :aria-label="title || '记录窗口'"
       tabindex="-1"
       :style="panelStyle"
     >
       <div
-        v-if="!mobile"
+        v-if="resizable"
         ref="splitter"
         class="record-splitter"
         :class="{ dragging, closing: intent === 'close' }"
@@ -47,11 +47,15 @@
         <span>拉回分隔线或按 Esc 取消</span>
       </div>
       <header class="record-panel-header">
+        <a-button v-if="page" type="text" :disabled="locked" @click="requestClose">
+          <template #icon><ArrowLeftOutlined /></template>返回列表
+        </a-button>
         <strong
           ><slot name="title">{{ title }}</slot></strong
         >
         <slot name="extra" />
         <a-space v-if="navigation" :size="6">
+          <span v-if="navigation.position && (page || dialogWidth)" class="record-position" title="当前页内位置">{{ navigation.position }}</span>
           <a-button type="text" aria-label="上一条" title="上一条" :disabled="locked || !navigation.previous" @click="navigation.previous?.()"
             ><UpOutlined
           /></a-button>
@@ -64,7 +68,8 @@
         </a-button>
         <a-button type="text" aria-label="关闭窗口" title="关闭" :disabled="locked" @click="requestClose"><CloseOutlined /></a-button>
       </header>
-      <div class="record-panel-body" @input="changed = true" @change="changed = true"><slot /></div>
+      <slot name="sections" />
+      <div ref="body" class="record-panel-body" :class="{ 'archive-body': page }" @input="changed = true" @change="changed = true"><slot /></div>
       <footer v-if="$slots.footer || showOk" class="record-panel-footer">
         <slot name="footer" :close="requestClose">
           <a-button :disabled="locked" @click="requestClose">{{ cancelText || '取消' }}</a-button>
@@ -91,7 +96,7 @@
     if (app) {
       app.inert = stack.some((el) => el.getAttribute('aria-modal') === 'true');
       const top = stack[stack.length - 1];
-      if (top && !app.inert) app.style.setProperty('--record-dock', top.style.width);
+      if (top?.classList.contains('docked') && !app.inert) app.style.setProperty('--record-dock', top.style.width);
       else app.style.removeProperty('--record-dock');
     }
     for (const [index, panel] of stack.entries()) panel.inert = index !== stack.length - 1;
@@ -101,7 +106,7 @@
   import { computed, inject, nextTick, onActivated, onDeactivated, onBeforeUnmount, ref, watch } from 'vue';
   import { matchedRouteKey, onBeforeRouteLeave } from 'vue-router';
   import { theme } from 'ant-design-vue';
-  import { CloseOutlined, DownOutlined, UpOutlined, FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons-vue';
+  import { ArrowLeftOutlined, CloseOutlined, DownOutlined, UpOutlined, FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons-vue';
   import { snapshot, changedKeys, confirmChanges, markChanges } from './changes';
   import { type RecordNavigation } from '../record-list';
   import { MIN_WIDTH, MOBILE, panelWidth, resizeIntent } from './width';
@@ -112,6 +117,8 @@
       open: boolean;
       title?: string;
       navigation?: RecordNavigation;
+      page?: boolean;
+      dialogWidth?: number;
       busy?: boolean;
       dirty?: boolean;
       draft?: object;
@@ -129,16 +136,27 @@
   const emit = defineEmits(['update:open', 'cancel', 'close', 'ok', 'locateChange']);
   const { token } = theme.useToken();
   const root = ref<HTMLElement>();
+  const body = ref<HTMLElement>();
+  watch(
+    () => props.navigation?.position,
+    () => {
+      if (props.page || props.dialogWidth) body.value?.scrollTo(0, 0);
+    }
+  );
   const active = ref(true);
   const visible = computed(() => props.open && active.value);
   const viewport = ref(typeof window === 'undefined' ? 1200 : window.innerWidth);
   const maximized = ref(false);
   const mobile = computed(() => viewport.value <= MOBILE);
   const full = computed(() => mobile.value || maximized.value);
+  // 长档案在业务区内替换列表，保留全局菜单、标签和列表实例。全屏时移动同一个面板。
+  const pageHost = computed(() => (visible.value && props.page && !full.value ? document.querySelector<HTMLElement>('.admin-content') : null));
+  const centered = computed(() => !!props.dialogWidth && !full.value);
+  const resizable = computed(() => !mobile.value && !props.page && !props.dialogWidth);
   const preferred = ref<number>();
   const width = computed(() => (full.value ? viewport.value : panelWidth(viewport.value, preferred.value)));
   const panelStyle = computed(() => ({
-    width: width.value + 'px',
+    width: pageHost.value ? '100%' : centered.value ? 'min(' + props.dialogWidth + 'px, 96vw)' : width.value + 'px',
     background: token.value.colorBgContainer,
     color: token.value.colorText,
     '--record-border': token.value.colorBorderSecondary,
@@ -257,15 +275,20 @@
     } else return;
     e.preventDefault();
   }
+  // 下拉框在事件冒泡到 window 前就会收起。先记录该按键是否属于浮层，避免一次 Esc 关闭两层。
+  let popupEscape: KeyboardEvent | undefined;
+  function captureEscape(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || stack[stack.length - 1] !== root.value) return;
+    const overlays = document.querySelectorAll<HTMLElement>(
+      '.ant-image-preview-wrap, .ant-modal-wrap, .ant-select-open, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popover'
+    );
+    const visiblePopup = Array.from(overlays).some((el) => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+    popupEscape = visiblePopup ? e : undefined;
+  }
   function keydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || e.defaultPrevented || stack[stack.length - 1] !== root.value) return;
+    if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented || stack[stack.length - 1] !== root.value) return;
     if (drag) cancelDrag();
-    else if (
-      !document.querySelector(
-        '.ant-image-preview-wrap:not([style*="display: none"]), .ant-modal-wrap:not([style*="display: none"]), .ant-select-open, .ant-picker-focused, .ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)'
-      )
-    )
-      void requestClose();
+    else if (popupEscape !== e) void requestClose();
   }
   function resize() {
     cancelDrag();
@@ -280,6 +303,8 @@
     if (index >= 0) stack.splice(index, 1);
     window.removeEventListener('resize', resize);
     window.removeEventListener('beforeunload', beforeUnload);
+    popupEscape = undefined;
+    window.removeEventListener('keydown', captureEscape, true);
     window.removeEventListener('keydown', keydown);
     updateBackground();
     if (element.contains(document.activeElement) || document.activeElement === document.body) previous?.focus({ preventScroll: true });
@@ -299,6 +324,7 @@
       updateBackground();
       window.addEventListener('resize', resize);
       window.addEventListener('beforeunload', beforeUnload);
+      window.addEventListener('keydown', captureEscape, true);
       window.addEventListener('keydown', keydown);
       el.focus({ preventScroll: true });
     },
@@ -355,6 +381,9 @@
     justify-content: flex-start;
     border-top: 1px solid var(--record-border);
   }
+  .archive-body {
+    container-type: size;
+  }
   .record-panel-body {
     flex: 1;
     min-height: 0;
@@ -373,6 +402,37 @@
     :deep(.ant-form + .ant-descriptions-bordered) {
       margin-block-start: var(--record-section-gap);
     }
+  }
+  :global(.admin-content:has(> .record-panel.workspace)) {
+    position: relative;
+    overflow: clip;
+    isolation: isolate;
+  }
+  :global(.admin-content:has(> .record-panel.workspace) > :not(.record-panel)) {
+    visibility: hidden;
+  }
+  .record-panel.workspace {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .record-panel.centered {
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    min-height: min(360px, 90dvh);
+    max-height: 94dvh;
+    border: 1px solid var(--record-border);
+    border-radius: 8px;
+    box-shadow:
+      0 12px 48px rgb(0 0 0 / 18%),
+      0 0 0 100vmax rgb(0 0 0 / 38%);
+  }
+  .record-position {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--di-secondary);
   }
   .record-panel.docked {
     padding-left: 18px;
@@ -439,6 +499,17 @@
   @media (max-width: 540px) {
     .record-panel-header {
       padding: 8px;
+      strong {
+        order: 1;
+        flex-basis: 100%;
+        font-size: 14px;
+      }
+      > :first-child:not(strong) {
+        margin-inline-end: auto;
+      }
+      > strong:first-child + * {
+        margin-inline-start: auto;
+      }
     }
     .record-panel-body {
       // 预留栅格的半个栏距，避免 20 / 24px 的 gutter 产生水平滚动。

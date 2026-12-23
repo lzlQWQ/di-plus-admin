@@ -12,6 +12,7 @@ interface Options<T> {
 }
 
 export interface RecordNavigation {
+  position?: string;
   previous?: () => void;
   next?: () => void;
 }
@@ -160,7 +161,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
           }
         : undefined;
     };
-    return { previous: neighbor(-1), next: neighbor(1) };
+    return { position: index < 0 ? undefined : `${index + 1} / ${rows.value.length}`, previous: neighbor(-1), next: neighbor(1) };
   });
   function customRow(row: T, index = 0) {
     const active = current.value === row;

@@ -80,3 +80,19 @@
     overflow: auto;
   }
 }
+
+@container (max-width: 280px) {
+  // 极窄停靠区让设置工具另起一行，长操作名称可换行。
+  .admin-content .table-btn-block {
+    flex-wrap: wrap;
+    .table-operate-block {
+      flex-basis: 100%;
+      .ant-btn {
+        max-width: 100%;
+        white-space: normal;
+        height: auto;
+        min-height: 32px;
+      }
+    }
+  }
+}
