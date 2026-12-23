@@ -2,7 +2,11 @@
   <a-card v-for="group in visibleGroups" :key="group.title" :title="group.title" size="small" :bordered="false">
     <a-row :gutter="16">
       <a-col v-for="key in group.fields" :key="key" :xs="24" :sm="12" :lg="wide.has(key) ? 12 : 8" :xxl="wide.has(key) ? 12 : 6">
-        <a-form-item :data-change-field="key" :label="fieldNames[key]" :required="key === 'name' || key === 'code'">
+        <a-form-item
+          :data-change-field="key"
+          :label="fieldNames[key]"
+          :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
+        >
           <template v-if="key === 'categoryId'">
             <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
             <span v-else>{{ draft.categoryId || '—' }}</span>
@@ -45,26 +49,32 @@
             enum-name="PRODUCT_PRODUCTION_ENUM"
             :disabled="locked(key)"
           />
-          <a-input-number
+          <a-select
             v-else-if="key === 'productYear'"
             v-model:value="draft.productYear"
-            :min="1"
-            :max="9999"
-            :precision="0"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            :options="years"
             :disabled="locked(key)"
             style="width: 100%"
           />
           <template v-else-if="isDict(key)">
             <DictSelect
-              v-if="user.hasPermission('support:dict:query')"
-              v-model:value="draft[key]"
+              :value="draft[key]"
+              :options="choices.filter((row) => row.field === key)"
+              :loading="loading"
+              :allow-add="canAdd(key)"
+              :option-name="fieldNames[key]"
+              @open="loadOptions"
+              @add="startAdd(key, $event)"
+              @change="setText(key, $event)"
               :dict-code="PRODUCT_DICT[key]"
-              use-id
+              :use-id="key !== 'theme'"
               mode=""
               width="100%"
               :disabled="locked(key)"
             />
-            <span v-else>{{ draft[key] || '—' }}</span>
           </template>
           <template v-else-if="key.endsWith('Id')">
             <CommonSelect
@@ -74,7 +84,6 @@
               :disabled="locked(key)"
               @change="setText(key, $event)"
             />
-            <span v-else>{{ draft[key] || '—' }}</span>
           </template>
           <a-input-number
             v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
@@ -93,15 +102,51 @@
             :auto-size="{ minRows: 1, maxRows: 4 }"
             @update:value="setText(key, $event)"
           />
-          <a-input v-else :value="textValue(key)" allow-clear :disabled="locked(key)" @update:value="setText(key, $event)" />
+          <a-input
+            v-else
+            :value="textValue(key)"
+            :placeholder="key === 'code' && !draft.id ? '留空自动生成，也可输入旧款号' : undefined"
+            allow-clear
+            :disabled="locked(key)"
+            @update:value="setText(key, $event)"
+          />
           <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
         </a-form-item>
       </a-col>
     </a-row>
   </a-card>
+  <a-modal
+    v-if="adding"
+    :open="true"
+    :title="'新增' + fieldNames[adding.field]"
+    :mask-closable="false"
+    :closable="!saving"
+    :keyboard="!saving"
+    :width="420"
+    :footer="null"
+    @cancel="cancelAdd"
+  >
+    <a-alert type="info" show-icon message="确认后选项将立即共享。当前款号需另行保存，放弃修改不会删除该选项。" />
+    <a-form layout="vertical" style="margin-top: 16px" @submit.prevent>
+      <a-form-item label="显示名称" required>
+        <a-input v-model:value="adding.dataLabel" :maxlength="100" :disabled="saving" autofocus placeholder="请输入选项名称" />
+      </a-form-item>
+      <a-form-item label="字典键" extra="同一分类内唯一，留空时使用显示名称">
+        <a-input v-model:value="adding.dataValue" :maxlength="100" :disabled="saving" :placeholder="adding.dataLabel.trim() || '默认使用显示名称'" />
+      </a-form-item>
+      <a-space>
+        <a-button :disabled="saving" @click="cancelAdd">取消</a-button>
+        <a-button type="primary" :loading="saving" :disabled="!adding.dataLabel.trim() || !canAdd(adding.field)" @click="confirmAdd">
+          确认新增并选用
+        </a-button>
+      </a-space>
+    </a-form>
+  </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { itemApi } from '/@/api/business/product/item/item-api';
+  import type { ProductOption, OptionInput } from '/@/api/business/product/item/item-model';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { productStyleApi } from '/@/api/business/product/style/style-api';
@@ -117,6 +162,15 @@
 
   const props = defineProps<{ readonly: boolean }>();
   const draft = defineModel<Draft>({ required: true });
+  import { useDictStore } from '/@/store/modules/system/dict';
+  import { MATERIAL_YEAR } from '/@/constants/support/dict-const';
+  const dict = useDictStore();
+  const years = computed(() =>
+    (dict.getDictData(MATERIAL_YEAR) as { dataLabel: string; dataValue: string; disabledFlag?: boolean }[])
+      .filter((d) => !d.disabledFlag && /^[1-9]\d{0,3}$/.test(d.dataValue))
+      .map((d) => ({ value: parseInt(d.dataValue, 10), label: d.dataLabel }))
+      .sort((a, b) => b.value - a.value)
+  );
   const user = useUserStore();
   type Field = keyof ItemFields;
   const groups: { title: string; fields: Field[] }[] = [
@@ -179,12 +233,100 @@
   const locked = (key: Field) =>
     props.readonly ||
     !edit(key) ||
+    (key === 'code' && !!draft.value.autoCode) ||
     (key === 'setFlag' && !!draft.value.ownerSetId) ||
     (!!draft.value.skus?.length && ['code', 'setFlag', 'splitBrandFlag', 'sizeGroupId'].includes(key));
   const textValue = (key: Field) => (typeof draft.value[key] === 'string' ? (draft.value[key] as string) : undefined);
-  const isDict = (key: Field): key is keyof typeof PRODUCT_DICT => key in PRODUCT_DICT;
+  const isDict = (key: Field): key is keyof typeof PRODUCT_DICT => Object.hasOwn(PRODUCT_DICT, key);
   function setText(key: Field, value: unknown) {
     if (!locked(key)) Object.assign(draft.value, { [key]: typeof value === 'string' ? value : undefined });
+  }
+  const choices = ref<ProductOption[]>([]);
+  const loading = ref(false);
+  const saving = ref(false);
+  const adding = ref<OptionInput>();
+  const optionSession = captureSession();
+  let generation = 0;
+  let request = 0;
+  const canAdd = (key: keyof typeof PRODUCT_DICT) =>
+    !locked(key) &&
+    user.canViewField('productItem', key) &&
+    user.hasPermission('product:item:option:add') &&
+    (draft.value.id ? user.hasPermission('product:item:query') && user.hasPermission('product:item:update') : user.hasPermission('product:item:add'));
+
+  // 换行、授权变化及关闭后，旧响应不得回填下一条记录。
+  function invalidate() {
+    generation++;
+    request++;
+    adding.value = undefined;
+    choices.value = [];
+    loading.value = false;
+    saving.value = false;
+  }
+  watch(
+    () => [draft.value.id, user.permissionVersion, user.fieldPermissionMap] as const,
+    () => {
+      invalidate();
+      if (visibleGroups.value.some((group) => group.fields.some(isDict))) void loadOptions();
+    },
+    { immediate: true }
+  );
+  onBeforeUnmount(invalidate);
+
+  async function loadOptions() {
+    if (loading.value || saving.value || !isCurrentSession(optionSession)) return;
+    const token = ++request;
+    loading.value = true;
+    try {
+      const { data } = await itemApi.options(optionSession);
+      if (token === request && isCurrentSession(optionSession)) {
+        choices.value = data.filter((row) => user.canViewField('productItem', row.field));
+      }
+    } catch (error) {
+      if (token === request && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (token === request) loading.value = false;
+    }
+  }
+  function cancelAdd() {
+    if (!saving.value) adding.value = undefined;
+  }
+  function startAdd(field: keyof typeof PRODUCT_DICT, text: string) {
+    if (!canAdd(field) || !isCurrentSession(optionSession) || saving.value) return;
+    const { id, ownerSetId } = draft.value;
+    adding.value = { id, ownerSetId, field, dataLabel: text.slice(0, 100), dataValue: '' };
+  }
+  async function confirmAdd() {
+    const input = adding.value;
+    if (!input || saving.value || !canAdd(input.field) || !isCurrentSession(optionSession)) return;
+    const dataLabel = input.dataLabel.trim();
+    if (!dataLabel) return;
+    const dataValue = input.dataValue.trim() || dataLabel;
+    if (choices.value.some((row) => row.field === input.field && row.dataValue === dataValue)) {
+      message.warning('该分类已有相同的键，请选择已有选项或修改字典键');
+      return;
+    }
+    const token = generation;
+    request++;
+    loading.value = false;
+    saving.value = true;
+    try {
+      const { data } = await itemApi.addOption({ ...input, dataLabel, dataValue }, optionSession);
+      if (token !== generation || !isCurrentSession(optionSession) || !canAdd(input.field) || data.field !== input.field) return;
+      choices.value.push(data);
+      setText(input.field, input.field === 'theme' ? data.dataValue : data.id);
+      adding.value = undefined;
+      message.success('已新增并选用，请保存款号');
+    } catch (error) {
+      if (token !== generation || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+      if (!(error as { code?: number })?.code) {
+        adding.value = undefined;
+        message.warning('请重新打开下拉框核实新增结果，避免重复新增');
+      }
+    } finally {
+      if (token === generation) saving.value = false;
+    }
   }
   const copying = ref(false);
   async function copyMinutes() {

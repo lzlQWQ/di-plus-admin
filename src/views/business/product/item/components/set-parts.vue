@@ -17,7 +17,12 @@
           <span>{{ [part.childCode, part.childName].filter(Boolean).join(' · ') || part.childItemId }}</span>
         </a-space>
         <a-space v-else>
-          <a-input v-model:value="part.childCode" placeholder="内建子款款号" :disabled="!canCreateChild" />
+          <a-input
+            v-if="user.canViewField('productItem', 'code')"
+            v-model:value="part.childCode"
+            placeholder="留空自动生成子款号"
+            :disabled="!canCreateChild || !user.canEditField('productItem', 'code')"
+          />
           <a-input v-model:value="part.childName" placeholder="子款名称" :disabled="!canCreateChild" />
         </a-space>
       </a-col>
@@ -85,9 +90,7 @@
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const editable = computed(() => !props.readonly && user.canEditField('productItem', 'parts'));
-  const canCreateChild = computed(
-    () => editable.value && user.hasPermission('product:item:add') && ['code', 'name'].every((k) => user.canEditField('productItem', k))
-  );
+  const canCreateChild = computed(() => editable.value && user.hasPermission('product:item:add') && user.canEditField('productItem', 'name'));
   const open = ref(false);
   const loading = ref(false);
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE, setFlag: false, disabledFlag: false });

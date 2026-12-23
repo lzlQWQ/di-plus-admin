@@ -39,6 +39,29 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
+          <a-button v-if="can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
+          <a-button
+            v-if="
+              can('update') &&
+              user.hasPermission('product:item:move') &&
+              user.hasPermission('product:category:query') &&
+              user.canEditField('productItem', 'categoryId')
+            "
+            :disabled="locked || !list.targets.length"
+            @click="batch(false)"
+            >批量移动分类</a-button
+          >
+          <a-button
+            v-if="
+              can('update') && user.hasPermission('product:item:pictures') && user.hasPermission('support:file:upload') && (canImages || canColors)
+            "
+            :disabled="locked || !list.targets.length"
+            @click="batch(true)"
+            >批量导图</a-button
+          >
+          <a-button v-if="user.hasPermission('product:item:export')" :disabled="locked || failed" @click="download">导出</a-button>
+          <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="locked || !list.single" @click="logs">变更记录</a-button>
+          <ArchiveImport v-if="user.hasPermission('product:item:import')" target="productItem" :disabled="locked" @success="load" />
           <a-button v-if="can('query')" :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
           <template v-if="canStatus() && view('disabledFlag')">
             <a-button :disabled="!canChange(false)" @click="change(false)">启用</a-button>
@@ -97,12 +120,60 @@
           />
         </div>
       </template>
+      <a-modal
+        v-model:open="batchOpen"
+        :title="pictures ? '批量导入款式图与款色图' : '批量移动分类'"
+        :width="pictures ? 780 : 500"
+        :mask-closable="false"
+        :closable="!busy && !pending"
+        :keyboard="!busy && !pending"
+        destroy-on-close
+      >
+        <template v-if="pictures">
+          <p>先选择文件，再逐张核对目标款号和用途。同一款的正面、背面或同一款色已有图片时，会替换原图。</p>
+          <FileUpload
+            multiple
+            accept=".jpg,.jpeg,.png,.webp"
+            :disabled="busy"
+            :max-upload-size="100"
+            list-type="text"
+            button-text="选择图片"
+            @pending="pending += $event ? 1 : -1"
+            @change="pictureList"
+          />
+          <div v-for="r in files" :key="r.fileId" class="picture-target">
+            <span>{{ r.name }}</span>
+            <a-select
+              v-model:value="r.id"
+              placeholder="选择款号"
+              :options="targets.map((t) => ({ value: t.id, label: [t.code, t.name].filter(Boolean).join(' · ') }))"
+            />
+            <a-select v-model:value="r.type" :options="imageOptions" />
+            <a-input v-if="r.type === 4" placeholder="输入款色编码" v-model:value.trim="r.color" />
+          </div>
+        </template>
+        <template v-else
+          ><p>将选中的 {{ targets.length }} 个款号移入以下分类，保留原款号。</p>
+          <CategoryTreeSelect v-model:value="destination"
+        /></template>
+        <template #footer
+          ><div style="text-align: left">
+            <a-space
+              ><a-button :disabled="busy || !!pending" @click="batchOpen = false">取消</a-button>
+              <a-button type="primary" :loading="busy" :disabled="!!pending || (pictures ? !files.length : !destination)" @click="submitBatch">{{
+                pictures ? '确认导入' : '确认移动'
+              }}</a-button></a-space
+            >
+          </div></template
+        >
+      </a-modal>
       <ItemForm ref="form" :navigation="list.navigation" @reload-list="load" />
     </a-card>
   </div>
 </template>
 
 <script setup lang="ts">
+  import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import '/@/components/business/product/catalog.less';
@@ -122,7 +193,90 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemForm from './form.vue';
 
+  import { message } from 'ant-design-vue';
+  import { useRouter } from 'vue-router';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import type { Id } from '/@/types/id';
   const user = useUserStore();
+  const router = useRouter();
+  const applied = ref<ItemQuery>();
+  const pictures = ref(false),
+    batchOpen = ref(false),
+    destination = ref<Id>(),
+    pending = ref(0),
+    targets = ref<Item[]>([]);
+  const files = ref<{ fileId: Id; id?: Id; type: number; color?: string; name: string }[]>([]);
+  const canImages = computed(() => user.canEditField('productItem', 'images'));
+  const canColors = computed(() => user.canEditField('productItem', 'colors'));
+  const imageOptions = computed(() =>
+    ['正面', '背面', '其他', '款色图'].map((label, i) => ({ label, value: i + 1 })).filter((v) => (v.value === 4 ? canColors.value : canImages.value))
+  );
+  function pictureList(rows: UploadPreviewFile[]) {
+    files.value = rows.flatMap((file) => {
+      if (!file.id) return [];
+      const previous = files.value.find((r) => r.fileId === file.id);
+      if (previous) return [previous];
+      const name = file.fileName || file.name || file.id;
+      const target = targets.value.length === 1 ? targets.value[0] : targets.value.find((t) => t.code === name.replace(/\.[^.]+$/, ''));
+      return [{ fileId: file.id, id: target?.id, name, type: canImages.value ? 3 : 4 }];
+    });
+  }
+  async function copy() {
+    if (!locked.value && list.single && (await leave())) await form.value?.showModal(list.single, true);
+  }
+  function logs() {
+    if (list.single) void router.push({ path: '/support/data-change-log/list', query: { businessType: '101', targetDataId: list.single.id } });
+  }
+  async function download() {
+    if (!applied.value || locked.value) return;
+    busy.value = true;
+    try {
+      await itemApi.exportExcel(applied.value);
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function batch(images: boolean) {
+    if (locked.value || !(await leave())) return;
+    targets.value = [...list.targets];
+    if (targets.value.length > 500) return message.warning('一次最多选择 500 个款号');
+    destination.value = undefined;
+    pictures.value = images;
+    files.value = [];
+    batchOpen.value = true;
+  }
+  async function submitBatch() {
+    if (busy.value || pending.value) return;
+    busy.value = true;
+    try {
+      if (pictures.value) {
+        if (files.value.some((f) => !f.id || (f.type === 4 && !f.color))) return message.warning('请选择目标款号，款色图须填写款色编码');
+        await itemApi.pictures(
+          files.value.map((f) => ({
+            ...identity(targets.value.find((t) => t.id === f.id)!),
+            fileId: f.fileId,
+            imageType: f.type === 4 ? 3 : f.type,
+            colorCode: f.type === 4 ? f.color : undefined,
+          }))
+        );
+      } else if (destination.value)
+        await itemApi.move(
+          destination.value,
+          targets.value.map((t) => identity(t))
+        );
+      else return;
+      batchOpen.value = false;
+      message.success(pictures.value ? '图片已导入' : '分类已更新');
+      await load();
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      busy.value = false;
+    }
+  }
   const can = (key: 'query' | 'add' | 'update' | 'delete' | 'status') =>
     ({
       query: user.hasPermission('product:item:query'),
@@ -174,7 +328,7 @@
     saved.value = visible.value;
     rows.value = [];
   });
-  const locked = computed(() => loading.value || busy.value || !!form.value?.locked);
+  const locked = computed(() => batchOpen.value || loading.value || busy.value || !!form.value?.locked);
   const leave = () => form.value?.beforeLeave() ?? true;
   const list = useRecordList(() => rows.value, {
     disabled: () => locked.value,
@@ -204,8 +358,10 @@
     loading.value = true;
     failed.value = false;
     try {
-      const { data } = await itemApi.page({ ...query.value });
+      const request = JSON.parse(JSON.stringify(query.value));
+      const { data } = await itemApi.page(request);
       if (current !== seq || !isCurrentSession(session)) return;
+      applied.value = request;
       rows.value = data.list;
       total.value = data.total;
       if (!rows.value.length && query.value.pageNum > 1 && data.total <= (query.value.pageNum - 1) * query.value.pageSize) {

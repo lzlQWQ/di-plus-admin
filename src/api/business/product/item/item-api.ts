@@ -1,11 +1,19 @@
-import { getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
+import type { SessionSnapshot } from '/@/lib/session-response';
+import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
-import type { Item, ItemInput, ItemQuery, Identity, Combination, Mapping } from './item-model';
+import type { Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput } from './item-model';
 
 type Result<T = void> = Promise<ResponseModel<T>>;
 export const itemApi = {
+  exportExcel: (query: ItemQuery) => getDownload('/admin/product/item/exports', query),
+  move: (categoryId: Id, rows: Identity[]) => putRequest('/admin/product/item/category', { categoryId, rows }),
+  pictures: (rows: (Identity & { fileId: Id; imageType: number; colorCode?: string })[]) => putRequest('/admin/product/item/pictures', { rows }),
+  options: (sessionSnapshot: SessionSnapshot) =>
+    getRequest('/admin/product/item/options', undefined, { sessionSnapshot }) as unknown as Result<ProductOption[]>,
+  addOption: ({ id, ...input }: OptionInput, sessionSnapshot: SessionSnapshot) =>
+    postRequest('/admin/product/item/options', { ...input, itemId: id }, { sessionSnapshot }) as unknown as Result<ProductOption>,
   page: (query: ItemQuery) => getRequest('/admin/product/item/page', query) as unknown as Result<PageResultModel<Item>>,
   detail: (id: Id, ownerSetId?: Id | null) => getRequest(`/admin/product/item/${id}`, { ownerSetId }) as unknown as Result<Item>,
   create: (input: ItemInput) => postRequest('/admin/product/item', input) as unknown as Result<Id>,

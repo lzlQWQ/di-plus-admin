@@ -27,6 +27,12 @@
         <span v-if="view('colors')">款色 {{ draft.colors.map((row) => row.name || row.code).join('、') || '—' }}</span>
         <span v-if="view('sizes')">款码 {{ draft.sizes.map((row) => row.name || row.code).join('、') || '—' }}</span>
       </div>
+      <div v-if="primary && view('materials')" class="facts" data-change-field="materials">
+        <span v-if="primary.name && user.canViewField('materialItem', 'name')">主面料 {{ primary.name }}</span>
+        <span v-if="primary.purchasePrice != null && user.canViewField('materialItem', 'purchasePrice')"
+          >含税采购价 {{ primary.purchasePrice }}{{ primary.purchaseUnit ? ' / ' + primary.purchaseUnit : '' }}</span
+        >
+      </div>
       <div v-if="prices.length" class="prices">
         <label v-for="field in prices" :key="field" :data-change-field="field">
           <span>{{ fieldNames[field] }}</span>
@@ -62,6 +68,7 @@
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
+  const primary = computed(() => draft.value.materials?.find((row) => row.primaryFlag)?.snapshot);
   const editable = computed(() => !props.readonly && view('images') && user.canEditField('productItem', 'images'));
   const slots = computed(() => {
     const images = draft.value.images;
