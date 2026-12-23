@@ -48,7 +48,7 @@
         </a-button>
       </div>
       <div class="table-setting-block">
-        <TableOperator v-if="$privilege('system:message:query')" v-model="columns" :tableId="TABLE_ID_CONST.SUPPORT.MAIL" :refresh="queryData" />
+        <TableOperator v-if="store.hasPermission('system:message:query')" v-model="columns" :tableId="TABLE_ID_CONST.SUPPORT.MAIL" :refresh="queryData" />
       </div>
     </a-row>
     <!---------- 表格操作行 end ----------->
@@ -96,7 +96,7 @@
     <div class="query-table-page">
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
-        v-if="$privilege('system:message:query')"
+        v-if="store.hasPermission('system:message:query')"
         showSizeChanger
         showQuickJumper
         show-less-items
@@ -118,7 +118,7 @@
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { onMounted, reactive, ref } from 'vue';
+  import { computed, onMounted, reactive, ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { Loading } from '/@/components/framework/loading';
   import { messageApi } from '/@/api/support/message-api';
@@ -130,7 +130,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   // ---------------------------- 表格列 ----------------------------
-  const columns = ref([
+  const savedColumns = ref([
     { title: '业务类型', dataIndex: 'businessType', width: 170 },
     {
       title: '消息渠道',
@@ -149,8 +149,8 @@
       ellipsis: true,
     },
     {
-      title: '接收人ID',
-      dataIndex: 'receiverUserId',
+      title: '接收人',
+      dataIndex: 'receiverUserName',
       ellipsis: true,
       width: 100,
     },
@@ -170,6 +170,13 @@
       width: 150,
     },
   ]);
+
+  const store = useUserStore();
+  const columns = computed({
+    get: () => savedColumns.value.filter((col) => col.dataIndex !== 'receiverUserId' &&
+      (col.dataIndex !== 'receiverUserName' || store.canViewField('systemUser', 'realName'))),
+    set: (value) => { savedColumns.value = value; },
+  });
 
   // ---------------------------- 查询数据表单和方法 ----------------------------
   const queryFormState = {

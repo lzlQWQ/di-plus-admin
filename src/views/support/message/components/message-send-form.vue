@@ -104,7 +104,7 @@
   }
 
   const nameListString = computed(() =>
-    selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : item.id)).join(',')
+    selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : '—')).join(',')
   );
 
   async function show() {
@@ -129,13 +129,13 @@
     form.receiverUserIdList = ids;
     selectedReceivers.value = ids.map((id, index) => ({
       id,
-      label: allowLabel && nameList?.[index] ? nameList[index] : id,
+      label: allowLabel && nameList?.[index] ? nameList[index] : '—',
     }));
   }
 
   function selectReceiver() {
     if (!userStore.hasPermission('system:user:query')) return;
-    const labels = selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : item.id));
+    const labels = selectedReceivers.value.map((item) => (canViewReceiverLabel() && item.label ? item.label : '—'));
     receiverModalRef.value?.showModal([...form.receiverUserIdList], labels);
   }
 

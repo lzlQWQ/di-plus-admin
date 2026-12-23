@@ -132,14 +132,14 @@
   function formatReceiverLabel(row: ReceiverRow): string {
     if (canViewField('realName') && row.realName) return row.realName;
     if (canViewField('phone') && row.phone) return row.phone;
-    return row.id;
+    return '—';
   }
 
   const columns = computed(() => {
     const visibleColumns = BASE_COLUMNS.filter((column) => !column.fieldCode || canViewField(column.fieldCode)).map(
       ({ fieldCode: _fieldCode, ...column }) => ({ ...column })
     );
-    return visibleColumns.length > 0 ? visibleColumns : [{ title: '员工ID', dataIndex: 'id', align: 'center' as const }];
+    return visibleColumns.length > 0 ? visibleColumns : [{ title: '员工', dataIndex: 'hiddenPerson', customRender: () => '—' }];
   });
 
   const queryParamState = {
@@ -187,7 +187,7 @@
     const allowNames = hasAnyReceiverLabelPermission();
     ids.forEach((id, index) => {
       const provided = allowNames ? receiverNameList[index] : undefined;
-      selectedLabelMap.set(id, provided || id);
+      selectedLabelMap.set(id, provided && provided !== id ? provided : '—');
     });
     visible.value = true;
     void queryList();
@@ -232,7 +232,7 @@
     nextIds.forEach((id) => {
       if (!selectedLabelMap.has(id)) {
         const matched = tableData.value.find((row) => row.id === id);
-        selectedLabelMap.set(id, matched ? formatReceiverLabel(matched) : id);
+        selectedLabelMap.set(id, matched ? formatReceiverLabel(matched) : '—');
       }
     });
     selectedRowKeyList.value = nextIds;
@@ -251,7 +251,7 @@
     if (!visible.value || !userStore.hasPermission('system:user:query')) return;
     const ids = [...selectedRowKeyList.value];
     const allowNames = hasAnyReceiverLabelPermission();
-    const labels = ids.map((id) => (allowNames ? selectedLabelMap.get(id) || id : id));
+    const labels = ids.map((id) => (allowNames ? selectedLabelMap.get(id) || '—' : '—'));
     onClose();
     emit('reloadList', ids, labels);
   }

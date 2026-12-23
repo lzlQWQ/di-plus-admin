@@ -173,7 +173,7 @@
     const visibleColumns = BASE_COLUMNS.filter((column) => !column.fieldCode || canViewField(column.fieldCode)).map(
       ({ fieldCode: _fieldCode, ...column }) => ({ ...column })
     );
-    return visibleColumns.length > 0 ? visibleColumns : [{ title: '员工ID', dataIndex: 'id' }];
+    return visibleColumns.length > 0 ? visibleColumns : [{ title: '员工', dataIndex: 'hiddenPerson', customRender: () => '—' }];
   });
 
   const visible = ref(false);
@@ -192,7 +192,7 @@
     const selectedIds = toIdList(selectUserId || []);
     selectedIds.forEach((id, index) => {
       const provided = allowProvidedNames ? names[index] : undefined;
-      selectedNames.set(id, provided || id);
+      selectedNames.set(id, provided && provided !== id ? provided : '—');
     });
     originalRowKeyList.value = selectedIds;
     selectedRowKeyList.value = selectedIds;
@@ -299,7 +299,7 @@
     if (canViewField('nickname') && row.nickname) return row.nickname;
     if (canViewField('username') && row.username) return row.username;
     if (canViewField('phone') && row.phone) return row.phone;
-    return row.id;
+    return '—';
   }
 
   function onSelectChange(selectedRowKeys: (string | number)[], selectedRows: UserTableRow[]) {
@@ -310,7 +310,7 @@
     nextIds.forEach((id) => {
       if (!selectedNames.has(id)) {
         const matched = tableData.value.find((row) => row.id === id);
-        selectedNames.set(id, matched ? formatDisplayName(matched) : id);
+        selectedNames.set(id, matched ? formatDisplayName(matched) : '—');
       }
     });
     selectedRowKeyList.value = nextIds;
@@ -336,7 +336,7 @@
       emits(
         'selectData',
         ids,
-        ids.map((id) => (hasAnyDisplayNamePermission() ? selectedNames.get(id) || id : id))
+        ids.map((id) => (hasAnyDisplayNamePermission() ? selectedNames.get(id) || '—' : '—'))
       );
     } else {
       emits('selectData', ids);

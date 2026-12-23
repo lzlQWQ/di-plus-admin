@@ -284,7 +284,7 @@
   function getVisibleUserLabel(record: UserVO): string {
     if (canViewField('realName') && record.realName) return record.realName;
     if (canViewField('username') && record.username) return record.username;
-    return record.id;
+    return '—';
   }
 
   function reset() {

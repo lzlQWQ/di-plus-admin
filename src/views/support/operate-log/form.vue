@@ -7,7 +7,7 @@
         <a-row class="margin-top10">
           <a-col :span="16">
             <a-row class="detail-info">
-              <a-col :span="12"> 用户id：{{ detail.operateUserId || '-' }}</a-col>
+              <a-col v-if="useUserStore().administratorFlag && detail.detailUserId" :span="12">用户 ID {{ detail.detailUserId }}</a-col>
               <a-col :span="12"> 用户名称： {{ detail.operateUserName || '-' }}</a-col>
             </a-row>
             <a-row class="detail-info">
@@ -74,7 +74,7 @@
   import type { Id } from '/@/types/id';
 
   interface OperateLogDetail {
-    operateUserId?: string;
+    detailUserId?: string;
     operateUserName?: string;
     url: string;
     createTime?: string;
@@ -93,7 +93,7 @@
   }
 
   const createDefaultDetail = (): OperateLogDetail => ({
-    operateUserId: '',
+    detailUserId: '',
     operateUserName: '',
     url: '',
     createTime: '',

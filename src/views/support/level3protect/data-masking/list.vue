@@ -53,7 +53,6 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { dataMaskingApi } from '/@/api/support/data-masking-api'; //------------------------ 表格渲染 ---------------------
   const columns = ref([
-    { title: '用户ID', dataIndex: 'userId', width: 70 },
     { title: '默认', dataIndex: 'other', width: 100 },
     { title: '手机号', dataIndex: 'phone', width: 100 },
     { title: '身份证', dataIndex: 'idCard', width: 150 },

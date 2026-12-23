@@ -72,6 +72,7 @@
     <a-descriptions v-else-if="detail" bordered size="small" :column="2">
       <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
+      <a-descriptions-item v-if="userStore.administratorFlag && detail.detailUserId" label="用户 ID">{{ detail.detailUserId }}</a-descriptions-item>
       <a-descriptions-item label="用户名称">{{ detail.userName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="接口">{{ detail.url || '-' }}</a-descriptions-item>
       <a-descriptions-item label="错误码">{{ detail.responseCode || '-' }}</a-descriptions-item>
@@ -103,6 +104,7 @@
     occurTime?: string;
     createTime?: string;
     userName?: string;
+    detailUserId?: Id;
     url?: string;
     responseCode?: string | number;
     responseMessage?: string;

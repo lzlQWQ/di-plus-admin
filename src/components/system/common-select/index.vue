@@ -77,7 +77,17 @@
   }
   const loadFailed = ref(false);
   const options = ref<CommonSelectOption[]>([]);
-  const visibleOptions = computed(() => excludeOptions(options.value, props.excludeValues));
+  const visibleOptions = computed(() => {
+    const visible = excludeOptions(options.value, props.excludeValues);
+    if (props.type !== 'user') return visible;
+    // 候选加载中或当前员工不在可见范围时，阻止 Select 默认将主键作为标签展示。
+    const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
+    const known = new Set(visible.map((entry) => entry.value));
+    return [
+      ...visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' })),
+      ...selected.filter((id) => !known.has(id)).map((value) => ({ value, label: '—', disabled: true })),
+    ];
+  });
   const selectValue = ref<Id | Id[] | undefined>(normalizeValue(props.value));
 
   watch([() => props.value, () => props.multiple], () => {
@@ -110,7 +120,7 @@
       );
       if (generation !== requestGeneration) return;
       // 候选接口使用字符串主键；保留响应值，不重复格式化。
-      options.value = data as CommonSelectOption[];
+      options.value = (data ?? []) as CommonSelectOption[];
       loadFailed.value = false;
     } catch (error) {
       if (generation === requestGeneration) {

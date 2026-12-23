@@ -85,20 +85,22 @@
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { onMounted, reactive, ref } from 'vue';
+  import { computed, onMounted, reactive, ref } from 'vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { feedbackApi } from '/@/api/support/feedback-api';
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import { errorReporter } from '/@/lib/error-reporter'; // ----------------------- 表格列 --------------------------------------
-  const tableColumns = reactive([
+  const allColumns = reactive([
     { title: '编号', dataIndex: 'id', width: 80 },
     { title: '反馈内容', dataIndex: 'feedbackContent' },
     { title: '反馈图片', dataIndex: 'feedbackAttachment' },
     { title: '反馈人', dataIndex: 'userName', width: 100 },
     { title: '反馈人类型', dataIndex: 'userType', width: 100 },
     { title: '反馈时间', dataIndex: 'createTime', width: 150 },
-  ]); // ----------------------- 查询参数 ------------------------------------
+  ]);
+  const store = useUserStore();
+  const tableColumns = computed(() => allColumns.filter((col) => col.dataIndex !== 'userName' || store.canViewField('systemUser', 'realName'))); // ----------------------- 查询参数 ------------------------------------
   const defaultQueryForm = { startDate: undefined, endDate: undefined, searchWord: undefined, pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...defaultQueryForm });
   const tableLoading = ref(false);

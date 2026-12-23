@@ -89,6 +89,7 @@
       <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
       <a-descriptions-item label="登录账号">{{ detail.loginName || '-' }}</a-descriptions-item>
+      <a-descriptions-item v-if="userStore.administratorFlag && detail.detailUserId" label="用户 ID">{{ detail.detailUserId }}</a-descriptions-item>
       <a-descriptions-item label="用户名称">{{ detail.userName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="认证方式">{{ detail.authType || '-' }}</a-descriptions-item>
       <a-descriptions-item label="客户端 IP">{{ detail.loginIp || '-' }}</a-descriptions-item>
@@ -125,6 +126,7 @@
     createTime?: string;
     loginName?: string;
     userName?: string;
+    detailUserId?: Id;
     authType?: string;
     loginIp?: string;
     loginIpRegion?: string;
@@ -136,7 +138,6 @@
 
   const userStore = useUserStore();
   const columns = ref([
-    { title: '用户ID', dataIndex: 'userId', width: 70 },
     { title: '用户名', dataIndex: 'userName', ellipsis: true },
     { title: '类型', dataIndex: 'userType', width: 50, ellipsis: true },
     { title: 'IP', dataIndex: 'loginIp', ellipsis: true },

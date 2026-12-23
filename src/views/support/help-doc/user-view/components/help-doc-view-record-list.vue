@@ -64,14 +64,14 @@
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref } from 'vue';
+  import { computed, reactive, ref } from 'vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import uaparser from 'ua-parser-js';
   import { errorReporter } from '/@/lib/error-reporter';
   const props = defineProps({ helpDocId: { type: [Number, String] } });
   defineExpose({ onSearch });
-  const tableColumns = [
+  const allColumns = [
     { title: '用户名', dataIndex: 'userName' },
     { title: '查看次数', dataIndex: 'pageViewCount', width: 100 },
     { title: '首次查看设备', dataIndex: 'firstIp' },
@@ -79,6 +79,8 @@
     { title: '最后一次查看设备', dataIndex: 'lastIp' },
     { title: '最后一次查看时间', dataIndex: 'updateTime', width: 120 },
   ];
+  const store = useUserStore();
+  const tableColumns = computed(() => allColumns.filter((col) => col.dataIndex !== 'userName' || store.canViewField('systemUser', 'realName')));
   const tableData = ref<Record<string, any>[]>([]);
   const total = ref(0);
   const tableLoading = ref(false);

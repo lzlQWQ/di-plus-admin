@@ -5,6 +5,7 @@
     <a-descriptions v-else-if="detailRecord" bordered :column="2" size="small">
       <a-descriptions-item v-if="detailRecord.targetDataName" label="目标名称" :span="2">{{ detailRecord.targetDataName }}</a-descriptions-item>
       <a-descriptions-item label="目标数据ID">{{ detailRecord.targetDataId || '-' }}</a-descriptions-item>
+      <a-descriptions-item v-if="useUserStore().administratorFlag && detailRecord.detailUserId" label="操作人 ID">{{ detailRecord.detailUserId }}</a-descriptions-item>
       <a-descriptions-item label="操作者">{{ detailRecord.operatorUserName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="操作">{{
         detailRecord.operation || (detailRecord.changeAction ? ACTION_LABELS[detailRecord.changeAction] : '') || '-'
@@ -69,6 +70,7 @@
     targetDataId?: string;
     targetDataName?: string;
     operatorUserName?: string;
+    detailUserId?: string;
     operation?: string;
     changeAction?: number;
     occurTime?: string;

@@ -291,7 +291,7 @@ afterEach(() => {
 });
 
 describe('表格选人、人员下拉与消息选人字段权限', () => {
-  it('UserTableSelectModal 使用精简部门树，按查看权过滤列和选中标签，无字段查看权时回退 ID', async () => {
+  it('UserTableSelectModal 使用精简部门树，按查看权过滤列和选中标签，无字段查看权时隐藏人员标识', async () => {
     vi.mocked(getRequest).mockResolvedValue({
       data: {
         list: [{ id: '8001', realName: '隐藏姓名', phone: '138****0001', departmentName: '财务部', disabledFlag: undefined }],
@@ -312,13 +312,13 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     const modal = app.mount(root) as unknown as { showModal: (ids?: string[], names?: string[]) => Promise<void> };
     cleanups.push(() => app.unmount());
 
-    // 即使传入了历史名称，无权时也回退为 ID
+    // 即使传入了历史名称，无权时也改用占位符
     await modal.showModal(['8001'], ['历史姓名']);
     await settle();
 
     expect(all(root).find((item) => item.type === 'department-tree-select')!.props.source).toBe('options');
     const table = all(root).find((item) => item.type === 'a-table')!;
-    expect((table.props.columns as Array<{ dataIndex: string }>).map((col) => col.dataIndex)).toEqual(['id']);
+    expect((table.props.columns as Array<{ dataIndex: string }>).map((col) => col.dataIndex)).toEqual(['hiddenPerson']);
     expect(content(root)).not.toContain('隐藏姓名');
     expect(content(root)).not.toContain('138****0001');
 
@@ -327,7 +327,7 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     all(root).find((item) => item.type === 'record-panel')!.props.onOk();
     await settle();
 
-    expect(onSelectData).toHaveBeenCalledWith(['8001'], ['8001']);
+    expect(onSelectData).toHaveBeenCalledWith(['8001'], ['—']);
   });
 
   it('UserSelect 仅按可见姓名与部门拼接下拉文案，不出现 undefined 或隐藏字段', async () => {
@@ -350,7 +350,7 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     const options = all(root)
       .filter((item) => item.type === 'a-select-option')
       .map((item) => content(item).trim());
-    expect(options).toEqual(['7001（运营部）', '7002（研发部）']);
+    expect(options).toEqual(['运营部', '研发部']);
     expect(options.join(',')).not.toContain('王敏');
     expect(options.join(',')).not.toContain('undefined');
 
@@ -360,10 +360,10 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     const idOnlyOptions = all(root)
       .filter((item) => item.type === 'a-select-option')
       .map((item) => content(item).trim());
-    expect(idOnlyOptions).toEqual(['7001', '7002']);
+    expect(idOnlyOptions).toEqual(['—', '—']);
   });
 
-  it('消息选人弹窗与发送表单按查看权过滤列和选中标签，取消不覆盖，撤权后标签回退 ID', async () => {
+  it('消息选人弹窗与发送表单按查看权过滤列和选中标签，取消不覆盖，撤权后标签隐藏人员标识', async () => {
     vi.mocked(getRequest).mockResolvedValue({
       data: {
         list: [{ id: '6001', realName: '保密人', phone: '139****6001' }],
@@ -396,10 +396,10 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     expect(content(root)).toContain('139****6001');
     expect(content(root)).not.toContain('保密人');
 
-    // 撤销手机号查看权后，表单展示的已选接收人标签自动回退为 ID
+    // 撤销手机号查看权后，表单展示的已选接收人标签自动改用占位符
     await syncStore({ viewFields: [] });
     await settle();
-    expect(content(root)).toContain('6001');
+    expect(content(root)).not.toContain('6001');
     expect(content(root)).not.toContain('139****6001');
   });
 });

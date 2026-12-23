@@ -64,8 +64,7 @@
     const dept = canViewField('departmentId') && item.departmentName ? item.departmentName : '';
     if (name && dept) return `${name}（${dept}）`;
     if (name) return name;
-    if (dept) return `${item.id}（${dept}）`;
-    return item.id;
+    return dept || '—';
   }
 
   async function query() {

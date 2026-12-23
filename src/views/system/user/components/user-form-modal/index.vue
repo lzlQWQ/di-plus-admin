@@ -17,6 +17,7 @@
     @close="onClose"
   >
     <a-alert v-if="blocked" type="warning" show-icon message="保存未确认，请先核对列表，再关闭此窗口重新打开。" />
+    <a-typography-paragraph v-if="userStore.administratorFlag && form.id">员工 ID {{ form.id }}</a-typography-paragraph>
     <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" layout="vertical">
       <a-form-item v-if="canView('realName')" label="姓名" name="realName">
         <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName') || submitting" placeholder="请输入姓名" />
