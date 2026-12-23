@@ -45,12 +45,14 @@
                   accept=".jpg,.jpeg,.png,.webp"
                   button-text="添加图片"
                 />
-                <FileNotes
-                  :files="images"
-                  v-model:notes="draft.imageNotes"
-                  :disabled="busy || !writable('imageIds')"
-                  @reorder="changeFiles('imageIds', $event)"
-                />
+                <a-form-item-rest>
+                  <FileNotes
+                    :files="images"
+                    v-model:notes="draft.imageNotes"
+                    :disabled="busy || !writable('imageIds')"
+                    @reorder="changeFiles('imageIds', $event)"
+                  />
+                </a-form-item-rest>
                 <div v-if="!writable('imageIds') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
@@ -112,6 +114,7 @@
             <a-col v-if="view('gramWeight')" :xs="24" :md="12"
               ><a-form-item name="gramWeight" label="克重（g/㎡）"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.gramWeight"
                   :disabled="!writable('gramWeight') || busy"
                   :string-mode="true"
@@ -125,6 +128,7 @@
             <a-col v-if="view('fabricWidth')" :xs="24" :md="12"
               ><a-form-item name="fabricWidth" label="幅宽（cm）"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.fabricWidth"
                   :disabled="!writable('fabricWidth') || busy"
                   :string-mode="true"
@@ -138,6 +142,7 @@
             <a-col v-if="view('shrinkWarp')" :xs="24" :md="12"
               ><a-form-item name="shrinkWarp" label="经缩率（%）"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.shrinkWarp"
                   :disabled="!writable('shrinkWarp') || busy"
                   :string-mode="true"
@@ -151,6 +156,7 @@
             <a-col v-if="view('shrinkWeft')" :xs="24" :md="12"
               ><a-form-item name="shrinkWeft" label="纬缩率（%）"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.shrinkWeft"
                   :disabled="!writable('shrinkWeft') || busy"
                   :string-mode="true"
@@ -164,6 +170,7 @@
             <a-col v-if="view('lossRate')" :xs="24" :md="12"
               ><a-form-item name="lossRate" label="损耗率（%）"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.lossRate"
                   :disabled="!writable('lossRate') || busy"
                   :string-mode="true"
@@ -255,8 +262,29 @@
               ></a-col
             >
             <a-col v-if="view('supplierName')" :xs="24" :md="12"
-              ><a-form-item name="supplierName" label="供应商"
-                ><a-input v-model:value="draft.supplierName" :disabled="!writable('supplierName') || busy" :maxlength="160" allow-clear />
+              ><a-form-item name="supplierName" label="供应商">
+                <div class="supplier-choice">
+                  <PartnerSelect
+                    v-if="canReference('supplier') && (draft.supplierId || pickingSupplier)"
+                    :value="draft.supplierId"
+                    :label="draft.supplierName"
+                    kind="supplier"
+                    placeholder="搜索供应商档案"
+                    :disabled="!writable('supplierName') || busy"
+                    @pick="pickSupplier"
+                  />
+                  <a-input
+                    v-else
+                    v-model:value="draft.supplierName"
+                    placeholder="手填供应商名称"
+                    :disabled="!writable('supplierName') || busy"
+                    :maxlength="160"
+                    allow-clear
+                  />
+                  <a-button v-if="writable('supplierName') && canReference('supplier')" :disabled="busy" @click="toggleSupplier">
+                    {{ draft.supplierId || pickingSupplier ? '转手填' : '选档案' }}
+                  </a-button>
+                </div>
                 <div v-if="!writable('supplierName') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
@@ -269,6 +297,7 @@
             <a-col v-if="view('costPrice')" :xs="24" :md="12"
               ><a-form-item name="costPrice" label="成本价"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.costPrice"
                   :disabled="!writable('costPrice') || busy"
                   :string-mode="true"
@@ -282,6 +311,7 @@
             <a-col v-if="view('purchasePrice')" :xs="24" :md="12"
               ><a-form-item name="purchasePrice" label="含税采购价"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.purchasePrice"
                   :disabled="!writable('purchasePrice') || busy"
                   :string-mode="true"
@@ -295,6 +325,7 @@
             <a-col v-if="view('netPrice')" :xs="24" :md="12"
               ><a-form-item name="netPrice" label="未税采购价"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.netPrice"
                   :disabled="!writable('netPrice') || busy"
                   :string-mode="true"
@@ -308,6 +339,7 @@
             <a-col v-if="view('minOrder')" :xs="24" :md="12"
               ><a-form-item name="minOrder" label="起订量"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.minOrder"
                   :disabled="!writable('minOrder') || busy"
                   :string-mode="true"
@@ -333,6 +365,7 @@
             <a-col v-if="view('safetyStock')" :xs="24" :md="12"
               ><a-form-item name="safetyStock" label="安全库存"
                 ><a-input-number
+                  :formatter="decimalInput"
                   v-model:value="draft.safetyStock"
                   :disabled="!writable('safetyStock') || busy"
                   :string-mode="true"
@@ -361,12 +394,14 @@
                   list-type="text"
                   button-text="上传附件"
                 />
-                <FileNotes
-                  :files="attachments"
-                  v-model:notes="draft.attachmentNotes"
-                  :disabled="busy || !writable('attachmentIds')"
-                  @reorder="changeFiles('attachmentIds', $event)"
-                />
+                <a-form-item-rest>
+                  <FileNotes
+                    :files="attachments"
+                    v-model:notes="draft.attachmentNotes"
+                    :disabled="busy || !writable('attachmentIds')"
+                    @reorder="changeFiles('attachmentIds', $event)"
+                  />
+                </a-form-item-rest>
                 <div v-if="!writable('attachmentIds') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
@@ -381,7 +416,9 @@
       </a-form>
       <a-descriptions v-if="open && !loading && original.id" :column="1" bordered size="small">
         <a-descriptions-item
-          v-for="field in details.filter((f) => ['disabledFlag', 'createBy', 'createTime', 'updateBy', 'updateTime'].includes(f.key))"
+          v-for="field in details.filter((f) =>
+            ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key)
+          )"
           :key="field.key"
           :label="field.title"
           >{{ field.text }}</a-descriptions-item
@@ -413,6 +450,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import MaterialDetails from './material-details.vue';
   import FileNotes from './file-notes.vue';
   import { fields } from '/@/constants/business/material/item/item-const';
@@ -428,6 +466,8 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
+  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
+  import { canReference } from '/@/components/business/partner/reference';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
   import { inject } from 'vue';
   const accessory = inject('accessoryArchive', false);
@@ -464,6 +504,18 @@
     showModal,
     close,
   } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated));
+  const pickingSupplier = ref(false);
+  watch([open, () => original.value.id], () => {
+    pickingSupplier.value = false;
+  });
+  function pickSupplier(row?: { id: Id; name: string }) {
+    draft.value.supplierId = row?.id ?? null;
+    draft.value.supplierName = row?.name ?? null;
+  }
+  function toggleSupplier() {
+    pickingSupplier.value = !(draft.value.supplierId || pickingSupplier.value);
+    if (!pickingSupplier.value) draft.value.supplierId = null;
+  }
   const compositionSummary = computed(
     () =>
       draft.value.elements
@@ -509,13 +561,17 @@
   defineExpose({ showModal, open, dirty, saving: busy, requestClose });
 </script>
 <style scoped lang="less">
+  .supplier-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .material-form {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     background: var(--ant-color-bg-layout, var(--di-muted));
     padding: 12px;
-    margin-bottom: 12px;
   }
   .denied {
     color: var(--di-danger);

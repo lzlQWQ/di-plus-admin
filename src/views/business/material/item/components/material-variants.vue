@@ -6,7 +6,8 @@
       ></template
     >
     <div v-if="!specs.length" class="empty">暂无规格</div>
-    <div v-for="(s, index) in specs" :key="index" class="row">
+    <div v-for="(s, index) in specs" :key="index" class="variant-line">
+      <div class="row">
       <span>{{ index + 1 }}</span>
       <a-input
         :value="s.name"
@@ -33,6 +34,46 @@
         <a-button size="small" :disabled="busy || !index" @click="move('specs', index, true)">上移</a-button>
         <a-button size="small" :disabled="busy" danger @click="move('specs', index)">移除</a-button>
       </a-space>
+      </div>
+      <div class="options">
+        <label v-if="visible('defaultSpec')" class="default-choice">
+          <a-checkbox :checked="!!s.defaultSpec" :disabled="locked('specs', 'defaultSpec')" @update:checked="setDefault('specs', index, $event)" />
+          默认规格
+        </label>
+        <label v-if="visible('specPrice')">规格单价
+          <a-input-number :value="s.specPrice ?? undefined" :disabled="locked('specs', 'specPrice')" @update:value="patch('specs', index, 'specPrice', $event ?? null)" string-mode :min="0" :precision="4" :formatter="decimalInput" />
+        </label>
+        <label v-if="visible('specWeight')">规格克重
+          <a-input-number :value="s.specWeight ?? undefined" :disabled="locked('specs', 'specWeight')" @update:value="patch('specs', index, 'specWeight', $event ?? null)" string-mode :min="0" :precision="4" :formatter="decimalInput" />
+        </label>
+        <label v-if="visible('specLength')">长
+          <a-input :value="s.specLength ?? undefined" :disabled="locked('specs', 'specLength')" @update:value="patch('specs', index, 'specLength', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('specWidth')">宽
+          <a-input :value="s.specWidth ?? undefined" :disabled="locked('specs', 'specWidth')" @update:value="patch('specs', index, 'specWidth', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('specHeight')">高
+          <a-input :value="s.specHeight ?? undefined" :disabled="locked('specs', 'specHeight')" @update:value="patch('specs', index, 'specHeight', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('specDiameter')">直径
+          <a-input :value="s.specDiameter ?? undefined" :disabled="locked('specs', 'specDiameter')" @update:value="patch('specs', index, 'specDiameter', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('specThickness')">厚度
+          <a-input :value="s.specThickness ?? undefined" :disabled="locked('specs', 'specThickness')" @update:value="patch('specs', index, 'specThickness', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('innerDiameter')">内径
+          <a-input :value="s.innerDiameter ?? undefined" :disabled="locked('specs', 'innerDiameter')" @update:value="patch('specs', index, 'innerDiameter', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('holeDiameter')">孔径
+          <a-input :value="s.holeDiameter ?? undefined" :disabled="locked('specs', 'holeDiameter')" @update:value="patch('specs', index, 'holeDiameter', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('webbingHole')">织带孔
+          <a-input :value="s.webbingHole ?? undefined" :disabled="locked('specs', 'webbingHole')" @update:value="patch('specs', index, 'webbingHole', $event ?? null)" :maxlength="50" allow-clear />
+        </label>
+        <label v-if="visible('specNameJa')">规格日文名
+          <a-input :value="s.specNameJa ?? undefined" :disabled="locked('specs', 'specNameJa')" @update:value="patch('specs', index, 'specNameJa', $event ?? null)" :maxlength="500" allow-clear />
+        </label>
+      </div>
     </div>
   </a-card>
   <a-card v-if="view('seasons')" title="年份季节" size="small">
@@ -75,8 +116,9 @@
       ></template
     >
     <div class="empty">按采购单位填写等量关系。采购与工艺单位之间沿用公共换算。</div>
-    <div v-for="(u, index) in units" :key="index" class="row">
-      <a-input-number
+    <div v-for="(u, index) in units" :key="index" class="variant-line">
+      <div class="row">
+      <a-input-number :formatter="decimalInput"
         string-mode
         :precision="8"
         :value="u.purchaseQty"
@@ -85,7 +127,7 @@
         @update:value="patch('units', index, 'purchaseQty', $event)"
       />
       <DictLabel v-if="purchase" use-id :dict-code="MATERIAL_UNIT" :data-value="purchase" /><span v-else>采购单位</span><b>=</b>
-      <a-input-number
+      <a-input-number :formatter="decimalInput"
         string-mode
         :precision="8"
         :value="u.unitQty"
@@ -112,21 +154,38 @@
         @update:value="patch('units', index, 'remark', $event)"
       />
       <a-button v-if="writable('units')" size="small" :disabled="busy" danger @click="move('units', index)">移除</a-button>
+      </div>
+      <div class="options">
+        <label v-if="visible('defaultUnit')" class="default-choice">
+          <a-checkbox :checked="!!u.defaultUnit" :disabled="locked('units', 'defaultUnit')" @update:checked="setDefault('units', index, $event)" />
+          默认辅助单位
+        </label>
+        <label v-if="visible('clothWeight')">整布重量
+          <a-input-number :value="u.clothWeight ?? undefined" :disabled="locked('units', 'clothWeight')" @update:value="patch('units', index, 'clothWeight', $event ?? null)" string-mode :min="0" :precision="6" :formatter="decimalInput" />
+        </label>
+        <label v-if="visible('spaceDiff')">空差
+          <a-input-number :value="u.spaceDiff ?? undefined" :disabled="locked('units', 'spaceDiff')" @update:value="patch('units', index, 'spaceDiff', $event ?? null)" string-mode :min="0" :precision="6" :formatter="decimalInput" />
+        </label>
+        <label v-if="visible('paperPot')">纸筒
+          <a-input-number :value="u.paperPot ?? undefined" :disabled="locked('units', 'paperPot')" @update:value="patch('units', index, 'paperPot', $event ?? null)" string-mode :min="0" :precision="6" :formatter="decimalInput" />
+        </label>
+      </div>
     </div>
   </a-card>
   <a-card v-if="id && purchase && trialOptions.length > 1" title="单位试算" size="small">
     <div v-if="dirty" class="empty">保存变更后可按最新比例试算。</div>
     <div v-else class="row">
-      <a-input-number string-mode v-model:value="amount" :precision="8" placeholder="数量" />
+      <a-input-number :formatter="decimalInput" string-mode v-model:value="amount" :precision="8" placeholder="数量" />
       <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="from" placeholder="原单位" />
       <a-button @click="swap" :disabled="!from || !to" aria-label="交换单位">⇄</a-button>
       <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="to" placeholder="目标单位" />
       <a-button :loading="calculating" :disabled="busy || !from || !to || !amount" @click="calculate">试算</a-button>
-      <strong v-if="answer !== undefined">{{ answer }} <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="to" /></strong>
+      <strong v-if="answer !== undefined">{{ displayDecimal(answer) }} <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="to" /></strong>
     </div>
   </a-card>
 </template>
 <script setup lang="ts">
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { MATERIAL_YEAR, MATERIAL_SEASON, MATERIAL_UNIT } from '/@/constants/support/dict-const';
@@ -137,7 +196,11 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { materialItemApi as fabricApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { inject } from 'vue';
-  const materialItemApi = inject('accessoryArchive', false) ? materialAccessoryApi : fabricApi;
+  const accessory = inject('accessoryArchive', false);
+  const materialItemApi = accessory ? materialAccessoryApi : fabricApi;
+  const resource = accessory ? 'materialAccessory' : 'materialItem';
+  const visible = (field: string) => user.canViewField(resource, field);
+  const locked = (group: 'units' | 'specs', field: string) => props.busy || !props.writable(group) || !user.canEditField(resource, field);
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const props = defineProps<{
@@ -154,6 +217,11 @@
   const units = defineModel<ExtraUnit[]>('units', { default: () => [] });
   const seasons = defineModel<MaterialSeason[]>('seasons', { default: () => [] });
   const groups: Record<'specs' | 'units' | 'seasons', { value: (MaterialSpec | ExtraUnit | MaterialSeason)[] }> = { specs, units, seasons };
+  function setDefault(group: 'specs' | 'units', index: number, checked: boolean) {
+    const field = group === 'specs' ? 'defaultSpec' : 'defaultUnit';
+    if (locked(group, field)) return;
+    groups[group].value = groups[group].value.map((row, i) => ({ ...row, [field]: i === index && checked }));
+  }
   function patch(group: keyof typeof groups, index: number, field: string, value: unknown) {
     const current = groups[group];
     current.value = current.value.map((row, i) => (i === index ? { ...row, [field]: value } : row));
@@ -181,7 +249,9 @@
     () => [props.id, props.version],
     () => {
       from.value = props.purchase ?? undefined;
-      to.value = trialOptions.value.find((o: { id: string }) => o.id !== from.value)?.id;
+      const preferred = units.value.find((unit) => unit.defaultUnit)?.unitId;
+      to.value = trialOptions.value.find((o: { id: string }) => o.id === preferred)?.id
+        ?? trialOptions.value.find((o: { id: string }) => o.id !== from.value)?.id;
     },
     { immediate: true }
   );
@@ -217,6 +287,32 @@
   }
 </script>
 <style scoped>
+  .variant-line + .variant-line {
+    margin-top: 16px;
+    padding-top: 8px;
+    border-top: 1px solid var(--di-border);
+  }
+  .options {
+    display: grid;
+    gap: 12px 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  }
+  .options:has(label) {
+    margin-top: 12px;
+  }
+  .options label {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .options .ant-input-number {
+    width: 100%;
+  }
+  .options .default-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .row {
     display: flex;
     align-items: center;

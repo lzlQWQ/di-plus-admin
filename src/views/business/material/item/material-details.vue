@@ -35,7 +35,7 @@
         /></label>
         <label
           ><span>占比（%）</span
-          ><a-input-number
+          ><a-input-number :formatter="decimalInput"
             :value="row.ratio"
             :precision="2"
             :min="0.01"
@@ -52,7 +52,7 @@
             @update:value="patch('elements', index, 'remark', $event)"
         /></label>
       </div>
-      <a-space v-if="writable('composition')" :size="4">
+      <a-space v-if="writable('composition')" :size="8" wrap>
         <a-button size="small" :disabled="busy || index === 0" @click="move('elements', index, -1)">上移</a-button>
         <a-button size="small" :disabled="busy || index + 1 === elements?.length" @click="move('elements', index, 1)">下移</a-button>
         <a-button size="small" danger :disabled="busy" @click="move('elements', index, 0)">移除</a-button>
@@ -91,7 +91,7 @@
             @update:value="patch('attributes', index, 'valueText', $event)"
         /></label>
       </div>
-      <a-space v-if="writable('attributes')" :size="4">
+      <a-space v-if="writable('attributes')" :size="8" wrap>
         <a-button size="small" :disabled="busy || index === 0" @click="move('attributes', index, -1)">上移</a-button>
         <a-button size="small" :disabled="busy || index + 1 === attributes?.length" @click="move('attributes', index, 1)">下移</a-button>
         <a-button size="small" danger :disabled="busy" @click="move('attributes', index, 0)">移除</a-button>
@@ -141,7 +141,7 @@
             @update:value="patch('risks', index, 'remark', $event)"
         /></label>
       </div>
-      <a-space v-if="writable('risks')" :size="4">
+      <a-space v-if="writable('risks')" :size="8" wrap>
         <a-button size="small" :disabled="busy || index === 0" @click="move('risks', index, -1)">上移</a-button>
         <a-button size="small" :disabled="busy || index + 1 === risks?.length" @click="move('risks', index, 1)">下移</a-button>
         <a-button size="small" danger :disabled="busy" @click="move('risks', index, 0)">移除</a-button>
@@ -150,6 +150,7 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import { computed } from 'vue';
   import { message } from 'ant-design-vue';
   import type { MaterialElement, MaterialAttribute, MaterialRisk } from '/@/api/business/material/item/item-model';

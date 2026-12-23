@@ -22,6 +22,7 @@ export const fields: FieldSpec[] = [
   { key: 'lossRate', title: '损耗率（%）' },
   { key: 'purchaseUnitId', title: '采购单位', required: true },
   { key: 'processUnitId', title: '工艺单位', required: true },
+  { key: 'supplierId', title: '供应商关联' },
   { key: 'supplierName', title: '供应商' },
   { key: 'supplierCode', title: '供应商料号' },
   { key: 'costPrice', title: '成本价' },

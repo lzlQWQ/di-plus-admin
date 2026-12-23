@@ -31,11 +31,28 @@ export interface MaterialFileNote {
 
 /** 面辅料档案按照字段查看权限返回。 */
 export interface MaterialSpec {
+  id?: Id;
+  defaultSpec?: boolean | null;
+  specPrice?: string | null;
+  specWeight?: string | null;
+  specLength?: string | null;
+  specWidth?: string | null;
+  specHeight?: string | null;
+  specDiameter?: string | null;
+  specThickness?: string | null;
+  innerDiameter?: string | null;
+  holeDiameter?: string | null;
+  webbingHole?: string | null;
+  specNameJa?: string | null;
   name?: string;
   code?: string | null;
   remark?: string | null;
 }
 export interface ExtraUnit {
+  defaultUnit?: boolean | null;
+  clothWeight?: string | null;
+  spaceDiff?: string | null;
+  paperPot?: string | null;
   unitId?: Id;
   purchaseQty?: string;
   unitQty?: string;
@@ -78,6 +95,7 @@ export interface MaterialItemVO {
   lossRate?: string | null;
   purchaseUnitId?: Id | null;
   processUnitId?: Id | null;
+  supplierId?: Id | null;
   supplierName?: string | null;
   supplierCode?: string | null;
   costPrice?: string | null;
@@ -91,8 +109,10 @@ export interface MaterialItemVO {
   remark?: string | null;
   disabledFlag?: boolean | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
@@ -120,6 +140,7 @@ export type MaterialItemInput = Pick<
   | 'lossRate'
   | 'purchaseUnitId'
   | 'processUnitId'
+  | 'supplierId'
   | 'supplierName'
   | 'supplierCode'
   | 'costPrice'
