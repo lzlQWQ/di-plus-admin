@@ -2,6 +2,8 @@
  * @date 2026-08-19
  */ import { EnumDefinition } from '/@/types/enum'; // 业务类型
 export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
+  MATERIAL_ITEM: { value: 201, desc: '面辅料档案' },
+  PRODUCT_ITEM: { value: 101, desc: '款号档案' },
   PAY_WITHDRAWAL_RULE: { value: 33, desc: '映币提现规则' },
   VIP_CONFIG: { value: 13, desc: '会员配置' },
   VIP_CASHBACK: { value: 18, desc: '服务费异常处理' },
