@@ -184,7 +184,7 @@
     { title: '排序号', dataIndex: 'sortOrder', width: 92 },
     { title: '客户色号', dataIndex: 'customerColorCode', width: 150 },
     { title: '客户色名', dataIndex: 'customerColorName', width: 150 },
-    { title: '审核人 ID', dataIndex: 'approvedBy', width: 210 },
+    { title: '审核人', dataIndex: 'approvedByName', width: 128, ellipsis: true },
     { title: '审核时间', dataIndex: 'approvedTime', width: 190 },
     ...translationColumns,
   ]);

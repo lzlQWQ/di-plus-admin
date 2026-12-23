@@ -27,7 +27,7 @@
           </a-col>
           <a-col v-if="view('workMinutes')" :xs="24" :md="12">
             <a-form-item label="参考工时（分钟/件）" name="workMinutes">
-              <a-input-number
+              <a-input-number :formatter="decimalInput"
                 v-model:value="draft.workMinutes"
                 :disabled="!writable('workMinutes')"
                 :min="0"
@@ -71,6 +71,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';

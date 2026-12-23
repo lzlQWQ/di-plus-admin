@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { h, reactive } from 'vue';
 import type { FormInstance } from 'ant-design-vue';
 import { renderer, node, settle } from '/@/test-utils/renderer';
-import { changes, useCatalogEditor, useCatalogTable, type CatalogRow, type FieldSpec } from '../catalog';
+import { changes, writableMaterialRows, useCatalogEditor, useCatalogTable, type CatalogRow, type FieldSpec } from '../catalog';
 import { buildTree } from '../category-tree-select/tree';
 
 const api = vi.hoisted(() => ({
@@ -415,4 +415,17 @@ describe('产品基础档案', () => {
     expect(api.delete).not.toHaveBeenCalled();
     expect(page.list.selected).toHaveLength(1);
   });
+});
+
+it('面辅料扩展字段独立裁剪，复制新增移除规格行 ID，编辑保留显式清空', () => {
+  const input = {
+    specs: [{ id: '9007199254740993', name: '常规', specWidth: null, specPrice: '33', defaultSpec: false }],
+    units: [{ unitId: '9', purchaseQty: '10', unitQty: '1', clothWeight: '0', paperPot: '5' }],
+  };
+  const permitted = (key: string) => ['specWidth', 'defaultSpec', 'clothWeight'].includes(key);
+  writableMaterialRows(input, true, permitted);
+  expect(input.specs).toEqual([{ id: '9007199254740993', name: '常规', specWidth: null, defaultSpec: false }]);
+  expect(input.units).toEqual([{ unitId: '9', purchaseQty: '10', unitQty: '1', clothWeight: '0' }]);
+  writableMaterialRows(input, false, permitted);
+  expect(input.specs[0]).not.toHaveProperty('id');
 });

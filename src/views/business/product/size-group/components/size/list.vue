@@ -151,6 +151,8 @@
     { title: '尺码编码', dataIndex: 'code', width: 150 },
     { title: '尺码名称', dataIndex: 'name', width: 185 },
     { title: '所属尺码组', dataIndex: 'groupId', width: 150 },
+    { title: '客户编码', dataIndex: 'customerCode', width: 152, ellipsis: true },
+    { title: '客户产品名称', dataIndex: 'customerProductName', width: 152, ellipsis: true },
     { title: '尺码别名', dataIndex: 'aliasName', width: 150 },
     { title: '号型', dataIndex: 'sizeSpec', width: 150 },
     { title: '杯型', dataIndex: 'cupModel', width: 150 },

@@ -7,15 +7,18 @@ export interface ProductSizeGroupVO {
   code?: string | null;
   readonly autoCode?: boolean;
   name?: string | null;
+  groupType?: number | null;
   sortOrder?: number | null;
   disabledFlag?: boolean | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
-export type ProductSizeGroupInput = Pick<ProductSizeGroupVO, 'code' | 'name' | 'sortOrder'>;
+export type ProductSizeGroupInput = Pick<ProductSizeGroupVO, 'code' | 'name' | 'groupType' | 'sortOrder'>;
 
 export interface ProductSizeGroupQueryDTO {
   keyword?: string;
@@ -30,6 +33,8 @@ export interface ProductSizeVO {
   code?: string | null;
   readonly autoCode?: boolean;
   name?: string | null;
+  customerCode?: string | null;
+  customerProductName?: string | null;
   aliasName?: string | null;
   sizeSpec?: string | null;
   cupModel?: string | null;
@@ -40,14 +45,16 @@ export interface ProductSizeVO {
   sortOrder?: number | null;
   disabledFlag?: boolean | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
 export type ProductSizeInput = Pick<
   ProductSizeVO,
-  'groupId' | 'code' | 'name' | 'aliasName' | 'sizeSpec' | 'cupModel' | 'model1' | 'model2' | 'model3' | 'model4' | 'sortOrder'
+  'groupId' | 'code' | 'name' | 'customerCode' | 'customerProductName' | 'aliasName' | 'sizeSpec' | 'cupModel' | 'model1' | 'model2' | 'model3' | 'model4' | 'sortOrder'
 >;
 
 export interface ProductSizeQueryDTO {

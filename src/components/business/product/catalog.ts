@@ -1,3 +1,4 @@
+import { displayDecimal } from '/@/lib/decimal';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
 import { message, type FormInstance } from 'ant-design-vue';
 import { materialCategoryApi } from '/@/api/business/material/category/category-api';
@@ -18,6 +19,7 @@ import type { ProductColorCategoryVO, ProductColorVO } from '/@/api/business/pro
 import type { ProductSizeGroupVO, ProductSizeVO } from '/@/api/business/product/size-group/size-group-model';
 import { errorReporter } from '/@/lib/error-reporter';
 import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+import { canReference } from '/@/components/business/partner/reference';
 import { useUserStore } from '/@/store/modules/system/user';
 import { PAGE_SIZE } from '/@/constants/common-const';
 import type { Id } from '/@/types/id';
@@ -63,6 +65,19 @@ export interface FieldSpec {
   move?: boolean;
 }
 export type CatalogColumn = { title: string; dataIndex: Field; width: number; fixed?: 'right'; ellipsis?: boolean };
+// 与衣智档案的枚举取值保持一致，未维护资料显示空值，不能将 0 当成空。
+export const catalogOptions = {
+  categoryType: [{ value: 0, label: '通用' }, { value: 1, label: '成衣' }, { value: 2, label: '物料' }],
+  groupType: [{ value: 1, label: '通用' }, { value: 2, label: '女装' }, { value: 3, label: '男装' }, { value: 4, label: '童装' }, { value: 5, label: '其他' }],
+  weaveType: [{ value: 1, label: '针织' }, { value: 2, label: '梭织' }],
+  sizeRuleType: [{ value: 0, label: '无' }, { value: 1, label: '拉链' }, { value: 2, label: '垫肩' }, { value: 3, label: '抽绳' }],
+};
+
+function optionLabel(key: Field, value: unknown) {
+  const options = (catalogOptions as Partial<Record<Field, { value: number; label: string }[]>>)[key];
+  return options?.find((entry) => entry.value === value)?.label ?? '—';
+}
+
 export const translations = [
   { title: '繁体中文名', key: 'nameTw', width: 150 },
   { title: '英文名', key: 'nameEn', width: 150 },
@@ -71,15 +86,22 @@ export const translations = [
 ] as const;
 export const translationColumns: CatalogColumn[] = translations.map(({ key, title, width }) => ({ dataIndex: key, title, width }));
 
+// 只对声明过的小数列启用格式化。型号、条码、规格和字典键即使外观像小数也保留原文。
+const decimalFields = new Set<Field>([
+  'gramWeight', 'fabricWidth', 'shrinkWarp', 'shrinkWeft', 'lossRate', 'costPrice', 'purchasePrice', 'netPrice',
+  'minOrder', 'safetyStock', 'purchaseQty', 'processQty', 'workMinutes', 'grossMarginRate',
+]);
+
 export function useCatalogAccess(resource: CatalogResource) {
   const user = useUserStore();
   const { permission, api, title } = catalog[resource];
   const can = (action: string) => user.hasPermission(`${resource.startsWith('material') ? 'material' : 'product'}:${permission}:${action}`);
   const relatedFields: Partial<Record<Field, Field>> =
     resource === 'materialItem' || resource === 'materialAccessory'
-      ? { specs: 'specifications', elements: 'composition', imageNotes: 'imageIds', attachmentNotes: 'attachmentIds' }
+      ? { supplierId: 'supplierName', specs: 'specifications', elements: 'composition', imageNotes: 'imageIds', attachmentNotes: 'attachmentIds' }
       : {};
-  const view = (key: Field) => user.canViewField(resource, relatedFields[key] ?? key);
+  const auditFields: Partial<Record<Field, Field>> = { createByName: 'createBy', updateByName: 'updateBy', approvedByName: 'approvedBy' };
+  const view = (key: Field) => user.canViewField(resource, auditFields[key] ?? relatedFields[key] ?? key);
   const edit = (key: Field) => user.canEditField(resource, relatedFields[key] ?? key);
   function label(row: CatalogRow) {
     return [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ') || row.id;
@@ -130,12 +152,24 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   const allowed = computed(() => {
     const all: CatalogColumn[] = [
       ...baseColumns,
-      { title: '创建人 ID', dataIndex: 'createBy', width: 205 },
+      { title: '创建人', dataIndex: 'createByName', width: 128, ellipsis: true },
       { title: '创建时间', dataIndex: 'createTime', width: 180 },
-      { title: '更新人 ID', dataIndex: 'updateBy', width: 205 },
+      { title: '更新人', dataIndex: 'updateByName', width: 128, ellipsis: true },
       { title: '更新时间', dataIndex: 'updateTime', width: 180 },
     ];
-    const visible = all.filter(({ dataIndex }) => view(dataIndex));
+    const visible = all.filter(({ dataIndex }) => view(dataIndex)).map((column) => {
+      if (column.dataIndex === 'supplierName' && !canReference('supplier')) return { ...column, headerQuery: false };
+      if (column.dataIndex in catalogOptions) {
+        return { ...column, customRender: ({ text }: { text: unknown }) => optionLabel(column.dataIndex, text) };
+      }
+      if (decimalFields.has(column.dataIndex)) {
+        return { ...column, customRender: ({ text }: { text?: string }) => displayDecimal(text) };
+      }
+      if (['createByName', 'updateByName', 'approvedByName'].includes(column.dataIndex)) {
+        return { ...column, customRender: ({ text }: { text?: string }) => text || '—' };
+      }
+      return column;
+    });
     if (!visible.length) visible.push({ title: 'ID', dataIndex: 'id', width: 210 });
     return visible;
   });
@@ -385,8 +419,30 @@ export function changes(fields: FieldSpec[], draft: Values, original: Values, wr
   return result;
 }
 
+// 整组提交时仅携带基础列和允许写入的扩展列。原档匹配用的规格行 ID 不可用于复制新增。
+export function writableMaterialRows(input: Values, existing: boolean, editable: (key: string) => boolean) {
+  if (input.specs) {
+    input.specs = input.specs.map(({ id, name, code, remark, ...extra }) => ({
+      ...(existing && id ? { id } : {}),
+      name,
+      code,
+      remark,
+      ...Object.fromEntries(Object.entries(extra).filter(([key]) => editable(key))),
+    }));
+  }
+  if (input.units) {
+    input.units = input.units.map(({ unitId, purchaseQty, unitQty, remark, ...extra }) => ({
+      unitId,
+      purchaseQty,
+      unitQty,
+      remark,
+      ...Object.fromEntries(Object.entries(extra).filter(([key]) => editable(key))),
+    }));
+  }
+}
+
 export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void) {
-  const { can, view, edit, api, title } = useCatalogAccess(resource);
+  const { user, can, view, edit, api, title } = useCatalogAccess(resource);
   const formRef = ref<FormInstance>();
   const open = ref(false);
   const saving = ref(false);
@@ -409,10 +465,13 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const detailSpecs: FieldSpec[] = [
     { key: 'disabledFlag', title: '状态' },
     { key: 'approvedFlag', title: '审核状态' },
+    { key: 'approvedByName', title: '审核人' },
     { key: 'approvedBy', title: '审核人 ID' },
     { key: 'approvedTime', title: '审核时间' },
+    { key: 'createByName', title: '创建人' },
     { key: 'createBy', title: '创建人 ID' },
     { key: 'createTime', title: '创建时间' },
+    { key: 'updateByName', title: '更新人' },
     { key: 'updateBy', title: '更新人 ID' },
     { key: 'updateTime', title: '更新时间' },
   ];
@@ -421,17 +480,20 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     if (!can('query') || !original.value.id) return [];
     const record = original.value;
     return (readOnly.value ? [...fields, ...detailSpecs] : detailSpecs)
-      .filter(({ key }) => view(key) && key in record)
+      .filter(({ key }) => key !== 'supplierId' && view(key) && key in record && (!['createBy', 'updateBy', 'approvedBy'].includes(key) || (user.administratorFlag === true && !!record[key] && record[key] !== '0')))
       .map(({ key, title }) => {
         const value = record[key];
         let text = '—';
         if (key === relation?.key) {
           if (source.can('query') && related.value && related.value.id === value) text = source.label(related.value);
+        } else if (key in catalogOptions) {
+          text = optionLabel(key, value);
         } else if (typeof value === 'boolean') {
           if (key === 'approvedFlag') text = value ? '已审核' : '未审核';
           else if (key === 'disabledFlag') text = value ? '停用' : '启用';
           else text = value ? '是' : '否';
-        } else if (key !== 'imageFileId' && (typeof value === 'number' || typeof value === 'string')) text = String(value) || '—';
+        } else if (decimalFields.has(key) && typeof value === 'string') text = displayDecimal(value);
+        else if (key !== 'imageFileId' && (typeof value === 'number' || typeof value === 'string')) text = String(value) || '—';
         return { key, title, text };
       });
   });
@@ -474,7 +536,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     },
     { flush: 'sync' }
   );
-  async function showModal(row?: CatalogRow, seed: Values = {}, detail = false) {
+  async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false) {
     if (saving.value || !isCurrentSession(session) || !can('query') || (!row && (detail || !can('add')))) return;
     if (row && target === row.id && open.value) return;
     if (!row && missing().length) {
@@ -549,6 +611,9 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       )
         return;
       const body = changes(fields, draft.value, original.value, canChange);
+      if (resource === 'materialItem' || resource === 'materialAccessory') {
+        writableMaterialRows(body, !!id, (key) => user.canViewField(resource, key) && user.canEditField(resource, key));
+      }
       let savedId = id;
       if (id && version !== undefined) {
         if (!Object.keys(body).length) {
@@ -562,6 +627,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       message.success('保存成功');
       close();
       reload(savedId, !!id);
+      return savedId;
     } catch (error) {
       if (
         request !== epoch ||

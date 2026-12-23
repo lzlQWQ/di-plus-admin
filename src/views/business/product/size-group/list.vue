@@ -36,9 +36,6 @@
             @success="requestRefresh"
           />
           <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
-          <a-button v-if="user.canViewField('productSize', 'groupId')" :disabled="locked || !list.single" @click="showSizes(list.single)">
-            组内尺码
-          </a-button>
           <a-button :disabled="locked" @click="showSizes()">
             <template #icon><OrderedListOutlined /></template>
             全部尺码
@@ -106,14 +103,8 @@
       </div>
     </a-card>
     <CatalogForm ref="form" :navigation="list.navigation" @reload-list="saved" />
-    <RecordPanel
-      :title="active ? '组内尺码 · ' + label(active) : '全部尺码'"
-      :open="manage"
-      :busy="nested?.locked || nested?.editing"
-      :dirty="false"
-      @close="manage = false"
-    >
-      <SizeList ref="nested" v-if="manage" :key="active?.id" :group-id="active?.id" />
+    <RecordPanel title="全部尺码" :open="manage" :busy="nested?.locked || nested?.editing" :dirty="false" @close="manage = false">
+      <SizeList ref="nested" v-if="manage" />
     </RecordPanel>
   </div>
   <a-result v-else status="403" title="没有查询权限" />
@@ -130,7 +121,6 @@
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import SizeList from './components/size/list.vue';
-  import type { CatalogRow } from '/@/components/business/product/catalog';
   const tableId = TABLE_ID_CONST.BUSINESS.PRODUCT_SIZE_GROUP;
   const {
     query,
@@ -157,22 +147,17 @@
     view,
     manage,
     leave,
-    label,
     refresh,
   } = useCatalogTable('productSizeGroup', [
     { title: '尺码组编码', dataIndex: 'code', width: 150 },
     { title: '尺码组名称', dataIndex: 'name', width: 185 },
+    { title: '尺码组类型', dataIndex: 'groupType', width: 152, ellipsis: true },
     { title: '排序号', dataIndex: 'sortOrder', width: 92 },
     { title: '状态', dataIndex: 'disabledFlag', width: 100 },
   ]);
   const nested = ref<InstanceType<typeof SizeList>>();
-  const active = ref<CatalogRow>();
-  async function showSizes(row?: CatalogRow) {
-    if (row && !user.canViewField('productSize', 'groupId')) return;
-    if (!(await leave())) return;
-    if (row) list.locate(row.id);
-    active.value = row;
-    manage.value = true;
+  async function showSizes() {
+    if (await leave()) manage.value = true;
   }
   onMounted(refresh);
 </script>

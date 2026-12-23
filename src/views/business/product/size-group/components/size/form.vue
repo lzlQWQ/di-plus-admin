@@ -74,6 +74,16 @@
               />
             </a-form-item>
           </a-col>
+          <a-col v-if="view('customerCode')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="customerCode" label="客户编码" data-change-field="customerCode">
+              <a-input v-model:value="draft.customerCode" :disabled="!writable('customerCode') || saving" :maxlength="50" allow-clear />
+            </a-form-item>
+          </a-col>
+          <a-col v-if="view('customerProductName')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="customerProductName" label="客户产品名称" data-change-field="customerProductName">
+              <a-input v-model:value="draft.customerProductName" :disabled="!writable('customerProductName') || saving" :maxlength="100" allow-clear />
+            </a-form-item>
+          </a-col>
           <a-col v-if="view('aliasName')" :xs="24" :md="12">
             <a-form-item label="尺码别名" name="aliasName">
               <a-input v-model:value="draft.aliasName" :disabled="!writable('aliasName')" :maxlength="100" allow-clear />
@@ -166,6 +176,8 @@
       { key: 'name', title: '尺码名称', required: true },
       { key: 'groupId', title: '所属尺码组', required: true, move: true },
       { key: 'sortOrder', title: '排序号' },
+      { key: 'customerCode', title: '客户编码' },
+      { key: 'customerProductName', title: '客户产品名称' },
       { key: 'aliasName', title: '尺码别名' },
       { key: 'sizeSpec', title: '号型' },
       { key: 'cupModel', title: '杯型' },

@@ -8,8 +8,10 @@ export interface ProductStyleVO {
   workMinutes?: string | null;
   remark?: string | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 

@@ -51,6 +51,7 @@ export type ArchiveRow = Record<
   | 'crafts'
   | 'operations'
   | 'attachments'
+  | 'factories'
   | 'name'
   | 'code'
   | 'parentCode'
@@ -68,6 +69,7 @@ export type ArchiveRow = Record<
   | 'shrinkWarp'
   | 'shrinkWeft'
   | 'lossRate'
+  | 'supplierId'
   | 'supplierName'
   | 'supplierCode'
   | 'costPrice'
@@ -116,10 +118,10 @@ export const archives = {
       { field: 'sampleStageId', title: '样衣阶段' },
       { field: 'sizeGroupId', title: '尺码组ID' },
       { field: 'productionType', title: '生产类型' },
-      { field: 'technologistId', title: '工艺师员工 ID' },
-      { field: 'markerMakerId', title: '排版师员工 ID' },
-      { field: 'patternMakerId', title: '打版师员工 ID' },
-      { field: 'draftsmanId', title: '绘图师员工 ID' },
+      { field: 'technologistId', title: '工艺师' },
+      { field: 'markerMakerId', title: '排版师' },
+      { field: 'patternMakerId', title: '打版师' },
+      { field: 'draftsmanId', title: '绘图师' },
       { field: 'productionMinutes', title: '生产工时（分钟/计量单位）' },
       { field: 'fabricSeriesId', title: '面料系列' },
       { field: 'composition1', title: '成分说明 1' },
@@ -147,6 +149,7 @@ export const archives = {
       { field: 'crafts', title: '工艺说明' },
       { field: 'operations', title: '二次工艺' },
       { field: 'attachments', title: '技术附件' },
+      { field: 'factories', title: '指定加工厂' },
     ],
   },
   productBrand: {
@@ -259,6 +262,7 @@ export const archives = {
       { field: 'attachmentIds', title: '附件' },
       { field: 'remark', title: '备注' },
       { field: 'disabledFlag', title: '状态' },
+      { field: 'supplierId', title: '供应商档案ID' },
     ],
   },
   materialAccessory: {
@@ -298,6 +302,7 @@ export const archives = {
       { field: 'attachmentIds', title: '附件' },
       { field: 'remark', title: '备注' },
       { field: 'disabledFlag', title: '状态' },
+      { field: 'supplierId', title: '供应商档案ID' },
     ],
   },
 } satisfies Record<string, { title: string; api: ExcelImportApi<ArchiveRow>; permission: string; columns: ExcelImportColumn<ArchiveRow>[] }>;

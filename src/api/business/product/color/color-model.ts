@@ -13,17 +13,20 @@ export interface ProductColorCategoryVO {
   nameVi?: string | null;
   nameJa?: string | null;
   parentId?: Id | null;
+  categoryType?: number | null;
   threadFlag?: boolean | null;
   sortOrder?: number | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
 export type ProductColorCategoryInput = Pick<
   ProductColorCategoryVO,
-  'code' | 'name' | 'nameEn' | 'nameTw' | 'nameVi' | 'nameJa' | 'parentId' | 'threadFlag' | 'sortOrder'
+  'code' | 'name' | 'nameEn' | 'nameTw' | 'nameVi' | 'nameJa' | 'parentId' | 'categoryType' | 'threadFlag' | 'sortOrder'
 >;
 
 export interface ProductColorCategoryQueryDTO {
@@ -51,11 +54,14 @@ export interface ProductColorVO {
   sortOrder?: number | null;
   approvedFlag?: boolean | null;
   approvedBy?: Id | null;
+  approvedByName?: string | null;
   approvedTime?: string | null;
   disabledFlag?: boolean | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
@@ -76,6 +82,7 @@ export type ProductColorInput = Pick<
 >;
 
 export interface ProductColorQueryDTO {
+  garmentOnly?: boolean;
   keyword?: string;
   categoryId?: Id;
   commonFlag?: boolean;

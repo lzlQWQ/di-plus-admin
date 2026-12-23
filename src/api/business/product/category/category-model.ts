@@ -12,17 +12,23 @@ export interface ProductCategoryVO {
   nameVi?: string | null;
   nameJa?: string | null;
   parentId?: Id | null;
+  nameEnAbbr?: string | null;
+  industryCode?: string | null;
+  standard?: string | null;
+  customized?: boolean | null;
   sortOrder?: number | null;
   remark?: string | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 
 export type ProductCategoryInput = Pick<
   ProductCategoryVO,
-  'code' | 'name' | 'nameEn' | 'nameTw' | 'nameVi' | 'nameJa' | 'parentId' | 'sortOrder' | 'remark'
+  'code' | 'name' | 'nameEn' | 'nameTw' | 'nameVi' | 'nameJa' | 'parentId' | 'nameEnAbbr' | 'industryCode' | 'standard' | 'customized' | 'sortOrder' | 'remark'
 >;
 
 export interface ProductCategoryQueryDTO {

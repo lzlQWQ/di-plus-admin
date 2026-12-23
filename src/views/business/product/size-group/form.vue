@@ -7,88 +7,108 @@
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     :title="loading || original.id ? title + '详情' : '新建' + title"
-    :navigation="loading || original.id ? navigation : undefined"
+    :navigation="(loading || original.id) && !continued ? navigation : undefined"
     :dirty="dirty"
-    :busy="saving"
+    :busy="saving || childBusy"
     @close="close"
   >
-    <a-spin :spinning="loading">
-      <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
-        <a-row :gutter="20">
-          <a-col v-if="view('code')" :xs="24" :md="12">
-            <a-form-item
-              label="尺码组编码"
-              name="code"
-              :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写尺码组编码' }] : []"
-            >
-              <a-input
-                v-model:value="draft.code"
-                :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
-                :disabled="!writable('code')"
-                :maxlength="64"
-                allow-clear
-              />
-            </a-form-item>
-          </a-col>
-          <a-col v-if="view('name')" :xs="24" :md="12">
-            <a-form-item
-              label="尺码组名称"
-              name="name"
-              :rules="writable('name') ? [{ required: true, whitespace: true, message: '请填写尺码组名称' }] : []"
-            >
-              <a-input v-model:value="draft.name" :disabled="!writable('name')" :maxlength="160" allow-clear />
-            </a-form-item>
-          </a-col>
-          <a-col v-if="view('sortOrder')" :xs="24" :md="12">
-            <a-form-item
-              label="排序号"
-              name="sortOrder"
-              :rules="original.id && writable('sortOrder') ? [{ required: true, message: '请填写排序号' }] : []"
-            >
-              <a-input-number
-                v-model:value="draft.sortOrder"
-                :disabled="!writable('sortOrder')"
-                :min="0"
-                :max="2147483647"
-                :precision="0"
-                placeholder="默认为 0"
-                style="width: 100%"
-              />
-            </a-form-item>
-          </a-col>
-        </a-row>
-      </a-form>
-      <template v-if="open && !loading && original.id">
-        <a-descriptions v-if="details.length" :column="1" bordered size="small">
-          <a-descriptions-item v-for="field in details" :key="field.key" :label="field.title">
-            <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
-          </a-descriptions-item>
-        </a-descriptions>
-        <a-empty v-else-if="readOnly" description="暂无可查看字段" />
-      </template>
-    </a-spin>
+    <RecordSection title="基本信息">
+      <a-spin :spinning="loading">
+        <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
+        <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving || childBusy">
+          <a-row :gutter="16">
+            <a-col v-if="view('code')" :xs="24" :md="8">
+              <a-form-item
+                label="尺码组编码"
+                name="code"
+                :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写尺码组编码' }] : []"
+              >
+                <a-input
+                  v-model:value="draft.code"
+                  :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
+                  :disabled="!writable('code')"
+                  :maxlength="64"
+                  allow-clear
+                />
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('name')" :xs="24" :md="8">
+              <a-form-item
+                label="尺码组名称"
+                name="name"
+                :rules="writable('name') ? [{ required: true, whitespace: true, message: '请填写尺码组名称' }] : []"
+              >
+                <a-input v-model:value="draft.name" :disabled="!writable('name')" :maxlength="160" allow-clear />
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('groupType')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="groupType" label="尺码组类型" data-change-field="groupType">
+                <a-select v-model:value="draft.groupType" :disabled="!writable('groupType') || saving" :options="catalogOptions.groupType" allow-clear placeholder="请选择" />
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('sortOrder')" :xs="24" :md="8">
+              <a-form-item
+                label="排序号"
+                name="sortOrder"
+                :rules="original.id && writable('sortOrder') ? [{ required: true, message: '请填写排序号' }] : []"
+              >
+                <a-input-number
+                  v-model:value="draft.sortOrder"
+                  :disabled="!writable('sortOrder')"
+                  :min="0"
+                  :max="2147483647"
+                  :precision="0"
+                  placeholder="默认为 0"
+                  style="width: 100%"
+                />
+              </a-form-item>
+            </a-col>
+          </a-row>
+        </a-form>
+        <template v-if="open && !loading && original.id">
+          <a-descriptions v-if="details.length" :column="{ xs: 1, sm: 2 }" bordered size="small">
+            <a-descriptions-item v-for="field in details" :key="field.key" :label="field.title">
+              <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
+            </a-descriptions-item>
+          </a-descriptions>
+          <a-empty v-else-if="readOnly" description="暂无可查看字段" />
+        </template>
+      </a-spin>
+    </RecordSection>
+    <RecordSection
+      v-if="open && !loading && user.hasPermission('product:sizeGroup:query') && user.canViewField('productSize', 'groupId')"
+      child
+      title="组内尺码"
+      :hint="original.id ? '尺码单独保存' : '保存尺码组后即可维护尺码'"
+    >
+      <SizeList v-if="original.id" :inert="saving || undefined" :key="original.id" ref="sizes" :group-id="original.id" />
+    </RecordSection>
     <template #footer="{ close: closePanel }">
-      <a-space style="margin-right: auto">
-        <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
+      <a-space wrap style="margin-right: auto">
+        <a-button :disabled="saving || childBusy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
         <a-button
           v-if="!readOnly"
           v-privilege="original.id ? 'product:sizeGroup:update' : 'product:sizeGroup:add'"
-          type="primary"
+          :type="canContinue ? 'default' : 'primary'"
           :loading="saving"
-          :disabled="loading || !!blocked"
+          :disabled="loading || !!blocked || childBusy"
           @click="save"
           >保存</a-button
         >
+        <a-button v-if="canContinue" type="primary" :loading="saving" @click="saveAndContinue">保存并维护尺码</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import SizeList from './components/size/list.vue';
+  import { computed, ref } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
-  import { useCatalogEditor } from '/@/components/business/product/catalog';
+  import { catalogOptions, useCatalogEditor } from '/@/components/business/product/catalog';
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const {
@@ -117,9 +137,39 @@
     [
       { key: 'code', title: '尺码组编码' },
       { key: 'name', title: '尺码组名称', required: true },
+      { key: 'groupType', title: '尺码组类型' },
       { key: 'sortOrder', title: '排序号' },
     ],
     (id) => emit('reloadList', id)
   );
-  defineExpose({ showModal, open, dirty, saving, requestClose });
+  const user = useUserStore();
+  const continued = ref<Id>();
+  const canContinue = computed(
+    () =>
+      !original.value.id &&
+      !loading.value &&
+      !readOnly.value &&
+      !blocked.value &&
+      user.canViewField('productSize', 'groupId') &&
+      user.hasPermission('product:sizeGroup:add')
+  );
+  async function saveAndContinue() {
+    if (!canContinue.value || saving.value) return;
+    const id = await save();
+    if (!id || open.value) return;
+    continued.value = id;
+    await showModal({ id });
+  }
+  const sizes = ref<InstanceType<typeof SizeList>>();
+  const childBusy = computed(() => !!(sizes.value?.locked || sizes.value?.editing));
+  defineExpose({
+    showModal: (...args: Parameters<typeof showModal>) => {
+      continued.value = undefined;
+      return showModal(...args);
+    },
+    open,
+    dirty,
+    saving: computed(() => saving.value || childBusy.value),
+    requestClose,
+  });
 </script>

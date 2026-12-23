@@ -90,7 +90,7 @@
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, text }">
-          <template v-if="column.dataIndex === 'threadFlag'">{{ text === true ? '是' : text === false ? '否' : '—' }}</template>
+          <template v-if="column.dataIndex === 'threadFlag' || column.dataIndex === 'customized'">{{ text === true ? '是' : text === false ? '否' : '—' }}</template>
         </template>
       </RecordTable>
       <div class="query-table-page" v-if="!failed">
@@ -145,6 +145,15 @@
       { title: '分类编码', dataIndex: 'code', width: 150 },
       { title: '排序号', dataIndex: 'sortOrder', width: 92 },
       props.color ? { title: '线色分类', dataIndex: 'threadFlag', width: 98 } : { title: '备注', dataIndex: 'remark', width: 250, ellipsis: true },
+      ...(!props.color ? [
+        { title: '英文简称', dataIndex: 'nameEnAbbr' as const, width: 152, ellipsis: true },
+        { title: '行业编码', dataIndex: 'industryCode' as const, width: 152, ellipsis: true },
+        { title: '执行标准', dataIndex: 'standard' as const, width: 152, ellipsis: true },
+        { title: '是否定制', dataIndex: 'customized' as const, width: 152, ellipsis: true },
+      ] : []),
+      ...(props.color ? [
+        { title: '分类用途', dataIndex: 'categoryType' as const, width: 152, ellipsis: true },
+      ] : []),
       ...translationColumns,
     ],
     true

@@ -84,7 +84,7 @@
             >
             <a-col v-if="view('purchaseQty') && !draft.byWeight" :xs="24" :md="12"
               ><a-form-item name="purchaseQty" label="采购数量"
-                ><a-input-number
+                ><a-input-number :formatter="decimalInput"
                   v-model:value="draft.purchaseQty"
                   :disabled="!writable('purchaseQty') || busy"
                   :string-mode="true"
@@ -97,7 +97,7 @@
             >
             <a-col v-if="view('processQty') && !draft.byWeight" :xs="24" :md="12"
               ><a-form-item name="processQty" label="工艺数量"
-                ><a-input-number
+                ><a-input-number :formatter="decimalInput"
                   v-model:value="draft.processQty"
                   :disabled="!writable('processQty') || busy"
                   :string-mode="true"
@@ -135,21 +135,21 @@
               <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="(reverse ? draft.processUnitId : draft.purchaseUnitId) ?? undefined" /> →
               <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="(reverse ? draft.purchaseUnitId : draft.processUnitId) ?? undefined" />
             </a-button>
-            <a-input-number v-model:value="quantity" :string-mode="true" :min="0" placeholder="数量" aria-label="数量" />
+            <a-input-number :formatter="decimalInput" v-model:value="quantity" :string-mode="true" :min="0" placeholder="数量" aria-label="数量" />
             <template v-if="draft.byWeight">
-              <a-input-number v-model:value="gramWeight" :string-mode="true" :min="0" placeholder="克重 g/㎡" />
-              <a-input-number v-model:value="fabricWidth" :string-mode="true" :min="0" placeholder="幅宽 cm" />
+              <a-input-number :formatter="decimalInput" v-model:value="gramWeight" :string-mode="true" :min="0" placeholder="克重 g/㎡" />
+              <a-input-number :formatter="decimalInput" v-model:value="fabricWidth" :string-mode="true" :min="0" placeholder="幅宽 cm" />
             </template>
             <a-button :loading="calculating" :disabled="!quantity" @click="calculate">试算</a-button>
             <strong v-if="result !== undefined"
-              >{{ result }}
+              >{{ displayDecimal(result) }}
               <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="(reverse ? draft.purchaseUnitId : draft.processUnitId) ?? undefined"
             /></strong>
           </a-space> </a-card
       ></a-form>
       <a-descriptions v-if="open && !loading && original.id" :column="1" bordered size="small">
         <a-descriptions-item
-          v-for="field in details.filter((f) => ['disabledFlag', 'createBy', 'createTime', 'updateBy', 'updateTime'].includes(f.key))"
+          v-for="field in details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))"
           :key="field.key"
           :label="field.title"
           >{{ field.text }}</a-descriptions-item
@@ -173,6 +173,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { fields } from '/@/constants/business/material/conversion/conversion-const';
   import { computed, ref, watch } from 'vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
@@ -305,7 +306,6 @@
     gap: 12px;
     background: var(--ant-color-bg-layout, var(--di-muted));
     padding: 12px;
-    margin-bottom: 12px;
   }
   .denied {
     color: var(--di-danger);

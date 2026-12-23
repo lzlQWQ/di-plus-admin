@@ -137,6 +137,7 @@
     { title: '品牌名称', dataIndex: 'name', width: 185 },
     { title: '状态', dataIndex: 'disabledFlag', width: 100 },
     { title: '目标毛利率（%）', dataIndex: 'grossMarginRate', width: 176 },
+    { title: '排序号', dataIndex: 'sortOrder', width: 152, ellipsis: true },
     { title: '天心代码', dataIndex: 'tianxinCode', width: 150 },
     { title: '备注', dataIndex: 'remark', width: 250, ellipsis: true },
     ...translationColumns,

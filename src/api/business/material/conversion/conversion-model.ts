@@ -13,8 +13,10 @@ export interface MaterialConversionVO {
   remark?: string | null;
   disabledFlag?: boolean | null;
   createBy?: Id | null;
+  createByName?: string | null;
   createTime?: string | null;
   updateBy?: Id | null;
+  updateByName?: string | null;
   updateTime?: string | null;
 }
 

@@ -51,6 +51,31 @@
               <a-input v-model:value="draft.name" :disabled="!writable('name')" :maxlength="160" allow-clear />
             </a-form-item>
           </a-col>
+          <a-col v-if="!color && view('nameEnAbbr')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="nameEnAbbr" label="英文简称" data-change-field="nameEnAbbr">
+              <a-input v-model:value="draft.nameEnAbbr" :disabled="!writable('nameEnAbbr') || saving" :maxlength="50" allow-clear />
+            </a-form-item>
+          </a-col>
+          <a-col v-if="!color && view('industryCode')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="industryCode" label="行业编码" data-change-field="industryCode">
+              <a-input v-model:value="draft.industryCode" :disabled="!writable('industryCode') || saving" :maxlength="20" allow-clear />
+            </a-form-item>
+          </a-col>
+          <a-col v-if="!color && view('standard')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="standard" label="执行标准" data-change-field="standard">
+              <a-input v-model:value="draft.standard" :disabled="!writable('standard') || saving" :maxlength="50" allow-clear />
+            </a-form-item>
+          </a-col>
+          <a-col v-if="!color && view('customized')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="customized" label="是否定制" data-change-field="customized">
+              <BooleanSelect :value="draft.customized ?? undefined" :disabled="!writable('customized') || saving" style="width: 100%" @update:value="draft.customized = $event" />
+            </a-form-item>
+          </a-col>
+          <a-col v-if="color && view('categoryType')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="categoryType" label="分类用途" data-change-field="categoryType">
+              <a-select v-model:value="draft.categoryType" :disabled="!writable('categoryType') || saving" :options="catalogOptions.categoryType" allow-clear placeholder="请选择" />
+            </a-form-item>
+          </a-col>
           <a-col v-if="view('sortOrder')" :xs="24" :md="12">
             <a-form-item
               label="排序号"
@@ -122,7 +147,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
-  import { useCatalogEditor, translations } from '/@/components/business/product/catalog';
+  import { catalogOptions, useCatalogEditor, translations } from '/@/components/business/product/catalog';
   const props = defineProps<{ color?: boolean; navigation?: RecordNavigation }>();
   const user = useUserStore();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
@@ -153,6 +178,15 @@
       { key: 'parentId', title: '上级分类', move: true },
       { key: 'code', title: '分类编码' },
       { key: 'name', title: '分类名称', required: true },
+      ...(!props.color ? [
+        { key: 'nameEnAbbr' as const, title: '英文简称' },
+        { key: 'industryCode' as const, title: '行业编码' },
+        { key: 'standard' as const, title: '执行标准' },
+        { key: 'customized' as const, title: '是否定制' },
+      ] : []),
+      ...(props.color ? [
+        { key: 'categoryType' as const, title: '分类用途' },
+      ] : []),
       { key: 'sortOrder', title: '排序号' },
       { key: 'threadFlag', title: '线色分类' },
       ...translations,

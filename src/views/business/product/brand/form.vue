@@ -40,6 +40,11 @@
               <a-input v-model:value="draft.name" :disabled="!writable('name')" :maxlength="160" allow-clear />
             </a-form-item>
           </a-col>
+          <a-col v-if="view('sortOrder')" :xs="24" :md="12" :xl="8">
+            <a-form-item name="sortOrder" label="排序号" data-change-field="sortOrder">
+              <a-input-number v-model:value="draft.sortOrder" :disabled="!writable('sortOrder') || saving" :min="0" :max="2147483647" :precision="0" style="width: 100%" />
+            </a-form-item>
+          </a-col>
           <a-col v-if="view('tianxinCode')" :xs="24" :md="12">
             <a-form-item label="天心代码" name="tianxinCode">
               <a-input v-model:value="draft.tianxinCode" :disabled="!writable('tianxinCode')" :maxlength="64" allow-clear />
@@ -47,7 +52,7 @@
           </a-col>
           <a-col v-if="view('grossMarginRate')" :xs="24" :md="12">
             <a-form-item label="目标毛利率（%）" name="grossMarginRate">
-              <a-input-number
+              <a-input-number :formatter="decimalInput"
                 v-model:value="draft.grossMarginRate"
                 :disabled="!writable('grossMarginRate')"
                 :min="0"
@@ -98,6 +103,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { decimalInput } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
@@ -130,6 +136,7 @@
     [
       { key: 'code', title: '品牌编码' },
       { key: 'name', title: '品牌名称', required: true },
+      { key: 'sortOrder', title: '排序号' },
       { key: 'tianxinCode', title: '天心代码' },
       { key: 'grossMarginRate', title: '目标毛利率（%）' },
       ...translations,
