@@ -1,0 +1,236 @@
+<template>
+  <a-card v-if="view('specifications')" size="small" title="规格明细">
+    <template #extra
+      ><a-button v-if="writable('specs')" size="small" :disabled="busy || specs.length >= 100" @click="specs = [...specs, {}]"
+        >添加规格</a-button
+      ></template
+    >
+    <div v-if="!specs.length" class="empty">暂无规格</div>
+    <div v-for="(s, index) in specs" :key="index" class="row">
+      <span>{{ index + 1 }}</span>
+      <a-input
+        :value="s.name"
+        placeholder="规格名称（必填）"
+        :maxlength="100"
+        :disabled="busy || !writable('specs')"
+        @update:value="patch('specs', index, 'name', $event)"
+      />
+      <a-input
+        :value="s.code"
+        placeholder="规格编码"
+        :maxlength="80"
+        :disabled="busy || !writable('specs')"
+        @update:value="patch('specs', index, 'code', $event)"
+      />
+      <a-input
+        :value="s.remark"
+        placeholder="规格说明"
+        :maxlength="300"
+        :disabled="busy || !writable('specs')"
+        @update:value="patch('specs', index, 'remark', $event)"
+      />
+      <a-space v-if="writable('specs')">
+        <a-button size="small" :disabled="busy || !index" @click="move('specs', index, true)">上移</a-button>
+        <a-button size="small" :disabled="busy" danger @click="move('specs', index)">移除</a-button>
+      </a-space>
+    </div>
+  </a-card>
+  <a-card v-if="view('seasons')" title="年份季节" size="small">
+    <template #extra
+      ><a-button size="small" v-if="writable('seasons')" :disabled="busy || seasons.length >= 100" @click="seasons = [...seasons, {}]"
+        >添加年份季节</a-button
+      ></template
+    >
+    <div v-if="!seasons.length" class="empty">未指定年份季节</div>
+    <div v-for="(s, index) in seasons" :key="index" class="row">
+      <DictSelect
+        use-id
+        mode="default"
+        :dict-code="MATERIAL_YEAR"
+        :value="s.yearId"
+        placeholder="年份"
+        :disabled="busy || !writable('seasons')"
+        @update:value="patch('seasons', index, 'yearId', $event)"
+      />
+      <DictSelect
+        use-id
+        mode="default"
+        :dict-code="MATERIAL_SEASON"
+        :value="s.seasonId"
+        placeholder="季节"
+        :disabled="busy || !writable('seasons')"
+        @update:value="patch('seasons', index, 'seasonId', $event)"
+      />
+      <a-button v-if="writable('seasons')" size="small" :disabled="busy" danger @click="move('seasons', index)">移除</a-button>
+    </div>
+  </a-card>
+  <a-card v-if="view('units')" title="辅助单位换算" size="small">
+    <template #extra
+      ><a-button
+        v-if="writable('units')"
+        size="small"
+        :disabled="busy || units.length >= 100"
+        @click="units = [...units, { purchaseQty: '1', unitQty: '1' }]"
+        >添加辅助单位</a-button
+      ></template
+    >
+    <div class="empty">按采购单位填写等量关系。采购与工艺单位之间沿用公共换算。</div>
+    <div v-for="(u, index) in units" :key="index" class="row">
+      <a-input-number
+        string-mode
+        :precision="8"
+        :value="u.purchaseQty"
+        :disabled="busy || !writable('units')"
+        placeholder="采购基数"
+        @update:value="patch('units', index, 'purchaseQty', $event)"
+      />
+      <DictLabel v-if="purchase" use-id :dict-code="MATERIAL_UNIT" :data-value="purchase" /><span v-else>采购单位</span><b>=</b>
+      <a-input-number
+        string-mode
+        :precision="8"
+        :value="u.unitQty"
+        :disabled="busy || !writable('units')"
+        placeholder="辅助基数"
+        @update:value="patch('units', index, 'unitQty', $event)"
+      />
+      <DictSelect
+        use-id
+        mode="default"
+        width="125px"
+        :dict-code="MATERIAL_UNIT"
+        :value="u.unitId"
+        placeholder="辅助单位"
+        :disabled-option="[purchase, process].filter(Boolean)"
+        :disabled="busy || !writable('units')"
+        @update:value="patch('units', index, 'unitId', $event)"
+      />
+      <a-input
+        :value="u.remark"
+        :maxlength="300"
+        :disabled="busy || !writable('units')"
+        placeholder="用途说明"
+        @update:value="patch('units', index, 'remark', $event)"
+      />
+      <a-button v-if="writable('units')" size="small" :disabled="busy" danger @click="move('units', index)">移除</a-button>
+    </div>
+  </a-card>
+  <a-card v-if="id && purchase && trialOptions.length > 1" title="单位试算" size="small">
+    <div v-if="dirty" class="empty">保存变更后可按最新比例试算。</div>
+    <div v-else class="row">
+      <a-input-number string-mode v-model:value="amount" :precision="8" placeholder="数量" />
+      <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="from" placeholder="原单位" />
+      <a-button @click="swap" :disabled="!from || !to" aria-label="交换单位">⇄</a-button>
+      <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="to" placeholder="目标单位" />
+      <a-button :loading="calculating" :disabled="busy || !from || !to || !amount" @click="calculate">试算</a-button>
+      <strong v-if="answer !== undefined">{{ answer }} <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="to" /></strong>
+    </div>
+  </a-card>
+</template>
+<script setup lang="ts">
+  import DictSelect from '/@/components/support/dict-select/index.vue';
+  import DictLabel from '/@/components/support/dict-label/index.vue';
+  import { MATERIAL_YEAR, MATERIAL_SEASON, MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import type { MaterialSpec, ExtraUnit, MaterialSeason } from '/@/api/business/material/item/item-model';
+  type Permission = 'specifications' | 'units' | 'seasons';
+  import { ref, computed, watch } from 'vue';
+  import { useDictStore } from '/@/store/modules/system/dict';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { materialItemApi as fabricApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
+  import { inject } from 'vue';
+  const materialItemApi = inject('accessoryArchive', false) ? materialAccessoryApi : fabricApi;
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  const props = defineProps<{
+    id?: string;
+    version?: number;
+    dirty: boolean;
+    view: (key: Permission) => boolean;
+    writable: (key: Permission | 'specs') => boolean;
+    busy: boolean;
+    purchase?: string | null;
+    process?: string | null;
+  }>();
+  const specs = defineModel<MaterialSpec[]>('specs', { default: () => [] });
+  const units = defineModel<ExtraUnit[]>('units', { default: () => [] });
+  const seasons = defineModel<MaterialSeason[]>('seasons', { default: () => [] });
+  const groups: Record<'specs' | 'units' | 'seasons', { value: (MaterialSpec | ExtraUnit | MaterialSeason)[] }> = { specs, units, seasons };
+  function patch(group: keyof typeof groups, index: number, field: string, value: unknown) {
+    const current = groups[group];
+    current.value = current.value.map((row, i) => (i === index ? { ...row, [field]: value } : row));
+  }
+  function move(group: keyof typeof groups, index: number, up = false) {
+    const rows = [...groups[group].value];
+    const [row] = rows.splice(index, 1);
+    if (up) rows.splice(index - 1, 0, row);
+    groups[group].value = rows;
+  }
+  const user = useUserStore(),
+    dict = useDictStore();
+  const trialOptions = computed(() => {
+    const ids = new Set([props.purchase, ...units.value.map((row) => row.unitId)]);
+    if (user.hasPermission('material:conversion:query')) ids.add(props.process);
+    return dict.getDictData(MATERIAL_UNIT).filter((row: { id: string }) => ids.has(row.id));
+  });
+  const from = ref<string>(),
+    to = ref<string>(),
+    amount = ref('1'),
+    answer = ref<string>(),
+    calculating = ref(false);
+  let sequence = 0;
+  watch(
+    () => [props.id, props.version],
+    () => {
+      from.value = props.purchase ?? undefined;
+      to.value = trialOptions.value.find((o: { id: string }) => o.id !== from.value)?.id;
+    },
+    { immediate: true }
+  );
+  watch(
+    () => [props.id, props.version, props.dirty, from.value, to.value, amount.value],
+    () => {
+      sequence++;
+      answer.value = undefined;
+    }
+  );
+  function swap() {
+    [from.value, to.value] = [to.value, from.value];
+  }
+  async function calculate() {
+    if (!props.id || props.version === undefined || props.dirty || !from.value || !to.value || calculating.value) return;
+    const session = captureSession(),
+      seq = ++sequence;
+    calculating.value = true;
+    try {
+      const { data } = await materialItemApi.calculate({
+        id: props.id,
+        version: props.version,
+        fromUnitId: from.value,
+        toUnitId: to.value,
+        quantity: amount.value,
+      });
+      if (seq === sequence && isCurrentSession(session)) answer.value = data;
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      calculating.value = false;
+    }
+  }
+</script>
+<style scoped>
+  .row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .row > .ant-input,
+  .row > .ant-input-number {
+    min-width: 100px;
+    flex: 1;
+  }
+  .empty {
+    color: var(--ant-color-text-secondary, #666);
+    font-size: 13px;
+  }
+</style>
