@@ -485,7 +485,7 @@ describe('会话响应边界与清理重试', () => {
     });
     await settle();
     expect(all(root).some((item) => item.type === 'a-alert')).toBe(true);
-    expect(content(root)).toContain('90071992547409901');
+    expect(content(root)).not.toContain('90071992547409901');
     expect(content(root)).toContain('无强制下线权限');
     expect(content(root)).toContain('密码无法从清理结果取回');
 

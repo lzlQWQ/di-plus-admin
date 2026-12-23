@@ -51,7 +51,7 @@
           ><slot name="title">{{ title }}</slot></strong
         >
         <slot name="extra" />
-        <a-space v-if="navigation" :size="2">
+        <a-space v-if="navigation" :size="6">
           <a-button type="text" aria-label="上一条" title="上一条" :disabled="locked || !navigation.previous" @click="navigation.previous?.()"
             ><UpOutlined
           /></a-button>
@@ -361,6 +361,18 @@
     overflow: auto;
     padding: 16px;
     overscroll-behavior: contain;
+    --record-section-gap: var(--ant-margin, 16px);
+
+    // 全局 Spin 的固定高度只适合整页列表。表单须由内容撑开，滚到底时保留正文下内边距。
+    > :deep(.ant-spin-nested-loading),
+    > :deep(.ant-spin-nested-loading > .ant-spin-container) {
+      height: auto;
+    }
+
+    :deep(.ant-alert + .material-form),
+    :deep(.ant-form + .ant-descriptions-bordered) {
+      margin-block-start: var(--record-section-gap);
+    }
   }
   .record-panel.docked {
     padding-left: 18px;
@@ -425,12 +437,13 @@
     }
   }
   @media (max-width: 540px) {
-    .record-panel-header,
-    .record-panel-body {
+    .record-panel-header {
       padding: 8px;
     }
-    .record-panel-header {
-      gap: 0;
+    .record-panel-body {
+      // 预留栅格的半个栏距，避免 20 / 24px 的 gutter 产生水平滚动。
+      padding: 8px 12px 12px;
+      --record-section-gap: 12px;
     }
   }
 </style>

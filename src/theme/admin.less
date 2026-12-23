@@ -84,10 +84,89 @@
   margin-bottom: 5px;
 }
 
+.query-form-row {
+  align-items: flex-end;
+}
+@media (max-width: 575px) {
+  .query-form-row .query-form-item {
+    min-width: 0;
+    max-width: 100%;
+    .ant-input, .ant-input-affix-wrapper, .ant-select { max-width: 100%; }
+  }
+}
+
+// 独立查询动作可换行。输入框搜索按钮和紧凑按钮组保持组件原有连接方式。
+.query-form-item .ant-form-item-control-input-content:has(> .ant-btn + .ant-btn) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  > .ant-btn {
+    margin-inline: 0;
+  }
+}
+
+.table-tool-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+
 .query-table-page {
   margin-top: 10px;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+// 分页按控件的真实高度排版，页脚随换行增高，滚动留给表体。
+.query-table-page,
+.role-footer {
+  min-width: 0;
+  flex-shrink: 0;
+  .ant-pagination {
+    margin-inline-start: auto;
+  }
+}
+
+ul.ant-pagination:not(.ant-pagination-simple) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+  padding-block: 2px;
+
+  > li {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  > .ant-pagination-options {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-width: 100%;
+    height: auto;
+    margin-inline: 0;
+    padding-inline-start: 8px;
+    > .ant-select,
+    > .ant-pagination-options-quick-jumper {
+      flex: none;
+      margin-inline: 0;
+    }
+    > .ant-pagination-options-quick-jumper {
+      display: inline-flex;
+      align-items: center;
+      height: auto;
+    }
+  }
 }
 
 .table-btn-block {
@@ -96,11 +175,13 @@
   flex-direction: row;
   justify-content: space-between;
   flex-wrap: wrap;
-  row-gap: 8px;
+  gap: 8px;
   .table-operate-block {
-    .ant-btn {
-      margin-right: 12px;
-    }
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
   }
   .table-setting-block {
     margin-inline-start: auto;

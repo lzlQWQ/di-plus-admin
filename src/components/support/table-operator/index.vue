@@ -1,6 +1,6 @@
 <!--  *  表格列设置  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <span>
+  <span class="table-tool-actions">
     <a-tooltip title="全屏" v-if="!fullScreenFlag">
       <a-button type="text" @click="onFullScreen" size="small">
         <template #icon><fullscreen-outlined /></template>

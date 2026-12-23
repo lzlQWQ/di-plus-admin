@@ -50,12 +50,6 @@
     font-variant-numeric: tabular-nums;
   }
 }
-.table-btn-block .table-operate-block {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  row-gap: 6px;
-}
 
 #app[style*='--record-dock'] .admin-layout-content {
   margin-right: var(--record-dock);
@@ -66,37 +60,23 @@
   .query-form-item {
     max-width: 100%;
   }
-  .ant-pagination {
-    display: flex;
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-  .table-btn-block .table-operate-block {
-    gap: 6px;
-    .ant-btn {
-      margin-right: 0;
-    }
-  }
 }
 
 @container (max-width: 520px) {
+  // 停靠侧窗时优先整颗按钮换行，避免半颗按钮被右侧工具区截断。
   .admin-content .table-operate-block {
-    flex-wrap: nowrap !important;
-    overflow-x: auto;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: 8px;
   }
   .admin-content .table-btn-block {
+    align-items: flex-start;
     flex-wrap: nowrap;
-    gap: 4px;
-  }
-  .admin-content .query-table-page {
-    overflow-x: auto;
-    flex-wrap: nowrap;
-  }
-  .admin-content .query-table-page .ant-pagination {
-    flex-wrap: nowrap !important;
+    gap: 8px;
   }
   .admin-content .query-form {
-    max-height: 136px;
+    max-height: max(180px, 35dvh);
     overflow: auto;
   }
 }

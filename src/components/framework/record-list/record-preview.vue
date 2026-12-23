@@ -1,6 +1,6 @@
 <template>
   <RecordPanel :open="list.previewOpen" :title="title" :navigation="list.navigation" :dirty="false" @close="list.closePreview()">
-    <a-descriptions v-if="list.current && fields.length" :column="1" bordered size="small">
+    <a-descriptions v-if="list.current && fields.length" :column="$slots.children ? { xs: 1, sm: 2 } : 1" bordered size="small">
       <a-descriptions-item v-for="field in fields" :key="field.key" :label="field.column.title">
         <slot name="value" :record="list.current" :column="field.column" :value="field.value">
           <span class="record-text">{{ format(field.value) }}</span>
@@ -8,6 +8,7 @@
       </a-descriptions-item>
     </a-descriptions>
     <a-empty v-else description="暂无可查看字段" />
+    <slot v-if="list.previewOpen && list.current" name="children" />
   </RecordPanel>
 </template>
 <script setup lang="ts">

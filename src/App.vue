@@ -47,13 +47,12 @@
         type="info"
         show-icon
         message="无强制下线权限"
-        description="当前账号缺少强制下线权限，请将下列失败账号 ID 交给有权限的管理员处理。"
+        description="当前账号缺少强制下线权限，请联系有权限的管理员处理失败账号。"
       />
       <div v-if="sessionCleanupState.failedUserIds.length > 0" class="cleanup-list">
-        <div v-for="userId in sessionCleanupState.failedUserIds" :key="userId" class="cleanup-item">
+        <div v-for="(userId, index) in sessionCleanupState.failedUserIds" :key="userId" class="cleanup-item">
           <div class="cleanup-item-id">
-            <span>账号 ID：{{ userId }}</span>
-            <CopyIcon :value="userId" />
+            <span>待处理账号 {{ index + 1 }}</span>
           </div>
           <a-button
             v-if="canRetrySessionCleanup"

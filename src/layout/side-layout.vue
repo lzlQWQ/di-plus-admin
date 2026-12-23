@@ -107,7 +107,7 @@
 
 <script setup lang="ts">
   import { DoubleRightOutlined, DoubleLeftOutlined } from '@ant-design/icons-vue';
-  import { computed, onMounted, ref, watch, nextTick } from 'vue';
+  import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue';
   import { useAppConfigStore } from '../store/modules/system/app-config';
   import HeaderUserSpace from './components/header-user-space/index.vue';
   import MenuLocationBreadcrumb from './components/menu-location-breadcrumb/index.vue';
@@ -195,7 +195,17 @@ const rightElement = document.querySelector('.layout-header-right');
 
   //是否隐藏菜单
 
-  const collapsed = ref(false);
+  // 窄屏为表格、分页保留空间，返回桌面后恢复原来的侧栏状态。
+  const narrow = ref(window.innerWidth <= 600);
+  const desktopCollapsed = ref(false);
+  const mobileCollapsed = ref(true);
+  const collapsed = computed({
+    get: () => narrow.value ? mobileCollapsed.value : desktopCollapsed.value,
+    set: (value: boolean) => {
+      if (narrow.value) mobileCollapsed.value = value;
+      else desktopCollapsed.value = value;
+    },
+  });
 
   //页面初始化的时候加载水印
 
@@ -228,9 +238,12 @@ function goHome() {
     router.push({ name: HOME_PAGE_NAME });
   }
 
-  window.addEventListener('resize', function () {
+  function resizeLayout() {
     windowHeight.value = window.innerHeight;
-  });
+    narrow.value = window.innerWidth <= 600;
+  }
+  onMounted(() => window.addEventListener('resize', resizeLayout));
+  onBeforeUnmount(() => window.removeEventListener('resize', resizeLayout));
 
   // ----------------------- keep-alive相关 -----------------------
 let { route, keepAliveIncludes, iframeNotKeepAlivePageFlag, keepAliveIframePages } = usePageKeepAlive();
@@ -316,6 +329,25 @@ const { useToken } = antDesignTheme;
   .layout-header-right {
     display: flex;
     height: @header-user-height;
+  }
+
+  @media (max-width: 600px) {
+    .layout-header-user {
+      flex-wrap: nowrap;
+      align-items: center;
+    }
+    .layout-header-left {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    .layout-header-right {
+      flex: none;
+      :deep(.header-trigger .name) { display: none; }
+    }
+    .location-breadcrumb {
+      overflow: hidden;
+      white-space: nowrap;
+    }
   }
 
   .layout-container {

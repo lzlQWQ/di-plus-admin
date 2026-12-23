@@ -7,8 +7,8 @@
   import { observeTableSpace } from './table-space';
   import './record-table.less';
 
-  type Column = { dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
-  const fieldOf = (column: Column) => column.dataIndex || column.key || '';
+  type Column = { headerQuery?: boolean; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
+  const fieldOf = (column: Column) => column.headerQuery === false ? '' : column.dataIndex || column.key || '';
   export default defineComponent({
     name: 'RecordTable',
     inheritAttrs: false,
