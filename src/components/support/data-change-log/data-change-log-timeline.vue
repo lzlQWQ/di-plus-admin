@@ -51,7 +51,7 @@
   .ip-font {
     margin-top: 5px;
     font-size: 12px;
-    color: #999;
+    color: var(--di-subtle);
     display: block;
   }
 </style>
