@@ -14,6 +14,19 @@
         <RoleFieldPermission ref="fieldPanel" @dirty="fieldDirty = $event" />
       </a-tab-pane>
       <a-tab-pane v-if="users" key="users" tab="员工列表"><RoleUserList ref="members" /></a-tab-pane>
+      <a-tab-pane v-if="changes.length || active === 'review'" key="review" :tab="'核对变更（' + changes.length + '）'">
+        <div class="review-actions">
+          <a-button type="primary" :loading="applying" :disabled="!changes.length || busy || blocked" @click="savePending"> 保存所有更改 </a-button>
+          <span>按功能、范围、字段分别保存。中途停止时，已保存的部分保留。</span>
+        </div>
+        <a-alert v-if="blocked" type="warning" message="上次保存结果有待核对。请先刷新提示异常的权限栏。" />
+        <PermissionReview
+          :menu="menuPanel?.catalog || []"
+          :scopes="scopePanel?.dataScopeList || []"
+          :fields="fieldPanel?.fieldGroups || []"
+          :changes="changes"
+        />
+      </a-tab-pane>
     </a-tabs>
     <a-empty v-else-if="roleId" description="无权查看此角色的设置" /><a-empty v-else description="请选择角色" />
   </a-card>
@@ -21,7 +34,9 @@
 <script setup lang="ts">
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
-  import { computed, inject, ref, type Ref } from 'vue';
+  import { computed, inject, ref, watch, type Ref } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
+  import PermissionReview from '/@/views/system/role/components/permission-review.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import RoleDataScope from '/@/views/system/role/components/role-data-scope/index.vue';
@@ -46,23 +61,72 @@
   const fieldPanel = ref<InstanceType<typeof RoleFieldPermission>>();
   const members = ref<InstanceType<typeof RoleUserList>>();
   const leaving = ref(false);
+  const applying = ref(false);
+  const blocked = computed(() => menuPanel.value?.conflictBlocked || fieldPanel.value?.conflictBlocked || scopePanel.value?.conflictBlocked);
+  const busy = computed(() => leaving.value || menuPanel.value?.saving || scopePanel.value?.saving || fieldPanel.value?.saving);
+  const changes = computed(() => [
+    ...(menu.value ? menuPanel.value?.differences || [] : []),
+    ...(scope.value ? scopePanel.value?.differences || [] : []),
+    ...(field.value ? fieldPanel.value?.pendingChanges || [] : []),
+  ]);
+  watch(roleId, () => {
+    if (active.value === 'review') active.value = menu.value ? 'menu' : scope.value ? 'scope' : field.value ? 'field' : 'users';
+  });
+
+  function pendingPanels() {
+    return [
+      { key: 'menu', label: '功能权限', action: 'menu:update', panel: menuPanel.value, dirty: menuDirty.value },
+      { key: 'scope', label: '数据范围', action: 'dataScope:update', panel: scopePanel.value, dirty: scopeDirty.value },
+      { key: 'field', label: '字段权限', action: 'field:update', panel: fieldPanel.value, dirty: fieldDirty.value },
+    ].filter((item) => item.dirty);
+  }
+  function savePending() {
+    if (blocked.value || applying.value || busy.value || !changes.value.length || !roleId.value) return;
+    const target = roleId.value;
+    const session = captureSession(user.getToken);
+    const current = () => roleId.value === target && isCurrentSession(session, user.getToken);
+    const batch = pendingPanels();
+    const review = changes.value;
+    if (!batch.length || batch.some((item) => !has(item.action))) return;
+    Modal.confirm({
+      title: '保存「' + roleName.value + '」的 ' + review.length + ' 项变更？',
+      content: batch.map((item) => item.label).join('、') + '将依次保存，包含筛选外的更改。功能权限需单独确认关联影响。',
+      okText: '确认保存',
+      cancelText: '取消',
+      async onOk() {
+        if (!current() || applying.value || busy.value || review !== changes.value) return;
+        applying.value = true;
+        try {
+          for (const item of batch) {
+            if (!current()) return;
+            if (!has(item.action) || !(await item.panel?.save())) {
+              if (current()) {
+                active.value = item.key;
+                message.warning('已在「' + item.label + '」停止，请核对该栏，后续未提交。');
+              }
+              return;
+            }
+          }
+          if (current()) active.value = batch[0].key;
+        } finally {
+          applying.value = false;
+        }
+      },
+    });
+  }
   async function requestLeave() {
-    if (leaving.value || menuPanel.value?.saving || scopePanel.value?.saving || fieldPanel.value?.saving) return false;
+    if (busy.value || applying.value) return false;
     leaving.value = true;
     const role = roleId.value;
     const session = captureSession(user.getToken);
     const current = () => role === roleId.value && isCurrentSession(session, user.getToken);
     try {
       if (members.value && !(await members.value.requestLeave())) return false;
-      const pending = [
-        { label: '功能权限', action: 'menu:update', panel: menuPanel.value, dirty: menuDirty.value },
-        { label: '数据范围', action: 'dataScope:update', panel: scopePanel.value, dirty: scopeDirty.value },
-        { label: '字段权限', action: 'field:update', panel: fieldPanel.value, dirty: fieldDirty.value },
-      ].filter((item) => item.dirty);
+      const pending = pendingPanels();
       if (!pending.length) return current();
       const decision = await confirmChanges(
         pending.map((item) => item.label),
-        pending.every((item) => item.panel && has(item.action))
+        pending.every((item) => item.panel && !item.panel.conflictBlocked && has(item.action))
       );
       if (decision === 'stay' || !current()) return false;
       for (const { panel, action } of pending) {
@@ -80,9 +144,17 @@
   .role-setting :deep(.ant-card-body) {
     padding: 4px 20px 18px;
   }
+  .review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    color: var(--di-secondary);
+  }
   .current-role {
     display: block;
-    max-width: 22vw;
+    max-width: min(180px, 18vw);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;

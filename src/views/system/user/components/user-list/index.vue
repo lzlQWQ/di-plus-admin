@@ -56,7 +56,7 @@
             v-if="userStore.hasPermission('system:user:permission:update')"
             v-privilege="'system:user:permission:update'"
             :disabled="!list.single || tableLoading"
-            @click="list.single && openDirectPermissions(list.single.id)"
+            @click="list.single && openDirectPermissions(list.single)"
             >个人授权</a-button
           >
           <a-button
@@ -201,7 +201,7 @@
   ];
 
   const emit = defineEmits<{
-    openDirectPermissions: [userId: Id];
+    openDirectPermissions: [userId: Id, label: string];
   }>();
 
   const userStore = useUserStore();
@@ -471,9 +471,9 @@
     userFormModal.value?.showDrawer(rowData);
   }
 
-  function openDirectPermissions(userId: Id) {
+  function openDirectPermissions(row: UserVO) {
     if (!userStore.hasPermission('system:user:permission:update')) return;
-    emit('openDirectPermissions', userId);
+    emit('openDirectPermissions', row.id, getVisibleUserLabel(row));
   }
 
   function resetPassword(id: Id, name?: string) {

@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { message } from 'ant-design-vue';
+import PermissionReview from '/@/views/system/role/components/permission-review.vue';
 import PermissionTableStub from '/@/views/system/__tests__/permission-table-stub';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
@@ -86,7 +87,7 @@ vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('ant-design-vue', () => ({
-  theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+  Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() }, theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/views/system/role/components/role-form-modal/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -154,6 +155,8 @@ ensureClientRender(CopyRoleFieldModal as Record<string, any>, '../copy-role-fiel
 ensureClientRender(FieldSelection as Record<string, any>, '../field-selection.vue');
 ensureClientRender(RoleFieldPermission as Record<string, any>, '../index.vue');
 
+ensureClientRender(PermissionReview as Record<string, any>, '../../permission-review.vue');
+
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups.splice(0).forEach((fn) => fn());
@@ -195,7 +198,7 @@ function mountFieldSelection(
     })
   );
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input', 'a-pagination']) {
+  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input', 'a-pagination', 'a-select', 'a-button']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -293,6 +296,25 @@ async function mountRoleFieldPage(
 }
 
 describe('字段权限选择控件 FieldSelection', () => {
+  it('多模块和空格关键字仅对匹配项批量授予，可撤销到原值', async () => {
+    const groups = [
+      ...catalogGroups,
+      { ...catalogGroups[0], resourceCode: 'customer', resourceName: '客户档案' },
+      { ...catalogGroups[0], resourceCode: 'supplier', resourceName: '供应商档案' },
+    ];
+    const view = mountFieldSelection([], false, { groups });
+    const selector = all(view.root).find(item => item.props.placeholder === '全部模块')!;
+    selector.props['onUpdate:value'](['systemUser', 'supplier']);
+    all(view.root).find(item => item.type === 'a-input')!.props['onUpdate:value']('档案 手机');
+    await settle();
+    await click(view.root, '批量可改');
+    expect(view.model.value).toEqual([{ resourceCode: 'supplier', fieldCode: 'phone', canView: true, canEdit: true }]);
+    await click(view.root, '撤销上一步');
+    expect(view.model.value).toEqual([]);
+    await click(view.root, '重置');
+    expect(all(view.root).filter(item => item.props['data-resource-group'])).toHaveLength(3);
+  });
+
   it('勾修改自动勾查看，撤查看同时撤修改，单独撤修改保留查看，只改当前项', async () => {
     const view = mountFieldSelection([{ resourceCode: 'systemUser', fieldCode: 'remark', canView: true, canEdit: false }]);
 
@@ -667,6 +689,15 @@ describe('角色字段权限页与角色设置按权加载', () => {
     expect(roleMenuApi.querySelected).not.toHaveBeenCalled();
     expect(roleApi.queryScopes).not.toHaveBeenCalled();
     expect(roleApi.queryUserPage).not.toHaveBeenCalled();
+    all(root).find(item => item.props['data-group-toggle'] === 'systemUser')!.props.onClick();
+    await settle();
+    all(root).find(item => item.props['data-field'] === 'phone' && item.props['data-action'] === 'edit')!.props.onChange({ target: { checked: true } });
+    await settle();
+    expect(all(root).filter(item => item.type === 'a-tab-pane').map(item => item.props.tab)).toContain('核对变更（1）');
+    permApiMocks.updateRoleFields.mockResolvedValue({ data: makeRoleFieldVo('10', true, true) });
+    await click(root, '保存所有更改');
+    expect(permApiMocks.updateRoleFields).toHaveBeenCalledTimes(1);
+    expect(permApiMocks.updateDirect).not.toHaveBeenCalled();
   });
 
   it('按项提交 changes 且成功直接用响应更新配置，不额外重查', async () => {
@@ -793,7 +824,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
     expect(listRef.value?.selectRoleId).toBeNull();
   });
 
-  it('角色字段权限页支持待保存计数、撤销改动及从角色复制（覆盖/合并、仅改草稿、切角丢弃过期响应）', async () => {
+  it('角色字段权限页支持待保存计数、放弃更改及从角色复制（覆盖/合并、仅改草稿、切角丢弃过期响应）', async () => {
     permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: makeRoleFieldVo('10', true, false) });
     const rolesRef = ref([
       { id: '10', roleName: '当前角色', roleCode: 'CUR' },
@@ -802,10 +833,10 @@ describe('角色字段权限页与角色设置按权加载', () => {
     const roleIdRef = ref<Id | null>('10');
     const view = await mountRoleFieldPage(roleIdRef, rolesRef);
 
-    // 勾选修改后展示待保存计数，撤销改动可恢复原状
+    // 勾选修改后展示待保存计数，放弃更改可恢复原状
     await view.toggle('phone', 'edit', true);
     expect(all(view.root).some((item) => item.type === 'a-tag' && content(item).trim() === '待保存 1 项')).toBe(true);
-    await click(view.root, '撤销改动');
+    await click(view.root, '放弃更改');
     expect(all(view.root).some((item) => item.type === 'a-tag' && content(item).includes('待保存'))).toBe(false);
     expect(
       all(view.root).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'edit')?.props.checked
@@ -857,7 +888,7 @@ describe('角色字段权限页与角色设置按权加载', () => {
     expect(all(view.root).some((item) => item.type === 'a-tag' && content(item).trim() === '待保存 3 项')).toBe(true);
 
     // 撤销后验证追加合并模式：保留当前 phone(view)，并补齐源角色的 remark(edit)
-    await click(view.root, '撤销改动');
+    await click(view.root, '放弃更改');
     await click(view.root, '从角色复制');
     permApiMocks.queryRoleFields.mockResolvedValueOnce({ data: sourceVo });
     const modal2 = all(view.root).find((item) => item.type === 'a-modal')!;

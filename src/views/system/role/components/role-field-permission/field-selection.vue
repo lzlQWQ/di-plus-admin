@@ -9,15 +9,21 @@
     <template v-if="props.groups.length">
       <div class="field-toolbar">
         <div class="field-toolbar-left">
-          <a-input
-            v-model:value="keyword"
+          <a-input v-model:value="keyword" allow-clear placeholder="搜索模块、字段或编码" class="field-search-input" />
+          <a-select
+            v-model:value="modules"
+            mode="multiple"
+            show-search
             allow-clear
-            placeholder="搜索模块名或字段名"
+            :max-tag-count="1"
+            option-filter-prop="label"
+            :options="moduleOptions"
+            placeholder="全部模块"
             class="field-search-input"
           />
           <div class="field-filter-group" role="group" aria-label="字段状态筛选">
             <button
-              v-for="option in filterOptions"
+              v-for="option in visibleFilters"
               :key="option.value"
               type="button"
               class="field-filter-btn"
@@ -28,43 +34,45 @@
               {{ option.label }}
             </button>
           </div>
+          <a-button @click="reset">重置</a-button>
         </div>
         <div class="field-toolbar-right">
+          <span class="field-match">匹配 {{ visibleGroups.length }} 个模块 · {{ visibleFieldTargets.length }} 个字段</span>
           <template v-if="!props.readonly">
             <button
               type="button"
               class="field-action-btn"
               data-batch-action="all-edit"
               :disabled="visibleFieldTargets.length === 0"
-              @click="applyGlobalEdit"
+              @click="confirmBatch('edit')"
             >
-              全部可改
+              批量可改
             </button>
             <button
               type="button"
               class="field-action-btn"
               data-batch-action="all-view"
               :disabled="visibleFieldTargets.length === 0"
-              @click="applyGlobalViewOnly"
+              @click="confirmBatch('view')"
             >
-              全部仅看
+              批量仅看
             </button>
             <button
               type="button"
               class="field-action-btn"
               data-batch-action="clear-all"
               :disabled="visibleFieldTargets.length === 0"
-              @click="applyGlobalClear"
+              @click="confirmBatch('clear')"
             >
-              清空全部
+              清空匹配项
             </button>
+            <button type="button" class="field-action-btn" data-batch-action="undo" :disabled="!previous" @click="undo">撤销上一步</button>
           </template>
           <button
             v-if="paginatedGroups.length > 1"
             type="button"
             class="field-action-btn"
             data-batch-action="toggle-collapse-all"
-            :disabled="isFiltering"
             @click="toggleCollapseAll"
           >
             {{ allCurrentPageExpanded ? '全部收起' : '全部展开' }}
@@ -73,7 +81,7 @@
       </div>
 
       <template v-if="paginatedGroups.length">
-        <div class="field-group-list">
+        <div ref="groupList" class="field-group-list">
           <div
             v-for="group in paginatedGroups"
             :key="group.resourceCode"
@@ -103,6 +111,7 @@
               </button>
               <div v-if="!props.readonly" class="field-group-actions">
                 <a-checkbox
+                  :disabled="group.totalCount === 0"
                   :checked="group.allViewChecked"
                   :indeterminate="group.viewIndeterminate"
                   :data-resource="group.resourceCode"
@@ -143,6 +152,7 @@
             </div>
             <div v-if="!group.collapsed" class="field-group-body">
               <RecordTable
+                :query="headers[group.resourceCode]"
                 :data-source="group.fields"
                 :columns="columns"
                 :pagination="false"
@@ -156,9 +166,7 @@
                   <template v-if="column.dataIndex === 'fieldName'">
                     <div class="field-name-cell">
                       <span class="field-name-text">{{ field.fieldName }}</span>
-                      <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue" class="field-cell-tag">
-                        已修改
-                      </a-tag>
+                      <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue" class="field-cell-tag"> 已修改 </a-tag>
                       <a-tag v-if="!field.editable" class="field-cell-tag readonly-tag">仅查看</a-tag>
                     </div>
                   </template>
@@ -213,13 +221,17 @@
 <script setup lang="ts">
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
-  import { computed, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { Modal } from 'ant-design-vue';
+  import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
   import type { FieldActionState, FieldPermissionCatalogGroup, FieldPermissionCatalogItem } from '/@/api/system/permission-model';
   import type { FieldPermission } from '/@/types/user';
 
   defineOptions({ name: 'FieldSelection' });
 
-  type StatusFilter = 'all' | 'changed' | 'unauthorized' | 'viewOnly';
+  type StatusFilter = 'editable' | 'all' | 'changed' | 'unauthorized' | 'viewOnly';
 
   interface VisibleFieldGroup {
     resourceCode: string;
@@ -239,9 +251,10 @@
 
   const filterOptions: { value: StatusFilter; label: string }[] = [
     { value: 'all', label: '全部' },
-    { value: 'changed', label: '已修改' },
+    { value: 'changed', label: '已变更' },
     { value: 'unauthorized', label: '未授权' },
     { value: 'viewOnly', label: '仅查看' },
+    { value: 'editable', label: '可修改' },
   ];
 
   const props = withDefaults(
@@ -260,6 +273,8 @@
     }
   );
 
+  const visibleFilters = computed(() => props.readonly && !props.changedFields
+    ? filterOptions.filter(option => option.value !== 'changed') : filterOptions);
   const changed = computed(() => new Set(props.changedFields?.map((item) => item.resourceCode + '\0' + item.fieldCode)));
   const emit = defineEmits<{
     'update:modelValue': [value: FieldPermission[]];
@@ -271,10 +286,38 @@
     { title: '修改权限', dataIndex: 'canEdit', width: 140 },
   ];
 
+  const user = useUserStore();
+  const modules = ref<string[]>([]);
+  const moduleOptions = computed(() => props.groups.map((group) => ({ value: group.resourceCode, label: group.resourceName })));
+  const headers = ref<Record<string, HeaderQuery>>({});
+  const previous = ref<FieldPermission[]>();
+  let revision = 0;
+  onBeforeUnmount(() => revision++);
+  function resetHeaders() {
+    headers.value = Object.fromEntries(props.groups.map((group) => [group.resourceCode, {}]));
+  }
+  watch(
+    () => props.groups,
+    () => {
+      revision++;
+      previous.value = undefined;
+      resetHeaders();
+    },
+    { immediate: true }
+  );
+  function reset() {
+    keyword.value = '';
+    modules.value = [];
+    statusFilter.value = 'all';
+    pageNum.value = 1;
+    resetHeaders();
+  }
   const keyword = ref('');
   const statusFilter = ref<StatusFilter>('all');
   // 默认全部折叠：仅记录用户主动展开的模块编码
   const expandedGroups = ref<Set<string>>(new Set());
+  const collapsedMatches = ref<Set<string>>(new Set());
+  const groupList = ref<HTMLElement>();
   const pageNum = ref(1);
   const pageSize = ref(props.defaultPageSize > 0 ? props.defaultPageSize : PAGE_SIZE);
 
@@ -290,6 +333,8 @@
   watch(
     () => props.modelValue,
     (val) => {
+      revision++;
+      if (localValue.value !== val) previous.value = undefined;
       localValue.value = val;
     }
   );
@@ -341,7 +386,13 @@
   const trimmedKeyword = computed(() => keyword.value.trim().toLowerCase());
   const isFiltering = computed(() => trimmedKeyword.value.length > 0 || statusFilter.value !== 'all');
 
-  watch([trimmedKeyword, statusFilter], () => {
+  function scrollTop() {
+    if (groupList.value) groupList.value.scrollTop = 0;
+  }
+  watch(pageNum, scrollTop);
+  watch([trimmedKeyword, statusFilter, modules], () => {
+    collapsedMatches.value = new Set();
+    scrollTop();
     pageNum.value = 1;
   });
 
@@ -351,23 +402,22 @@
     if (statusFilter.value === 'changed') return changed.value.has(key);
     const state = getFieldState(resourceCode, fieldCode);
     if (statusFilter.value === 'unauthorized') return !state.canView && !state.canEdit;
+    if (statusFilter.value === 'editable') return state.canEdit;
     return state.canView && !state.canEdit;
   }
 
   const visibleGroups = computed<VisibleFieldGroup[]>(() => {
-    const kw = trimmedKeyword.value;
+    const words = trimmedKeyword.value.split(/\s+/);
     const result: VisibleFieldGroup[] = [];
     for (const group of props.groups) {
-      const groupMatched = kw.length > 0 && group.resourceName.toLowerCase().includes(kw);
-      const fields = group.fields.filter((field) => {
-        if (kw.length > 0 && !groupMatched) {
-          const hitName = field.fieldName.toLowerCase().includes(kw);
-          const hitCode = field.fieldCode.toLowerCase().includes(kw);
-          if (!hitName && !hitCode) return false;
-        }
-        return matchesStatus(group.resourceCode, field.fieldCode);
+      if (modules.value.length && !modules.value.includes(group.resourceCode)) continue;
+      const matches = group.fields.filter((field) => {
+        const text = [group.resourceName, group.resourceCode, field.fieldName, field.fieldCode].join(' ').toLowerCase();
+        return words.every((word) => text.includes(word)) && matchesStatus(group.resourceCode, field.fieldCode);
       });
-      if (fields.length === 0) continue;
+      if (!matches.length) continue;
+      // 表头条件也限定模块按钮与跨页批量。保留空表头以便取消过滤。
+      const fields = [...queryLocal(matches, headers.value[group.resourceCode] || {}, (field, key) => fieldValue(group.resourceCode, field, key))];
 
       const editableFields = fields.filter((field) => field.editable);
       let viewCount = 0;
@@ -395,7 +445,7 @@
         viewIndeterminate: viewCount > 0 && viewCount < totalCount,
         allEditChecked: editableCount > 0 && editCount === editableCount,
         editIndeterminate: editCount > 0 && editCount < editableCount,
-        collapsed: !isFiltering.value && !expandedGroups.value.has(group.resourceCode),
+        collapsed: isFiltering.value ? collapsedMatches.value.has(group.resourceCode) : !expandedGroups.value.has(group.resourceCode),
       });
     }
     return result;
@@ -417,16 +467,10 @@
   });
 
   const visibleFieldTargets = computed(() =>
-    visibleGroups.value.flatMap((group) =>
-      group.fields.map((field) => ({ resourceCode: group.resourceCode, field }))
-    )
+    visibleGroups.value.flatMap((group) => group.fields.map((field) => ({ resourceCode: group.resourceCode, field })))
   );
 
-  const allCurrentPageExpanded = computed(
-    () =>
-      paginatedGroups.value.length > 0 &&
-      paginatedGroups.value.every((group) => expandedGroups.value.has(group.resourceCode))
-  );
+  const allCurrentPageExpanded = computed(() => paginatedGroups.value.length > 0 && paginatedGroups.value.every((group) => !group.collapsed));
 
   function handlePageChange(nextPage: number, nextPageSize?: number) {
     pageNum.value = nextPage;
@@ -437,20 +481,20 @@
   }
 
   function toggleGroupCollapse(resourceCode: string) {
-    if (isFiltering.value) return;
-    const next = new Set(expandedGroups.value);
+    const links = isFiltering.value ? collapsedMatches : expandedGroups;
+    const next = new Set(links.value);
     if (next.has(resourceCode)) {
       next.delete(resourceCode);
     } else {
       next.add(resourceCode);
     }
-    expandedGroups.value = next;
+    links.value = next;
   }
 
   function toggleCollapseAll() {
-    if (isFiltering.value) return;
-    const next = new Set(expandedGroups.value);
-    if (allCurrentPageExpanded.value) {
+    const links = isFiltering.value ? collapsedMatches : expandedGroups;
+    const next = new Set(links.value);
+    if (allCurrentPageExpanded.value !== isFiltering.value) {
       for (const group of paginatedGroups.value) {
         next.delete(group.resourceCode);
       }
@@ -459,7 +503,7 @@
         next.add(group.resourceCode);
       }
     }
-    expandedGroups.value = next;
+    links.value = next;
   }
 
   function resolveChecked(event: unknown, fallback: boolean): boolean {
@@ -529,6 +573,7 @@
     }
 
     const nextList = [...nextMap.values()];
+    previous.value = localValue.value;
     localValue.value = nextList;
     emit('update:modelValue', nextList);
   }
@@ -560,6 +605,39 @@
   function applyGroupClear(group: VisibleFieldGroup) {
     const targets = group.fields.map((field) => ({ resourceCode: group.resourceCode, field }));
     applyBatchUpdate(targets, () => ({ canView: false, canEdit: false }));
+  }
+
+  function undo() {
+    if (props.readonly || !previous.value) return;
+    localValue.value = previous.value;
+    previous.value = undefined;
+    emit('update:modelValue', localValue.value);
+  }
+
+  function confirmBatch(action: 'edit' | 'view' | 'clear') {
+    if (props.readonly || !visibleFieldTargets.value.length) return;
+    const snapshot = captureSession(user.getToken);
+    const request = revision;
+    const targets = visibleFieldTargets.value;
+    const editable = targets.filter((item) => item.field.editable).length;
+    const title = { edit: '批量授予修改', view: '统一设为仅查看', clear: '清空本次匹配的权限' }[action];
+    const detail = {
+      edit: editable + ' 项可修改，' + (targets.length - editable) + ' 项只授予查看。',
+      view: '已授予的修改权限将撤销，未授权字段将可查看。',
+      clear: '将同时撤销查看与修改权限。',
+    }[action];
+    Modal.confirm({
+      title: title + ' · ' + targets.length + ' 个字段',
+      content: '涉及全部匹配结果（含其他页）。' + detail + '保存后生效。',
+      okText: '应用更改',
+      cancelText: '取消',
+      onOk() {
+        if (revision !== request || props.readonly || targets !== visibleFieldTargets.value || !isCurrentSession(snapshot, user.getToken)) return;
+        if (action === 'edit') applyGlobalEdit();
+        else if (action === 'view') applyGlobalViewOnly();
+        else applyGlobalClear();
+      },
+    });
   }
 
   function applyGlobalEdit() {
@@ -608,6 +686,7 @@
 
     const others = localValue.value.filter((item) => !(item.resourceCode === resourceCode && item.fieldCode === fieldCode));
     const nextList = nextView || nextEdit ? [...others, { resourceCode, fieldCode, canView: nextView, canEdit: nextEdit }] : others;
+    previous.value = localValue.value;
     localValue.value = nextList;
     emit('update:modelValue', nextList);
   }
@@ -635,9 +714,14 @@
     gap: 8px;
   }
   .field-search-input {
-    width: 220px;
+    width: min(220px, 100%);
+  }
+  .field-match {
+    color: var(--di-secondary);
+    font-size: 13px;
   }
   .field-filter-group {
+    flex-wrap: wrap;
     display: inline-flex;
     border: 1px solid var(--di-border);
     border-radius: 6px;
@@ -671,12 +755,14 @@
     border-radius: 6px;
     background: var(--di-surface);
     color: var(--di-text);
-    padding: 3px 10px;
+    min-height: 32px;
+    padding: 4px 10px;
     font-size: 12px;
     line-height: 20px;
     cursor: pointer;
     transition: all 0.2s;
     &.is-compact {
+      min-height: 26px;
       padding: 1px 8px;
     }
     &:hover:not(:disabled) {
@@ -690,16 +776,21 @@
     }
   }
   .field-group-list {
+    max-height: max(280px, calc(100dvh - 420px));
+    overflow: auto;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
   .field-group {
+    flex: none;
     border: 1px solid var(--di-line);
     border-radius: 8px;
     background: var(--di-surface);
     overflow: hidden;
-    transition: border-color 0.2s, box-shadow 0.2s;
+    transition:
+      border-color 0.2s,
+      box-shadow 0.2s;
     &:hover {
       border-color: var(--di-border);
     }
@@ -729,7 +820,7 @@
     flex-wrap: wrap;
     gap: 8px;
     flex: 1;
-    min-width: 200px;
+    min-width: min(200px, 100%);
     border: 0;
     background: transparent;
     padding: 0;
@@ -767,7 +858,7 @@
     line-height: 18px;
     &.is-full {
       background: rgba(82, 196, 26, 0.12);
-      color: #52c41a;
+      color: var(--di-success);
       border: 1px solid rgba(82, 196, 26, 0.35);
     }
     &.is-partial {
@@ -791,8 +882,7 @@
     gap: 8px;
   }
   .field-group-body {
-    max-height: 440px;
-    overflow-y: auto;
+    min-width: 0;
   }
   .field-table {
     :deep(.ant-table) {

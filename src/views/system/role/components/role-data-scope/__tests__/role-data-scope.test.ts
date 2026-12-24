@@ -117,7 +117,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-input', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
+  for (const name of ['a-input', 'a-select', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);

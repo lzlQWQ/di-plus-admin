@@ -34,7 +34,7 @@
     align-items: center;
     padding: 12px 16px;
     gap: 8px;
-    border-bottom: 1px solid #edf0f4;
+    border-bottom: 1px solid var(--di-line);
     overflow-wrap: anywhere;
   }
   .permission-row:hover {
@@ -57,7 +57,7 @@
   .actions :deep(.ant-checkbox-wrapper) {
     margin: 0;
   }
-  @media (max-width: 900px) {
+  @container role-workspace (max-width: 650px) {
     .permission-row {
       grid-template-columns: 1fr;
     }

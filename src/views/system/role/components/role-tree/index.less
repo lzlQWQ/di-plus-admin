@@ -1,82 +1,3 @@
-:deep(.ant-checkbox-group) {
-  width: 100%;
-}
-.tree-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 20px 0;
-}
-.col-desc {
-  margin: 20px 0;
-  font-size: 15px;
-  color: var(--di-subtle);
-  padding: 0 20px;
-}
-.button-style {
-  margin: 20px 0 20px 0;
-  padding-left: 20px;
-  text-align: right;
-}
-.check-right {
-  margin-right: 20px;
-}
-.row-border {
-  border: 1px solid var(--di-line);
-}
-.col-border {
-  line-height: 50px;
-  padding-left: 20px;
-  border-right: 1px solid var(--di-line);
-}
-.col-left {
-  line-height: 50px;
-  padding-left: 40px;
-  border-right: 1px solid var(--di-line);
-}
-.col-right {
-  padding-left: 20px;
-  border-right: 1px solid var(--di-line);
-}
-.checked-box {
-  padding: 0 15px;
-  :deep(ul li::marker) {
-    content: '';
-  }
-  :deep(ul) {
-    padding: 0;
-    margin: 0;
-
-    li {
-      list-style: none;
-      padding: 0;
-      margin: 10px 0;
-
-      .menu {
-        border-bottom: 1px solid rgb(240, 240, 240);
-        display: flex;
-        align-items: center;
-        line-height: 25px;
-      }
-
-      .point {
-        display: flex;
-        align-items: center;
-
-        .point-label {
-          flex: 1;
-          padding-left: 40px;
-          border-left: 1px rgb(240, 240, 240) solid;
-        }
-      }
-
-      .checked-box-label {
-        min-width: 150px;
-      }
-    }
-  }
-}
-
 .role-query,
 .role-footer,
 .table-setting-block,
@@ -95,7 +16,7 @@
   max-width: 410px;
 }
 .role-query .module-filter {
-  width: 150px;
+  width: 188px;
 }
 .role-query :deep(.ant-input-prefix) {
   color: var(--di-subtle);
@@ -103,12 +24,15 @@
 }
 .table-btn-block {
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 12px;
 }
 .table-setting-block {
   color: var(--di-secondary);
   flex-shrink: 1;
 }
+.scope-hint { margin-block: 4px 10px; color: var(--di-secondary); }
 .role-scroll {
   max-height: max(280px, calc(100dvh - 390px));
   overflow: auto;
@@ -148,6 +72,7 @@
   color: var(--di-secondary);
 }
 @container role-workspace (max-width: 600px) {
+  .role-query :deep(.ant-radio-group) { display: flex; flex-wrap: wrap; row-gap: 6px; }
   .role-query :deep(.ant-radio-button-wrapper) {
     padding-inline: 5px;
     white-space: nowrap;

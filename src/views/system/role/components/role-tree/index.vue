@@ -3,7 +3,21 @@
     <a-alert v-if="failed" type="error" message="功能权限加载失败">
       <template #action><a-button @click="load">重试</a-button></template>
     </a-alert>
+    <a-alert v-if="conflictBlocked" type="warning" message="保存结果有待核对。请刷新后再修改。" />
     <template v-if="ready">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button :disabled="saving" @click="refresh">刷新</a-button>
+          <template v-if="editable">
+            <a-button v-if="dirty" :disabled="saving" @click="discard">放弃更改</a-button>
+            <a-button v-privilege="'system:role:menu:update'" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</a-button>
+            <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
+          </template>
+        </div>
+        <div v-if="editable" class="table-setting-block">
+          <a-button danger :disabled="saving || !store.checkedData.length" @click="clearAll">清空</a-button>
+        </div>
+      </div>
       <div class="role-query">
         <a-input
           v-model:value="keyword"
@@ -14,7 +28,9 @@
           <template #prefix><SearchOutlined /></template>
         </a-input>
         <a-select
-          v-model:value="moduleId"
+          v-model:value="moduleIds"
+          mode="multiple"
+          :max-tag-count="1"
           placeholder="全部模块"
           allow-clear
           show-search
@@ -33,22 +49,18 @@
       </div>
       <div class="table-btn-block">
         <div v-if="editable" class="table-operate-block">
-          <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
-          <a-button v-if="dirty" :disabled="saving" @click="discard">放弃更改</a-button>
-          <a-button :disabled="saving || !store.checkedData.length" @click="store.apply([])">清空</a-button>
-          <a-button v-privilege="'system:role:menu:update'" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</a-button>
           <a-button :disabled="!canGrant || saving" @click="batch(true)">批量授权</a-button>
           <a-button :disabled="!canRemove || saving" @click="batch(false)">批量取消授权</a-button>
           <a-button :disabled="!store.previous || saving" @click="store.undo()">撤销上一步</a-button>
         </div>
         <div class="table-setting-block">
-          <a-button :disabled="saving" @click="refresh">刷新</a-button>
           <a-checkbox v-if="hasCodes" v-model:checked="showCode">显示编码</a-checkbox>
           <span
             >匹配 <b>{{ matched.length }}</b> / {{ store.index.length }} 项</span
           >
         </div>
       </div>
+      <div v-if="editable" class="scope-hint">勾选菜单会联动匹配的下级，并补齐上级和关联菜单。批量操作包含其他页。</div>
       <div ref="list" class="role-scroll">
         <SearchMenu v-if="pageIds.length" :tree="tree" :controls="{ matches, codes, showCode, disabled: !editable || saving }" />
         <a-empty v-else description="没有匹配的权限" />
@@ -92,14 +104,15 @@
   const store = useRoleStore();
   const roleId = inject<Ref<Id | undefined>>('selectRoleId')!;
   const roleName = inject<Ref<string>>('roleName', ref(''));
-  const editable = computed(() => user.hasPermission('system:role:menu:update'));
+  const conflictBlocked = ref(false);
+  const editable = computed(() => !conflictBlocked.value && user.hasPermission('system:role:menu:update'));
   const loading = ref(false);
   const saving = ref(false);
   const ready = ref(false);
   const failed = ref(false);
   const hasCodes = ref(false);
   const showCode = ref(false);
-  const moduleId = ref<Id>();
+  const moduleIds = ref<Id[]>([]);
   const keyword = ref('');
   const state = ref<PermissionFilter>('all');
   const type = ref<number>();
@@ -114,7 +127,13 @@
   );
   const codes = computed(() => new Map(store.index.map((entry) => [entry.id, entry.code])));
   const grantedCount = computed(() => store.index.filter(({ id }) => store.checked.has(id)).length);
-  const matched = computed(() => store.match(keyword.value, state.value, moduleId.value, type.value));
+  const matched = computed(() => {
+    const selected = new Set(moduleIds.value);
+    const ids = store.match(keyword.value, state.value, undefined, type.value);
+    if (!selected.size) return ids;
+    const allowed = new Set(store.index.filter((entry) => selected.has(entry.moduleId)).map((entry) => entry.id));
+    return ids.filter((id) => allowed.has(id));
+  });
   const matches = computed(() => new Set(matched.value));
   const canGrant = computed(() => matched.value.some((id) => !store.checked.has(id)));
   const canRemove = computed(() => matched.value.some((id) => store.checked.has(id)));
@@ -125,7 +144,7 @@
   const removed = computed(() => store.changes.removed);
   const dirty = computed(() => ready.value && !!(added.value.length || removed.value.length));
   watch(dirty, (value) => emit('dirty', value));
-  watch([keyword, state, moduleId, type, size], () => {
+  watch([keyword, state, moduleIds, type, size], () => {
     page.value = 1;
     scrollTop();
   });
@@ -138,7 +157,7 @@
   }
   function reset() {
     keyword.value = '';
-    moduleId.value = undefined;
+    moduleIds.value = [];
     type.value = undefined;
     state.value = 'all';
     page.value = 1;
@@ -161,6 +180,7 @@
     const snapshot = captureSession(user.getToken);
     const valid = () => request === sequence && current === roleId.value && isCurrentSession(snapshot, user.getToken);
     store.$reset();
+    conflictBlocked.value = false;
     reset();
     ready.value = failed.value = loading.value = false;
     if (!current || (!editable.value && !user.hasPermission('system:role:query'))) return;
@@ -221,6 +241,20 @@
       },
     });
   }
+  function clearAll() {
+    if (!editable.value || saving.value || !store.checkedData.length) return;
+    const request = sequence;
+    const snapshot = captureSession(user.getToken);
+    Modal.confirm({
+      title: '清空「' + roleName.value + '」的全部功能权限？',
+      content: '将移除 ' + store.checkedData.length + ' 项，包含筛选外的权限。仅移除匹配项请改用批量取消授权。',
+      okText: '清空草稿',
+      cancelText: '取消',
+      onOk() {
+        if (request === sequence && editable.value && !saving.value && isCurrentSession(snapshot, user.getToken)) store.apply([]);
+      },
+    });
+  }
   function discard() {
     store.initCheckedData([...store.original]);
     reset();
@@ -277,6 +311,7 @@
             } else if (failure.code === 30001 || failure.code === 30003) {
               errorReporter.captureError(error);
             } else if (failure.code === 30004 || !failure.code) {
+              conflictBlocked.value = true;
               message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
               errorReporter.captureError(error);
             } else {
@@ -290,7 +325,16 @@
       })
     );
   }
-  defineExpose({ saving, discard, save });
+  const catalog = computed(() => store.index.filter((item) => item.id === item.moduleId).map((item) => store.treeMap.get(item.id)!));
+  const differences = computed(() =>
+    ready.value
+      ? [
+          ...added.value.map((menuId) => ({ menuId, before: false, after: true })),
+          ...removed.value.map((menuId) => ({ menuId, before: true, after: false })),
+        ]
+      : []
+  );
+  defineExpose({ conflictBlocked, differences, catalog, saving, discard, save });
 </script>
 <style scoped lang="less">
   @import './index.less';

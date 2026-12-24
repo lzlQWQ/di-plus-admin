@@ -11,7 +11,7 @@
     :change-labels="{ menuIdList: '功能权限', dataScopeItemList: '数据范围', fieldPermissions: '字段权限' }"
     :tracking-ready="loaded && !loading"
     :save-changes="canSave ? saveChanges : undefined"
-    title="个人授权"
+    :title="targetLabel ? '个人授权 · ' + targetLabel : '个人授权'"
     :open="visible"
     :busy="saving"
     :dirty="hasChanges"
@@ -22,12 +22,15 @@
     >
     <div class="direct-permission-body">
       <div class="direct-toolbar">
-        <a-alert
-          type="info"
-          show-icon
-          message="个人授权独立于角色授权并按维度取并集；此处仅修改该用户的直接授权，清空个人权限不影响其角色授权。"
-          class="direct-alert"
-        />
+        <div role="group" aria-label="授权视图" class="direct-switch">
+          <a-button :type="view === 'direct' ? 'primary' : 'default'" :aria-pressed="view === 'direct'" @click="view = 'direct'">个人授权</a-button>
+          <a-button :type="view === 'effective' ? 'primary' : 'default'" :aria-pressed="view === 'effective'" @click="view = 'effective'"
+            >有效权限</a-button
+          >
+          <a-button :type="view === 'review' ? 'primary' : 'default'" :aria-pressed="view === 'review'" @click="view = 'review'">
+            核对变更（{{ pendingChanges.length }}）
+          </a-button>
+        </div>
         <a-button :loading="loading" :disabled="saving || !targetUserId" @click="reloadDirectPermissions">刷新</a-button>
       </div>
 
@@ -36,82 +39,99 @@
         v-else-if="conflictBlocked"
         type="warning"
         show-icon
-        message="该用户的个人授权已变更，当前表单已停用，请重新加载后核对再改"
+        message="授权版本或保存结果有待核对。请刷新后再修改。"
         class="direct-status-alert"
       />
 
       <a-spin :spinning="loading">
-        <a-row :gutter="[16, 16]">
-          <a-col :xs="24" :xl="12">
-            <section class="permission-panel direct-permission-panel">
-              <div class="panel-header">
-                <div class="panel-title">个人权限（{{ canEdit ? '可编辑' : '只读' }}）</div>
-                <div class="panel-subtitle">仅展示与保存该用户的直接授权项</div>
-              </div>
-              <a-tabs v-model:activeKey="activeTab">
-                <a-tab-pane key="menu" tab="功能权限">
-                  <div data-change-field="menuIdList">
-                    <RoleTreeCheckbox v-model="draftDirect.menuIdList" :tree="menuTreeList" :readonly="!canSave || saving" />
-                  </div>
-                </a-tab-pane>
-                <a-tab-pane key="scope" tab="数据范围">
-                  <div data-change-field="dataScopeItemList">
-                    <ScopeSelection v-model="draftDirect.dataScopeItemList" :definitions="dataScopeList" :readonly="!canSave || saving" />
-                  </div>
-                </a-tab-pane>
-                <a-tab-pane key="field" tab="字段权限">
-                  <div data-change-field="fieldPermissions">
-                    <FieldSelection
-                      :key="targetUserId ?? 'empty'"
-                      v-model="draftDirect.fieldPermissions"
-                      :changed-fields="changedFields"
-                      :groups="fieldGroups"
-                      :readonly="!canSave || saving"
-                    />
-                  </div>
-                </a-tab-pane>
-              </a-tabs>
-            </section>
-          </a-col>
-
-          <a-col :xs="24" :xl="12">
-            <section class="permission-panel effective-permission-panel">
-              <div class="panel-header">
-                <div class="panel-title">有效权限集合（只读）</div>
-                <div class="panel-subtitle">合并该用户所有有效角色与个人授权后的实际结果</div>
-              </div>
-              <a-tabs v-model:activeKey="activeTab">
-                <a-tab-pane key="menu" tab="功能权限">
-                  <RoleTreeCheckbox :tree="menuTreeList" :model-value="effectivePermissions.menuIdList" :readonly="true" />
-                </a-tab-pane>
-                <a-tab-pane key="scope" tab="数据范围">
-                  <ScopeSelection
-                    :definitions="dataScopeList"
-                    :model-value="effectivePermissions.dataScopeItemList"
-                    :readonly="true"
-                    :effective-mode="true"
+        <div v-if="loaded" :key="targetUserId ?? 'empty'">
+          <section :hidden="view !== 'direct'" class="permission-panel direct-permission-panel">
+            <div class="panel-header">
+              <div class="panel-title">个人权限（{{ canEdit ? '可编辑' : '只读' }}）</div>
+              <div class="panel-subtitle">仅修改个人直接授权。撤销个人授权后，员工仍可使用角色已授予的权限。</div>
+            </div>
+            <a-tabs v-model:activeKey="activeTab">
+              <a-tab-pane key="menu" tab="功能权限">
+                <div data-change-field="menuIdList">
+                  <RoleTreeCheckbox
+                    :original="originalDirect.menuIdList"
+                    v-model="draftDirect.menuIdList"
+                    :tree="menuTreeList"
+                    :readonly="!canSave || saving"
                   />
-                </a-tab-pane>
-                <a-tab-pane key="field" tab="字段权限">
+                </div>
+              </a-tab-pane>
+              <a-tab-pane key="scope" tab="数据范围">
+                <div data-change-field="dataScopeItemList">
+                  <ScopeEditor
+                    ref="scopeEditor"
+                    :original="originalDirect.dataScopeItemList"
+                    v-model="draftDirect.dataScopeItemList"
+                    :definitions="dataScopeList"
+                    :readonly="!canSave || saving"
+                  />
+                </div>
+              </a-tab-pane>
+              <a-tab-pane key="field" tab="字段权限">
+                <div data-change-field="fieldPermissions">
                   <FieldSelection
                     :key="targetUserId ?? 'empty'"
+                    v-model="draftDirect.fieldPermissions"
+                    :changed-fields="changedFields"
                     :groups="fieldGroups"
-                    :model-value="effectivePermissions.fieldPermissions"
-                    :readonly="true"
+                    :readonly="!canSave || saving"
                   />
-                </a-tab-pane>
-              </a-tabs>
-            </section>
-          </a-col>
-        </a-row>
+                </div>
+              </a-tab-pane>
+            </a-tabs>
+          </section>
+
+          <section :hidden="view !== 'effective'" class="permission-panel effective-permission-panel">
+            <div class="panel-header">
+              <div class="panel-title">有效权限集合（只读）</div>
+              <div class="panel-subtitle">角色和个人授权合并后的已保存结果。不含本次未保存的变更。</div>
+            </div>
+            <a-tabs v-model:activeKey="activeTab">
+              <a-tab-pane key="menu" tab="功能权限">
+                <RoleTreeCheckbox :tree="menuTreeList" :model-value="effectivePermissions.menuIdList" :readonly="true" />
+              </a-tab-pane>
+              <a-tab-pane key="scope" tab="数据范围">
+                <ScopeEditor
+                  :original="effectivePermissions.dataScopeItemList"
+                  :definitions="dataScopeList"
+                  :model-value="effectivePermissions.dataScopeItemList"
+                  :readonly="true"
+                  :effective-mode="true"
+                />
+              </a-tab-pane>
+              <a-tab-pane key="field" tab="字段权限">
+                <FieldSelection
+                  :key="targetUserId ?? 'empty'"
+                  :groups="fieldGroups"
+                  :model-value="effectivePermissions.fieldPermissions"
+                  :readonly="true"
+                />
+              </a-tab-pane>
+            </a-tabs>
+          </section>
+
+          <section v-if="view === 'review'" class="permission-panel">
+            <PermissionReview :menu="menuTreeList" :fields="fieldGroups" :scopes="dataScopeList" :changes="pendingChanges" />
+          </section>
+        </div>
       </a-spin>
     </div>
 
     <template #footer="{ close }">
       <div class="modal-footer-left">
-        <a-space>
+        <a-space wrap>
           <a-button :disabled="saving" @click="close">取消</a-button>
-          <a-button type="primary" :loading="saving" v-if="canEdit" :disabled="!canSave || !hasChanges" @click="saveChanges"> 保存 </a-button>
+          <a-button type="primary" :loading="saving" v-if="canEdit && view !== 'effective'" :disabled="!canSave || !hasChanges" @click="saveChanges">
+            保存
+          </a-button>
+          <span v-if="hasChanges" class="direct-count"
+            >功能 {{ menuChanges }} · 范围 {{ scopeChanges }} · 字段 {{ changedFields.length }} 项待保存</span
+          >
         </a-space>
       </div>
     </template>
@@ -139,7 +159,8 @@
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
-  import ScopeSelection from '/@/views/system/role/components/role-data-scope/scope-selection.vue';
+  import ScopeEditor from '/@/views/system/role/components/role-data-scope/scope-editor.vue';
+  import PermissionReview from '/@/views/system/role/components/permission-review.vue';
   import FieldSelection from '/@/views/system/role/components/role-field-permission/field-selection.vue';
   import RoleTreeCheckbox from '/@/views/system/role/components/role-tree/role-tree-checkbox.vue';
 
@@ -194,6 +215,9 @@
 
   const panel = ref<{ requestClose(): Promise<boolean> }>();
   const visible = ref(false);
+  const targetLabel = ref('');
+  const scopeEditor = ref<InstanceType<typeof ScopeEditor>>();
+  const view = ref<'direct' | 'effective' | 'review'>('direct');
   const activeTab = ref<'menu' | 'scope' | 'field'>('menu');
   const targetUserId = ref<Id | null>(null);
   const menuTreeList = ref<PermissionMenuNode[]>([]);
@@ -215,6 +239,8 @@
     loaded.value ? buildDirectPermissionChanges(fieldGroups.value, originalDirect.value, draftDirect.value) : []
   );
   const changedFields = computed(() => pendingChanges.value.filter((item) => 'fieldCode' in item));
+  const menuChanges = computed(() => pendingChanges.value.filter((item) => 'menuId' in item).length);
+  const scopeChanges = computed(() => pendingChanges.value.filter((item) => 'dataScopeType' in item).length);
   const hasChanges = computed(() => pendingChanges.value.length > 0);
 
   function resetPermissionState(clearCatalog: boolean) {
@@ -277,11 +303,14 @@
     }
   }
 
-  async function showModal(userId: Id): Promise<void> {
+  async function showModal(userId: Id, label = ''): Promise<void> {
     if (!userStore.hasPermission('system:user:permission:update') || !userId) return;
     if (saving.value) return;
+    const openSession = captureSession(userStore.getToken);
     if (visible.value && hasChanges.value && !(await panel.value?.requestClose())) return;
-    if (!canEdit.value) return;
+    if (!canEdit.value || !isCurrentSession(openSession, userStore.getToken)) return;
+    targetLabel.value = label;
+    view.value = 'direct';
     const switchedTarget = targetUserId.value !== userId;
     targetUserId.value = userId;
     activeTab.value = 'menu';
@@ -292,7 +321,7 @@
   async function reloadDirectPermissions() {
     const id = targetUserId.value;
     if (!id || saving.value) return;
-    if (hasChanges.value) return showModal(id);
+    if (hasChanges.value) return showModal(id, targetLabel.value);
     await loadDirectPermissions(id);
   }
 
@@ -300,6 +329,7 @@
     directRequestSeq += 1;
     visible.value = false;
     targetUserId.value = null;
+    targetLabel.value = '';
     loading.value = false;
     resetPermissionState(true);
   }
@@ -324,6 +354,9 @@
         (item) => item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value && !item.departmentIds.length
       );
       if (missingDept) {
+        activeTab.value = 'scope';
+        view.value = 'direct';
+        scopeEditor.value?.focusScope(dataScopeList.value.find((item) => item.dataScopeType === missingDept.dataScopeType)?.dataScopeTypeName);
         message.warning('请为指定部门范围选择部门');
         return;
       }
@@ -362,6 +395,7 @@
       } else if (failure.code === 30001 || failure.code === 30003) {
         errorReporter.captureError(error);
       } else if (failure.code === 30004 || !failure.code) {
+        conflictBlocked.value = true;
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
         errorReporter.captureError(error);
       } else {
@@ -376,8 +410,8 @@
 </script>
 <style scoped lang="less">
   .direct-permission-body {
-    background: var(--di-muted);
-    padding: 16px;
+    container: role-workspace / inline-size;
+    min-width: 0;
     border-radius: 6px;
   }
   .direct-toolbar {
@@ -388,9 +422,13 @@
     flex-wrap: wrap;
     margin-bottom: 12px;
   }
-  .direct-alert {
-    flex: 1;
-    min-width: 240px;
+  .direct-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .direct-count {
+    color: var(--di-secondary);
   }
   .direct-status-alert {
     margin-bottom: 12px;
@@ -398,14 +436,13 @@
   .permission-panel {
     background: var(--di-surface);
     border-radius: 6px;
-    padding: 16px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    padding: 0;
+
     height: 100%;
   }
   .panel-header {
     margin-bottom: 12px;
     padding-bottom: 8px;
-    border-bottom: 1px solid var(--di-line);
   }
   .panel-title {
     font-size: 15px;

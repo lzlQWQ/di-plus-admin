@@ -117,7 +117,7 @@
 
   const columns = computed(() => [
     { title: '业务单据', dataIndex: 'dataScopeTypeName', width: 166 },
-    { title: props.effectiveMode ? '有效数据范围' : '数据范围', dataIndex: 'viewType', width: 290 },
+    { title: props.effectiveMode ? '有效数据范围' : '数据范围', dataIndex: 'viewType', width: 390 },
     { title: '说明', dataIndex: 'dataScopeTypeDesc', width: 235 },
   ]);
 
@@ -200,8 +200,10 @@
 </script>
 <style scoped lang="less">
   .radio-style {
-    display: block;
-    line-height: 30px;
+    display: inline-flex;
+    align-items: center;
+    margin-block: 4px;
+    line-height: 22px;
   }
   .scope-dept-select {
     margin-top: 8px;

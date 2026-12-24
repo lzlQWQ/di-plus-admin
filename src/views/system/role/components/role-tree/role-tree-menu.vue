@@ -6,24 +6,28 @@
 -->
 <template>
   <li v-for="module in props.tree" :key="module.id">
-    <div class="menu" :style="{ marginLeft: `${props.index * 4}%` }">
+    <div class="menu" :style="{ paddingInlineStart: 12 + Math.min(props.index, 4) * 14 + 'px' }">
       <span v-if="module.menuType === MENU_TYPE_ENUM.CATALOG.value" class="checked-box-label catalog-label">
         {{ module.menuName }}
       </span>
       <a-checkbox
         v-else
         :checked="checkedSet.has(module.id)"
-        :disabled="props.readonly"
+        :disabled="props.readonly || (props.matches && !props.matches.has(module.id))"
         :value="module.id"
         class="checked-box-label"
         @change="toggleNode(module.id)"
       >
         {{ module.menuName }}
+        <small v-if="props.original && checkedSet.has(module.id) !== props.original.has(module.id)">{{
+          checkedSet.has(module.id) ? '新增' : '移除'
+        }}</small>
       </a-checkbox>
       <div v-if="getPointChildren(module).length">
         <RoleTreePoint
           :tree="getPointChildren(module)"
           :model-value="localValue"
+          :original="props.original"
           :readonly="props.readonly"
           @update:model-value="relayUpdate"
         />
@@ -33,7 +37,9 @@
       <RoleTreeMenu
         :tree="getSubMenuChildren(module)"
         :model-value="localValue"
+        :original="props.original"
         :readonly="props.readonly"
+        :matches="props.matches"
         :index="props.index + 1"
         @update:model-value="relayUpdate"
       />
@@ -56,6 +62,8 @@
       modelValue?: Id[];
       readonly?: boolean;
       index?: number;
+      matches?: Set<Id>;
+      original?: Set<Id>;
     }>(),
     {
       tree: () => [],
@@ -94,10 +102,8 @@
   }
 
   function toggleNode(id: Id) {
-    if (props.readonly || !id) return;
-    const next = checkedSet.value.has(id)
-      ? localValue.value.filter((item) => item !== id)
-      : [...localValue.value, id];
+    if (props.readonly || !id || (props.matches && !props.matches.has(id))) return;
+    const next = checkedSet.value.has(id) ? localValue.value.filter((item) => item !== id) : [...localValue.value, id];
     relayUpdate(next);
   }
 </script>
