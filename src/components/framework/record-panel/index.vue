@@ -55,7 +55,9 @@
         >
         <slot name="extra" />
         <a-space v-if="navigation" :size="6">
-          <span v-if="navigation.position && (page || dialogWidth)" class="record-position" title="当前页内位置">{{ navigation.position }}</span>
+          <span v-if="navigation.position && (page || dialogWidth || initialDockWidth)" class="record-position" title="当前页内位置">{{
+            navigation.position
+          }}</span>
           <a-button type="text" aria-label="上一条" title="上一条" :disabled="locked || !navigation.previous" @click="navigation.previous?.()"
             ><UpOutlined
           /></a-button>
@@ -119,6 +121,7 @@
       navigation?: RecordNavigation;
       page?: boolean;
       dialogWidth?: number;
+      initialDockWidth?: number;
       busy?: boolean;
       dirty?: boolean;
       draft?: object;
@@ -140,7 +143,7 @@
   watch(
     () => props.navigation?.position,
     () => {
-      if (props.page || props.dialogWidth) body.value?.scrollTo(0, 0);
+      if (props.page || props.dialogWidth || props.initialDockWidth) body.value?.scrollTo(0, 0);
     }
   );
   const active = ref(true);
@@ -154,7 +157,9 @@
   const centered = computed(() => !!props.dialogWidth && !full.value);
   const resizable = computed(() => !mobile.value && !props.page && !props.dialogWidth);
   const preferred = ref<number>();
-  const width = computed(() => (full.value ? viewport.value : panelWidth(viewport.value, preferred.value)));
+  const width = computed(() =>
+    full.value ? viewport.value : panelWidth(viewport.value, preferred.value ?? Math.max(props.initialDockWidth || 0, panelWidth(viewport.value)))
+  );
   const panelStyle = computed(() => ({
     width: pageHost.value ? '100%' : centered.value ? 'min(' + props.dialogWidth + 'px, 96vw)' : width.value + 'px',
     background: token.value.colorBgContainer,

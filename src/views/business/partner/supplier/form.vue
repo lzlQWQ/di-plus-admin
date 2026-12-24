@@ -1,8 +1,8 @@
 <!--
-  * 往来单位供应商档案新建与五页签详情编辑面板
+  * 往来单位供应商档案新建与多页签详情编辑面板
   *
   * 托管：基本信息（含三图、独立主附件、其他联系人 1-8 槽位、双击开户行/更多选本档账户仅回填 bankName1）、
-  * 收款账户（AccountList）、操作日志（ArchiveLog）、附件列表（Attachments）与付款方式（PayTypes）。
+  * 供应商地址（DeliveryList）、收款账户（AccountList）、操作日志（ArchiveLog）、附件列表（Attachments）与付款方式（PayTypes）。
   * 严禁开放供应商证书、跟单人、备用 4-15/数字/日期及后置暂缓字段。
   *
   * @author lzl
@@ -935,6 +935,14 @@
           </a-form>
         </a-tab-pane>
 
+        <a-tab-pane
+          v-if="original?.id && userStore.hasPermission('partner:supplieraddress:query') && userStore.hasPermission('partner:supplier:query')
+            && userStore.canViewField('partnerSupplierAddress','supplierId') && canView('name')"
+          key="addresses" tab="供应商地址"
+        >
+          <DeliveryList v-if="open" :key="original.id" resource="partnerSupplierAddress" :supplier-id="original.id" :supplier-label="original.name || undefined" />
+        </a-tab-pane>
+
         <a-tab-pane key="accounts" tab="收款账户">
           <AccountList
             ref="accountManageRef"
@@ -1021,6 +1029,7 @@
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import ArchiveLog from '/@/views/business/partner/archive/components/archive-log.vue';
+  import DeliveryList from '/@/components/business/delivery/list.vue';
   import AccountList from '/@/views/business/partner/account/list.vue';
   import { roleApi } from '/@/api/system/role-api';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';

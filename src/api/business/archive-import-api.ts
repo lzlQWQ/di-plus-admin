@@ -2,6 +2,47 @@ import { getDownload, postRequest } from '/@/lib/axios';
 import type { ExcelImportApi, ExcelImportRowDTO, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
 
 export type ArchiveRow = Record<
+  | 'address'
+  | 'addressEn'
+  | 'addressJa'
+  | 'alipayAccount'
+  | 'arrivalDays'
+  | 'bankAccountTwo'
+  | 'bim'
+  | 'countryId'
+  | 'covenantName'
+  | 'creditCode'
+  | 'currencyId'
+  | 'deliveryType'
+  | 'email'
+  | 'enterpriseTaxNumber'
+  | 'exchangeRate'
+  | 'factoryDeliveryAddress'
+  | 'fax'
+  | 'faxNumber'
+  | 'invoiceType'
+  | 'linkAddress'
+  | 'otherAddress'
+  | 'parentId'
+  | 'payType'
+  | 'payee'
+  | 'placeOrigin'
+  | 'postalCode'
+  | 'purchasePeriod'
+  | 'sealFileId'
+  | 'standardMoney'
+  | 'taxRate'
+  | 'tin'
+  | 'voucherSubjectName'
+  | 'accountOwner'
+  | 'covenant'
+  | 'covenantEn'
+  | 'covenantTw'
+  | 'covenantType'
+  | 'creditLimit'
+  | 'defaultFlag'
+  | 'safe'
+  | 'standard'
   | 'shortName'
   | 'linkName'
   | 'linkTel'
@@ -161,6 +202,171 @@ export const archives = {
       { field: 'operations', title: '二次工艺' },
       { field: 'attachments', title: '技术附件' },
       { field: 'factories', title: '指定加工厂' },
+    ],
+  },
+  basicTransport: {
+    title: '运输方式',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/transport/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/transport/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/transport/imports', { rows })),
+    },
+    permission: 'basic:transport',
+    columns: [
+      { field: 'name', title: '运输方式' },
+      { field: 'arrivalDays', title: '到货天数' },
+      { field: 'remark', title: '备注' },
+    ],
+  },
+  basicDeliveryAddress: {
+    title: '送货地址',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/delivery-address/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/delivery-address/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/delivery-address/imports', { rows })),
+    },
+    permission: 'basic:deliveryaddress',
+    columns: [
+      { field: 'code', title: '地址编码' },
+      { field: 'name', title: '地址名称' },
+      { field: 'shortName', title: '简称' },
+      { field: 'address', title: '送货地址' },
+      { field: 'linkName', title: '联系人' },
+      { field: 'linkTel', title: '联系电话' },
+      { field: 'fax', title: '传真' },
+      { field: 'postalCode', title: '邮编' },
+      { field: 'factoryDeliveryAddress', title: '工厂送货地址' },
+      { field: 'nameEn', title: '英文名称' },
+      { field: 'addressEn', title: '英文地址' },
+      { field: 'nameJa', title: '日文名称' },
+      { field: 'addressJa', title: '日文地址' },
+      { field: 'remark', title: '备注' },
+    ],
+  },
+  basicDeliveryCategory: {
+    title: '送货公司分类',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/delivery-category/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/delivery-category/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/delivery-category/imports', { rows })),
+    },
+    permission: 'basic:deliverycategory',
+    columns: [
+      { field: 'code', title: '分类编码' },
+      { field: 'name', title: '分类名称' },
+      { field: 'parentId', title: '上级分类' },
+    ],
+  },
+  basicDeliveryCompany: {
+    title: '送货公司',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/delivery-company/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/delivery-company/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/delivery-company/imports', { rows })),
+    },
+    permission: 'basic:deliverycompany',
+    columns: [
+      { field: 'code', title: '公司编码' },
+      { field: 'name', title: '公司名称' },
+      { field: 'categoryId', title: '公司分类' },
+      { field: 'shortName', title: '简称' },
+      { field: 'linkName', title: '联系人' },
+      { field: 'linkTel', title: '联系电话' },
+      { field: 'address', title: '公司地址' },
+      { field: 'nameEn', title: '英文名称' },
+      { field: 'addressEn', title: '英文地址' },
+      { field: 'bim', title: '商业识别号（BIM）' },
+      { field: 'tin', title: '税号（TIN）' },
+      { field: 'remark', title: '备注' },
+    ],
+  },
+  partnerSupplierAddress: {
+    title: '供应商地址',
+    api: {
+      downloadTemplate: () => getDownload('/admin/partner/supplier-address/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/partner/supplier-address/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/partner/supplier-address/imports', { rows })),
+    },
+    permission: 'partner:supplieraddress',
+    columns: [
+      { field: 'supplierId', title: '供应商' },
+      { field: 'name', title: '地址名称' },
+      { field: 'linkAddress', title: '联系地址' },
+      { field: 'linkName', title: '联系人' },
+      { field: 'linkTel', title: '联系电话' },
+      { field: 'email', title: '邮箱' },
+      { field: 'faxNumber', title: '传真' },
+      { field: 'otherAddress', title: '其他地址' },
+      { field: 'countryId', title: '国家地区' },
+      { field: 'placeOrigin', title: '产地' },
+      { field: 'purchasePeriod', title: '采购周期（天）' },
+      { field: 'deliveryType', title: '交付方式' },
+      { field: 'payType', title: '付款方式' },
+      { field: 'invoiceType', title: '开票类型' },
+      { field: 'taxRate', title: '税率（%）' },
+      { field: 'currencyId', title: '币种' },
+      { field: 'exchangeRate', title: '汇率' },
+      { field: 'standardMoney', title: '本位币' },
+      { field: 'payee', title: '收款人' },
+      { field: 'bankName', title: '开户银行' },
+      { field: 'bankAccount', title: '银行账号' },
+      { field: 'bankAccountTwo', title: '银行账号二' },
+      { field: 'alipayAccount', title: '支付宝账号' },
+      { field: 'creditCode', title: '信用代码' },
+      { field: 'enterpriseTaxNumber', title: '企业税号' },
+      { field: 'voucherSubjectName', title: '凭证科目' },
+      { field: 'covenantName', title: '合同约定' },
+      { field: 'remark', title: '备注' },
+    ],
+  },
+  basicCovenant: {
+    title: '合同条款',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/covenant/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/covenant/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/covenant/imports', { rows })),
+    },
+    permission: 'basic:covenant',
+    columns: [
+      { field: 'name', title: '条款名称' },
+      { field: 'covenantType', title: '适用单据' },
+      { field: 'payType', title: '付款方式' },
+      { field: 'defaultFlag', title: '默认条款' },
+      { field: 'covenant', title: '条款正文' },
+      { field: 'covenantTw', title: '繁体正文' },
+      { field: 'covenantEn', title: '英文正文' },
+    ],
+  },
+  basicBankAccount: {
+    title: '银行账号',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/bank-account/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/bank-account/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/bank-account/imports', { rows })),
+    },
+    permission: 'basic:bankaccount',
+    columns: [
+      { field: 'name', title: '账户简称' },
+      { field: 'bankName', title: '开户银行' },
+      { field: 'bankAccount', title: '银行账号' },
+      { field: 'accountOwner', title: '账户户名' },
+      { field: 'creditLimit', title: '授信额度' },
+      { field: 'voucherSubjectName', title: '凭证科目' },
+      { field: 'remark', title: '备注' },
+    ],
+  },
+  productStandard: {
+    title: '执行标准',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/standard/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/standard/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/standard/imports', { rows })),
+    },
+    permission: 'product:standard',
+    columns: [
+      { field: 'name', title: '标准名称' },
+      { field: 'standard', title: '执行标准' },
+      { field: 'safe', title: '安全类别' },
     ],
   },
   basicCompany: {
