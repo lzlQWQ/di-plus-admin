@@ -158,6 +158,37 @@
                   <a-input v-else :value="original?.defaultCurrencyName || '—'" disabled />
                 </a-form-item>
               </a-col>
+              <a-col v-if="canView('warehouseId') && canUseWarehouse" :xs="24" :md="8">
+                <a-form-item label="默认仓库" name="warehouseId">
+                  <CommonSelect
+                    v-if="!isFieldReadonly('warehouseId')"
+                    v-model:value="draft.warehouseId"
+                    type="supplyWarehouse"
+                    :historical-label="original?.warehouseName ?? undefined"
+                    :disabled="saving || draft.createWarehouse"
+                    allow-clear
+                    placeholder="请选择默认仓库"
+                  />
+                  <a-input v-else :value="original?.warehouseName || '—'" disabled />
+                  <a-checkbox v-if="canCreateWarehouse" v-model:checked="draft.createWarehouse" :disabled="saving" style="margin-top:8px">
+                    保存时创建并审核成品仓，设为默认
+                  </a-checkbox>
+                </a-form-item>
+              </a-col>
+              <a-col v-if="canView('voucherSubjectId') && canUseSubject" :xs="24" :md="8">
+                <a-form-item label="凭证科目" name="voucherSubjectId">
+                  <CommonSelect
+                    v-if="!isFieldReadonly('voucherSubjectId')"
+                    v-model:value="draft.voucherSubjectId"
+                    type="supplySubject"
+                    :historical-label="original?.voucherSubjectName ?? undefined"
+                    :disabled="saving"
+                    allow-clear
+                    placeholder="请选择凭证科目"
+                  />
+                  <a-input v-else :value="original?.voucherSubjectName || '—'" disabled />
+                </a-form-item>
+              </a-col>
 
               <a-col v-if="canView('parentCompanyId')" :xs="24" :md="8">
                 <a-form-item label="总公司" name="parentCompanyId">
@@ -1273,6 +1304,9 @@
     isParentCompany: '是否母公司',
     countryId: '所属国家地区',
     defaultCurrencyId: '默认币种',
+    warehouseId: '默认仓库',
+    createWarehouse: '自动创建成品仓',
+    voucherSubjectId: '凭证科目',
     parentCompanyId: '总公司',
     delayDays: '交期延后（天）',
     salesmanUserId: '业务员',
@@ -1350,6 +1384,9 @@
     'isParentCompany',
     'countryId',
     'defaultCurrencyId',
+    'warehouseId',
+    'createWarehouse',
+    'voucherSubjectId',
     'parentCompanyId',
     'delayDays',
     'salesmanUserId',
@@ -1457,6 +1494,8 @@
     Partial<CustomerArchiveAddDTO>,
     | 'countryId'
     | 'defaultCurrencyId'
+    | 'warehouseId'
+    | 'voucherSubjectId'
     | 'parentCompanyId'
     | 'salesmanUserId'
     | 'teamDepartmentId'
@@ -1480,6 +1519,8 @@
   > & {
     countryId?: Id;
     defaultCurrencyId?: Id;
+    warehouseId?: Id;
+    voucherSubjectId?: Id;
     parentCompanyId?: Id;
     salesmanUserId?: Id;
     teamDepartmentId?: Id;
@@ -1552,13 +1593,19 @@
   const canQueryFactory = computed(() => userStore.hasPermission('partner:factory:query'));
 
   function fieldResource(field: string) {
-    return !original.value && (field === 'countryId' || field === 'defaultCurrencyId') ? 'customerCreate' : RESOURCE_CODE;
+    return !original.value && (field === 'countryId' || field === 'defaultCurrencyId' || field === 'warehouseId' || field === 'voucherSubjectId' || field === 'createWarehouse') ? 'customerCreate' : RESOURCE_CODE;
   }
   const canView = (field: string, resource = fieldResource(field)) => userStore.canViewField(resource, field);
   const canEdit = (field: CustomerEditableField) => userStore.canEditField(fieldResource(field), field);
   const canUseCountry = computed(() => userStore.hasPermission('basic:country:query') && canView('name', 'basicCountry'));
   const canUseCurrency = computed(() =>
     userStore.hasPermission('basic:currency:query') && canView('code', 'basicCurrency') && canView('name', 'basicCurrency')
+  );
+  const canUseWarehouse = computed(() =>
+    userStore.hasPermission('supply:warehouse:query') && canView('number', 'supplyWarehouse') && canView('name', 'supplyWarehouse') && canView('status','supplyWarehouse')
+  );
+  const canUseSubject = computed(() =>
+    userStore.hasPermission('supply:subject:query') && canView('number', 'supplySubject') && canView('name', 'supplySubject') && canView('status','supplySubject')
   );
 
   const isApprovedLocked = computed(() => original.value?.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value);
@@ -1588,6 +1635,12 @@
     if (formReadonly.value) return true;
     return !canEdit(field);
   }
+
+  const canCreateWarehouse = computed(() => !original.value?.warehouseId && !draft.value.warehouseId && canUseWarehouse.value
+    && !isFieldReadonly('warehouseId') && !isFieldReadonly('createWarehouse')
+    && canView('createWarehouse') && canView('createWarehouse','customer') && canView('warehouseId','customer') && canView('name','customer')
+    && ['add','approve','customer'].every(k=>userStore.hasPermission('supply:warehouse:'+k))
+    && ['name','bizDate'].every(k=>canView(k,'supplyWarehouse') && userStore.canEditField('supplyWarehouseCreate',k)));
 
   function showNoEditTip(field: CustomerEditableField): boolean {
     return !formReadonly.value && !canEdit(field);
@@ -1732,6 +1785,9 @@
     if (field === 'salesmanUserId' && !canQueryUsers.value) return false;
     if (field === 'countryId' && !canUseCountry.value) return false;
     if (field === 'defaultCurrencyId' && !canUseCurrency.value) return false;
+    if (field === 'createWarehouse' && !canCreateWarehouse.value) return false;
+    if (field === 'warehouseId' && !canUseWarehouse.value) return false;
+    if (field === 'voucherSubjectId' && !canUseSubject.value) return false;
     if (field === 'brandIds' && !canQueryBrands.value) return false;
     return true;
   }
@@ -1966,6 +2022,7 @@
   }
 
   function normalizeFieldValue(field: CustomerEditableField, raw: unknown): unknown {
+    if (field === 'createWarehouse') return raw===true ? true : null;
     if (DECIMAL_FIELDS.has(field)) return normalizeDecimalText(raw);
     if (INT_FIELDS.has(field)) return normalizeInt(raw);
     if (ARRAY_EDITABLE_FIELDS.includes(field)) return normalizeStringArray(raw);
@@ -2092,6 +2149,8 @@
       isParentCompany: vo.isParentCompany ?? 0,
       countryId: vo.countryId ?? undefined,
       defaultCurrencyId: vo.defaultCurrencyId ?? undefined,
+      warehouseId: vo.warehouseId ?? undefined,
+      voucherSubjectId: vo.voucherSubjectId ?? undefined,
       parentCompanyId: vo.parentCompanyId ?? undefined,
       delayDays: vo.delayDays ?? 0,
       salesmanUserId: vo.salesmanUserId ?? undefined,
