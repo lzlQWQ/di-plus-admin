@@ -160,12 +160,12 @@
               :min="0"
               :max="field === 'actualTaxRate' ? 100 : undefined"
             />
+            <ArchiveText v-else-if="field === 'warehouse'" kind="warehouse" :context="draft" :value="draft.warehouse" :disabled="!write(field)" :maxlength="100" placeholder="仓库名称" @update:value="set(field,$event)" />
             <a-input
               v-else
               :value="draft[field]"
               allow-clear
               :disabled="!write(field)"
-              :placeholder="field === 'warehouse' ? '填写仓库名称' : undefined"
               @update:value="set(field, $event)"
             />
             <div v-if="editable && !write(field)" class="denied">【无修改权限】</div>
@@ -311,6 +311,7 @@
                   >
                 </a-space>
               </template>
+              <template v-else-if="executionKeys.includes(column.dataIndex)">{{ displayDecimal(line[column.dataIndex]) || '—' }}</template>
               <template v-else-if="column.dataIndex === 'remainingQty'">{{ displayDecimal(remainingQty(line)) || '—' }}</template>
               <template v-else-if="column.dataIndex === 'plannedQty'">{{ planText(line) }}</template>
               <template v-else-if="column.dataIndex === 'amount'">{{ displayDecimal(amount(line)) }}</template>
@@ -901,6 +902,7 @@
   );
   const textFields = computed(() => (['terms', 'termsTw', 'termsEn', 'notice'] as const).filter(view));
   const lineGroup = ref('base');
+  const executionKeys=production?['scheduledQty', 'finishedQty', 'outsourcedQty', 'acceptedQty']:['receivedQty', 'transitQty', 'qualifiedQty', 'stockInQty', 'rejectedReturnQty', 'returnedQty'];
   const enabledGroups = computed(() =>
     [
       {
@@ -1006,6 +1008,8 @@
               fields: ['spec', 'weight', 'width', 'lossRate', 'paperWeight', 'tareWeight', 'rollWeight', 'metersPerKg'],
             },
           ]),
+      ...(!requisition && draft.value.id && ['APPROVED','FINANCED','CLOSED'].includes(draft.value.status||'') && executionKeys.some(k=>lineView(k)&&draft.value.lines?.some(r=>Reflect.get(r,k)!=null))
+        ? [{key:'execution',title:production?'排产与外发':'收货与入库',fields:['quantity',...executionKeys]}]:[]),
     ].filter((g) => g.key === 'base' || g.fields.some(lineView))
   );
   const visibleLine = computed(() =>

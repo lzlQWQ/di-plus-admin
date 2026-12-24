@@ -14,6 +14,16 @@ export interface Line {
   requisitionLineId?: Id;
   requisitionNo?: string;
   purchasedQuantity?: string;
+  receivedQty?: string;
+  transitQty?: string;
+  qualifiedQty?: string;
+  stockInQty?: string;
+  rejectedReturnQty?: string;
+  returnedQty?: string;
+  scheduledQty?: string;
+  finishedQty?: string;
+  outsourcedQty?: string;
+  acceptedQty?: string;
   demandShares?: Record<string, string>;
   orderColorCode?: string;
   orderColor?: string;
@@ -375,6 +385,16 @@ export const labels: Record<string, string> = {
   requisitionLineId: '来源申购',
   requisitionNo: '申购单号',
   purchasedQuantity: '已转采购',
+  receivedQty: '已收货',
+  transitQty: '未收在途',
+  qualifiedQty: '合格数量',
+  stockInQty: '已入库',
+  rejectedReturnQty: '不良退货',
+  returnedQty: '入库后退货',
+  scheduledQty: '已排产',
+  finishedQty: '合格报工',
+  outsourcedQty: '已外发',
+  acceptedQty: '验收合格',
   remainingQty: '待转采购',
   orderClass: '订单类别',
   plannedOfflineDate: '最晚下线日期',
