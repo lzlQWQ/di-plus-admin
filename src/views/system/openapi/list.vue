@@ -1,10 +1,15 @@
 <template>
-  <section class="hub">
+  <section class="hub" :class="{ 'docs-hub': tab === 'docs' }">
     <a-tabs v-model:active-key="tab" @change="refresh">
       <a-tab-pane v-if="can('query')" key="apps" tab="应用管理" />
       <a-tab-pane v-if="can('logs')" key="logs" tab="调用日志" />
       <a-tab-pane v-if="can('catalog')" key="docs" tab="接入文档" />
     </a-tabs>
+    <a-radio-group v-if="tab === 'docs' && can('catalog')" class="guide" v-model:value="guide" size="small" aria-label="接入指南">
+      <a-radio-button value="list">接口目录</a-radio-button>
+      <a-radio-button value="auth">认证与防重</a-radio-button>
+      <a-radio-button value="help">授权与异常处理</a-radio-button>
+    </a-radio-group>
     <div v-if="tab === 'apps'" class="work">
       <div class="tools">
         <a-input v-model:value="keyword" placeholder="应用名称 / 应用 ID" allow-clear class="search" />
@@ -93,27 +98,27 @@
         @change="fetchLogs"
       />
     </div>
-    <div v-else-if="tab === 'docs'" class="work">
-      <a-collapse>
-        <a-collapse-panel key="1" header="首次调用 · 认证与防重">
-          <p>
-            外部系统仅通过 HTTPS 访问 /openapi/ 下的业务路径。密钥仅签发时显示一次，放在服务端保管。每次发送新的 X-Request-Id，限 1–64
-            位字母、数字、点、下划线和连字符。
-          </p>
-          <pre>
+    <div v-else-if="tab === 'docs'" class="work manual">
+      <EndpointList v-show="guide === 'list'" fill />
+      <section v-if="guide === 'auth'">
+        <h4>首次调用</h4>
+        <p>
+          外部系统仅通过 HTTPS 访问 /openapi/ 下的业务路径。密钥仅签发时显示一次，放在服务端保管。每次发送新的 X-Request-Id，限 1–64
+          位字母、数字、点、下划线和连字符。
+        </p>
+        <pre>
 X-App-Id: &lt;应用 ID&gt;
 X-App-Key: &lt;应用密钥&gt;
 X-Request-Id: erp-20261224-0001
 X-Act-As: &lt;可选，人员主键&gt;</pre
-          >
-          <p>未授权代办会按应用身份执行。请核对响应头 X-Execution-Mode 和返回的业务 code。超时先凭请求 ID 查日志和实际单据，勿换号盲重试。</p>
-        </a-collapse-panel>
-        <a-collapse-panel key="2" header="授权与异常处理">
-          专用账号需有菜单、操作、字段、数据范围及对应仓库权限。只读级别仅允许 GET。401 检查密钥及状态，403 检查权限，409 请求重复，429
-          等待限流窗口结束。成功和失败的日志分别按应用设置清理。
-        </a-collapse-panel>
-      </a-collapse>
-      <EndpointList />
+        >
+        <p>未授权代办会按应用身份执行。请核对响应头 X-Execution-Mode 和返回的业务 code。超时先凭请求 ID 查日志和实际单据，勿换号盲重试。</p>
+      </section>
+      <section v-if="guide === 'help'">
+        <h4>授权与异常处理</h4>
+        专用账号需有菜单、操作、字段、数据范围及对应仓库权限。只读级别仅允许 GET。401 检查密钥及状态，403 检查权限，409 请求重复，429
+        等待限流窗口结束。成功和失败的日志分别按应用设置清理。
+      </section>
     </div>
     <Form v-if="editing" :row="editing.row" :grant="editing.grant" @close="editing = undefined" @saved="load" />
   </section>
@@ -131,6 +136,7 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op),
     logView = (key: string) => user.canViewField('openCall', key);
+  const guide = ref('list');
   const tab = ref(can('query') ? 'apps' : can('logs') ? 'logs' : 'docs'),
     keyword = ref(''),
     active = ref<number>(),
@@ -248,6 +254,46 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     flex-direction: column;
     gap: 14px;
     min-width: 0;
+  }
+  .docs-hub {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .docs-hub > .guide {
+    align-self: center;
+    margin-bottom: 16px;
+  }
+  .docs-hub > .manual {
+    grid-column: 1/-1;
+  }
+  @media (max-width: 900px) {
+    .docs-hub {
+      display: flex;
+      flex-direction: column;
+    }
+    .docs-hub > .guide {
+      align-self: flex-start;
+      margin-bottom: 10px;
+    }
+  }
+  .docs-hub > .ant-tabs {
+    flex: none;
+  }
+  .manual {
+    flex: 1;
+    min-height: 0;
+    gap: 12px;
+  }
+  .docs-hub > .guide {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .manual > section {
+    line-height: 1.75;
+    overflow-wrap: anywhere;
   }
   .tools {
     display: flex;

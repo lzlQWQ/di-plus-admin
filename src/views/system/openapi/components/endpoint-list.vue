@@ -1,8 +1,11 @@
 <template>
-  <section class="routes">
+  <section class="routes" :class="{ fill }">
     <div class="filters">
       <a-input v-model:value="keyword" allow-clear placeholder="接口名称 / 路径 / 权限码" style="width: min(100%, 320px)" />
-      <a-select v-model:value="verb" allow-clear placeholder="全部方法" :options="methods" style="width: 140px" />
+      <a-radio-group v-model:value="verb" class="methods" aria-label="HTTP 方法">
+        <a-radio-button value="">全部方法</a-radio-button>
+        <a-radio-button v-for="method in methods" :key="method" :value="method">{{ method }}</a-radio-button>
+      </a-radio-group>
       <span>{{ groups.length }} 个模块 · {{ total }} 项接口</span>
       <span v-if="modelValue">已选 {{ modelValue.length }} 项</span>
     </div>
@@ -12,16 +15,32 @@
     <a-spin v-else :spinning="busy">
       <div class="browser">
         <nav aria-label="接口模块">
+          <div v-if="categories.size" class="nav-actions">
+            <strong>业务分类</strong>
+            <button type="button" @click="toggleAll">{{ allOpen ? '全部收起' : '全部展开' }}</button>
+          </div>
           <section v-for="[category, items] in categories" :key="category">
-            <b>{{ category }}</b>
-            <button v-for="item in items" :key="item.name" :aria-pressed="group === item.name" type="button" @click="select(item.name)">
-              <span>{{ item.name.split('·').at(-1) }}</span
-              ><small>{{ item.count }}</small>
+            <button class="category" type="button" :aria-expanded="expanded.has(category)" @click="toggle(category)">
+              <RightOutlined class="caret" /><span>{{ category }}</span
+              ><small>{{ items.length }}</small>
             </button>
+            <div v-if="expanded.has(category)">
+              <button
+                class="module"
+                v-for="item in items"
+                :key="item.name"
+                :aria-pressed="group === item.name"
+                type="button"
+                @click="select(item.name)"
+              >
+                <span>{{ item.name.split('·').at(-1) }}</span
+                ><small>{{ item.count }}</small>
+              </button>
+            </div>
           </section>
         </nav>
-        <main ref="main">
-          <EndpointDetail v-if="current && doc" :endpoint="current" :doc="doc" @back="back" />
+        <main ref="main" :class="{ reading: current && doc }">
+          <EndpointDetail v-if="current && doc" :key="current.key" :endpoint="current" :doc="doc" @back="back" />
           <template v-else-if="!group">
             <a-empty v-if="!busy && !groups.length" description="没有匹配的接口" />
             <div v-else-if="groups.length" class="intro">
@@ -62,6 +81,7 @@
                 <code>{{ row.key.split(' ')[1] }}</code>
                 <small>{{ row.permissions.join(row.any ? ' 或 ' : ' + ') }}</small>
               </button>
+              <CopyIcon :value="endpointAddress(apiBase, origin, row.key.split(' ')[1])" label="复制地址" />
               <a-button type="link" size="small" @click="openDoc(row)">文档</a-button>
             </div>
           </template>
@@ -74,12 +94,17 @@
   import { computed, ref, shallowRef, watch, onBeforeUnmount, onMounted } from 'vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { platform, applyVisible, type Endpoint, type EndpointGroup, type EndpointDoc } from '/@/api/system/open-api';
+  import { RightOutlined } from '@ant-design/icons-vue';
+  import CopyIcon from '/@/components/framework/copy-icon/index.vue';
+  import { endpointAddress } from './doc-code';
   import EndpointDetail from './endpoint-detail.vue';
-  const props = defineProps<{ modelValue?: string[]; disabled?: boolean }>();
+  const apiBase = import.meta.env.VITE_APP_API_URL;
+  const origin = window.location.origin;
+  const props = defineProps<{ fill?: boolean; modelValue?: string[]; disabled?: boolean }>();
   const emit = defineEmits<{ (e: 'update:modelValue', value: string[]): void }>();
-  const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((value) => ({ value, label: value }));
+  const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
   const keyword = ref(''),
-    verb = ref<string>(),
+    verb = ref(''),
     group = ref(''),
     only = ref(false),
     busy = ref(false),
@@ -97,6 +122,15 @@
     }
     return buckets;
   });
+  const expanded = ref(new Set<string>());
+  const allOpen = computed(() => [...categories.value.keys()].every((name) => expanded.value.has(name)));
+  function toggle(name: string) {
+    if (expanded.value.has(name)) expanded.value.delete(name);
+    else expanded.value.add(name);
+  }
+  function toggleAll() {
+    expanded.value = allOpen.value ? new Set() : new Set(categories.value.keys());
+  }
   const total = computed(() => groups.value.reduce((sum, g) => sum + Number(g.count), 0));
   const chosen = computed(() => new Set(props.modelValue));
   const visible = computed(() => rows.value.filter((row) => !only.value || chosen.value.has(row.key)));
@@ -130,6 +164,8 @@
   }
   function select(name: string) {
     back();
+    const category = groups.value.find((g) => g.name === name)?.category;
+    if (category) expanded.value.add(category);
     group.value = name;
     rows.value = [];
     only.value = false;
@@ -153,6 +189,7 @@
       () => platform.catalog(filter()),
       (value) => {
         groups.value = value;
+        expanded.value = keyword.value.trim() || verb.value ? new Set(categories.value.keys()) : new Set();
         if (value.length === 1) void select(value[0].name);
       }
     );
@@ -178,6 +215,31 @@
     container-type: inline-size;
     min-width: 0;
   }
+  .routes.fill {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    > .filters {
+      flex: none;
+    }
+    :deep(.ant-spin-nested-loading) {
+      flex: 1;
+      min-height: 380px;
+    }
+    :deep(.ant-spin-container) {
+      height: 100%;
+    }
+    .browser {
+      height: 100%;
+      grid-template-rows: minmax(0, 1fr);
+    }
+    nav,
+    main {
+      height: 100%;
+      min-height: 0;
+    }
+  }
   .browser {
     display: grid;
     grid-template-columns: minmax(164px, 21%) minmax(0, 1fr);
@@ -196,12 +258,55 @@
     background: var(--di-muted);
     padding: 8px;
   }
-  nav b {
-    display: block;
-    padding: 12px 8px 6px;
-    color: var(--di-secondary);
-    font-size: 12px;
+  .nav-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--di-muted);
+    padding: 4px 7px 8px;
+    position: sticky;
+    top: -8px;
+    z-index: 1;
   }
+  .nav-actions button {
+    width: auto;
+    font-size: 12px;
+    color: var(--di-link);
+    padding: 4px;
+  }
+  .category {
+    font-weight: 600;
+    padding: 10px 8px;
+  }
+  .category span:not(.caret) {
+    flex: 1;
+  }
+  .caret {
+    font-size: 11px;
+    color: var(--di-secondary);
+    transition: transform 0.15s;
+  }
+  .category[aria-expanded='true'] .caret {
+    transform: rotate(90deg);
+  }
+  .module {
+    padding-inline-start: 25px;
+  }
+  .methods {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .methods :deep(.ant-radio-button-wrapper) {
+    padding-inline: 11px;
+  }
+  main.reading {
+    min-height: 410px;
+  }
+  nav:has(+ main.reading) {
+    min-height: 410px;
+  }
+
   button {
     font: inherit;
     cursor: pointer;
@@ -280,8 +385,18 @@
     padding: 12px;
   }
   @container (max-width:600px) {
+    .routes.fill .browser {
+      grid-template-rows: 140px minmax(460px, 1fr);
+      overflow: auto;
+    }
     .browser {
       grid-template-columns: 1fr;
+    }
+    nav:has(+ main.reading) {
+      min-height: 0;
+    }
+    main.reading {
+      min-height: 465px;
     }
     nav {
       height: 145px;
@@ -290,6 +405,7 @@
     .entry {
       gap: 4px;
       padding: 10px 6px;
+      flex-wrap: wrap;
     }
     .entry .ant-tag {
       margin-right: 0;
