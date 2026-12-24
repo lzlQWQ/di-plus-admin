@@ -22,6 +22,8 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   BASIC_BANK_ACCOUNT: { value: 310, desc: '银行账号' },
   PRODUCT_STANDARD: { value: 311, desc: '执行标准' },
   BASIC_COMPANY: { value: 303, desc: '公司档案' },
+  BASIC_WAREHOUSE: { value: 312, desc: '仓库档案' },
+  BASIC_LOCATION: { value: 313, desc: '库位档案' },
   PRODUCT_ITEM: { value: 101, desc: '款号档案' },
   MATERIAL_ITEM: { value: 201, desc: '面辅料档案' },
   TRADE_ORDER: { value: 401, desc: '采购与生产单据' },

@@ -154,7 +154,13 @@ export function useCatalogAccess(resource: CatalogResource) {
       ? { supplierId: 'supplierName', specs: 'specifications', elements: 'composition', imageNotes: 'imageIds', attachmentNotes: 'attachmentIds' }
       : {};
   const auditFields: Partial<Record<Field, Field>> = { createByName: 'createBy', updateByName: 'updateBy', approvedByName: 'approvedBy' };
-  const view = (key: Field) => user.canViewField(resource, auditFields[key] ?? relatedFields[key] ?? key);
+  const view = (key: Field) => {
+    if ((resource === 'materialItem' || resource === 'materialAccessory') && (key === 'locations' || key === 'locationNames')) {
+      return user.canViewField(resource, 'locations') && user.canViewField(resource, 'locationId')
+        && user.hasPermission('basic:warehouse:query') && user.hasPermission('basic:location:query') && user.canViewField('basicLocation', 'name');
+    }
+    return user.canViewField(resource, auditFields[key] ?? relatedFields[key] ?? key);
+  };
   const edit = (key: Field) => user.canEditField(resource, relatedFields[key] ?? key);
   function label(row: CatalogRow) {
     if (resource === 'basicCountry') return (view('name') && row.name) || (view('shortCode') && row.shortCode) || '未授权名称';
@@ -170,6 +176,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       pageNum: number;
       pageSize: number;
       keyword?: string;
+      locationName?: string;
       bankName?: string;
       covenantType?: string;
       standardId?: Id;
@@ -198,6 +205,15 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   });
   // 把查询草稿和最后一次实际检索分开。翻页、刷新和操作后重查不提交正在键入的关键字。
   let applied = { ...query };
+  if (resource === 'materialItem' || resource === 'materialAccessory') {
+    // 撤权后不再沿用不可见的条件导出或翻页。
+    watch(() => view('locationNames'), (visible) => {
+      if (!visible) {
+        delete query.locationName;
+        delete applied.locationName;
+      }
+    }, { flush: 'sync' });
+  }
   const loading = ref(false);
   const failed = ref(false);
   const rows = shallowRef<CatalogRow[]>([]);
@@ -220,6 +236,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     const visible = all.filter(({ dataIndex }) => view(dataIndex)).map((column) => {
       if (['basicDeliveryCategory','basicDeliveryCompany','partnerSupplierAddress'].includes(resource) && ['supplierName','categoryName','countryName','parentName'].includes(column.dataIndex)) return {...column,headerQuery:false};
       if (column.dataIndex === 'defaultFlag' || column.dataIndex === 'standardName' || column.dataIndex === 'currencyName' || column.dataIndex === 'settleCurrencyName') return { ...column, headerQuery: false };
+      if (column.dataIndex === 'locationNames') return { ...column, headerQuery: false };
       if (column.dataIndex === 'supplierName' && !canReference('supplier')) return { ...column, headerQuery: false };
       if (column.dataIndex in catalogOptions) {
         return { ...column, customRender: ({ text }: { text: unknown }) => optionLabel(column.dataIndex, text) };
@@ -351,6 +368,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     Object.assign(query, {
       pageNum: 1,
       keyword: undefined,
+      ...(resource === 'materialItem' || resource === 'materialAccessory' ? { locationName: undefined } : {}),
       bankName: undefined,
       covenantType: undefined,
       periodStart: undefined,
@@ -496,6 +514,15 @@ export function changes(fields: FieldSpec[], draft: Values, original: Values, wr
 
 // 整组提交时仅携带基础列和允许写入的扩展列。原档匹配用的规格行 ID 不可用于复制新增。
 export function writableMaterialRows(input: Values, existing: boolean, editable: (key: string) => boolean) {
+  if (input.locations) {
+    if (!editable('locations')) delete input.locations;
+    else input.locations = input.locations.map(({ id, specName, colorCode, locationId }) => ({
+      ...(existing && id ? { id } : {}),
+      ...(editable('locationSpecName') ? { specName } : {}),
+      ...(editable('locationColorCode') ? { colorCode } : {}),
+      ...(editable('locationId') ? { locationId } : {}),
+    }));
+  }
   if (input.specs) {
     input.specs = input.specs.map(({ id, name, code, remark, ...extra }) => ({
       ...(existing && id ? { id } : {}),
@@ -597,6 +624,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   }
   function canChange(field: FieldSpec) {
     if (!can('query') || !can(original.value.id ? 'update' : 'add') || !(original.value.id ? edit(field.key) : createField(field.key))) return false;
+    if (field.key === 'locations') return view('locations') && ['locationSpecName', 'locationColorCode', 'locationId'].some((key) => user.canEditField(resource, key));
     if (delivery) {
       if (!view(field.key)) return false;
       if (field.key === 'categoryId' || field.key === 'parentId') return user.hasPermission('basic:deliverycategory:query') && user.canViewField('basicDeliveryCategory','name');
@@ -672,6 +700,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         }
       } else {
         for (const field of fields) {
+          if (field.key === 'locations') continue;
           if ((field.key !== 'code' || resource === 'basicCurrency') && canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
         }
         if (resource === 'materialItem' || resource === 'materialAccessory') {
@@ -708,7 +737,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         return;
       const body = changes(fields, draft.value, original.value, canChange);
       if (resource === 'materialItem' || resource === 'materialAccessory') {
-        writableMaterialRows(body, !!id, (key) => user.canViewField(resource, key) && user.canEditField(resource, key));
+        writableMaterialRows(body, !!id, (key) => {
+          if (key === 'locationSpecName' && !view('specifications')) return false;
+          if (key === 'locationColorCode' && !view('colors')) return false;
+          return user.canViewField(resource, key) && user.canEditField(resource, key);
+        });
       }
       let savedId = id;
       if (id && version !== undefined) {

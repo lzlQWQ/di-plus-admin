@@ -56,7 +56,12 @@
                 </a-tab-pane>
                 <a-tab-pane key="scope" tab="数据范围">
                   <div data-change-field="dataScopeItemList">
-                    <ScopeSelection v-model="draftDirect.dataScopeItemList" :definitions="dataScopeList" :readonly="!canSave || saving" />
+                    <ScopeSelection
+                      v-model="draftDirect.dataScopeItemList"
+                      :definitions="dataScopeList"
+                      :warehouses="warehouseGrants"
+                      :readonly="!canSave || saving"
+                    />
                   </div>
                 </a-tab-pane>
                 <a-tab-pane key="field" tab="字段权限">
@@ -87,6 +92,7 @@
                 <a-tab-pane key="scope" tab="数据范围">
                   <ScopeSelection
                     :definitions="dataScopeList"
+                    :warehouses="warehouseGrants"
                     :model-value="effectivePermissions.dataScopeItemList"
                     :readonly="true"
                     :effective-mode="true"
@@ -120,13 +126,15 @@
 <script setup lang="ts">
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { message } from 'ant-design-vue';
-  import { computed, ref } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { permissionApi } from '/@/api/system/permission-api';
   import {
     buildDirectPermissionChanges,
     normalizeFieldPermissions,
     normalizeIdList,
     normalizeScopeList,
+    loadWarehouseGrants,
+    type WarehouseGrant,
     type DataScopeDefinitionVO,
     type FieldPermissionCatalogGroup,
     type PermissionGrantSet,
@@ -156,10 +164,7 @@
   function cloneDirectGrantSet(source?: PermissionGrantSet | null): PermissionGrantSet {
     return {
       menuIdList: normalizeIdList(source?.menuIdList),
-      dataScopeItemList: normalizeScopeList(source?.dataScopeItemList).map((item) => ({
-        ...item,
-        departmentIds: [...item.departmentIds],
-      })),
+      dataScopeItemList: normalizeScopeList(source?.dataScopeItemList),
       fieldPermissions: normalizeFieldPermissions(source?.fieldPermissions).map((item) => ({ ...item })),
     };
   }
@@ -169,16 +174,9 @@
     const scopeSeen = new Set<string>();
     const scopes = (source?.dataScopeItemList || [])
       .filter((item) => item.viewType !== undefined && item.viewType !== null)
-      .map((item) => {
-        const isCustom = item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value;
-        return {
-          dataScopeType: item.dataScopeType,
-          viewType: item.viewType,
-          departmentIds: isCustom ? normalizeIdList(item.departmentIds) : [],
-        };
-      })
+      .map((item) => normalizeScopeList([item])[0])
       .filter((item) => {
-        const key = `${item.dataScopeType}:${item.viewType}:${item.departmentIds.join(',')}`;
+        const key = `${item.dataScopeType}:${item.viewType}:${item.departmentIds.join(',')}:${item.warehouseIds?.join(',')}`;
         if (scopeSeen.has(key)) return false;
         scopeSeen.add(key);
         return true;
@@ -197,6 +195,7 @@
   const activeTab = ref<'menu' | 'scope' | 'field'>('menu');
   const targetUserId = ref<Id | null>(null);
   const menuTreeList = ref<PermissionMenuNode[]>([]);
+  const warehouseGrants = ref(new Map<number, WarehouseGrant>());
   const dataScopeList = ref<DataScopeDefinitionVO[]>([]);
   const fieldGroups = ref<FieldPermissionCatalogGroup[]>([]);
   const originalDirect = ref<PermissionGrantSet>(createEmptyGrantSet());
@@ -217,7 +216,12 @@
   const changedFields = computed(() => pendingChanges.value.filter((item) => 'fieldCode' in item));
   const hasChanges = computed(() => pendingChanges.value.length > 0);
 
+  watch([canEdit, () => userStore.getToken], () => {
+    if (visible.value) closeModal();
+  });
+
   function resetPermissionState(clearCatalog: boolean) {
+    warehouseGrants.value.clear();
     originalDirect.value = createEmptyGrantSet();
     draftDirect.value = createEmptyGrantSet();
     effectivePermissions.value = createEmptyGrantSet();
@@ -262,6 +266,10 @@
       if (requestId !== directRequestSeq || !visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
         return;
       }
+      const grants = await loadWarehouseGrants(res.data.dataScopeList, res.data.directPermissions.dataScopeItemList, { userId }, false);
+      if (requestId !== directRequestSeq || !visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken))
+        return;
+      warehouseGrants.value = grants;
       applyQueryResult(res.data);
     } catch (error) {
       if (requestId !== directRequestSeq || !visible.value || targetUserId.value !== userId || !isCurrentSession(snapshot, userStore.getToken)) {
@@ -320,6 +328,15 @@
     const snapshot = captureSession(userStore.getToken);
     saving.value = true;
     try {
+      if (
+        draftDirect.value.dataScopeItemList.some(
+          (item) => item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_WAREHOUSES.value && !item.warehouseIds?.length
+        )
+      ) {
+        activeTab.value = 'scope';
+        message.warning('请为指定仓库范围选择仓库');
+        return;
+      }
       const missingDept = draftDirect.value.dataScopeItemList.find(
         (item) => item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value && !item.departmentIds.length
       );
@@ -352,7 +369,7 @@
         await loadDirectPermissions(userId, false);
       } else if (failure.code === 30039) {
         reportSessionCleanupIncomplete(failure.failedUserIds, {
-          summary: '个人授权已保存，但部分账号权限缓存刷新未完成',
+          summary: '个人授权已保存，但部分账号会话清理未完成',
           mode: 'saved',
         });
         closeModal();

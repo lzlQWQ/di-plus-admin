@@ -144,6 +144,32 @@
                 </a-form-item>
               </a-col>
 
+              <a-col v-if="canReadWarehouse" :xs="24" :md="8">
+                <a-form-item label="默认仓库" name="warehouseId">
+                  <a-select
+                    v-model:value="draft.warehouseId"
+                    allow-clear
+                    show-search
+                    option-filter-prop="label"
+                    placeholder="选择默认仓库"
+                    :options="warehouseOptions"
+                    :loading="loadingWarehouses"
+                    :disabled="!isWritableField('warehouseId') || saving"
+                    @dropdown-visible-change="loadWarehouses"
+                  />
+                  <p v-if="showNoEditTip('warehouseId')" class="field-readonly-tip">【无修改权限】</p>
+                </a-form-item>
+              </a-col>
+
+              <a-col v-if="canView('createWarehouse')" :xs="24" :md="8">
+                <a-form-item label="自动建仓" name="createWarehouse">
+                  <a-checkbox v-model:checked="draft.createWarehouse" :disabled="!isWritableField('createWarehouse') || saving">
+                    本次保存时自动创建成品仓
+                  </a-checkbox>
+                  <p v-if="!formReadonly && !isWritableField('createWarehouse')" class="field-readonly-tip">【无修改权限】</p>
+                </a-form-item>
+              </a-col>
+
               <a-col v-if="canView('customerGrade')" :xs="24" :md="8">
                 <a-form-item label="客户等级" name="customerGrade">
                   <DictSelect
@@ -1201,6 +1227,8 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import DataChangeLog from '/@/components/support/data-change-log/index.vue';
+  import { warehouseApi } from '/@/api/business/basic/warehouse/warehouse-api';
+  import type { WarehouseVO } from '/@/api/business/basic/warehouse/warehouse-model';
   import { customerApi } from '/@/api/business/customer/customer-api';
   import {
     isExternalCustomer,
@@ -1242,6 +1270,8 @@
     sortOrder: '序号',
     isParentCompany: '是否母公司',
     parentCompanyId: '总公司',
+    warehouseId: '默认仓库',
+    createWarehouse: '自动创建成品仓',
     delayDays: '交期延后（天）',
     salesmanUserId: '业务员',
     teamDepartmentId: '所属业务团队',
@@ -1317,6 +1347,8 @@
     'sortOrder',
     'isParentCompany',
     'parentCompanyId',
+    'warehouseId',
+    'createWarehouse',
     'delayDays',
     'salesmanUserId',
     'teamDepartmentId',
@@ -1680,12 +1712,60 @@
     ].some((field) => canView(field)) || canViewFactoryRef.value
   );
 
+  const canReadWarehouse = computed(
+    () =>
+      canView('warehouseId') &&
+      userStore.hasPermission('basic:warehouse:query') &&
+      (canView('name', 'basicWarehouse') || canView('code', 'basicWarehouse'))
+  );
+  const warehouses = shallowRef<WarehouseVO[]>([]);
+  const loadingWarehouses = ref(false);
+
+  function warehouseLabel(code?: string, name?: string) {
+    return [canView('code', 'basicWarehouse') && code, canView('name', 'basicWarehouse') && name].filter(Boolean).join(' ');
+  }
+
+  const warehouseOptions = computed(() => {
+    const options = warehouses.value.map((row) => ({ value: row.id, label: warehouseLabel(row.code, row.name), disabled: false }));
+    const saved = original.value;
+    // 停用或已不适合新选的旧仓只作回显；清空不改变仓库侧的客户关联。
+    if (saved?.warehouseId && !options.some((option) => option.value === saved.warehouseId)) {
+      const label = warehouseLabel(saved.warehouseCode, saved.warehouseName);
+      const inactive = canView('enabled', 'basicWarehouse') && saved.warehouseEnabled === false;
+      options.unshift({ value: saved.warehouseId, label: inactive ? label + '（停用）' : label, disabled: true });
+    }
+    return options;
+  });
+
+  async function loadWarehouses(visible: boolean) {
+    if (!visible || loadingWarehouses.value || !isWritableField('warehouseId')) return;
+    const seq = openSeq;
+    const session = captureSession();
+    loadingWarehouses.value = true;
+    try {
+      const res = await warehouseApi.queryTree({ purpose: 'customer' });
+      if (mounted && seq === openSeq && isCurrentSession(session)) warehouses.value = res.data;
+    } catch (error) {
+      if (mounted && seq === openSeq && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (mounted && seq === openSeq) loadingWarehouses.value = false;
+    }
+  }
+
   function isWritableField(field: CustomerEditableField): boolean {
     if (formReadonly.value || !canEdit(field)) return false;
     if (field === 'code' && (isAutoCodeLocked.value || isFactoryGenLocked.value)) return false;
     if (field === 'name' && isFactoryGenLocked.value) return false;
     if (field === 'salesmanUserId' && !canQueryUsers.value) return false;
     if (field === 'brandIds' && !canQueryBrands.value) return false;
+    if (field === 'warehouseId') return canReadWarehouse.value;
+    if (field === 'createWarehouse') {
+      return (
+        canView('name') &&
+        userStore.hasPermission('basic:warehouse:add') &&
+        ['name', 'parentId', 'customerId'].every((key) => userStore.canEditField('basicWarehouse', key))
+      );
+    }
     return true;
   }
 
@@ -1919,6 +1999,7 @@
   }
 
   function normalizeFieldValue(field: CustomerEditableField, raw: unknown): unknown {
+    if (field === 'createWarehouse') return raw === true ? true : null;
     if (DECIMAL_FIELDS.has(field)) return normalizeDecimalText(raw);
     if (INT_FIELDS.has(field)) return normalizeInt(raw);
     if (ARRAY_EDITABLE_FIELDS.includes(field)) return normalizeStringArray(raw);
@@ -2011,6 +2092,7 @@
 
   function buildCreateDefaults(): CustomerFormDraft {
     const next: CustomerFormDraft = {};
+    if (canView('createWarehouse')) next.createWarehouse = false;
     // 仅对有查看权且可修改的字段设置默认值，不可查看字段不设默认值
     if (canView('isParentCompany') && canEdit('isParentCompany')) next.isParentCompany = 0;
     if (canView('delayDays') && canEdit('delayDays')) next.delayDays = 0;
@@ -2044,6 +2126,8 @@
       sortOrder: vo.sortOrder ?? null,
       isParentCompany: vo.isParentCompany ?? 0,
       parentCompanyId: vo.parentCompanyId ?? undefined,
+      warehouseId: vo.warehouseId ?? undefined,
+      createWarehouse: false,
       delayDays: vo.delayDays ?? 0,
       salesmanUserId: vo.salesmanUserId ?? undefined,
       teamDepartmentId: vo.teamDepartmentId ?? undefined,
@@ -2119,6 +2203,8 @@
       return;
     }
     openSeq += 1;
+    warehouses.value = [];
+    loadingWarehouses.value = false;
     salesmanDeptSeq += 1;
     logRequestSeq += 1;
     logPanelOpen.value = false;
@@ -2142,6 +2228,8 @@
   /** 打开已有客户详情面板，切换客户时递增请求序号丢弃迟到详情/部门/日志响应 */
   async function showDetail(id: Id) {
     const seq = ++openSeq;
+    warehouses.value = [];
+    loadingWarehouses.value = false;
     salesmanDeptSeq += 1;
     logRequestSeq += 1;
     const session = captureSession();
@@ -2172,9 +2260,11 @@
     if (saving.value || uploading.value || formReadonly.value || loadFailed.value) return false;
     // 防连点：在表单异步校验前立即置位 saving，并在 finally 无条件复位
     saving.value = true;
+    const seq = openSeq;
     const session = captureSession();
     try {
       await formRef.value?.validate();
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
 
       if (draft.value.imageFileId1 && draft.value.imageFileId2 && draft.value.imageFileId1 === draft.value.imageFileId2) {
         message.warning('图片 1 与图片 2 不能绑定同一文件');
@@ -2184,7 +2274,7 @@
       if (!original.value) {
         const payload = buildCreatePayload();
         await customerApi.create(payload);
-        if (!mounted || !isCurrentSession(session)) return false;
+        if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
         message.success('客户档案已创建');
         emit('reloadList');
         close();
@@ -2197,13 +2287,13 @@
         return true;
       }
       await customerApi.update(payload);
-      if (!mounted || !isCurrentSession(session)) return false;
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
       message.success('客户档案已保存');
       emit('reloadList');
       close();
       return true;
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       if (error && typeof error === 'object' && 'errorFields' in error) {
         return false;
       }
@@ -2258,6 +2348,8 @@
 
   function close() {
     openSeq += 1;
+    warehouses.value = [];
+    loadingWarehouses.value = false;
     salesmanDeptSeq += 1;
     logRequestSeq += 1;
     logPanelOpen.value = false;
@@ -2279,6 +2371,8 @@
   onBeforeUnmount(() => {
     mounted = false;
     openSeq += 1;
+    warehouses.value = [];
+    loadingWarehouses.value = false;
     salesmanDeptSeq += 1;
     logRequestSeq += 1;
   });

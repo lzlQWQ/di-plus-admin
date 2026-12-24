@@ -9,6 +9,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     testTransformMode: {
+      // Vitest 匹配绝对路径，显式指定项目根才能覆盖 .codex 等隐藏目录下的工作树。
       web: [
         '**/enum-tag.test.ts',
         '**/options.test.ts',
@@ -19,7 +20,8 @@ export default defineConfig({
         '**/table-operator.test.ts',
         '**/user-department-modal.test.ts',
         '**/config.test.ts',
-      ],
+        '**/warehouse.test.ts',
+      ].map((pattern) => fileURLToPath(new URL('./', import.meta.url)).replaceAll('\\', '/') + pattern),
     },
     include: ['src/**/*.{test,spec}.ts'],
     clearMocks: true,

@@ -28,6 +28,9 @@ import RoleTreePoint from '/@/views/system/role/components/role-tree/role-tree-p
 import UserPage from '../../index.vue';
 import DirectPermissionModal from '../direct-permission-modal/index.vue';
 
+const warehouseMocks = vi.hoisted(() => ({ queryTree: vi.fn() }));
+vi.mock('/@/api/business/basic/warehouse/warehouse-api', () => ({ warehouseApi: warehouseMocks }));
+
 const permApiMocks = vi.hoisted(() => ({
   queryRoleFields: vi.fn(),
   updateRoleFields: vi.fn(),
@@ -244,6 +247,7 @@ function mountModal() {
     'a-tabs',
     'a-tab-pane',
     'a-checkbox',
+    'a-select',
     'a-radio-group',
     'a-radio',
     'a-tag',
@@ -569,5 +573,73 @@ describe('用户管理父页与个人授权弹窗', () => {
     const disabledSaveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
     expect(disabledSaveBtn.props.disabled).toBe(true);
     expect(errorReporter.captureError).toHaveBeenCalled();
+  });
+});
+
+describe('个人仓库授权', () => {
+  function warehouseVo(id: Id) {
+    const data = buildDirectVo(id);
+    data.dataScopeList = [{
+      dataScopeType: 301, dataScopeTypeName: '仓库查询',
+      viewTypeList: [{ viewType: 4, viewTypeName: '指定仓库' }, { viewType: 10, viewTypeName: '全部' }],
+    }];
+    data.directPermissions.dataScopeItemList = [{ dataScopeType: 301, viewType: 4, warehouseIds: ['11', '12'], departmentIds: [] }];
+    data.effectivePermissions.dataScopeItemList = [{ dataScopeType: 301, viewType: 10, warehouseIds: [], departmentIds: [] }];
+    return data;
+  }
+
+  it('合并预览与直接授权分离，重排无变化，只改仓库 ID 提交对应差异', async () => {
+    const data = warehouseVo('u-1');
+    permApiMocks.queryDirect.mockResolvedValue({ data });
+    permApiMocks.updateDirect.mockResolvedValue({ data });
+    warehouseMocks.queryTree.mockResolvedValue({ data: [{ id: '11', name: '总仓' }, { id: '12', name: '子仓' }] });
+    const view = mountModal();
+    await view.modalRef.value!.showModal('u-1');
+    await settle();
+    expect(warehouseMocks.queryTree).toHaveBeenCalledWith({ userId: 'u-1', purpose: 'grantRead' });
+    expect(content(view.effectivePanel())).toContain('全部');
+    const select = all(view.directPanel()).find((item) => item.type === 'a-select')!;
+    select.props['onUpdate:value'](['12', '11', '11']);
+    await settle();
+    await view.modalRef.value!.saveChanges();
+    expect(permApiMocks.updateDirect).not.toHaveBeenCalled();
+    select.props['onUpdate:value'](['12']);
+    await settle();
+    await view.modalRef.value!.saveChanges();
+    expect(permApiMocks.updateDirect).toHaveBeenCalledWith({
+      userId: 'u-1',
+      changes: [{
+        dataScopeType: 301,
+        before: { viewType: 4, departmentIds: [], warehouseIds: ['11', '12'] },
+        after: { viewType: 4, departmentIds: [], warehouseIds: ['12'] },
+      }],
+    });
+  });
+
+  it('切人后旧候选迟到不能覆盖新对象，切全部后撤销只提交 null', async () => {
+    permApiMocks.queryDirect.mockImplementation(async (id: Id) => ({ data: warehouseVo(id) }));
+    permApiMocks.updateDirect.mockResolvedValue({ data: warehouseVo('u-2') });
+    let finish!: (result: unknown) => void;
+    warehouseMocks.queryTree.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue({ data: [{ id: '12', name: '新仓' }] });
+    const view = mountModal();
+    const first = view.modalRef.value!.showModal('u-1');
+    await settle();
+    await view.modalRef.value!.showModal('u-2');
+    finish({ data: [{ id: '11', name: '旧仓' }] });
+    await first;
+    await settle();
+    expect(all(view.directPanel()).find((item) => item.type === 'a-select')!.props.value).toEqual(['12']);
+    const radio = all(view.directPanel()).find((item) => item.type === 'a-radio-group')!;
+    radio.props['onUpdate:value'](10);
+    await settle();
+    expect(all(view.directPanel()).some((item) => item.type === 'a-select')).toBe(false);
+    radio.props['onUpdate:value'](undefined);
+    await settle();
+    await view.modalRef.value!.saveChanges();
+    expect(permApiMocks.updateDirect).toHaveBeenCalledWith({
+      userId: 'u-2',
+      changes: [{ dataScopeType: 301, before: { viewType: 4, departmentIds: [], warehouseIds: ['11', '12'] }, after: null }],
+    });
   });
 });

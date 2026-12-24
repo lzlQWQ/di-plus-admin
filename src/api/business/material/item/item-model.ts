@@ -68,7 +68,23 @@ export interface MaterialTarget {
   code?: string;
   name?: string;
 }
+export interface MaterialLocation {
+  id?: Id;
+  specName?: string;
+  colorCode?: string;
+  locationId?: Id;
+}
+
+export interface MaterialLocationView extends MaterialLocation {
+  locationName?: string;
+  warehouseId?: Id;
+  warehouseName?: string;
+  enabled?: boolean;
+}
+
 export interface MaterialItemVO {
+  locations?: MaterialLocationView[];
+  locationNames?: string;
   specs?: MaterialSpec[];
   units?: ExtraUnit[];
   seasons?: MaterialSeason[];
@@ -116,7 +132,7 @@ export interface MaterialItemVO {
   updateTime?: string | null;
 }
 
-export type MaterialItemInput = Pick<
+export type MaterialItemInput = { locations?: MaterialLocation[] } & Pick<
   MaterialItemVO,
   | 'code'
   | 'imageIds'
@@ -154,6 +170,7 @@ export type MaterialItemInput = Pick<
 >;
 
 export interface MaterialItemQueryDTO {
+  locationName?: string;
   keyword?: string;
   disabledFlag?: boolean;
   categoryId?: Id;

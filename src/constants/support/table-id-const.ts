@@ -50,6 +50,8 @@ export const TABLE_ID_CONST = {
     BASIC_COVENANT: 30027, // 合同条款
     BASIC_BANK_ACCOUNT: 30028, // 银行账号
     PRODUCT_STANDARD: 30029, // 执行标准
+    BASIC_WAREHOUSE: 30033, // 仓库档案
+    BASIC_LOCATION: 30034, // 库位档案
     BASIC_COMPANY: 30020, // 公司档案
     PRODUCT_BRAND: 30003, // 品牌档案
     PRODUCT_COLOR_CATEGORY: 30004, // 颜色分类

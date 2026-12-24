@@ -354,6 +354,7 @@
     permResource?: string;
     extraCheck?: () => boolean;
     showFlag?: boolean;
+    headerQuery?: 'resize';
   }
 
   const RESOURCE_CODE = 'customer';
@@ -454,6 +455,24 @@
     { title: '财审时间', dataIndex: 'financeTime', width: 165, permField: 'financeTime' },
     { title: '是否母公司', dataIndex: 'isParentCompany', width: 105, permField: 'isParentCompany' },
     { title: '总公司', dataIndex: 'parentCompanyName', width: 170, ellipsis: true, permField: 'parentCompanyId' },
+    {
+      title: '仓库编码',
+      dataIndex: 'warehouseCode',
+      width: 145,
+      ellipsis: true,
+      permField: 'warehouseId',
+      headerQuery: 'resize',
+      extraCheck: () => userStore.hasPermission('basic:warehouse:query') && canView('code', 'basicWarehouse'),
+    },
+    {
+      title: '仓库名称',
+      dataIndex: 'warehouseName',
+      width: 170,
+      ellipsis: true,
+      permField: 'warehouseId',
+      headerQuery: 'resize',
+      extraCheck: () => userStore.hasPermission('basic:warehouse:query') && canView('name', 'basicWarehouse'),
+    },
     {
       title: '业务员',
       dataIndex: 'salesmanName',
