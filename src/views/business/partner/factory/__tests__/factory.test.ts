@@ -37,6 +37,7 @@ const {
   changeStatusMock,
   changeExtensionMock,
   moveTypesMock,
+  genCustomerMock,
   queryLinesMock,
   createLinesMock,
   updateLinesMock,
@@ -83,6 +84,7 @@ const {
     changeStatusMock: vi.fn(),
     changeExtensionMock: vi.fn(),
     moveTypesMock: vi.fn(),
+    genCustomerMock: vi.fn(),
     queryLinesMock: vi.fn(),
     createLinesMock: vi.fn(),
     updateLinesMock: vi.fn(),
@@ -191,6 +193,7 @@ vi.mock('../../../../../api/business/partner/factory/factory-api', () => ({
     changeStatus: changeStatusMock,
     changeExtension: changeExtensionMock,
     moveTypes: moveTypesMock,
+    genCustomer: genCustomerMock,
     queryLines: queryLinesMock,
     createLines: createLinesMock,
     updateLines: updateLinesMock,
@@ -491,6 +494,7 @@ function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) 
     'a-tree-select',
     'a-radio-group',
     'a-radio-button',
+    'a-switch',
     'a-space',
     'a-button',
     'a-alert',
@@ -582,6 +586,7 @@ interface FactoryListExposed {
   handleReset: () => Promise<void>;
   handlePageChange: (page: number, pageSize: number) => Promise<void>;
   handleCreate: () => Promise<void>;
+  handleGenCustomer: () => void;
   handleSwitchLeftPanel: (nextMode?: 'type' | 'category') => Promise<void>;
   handleExportCurrentPage: () => Promise<void>;
   leftPanelMode: 'type' | 'category';
@@ -615,8 +620,10 @@ function grantAllFactoryPermissions() {
     'partner:factory:disable',
     'partner:factory:extension',
     'partner:factory:move',
+    'partner:factory:genCustomer',
     'partner:factory:import',
     'partner:factory:export',
+    'customer:archive:query',
     'partner:factory:lineQuery',
     'partner:factory:lineCreate',
     'partner:factory:lineUpdate',
@@ -660,6 +667,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     createLinesMock.mockResolvedValue(ok(undefined));
     deleteLinesMock.mockResolvedValue(ok(undefined));
     updateMock.mockResolvedValue(ok(undefined));
+    genCustomerMock.mockResolvedValue(ok(undefined));
     exportCurrentPageMock.mockResolvedValue(undefined);
   });
 
@@ -1128,5 +1136,126 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     await settle();
     expect(findNodes(roLinesRoot, (n) => n.props.class === 'required-col-mark')).toHaveLength(0);
     roLinesApp.unmount();
+  });
+
+  it('B02 列表页：生成客户按钮与客户码名列受操作权与字段权限双重裁剪，批量调用 genCustomer', async () => {
+    // 1. 具备完整权限时展示「生成客户」按钮及客户编码/名称列
+    const mountedRoot = node('root');
+    const mounted = createTestApp(FactoryList);
+    const listInst = mounted.mount(mountedRoot) as unknown as FactoryListExposed;
+    await settle();
+
+    const genBtn = findNodes(mountedRoot, (item) => item.type === 'a-button').find((item) =>
+      content(item).includes('生成客户')
+    );
+    expect(genBtn).toBeDefined();
+
+    const tableOp = findNode(mountedRoot, (item) => item.type === 'table-operator');
+    const colKeys = ((tableOp?.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+    expect(colKeys).toContain('isGenCustomer');
+    expect(colKeys).toContain('customerCode');
+    expect(colKeys).toContain('customerName');
+
+    // 勾选当前页行并点击批量生成客户，弹窗确认后携带两级版本号调用 genCustomer
+    modalConfirmMock.mockImplementationOnce((opts: { onOk?: () => Promise<void> }) => opts.onOk?.());
+    const tableNode = findNode(mountedRoot, (item) => item.type === 'record-table');
+    const rowSelection = tableNode?.props.rowSelection as { onChange?: (keys: string[]) => void } | undefined;
+    rowSelection?.onChange?.([SAMPLE_FACTORY.id]);
+    await settle();
+
+    listInst.handleGenCustomer();
+    await settle();
+    expect(genCustomerMock).toHaveBeenCalledTimes(1);
+    expect(genCustomerMock).toHaveBeenCalledWith({
+      targets: [
+        {
+          id: SAMPLE_FACTORY.id,
+          version: SAMPLE_FACTORY.version,
+          extensionVersion: SAMPLE_FACTORY.extensionVersion,
+        },
+      ],
+    });
+    mounted.unmount();
+
+    // 2. 撤去 customer:archive:query 与 partner:factory:genCustomer 时，隐藏按钮与客户码名列
+    permState.permissions.delete('customer:archive:query');
+    permState.permissions.delete('partner:factory:genCustomer');
+    const restrictedRoot = node('root');
+    const restricted = createTestApp(FactoryList);
+    restricted.mount(restrictedRoot);
+    await settle();
+
+    const hiddenGenBtn = findNodes(restrictedRoot, (item) => item.type === 'a-button').find((item) =>
+      content(item).includes('生成客户')
+    );
+    expect(hiddenGenBtn).toBeUndefined();
+
+    const restrictedTableOp = findNode(restrictedRoot, (item) => item.type === 'table-operator');
+    const restrictedCols = ((restrictedTableOp?.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+    expect(restrictedCols).not.toContain('customerCode');
+    expect(restrictedCols).not.toContain('customerName');
+    restricted.unmount();
+  });
+
+  it('B02 详情表单：是否生成客户开关按操作权与字段修改权控制，关联客户码名只读回显并随客户查询权裁剪', async () => {
+    const boundFactory: PartnerFactoryVO = {
+      ...SAMPLE_FACTORY,
+      isGenCustomer: 1,
+      customerId: '1933058779095909001',
+      customerCode: 'CU2612230001',
+      customerName: '华南外贸客户',
+    };
+    queryDetailMock.mockResolvedValue(ok(boundFactory));
+
+    // 1. 有完整权限时展示只读关联客户码名，可切换开关并仅提交变更字段 isGenCustomer
+    const fullRoot = node('root');
+    const full = createTestApp(FactoryForm);
+    const fullExposed = full.mount(fullRoot) as unknown as FactoryFormExposed;
+    await fullExposed.showDetail(boundFactory.id);
+    await settle();
+
+    const labels = findNodes(fullRoot, (item) => item.type === 'a-form-item').map((item) => String(item.props.label ?? ''));
+    expect(labels).toContain('是否生成客户');
+    expect(labels).toContain('关联客户编码');
+    expect(labels).toContain('关联客户名称');
+
+    const switchNode = findNode(fullRoot, (item) => item.type === 'a-switch');
+    expect(switchNode).toBeDefined();
+    expect(switchNode?.props.checked).toBe(true);
+    expect(switchNode?.props.disabled).toBe(false);
+
+    // 切换取消生成客户并保存，仅提交定位版本与 isGenCustomer: 0
+    fullExposed.draft.isGenCustomer = 0;
+    await settle();
+    await fullExposed.handleSave();
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: boundFactory.id,
+      version: boundFactory.version,
+      extensionVersion: boundFactory.extensionVersion,
+      isGenCustomer: 0,
+    });
+    full.unmount();
+
+    // 2. 缺少 partner:factory:genCustomer 与 customer:archive:query 时：开关禁用并提示无生成客户权限，隐藏关联客户码名
+    permState.permissions.delete('partner:factory:genCustomer');
+    permState.permissions.delete('customer:archive:query');
+    const limitedRoot = node('root');
+    const limited = createTestApp(FactoryForm);
+    const limitedExposed = limited.mount(limitedRoot) as unknown as FactoryFormExposed;
+    await limitedExposed.showDetail(boundFactory.id);
+    await settle();
+
+    const limitedLabels = findNodes(limitedRoot, (item) => item.type === 'a-form-item').map((item) =>
+      String(item.props.label ?? '')
+    );
+    expect(limitedLabels).toContain('是否生成客户');
+    expect(limitedLabels).not.toContain('关联客户编码');
+    expect(limitedLabels).not.toContain('关联客户名称');
+
+    const disabledSwitch = findNode(limitedRoot, (item) => item.type === 'a-switch');
+    expect(disabledSwitch?.props.disabled).toBe(true);
+    expect(content(limitedRoot)).toContain('【无生成客户权限】');
+    limited.unmount();
   });
 });

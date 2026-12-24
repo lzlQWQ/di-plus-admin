@@ -135,6 +135,13 @@
               >
                 移动加工类型
               </a-button>
+              <a-button
+                v-if="canGenCustomer && canEdit('isGenCustomer')"
+                :disabled="busy || !list.selected.length"
+                @click="handleGenCustomer"
+              >
+                生成客户
+              </a-button>
               <a-button v-if="canImport && configuration.importEnabled" :disabled="busy" @click="openImport">
                 <template #icon><ImportOutlined /></template>
                 导入
@@ -225,7 +232,8 @@
                   column.dataIndex === 'sendRefuse' ||
                   column.dataIndex === 'returnRefuse' ||
                   column.dataIndex === 'isGroupSchedule' ||
-                  column.dataIndex === 'isFactorySchedule'
+                  column.dataIndex === 'isFactorySchedule' ||
+                  column.dataIndex === 'isGenCustomer'
                 "
               >
                 <span>{{ formatYesNo(record[column.dataIndex]) }}</span>
@@ -409,6 +417,7 @@
     ellipsis?: boolean;
     permResource?: string;
     permField?: string;
+    extraCheck?: () => boolean;
     showFlag?: boolean;
   }
 
@@ -458,6 +467,24 @@
     { title: '备用字段2', dataIndex: 'extendStr2', width: 150, ellipsis: true, permField: 'extendStr2' },
     { title: '备用字段3', dataIndex: 'extendStr3', width: 150, ellipsis: true, permField: 'extendStr3' },
     { title: '备注', dataIndex: 'remark', width: 200, ellipsis: true, permField: 'remark' },
+    { title: '是否生成客户', dataIndex: 'isGenCustomer', width: 110, permField: 'isGenCustomer' },
+    {
+      title: '客户编码',
+      dataIndex: 'customerCode',
+      width: 140,
+      permResource: 'customer',
+      permField: 'code',
+      extraCheck: () => canQueryCustomer.value,
+    },
+    {
+      title: '客户名称',
+      dataIndex: 'customerName',
+      width: 170,
+      ellipsis: true,
+      permResource: 'customer',
+      permField: 'name',
+      extraCheck: () => canQueryCustomer.value,
+    },
     { title: '创建人', dataIndex: 'createByName', width: 110, permResource: 'partnerFactory', permField: 'createBy' },
     { title: '创建时间', dataIndex: 'createTime', width: 165, permField: 'createTime' },
     { title: '更新人', dataIndex: 'updateByName', width: 110, permResource: 'partnerFactory', permField: 'updateBy' },
@@ -546,6 +573,8 @@
   const canDisable = computed(() => userStore.hasPermission('partner:factory:disable'));
   const canExtension = computed(() => userStore.hasPermission('partner:factory:extension'));
   const canMove = computed(() => userStore.hasPermission('partner:factory:move'));
+  const canGenCustomer = computed(() => userStore.hasPermission('partner:factory:genCustomer'));
+  const canQueryCustomer = computed(() => userStore.hasPermission('customer:archive:query'));
   const canImport = computed(() => userStore.hasPermission('partner:factory:import'));
   const canExport = computed(() => userStore.hasPermission('partner:factory:export'));
   const canSettings = computed(() => userStore.hasPermission('partner:factory:settings'));
@@ -563,9 +592,13 @@
     factoryTypes.value.map((item) => ({ value: item.id, label: item.name || item.id }))
   );
 
-  // 先按当前账号字段查看权裁剪列目录，避免个人表头设置恢复无权列
+  // 先按当前账号字段查看权与跨模块查询权裁剪列目录，避免个人表头设置恢复无权列
   const allowedColumns = computed<FactoryColumnDef[]>(() =>
-    ALL_COLUMNS.filter((col) => canView(col.permField || col.dataIndex, col.permResource || RESOURCE_CODE))
+    ALL_COLUMNS.filter(
+      (col) =>
+        canView(col.permField || col.dataIndex, col.permResource || RESOURCE_CODE) &&
+        (col.extraCheck ? col.extraCheck() : true)
+    )
   );
   const columns = ref<FactoryColumnDef[]>([]);
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
@@ -907,6 +940,39 @@
     importRef.value?.open();
   }
 
+  /** 批量生成客户：按所选加工厂两级版本调用专用生成端点，任一冲突整批回滚 */
+  function handleGenCustomer() {
+    const targets = list.selected;
+    if (!targets.length || actionSubmitting.value || busy.value) return;
+    Modal.confirm({
+      title: '确认批量生成客户？',
+      content: `即将为选中的 ${targets.length} 条加工厂生成或绑定关联客户档案。`,
+      onOk: async () => {
+        actionSubmitting.value = true;
+        const session = captureSession();
+        try {
+          await factoryApi.genCustomer({
+            targets: targets.map((row) => ({
+              id: row.id,
+              version: row.version,
+              extensionVersion: row.extensionVersion,
+            })),
+          });
+          if (!mounted || !isCurrentSession(session)) return;
+          message.success(`已为 ${targets.length} 条加工厂生成并绑定客户`);
+          await queryPage();
+        } catch (error) {
+          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+          errorReporter.captureError(error);
+        } finally {
+          if (mounted) {
+            actionSubmitting.value = false;
+          }
+        }
+      },
+    });
+  }
+
   /** 当前页受控导出：仅提交当前查询条件、当前页有序行主键与当前可见列键 */
   async function handleExportCurrentPage() {
     if (exporting.value || busy.value) return;
@@ -977,6 +1043,7 @@
     handleReset,
     handlePageChange,
     handleCreate,
+    handleGenCustomer,
     handleSwitchLeftPanel,
     handleExportCurrentPage,
     leftPanelMode,

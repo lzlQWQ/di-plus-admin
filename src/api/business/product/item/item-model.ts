@@ -10,6 +10,7 @@ export interface ItemQuery extends PageParamModel {
   styleId?: Id;
   factoryId?: Id;
   brandId?: Id;
+  customerId?: Id;
   sizeGroupId?: Id;
   disabledFlag?: boolean;
   setFlag?: boolean;
@@ -31,6 +32,14 @@ export interface ItemBrand extends Partial<Identity> {
   brandId?: Id;
   brandName?: string;
   primaryFlag: boolean;
+}
+export interface ItemCustomer extends Partial<Identity> {
+  customerId?: Id;
+  customerCode?: string;
+  customerName?: string;
+  customerItemCode?: string | null;
+  customerItemName?: string | null;
+  primaryFlag?: boolean;
 }
 export interface ItemImage extends Partial<Identity> {
   fileId: Id;
@@ -219,6 +228,7 @@ export interface Item extends ItemFields, Identity {
   factories?: ItemFactory[];
   materials?: StyleMaterial[];
   brands?: ItemBrand[];
+  customers?: ItemCustomer[];
   colors?: ItemColor[];
   sizes?: ItemSize[];
   images?: ItemImage[];
@@ -229,7 +239,12 @@ export interface Item extends ItemFields, Identity {
   updateTime?: string;
 }
 export type Draft = Partial<Item> &
-  Required<Pick<Item, 'factories' | 'brands' | 'colors' | 'sizes' | 'images' | 'parts' | 'materials' | 'measurements' | 'operations' | 'crafts' | 'attachments'>>;
+  Required<
+    Pick<
+      Item,
+      'factories' | 'brands' | 'customers' | 'colors' | 'sizes' | 'images' | 'parts' | 'materials' | 'measurements' | 'operations' | 'crafts' | 'attachments'
+    >
+  >;
 export type ItemInput = Partial<Record<keyof Draft, unknown>>;
 
 export const fieldNames = {
@@ -295,6 +310,7 @@ export function draftOf(item?: Item): Draft {
     materials: item?.materials ?? [],
     factories: item?.factories ?? [],
     brands: item?.brands ?? [],
+    customers: item?.customers ?? [],
     colors: item?.colors ?? [],
     sizes: item?.sizes ?? [],
     images: item?.images ?? [],
@@ -308,8 +324,18 @@ export function copyDraft(source: Item, writable: FieldCheck): Draft {
   for (const key of ['id', 'version', 'ownerSetId', 'code', 'autoCode', 'disabledFlag', 'skus', 'mappings', 'createTime', 'updateTime', 'createBy', 'updateBy', 'createByName', 'updateByName'] as const)
     delete copy[key];
   for (const key of Object.keys(fieldNames) as (keyof ItemFields)[]) if (!writable(key)) delete copy[key];
-  for (const key of ['factories', 'materials', 'colors', 'sizes', 'brands', 'images', 'parts', 'measurements', 'operations', 'crafts', 'attachments'] as const) {
+  for (const key of ['factories', 'materials', 'colors', 'sizes', 'brands', 'customers', 'images', 'parts', 'measurements', 'operations', 'crafts', 'attachments'] as const) {
     if (!writable(key)) copy[key] = [];
+  }
+  if (!writable('customerId', 'productItemCustomer') || !writable('primaryFlag', 'productItemCustomer')) {
+    copy.customers = [];
+  } else {
+    for (const row of copy.customers) {
+      delete row.id;
+      delete row.version;
+      if (!writable('customerItemCode', 'productItemCustomer')) delete row.customerItemCode;
+      if (!writable('customerItemName', 'productItemCustomer')) delete row.customerItemName;
+    }
   }
   if (!writable('attachments')) delete copy.attachmentFiles;
   for (const row of [...copy.colors, ...copy.sizes, ...copy.brands, ...copy.images, ...copy.parts, ...copy.materials]) {
@@ -327,8 +353,9 @@ export function copyDraft(source: Item, writable: FieldCheck): Draft {
 }
 
 // 只允许后端填写契约内的明细字段回传。关联名称、文件对象、审核结果等只在展示时使用。
-function details(draft: Draft, edit: FieldCheck, canStatus: boolean) {
+function details(draft: Draft, edit: FieldCheck, canStatus: boolean, original?: Item) {
   const keys = (row: Partial<Identity>) => (row.id ? { id: row.id, version: row.version } : {});
+  const text = (value?: string | null) => (typeof value === 'string' ? value.trim() || null : value ?? null);
   const variant = (row: Variant, resource: string) => ({
     ...keys(row),
     code: row.code,
@@ -336,6 +363,32 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean) {
     sortOrder: row.sortOrder,
     ...(canStatus && edit('disabledFlag', resource) && row.disabledFlag != null ? { disabledFlag: row.disabledFlag } : {}),
   });
+  const customerRow = (row: ItemCustomer) => {
+    const canId = edit('customerId', 'productItemCustomer');
+    const canCode = edit('customerItemCode', 'productItemCustomer');
+    const canName = edit('customerItemName', 'productItemCustomer');
+    const canPrimary = edit('primaryFlag', 'productItemCustomer');
+    if (row.id) {
+      const prev = original?.customers?.find((item) => item.id === row.id);
+      const nextCode = text(row.customerItemCode);
+      const nextName = text(row.customerItemName);
+      const nextPrimary = !!row.primaryFlag;
+      return {
+        ...keys(row),
+        ...(canCode && nextCode !== text(prev?.customerItemCode) ? { customerItemCode: nextCode } : {}),
+        ...(canName && nextName !== text(prev?.customerItemName) ? { customerItemName: nextName } : {}),
+        ...(canPrimary && nextPrimary !== !!prev?.primaryFlag ? { primaryFlag: nextPrimary } : {}),
+      };
+    }
+    const nextCode = text(row.customerItemCode);
+    const nextName = text(row.customerItemName);
+    return {
+      ...(canId && row.customerId !== undefined ? { customerId: row.customerId } : {}),
+      ...(canCode && nextCode !== null ? { customerItemCode: nextCode } : {}),
+      ...(canName && nextName !== null ? { customerItemName: nextName } : {}),
+      ...(canPrimary ? { primaryFlag: !!row.primaryFlag } : {}),
+    };
+  };
   return {
     measurements: draft.measurements,
     crafts: draft.crafts,
@@ -374,6 +427,7 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean) {
     ),
     factories: draft.factories.map(({ factoryId, factoryItemCode }) => ({ factoryId, factoryItemCode: factoryItemCode?.trim() || null })),
     brands: draft.brands.map((row) => ({ ...keys(row), brandId: row.brandId, primaryFlag: row.primaryFlag })),
+    customers: draft.customers.map(customerRow),
     colors: draft.colors.map((row) => ({
       ...variant(row, 'productItemColor'),
       ...(edit('embroideryColorCode', 'productItemColor') ? { embroideryColorCode: row.embroideryColorCode ?? null } : {}),
@@ -426,8 +480,8 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
     const next = normalize(draft[field]);
     if (next !== normalize(original?.[field])) result[field] = next;
   }
-  const next = details(draft, edit, canStatus);
-  const before = details(draftOf(original), edit, canStatus);
+  const next = details(draft, edit, canStatus, original);
+  const before = details(draftOf(original), edit, canStatus, original);
   for (const key of Object.keys(next) as (keyof typeof next)[]) {
     if (!edit(key)) continue;
     if (draftValue(next[key]) !== draftValue(before[key])) result[key] = next[key];

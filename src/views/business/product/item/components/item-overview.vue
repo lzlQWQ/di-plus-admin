@@ -93,8 +93,19 @@
   const facts = computed(() => {
     const item = draft.value;
     const brands = view('brands') && user.canViewField('productBrand', 'name') ? item.brands.map((row) => row.brandName).filter(Boolean) : [];
+    const primaryCustomer =
+      view('customers') && user.hasPermission('customer:archive:query') && user.canViewField('productItemCustomer', 'primaryFlag')
+        ? item.customers.find((row) => row.primaryFlag)
+        : undefined;
+    const primaryCustomerLabel =
+      primaryCustomer &&
+      [
+        user.canViewField('customer', 'name') ? primaryCustomer.customerName : undefined,
+        user.canViewField('customer', 'code') ? primaryCustomer.customerCode : undefined,
+      ].find(Boolean);
     return [
       brands.length && brands.join('、'),
+      primaryCustomerLabel && '主客户 ' + primaryCustomerLabel,
       view('productYear') && item.productYear && item.productYear + ' 年',
       view('designNo') && item.designNo && '设计款号 ' + item.designNo,
       view('setFlag') && item.setFlag === false && '普通款',

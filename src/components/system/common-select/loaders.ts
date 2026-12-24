@@ -1,3 +1,5 @@
+import { customerApi } from '/@/api/business/customer/customer-api';
+import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
@@ -13,10 +15,20 @@ import type { SelectOption } from '/@/types/select-option';
 export interface CommonSelectParams {
   keyword?: string;
   selectedId?: string;
+  parentCompanyOnly?: boolean;
+  includeDisabled?: boolean;
+  excludeId?: Id;
 }
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  customer: async (params?: CommonSelectParams) => {
+    const query: CustomerOptionQueryDTO = {};
+    if (params?.parentCompanyOnly !== undefined) query.parentCompanyOnly = params.parentCompanyOnly;
+    if (params?.includeDisabled !== undefined) query.includeDisabled = params.includeDisabled;
+    if (params?.excludeId !== undefined) query.excludeId = params.excludeId;
+    return (await customerApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
   productCategory: async () => (await productCategoryApi.queryOptions()).data,
   productStyle: async () => (await productStyleApi.queryOptions()).data,
   productBrand: async () => (await productBrandApi.queryOptions()).data,

@@ -128,6 +128,10 @@ export interface PartnerFactoryVO {
   updateBy?: Id | null;
   updateByName?: string | null;
   updateTime?: string | null;
+  isGenCustomer?: number | null;
+  customerId?: Id | null;
+  customerCode?: string | null;
+  customerName?: string | null;
 }
 
 /** 加工厂新增请求参数（对齐 PartnerFactoryAddDTO） */
@@ -196,6 +200,7 @@ export interface PartnerFactoryAddDTO {
   extendStr2?: string | null;
   extendStr3?: string | null;
   remark?: string | null;
+  isGenCustomer?: number | null;
 }
 
 /** 加工厂编辑请求参数（只传定位两级版本与已修改的可写字段） */
@@ -212,7 +217,7 @@ export interface PartnerFactoryTargetDTO {
   extensionVersion: number;
 }
 
-/** 加工厂专用批量动作请求参数（启停 / 快捷改备用字段1 / 移动加工类型共用） */
+/** 加工厂专用批量动作请求参数（启停 / 快捷改备用字段1 / 移动加工类型 / 批量生成客户共用） */
 export interface PartnerFactoryActionDTO {
   targets: PartnerFactoryTargetDTO[];
   status?: number;

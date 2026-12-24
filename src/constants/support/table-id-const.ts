@@ -52,5 +52,6 @@ export const TABLE_ID_CONST = {
     PARTNER_SUPPLIER_ATTACHMENT: 30015, // 供应商附件列表
     PARTNER_ACCOUNT: 30016, // 往来单位收款账户
     PARTNER_BANK: 30017, // 银行目录
+    CUSTOMER_ARCHIVE: 30018, // 客户档案
   },
 };

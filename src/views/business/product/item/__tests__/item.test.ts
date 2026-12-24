@@ -1,5 +1,64 @@
-import { describe, expect, it } from 'vitest';
-import { buildItemInput, draftOf, identity, replacePhoto, skuLabel, type Item } from '/@/api/business/product/item/item-model';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import * as VueRuntime from 'vue';
+import { defineComponent, h, ref, ssrContextKey } from 'vue';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildItemInput, copyDraft, draftOf, identity, replacePhoto, skuLabel, usageTotals, type Draft, type Item } from '/@/api/business/product/item/item-model';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import ItemRelations from '../components/item-relations.vue';
+import ItemOverview from '../components/item-overview.vue';
+
+const { permState } = vi.hoisted(() => ({
+  permState: {
+    permissions: new Set<string>(['product:brand:query', 'customer:archive:query']),
+    hiddenFields: new Set<string>(),
+    readonlyFields: new Set<string>(),
+  },
+}));
+
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    administratorFlag: false,
+    hasPermission: (code: string) => permState.permissions.has(code),
+    canViewField: (resource: string, field: string) => !permState.hiddenFields.has(`${resource}.${field}`),
+    canEditField: (resource: string, field: string) =>
+      !permState.hiddenFields.has(`${resource}.${field}`) && !permState.readonlyFields.has(`${resource}.${field}`),
+  }),
+}));
+
+vi.mock('/@/components/system/common-select/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'CommonSelectStub',
+      props: ['type', 'value', 'excludeValues', 'placeholder'],
+      emits: ['update:value'],
+      setup(props, { emit }) {
+        return () =>
+          createH('common-select', {
+            type: props.type,
+            value: props.value,
+            excludeValues: props.excludeValues,
+            placeholder: props.placeholder,
+            onSelect: (val: string) => emit('update:value', val),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('/@/components/business/product/product-photo.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'ProductPhotoStub',
+      setup: () => () => createH('product-photo'),
+    }),
+  };
+});
 
 const allow = () => true;
 const item: Item = {
@@ -14,7 +73,6 @@ const item: Item = {
   skus: [{ id: '4', version: 1, itemColorId: '1', itemSizeId: '2', itemBrandId: '3', barcode: 'B1', priceApprovedFlag: true }],
 };
 
-import { usageTotals, copyDraft } from '/@/api/business/product/item/item-model';
 describe('款号编辑契约', () => {
   it('用料试算按物料版本和规格分别汇总，损耗按百分比计算', () => {
     const line = { materialId: '10', sourceVersion: 2, quantity: '1.2', lossRate: '3', specName: '150' };
@@ -159,5 +217,262 @@ describe('指定加工厂', () => {
     draft.factories = [];
     expect(buildItemInput(draft, source, (k) => k !== 'factories', false)).not.toHaveProperty('factories');
     expect(buildItemInput(draft, source, allow, false)).toMatchObject({ id: item.id, version: item.version, factories: [] });
+  });
+});
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+function ensureClientRender(component: Record<string, unknown>, relativeVuePath: string) {
+  if (!component.render && component.ssrRender) {
+    const filename = resolve(testDir, relativeVuePath);
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: relativeVuePath,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', compiled.code)(VueRuntime);
+  }
+  return component;
+}
+ensureClientRender(ItemRelations as unknown as Record<string, unknown>, '../components/item-relations.vue');
+ensureClientRender(ItemOverview as unknown as Record<string, unknown>, '../components/item-overview.vue');
+
+function mountWithStubs(component: any, props: Record<string, any>) {
+  const root = node('root');
+  const app = renderer.createApp({
+    render: () => h(component, props),
+  });
+  app.provide(ssrContextKey, { modules: new Set() });
+  for (const name of ['a-card', 'a-space', 'a-row', 'a-col', 'a-empty', 'a-tag']) {
+    app.component(name, container(name));
+  }
+  app.component(
+    'a-button',
+    defineComponent({
+      inheritAttrs: false,
+      setup: (_, { attrs, slots }) => () => h('button', attrs, slots.default?.()),
+    })
+  );
+  app.component(
+    'a-input',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['value', 'disabled', 'placeholder'],
+      emits: ['update:value'],
+      setup: (p, { emit }) => () =>
+        h('input', {
+          value: p.value,
+          disabled: p.disabled,
+          placeholder: p.placeholder,
+          onInput: (val: string) => emit('update:value', val),
+        }),
+    })
+  );
+  app.component(
+    'a-input-number',
+    defineComponent({
+      inheritAttrs: false,
+      setup: (_, { attrs }) => () => h('input-number', attrs),
+    })
+  );
+  app.component(
+    'a-radio',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['checked', 'disabled'],
+      emits: ['change'],
+      setup: (p, { emit, slots }) => () =>
+        h('radio', { checked: p.checked, disabled: p.disabled, onClick: () => !p.disabled && emit('change') }, slots.default?.()),
+    })
+  );
+  app.component(
+    'a-checkbox',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['checked', 'disabled'],
+      emits: ['update:checked'],
+      setup: (p, { emit }) => () =>
+        h('checkbox', { checked: p.checked, disabled: p.disabled, onClick: () => !p.disabled && emit('update:checked', !p.checked) }),
+    })
+  );
+  app.mount(root);
+  return { root, unmount: () => app.unmount() };
+}
+
+describe('款号主客户与分客户款号（B22）', () => {
+  const withCustomers: Item = {
+    ...item,
+    customers: [
+      {
+        id: '501',
+        version: 2,
+        customerId: '9001',
+        customerCode: 'CU001',
+        customerName: '大客户甲',
+        customerItemCode: 'C-001',
+        customerItemName: '甲款名',
+        primaryFlag: true,
+      },
+      {
+        id: '502',
+        version: 1,
+        customerId: '9002',
+        customerCode: 'CU002',
+        customerName: '大客户乙',
+        customerItemCode: 'C-002',
+        customerItemName: '乙款名',
+        primaryFlag: false,
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    permState.permissions = new Set(['product:brand:query', 'customer:archive:query']);
+    permState.hiddenFields = new Set();
+    permState.readonlyFields = new Set();
+  });
+
+  it('每行仅提交有改权且实际变化的属性，区分省略与空集合清空，绝不回传展示用码名', () => {
+    const draft = draftOf(structuredClone(withCustomers));
+    // 1. 仅修改展示用的 customerName 不触发提交
+    draft.customers[0].customerName = '只读篡改';
+    expect(buildItemInput(draft, withCustomers, allow, false)).not.toHaveProperty('customers');
+
+    // 2. 切换主客户 + 清空客户款号，仅提交实际变化属性且不重传已有行 customerId
+    draft.customers[0].customerItemCode = '   ';
+    draft.customers[0].primaryFlag = false;
+    draft.customers[1].primaryFlag = true;
+    const swapped = buildItemInput(draft, withCustomers, allow, false);
+    expect(swapped.customers).toEqual([
+      { id: '501', version: 2, customerItemCode: null, primaryFlag: false },
+      { id: '502', version: 1, primaryFlag: true },
+    ]);
+    expect(JSON.stringify(swapped)).not.toMatch(/customerCode|customerName|9001|9002/);
+
+    // 3. 逐列字段权限：无 customerItemCode 改权时忽略该列变化，仅提交有权列
+    const onlyPrimaryEdit = (field: string, resource?: string) =>
+      resource !== 'productItemCustomer' || field !== 'customerItemCode';
+    const partial = buildItemInput(draft, withCustomers, onlyPrimaryEdit, false);
+    expect(partial.customers).toEqual([
+      { id: '501', version: 2, primaryFlag: false },
+      { id: '502', version: 1, primaryFlag: true },
+    ]);
+
+    // 4. 全部清空提交空集合 []；无父字段修改权或无客户查询门禁时省略不提交
+    draft.customers = [];
+    expect(buildItemInput(draft, withCustomers, allow, false)).toMatchObject({
+      id: item.id,
+      version: item.version,
+      customers: [],
+    });
+    const noCustomerGate = (field: string, resource?: string) => !(field === 'customers' && (!resource || resource === 'productItem'));
+    expect(buildItemInput(draft, withCustomers, noCustomerGate, false)).not.toHaveProperty('customers');
+  });
+
+  it('复制新增重置客户关系行身份并按子列权限过滤，缺 customerId 或 primaryFlag 改权时不带入客户', () => {
+    const copied = copyDraft(withCustomers, allow);
+    expect(copied.customers).toEqual([
+      expect.objectContaining({ customerId: '9001', customerItemCode: 'C-001', customerItemName: '甲款名', primaryFlag: true }),
+      expect.objectContaining({ customerId: '9002', customerItemCode: 'C-002', customerItemName: '乙款名', primaryFlag: false }),
+    ]);
+    expect(copied.customers[0].id).toBeUndefined();
+    expect(copied.customers[0].version).toBeUndefined();
+
+    const noItemNameEdit = (field: string, resource?: string) =>
+      resource !== 'productItemCustomer' || field !== 'customerItemName';
+    const partialCopy = copyDraft(withCustomers, noItemNameEdit);
+    expect(partialCopy.customers[0].customerItemCode).toBe('C-001');
+    expect(partialCopy.customers[0].customerItemName).toBeUndefined();
+
+    const noCustomerIdEdit = (field: string, resource?: string) =>
+      resource !== 'productItemCustomer' || field !== 'customerId';
+    expect(copyDraft(withCustomers, noCustomerIdEdit).customers).toEqual([]);
+  });
+
+  it('品牌与客户页签：无客户查询权不渲染客户卡片；有权限时支持多客户、唯一主客户切换与逐列禁用', async () => {
+    const draftRef = ref<Draft>(draftOf(structuredClone(withCustomers)));
+
+    // 1. 缺少 customer:archive:query 门禁时不渲染客户卡片
+    permState.permissions.delete('customer:archive:query');
+    const gated = mountWithStubs(ItemRelations, {
+      modelValue: draftRef.value,
+      'onUpdate:modelValue': (val: Draft) => (draftRef.value = val),
+      readonly: false,
+    });
+    await settle();
+    expect(all(gated.root).some((n) => n.props['data-change-field'] === 'customers')).toBe(false);
+    gated.unmount();
+
+    // 2. 有权限但 customerItemCode 只读、customerItemName 隐藏时按逐列字段权渲染与禁用
+    permState.permissions.add('customer:archive:query');
+    permState.readonlyFields.add('productItemCustomer.customerItemCode');
+    permState.hiddenFields.add('productItemCustomer.customerItemName');
+    const mounted = mountWithStubs(ItemRelations, {
+      modelValue: draftRef.value,
+      'onUpdate:modelValue': (val: Draft) => (draftRef.value = val),
+      readonly: false,
+    });
+    await settle();
+    const customerCard = all(mounted.root).find((n) => n.props['data-change-field'] === 'customers');
+    expect(customerCard).toBeDefined();
+    const inputs = all(customerCard!).filter((n) => n.type === 'input');
+    expect(inputs.every((i) => i.props.placeholder === '客户款号（选填）' && i.props.disabled === true)).toBe(true);
+    expect(inputs.some((i) => i.props.placeholder === '客户款名（选填）')).toBe(false);
+
+    // 3. 点击“添加客户”新增一行并验证 CommonSelect type="customer" 排除已有客户
+    await click(customerCard!, '添加客户');
+    expect(draftRef.value.customers).toHaveLength(3);
+    const selects = all(customerCard!).filter((n) => n.type === 'common-select' && n.props.type === 'customer');
+    expect(selects).toHaveLength(1);
+    expect(selects[0].props.excludeValues).toEqual(['9001', '9002']);
+    selects[0].props.onSelect('9003');
+    await settle();
+    expect(draftRef.value.customers[2].customerId).toBe('9003');
+
+    // 4. 切换主客户到第 2 行，验证唯一主客户约束
+    const radios = all(customerCard!).filter((n) => n.type === 'radio');
+    expect(radios).toHaveLength(3);
+    radios[1].props.onClick();
+    await settle();
+    expect(draftRef.value.customers.map((c) => !!c.primaryFlag)).toEqual([false, true, false]);
+    mounted.unmount();
+  });
+
+  it('概览仅在具备客户查询权与字段查看权时回显主客户，且不泄露无权文本', async () => {
+    const draftRef = ref<Draft>(draftOf(structuredClone(withCustomers)));
+    const visible = mountWithStubs(ItemOverview, {
+      modelValue: draftRef.value,
+      readonly: true,
+      existing: true,
+    });
+    await settle();
+    expect(content(visible.root)).toContain('主客户 大客户甲');
+    visible.unmount();
+
+    // 撤销 customer.name 查看权但保留 customer.code 时回退展示编码
+    permState.hiddenFields.add('customer.name');
+    const codeOnly = mountWithStubs(ItemOverview, {
+      modelValue: draftRef.value,
+      readonly: true,
+      existing: true,
+    });
+    await settle();
+    expect(content(codeOnly.root)).toContain('主客户 CU001');
+    expect(content(codeOnly.root)).not.toContain('大客户甲');
+    codeOnly.unmount();
+
+    // 撤销 customer:archive:query 门禁时不回显主客户
+    permState.permissions.delete('customer:archive:query');
+    const blocked = mountWithStubs(ItemOverview, {
+      modelValue: draftRef.value,
+      readonly: true,
+      existing: true,
+    });
+    await settle();
+    expect(content(blocked.root)).not.toContain('主客户');
+    blocked.unmount();
   });
 });

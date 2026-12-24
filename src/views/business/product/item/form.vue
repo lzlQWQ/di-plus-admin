@@ -88,7 +88,7 @@
               </div>
             </section>
           </a-tab-pane>
-          <a-tab-pane v-if="view('brands')" key="relations" tab="品牌">
+          <a-tab-pane v-if="view('brands') || canViewCustomers" key="relations" tab="品牌与客户">
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
@@ -144,6 +144,10 @@
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
+  const canViewCustomers = computed(() => view('customers') && user.hasPermission('customer:archive:query'));
+  const canEditCustomers = computed(() => edit('customers') && user.hasPermission('customer:archive:query'));
+  const writable = (key: string, resource = 'productItem') =>
+    resource === 'productItem' && key === 'customers' ? canEditCustomers.value : edit(key, resource);
   const original = shallowRef<Item>();
   const draft = ref<Draft>(draftOf());
   const open = ref(false);
@@ -169,10 +173,11 @@
     colors: '款色',
     sizes: '款码',
     brands: '关联品牌',
+    customers: '关联客户',
     images: '款式图片',
     parts: '套装组成',
   };
-  const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => edit(key)));
+  const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => writable(key)));
   function changeTab(key: string | number) {
     if (uploads.value && (tab.value === 'variants' || key === 'variants')) {
       message.info('请等待图片上传完成');
@@ -200,7 +205,7 @@
       ? 'factories'
       : key === 'materials'
       ? 'materials'
-      : key === 'brands'
+      : key === 'brands' || key === 'customers'
       ? 'relations'
       : key === 'parts'
       ? 'parts'
@@ -266,7 +271,7 @@
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
       original.value = copying ? undefined : item;
-      draft.value = copying && item ? copyDraft(item, edit) : draftOf(structuredClone(item));
+      draft.value = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
       baseline.value = draftValue(draft.value);
       ready.value = true;
       await nextTick();
@@ -296,6 +301,13 @@
     if (edit('colors') && d.colors.some((row) => !!row.liningColorCode?.trim() !== !!row.liningColorName?.trim()))
       return invalid('variants', '内胆色号和色名须同时填写或清空');
     if (edit('brands') && d.brands.some((row) => !row.brandId)) return invalid('relations', '请选择关联品牌');
+    if (canEditCustomers.value && d.customers.length) {
+      if (d.customers.some((row) => !row.id && !row.customerId)) return invalid('relations', '请选择关联客户');
+      const customerIds = d.customers.map((row) => row.customerId).filter(Boolean);
+      if (new Set(customerIds).size !== customerIds.length) return invalid('relations', '关联客户不能重复');
+      if (user.canViewField('productItemCustomer', 'primaryFlag') && d.customers.filter((row) => row.primaryFlag).length !== 1)
+        return invalid('relations', '已选客户须指定且仅指定一个主客户');
+    }
     if (edit('parts') && d.parts.some((row) => !row.childItemId && !row.childName?.trim())) return invalid('parts', '内建子款须填写款名');
     return true;
   }
@@ -304,7 +316,7 @@
     busy.value = true;
     try {
       if (!validate()) return;
-      const input = buildItemInput(draft.value, original.value, edit, user.hasPermission('product:item:status'));
+      const input = buildItemInput(draft.value, original.value, writable, user.hasPermission('product:item:status'));
       if (!Object.keys(input).length) {
         message.info('没有需要保存的变更');
         return;

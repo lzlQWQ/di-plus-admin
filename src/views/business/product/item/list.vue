@@ -36,11 +36,16 @@
         </a-form-item>
         <template v-for="filter in filters" :key="filter.field">
           <a-form-item
-            v-if="expanded && view(filter.field === 'brandId' ? 'brands' : filter.field) && user.hasPermission(filter.permission)"
+            v-if="expanded && view(filter.viewField) && user.hasPermission(filter.permission)"
             :label="filter.name"
             class="query-form-item"
           >
-            <CommonSelect v-model:value="query[filter.field]" :type="filter.type" width="170px" />
+            <CommonSelect
+              v-model:value="query[filter.field]"
+              :type="filter.type"
+              :params="'params' in filter ? filter.params : undefined"
+              width="170px"
+            />
           </a-form-item>
         </template>
         <a-form-item class="query-form-item">
@@ -325,9 +330,17 @@
   const failed = ref(false);
   const busy = ref(false);
   const filters = [
-    { field: 'styleId', name: '款式风格', type: 'productStyle', permission: 'product:style:query' },
-    { field: 'brandId', name: '品牌', type: 'productBrand', permission: 'product:brand:query' },
-    { field: 'sizeGroupId', name: '尺码组', type: 'productSizeGroup', permission: 'product:sizeGroup:query' },
+    { field: 'styleId', viewField: 'styleId', name: '款式风格', type: 'productStyle', permission: 'product:style:query' },
+    { field: 'brandId', viewField: 'brands', name: '品牌', type: 'productBrand', permission: 'product:brand:query' },
+    {
+      field: 'customerId',
+      viewField: 'customers',
+      name: '客户',
+      type: 'customer',
+      permission: 'customer:archive:query',
+      params: { includeDisabled: true },
+    },
+    { field: 'sizeGroupId', viewField: 'sizeGroupId', name: '尺码组', type: 'productSizeGroup', permission: 'product:sizeGroup:query' },
   ] as const;
   const visible = computed(() =>
     [

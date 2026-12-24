@@ -171,6 +171,33 @@
                     <p v-if="isFieldReadonly('handoverPoint')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
+
+                <a-col v-if="canView('isGenCustomer')" :xs="24" :md="8">
+                  <a-form-item label="是否生成客户" name="isGenCustomer">
+                    <a-switch
+                      :checked="draft.isGenCustomer === 1"
+                      checked-children="是"
+                      un-checked-children="否"
+                      :disabled="isGenCustomerReadonly() || saving"
+                      @change="handleGenCustomerChange"
+                    />
+                    <p v-if="isGenCustomerReadonly()" class="field-readonly-tip">
+                      {{ !canEdit('isGenCustomer') ? '【无修改权限】' : '【无生成客户权限】' }}
+                    </p>
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="original && canViewCustomerCode" :xs="24" :md="8">
+                  <a-form-item label="关联客户编码">
+                    <a-input :value="original.customerCode || '—'" disabled />
+                  </a-form-item>
+                </a-col>
+
+                <a-col v-if="original && canViewCustomerName" :xs="24" :md="8">
+                  <a-form-item label="关联客户名称">
+                    <a-input :value="original.customerName || '—'" disabled />
+                  </a-form-item>
+                </a-col>
               </a-row>
             </div>
 
@@ -1196,6 +1223,7 @@
     extendStr2: '备用字段2',
     extendStr3: '备用字段3',
     remark: '备注',
+    isGenCustomer: '是否生成客户',
   };
 
   type FactoryEditableField = keyof PartnerFactoryAddDTO;
@@ -1259,6 +1287,7 @@
     'extendStr2',
     'extendStr3',
     'remark',
+    'isGenCustomer',
   ];
 
   const ARRAY_EDITABLE_FIELDS: FactoryEditableField[] = [
@@ -1281,6 +1310,7 @@
     | 'returnRefuse'
     | 'isGroupSchedule'
     | 'isFactorySchedule'
+    | 'isGenCustomer'
   > & {
     payTypeId?: Id;
     invoiceTypeId?: Id;
@@ -1292,6 +1322,7 @@
     returnRefuse?: number;
     isGroupSchedule?: number;
     isFactorySchedule?: number;
+    isGenCustomer?: number;
   };
 
   const props = withDefaults(
@@ -1345,6 +1376,10 @@
   const canCreate = computed(() => userStore.hasPermission('partner:factory:create'));
   const canUpdate = computed(() => userStore.hasPermission('partner:factory:update'));
   const canRename = computed(() => userStore.hasPermission('partner:factory:rename'));
+  const canGenCustomer = computed(() => userStore.hasPermission('partner:factory:genCustomer'));
+  const canQueryCustomer = computed(() => userStore.hasPermission('customer:archive:query'));
+  const canViewCustomerCode = computed(() => canQueryCustomer.value && userStore.canViewField('customer', 'code'));
+  const canViewCustomerName = computed(() => canQueryCustomer.value && userStore.canViewField('customer', 'name'));
   const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
   const canEdit = (field: FactoryEditableField) => userStore.canEditField(RESOURCE_CODE, field);
@@ -1381,10 +1416,24 @@
     return !canEditNameField(field);
   }
 
+  function canEditGenCustomer(): boolean {
+    return canEdit('isGenCustomer') && canGenCustomer.value;
+  }
+
+  function isGenCustomerReadonly(): boolean {
+    if (formReadonly.value) return true;
+    return !canEditGenCustomer();
+  }
+
+  function handleGenCustomerChange(checked: boolean | string | number) {
+    draft.value.isGenCustomer = checked ? 1 : 0;
+  }
+
   const canSubmitBasic = computed(() => {
     if (formReadonly.value || loadFailed.value) return false;
     const anyScalarWritable = SCALAR_EDITABLE_FIELDS.some((field) => {
       if (field === 'name' || field === 'shortName') return canEditNameField(field);
+      if (field === 'isGenCustomer') return canEditGenCustomer();
       return canEdit(field);
     });
     const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => canEdit(field));
@@ -1621,6 +1670,7 @@
     'latheOperatorQty',
     'otherStaffQty',
     'totalStaffQty',
+    'isGenCustomer',
   ]);
 
   function normalizeFieldValue(field: FactoryEditableField, raw: unknown): unknown {
@@ -1648,7 +1698,11 @@
   function buildCreatePayload(): PartnerFactoryAddDTO {
     const payload: Record<string, unknown> = {};
     for (const field of SCALAR_EDITABLE_FIELDS) {
-      if (!canEdit(field)) continue;
+      if (field === 'isGenCustomer') {
+        if (!canEditGenCustomer()) continue;
+      } else if (!canEdit(field)) {
+        continue;
+      }
       const val = normalizeFieldValue(field, draft.value[field]);
       if (val !== null && val !== undefined) {
         payload[field] = val;
@@ -1678,6 +1732,8 @@
     for (const field of SCALAR_EDITABLE_FIELDS) {
       if (field === 'name' || field === 'shortName') {
         if (!canEditNameField(field)) continue;
+      } else if (field === 'isGenCustomer') {
+        if (!canEditGenCustomer()) continue;
       } else if (!canEdit(field)) {
         continue;
       }
@@ -1717,7 +1773,8 @@
           normalizeText(draft.value.email) ||
           normalizeText(draft.value.contactName) ||
           normalizeText(draft.value.contactPhone) ||
-          normalizeText(draft.value.address)
+          normalizeText(draft.value.address) ||
+          draft.value.isGenCustomer === 1
       );
     }
     return buildUpdatePayload().hasChange;
@@ -1790,6 +1847,7 @@
       extendStr2: null,
       extendStr3: null,
       remark: null,
+      isGenCustomer: 0,
     };
   }
 
@@ -1859,6 +1917,7 @@
       extendStr2: vo.extendStr2 ?? null,
       extendStr3: vo.extendStr3 ?? null,
       remark: vo.remark ?? null,
+      isGenCustomer: vo.isGenCustomer ?? undefined,
     };
     draftContacts.value = (vo.otherContacts ?? []).map((item) => ({ ...item }));
     imageFileList1.value = toPreviewFiles(vo.imageFile1);

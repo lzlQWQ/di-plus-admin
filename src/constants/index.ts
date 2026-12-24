@@ -5,6 +5,7 @@
  * @date 2026-08-19
  */
 import { PRODUCT_PRODUCTION_ENUM } from '/@/constants/business/product/item/item-const';
+import customerConst from '/@/constants/business/customer/customer-const';
 import partnerAccountConst from '/@/constants/business/partner/account/account-const';
 import partnerFactoryConst from '/@/constants/business/partner/factory/factory-const';
 import partnerSupplierConst from '/@/constants/business/partner/supplier/supplier-const';
@@ -27,6 +28,7 @@ export { DATA_SCOPE_VIEW_TYPE_ENUM };
 
 export default {
   PRODUCT_PRODUCTION_ENUM,
+  ...customerConst,
   ...partnerAccountConst,
   ...partnerFactoryConst,
   ...partnerSupplierConst,

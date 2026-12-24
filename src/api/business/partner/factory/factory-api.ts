@@ -59,6 +59,10 @@ export const factoryApi = {
   moveTypes: (data: PartnerFactoryActionDTO): Promise<ResponseModel<void>> =>
     putRequest('/admin/partner/factory/types', data) as unknown as Promise<ResponseModel<void>>,
 
+  /** 批量将所选加工厂生成或复用绑定为客户档案 */
+  genCustomer: (data: PartnerFactoryActionDTO): Promise<ResponseModel<void>> =>
+    putRequest('/admin/partner/factory/gen-customer', data) as unknown as Promise<ResponseModel<void>>,
+
   /** 查询指定加工厂下的有效生产线明细列表 */
   queryLines: (id: IdInput): Promise<ResponseModel<PartnerFactoryLineVO[]>> =>
     getRequest(`/admin/partner/factory/${toId(id)}/lines`) as unknown as Promise<ResponseModel<PartnerFactoryLineVO[]>>,
