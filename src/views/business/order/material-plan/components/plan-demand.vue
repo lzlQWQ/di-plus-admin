@@ -109,7 +109,7 @@
     orderColorCode: ['productionOrderLine', 'colorCode'],
   };
   const view = (key: string) => user.canViewField('materialPlanLine', key) && (!sources[key] || user.canViewField(...sources[key]));
-  const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'orderQty', 'singleQty', 'lossRate']);
+  const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'offsetQty', 'issuedQty', 'orderQty', 'singleQty', 'lossRate']);
   const definitions = [
     ['itemCode', '物料编码', 128],
     ['itemName', '物料名称', 126],
@@ -125,6 +125,8 @@
     ['plannedQty', '毛需求', 118],
     ['pendingQty', '待转申购', 128],
     ['purchasedQty', '采购占用', 128],
+    ['offsetQty', '库存及在途抵扣', 145],
+    ['issuedQty', '净领料', 120],
     ['orderQty', '件数', 110],
     ['styleCode', '款号', 146],
     ['usageName', '使用部位', 126],
