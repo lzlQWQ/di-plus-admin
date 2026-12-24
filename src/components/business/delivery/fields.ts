@@ -10,7 +10,48 @@ export interface DeliveryField extends FieldSpec {
   label?: keyof CatalogRow;
 }
 
+export const covenantTypes = ['面料采购单', '辅料采购单', '预付款单', '外协加工单'].map((value) => ({ value }));
+
 export const deliveryArchives = {
+  basicCovenant: {
+    tableId: TABLE_ID_CONST.BUSINESS.BASIC_COVENANT,
+    businessType: 309,
+    keyword: '条款 / 单据 / 付款方式',
+    fields: [
+      { key: 'name', title: '条款名称', group: '条款信息', required: true, max: 160 },
+      { key: 'covenantType', title: '适用单据', group: '条款信息', required: true, max: 40 },
+      { key: 'payType', title: '付款方式', group: '条款信息', max: 80 },
+      { key: 'defaultFlag', title: '默认条款', group: '条款信息', kind: 'bool' },
+      { key: 'covenant', title: '条款正文', group: '条款信息', required: true, max: 8000 },
+      { key: 'covenantTw', title: '繁体正文', group: '多语言', max: 8000 },
+      { key: 'covenantEn', title: '英文正文', group: '多语言', max: 8000 },
+    ],
+  },
+  basicBankAccount: {
+    tableId: TABLE_ID_CONST.BUSINESS.BASIC_BANK_ACCOUNT,
+    businessType: 310,
+    keyword: '简称 / 开户行 / 户名',
+    fields: [
+      { key: 'name', title: '账户简称', group: '银行账号', required: true, max: 100 },
+      { key: 'bankName', title: '开户银行', group: '银行账号', required: true, max: 160 },
+      { key: 'bankAccount', title: '银行账号', group: '银行账号', required: true, max: 100 },
+      { key: 'accountOwner', title: '账户户名', group: '银行账号', max: 160 },
+      { key: 'creditLimit', title: '授信额度', group: '银行账号', kind: 'rate' },
+      { key: 'voucherSubjectName', title: '凭证科目', group: '银行账号', max: 160 },
+      { key: 'remark', title: '备注', group: '银行账号', max: 500 },
+    ],
+  },
+  productStandard: {
+    tableId: TABLE_ID_CONST.BUSINESS.PRODUCT_STANDARD,
+    businessType: 311,
+    keyword: '名称 / 标准 / 安全类别',
+    fields: [
+      { key: 'name', title: '标准名称', group: '执行标准', required: true, max: 160 },
+      { key: 'standard', title: '执行标准', group: '执行标准', required: true, max: 300 },
+      { key: 'safe', title: '安全类别', group: '执行标准', max: 160, required: true },
+    ],
+  },
+
   basicTransport: {
     tableId: TABLE_ID_CONST.BUSINESS.BASIC_TRANSPORT,
     businessType: 304,

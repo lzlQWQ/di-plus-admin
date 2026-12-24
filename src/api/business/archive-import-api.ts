@@ -34,6 +34,15 @@ export type ArchiveRow = Record<
   | 'taxRate'
   | 'tin'
   | 'voucherSubjectName'
+  | 'accountOwner'
+  | 'covenant'
+  | 'covenantEn'
+  | 'covenantTw'
+  | 'covenantType'
+  | 'creditLimit'
+  | 'defaultFlag'
+  | 'safe'
+  | 'standard'
   | 'shortName'
   | 'linkName'
   | 'linkTel'
@@ -308,6 +317,56 @@ export const archives = {
       { field: 'voucherSubjectName', title: '凭证科目' },
       { field: 'covenantName', title: '合同约定' },
       { field: 'remark', title: '备注' },
+    ],
+  },
+  basicCovenant: {
+    title: '合同条款',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/covenant/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/covenant/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/covenant/imports', { rows })),
+    },
+    permission: 'basic:covenant',
+    columns: [
+      { field: 'name', title: '条款名称' },
+      { field: 'covenantType', title: '适用单据' },
+      { field: 'payType', title: '付款方式' },
+      { field: 'defaultFlag', title: '默认条款' },
+      { field: 'covenant', title: '条款正文' },
+      { field: 'covenantTw', title: '繁体正文' },
+      { field: 'covenantEn', title: '英文正文' },
+    ],
+  },
+  basicBankAccount: {
+    title: '银行账号',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/bank-account/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/bank-account/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/bank-account/imports', { rows })),
+    },
+    permission: 'basic:bankaccount',
+    columns: [
+      { field: 'name', title: '账户简称' },
+      { field: 'bankName', title: '开户银行' },
+      { field: 'bankAccount', title: '银行账号' },
+      { field: 'accountOwner', title: '账户户名' },
+      { field: 'creditLimit', title: '授信额度' },
+      { field: 'voucherSubjectName', title: '凭证科目' },
+      { field: 'remark', title: '备注' },
+    ],
+  },
+  productStandard: {
+    title: '执行标准',
+    api: {
+      downloadTemplate: () => getDownload('/admin/product/standard/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/product/standard/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/product/standard/imports', { rows })),
+    },
+    permission: 'product:standard',
+    columns: [
+      { field: 'name', title: '标准名称' },
+      { field: 'standard', title: '执行标准' },
+      { field: 'safe', title: '安全类别' },
     ],
   },
   basicCompany: {

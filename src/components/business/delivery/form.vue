@@ -6,11 +6,11 @@
     :draft="trackedDraft"
     :change-labels="changeLabels"
     :tracking-ready="!loading"
-    :save-changes="uploading || readOnly || blocked ? undefined : save"
+    :save-changes="readingCovenant || uploading || readOnly || blocked ? undefined : save"
     :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
-    :busy="saving || uploading"
+    :busy="saving || uploading || readingCovenant"
     @close="close"
   >
     <template #sections>
@@ -27,7 +27,7 @@
             :label="field.title"
             :name="field.key"
             :data-change-field="field.key"
-            :class="{ wide: (field.max ?? 0) >= 320 || field.kind === 'file' }"
+            :class="{ wide: (field.key === 'covenantName' && canApplyCovenant) || (field.max ?? 0) >= 320 || field.kind === 'file' }"
             :rules="
               writable(field.key) && (field.required || (field.key === 'code' && original.id))
                 ? [{ required: true, whitespace: !field.source, message: '请填写' + field.title }]
@@ -57,6 +57,23 @@
               />
               <a-input v-else disabled :value="(field.label && text(field.label)) || '—'" />
             </template>
+            <div v-else-if="field.key === 'covenantName' && canApplyCovenant" class="covenant-choice">
+              <a-input
+                :value="text(field.key)"
+                :maxlength="field.max"
+                :disabled="readingCovenant"
+                placeholder="填写历史名称或从档案带入"
+                allow-clear
+                @update:value="set(field.key, $event)"
+              />
+              <CommonSelect
+                type="basicCovenant"
+                v-model:value="covenantId"
+                placeholder="从条款档案带入"
+                :disabled="readingCovenant"
+                @change="applyCovenant"
+              />
+            </div>
             <a-auto-complete
               v-else-if="dictKeys[field.key]"
               :value="text(field.key)"
@@ -86,16 +103,26 @@
             <a-input-number
               v-else-if="field.kind === 'tax' || field.kind === 'rate'"
               string-mode
-              :value="text(field.key)"
-              :min="field.kind === 'tax' ? 0 : '0.0000000001'"
+              :value="decimalControlValue(text(field.key))"
+              :formatter="decimalInput"
+              :min="field.key === 'creditLimit' || field.kind === 'tax' ? 0 : '0.0000000001'"
               :max="field.kind === 'tax' ? 100 : undefined"
               :disabled="!writable(field.key)"
               @update:value="set(field.key, $event)"
             />
+            <a-select
+              v-else-if="field.key === 'covenantType'"
+              :value="text(field.key) || undefined"
+              placeholder="请选择适用单据"
+              :options="covenantTypes"
+              :disabled="!writable(field.key)"
+              @update:value="set(field.key, $event)"
+            />
             <a-textarea
-              v-else-if="field.key === 'remark'"
+              v-else-if="field.key === 'remark' || field.max === 8000"
               :value="text(field.key)"
-              :auto-size="{ minRows: 2, maxRows: 4 }"
+              :show-count="field.max === 8000 && writable(field.key)"
+              :auto-size="{ minRows: field.max === 8000 ? 7 : 2, maxRows: field.max === 8000 ? 15 : 4 }"
               :maxlength="field.max"
               :disabled="!writable(field.key)"
               @update:value="set(field.key, $event)"
@@ -116,13 +143,17 @@
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
-        <a-button :disabled="saving || uploading" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="uploading || loading || !!blocked" @click="save">保存</a-button>
+        <a-button :disabled="saving || uploading || readingCovenant" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="readingCovenant || uploading || loading || !!blocked" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { decimalControlValue, decimalInput } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { PARTNER_SUPPLIER_DICT_CODE as supplierDict } from '/@/constants/business/partner/supplier/supplier-const';
   import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
@@ -138,7 +169,7 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
-  import { deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
+  import { covenantTypes, deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
   const props = defineProps<{ navigation?: RecordNavigation; resource: DeliveryResource; supplierId?: Id; supplierLabel?: string }>();
   const fields: DeliveryField[] = deliveryArchives[props.resource].fields;
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
@@ -167,6 +198,34 @@
     close,
   } = useCatalogEditor(props.resource, fields, (id) => emit('reloadList', id));
 
+  const user = useUserStore();
+  const covenantId = ref<Id>();
+  const readingCovenant = ref(false);
+  const canApplyCovenant = computed(
+    () =>
+      props.resource === 'partnerSupplierAddress' &&
+      writable('covenantName') &&
+      user.hasPermission('basic:covenant:query') &&
+      user.canViewField('basicCovenant', 'name')
+  );
+  // 供应商地址仍保存约定名称，后续档案变更不覆盖历史文字。
+  async function applyCovenant(value: Id | Id[] | undefined) {
+    if (!value || Array.isArray(value) || readingCovenant.value || !canApplyCovenant.value) return;
+    const current = draft.value;
+    const session = captureSession();
+    readingCovenant.value = true;
+    try {
+      const { data } = await basicCovenantApi.queryReference(value);
+      if (current === draft.value && isCurrentSession(session) && canApplyCovenant.value && data.value === value) {
+        current.covenantName = data.label;
+      }
+    } catch (error) {
+      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      readingCovenant.value = false;
+      covenantId.value = undefined;
+    }
+  }
   const visibleFields = computed(() => fields.filter((field) => view(field.key)));
   function text(key: DeliveryField['key']) {
     const value = draft.value[key];
@@ -219,6 +278,11 @@
 <style scoped>
   .delivery-grid {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  }
+  .covenant-choice {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 8px;
   }
   .wide {
     grid-column: 1 / -1;

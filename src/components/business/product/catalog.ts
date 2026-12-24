@@ -1,3 +1,10 @@
+import { deliveryArchives } from '/@/components/business/delivery/fields';
+import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
+import type { BasicCovenantVO } from '/@/api/business/basic/covenant/covenant-model';
+import { basicBankAccountApi } from '/@/api/business/basic/bank-account/bank-account-api';
+import type { BasicBankAccountVO } from '/@/api/business/basic/bank-account/bank-account-model';
+import { productStandardApi } from '/@/api/business/product/standard/standard-api';
+import type { ProductStandardVO } from '/@/api/business/product/standard/standard-model';
 import { basicTransportApi } from '/@/api/business/basic/transport/transport-api';
 import type { BasicTransportVO } from '/@/api/business/basic/transport/transport-model';
 import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
@@ -59,6 +66,9 @@ const catalog = {
   materialAccessory: { api: materialAccessoryApi, permission: 'accessory', title: '辅料档案' },
   basicCurrency: { api: basicCurrencyApi, permission: 'currency', title: '币种' },
   basicCountry: { api: basicCountryApi, permission: 'country', title: '国家地区' },
+  basicCovenant: { api: basicCovenantApi, permission: 'covenant', title: '合同条款' },
+  basicBankAccount: { api: basicBankAccountApi, permission: 'bankaccount', title: '银行账号' },
+  productStandard: { api: productStandardApi, permission: 'standard', title: '执行标准' },
   basicTransport: { api: basicTransportApi, permission: 'transport', title: '运输方式' },
   basicDeliveryAddress: { api: basicDeliveryAddressApi, permission: 'deliveryaddress', title: '送货地址' },
   basicDeliveryCategory: { api: basicDeliveryCategoryApi, permission: 'deliverycategory', title: '送货公司分类' },
@@ -79,6 +89,9 @@ export type CatalogRow = ProductCategoryVO &
   MaterialItemVO &
   BasicCurrencyVO &
   BasicCountryVO &
+  BasicCovenantVO &
+  BasicBankAccountVO &
+  ProductStandardVO &
   BasicTransportVO &
   BasicDeliveryAddressVO &
   BasicDeliveryCategoryVO &
@@ -122,7 +135,7 @@ export const translationColumns: CatalogColumn[] = translations.map(({ key, titl
 
 // 只对声明过的小数列启用格式化。型号、条码、规格和字典键即使外观像小数也保留原文。
 const decimalFields = new Set<Field>([
-  'taxRate', 'exchangeRate', 'inExchangeRate', 'outExchangeRate',
+  'creditLimit', 'taxRate', 'exchangeRate', 'inExchangeRate', 'outExchangeRate',
   'gramWeight', 'fabricWidth', 'shrinkWarp', 'shrinkWeft', 'lossRate', 'costPrice', 'purchasePrice', 'netPrice',
   'minOrder', 'safetyStock', 'purchaseQty', 'processQty', 'workMinutes', 'grossMarginRate',
 ]);
@@ -158,6 +171,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       pageSize: number;
       keyword?: string;
       bankName?: string;
+      covenantType?: string;
       standardId?: Id;
       periodStart?: string;
       periodEnd?: string;
@@ -338,6 +352,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       pageNum: 1,
       keyword: undefined,
       bankName: undefined,
+      covenantType: undefined,
       periodStart: undefined,
       periodEnd: undefined,
       standardId: undefined,
@@ -576,7 +591,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     draft.value = {};
   }
   onBeforeUnmount(close);
-  const delivery = ['basicTransport','basicDeliveryCompany','basicDeliveryAddress','basicDeliveryCategory','partnerSupplierAddress'].includes(resource);
+  const delivery = Object.hasOwn(deliveryArchives, resource);
   function createField(key: Field) {
     return delivery ? view(key) && user.canEditField(resource+'Create', key) : edit(key);
   }

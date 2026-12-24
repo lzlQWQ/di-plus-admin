@@ -1,11 +1,17 @@
 import { customerApi } from '/@/api/business/customer/customer-api';
 import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
+import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
+import { productStandardApi } from '/@/api/business/product/standard/standard-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
 import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
 import { partnerSupplierAddressApi } from '/@/api/business/partner/supplier-address/supplier-address-api';
+import { basicTransportApi } from '/@/api/business/basic/transport/transport-api';
+import { basicBankAccountApi } from '/@/api/business/basic/bank-account/bank-account-api';
+import { basicDeliveryCompanyApi } from '/@/api/business/basic/delivery-company/delivery-company-api';
+import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
 import { basicCompanyApi } from '/@/api/business/basic/company/company-api';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productColorApi } from '/@/api/business/product/color/color-api';
@@ -35,11 +41,17 @@ export const COMMON_SELECT_LOADER_MAP = {
     return (await customerApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
   },
   productCategory: async () => (await productCategoryApi.queryOptions()).data,
+  basicCovenant: async () => (await basicCovenantApi.queryOptions()).data,
+  productStandard: async () => (await productStandardApi.queryOptions()).data,
   productStyle: async () => (await productStyleApi.queryOptions()).data,
   basicCurrency: async () => (await basicCurrencyApi.queryOptions()).data,
   basicCountry: async () => (await basicCountryApi.queryOptions()).data,
   basicDeliveryCategory: async () => (await basicDeliveryCategoryApi.queryOptions()).data,
   deliverySupplier: async () => (await partnerSupplierAddressApi.suppliers()).data,
+  basicTransport: async () => (await basicTransportApi.queryOptions()).data,
+  basicBankAccount: async () => (await basicBankAccountApi.queryOptions()).data,
+  basicDeliveryCompany: async () => (await basicDeliveryCompanyApi.queryOptions()).data,
+  basicDeliveryAddress: async () => (await basicDeliveryAddressApi.queryOptions()).data,
   basicCompany: async () => (await basicCompanyApi.queryOptions()).data,
   productBrand: async () => (await productBrandApi.queryOptions()).data,
   productColor: async () => (await productColorApi.queryOptions()).data,

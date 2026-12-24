@@ -19,6 +19,16 @@
         <a-form-item v-if="resource === 'basicDeliveryCompany' && view('categoryId') && categoryVisible && !wide" label="公司分类" class="query-form-item">
           <CategoryTreeSelect delivery v-model:value="query.categoryId" width="188px" placeholder="全部分类" @change="search" />
         </a-form-item>
+        <a-form-item v-if="resource === 'basicCovenant' && view('covenantType')" label="适用单据" class="query-form-item">
+          <a-select
+            v-model:value="query.covenantType"
+            placeholder="全部单据"
+            allow-clear
+            :options="covenantTypes"
+            style="width: 144px"
+            @change="search"
+          />
+        </a-form-item>
         <a-form-item v-if="view('disabledFlag')" label="状态" class="query-form-item">
           <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" @change="search" />
         </a-form-item>
@@ -95,6 +105,10 @@
       >
         <template #bodyCell="{ column, text }">
           <template v-if="column.dataIndex === 'factoryDeliveryAddress'">{{ text ? '是' : '否' }}</template>
+          <template v-else-if="column.dataIndex === 'defaultFlag'">
+            <a-tag v-if="text" color="processing">默认</a-tag>
+            <span v-else>否</span>
+          </template>
           <template v-else-if="column.dataIndex === 'disabledFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag>
             <span v-else>—</span>
@@ -125,7 +139,7 @@
       @reload-list="saved"
     />
   </div>
-  <a-result v-else status="403" title="请检查档案查询权、供应商查询权及关联字段权限" />
+  <a-result v-else status="403" :title="resource === 'partnerSupplierAddress' ? '请检查档案查询权、供应商查询权及关联字段权限' : '请检查档案查询权限'" />
 </template>
 <script setup lang="ts">
   import CategoryTreeSelect from '../product/category-tree-select/index.vue';
@@ -133,7 +147,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { computed, ref } from 'vue';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
+  import { covenantTypes, deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
   import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
@@ -203,6 +217,7 @@
     return reset();
   }
   function seed() {
+    if (props.resource === 'basicCovenant') return { covenantType: query.covenantType };
     if (props.resource === 'partnerSupplierAddress') return { supplierId: props.supplierId || query.supplierId };
     if (props.resource === 'basicDeliveryCompany') return { categoryId: query.categoryId };
     return {};
@@ -224,6 +239,9 @@
         if (['code', 'sealFileId'].includes(key) || !view(key) || !user.canEditField(props.resource + 'Create', key)) continue;
         Object.assign(input, { [key]: data[key as keyof typeof data] });
       }
+      // 复制复用正文和银行资料，不复制默认标记或唯一银行账号。
+      if (props.resource === 'basicCovenant') delete input.defaultFlag;
+      if (props.resource === 'basicBankAccount') delete input.bankAccount;
       if (props.supplierId && input.supplierId !== props.supplierId) return;
       await create(input);
     } catch (error) {

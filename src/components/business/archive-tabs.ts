@@ -62,6 +62,9 @@ const groups: Record<string, Record<string, string[]>> = {
     ],
     收款账户: ['payee', 'bankName', 'bankAccount', 'bankAccountTwo', 'alipayAccount', 'creditCode', 'enterpriseTaxNumber'],
   },
+  basicCovenant: {"条款信息": ["name", "covenantType", "payType", "defaultFlag", "covenant"], "多语言": ["covenantTw", "covenantEn"]},
+  basicBankAccount: {"银行账号": ["name", "bankName", "bankAccount", "accountOwner", "creditLimit", "voucherSubjectName", "remark"]},
+  productStandard: {"执行标准": ["name", "standard", "safe"]},
   basicCompany: {
     公司信息: ['name', 'code', 'shortName', 'companyAddress', 'linkName', 'linkTel'],
     结算与开票: ['currencyId', 'settleCurrencyId', 'multipleVouchers', 'taxNo', 'bankName', 'bankAccount', 'bankAddress'],
