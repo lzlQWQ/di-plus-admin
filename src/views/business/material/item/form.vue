@@ -14,15 +14,36 @@
     @close="close"
   >
     <template #sections>
-      <nav v-if="sections.length" class="material-nav" aria-label="物料资料分区">
-        <button v-for="label in sections" :key="label" type="button" @click="jump(label)">{{ label }}</button>
-      </nav>
+      <ArchiveTabBar
+        v-if="open && !loading"
+        v-model="tab"
+        :tabs="tabs"
+        :counts="{
+          规格明细: draft.specs?.length,
+          年份季节: draft.seasons?.length,
+          辅助单位: draft.units?.length,
+          成分明细: draft.elements?.length,
+          扩展属性: draft.attributes?.length,
+          风险评估: draft.risks?.length,
+          图片列表: images.length,
+          附件与备注: attachments.length,
+        }"
+      />
     </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
       <a-form v-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
-        <a-alert v-if="!original.id && view('code')" type="info" show-icon message="编码留空时自动生成，也可录入旧编码。保存后编码固定。" />
+        <a-alert
+          v-show="tab === '基本信息'"
+          v-if="!original.id && view('code')"
+          type="info"
+          show-icon
+          message="编码留空时自动生成，也可录入旧编码。保存后编码固定。"
+        />
         <MaterialVariants
+          :tab="tab"
+          @switch="tab = $event"
+          ref="variants"
           :id="original.id"
           :version="original.version"
           :dirty="dirty"
@@ -37,9 +58,18 @@
         >
           <template #basic>
             <a-card
-              v-if="view('code') || view('composition') || view('gramWeight') || view('fabricWidth') || view('name') || view('categoryId')"
+              v-if="
+                view('colors') ||
+                view('code') ||
+                view('composition') ||
+                view('gramWeight') ||
+                view('fabricWidth') ||
+                view('name') ||
+                view('categoryId')
+              "
               size="small"
               title="基本信息"
+              data-section="基本信息"
               ><a-row :gutter="20">
                 <a-col v-if="view('code')" :span="24"
                   ><a-form-item label="物料编码"
@@ -76,7 +106,7 @@
                       :maxlength="200"
                       allow-clear
                     />
-                    <span v-else>{{ compositionSummary || '根据下方成分明细自动汇总' }}</span>
+                    <span v-else>{{ compositionSummary || '根据「成分明细」自动汇总' }}</span>
                     <div v-if="!writable('composition') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
@@ -104,13 +134,7 @@
                     <div v-if="!writable('fabricWidth') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-              </a-row></a-card
-            >
-          </template>
-          <template #colors>
-            <a-card v-if="view('colors')" size="small" title="颜色">
-              <a-row :gutter="20">
-                <a-col :span="24">
+                <a-col v-if="view('colors')" :span="24">
                   <a-form-item name="colors" label="颜色及色号">
                     <DictSelect
                       :value="draft.colors ?? []"
@@ -165,48 +189,52 @@
               >
             </a-row>
           </template>
+          <template #process>
+            <a-card v-if="view('shrinkWarp') || view('shrinkWeft') || view('lossRate')" size="small" data-section="规格与工艺" title="规格与工艺"
+              ><a-row :gutter="20">
+                <a-col v-if="view('shrinkWarp')" :xs="24" :md="8"
+                  ><a-form-item name="shrinkWarp" label="经缩率（%）"
+                    ><DecimalNumber
+                      v-model:value="draft.shrinkWarp"
+                      :disabled="!writable('shrinkWarp') || busy"
+                      :precision="8"
+                      :min="0"
+                      style="width: 100%"
+                    />
+                    <div v-if="!writable('shrinkWarp') && !blocked" class="denied">无修改权限</div></a-form-item
+                  ></a-col
+                >
+                <a-col v-if="view('shrinkWeft')" :xs="24" :md="8"
+                  ><a-form-item name="shrinkWeft" label="纬缩率（%）"
+                    ><DecimalNumber
+                      v-model:value="draft.shrinkWeft"
+                      :disabled="!writable('shrinkWeft') || busy"
+                      :precision="8"
+                      :min="0"
+                      style="width: 100%"
+                    />
+                    <div v-if="!writable('shrinkWeft') && !blocked" class="denied">无修改权限</div></a-form-item
+                  ></a-col
+                >
+                <a-col v-if="view('lossRate')" :xs="24" :md="8"
+                  ><a-form-item name="lossRate" label="损耗率（%）"
+                    ><DecimalNumber
+                      v-model:value="draft.lossRate"
+                      :disabled="!writable('lossRate') || busy"
+                      :precision="8"
+                      :min="0"
+                      style="width: 100%"
+                    />
+                    <div v-if="!writable('lossRate') && !blocked" class="denied">无修改权限</div></a-form-item
+                  ></a-col
+                >
+              </a-row></a-card
+            >
+          </template>
         </MaterialVariants>
-        <a-card v-if="view('shrinkWarp') || view('shrinkWeft') || view('lossRate')" size="small" data-section="规格与工艺" title="规格与工艺"
-          ><a-row :gutter="20">
-            <a-col v-if="view('shrinkWarp')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="shrinkWarp" label="经缩率（%）"
-                ><DecimalNumber
-                  v-model:value="draft.shrinkWarp"
-                  :disabled="!writable('shrinkWarp') || busy"
-                  :precision="8"
-                  :min="0"
-                  style="width: 100%"
-                />
-                <div v-if="!writable('shrinkWarp') && !blocked" class="denied">无修改权限</div></a-form-item
-              ></a-col
-            >
-            <a-col v-if="view('shrinkWeft')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="shrinkWeft" label="纬缩率（%）"
-                ><DecimalNumber
-                  v-model:value="draft.shrinkWeft"
-                  :disabled="!writable('shrinkWeft') || busy"
-                  :precision="8"
-                  :min="0"
-                  style="width: 100%"
-                />
-                <div v-if="!writable('shrinkWeft') && !blocked" class="denied">无修改权限</div></a-form-item
-              ></a-col
-            >
-            <a-col v-if="view('lossRate')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="lossRate" label="损耗率（%）"
-                ><DecimalNumber
-                  v-model:value="draft.lossRate"
-                  :disabled="!writable('lossRate') || busy"
-                  :precision="8"
-                  :min="0"
-                  style="width: 100%"
-                />
-                <div v-if="!writable('lossRate') && !blocked" class="denied">无修改权限</div></a-form-item
-              ></a-col
-            >
-          </a-row></a-card
-        >
         <MaterialDetails
+          :tab="tab"
+          @switch="tab = $event"
           ref="detailEditor"
           :elements="draft.elements"
           @update:elements="
@@ -233,6 +261,7 @@
             view('safetyStock')
           "
           size="small"
+          v-show="tab === '采购与库存'"
           data-section="采购信息"
           title="采购与库存"
           ><a-row :gutter="20">
@@ -343,7 +372,7 @@
             >
           </a-row></a-card
         >
-        <a-card v-if="view('imageIds')" data-section="图片列表" size="small" title="图片列表">
+        <a-card v-if="view('imageIds')" v-show="tab === '图片列表'" data-section="图片列表" size="small" title="图片列表">
           <a-row :gutter="20">
             <a-col v-if="view('imageIds')" :xs="24" :md="24"
               ><a-form-item name="imageIds" label="物料图片"
@@ -372,7 +401,7 @@
             >
           </a-row>
         </a-card>
-        <a-card data-section="文件列表" v-if="view('attachmentIds') || view('remark')" size="small" title="附件与备注"
+        <a-card v-show="tab === '附件与备注'" data-section="文件列表" v-if="view('attachmentIds') || view('remark')" size="small" title="附件与备注"
           ><a-row :gutter="20">
             <a-col v-if="view('attachmentIds')" :xs="24" :md="24"
               ><a-form-item name="attachmentIds" label="附件"
@@ -408,16 +437,13 @@
           </a-row></a-card
         >
       </a-form>
-      <a-descriptions v-if="open && !loading && original.id" :column="1" bordered size="small">
-        <a-descriptions-item
-          v-for="field in details.filter((f) =>
-            ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key)
-          )"
-          :key="field.key"
-          :label="field.title"
-          >{{ field.text }}</a-descriptions-item
-        >
-      </a-descriptions>
+      <ArchiveSummary
+        v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
+        :key="original.id"
+        :fields="
+          details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))
+        "
+      />
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -444,6 +470,8 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import MaterialDetails from './material-details.vue';
   import FileNotes from './file-notes.vue';
@@ -483,6 +511,8 @@
     trackedDraft,
     blocked,
     formRef,
+    tab,
+    tabs,
     open,
     saving,
     loading,
@@ -498,34 +528,6 @@
     showModal,
     close,
   } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated));
-  // 按实际挂载的授权区域构造导航。切换时保留上传、表单和校验状态。
-  const sections = ref<string[]>([]);
-  watch(
-    formRef,
-    (form, _, onCleanup) => {
-      const root = form?.$el as HTMLElement | undefined;
-      if (!root) {
-        sections.value = [];
-        return;
-      }
-      const collect = () => {
-        sections.value = Array.from(root.querySelectorAll<HTMLElement>('[data-section]'), (el) => el.dataset.section!);
-      };
-      collect();
-      const observer = new MutationObserver(collect);
-      observer.observe(root, { childList: true });
-      onCleanup(() => observer.disconnect());
-    },
-    { flush: 'post' }
-  );
-  function jump(label: string) {
-    const root = formRef.value?.$el as HTMLElement | undefined;
-    const target = root?.querySelector<HTMLElement>('[data-section="' + label + '"]');
-    if (!target) return;
-    target.tabIndex = -1;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'start' });
-  }
   const pickingSupplier = ref(false);
   watch([open, () => original.value.id], () => {
     pickingSupplier.value = false;
@@ -545,8 +547,10 @@
         .map((row) => `${row.levelName?.trim()} ${row.name?.trim()}${Number(row.ratio)}%`)
         .join('、')
   );
+  const variants = ref<InstanceType<typeof MaterialVariants>>();
   const detailEditor = ref<InstanceType<typeof MaterialDetails>>();
   async function save() {
+    if ((await variants.value?.validate()) === false) return;
     if (detailEditor.value?.validate() === false) return;
     return submit();
   }
@@ -583,36 +587,13 @@
   defineExpose({ showModal, open, dirty, saving: busy, requestClose });
 </script>
 <style scoped lang="less">
-  .material-nav {
-    flex: none;
-    display: flex;
-    gap: 16px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    padding-inline: 16px;
-    border-bottom: 1px solid var(--record-border);
-    button {
-      flex-shrink: 0;
-      cursor: pointer;
-      padding: 8px 0;
-      border: none;
-      border-bottom: 2px solid transparent;
-      color: inherit;
-      background: none;
-      &:focus-visible,
-      &:hover {
-        border-color: var(--record-primary);
-        color: var(--record-primary);
-      }
-    }
-  }
   .supplier-choice {
     display: flex;
     align-items: center;
     gap: 8px;
   }
   .material-form {
-    container-type: inline-size;
+    container: material / inline-size;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
@@ -621,6 +602,24 @@
     @media (max-width: 540px) {
       padding: 0;
     }
+  }
+  .material-form :deep(.ant-card-head-wrapper) {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-block: 6px;
+  }
+  .material-form :deep(.ant-card-head-title) {
+    padding: 0;
+  }
+  .material-form :deep(.ant-card-extra) {
+    padding: 0;
+  }
+  .material-form :deep([data-section]) {
+    scroll-margin-top: 6px;
+    min-width: 0;
+  }
+  .material-form :deep(.ant-card-body > .ant-row:last-child .ant-form-item) {
+    margin-bottom: 10px;
   }
   .denied {
     color: var(--di-danger);

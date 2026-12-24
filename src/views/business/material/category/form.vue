@@ -7,40 +7,20 @@
     :change-labels="changeLabels"
     :tracking-ready="!loading"
     :save-changes="busy || readOnly || blocked ? undefined : save"
-    :title="loading || original.id ? title + '详情' : '新建' + title"
+    :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="busy"
     @close="close"
   >
+    <template #sections>
+      <ArchiveTabBar v-if="open && !loading" v-model="tab" :tabs="tabs" />
+    </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
       <a-form v-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
-        <a-card
-          v-if="
-            view('code') ||
-            view('name') ||
-            view('parentId') ||
-            view('kindId') ||
-            view('sortOrder') ||
-            view('inspectionFree') ||
-            view('nameEn') ||
-            view('nameTw') ||
-            view('nameVi') ||
-            view('nameJa') ||
-            view('qualifiedLine') ||
-            view('weaveType') ||
-            view('inspectionMinutes') ||
-            view('readyMaterials') ||
-            view('seasonal') ||
-            view('fancyShape') ||
-            view('sizeRuleType') ||
-            view('shelfLife') ||
-            view('remark')
-          "
-          size="small"
-          title="分类信息"
-          ><a-row :gutter="20">
+        <a-card v-if="tabs.includes('分类信息')" v-show="tab === '分类信息'" title="分类信息" size="small">
+          <a-row :gutter="20">
             <a-col v-if="view('code')" :xs="24" :md="12"
               ><a-form-item
                 name="code"
@@ -100,6 +80,16 @@
                 <div v-if="!writable('sortOrder') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
+            <a-col v-if="view('remark')" :xs="24" :md="24"
+              ><a-form-item name="remark" label="备注"
+                ><a-textarea v-model:value="draft.remark" :disabled="!writable('remark') || busy" :maxlength="1000" :rows="3" show-count />
+                <div v-if="!writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
+              ></a-col
+            >
+          </a-row>
+        </a-card>
+        <a-card v-if="tabs.includes('检验与管理')" v-show="tab === '检验与管理'" title="检验与管理" size="small">
+          <a-row :gutter="20">
             <a-col v-if="view('inspectionFree')" :xs="24" :md="12"
               ><a-form-item name="inspectionFree" label="免检"
                 ><a-switch
@@ -122,6 +112,93 @@
                 <div v-if="!writable('shelfLife') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
+            <a-col v-if="view('qualifiedLine')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="qualifiedLine" label="分类合格线" data-change-field="qualifiedLine">
+                <a-input-number
+                  v-model:value="draft.qualifiedLine"
+                  :disabled="!writable('qualifiedLine') || busy"
+                  :min="0"
+                  :max="2147483647"
+                  :precision="0"
+                  style="width: 100%"
+                />
+                <div v-if="!writable('qualifiedLine') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('weaveType')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="weaveType" label="织法类型" data-change-field="weaveType">
+                <a-select
+                  v-model:value="draft.weaveType"
+                  :disabled="!writable('weaveType') || busy"
+                  :options="catalogOptions.weaveType"
+                  allow-clear
+                  placeholder="请选择"
+                />
+                <div v-if="!writable('weaveType') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('inspectionMinutes')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="inspectionMinutes" label="检验时间（分钟）" data-change-field="inspectionMinutes">
+                <a-input-number
+                  v-model:value="draft.inspectionMinutes"
+                  :disabled="!writable('inspectionMinutes') || busy"
+                  :min="0"
+                  :max="2147483647"
+                  :precision="0"
+                  style="width: 100%"
+                />
+                <div v-if="!writable('inspectionMinutes') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('readyMaterials')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="readyMaterials" label="需要备料" data-change-field="readyMaterials">
+                <BooleanSelect
+                  :value="draft.readyMaterials ?? undefined"
+                  :disabled="!writable('readyMaterials') || busy"
+                  style="width: 100%"
+                  @update:value="draft.readyMaterials = $event"
+                />
+                <div v-if="!writable('readyMaterials') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('seasonal')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="seasonal" label="按季度管理" data-change-field="seasonal">
+                <BooleanSelect
+                  :value="draft.seasonal ?? undefined"
+                  :disabled="!writable('seasonal') || busy"
+                  style="width: 100%"
+                  @update:value="draft.seasonal = $event"
+                />
+                <div v-if="!writable('seasonal') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('fancyShape')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="fancyShape" label="异型钻" data-change-field="fancyShape">
+                <BooleanSelect
+                  :value="draft.fancyShape ?? undefined"
+                  :disabled="!writable('fancyShape') || busy"
+                  style="width: 100%"
+                  @update:value="draft.fancyShape = $event"
+                />
+                <div v-if="!writable('fancyShape') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="view('sizeRuleType')" :xs="24" :md="12" :xl="8">
+              <a-form-item name="sizeRuleType" label="分码规则" data-change-field="sizeRuleType">
+                <a-select
+                  v-model:value="draft.sizeRuleType"
+                  :disabled="!writable('sizeRuleType') || busy"
+                  :options="catalogOptions.sizeRuleType"
+                  allow-clear
+                  placeholder="请选择"
+                />
+                <div v-if="!writable('sizeRuleType') && !blocked" class="denied">无修改权限</div>
+              </a-form-item>
+            </a-col>
+          </a-row>
+        </a-card>
+        <a-card v-if="tabs.includes('多语言名称')" v-show="tab === '多语言名称'" title="多语言名称" size="small">
+          <a-row :gutter="20">
             <a-col v-if="view('nameEn')" :xs="24" :md="12" :xl="8">
               <a-form-item name="nameEn" label="英文名" data-change-field="nameEn">
                 <a-input v-model:value="draft.nameEn" :disabled="!writable('nameEn') || busy" :maxlength="500" allow-clear />
@@ -146,65 +223,16 @@
                 <div v-if="!writable('nameJa') && !blocked" class="denied">无修改权限</div>
               </a-form-item>
             </a-col>
-            <a-col v-if="view('qualifiedLine')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="qualifiedLine" label="分类合格线" data-change-field="qualifiedLine">
-                <a-input-number v-model:value="draft.qualifiedLine" :disabled="!writable('qualifiedLine') || busy" :min="0" :max="2147483647" :precision="0" style="width: 100%" />
-                <div v-if="!writable('qualifiedLine') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('weaveType')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="weaveType" label="织法类型" data-change-field="weaveType">
-                <a-select v-model:value="draft.weaveType" :disabled="!writable('weaveType') || busy" :options="catalogOptions.weaveType" allow-clear placeholder="请选择" />
-                <div v-if="!writable('weaveType') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('inspectionMinutes')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="inspectionMinutes" label="检验时间（分钟）" data-change-field="inspectionMinutes">
-                <a-input-number v-model:value="draft.inspectionMinutes" :disabled="!writable('inspectionMinutes') || busy" :min="0" :max="2147483647" :precision="0" style="width: 100%" />
-                <div v-if="!writable('inspectionMinutes') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('readyMaterials')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="readyMaterials" label="需要备料" data-change-field="readyMaterials">
-                <BooleanSelect :value="draft.readyMaterials ?? undefined" :disabled="!writable('readyMaterials') || busy" style="width: 100%" @update:value="draft.readyMaterials = $event" />
-                <div v-if="!writable('readyMaterials') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('seasonal')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="seasonal" label="按季度管理" data-change-field="seasonal">
-                <BooleanSelect :value="draft.seasonal ?? undefined" :disabled="!writable('seasonal') || busy" style="width: 100%" @update:value="draft.seasonal = $event" />
-                <div v-if="!writable('seasonal') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('fancyShape')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="fancyShape" label="异型钻" data-change-field="fancyShape">
-                <BooleanSelect :value="draft.fancyShape ?? undefined" :disabled="!writable('fancyShape') || busy" style="width: 100%" @update:value="draft.fancyShape = $event" />
-                <div v-if="!writable('fancyShape') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('sizeRuleType')" :xs="24" :md="12" :xl="8">
-              <a-form-item name="sizeRuleType" label="分码规则" data-change-field="sizeRuleType">
-                <a-select v-model:value="draft.sizeRuleType" :disabled="!writable('sizeRuleType') || busy" :options="catalogOptions.sizeRuleType" allow-clear placeholder="请选择" />
-                <div v-if="!writable('sizeRuleType') && !blocked" class="denied">无修改权限</div>
-              </a-form-item>
-            </a-col>
-            <a-col v-if="view('remark')" :xs="24" :md="24"
-              ><a-form-item name="remark" label="备注"
-                ><a-textarea v-model:value="draft.remark" :disabled="!writable('remark') || busy" :maxlength="1000" :rows="3" show-count />
-                <div v-if="!writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
-              ></a-col
-            >
-          </a-row></a-card
-        >
+          </a-row>
+        </a-card>
       </a-form>
-      <a-descriptions v-if="open && !loading && original.id" :column="1" bordered size="small">
-        <a-descriptions-item
-          v-for="field in details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))"
-          :key="field.key"
-          :label="field.title"
-          >{{ field.text }}</a-descriptions-item
-        >
-      </a-descriptions>
+      <ArchiveSummary
+        v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
+        :key="original.id"
+        :fields="
+          details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))
+        "
+      />
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -223,6 +251,8 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import { fields } from '/@/constants/business/material/category/category-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
@@ -241,10 +271,12 @@
     trackedDraft,
     blocked,
     formRef,
+    tab,
+    tabs,
     open,
     saving,
     loading,
-    title,
+    panelTitle,
     dirty,
     readOnly,
     details,
