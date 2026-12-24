@@ -136,12 +136,12 @@ export const supplierApi = {
     return getRequest(`/admin/partner/supplier/${toId(id)}/logs`, params) as unknown as Promise<ResponseModel<PageResultModel<PartnerLogVO>>>;
   },
 
-  /** 下载供应商普通 25 列导入模板 */
+  /** 下载供应商普通 30 列导入模板 */
   downloadTemplate: () => {
     return getDownload('/admin/partner/supplier/import-template');
   },
 
-  /** 上传文件执行供应商普通 25 列导入 */
+  /** 上传文件执行供应商普通 30 列导入 */
   importExcel: (file: File): Promise<ResponseModel<ExcelImportResultVO<PartnerSupplierImportRow>>> => {
     const formData = new FormData();
     formData.append('file', file);
@@ -150,7 +150,7 @@ export const supplierApi = {
     >;
   },
 
-  /** 重传修正行执行供应商普通 25 列导入 */
+  /** 重传修正行执行供应商普通 30 列导入 */
   importRows: (rows: ExcelImportRowDTO<PartnerSupplierImportRow>[]): Promise<ResponseModel<ExcelImportResultVO<PartnerSupplierImportRow>>> => {
     return postRequest('/admin/partner/supplier/imports', { rows }) as unknown as Promise<
       ResponseModel<ExcelImportResultVO<PartnerSupplierImportRow>>
@@ -191,7 +191,7 @@ export const supplierApi = {
   },
 };
 
-/** 公共 ExcelImport 组件适配：供应商普通 25 列导入接口 */
+/** 公共 ExcelImport 组件适配：供应商普通 30 列导入接口 */
 export const supplierImportApi: ExcelImportApi<PartnerSupplierImportRow> = {
   downloadTemplate: () => supplierApi.downloadTemplate(),
   importExcel: async (file: File) => (await supplierApi.importExcel(file)).data,

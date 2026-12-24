@@ -441,6 +441,17 @@
                   </a-form-item>
                 </a-col>
 
+                <a-col v-if="canView('covenantId') && covenantSource" :xs="24" :md="12" :xl="6">
+                  <a-form-item label="合同条款" name="covenantId">
+                    <CommonSelect
+                      type="basicCovenant"
+                      :value="draft.covenantId ?? undefined"
+                      :historical-label="original?.covenantName"
+                      :disabled="formReadonly || !canEdit('covenantId') || saving"
+                      @update:value="draft.covenantId = Array.isArray($event) ? undefined : $event"
+                    />
+                  </a-form-item>
+                </a-col>
                 <a-col v-if="canView('currencyId') && currencySource" :xs="24" :md="12" :xl="6">
                   <a-form-item label="币种" name="currencyId">
                     <CommonSelect
@@ -1139,6 +1150,7 @@
     creditCode: '统一社会信用代码',
     fax: '传真',
     payee: '档案收款人',
+    covenantId: '合同条款',
     currencyId: '币种',
     exchangeRate: '汇率',
     orderCompanyIds: '接单公司',
@@ -1211,6 +1223,7 @@
     'creditCode',
     'fax',
     'payee',
+    'covenantId',
     'currencyId',
     'countryId',
     'exchangeRate',
@@ -1357,7 +1370,7 @@
   );
   const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
-  const canEdit = (field: FactoryEditableField) => userStore.canEditField(RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
+  const canEdit = (field: FactoryEditableField) => userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerFactoryCreate' : RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
   const canViewContact = (field: string) => userStore.canViewField(RESOURCE_CODE, field);
   const canEditContact = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
 
@@ -1386,6 +1399,8 @@
   const disabledProcessIdSet = computed(() => new Set(disabledProcessItems.value.map((item) => item.id)));
   const activeProcessIds = computed<Id[]>(() => (draft.value.processIds ?? []).filter((id) => !disabledProcessIdSet.value.has(id)));
 
+  const covenantSource = computed(() => userStore.hasPermission('basic:covenant:query') &&
+    ['name', 'covenantType'].every((key) => userStore.canViewField('basicCovenant', key)));
   const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
     RESOURCE_CODE,
     () => draft.value,
@@ -1848,6 +1863,7 @@
       creditCode: null,
       fax: null,
       payee: null,
+      covenantId: undefined,
       currencyId: undefined,
       exchangeRate: null,
       orderCompanyIds: [],
@@ -1924,6 +1940,7 @@
       creditCode: vo.creditCode ?? null,
       fax: vo.fax ?? null,
       payee: vo.payee ?? null,
+      covenantId: vo.covenantId ?? undefined,
       currencyId: vo.currencyId ?? undefined,
       exchangeRate: vo.exchangeRate ?? null,
       orderCompanyIds: vo.orderCompanyIds ?? [],

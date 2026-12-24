@@ -1,5 +1,5 @@
 <!--
-  * 加工厂档案 20 列 Excel 导入组件（复用公共 ExcelImport 编排组件）
+  * 加工厂档案 26 列 Excel 导入组件（复用公共 ExcelImport 编排组件）
   *
   * @author lzl
   * @since 2026-12-23
@@ -31,7 +31,7 @@
   const userStore = useUserStore();
   const importRef = ref<{ open: () => void }>();
 
-  /** 严格按已确认的旧模板固定 20 列顺序定义（严禁多出 6 个分类列） */
+  /** 严格按已确认的旧模板固定 26 列顺序定义（严禁多出 6 个分类列） */
   const columns: ExcelImportColumn<PartnerFactoryImportDTO>[] = PARTNER_FACTORY_IMPORT_COLUMN_DEFS.map((col) => ({
     field: col.field,
     title: col.title,

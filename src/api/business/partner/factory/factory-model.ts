@@ -71,12 +71,14 @@ export interface PartnerFactoryVO {
   creditCode?: string | null;
   fax?: string | null;
   payee?: string | null;
+  covenantId?: Id | null;
   currencyId?: Id | null;
   exchangeRate?: string | null;
   orderCompanyIds?: Id[] | null;
   countryId?: Id | null;
   payCompanyId?: Id | null;
   payTypeId?: Id | null;
+  covenantName?: string | null;
   currencyName?: string | null;
   countryName?: string | null;
   orderCompanyNames?: string | null;
@@ -169,6 +171,7 @@ export interface PartnerFactoryAddDTO {
   creditCode?: string | null;
   fax?: string | null;
   payee?: string | null;
+  covenantId?: Id | null;
   currencyId?: Id | null;
   exchangeRate?: string | null;
   orderCompanyIds?: Id[] | null;
@@ -246,7 +249,7 @@ export interface PartnerFactoryActionDTO {
 /** 加工厂当前页受控导出请求参数 */
 export type PartnerFactoryExportDTO = PartnerExportRequestModel<PartnerFactoryQueryDTO>;
 
-/** 加工厂 20 列 Excel 导入行数据（所有单元格保持原始字符串） */
+/** 加工厂 26 列 Excel 导入行数据（所有单元格保持原始字符串） */
 export interface PartnerFactoryImportDTO extends Record<string, string> {
   name: string;
   code: string;
@@ -266,6 +269,7 @@ export interface PartnerFactoryImportDTO extends Record<string, string> {
   payCompany: string;
   exchangeRate: string;
   orderCompanies: string;
+  covenantName: string;
   currency: string;
   country: string;
   taxRate: string;

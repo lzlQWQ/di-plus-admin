@@ -27,7 +27,7 @@ import type {
 
 /** 加工厂档案管理端 REST 接口集合 */
 export const factoryApi = {
-  /** 读取加工厂档案入口生效配置与 20 列导入模板契约 */
+  /** 读取加工厂档案入口生效配置与 26 列导入模板契约 */
   queryConfiguration: (): Promise<ResponseModel<PartnerConfigurationVO>> =>
     getRequest('/admin/partner/factory/configuration') as unknown as Promise<ResponseModel<PartnerConfigurationVO>>,
 
@@ -83,10 +83,10 @@ export const factoryApi = {
   queryLogs: (id: IdInput, params: PartnerLogQueryModel): Promise<ResponseModel<PageResultModel<PartnerLogVO>>> =>
     getRequest(`/admin/partner/factory/${toId(id)}/logs`, params) as unknown as Promise<ResponseModel<PageResultModel<PartnerLogVO>>>,
 
-  /** 下载加工厂 20 列 Excel 导入模板 */
+  /** 下载加工厂 26 列 Excel 导入模板 */
   downloadImportTemplate: (): Promise<void> => getDownload('/admin/partner/factory/import-template') as Promise<void>,
 
-  /** 上传加工厂 20 列 Excel 文件并执行整批校验与落库 */
+  /** 上传加工厂 26 列 Excel 文件并执行整批校验与落库 */
   importExcel: async (file: File): Promise<ExcelImportResultVO<PartnerFactoryImportDTO>> => {
     const formData = new FormData();
     formData.append('file', file);

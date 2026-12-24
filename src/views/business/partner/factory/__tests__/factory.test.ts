@@ -714,7 +714,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     unbindTabSession();
   });
 
-  it('25 列导入模板顺序与字段严格一致且不含分类列', async () => {
+  it('26 列导入模板顺序与字段严格一致且不含分类列', async () => {
     const root = node('root');
     const app = createTestApp({ render: () => h(ArchiveImport) });
     app.mount(root);
@@ -723,7 +723,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     const importNode = findNode(root, (item) => item.type === 'excel-import');
     expect(importNode).toBeTruthy();
     const cols = (importNode?.props.columns ?? []) as Array<{ field: string; title: string }>;
-    expect(cols).toHaveLength(25);
+    expect(cols).toHaveLength(26);
     expect(cols.map((col) => col.title)).toEqual([
       '名称',
       '编码',
@@ -750,6 +750,7 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
       '接单公司',
       '币种',
       '国家地区',
+      '合同条款',
     ]);
     expect(cols.some((col) => col.title.includes('分类'))).toBe(false);
     app.unmount();
