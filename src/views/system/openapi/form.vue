@@ -1,0 +1,265 @@
+<template>
+  <RecordPanel
+    :open="true"
+    :initial-dock-width="960"
+    :title="grant ? '接口授权 · ' + title : row ? '应用详情 · ' + title : '新建应用'"
+    :busy="busy"
+    :draft="draft"
+    :tracking-ready="ready"
+    :change-labels="appLabels"
+    :save-changes="save"
+    @close="leave"
+  >
+    <div class="content" v-if="ready">
+      <template v-if="grant">
+        <div class="tools">
+          <a-radio-group v-if="view('level')" v-model:value="draft.level" :disabled="!write('level')" button-style="solid">
+            <a-radio-button value="READ">只读 · GET</a-radio-button><a-radio-button value="WRITE">允许读写</a-radio-button>
+          </a-radio-group>
+          <a-tag v-if="diff.length" color="processing">{{ diff.length }} 项配置待保存</a-tag>
+        </div>
+        <a-tabs>
+          <a-tab-pane v-if="draft.routes" key="routes" :tab="'可调用接口 · ' + draft.routes.length">
+            <p>接口选择与专用账号权限同时生效。只读应用的写接口不会执行。</p>
+            <EndpointList v-if="can('catalog')" v-model="draft.routes" :disabled="!write('routes')" :catalog="catalog" />
+            <a-alert v-else message="需要接口文档查看权才能选择接口" type="info" />
+          </a-tab-pane>
+          <a-tab-pane v-if="draft.delegates" key="delegates" :tab="'代办人员 · ' + draft.delegates.length">
+            <p>指定人员须有对应业务权限，未授权代办时使用应用名记账。移除人员仅影响之后发起的请求。</p>
+            <a-select
+              v-model:value="draft.delegates"
+              mode="multiple"
+              allow-clear
+              placeholder="搜索可代办的普通人员"
+              option-filter-prop="label"
+              :options="people"
+              :disabled="!write('delegates')"
+              style="width: 100%"
+            />
+          </a-tab-pane>
+          <a-tab-pane key="check" tab="核对变更">
+            <a-empty v-if="!diff.length" description="没有待保存的修改" />
+            <div class="changes" v-for="line in changes" :key="line">{{ line }}</div>
+          </a-tab-pane>
+        </a-tabs>
+      </template>
+      <template v-else>
+        <a-alert v-if="!row" type="info" show-icon message="将创建同名 API 专用账号，归属你的部门。默认停用、无角色、无密钥。名称创建后固定。" />
+        <a-descriptions v-else :column="1" bordered size="small">
+          <a-descriptions-item v-for="k in info" :key="k" :label="appLabels[k]">
+            <a-typography-text v-if="['account', 'appId'].includes(k)" copyable>{{ row[k] }}</a-typography-text>
+            <template v-else-if="k === 'enabled'">{{ row.enabled ? '启用' : '停用' }}</template>
+            <template v-else>{{ row[k] ?? '—' }}</template>
+          </a-descriptions-item>
+        </a-descriptions>
+        <div v-if="row" class="tools">
+          <a-button v-for="op in ops" :key="op" :danger="op === 'disable' || op === 'rotate'" :disabled="busy || !!diff.length" @click="act(op)">{{
+            actions[op]
+          }}</a-button>
+          <span v-if="diff.length">请先保存配置</span>
+        </div>
+        <a-form layout="vertical" class="settings">
+          <a-form-item v-if="!row" label="应用名称" required
+            ><a-input v-model:value="draft.name" :maxlength="40" placeholder="如 ERP 采购同步"
+          /></a-form-item>
+          <a-form-item
+            v-for="key in nums.filter(view)"
+            :key="key"
+            :label="appLabels[key]"
+            :extra="key === 'rpm' ? '1 至 10000 次 / 分钟' : '1 至 3650 天'"
+          >
+            <a-input-number
+              v-model:value="draft[key]"
+              :min="1"
+              :max="key === 'rpm' ? 10000 : 3650"
+              :precision="0"
+              :disabled="!write(key)"
+              style="width: 100%"
+            />
+          </a-form-item>
+        </a-form>
+        <p>日志仅保存调用摘要。缩短留存期限后，超过新期限的记录将在下一轮清理时移除。防重键继续保留。</p>
+      </template>
+    </div>
+    <a-spin v-else />
+    <template #footer="{ close }">
+      <a-space
+        ><a-button :disabled="busy" @click="close">关闭</a-button>
+        <a-button v-if="!row || grant || can('update')" type="primary" :disabled="!ready || (!diff.length && !!row)" :loading="busy" @click="save"
+          >保存</a-button
+        ></a-space
+      >
+    </template>
+  </RecordPanel>
+  <a-modal :open="!!secret" title="请立即保存密钥" :mask-closable="false" :keyboard="false" :closable="false">
+    <p>仅本次显示。离开后无法再次查看，遗失时请轮换密钥。</p>
+    <a-typography-text copyable code>{{ secret }}</a-typography-text>
+    <template #footer
+      ><div class="tools"><a-button type="primary" @click="finish">我已保存</a-button></div></template
+    >
+  </a-modal>
+</template>
+<script setup lang="ts">
+  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import EndpointList from './components/endpoint-list.vue';
+  import { platform, appLabels, actions, type Endpoint, type AppRow, type Grants } from '/@/api/system/open-api';
+  const props = defineProps<{ row?: AppRow; grant: boolean; catalog: Endpoint[] }>();
+  const emit = defineEmits(['saved', 'close']);
+  const user = useUserStore(),
+    can = (op: string) => user.hasPermission('open:app:' + op);
+  const view = (k: string) => user.canViewField(props.row ? 'openApp' : 'openAppCreate', k);
+  const write = (k: string) =>
+    view(k) && user.canEditField(props.row ? 'openApp' : 'openAppCreate', k) && can(!props.row ? 'add' : props.grant ? 'grant' : 'update');
+  const nums = ['rpm', 'successDays', 'failureDays'] as const;
+  const info = ['name', 'appId', 'account', 'enabled', 'keyTime', 'created', 'updated'].filter(view);
+  const title = props.row?.name || props.row?.appId || '应用';
+  const ready = ref(false),
+    busy = ref(false),
+    secret = ref(''),
+    people = ref<Grants['people']>([]);
+  const session = captureSession();
+  let alive = true;
+  const current = () => alive && isCurrentSession(session);
+  type Draft = { name?: string; level?: string; rpm?: number; successDays?: number; failureDays?: number; routes?: string[]; delegates?: string[] };
+  const draft = ref<Draft>({}),
+    base = ref<Draft>({});
+  const ops = computed(() =>
+    [
+      ...(view('keyTime') ? [props.row?.keyTime ? 'rotate' : 'issue'] : []),
+      ...(view('enabled') ? [props.row?.enabled ? 'disable' : 'enable'] : []),
+    ].filter(can)
+  );
+  const diff = computed(() =>
+    (Object.keys(draft.value) as (keyof Draft)[]).filter((k) => write(k) && JSON.stringify(draft.value[k]) !== JSON.stringify(base.value[k]))
+  );
+  const changes = computed(() =>
+    diff.value.flatMap((k) => {
+      const from = base.value[k],
+        to = draft.value[k];
+      if (!Array.isArray(from) || !Array.isArray(to)) return [appLabels[k] + ' · ' + from + ' → ' + to];
+      const label = (x: string) => (k === 'delegates' ? people.value?.find((p) => p.value === x)?.label || '已选人员' : x);
+      return [
+        ...to.filter((v) => !from.includes(v)).map((v) => '新增 · ' + label(v)),
+        ...from.filter((v) => !to.includes(v)).map((v) => '移除 · ' + label(v)),
+      ];
+    })
+  );
+  onMounted(async () => {
+    const r = props.row;
+    let value: Draft = {};
+    if (!r) value = { name: '', rpm: 60, successDays: 7, failureDays: 30 };
+    else if (props.grant) {
+      const { data } = await platform.grants(r.id);
+      if (!current()) return;
+      people.value = data.people || [];
+      value = { level: r.level, routes: data.routes?.sort(), delegates: data.delegates?.sort() };
+    } else for (const k of nums) if (view(k)) value[k] = r[k] as number;
+    draft.value = value;
+    base.value = JSON.parse(JSON.stringify(value));
+    ready.value = true;
+  });
+  function leave() {
+    secret.value = '';
+    emit('close');
+  }
+  function finish() {
+    emit('saved');
+    leave();
+  }
+  async function save() {
+    if (busy.value || !ready.value || !current()) return false;
+    busy.value = true;
+    try {
+      const r = props.row;
+      if (!r && !draft.value.name?.trim()) {
+        message.warning('请填写应用名称');
+        return false;
+      }
+      const keys = r ? diff.value : (Object.keys(draft.value) as (keyof Draft)[]).filter(write);
+      const payload = Object.fromEntries(keys.map((k) => [k, draft.value[k]]));
+      if (keys.some((k) => payload[k] == null)) {
+        message.warning('请填写完整的数值');
+        return false;
+      }
+      if (!r) await platform.create(payload);
+      else if (props.grant) await platform.assign(r.id, { ...payload, version: r.version });
+      else await platform.update(r.id, { ...payload, version: r.version });
+      if (current()) {
+        message.success('已保存');
+        finish();
+      }
+      return true;
+    } finally {
+      busy.value = false;
+    }
+  }
+  function act(op: string) {
+    const r = props.row;
+    if (!r || !ops.value.includes(op)) return;
+    Modal.confirm({
+      title: actions[op] + ' · ' + title,
+      content:
+        op === 'rotate'
+          ? '原密钥立即失效，请与调用方协调切换。'
+          : op === 'disable'
+          ? '停用后新请求将被拒绝。'
+          : op === 'enable'
+          ? '确认专用账号及接口均已按需授权。'
+          : '密钥仅显示一次，请妥善保存。',
+      okText: '确认',
+      cancelText: '取消',
+      async onOk() {
+        if (!current() || busy.value || !ops.value.includes(op)) return;
+        busy.value = true;
+        try {
+          const { data } = await platform.change(r, op);
+          if (!current()) return;
+          if (op === 'issue' || op === 'rotate') secret.value = data;
+          else {
+            message.success('操作成功');
+            finish();
+          }
+        } finally {
+          busy.value = false;
+        }
+      },
+    });
+  }
+  onBeforeUnmount(() => {
+    alive = false;
+    secret.value = '';
+  });
+</script>
+<style scoped>
+  .content {
+    padding: 16px;
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .settings {
+    display: grid;
+    gap: 0 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  }
+  .changes {
+    padding: 8px;
+    border-bottom: 1px solid var(--di-border);
+    overflow-wrap: anywhere;
+  }
+  p {
+    color: var(--di-secondary);
+    line-height: 1.7;
+  }
+</style>
