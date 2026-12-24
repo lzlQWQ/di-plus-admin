@@ -94,14 +94,10 @@
       />
     </div>
     <div v-else-if="tab === 'docs'" class="work">
-      <div class="tools">
-        <strong>业务接口目录 · {{ catalog.length }} 项</strong>
-        <a :href="schemaUrl" target="_blank" rel="noopener noreferrer">查看 OpenAPI 参数与响应模型（开发环境）</a>
-      </div>
-      <a-collapse :default-active-key="['1']">
+      <a-collapse>
         <a-collapse-panel key="1" header="首次调用 · 认证与防重">
           <p>
-            使用 HTTPS 请求下方真实业务路径。密钥仅签发时显示一次，放在服务端保管。每次发送新的 X-Request-Id，限 1–64
+            外部系统仅通过 HTTPS 访问 /openapi/ 下的业务路径。密钥仅签发时显示一次，放在服务端保管。每次发送新的 X-Request-Id，限 1–64
             位字母、数字、点、下划线和连字符。
           </p>
           <pre>
@@ -117,9 +113,9 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
           等待限流窗口结束。成功和失败的日志分别按应用设置清理。
         </a-collapse-panel>
       </a-collapse>
-      <EndpointList :catalog="catalog" />
+      <EndpointList />
     </div>
-    <Form v-if="editing" :row="editing.row" :grant="editing.grant" :catalog="catalog" @close="editing = undefined" @saved="load" />
+    <Form v-if="editing" :row="editing.row" :grant="editing.grant" @close="editing = undefined" @saved="load" />
   </section>
 </template>
 <script setup lang="ts">
@@ -127,11 +123,11 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { showTableTotal } from '/@/constants/common-const';
-  import { platform, appLabels, logLabels, type AppRow, type Endpoint } from '/@/api/system/open-api';
+  import { platform, appLabels, logLabels, type AppRow } from '/@/api/system/open-api';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import EndpointList from './components/endpoint-list.vue';
   import Form from './form.vue';
-  const schemaUrl = import.meta.env.VITE_APP_API_URL + '/v3/api-docs/open-platform';
+
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op),
     logView = (key: string) => user.canViewField('openCall', key);
@@ -141,7 +137,6 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     loading = ref(false);
   const rows = ref<AppRow[]>([]),
     logs = ref<AppRow[]>([]),
-    catalog = ref<Endpoint[]>([]),
     editing = ref<{ row?: AppRow; grant: boolean }>();
   const app = ref<string>(),
     rid = ref(''),
@@ -210,10 +205,6 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
           total.value = r.data.total;
         }
       }
-      if (kind === 'docs' && can('catalog')) {
-        const r = await platform.catalog();
-        if (id === epoch && isCurrentSession(session)) catalog.value = r.data;
-      }
     } finally {
       if (id === epoch) loading.value = false;
     }
@@ -239,7 +230,6 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     queryLogs();
   }
   async function start(row?: AppRow, grant = false) {
-    if (grant && can('catalog')) await fetchData('docs');
     if (isCurrentSession(session)) editing.value = { row, grant };
   }
   onMounted(refresh);
