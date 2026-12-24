@@ -7,7 +7,7 @@
     :change-labels="changeLabels"
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
-    :title="loading || original.id ? title + '详情' : '新建' + title"
+    :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="saving"
@@ -115,11 +115,7 @@
         </a-row>
       </a-form>
       <template v-if="open && !loading && original.id">
-        <a-descriptions v-if="visibleDetails.length" :column="1" bordered size="small">
-          <a-descriptions-item v-for="field in visibleDetails" :key="field.key" :label="field.title">
-            <span style="white-space: pre-wrap; overflow-wrap: anywhere">{{ field.text }}</span>
-          </a-descriptions-item>
-        </a-descriptions>
+        <ArchiveSummary v-if="visibleDetails.length" :fields="visibleDetails" />
         <a-empty v-else-if="readOnly && !view('imageFileId')" description="暂无可查看字段" />
       </template>
     </a-spin>
@@ -132,6 +128,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
@@ -155,7 +152,7 @@
     open,
     saving,
     loading,
-    title,
+    panelTitle,
     dirty,
     readOnly,
     details,
