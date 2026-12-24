@@ -2,6 +2,17 @@ import { getDownload, postRequest } from '/@/lib/axios';
 import type { ExcelImportApi, ExcelImportRowDTO, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
 
 export type ArchiveRow = Record<
+  | 'shortName'
+  | 'linkName'
+  | 'linkTel'
+  | 'companyAddress'
+  | 'currency'
+  | 'settleCurrency'
+  | 'multipleVouchers'
+  | 'taxNo'
+  | 'bankName'
+  | 'bankAccount'
+  | 'bankAddress'
   | 'nameEn'
   | 'nameTw'
   | 'nameVi'
@@ -150,6 +161,32 @@ export const archives = {
       { field: 'operations', title: '二次工艺' },
       { field: 'attachments', title: '技术附件' },
       { field: 'factories', title: '指定加工厂' },
+    ],
+  },
+  basicCompany: {
+    title: '公司',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/company/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/company/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/company/imports', { rows })),
+    },
+    permission: 'basic:company',
+    columns: [
+      { field: 'shortName', title: '简称' },
+      { field: 'linkName', title: '联系人' },
+      { field: 'linkTel', title: '联系电话' },
+      { field: 'companyAddress', title: '公司地址' },
+      { field: 'currency', title: '本位币' },
+      { field: 'settleCurrency', title: '委外结算币种' },
+      { field: 'multipleVouchers', title: '多张凭证' },
+      { field: 'taxNo', title: '税号' },
+      { field: 'bankName', title: '开户银行' },
+      { field: 'bankAccount', title: '银行账号' },
+      { field: 'bankAddress', title: '开户地址' },
+      { field: 'nameEn', title: '英文名' },
+      { field: 'nameTw', title: '繁体中文名' },
+      { field: 'nameJa', title: '日文名' },
+      { field: 'nameVi', title: '越南语名' },
     ],
   },
   productBrand: {
