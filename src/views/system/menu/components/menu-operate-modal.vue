@@ -19,7 +19,7 @@
         </a-radio-group>
       </a-form-item>
       <a-form-item name="parentId" data-change-field="parentId" :label="form.menuType === MENU_TYPE_ENUM.CATALOG.value ? '上级目录' : '上级菜单'">
-        <MenuTreeSelect :disabled="!writable || submitting" ref="parentMenuTreeSelect" v-model:value="form.parentId" />
+        <MenuTreeSelect :disabled="!writable || submitting || (!!form.id && form.menuType !== MENU_TYPE_ENUM.POINTS.value)" ref="parentMenuTreeSelect" v-model:value="form.parentId" />
       </a-form-item>
       <!--      目录 菜单 start   -->
       <template v-if="form.menuType === MENU_TYPE_ENUM.CATALOG.value || form.menuType === MENU_TYPE_ENUM.MENU.value">
@@ -101,8 +101,11 @@
         </a-form-item>
       </template>
       <!--      功能点 end   -->
-      <a-form-item label="排序" name="sort" help="值越小越靠前">
+      <a-form-item v-if="form.menuType === MENU_TYPE_ENUM.POINTS.value" label="功能点顺序" name="sort" help="仅影响功能点的展示次序">
         <a-input-number :disabled="!writable || submitting" v-model:value="form.sort" :min="0" placeholder="请输入排序" style="width: 100px" />
+      </a-form-item>
+      <a-form-item v-if="form.menuType !== MENU_TYPE_ENUM.POINTS.value" label="导航位置">
+        {{ form.id ? '在菜单列表中选择「拖动排序」调整位置和上级目录。' : '默认排在同级末尾，可在保存后拖动调整。' }}
       </a-form-item>
       <a-form-item label="备注" name="remark">
         <a-textarea :disabled="!writable || submitting" v-model:value="form.remark" :maxlength="500" :rows="3" show-count placeholder="请输入备注" />

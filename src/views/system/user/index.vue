@@ -16,7 +16,7 @@
 
   const directPermissionModalRef = ref<InstanceType<typeof DirectPermissionModal>>();
 
-  function openDirectPermissions(userId: Id) {
-    void directPermissionModalRef.value?.showModal(userId);
+  function openDirectPermissions(userId: Id, label?: string) {
+    void directPermissionModalRef.value?.showModal(userId, label);
   }
 </script>

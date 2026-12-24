@@ -120,7 +120,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-input', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-select', 'a-empty']) {
+  for (const name of ['a-input', 'a-select', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -411,7 +411,7 @@ describe('角色仓库范围', () => {
     await settle();
     expect(view.groups()).toHaveLength(2);
     expect(warehouseMocks.queryTree).toHaveBeenCalledWith({ roleId: '600', purpose: 'grantOperate' });
-    const select = all(view.root).find((item) => item.type === 'a-select')!;
+    const select = all(view.root).find((item) => item.props.placeholder === '选择仓库（不含下级）')!;
     expect(select.props.value).toEqual(['11']);
     select.props['onUpdate:value'](['12', '999']);
     await settle();
@@ -430,7 +430,7 @@ describe('角色仓库范围', () => {
     await settle();
     all(view.root).find((item) => item.props.placeholder === '批量设置范围')!.props['onUpdate:value'](4);
     await settle();
-    const batch = all(view.root).find((item) => item.type === 'a-select')!;
+    const batch = all(view.root).find((item) => item.props.placeholder === '批量选择仓库（不含下级）')!;
     expect(batch.props.options).toEqual([{ label: '子仓', value: '12' }]);
     batch.props['onUpdate:value'](['11', '12']);
     await settle();

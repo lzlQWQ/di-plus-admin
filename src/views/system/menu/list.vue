@@ -1,7 +1,7 @@
 <!--  * 菜单列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <div>
-    <a-form @submit="query()" v-if="canQueryMenu" class="query-form">
+  <div class="menu-work" ref="workspace">
+    <a-form :disabled="dirty || busy" @submit="query()" v-if="canQueryMenu" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.keywords" placeholder="菜单名称/路由地址/组件路径/权限字符串" />
@@ -41,13 +41,34 @@
     <a-card size="small" :bordered="false" :hoverable="true">
       <a-row class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-privilege="'system:menu:add'" type="primary" @click="showDrawer()">
+          <a-button v-privilege="'system:menu:add'" :disabled="dirty || busy" @click="showDrawer()">
             <template #icon> <PlusOutlined /> </template> 添加菜单
           </a-button>
-          <a-button :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+          <template v-if="canArrange">
+            <a-button :disabled="tableLoading || busy" @click="collapse">收起目录</a-button>
+            <a-button :disabled="tableLoading || busy" @click="expand">展开目录</a-button>
+            <a-select
+              v-if="current"
+              aria-label="移至目录"
+              :value="undefined"
+              style="width: 170px"
+              show-search
+              option-filter-prop="label"
+              :disabled="!sortable"
+              placeholder="移至目录末尾"
+              :options="destinations"
+              @select="moveTo"
+            />
+            <a-button :disabled="!history.length || busy" @click="undo"
+              ><template #icon><UndoOutlined /></template>撤销</a-button
+            >
+            <a-button v-if="dirty" :disabled="busy" @click="restore">放弃排序</a-button>
+            <a-button type="primary" :disabled="!dirty || busy" :loading="busy" @click="save">保存顺序</a-button>
+          </template>
+          <a-button :disabled="dirty || busy || !list.current || tableLoading" @click="list.open()">详情</a-button>
           <a-button
             v-privilege="'system:menu:add'"
-            :disabled="!list.single || list.single.menuType === MENU_TYPE_ENUM.POINTS.value || tableLoading"
+            :disabled="dirty || busy || !list.single || list.single.menuType === MENU_TYPE_ENUM.POINTS.value || tableLoading"
             @click="list.single && showAddSub(list.single)"
             >添加下级</a-button
           >
@@ -62,7 +83,7 @@
             type="primary"
             danger
             :loading="batchDeleting"
-            :disabled="!list.selected.length || batchDeleting || tableLoading"
+            :disabled="dirty || busy || !list.selected.length || batchDeleting || tableLoading"
             @click="confirmBatchDelete(list.selected)"
           >
             <template #icon> <DeleteOutlined /> </template> 批量删除
@@ -72,22 +93,50 @@
           <TableOperator v-if="canQueryMenu" v-model="columns" :tableId="TABLE_ID_CONST.SYSTEM.MENU" :refresh="query" />
         </div>
       </a-row>
+      <div class="layout-tip" v-if="canArrange" role="status">
+        <template v-if="filtered"
+          >查询或列排序期间暂停拖动。<a-button type="link" size="small" @click="clearForSort">恢复完整菜单</a-button></template
+        >
+        <template v-else> <HolderOutlined /> 拖动名称前的手柄。放在行间调整顺序，放在目录中间移入。也可聚焦手柄后按 Alt + ↑ / ↓。 </template>
+        <strong v-if="dirty">顺序尚未保存</strong>
+      </div>
       <RecordTable
         ref="tableRef"
         :local-value="menuValue"
-        v-bind="list.table"
+        :row-selection="list.table.rowSelection"
+        :custom-row="rowBindings"
+        :expanded-row-keys="expanded"
+        @expanded-rows-change="expanded = $event"
         @rows-change="displayRows = $event"
         size="small"
-        :scroll="{ x: 1600, y: 800 }"
-        :defaultExpandAllRows="true"
+        :scroll="{ x: 1650, y: 'max(240px, calc(100dvh - 365px))' }"
         :dataSource="tableData"
         bordered
-        :columns="columns"
+        :columns="visibleColumns"
         :loading="tableLoading"
         :rowKey="$idRowKey"
         :pagination="false"
       >
         <template #bodyCell="{ text, record, column }">
+          <template v-if="column.dataIndex === 'menuName'">
+            <button
+              v-if="canArrange && record.menuType !== MENU_TYPE_ENUM.POINTS.value"
+              type="button"
+              class="drag-handle"
+              :draggable="sortable"
+              :disabled="!sortable"
+              :aria-label="'移动' + record.menuName"
+              :title="'拖动排序 · ' + record.menuName"
+              @dragstart="start($event, record.id)"
+              @dragend="clearDrag"
+              @click.stop="current = record.id"
+              @keydown.alt.up.prevent.stop="step(-1, record.id)"
+              @keydown.alt.down.prevent.stop="step(1, record.id)"
+            >
+              <HolderOutlined />
+            </button>
+            <span>{{ record.menuName }}</span>
+          </template>
           <template v-if="column.dataIndex === 'menuType'">
             <a-tag :color="menuTypeColorArray[text]">{{ $enumPlugin.getDescByValue('MENU_TYPE_ENUM', text) }}</a-tag>
           </template>
@@ -127,7 +176,11 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { ExclamationCircleOutlined } from '@ant-design/icons-vue';
+  import { directory, moveRow, navigationRows, outline, positions, type LayoutRow, type Placement } from './menu-layout';
+  import { ROOT_ID } from '/@/types/id';
+  import { loginApi } from '/@/api/system/login-api';
+  import { nextTick } from 'vue';
+  import { HolderOutlined, UndoOutlined, ExclamationCircleOutlined } from '@ant-design/icons-vue';
   import { message, Modal } from 'ant-design-vue';
   import { computed, createVNode, onMounted, reactive, ref } from 'vue';
   import MenuOperateModal from './components/menu-operate-modal.vue';
@@ -153,6 +206,7 @@
   }
 
   const userStore = useUserStore();
+  const busy = ref(false);
   const canQueryMenu = computed(
     () =>
       userStore.hasPermission('system:menu:query') ||
@@ -218,7 +272,7 @@
     disabledFlag: undefined,
   };
   const queryForm = reactive({ ...queryFormState }); //展开更多查询参数
-  const moreQueryConditionFlag = ref(true); // ------------------------ table表格数据和查询方法 ------------------------
+  const moreQueryConditionFlag = ref(false); // ------------------------ table表格数据和查询方法 ------------------------
   const tableLoading = ref(false);
   interface MenuRow {
     id: Id;
@@ -231,16 +285,32 @@
     [key: string]: unknown;
   }
   const tableData = ref<MenuRow[]>([]);
-  const tableRef = ref<{ reset: () => void }>();
+  const tableRef = ref<{ reset: () => void; hasQuery: boolean }>();
   const total = computed(() => {
     function count(rows: typeof tableData.value): number {
       return rows.reduce((sum, row) => sum + 1 + count(row.children || []), 0);
     }
     return count(displayRows.value);
   });
+  const workspace = ref<HTMLElement>();
+  const expanded = ref<Id[]>([]);
+  const points = shallowRef<MenuRow[]>([]);
+  const searching = ref(false);
+  let initialized = false;
+  const user = userStore;
+  const canArrange = computed(() => user.hasPermission('system:menu:update'));
+  const visibleColumns = computed(() => {
+    const name = columns.value.find((c) => c.dataIndex === 'menuName');
+    if (!canArrange.value || !name) return columns.value;
+    return [{ ...name, width: 300 }, ...columns.value.filter((c) => c !== name)];
+  });
+  const filtered = computed(() => searching.value || !!tableRef.value?.hasQuery);
+  const sortable = computed(
+    () => canArrange.value && !tableLoading.value && !busy.value && !filtered.value && !batchDeleting.value && !statusSavingIds.size
+  );
   const displayRows = shallowRef<typeof tableData.value>([]);
   const list = useRecordList(() => displayRows.value, {
-    disabled: () => tableLoading.value,
+    disabled: () => tableLoading.value || busy.value,
     isOpen: () => !!menuOperateModal.value?.visible,
     open: showDrawer,
     beforeLeave: () => (menuOperateModal.value?.visible ? menuOperateModal.value.requestClose() : true),
@@ -254,6 +324,10 @@
   onMounted(query);
   let requestSeq = 0;
   async function query() {
+    if (dirty.value || busy.value) {
+      message.info('请先保存或放弃排序');
+      return;
+    }
     const seq = ++requestSeq;
     if (!canQueryMenu.value) {
       tableData.value = [];
@@ -261,10 +335,29 @@
     }
     try {
       tableLoading.value = true;
-      let responseModel = await menuApi.queryList();
+      const session = captureSession(userStore.getToken);
+      const responseModel = await menuApi.queryList();
+      if (!isCurrentSession(session, userStore.getToken)) return;
       if (seq !== requestSeq) return; // 过滤搜索条件
-      const filtedMenuList = filterMenuByQueryForm(responseModel.data, queryForm); // 递归构造树形结构，并付给 TableTree组件
-      tableData.value = buildMenuTableTree(filtedMenuList);
+      const results = filterMenuByQueryForm(responseModel.data, queryForm);
+      searching.value = Object.values(queryForm).some((v) => v !== undefined && v !== null && v !== '');
+      const source = responseModel.data as (MenuRow & Omit<LayoutRow, 'targetParentId'>)[];
+      rows.value = navigationRows(source);
+      original.value = rows.value;
+      points.value = source.filter((r) => r.menuType === MENU_TYPE_ENUM.POINTS.value);
+      baseline.value = JSON.stringify(positions(rows.value));
+      history.value = [];
+      current.value = undefined;
+      if (searching.value) {
+        tableData.value = buildMenuTableTree(results);
+        expanded.value = (results as MenuRow[]).map((r) => r.id);
+      } else {
+        rebuild();
+        if (!initialized) {
+          expand();
+          initialized = true;
+        }
+      }
     } catch (e) {
       if (seq !== requestSeq) return;
       tableData.value = [];
@@ -273,7 +366,9 @@
       if (seq === requestSeq) tableLoading.value = false;
     }
   } // -------------- 多选操作 --------------
-  const canModify = computed(() => !!list.single && !tableLoading.value && !statusSavingIds.has(list.single.id) && !batchDeleting.value);
+  const canModify = computed(
+    () => !dirty.value && !busy.value && !!list.single && !tableLoading.value && !statusSavingIds.has(list.single.id) && !batchDeleting.value
+  );
   function confirmBatchDelete(menuArray: MenuRow[]) {
     if (batchDeleting.value || !menuArray.length) return;
     const menuNameArray = menuArray.map((e) => e.menuName);
@@ -328,8 +423,10 @@
       Loading.hide();
     }
   } // -------------- 添加、修改 右侧抽屉 --------------
+
   const menuOperateModal = ref();
   function showDrawer(rowData?: MenuRow) {
+    if (dirty.value || busy.value) return message.info('请先保存或放弃排序');
     if (!(rowData ? canQueryMenu.value : userStore.hasPermission('system:menu:add'))) return;
     if (!rowData) {
       menuOperateModal.value.showDrawer();
@@ -347,4 +444,251 @@
     };
     menuOperateModal.value.showDrawer(subData);
   }
+
+  const rows = shallowRef<LayoutRow[]>([]);
+  const history = shallowRef<LayoutRow[][]>([]);
+  const baseline = ref('');
+  const current = ref<Id>();
+  const dragging = ref<Id>();
+  const target = ref<Id>();
+  const placement = ref<Placement>('before');
+  const tree = computed(() => outline(rows.value));
+  const selected = computed(() => rows.value.find((row) => row.id === current.value));
+  const destinations = computed(() => [
+    { value: ROOT_ID, label: '顶级目录' },
+    ...tree.value
+      .filter(({ row }) => directory(row) && row.visibleFlag && !row.disabledFlag && current.value !== row.id)
+      .map(({ row, path }) => ({ value: row.id, label: path })),
+  ]);
+  const dirty = computed(() => !!baseline.value && JSON.stringify(positions(rows.value)) !== baseline.value);
+  const siblings = computed(() => rows.value.filter((row) => row.targetParentId === selected.value?.targetParentId));
+  const index = computed(() => siblings.value.findIndex((row) => row.id === current.value));
+  const previous = computed(() => siblings.value[index.value - 1]);
+  const following = computed(() => siblings.value[index.value + 1]);
+
+  function rebuild() {
+    tableData.value = buildMenuTableTree([...rows.value.map((r) => ({ ...r, parentId: r.targetParentId })), ...points.value.map((r) => ({ ...r }))]);
+  }
+  function clearForSort() {
+    tableRef.value?.reset();
+    if (searching.value) resetQuery();
+  }
+  function collapse() {
+    expanded.value = [];
+  }
+  function expand() {
+    expanded.value = rows.value.filter(directory).map((row) => row.id);
+  }
+  function locate(id: Id) {
+    current.value = id;
+    const map = new Map(rows.value.map((r) => [r.id, r.targetParentId]));
+    const keys = new Set(expanded.value);
+    for (let p = map.get(id); p && p !== ROOT_ID && !keys.has(p); p = map.get(p)) keys.add(p);
+    expanded.value = [...keys];
+    void nextTick(() => {
+      const el = workspace.value?.querySelector<HTMLElement>('[data-row-key="' + id + '"] .drag-handle');
+      el?.focus({ preventScroll: true });
+      el?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function restore() {
+    if (busy.value || !original.value) return;
+    rows.value = original.value;
+    history.value = [];
+    rebuild();
+    if (current.value) locate(current.value);
+  }
+  const original = shallowRef<LayoutRow[]>();
+  const lookup = computed(() => new Map(rows.value.map((r) => [r.id, r])));
+  function rowBindings(row: MenuRow, index: number) {
+    const attrs = list.customRow(row, index);
+    const item = lookup.value.get(row.id);
+    if (!item || !canArrange.value) return attrs;
+    return {
+      ...attrs,
+      class: [
+        attrs.class,
+        { 'moving-source': dragging.value === row.id, 'layout-selected': current.value === row.id },
+        target.value === row.id ? 'place-' + placement.value : '',
+      ],
+      onClick(e: MouseEvent) {
+        current.value = row.id;
+        attrs.onClick(e);
+      },
+      onDragover(e: DragEvent) {
+        if (!dragging.value || !sortable.value) return;
+        e.preventDefault();
+        hover(e, item);
+      },
+      onDrop(e: DragEvent) {
+        if (!dragging.value || !sortable.value) return;
+        e.preventDefault();
+        drop(e, item);
+      },
+    };
+  }
+  function move(source: Id, anchor: Id, where: Placement) {
+    if (!sortable.value || source === anchor) return;
+    const next = moveRow(rows.value, source, anchor, where);
+    if (typeof next === 'string') return message.warning(next);
+    if (JSON.stringify(positions(next)) === JSON.stringify(positions(rows.value))) return;
+    history.value = [...history.value.slice(-49), rows.value];
+    rows.value = next;
+    rebuild();
+    locate(source);
+  }
+  function moveTo(id: Id) {
+    if (current.value) move(current.value, id, 'inside');
+  }
+  function step(direction: number, id = current.value) {
+    current.value = id;
+    const anchor = direction < 0 ? previous.value : following.value;
+    if (anchor && id) move(id, anchor.id, direction < 0 ? 'before' : 'after');
+  }
+  function undo() {
+    const previousRows = history.value.at(-1);
+    if (!previousRows || busy.value) return;
+    rows.value = previousRows;
+    rebuild();
+    history.value = history.value.slice(0, -1);
+    if (current.value) locate(current.value);
+  }
+  function start(event: DragEvent, id: Id) {
+    dragging.value = current.value = id;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', id);
+    }
+  }
+  function hover(event: DragEvent, row: LayoutRow) {
+    if (!dragging.value) return;
+    const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const ratio = (event.clientY - bounds.top) / bounds.height;
+    target.value = row.id === dragging.value ? undefined : row.id;
+    placement.value = directory(row) && ratio > 0.25 && ratio < 0.75 ? 'inside' : ratio < 0.5 ? 'before' : 'after';
+    const body = (event.currentTarget as HTMLElement).closest('.ant-table-body');
+    if (event.type === 'dragover' && body) {
+      const rect = body.getBoundingClientRect();
+      if (event.clientY < rect.top + 34) body.scrollTop -= 14;
+      if (event.clientY > rect.bottom - 34) body.scrollTop += 14;
+    }
+  }
+  function drop(event: DragEvent, row: LayoutRow) {
+    hover(event, row);
+    if (dragging.value && target.value) move(dragging.value, target.value, placement.value);
+    clearDrag();
+  }
+  function clearDrag() {
+    dragging.value = target.value = undefined;
+  }
+  async function save() {
+    if (busy.value || !dirty.value || !user.hasPermission('system:menu:update')) return;
+    const session = captureSession(user.getToken);
+    busy.value = true;
+    try {
+      await menuApi.updateLayout(positions(rows.value));
+      if (!isCurrentSession(session, user.getToken)) return;
+      baseline.value = JSON.stringify(positions(rows.value));
+      history.value = [];
+      busy.value = false;
+      await query();
+      message.success('菜单顺序已保存');
+      try {
+        const { data } = await loginApi.queryInfo({ sessionSnapshot: session, timeout: 10000 });
+        if (!isCurrentSession(session, user.getToken)) return;
+        if (
+          data?.id === user.id &&
+          data.token === session.token &&
+          data.permissionVersion === user.permissionVersion &&
+          Array.isArray(data.menuList) &&
+          Array.isArray(data.fieldPermissions)
+        )
+          user.setUserLoginInfo(data);
+      } catch {
+        if (isCurrentSession(session, user.getToken)) message.warning('顺序已保存，刷新页面后查看最新导航');
+      }
+    } catch (error) {
+      if (!isCurrentSession(session, user.getToken)) return;
+      const failure = readSaveFailure(error);
+      if (failure.code === 30039) {
+        reportSessionCleanupIncomplete(failure.failedUserIds, { summary: '已保存，部分账号权限需要刷新', mode: 'saved' });
+      } else if (failure.code === 30038) {
+        message.warning('菜单已发生变化，已重新加载最新顺序');
+      } else if (!failure.code || failure.code === 30004) {
+        message.warning('保存结果未知，请刷新核对后再操作');
+      } else {
+        errorReporter.captureError(error);
+        return;
+      }
+      baseline.value = JSON.stringify(positions(rows.value));
+      history.value = [];
+      busy.value = false;
+      await query();
+    } finally {
+      busy.value = false;
+    }
+  }
 </script>
+<style scoped>
+  .layout-tip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 0 0 12px;
+    color: var(--di-secondary);
+    font-size: 13px;
+  }
+  .layout-tip strong {
+    margin-left: auto;
+    color: var(--ant-color-primary, #7950d1);
+  }
+  .drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    vertical-align: middle;
+    cursor: grab;
+    color: var(--di-secondary);
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    margin-right: 4px;
+  }
+  .drag-handle:hover,
+  .drag-handle:focus-visible {
+    color: var(--ant-color-primary, #7950d1);
+    background: var(--di-canvas);
+  }
+  .drag-handle:active {
+    cursor: grabbing;
+  }
+  .drag-handle:disabled {
+    cursor: not-allowed;
+    opacity: 0.4;
+  }
+  .drag-handle :deep(*) {
+    pointer-events: none;
+  }
+  .menu-work :deep(tr.moving-source td) {
+    opacity: 0.55;
+  }
+  .menu-work :deep(tr.place-before > td) {
+    box-shadow: inset 0 3px var(--ant-color-primary, #7950d1) !important;
+  }
+  .menu-work :deep(tr.place-after > td) {
+    box-shadow: inset 0 -3px var(--ant-color-primary, #7950d1) !important;
+  }
+  .menu-work :deep(tr.place-inside > td) {
+    background: var(--ant-color-primary-bg, rgba(118, 86, 212, 0.18)) !important;
+  }
+  .menu-work :deep(tr.layout-selected .drag-handle) {
+    color: var(--ant-color-primary, #7950d1);
+  }
+  .menu-work :deep(.table-operate-block) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+</style>

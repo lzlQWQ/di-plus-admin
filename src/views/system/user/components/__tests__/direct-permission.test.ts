@@ -9,6 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { message } from 'ant-design-vue';
+import PermissionReview from '/@/views/system/role/components/permission-review.vue';
 import PermissionTableStub from '/@/views/system/__tests__/permission-table-stub';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as VueRuntime from 'vue';
@@ -20,6 +21,8 @@ import { roleApi } from '/@/api/system/role-api';
 import { errorReporter } from '/@/lib/error-reporter';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import type { Id } from '/@/types/id';
+import EnumSelect from '/@/components/framework/enum-select/index.vue';
+import ScopeEditor from '/@/views/system/role/components/role-data-scope/scope-editor.vue';
 import ScopeSelection from '/@/views/system/role/components/role-data-scope/scope-selection.vue';
 import FieldSelection from '/@/views/system/role/components/role-field-permission/field-selection.vue';
 import RoleTreeCheckbox from '/@/views/system/role/components/role-tree/role-tree-checkbox.vue';
@@ -89,7 +92,7 @@ vi.mock('/@/lib/session-response', () => sessionMocks);
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => import('/@/views/system/__tests__/record-panel-stub'));
 vi.mock('ant-design-vue', () => ({
-  theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
+  Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() }, theme: { useToken: () => ({ token: { value: {} } }) }, message: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 vi.mock('/@/components/system/department-tree-select/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return {
@@ -212,11 +215,15 @@ ensureClientRender(DirectPermissionModal as Record<string, any>, '../direct-perm
 ensureClientRender(RoleTreeCheckbox as Record<string, any>, '../../../role/components/role-tree/role-tree-checkbox.vue');
 ensureClientRender(RoleTreeMenu as Record<string, any>, '../../../role/components/role-tree/role-tree-menu.vue');
 ensureClientRender(RoleTreePoint as Record<string, any>, '../../../role/components/role-tree/role-tree-point.vue');
+ensureClientRender(EnumSelect as Record<string, any>, '../../../../../components/framework/enum-select/index.vue');
+ensureClientRender(ScopeEditor as Record<string, any>, '../../../role/components/role-data-scope/scope-editor.vue');
 ensureClientRender(ScopeSelection as Record<string, any>, '../../../role/components/role-data-scope/scope-selection.vue');
 ensureClientRender(
   FieldSelection as Record<string, any>,
   '../../../role/components/role-field-permission/field-selection.vue'
 );
+
+ensureClientRender(PermissionReview as Record<string, any>, '../../../role/components/permission-review.vue');
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -247,7 +254,6 @@ function mountModal() {
     'a-tabs',
     'a-tab-pane',
     'a-checkbox',
-    'a-select',
     'a-radio-group',
     'a-radio',
     'a-tag',
@@ -255,6 +261,9 @@ function mountModal() {
     'a-empty',
     'a-input',
     'a-pagination',
+    'a-select',
+    'a-select-option',
+    'SearchOutlined',
   ]) {
     app.component(name, container(name));
   }
@@ -293,6 +302,9 @@ describe('用户管理父页与个人授权弹窗', () => {
       'a-empty',
       'a-input',
       'a-pagination',
+    'a-select',
+    'a-select-option',
+    'SearchOutlined',
     ]) {
       app.component(name, container(name));
     }
@@ -323,6 +335,44 @@ describe('用户管理父页与个人授权弹窗', () => {
     const deptSelects = all(root).filter((item) => item.type === 'department-tree-select');
     expect(deptSelects.length).toBeGreaterThanOrEqual(2);
     expect(deptSelects.every((item) => item.props.source === 'options')).toBe(true);
+  });
+
+  it('个人批量操作保留路径、未匹配和历史授权，核对变更后可撤销', async () => {
+    const vo = buildDirectVo('u-100');
+    vo.directPermissions.menuIdList = ['101', '999'];
+    permApiMocks.queryDirect.mockResolvedValue({ data: vo });
+    const view = mountModal();
+    await view.modalRef.value!.showModal('u-100');
+    await settle();
+    const panel = view.directPanel();
+    all(panel).find(item => item.type === 'a-input')!.props['onUpdate:value']('用户管理 编辑');
+    await settle();
+    expect(all(panel).find(item => item.props.value === '4')?.props.disabled).toBe(true);
+    await click(panel, '批量授权');
+    await click(view.root, '核对变更（1）');
+    const rows = all(view.root).find(item => item.props.rows?.[0]?.dimension === '功能')?.props.rows;
+    expect(rows).toMatchObject([{ label: expect.stringContaining('用户编辑'), before: '未授权', after: '已授权' }]);
+    await click(view.root, '个人授权');
+    await click(panel, '撤销上一步');
+    expect(all(view.root).find(item => item.type === 'record-panel')?.props.dirty).toBe(false);
+    expect(permApiMocks.updateDirect).not.toHaveBeenCalled();
+  });
+
+  it('个人范围批量设置与撤销不影响有效权限集合', async () => {
+    permApiMocks.queryDirect.mockResolvedValue({ data: buildDirectVo('u-100') });
+    const view = mountModal();
+    await view.modalRef.value!.showModal('u-100');
+    await settle();
+    const panel = view.directPanel();
+    const target = all(panel).find(item => item.props.placeholder === '批量设置范围')!;
+    target.props.onChange(1);
+    await settle();
+    await click(panel, '应用到 1 项');
+    expect(all(panel).find(item => item.type === 'a-radio-group')!.props.value).toBe(1);
+    expect(content(view.effectivePanel())).toContain('指定部门');
+    const scopePane = all(panel).find(item => item.type === 'a-tab-pane' && item.props.tab === '数据范围')!;
+    await click(scopePane, '撤销上一步');
+    expect(all(panel).find(item => item.type === 'a-radio-group')!.props.value).toBe(3);
   });
 
   it('有效集合去重只显示一次并支持同时列出本人与部门；撤完个人权限后提交不带有效集合且保留角色授予', async () => {
@@ -558,6 +608,8 @@ describe('用户管理父页与个人授权弹窗', () => {
       expect.objectContaining({ content: '请求结果未知，请刷新核对后再操作' })
     );
 
+    await view.modalRef.value!.saveChanges();
+    expect(permApiMocks.updateDirect).toHaveBeenCalledTimes(callsBeforeNet + 1);
     // 断网后未保存的授权不应被重复打开覆盖。
     const oldCount = permApiMocks.queryDirect.mock.calls.length;
     await view.modalRef.value!.showModal('u-3');
@@ -598,13 +650,16 @@ describe('个人仓库授权', () => {
     await settle();
     expect(warehouseMocks.queryTree).toHaveBeenCalledWith({ userId: 'u-1', purpose: 'grantRead' });
     expect(content(view.effectivePanel())).toContain('全部');
-    const select = all(view.directPanel()).find((item) => item.type === 'a-select')!;
+    const select = all(view.directPanel()).find((item) => item.props.placeholder === '选择仓库（不含下级）')!;
     select.props['onUpdate:value'](['12', '11', '11']);
     await settle();
     await view.modalRef.value!.saveChanges();
     expect(permApiMocks.updateDirect).not.toHaveBeenCalled();
     select.props['onUpdate:value'](['12']);
     await settle();
+    await click(view.root, '核对变更（1）');
+    const rows = all(view.root).find((item) => item.props.rows?.[0]?.dimension === '范围')?.props.rows;
+    expect(rows).toMatchObject([{ label: '仓库查询', before: '指定仓库（2 个）', after: '指定仓库（1 个） · 仓库调整' }]);
     await view.modalRef.value!.saveChanges();
     expect(permApiMocks.updateDirect).toHaveBeenCalledWith({
       userId: 'u-1',
@@ -629,11 +684,11 @@ describe('个人仓库授权', () => {
     finish({ data: [{ id: '11', name: '旧仓' }] });
     await first;
     await settle();
-    expect(all(view.directPanel()).find((item) => item.type === 'a-select')!.props.value).toEqual(['12']);
+    expect(all(view.directPanel()).find((item) => item.props.placeholder === '选择仓库（不含下级）')!.props.value).toEqual(['12']);
     const radio = all(view.directPanel()).find((item) => item.type === 'a-radio-group')!;
     radio.props['onUpdate:value'](10);
     await settle();
-    expect(all(view.directPanel()).some((item) => item.type === 'a-select')).toBe(false);
+    expect(all(view.directPanel()).some((item) => item.props.placeholder === '选择仓库（不含下级）')).toBe(false);
     radio.props['onUpdate:value'](undefined);
     await settle();
     await view.modalRef.value!.saveChanges();

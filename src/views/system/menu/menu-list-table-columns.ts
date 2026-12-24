@@ -9,6 +9,5 @@ export const columns = ref([
   { title: '组件', dataIndex: 'component', ellipsis: true },
   { title: '后端权限', dataIndex: 'apiPerms', ellipsis: true },
   { title: '前端权限', dataIndex: 'webPerms', ellipsis: true },
-  { title: '顺序', dataIndex: 'sort', width: 80 },
   { title: '备注', dataIndex: 'remark', width: 200 },
 ]);

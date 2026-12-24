@@ -8,7 +8,7 @@
     </div>
     <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="config.menuLogo" alt="" /></div>
     <!-- 次级菜单展示 -->
-    <a-menu :selectedKeys="selectedKeys" :theme="theme" :openKeys="openKeys" mode="inline">
+    <a-menu :selectedKeys="selectedKeys" :theme="theme" :openKeys="openKeys" class="di-navigation" mode="inline" :inline-indent="12" @open-change="openKeys = $event">
       <template v-for="item in topMenu.children" :key="item.id">
         <template v-if="item.visibleFlag">
           <template v-if="$lodash.isEmpty(item.children)">
@@ -23,6 +23,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import '../side-menu/navigation.less';
   import { ref, computed, watch } from 'vue';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import SubMenu from './sub-menu.vue';
@@ -35,7 +36,7 @@
   const config = useAppConfigStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
 const theme = computed(() => useAppConfigStore().sideMenuTheme);
-const props = defineProps({ collapsed: { type: Boolean, default: false } }); //菜单宽度
+defineProps({ collapsed: { type: Boolean, default: false } }); //菜单宽度
   const sideMenuWidth = computed(() => useAppConfigStore().$state.sideMenuWidth); // 选中的顶级菜单
   let topMenu = ref({});
   menuEmitter.on('selectTopMenu', onSelectTopMenu); //动态通知顶部菜单栏侧边栏状态

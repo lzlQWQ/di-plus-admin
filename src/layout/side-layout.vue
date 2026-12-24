@@ -131,13 +131,10 @@ const windowHeight = ref(window.innerHeight);
   const fullScreenFlag = computed(() => useAppConfigStore().$state.fullScreenFlag);
   //菜单宽度
 
-  const sideMenuWidth = computed(() => useAppConfigStore().$state.sideMenuWidth);
+  const sideMenuWidth = computed(() => Math.min(420, Math.max(184, appConfigStore.sideMenuWidth)));
   //主题颜色
 
   const theme = computed(() => useAppConfigStore().sideMenuTheme);
-  //是否显示标签页
-
-  const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag);
   // 是否显示帮助文档
 
   const helpDocFlag = computed(() => useAppConfigStore().$state.helpDocFlag);
@@ -359,7 +356,7 @@ const { useToken } = antDesignTheme;
     .side-menu {
       height: 100vh;
       overflow-x: hidden;
-      overflow-y: scroll;
+      overflow-y: hidden;
 
       &.fixed-side {
         position: fixed;

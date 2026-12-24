@@ -18,7 +18,7 @@
         <a-slider v-model:value="formState.borderRadius" :min="0" :max="6" />
       </a-form-item>
       <a-form-item :label="$t('setting.menu.width')" v-if="formState.layout === LAYOUT_ENUM.SIDE.value">
-        <a-input-number v-model:value="formState.sideMenuWidth" :min="1" /> 像素（px）
+        <a-input-number v-model:value="formState.sideMenuWidth" :min="184" :max="420" /> 像素（px）
       </a-form-item>
       <a-form-item :label="$t('setting.page.width')" v-if="formState.layout === LAYOUT_ENUM.TOP.value">
         <a-input v-model:value="formState.pageWidth" /> 像素（px）或者 百分比

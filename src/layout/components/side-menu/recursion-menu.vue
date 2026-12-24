@@ -1,6 +1,6 @@
 <!--  * 传统菜单-递归菜单  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-menu :open-keys="openKeys" v-model:selectedKeys="selectedKeys" class="menu" mode="inline" :theme="theme" @openChange="onOpenChange">
+  <a-menu :open-keys="openKeys" v-model:selectedKeys="selectedKeys" class="menu di-navigation" mode="inline" :inline-indent="12" :theme="theme" @openChange="onOpenChange">
     <template v-for="item in menuTree" :key="item.id">
       <template v-if="item.visibleFlag && !item.disabledFlag">
         <template v-if="$lodash.isEmpty(item.children)">
@@ -14,6 +14,7 @@
   </a-menu>
 </template>
 <script setup lang="ts">
+  import './navigation.less';
   import { railItem } from './rail';
   import _ from 'lodash';
   import { computed, ref, watch } from 'vue';

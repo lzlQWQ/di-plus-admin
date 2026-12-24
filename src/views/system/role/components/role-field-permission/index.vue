@@ -7,18 +7,10 @@
 <template>
   <div>
     <div class="field-header">
-      <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
-      <a-space v-if="selectRoleId && canRead">
+      <a-space v-if="selectRoleId && canRead" wrap>
         <a-tag v-if="hasChanges" color="blue">待保存 {{ pendingChanges.length }} 项</a-tag>
         <a-button :loading="loading" :disabled="saving" @click="reloadRoleFields">刷新</a-button>
-        <a-button
-          v-if="canEdit"
-          :disabled="loading || !loaded || loadFailed || conflictBlocked || saving"
-          @click="openCopyModal"
-        >
-          从角色复制
-        </a-button>
-        <a-button v-if="canEdit" :disabled="!hasChanges || saving" @click="discard">撤销改动</a-button>
+        <a-button v-if="canEdit" :disabled="!hasChanges || saving" @click="discard">放弃更改</a-button>
         <a-button
           v-if="canEdit"
           v-privilege="'system:role:field:update'"
@@ -29,18 +21,27 @@
         >
           保存
         </a-button>
+        <a-button
+          v-if="canEdit"
+          :disabled="loading || !loaded || loadFailed || conflictBlocked || saving"
+          @click="openCopyModal"
+        >
+          从角色复制
+        </a-button>
       </a-space>
     </div>
+    <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
     <a-alert v-if="loadFailed" type="error" show-icon message="角色字段权限加载失败，请刷新后重试" style="margin-bottom: 12px" />
     <a-alert
       v-else-if="conflictBlocked"
       type="warning"
       show-icon
-      message="角色字段权限已变更，当前表单已停用，请重新加载后核对再改"
+      message="授权版本或保存结果有待核对。请刷新后再修改。"
       style="margin-bottom: 12px"
     />
     <a-spin :spinning="loading">
       <FieldSelection
+        v-if="loaded"
         :key="selectRoleId ?? 'empty'"
         v-model="currentFields"
         :changed-fields="pendingChanges"
@@ -93,7 +94,9 @@
   const hasChanges = computed(() => pendingChanges.value.length > 0);
 
   const emit = defineEmits<{ dirty: [value: boolean] }>();
-  watch(hasChanges, (value) => emit('dirty', value));
+  watch(hasChanges, (value) => {
+    emit('dirty', value);
+  });
 
   function extractRoleFields(groups: RoleFieldPermissionGroup[] = []): FieldPermission[] {
     const list: FieldPermission[] = [];
@@ -161,7 +164,7 @@
     if (!hasChanges.value) return loadRoleFields(role);
     const request = fieldRequestSeq;
     const snapshot = captureSession(userStore.getToken);
-    const decision = await confirmChanges(['字段权限'], canEdit.value);
+    const decision = await confirmChanges(['字段权限'], canEdit.value && !conflictBlocked.value);
     if (request !== fieldRequestSeq || saving.value || !isCurrentSession(snapshot, userStore.getToken)) return;
     if (decision === 'discard') return loadRoleFields(role);
     if (decision === 'save') return saveRoleFields();
@@ -241,6 +244,7 @@
       } else if (failure.code === 30001 || failure.code === 30003) {
         errorReporter.captureError(error);
       } else if (failure.code === 30004 || !failure.code) {
+        conflictBlocked.value = true;
         message.warning({ key: 'network-error', content: '请求结果未知，请刷新核对后再操作' });
         errorReporter.captureError(error);
       } else {
@@ -334,7 +338,7 @@
   function discard() {
     currentFields.value = normalizeFieldPermissions(originalFields.value);
   }
-  defineExpose({ loadRoleFields, saveRoleFields, saving, discard, save: saveRoleFields });
+  defineExpose({ conflictBlocked, fieldGroups, pendingChanges, loadRoleFields, saveRoleFields, saving, discard, save: saveRoleFields });
 </script>
 <style scoped lang="less">
   .field-header {
@@ -346,7 +350,7 @@
     margin: 4px 0 12px;
   }
   .field-tip-text {
-    margin: 0;
+    margin: 0 0 12px;
     color: var(--di-secondary);
   }
 </style>

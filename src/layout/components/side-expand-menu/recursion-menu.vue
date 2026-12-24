@@ -7,7 +7,7 @@
     </div>
     <!-- 次级菜单展示 -->
     <div class="bottom-menu">
-      <a-menu :selectedKeys="selectedKeys" :openKeys="openKeys" mode="inline">
+      <a-menu :selectedKeys="selectedKeys" :openKeys="openKeys" class="di-navigation" mode="inline" :inline-indent="12" @open-change="openKeys = $event">
         <template v-for="item in topMenu.children" :key="item.id">
           <template v-if="item.visibleFlag">
             <template v-if="$lodash.isEmpty(item.children)">
@@ -23,8 +23,8 @@
   </div>
 </template>
 <script setup lang="ts">
+  import '../side-menu/navigation.less';
   import { ref } from 'vue';
-  import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import SubMenu from './sub-menu.vue';
   import { router } from '/@/router';
   import _ from 'lodash';
@@ -55,9 +55,6 @@ function updateSelectKeyAndOpenKey(parentList, currentSelectKey) {
     useUserStore().deleteKeepAliveIncludes(route.id.toString());
     router.push({ name: route.id.toString() });
   }
-function goHome() {
-    router.push({ name: HOME_PAGE_NAME });
-  }
 defineExpose({ updateSelectKeyAndOpenKey });
 const { useToken } = theme;
   const { token } = useToken();
@@ -66,16 +63,14 @@ const { useToken } = theme;
   @color-bg-container: var(--di-menu-bg);
   @color-border-secondary: v-bind('token.colorBorderSecondary');
   .recursion-container {
-    height: 100vh;
+    height: 100%;
     background-color: @color-bg-container;
   }
-  .recursion-container ::-webkit-scrollbar {
-    width: 0 !important;
-  }
+  .recursion-container { scrollbar-width: thin; }
   .bottom-menu {
     overflow: auto;
     display: flex;
-    height: 90%;
+    height: calc(100% - @header-user-height);
     color: var(--di-menu-text);
   }
   .top-menu {

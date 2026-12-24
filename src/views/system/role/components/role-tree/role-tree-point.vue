@@ -8,13 +8,11 @@
   <div class="point">
     <div class="point-label">
       <template v-for="module in props.tree" :key="module.id">
-        <a-checkbox
-          :checked="checkedSet.has(module.id)"
-          :disabled="props.readonly"
-          :value="module.id"
-          @change="togglePoint(module.id)"
-        >
+        <a-checkbox :checked="checkedSet.has(module.id)" :disabled="props.readonly" :value="module.id" @change="togglePoint(module.id)">
           {{ module.menuName }}
+          <small v-if="props.original && checkedSet.has(module.id) !== props.original.has(module.id)">{{
+            checkedSet.has(module.id) ? '新增' : '移除'
+          }}</small>
         </a-checkbox>
       </template>
     </div>
@@ -33,6 +31,7 @@
       modelValue?: Id[];
       readonly?: boolean;
       index?: number;
+      original?: Set<Id>;
     }>(),
     {
       tree: () => [],
@@ -59,9 +58,7 @@
 
   function togglePoint(id: Id) {
     if (props.readonly || !id) return;
-    const next = checkedSet.value.has(id)
-      ? localValue.value.filter((item) => item !== id)
-      : [...localValue.value, id];
+    const next = checkedSet.value.has(id) ? localValue.value.filter((item) => item !== id) : [...localValue.value, id];
     localValue.value = next;
     emit('update:modelValue', next);
   }

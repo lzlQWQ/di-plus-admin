@@ -1,0 +1,35 @@
+/** 展开导航按内容换行，保留折叠栏图标和弹出菜单自身的布局。 */
+.di-navigation.ant-menu-inline:not(.ant-menu-inline-collapsed) {
+  min-width: 0;
+  width: 100%;
+
+  .ant-menu-item, .ant-menu-submenu-title {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: auto;
+    min-height: 38px;
+    line-height: 20px;
+    padding-block: 8px;
+    white-space: normal;
+  }
+  .ant-menu-item { padding-inline-end: 10px; }
+  .ant-menu-submenu-title { padding-inline-end: 28px; }
+  .ant-menu-submenu-arrow { inset-inline-end: 11px; }
+  .ant-menu-item-icon { align-self: center; flex-shrink: 0; }
+  .ant-menu-title-content {
+    flex: 1 1 0;
+    min-width: 0;
+    line-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .ant-menu-item-icon + .ant-menu-title-content { margin-inline-start: 8px; }
+  // 深层目录不让系统默认的逐层缩进占满侧栏。
+  .ant-menu-sub .ant-menu-sub .ant-menu-sub .ant-menu-item,
+  .ant-menu-sub .ant-menu-sub .ant-menu-sub .ant-menu-submenu-title {
+    padding-inline-start: 46px !important;
+  }
+}

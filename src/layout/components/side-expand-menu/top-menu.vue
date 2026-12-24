@@ -7,11 +7,11 @@
       <div class="title" :title="websiteName">{{ websiteName === 'DiPlus管理平台' ? 'DiPlus' : websiteName }}</div>
     </div>
     <!-- 一级菜单展示 -->
-    <a-menu :selectedKeys="selectedKeys" mode="inline" :theme="theme">
+    <a-menu :selectedKeys="selectedKeys" mode="inline" class="di-navigation" :inline-indent="8" :theme="theme">
       <template v-for="item in menuTree" :key="item.id">
         <template v-if="item.visibleFlag">
           <a-menu-item :key="item.id.toString()" @click="onSelectMenu(item)">
-            <template #icon> <component :is="$antIcons[item.icon]" /> </template> {{ menuNameAdapter(item.menuName) }}
+            <template #icon> <component :is="$antIcons[item.icon]" /> </template> {{ item.menuName }}
           </a-menu-item>
         </template>
       </template>
@@ -31,10 +31,7 @@
   const config = useAppConfigStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
 const theme = computed(() => useAppConfigStore().sideMenuTheme);
-const menuTree = computed(() => useUserStore().getMenuTree || []); // 展开菜单的顶级目录名字适配，只展示两个字为好
-  function menuNameAdapter(name) {
-    return name.substr(0, 2);
-  } // 选中的顶级菜单
+const menuTree = computed(() => useUserStore().getMenuTree || []);
   const selectedKeys = ref([]); // 选中菜单，页面跳转
   function onSelectMenu(menuItem) {
     selectedKeys.value = [toId(menuItem.id)];

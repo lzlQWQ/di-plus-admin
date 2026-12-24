@@ -75,7 +75,7 @@
       {
         default: () => h(Input, { placeholder: '搜索功能', 'aria-label': '搜索功能' }, { prefix: () => h(SearchOutlined) }),
         option: (item: { label: string; title: string }) =>
-          h('div', { style: 'line-height:20px' }, [h('div', item.label), h('small', { style: 'opacity:.65' }, item.title)]),
+          h('div', { style: 'line-height:20px;white-space:normal;overflow-wrap:anywhere' }, [h('div', item.label), h('small', { style: 'opacity:.65' }, item.title)]),
       }
     );
 </script>
