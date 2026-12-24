@@ -16,7 +16,7 @@
   import { useRouter } from 'vue-router';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
-  import type { MenuVo } from '/@/types/user';
+  import { useMenuEntries } from './use-menu-entries';
   const props = defineProps<{ collapsed?: boolean }>();
   const router = useRouter(),
     user = useUserStore(),
@@ -35,21 +35,7 @@
     if (show) void nextTick(() => control.value?.focus());
     else keyword.value = '';
   }
-  const entries = computed(() => {
-    const result: { value: string; label: string; title: string; path: string }[] = [];
-    const routes = new Set(user.getMenuRouterList.map((item) => item.id));
-    function walk(nodes: MenuVo[], parents: string[]) {
-      for (const item of nodes) {
-        if (!item.visibleFlag || item.disabledFlag || item.deletedFlag) continue;
-        const label = item.menuName || '';
-        const chain = [...parents, label];
-        if (item.path && routes.has(item.id)) result.push({ value: item.id, label, title: chain.join(' / '), path: item.path });
-        if (item.children?.length) walk(item.children, chain);
-      }
-    }
-    if (user.permissionsReady) walk(user.getMenuTree, []);
-    return result;
-  });
+  const entries = useMenuEntries();
   const hits = computed(() => {
     const words = keyword.value.trim().toLowerCase().split(/\s+/);
     return entries.value
