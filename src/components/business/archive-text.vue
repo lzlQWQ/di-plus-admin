@@ -38,6 +38,7 @@
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { SearchOutlined } from '@ant-design/icons-vue';
+  import { supplyApi } from '/@/api/business/supply/supply-api';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { productStandardApi } from '/@/api/business/product/standard/standard-api';
@@ -49,12 +50,16 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ kind: 'part' | 'operation' | 'standard'; context: object; disabled?: boolean; maxlength: number; placeholder: string }>();
+  const props = defineProps<{ kind: 'warehouse' | 'subject' | 'part' | 'operation' | 'standard'; context: object; disabled?: boolean; maxlength: number; placeholder: string }>();
   const value = defineModel<string | null>('value');
-  const labels = { processPart: '部位档案', processOperation: '工序档案', processOutsource: '外发工序', productStandard: '执行标准' };
+  const labels = { supplyWarehouse:'仓库档案',supplySubject:'凭证科目',processPart: '部位档案', processOperation: '工序档案', processOutsource: '外发工序', productStandard: '执行标准' };
   type Source = keyof typeof labels;
   const user = useUserStore();
   const sources = computed<Source[]>(() => {
+    if(props.kind==='warehouse'||props.kind==='subject'){
+      const resource=props.kind==='warehouse'?'supplyWarehouse':'supplySubject';
+      return user.hasPermission('supply:'+props.kind+':query') && ['name','number','status'].every(k=>user.canViewField(resource,k))?[resource]:[];
+    }
     if (props.kind === 'standard') {
       return user.hasPermission('product:standard:query') && ['name', 'standard'].every((k) => user.canViewField('productStandard', k))
         ? ['productStandard'] : [];
@@ -87,6 +92,16 @@
     const session = captureSession();
     loading.value = true;
     try {
+      if (key==='supplyWarehouse'||key==='supplySubject') {
+        const result=(await supplyApi(key==='supplyWarehouse'?'Warehouse':'Subject').detail(String(selection))).data;
+        if(token!==generation||!isCurrentSession(session)||!visible.value||target!==props.context||props.disabled||
+          !sources.value.includes(key)||id.value!==selection||previous!==value.value)return;
+        if(!result || result.status!=='APPROVED' || typeof result.name!=='string' || result.name.length>props.maxlength)
+          return message.warning('档案已失效或名称超过可填长度');
+        value.value=result.name;
+        visible.value=false;
+        return;
+      }
       const result = key === 'productStandard'
         ? (await productStandardApi.queryReference(selection)).data
         : (await ({ processPart: processPartApi, processOperation: processOperationApi, processOutsource: processOutsourceApi })[key].queryDetail(selection)).data;

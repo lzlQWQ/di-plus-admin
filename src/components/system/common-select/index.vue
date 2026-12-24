@@ -81,7 +81,7 @@
   const options = ref<CommonSelectOption[]>([]);
   const visibleOptions = computed(() => {
     const visible = excludeOptions(options.value, props.excludeValues);
-    if (!['basicTransport', 'basicBankAccount', 'basicDeliveryCompany', 'basicDeliveryAddress', 'customer', 'productBrand', 'productStandard', 'user', 'basicDeliveryCategory', 'deliverySupplier', 'basicCompany', 'basicCountry', 'basicCurrency'].includes(props.type)) return visible;
+    if (!['basicTransport', 'basicBankAccount', 'basicDeliveryCompany', 'basicDeliveryAddress', 'customer', 'productBrand', 'productStandard', 'user', 'basicDeliveryCategory', 'deliverySupplier', 'basicCompany', 'basicCountry', 'basicCurrency', 'supplyWarehouse', 'supplySubject'].includes(props.type)) return visible;
     // 候选加载中或当前员工不在可见范围时，阻止 Select 默认将主键作为标签展示。
     const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
     const known = new Set(visible.map((entry) => entry.value));
