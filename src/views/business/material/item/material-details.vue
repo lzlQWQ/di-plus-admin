@@ -1,4 +1,40 @@
 <template>
+  <a-card v-if="view('locations')" v-show="tab === '货位'" size="small" data-section="货位" title="货位">
+    <template #extra>
+      <a-button v-if="mayAdd" size="small" :disabled="busy" @click="addLocation">添加货位</a-button>
+    </template>
+    <div v-if="!locations?.length" class="empty">暂无货位</div>
+    <div v-for="(row, index) in locations" :key="row.id ?? index" class="detail-line">
+      <div class="number">{{ index + 1 }}</div>
+      <div class="inputs">
+        <label v-if="showSpec && (specNames.length || row.specName)">
+          <span>规格</span>
+          <a-select :value="row.specName || undefined" :options="specNames" placeholder="选择规格" allow-clear
+            :disabled="busy || !editColumn('locationSpecName')" @update:value="patchLocation(index, { specName: $event ?? '' })" />
+        </label>
+        <label v-if="showColor && (colors?.length || row.colorCode)">
+          <span>色号</span>
+          <a-select :value="row.colorCode || undefined" :options="colors?.map((value) => ({ value }))" placeholder="选择色号" allow-clear
+            :disabled="busy || !editColumn('locationColorCode')" @update:value="patchLocation(index, { colorCode: $event ?? '' })" />
+        </label>
+        <div>
+          <div>库位</div>
+          {{ [row.warehouseName, row.locationName].filter(Boolean).join(' / ') || '待选择' }}
+          <a-tag v-if="row.enabled === false">停用</a-tag>
+          <a-button v-if="editColumn('locationId')" type="link" size="small" :disabled="busy" @click="pick(index)">
+            {{ row.locationId ? '改选' : '选择库位' }}
+          </a-button>
+        </div>
+      </div>
+      <a-button v-if="mayRemove(row)" type="link" danger :disabled="busy" @click="removeLocation(index)">移除</a-button>
+      <div v-if="picking === index && editColumn('locationId')" class="location-picker">
+        <a-select :value="warehouse" :options="warehouses" show-search option-filter-prop="label" placeholder="选择仓库" @change="chooseWarehouse" />
+        <a-select :value="undefined" :disabled="!warehouse" :loading="fetching" :options="options" show-search option-filter-prop="label"
+          placeholder="选择启用库位" @change="chooseLocation" />
+        <a-button @click="stopPicking">取消</a-button>
+      </div>
+    </div>
+  </a-card>
   <a-card v-if="view('composition')" size="small" v-show="tab === '成分明细'" data-section="成分明细" title="成分明细">
     <template #extra
       ><a-button v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
@@ -151,18 +187,109 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { decimalInput } from '/@/lib/decimal';
-  import { computed } from 'vue';
+  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { warehouseApi } from '/@/api/business/basic/warehouse/warehouse-api';
+  import { locationApi } from '/@/api/business/basic/location/location-api';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import type { Id } from '/@/types/id';
   import { message } from 'ant-design-vue';
-  import type { MaterialElement, MaterialAttribute, MaterialRisk } from '/@/api/business/material/item/item-model';
+  import type { MaterialElement, MaterialAttribute, MaterialRisk, MaterialSpec, MaterialLocationView } from '/@/api/business/material/item/item-model';
   type Group = 'elements' | 'attributes' | 'risks';
-  type Permission = 'composition' | 'attributes' | 'risks';
+  type Permission = 'locations' | 'composition' | 'attributes' | 'risks';
   const emit = defineEmits<{ switch: [tab: string] }>();
-  const props = defineProps<{ tab: string; view: (key: Permission) => boolean; writable: (key: Permission) => boolean; busy: boolean }>();
+  const props = defineProps<{ resource: 'materialItem' | 'materialAccessory'; specs?: MaterialSpec[]; colors?: string[] | null; tab: string; view: (key: Permission) => boolean; writable: (key: Permission) => boolean; busy: boolean }>();
   const elements = defineModel<MaterialElement[]>('elements');
   const attributes = defineModel<MaterialAttribute[]>('attributes');
   const risks = defineModel<MaterialRisk[]>('risks');
   const models = { elements, attributes, risks };
+  const locations = defineModel<MaterialLocationView[]>('locations');
+  const user = useUserStore();
+  const showSpec = computed(() => user.canViewField(props.resource, 'specifications') && user.canViewField(props.resource, 'locationSpecName'));
+  const showColor = computed(() => user.canViewField(props.resource, 'colors') && user.canViewField(props.resource, 'locationColorCode'));
+  const editColumn = (key: string) => props.writable('locations') && user.canViewField(props.resource, key) && user.canEditField(props.resource, key);
+  const specNames = computed(() => props.specs?.flatMap(({ name }) => name?.trim() ? [{ value: name.trim() }] : []) ?? []);
+  const mayAdd = computed(() => editColumn('locationId') &&
+    (!specNames.value.length || (showSpec.value && editColumn('locationSpecName'))) &&
+    (!props.colors?.length || (showColor.value && editColumn('locationColorCode'))));
+  const mayRemove = (row: MaterialLocationView) => !row.id || (editColumn('locationId')
+    && (row.specName === '' || (showSpec.value && editColumn('locationSpecName')))
+    && (row.colorCode === '' || (showColor.value && editColumn('locationColorCode'))));
+  type Option = { value: Id; label: string };
+  const session = captureSession();
+  const picking = ref<number>();
+  const warehouses = ref<Option[]>([]);
+  const options = ref<Option[]>([]);
+  const warehouse = ref<Id>();
+  const fetching = ref(false);
+  let generation = 0;
+  const current = (request: number) => request === generation && isCurrentSession(session) && props.view('locations') && editColumn('locationId');
+  function stopPicking() {
+    generation++;
+    picking.value = undefined;
+    warehouse.value = undefined;
+    warehouses.value = [];
+    options.value = [];
+    fetching.value = false;
+  }
+  watch(() => [props.tab, props.view('locations'), editColumn('locationId')], stopPicking);
+  onBeforeUnmount(stopPicking);
+  function patchLocation(index: number, value: MaterialLocationView) {
+    locations.value = locations.value?.map((row, i) => i === index ? { ...row, ...value } : row);
+  }
+  function addLocation() {
+    stopPicking();
+    locations.value = [...(locations.value ?? []), { specName: '', colorCode: '' }];
+  }
+  function removeLocation(index: number) {
+    stopPicking();
+    locations.value = locations.value?.filter((_, i) => i !== index);
+  }
+  async function pick(index: number) {
+    stopPicking();
+    picking.value = index;
+    const request = generation;
+    try {
+      const { data } = await warehouseApi.queryTree({ purpose: 'material' });
+      if (!current(request)) return;
+      warehouses.value = data.flatMap((row) => {
+        const label = [row.code, row.name].filter(Boolean).join(' · ');
+        return !row.root && label ? [{ label, value: row.id }] : [];
+      });
+    } catch (error) {
+      if (current(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    }
+  }
+  async function chooseWarehouse(id: Id) {
+    const request = ++generation;
+    warehouse.value = id;
+    options.value = [];
+    fetching.value = true;
+    try {
+      const loaded: Option[] = [];
+      for (let pageNum = 1; ; pageNum++) {
+        const { data } = await locationApi.queryPage({ warehouseId: id, enabled: true, pageNum, pageSize: PAGE_SIZE });
+        if (!current(request)) return;
+        for (const row of data.list) if (row.name) loaded.push({ value: row.id, label: row.name });
+        if (!data.list.length || pageNum * PAGE_SIZE >= data.total) break;
+      }
+      options.value = loaded;
+    } catch (error) {
+      if (current(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (request === generation) fetching.value = false;
+    }
+  }
+  function chooseLocation(id: Id) {
+    const selected = options.value.find((entry) => entry.value === id);
+    if (picking.value === undefined || !selected || !current(generation)) return;
+    patchLocation(picking.value, { locationId: id, locationName: selected.label, enabled: true, warehouseId: warehouse.value,
+      warehouseName: warehouses.value.find((entry) => entry.value === warehouse.value)?.label });
+    stopPicking();
+  }
   const totals = computed(() => {
     const sums = new Map<string, number>();
     for (const row of elements.value ?? []) {
@@ -202,6 +329,19 @@
       target = '风险评估';
       problem = '请填写风险类型和风险内容';
     }
+    if (!problem && editable('locations')) {
+      target = '货位';
+      const seen = new Set<string>();
+      for (const row of locations.value ?? []) {
+        const key = JSON.stringify([row.specName || '', row.colorCode || '']);
+        if (!row.locationId) problem = '请为每行选择库位';
+        else if (showSpec.value && (specNames.value.length ? !specNames.value.some((s) => s.value === row.specName) : row.specName)) problem = '请按当前规格调整货位';
+        else if (showColor.value && (props.colors?.length ? !props.colors.includes(row.colorCode ?? '') : row.colorCode)) problem = '请按当前色号调整货位';
+        else if (showSpec.value && showColor.value && seen.has(key)) problem = '相同规格和色号只能指定一个货位';
+        if (problem) break;
+        seen.add(key);
+      }
+    }
     if (problem) {
       emit('switch', target);
       message.warning(problem);
@@ -235,6 +375,13 @@
   .inputs label {
     min-width: 0;
   }
+  .location-picker {
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 10px;
+  }
+  .inputs :deep(.ant-select),
   .inputs :deep(.ant-input-number) {
     width: 100%;
   }

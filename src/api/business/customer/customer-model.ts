@@ -88,8 +88,12 @@ export interface CustomerArchiveVO {
   sortOrder?: number | null;
   isParentCompany?: number | null;
   parentCompanyId?: Id | null;
+  warehouseId?: Id | null;
   parentCompanyCode?: string | null;
   parentCompanyName?: string | null;
+  warehouseCode?: string;
+  warehouseName?: string;
+  warehouseEnabled?: boolean;
   delayDays?: number | null;
   salesmanUserId?: Id | null;
   salesmanName?: string | null;
@@ -186,6 +190,8 @@ export interface CustomerArchiveVO {
 
 /** 客户档案新建请求体（仅含人工可维护开放字段，不传只读/状态/审核/暂缓字段） */
 export interface CustomerArchiveAddDTO {
+  /** 仅本次保存勾选时提交。 */
+  createWarehouse?: boolean;
   code?: string | null;
   name?: string | null;
   nameEn?: string | null;
@@ -196,6 +202,7 @@ export interface CustomerArchiveAddDTO {
   sortOrder?: number | null;
   isParentCompany?: number | null;
   parentCompanyId?: Id | null;
+  warehouseId?: Id | null;
   delayDays?: number | null;
   salesmanUserId?: Id | null;
   teamDepartmentId?: Id | null;

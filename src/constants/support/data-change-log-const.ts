@@ -14,6 +14,8 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   BASIC_CURRENCY: { value: 301, desc: '币种档案' },
   BASIC_COUNTRY: { value: 302, desc: '国家地区档案' },
   BASIC_COMPANY: { value: 303, desc: '公司档案' },
+  BASIC_WAREHOUSE: { value: 309, desc: '仓库档案' },
+  BASIC_LOCATION: { value: 310, desc: '库位档案' },
   PRODUCT_ITEM: { value: 101, desc: '款号档案' },
   MATERIAL_ITEM: { value: 201, desc: '面辅料档案' },
 };

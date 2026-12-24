@@ -236,6 +236,10 @@
           :tab="tab"
           @switch="tab = $event"
           ref="detailEditor"
+          :resource="resource"
+          :specs="draft.specs"
+          :colors="draft.colors"
+          v-model:locations="draft.locations"
           :elements="draft.elements"
           @update:elements="
             (rows) => {

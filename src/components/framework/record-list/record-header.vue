@@ -1,6 +1,8 @@
 <template>
   <div class="record-heading" @click.stop>
+    <span v-if="resizeOnly"><slot>{{ title }}</slot></span>
     <button
+      v-else
       type="button"
       class="record-sort"
       :class="{ applied: ascending != null }"
@@ -16,7 +18,7 @@
       <SortDescendingOutlined v-else-if="ascending === false" />
       <SwapOutlined v-else :rotate="90" />
     </button>
-    <a-popover v-model:open="open" trigger="click" placement="bottomRight" @open-change="toggle">
+    <a-popover v-if="!resizeOnly" v-model:open="open" trigger="click" placement="bottomRight" @open-change="toggle">
       <template #content>
         <form class="record-filter-form" @submit.prevent="apply(draft)">
           <label>{{ title }}</label>
@@ -60,7 +62,7 @@
   import { computed, nextTick, ref } from 'vue';
   import { FilterFilled, SortAscendingOutlined, SortDescendingOutlined, SwapOutlined } from '@ant-design/icons-vue';
   import { headerLabels } from './header-query';
-  const props = defineProps<{ title: string; field: string; filter?: string; ascending?: boolean | null; disabled?: boolean }>();
+  const props = defineProps<{ title: string; field: string; filter?: string; ascending?: boolean | null; disabled?: boolean; resizeOnly?: boolean }>();
   const emit = defineEmits(['filter', 'sort', 'resize']);
   const open = ref(false);
   const draft = ref('');

@@ -7,7 +7,7 @@
   import { observeTableSpace, selectionColumnWidth } from './table-space';
   import './record-table.less';
 
-  type Column = { headerQuery?: boolean; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
+  type Column = { headerQuery?: boolean | 'resize'; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
   const fieldOf = (column: Column) => column.headerQuery === false ? '' : column.dataIndex || column.key || '';
   export default defineComponent({
     name: 'RecordTable',
@@ -89,6 +89,7 @@
           {
             title: typeof data.column.title === 'string' ? data.column.title : field,
             field,
+            resizeOnly: data.column.headerQuery === 'resize',
             ascending,
             filter,
             disabled: !!attrs.loading,

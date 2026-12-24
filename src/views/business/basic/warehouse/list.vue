@@ -1,0 +1,428 @@
+<!-- 仓库档案 @author lzl -->
+<template>
+  <div v-if="available" class="warehouse-page">
+    <div v-if="canLocations" class="pane-switch">
+      <a-radio-group v-model:value="pane" button-style="solid">
+        <a-radio-button value="tree">仓库</a-radio-button>
+        <a-radio-button value="locations">库位</a-radio-button>
+      </a-radio-group>
+    </div>
+    <div class="warehouse-layout" :class="{ single: !canLocations, 'show-locations': canLocations && pane === 'locations' }">
+      <section class="warehouse-list">
+        <a-form :model="filters" class="query-form" :disabled="locked" @finish="queryTree()">
+          <a-row class="query-form-row">
+            <a-form-item class="query-form-item" label="仓库">
+              <a-input v-model:value.trim="filters.warehouse" placeholder="编码 / 名称" allow-clear />
+            </a-form-item>
+            <a-form-item class="query-form-item" label="生产单位">
+              <a-input v-model:value.trim="filters.produceUnit" allow-clear />
+            </a-form-item>
+            <a-form-item class="query-form-item"
+              ><a-space>
+                <a-button type="primary" html-type="submit">查询</a-button>
+                <a-button @click="reset">重置</a-button>
+              </a-space></a-form-item
+            >
+          </a-row>
+        </a-form>
+        <a-card size="small" :bordered="false">
+          <div class="table-btn-block">
+            <div class="table-operate-block">
+              <a-button v-if="can('add')" type="primary" :disabled="locked || !selected || selected.enabled === false" @click="create">新建</a-button>
+              <a-button :disabled="locked || !editableNode" @click="list.open()">详情</a-button>
+              <a-button v-if="can('move') && edit('parentId')" :disabled="locked || !editableNode || !!blocked" @click="move">移动</a-button>
+              <a-button v-if="can('up') && edit('sortOrder')" :disabled="locked || !neighbor(-1)" @click="order(-1)">上移</a-button>
+              <a-button v-if="can('down') && edit('sortOrder')" :disabled="locked || !neighbor(1)" @click="order(1)">下移</a-button>
+              <a-button v-if="can('import')" :disabled="locked" @click="openImport">导入</a-button>
+              <a-button v-if="can('export')" v-privilege="'basic:warehouse:export'" :disabled="locked" @click="exportExcel">导出</a-button>
+              <a-button v-if="can('delete')" danger :disabled="locked || !editableNode || !!blocked" @click="remove">删除</a-button>
+            </div>
+            <div class="table-setting-block">
+              <TableOperator
+                :key="signature"
+                :model-value="columns"
+                :table-id="TABLE_ID_CONST.BUSINESS.BASIC_WAREHOUSE"
+                :refresh="reloadList"
+                @update:model-value="changeColumns"
+              />
+            </div>
+          </div>
+          <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '仓库加载失败，请刷新重试'" />
+          <RecordTable
+            :columns="columns"
+            :data-source="tree"
+            :custom-row="list.customRow"
+            :pagination="false"
+            row-key="id"
+            :loading="loading"
+            size="small"
+            bordered
+            :expanded-row-keys="expanded"
+            @expanded-rows-change="expanded = $event"
+          >
+            <template #bodyCell="{ column, record, text }">
+              <span v-if="column.dataIndex === 'identity'" :title="label(record)" :class="{ 'context-only': record.matched === false }">{{
+                label(record)
+              }}</span>
+              <template v-else-if="column.dataIndex === 'type'">{{
+                Object.values(WAREHOUSE_TYPE_ENUM).find((item) => item.value === text)?.desc || '—'
+              }}</template>
+              <template v-else-if="column.dataIndex === 'warehouseType'">{{
+                Object.values(WAREHOUSE_QUALITY_ENUM).find((item) => item.value === text)?.desc || '—'
+              }}</template>
+              <a-tag v-else-if="column.dataIndex === 'enabled' && typeof text === 'boolean'" :color="text ? 'success' : 'default'">{{
+                text ? '启用' : '停用'
+              }}</a-tag>
+            </template>
+          </RecordTable>
+          <div class="query-table-page">
+            <span>共 {{ matches }} 个仓库</span>
+          </div>
+        </a-card>
+      </section>
+      <LocationList
+        v-if="canLocations"
+        class="locations"
+        :warehouse-id="editableNode?.id"
+        :warehouse-label="editableNode && label(editableNode)"
+        :enabled="editableNode?.enabled"
+      />
+    </div>
+    <WarehouseForm ref="form" :navigation="navigation" :parents="rows" @reload-list="saved" />
+    <ExcelImport v-if="can('import')" ref="importer" title="仓库导入" :columns="warehouseImportColumns" :api="warehouseApi" @success="reloadList" />
+    <a-modal
+      :open="!!action"
+      :title="action === 'move' ? '移动仓库' : '删除仓库'"
+      :mask-closable="false"
+      :closable="!saving"
+      :keyboard="!saving"
+      @cancel="cancel"
+    >
+      <p v-if="action === 'delete'">确认删除 1 个仓库「{{ target && label(target) }}」？</p>
+      <template v-else>
+        <p>将「{{ target && label(target) }}」和下级仓库移至：</p>
+        <a-select
+          v-model:value="targetParentId"
+          placeholder="选择新上级"
+          :options="options"
+          show-search
+          option-filter-prop="label"
+          style="width: 100%"
+          :disabled="saving"
+        />
+      </template>
+      <template #footer
+        ><div style="text-align: left">
+          <a-space>
+            <a-button :disabled="saving" @click="cancel">取消</a-button>
+            <a-button
+              type="primary"
+              :danger="action === 'delete'"
+              :loading="saving"
+              :disabled="action === 'move' && !targetParentId"
+              @click="confirm"
+              >{{ action === 'move' ? '确定' : '删除' }}</a-button
+            >
+          </a-space>
+        </div></template
+      >
+    </a-modal>
+  </div>
+  <a-result v-else status="403" title="没有仓库查询权限" />
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import type { Id } from '/@/types/id';
+  import { warehouseApi } from '/@/api/business/basic/warehouse/warehouse-api';
+  import type { WarehouseVO, WarehouseFilter } from '/@/api/business/basic/warehouse/warehouse-model';
+  import {
+    warehouseColumns,
+    warehouseImportColumns,
+    WAREHOUSE_TYPE_ENUM,
+    WAREHOUSE_QUALITY_ENUM,
+  } from '/@/constants/business/basic/warehouse/warehouse-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
+  import WarehouseForm from '/@/views/business/basic/warehouse/form.vue';
+  import LocationList from '/@/views/business/basic/location/list.vue';
+
+  type Node = WarehouseVO & { children?: Node[] };
+  const user = useUserStore();
+  const session = captureSession();
+  const can = (key: string) => user.hasPermission('basic:warehouse:' + key);
+  const view = (field: string) => user.canViewField('basicWarehouse', field);
+  const edit = (field: string) => user.canEditField('basicWarehouse', field);
+  const available = computed(() => user.permissionsReady && isCurrentSession(session) && can('query'));
+  const canLocations = computed(() => user.hasPermission('basic:location:query'));
+  const pane = ref('tree');
+  const form = ref<InstanceType<typeof WarehouseForm>>();
+  const importer = ref<{ open(): void }>();
+  const filters = ref<WarehouseFilter>({});
+  const applied = ref<WarehouseFilter>({});
+  const rows = ref<Node[]>([]);
+  const expanded = ref<Id[]>([]);
+  const loading = ref(false);
+  const saving = ref(false);
+  const failed = ref(false);
+  const blocked = ref('');
+  const action = ref<'move' | 'delete'>();
+  const target = ref<Node>();
+  const targetParentId = ref<Id>();
+  const options = ref<{ value: Id; label: string }[]>([]);
+  const locked = computed(() => loading.value || saving.value || !!action.value || !!form.value?.open);
+  let sequence = 0;
+  let mounted = true;
+  const active = () => mounted && available.value && isCurrentSession(session);
+  onBeforeUnmount(() => {
+    mounted = false;
+    sequence++;
+  });
+
+  const permitted = computed(() => warehouseColumns.filter((col) => col.dataIndex === 'identity' || view(col.field ?? col.dataIndex)));
+  const signature = computed(() => permitted.value.map((col) => col.dataIndex).join(','));
+  const columns = ref([...permitted.value]);
+  function changeColumns(next: typeof warehouseColumns) {
+    if (!active()) return;
+    const allowed = new Set(permitted.value.map((col) => col.dataIndex));
+    const visible = next.filter((col) => allowed.has(col.dataIndex));
+    columns.value = [
+      visible.find((col) => col.dataIndex === 'identity') ?? warehouseColumns[0],
+      ...visible.filter((col) => col.dataIndex !== 'identity'),
+    ];
+  }
+  function label(row: WarehouseVO) {
+    const name = (view('name') && row.name) || '';
+    const code = (view('code') && row.code) || '';
+    return name + (code ? '【' + code + '】' : '') || '仓库';
+  }
+  const tree = computed(() => {
+    const roots: Node[] = [];
+    const byId = new Map<Id, Node>(rows.value.map((row) => [row.id, { ...row }]));
+    for (const node of byId.values()) {
+      const parent = view('parentId') && node.parentId ? byId.get(node.parentId) : undefined;
+      if (parent) (parent.children ??= []).push(node);
+      else roots.push(node);
+    }
+    return roots;
+  });
+  const matches = computed(() => rows.value.filter((row) => !row.root && row.matched !== false).length);
+  const list = useRecordList<Node>(() => tree.value, {
+    disabled: () => loading.value || saving.value || !!action.value || !!form.value?.saving,
+    open: openRecord,
+    isOpen: () => !!form.value?.open,
+    beforeLeave: async () => !form.value?.open || !!(await form.value.requestClose()),
+  });
+  // 根节点可选但不能打开，详情翻页只遍历业务仓。
+  const navigation = computed(() => {
+    const records = rows.value.filter((item) => !item.root);
+    const index = records.findIndex((item) => item.id === list.current?.id);
+    const turn = (step: number) => (records[index + step] ? () => void list.open(records[index + step]) : undefined);
+    return { position: index < 0 ? undefined : index + 1 + ' / ' + records.length, previous: turn(-1), next: turn(1) };
+  });
+  const selected = computed(() => list.current);
+  const editableNode = computed(() => (selected.value?.root ? undefined : selected.value));
+  function selectWarehouse(id?: Id) {
+    list.locate(id);
+  }
+  function openRecord(row: Node) {
+    if (!row.root && active()) return form.value?.showModal(row.id);
+  }
+  function create() {
+    if (!active() || locked.value || !can('add') || !selected.value || selected.value.enabled === false) return;
+    void form.value?.showModal(undefined, selected.value.id);
+  }
+  async function queryTree(query = filters.value, locate = selected.value?.id) {
+    if (!active() || saving.value || action.value || form.value?.open) return;
+    const current = ++sequence;
+    const input = { ...query };
+    loading.value = true;
+    failed.value = false;
+    try {
+      const { data } = await warehouseApi.queryTree(input);
+      if (!active() || sequence !== current) return;
+      rows.value = data;
+      applied.value = input;
+      expanded.value = data.map((row) => row.id);
+      selectWarehouse(data.find((row) => row.id === locate)?.id ?? data.find((row) => !row.root && row.matched !== false)?.id ?? data[0]?.id);
+      blocked.value = '';
+    } catch (error) {
+      if (active() && sequence === current) {
+        failed.value = true;
+        rows.value = [];
+        errorReporter.captureError(error);
+      }
+    } finally {
+      if (sequence === current) loading.value = false;
+    }
+  }
+  function reloadList() {
+    return queryTree(applied.value);
+  }
+  function reset() {
+    filters.value = {};
+    void queryTree();
+  }
+  function saved(id?: Id) {
+    void queryTree(applied.value, id);
+  }
+  watch(
+    [available, signature],
+    () => {
+      sequence++;
+      rows.value = [];
+      columns.value = [...permitted.value];
+      action.value = undefined;
+      selectWarehouse();
+      if (available.value) void queryTree();
+    },
+    { immediate: true }
+  );
+  function neighbor(step: -1 | 1) {
+    const row = editableNode.value;
+    if (!row?.parentId || !view('parentId') || applied.value.warehouse || applied.value.produceUnit || blocked.value) return;
+    const siblings = rows.value.filter((r) => r.parentId === row.parentId);
+    return siblings[siblings.findIndex((r) => r.id === row.id) + step];
+  }
+  function order(step: -1 | 1) {
+    const row = editableNode.value;
+    const next = neighbor(step);
+    if (
+      !active() ||
+      locked.value ||
+      !row ||
+      row.version == null ||
+      !next ||
+      next.version == null ||
+      !can(step === 1 ? 'down' : 'up') ||
+      !edit('sortOrder')
+    )
+      return;
+    void execute(() =>
+      warehouseApi.order({
+        id: row.id,
+        version: row.version!,
+        direction: step === 1 ? 'DOWN' : 'UP',
+        adjacentId: next.id,
+        adjacentVersion: next.version!,
+      })
+    );
+  }
+  async function move() {
+    const row = editableNode.value;
+    if (!active() || !row || locked.value || !can('move') || !edit('parentId') || blocked.value) return;
+    loading.value = true;
+    try {
+      const { data } = await warehouseApi.queryTree({ purpose: 'parent' });
+      if (!active() || selected.value?.id !== row.id || !can('move') || !edit('parentId')) return;
+      const descendants = new Set([row.id]);
+      for (const node of rows.value) if (node.parentId && descendants.has(node.parentId)) descendants.add(node.id);
+      options.value = data.filter((r) => !descendants.has(r.id) && r.id !== row.parentId).map((r) => ({ value: r.id, label: label(r) }));
+      targetParentId.value = undefined;
+      target.value = row;
+      action.value = 'move';
+    } catch (error) {
+      if (active()) errorReporter.captureError(error);
+    } finally {
+      loading.value = false;
+    }
+  }
+  function remove() {
+    if (!active() || locked.value || !editableNode.value || !can('delete') || blocked.value) return;
+    target.value = editableNode.value;
+    action.value = 'delete';
+  }
+  function cancel() {
+    if (!saving.value) action.value = undefined;
+  }
+  function confirm() {
+    const row = target.value;
+    if (!active() || !action.value || !can(action.value) || !row || row.version == null || row.id !== selected.value?.id) return;
+    const input = { id: row.id, version: row.version };
+    if (action.value === 'delete') void execute(() => warehouseApi.delete(input));
+    else if (targetParentId.value && edit('parentId')) void execute(() => warehouseApi.move({ ...input, targetParentId: targetParentId.value! }));
+  }
+  async function execute(send: () => Promise<unknown>) {
+    if (saving.value || blocked.value) return;
+    saving.value = true;
+    try {
+      await send();
+      if (!active()) return;
+      message.success('操作成功');
+    } catch (error) {
+      if (active()) {
+        const { code } = readSaveFailure(error);
+        if (!code || code === 30004) blocked.value = '请求结果未知，请刷新核对后再操作';
+        if (code === 30038) blocked.value = '仓库信息已变化，请刷新核对';
+        errorReporter.captureError(error);
+      }
+      return;
+    } finally {
+      saving.value = false;
+      action.value = undefined;
+    }
+    await reloadList();
+  }
+  function openImport() {
+    if (active() && can('import') && !locked.value) importer.value?.open();
+  }
+  async function exportExcel() {
+    if (!active() || !can('export') || locked.value) return;
+    loading.value = true;
+    try {
+      await warehouseApi.exportExcel(applied.value);
+    } catch (error) {
+      if (active()) errorReporter.captureError(error);
+    } finally {
+      loading.value = false;
+    }
+  }
+</script>
+<style scoped>
+  .warehouse-page {
+    container: warehouse / inline-size;
+  }
+  .warehouse-layout {
+    display: grid;
+    grid-template-columns: minmax(360px, 34%) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .warehouse-list,
+  .locations {
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .warehouse-list .ant-input-affix-wrapper {
+    width: 150px;
+  }
+  .warehouse-layout.single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .context-only {
+    color: var(--di-secondary);
+  }
+  .pane-switch {
+    display: none;
+    margin-bottom: 12px;
+  }
+  @container warehouse (max-width:960px) {
+    .pane-switch {
+      display: block;
+    }
+    .warehouse-layout {
+      display: block;
+    }
+    .warehouse-layout.show-locations .warehouse-list,
+    .warehouse-layout:not(.show-locations) .locations {
+      display: none;
+    }
+  }
+</style>

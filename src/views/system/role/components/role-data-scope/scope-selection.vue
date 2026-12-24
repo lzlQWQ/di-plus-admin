@@ -24,7 +24,16 @@
           <a-tag v-if="props.changedTypes?.has(item.dataScopeType)" color="blue">已变更</a-tag>
         </template>
         <template v-else-if="column.dataIndex === 'viewType'">
-          <template v-if="props.effectiveMode">
+          <template v-if="warehouses?.has(item.dataScopeType) && (props.readonly || warehouses.get(item.dataScopeType)?.locked)">
+            <a-tag v-if="getSelectedViewType(item.dataScopeType) === DATA_SCOPE_VIEW_TYPE_ENUM.ALL.value">全部</a-tag>
+            <template v-else-if="getSelectedViewType(item.dataScopeType) === warehouseView">
+              <a-tag v-for="choice in selectedWarehouses(item.dataScopeType)" :key="choice.value">{{ choice.label }}</a-tag>
+              <span v-if="!selectedWarehouses(item.dataScopeType).length">—</span>
+            </template>
+            <span v-else>{{ props.effectiveMode ? '无访问范围' : '未设置' }}</span>
+            <div v-if="!props.effectiveMode && warehouses.get(item.dataScopeType)?.locked" class="scope-desc-text">超出可授范围，仅可查看</div>
+          </template>
+          <template v-else-if="props.effectiveMode">
             <div v-if="getEffectiveEntries(item.dataScopeType).length" class="effective-scope-group">
               <div
                 v-for="(entry, entryIndex) in getEffectiveEntries(item.dataScopeType)"
@@ -61,6 +70,25 @@
                 {{ scope.viewTypeName }}
               </a-radio>
             </a-radio-group>
+            <template v-if="getSelectedViewType(item.dataScopeType) === warehouseView">
+              <a-select
+                mode="multiple"
+                style="width: 100%"
+                placeholder="选择仓库（不含下级）"
+                option-filter-prop="label"
+                :options="warehouses?.get(item.dataScopeType)?.options"
+                :value="selectedWarehouses(item.dataScopeType).map((choice) => choice.value)"
+                @update:value="changeWarehouses(item.dataScopeType, $event)"
+              />
+              <a-tag
+                v-for="(id, index) in invalidWarehouses(item.dataScopeType)"
+                :key="id"
+                closable
+                color="warning"
+                @close.prevent="removeInvalid(item.dataScopeType, id)"
+                >已失效仓库 {{ index + 1 }}</a-tag
+              >
+            </template>
             <DepartmentTreeSelect
               v-if="getSelectedViewType(item.dataScopeType) === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value"
               source="options"
@@ -85,7 +113,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { computed, ref, watch } from 'vue';
-  import type { DataScopeDefinitionVO } from '/@/api/system/permission-model';
+  import type { DataScopeDefinitionVO, WarehouseGrant } from '/@/api/system/permission-model';
   import type { ScopeSelection } from '/@/api/system/role-api';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
@@ -96,6 +124,7 @@
   const props = withDefaults(
     defineProps<{
       headerQuery?: HeaderQuery;
+      warehouses?: Map<number, WarehouseGrant>;
       definitions?: DataScopeDefinitionVO[];
       modelValue?: ScopeSelection[];
       readonly?: boolean;
@@ -168,8 +197,39 @@
     emit('update:modelValue', next);
   }
 
+  const warehouseView = DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_WAREHOUSES.value;
+  function selectedWarehouses(type: number) {
+    const selected = new Set(getSelectedItem(type)?.warehouseIds);
+    return (props.warehouses?.get(type)?.options ?? []).filter(({ value }) => selected.has(value));
+  }
+
+  function invalidWarehouses(type: number) {
+    const selected = getSelectedItem(type)?.warehouseIds;
+    return props.warehouses?.get(type)?.invalidIds.filter((id) => selected?.includes(id)) ?? [];
+  }
+
+  function changeWarehouses(type: number, ids: Id[], removed?: Id) {
+    const grant = props.warehouses?.get(type);
+    const current = getSelectedItem(type);
+    if (!grant || grant.locked || props.readonly || props.effectiveMode || current?.viewType !== warehouseView) return;
+    const choices = new Set(grant.options.map(({ value }) => value));
+    // 保留没有可见标签的原授权；已失效的授权只能显式撤销。
+    const retained = current.warehouseIds?.filter((id) => !choices.has(id) && id !== removed) ?? [];
+    const warehouseIds = [...new Set([...retained, ...ids.filter((id) => choices.has(id))])];
+    const others = localValue.value.filter((entry) => entry.dataScopeType !== type);
+    updateValue(removed && !warehouseIds.length ? others : [...others, { ...current, warehouseIds }]);
+  }
+
+  function removeInvalid(type: number, id: Id) {
+    changeWarehouses(
+      type,
+      selectedWarehouses(type).map((choice) => choice.value),
+      id
+    );
+  }
+
   function handleViewTypeChange(dataScopeType: number, viewType: number | undefined) {
-    if (props.readonly || props.effectiveMode) return;
+    if (props.readonly || props.effectiveMode || props.warehouses?.get(dataScopeType)?.locked) return;
     const existing = getSelectedItem(dataScopeType);
     const others = localValue.value.filter((entry) => entry.dataScopeType !== dataScopeType);
     if (viewType === undefined || viewType === null) {
@@ -181,6 +241,7 @@
       dataScopeType,
       viewType,
       departmentIds: isCustom ? [...(existing?.departmentIds || [])] : [],
+      ...(viewType === warehouseView && { warehouseIds: [...(existing?.warehouseIds ?? [])] }),
     };
     updateValue([...others, nextItem]);
   }

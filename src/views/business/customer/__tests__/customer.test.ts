@@ -31,6 +31,7 @@ const {
   queryConfigurationMock,
   queryPageMock,
   queryDetailMock,
+  warehouseTreeMock,
   queryOptionsMock,
   querySalesmanDepartmentMock,
   createMock,
@@ -78,6 +79,7 @@ const {
     queryConfigurationMock: vi.fn(),
     queryPageMock: vi.fn(),
     queryDetailMock: vi.fn(),
+    warehouseTreeMock: vi.fn(),
     queryOptionsMock: vi.fn(),
     querySalesmanDepartmentMock: vi.fn(),
     createMock: vi.fn(),
@@ -170,6 +172,10 @@ vi.mock('../../../../store/modules/system/user', () => ({
     canEditField: (resource: string, field: string) =>
       !permState.hiddenFields.has(`${resource}.${field}`) && !permState.readonlyFields.has(`${resource}.${field}`),
   }),
+}));
+
+vi.mock('../../../../api/business/basic/warehouse/warehouse-api', () => ({
+  warehouseApi: { queryTree: warehouseTreeMock },
 }));
 
 vi.mock('../../../../api/business/customer/customer-api', () => ({
@@ -484,6 +490,7 @@ function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) 
     'a-input-number',
     'a-textarea',
     'a-checkbox',
+    'a-select',
     'a-radio-group',
     'a-radio-button',
     'a-space',
@@ -838,6 +845,50 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
       expect.objectContaining({ pageNum: 1, headerSort: { field: 'code', asc: true } })
     );
 
+    app.unmount();
+  });
+
+  it('默认仓与自动建仓独立提交，旧停用仓可回显、清空，切换客户重置勾选', async () => {
+    permState.permissions.add('basic:warehouse:query');
+    permState.permissions.add('basic:warehouse:add');
+    permState.hiddenFields.add('basicWarehouse.code');
+    warehouseTreeMock.mockResolvedValue(ok([{ id: '100', name: '成品仓' }]));
+    const saved = { ...SAMPLE_CUSTOMER_1, warehouseId: '99', warehouseName: '旧仓', warehouseEnabled: false };
+    queryDetailMock.mockResolvedValue(ok(saved));
+    let form: CustomerFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup() {
+          return () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed | null) });
+        },
+      })
+    );
+    app.mount(root);
+    await settle();
+    await form!.showDetail(saved.id);
+    await settle();
+    const select = findNode(root, (item) => item.type === 'a-select')!;
+    expect(select.props.options).toEqual([{ value: '99', label: '旧仓（停用）', disabled: true }]);
+    await (select.props.onDropdownVisibleChange as (visible: boolean) => Promise<void>)(true);
+    expect(warehouseTreeMock).toHaveBeenCalledWith({ purpose: 'customer' });
+    expect(select.props.options).toContainEqual({ value: '100', label: '成品仓', disabled: false });
+    form!.draft.createWarehouse = true;
+    await form!.handleSave();
+    expect(updateMock).toHaveBeenLastCalledWith({ id: saved.id, version: saved.version, createWarehouse: true });
+
+    await form!.showDetail(saved.id);
+    expect(form!.draft.createWarehouse).toBe(false);
+    form!.draft.warehouseId = undefined;
+    await form!.handleSave();
+    expect(updateMock).toHaveBeenLastCalledWith({ id: saved.id, version: saved.version, warehouseId: null });
+
+    await form!.showCreate();
+    form!.draft.name = '客户';
+    form!.draft.warehouseId = '100';
+    form!.draft.createWarehouse = true;
+    await form!.handleSave();
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ warehouseId: '100', createWarehouse: true }));
     app.unmount();
   });
 

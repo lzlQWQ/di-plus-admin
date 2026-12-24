@@ -4,6 +4,8 @@
  * @author lzl
  * @date 2026-08-19
  */
+import { WAREHOUSE_TYPE_ENUM, WAREHOUSE_QUALITY_ENUM } from '/@/constants/business/basic/warehouse/warehouse-const';
+import { LOCATION_ORDER_ENUM } from '/@/constants/business/basic/location/location-const';
 import { PRODUCT_PRODUCTION_ENUM } from '/@/constants/business/product/item/item-const';
 import customerConst from '/@/constants/business/customer/customer-const';
 import partnerAccountConst from '/@/constants/business/partner/account/account-const';
@@ -27,6 +29,9 @@ import dataChangeLogConst from '/@/constants/support/data-change-log-const';
 export { DATA_SCOPE_VIEW_TYPE_ENUM };
 
 export default {
+  WAREHOUSE_TYPE_ENUM,
+  WAREHOUSE_QUALITY_ENUM,
+  LOCATION_ORDER_ENUM,
   PRODUCT_PRODUCTION_ENUM,
   ...customerConst,
   ...partnerAccountConst,

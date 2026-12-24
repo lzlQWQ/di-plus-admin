@@ -4,6 +4,7 @@
  * @author lzl
  * @date 2026-12-21
  */
+import { warehouseApi } from '/@/api/business/basic/warehouse/warehouse-api';
 import type { ScopeSelection } from '/@/api/system/role-api';
 import { DATA_SCOPE_VIEW_TYPE_ENUM } from '/@/constants/system/role-const';
 import type { Id } from '/@/types/id';
@@ -120,6 +121,7 @@ export interface UserDirectPermissionVO extends UserDirectPermissionResult {
 export interface ScopeActionState {
   viewType: number;
   departmentIds: Id[];
+  warehouseIds?: Id[];
 }
 
 /** 个人授权：菜单项变更。 */
@@ -137,10 +139,7 @@ export interface DirectScopeChangeItem {
 }
 
 /** 个人授权按项变更联合类型。 */
-export type UserDirectPermissionChangeItem =
-  | DirectMenuChangeItem
-  | DirectScopeChangeItem
-  | FieldPermissionChangeItem;
+export type UserDirectPermissionChangeItem = DirectMenuChangeItem | DirectScopeChangeItem | FieldPermissionChangeItem;
 
 /** 个人授权保存请求。 */
 export interface UserDirectPermissionUpdateDTO {
@@ -162,7 +161,45 @@ export function areIdSetsEqual(left?: readonly Id[] | null, right?: readonly Id[
   return a.every((id, index) => id === b[index]);
 }
 
-/** 规范化已配置的数据范围列表（省略未设项，非指定部门清空部门数组，指定部门去重排序）。 */
+/** 授权选仓只使用对应目标、用途下的已授权标签。 */
+export interface WarehouseGrant {
+  options: { value: Id; label: string }[];
+  locked: boolean;
+  invalidIds: Id[];
+}
+
+const warehousePurposes = new Map<number, 'grantRead' | 'grantOperate'>([
+  [301, 'grantRead'],
+  [302, 'grantOperate'],
+]);
+
+export async function loadWarehouseGrants(
+  definitions: DataScopeDefinitionVO[],
+  selections: ScopeSelection[],
+  target: { roleId: Id } | { userId: Id },
+  readonly: boolean
+): Promise<Map<number, WarehouseGrant>> {
+  const grants = new Map<number, WarehouseGrant>();
+  await Promise.all(
+    definitions.map(async ({ dataScopeType }) => {
+      const purpose = warehousePurposes.get(dataScopeType);
+      if (!purpose) return;
+      const selected = selections.find((item) => item.dataScopeType === dataScopeType);
+      const options: WarehouseGrant['options'] = [];
+      if (!readonly || (selected?.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_WAREHOUSES.value && selected.warehouseIds?.length)) {
+        const { data } = await warehouseApi.queryTree({ ...target, purpose });
+        for (const { id, name, code } of data) {
+          const label = name && code ? `${name}【${code}】` : name || code;
+          if (label && (!readonly || selected?.warehouseIds?.includes(id))) options.push({ value: id, label });
+        }
+      }
+      grants.set(dataScopeType, { options, locked: selected?.warehouseLocked === true, invalidIds: selected?.invalidWarehouseIds ?? [] });
+    })
+  );
+  return grants;
+}
+
+/** 按范围类型保留对应集合；锁定标志与失效提示不进入原值和写入请求。 */
 export function normalizeScopeList(items?: readonly ScopeSelection[] | null): ScopeSelection[] {
   if (!items?.length) return [];
   const map = new Map<number, ScopeSelection>();
@@ -173,6 +210,12 @@ export function normalizeScopeList(items?: readonly ScopeSelection[] | null): Sc
       dataScopeType: item.dataScopeType,
       viewType: item.viewType,
       departmentIds: isCustom ? normalizeIdList(item.departmentIds) : [],
+      ...(warehousePurposes.has(item.dataScopeType) && {
+        warehouseIds:
+          item.viewType === DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_WAREHOUSES.value
+            ? normalizeIdList(item.warehouseIds).sort((a, b) => a.length - b.length || a.localeCompare(b))
+            : [],
+      }),
     });
   }
   return [...map.values()].sort((a, b) => a.dataScopeType - b.dataScopeType);
@@ -186,6 +229,7 @@ export function areScopeListsEqual(left?: readonly ScopeSelection[] | null, righ
   return a.every((item, index) => {
     const target = b[index];
     if (item.dataScopeType !== target.dataScopeType || item.viewType !== target.viewType) return false;
+    if (!areIdSetsEqual(item.warehouseIds, target.warehouseIds)) return false;
     if (item.departmentIds.length !== target.departmentIds.length) return false;
     return item.departmentIds.every((deptId, deptIndex) => deptId === target.departmentIds[deptIndex]);
   });
@@ -207,9 +251,7 @@ export function normalizeFieldPermissions(items?: readonly FieldPermission[] | n
     });
   }
   return [...map.values()].sort((a, b) =>
-    a.resourceCode === b.resourceCode
-      ? a.fieldCode.localeCompare(b.fieldCode)
-      : a.resourceCode.localeCompare(b.resourceCode)
+    a.resourceCode === b.resourceCode ? a.fieldCode.localeCompare(b.fieldCode) : a.resourceCode.localeCompare(b.resourceCode)
   );
 }
 
@@ -286,7 +328,8 @@ export function buildDirectPermissionChanges(
     for (const item of normalizeScopeList(items)) {
       map.set(item.dataScopeType, {
         viewType: item.viewType!,
-        departmentIds: [...item.departmentIds],
+        departmentIds: item.departmentIds,
+        ...(item.warehouseIds && { warehouseIds: item.warehouseIds }),
       });
     }
     return map;
@@ -303,6 +346,7 @@ export function buildDirectPermissionChanges(
         : prev !== null &&
           next !== null &&
           prev.viewType === next.viewType &&
+          areIdSetsEqual(prev.warehouseIds, next.warehouseIds) &&
           prev.departmentIds.length === next.departmentIds.length &&
           prev.departmentIds.every((id, index) => id === next.departmentIds[index]);
     if (!same) {

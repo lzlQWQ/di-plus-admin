@@ -1,3 +1,4 @@
+import { warehouseFlags } from '/@/constants/business/basic/warehouse/warehouse-const';
 import { computed, ref, watch } from 'vue';
 
 const languages = ['nameEn', 'nameTw', 'nameVi', 'nameJa'];
@@ -18,6 +19,7 @@ const material = {
   ],
   年份季节: ['seasons'],
   规格明细: ['specifications'],
+  货位: ['locations'],
   辅助单位: ['units'],
   成分明细: ['composition'],
   扩展属性: ['attributes'],
@@ -33,6 +35,27 @@ const groups: Record<string, Record<string, string[]>> = {
     地区信息: ['name', 'parentId', 'shortCode', 'enName', 'sortOrder', 'categoryIdentification'],
     产地证明与标签: ['gspFormName', 'gspFormNo', 'mainLabel', 'washedLabel', 'sizeLabel', 'listingLabel', 'tagCategory'],
     多语言名称: languages,
+  },
+  basicWarehouse: {
+    基本信息: [
+      'parentId',
+      'code',
+      'name',
+      'type',
+      'warehouseType',
+      'customerId',
+      'companyId',
+      'departmentId',
+      'produceUnit',
+      'floor',
+      'heavyGoodsMaxLayerNo',
+      'warehouseInId',
+      'locationInId',
+      'remark',
+      'enabled',
+    ],
+    库存与业务: Object.keys(warehouseFlags).filter((field) => field !== 'enabled'),
+    外部编号: ['jstWarehouseMainCode', 'jstWarehouseCode', 'oracleNsErpId'],
   },
   basicCompany: {
     公司信息: ['name', 'code', 'shortName', 'companyAddress', 'linkName', 'linkTel'],

@@ -17,6 +17,9 @@ import type { Id } from '/@/types/id';
 import RoleDataScope from '../index.vue';
 import ScopeSelection from '../scope-selection.vue';
 
+const warehouseMocks = vi.hoisted(() => ({ queryTree: vi.fn() }));
+vi.mock('/@/api/business/basic/warehouse/warehouse-api', () => ({ warehouseApi: warehouseMocks }));
+
 const roleMocks = vi.hoisted(() => ({
   queryScopes: vi.fn(),
   queryRoleScope: vi.fn(),
@@ -91,13 +94,13 @@ function buildDefinitions(types = [1, 2]): DataScopeDefinitionVO[] {
     dataScopeType,
     dataScopeTypeName: ['系统用户', '业务单据'][dataScopeType - 1] || `业务${dataScopeType}`,
     dataScopeTypeDesc: `说明${dataScopeType}`,
-    viewTypeList: [
+    viewTypeList: ([301, 302].includes(dataScopeType) ? [4, 10] : [
       DATA_SCOPE_VIEW_TYPE_ENUM.ME.value,
       DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT.value,
       DATA_SCOPE_VIEW_TYPE_ENUM.DEPARTMENT_AND_SUB.value,
       DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value,
       DATA_SCOPE_VIEW_TYPE_ENUM.ALL.value,
-    ].map((viewType) => ({ viewType, viewTypeName: `${viewType}` })),
+    ]).map((viewType) => ({ viewType, viewTypeName: `${viewType}` })),
   }));
 }
 
@@ -117,7 +120,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-input', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
+  for (const name of ['a-input', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-select', 'a-empty']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -379,6 +382,82 @@ describe('角色部门数据范围', () => {
       source: 'options',
       disabled: true,
       value: ['101', '102'],
+    });
+  });
+});
+
+describe('角色仓库范围', () => {
+  const read = { dataScopeType: 301, viewType: 4, departmentIds: [], warehouseIds: ['11'] };
+  const operate = { dataScopeType: 302, viewType: 10, departmentIds: [], warehouseIds: [] };
+  const rows = [{ id: '11', name: '总仓' }, { id: '12', name: '子仓', parentId: '11' }];
+
+  it('仅查询角色只看交集标签和全部，不取全部栏候选或显示保存', async () => {
+    userState.permissions.delete('system:role:dataScope:update');
+    roleMocks.queryRoleScope.mockResolvedValue({ data: [read, operate] });
+    warehouseMocks.queryTree.mockResolvedValue({ data: rows });
+    const view = await mount(ref('600'), [301, 302]);
+    await settle();
+    expect(warehouseMocks.queryTree.mock.calls).toEqual([[{ roleId: '600', purpose: 'grantRead' }]]);
+    const tags = all(view.root).filter((item) => item.type === 'a-tag').map((item) => content(item).trim());
+    expect(tags).toEqual(['总仓', '全部']);
+    expect(content(view.root)).not.toContain('保存');
+    expect(view.groups()).toHaveLength(0);
+  });
+
+  it('父子仓独立，拒绝候选外的 ID，保存整栏保留锁定原值', async () => {
+    roleMocks.queryRoleScope.mockResolvedValue({ data: [read, { ...operate, warehouseLocked: true }] });
+    warehouseMocks.queryTree.mockResolvedValue({ data: rows });
+    const view = await mount(ref('600'), [301, 302]);
+    await settle();
+    expect(view.groups()).toHaveLength(1);
+    expect(warehouseMocks.queryTree).toHaveBeenCalledWith({ roleId: '600', purpose: 'grantOperate' });
+    const select = all(view.root).find((item) => item.type === 'a-select')!;
+    expect(select.props.value).toEqual(['11']);
+    select.props['onUpdate:value'](['12', '999']);
+    await settle();
+    await click(view.root, '保存');
+    expect(roleMocks.updateScope).toHaveBeenCalledWith({
+      roleId: '600',
+      beforeDataScopeItemList: [read, operate],
+      dataScopeItemList: [{ ...read, warehouseIds: ['12'] }, operate],
+    });
+  });
+
+  it('批量选仓只列两类候选的交集，不把查询范围带入操作范围', async () => {
+    roleMocks.queryRoleScope.mockResolvedValue({ data: [] });
+    warehouseMocks.queryTree.mockImplementation(({ purpose }) => ({ data: purpose === 'grantRead' ? rows : rows.slice(1) }));
+    const view = await mount(ref('600'), [301, 302]);
+    await settle();
+    all(view.root).find((item) => item.props.placeholder === '批量设置范围')!.props['onUpdate:value'](4);
+    await settle();
+    const batch = all(view.root).find((item) => item.type === 'a-select')!;
+    expect(batch.props.options).toEqual([{ label: '子仓', value: '12' }]);
+    batch.props['onUpdate:value'](['11', '12']);
+    await settle();
+    await click(view.root, '应用到 2 项');
+    await click(view.root, '保存');
+    expect(roleMocks.updateScope).toHaveBeenCalledWith({
+      roleId: '600',
+      beforeDataScopeItemList: [],
+      dataScopeItemList: [301, 302].map((dataScopeType) => ({ dataScopeType, viewType: 4, warehouseIds: ['12'], departmentIds: [] })),
+    });
+  });
+
+  it('候选失败后禁止提交，刷新后可单独移除失效仓库', async () => {
+    const previous = { ...read, warehouseIds: ['11', '99'] };
+    roleMocks.queryRoleScope.mockResolvedValue({ data: [{ ...previous, invalidWarehouseIds: ['99'] }] });
+    warehouseMocks.queryTree.mockRejectedValueOnce(new Error('加载失败')).mockResolvedValue({ data: rows });
+    const view = await mount(ref('600'), [301]);
+    await settle();
+    expect(all(view.root).find((item) => content(item).trim() === '保存' && item.type === 'a-button')?.props.disabled).toBe(true);
+    await click(view.root, '刷新');
+    await settle();
+    const invalid = all(view.root).find((item) => item.type === 'a-tag' && content(item).includes('已失效仓库'))!;
+    invalid.props.onClose({ preventDefault: vi.fn() });
+    await settle();
+    await click(view.root, '保存');
+    expect(roleMocks.updateScope).toHaveBeenCalledWith({
+      roleId: '600', beforeDataScopeItemList: [previous], dataScopeItemList: [read],
     });
   });
 });

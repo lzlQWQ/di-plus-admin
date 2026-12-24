@@ -18,6 +18,9 @@
         <a-form-item v-if="!wide && view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
           <CategoryTreeSelect :archive="resource" v-model:value="query.categoryId" material width="200px" @change="search" />
         </a-form-item>
+        <a-form-item v-if="view('locationNames')" label="货位" class="query-form-item">
+          <a-input v-model:value.trim="query.locationName" allow-clear style="width: 180px" placeholder="库位名称" />
+        </a-form-item>
         <a-form-item v-if="view('imageIds')" label="图片" class="query-form-item">
           <BooleanSelect v-model:value="query.hasImage" true-label="有图" false-label="无图" placeholder="全部" @change="search" />
         </a-form-item>

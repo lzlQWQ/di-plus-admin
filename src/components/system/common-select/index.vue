@@ -40,6 +40,8 @@
     excludeValues?: Id[];
     /** 历史币种不在当前有效期内时，仅回显接口授权的原始标签。 */
     historicalLabel?: string | null;
+    /** 按原关联键回显已授权的名称，多选移除或换序不串位。 */
+    historicalLabels?: Readonly<Record<Id, string>>;
   }
 
   interface CommonSelectOption extends Omit<SelectOption, 'value'> {
@@ -81,6 +83,19 @@
   const options = ref<CommonSelectOption[]>([]);
   const visibleOptions = computed(() => {
     const visible = excludeOptions(options.value, props.excludeValues);
+    if (props.historicalLabels) {
+      const known = new Set(visible.filter((entry) => entry.label).map((entry) => entry.value));
+      const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
+      return [
+        ...visible.filter((entry) => entry.label),
+        ...selected
+          .filter((id) => !known.has(id))
+          .map((value) => {
+            const label = props.historicalLabels?.[value];
+            return { value, label: label ? label + (loading.value || loadFailed.value ? '' : '（已停用）') : '—', disabled: !props.multiple };
+          }),
+      ];
+    }
     if (!['user', 'basicCompany', 'basicCountry', 'basicCurrency'].includes(props.type)) return visible;
     // 候选加载中或当前员工不在可见范围时，阻止 Select 默认将主键作为标签展示。
     const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];

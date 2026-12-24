@@ -6,6 +6,7 @@ import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 
 vi.mock('../loaders', () => ({
   COMMON_SELECT_LOADER_MAP: {
+    customer: vi.fn().mockResolvedValue([]),
     department: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '研发部' }]),
     user: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '张三' }]),
   },
@@ -22,13 +23,14 @@ afterEach(() => {
 async function mount(
   multiple = false,
   value: string | string[] = '90071992547409999',
-  type: 'department' | 'user' = 'department',
-  remoteSearch = false
+  type: 'department' | 'customer' | 'user' = 'department',
+  remoteSearch = false,
+  historicalLabels?: Record<string, string>
 ) {
   const update = vi.fn();
   const change = vi.fn();
   const root = node('root');
-  const app = renderer.createApp(CommonSelect, { type, multiple, value, remoteSearch, 'onUpdate:value': update, onChange: change });
+  const app = renderer.createApp(CommonSelect, { type, multiple, value, remoteSearch, historicalLabels, 'onUpdate:value': update, onChange: change });
   app.component('a-select', container('select'));
   app.mount(root);
   cleanups.push(() => app.unmount());
@@ -80,4 +82,16 @@ it('远程检索把关键字和选中值交给既有loader，保留字符串主�
   await settle();
   expect(COMMON_SELECT_LOADER_MAP.department).toHaveBeenLastCalledWith({ keyword: '研发', selectedId: '90071992547409999' });
   expect(view.select().props['filter-option']).toBe(false);
+});
+
+it('仓库的多选客户按授权标签回显失效项，移除后不串位也不展示主键', async () => {
+  const view = await mount(true, ['8', '9'], 'customer', false, { '8': '锦色', '9': '青禾' });
+  view.select().props.onChange(['9']);
+  await settle();
+  expect(view.select().props.options).toEqual([{ value: '9', label: '青禾（已停用）', disabled: false }]);
+});
+it('部门候选加载失败时只显示授权的历史名称', async () => {
+  vi.mocked(COMMON_SELECT_LOADER_MAP.department).mockRejectedValueOnce(new Error('加载失败'));
+  const view = await mount(false, '9', 'department', false, { '9': '生产部' });
+  expect(view.select().props.options).toEqual([{ value: '9', label: '生产部', disabled: true }]);
 });

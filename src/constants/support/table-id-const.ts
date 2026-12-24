@@ -39,6 +39,8 @@ export const TABLE_ID_CONST = {
     PRODUCT_STYLE: 30002, // 款式风格
     BASIC_CURRENCY: 30018, // 币种档案
     BASIC_COUNTRY: 30019, // 国家地区档案
+    BASIC_WAREHOUSE: 30021, // 仓库档案
+    BASIC_LOCATION: 30022, // 库位档案
     BASIC_COMPANY: 30020, // 公司档案
     PRODUCT_BRAND: 30003, // 品牌档案
     PRODUCT_COLOR_CATEGORY: 30004, // 颜色分类
