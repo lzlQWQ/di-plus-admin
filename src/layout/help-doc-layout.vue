@@ -11,9 +11,9 @@
         <a-col class="avatar"> <HeaderAvatar /> </a-col>
       </a-row>
     </a-layout-header>
-    <a-layout :style="`height: ${windowHeight}px`">
+    <a-layout class="help-workspace">
       <!-- 侧边目录 side-menu -->
-      <a-layout-sider class="side-menu" :style="`height: ${windowHeight}px`" :collapsed="false" theme="light" :width="300">
+      <a-layout-sider class="side-menu" :collapsed="false" theme="light" :width="300">
         <div class="help-doc-tree">
           <!-- 目录内容 -->
           <div>
@@ -56,12 +56,12 @@
   import { LAYOUT_ELEMENT_IDS } from '/@/layout/layout-const';
   import { ROOT_ID, toId } from '/@/types/id';
   const websiteName = computed(() => useAppConfigStore().websiteName);
-const windowHeight = window.innerHeight;
+
   onMounted(() => {
     watermark.set(LAYOUT_ELEMENT_IDS.content, useUserStore().realName);
   });
 const backTopTarget = () => {
-    return document.getElementById(LAYOUT_ELEMENT_IDS.main);
+    return document.getElementById(LAYOUT_ELEMENT_IDS.content);
   };
   const router = useRouter();
 const route = useRoute();
@@ -72,7 +72,7 @@ const expandedKeys = ref([]);
 const selectedKeys = ref([]);
 function selectHelpDoc(selectedKeys) {
     let key = selectedKeys[0];
-    if (key.indexOf(TYPE_CATALOG_PREFIX) > -1) {
+    if (!key || key.indexOf(TYPE_CATALOG_PREFIX) > -1) {
       return;
     }
 let helpDocId = toId(key.substr(TYPE_HELP_DOC_PREFIX.length));
@@ -226,31 +226,41 @@ let helpDocList = helpDocMap.get(parentId);
     overflow-y: auto;
   }
   .side-menu {
-    height: 100vh;
-    overflow: scroll;
+    min-height: 0;
+    overflow: auto;
     .help-doc-tree {
       color: var(--di-text);
       margin-top: 10px;
       font-size: 16px;
     }
   }
+  .help-workspace { min-height: 0; }
   .help-doc-layout-content {
-    min-height: auto;
+    min-width: 0;
+    min-height: 0;
     position: relative;
-    overflow-y: scroll;
-    overflow-x: hidden;
-    margin-left: 5px;
-    margin-top: 8px;
-    height: calc(100% - 40px);
+    overflow: auto;
+    padding: 8px;
   }
   .layout-footer {
-    padding: 0 !important;
-    position: fixed;
-    bottom: 0;
-    right: calc(50% - 300px);
     display: flex;
-    height: 30px;
+    padding: 14px;
     justify-content: center;
   }
+  @media (max-width: 800px) {
+    .layout-header .title:first-of-type { display: none; }
+    .help-workspace {
+      flex-direction: column;
+      .help-doc-layout-content { width: 100%; }
+      .side-menu {
+        flex: none !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        max-height: 26dvh;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--di-line);
+      }
+    }
+  }
 </style>
-../lib/watermark

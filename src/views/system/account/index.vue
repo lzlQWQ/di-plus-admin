@@ -50,18 +50,47 @@
   .account-container {
     display: flex;
     height: 100%;
+    min-width: 0;
+    container: account / inline-size;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-content: flex-start;
 
     .account-menu-list {
       width: 180px;
-      height: calc(100% - 100);
+      flex: 0 0 180px;
     }
 
     .account-content {
-      flex: 1;
-      margin-left: 10px;
+      flex: 1 1 min(100%, 560px);
+      min-width: 0;
+      height: 100%;
+      overflow: auto;
       padding: 20px;
       border-radius: 8px;
       background-color: @color-bg-container;
+    }
+    @container account (max-width: 751px) {
+      .account-menu-list {
+        flex: 0 0 100%;
+        min-width: 0;
+        :deep(.ant-menu) {
+          display: flex;
+          overflow-x: auto;
+          scrollbar-width: thin;
+          border-inline-end: 0;
+        }
+        :deep(.ant-menu-item) {
+          flex: none;
+          width: auto;
+          padding-inline: 12px !important;
+          margin-inline: 0;
+        }
+      }
+      .account-content {
+        padding: 12px;
+        height: calc(100% - 70px);
+      }
     }
   }
 </style>

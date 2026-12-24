@@ -1,7 +1,7 @@
 <!--  * 菜单列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <div>
-    <a-form v-if="canQueryMenu" class="query-form">
+    <a-form @submit="query()" v-if="canQueryMenu" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.keywords" placeholder="菜单名称/路由地址/组件路径/权限字符串" />
@@ -13,14 +13,14 @@
           <EnumSelect width="120px" enum-name="FLAG_NUMBER_ENUM" v-model:value="queryForm.disabledFlag" />
         </a-form-item>
         <a-form-item class="query-form-item margin-left10">
-          <a-button-group>
-            <a-button type="primary" @click="query">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit">
               <template #icon> <SearchOutlined /> </template> 查询
             </a-button>
             <a-button @click="resetQuery">
               <template #icon> <ReloadOutlined /> </template> 重置
             </a-button>
-          </a-button-group>
+          </a-space>
           <a-button class="margin-left20" @click="moreQueryConditionFlag = !moreQueryConditionFlag">
             <template #icon> <MoreOutlined /> </template> {{ moreQueryConditionFlag ? '收起' : '展开' }}
           </a-button>

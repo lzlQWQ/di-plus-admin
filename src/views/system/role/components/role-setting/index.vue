@@ -87,12 +87,12 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  @media (max-width: 800px) {
+  @container role-workspace (max-width: 841px) {
     .role-setting :deep(.ant-card-body) {
       padding-inline: 10px;
     }
   }
-  @media (max-width: 600px) {
+  @container role-workspace (max-width: 600px) {
     .role-setting :deep(.ant-tabs-nav-list) {
       flex-wrap: wrap;
       transform: none !important;
