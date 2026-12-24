@@ -363,15 +363,16 @@ describe('用户管理父页与个人授权弹窗', () => {
     await view.modalRef.value!.showModal('u-100');
     await settle();
     const panel = view.directPanel();
+    await click(panel, '批量设置');
     const target = all(panel).find(item => item.props.placeholder === '批量设置范围')!;
     target.props.onChange(1);
     await settle();
     await click(panel, '应用到 1 项');
-    expect(all(panel).find(item => item.type === 'a-radio-group')!.props.value).toBe(1);
+    expect(all(panel).find(item => item.props['data-scope-choice'] != null)!.props.value).toBe(1);
     expect(content(view.effectivePanel())).toContain('指定部门');
     const scopePane = all(panel).find(item => item.type === 'a-tab-pane' && item.props.tab === '数据范围')!;
     await click(scopePane, '撤销上一步');
-    expect(all(panel).find(item => item.type === 'a-radio-group')!.props.value).toBe(3);
+    expect(all(panel).find(item => item.props['data-scope-choice'] != null)!.props.value).toBe(3);
   });
 
   it('有效集合去重只显示一次并支持同时列出本人与部门；撤完个人权限后提交不带有效集合且保留角色授予', async () => {
@@ -417,8 +418,8 @@ describe('用户管理父页与个人授权弹窗', () => {
     // 撤销全部个人权限（菜单 101、数据范围设为未设置、手机号取消查看）
     const directMenu101 = all(direct).find((item) => item.type === 'a-checkbox' && item.props.value === '101')!;
     directMenu101.props.onChange();
-    const directRadioGroup = all(direct).find((item) => item.type === 'a-radio-group')!;
-    directRadioGroup.props['onUpdate:value'](undefined);
+    const directRadioGroup = all(direct).find((item) => item.props['data-scope-choice'] != null)!;
+    directRadioGroup.props.onChange(undefined);
     // 字段权限默认全部折叠，展开后取消手机号查看
     expect(
       all(direct).find((item) => item.type === 'a-checkbox' && item.props['data-field'] === 'phone' && item.props['data-action'] === 'view')
@@ -516,8 +517,8 @@ describe('用户管理父页与个人授权弹窗', () => {
           resolveSave = resolve;
         })
     );
-    const radio = all(view.directPanel()).find((item) => item.type === 'a-radio-group')!;
-    radio.props['onUpdate:value'](0);
+    const radio = all(view.directPanel()).find((item) => item.props['data-scope-choice'] != null)!;
+    radio.props.onChange(0);
     await settle();
 
     const saveBtn = all(view.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存')!;
