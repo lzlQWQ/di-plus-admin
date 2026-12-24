@@ -182,6 +182,9 @@ function mountTreeMenu(initialSelected: Id[] = [], readonly = false) {
     selected,
     checkboxes: () => all(root).filter((item) => item.type === 'a-checkbox'),
     toggle: async (id: Id) => {
+      if (!all(root).some(item => item.type === 'a-checkbox' && item.props.value === id) && all(root).some(item => content(item).trim() === '展开功能')) {
+        await click(root, '展开功能');
+      }
       const box = all(root).find((item) => item.type === 'a-checkbox' && item.props.value === id);
       expect(box, `应找到菜单复选框 ${id}`).toBeDefined();
       box!.props.onChange();
@@ -210,6 +213,9 @@ async function mountRoleTree(roleIdRef = ref<Id | null>('100')) {
     root,
     roleIdRef,
     toggle: async (id: Id) => {
+      if (!all(root).some(item => item.type === 'a-checkbox' && item.props.value === id) && all(root).some(item => content(item).trim() === '展开功能')) {
+        await click(root, '展开功能');
+      }
       const box = all(root).find((item) => item.type === 'a-checkbox' && item.props.value === id);
       expect(box, `应找到菜单复选框 ${id}`).toBeDefined();
       box!.props.onChange();
@@ -325,7 +331,9 @@ describe('角色功能权限保存、竞态与异常处理', () => {
 
     const box6 = all(view.root).find((item) => item.type === 'a-checkbox' && item.props.value === '6');
     const box3 = all(view.root).find((item) => item.type === 'a-checkbox' && item.props.value === '3');
-    expect(box6?.props.checked).toBe(true);
+    // 仅保存页面本身，子功能 7 未选中时必须为半选。
+    expect(box6?.props.indeterminate).toBe(true);
+    expect(box6?.props.checked).toBe(false);
     expect(box3?.props.checked).toBe(false);
 
     // 加载失败时禁用保存按钮

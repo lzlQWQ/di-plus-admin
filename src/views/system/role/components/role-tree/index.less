@@ -32,7 +32,10 @@
   color: var(--di-secondary);
   flex-shrink: 1;
 }
-.scope-hint { margin-block: 4px 10px; color: var(--di-secondary); }
+.scope-hint {
+  margin-block: 4px 10px;
+  color: var(--di-secondary);
+}
 .role-scroll {
   max-height: max(280px, calc(100dvh - 390px));
   overflow: auto;
@@ -72,12 +75,27 @@
   color: var(--di-secondary);
 }
 @container role-workspace (max-width: 600px) {
-  .role-query :deep(.ant-radio-group) { display: flex; flex-wrap: wrap; row-gap: 6px; }
+  .role-query :deep(.ant-radio-group) {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
   .role-query :deep(.ant-radio-button-wrapper) {
     padding-inline: 5px;
     white-space: nowrap;
   }
   .table-btn-block .table-operate-block .ant-btn {
     padding-inline: 8px;
+  }
+}
+
+.role-scroll,
+.table-btn-block {
+  :deep(.ant-checkbox-indeterminate .ant-checkbox-inner::after) {
+    width: 10px;
+    height: 2px;
+    border: 0;
+    border-radius: 1px;
+    background: var(--di-link);
   }
 }

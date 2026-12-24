@@ -180,7 +180,8 @@ export const useRoleStore = defineStore('role', {
       const source = this.treeMap.get(id);
       if (!source || (matches && !matches.has(id))) return false;
       collect(source);
-      const grant = !this.checked.has(id);
+      // 半选时先补齐匹配项，只有全部选中时才撤销。
+      const grant = targets.some((key) => !this.checked.has(key));
       const result = this.plan(targets, grant);
       if (result.length === this.checkedData.length) return false;
       this.apply(result);

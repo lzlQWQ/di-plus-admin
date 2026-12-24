@@ -49,8 +49,15 @@
       </div>
       <div class="table-btn-block">
         <div v-if="editable" class="table-operate-block">
-          <a-button :disabled="!canGrant || saving" @click="batch(true)">批量授权</a-button>
-          <a-button :disabled="!canRemove || saving" @click="batch(false)">批量取消授权</a-button>
+          <a-checkbox
+            :checked="canRemove && !canGrant"
+            :indeterminate="canGrant && canRemove"
+            :disabled="!matched.length || saving"
+            @change="batch(canGrant)"
+            >全选匹配项（{{ matched.filter((id) => store.checked.has(id)).length }}/{{ matched.length }}）</a-checkbox
+          >
+          <a-button :disabled="!canRemove || saving" @click="batch(false)">取消匹配项</a-button>
+          <a-button @click="expand = !expand">{{ expand ? '收起功能' : '展开功能' }}</a-button>
           <a-button :disabled="!store.previous || saving" @click="store.undo()">撤销上一步</a-button>
         </div>
         <div class="table-setting-block">
@@ -60,9 +67,21 @@
           >
         </div>
       </div>
-      <div v-if="editable" class="scope-hint">勾选菜单会联动匹配的下级，并补齐上级和关联菜单。批量操作包含其他页。</div>
+      <div v-if="editable" class="scope-hint">横杆表示部分授权。勾选目录或页面会选中匹配的下级，并补齐上级和关联菜单。全选包含其他页。</div>
       <div ref="list" class="role-scroll">
-        <SearchMenu v-if="pageIds.length" :tree="tree" :controls="{ matches, codes, showCode, disabled: !editable || saving }" />
+        <SearchMenu
+          v-if="pageIds.length"
+          :key="String(expand) + keyword + state + type"
+          :tree="tree"
+          :controls="{
+            matches,
+            codes,
+            showCode,
+            expand,
+            filtered: !!keyword.trim() || state !== 'all' || type != null,
+            disabled: !editable || saving,
+          }"
+        />
         <a-empty v-else description="没有匹配的权限" />
       </div>
       <div class="role-footer">
@@ -112,6 +131,7 @@
   const failed = ref(false);
   const hasCodes = ref(false);
   const showCode = ref(false);
+  const expand = ref(false);
   const moduleIds = ref<Id[]>([]);
   const keyword = ref('');
   const state = ref<PermissionFilter>('all');

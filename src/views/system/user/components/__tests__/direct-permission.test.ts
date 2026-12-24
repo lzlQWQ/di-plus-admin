@@ -345,7 +345,9 @@ describe('用户管理父页与个人授权弹窗', () => {
     all(panel).find(item => item.type === 'a-input')!.props['onUpdate:value']('用户管理 编辑');
     await settle();
     expect(all(panel).find(item => item.props.value === '4')?.props.disabled).toBe(true);
-    await click(panel, '批量授权');
+    const selectAll = all(panel).find(item => item.type === 'a-checkbox' && content(item).includes('全选匹配项'))!;
+    selectAll.props.onChange();
+    await settle();
     await click(view.root, '核对变更（1）');
     const rows = all(view.root).find(item => item.props.rows?.[0]?.dimension === '功能')?.props.rows;
     expect(rows).toMatchObject([{ label: expect.stringContaining('用户编辑'), before: '未授权', after: '已授权' }]);
