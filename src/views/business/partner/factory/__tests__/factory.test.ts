@@ -164,9 +164,11 @@ vi.mock('../../../../../store/modules/system/user', () => ({
     permissionsReady: permState.permissionsReady,
     getToken: 'test-token',
     hasPermission: (code: string) => permState.permissions.has(code),
-    canViewField: (resource: string, field: string) => !permState.hiddenFields.has(`${resource}.${field}`),
+    canViewField: (resource: string, field: string) => permState.permissionsReady && !permState.hiddenFields.has(`${resource}.${field}`),
     canEditField: (resource: string, field: string) =>
-      !permState.hiddenFields.has(`${resource}.${field}`) && !permState.readonlyFields.has(`${resource}.${field}`),
+      permState.permissionsReady &&
+      !permState.hiddenFields.has(`${resource}.${field}`) &&
+      !permState.readonlyFields.has(`${resource}.${field}`),
   }),
 }));
 
@@ -336,6 +338,41 @@ vi.mock('../../../../../components/support/dict-select/index.vue', async () => {
             dictCode: props.dictCode,
             disabled: props.disabled,
             onChange: (val: unknown) => emit('update:value', val),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock('../../../../../components/system/common-select/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      name: 'CommonSelect',
+      props: {
+        type: String,
+        params: Object,
+        value: [String, Number, Array],
+        multiple: { type: Boolean, default: false },
+        disabled: { type: Boolean, default: false },
+        placeholder: String,
+        width: String,
+        excludeValues: Array,
+        historicalLabel: String,
+      },
+      emits: ['update:value', 'change'],
+      setup(props, { emit }) {
+        return () =>
+          createH('common-select', {
+            type: props.type,
+            params: props.params,
+            value: props.value,
+            multiple: props.multiple,
+            disabled: props.disabled,
+            onUpdateValue: (val: unknown) => {
+              emit('update:value', val);
+              emit('change', val);
+            },
           });
       },
     }),
@@ -610,6 +647,7 @@ function ok<T>(data: T): ResponseModel<T> {
 }
 
 function grantAllFactoryPermissions() {
+  permState.permissionsReady = true;
   permState.permissions = new Set([
     'partner:factory:query',
     'partner:factory:detail',
@@ -624,6 +662,7 @@ function grantAllFactoryPermissions() {
     'partner:factory:import',
     'partner:factory:export',
     'customer:archive:query',
+    'process:outsource:query',
     'partner:factory:lineQuery',
     'partner:factory:lineCreate',
     'partner:factory:lineUpdate',
@@ -1262,5 +1301,287 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     expect(disabledSwitch?.props.disabled).toBe(true);
     expect(content(limitedRoot)).toContain('【无生成客户权限】');
     limited.unmount();
+  });
+
+  it('B06 列表页：外发工序筛选与列表列受三项跨模块权限共同门禁，无权彻底隐藏且列设置不可恢复', async () => {
+    // 1. 具备 partnerFactory.processIds + process:outsource:query + processOutsource.name 时：渲染筛选项、列表列并支持筛选/重置/导出
+    const fullRoot = node('root');
+    const fullApp = createTestApp(FactoryList);
+    const listInst = fullApp.mount(fullRoot) as unknown as FactoryListExposed;
+    await settle();
+
+    const outsourceSelect = findNode(fullRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    expect(outsourceSelect).toBeDefined();
+    expect(outsourceSelect?.props.params).toEqual({ onlyEnabled: false });
+
+    const tableOp = findNode(fullRoot, (item) => item.type === 'table-operator');
+    const colKeys = ((tableOp?.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+    expect(colKeys).toContain('processNames');
+
+    // 选择外发工序筛选并查询、重置清空 processId
+    queryPageMock.mockClear();
+    (outsourceSelect?.props.onUpdateValue as (val: unknown) => void)('9001');
+    await listInst.handleSearch();
+    await settle();
+    expect(queryPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNum: 1,
+        processId: '9001',
+      })
+    );
+
+    await listInst.handleReset();
+    await settle();
+    expect(queryPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNum: 1,
+        processId: undefined,
+      })
+    );
+
+    // 当前页导出包含 processNames 列
+    exportCurrentPageMock.mockClear();
+    await listInst.handleExportCurrentPage();
+    await settle();
+    expect(exportCurrentPageMock).toHaveBeenCalledTimes(1);
+    expect(exportCurrentPageMock.mock.calls[0][0].columnKeys).toContain('processNames');
+    fullApp.unmount();
+
+    // 2. 分别缺少 process:outsource:query、partnerFactory.processIds、processOutsource.name 或 permissionsReady=false 时彻底隐藏
+    const cases: Array<() => void> = [
+      () => permState.permissions.delete('process:outsource:query'),
+      () => permState.hiddenFields.add('partnerFactory.processIds'),
+      () => permState.hiddenFields.add('processOutsource.name'),
+      () => {
+        permState.permissionsReady = false;
+      },
+    ];
+    for (const restrict of cases) {
+      grantAllFactoryPermissions();
+      restrict();
+      queryPageMock.mockClear();
+
+      const restrictedRoot = node('root');
+      const restrictedApp = createTestApp(FactoryList);
+      restrictedApp.mount(restrictedRoot);
+      await settle();
+
+      expect(findNode(restrictedRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource')).toBeUndefined();
+
+      const rTableOp = findNode(restrictedRoot, (item) => item.type === 'table-operator');
+      if (rTableOp) {
+        const rCols = ((rTableOp.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+        expect(rCols).not.toContain('processNames');
+        // 模拟个人列设置尝试强行注入 processNames，仍须被过滤掉
+        (rTableOp.props.onEmitColumns as (cols: unknown[]) => void)([
+          { title: '编码', dataIndex: 'code', width: 150 },
+          { title: '外发工序', dataIndex: 'processNames', width: 180 },
+        ]);
+        await settle();
+        const afterCols = ((rTableOp.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+        expect(afterCols).not.toContain('processNames');
+      }
+      expect(queryPageMock).toHaveBeenCalledWith(expect.objectContaining({ processId: undefined }));
+      restrictedApp.unmount();
+    }
+  });
+
+  it('B06 表单页：有序多选差异提交、未改动省略、主动清空 []、权限四态及跨模块无权隐藏拒绝提交', async () => {
+    const factoryWithOutsource: PartnerFactoryVO = {
+      ...SAMPLE_FACTORY,
+      processIds: ['9001', '9002'],
+      processNames: ['裁片印花', '特种水洗'],
+    };
+    queryDetailMock.mockResolvedValue(ok(factoryWithOutsource));
+    createMock.mockResolvedValue(ok('1933058779095905999'));
+
+    // 1. 完整权限：有序多选提交、未改动省略不提交、主动清空提交 []
+    const fullRoot = node('root');
+    const fullApp = createTestApp(FactoryForm);
+    const fullForm = fullApp.mount(fullRoot) as unknown as FactoryFormExposed;
+    await fullForm.showDetail(factoryWithOutsource.id);
+    await settle();
+
+    const selectNode = findNode(fullRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    expect(selectNode).toBeDefined();
+    expect(selectNode?.props.multiple).toBe(true);
+    expect(selectNode?.props.params).toEqual({ onlyEnabled: true });
+    expect(selectNode?.props.value).toEqual(['9001', '9002']);
+
+    // 1a. 仅修改其他字段，未改 processIds：提交载荷绝不含 processIds
+    updateMock.mockClear();
+    fullForm.draft.extendStr1 = '仅改备用字段';
+    await settle();
+    expect(await fullForm.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithOutsource.id,
+      version: factoryWithOutsource.version,
+      extensionVersion: factoryWithOutsource.extensionVersion,
+      extendStr1: '仅改备用字段',
+    });
+    expect('processIds' in updateMock.mock.calls[0][0]).toBe(false);
+
+    // 1b. 调整选择顺序并新增项：按选择顺序提交 processIds
+    await fullForm.showDetail(factoryWithOutsource.id);
+    await settle();
+    const selectNode2 = findNode(fullRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    updateMock.mockClear();
+    (selectNode2?.props.onUpdateValue as (val: unknown) => void)(['9002', '9001', '9003']);
+    await settle();
+    expect(await fullForm.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithOutsource.id,
+      version: factoryWithOutsource.version,
+      extensionVersion: factoryWithOutsource.extensionVersion,
+      processIds: ['9002', '9001', '9003'],
+    });
+
+    // 1c. 主动清空全部外发工序：提交 processIds: []
+    await fullForm.showDetail(factoryWithOutsource.id);
+    await settle();
+    const selectNode3 = findNode(fullRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    updateMock.mockClear();
+    (selectNode3?.props.onUpdateValue as (val: unknown) => void)([]);
+    await settle();
+    expect(await fullForm.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithOutsource.id,
+      version: factoryWithOutsource.version,
+      extensionVersion: factoryWithOutsource.extensionVersion,
+      processIds: [],
+    });
+    fullApp.unmount();
+
+    // 2. 仅有查看权无修改权（只读态）：不渲染 CommonSelect，只读展示已有外发工序名称与【无修改权限】，编辑其他字段不提交 processIds
+    grantAllFactoryPermissions();
+    permState.readonlyFields.add('partnerFactory.processIds');
+    const roRoot = node('root');
+    const roApp = createTestApp(FactoryForm);
+    const roForm = roApp.mount(roRoot) as unknown as FactoryFormExposed;
+    await roForm.showDetail(factoryWithOutsource.id);
+    await settle();
+
+    expect(findNode(roRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource')).toBeUndefined();
+    const roInput = findNode(roRoot, (item) => item.type === 'a-input' && item.props.value === '裁片印花、特种水洗');
+    expect(roInput).toBeDefined();
+    expect(roInput?.props.disabled === '' || roInput?.props.disabled === true).toBe(true);
+    expect(content(roRoot)).toContain('【无修改权限】');
+
+    updateMock.mockClear();
+    roForm.draft.processIds = [];
+    roForm.draft.extendStr1 = '只读态改其他字段';
+    expect(await roForm.handleSave()).toBe(true);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithOutsource.id,
+      version: factoryWithOutsource.version,
+      extensionVersion: factoryWithOutsource.extensionVersion,
+      extendStr1: '只读态改其他字段',
+    });
+    roApp.unmount();
+
+    // 3. 无 process:outsource:query 或无 partnerFactory.processIds 查看权或未加载：隐藏表单项、不渲染 CommonSelect 且绝不提交 processIds
+    for (const scenario of ['noOutsourcePerm', 'noFieldView', 'notReady'] as const) {
+      grantAllFactoryPermissions();
+      if (scenario === 'noOutsourcePerm') permState.permissions.delete('process:outsource:query');
+      if (scenario === 'noFieldView') permState.hiddenFields.add('partnerFactory.processIds');
+      if (scenario === 'notReady') permState.permissionsReady = false;
+
+      const hiddenRoot = node('root');
+      const hiddenApp = createTestApp(FactoryForm);
+      const hiddenForm = hiddenApp.mount(hiddenRoot) as unknown as FactoryFormExposed;
+      await hiddenForm.showDetail(factoryWithOutsource.id);
+      await settle();
+
+      const labels = findNodes(hiddenRoot, (item) => item.type === 'a-form-item').map((item) => String(item.props.label ?? ''));
+      expect(labels).not.toContain('外发工序');
+      expect(findNode(hiddenRoot, (item) => item.type === 'common-select' && item.props.type === 'processOutsource')).toBeUndefined();
+
+      if (scenario !== 'notReady') {
+        updateMock.mockClear();
+        hiddenForm.draft.processIds = [];
+        hiddenForm.draft.extendStr1 = `场景-${scenario}`;
+        expect(await hiddenForm.handleSave()).toBe(true);
+        expect(updateMock.mock.calls[0][0]).toEqual({
+          id: factoryWithOutsource.id,
+          version: factoryWithOutsource.version,
+          extensionVersion: factoryWithOutsource.extensionVersion,
+          extendStr1: `场景-${scenario}`,
+        });
+        expect('processIds' in updateMock.mock.calls[0][0]).toBe(false);
+      }
+      hiddenApp.unmount();
+    }
+  });
+
+  it('B06 表单页：历史已停用外发工序回显标识、编辑其他字段保留、新增启用项保序保留、支持主动移除与清空', async () => {
+    const legacyFactory: PartnerFactoryVO = {
+      ...SAMPLE_FACTORY,
+      processIds: ['9001', '9002', '9003'],
+      processNames: ['裁片印花', '老款绣花（已停用）', '特种水洗'],
+    };
+    queryDetailMock.mockResolvedValue(ok(legacyFactory));
+
+    const root = node('root');
+    const app = createTestApp(FactoryForm);
+    const form = app.mount(root) as unknown as FactoryFormExposed;
+    await form.showDetail(legacyFactory.id);
+    await settle();
+
+    // 1. 下拉仅加载启用项（禁止新选停用项），其已选值不含历史停用 ID，下方标签清晰标示停用项
+    const selectNode = findNode(root, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    expect(selectNode?.props.params).toEqual({ onlyEnabled: true });
+    expect(selectNode?.props.value).toEqual(['9001', '9003']);
+
+    const disabledTag = findNodes(root, (item) => item.type === 'a-tag').find((item) => content(item).includes('老款绣花（已停用）'));
+    expect(disabledTag).toBeDefined();
+    expect(disabledTag?.props.closable).toBe(true);
+
+    // 2. 编辑其他字段未改动外发工序时，不误清、不提交 processIds
+    updateMock.mockClear();
+    form.draft.remark = '不改动外发工序';
+    expect(await form.handleSave()).toBe(true);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: legacyFactory.id,
+      version: legacyFactory.version,
+      extensionVersion: legacyFactory.extensionVersion,
+      remark: '不改动外发工序',
+    });
+
+    // 3. 新增启用项 '9004' 时，原历史停用项 '9002' 保留在原相对位置
+    await form.showDetail(legacyFactory.id);
+    await settle();
+    const selectNode2 = findNode(root, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    updateMock.mockClear();
+    (selectNode2?.props.onUpdateValue as (val: unknown) => void)(['9001', '9003', '9004']);
+    await settle();
+    expect(await form.handleSave()).toBe(true);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: legacyFactory.id,
+      version: legacyFactory.version,
+      extensionVersion: legacyFactory.extensionVersion,
+      processIds: ['9001', '9002', '9003', '9004'],
+    });
+
+    // 4. 主动移除历史停用项并清空启用项，提交 processIds: []
+    await form.showDetail(legacyFactory.id);
+    await settle();
+    const selectNode3 = findNode(root, (item) => item.type === 'common-select' && item.props.type === 'processOutsource');
+    const disabledTag3 = findNodes(root, (item) => item.type === 'a-tag').find((item) => content(item).includes('老款绣花（已停用）'));
+    updateMock.mockClear();
+    (disabledTag3?.props.onClose as () => void)();
+    (selectNode3?.props.onUpdateValue as (val: unknown) => void)([]);
+    await settle();
+    expect(await form.handleSave()).toBe(true);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: legacyFactory.id,
+      version: legacyFactory.version,
+      extensionVersion: legacyFactory.extensionVersion,
+      processIds: [],
+    });
+
+    app.unmount();
   });
 });

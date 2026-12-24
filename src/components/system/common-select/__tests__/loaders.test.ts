@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { customerApi } from '/@/api/business/customer/customer-api';
+import { processGroupApi } from '/@/api/business/process/group/group-api';
+import { processOperationApi } from '/@/api/business/process/operation/operation-api';
+import { processOutsourceApi } from '/@/api/business/process/outsource/outsource-api';
+import { processPartApi } from '/@/api/business/process/part/part-api';
 import { productColorApi } from '/@/api/business/product/color/color-api';
 import { departmentApi } from '/@/api/system/department-api';
 import { userApi } from '/@/api/system/user-api';
@@ -7,6 +11,12 @@ import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/common-select/loaders';
 
 vi.mock('/@/api/business/customer/customer-api', () => ({ customerApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/process/group/group-api', () => ({ processGroupApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/process/operation/operation-api', () => ({ processOperationApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/process/part/part-api', () => ({ processPartApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/process/outsource/outsource-api', () => ({
+  processOutsourceApi: { queryOptions: vi.fn(), queryFactoryTypeOptions: vi.fn() },
+}));
 vi.mock('/@/api/business/product/color/color-api', () => ({ productColorApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/system/department-api', () => ({ departmentApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/system/user-api', () => ({ userApi: { queryOptions: vi.fn() } }));
@@ -78,6 +88,39 @@ describe('通用下拉加载与排除', () => {
       includeDisabled: false,
       excludeId: '90071992547409994',
     });
+  });
+
+  it('工序领域 5 个下拉加载器透传参数并保留服务端顺序与长 ID', async () => {
+    const groupRows = [{ value: '1933058779095909001', label: 'PG001 · 车缝组' }];
+    vi.mocked(processGroupApi.queryOptions).mockResolvedValueOnce({ data: groupRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.processGroup()).toBe(groupRows);
+    expect(processGroupApi.queryOptions).toHaveBeenCalledOnce();
+
+    const opRows = [{ value: '1933058779095909011', label: 'PO001 · 合肩' }];
+    vi.mocked(processOperationApi.queryOptions).mockResolvedValueOnce({ data: opRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.processOperation({ onlyEnabled: true, groupId: '1933058779095909001', excludeId: '1933058779095909012' })).toBe(
+      opRows
+    );
+    expect(processOperationApi.queryOptions).toHaveBeenLastCalledWith({
+      onlyEnabled: true,
+      groupId: '1933058779095909001',
+      excludeId: '1933058779095909012',
+    });
+
+    const partRows = [{ value: '1933058779095909021', label: 'PT001 · 前片' }];
+    vi.mocked(processPartApi.queryOptions).mockResolvedValueOnce({ data: partRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.processPart({ partType: 2, onlyEnabled: true })).toBe(partRows);
+    expect(processPartApi.queryOptions).toHaveBeenLastCalledWith({ partType: 2, onlyEnabled: true });
+
+    const outsourceRows = [{ value: '1933058779095909031', label: 'OW001 · 绣花外发' }];
+    vi.mocked(processOutsourceApi.queryOptions).mockResolvedValueOnce({ data: outsourceRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.processOutsource({ outsourceType: 4, onlyEnabled: true })).toBe(outsourceRows);
+    expect(processOutsourceApi.queryOptions).toHaveBeenLastCalledWith({ outsourceType: 4, onlyEnabled: true });
+
+    const factoryTypeRows = [{ value: '1933058779095909041', label: '印花厂' }];
+    vi.mocked(processOutsourceApi.queryFactoryTypeOptions).mockResolvedValueOnce({ data: factoryTypeRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.processOutsourceFactoryType()).toBe(factoryTypeRows);
+    expect(processOutsourceApi.queryFactoryTypeOptions).toHaveBeenCalledOnce();
   });
 
   it('失败传给公共组件，组件可在再次展开时重试', async () => {

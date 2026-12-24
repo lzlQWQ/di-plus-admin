@@ -16,6 +16,11 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   BASIC_COMPANY: { value: 303, desc: '公司档案' },
   PRODUCT_ITEM: { value: 101, desc: '款号档案' },
   MATERIAL_ITEM: { value: 201, desc: '面辅料档案' },
+  PROCESS_GROUP: { value: 401, desc: '工序组档案' },
+  PROCESS_CATEGORY: { value: 402, desc: '工序分类' },
+  PROCESS_OPERATION: { value: 403, desc: '工序档案' },
+  PROCESS_PART: { value: 404, desc: '部位档案' },
+  PROCESS_OUTSOURCE: { value: 405, desc: '外发工序' },
 };
 
 export default { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM };

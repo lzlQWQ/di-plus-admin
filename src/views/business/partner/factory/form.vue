@@ -894,6 +894,34 @@
                     <p v-else-if="!hasRoleManagePermission" class="field-readonly-tip">【缺少角色查询权限，仅展示已关联角色】</p>
                   </a-form-item>
                 </a-col>
+
+                <a-col v-if="canViewOutsourceProcess" :xs="24" :md="12">
+                  <a-form-item label="外发工序" name="processIds">
+                    <CommonSelect
+                      v-if="canEditOutsourceProcess"
+                      type="processOutsource"
+                      multiple
+                      :params="OUTSOURCE_ENABLED_PARAMS"
+                      :value="activeProcessIds"
+                      :disabled="saving"
+                      placeholder="请选择外发工序（按选择顺序保存）"
+                      @update:value="handleProcessIdsChange"
+                    />
+                    <a-input v-else :value="outsourceProcessDisplayText" disabled />
+                    <div v-if="canEditOutsourceProcess && disabledProcessItems.length" class="disabled-ref-tags">
+                      <span class="disabled-ref-label">历史已停用外发工序：</span>
+                      <a-tag
+                        v-for="item in disabledProcessItems"
+                        :key="item.id"
+                        :closable="!saving"
+                        @close="handleRemoveDisabledProcess(item.id)"
+                      >
+                        {{ item.label }}
+                      </a-tag>
+                    </div>
+                    <p v-if="isFieldReadonly('processIds')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
               </a-row>
             </div>
 
@@ -1077,6 +1105,8 @@
   import type { Id } from '/@/types/id';
 
   const RESOURCE_CODE = 'partnerFactory';
+  const OUTSOURCE_DISABLED_SUFFIX = '（已停用）';
+  const OUTSOURCE_ENABLED_PARAMS = { onlyEnabled: true };
   const ROLE_LIST_PERMISSIONS = [
     'system:role:query',
     'system:role:add',
@@ -1149,6 +1179,7 @@
     otherStaffQty: '其他人员数量',
     totalStaffQty: '总人数',
     pcRoleIds: 'PC端角色',
+    processIds: '外发工序',
     imageFileId1: '基本图片一',
     imageFileId2: '基本图片二',
     imageFileId3: '基本图片三',
@@ -1234,6 +1265,7 @@
     'qualityRequirement',
     'orderCompanyIds',
     'pcRoleIds',
+    'processIds',
   ];
 
   type FactoryFormDraft = Omit<
@@ -1306,6 +1338,7 @@
   const localFactoryTypes = shallowRef<PartnerFactoryTypeVO[]>([]);
   const categoryTreeOptions = shallowRef<PartnerCategoryTreeNode[]>([]);
   const roleOptions = shallowRef<Array<{ label: string; value: Id }>>([]);
+  const disabledProcessItems = ref<Array<{ id: Id; label: string }>>([]);
 
   let mounted = true;
   let openSeq = 0;
@@ -1318,6 +1351,10 @@
   const canQueryCustomer = computed(() => userStore.hasPermission('customer:archive:query'));
   const canViewCustomerCode = computed(() => canQueryCustomer.value && userStore.canViewField('customer', 'code'));
   const canViewCustomerName = computed(() => canQueryCustomer.value && userStore.canViewField('customer', 'name'));
+  const canQueryOutsource = computed(() => userStore.hasPermission('process:outsource:query'));
+  const canViewOutsourceSource = computed(
+    () => userStore.canViewField('processOutsource', 'code') || userStore.canViewField('processOutsource', 'name')
+  );
   const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
   const canEdit = (field: FactoryEditableField) => userStore.canEditField(RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
@@ -1330,11 +1367,24 @@
   });
 
   const canEditPcRoles = computed(() => !formReadonly.value && canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleManagePermission.value);
+  const canViewOutsourceProcess = computed(() => canView('processIds') && canQueryOutsource.value && canViewOutsourceSource.value);
+  const canEditOutsourceProcess = computed(() => !formReadonly.value && canViewOutsourceProcess.value && canEdit('processIds'));
 
   const pcRoleDisplayText = computed(() => {
     const names = original.value?.pcRoleNames;
     return Array.isArray(names) && names.length ? names.join('、') : '—';
   });
+
+  const outsourceProcessDisplayText = computed(() => {
+    const names = original.value?.processNames;
+    if (Array.isArray(names) && names.length) return names.join('、');
+    const ids = original.value?.processIds;
+    if (Array.isArray(ids) && ids.length) return `已关联 ${ids.length} 项`;
+    return '—';
+  });
+
+  const disabledProcessIdSet = computed(() => new Set(disabledProcessItems.value.map((item) => item.id)));
+  const activeProcessIds = computed<Id[]>(() => (draft.value.processIds ?? []).filter((id) => !disabledProcessIdSet.value.has(id)));
 
   const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
     RESOURCE_CODE,
@@ -1375,6 +1425,57 @@
     draft.value.isGenCustomer = checked ? 1 : 0;
   }
 
+  function canEditArrayField(field: FactoryEditableField): boolean {
+    if (!canEdit(field)) return false;
+    if (field === 'processIds') return canQueryOutsource.value && canViewOutsourceSource.value;
+    return true;
+  }
+
+  /** 从详情有序返回的外发工序中识别历史停用项（后端统一追加“（已停用）”后缀） */
+  function extractDisabledProcessItems(vo: PartnerFactoryVO): Array<{ id: Id; label: string }> {
+    const ids = Array.isArray(vo.processIds) ? vo.processIds : [];
+    const names = Array.isArray(vo.processNames) ? vo.processNames : [];
+    if (!ids.length || names.length !== ids.length) return [];
+    const items: Array<{ id: Id; label: string }> = [];
+    for (let idx = 0; idx < ids.length; idx += 1) {
+      const label = names[idx];
+      if (typeof label === 'string' && label.endsWith(OUTSOURCE_DISABLED_SUFFIX)) {
+        items.push({ id: ids[idx], label });
+      }
+    }
+    return items;
+  }
+
+  /** 变更启用态外发工序时按原相对位置保留未移除的历史停用项，并按新选择顺序保存启用项 */
+  function handleProcessIdsChange(val: Id | Id[] | undefined) {
+    const nextActive = normalizeStringArray(Array.isArray(val) ? val : []);
+    if (!disabledProcessItems.value.length) {
+      draft.value.processIds = nextActive;
+      return;
+    }
+    const disabledSet = disabledProcessIdSet.value;
+    const merged: Id[] = [];
+    let activeCursor = 0;
+    for (const id of draft.value.processIds ?? []) {
+      if (disabledSet.has(id)) {
+        merged.push(id);
+      } else if (activeCursor < nextActive.length) {
+        merged.push(nextActive[activeCursor]);
+        activeCursor += 1;
+      }
+    }
+    while (activeCursor < nextActive.length) {
+      merged.push(nextActive[activeCursor]);
+      activeCursor += 1;
+    }
+    draft.value.processIds = normalizeStringArray(merged);
+  }
+
+  function handleRemoveDisabledProcess(processId: Id) {
+    disabledProcessItems.value = disabledProcessItems.value.filter((item) => item.id !== processId);
+    draft.value.processIds = (draft.value.processIds ?? []).filter((id) => id !== processId);
+  }
+
   const canSubmitBasic = computed(() => {
     if (formReadonly.value || loadFailed.value) return false;
     const anyScalarWritable = SCALAR_EDITABLE_FIELDS.some((field) => {
@@ -1382,7 +1483,7 @@
       if (field === 'isGenCustomer') return canEditGenCustomer();
       return canEdit(field);
     });
-    const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => canEdit(field));
+    const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => canEditArrayField(field));
     const anyContactWritable =
       canEditContact('otherContactSlot') ||
       ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some((key) => canEditContact(key));
@@ -1651,7 +1752,7 @@
       }
     }
     for (const field of ARRAY_EDITABLE_FIELDS) {
-      if (!canEdit(field)) continue;
+      if (!canEditArrayField(field)) continue;
       const arr = normalizeStringArray(draft.value[field]);
       if (arr.length) {
         payload[field] = arr;
@@ -1685,7 +1786,7 @@
       }
     }
     for (const field of ARRAY_EDITABLE_FIELDS) {
-      if (!canEdit(field)) continue;
+      if (!canEditArrayField(field)) continue;
       if (isFieldChanged(field)) {
         payload[field] = normalizeStringArray(draft.value[field]);
         hasChange = true;
@@ -1716,7 +1817,8 @@
           normalizeText(draft.value.contactName) ||
           normalizeText(draft.value.contactPhone) ||
           normalizeText(draft.value.address) ||
-          draft.value.isGenCustomer === 1
+          draft.value.isGenCustomer === 1 ||
+          (draft.value.processIds?.length ?? 0) > 0
       );
     }
     return buildUpdatePayload().hasChange;
@@ -1787,6 +1889,7 @@
       otherStaffQty: null,
       totalStaffQty: null,
       pcRoleIds: [],
+      processIds: [],
       imageFileId1: null,
       imageFileId2: null,
       imageFileId3: null,
@@ -1862,6 +1965,7 @@
       otherStaffQty: vo.otherStaffQty ?? null,
       totalStaffQty: vo.totalStaffQty ?? null,
       pcRoleIds: vo.pcRoleIds ? [...vo.pcRoleIds] : [],
+      processIds: vo.processIds ? [...vo.processIds] : [],
       imageFileId1: vo.imageFileId1 ?? null,
       imageFileId2: vo.imageFileId2 ?? null,
       imageFileId3: vo.imageFileId3 ?? null,
@@ -1875,6 +1979,7 @@
     imageFileList1.value = toPreviewFiles(vo.imageFile1);
     imageFileList2.value = toPreviewFiles(vo.imageFile2);
     imageFileList3.value = toPreviewFiles(vo.imageFile3);
+    disabledProcessItems.value = extractDisabledProcessItems(vo);
   }
 
   async function loadReferenceOptions(seq: number, session: ReturnType<typeof captureSession>, isCreateMode: boolean, detailOnly: boolean) {
@@ -1953,6 +2058,7 @@
     activeTab.value = 'basic';
     draft.value = buildCreateDefaults(seedTypeId);
     draftContacts.value = [];
+    disabledProcessItems.value = [];
     imageFileList1.value = [];
     imageFileList2.value = [];
     imageFileList3.value = [];
@@ -2099,6 +2205,7 @@
     original.value = null;
     draft.value = {};
     draftContacts.value = [];
+    disabledProcessItems.value = [];
     imageFileList1.value = [];
     imageFileList2.value = [];
     imageFileList3.value = [];
@@ -2174,5 +2281,18 @@
   .factory-form-footer {
     display: flex;
     justify-content: flex-start;
+  }
+
+  .disabled-ref-tags {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .disabled-ref-label {
+    font-size: 12px;
+    color: var(--di-secondary);
   }
 </style>

@@ -35,6 +35,7 @@ export interface PartnerFactoryQueryDTO extends PageParamModel {
   status?: number | null;
   typeId?: Id | null;
   categoryId?: Id | null;
+  processId?: Id | null;
   isGroupSchedule?: number | null;
   handoverPoint?: number | null;
   headerFilters?: Array<{ field: string; value: string }>;
@@ -141,6 +142,8 @@ export interface PartnerFactoryVO {
   customerId?: Id | null;
   customerCode?: string | null;
   customerName?: string | null;
+  processIds?: Id[] | null;
+  processNames?: string[] | null;
 }
 
 /** 加工厂新增请求参数（对齐 PartnerFactoryAddDTO） */
@@ -215,6 +218,7 @@ export interface PartnerFactoryAddDTO {
   extendStr3?: string | null;
   remark?: string | null;
   isGenCustomer?: number | null;
+  processIds?: Id[] | null;
 }
 
 /** 加工厂编辑请求参数（只传定位两级版本与已修改的可写字段） */

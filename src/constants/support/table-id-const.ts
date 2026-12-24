@@ -56,5 +56,10 @@ export const TABLE_ID_CONST = {
     PARTNER_ACCOUNT: 30016, // 往来单位收款账户
     PARTNER_BANK: 30017, // 银行目录
     CUSTOMER_ARCHIVE: 30018, // 客户档案
+    PROCESS_GROUP: 30301, // 工序组档案
+    PROCESS_OPERATION: 30302, // 工序档案
+    PROCESS_PART: 30303, // 部位档案
+    PROCESS_PART_OPERATION: 30304, // 部位关联工序
+    PROCESS_OUTSOURCE: 30305, // 外发工序
   },
 };

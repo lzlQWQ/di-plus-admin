@@ -1,5 +1,12 @@
 import { customerApi } from '/@/api/business/customer/customer-api';
 import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
+import { processGroupApi } from '/@/api/business/process/group/group-api';
+import { processOperationApi } from '/@/api/business/process/operation/operation-api';
+import type { ProcessOperationOptionQueryDTO } from '/@/api/business/process/operation/operation-model';
+import { processOutsourceApi } from '/@/api/business/process/outsource/outsource-api';
+import type { ProcessOutsourceOptionQueryDTO } from '/@/api/business/process/outsource/outsource-model';
+import { processPartApi } from '/@/api/business/process/part/part-api';
+import type { ProcessPartOptionQueryDTO } from '/@/api/business/process/part/part-model';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
@@ -21,6 +28,10 @@ export interface CommonSelectParams {
   parentCompanyOnly?: boolean;
   includeDisabled?: boolean;
   excludeId?: Id;
+  onlyEnabled?: boolean;
+  groupId?: Id;
+  partType?: number;
+  outsourceType?: number;
 }
 
 /** 平铺远程候选的统一加载入口。 */
@@ -42,6 +53,27 @@ export const COMMON_SELECT_LOADER_MAP = {
   productSizeGroup: async () => (await productSizeGroupApi.queryOptions()).data,
   department: async (params?: CommonSelectParams) =>
     (await departmentApi.queryOptions(params?.keyword ? { keywords: params.keyword } : undefined)).data,
+  processGroup: async () => (await processGroupApi.queryOptions()).data,
+  processOperation: async (params?: CommonSelectParams) => {
+    const query: ProcessOperationOptionQueryDTO = {};
+    if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;
+    if (params?.groupId !== undefined) query.groupId = params.groupId;
+    if (params?.excludeId !== undefined) query.excludeId = params.excludeId;
+    return (await processOperationApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
+  processPart: async (params?: CommonSelectParams) => {
+    const query: ProcessPartOptionQueryDTO = {};
+    if (params?.partType !== undefined) query.partType = params.partType;
+    if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;
+    return (await processPartApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
+  processOutsource: async (params?: CommonSelectParams) => {
+    const query: ProcessOutsourceOptionQueryDTO = {};
+    if (params?.outsourceType !== undefined) query.outsourceType = params.outsourceType;
+    if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;
+    return (await processOutsourceApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
+  processOutsourceFactoryType: async () => (await processOutsourceApi.queryFactoryTypeOptions()).data,
   user: async () => (await userApi.queryOptions()).data,
   userGroup: async () => (await userGroupApi.queryOptions()).data,
 } satisfies Record<string, (params?: CommonSelectParams) => Promise<SelectOption[]>>;

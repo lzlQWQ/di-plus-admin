@@ -74,6 +74,17 @@
               />
             </a-form-item>
 
+            <a-form-item v-if="canViewOutsourceColumn" label="外发工序" class="query-form-item">
+              <CommonSelect
+                type="processOutsource"
+                :params="OUTSOURCE_FILTER_PARAMS"
+                :value="query.processId ?? undefined"
+                width="180px"
+                placeholder="全部外发工序"
+                @update:value="query.processId = Array.isArray($event) ? undefined : $event"
+              />
+            </a-form-item>
+
             <a-form-item class="query-form-item">
               <a-space>
                 <a-button type="primary" html-type="submit">
@@ -194,6 +205,9 @@
               </template>
               <template v-else-if="column.dataIndex === 'categoryNames'">
                 <span>{{ formatArrayText(record.categoryNames) }}</span>
+              </template>
+              <template v-else-if="column.dataIndex === 'processNames'">
+                <span>{{ formatArrayText(record.processNames) }}</span>
               </template>
               <template v-else-if="column.dataIndex === 'handoverPoint'">
                 <a-tag v-if="handoverMeta(record.handoverPoint)" :color="handoverMeta(record.handoverPoint)?.color">
@@ -349,6 +363,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import FactoryType from './components/factory-type.vue';
   import CategoryTree from '/@/views/business/partner/category/components/category-tree.vue';
@@ -387,6 +402,7 @@
 
   const RESOURCE_CODE = 'partnerFactory';
   const tableId = TABLE_ID_CONST.BUSINESS.PARTNER_FACTORY;
+  const OUTSOURCE_FILTER_PARAMS = { onlyEnabled: false };
 
   const ALL_COLUMNS: FactoryColumnDef[] = [
     { title: '编码', dataIndex: 'code', width: 150, permField: 'code' },
@@ -395,6 +411,14 @@
     { title: '简称', dataIndex: 'shortName', width: 140, ellipsis: true, permField: 'shortName' },
     { title: '加工类型', dataIndex: 'typeNames', width: 160, ellipsis: true, permField: 'typeIds' },
     { title: '加工厂分类', dataIndex: 'categoryNames', width: 160, ellipsis: true, permField: 'categoryIds' },
+    {
+      title: '外发工序',
+      dataIndex: 'processNames',
+      width: 180,
+      ellipsis: true,
+      permField: 'processIds',
+      extraCheck: () => canQueryOutsource.value && canView('name', 'processOutsource'),
+    },
     { title: '交接点', dataIndex: 'handoverPoint', width: 110, permField: 'handoverPoint' },
     { title: '状态', dataIndex: 'status', width: 90, permField: 'status' },
     { title: '邮箱地址', dataIndex: 'email', width: 170, ellipsis: true, permField: 'email' },
@@ -490,6 +514,7 @@
     status?: number;
     typeId?: Id | null;
     categoryId?: Id | null;
+    processId?: Id | null;
     headerFilters?: Array<{ field: string; value: string }>;
     headerSort?: { field: string; asc: boolean };
   }
@@ -503,6 +528,7 @@
     status: undefined,
     typeId: null,
     categoryId: null,
+    processId: undefined,
   });
 
   const rows = shallowRef<PartnerFactoryVO[]>([]);
@@ -543,6 +569,7 @@
   const canMove = computed(() => userStore.hasPermission('partner:factory:move'));
   const canGenCustomer = computed(() => userStore.hasPermission('partner:factory:genCustomer'));
   const canQueryCustomer = computed(() => userStore.hasPermission('customer:archive:query'));
+  const canQueryOutsource = computed(() => userStore.hasPermission('process:outsource:query'));
   const canImport = computed(() => userStore.hasPermission('partner:factory:import'));
   const canExport = computed(() => userStore.hasPermission('partner:factory:export'));
   const canSettings = computed(() => userStore.hasPermission('partner:factory:settings'));
@@ -550,6 +577,9 @@
 
   const canView = (field: string, resource = RESOURCE_CODE) => userStore.canViewField(resource, field);
   const canEdit = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
+  const canViewOutsourceColumn = computed(
+    () => canView('processIds') && canQueryOutsource.value && canView('name', 'processOutsource')
+  );
   const busy = computed(() => loading.value || actionSubmitting.value || exporting.value);
 
   const handoverFilterOptions = computed(() => PARTNER_FACTORY_HANDOVER_POINT_OPTIONS.map((item) => ({ value: item.value, label: item.desc })));
@@ -633,6 +663,7 @@
       status: query.status ?? undefined,
       typeId: leftPanelMode.value === 'type' ? selectedTypeId.value ?? undefined : undefined,
       categoryId: leftPanelMode.value === 'category' ? selectedCategoryId.value ?? undefined : undefined,
+      processId: canViewOutsourceColumn.value ? query.processId ?? undefined : undefined,
       headerFilters: query.headerFilters,
       headerSort: query.headerSort,
     };
@@ -694,6 +725,7 @@
     query.handoverPoint = null;
     query.isGroupSchedule = undefined;
     query.status = undefined;
+    query.processId = undefined;
     query.headerFilters = undefined;
     query.headerSort = undefined;
     query.pageNum = 1;
