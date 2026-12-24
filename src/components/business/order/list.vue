@@ -1,5 +1,5 @@
 <template>
-  <div v-if="can('query')" class="order-list" :class="{ 'with-editor': editor?.open }">
+  <div v-if="can('query')" class="order-list" :class="{ 'with-editor': editor?.open || purchaseEditor?.open }">
     <a-form class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item class="query-form-item" v-if="view('status')">
@@ -7,6 +7,9 @@
             <a-radio-button value="">全部</a-radio-button>
             <a-radio-button v-for="(name, key) in statusNames" :key="key" :value="key">{{ name }}</a-radio-button>
           </a-radio-group>
+        </a-form-item>
+        <a-form-item v-if="requisition && view('requestType')" class="query-form-item">
+          <EnumSelect enum-name="ORDER_REQUEST_TYPE_ENUM" v-model:value="query.requestType" placeholder="申购类型" width="132px" @change="search" />
         </a-form-item>
         <a-form-item v-if="numberHint" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" :placeholder="numberHint" :title="numberHint" :maxlength="120" allow-clear />
@@ -61,6 +64,14 @@
         <div class="table-operate-block">
           <a-button type="primary" v-if="can('add')" :disabled="blocked || !canCreate" @click="editor?.start()"><PlusOutlined />新单</a-button>
           <a-button :disabled="!target || blocked" @click="target && list.open(target)">详情</a-button>
+          <slot name="related" :target="target" :blocked="blocked" />
+          <a-button
+            v-if="requisition && canTransfer(kind, user)"
+            :disabled="blocked || target?.status !== 'APPROVED'"
+            @click="target && transfer(target)"
+          >
+            转采购单
+          </a-button>
           <a-button v-if="can('add')" :disabled="!canCreate || !target || blocked" @click="target && editor?.start(target, true)">复制新增</a-button>
           <a-button
             v-for="op in operations"
@@ -118,6 +129,7 @@
             :color="text === 'PENDING' ? 'gold' : text === 'ACCEPTED' ? 'success' : 'error'"
             >{{ text === 'PENDING' ? '待审批' : text === 'ACCEPTED' ? '已通过' : '已驳回' }}</a-tag
           >
+          <template v-else-if="column.dataIndex === 'requestType'">{{ requestName(text) }}</template>
           <a-tag v-else-if="column.dataIndex === 'status'" :color="statusColor[text]">{{ statusNames[text] }}</a-tag>
           <template v-else-if="['totalQty', 'totalAmount', 'localAmount', 'actualTaxRate'].includes(column.dataIndex)">{{
             displayDecimal(text)
@@ -139,7 +151,8 @@
         />
       </div>
     </a-card>
-    <OrderForm ref="editor" :kind="kind" :navigation="list.navigation" @saved="load" @action="act" />
+    <OrderForm ref="editor" :kind="kind" :navigation="list.navigation" @saved="load" @action="act" @transfer="transfer" />
+    <OrderForm v-if="requisition" ref="purchaseEditor" :kind="transferKinds(kind).target" @saved="load" />
     <ExcelImport
       v-if="can('import') && canImport"
       ref="importer"
@@ -182,15 +195,19 @@
   import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import {
     actions,
-    transitions,
+    workflow,
+    isFabric,
+    isRequisition,
     orderApi,
     kinds,
-    statusNames,
     lineKeys,
-    importColumns,
+    orderImportColumns,
     type Kind,
     type Order,
   } from '/@/api/business/order/order-api';
+  import { canTransfer, transferKinds } from '/@/components/business/order/components/requisition-transfer';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -206,6 +223,9 @@
     api = orderApi(props.kind);
   const can = (op: string) => user.hasPermission(meta.perm + ':' + op);
   const production = props.kind === 'productionOrder';
+  const requisition = isRequisition(props.kind);
+  const { transitions, statusNames } = workflow(props.kind);
+  const requestName = (value: keyof typeof ORDER_REQUEST_TYPE_ENUM) => ORDER_REQUEST_TYPE_ENUM[value]?.desc || '—';
   const more = ref(false),
     deliveryDates = ref<[string, string] | null>(),
     partyLabel = ref('');
@@ -217,7 +237,7 @@
   };
   const [archivePerm, archiveResource] = production
     ? ['product:item', 'productItem']
-    : props.kind === 'fabricPurchase'
+    : isFabric(props.kind)
     ? ['material:item', 'materialItem']
     : ['material:accessory', 'materialAccessory'];
   const partyAccess = computed(() =>
@@ -259,25 +279,31 @@
     () =>
       can('add') &&
       canReadArchive.value &&
-      canSelectParty.value &&
-      ['partyId', 'orderDate', 'deliveryDate', 'lines', 'itemId', 'quantity'].every(createField)
+      (requisition || canSelectParty.value) &&
+      [requisition ? 'requestType' : 'partyId', 'orderDate', 'deliveryDate', 'lines', 'itemId', 'quantity'].every(createField)
   );
   const canCreate = computed(() => canImport.value && !!itemHint.value);
-  const importFields = computed(() =>
-    importColumns.filter((c) => (c.production == null || c.production === production) && (c.field === 'groupKey' || createField(c.field)))
-  );
+  const importFields = computed(() => orderImportColumns(props.kind).filter((c) => c.field === 'groupKey' || createField(c.field)));
   const statusColor: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', FINANCED: 'success', CLOSED: 'default', CANCELLED: 'error' };
   const rows = ref<Order[]>([]),
     total = ref(0),
     loading = ref(false),
     failed = ref(false),
     busy = ref(false);
-  const blocked = computed(() => busy.value || loading.value);
+  const purchaseEditor = ref<InstanceType<typeof OrderForm>>();
+  const blocked = computed(() => busy.value || loading.value || !!purchaseEditor.value?.open);
+  async function transfer(row: Order) {
+    if (blocked.value || !requisition || !row.id || row.status !== 'APPROVED' || !canTransfer(props.kind, user)) return;
+    const session = captureSession();
+    if (editor.value?.open && !(await editor.value.leave())) return;
+    if (isCurrentSession(session) && !blocked.value) purchaseEditor.value?.startTransfer(row.id);
+  }
   const query = reactive({
       pageNum: 1,
       pageSize: PAGE_SIZE,
       keyword: '',
       status: '',
+      requestType: undefined as Order['requestType'],
       po: '',
       color: '',
       itemKeyword: '',
@@ -290,7 +316,7 @@
   const editor = ref<InstanceType<typeof OrderForm>>(),
     importer = ref<{ open: () => void }>();
   const list = useRecordList<Order>(() => rows.value, {
-    disabled: () => busy.value || loading.value,
+    disabled: () => blocked.value,
     open: (r) => editor.value?.start(r),
     isOpen: () => !!editor.value?.open,
     beforeLeave: async () => !editor.value?.open || !!(await editor.value?.leave()),
@@ -304,7 +330,8 @@
   const fields = [
     ['orderNo', '单据编号', 210],
     ['status', '状态', 112],
-    ['partyName', props.kind === 'productionOrder' ? '客户' : '供应商', 210, 'partyId'],
+    ...(requisition ? ([['requestType', '申购类型', 120]] as const) : []),
+    ['partyName', production ? '客户' : requisition ? '建议供应商' : '供应商', 210, 'partyId'],
     ['poSummary', 'PO', 145],
     ['orderType', production ? '订单类型' : '采购类型', 115],
     ['itemSummary', production ? '款号' : '物料编码', 175],
@@ -361,6 +388,8 @@
     ['updateTime', '更新时间', 175],
   ] as const;
   function columnVisible(key: string, source?: string) {
+    if (requisition && ['orderType', 'payType', 'paymentStages', 'onlineOrderNo', 'payDate', 'actualTaxRate', 'financeByName'].includes(key))
+      return false;
     if (!view(source || key)) return false;
     if (key === 'partyName') return partyAccess.value;
     if (key === 'itemSummary') return canReadArchive.value && lineView('itemId') && lineView('itemCode');
@@ -437,6 +466,7 @@
     const params = {
       ...query,
       keyword: numberHint.value ? query.keyword : undefined,
+      requestType: requisition && view('requestType') ? query.requestType : undefined,
       status: view('status') ? query.status : undefined,
       po: lineView('po') ? query.po : undefined,
       itemKeyword: itemHint.value ? query.itemKeyword : undefined,
@@ -498,7 +528,15 @@
   function reset() {
     more.value = false;
     clearMore();
-    Object.assign(query, { status: '', keyword: '', po: '', itemKeyword: '', headerFilters: undefined, headerSort: undefined });
+    Object.assign(query, {
+      requestType: undefined,
+      status: '',
+      keyword: '',
+      po: '',
+      itemKeyword: '',
+      headerFilters: undefined,
+      headerSort: undefined,
+    });
     dates.value = undefined;
     search();
   }
@@ -562,6 +600,9 @@
       editor.value?.close();
       list.clear();
       await load();
+    } catch {
+      // 接口层已展示具体原因，确认窗不应残留并误触第二次提交。
+      if (isCurrentSession(session)) commandOpen.value = false;
     } finally {
       busy.value = false;
     }

@@ -19,7 +19,7 @@
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-  import type { Kind } from '/@/api/business/order/order-api';
+  import { isFabric, type Kind } from '/@/api/business/order/order-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const props = defineProps<{ kind: Kind; showCode: boolean; showName: boolean; value?: string; label?: string; disabled: boolean }>();
   const emit = defineEmits<{ pick: [id: string, code: string, name: string] }>();
@@ -44,7 +44,7 @@
       const { data } =
         props.kind === 'productionOrder'
           ? await itemApi.page(params)
-          : await (props.kind === 'fabricPurchase' ? materialItemApi : materialAccessoryApi).queryPage(params);
+          : await (isFabric(props.kind) ? materialItemApi : materialAccessoryApi).queryPage(params);
       if (token !== seq || !isCurrentSession(session)) return;
       const next = (data.list || [])
         .filter((r) => r.code && r.name)
