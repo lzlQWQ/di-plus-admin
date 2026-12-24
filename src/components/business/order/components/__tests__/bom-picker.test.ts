@@ -6,6 +6,7 @@ vi.mock('/@/store/modules/system/user', () => ({ useUserStore: vi.fn() }));
 vi.mock('/@/store/modules/system/dict', () => ({ useDictStore: vi.fn() }));
 vi.mock('/@/api/business/material/item/item-api', () => ({}));
 vi.mock('/@/api/business/product/item/item-api', () => ({}));
+vi.mock('/@/api/business/order/material-plan/material-plan-api', () => ({ queryPlan: vi.fn() }));
 vi.mock('/@/api/business/order/order-api', () => ({ orderApi: vi.fn() }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: {} }));
 vi.mock('/@/lib/session-response', () => ({}));
@@ -32,6 +33,10 @@ const row: StyleMaterial = {
 };
 const all = () => true;
 describe('采购导入款 BOM', () => {
+  it('全角括号色号与计划取值一致', () => {
+    const line = bomLine({ ...row, colorNumber: '藏蓝（L02）' }, '10', 'SB01', 'MO01', true, all, all, all);
+    expect(line).toMatchObject({ color: '藏蓝', colorCode: 'L02' });
+  });
   it('历史生产单改色后不会沿用旧色号试算', () => {
     const source = [{ itemId: '1', color: '红色', colorCode: 'C02', quantity: '25' }];
     expect(matchingPieces(style, { styleColor: 'C01' }, source)).toBe('25');

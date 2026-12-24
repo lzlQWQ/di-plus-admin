@@ -1,0 +1,128 @@
+import Decimal from 'decimal.js';
+import type { Line } from '/@/api/business/order/order-api';
+import type { Id } from '/@/types/id';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+
+export interface PlanQuery extends HeaderQuery {
+  pageNum: number;
+  pageSize: number;
+  orderId?: Id;
+  headersOnly?: boolean;
+  keyword?: string;
+  po?: string;
+  accessoryFlag?: boolean;
+}
+
+export interface PlanOrder {
+  id: Id;
+  orderNo?: string;
+  version?: number;
+  deliveryDate?: string;
+  lines?: PlanLine[];
+}
+
+export interface PlanLine {
+  sourceOrderId: Id;
+  sourceOrderVersion: number;
+  sourceBomId: Id;
+  sourceLineIds: Id[];
+  sourceOrderNo?: string;
+  styleCode?: string;
+  po?: string;
+  orderColor?: string;
+  orderColorCode?: string;
+  orderSize?: string;
+  orderQty?: string;
+  itemId?: Id;
+  itemCode?: string;
+  itemName?: string;
+  accessoryFlag?: boolean;
+  spec?: string;
+  colorCode?: string;
+  color?: string;
+  unitName?: string;
+  singleQty?: string;
+  lossRate?: string;
+  usageName?: string;
+  plannedQty?: string;
+  pendingQty?: string;
+  purchasedQty?: string;
+  remainingQty?: string;
+}
+
+const Quantity = Decimal.clone({ precision: 60 });
+export const hasDemand = (line: PlanLine) => line.remainingQty != null && new Quantity(line.remainingQty).gt(0);
+
+// 汇总只在同一条订单 BOM 内合并，保留实际生产行标识，不通过 PO 文本推断来源。
+export function groupDemand(lines: PlanLine[]) {
+  const groups = new Map<string, PlanLine[]>();
+  for (const line of lines) {
+    const key = line.sourceOrderId + '/' + line.sourceBomId;
+    const parts = groups.get(key) || [];
+    parts.push(line);
+    groups.set(key, parts);
+  }
+  return Array.from(groups.values(), (parts) => {
+    const row: PlanLine = { ...parts[0], sourceLineIds: parts.flatMap((p) => p.sourceLineIds) };
+    for (const key of ['po', 'orderColor', 'orderColorCode', 'orderSize'] as const) {
+      row[key] = [...new Set(parts.map((part) => part[key]).filter(Boolean))].join(',') || undefined;
+    }
+    for (const key of ['orderQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'remainingQty'] as const) {
+      row[key] = parts.some((p) => p[key] == null) ? undefined : parts.reduce((acc, p) => acc.plus(p[key]!), new Quantity(0)).toFixed();
+    }
+    return row;
+  });
+}
+
+export function transferLine(row: PlanLine, canView: (key: string) => boolean, canWrite: (key: string) => boolean): Line {
+  if (
+    !hasDemand(row) ||
+    !row.itemId ||
+    !row.sourceOrderId ||
+    !row.sourceBomId ||
+    row.sourceOrderVersion == null ||
+    !row.sourceLineIds?.length ||
+    !row.sourceOrderNo
+  )
+    throw new Error('需求已覆盖或来源不完整，请刷新后重新选择');
+  if (!['itemId', 'quantity', 'productionNo', 'po', 'unitName'].every((k) => canView(k) && canWrite(k)))
+    throw new Error('缺少物料、数量、单位、生产单号或 PO 的明细新增权限');
+  const line: Line = {
+    sourceOrderId: row.sourceOrderId,
+    sourceBomId: row.sourceBomId,
+    sourceOrderVersion: row.sourceOrderVersion,
+    sourceLineIds: [...row.sourceLineIds],
+    productionNo: row.sourceOrderNo,
+    itemId: row.itemId,
+    quantity: row.remainingQty,
+  };
+  if (canView('itemCode')) line.itemCode = row.itemCode;
+  if (canView('itemName')) line.itemName = row.itemName;
+  const data = { ...row, part: row.usageName, usageUnit: row.unitName };
+  for (const key of [
+    'styleCode',
+    'po',
+    'orderColor',
+    'orderColorCode',
+    'orderSize',
+    'orderQty',
+    'spec',
+    'colorCode',
+    'color',
+    'unitName',
+    'singleQty',
+    'lossRate',
+    'part',
+    'usageUnit',
+  ] as const) {
+    if (canView(key) && canWrite(key) && data[key] != null && data[key] !== '') line[key] = data[key];
+  }
+  if (
+    (line.po?.length || 0) > 500 ||
+    (line.orderColor?.length || 0) > 180 ||
+    (line.orderColorCode?.length || 0) > 100 ||
+    (line.orderSize?.length || 0) > 100
+  )
+    throw new Error('合并后来源过多，请切换到明细分批选择');
+  return line;
+}
