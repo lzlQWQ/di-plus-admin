@@ -1,12 +1,13 @@
 <template>
   <a-checkbox
     :value="node.id"
-    :checked="selected"
+    :checked="selected && !partial"
+    :indeterminate="partial"
     :disabled="disabled || context"
     :title="context ? '仅显示所属路径，不在查询结果内' : code"
     @change="toggle"
   >
-    {{ node.menuName }} <span v-if="summary" class="summary">{{ summary }}</span>
+    {{ groupLabel || node.menuName }} <span v-if="counts.total" class="summary">{{ counts.granted }}/{{ counts.total }}</span>
     <small v-if="changed" :class="selected ? 'added' : 'removed'">{{ selected ? '新增' : '移除' }}</small>
     <span v-if="showCode && code" class="code">{{ code }}</span>
   </a-checkbox>
@@ -17,7 +18,14 @@
   import { useRoleStore, type RoleMenuNode } from '/@/store/modules/system/role';
   import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ node: RoleMenuNode; matches?: Set<Id>; codes?: Map<Id, string>; showCode?: boolean; disabled?: boolean }>();
+  const props = defineProps<{
+    node: RoleMenuNode;
+    groupLabel?: string;
+    matches?: Set<Id>;
+    codes?: Map<Id, string>;
+    showCode?: boolean;
+    disabled?: boolean;
+  }>();
   const store = useRoleStore();
   const context = computed(() => props.matches && !props.matches.has(props.node.id));
   const selected = computed(() => store.checked.has(props.node.id));
@@ -25,8 +33,8 @@
   const code = computed(() => props.codes?.get(props.node.id));
 
   // 目录的授权与下级授权独立，按完整匹配集计算，避免跨页时误判为全部已选。
-  const summary = computed(() => {
-    if (!props.node.children?.length || !props.matches) return '';
+  const counts = computed(() => {
+    if (!props.matches) return { granted: 0, total: 0 };
     const checked = store.checked;
     const matches = props.matches;
     let total = 0;
@@ -39,7 +47,11 @@
       node.children?.forEach(count);
     }
     store.treeMap.get(props.node.id)?.children?.forEach(count);
-    return total ? granted + '/' + total : '';
+    return { granted, total };
+  });
+  const partial = computed(() => {
+    const { total, granted } = counts.value;
+    return total > 0 && (selected.value ? granted < total : granted > 0);
   });
 
   function toggle() {

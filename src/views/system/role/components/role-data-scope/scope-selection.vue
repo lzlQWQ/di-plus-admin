@@ -54,21 +54,14 @@
             <a-tag v-else>无访问范围</a-tag>
           </template>
           <template v-else>
-            <a-radio-group
+            <EnumSelect
+              :data-scope-choice="item.dataScopeType"
               :value="getSelectedViewType(item.dataScopeType)"
+              :options="scopeOptions(item)"
+              placeholder="未设置"
               :disabled="props.readonly"
               @update:value="handleViewTypeChange(item.dataScopeType, $event)"
-            >
-              <a-radio class="radio-style" :value="undefined">未设置</a-radio>
-              <a-radio
-                v-for="scope in item.viewTypeList"
-                :key="`${item.dataScopeType}-${scope.viewType}`"
-                class="radio-style"
-                :value="scope.viewType"
-              >
-                {{ scope.viewTypeName }}
-              </a-radio>
-            </a-radio-group>
+            />
             <template v-if="getSelectedViewType(item.dataScopeType) === warehouseView">
               <a-select
                 mode="multiple"
@@ -109,6 +102,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { computed, ref, watch } from 'vue';
@@ -145,8 +139,8 @@
 
   const columns = computed(() => [
     { title: '业务单据', dataIndex: 'dataScopeTypeName', width: 166 },
-    { title: props.effectiveMode ? '有效数据范围' : '数据范围', dataIndex: 'viewType', width: 390 },
-    { title: '说明', dataIndex: 'dataScopeTypeDesc', width: 235 },
+    { title: props.effectiveMode ? '有效数据范围' : '数据范围', dataIndex: 'viewType', width: 238 },
+    { title: '说明', dataIndex: 'dataScopeTypeDesc', width: 204 },
   ]);
 
   function scopeValue(row: DataScopeDefinitionVO, key: string) {
@@ -170,6 +164,10 @@
 
   function getSelectedItem(dataScopeType: number): ScopeSelection | undefined {
     return localValue.value.find((entry) => entry.dataScopeType === dataScopeType);
+  }
+
+  function scopeOptions(item: DataScopeDefinitionVO) {
+    return [{ value: 'none', desc: '未设置' }, ...item.viewTypeList.map((scope) => ({ value: scope.viewType, desc: scope.viewTypeName }))];
   }
 
   function getSelectedViewType(dataScopeType: number): number | undefined {
@@ -227,11 +225,11 @@
     );
   }
 
-  function handleViewTypeChange(dataScopeType: number, viewType: number | undefined) {
+  function handleViewTypeChange(dataScopeType: number, viewType: number | string | undefined) {
     if (props.readonly || props.effectiveMode) return;
     const existing = getSelectedItem(dataScopeType);
     const others = localValue.value.filter((entry) => entry.dataScopeType !== dataScopeType);
-    if (viewType === undefined || viewType === null) {
+    if (typeof viewType !== 'number') {
       updateValue(others);
       return;
     }
@@ -259,12 +257,6 @@
   }
 </script>
 <style scoped lang="less">
-  .radio-style {
-    display: inline-flex;
-    align-items: center;
-    margin-block: 4px;
-    line-height: 22px;
-  }
   .scope-dept-select {
     margin-top: 8px;
   }

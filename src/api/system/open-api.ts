@@ -13,6 +13,27 @@ export type AppRow = {
   [key: string]: unknown;
 };
 export type Endpoint = { key: string; group: string; title: string; permissions: string[]; any: boolean };
+export type EndpointGroup = { name: string; category: string; count: number };
+export type RouteFilter = { keyword: string; verb?: string };
+export type OperationDoc = {
+  description: string;
+  parameters: { name: string; in: string; required: boolean; description?: string; schema: DocSchema }[];
+  requestBody?: { content: Record<string, { schema: DocSchema }> };
+  responses: Record<string, { description: string; content: Record<string, { schema?: DocSchema; example?: unknown }> }>;
+  'x-request-example': unknown;
+  'x-response-example': unknown;
+};
+export type DocSchema = {
+  type?: string;
+  $ref?: string;
+  description?: string;
+  format?: string;
+  items?: DocSchema;
+  properties?: Record<string, DocSchema>;
+  required?: string[];
+  enum?: unknown[];
+};
+export type EndpointDoc = { paths: Record<string, Record<string, OperationDoc>>; components: { schemas: Record<string, DocSchema> } };
 export type Grants = { routes?: string[]; delegates?: string[]; people?: { value: string; label: string }[] };
 const result = <T>(promise: unknown) => promise as Promise<ResponseModel<T>>;
 export const platform = {
@@ -36,7 +57,9 @@ export const platform = {
         throw new Error('不支持的应用操作');
     }
   },
-  catalog: () => result<Endpoint[]>(getRequest('/admin/open-platform/catalog')),
+  catalog: (query: RouteFilter) => result<EndpointGroup[]>(getRequest('/admin/open-platform/catalog', query)),
+  routes: (group: string, query: RouteFilter) => result<Endpoint[]>(getRequest('/admin/open-platform/catalog/routes', { group, ...query })),
+  document: (key: string) => result<EndpointDoc>(getRequest('/admin/open-platform/catalog/document', { key })),
   logs: (query: object) => result<{ list: AppRow[]; total: number }>(getRequest('/admin/open-platform/calls', query)),
 };
 export const appLabels: Record<string, string> = {

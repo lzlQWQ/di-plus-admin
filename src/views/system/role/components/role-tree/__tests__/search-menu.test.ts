@@ -62,6 +62,17 @@ async function renderTree() {
 }
 
 describe('角色权限混排树', () => {
+  it('跨页半选先补齐，复点清除，筛选外的授权保留',()=>{
+    const store = useRoleStore(createPinia());
+    store.initTreeMap(tree);
+    store.initCheckedData(['1','2','3']);
+    const matches = new Set(['3','4']);
+    expect(store.toggle('3',matches)).toBe(true);
+    expect(store.checkedData).toEqual(expect.arrayContaining(['1','2','3','4']));
+    expect(store.toggle('3',matches)).toBe(true);
+    expect(store.checkedData).toEqual(expect.arrayContaining(['1','2']));
+    expect(store.checkedData).not.toContain('4');
+  });
   it('同层查询功能点不隐藏人员、角色菜单及其下级权限', async () => {
     const { html, handlers } = await renderTree();
     for (const name of ['系统管理', '系统概览查询', '人员管理', '人员查询', '角色目录', '角色管理', '角色授权']) {

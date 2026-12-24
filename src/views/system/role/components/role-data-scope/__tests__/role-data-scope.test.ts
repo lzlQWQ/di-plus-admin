@@ -130,7 +130,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   return {
     root,
     roleIdRef,
-    groups: () => all(root).filter((item) => item.type === 'a-radio-group'),
+    groups: () => all(root).filter((item) => item.props['data-scope-choice'] != null),
     deptSelects: () => all(root).filter((item) => item.type === 'department-tree-select'),
   };
 }
@@ -153,8 +153,8 @@ describe('角色部门数据范围', () => {
       multiple: true,
       value: ['90071992547409999'],
     });
-    const options = all(view.groups()[0]).filter((item) => item.type === 'a-radio');
-    expect(options.map((item) => item.props.value)).toEqual([undefined, 0, 1, 2, 3, 10]);
+    const options = view.groups()[0].props.options;
+    expect(options.map((item:{value:number|string}) => item.value)).toEqual(['none', 0, 1, 2, 3, 10]);
 
     view.groups()[0].props['onUpdate:value'](undefined);
     await settle();
@@ -332,6 +332,7 @@ describe('角色部门数据范围', () => {
     search.props['onUpdate:value']('业务');
     await settle();
     expect(view.groups()).toHaveLength(10);
+    await click(view.root,'批量设置');
     const target = all(view.root).find((item) => item.props.placeholder === '批量设置范围')!;
     target.props['onUpdate:value'](1);
     await settle();
@@ -428,6 +429,7 @@ describe('角色仓库范围', () => {
     warehouseMocks.queryTree.mockImplementation(({ purpose }) => ({ data: purpose === 'grantRead' ? rows : rows.slice(1) }));
     const view = await mount(ref('600'), [301, 302]);
     await settle();
+    await click(view.root, '批量设置');
     all(view.root).find((item) => item.props.placeholder === '批量设置范围')!.props['onUpdate:value'](4);
     await settle();
     const batch = all(view.root).find((item) => item.props.placeholder === '批量选择仓库（不含下级）')!;

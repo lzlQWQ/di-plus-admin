@@ -1,26 +1,34 @@
 <template>
   <div>
+    <nav class="scope-modules" aria-label="按模块筛选数据范围">
+      <button v-for="item in moduleCounts" :key="item.name" type="button" :aria-pressed="moduleName === item.name" @click="moduleName = item.name">
+        {{ item.name }} <span>{{ item.count }}</span>
+      </button>
+    </nav>
     <div class="role-query">
       <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"
         ><template #prefix><SearchOutlined /></template
       ></a-input>
-      <a-select
-        v-model:value="businesses"
-        mode="multiple"
-        allow-clear
-        show-search
-        option-filter-prop="label"
-        :max-tag-count="1"
-        :options="businessOptions"
-        class="module-filter"
-        placeholder="全部业务"
-      />
       <EnumSelect v-model:value="filter" :options="options" placeholder="所有数据范围" width="156px" />
       <a-checkbox v-if="!props.effectiveMode" v-model:checked="onlyChanged">只看变更</a-checkbox>
       <a-button @click="reset">重置</a-button>
+      <a-button v-if="canEdit" :type="batchOpen ? 'primary' : 'default'" @click="toggleBatch">{{ batchOpen ? '收起批量设置' : '批量设置' }}</a-button>
+      <a-button v-if="canEdit && previous" @click="undo">撤销上一步</a-button>
     </div>
-    <div class="table-btn-block">
-      <div v-if="canEdit" class="table-operate-block">
+    <div v-if="canEdit && batchOpen" class="table-btn-block">
+      <div class="table-operate-block">
+        <a-select
+          v-model:value="businesses"
+          mode="multiple"
+          allow-clear
+          show-search
+          option-filter-prop="label"
+          :max-tag-count="1"
+          :options="businessOptions"
+          class="module-filter"
+          placeholder="限定业务（可多选）"
+        />
+
         <EnumSelect v-model:value="target" :options="available" placeholder="批量设置范围" width="155px" />
         <DepartmentTreeSelect
           v-if="target === custom"
@@ -40,7 +48,6 @@
           v-model:value="selectedWarehouses"
         />
         <a-button :disabled="!filtered.length || target === undefined" @click="batch">应用到 {{ filtered.length }} 项</a-button>
-        <a-button :disabled="!previous" @click="undo">撤销上一步</a-button>
       </div>
       <div class="table-setting-block">
         <span>匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</span>
@@ -127,7 +134,35 @@
   const selectedWarehouses = ref<Id[]>([]);
   const custom = DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value;
   const options = [{ value: 'none', desc: '未设置' }, ...Object.values(DATA_SCOPE_VIEW_TYPE_ENUM)];
+  const moduleName = ref('全部');
+  function moduleOf(type: number) {
+    if (type === 1) return '系统';
+    if (type >= 101 && type <= 108) return '款号';
+    if (type === 201 || type === 202) return '物料';
+    if (type >= 401 && type <= 405) return '订单与采购';
+    if (type >= 505 && type <= 514) return '仓储';
+    if (type >= 517 && type <= 521) return '生产';
+    if (type === 522 || type === 523) return '结算';
+    return '其他';
+  }
+  const moduleCounts = computed(() => {
+    const counts = new Map([['全部', dataScopeList.value.length]]);
+    dataScopeList.value.forEach((item) => {
+      const name = moduleOf(item.dataScopeType);
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    });
+    return [...counts].map(([name, count]) => ({ name, count }));
+  });
   const keyword = ref('');
+  const batchOpen = ref(false);
+  function toggleBatch() {
+    batchOpen.value = !batchOpen.value;
+    if (!batchOpen.value) {
+      businesses.value = [];
+      target.value = undefined;
+      departments.value = [];
+    }
+  }
   const businesses = ref<number[]>([]);
   const businessOptions = computed(() => dataScopeList.value.map((row) => ({ label: row.dataScopeTypeName, value: row.dataScopeType })));
   const filter = ref<number | string>();
@@ -156,6 +191,7 @@
   const filtered = computed(() => {
     const term = keyword.value.trim().toLowerCase();
     const matches = dataScopeList.value.filter((row) => {
+      if (moduleName.value !== '全部' && moduleName.value !== moduleOf(row.dataScopeType)) return false;
       if (businesses.value.length && !businesses.value.includes(row.dataScopeType)) return false;
       const names = namesFor(row);
       if (filter.value !== undefined && !names.some(({ value }) => value === filter.value)) return false;
@@ -185,7 +221,7 @@
     options.filter(({ value }) => value === 'none' || filtered.value.every((row) => row.viewTypeList.some((item) => item.viewType === value)))
   );
   const pageRows = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
-  watch([keyword, businesses, filter, onlyChanged, size], () => {
+  watch([moduleName, keyword, businesses, filter, onlyChanged, size], () => {
     page.value = 1;
     scrollTop();
   });
@@ -198,6 +234,8 @@
     if (list.value) list.value.scrollTop = 0;
   }
   function reset() {
+    if (batchOpen.value) toggleBatch();
+    moduleName.value = '全部';
     headerQuery.value = {};
     keyword.value = '';
     businesses.value = [];
@@ -256,4 +294,28 @@
 </script>
 <style scoped lang="less">
   @import '../role-tree/index.less';
+  .scope-modules {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .scope-modules button {
+    background: none;
+    border: 1px solid var(--di-line);
+    border-radius: 6px;
+    padding: 5px 10px;
+    color: var(--di-text);
+    cursor: pointer;
+  }
+  .scope-modules button span {
+    font-variant-numeric: tabular-nums;
+    color: var(--di-secondary);
+    margin-left: 3px;
+  }
+  .scope-modules button[aria-pressed='true'] {
+    background: var(--di-selected);
+    border-color: var(--di-link);
+    color: var(--di-link);
+  }
 </style>

@@ -21,7 +21,7 @@
         <a-tabs>
           <a-tab-pane v-if="draft.routes" key="routes" :tab="'可调用接口 · ' + draft.routes.length">
             <p>接口选择与专用账号权限同时生效。只读应用的写接口不会执行。</p>
-            <EndpointList v-if="can('catalog')" v-model="draft.routes" :disabled="!write('routes')" :catalog="catalog" />
+            <EndpointList v-if="can('catalog')" v-model="draft.routes" :disabled="!write('routes')" />
             <a-alert v-else message="需要接口文档查看权才能选择接口" type="info" />
           </a-tab-pane>
           <a-tab-pane v-if="draft.delegates" key="delegates" :tab="'代办人员 · ' + draft.delegates.length">
@@ -106,8 +106,8 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import EndpointList from './components/endpoint-list.vue';
-  import { platform, appLabels, actions, type Endpoint, type AppRow, type Grants } from '/@/api/system/open-api';
-  const props = defineProps<{ row?: AppRow; grant: boolean; catalog: Endpoint[] }>();
+  import { platform, appLabels, actions, type AppRow, type Grants } from '/@/api/system/open-api';
+  const props = defineProps<{ row?: AppRow; grant: boolean }>();
   const emit = defineEmits(['saved', 'close']);
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op);

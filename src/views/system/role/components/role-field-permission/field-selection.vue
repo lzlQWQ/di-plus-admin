@@ -926,4 +926,7 @@
     font-size: 12px;
     color: var(--di-secondary);
   }
+.field-selection {
+  :deep(.ant-checkbox-indeterminate .ant-checkbox-inner::after) { width: 10px; height: 2px; border: 0; border-radius: 1px; background: var(--di-link); }
+}
 </style>

@@ -19,8 +19,14 @@
     </div>
     <div class="table-btn-block">
       <div v-if="!readonly" class="table-operate-block">
-        <a-button :disabled="!added.length" @click="batch(true)">批量授权</a-button>
-        <a-button :disabled="!removed.length" @click="batch(false)">批量取消授权</a-button>
+        <a-checkbox
+          :disabled="!matches.size"
+          :checked="!!matches.size && !added.length"
+          :indeterminate="!!added.length && !!removed.length"
+          @change="batch(!!added.length)"
+          >全选匹配项（{{ removed.length }}/{{ matches.size }}）</a-checkbox
+        >
+        <a-button :disabled="!removed.length" @click="batch(false)">取消匹配项</a-button>
         <a-button :disabled="!previous" @click="undo">撤销上一步</a-button>
       </div>
       <div class="table-setting-block">匹配 {{ matches.size }} 项 · 已授权 {{ removed.length }} 项</div>
@@ -72,6 +78,7 @@
       modelValue?: Id[];
       original?: Id[];
       readonly?: boolean;
+      grantedOnly?: boolean;
     }>(),
     { tree: () => [], modelValue: () => [], readonly: false }
   );
@@ -82,7 +89,7 @@
   const size = ref(PAGE_SIZE);
   const keyword = ref('');
   const modules = ref<Id[]>([]);
-  const state = ref('all');
+  const state = ref(props.grantedOnly ? 'granted' : 'all');
   const kind = ref<number>();
   const previous = ref<Id[]>();
   const checked = computed(() => new Set(props.modelValue));
