@@ -5,6 +5,8 @@ import { kinds, orderApi, lineKeys, headerKeys, actions, importColumns, transiti
 
 describe('单据边界', () => {
   it.each([
+    ['fabricRequisition', 'fabric-requisition'],
+    ['accessoryRequisition', 'accessory-requisition'],
     ['fabricPurchase', 'fabric-purchase'],
     ['accessoryPurchase', 'accessory-purchase'],
     ['productionOrder', 'production-order'],
@@ -25,10 +27,10 @@ describe('单据边界', () => {
       expect(putRequest).toHaveBeenLastCalledWith(path + '/' + op, row);
     }
   });
-  it('三套列配置和菜单权限不混用', () => {
+  it('五套列配置和菜单权限不混用', () => {
     const all = Object.values(kinds);
-    expect(new Set(all.map((v) => v.tableId)).size).toBe(3);
-    expect(new Set(all.map((v) => v.perm)).size).toBe(3);
+    expect(new Set(all.map((v) => v.tableId)).size).toBe(5);
+    expect(new Set(all.map((v) => v.perm)).size).toBe(5);
   });
   it('单号、状态、金额与人员审计字段只读，导入无越权列', () => {
     const writable = new Set<string>([...headerKeys, ...lineKeys]);

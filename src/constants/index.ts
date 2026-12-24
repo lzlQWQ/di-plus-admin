@@ -4,6 +4,7 @@
  * @author lzl
  * @date 2026-08-19
  */
+import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
 import { PRODUCT_PRODUCTION_ENUM } from '/@/constants/business/product/item/item-const';
 import customerConst from '/@/constants/business/customer/customer-const';
 import processConst from '/@/constants/business/process/process-const';
@@ -28,6 +29,7 @@ import dataChangeLogConst from '/@/constants/support/data-change-log-const';
 export { DATA_SCOPE_VIEW_TYPE_ENUM };
 
 export default {
+  ORDER_REQUEST_TYPE_ENUM,
   PRODUCT_PRODUCTION_ENUM,
   ...customerConst,
   ...processConst,
