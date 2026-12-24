@@ -23,32 +23,15 @@
       <a-tabs v-model:activeKey="activeTab" :destroy-inactive-tab-pane="false">
         <a-tab-pane key="basic" tab="基本信息">
           <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
-          <a-alert
-            v-if="loadFailed"
-            type="error"
-            show-icon
-            message="加工厂详情加载失败，请关闭重试或刷新列表"
-            style="margin-bottom: 12px"
-          />
+          <a-alert v-if="loadFailed" type="error" show-icon message="加工厂详情加载失败，请关闭重试或刷新列表" style="margin-bottom: 12px" />
 
-          <a-form
-            v-if="open && !loadFailed"
-            ref="formRef"
-            :model="draft"
-            layout="vertical"
-            :disabled="saving || formReadonly"
-            class="factory-form"
-          >
+          <a-form v-if="open && !loadFailed" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly" class="factory-form partner-form">
             <!-- 板块一：基础身份与分类类型 -->
             <div class="form-section-card">
               <div class="form-section-title">基本资料</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('code')" :xs="24" :md="8">
-                  <a-form-item
-                    label="编码"
-                    name="code"
-                    :rules="codeRules"
-                  >
+                  <a-form-item label="编码" name="code" :rules="codeRules">
                     <a-input
                       v-model:value="draft.code"
                       :disabled="isFieldReadonly('code') || saving"
@@ -75,10 +58,7 @@
 
                 <a-col v-if="canView('status') && original" :xs="24" :md="8">
                   <a-form-item label="状态">
-                    <a-tag
-                      v-if="original.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value"
-                      :color="PARTNER_FACTORY_STATUS_ENUM.ENABLED.color"
-                    >
+                    <a-tag v-if="original.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value" :color="PARTNER_FACTORY_STATUS_ENUM.ENABLED.color">
                       {{ PARTNER_FACTORY_STATUS_ENUM.ENABLED.desc }}
                     </a-tag>
                     <a-tag v-else :color="PARTNER_FACTORY_STATUS_ENUM.DISABLED.color">
@@ -88,11 +68,7 @@
                 </a-col>
 
                 <a-col v-if="canView('name')" :xs="24" :md="8">
-                  <a-form-item
-                    label="名称"
-                    name="name"
-                    :rules="nameRules"
-                  >
+                  <a-form-item label="名称" name="name" :rules="nameRules">
                     <a-input
                       v-model:value="draft.name"
                       :disabled="isNameFieldReadonly('name') || saving"
@@ -107,11 +83,7 @@
                 </a-col>
 
                 <a-col v-if="canView('shortName')" :xs="24" :md="8">
-                  <a-form-item
-                    label="简称"
-                    name="shortName"
-                    :rules="editableRequiredRules('shortName', '请输入加工厂简称')"
-                  >
+                  <a-form-item label="简称" name="shortName" :rules="editableRequiredRules('shortName', '请输入加工厂简称')">
                     <a-input
                       v-model:value="draft.shortName"
                       :disabled="isNameFieldReadonly('shortName') || saving"
@@ -179,11 +151,7 @@
               <div class="form-section-title">联系与地址</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('email')" :xs="24" :md="8">
-                  <a-form-item
-                    label="档案邮箱"
-                    name="email"
-                    :rules="editableRequiredRules('email', '请输入档案邮箱地址')"
-                  >
+                  <a-form-item label="档案邮箱" name="email" :rules="editableRequiredRules('email', '请输入档案邮箱地址')">
                     <a-input
                       v-model:value="draft.email"
                       :disabled="isFieldReadonly('email') || saving"
@@ -196,11 +164,7 @@
                 </a-col>
 
                 <a-col v-if="canView('contactName')" :xs="24" :md="8">
-                  <a-form-item
-                    label="主联系人"
-                    name="contactName"
-                    :rules="editableRequiredRules('contactName', '请输入主联系人姓名')"
-                  >
+                  <a-form-item label="主联系人" name="contactName" :rules="editableRequiredRules('contactName', '请输入主联系人姓名')">
                     <a-input
                       v-model:value="draft.contactName"
                       :disabled="isFieldReadonly('contactName') || saving"
@@ -213,11 +177,7 @@
                 </a-col>
 
                 <a-col v-if="canView('contactPhone')" :xs="24" :md="8">
-                  <a-form-item
-                    label="联系电话"
-                    name="contactPhone"
-                    :rules="editableRequiredRules('contactPhone', '请输入联系电话')"
-                  >
+                  <a-form-item label="联系电话" name="contactPhone" :rules="editableRequiredRules('contactPhone', '请输入联系电话')">
                     <a-input
                       v-model:value="draft.contactPhone"
                       :disabled="isFieldReadonly('contactPhone') || saving"
@@ -269,11 +229,7 @@
                 </a-col>
 
                 <a-col v-if="canView('address')" :xs="24" :md="12">
-                  <a-form-item
-                    label="联系地址"
-                    name="address"
-                    :rules="editableRequiredRules('address', '请输入联系地址')"
-                  >
+                  <a-form-item label="联系地址" name="address" :rules="editableRequiredRules('address', '请输入联系地址')">
                     <a-input
                       v-model:value="draft.address"
                       :disabled="isFieldReadonly('address') || saving"
@@ -298,51 +254,47 @@
                   </a-form-item>
                 </a-col>
 
-                <a-col v-if="canView('countryRegion')" :xs="24" :md="6">
+                <a-col v-if="canView('countryRegion')" :xs="24" :md="12" :xl="8">
                   <a-form-item label="国家地区" name="countryRegion">
+                    <a-form-item-rest
+                      ><CommonSelect
+                        v-if="regionSource"
+                        type="basicCountry"
+                        :value="draft.countryId ?? undefined"
+                        :exclude-values="['1']"
+                        :historical-label="original?.countryName"
+                        :disabled="isFieldReadonly('countryRegion') || saving"
+                        placeholder="选择地区档案"
+                        @change="chooseRegion"
+                    /></a-form-item-rest>
                     <a-input
+                      v-if="!draft.countryId"
                       v-model:value="draft.countryRegion"
-                      :disabled="isFieldReadonly('countryRegion') || saving"
+                      :style="{ marginTop: regionSource ? '8px' : '0' }"
+                      placeholder="或填写历史地区文字"
                       :maxlength="200"
-                      allow-clear
-                      placeholder="手填国家地区文本"
+                      :disabled="isFieldReadonly('countryRegion') || saving"
                     />
-                    <p v-if="isFieldReadonly('countryRegion')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('wechat')" :xs="24" :md="6">
                   <a-form-item label="微信" name="wechat">
-                    <a-input
-                      v-model:value="draft.wechat"
-                      :disabled="isFieldReadonly('wechat') || saving"
-                      :maxlength="100"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.wechat" :disabled="isFieldReadonly('wechat') || saving" :maxlength="100" allow-clear />
                     <p v-if="isFieldReadonly('wechat')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('qq')" :xs="24" :md="6">
                   <a-form-item label="QQ" name="qq">
-                    <a-input
-                      v-model:value="draft.qq"
-                      :disabled="isFieldReadonly('qq') || saving"
-                      :maxlength="50"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.qq" :disabled="isFieldReadonly('qq') || saving" :maxlength="50" allow-clear />
                     <p v-if="isFieldReadonly('qq')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('fax')" :xs="24" :md="6">
                   <a-form-item label="传真" name="fax">
-                    <a-input
-                      v-model:value="draft.fax"
-                      :disabled="isFieldReadonly('fax') || saving"
-                      :maxlength="64"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.fax" :disabled="isFieldReadonly('fax') || saving" :maxlength="64" allow-clear />
                     <p v-if="isFieldReadonly('fax')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
@@ -352,11 +304,7 @@
               <div v-if="canViewContact('otherContactSlot')" class="contacts-block">
                 <div class="contacts-block__header">
                   <span class="contacts-block__title">其他联系人（按原始位置号保存，保留历史空位）</span>
-                  <a-button
-                    v-if="canEditContact('otherContactSlot') && !formReadonly"
-                    :disabled="saving"
-                    @click="handleAddContact"
-                  >
+                  <a-button v-if="canEditContact('otherContactSlot') && !formReadonly" :disabled="saving" @click="handleAddContact">
                     <template #icon><PlusOutlined /></template>
                     添加联系人
                   </a-button>
@@ -400,12 +348,7 @@
                       :maxlength="500"
                       placeholder="备注"
                     />
-                    <a-button
-                      v-if="canEditContact('otherContactSlot') && !formReadonly"
-                      danger
-                      :disabled="saving"
-                      @click="handleRemoveContact(idx)"
-                    >
+                    <a-button v-if="canEditContact('otherContactSlot') && !formReadonly" danger :disabled="saving" @click="handleRemoveContact(idx)">
                       删除
                     </a-button>
                   </div>
@@ -419,24 +362,14 @@
               <a-row :gutter="16">
                 <a-col v-if="canView('creditCode')" :xs="24" :md="8">
                   <a-form-item label="统一社会信用代码" name="creditCode">
-                    <a-input
-                      v-model:value="draft.creditCode"
-                      :disabled="isFieldReadonly('creditCode') || saving"
-                      :maxlength="64"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.creditCode" :disabled="isFieldReadonly('creditCode') || saving" :maxlength="64" allow-clear />
                     <p v-if="isFieldReadonly('creditCode')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('payee')" :xs="24" :md="8">
                   <a-form-item label="档案收款人" name="payee">
-                    <a-input
-                      v-model:value="draft.payee"
-                      :disabled="isFieldReadonly('payee') || saving"
-                      :maxlength="160"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.payee" :disabled="isFieldReadonly('payee') || saving" :maxlength="160" allow-clear />
                     <p v-if="isFieldReadonly('payee')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
@@ -455,52 +388,78 @@
 
                 <a-col v-if="canView('bankName1')" :xs="24" :md="6">
                   <a-form-item label="开户银行" name="bankName1">
-                    <a-input
-                      v-model:value="draft.bankName1"
-                      :disabled="isFieldReadonly('bankName1') || saving"
-                      :maxlength="160"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.bankName1" :disabled="isFieldReadonly('bankName1') || saving" :maxlength="160" allow-clear />
                     <p v-if="isFieldReadonly('bankName1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankAccount1')" :xs="24" :md="6">
                   <a-form-item label="银行账号" name="bankAccount1">
-                    <a-input
-                      v-model:value="draft.bankAccount1"
-                      :disabled="isFieldReadonly('bankAccount1') || saving"
-                      :maxlength="100"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.bankAccount1" :disabled="isFieldReadonly('bankAccount1') || saving" :maxlength="100" allow-clear />
                     <p v-if="isFieldReadonly('bankAccount1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankName2')" :xs="24" :md="6">
                   <a-form-item label="开户银行2" name="bankName2">
-                    <a-input
-                      v-model:value="draft.bankName2"
-                      :disabled="isFieldReadonly('bankName2') || saving"
-                      :maxlength="160"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.bankName2" :disabled="isFieldReadonly('bankName2') || saving" :maxlength="160" allow-clear />
                     <p v-if="isFieldReadonly('bankName2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('bankAccount2')" :xs="24" :md="6">
                   <a-form-item label="银行账号2" name="bankAccount2">
-                    <a-input
-                      v-model:value="draft.bankAccount2"
-                      :disabled="isFieldReadonly('bankAccount2') || saving"
-                      :maxlength="100"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.bankAccount2" :disabled="isFieldReadonly('bankAccount2') || saving" :maxlength="100" allow-clear />
                     <p v-if="isFieldReadonly('bankAccount2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
+                <a-col v-if="canView('currencyId') && currencySource" :xs="24" :md="12" :xl="6">
+                  <a-form-item label="币种" name="currencyId">
+                    <CommonSelect
+                      type="basicCurrency"
+                      :value="draft.currencyId ?? undefined"
+                      :historical-label="original?.currencyName"
+                      :disabled="formReadonly || !canEdit('currencyId') || saving"
+                      @update:value="draft.currencyId = Array.isArray($event) ? undefined : $event"
+                      @change="selectMoney"
+                    />
+                  </a-form-item>
+                </a-col>
+                <a-col v-if="canView('exchangeRate') && rateSource" :xs="24" :md="12" :xl="6">
+                  <a-form-item label="汇率" name="exchangeRate">
+                    <DecimalNumber
+                      v-model:value="draft.exchangeRate"
+                      :disabled="formReadonly || !canEdit('exchangeRate') || saving || loadingRate"
+                      :min="0"
+                      style="width: 100%"
+                      placeholder="选币种带入，可调整"
+                    />
+                  </a-form-item>
+                </a-col>
+                <a-col v-if="canView('orderCompanyIds') && companySource" :xs="24" :md="12" :xl="12">
+                  <a-form-item label="接单公司" name="orderCompanyIds">
+                    <CommonSelect
+                      type="basicCompany"
+                      :value="draft.orderCompanyIds ?? undefined"
+                      :historical-label="original?.orderCompanyNames"
+                      :disabled="formReadonly || !canEdit('orderCompanyIds') || saving"
+                      multiple
+                      @update:value="draft.orderCompanyIds = Array.isArray($event) ? $event : []"
+                    />
+                  </a-form-item>
+                </a-col>
+                <a-col v-if="canView('payCompanyId') && companySource" :xs="24" :md="12" :xl="6">
+                  <a-form-item label="付款公司" name="payCompanyId">
+                    <CommonSelect
+                      type="basicCompany"
+                      :value="draft.payCompanyId ?? undefined"
+                      :historical-label="original?.payCompanyName"
+                      :disabled="formReadonly || !canEdit('payCompanyId') || saving"
+                      @update:value="draft.payCompanyId = Array.isArray($event) ? undefined : $event"
+                    />
+                  </a-form-item>
+                </a-col>
                 <a-col v-if="canView('payTypeId')" :xs="24" :md="6">
                   <a-form-item label="付款方式" name="payTypeId">
                     <DictSelect
@@ -531,24 +490,14 @@
 
                 <a-col v-if="canView('taxNumber')" :xs="24" :md="6">
                   <a-form-item label="税号" name="taxNumber">
-                    <a-input
-                      v-model:value="draft.taxNumber"
-                      :disabled="isFieldReadonly('taxNumber') || saving"
-                      :maxlength="100"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.taxNumber" :disabled="isFieldReadonly('taxNumber') || saving" :maxlength="100" allow-clear />
                     <p v-if="isFieldReadonly('taxNumber')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('vatRegNumber')" :xs="24" :md="6">
                   <a-form-item label="增值税登记号" name="vatRegNumber">
-                    <a-input
-                      v-model:value="draft.vatRegNumber"
-                      :disabled="isFieldReadonly('vatRegNumber') || saving"
-                      :maxlength="50"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.vatRegNumber" :disabled="isFieldReadonly('vatRegNumber') || saving" :maxlength="50" allow-clear />
                     <p v-if="isFieldReadonly('vatRegNumber')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
@@ -648,11 +597,7 @@
               <div class="form-section-title">生产与排产参数</div>
               <a-row :gutter="16">
                 <a-col v-if="canView('produceEfficiency')" :xs="24" :md="6">
-                  <a-form-item
-                    label="生产效率"
-                    name="produceEfficiency"
-                    :rules="efficiencyRules"
-                  >
+                  <a-form-item label="生产效率" name="produceEfficiency" :rules="efficiencyRules">
                     <a-input-number
                       v-model:value="draft.produceEfficiency"
                       :string-mode="true"
@@ -976,49 +921,28 @@
 
                 <a-col v-if="canView('extendStr1')" :xs="24" :md="8">
                   <a-form-item label="备用字段1" name="extendStr1">
-                    <a-input
-                      v-model:value="draft.extendStr1"
-                      :disabled="isFieldReadonly('extendStr1') || saving"
-                      :maxlength="255"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.extendStr1" :disabled="isFieldReadonly('extendStr1') || saving" :maxlength="255" allow-clear />
                     <p v-if="isFieldReadonly('extendStr1')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('extendStr2')" :xs="24" :md="8">
                   <a-form-item label="备用字段2" name="extendStr2">
-                    <a-input
-                      v-model:value="draft.extendStr2"
-                      :disabled="isFieldReadonly('extendStr2') || saving"
-                      :maxlength="255"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.extendStr2" :disabled="isFieldReadonly('extendStr2') || saving" :maxlength="255" allow-clear />
                     <p v-if="isFieldReadonly('extendStr2')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('extendStr3')" :xs="24" :md="8">
                   <a-form-item label="备用字段3" name="extendStr3">
-                    <a-input
-                      v-model:value="draft.extendStr3"
-                      :disabled="isFieldReadonly('extendStr3') || saving"
-                      :maxlength="255"
-                      allow-clear
-                    />
+                    <a-input v-model:value="draft.extendStr3" :disabled="isFieldReadonly('extendStr3') || saving" :maxlength="255" allow-clear />
                     <p v-if="isFieldReadonly('extendStr3')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
                 <a-col v-if="canView('remark')" :xs="24" :md="24">
                   <a-form-item label="备注" name="remark">
-                    <a-textarea
-                      v-model:value="draft.remark"
-                      :disabled="isFieldReadonly('remark') || saving"
-                      :maxlength="500"
-                      :rows="3"
-                      show-count
-                    />
+                    <a-textarea v-model:value="draft.remark" :disabled="isFieldReadonly('remark') || saving" :maxlength="500" :rows="3" show-count />
                     <p v-if="isFieldReadonly('remark')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
@@ -1074,6 +998,10 @@
 </template>
 
 <script setup lang="ts">
+  import { displayDecimal } from '/@/lib/decimal';
+  import { usePartnerBasic } from '../basic-references';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
@@ -1154,6 +1082,11 @@
     creditCode: '统一社会信用代码',
     fax: '传真',
     payee: '档案收款人',
+    currencyId: '币种',
+    exchangeRate: '汇率',
+    orderCompanyIds: '接单公司',
+    countryId: '国家地区',
+    payCompanyId: '付款公司',
     payTypeId: '付款方式',
     discountRate: '折扣率',
     bankName1: '开户银行',
@@ -1219,6 +1152,10 @@
     'creditCode',
     'fax',
     'payee',
+    'currencyId',
+    'countryId',
+    'exchangeRate',
+    'payCompanyId',
     'payTypeId',
     'discountRate',
     'bankName1',
@@ -1266,6 +1203,7 @@
     'categoryIds',
     'certificationRequire',
     'qualityRequirement',
+    'orderCompanyIds',
     'pcRoleIds',
   ];
 
@@ -1347,7 +1285,7 @@
   const canRename = computed(() => userStore.hasPermission('partner:factory:rename'));
   const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
-  const canEdit = (field: FactoryEditableField) => userStore.canEditField(RESOURCE_CODE, field);
+  const canEdit = (field: FactoryEditableField) => userStore.canEditField(RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
   const canViewContact = (field: string) => userStore.canViewField(RESOURCE_CODE, field);
   const canEditContact = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
 
@@ -1356,15 +1294,23 @@
     return original.value ? !canUpdate.value : !canCreate.value;
   });
 
-  const canEditPcRoles = computed(
-    () => !formReadonly.value && canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleManagePermission.value
-  );
+  const canEditPcRoles = computed(() => !formReadonly.value && canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleManagePermission.value);
 
   const pcRoleDisplayText = computed(() => {
     const names = original.value?.pcRoleNames;
     return Array.isArray(names) && names.length ? names.join('、') : '—';
   });
 
+  const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
+    RESOURCE_CODE,
+    () => draft.value,
+    () => !formReadonly.value && open.value
+  );
+  function chooseRegion(value: Id | Id[] | undefined) {
+    if (Array.isArray(value)) return;
+    draft.value.countryId = value;
+    draft.value.countryRegion = value ? null : original.value?.countryId ? null : original.value?.countryRegion ?? null;
+  }
   function isFieldReadonly(field: FactoryEditableField): boolean {
     if (formReadonly.value) return true;
     return !canEdit(field);
@@ -1388,10 +1334,9 @@
       return canEdit(field);
     });
     const anyArrayWritable = ARRAY_EDITABLE_FIELDS.some((field) => canEdit(field));
-    const anyContactWritable = canEditContact('otherContactSlot') ||
-      ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some(
-        (key) => canEditContact(key)
-      );
+    const anyContactWritable =
+      canEditContact('otherContactSlot') ||
+      ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some((key) => canEditContact(key));
     return anyScalarWritable || anyArrayWritable || anyContactWritable;
   });
 
@@ -1455,10 +1400,7 @@
    * 新建保持强制必填；编辑态下原值本就为空（导入或历史缺项）且未修改时不阻断局部保存，
    * 原值非空或用户主动键入空白则仍强制非空。
    */
-  function editableRequiredRules(
-    field: 'shortName' | 'email' | 'contactName' | 'contactPhone' | 'address',
-    messageText: string
-  ): Rule[] {
+  function editableRequiredRules(field: 'shortName' | 'email' | 'contactName' | 'contactPhone' | 'address', messageText: string): Rule[] {
     if (formReadonly.value) return [];
     const editable = field === 'shortName' ? canEditNameField('shortName') : canEdit(field);
     if (!editable) return [];
@@ -1489,6 +1431,8 @@
         validator: async (_rule: unknown, value: unknown) => {
           if (value === undefined || value === null || value === '') return Promise.resolve();
           const num = Number(value);
+          // 旧档案存在百分数口径，编辑其他字段不改变原值，也不替用户推断换算比例。
+          if (original.value?.produceEfficiency != null && num === Number(original.value.produceEfficiency)) return Promise.resolve();
           if (!Number.isFinite(num) || num <= 0 || num > 2) {
             return Promise.reject(new Error('生产效率必须大于 0 且不超过 2'));
           }
@@ -1536,10 +1480,7 @@
 
   function handleAddContact() {
     const maxSlot = draftContacts.value.reduce((max, item) => Math.max(max, Number(item.slot || 0)), 0);
-    draftContacts.value = [
-      ...draftContacts.value,
-      { slot: maxSlot + 1, name: null, phone: null, email: null, position: null, remark: null },
-    ];
+    draftContacts.value = [...draftContacts.value, { slot: maxSlot + 1, name: null, phone: null, email: null, position: null, remark: null }];
   }
 
   function handleRemoveContact(index: number) {
@@ -1603,7 +1544,7 @@
     return JSON.stringify(current) !== JSON.stringify(base);
   }
 
-  const DECIMAL_FIELDS = new Set<FactoryEditableField>(['discountRate', 'invoiceTax', 'taxRate', 'produceEfficiency', 'cpm']);
+  const DECIMAL_FIELDS = new Set<FactoryEditableField>(['exchangeRate', 'discountRate', 'invoiceTax', 'taxRate', 'produceEfficiency', 'cpm']);
   const INT_FIELDS = new Set<FactoryEditableField>([
     'isInvoice',
     'handoverPoint',
@@ -1639,6 +1580,7 @@
     }
     const left = normalizeFieldValue(field, current);
     const right = normalizeFieldValue(field, base);
+    if (field === 'exchangeRate') return displayDecimal(String(left ?? '')) !== displayDecimal(String(right ?? ''));
     if (DECIMAL_FIELDS.has(field) && left !== null && right !== null) {
       return Number(left) !== Number(right);
     }
@@ -1696,8 +1638,8 @@
     if (contactsChanged()) {
       const anyContactEditable =
         canEditContact('otherContactSlot') ||
-        ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some(
-          (key) => canEditContact(key)
+        ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some((key) =>
+          canEditContact(key)
         );
       if (anyContactEditable) {
         payload.otherContacts = normalizeContacts(draftContacts.value);
@@ -1747,6 +1689,11 @@
       creditCode: null,
       fax: null,
       payee: null,
+      currencyId: undefined,
+      exchangeRate: null,
+      orderCompanyIds: [],
+      countryId: undefined,
+      payCompanyId: undefined,
       payTypeId: undefined,
       discountRate: null,
       bankName1: null,
@@ -1816,6 +1763,11 @@
       creditCode: vo.creditCode ?? null,
       fax: vo.fax ?? null,
       payee: vo.payee ?? null,
+      currencyId: vo.currencyId ?? undefined,
+      exchangeRate: vo.exchangeRate ?? null,
+      orderCompanyIds: vo.orderCompanyIds ?? [],
+      countryId: vo.countryId ?? undefined,
+      payCompanyId: vo.payCompanyId ?? undefined,
       payTypeId: vo.payTypeId ?? undefined,
       discountRate: vo.discountRate ?? null,
       bankName1: vo.bankName1 ?? null,
@@ -1866,12 +1818,7 @@
     imageFileList3.value = toPreviewFiles(vo.imageFile3);
   }
 
-  async function loadReferenceOptions(
-    seq: number,
-    session: ReturnType<typeof captureSession>,
-    isCreateMode: boolean,
-    detailOnly: boolean
-  ) {
+  async function loadReferenceOptions(seq: number, session: ReturnType<typeof captureSession>, isCreateMode: boolean, detailOnly: boolean) {
     const tasks: Promise<void>[] = [];
     if (!props.factoryTypes?.length && canView('typeIds') && userStore.hasPermission('partner:factoryType:query')) {
       tasks.push(
@@ -1951,7 +1898,7 @@
     imageFileList2.value = [];
     imageFileList3.value = [];
     open.value = true;
-    await loadReferenceOptions(seq, session, true, false);
+    await Promise.all([loadReferenceOptions(seq, session, true, false), seedCurrency(() => seq === openSeq && !original.value)]);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -1967,10 +1914,7 @@
     open.value = true;
     loadingDetail.value = true;
     try {
-      const [detailRes] = await Promise.all([
-        factoryApi.queryDetail(id),
-        loadReferenceOptions(seq, session, false, detailOnly),
-      ]);
+      const [detailRes] = await Promise.all([factoryApi.queryDetail(id), loadReferenceOptions(seq, session, false, detailOnly)]);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       hydrateFromDetail(detailRes.data);
       await nextTick();
@@ -2119,35 +2063,7 @@
 </script>
 
 <style scoped lang="less">
-  .factory-form {
-    background: #f5f7fa;
-    padding: 12px;
-    border-radius: 6px;
-  }
-
-  .form-section-card {
-    background: #ffffff;
-    border-radius: 6px;
-    padding: 16px 16px 4px;
-    margin-bottom: 12px;
-    border: 1px solid #f0f0f0;
-  }
-
-  .form-section-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: rgba(0, 0, 0, 0.88);
-    margin-bottom: 12px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid #f0f0f0;
-  }
-
-  .field-readonly-tip {
-    margin: 4px 0 0;
-    color: #ff4d4f;
-    font-size: 12px;
-    line-height: 1.4;
-  }
+  @import '../archive/form-sections.less';
 
   .contacts-block {
     margin-top: 8px;
@@ -2166,7 +2082,7 @@
   .contacts-block__title {
     font-size: 13px;
     font-weight: 500;
-    color: rgba(0, 0, 0, 0.75);
+    color: var(--di-secondary);
   }
 
   .contacts-list {
@@ -2182,9 +2098,18 @@
     align-items: center;
   }
 
+  @container partner (max-width: 920px) {
+    .contacts-row {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+      padding-block: 10px;
+      border-bottom: 1px solid var(--record-border);
+    }
+    .contacts-row__slot { grid-column: 1 / -1; }
+  }
+
   .contacts-row__slot {
     font-size: 12px;
-    color: rgba(0, 0, 0, 0.65);
+    color: var(--di-secondary);
   }
 
   .factory-form-footer {
