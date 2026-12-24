@@ -87,7 +87,11 @@ export interface CustomerArchiveVO {
   shortName?: string | null;
   sortOrder?: number | null;
   isParentCompany?: number | null;
+  countryId?: Id | null;
+  defaultCurrencyId?: Id | null;
   parentCompanyId?: Id | null;
+  countryName?: string | null;
+  defaultCurrencyName?: string | null;
   parentCompanyCode?: string | null;
   parentCompanyName?: string | null;
   delayDays?: number | null;
@@ -195,6 +199,8 @@ export interface CustomerArchiveAddDTO {
   shortName?: string | null;
   sortOrder?: number | null;
   isParentCompany?: number | null;
+  countryId?: Id | null;
+  defaultCurrencyId?: Id | null;
   parentCompanyId?: Id | null;
   delayDays?: number | null;
   salesmanUserId?: Id | null;
@@ -266,7 +272,7 @@ export interface CustomerArchiveUpdateDTO extends CustomerArchiveAddDTO {
   version: number;
 }
 
-/** 客户档案 22 列普通导入行模型（全字符串原文） */
+/** 客户档案 24 列普通导入行模型（全字符串原文） */
 export interface CustomerImportDTO extends Record<string, string> {
   code: string;
   shortName: string;
@@ -290,6 +296,8 @@ export interface CustomerImportDTO extends Record<string, string> {
   receivableRate: string;
   receivableDays: string;
   isSubGenMps: string;
+  countryName: string;
+  defaultCurrencyName: string;
 }
 
 /** 客户档案 6 列多语言导入行模型（全字符串原文） */

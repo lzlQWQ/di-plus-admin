@@ -702,7 +702,7 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     unbindTabSession();
   });
 
-  it('列表页：裁去无权列防列设置恢复、22列普通导入/6列多语言模板严格一致、仅默认排序开放上下移', async () => {
+  it('列表页：裁去无权列防列设置恢复、24列普通导入/6列多语言模板严格一致、仅默认排序开放上下移', async () => {
     permState.hiddenFields.add('customer.creditLimit');
 
     let listExposed: CustomerListExposed | null = null;
@@ -736,11 +736,11 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     expect(buttonTexts.some((txt) => txt.includes('导入多语言'))).toBe(true);
     expect(buttonTexts.some((txt) => ['删除', '移动', '合并', '下发'].some((banned) => txt.includes(banned)))).toBe(false);
 
-    // 3. 核对 22 列普通导入完整属性名与表头顺序严格对齐契约表（含 parentCompanyName / brandNames，不含所属地区与科目）
+    // 3. 核对 24 列普通导入完整属性名与表头顺序严格对齐契约表（含 parentCompanyName / brandNames，不含所属地区与科目）
     const importNodes = findNodes(root, (item) => item.type === 'excel-import');
     expect(importNodes).toHaveLength(2);
     const stdCols = importNodes[0].props.columns as Array<{ field: string; title: string }>;
-    expect(stdCols).toHaveLength(22);
+    expect(stdCols).toHaveLength(24);
     expect(stdCols.map((c) => c.field)).toEqual([
       'code',
       'shortName',
@@ -764,6 +764,8 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
       'receivableRate',
       'receivableDays',
       'isSubGenMps',
+      'countryName',
+      'defaultCurrencyName',
     ]);
     expect(stdCols.map((c) => c.title)).toEqual([
       '客户编号',
@@ -788,6 +790,8 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
       '预收比例%',
       '预收天数',
       '按子款生成制单',
+      '所属国家地区',
+      '默认币种',
     ]);
     expect(stdCols.map((c) => c.title)).not.toContain('所属地区');
     expect(stdCols.map((c) => c.title)).not.toContain('科目');

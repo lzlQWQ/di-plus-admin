@@ -129,6 +129,36 @@
                 </a-form-item>
               </a-col>
 
+              <a-col v-if="canView('countryId') && canUseCountry" :xs="24" :md="8">
+                <a-form-item label="所属国家地区" name="countryId">
+                  <CommonSelect
+                    v-if="!isFieldReadonly('countryId')"
+                    v-model:value="draft.countryId"
+                    type="basicCountry"
+                    :historical-label="original?.countryName ?? undefined"
+                    :disabled="saving"
+                    allow-clear
+                    placeholder="请选择所属国家地区"
+                  />
+                  <a-input v-else :value="original?.countryName || '—'" disabled />
+                </a-form-item>
+              </a-col>
+
+              <a-col v-if="canView('defaultCurrencyId') && canUseCurrency" :xs="24" :md="8">
+                <a-form-item label="默认币种" name="defaultCurrencyId">
+                  <CommonSelect
+                    v-if="!isFieldReadonly('defaultCurrencyId')"
+                    v-model:value="draft.defaultCurrencyId"
+                    type="basicCurrency"
+                    :historical-label="original?.defaultCurrencyName ?? undefined"
+                    :disabled="saving"
+                    allow-clear
+                    placeholder="请选择默认币种"
+                  />
+                  <a-input v-else :value="original?.defaultCurrencyName || '—'" disabled />
+                </a-form-item>
+              </a-col>
+
               <a-col v-if="canView('parentCompanyId')" :xs="24" :md="8">
                 <a-form-item label="总公司" name="parentCompanyId">
                   <CommonSelect
@@ -1241,6 +1271,8 @@
     shortName: '客户简称',
     sortOrder: '序号',
     isParentCompany: '是否母公司',
+    countryId: '所属国家地区',
+    defaultCurrencyId: '默认币种',
     parentCompanyId: '总公司',
     delayDays: '交期延后（天）',
     salesmanUserId: '业务员',
@@ -1316,6 +1348,8 @@
     'shortName',
     'sortOrder',
     'isParentCompany',
+    'countryId',
+    'defaultCurrencyId',
     'parentCompanyId',
     'delayDays',
     'salesmanUserId',
@@ -1421,6 +1455,8 @@
 
   type CustomerFormDraft = Omit<
     Partial<CustomerArchiveAddDTO>,
+    | 'countryId'
+    | 'defaultCurrencyId'
     | 'parentCompanyId'
     | 'salesmanUserId'
     | 'teamDepartmentId'
@@ -1442,6 +1478,8 @@
     | 'mainSalesChannels'
     | 'inspectionRequirements'
   > & {
+    countryId?: Id;
+    defaultCurrencyId?: Id;
     parentCompanyId?: Id;
     salesmanUserId?: Id;
     teamDepartmentId?: Id;
@@ -1513,8 +1551,15 @@
   const canQueryBrands = computed(() => userStore.hasPermission('product:brand:query'));
   const canQueryFactory = computed(() => userStore.hasPermission('partner:factory:query'));
 
-  const canView = (field: string, resource = RESOURCE_CODE) => userStore.canViewField(resource, field);
-  const canEdit = (field: CustomerEditableField) => userStore.canEditField(RESOURCE_CODE, field);
+  function fieldResource(field: string) {
+    return !original.value && (field === 'countryId' || field === 'defaultCurrencyId') ? 'customerCreate' : RESOURCE_CODE;
+  }
+  const canView = (field: string, resource = fieldResource(field)) => userStore.canViewField(resource, field);
+  const canEdit = (field: CustomerEditableField) => userStore.canEditField(fieldResource(field), field);
+  const canUseCountry = computed(() => userStore.hasPermission('basic:country:query') && canView('name', 'basicCountry'));
+  const canUseCurrency = computed(() =>
+    userStore.hasPermission('basic:currency:query') && canView('code', 'basicCurrency') && canView('name', 'basicCurrency')
+  );
 
   const isApprovedLocked = computed(() => original.value?.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value);
   const isExternalLocked = computed(() => isExternalCustomer(original.value));
@@ -1685,6 +1730,8 @@
     if (field === 'code' && (isAutoCodeLocked.value || isFactoryGenLocked.value)) return false;
     if (field === 'name' && isFactoryGenLocked.value) return false;
     if (field === 'salesmanUserId' && !canQueryUsers.value) return false;
+    if (field === 'countryId' && !canUseCountry.value) return false;
+    if (field === 'defaultCurrencyId' && !canUseCurrency.value) return false;
     if (field === 'brandIds' && !canQueryBrands.value) return false;
     return true;
   }
@@ -2043,6 +2090,8 @@
       shortName: vo.shortName ?? null,
       sortOrder: vo.sortOrder ?? null,
       isParentCompany: vo.isParentCompany ?? 0,
+      countryId: vo.countryId ?? undefined,
+      defaultCurrencyId: vo.defaultCurrencyId ?? undefined,
       parentCompanyId: vo.parentCompanyId ?? undefined,
       delayDays: vo.delayDays ?? 0,
       salesmanUserId: vo.salesmanUserId ?? undefined,
