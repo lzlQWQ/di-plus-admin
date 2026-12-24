@@ -158,6 +158,20 @@
                   <a-input v-else :value="original?.defaultCurrencyName || '—'" disabled />
                 </a-form-item>
               </a-col>
+              <a-col v-if="canView('voucherSubjectId') && canUseSubject" :xs="24" :md="8">
+                <a-form-item label="凭证科目" name="voucherSubjectId">
+                  <CommonSelect
+                    v-if="!isFieldReadonly('voucherSubjectId')"
+                    v-model:value="draft.voucherSubjectId"
+                    type="supplySubject"
+                    :historical-label="original?.voucherSubjectName ?? undefined"
+                    :disabled="saving"
+                    allow-clear
+                    placeholder="请选择凭证科目"
+                  />
+                  <a-input v-else :value="original?.voucherSubjectName || '—'" disabled />
+                </a-form-item>
+              </a-col>
 
               <a-col v-if="canView('parentCompanyId')" :xs="24" :md="8">
                 <a-form-item label="总公司" name="parentCompanyId">
@@ -1301,6 +1315,7 @@
     isParentCompany: '是否母公司',
     countryId: '所属国家地区',
     defaultCurrencyId: '默认币种',
+    voucherSubjectId: '凭证科目',
     parentCompanyId: '总公司',
     warehouseId: '默认仓库',
     createWarehouse: '自动创建成品仓',
@@ -1380,6 +1395,7 @@
     'isParentCompany',
     'countryId',
     'defaultCurrencyId',
+    'voucherSubjectId',
     'parentCompanyId',
     'warehouseId',
     'createWarehouse',
@@ -1489,6 +1505,8 @@
     Partial<CustomerArchiveAddDTO>,
     | 'countryId'
     | 'defaultCurrencyId'
+    | 'warehouseId'
+    | 'voucherSubjectId'
     | 'parentCompanyId'
     | 'salesmanUserId'
     | 'teamDepartmentId'
@@ -1512,6 +1530,8 @@
   > & {
     countryId?: Id;
     defaultCurrencyId?: Id;
+    warehouseId?: Id;
+    voucherSubjectId?: Id;
     parentCompanyId?: Id;
     salesmanUserId?: Id;
     teamDepartmentId?: Id;
@@ -1584,13 +1604,16 @@
   const canQueryFactory = computed(() => userStore.hasPermission('partner:factory:query'));
 
   function fieldResource(field: string) {
-    return !original.value && (field === 'countryId' || field === 'defaultCurrencyId') ? 'customerCreate' : RESOURCE_CODE;
+    return !original.value && (field === 'countryId' || field === 'defaultCurrencyId' || field === 'voucherSubjectId') ? 'customerCreate' : RESOURCE_CODE;
   }
   const canView = (field: string, resource = fieldResource(field)) => userStore.canViewField(resource, field);
   const canEdit = (field: CustomerEditableField) => userStore.canEditField(fieldResource(field), field);
   const canUseCountry = computed(() => userStore.hasPermission('basic:country:query') && canView('name', 'basicCountry'));
   const canUseCurrency = computed(() =>
     userStore.hasPermission('basic:currency:query') && canView('code', 'basicCurrency') && canView('name', 'basicCurrency')
+  );
+  const canUseSubject = computed(() =>
+    userStore.hasPermission('supply:subject:query') && canView('number', 'supplySubject') && canView('name', 'supplySubject') && canView('status', 'supplySubject')
   );
 
   const isApprovedLocked = computed(() => original.value?.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value);
@@ -1804,6 +1827,7 @@
     if (field === 'salesmanUserId' && !canQueryUsers.value) return false;
     if (field === 'countryId' && !canUseCountry.value) return false;
     if (field === 'defaultCurrencyId' && !canUseCurrency.value) return false;
+    if (field === 'voucherSubjectId' && !canUseSubject.value) return false;
     if (field === 'brandIds' && !canQueryBrands.value) return false;
     if (field === 'warehouseId') return canReadWarehouse.value;
     if (field === 'createWarehouse') {
@@ -2174,6 +2198,7 @@
       isParentCompany: vo.isParentCompany ?? 0,
       countryId: vo.countryId ?? undefined,
       defaultCurrencyId: vo.defaultCurrencyId ?? undefined,
+      voucherSubjectId: vo.voucherSubjectId ?? undefined,
       parentCompanyId: vo.parentCompanyId ?? undefined,
       warehouseId: vo.warehouseId ?? undefined,
       createWarehouse: false,

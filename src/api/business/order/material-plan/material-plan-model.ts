@@ -47,6 +47,8 @@ export interface PlanLine {
   plannedQty?: string;
   pendingQty?: string;
   purchasedQty?: string;
+  offsetQty?: string;
+  issuedQty?: string;
   remainingQty?: string;
 }
 
@@ -67,7 +69,7 @@ export function groupDemand(lines: PlanLine[]) {
     for (const key of ['po', 'orderColor', 'orderColorCode', 'orderSize'] as const) {
       row[key] = [...new Set(parts.map((part) => part[key]).filter(Boolean))].join(',') || undefined;
     }
-    for (const key of ['orderQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'remainingQty'] as const) {
+    for (const key of ['orderQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'offsetQty', 'issuedQty', 'remainingQty'] as const) {
       row[key] = parts.some((p) => p[key] == null) ? undefined : parts.reduce((acc, p) => acc.plus(p[key]!), new Quantity(0)).toFixed();
     }
     return row;

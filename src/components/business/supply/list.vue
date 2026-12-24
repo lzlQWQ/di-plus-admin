@@ -1,0 +1,564 @@
+<template>
+  <section class="supply-page">
+    <header class="filters">
+      <a-input
+        v-model:value="keyword"
+        allow-clear
+        :placeholder="stock ? '物料编码 / 名称 / 批次' : meta.write.includes('name') ? '编号 / 名称' : '搜索编号'"
+        @press-enter="search"
+      />
+      <a-select v-if="!stock && view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
+      <a-button type="primary" :loading="loading" @click="search">查询</a-button>
+      <a-button @click="reset">重置</a-button>
+    </header>
+    <main>
+      <div class="tools">
+        <a-button v-if="!stock && can('add') && transferable" type="primary" @click="start()"
+          ><template #icon><PlusOutlined /></template>新建</a-button
+        >
+        <a-button :disabled="!selected" @click="start(selected)">详情</a-button>
+        <a-button v-for="op in operations(selected)" :key="op" :disabled="busy" :danger="danger(op)" @click="transition(selected!, op)">{{
+          actions[op]
+        }}</a-button>
+        <span v-if="stock" class="stock-caption">按入库批次查看，点击物料查看流水</span>
+        <div class="grow" />
+        <a-button
+          v-if="kind === 'Inbound' && !inventory && can('inventory')"
+          :type="stock ? 'primary' : 'default'"
+          @click="
+            stock = !stock;
+            reset();
+          "
+          >{{ stock ? '返回入库单' : '库存台账' }}</a-button
+        >
+        <a-button title="刷新" @click="load"><ReloadOutlined /></a-button>
+      </div>
+      <RecordTable
+        row-key="id"
+        :columns="columns"
+        :data-source="rows"
+        :loading="loading"
+        :pagination="false"
+        size="small"
+        :scroll="{ x: 'max-content', y: 'max(230px, calc(100dvh - 350px))' }"
+        :custom-row="rowEvents"
+        :row-selection="{ type: 'radio', selectedRowKeys: selected ? [selected.id] : [], onChange: select }"
+      >
+        <template #bodyCell="{ column, record }">
+          <a-button v-if="column.key === columns[0]?.key" type="link" class="open" @click="start(record)">{{ display(record, column.key) }}</a-button>
+          <a-tag v-else-if="column.key === 'status'" :color="tint(record.status)">{{ display(record, column.key) }}</a-tag>
+          <template v-else>{{ display(record, column.key) }}</template>
+        </template>
+      </RecordTable>
+      <a-pagination
+        v-model:current="page"
+        v-model:page-size="size"
+        :total="total"
+        show-size-changer
+        :show-total="showTableTotal"
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        @change="load"
+      />
+    </main>
+    <RecordPanel
+      ref="panel"
+      :open="open"
+      :initial-dock-width="920"
+      :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (current?.number || (current ? '详情' : '新建'))"
+      :draft="draft"
+      :change-labels="names"
+      :busy="busy"
+      :tracking-ready="open"
+      :save-changes="editable ? save : undefined"
+      @close="close"
+    >
+      <section class="sheet">
+        <div class="heading">
+          <a-tag v-if="current?.status" :color="tint(current.status)">{{ states[current.status] }}</a-tag>
+          <span>{{ stock ? '实存按过账流水计算，可用量已扣除出库占用和预留。' : hint }}</span>
+        </div>
+        <a-form layout="vertical" class="fields">
+          <a-form-item
+            v-for="key in (stock ? stockKeys : meta.write).filter(view)"
+            :key="key"
+            :label="names[key]"
+            :required="meta.required.includes(key)"
+            :class="{ wide: wide(key) }"
+          >
+            <div v-if="!write(key)" class="value">{{ current ? display(current, key) : '—' }}</div>
+            <a-select
+              v-else-if="refKey(key)"
+              v-model:value="draft[key]"
+              show-search
+              allow-clear
+              :options="options[key]"
+              :loading="pending[key]"
+              :filter-option="false"
+              :placeholder="'选择' + names[key]"
+              :disabled="dependent(key) && !parent(key)"
+              @dropdown-visible-change="(v: boolean) => v && lookup(key)"
+              @search="(q: string) => lookup(key, q)"
+              @change="changed(key)"
+            />
+            <a-date-picker v-else-if="key.endsWith('Date')" v-model:value="draft[key]" value-format="YYYY-MM-DD" />
+            <a-textarea v-else-if="key === 'remark'" v-model:value="draft[key]" :maxlength="1000" :auto-size="{ minRows: 2, maxRows: 5 }" />
+            <a-input v-else v-model:value="draft[key]" :maxlength="200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
+          </a-form-item>
+        </a-form>
+        <a-descriptions v-if="!stock && summary.length && !dirty" size="small" bordered :column="2">
+          <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
+        </a-descriptions>
+        <a-tabs v-if="current && tabs.length" v-model:active-key="tab">
+          <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title">
+            <RecordTable
+              :columns="item.columns"
+              :data-source="item.rows"
+              :pagination="false"
+              :scroll="{ x: 'max-content' }"
+              size="small"
+              row-key="_key"
+            />
+          </a-tab-pane>
+        </a-tabs>
+      </section>
+      <template #footer="{ close: leave }">
+        <div class="tools">
+          <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!current && !dirty" @click="save">保存草稿</a-button>
+          <a-button v-for="op in operations(current)" :key="op" :danger="danger(op)" :disabled="dirty || busy" @click="transition(current!, op)">{{
+            actions[op]
+          }}</a-button>
+        </div>
+      </template>
+    </RecordPanel>
+  </section>
+</template>
+<script setup lang="ts">
+  import { computed, ref, watch, reactive, onBeforeUnmount } from 'vue';
+  import { Modal, message } from 'ant-design-vue';
+  import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue';
+  import dayjs from 'dayjs';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { displayDecimal } from '/@/lib/decimal';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { supplyApi, type SupplyRow, type SupplyOption } from '/@/api/business/supply/supply-api';
+  import { configs, states, actions, labels, nextActions } from '/@/api/business/supply/supply-meta';
+  const props = defineProps<{ kind: string; inventory?: boolean }>();
+  const kind = props.kind,
+    meta = configs[kind],
+    api = supplyApi(kind),
+    resource = 'supply' + kind,
+    user = useUserStore();
+  const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
+  if (kind === 'Bom') names.name = '版本名称';
+  if (kind === 'Substitute') {
+    names.materialId = '替代物料';
+    names.quantity = '替代系数';
+  }
+  if (kind === 'Rate') names.price = '工序单价';
+  const hints: Record<string, string> = {
+    Receipt: '按采购明细分批收货。保存即占用未收数量。',
+    Quality: '一批可分次质检。合格部分入库，不合格部分单独退货。',
+    Inbound: '选择质检合格批次和对应库位。审核后过账增加实存。',
+    Issue: '领用已抵扣的库存时，请同时选择抵扣单。超出用量请走补料。',
+    Hold: '只在确认使用现有库存时建单。草稿将预留库存并扣减待覆盖需求。',
+    Transit: '仅用于未分摊的采购行。保存后按订单需求预留，到货后凭抵扣单领料。',
+    Bom: '保存时读取款号当前用料，审核后锁定版本。',
+    Substitute: '替代系数表示每一单位原料需要的替代用量。',
+    Schedule: '按生产明细分日排产，同一生产线当日产能须一致。',
+    Payment: '仅登记内部付款台账，不会发起银行转账。',
+    Settlement: '按已过账入库或已验收外发分批结算。',
+  };
+  const hint =
+    hints[kind] || (meta.archive ? '审核后可供业务单据选用。' : meta.posting ? '审核后需过账生效，冲销时保留原始记录。' : '保存为草稿后可审核。');
+  const canReadWarehouse = computed(() =>
+    user.hasPermission('basic:warehouse:query') && ['name', 'code'].every((k) => user.canViewField('basicWarehouse', k))
+  );
+  const canReadLocation = computed(() =>
+    canReadWarehouse.value && user.hasPermission('basic:location:query') && ['name', 'code'].every((k) => user.canViewField('basicLocation', k))
+  );
+  function view(key: string) {
+    if (!user.canViewField(resource, key)) return false;
+    if (key === 'warehouseId') return canReadWarehouse.value;
+    if (key === 'binId') return canReadLocation.value;
+    return true;
+  }
+  const can = (op: string) => user.hasPermission('supply:' + kind.toLowerCase() + ':' + op);
+  const transferable = computed(() => !(meta.sources.length || ['Receipt', 'Transit', 'Schedule'].includes(kind)) || can('transfer'));
+  const page = ref(1),
+    size = ref<number>(PAGE_SIZE),
+    total = ref(0),
+    loading = ref(false),
+    busy = ref(false),
+    keyword = ref(''),
+    status = ref<string>(),
+    stock = ref(!!props.inventory);
+  const selected = ref<SupplyRow>(),
+    current = ref<SupplyRow>(),
+    rows = ref<SupplyRow[]>([]),
+    open = ref(false),
+    tab = ref(''),
+    panel = ref<InstanceType<typeof RecordPanel>>();
+  const draft = ref<Record<string, string>>({}),
+    initial = ref<Record<string, string>>({});
+  const dirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
+  const editable = computed(
+    () => !stock.value && transferable.value && (!current.value ? can('add') : current.value.status === 'DRAFT' && can('update'))
+  );
+  const write = (k: string) =>
+    editable.value && view(k) && user.canEditField(resource + (current.value ? '' : 'Create'), k) &&
+    (k !== 'binId' || user.canViewField('supplyQuality', 'warehouseId'));
+  const operations = (r?: SupplyRow) => (r && !stock.value ? nextActions(meta, r.status).filter(can) : []);
+  const statusKeys = meta.archive
+    ? ['DRAFT', 'APPROVED', 'DISABLED', 'VOID']
+    : Object.keys(states).filter((k) => k !== 'DISABLED' && (k !== 'POSTED' || meta.posting));
+  const statuses = computed(() => (stock.value ? ['POSTED'] : statusKeys).map((value) => ({ value, label: states[value] })));
+  const numeric = (k: string) => ['quantity', 'price', 'capacity', 'amount', 'rejected', 'available', 'balance', 'delta', 'lossRate'].includes(k);
+  const refKey = (k: string) => k.endsWith('Id') || k === 'demand';
+  const wide = (k: string) => ['purchaseId', 'productionId', 'remark', 'demand', 'defect', 'reason', 'sourceId'].includes(k);
+  const danger = (op: string) => ['reverse', 'void', 'disable'].includes(op);
+  const tint = (s: string) => (s === 'POSTED' ? 'green' : s === 'APPROVED' ? 'blue' : s === 'DRAFT' ? 'gold' : undefined);
+  function display(r: SupplyRow, k: string) {
+    if (k === 'status') return states[r.status] || '—';
+    if (refKey(k)) return String(r[k + 'Label'] || '—');
+    if (k.endsWith('Time')) return String(r[k] ?? '—').replace('T', ' ');
+    if (k === 'quantity' && kind === 'Substitute' && !r.materialId) return '—';
+    return String(r[k] ?? '—');
+  }
+  const summary = computed(() =>
+    meta.read.filter((k) => current.value?.[k] != null && view(k) && !meta.write.includes(k) && !['number', 'status', 'revision'].includes(k))
+  );
+  const stockKeys = ['materialId', 'balance', 'available', 'unit', 'warehouseId', 'binId', 'batch', 'spec', 'color'];
+  const columns = computed(() =>
+    (stock.value
+      ? stockKeys
+      : [...new Set(['number', 'name', 'status', ...['quantity', 'amount', 'balance', 'available', 'batch'], ...meta.write, ...meta.read])]
+    )
+      .filter((k) => meta.read.includes(k) && view(k) && k !== 'revision')
+      .map((k) => ({
+        title: names[k],
+        key: k,
+        dataIndex: k,
+        width: refKey(k) || k === 'number' ? 218 : k.endsWith('Time') ? 187 : numeric(k) ? 124 : 135,
+        ellipsis: true,
+        headerQuery: false,
+      }))
+  );
+  const tabs = computed(() => {
+    const r = current.value;
+    if (!r) return [];
+    return [
+      {
+        key: 'revision',
+        title: '版本用料',
+        rows: r.revision,
+        keys: ['materialCode', 'materialName', 'specName', 'colorNumber', 'quantity', 'unitName', 'lossRate', 'styleColor', 'styleSize', 'usageName'],
+      },
+      { key: 'movements', title: '库存流水', rows: r.movements, keys: ['time', 'action', 'delta'] },
+      { key: 'history', title: '处理记录', rows: r.history, keys: ['time', 'action'] },
+    ]
+      .filter((t) => t.rows)
+      .map((t) => ({
+        ...t,
+        columns: t.keys
+          .filter((k) => t.rows?.some((row) => k in row) || t.key !== 'revision')
+          .map((k) => ({ key: k, title: names[k], dataIndex: k, width: k === 'time' ? 190 : 135 })),
+        rows: t.rows?.map((row, i) =>
+          Object.fromEntries([
+            ['_key', String(i)],
+            ...Object.entries(row).map(([k, v]) => [
+              k,
+              k === 'action'
+                ? ({ ...actions, add: '新建', update: '修改' } as Record<string, string>)[v] || v
+                : numeric(k) && v
+                ? displayDecimal(v)
+                : v || '—',
+            ]),
+          ])
+        ),
+      }));
+  });
+  let generation = 0,
+    reading = 0,
+    openingSession = captureSession();
+  const options = reactive<Record<string, SupplyOption[]>>({}),
+    pending = reactive<Record<string, boolean>>({}),
+    ticket: Record<string, number> = {};
+  const dependent = (k: string) => ['binId', 'lineId'].includes(k);
+  const parent = (k: string) => (k === 'binId' ? draft.value.sourceId : k === 'lineId' ? draft.value.factoryId : undefined);
+  function changed(k: string) {
+    for (const child of k === 'factoryId' ? ['lineId'] : k === 'sourceId' ? ['binId', 'reservationId'] : []) {
+      if (write(child)) {
+        delete draft.value[child];
+        options[child] = [];
+        ticket[child] = (ticket[child] || 0) + 1;
+        pending[child] = false;
+      }
+    }
+  }
+  async function lookup(k: string, q = '') {
+    if (!write(k)) return;
+    const session = captureSession(),
+      token = generation,
+      t = (ticket[k] = (ticket[k] || 0) + 1);
+    pending[k] = true;
+    try {
+      const { data } = await api.options(k, { keyword: q || undefined, parent: parent(k) });
+      if (t === ticket[k] && token === generation && isCurrentSession(session)) {
+        const value = draft.value[k];
+        const prev = options[k]?.find((x) => x.value === value);
+        options[k] = prev && !data.some((x) => x.value === value) ? [prev, ...data] : data;
+      }
+    } finally {
+      if (t === ticket[k]) pending[k] = false;
+    }
+  }
+  const select = (_: unknown, records: SupplyRow[]) => (selected.value = records[0]);
+  const rowEvents = (r: SupplyRow) => ({ onClick: () => (selected.value = r), onDblclick: () => start(r) });
+  function reset() {
+    status.value = stock.value ? 'POSTED' : undefined;
+    keyword.value = '';
+    search();
+  }
+  function search() {
+    page.value = 1;
+    load();
+  }
+  async function load() {
+    const session = captureSession(),
+      id = ++reading;
+    selected.value = undefined;
+    if (!can(stock.value ? 'inventory' : 'query') || !user.permissionsReady) {
+      rows.value = [];
+      total.value = 0;
+      return;
+    }
+    loading.value = true;
+    try {
+      const { data } = await (stock.value ? api.inventory : api.page)({
+        pageNum: page.value,
+        pageSize: size.value,
+        keyword: keyword.value.trim() || undefined,
+        status: stock.value ? 'POSTED' : status.value,
+      });
+      if (id === reading && isCurrentSession(session)) {
+        rows.value = data.list;
+        total.value = Number(data.total);
+      }
+    } finally {
+      if (id === reading) loading.value = false;
+    }
+  }
+  function close() {
+    generation++;
+    open.value = false;
+    current.value = undefined;
+    draft.value = {};
+    busy.value = false;
+  }
+  async function start(row?: SupplyRow) {
+    if (busy.value || open.value) return;
+    const session = (openingSession = captureSession()),
+      id = ++generation;
+    busy.value = true;
+    try {
+      const r = row
+        ? stock.value
+          ? (await api.inventory({ id: row.id, pageNum: 1, pageSize: size.value })).data.list[0]
+          : (await api.detail(row.id)).data
+        : undefined;
+      if (row && !r) {
+        message.warning('该批次已不可见，请刷新');
+        return;
+      }
+      if (id !== generation || !isCurrentSession(session)) return;
+      current.value = r;
+      const form: Record<string, string> = {};
+      for (const key of meta.write) {
+        if (!view(key)) continue;
+        if (r?.[key] != null) form[key] = String(r[key]);
+        options[key] = form[key] && refKey(key) ? [{ value: form[key], label: String(r?.[key + 'Label'] || '') }] : [];
+      }
+      if (!r) {
+        const missing = meta.required.filter((k) => !write(k));
+        if (missing.length) {
+          message.warning('缺少必填项权限，请联系管理员');
+          return;
+        }
+        form.bizDate = dayjs().format('YYYY-MM-DD');
+        if (write('rejected') && meta.write.includes('rejected')) form.rejected = '0';
+      }
+      draft.value = form;
+      initial.value = { ...form };
+      tab.value = tabs.value[0]?.key || '';
+      open.value = true;
+    } finally {
+      if (id === generation) busy.value = false;
+    }
+  }
+  async function save() {
+    if (!editable.value || busy.value || !isCurrentSession(openingSession)) return;
+    const values: Record<string, string | null> = {};
+    for (const key of meta.write) {
+      if (!write(key)) continue;
+      const value = draft.value[key]?.trim() || null;
+      if (meta.required.includes(key) && !value) {
+        message.warning('请填写' + names[key]);
+        return;
+      }
+      if (numeric(key) && value && !/^\d{1,14}(\.\d{1,10})?$/.test(value)) {
+        message.warning(names[key] + '最多支持14位整数、10位小数');
+        return;
+      }
+      if (value !== (initial.value[key] || null) || (!current.value && value)) values[key] = value;
+    }
+    const token = generation;
+    busy.value = true;
+    try {
+      await api.save({ id: current.value?.id, version: current.value?.version, values });
+      if (token !== generation || !isCurrentSession(openingSession)) return;
+      message.success('已保存草稿');
+      close();
+      search();
+    } finally {
+      if (token === generation) busy.value = false;
+    }
+  }
+  function transition(row: SupplyRow, op: string) {
+    const session = captureSession(),
+      id = generation;
+    Modal.confirm({
+      title: actions[op] + ' ' + (row.number || meta.title) + '？',
+      content: op === 'reverse' ? '冲销将反向登记已过账变动，有下游引用时须先撤销下游。' : hint,
+      okText: actions[op],
+      cancelText: '取消',
+      okType: danger(op) ? 'danger' : 'primary',
+      async onOk() {
+        if (id !== generation || busy.value || !isCurrentSession(session) || !operations(row).includes(op)) return;
+        busy.value = true;
+        try {
+          await api.transition(op, { id: row.id, version: row.version });
+          if (id !== generation || !isCurrentSession(session)) return;
+          message.success(actions[op] + '成功');
+          close();
+          await load();
+        } finally {
+          if (id === generation) busy.value = false;
+        }
+      },
+    });
+  }
+  watch(PAGE_SIZE_OPTIONS, () => {
+    size.value = PAGE_SIZE;
+    search();
+  });
+  watch(
+    () => [user.permissionsReady, can('inventory'), can('query'), ...meta.read.map(view)],
+    () => {
+      close();
+      load();
+    },
+    { immediate: true }
+  );
+  onBeforeUnmount(() => {
+    generation++;
+    reading++;
+  });
+</script>
+<style scoped lang="less">
+  .supply-page {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    height: 100%;
+    overflow: auto;
+  }
+  .filters,
+  .tools,
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .filters,
+  main {
+    background: var(--di-surface);
+    padding: 12px;
+  }
+  .filters .ant-input-affix-wrapper {
+    width: min(260px, 100%);
+  }
+  .filters .ant-select {
+    width: 140px;
+  }
+  main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+  }
+  .stock-caption {
+    color: var(--di-secondary);
+    font-size: 13px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .open {
+    padding: 0;
+    height: auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ant-pagination {
+    align-self: flex-end;
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .sheet {
+    container-type: inline-size;
+  }
+  .heading {
+    padding: 10px 12px;
+    background: var(--di-canvas);
+    border-radius: 6px;
+    color: var(--di-secondary);
+    margin-bottom: 16px;
+  }
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .fields .ant-form-item {
+    min-width: 0;
+    margin-bottom: 0;
+  }
+  .fields .ant-picker {
+    width: 100%;
+  }
+  .wide {
+    grid-column: 1/-1;
+  }
+  .value {
+    overflow-wrap: anywhere;
+    line-height: 24px;
+  }
+  .ant-descriptions,
+  .ant-tabs {
+    margin-top: 20px;
+  }
+  @container (max-width:540px) {
+    .fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

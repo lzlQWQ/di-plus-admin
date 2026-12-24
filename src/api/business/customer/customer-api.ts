@@ -75,11 +75,11 @@ export const customerApi = {
   exportExcel: (params: CustomerArchiveQueryDTO): Promise<void> =>
     getDownload('/admin/customer/exports', params) as Promise<void>,
 
-  /** 13. 下载客户档案 24 列普通导入模板 */
+  /** 13. 下载客户档案 26 列普通导入模板 */
   downloadImportTemplate: (): Promise<void> =>
     getDownload('/admin/customer/import-template') as Promise<void>,
 
-  /** 14. 上传 24 列普通导入 Excel 并整批校验落库 */
+  /** 14. 上传 26 列普通导入 Excel 并整批校验落库 */
   importExcel: (file: File): Promise<ResponseModel<ExcelImportResultVO<CustomerImportDTO>>> => {
     const formData = new FormData();
     formData.append('file', file);
@@ -88,7 +88,7 @@ export const customerApi = {
     >;
   },
 
-  /** 15. 提交修正后的全部 24 列普通导入行并重新整批校验落库 */
+  /** 15. 提交修正后的全部 26 列普通导入行并重新整批校验落库 */
   importRows: (rows: ExcelImportRowDTO<CustomerImportDTO>[]): Promise<ResponseModel<ExcelImportResultVO<CustomerImportDTO>>> =>
     postRequest('/admin/customer/imports', { rows }) as unknown as Promise<ResponseModel<ExcelImportResultVO<CustomerImportDTO>>>,
 
@@ -122,7 +122,7 @@ export const customerApi = {
     getRequest(`/admin/customer/${toId(id)}/logs`, params) as unknown as Promise<ResponseModel<PageResultModel<CustomerLogVO>>>,
 };
 
-/** 公共 ExcelImport 适配：客户档案 24 列普通导入 */
+/** 公共 ExcelImport 适配：客户档案 26 列普通导入 */
 export const customerImportApi: ExcelImportApi<CustomerImportDTO> = {
   downloadTemplate: () => customerApi.downloadImportTemplate(),
   importExcel: async (file: File) => (await customerApi.importExcel(file)).data,

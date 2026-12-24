@@ -1,5 +1,5 @@
 <!--
-  * 客户档案列表主页面（查询筛选、启停、两级审核、默认排序上下移、24列普通导入导出、多语言导入导出及操作手册）
+  * 客户档案列表主页面（查询筛选、启停、两级审核、默认排序上下移、26列普通导入导出、多语言导入导出及操作手册）
   *
   * @author lzl
   * @since 2026-12-23
@@ -249,10 +249,10 @@
     <!-- 侧边「基本信息」单页签新建/详情面板 -->
     <CustomerForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
 
-    <!-- 24 列普通 Excel 导入弹窗 -->
+    <!-- 26 列普通 Excel 导入弹窗 -->
     <ExcelImport
       ref="standardImportRef"
-      title="导入客户档案（24 列普通模板）"
+      title="导入客户档案（26 列普通模板）"
       :columns="STANDARD_IMPORT_COLUMNS"
       :api="customerImportApi"
       @success="queryPage"
@@ -461,6 +461,10 @@
     {
       title: '默认币种', dataIndex: 'defaultCurrencyName', width: 160, ellipsis: true, permField: 'defaultCurrencyId',
       extraCheck: () => userStore.hasPermission('basic:currency:query') && canView('name', 'basicCurrency') && canView('code', 'basicCurrency'),
+    },
+    {
+      title: '凭证科目', dataIndex: 'voucherSubjectName', width: 160, ellipsis: true, permField: 'voucherSubjectId',
+      extraCheck: () => userStore.hasPermission('supply:subject:query') && canView('name', 'supplySubject') && canView('number', 'supplySubject'),
     },
     { title: '总公司', dataIndex: 'parentCompanyName', width: 170, ellipsis: true, permField: 'parentCompanyId' },
     {

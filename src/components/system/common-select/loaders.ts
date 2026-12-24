@@ -11,6 +11,7 @@ import { productCategoryApi } from '/@/api/business/product/category/category-ap
 import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
 import { productStandardApi } from '/@/api/business/product/standard/standard-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
+import { supplyApi } from '/@/api/business/supply/supply-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
 import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
@@ -55,6 +56,7 @@ export const COMMON_SELECT_LOADER_MAP = {
   basicCovenant: async () => (await basicCovenantApi.queryOptions()).data,
   productStandard: async () => (await productStandardApi.queryOptions()).data,
   productStyle: async () => (await productStyleApi.queryOptions()).data,
+  supplySubject: async () => (await supplyApi('Subject').references()).data,
   basicCurrency: async () => (await basicCurrencyApi.queryOptions()).data,
   basicCountry: async () => (await basicCountryApi.queryOptions()).data,
   basicDeliveryCategory: async () => (await basicDeliveryCategoryApi.queryOptions()).data,

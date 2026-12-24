@@ -127,6 +127,7 @@
               :disabled="!writable(field.key)"
               @update:value="set(field.key, $event)"
             />
+            <ArchiveText v-else-if="field.key === 'voucherSubjectName'" kind="subject" :context="draft" :value="text(field.key)" :disabled="!writable(field.key)" :maxlength="field.max || 128" placeholder="凭证科目" @update:value="set(field.key,$event)" />
             <a-input
               v-else
               :value="text(field.key)"
@@ -150,6 +151,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ArchiveText from '/@/components/business/archive-text.vue';
   import { decimalControlValue, decimalInput } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';

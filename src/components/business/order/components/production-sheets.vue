@@ -10,6 +10,12 @@
           :options="styles"
           placeholder="选择单内款号"
         />
+        <template v-if="canVersion">
+          <a-select v-model:value="versionId" placeholder="审核版本 / 替代方案" allow-clear show-search
+            option-filter-prop="label" style="width:min(260px,68vw)" :options="versions" :disabled="!styleId || busy"
+            @dropdown-visible-change="loadVersions" />
+          <a-button :loading="loading" :disabled="!styleId || !versionId || busy" @click="pullVersion">按版本带入</a-button>
+        </template>
         <a-button v-if="canPull" :disabled="!styleId || busy || !!sizeWarning" :loading="loading" @click="pull">从款号带入</a-button>
         <a-button v-if="group === 'milestones' && canAdd" :disabled="busy || !order.deliveryDate" @click="schedule">按交期排节点</a-button>
         <a-button type="primary" v-if="canAdd" :disabled="busy || (group !== 'milestones' && !styleId)" @click="add()">新增行</a-button>
@@ -132,6 +138,7 @@
     type Sheet,
     type SheetRow,
   } from './production-sheets';
+  import { supplyApi, type SupplyOption } from '/@/api/business/supply/supply-api';
   import { fetchOrderSheets, type Order } from '/@/api/business/order/order-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
@@ -355,6 +362,30 @@
         }
       },
     });
+  }
+  const approved = supplyApi('Bom');
+  const versions = ref<SupplyOption[]>([]), versionId = ref<string>();
+  const canVersion = computed(() => props.group==='productionBom' && canPull.value && user.hasPermission('supply:bom:query')
+    && user.hasPermission('supply:bom:transfer') && ['revision','name','styleId','number','status'].every(k=>user.canViewField('supplyBom',k)));
+  watch(styleId,()=>{versions.value=[];versionId.value=undefined});
+  async function loadVersions(show:boolean){
+    const item=styleId.value;
+    if(!show || !item || !canVersion.value)return;
+    const {data}=await approved.versions(item);
+    if(active && isCurrentSession(session) && item===styleId.value && canVersion.value)versions.value=data;
+  }
+  async function pullVersion(){
+    const item=styleId.value,choice=versionId.value;
+    if(!item||!choice||loading.value||props.busy||!canVersion.value)return;
+    const [id,substitute]=choice.split('/');
+    if(substitute && props.rows.some(r=>r.itemId===item))
+      return message.warning('该款已有用料，请先核对并移除原用料行，再按替代方案带入，避免重复计算。');
+    loading.value=true;
+    try{
+      const {data}=await approved.snapshot(id,item,substitute);
+      if(!active||!isCurrentSession(session)||item!==styleId.value||versionId.value!==choice||!canVersion.value)return;
+      propose(data.map(row=>({...row,accessoryFlag:row.accessoryFlag==='true',sourceVersion:row.sourceVersion?Number(row.sourceVersion):undefined})),item);
+    }finally{loading.value=false}
   }
   async function pull() {
     const item = styleId.value;

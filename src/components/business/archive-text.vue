@@ -20,8 +20,21 @@
       <a-radio-group v-if="sources.length > 1" v-model:value="source" :disabled="loading" button-style="solid" @change="id = undefined">
         <a-radio-button v-for="key in sources" :key="key" :value="key">{{ labels[key] }}</a-radio-button>
       </a-radio-group>
+      <a-tree-select
+        v-if="source === 'basicWarehouse' && sources.includes(source)"
+        v-model:value="id"
+        :tree-data="warehouseTree"
+        :tree-data-simple-mode="{ id: 'value', pId: 'parentId' }"
+        :loading="loading"
+        :disabled="loading"
+        style="width: 100%"
+        show-search
+        tree-default-expand-all
+        tree-node-filter-prop="title"
+        placeholder="搜索仓库名称"
+      />
       <CommonSelect
-        v-if="sources.includes(source)"
+        v-else-if="source !== 'basicWarehouse' && sources.includes(source)"
         :key="source"
         v-model:value="id"
         :type="source"
@@ -38,6 +51,8 @@
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { SearchOutlined } from '@ant-design/icons-vue';
+  import { warehouseApi } from '/@/api/business/basic/warehouse/warehouse-api';
+  import { supplyApi } from '/@/api/business/supply/supply-api';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { productStandardApi } from '/@/api/business/product/standard/standard-api';
@@ -49,12 +64,20 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ kind: 'part' | 'operation' | 'standard'; context: object; disabled?: boolean; maxlength: number; placeholder: string }>();
+  const props = defineProps<{ kind: 'warehouse' | 'subject' | 'part' | 'operation' | 'standard'; context: object; disabled?: boolean; maxlength: number; placeholder: string }>();
   const value = defineModel<string | null>('value');
-  const labels = { processPart: '部位档案', processOperation: '工序档案', processOutsource: '外发工序', productStandard: '执行标准' };
+  const labels = { basicWarehouse: '仓库档案', supplySubject: '凭证科目', processPart: '部位档案', processOperation: '工序档案', processOutsource: '外发工序', productStandard: '执行标准' };
   type Source = keyof typeof labels;
   const user = useUserStore();
   const sources = computed<Source[]>(() => {
+    if (props.kind === 'warehouse') {
+      return user.hasPermission('basic:warehouse:query') && ['name', 'enabled'].every((field) => user.canViewField('basicWarehouse', field))
+        ? ['basicWarehouse'] : [];
+    }
+    if (props.kind === 'subject') {
+      return user.hasPermission('supply:subject:query') && ['name', 'number', 'status'].every((field) => user.canViewField('supplySubject', field))
+        ? ['supplySubject'] : [];
+    }
     if (props.kind === 'standard') {
       return user.hasPermission('product:standard:query') && ['name', 'standard'].every((k) => user.canViewField('productStandard', k))
         ? ['productStandard'] : [];
@@ -72,13 +95,33 @@
   const source = ref<Source>('processPart');
   let generation = 0;
   watch([() => props.context, () => props.disabled, () => sources.value.join(',')], () => (visible.value = false));
-  function open() {
+  const warehouseTree = ref<{ value: Id; parentId?: Id | null; title: string; disabled: boolean }[]>([]);
+  async function open() {
     if (!sources.value.length || props.disabled) return;
     generation++;
     loading.value = false;
     id.value = undefined;
     source.value = sources.value[0];
     visible.value = true;
+    if (source.value !== 'basicWarehouse') return;
+    const token = generation;
+    const session = captureSession();
+    warehouseTree.value = [];
+    loading.value = true;
+    try {
+      const { data } = await warehouseApi.queryTree({});
+      if (token !== generation || !isCurrentSession(session) || !visible.value || !sources.value.includes('basicWarehouse')) return;
+      warehouseTree.value = data.map((row) => ({
+        value: row.id,
+        parentId: row.parentId,
+        title: row.name || '—',
+        disabled: row.root !== false || !row.enabled || !row.name,
+      }));
+    } catch (error) {
+      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (token === generation) loading.value = false;
+    }
   }
 
   async function apply() {
@@ -87,6 +130,19 @@
     const session = captureSession();
     loading.value = true;
     try {
+      if (key === 'basicWarehouse' || key === 'supplySubject') {
+        const result = key === 'basicWarehouse'
+          ? (await warehouseApi.queryDetail(selection)).data
+          : (await supplyApi('Subject').detail(selection)).data;
+        if (token !== generation || !isCurrentSession(session) || !visible.value || target !== props.context ||
+            props.disabled || !sources.value.includes(key) || id.value !== selection || previous !== value.value) return;
+        const active = 'status' in result ? result.status === 'APPROVED' : result.enabled === true && !result.root;
+        if (!active || result.id !== selection || typeof result.name !== 'string' || !result.name.trim() || result.name.length > props.maxlength)
+          return message.warning('档案已失效或名称超过可填长度');
+        value.value = result.name;
+        visible.value = false;
+        return;
+      }
       const result = key === 'productStandard'
         ? (await productStandardApi.queryReference(selection)).data
         : (await ({ processPart: processPartApi, processOperation: processOperationApi, processOutsource: processOutsourceApi })[key].queryDetail(selection)).data;
