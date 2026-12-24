@@ -1,0 +1,112 @@
+<template>
+  <a-space-compact class="archive-text" block>
+    <a-input v-model:value="value" :disabled="disabled" :placeholder="placeholder" :aria-label="placeholder" :maxlength="maxlength" allow-clear />
+    <a-button v-if="sources.length && !disabled" :aria-label="'选择' + placeholder" :title="'选择' + placeholder" @click="open">
+      <SearchOutlined />
+    </a-button>
+  </a-space-compact>
+  <a-modal
+    v-if="visible"
+    :open="visible"
+    :title="'选择' + placeholder"
+    :width="440"
+    :confirm-loading="loading"
+    :ok-button-props="{ disabled: !id || disabled }"
+    :ok-text="value ? '确认替换' : '带入'"
+    @cancel="visible = false"
+    @ok="apply"
+  >
+    <a-space direction="vertical" size="middle" style="width: 100%">
+      <a-radio-group v-if="sources.length > 1" v-model:value="source" :disabled="loading" button-style="solid" @change="id = undefined">
+        <a-radio-button v-for="key in sources" :key="key" :value="key">{{ labels[key] }}</a-radio-button>
+      </a-radio-group>
+      <CommonSelect
+        v-if="sources.includes(source)"
+        :key="source"
+        v-model:value="id"
+        :type="source"
+        :disabled="loading"
+        :params="enabledOnly"
+        :placeholder="'搜索' + labels[source]"
+      />
+      <a-typography-text v-if="value" type="secondary">将替换当前内容「{{ value }}」</a-typography-text>
+    </a-space>
+  </a-modal>
+</template>
+
+<script setup lang="ts">
+  import { computed, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { SearchOutlined } from '@ant-design/icons-vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { productStandardApi } from '/@/api/business/product/standard/standard-api';
+  import { processOutsourceApi } from '/@/api/business/process/outsource/outsource-api';
+  import { processOperationApi } from '/@/api/business/process/operation/operation-api';
+  import { processPartApi } from '/@/api/business/process/part/part-api';
+  import { PROCESS_ENABLE_STATUS_ENUM } from '/@/constants/business/process/process-const';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import type { Id } from '/@/types/id';
+
+  const props = defineProps<{ kind: 'part' | 'operation' | 'standard'; context: object; disabled?: boolean; maxlength: number; placeholder: string }>();
+  const value = defineModel<string | null>('value');
+  const labels = { processPart: '部位档案', processOperation: '工序档案', processOutsource: '外发工序', productStandard: '执行标准' };
+  type Source = keyof typeof labels;
+  const user = useUserStore();
+  const sources = computed<Source[]>(() => {
+    if (props.kind === 'standard') {
+      return user.hasPermission('product:standard:query') && ['name', 'standard'].every((k) => user.canViewField('productStandard', k))
+        ? ['productStandard'] : [];
+    }
+    const candidates = props.kind === 'operation' ? (['processOutsource', 'processOperation'] as const) : (['processPart'] as const);
+    return candidates.filter((key) =>
+      user.hasPermission('process:' + key.slice('process'.length).toLowerCase() + ':query') &&
+      ['name', 'status'].every((field) => user.canViewField(key, field))
+    );
+  });
+  const visible = ref(false);
+  const loading = ref(false);
+  const enabledOnly = { onlyEnabled: true };
+  const id = ref<Id>();
+  const source = ref<Source>('processPart');
+  let generation = 0;
+  watch([() => props.context, () => props.disabled, () => sources.value.join(',')], () => (visible.value = false));
+  function open() {
+    if (!sources.value.length || props.disabled) return;
+    generation++;
+    loading.value = false;
+    id.value = undefined;
+    source.value = sources.value[0];
+    visible.value = true;
+  }
+
+  async function apply() {
+    const key = source.value, selection = id.value, previous = value.value, token = generation, target = props.context;
+    if (!selection || !sources.value.includes(key) || loading.value || props.disabled) return;
+    const session = captureSession();
+    loading.value = true;
+    try {
+      const result = key === 'productStandard'
+        ? (await productStandardApi.queryReference(selection)).data
+        : (await ({ processPart: processPartApi, processOperation: processOperationApi, processOutsource: processOutsourceApi })[key].queryDetail(selection)).data;
+      if (token !== generation || !isCurrentSession(session) || !visible.value || target !== props.context ||
+          props.disabled || !sources.value.includes(key) || id.value !== selection || previous !== value.value) return;
+      if (!result || result.id !== selection || (key !== 'productStandard' && (!('status' in result) || result.status !== PROCESS_ENABLE_STATUS_ENUM.ENABLED.value))) {
+        return message.warning('来源已失效，请重新选择');
+      }
+      const text = key === 'productStandard' ? ('standard' in result ? result.standard : null) : result.name;
+      if (!text?.trim() || text.length > props.maxlength) return message.warning('内容为空或超过 ' + props.maxlength + ' 字，未带入');
+      value.value = text;
+      visible.value = false;
+    } catch (error) {
+      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (token === generation) loading.value = false;
+    }
+  }
+</script>
+<style scoped>
+  .archive-text { min-width: 0; }
+  .archive-text > :first-child { flex: 1; min-width: 0; }
+</style>

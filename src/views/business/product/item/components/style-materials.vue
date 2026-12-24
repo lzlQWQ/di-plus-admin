@@ -115,7 +115,7 @@
             :options="row.snapshot.specs.map((v) => ({ value: v.name, label: [v.code, v.name].filter(Boolean).join(' · ') }))"
         /></label>
         <label>损耗率（%）<DecimalNumber v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" style="width: 100%" /></label>
-        <label>使用部位<a-input :disabled="readonly" v-model:value="row.usageName" :maxlength="120" placeholder="例如领口" /></label>
+        <label>使用部位<ArchiveText kind="part" :context="row" :disabled="readonly" v-model:value="row.usageName" :maxlength="120" placeholder="使用部位" /></label>
         <label
           >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<DecimalNumber
             :precision="8"
@@ -147,6 +147,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ArchiveText from '/@/components/business/archive-text.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import type { MaterialSpec } from '/@/api/business/material/item/item-model';
   function describeSpec(spec: MaterialSpec) {

@@ -3,12 +3,15 @@
     <a-card v-if="group.fields.length" :title="group.title" size="small" :bordered="false">
       <a-row :gutter="16">
         <template v-for="key in group.fields" :key="key">
-          <a-col v-if="key === 'executionStandard' && canApplyStandard" :xs="24" :sm="12" :lg="8" :xxl="6">
-            <a-form-item label="从执行标准档案带入">
-              <a-space-compact block>
+          <a-col v-if="key === 'executionStandard' && (canApplyStandard || canCopyCategory)" :xs="24" :sm="12" :lg="8" :xxl="6">
+            <a-form-item label="执行标准来源">
+              <a-space-compact v-if="canApplyStandard" block>
                 <CommonSelect type="productStandard" v-model:value="standardId" :disabled="applyingStandard" placeholder="选择已启用的标准" />
                 <a-button :disabled="!standardId" :loading="applyingStandard" @click="applyStandard">带入</a-button>
               </a-space-compact>
+              <a-button v-if="canCopyCategory" type="link" size="small" :loading="copying" @click="copyReference('executionStandard')">
+                带入当前分类标准
+              </a-button>
             </a-form-item>
           </a-col>
           <a-col :xs="24" :sm="group.main ? 24 : 12" :lg="group.main ? 24 : wide.has(key) ? 12 : 8" :xxl="group.main ? 24 : wide.has(key) ? 12 : 6">
@@ -19,7 +22,7 @@
             >
               <template v-if="key === 'categoryId'">
                 <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
-                <span v-else>{{ draft.categoryId || '—' }}</span>
+                <span v-else>—</span>
               </template>
               <template v-else-if="key === 'styleId'">
                 <a-space-compact v-if="user.hasPermission('product:style:query')" block>
@@ -28,11 +31,11 @@
                     v-if="!readonly && !locked('productionMinutes') && user.canViewField('productStyle', 'workMinutes')"
                     :disabled="!draft.styleId"
                     :loading="copying"
-                    @click="copyMinutes"
+                    @click="copyReference('productionMinutes')"
                     >带入工时</a-button
                   >
                 </a-space-compact>
-                <span v-else>{{ draft.styleId || '—' }}</span>
+                <span v-else>—</span>
               </template>
               <template v-else-if="key === 'sizeGroupId'">
                 <CommonSelect
@@ -41,7 +44,7 @@
                   type="productSizeGroup"
                   :disabled="locked(key)"
                 />
-                <span v-else>{{ draft.sizeGroupId || '—' }}</span>
+                <span v-else>—</span>
               </template>
               <template v-else-if="key === 'setFlag' || key === 'splitBrandFlag'">
                 <BooleanSelect
@@ -161,14 +164,15 @@
 </template>
 <script setup lang="ts">
   import ArchiveColumns from '/@/components/business/archive-columns.vue';
-  import { decimalInput } from '/@/lib/decimal';
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import type { ProductOption, OptionInput } from '/@/api/business/product/item/item-model';
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import { productStandardApi } from '/@/api/business/product/standard/standard-api';
+  import { productCategoryApi } from '/@/api/business/product/category/category-api';
   import { productStyleApi } from '/@/api/business/product/style/style-api';
   import { fieldNames, type ItemFields, type Draft } from '/@/api/business/product/item/item-model';
   import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
@@ -349,10 +353,25 @@
       const includeSafe =
         !locked('safetyCategory') && user.canViewField('productItem', 'safetyCategory') && user.canViewField('productStandard', 'safe');
       if (includeSafe && data.safe && data.safe.length > 100) return message.warning('安全类别超过 100 个字符，请修改后再带入');
-      target.executionStandard = data.standard;
-      if (includeSafe && data.safe) target.safetyCategory = data.safe;
-      standardId.value = undefined;
-      message.success(includeSafe && data.safe ? '已带入执行标准和安全类别' : '已带入执行标准');
+      const apply = (replace: boolean) => {
+        if (!isCurrentSession(session) || target !== draft.value || id !== standardId.value || !canApplyStandard.value) return;
+        if (target.executionStandard !== executionStandard || target.safetyCategory !== safetyCategory) {
+          return message.info('内容已修改，请重新带入');
+        }
+        if (replace || !executionStandard) target.executionStandard = data.standard ?? undefined;
+        if (includeSafe && data.safe && (replace || !safetyCategory) && !locked('safetyCategory')) target.safetyCategory = data.safe;
+        standardId.value = undefined;
+        message.success('已带入所选标准资料');
+      };
+      const replace = (executionStandard && executionStandard !== data.standard) || (includeSafe && data.safe && safetyCategory && safetyCategory !== data.safe);
+      if (!replace) return apply(false);
+      Modal.confirm({
+        title: '标准资料与已填内容不同',
+        content: '确认替换已有内容？取消后保留原值。',
+        okText: '确认替换',
+        cancelText: '取消',
+        onOk: () => apply(true),
+      });
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {
@@ -360,24 +379,41 @@
     }
   }
   const copying = ref(false);
-  async function copyMinutes() {
+  const canCopyCategory = computed(() =>
+    !!draft.value.categoryId && !locked('executionStandard') && user.canViewField('productItem', 'categoryId') &&
+    user.canViewField('productItem', 'executionStandard') && user.hasPermission('product:category:query') &&
+    user.canViewField('productCategory', 'standard')
+  );
+  async function copyReference(field: 'executionStandard' | 'productionMinutes') {
+    const category = field === 'executionStandard';
     const target = draft.value;
-    const id = target.styleId;
-    if (
-      !id ||
-      copying.value ||
-      locked('productionMinutes') ||
-      !user.hasPermission('product:style:query') ||
-      !user.canViewField('productStyle', 'workMinutes')
-    )
-      return;
+    const source = category ? 'categoryId' : 'styleId';
+    const id = target[source];
+    const previous = target[field];
     const session = captureSession();
+    const active = () => isCurrentSession(session) && target === draft.value && id === target[source] &&
+      target[field] === previous && (category ? canCopyCategory.value :
+        !locked(field) && user.hasPermission('product:style:query') && user.canViewField('productStyle', 'workMinutes') &&
+        user.canViewField('productItem', source) && user.canViewField('productItem', field));
+    if (!id || copying.value || !active()) return;
     copying.value = true;
     try {
-      const { data } = await productStyleApi.queryDetail(id);
-      if (!isCurrentSession(session) || target !== draft.value || id !== target.styleId) return;
-      if (data.workMinutes == null) message.info('该风格未设置参考工时');
-      else target.productionMinutes = data.workMinutes;
+      const text = category ? (await productCategoryApi.queryDetail(id)).data.standard : (await productStyleApi.queryDetail(id)).data.workMinutes;
+      if (!active()) return;
+      if (text == null || text === '') return message.info(category ? '该分类未设置执行标准' : '该风格未设置参考工时');
+      if (category && text.length > 200) return message.warning('款号执行标准最多支持 200 个字符');
+      const apply = () => {
+        if (active()) target[field] = text;
+      };
+      if (!category && previous != null && displayDecimal(previous) === displayDecimal(text)) return;
+      if (!previous || previous === text) return apply();
+      Modal.confirm({
+        title: category ? '替换已有执行标准？' : '替换已有生产工时？',
+        content: category ? previous + ' → ' + text : displayDecimal(previous) + ' → ' + displayDecimal(text),
+        okText: '确认替换',
+        cancelText: '取消',
+        onOk: apply,
+      });
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {

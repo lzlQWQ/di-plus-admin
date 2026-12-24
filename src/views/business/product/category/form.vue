@@ -64,7 +64,7 @@
           </a-col>
           <a-col v-if="!color && view('standard')" :xs="24" :md="12" :xl="8">
             <a-form-item name="standard" label="执行标准" data-change-field="standard">
-              <a-input v-model:value="draft.standard" :disabled="!writable('standard') || saving" :maxlength="50" allow-clear />
+              <ArchiveText kind="standard" :context="draft" v-model:value="draft.standard" :disabled="!writable('standard') || saving" :maxlength="50" placeholder="执行标准" />
             </a-form-item>
           </a-col>
           <a-col v-if="!color && view('customized')" :xs="24" :md="12" :xl="8">
@@ -138,6 +138,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ArchiveText from '/@/components/business/archive-text.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
