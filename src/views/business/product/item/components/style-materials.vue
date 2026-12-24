@@ -1,5 +1,5 @@
 <template>
-  <a-space direction="vertical" style="width: 100%">
+  <div class="style-materials">
     <a-space wrap>
       <a-button v-if="canUse(false) && !readonly" type="primary" :disabled="pending || model.length >= 200" @click="choose(false)">引用面料</a-button>
       <a-button v-if="canUse(true) && !readonly" :disabled="pending || model.length >= 200" @click="choose(true)">引用辅料</a-button>
@@ -34,11 +34,18 @@
         <RecordTable :columns="previewColumns" :data-source="totals" row-key="key" size="small" :pagination="false" :scroll="{ x: 670, y: 380 }" />
       </template>
     </a-modal>
-    <a-empty v-if="!model.length" description="暂无用料" />
+    <div class="material-switcher" v-if="options.length">
+      <a-select aria-label="选择用料行" show-search option-filter-prop="label" :options="options" :value="currentIndex" @change="selectRow" />
+      <a-space>
+        <a-button :disabled="position <= 0" @click="selectRow(options[position - 1].value)">上一行</a-button>
+        <span>{{ position + 1 }} / {{ options.length }}</span>
+        <a-button :disabled="position + 1 >= options.length" @click="selectRow(options[position + 1].value)">下一行</a-button>
+      </a-space>
+    </div>
+    <a-empty v-else :description="kind === '全部' ? '尚未引用面辅料' : '没有匹配的' + kind" />
     <a-card
-      v-for="(row, index) in model"
+      v-for="{ row, index } in currentRows"
       :key="row.id || index"
-      v-show="kind === '全部' || (kind === '辅料') === !!row.snapshot?.accessory"
       size="small"
       :title="[row.snapshot?.code, row.snapshot?.name].filter(Boolean).join(' · ') || '面辅料 ' + (index + 1)"
     >
@@ -49,11 +56,11 @@
             >主面料</a-checkbox
           >
           <a-tag>来源版本 {{ row.sourceVersion }}</a-tag
-          ><a-button v-if="!readonly" danger size="small" @click="model = model.filter((_, i) => i !== index)">移除</a-button></a-space
+          ><a-button v-if="!readonly" danger size="small" @click="remove(index)">移除</a-button></a-space
         ></template
       >
       <a-descriptions size="small" :column="{ xs: 1, sm: 1, md: 2 }">
-        <a-descriptions-item v-if="row.snapshot?.specs?.length" label="规格" :span="2">
+        <a-descriptions-item v-if="row.snapshot?.specs?.length" label="规格">
           <a-space wrap
             ><a-tag v-for="s in row.snapshot.specs" :key="s.name" class="spec-label">{{ describeSpec(s) }}</a-tag></a-space
           >
@@ -107,9 +114,7 @@
             placeholder="未指定"
             :options="row.snapshot.specs.map((v) => ({ value: v.name, label: [v.code, v.name].filter(Boolean).join(' · ') }))"
         /></label>
-        <label
-          >损耗率（%）<DecimalNumber v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" style="width: 100%"
-        /></label>
+        <label>损耗率（%）<DecimalNumber v-model:value="row.lossRate" :disabled="readonly" :min="0" :precision="8" style="width: 100%" /></label>
         <label>使用部位<a-input :disabled="readonly" v-model:value="row.usageName" :maxlength="120" placeholder="例如领口" /></label>
         <label
           >用量（{{ row.snapshot?.processUnit || '工艺单位' }}）<DecimalNumber
@@ -125,7 +130,7 @@
         <span v-if="row.quantity">含损耗用量 {{ gross(row) }} {{ row.snapshot?.processUnit }}</span>
       </a-space>
     </a-card>
-  </a-space>
+  </div>
   <a-modal v-model:open="open" :title="accessory ? '选择辅料' : '选择面料'" :footer="null" :width="720" @cancel="close">
     <a-input-search v-model:value="keyword" placeholder="按编码或名称搜索" enter-button="查询" @search="search(1)" />
     <a-spin :spinning="pending"
@@ -146,7 +151,10 @@
   import type { MaterialSpec } from '/@/api/business/material/item/item-model';
   function describeSpec(spec: MaterialSpec) {
     return [
-      spec.defaultSpec ? '默认' : undefined, spec.code, spec.name, spec.remark,
+      spec.defaultSpec ? '默认' : undefined,
+      spec.code,
+      spec.name,
+      spec.remark,
       spec.specPrice != null ? '规格单价 ' + displayDecimal(spec.specPrice) : undefined,
       spec.specWeight != null ? '规格克重 ' + displayDecimal(spec.specWeight) : undefined,
       spec.specLength != null ? '长 ' + spec.specLength : undefined,
@@ -158,7 +166,9 @@
       spec.holeDiameter != null ? '孔径 ' + spec.holeDiameter : undefined,
       spec.webbingHole != null ? '织带孔 ' + spec.webbingHole : undefined,
       spec.specNameJa != null ? '规格日文名 ' + spec.specNameJa : undefined,
-    ].filter(Boolean).join(' · ');
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
   import { displayDecimal } from '/@/lib/decimal';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -183,12 +193,45 @@
   function duplicate(index: number) {
     const row = { ...model.value[index], id: undefined, primaryFlag: false };
     model.value.splice(index + 1, 0, row);
+    selectRow(index + 1);
   }
   const kind = ref('全部'),
     preview = ref(false),
     pickedColor = ref<string>(),
     pickedSize = ref<string>(),
     pieces = ref(1);
+  // 选择值始终指向原草稿行，筛选和翻行不改变整单的顺序或试算范围。
+  const selected = ref(0);
+  const options = computed(() =>
+    model.value.flatMap((row, index) => {
+      if (kind.value !== '全部' && (kind.value === '辅料') !== !!row.snapshot?.accessory) return [];
+      const parts = [row.snapshot?.code, row.snapshot?.name, row.specName, row.usageName].filter(Boolean);
+      return [{ value: index, label: index + 1 + ' · ' + (parts.join(' / ') || '面辅料') }];
+    })
+  );
+  const position = computed(() =>
+    Math.max(
+      0,
+      options.value.findIndex((option) => option.value === selected.value)
+    )
+  );
+  const currentIndex = computed(() => options.value[position.value]?.value);
+  const currentRows = computed(() => {
+    const index = currentIndex.value;
+    return index == null ? [] : [{ row: model.value[index], index }];
+  });
+  function selectRow(index: number) {
+    selected.value = index;
+  }
+  function remove(index: number) {
+    if (props.readonly) return;
+    const oldPosition = position.value;
+    // 通过后续的原始行号保持“下一行优先，末行回退”的行为。
+    const remaining = options.value.filter((o) => o.value !== index);
+    const next = remaining[Math.min(oldPosition, remaining.length - 1)]?.value ?? 0;
+    model.value = model.value.filter((_, i) => i !== index);
+    selectRow(next > index ? next - 1 : next);
+  }
   const ready = computed(
     () =>
       !!pieces.value &&
@@ -263,6 +306,7 @@
       const { data: r } = await api.value.queryDetail(item.id);
       if (key !== seq || props.readonly || !canPick.value || !isCurrentSession(session)) return;
       const purchaseUnit = label(MATERIAL_UNIT, r.purchaseUnitId);
+      const newIndex = model.value.length;
       model.value = [
         ...model.value,
         {
@@ -284,11 +328,15 @@
             purchaseUnit,
             purchasePrice: r.purchasePrice ?? undefined,
             processUnit: label(MATERIAL_UNIT, r.processUnitId),
-            units: purchaseUnit ? r.units?.map((u) => displayDecimal(u.purchaseQty) + purchaseUnit + ' = ' + displayDecimal(u.unitQty) + label(MATERIAL_UNIT, u.unitId)) : undefined,
+            units: purchaseUnit
+              ? r.units?.map((u) => displayDecimal(u.purchaseQty) + purchaseUnit + ' = ' + displayDecimal(u.unitQty) + label(MATERIAL_UNIT, u.unitId))
+              : undefined,
             seasons: r.seasons?.map((s) => label(MATERIAL_YEAR, s.yearId) + ' ' + label(MATERIAL_SEASON, s.seasonId)),
           },
         },
       ];
+      kind.value = '全部';
+      selectRow(newIndex);
       close();
     } catch (e) {
       errorReporter.captureError(e);
@@ -298,6 +346,22 @@
   }
 </script>
 <style scoped>
+  .style-materials {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .material-switcher {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .material-switcher > .ant-select {
+    flex: 1 1 320px;
+    min-width: 0;
+    max-width: 100%;
+  }
   .spec-label {
     max-width: 100%;
     white-space: normal;
