@@ -1,6 +1,6 @@
 <!--  * 帮助文档 列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-form class="query-form" v-privilege="'support:helpDoc:query'">
+  <a-form @submit="onSearch()" class="query-form" v-privilege="'support:helpDoc:query'">
     <a-row class="query-form-row">
       <a-form-item label="关键字" class="query-form-item">
         <a-input style="width: 300px" v-model:value="queryForm.keywords" placeholder="标题、作者" />
@@ -9,14 +9,14 @@
         <a-range-picker :presets="defaultTimeRanges" v-model:value="createDate" @change="createDateChange" style="width: 220px" />
       </a-form-item>
       <a-form-item class="query-form-item margin-left10">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="onReload">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

@@ -41,12 +41,7 @@
         <a-form class="query-form" :model="query" :disabled="busy" @finish="handleSearch">
           <a-row class="query-form-row">
             <a-form-item label="关键字" class="query-form-item">
-              <a-input
-                v-model:value.trim="query.keyword"
-                allow-clear
-                style="width: 220px"
-                placeholder="编码 / 名称 / 简称 / 外部编码"
-              />
+              <a-input v-model:value.trim="query.keyword" allow-clear style="width: 220px" placeholder="编码 / 名称 / 简称 / 外部编码" />
             </a-form-item>
 
             <a-form-item v-if="canView('handoverPoint')" label="交接点" class="query-form-item">
@@ -121,18 +116,10 @@
                 <template #icon><StopOutlined /></template>
                 停用
               </a-button>
-              <a-button
-                v-if="canExtension && canEdit('extendStr1')"
-                :disabled="busy || !list.selected.length"
-                @click="openExtensionModal"
-              >
+              <a-button v-if="canExtension && canEdit('extendStr1')" :disabled="busy || !list.selected.length" @click="openExtensionModal">
                 修改备用字段1
               </a-button>
-              <a-button
-                v-if="canMove && canEdit('typeIds')"
-                :disabled="busy || !list.selected.length"
-                @click="openMoveTypesModal"
-              >
+              <a-button v-if="canMove && canEdit('typeIds')" :disabled="busy || !list.selected.length" @click="openMoveTypesModal">
                 移动加工类型
               </a-button>
               <a-button
@@ -193,7 +180,13 @@
             :scroll="{ x: 'max-content' }"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'score', 'produceEfficiency', 'cpm'].includes(column.dataIndex)">
+              <template
+                v-if="
+                  ['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'exchangeRate', 'score', 'produceEfficiency', 'cpm'].includes(
+                    column.dataIndex
+                  )
+                "
+              >
                 {{ displayDecimal(record[column.dataIndex]) }}
               </template>
               <template v-else-if="column.dataIndex === 'typeNames'">
@@ -209,16 +202,10 @@
                 <span v-else>—</span>
               </template>
               <template v-else-if="column.dataIndex === 'status'">
-                <a-tag
-                  v-if="record.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value"
-                  :color="PARTNER_FACTORY_STATUS_ENUM.ENABLED.color"
-                >
+                <a-tag v-if="record.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value" :color="PARTNER_FACTORY_STATUS_ENUM.ENABLED.color">
                   {{ PARTNER_FACTORY_STATUS_ENUM.ENABLED.desc }}
                 </a-tag>
-                <a-tag
-                  v-else-if="record.status === PARTNER_FACTORY_STATUS_ENUM.DISABLED.value"
-                  :color="PARTNER_FACTORY_STATUS_ENUM.DISABLED.color"
-                >
+                <a-tag v-else-if="record.status === PARTNER_FACTORY_STATUS_ENUM.DISABLED.value" :color="PARTNER_FACTORY_STATUS_ENUM.DISABLED.color">
                   {{ PARTNER_FACTORY_STATUS_ENUM.DISABLED.desc }}
                 </a-tag>
                 <span v-else>—</span>
@@ -260,13 +247,7 @@
     </div>
 
     <!-- 详情与新建多页签面板 -->
-    <FactoryForm
-      ref="formRef"
-      :configuration="configuration"
-      :factory-types="factoryTypes"
-      :navigation="list.navigation"
-      @reload-list="queryPage"
-    />
+    <FactoryForm ref="formRef" :configuration="configuration" :factory-types="factoryTypes" :navigation="list.navigation" @reload-list="queryPage" />
 
     <!-- 20 列导入面板 -->
     <ArchiveImport ref="importRef" @success="queryPage" />
@@ -287,12 +268,7 @@
       />
       <a-form layout="vertical" :disabled="actionSubmitting">
         <a-form-item label="备用字段1">
-          <a-input
-            v-model:value="extensionValue"
-            :maxlength="255"
-            allow-clear
-            placeholder="请输入新的备用字段1（留空表示清空）"
-          />
+          <a-input v-model:value="extensionValue" :maxlength="255" allow-clear placeholder="请输入新的备用字段1（留空表示清空）" />
         </a-form-item>
       </a-form>
       <template #footer>
@@ -306,13 +282,7 @@
     </a-modal>
 
     <!-- 移动加工类型弹窗 -->
-    <a-modal
-      v-model:open="moveModalOpen"
-      title="移动加工类型"
-      :mask-closable="false"
-      :closable="!actionSubmitting"
-      @cancel="closeMoveModal"
-    >
+    <a-modal v-model:open="moveModalOpen" title="移动加工类型" :mask-closable="false" :closable="!actionSubmitting" @cancel="closeMoveModal">
       <a-alert
         type="warning"
         show-icon
@@ -335,9 +305,7 @@
         <div class="modal-left-footer">
           <a-space>
             <a-button :disabled="actionSubmitting" @click="closeMoveModal">取消</a-button>
-            <a-button type="primary" :loading="actionSubmitting" :disabled="!moveTargetTypeId" @click="confirmMoveTypes">
-              保存
-            </a-button>
+            <a-button type="primary" :loading="actionSubmitting" :disabled="!moveTargetTypeId" @click="confirmMoveTypes"> 保存 </a-button>
           </a-space>
         </div>
       </template>
@@ -387,11 +355,7 @@
   import ArchiveImport from './components/archive-import.vue';
   import FactoryForm from './form.vue';
   import { factoryApi } from '/@/api/business/partner/factory/factory-api';
-  import type {
-    PartnerConfigurationVO,
-    PartnerFactoryQueryDTO,
-    PartnerFactoryVO,
-  } from '/@/api/business/partner/factory/factory-model';
+  import type { PartnerConfigurationVO, PartnerFactoryQueryDTO, PartnerFactoryVO } from '/@/api/business/partner/factory/factory-model';
   import type { PartnerFactoryTypeVO } from '/@/api/business/partner/category/category-model';
   import { helpDocApi } from '/@/api/support/help-doc-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -444,6 +408,10 @@
     { title: '开户银行2', dataIndex: 'bankName2', width: 160, ellipsis: true, permField: 'bankName2' },
     { title: '银行账号2', dataIndex: 'bankAccount2', width: 170, permField: 'bankAccount2' },
     { title: '税号', dataIndex: 'taxNumber', width: 160, permField: 'taxNumber' },
+    { title: '币种', dataIndex: 'currencyName', width: 218, ellipsis: true, permField: 'currencyId' },
+    { title: '汇率', dataIndex: 'exchangeRate', width: 154, ellipsis: true, permField: 'exchangeRate' },
+    { title: '接单公司', dataIndex: 'orderCompanyNames', width: 218, ellipsis: true, permField: 'orderCompanyIds' },
+    { title: '付款公司', dataIndex: 'payCompanyName', width: 218, ellipsis: true, permField: 'payCompanyId' },
     { title: '付款方式', dataIndex: 'payTypeName', width: 120, permField: 'payTypeId' },
     { title: '发票类型', dataIndex: 'invoiceTypeName', width: 130, permField: 'invoiceTypeId' },
     { title: '税率(%)', dataIndex: 'taxRate', width: 100, permField: 'taxRate' },
@@ -584,13 +552,9 @@
   const canEdit = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
   const busy = computed(() => loading.value || actionSubmitting.value || exporting.value);
 
-  const handoverFilterOptions = computed(() =>
-    PARTNER_FACTORY_HANDOVER_POINT_OPTIONS.map((item) => ({ value: item.value, label: item.desc }))
-  );
+  const handoverFilterOptions = computed(() => PARTNER_FACTORY_HANDOVER_POINT_OPTIONS.map((item) => ({ value: item.value, label: item.desc })));
 
-  const factoryTypeSelectOptions = computed(() =>
-    factoryTypes.value.map((item) => ({ value: item.id, label: item.name || item.id }))
-  );
+  const factoryTypeSelectOptions = computed(() => factoryTypes.value.map((item) => ({ value: item.id, label: item.name || item.id })));
 
   // 先按当前账号字段查看权与跨模块查询权裁剪列目录，避免个人表头设置恢复无权列
   const allowedColumns = computed<FactoryColumnDef[]>(() =>
@@ -619,9 +583,7 @@
   /** 当前页实际可见（未在列设置隐藏且具查看权）的导出列键，按界面列序排列 */
   const visibleExportColumnKeys = computed(() => {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    return columns.value
-      .filter((col) => col.showFlag !== false && allowedSet.has(col.dataIndex))
-      .map((col) => String(col.dataIndex));
+    return columns.value.filter((col) => col.showFlag !== false && allowedSet.has(col.dataIndex)).map((col) => String(col.dataIndex));
   });
 
   const list = useRecordList<PartnerFactoryVO>(() => rows.value, {
@@ -635,13 +597,9 @@
     },
   });
 
-  const enableTargets = computed(() =>
-    list.selected.filter((row) => row.status === PARTNER_FACTORY_STATUS_ENUM.DISABLED.value)
-  );
+  const enableTargets = computed(() => list.selected.filter((row) => row.status === PARTNER_FACTORY_STATUS_ENUM.DISABLED.value));
 
-  const disableTargets = computed(() =>
-    list.selected.filter((row) => row.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value)
-  );
+  const disableTargets = computed(() => list.selected.filter((row) => row.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value));
 
   function handoverMeta(value?: number | null) {
     if (value === undefined || value === null) return null;
@@ -1093,7 +1051,8 @@
       align-items: stretch;
     }
 
-    .partner-factory-main, .partner-factory-sider {
+    .partner-factory-main,
+    .partner-factory-sider {
       width: 100%;
       min-width: 0;
     }

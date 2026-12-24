@@ -7,7 +7,7 @@
         <div class="content-header-title">{{ helpDocDetail.title }}</div>
         <div class="content-header-info">
           <span>阅读量：{{ helpDocDetail.pageViewCount }}</span> <span v-show="helpDocDetail.author">作者：{{ helpDocDetail.author }}</span>
-          <span>发布于：{{ helpDocDetail.createTime }}</span> <span>修改于：{{ helpDocDetail.updateTime }}</span>
+          <span>发布于：{{ helpDocDetail.createTime }}</span> <span v-if="helpDocDetail.updateTime">修改于：{{ helpDocDetail.updateTime }}</span>
           <span @click="print">【打印本页】</span>
         </div>
       </div>
@@ -18,12 +18,14 @@
     <div v-if="helpDocDetail.attachment && helpDocDetail.attachment.length > 0">附件：<FilePreview :fileList="helpDocDetail.attachment" /></div>
   </a-card>
   <a-card title="阅读记录" size="small" class="margin-top10" :bordered="false">
-    <HelpDocViewRecordList ref="helpDocViewRecordListRef" :helpDocId="route.query.id" />
+    <HelpDocViewRecordList ref="helpDocViewRecordListRef" :helpDocId="docId" />
   </a-card>
   <!-- 预览附件 -->
   <FilePreview ref="filePreviewRef" />
 </template>
 <script setup lang="ts">
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, ref } from 'vue';
   import { useRoute } from 'vue-router';
@@ -34,27 +36,48 @@
   import { errorReporter } from '/@/lib/error-reporter';
   const route = useRoute();
 
-const helpDocDetail = ref({});
-onMounted(() => {
-    if (route.query.id) {
-      queryHelpDocDetail();
+  const docId = typeof route.query.id === 'string' ? route.query.id : undefined;
+  const helpDocDetail = ref<{
+    title?: string;
+    author?: string;
+    contentHtml?: string;
+    pageViewCount?: number;
+    createTime?: string;
+    updateTime?: string;
+    attachment?: UploadPreviewFile[];
+  }>({});
+  const helpDocViewRecordListRef = ref<InstanceType<typeof HelpDocViewRecordList>>();
+  onMounted(async () => {
+    if (!docId || !useUserStore().hasPermission('support:helpDoc:query')) return;
+    try {
+      Loading.show();
+      const result = await helpDocApi.queryUserDetail(docId);
+      helpDocDetail.value = result.data ?? {};
+      helpDocViewRecordListRef.value?.onSearch();
+    } catch (err) {
+      errorReporter.captureError(err);
+    } finally {
+      Loading.hide();
     }
   });
-const helpDocViewRecordListRef = ref(); // 查询详情
-async function queryHelpDocDetail() {
-    if (!useUserStore().hasPermission('support:helpDoc:query')) return;
-  try {    Loading.show();
-const result = await helpDocApi.queryUserDetail(route.query.id);    helpDocDetail.value = result.data;    helpDocViewRecordListRef.value.onSearch();  } catch (err) {    errorReporter.captureError(err);  } finally {    Loading.hide();  }}// 预览附件
-const filePreviewRef = ref();
-// 打印
-function print() {
-  let bdhtml = window.document.body.innerHTML;  let sprnstr = '<!--startprint-->'; //必须在页面添加<!--startprint-->和<!--endprint-->而且需要打印的内容必须在它们之间
-  let eprnstr = '<!--endprint-->';  let prnhtml = bdhtml.substr(bdhtml.indexOf(sprnstr));  prnhtml = prnhtml.substring(0, prnhtml.indexOf(eprnstr));
-let newWin = window.open(''); //新打开一个空窗口
-  newWin.document.body.innerHTML = prnhtml;  newWin.document.close(); //在IE浏览器中使用必须添加这一句
-  newWin.focus(); //在IE浏览器中使用必须添加这一句
-  newWin.print(); //打印
-  newWin.close(); //关闭窗口
+  const filePreviewRef = ref();
+  // 打印
+  function print() {
+    let bdhtml = window.document.body.innerHTML;
+    let sprnstr = '<!--startprint-->'; //必须在页面添加<!--startprint-->和<!--endprint-->而且需要打印的内容必须在它们之间
+    let eprnstr = '<!--endprint-->';
+    let prnhtml = bdhtml.substr(bdhtml.indexOf(sprnstr));
+    prnhtml = prnhtml.substring(0, prnhtml.indexOf(eprnstr));
+    const newWin = window.open('');
+    if (!newWin) {
+      message.warning('浏览器阻止了打印窗口，请允许弹窗后重试');
+      return;
+    }
+    newWin.document.body.innerHTML = prnhtml;
+    newWin.document.close(); //在IE浏览器中使用必须添加这一句
+    newWin.focus(); //在IE浏览器中使用必须添加这一句
+    newWin.print(); //打印
+    newWin.close(); //关闭窗口
   }
 </script>
 <style lang="less" scoped>
@@ -82,6 +105,7 @@ let newWin = window.open(''); //新打开一个空窗口
   .content-header {
     .content-header-title {
       margin: 10px 0px;
+      overflow-wrap: anywhere;
       font-size: 20px;
       font-weight: bold;
       text-align: center;
@@ -91,14 +115,19 @@ let newWin = window.open(''); //新打开一个空窗口
       font-size: 14px;
       color: var(--di-subtle);
       text-align: center;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px 16px;
       span {
-        margin: 0 10px;
         cursor: pointer;
       }
     }
   } /*样式深入*/
   :deep(.content-html) {
-    margin-top: 30px;
+    overflow-x: auto;
+    overflow-wrap: anywhere;
+    margin-top: 24px;
     padding: 0 8px;
     line-height: 28px;
     font-size: 16px;
@@ -239,11 +268,11 @@ let newWin = window.open(''); //新打开一个空窗口
       padding: 0;
     }
     table tr:hover {
-      background-color: #dbe5f2;
+      background-color: var(--di-muted);
     }
     table tr th {
       font-weight: bold;
-      background-color: #90bfff;
+      background-color: var(--di-muted);
       border: 1px solid var(--di-secondary);
       margin: 0;
       padding: 6px 13px;

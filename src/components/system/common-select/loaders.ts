@@ -2,6 +2,9 @@ import { customerApi } from '/@/api/business/customer/customer-api';
 import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
+import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
+import { basicCountryApi } from '/@/api/business/basic/country/country-api';
+import { basicCompanyApi } from '/@/api/business/basic/company/company-api';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productColorApi } from '/@/api/business/product/color/color-api';
 import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
@@ -31,6 +34,9 @@ export const COMMON_SELECT_LOADER_MAP = {
   },
   productCategory: async () => (await productCategoryApi.queryOptions()).data,
   productStyle: async () => (await productStyleApi.queryOptions()).data,
+  basicCurrency: async () => (await basicCurrencyApi.queryOptions()).data,
+  basicCountry: async () => (await basicCountryApi.queryOptions()).data,
+  basicCompany: async () => (await basicCompanyApi.queryOptions()).data,
   productBrand: async () => (await productBrandApi.queryOptions()).data,
   productColor: async () => (await productColorApi.queryOptions()).data,
   productSizeGroup: async () => (await productSizeGroupApi.queryOptions()).data,

@@ -13,7 +13,7 @@
           <a-input-password class="form-item" v-model:value.trim="form.confirmPwd" type="password" placeholder="请输入确认密码" autocomplete="off" />
         </a-form-item>
       </a-form>
-      <a-button type="primary" style="margin: 20px 0 0 250px" @click="onSubmit">修改密码</a-button>
+      <a-button type="primary" class="save-password" @click="onSubmit">修改密码</a-button>
     </div>
   </div>
 </template>
@@ -114,10 +114,14 @@ async () => {
     }
 
     .password-form-area {
-      margin-top: 30px;
+      width: min(550px, 100%);
+      margin-top: 12px;
+      overflow-wrap: anywhere;
+
+      .save-password { margin-top: 16px; }
 
       .form-item {
-        width: 550px !important;
+        width: 100%;
       }
     }
   }

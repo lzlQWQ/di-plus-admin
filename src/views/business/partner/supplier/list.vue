@@ -24,21 +24,10 @@
         <a-form class="query-form" :disabled="busy" :model="query" @finish="handleSearch">
           <a-row class="query-form-row">
             <a-form-item label="关键字" class="query-form-item">
-              <a-input
-                v-model:value.trim="query.keyword"
-                allow-clear
-                style="width: 220px"
-                placeholder="编码 / 名称 / 简称 / 联系人 / 税号"
-              />
+              <a-input v-model:value.trim="query.keyword" allow-clear style="width: 220px" placeholder="编码 / 名称 / 简称 / 联系人 / 税号" />
             </a-form-item>
             <a-form-item v-if="userStore.canViewField(RESOURCE_CODE, 'supplierType')" label="供货类型" class="query-form-item">
-              <a-select
-                v-model:value="query.supplierType"
-                :options="supplierTypeOptions"
-                allow-clear
-                style="width: 120px"
-                placeholder="全部类型"
-              />
+              <a-select v-model:value="query.supplierType" :options="supplierTypeOptions" allow-clear style="width: 120px" placeholder="全部类型" />
             </a-form-item>
             <a-form-item v-if="userStore.canViewField(RESOURCE_CODE, 'supplierCategory')" label="供应商分类" class="query-form-item">
               <DictSelect
@@ -49,40 +38,16 @@
               />
             </a-form-item>
             <a-form-item v-if="userStore.canViewField(RESOURCE_CODE, 'status')" label="启停状态" class="query-form-item">
-              <a-select
-                v-model:value="query.status"
-                :options="statusOptions"
-                allow-clear
-                style="width: 110px"
-                placeholder="全部"
-              />
+              <a-select v-model:value="query.status" :options="statusOptions" allow-clear style="width: 110px" placeholder="全部" />
             </a-form-item>
             <a-form-item v-if="userStore.canViewField(RESOURCE_CODE, 'checkState')" label="审核状态" class="query-form-item">
-              <a-select
-                v-model:value="query.checkState"
-                :options="auditStateOptions"
-                allow-clear
-                style="width: 110px"
-                placeholder="全部"
-              />
+              <a-select v-model:value="query.checkState" :options="auditStateOptions" allow-clear style="width: 110px" placeholder="全部" />
             </a-form-item>
             <a-form-item v-if="userStore.canViewField(RESOURCE_CODE, 'financeState')" label="财务审核" class="query-form-item">
-              <a-select
-                v-model:value="query.financeState"
-                :options="auditStateOptions"
-                allow-clear
-                style="width: 110px"
-                placeholder="全部"
-              />
+              <a-select v-model:value="query.financeState" :options="auditStateOptions" allow-clear style="width: 110px" placeholder="全部" />
             </a-form-item>
             <a-form-item v-if="userStore.canViewField(RESOURCE_CODE, 'filesState')" label="附件审核" class="query-form-item">
-              <a-select
-                v-model:value="query.filesState"
-                :options="auditStateOptions"
-                allow-clear
-                style="width: 110px"
-                placeholder="全部"
-              />
+              <a-select v-model:value="query.filesState" :options="auditStateOptions" allow-clear style="width: 110px" placeholder="全部" />
             </a-form-item>
             <a-form-item class="query-form-item">
               <a-space>
@@ -110,24 +75,15 @@
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
-              <a-button
-                v-if="canOrderUp"
-                :disabled="locked || !canMoveCurrent('up')"
-                :title="orderBlockedTip"
-                @click="handleChangeOrder('up')"
-              >
+              <a-button v-if="canOrderUp" :disabled="locked || !canMoveCurrent('up')" :title="orderBlockedTip" @click="handleChangeOrder('up')">
                 <template #icon><ArrowUpOutlined /></template>
                 上移
               </a-button>
-              <a-button
-                v-if="canOrderDown"
-                :disabled="locked || !canMoveCurrent('down')"
-                :title="orderBlockedTip"
-                @click="handleChangeOrder('down')"
-              >
+              <a-button v-if="canOrderDown" :disabled="locked || !canMoveCurrent('down')" :title="orderBlockedTip" @click="handleChangeOrder('down')">
                 <template #icon><ArrowDownOutlined /></template>
                 下移
               </a-button>
+              <a-button v-if="canSyncRates" :disabled="locked || !actionCandidates.length" @click="previewRates">同步币种汇率</a-button>
               <a-button v-if="canEnable" :disabled="locked || !enableTargets.length" @click="handleChangeStatus(1)">
                 <template #icon><CheckOutlined /></template>
                 启用
@@ -162,12 +118,8 @@
                 <template #icon><ExportOutlined /></template>
                 导出
               </a-button>
-              <a-button v-if="canTranslationImport" :disabled="locked" @click="handleOpenImport('translation')">
-                多语言导入
-              </a-button>
-              <a-button v-if="canTranslationExport" :disabled="locked" @click="handleExportTranslations">
-                多语言导出
-              </a-button>
+              <a-button v-if="canTranslationImport" :disabled="locked" @click="handleOpenImport('translation')"> 多语言导入 </a-button>
+              <a-button v-if="canTranslationExport" :disabled="locked" @click="handleExportTranslations"> 多语言导出 </a-button>
               <a-button v-if="canManual" :disabled="locked" @click="openManualModal">
                 <template #icon><BookOutlined /></template>
                 操作手册
@@ -201,7 +153,13 @@
             :scroll="{ x: 'max-content' }"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'score', 'produceEfficiency', 'cpm'].includes(column.dataIndex)">
+              <template
+                v-if="
+                  ['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'exchangeRate', 'score', 'produceEfficiency', 'cpm'].includes(
+                    column.dataIndex
+                  )
+                "
+              >
                 {{ displayDecimal(record[column.dataIndex]) }}
               </template>
               <template v-else-if="column.dataIndex === 'supplierType'">
@@ -226,17 +184,29 @@
                 <span v-else>—</span>
               </template>
               <template v-else-if="column.dataIndex === 'checkState'">
-                <a-tag :color="record.checkState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color">
+                <a-tag
+                  :color="
+                    record.checkState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color
+                  "
+                >
                   {{ record.checkState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
                 </a-tag>
               </template>
               <template v-else-if="column.dataIndex === 'financeState'">
-                <a-tag :color="record.financeState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color">
+                <a-tag
+                  :color="
+                    record.financeState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color
+                  "
+                >
                   {{ record.financeState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
                 </a-tag>
               </template>
               <template v-else-if="column.dataIndex === 'filesState'">
-                <a-tag :color="record.filesState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color">
+                <a-tag
+                  :color="
+                    record.filesState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color
+                  "
+                >
                   {{ record.filesState === 1 ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
                 </a-tag>
               </template>
@@ -267,13 +237,25 @@
       </div>
     </div>
 
-    <SupplierForm
-      ref="formRef"
-      :configuration="configuration"
-      :categories="categories"
-      :navigation="list.navigation"
-      @reload-list="requestRefresh"
-    />
+    <a-modal v-model:open="ratesOpen" title="同步币种汇率" :width="760" :mask-closable="!syncing" :closable="!syncing">
+      <a-alert type="info" show-icon message="仅更新勾选供应商的汇率。历史名称须唯一匹配，已过期或重名的币种请在详情手动确认。" />
+      <div class="supplier-rate-preview">
+        <div v-for="item in rates" :key="item.row.id">
+          <a-checkbox v-model:checked="item.selected" :disabled="syncing || !!item.reason">{{
+            item.row.name || item.row.code || '供应商'
+          }}</a-checkbox>
+          <span>{{ item.row.currencyName || '未登记币种' }}</span>
+          <span>{{ displayDecimal(item.row.exchangeRate) || '—' }} → {{ displayDecimal(item.money?.exchangeRate) || '—' }}</span>
+          <a-tag v-if="item.reason" :color="item.reason === '已更新' ? 'success' : 'default'">{{ item.reason }}</a-tag>
+        </div>
+      </div>
+      <template #footer>
+        <a-button :disabled="syncing" @click="ratesOpen = false">关闭</a-button>
+        <a-button type="primary" :disabled="!selectedRates.length" :loading="syncing" @click="syncRates">更新 {{ selectedRates.length }} 家</a-button>
+      </template>
+    </a-modal>
+
+    <SupplierForm ref="formRef" :configuration="configuration" :categories="categories" :navigation="list.navigation" @reload-list="requestRefresh" />
 
     <ArchiveImport ref="importRef" @success="requestRefresh" />
 
@@ -321,6 +303,8 @@
 </template>
 
 <script setup lang="ts">
+  import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
+  import type { BasicCurrencyVO } from '/@/api/business/basic/currency/currency-model';
   import { displayDecimal } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
@@ -495,6 +479,10 @@
     { title: '收款人', dataIndex: 'payee', width: 130 },
     { title: '开户银行', dataIndex: 'bankName1', width: 180, ellipsis: true },
     { title: '银行账号一', dataIndex: 'bankAccount1', width: 170 },
+    { title: '币种', dataIndex: 'currencyName', width: 218, ellipsis: true, fieldCode: 'currencyId' },
+    { title: '汇率', dataIndex: 'exchangeRate', width: 154, ellipsis: true, fieldCode: 'exchangeRate' },
+    { title: '接单公司', dataIndex: 'orderCompanyNames', width: 218, ellipsis: true, fieldCode: 'orderCompanyIds' },
+    { title: '国家地区', dataIndex: 'countryName', width: 218, ellipsis: true, fieldCode: 'countryId' },
     { title: '付款方式', dataIndex: 'payTypeName', fieldCode: 'payTypeId', width: 130 },
     { title: '发票类型', dataIndex: 'invoiceTypeName', fieldCode: 'invoiceTypeId', width: 130 },
     { title: '税率(%)', dataIndex: 'taxRate', width: 100 },
@@ -566,6 +554,78 @@
     return list.current ? [list.current] : [];
   });
 
+  const canSyncRates = computed(
+    () =>
+      userStore.hasPermission('partner:supplier:update') &&
+      userStore.hasPermission('basic:currency:query') &&
+      ['name', 'code', 'exchangeRate'].every((key) => userStore.canViewField('basicCurrency', key)) &&
+      userStore.canViewField(RESOURCE_CODE, 'currencyId') &&
+      userStore.canEditField(RESOURCE_CODE, 'exchangeRate')
+  );
+  const ratesOpen = ref(false),
+    syncing = ref(false);
+  const rates = ref<{ row: PartnerSupplierVO; money?: BasicCurrencyVO; selected: boolean; reason: string }[]>([]);
+  const selectedRates = computed(() => rates.value.filter((item) => item.selected && !item.reason));
+  async function previewRates() {
+    const targets = [...actionCandidates.value],
+      session = captureSession();
+    busy.value = true;
+    try {
+      const options = (await basicCurrencyApi.effectiveRates()).data;
+      if (!mounted || !isCurrentSession(session)) return;
+      rates.value = targets.map((row) => {
+        const matches = options.filter((c) => (row.currencyId ? c.id === row.currencyId : !!row.currencyName && c.name === row.currencyName));
+        const money = matches.length === 1 ? matches[0] : undefined;
+        let reason = '';
+        if (row.status === 0) reason = '供应商已停用';
+        else if (isExternalSupplier(row) || row.checkState === 1) reason = '外部或已审核';
+        else if (!money) reason = matches.length ? '名称重复' : '无有效匹配';
+        else if (!row.currencyId && !userStore.canEditField(RESOURCE_CODE, 'currencyId')) reason = '缺少币种修改权';
+        else if (row.currencyId && displayDecimal(row.exchangeRate) === displayDecimal(money.exchangeRate)) reason = '无需更新';
+        return { row, money, selected: !reason, reason };
+      });
+      ratesOpen.value = true;
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function syncRates() {
+    if (syncing.value || !canSyncRates.value) return;
+    syncing.value = true;
+    const session = captureSession();
+    try {
+      const options = (await basicCurrencyApi.effectiveRates()).data;
+      for (const item of [...selectedRates.value]) {
+        if (!mounted || !isCurrentSession(session)) return;
+        const { row, money } = item;
+        const latest = options.find((c) => c.id === money?.id);
+        if (
+          !latest ||
+          !money ||
+          latest.version !== money.version ||
+          (!row.currencyId && options.filter((c) => c.name === row.currencyName).length !== 1)
+        ) {
+          item.reason = '币种已变更，请刷新';
+          continue;
+        }
+        try {
+          await supplierApi.update({
+            ...toTargets([row])[0],
+            ...(!row.currencyId ? { currencyId: money.id } : {}),
+            exchangeRate: money.exchangeRate,
+          });
+          item.reason = '已更新';
+        } catch {
+          item.reason = '未更新，请检查权限或版本';
+        }
+        item.selected = false;
+      }
+      if (mounted && isCurrentSession(session)) await requestRefresh();
+    } finally {
+      syncing.value = false;
+    }
+  }
+
   const enableTargets = computed(() =>
     actionCandidates.value.filter((row) => !isExternalSupplier(row) && row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value)
   );
@@ -599,15 +659,11 @@
     )
   );
   const extensionTargets = computed(() =>
-    actionCandidates.value.filter(
-      (row) => !isExternalSupplier(row) && row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value
-    )
+    actionCandidates.value.filter((row) => !isExternalSupplier(row) && row.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value)
   );
 
   const isOrderBlockedByFilter = computed(() => query.supplierType !== undefined || Boolean(query.supplierCategory));
-  const orderBlockedTip = computed(() =>
-    isOrderBlockedByFilter.value ? '按供货类型或供应商分类筛选时不支持调整顺序' : ''
-  );
+  const orderBlockedTip = computed(() => (isOrderBlockedByFilter.value ? '按供货类型或供应商分类筛选时不支持调整顺序' : ''));
 
   function canMoveCurrent(direction: 'up' | 'down'): boolean {
     if (isOrderBlockedByFilter.value || !list.current) return false;
@@ -847,7 +903,7 @@
 
   function openExtensionModal() {
     if (!extensionTargets.value.length || locked.value) return;
-    extensionDraftValue.value = extensionTargets.value.length === 1 ? (extensionTargets.value[0].extendStr1 ?? '') : '';
+    extensionDraftValue.value = extensionTargets.value.length === 1 ? extensionTargets.value[0].extendStr1 ?? '' : '';
     extensionModalOpen.value = true;
   }
 
@@ -891,9 +947,7 @@
   async function handleExportCurrentPage() {
     if (!canExport.value || locked.value || !rows.value.length) return;
     const rowIds = rows.value.map((row) => row.id);
-    const columnKeys = columns.value
-      .map((col) => String(col.dataIndex))
-      .filter((key) => key !== 'id');
+    const columnKeys = columns.value.map((col) => String(col.dataIndex)).filter((key) => key !== 'id');
     if (!columnKeys.length) {
       message.warning('当前没有可导出的可见业务列');
       return;
@@ -1019,7 +1073,8 @@
       align-items: stretch;
     }
 
-    .supplier-main, .supplier-tree-card {
+    .supplier-main,
+    .supplier-tree-card {
       width: 100%;
       min-width: 0;
     }
@@ -1027,6 +1082,28 @@
     .supplier-tree-card {
       max-height: min(35vh, 280px);
       overflow: auto;
+    }
+  }
+</style>
+
+<style scoped>
+  .supplier-rate-preview {
+    margin-top: 12px;
+    max-height: 50vh;
+    overflow: auto;
+  }
+  .supplier-rate-preview > div {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: 1.2fr 1fr 1fr auto;
+    align-items: center;
+    padding: 12px 4px;
+    border-bottom: 1px solid #8883;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 680px) {
+    .supplier-rate-preview > div {
+      grid-template-columns: 1fr 1fr;
     }
   }
 </style>

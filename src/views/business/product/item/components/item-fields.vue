@@ -47,7 +47,7 @@
                 :true-label="key === 'setFlag' ? '套装' : '按品牌生成'"
                 :false-label="key === 'setFlag' ? '普通款' : '不分品牌'"
                 :placeholder="key === 'setFlag' ? '默认普通款' : '默认不分品牌'"
-                :width="165"
+                style="width: 100%"
                 :disabled="locked(key)"
               />
             </template>
@@ -175,7 +175,8 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ readonly: boolean }>();
+  import { itemGroups } from './item-sections';
+  const props = defineProps<{ readonly: boolean; section: string }>();
   const draft = defineModel<Draft>({ required: true });
   import { useDictStore } from '/@/store/modules/system/dict';
   import { MATERIAL_YEAR } from '/@/constants/support/dict-const';
@@ -188,49 +189,6 @@
   );
   const user = useUserStore();
   type Field = keyof ItemFields;
-  const groups: { title: string; fields: Field[] }[] = [
-    {
-      title: '款号资料',
-      fields: [
-        'code',
-        'name',
-        'categoryId',
-        'styleId',
-        'sizeGroupId',
-        'unitId',
-        'setFlag',
-        'splitBrandFlag',
-        'productYear',
-        'seasonId',
-        'seriesId',
-        'waveId',
-        'genderId',
-        'theme',
-        'sampleStageId',
-      ],
-    },
-    { title: '价格（元）', fields: ['tagPrice', 'outPrice', 'costPrice', 'processingPrice', 'developmentPrice', 'bulkPrice'] },
-    { title: '设计与译名', fields: ['designNo', 'designer', 'designDescription', 'nameEn', 'nameTw', 'nameVi', 'nameJa'] },
-    {
-      title: '生产与面料',
-      fields: [
-        'productionType',
-        'productionMinutes',
-        'technologistId',
-        'markerMakerId',
-        'patternMakerId',
-        'draftsmanId',
-        'fabricSeriesId',
-        'composition1',
-        'composition2',
-        'composition3',
-        'washing',
-        'executionStandard',
-        'safetyCategory',
-      ],
-    },
-    { title: '其他资料', fields: ['referenceUrl', 'description', 'remark'] },
-  ];
   function staffName(key: Field) {
     if (!user.canViewField('systemUser', 'realName')) return '—';
     const names = {
@@ -242,8 +200,8 @@
     return names[key as keyof typeof names] || '—';
   }
   const visibleGroups = computed(() =>
-    groups
-      .map((g, index) => ({ ...g, main: index === 0, fields: g.fields.filter((key) => user.canViewField('productItem', key)) }))
+    itemGroups.filter(group => group.section === props.section)
+      .map((g) => ({ ...g, main: g.section === 'base', fields: g.fields.filter((key) => user.canViewField('productItem', key)) }))
       .filter((g) => g.main || g.fields.length)
   );
   const wide = new Set<Field>([

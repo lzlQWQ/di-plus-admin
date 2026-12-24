@@ -1,0 +1,42 @@
+// 同属往来单位的主档使用相同层级与主题色，保留各自的字段顺序。
+.partner-form {
+  container: partner / inline-size;
+  background: var(--di-muted);
+  padding: 12px;
+  border-radius: 6px;
+  .form-section-card {
+    background: var(--record-panel-bg);
+    border-radius: 6px;
+    padding: 14px 16px 4px;
+    border: 1px solid var(--record-border);
+    overflow-wrap: anywhere;
+    + .form-section-card { margin-top: 12px; }
+  }
+  .form-section-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--record-border);
+  }
+  .field-readonly-tip {
+    margin: 4px 0 0;
+    color: var(--di-danger);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .contacts-header, .contacts-block__header, .contact-card-title {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  @container partner (max-width: 760px) {
+    .form-section-card > .ant-row > .ant-col {
+      max-width: 100%;
+      flex-basis: 100%;
+    }
+  }
+  @media (max-width: 540px) {
+    padding: 0;
+    .form-section-card { padding-inline: 12px; }
+  }
+}

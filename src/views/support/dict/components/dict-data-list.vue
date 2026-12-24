@@ -1,6 +1,6 @@
 <template>
   <div class="dict-data-list">
-    <a-form class="query-form" @finish="search">
+    <a-form class="query-form" @submit="search">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
           <a-input v-model:value="keywords" allow-clear placeholder="名称 / 值 / 备注" />

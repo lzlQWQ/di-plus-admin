@@ -1,17 +1,19 @@
 <template>
   <section class="item-overview" aria-label="款号概览">
+    <Teleport :to="photoHost || 'body'" :disabled="!photoHost">
     <div v-if="view('images')" class="photos" data-change-field="images">
       <ProductPhoto
         v-for="(slot, index) in slots"
         :key="slot.key"
         :label="slot.title"
-        :width="slot.row && index === 0 ? 124 : slots.length > 3 ? 76 : 94"
+        :width="photoHost ? 160 : slot.row && index === 0 ? 124 : slots.length > 3 ? 76 : 94"
         :file="slot.row?.file"
         :editable="editable"
         @pending="emit('pending', $event)"
         @change="changePhoto(slot.type, slot.row, $event)"
       />
     </div>
+    </Teleport>
     <div v-if="existing" class="identity">
       <div class="name-line">
         <strong v-if="view('name')" class="name" data-change-field="name">{{ draft.name || '未填写款名' }}</strong>
@@ -64,7 +66,7 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { ITEM_IMAGES } from '/@/constants/business/product/item/item-const';
 
-  const props = defineProps<{ readonly: boolean; existing: boolean }>();
+  const props = defineProps<{ readonly: boolean; existing: boolean; photoHost?: HTMLElement }>();
   const emit = defineEmits<{ pending: [busy: boolean] }>();
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();

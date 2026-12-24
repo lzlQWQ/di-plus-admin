@@ -1,5 +1,5 @@
 <template>
-  <a-form v-privilege="'support:errorLog:query'" class="query-form">
+  <a-form @submit="search()" v-privilege="'support:errorLog:query'" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="发生时间" class="query-form-item">
         <a-range-picker v-model:value="dateRange" :presets="defaultTimeRanges" @change="changeDate" />
@@ -15,14 +15,14 @@
         ><a-input v-model:value="queryForm.keywords" placeholder="模块/操作/地址/消息"
       /></a-form-item>
       <a-form-item class="query-form-item">
-        <a-button-group>
-          <a-button type="primary" @click="search">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon><SearchOutlined /></template>查询
           </a-button>
           <a-button @click="reset">
             <template #icon><ReloadOutlined /></template>重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

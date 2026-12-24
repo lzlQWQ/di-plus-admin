@@ -61,6 +61,10 @@
     { field: 'invoiceType', title: '发票类型', width: 150 },
     { field: 'extendStr1', title: '备用字段1', width: 160 },
     { field: 'deliveryType', title: '交货方式', width: 140 },
+    { field: 'exchangeRate', title: '汇率',width:170 },
+    { field: 'orderCompanies', title: '接单公司',width:170 },
+    { field: 'currency', title: '币种',width:170 },
+    { field: 'country', title: '国家地区',width:170 },
   ];
 
   /** 严格对齐后端 PartnerTranslationImporter 的 6 列顺序 */

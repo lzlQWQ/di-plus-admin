@@ -29,14 +29,27 @@
 </script>
 <style scoped lang="less">
   .roles {
-    display: grid;
-    grid-template-columns: minmax(270px, 28%) minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    container: role-workspace / inline-size;
     gap: 12px;
-    align-items: start;
-  }
-  @media (max-width: 800px) {
-    .roles {
-      grid-template-columns: minmax(0, 1fr);
+    :deep(.role-list) {
+      flex: 1 0 min(100%, max(270px, 28%));
+    }
+    :deep(.role-setting) {
+      flex: 100 0 min(100%, 560px);
+      min-width: 0;
+    }
+    @container role-workspace (max-width: 841px) {
+      // 表格默认按整页剩余高度撑开，堆叠后须给权限设置留出首屏空间。
+      :deep(.role-list .record-table) {
+        min-height: 0 !important;
+      }
+      :deep(.role-list .ant-table-body) {
+        height: auto !important;
+        max-height: clamp(124px, 24dvh, 260px) !important;
+      }
     }
   }
 </style>

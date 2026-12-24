@@ -1,7 +1,7 @@
 <!--  * 系统更新日志  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <!---------- 查询表单form begin ----------->
-  <a-form class="query-form" v-privilege="'support:changeLog:query'">
+  <a-form @submit="onSearch()" class="query-form" v-privilege="'support:changeLog:query'">
     <a-row class="query-form-row">
       <a-form-item label="更新类型" class="query-form-item">
         <EnumSelect width="200px" v-model:value="queryForm.type" enumName="CHANGE_LOG_TYPE_ENUM" placeholder="更新类型" />
@@ -16,14 +16,14 @@
         <a-date-picker valueFormat="YYYY-MM-DD" v-model:value="queryForm.createTime" style="width: 150px" />
       </a-form-item>
       <a-form-item class="query-form-item">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="resetQuery" class="margin-left10">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

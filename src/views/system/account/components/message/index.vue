@@ -1,5 +1,5 @@
 <template>
-  <a-form v-privilege="'support:message:query'" class="query-form">
+  <a-form @submit="quickQuery()" v-privilege="'support:message:query'" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="关键字" class="query-form-item">
         <a-input style="width: 300px" v-model:value.trim="queryForm.searchWord" placeholder="标题/内容" />
@@ -10,9 +10,7 @@
       </a-form-item>
 
       <a-form-item label="消息时间" class="query-form-item">
-        <a-space direction="vertical" :size="12">
-          <a-range-picker v-model:value="searchDate" @change="dateChange" style="width: 220px" />
-        </a-space>
+        <a-range-picker v-model:value="searchDate" @change="dateChange" style="width: 220px" />
       </a-form-item>
 
       <a-form-item label="已读" class="query-form-item">
@@ -24,8 +22,8 @@
       </a-form-item>
 
       <a-form-item class="query-form-item margin-left10">
-        <a-button-group>
-          <a-button type="primary" @click="quickQuery">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon>
               <SearchOutlined />
             </template>
@@ -37,7 +35,7 @@
             </template>
             重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

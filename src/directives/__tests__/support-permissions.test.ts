@@ -22,7 +22,7 @@ const cases = [
   { label: '查看帮助目录', file: catalogFile, click: 'showHelpDocCatalog(', permission: 'support:helpDoc:query', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
   { label: '删除帮助目录', file: catalogFile, click: 'deleteHelpDocCatalog(', permission: 'support:helpDoc:delete', controller: 'helpdoc/controller/admin/AdminHelpDocController.java' },
   { label: '执行热加载', file: 'src/views/support/reload/list.vue', click: 'doReload(', permission: 'support:reload:update', controller: 'reload/controller/admin/AdminReloadController.java' },
-  { label: '查询与重置反馈', file: 'src/views/support/feedback/list.vue', tag: 'a-button-group', permission: 'support:feedback:query', controller: 'feedback/controller/admin/FeedbackController.java' },
+  { label: '查询与重置反馈', file: 'src/views/support/feedback/list.vue', tag: 'a-space', permission: 'support:feedback:query', controller: 'feedback/controller/admin/FeedbackController.java' },
 ];
 
 function elements(node: RootNode | TemplateChildNode): ElementNode[] {

@@ -1,5 +1,5 @@
 <template>
-  <a-card v-if="view('composition')" size="small" data-section="成分明细" title="成分明细">
+  <a-card v-if="view('composition')" size="small" v-show="tab === '成分明细'" data-section="成分明细" title="成分明细">
     <template #extra
       ><a-button v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
         >添加成分</a-button
@@ -35,7 +35,8 @@
         /></label>
         <label
           ><span>占比（%）</span
-          ><a-input-number :formatter="decimalInput"
+          ><a-input-number
+            :formatter="decimalInput"
             :value="row.ratio"
             :precision="2"
             :min="0.01"
@@ -64,7 +65,7 @@
       ><span class="empty">每层合计须为 100%，保存后更新成分摘要</span></a-space
     ></a-card
   >
-  <a-card v-if="view('attributes')" size="small" data-section="扩展属性" title="扩展属性">
+  <a-card v-if="view('attributes')" size="small" v-show="tab === '扩展属性'" data-section="扩展属性" title="扩展属性">
     <template #extra
       ><a-button v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
         >添加属性</a-button
@@ -98,7 +99,7 @@
       </a-space>
     </div>
   </a-card>
-  <a-card v-if="view('risks')" size="small" data-section="风险评估" title="风险评估">
+  <a-card v-if="view('risks')" size="small" v-show="tab === '风险评估'" data-section="风险评估" title="风险评估">
     <template #extra
       ><a-button v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
         >添加风险</a-button
@@ -156,7 +157,8 @@
   import type { MaterialElement, MaterialAttribute, MaterialRisk } from '/@/api/business/material/item/item-model';
   type Group = 'elements' | 'attributes' | 'risks';
   type Permission = 'composition' | 'attributes' | 'risks';
-  defineProps<{ view: (key: Permission) => boolean; writable: (key: Permission) => boolean; busy: boolean }>();
+  const emit = defineEmits<{ switch: [tab: string] }>();
+  const props = defineProps<{ tab: string; view: (key: Permission) => boolean; writable: (key: Permission) => boolean; busy: boolean }>();
   const elements = defineModel<MaterialElement[]>('elements');
   const attributes = defineModel<MaterialAttribute[]>('attributes');
   const risks = defineModel<MaterialRisk[]>('risks');
@@ -188,12 +190,22 @@
   }
   function validate() {
     let problem = '';
-    if (elements.value?.some((row) => !row.levelName?.trim() || !row.name?.trim() || !(Number(row.ratio) > 0)))
+    let target = '成分明细';
+    const editable = (key: Permission) => props.view(key) && props.writable(key);
+    if (editable('composition') && elements.value?.some((row) => !row.levelName?.trim() || !row.name?.trim() || !(Number(row.ratio) > 0)))
       problem = '请填写成分层次、名称和占比';
-    else if ([...totals.value.values()].some((sum) => sum !== 10000)) problem = '每层成分占比合计须为 100%';
-    else if (attributes.value?.some((row) => !row.name?.trim() || !row.valueText?.trim())) problem = '请填写属性名称和属性值';
-    else if (risks.value?.some((row) => !row.riskType?.trim() || !row.content?.trim())) problem = '请填写风险类型和风险内容';
-    if (problem) message.warning(problem);
+    else if (editable('composition') && [...totals.value.values()].some((sum) => sum !== 10000)) problem = '每层成分占比合计须为 100%';
+    else if (editable('attributes') && attributes.value?.some((row) => !row.name?.trim() || !row.valueText?.trim())) {
+      target = '扩展属性';
+      problem = '请填写属性名称和属性值';
+    } else if (editable('risks') && risks.value?.some((row) => !row.riskType?.trim() || !row.content?.trim())) {
+      target = '风险评估';
+      problem = '请填写风险类型和风险内容';
+    }
+    if (problem) {
+      emit('switch', target);
+      message.warning(problem);
+    }
     return !problem;
   }
   defineExpose({ validate });

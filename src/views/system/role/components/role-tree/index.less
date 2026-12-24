@@ -124,7 +124,7 @@
 .role-footer .ant-btn-link {
   padding: 0;
 }
-@media (max-width: 800px) {
+@container role-workspace (max-width: 841px) {
   .role-query .keyword {
     max-width: none;
     flex-basis: 100%;
@@ -147,9 +147,10 @@
 .role-scroll :deep(.ant-checkbox-wrapper-disabled span:last-child) {
   color: var(--di-secondary);
 }
-@media (max-width: 600px) {
+@container role-workspace (max-width: 600px) {
   .role-query :deep(.ant-radio-button-wrapper) {
-    padding-inline: 6px;
+    padding-inline: 5px;
+    white-space: nowrap;
   }
   .table-btn-block .table-operate-block .ant-btn {
     padding-inline: 8px;

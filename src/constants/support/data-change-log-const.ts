@@ -11,6 +11,9 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   PARTNER_FACTORY: { value: 4, desc: '加工厂档案' },
   PARTNER_SUPPLIER: { value: 5, desc: '供应商档案' },
   CUSTOMER_ARCHIVE: { value: 6, desc: '客户档案' },
+  BASIC_CURRENCY: { value: 301, desc: '币种档案' },
+  BASIC_COUNTRY: { value: 302, desc: '国家地区档案' },
+  BASIC_COMPANY: { value: 303, desc: '公司档案' },
   PRODUCT_ITEM: { value: 101, desc: '款号档案' },
   MATERIAL_ITEM: { value: 201, desc: '面辅料档案' },
 };

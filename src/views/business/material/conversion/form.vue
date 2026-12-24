@@ -7,7 +7,7 @@
     :change-labels="changeLabels"
     :tracking-ready="!loading"
     :save-changes="busy || readOnly || blocked ? undefined : save"
-    :title="loading || original.id ? title + '详情' : '新建' + title"
+    :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="busy"
@@ -146,14 +146,7 @@
             /></strong>
           </a-space> </a-card
       ></a-form>
-      <a-descriptions v-if="open && !loading && original.id" :column="1" bordered size="small">
-        <a-descriptions-item
-          v-for="field in details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))"
-          :key="field.key"
-          :label="field.title"
-          >{{ field.text }}</a-descriptions-item
-        >
-      </a-descriptions>
+      <ArchiveSummary v-if="open && !loading && original.id" :key="original.id" :fields="details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))" />
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -172,6 +165,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { fields } from '/@/constants/business/material/conversion/conversion-const';
@@ -201,7 +195,7 @@
     open,
     saving,
     loading,
-    title,
+    panelTitle,
     dirty,
     readOnly,
     details,

@@ -38,6 +38,8 @@
     disabled?: boolean;
     remoteSearch?: boolean;
     excludeValues?: Id[];
+    /** 历史币种不在当前有效期内时，仅回显接口授权的原始标签。 */
+    historicalLabel?: string | null;
   }
 
   interface CommonSelectOption extends Omit<SelectOption, 'value'> {
@@ -79,13 +81,22 @@
   const options = ref<CommonSelectOption[]>([]);
   const visibleOptions = computed(() => {
     const visible = excludeOptions(options.value, props.excludeValues);
-    if (props.type !== 'user') return visible;
+    if (!['user', 'basicCompany', 'basicCountry', 'basicCurrency'].includes(props.type)) return visible;
     // 候选加载中或当前员工不在可见范围时，阻止 Select 默认将主键作为标签展示。
     const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
     const known = new Set(visible.map((entry) => entry.value));
     return [
       ...visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' })),
-      ...selected.filter((id) => !known.has(id)).map((value) => ({ value, label: '—', disabled: true })),
+      ...selected
+        .filter((id) => !known.has(id))
+        .map((value) => ({
+          value,
+          label:
+            props.type !== 'user' && props.historicalLabel
+              ? (props.multiple ? props.historicalLabel.split('、')[selected.indexOf(value)] || '—' : props.historicalLabel) + '（已失效）'
+              : '—',
+          disabled: true,
+        })),
     ];
   });
   const selectValue = ref<Id | Id[] | undefined>(normalizeValue(props.value));

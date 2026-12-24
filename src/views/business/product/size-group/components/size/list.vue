@@ -58,6 +58,7 @@
           <TableOperator
             v-if="user.permissionsReady"
             :key="signature"
+            :show-fullscreen="false"
             :model-value="columns"
             :table-id="tableId"
             :refresh="refreshAll"
@@ -112,7 +113,7 @@
 <script setup lang="ts">
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { computed, onMounted } from 'vue';
+  import { computed, onMounted, watch } from 'vue';
   import { useCatalogTable, useCatalogNames } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -121,6 +122,7 @@
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import type { Id } from '/@/types/id';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  const emit = defineEmits<{ filterActive: [active: boolean] }>();
   const props = defineProps<{ groupId?: Id }>();
   const tableId = TABLE_ID_CONST.BUSINESS.PRODUCT_SIZE;
   const {
@@ -168,6 +170,7 @@
     if (await leave()) reload();
   }
   query.groupId = props.groupId;
+  watch(() => !!query.keyword || query.disabledFlag != null, (active) => emit('filterActive', active));
   defineExpose({ locked, editing: computed(() => !!form.value?.open) });
   onMounted(reload);
 </script>

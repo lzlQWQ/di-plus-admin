@@ -26,8 +26,9 @@
 
       <a-tabs v-if="open" v-model:active-key="activeTab">
         <a-tab-pane key="basic" tab="基本信息">
-          <a-form ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
-            <a-divider orientation="left">基础信息</a-divider>
+          <a-form class="partner-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
+            <div class="form-section-card">
+              <div class="form-section-title">基础信息</div>
             <a-row :gutter="16">
               <a-col v-if="canView('code')" :xs="24" :md="8">
                 <a-form-item
@@ -201,7 +202,9 @@
               </template>
             </a-row>
 
-            <a-divider orientation="left">联系信息</a-divider>
+            </div>
+            <div class="form-section-card">
+              <div class="form-section-title">联系信息</div>
             <a-row :gutter="16">
               <a-col v-if="canView('contactName')" :xs="24" :md="8">
                 <a-form-item label="主联系人" name="contactName">
@@ -223,7 +226,12 @@
               </a-col>
               <a-col v-if="canView('contactPosition')" :xs="24" :md="8">
                 <a-form-item label="联系人职务" name="contactPosition">
-                  <a-input v-model:value="draft.contactPosition" :disabled="isFieldReadonly('contactPosition') || saving" :maxlength="100" allow-clear />
+                  <a-input
+                    v-model:value="draft.contactPosition"
+                    :disabled="isFieldReadonly('contactPosition') || saving"
+                    :maxlength="100"
+                    allow-clear
+                  />
                   <p v-if="isFieldReadonly('contactPosition')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -352,7 +360,9 @@
               </div>
             </div>
 
-            <a-divider orientation="left">采购与条码</a-divider>
+            </div>
+            <div class="form-section-card">
+              <div class="form-section-title">采购与条码</div>
             <a-row :gutter="16">
               <a-col v-if="canView('purchasePeriod')" :xs="24" :md="6">
                 <a-form-item label="购置期（天）" name="purchasePeriod">
@@ -436,7 +446,9 @@
               </a-col>
             </a-row>
 
-            <a-divider orientation="left">银行与税务结算</a-divider>
+            </div>
+            <div class="form-section-card">
+              <div class="form-section-title">银行与税务结算</div>
             <a-row :gutter="16">
               <a-col v-if="canView('bankName1')" :xs="24" :md="12">
                 <a-form-item label="开户银行" name="bankName1">
@@ -450,11 +462,7 @@
                       class="bank-picker-input"
                       @dblclick="handleOpenAccountBankPicker"
                     />
-                    <a-button
-                      v-if="canShowAccountPickerButton"
-                      :disabled="saving || formReadonly"
-                      @click="handleOpenAccountBankPicker"
-                    >
+                    <a-button v-if="canShowAccountPickerButton" :disabled="saving || formReadonly" @click="handleOpenAccountBankPicker">
                       更多
                     </a-button>
                   </a-input-group>
@@ -501,6 +509,53 @@
                 <a-form-item label="支付宝账号" name="alipayAccount">
                   <a-input v-model:value="draft.alipayAccount" :disabled="isFieldReadonly('alipayAccount') || saving" :maxlength="100" allow-clear />
                   <p v-if="isFieldReadonly('alipayAccount')" class="field-readonly-tip">【无修改权限】</p>
+                </a-form-item>
+              </a-col>
+              <a-col v-if="canView('currencyId') && currencySource" :xs="24" :md="12" :xl="6">
+                <a-form-item label="币种" name="currencyId">
+                  <CommonSelect
+                    type="basicCurrency"
+                    :value="draft.currencyId ?? undefined"
+                    :historical-label="original?.currencyName"
+                    :disabled="formReadonly || !canEdit('currencyId') || saving"
+                    @update:value="draft.currencyId = Array.isArray($event) ? undefined : $event"
+                    @change="selectMoney"
+                  />
+                </a-form-item>
+              </a-col>
+              <a-col v-if="canView('exchangeRate') && rateSource" :xs="24" :md="12" :xl="6">
+                <a-form-item label="汇率" name="exchangeRate">
+                  <DecimalNumber
+                    v-model:value="draft.exchangeRate"
+                    :disabled="formReadonly || !canEdit('exchangeRate') || saving || loadingRate"
+                    :min="0"
+                    style="width: 100%"
+                    placeholder="选币种带入，可调整"
+                  />
+                </a-form-item>
+              </a-col>
+              <a-col v-if="canView('orderCompanyIds') && companySource" :xs="24" :md="12" :xl="12">
+                <a-form-item label="接单公司" name="orderCompanyIds">
+                  <CommonSelect
+                    type="basicCompany"
+                    :value="draft.orderCompanyIds ?? undefined"
+                    :historical-label="original?.orderCompanyNames"
+                    :disabled="formReadonly || !canEdit('orderCompanyIds') || saving"
+                    multiple
+                    @update:value="draft.orderCompanyIds = Array.isArray($event) ? $event : []"
+                  />
+                </a-form-item>
+              </a-col>
+              <a-col v-if="canView('countryId') && regionSource" :xs="24" :md="12" :xl="6">
+                <a-form-item label="国家地区" name="countryId">
+                  <CommonSelect
+                    type="basicCountry"
+                    :value="draft.countryId ?? undefined"
+                    :historical-label="original?.countryName"
+                    :disabled="formReadonly || !canEdit('countryId') || saving"
+                    :exclude-values="['1']"
+                    @update:value="draft.countryId = Array.isArray($event) ? undefined : $event"
+                  />
                 </a-form-item>
               </a-col>
               <a-col v-if="canView('payTypeId')" :xs="24" :md="6">
@@ -654,7 +709,9 @@
               </a-col>
             </a-row>
 
-            <a-divider orientation="left">评估、角色与备用信息</a-divider>
+            </div>
+            <div class="form-section-card">
+              <div class="form-section-title">评估、角色与备用信息</div>
             <a-row :gutter="16">
               <a-col v-if="canView('isSpecify')" :xs="24" :md="6">
                 <a-form-item label="是否指定评估" name="isSpecify">
@@ -779,7 +836,9 @@
               </a-col>
             </a-row>
 
-            <a-divider orientation="left">图片与基本信息主附件</a-divider>
+            </div>
+            <div class="form-section-card">
+              <div class="form-section-title">图片与基本信息主附件</div>
             <a-row :gutter="16">
               <a-col v-if="canView('imageFileId1')" :xs="24" :md="6">
                 <a-form-item label="图片一">
@@ -846,9 +905,10 @@
               </a-col>
             </a-row>
 
-            <template v-if="original">
-              <a-divider orientation="left">审核与系统状态（只读）</a-divider>
-              <a-descriptions bordered size="small" :column="3">
+            </div>
+            <div v-if="original" class="form-section-card">
+              <div class="form-section-title">审核与系统状态（只读）</div>
+              <a-descriptions bordered size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
                 <a-descriptions-item v-if="canView('status')" label="启停状态">
                   {{ original.status === 1 ? '启用' : '停用' }}
                 </a-descriptions-item>
@@ -871,7 +931,7 @@
                   {{ original.updateTime || '—' }}
                 </a-descriptions-item>
               </a-descriptions>
-            </template>
+            </div>
           </a-form>
         </a-tab-pane>
 
@@ -882,7 +942,7 @@
             mode="manage"
             :archive-id="original?.id ?? null"
             :archive-version="original?.version"
-            :extension-version="original ? (original.extensionVersion ?? 0) : undefined"
+            :extension-version="original ? original.extensionVersion ?? 0 : undefined"
             :readonly="isExternal"
             @updated="handleSubResourceUpdated"
           />
@@ -934,7 +994,13 @@
       <div class="supplier-form-footer">
         <a-space>
           <a-button :disabled="saving" @click="requestClose">取消</a-button>
-          <a-button v-if="activeTab === 'basic' && (!formReadonly && !blockedReason)" type="primary" :loading="saving" :disabled="submitBlocked" @click="handleSaveBasic">
+          <a-button
+            v-if="activeTab === 'basic' && !formReadonly && !blockedReason"
+            type="primary"
+            :loading="saving"
+            :disabled="submitBlocked"
+            @click="handleSaveBasic"
+          >
             保存
           </a-button>
         </a-space>
@@ -944,6 +1010,9 @@
 </template>
 
 <script setup lang="ts">
+  import { usePartnerBasic } from '../basic-references';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
   import { Modal, message } from 'ant-design-vue';
@@ -1031,6 +1100,10 @@
     bankAccount2: string;
     alipayAccount: string;
     payUnit: string;
+    currencyId: Id | undefined;
+    exchangeRate: string | null;
+    orderCompanyIds: Id[];
+    countryId: Id | undefined;
     payTypeId: Id | undefined;
     discountRate: DecimalFieldValue;
     invoiceTypeId: Id | undefined;
@@ -1180,6 +1253,10 @@
       bankAccount2: '',
       alipayAccount: '',
       payUnit: '',
+      currencyId: undefined,
+      exchangeRate: null,
+      orderCompanyIds: [],
+      countryId: undefined,
       payTypeId: undefined,
       discountRate: null,
       invoiceTypeId: undefined,
@@ -1277,6 +1354,11 @@
     return !formReadonly.value && userStore.canEditField(RESOURCE_CODE, field);
   }
 
+  const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
+    RESOURCE_CODE,
+    () => draft,
+    () => !formReadonly.value && open.value
+  );
   function isFieldReadonly(field: string): boolean {
     return !formReadonly.value && !userStore.canEditField(RESOURCE_CODE, field);
   }
@@ -1353,6 +1435,10 @@
       bankAccount2: vo.bankAccount2 ?? '',
       alipayAccount: vo.alipayAccount ?? '',
       payUnit: vo.payUnit ?? '',
+      currencyId: vo.currencyId ?? undefined,
+      exchangeRate: vo.exchangeRate ?? null,
+      orderCompanyIds: vo.orderCompanyIds ?? [],
+      countryId: vo.countryId ?? undefined,
       payTypeId: vo.payTypeId ?? undefined,
       discountRate: normalizeDecimalForDraft(vo.discountRate),
       invoiceTypeId: vo.invoiceTypeId ?? undefined,
@@ -1425,7 +1511,9 @@
     baselineJson.value = JSON.stringify(draft);
     open.value = true;
     formRef.value?.clearValidate();
-    await loadRoleOptionsIfNeeded();
+    const seq = detailSeq;
+    await Promise.all([loadRoleOptionsIfNeeded(), seedCurrency(() => seq === detailSeq && !original.value)]);
+    if (seq === detailSeq && !original.value) baselineJson.value = JSON.stringify(draft);
   }
 
   /** 按主键加载最新详情并打开五页签窗口 */
@@ -1532,10 +1620,7 @@
     contactsDirty.value = true;
   }
 
-  function handleSingleFileChange(
-    field: 'imageFileId1' | 'imageFileId2' | 'imageFileId3' | 'attachmentFileId',
-    files: UploadedItem[]
-  ) {
+  function handleSingleFileChange(field: 'imageFileId1' | 'imageFileId2' | 'imageFileId3' | 'attachmentFileId', files: UploadedItem[]) {
     const first = files[0];
     draft[field] = (first?.id ?? first?.fileId ?? null) as Id | null;
   }
@@ -1613,6 +1698,10 @@
     assignIfEditable('bankAccount2', toTrimmedOrNull(draft.bankAccount2));
     assignIfEditable('alipayAccount', toTrimmedOrNull(draft.alipayAccount));
     assignIfEditable('payUnit', toTrimmedOrNull(draft.payUnit));
+    assignIfEditable('currencyId', draft.currencyId ?? null);
+    assignIfEditable('exchangeRate', draft.exchangeRate ?? null);
+    assignIfEditable('orderCompanyIds', draft.orderCompanyIds ?? null);
+    assignIfEditable('countryId', draft.countryId ?? null);
     assignIfEditable('payTypeId', draft.payTypeId ?? null);
     assignIfEditable('discountRate', draft.discountRate);
     assignIfEditable('invoiceTypeId', draft.invoiceTypeId ?? null);
@@ -1711,6 +1800,10 @@
     putIfChanged('bankAccount2', origin.bankAccount2 ?? null, toTrimmedOrNull(draft.bankAccount2));
     putIfChanged('alipayAccount', origin.alipayAccount ?? null, toTrimmedOrNull(draft.alipayAccount));
     putIfChanged('payUnit', origin.payUnit ?? null, toTrimmedOrNull(draft.payUnit));
+    putIfChanged('currencyId', origin.currencyId ?? null, draft.currencyId ?? null);
+    putIfChanged('exchangeRate', origin.exchangeRate ?? null, draft.exchangeRate ?? null);
+    putIfChanged('orderCompanyIds', origin.orderCompanyIds ?? [], draft.orderCompanyIds ?? null);
+    putIfChanged('countryId', origin.countryId ?? null, draft.countryId ?? null);
     putIfChanged('payTypeId', origin.payTypeId ?? null, draft.payTypeId ?? null);
     putIfChanged('discountRate', normalizeDecimalForDraft(origin.discountRate), draft.discountRate);
     putIfChanged('invoiceTypeId', origin.invoiceTypeId ?? null, draft.invoiceTypeId ?? null);
@@ -1849,12 +1942,7 @@
 </script>
 
 <style scoped lang="less">
-  .field-readonly-tip {
-    margin: 4px 0 0;
-    color: #ff4d4f;
-    font-size: 12px;
-    line-height: 1.4;
-  }
+  @import '../archive/form-sections.less';
 
   .bank-picker-group {
     display: flex;
@@ -1868,7 +1956,7 @@
   .contacts-section {
     margin: 8px 0 16px;
     padding: 12px;
-    border: 1px dashed #d9d9d9;
+    border: 1px dashed var(--record-border);
     border-radius: 6px;
   }
 
@@ -1883,7 +1971,7 @@
   .contact-card {
     padding: 8px 10px;
     margin-bottom: 8px;
-    background: #fafafa;
+    background: var(--di-muted);
     border-radius: 4px;
   }
 
@@ -1893,7 +1981,7 @@
     justify-content: space-between;
     margin-bottom: 6px;
     font-size: 13px;
-    color: rgba(0, 0, 0, 0.65);
+    color: var(--di-secondary);
   }
 
   .supplier-form-footer {

@@ -1,6 +1,6 @@
 <!--  * 操作记录 列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-form v-privilege="'support:operateLog:query'" class="query-form">
+  <a-form @submit="onSearch()" v-privilege="'support:operateLog:query'" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="请求时间" class="query-form-item">
         <a-range-picker @change="changeCreateDate" v-model:value="createDateRange" :presets="defaultChooseTimeRange" style="width: 240px" />
@@ -12,14 +12,14 @@
         </a-radio-group>
       </a-form-item>
       <a-form-item class="query-form-item margin-left10">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="resetQuery">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

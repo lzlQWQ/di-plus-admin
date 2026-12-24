@@ -1,6 +1,6 @@
 <!-- 登录、登出日志 -->
 <template>
-  <a-form ref="queryFormRef" v-privilege="'support:loginLog:query'" class="query-form">
+  <a-form @submit="onSearch()" ref="queryFormRef" v-privilege="'support:loginLog:query'" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="用户名称" class="query-form-item">
         <a-input v-model:value="queryForm.userName" style="width: 300px" placeholder="用户名称" />
@@ -12,14 +12,14 @@
         <a-range-picker v-model:value="createDateRange" :presets="defaultChooseTimeRange" style="width: 240px" @change="changeCreateDate" />
       </a-form-item>
       <a-form-item class="query-form-item margin-left10">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="resetQuery">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>
