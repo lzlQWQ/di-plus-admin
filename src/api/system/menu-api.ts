@@ -1,6 +1,14 @@
 /* * 菜单 * * @author lzl * @date 2026-08-19 */ import { getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
 import { toIdList, type Id, type IdListInput } from '/@/types/id';
+export interface MenuPosition {
+  id: Id;
+  parentId: Id;
+  targetParentId: Id;
+  sort: number | null;
+}
+
 export const menuApi = {
+  updateLayout: (items: MenuPosition[]) => putRequest('/admin/menu/layout', { items }),
   /** 仅更新菜单启用状态。 */
   updateStatus: (id: Id, status: number) => putRequest('/admin/menu/status', { id, status }),
   /**   * 添加菜单   */ create: (param) => {
