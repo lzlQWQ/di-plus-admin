@@ -1,6 +1,6 @@
 <!--  * 意见反馈  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-form v-privilege="'support:feedback:query'" class="query-form">
+  <a-form @submit="onSearch()" v-privilege="'support:feedback:query'" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="关键字" class="query-form-item" style="margin-right: 20px">
         <a-input style="width: 240px" v-model:value.trim="queryForm.searchWord" placeholder="反馈内容/创建人" />
@@ -15,14 +15,14 @@
         />
       </a-form-item>
       <a-form-item class="query-form-item">
-        <a-button-group v-privilege="'support:feedback:query'">
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap v-privilege="'support:feedback:query'">
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="onReset">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

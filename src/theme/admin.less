@@ -78,20 +78,56 @@
   margin-top: 8px;
 }
 
-.query-form-row .query-form-item {
-  margin-right: 8px;
-  margin-top: 5px;
-  margin-bottom: 5px;
+.query-form {
+  min-width: 0;
+  container: query / inline-size;
 }
-
 .query-form-row {
   align-items: flex-end;
-}
-@media (max-width: 575px) {
-  .query-form-row .query-form-item {
+  column-gap: 10px;
+  .query-form-item {
     min-width: 0;
     max-width: 100%;
-    .ant-input, .ant-input-affix-wrapper, .ant-select { max-width: 100%; }
+    margin: 5px 0;
+    .ant-form-item-control { min-width: 0; }
+    .ant-input, .ant-input-affix-wrapper, .ant-select, .ant-picker, .ant-space { max-width: 100%; }
+  }
+}
+
+// 停靠详情会改变剩余空间，查询区按自身可用宽度换行。
+@container query (max-width: 560px) {
+  .query-form-row .query-form-item {
+    flex: 1 1 100%;
+    margin-inline: 0 !important;
+    .ant-form-item-row { flex-flow: row nowrap; align-items: center; }
+    .ant-form-item-label {
+      flex: 0 0 5.5em;
+      max-width: 5.5em;
+      white-space: normal;
+      text-align: end;
+      padding: 0 6px 0 0;
+      > label { height: auto; }
+    }
+    .ant-form-item-control { flex: 1 1 0; }
+    .ant-form-item-control-input-content > :is(.ant-input, .ant-input-affix-wrapper, .ant-select, .ant-picker) {
+      width: 100% !important;
+    }
+    .ant-space { flex-wrap: wrap; }
+    .ant-radio-group { display: flex; max-width: 100%; flex-wrap: wrap; row-gap: 6px; }
+    .ant-radio-button-wrapper { padding-inline: 9px; white-space: nowrap; }
+  }
+}
+
+@container query (max-width: 292px) {
+  .query-form-item:has(.ant-picker-range) {
+    .ant-form-item-row { flex-direction: column; align-items: stretch; }
+    .ant-form-item-label {
+      flex: auto;
+      max-width: none;
+      text-align: start;
+      padding-bottom: 4px;
+    }
+    .ant-form-item-control { flex: auto; }
   }
 }
 
@@ -165,6 +201,29 @@ ul.ant-pagination:not(.ant-pagination-simple) {
       display: inline-flex;
       align-items: center;
       height: auto;
+    }
+  }
+}
+
+// 窄栏中总数和条数设置各占一行，翻页箭头始终靠近页码。
+.query-table-page, .role-footer {
+  container: pager / inline-size;
+}
+@container pager (max-width: 420px) {
+  ul.ant-pagination:not(.ant-pagination-simple) {
+    width: 100%;
+    justify-content: center;
+    > li:not(.ant-pagination-options, .ant-pagination-total-text) {
+      margin-inline: 0;
+      min-width: 24px;
+      padding-inline: 2px;
+    }
+    > .ant-pagination-total-text, > .ant-pagination-options {
+      flex: 1 0 100%;
+      padding-inline: 0;
+      margin-inline: 0;
+      text-align: center;
+      justify-content: center;
     }
   }
 }

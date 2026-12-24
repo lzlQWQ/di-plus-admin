@@ -1,7 +1,7 @@
 <!--  * 文件  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <!---------- 查询表单form begin ----------->
-  <a-form class="query-form" v-privilege="'support:file:query'">
+  <a-form @submit="onSearch()" class="query-form" v-privilege="'support:file:query'">
     <a-row class="query-form-row">
       <a-form-item label="文件夹类型" class="query-form-item">
         <EnumSelect width="150px" v-model:value="queryForm.folderType" enumName="FILE_FOLDER_TYPE_ENUM" placeholder="文件夹类型" />
@@ -25,14 +25,14 @@
         <a-range-picker v-model:value="queryForm.createTime" :presets="defaultTimeRanges" style="width: 220px" @change="onChangeCreateTime" />
       </a-form-item>
       <a-form-item class="query-form-item">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="resetQuery">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

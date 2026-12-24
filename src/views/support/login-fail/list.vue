@@ -1,7 +1,7 @@
 <!--  * 登录失败锁定  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <!---------- 查询表单form begin ----------->
-  <a-form v-privilege="'support:protect:query'" class="query-form">
+  <a-form @submit="onSearch()" v-privilege="'support:protect:query'" class="query-form">
     <a-row class="query-form-row">
       <a-form-item label="登录名" class="query-form-item">
         <a-input style="width: 300px" v-model:value="queryForm.username" placeholder="登录名" />
@@ -21,14 +21,14 @@
         />
       </a-form-item>
       <a-form-item class="query-form-item">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
+        <a-space wrap>
+          <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
           </a-button>
           <a-button @click="resetQuery" class="margin-left10">
             <template #icon> <ReloadOutlined /> </template> 重置
           </a-button>
-        </a-button-group>
+        </a-space>
       </a-form-item>
     </a-row>
   </a-form>

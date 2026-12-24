@@ -2,43 +2,56 @@
 <template>
   <RecordPanel :navigation="navigation" :open="visible" title="请求详情" @cancel="close" :dirty="false">
     <a-spin v-if="loading" />
-    <template v-else
-      ><div class="info-box">
-        <a-row class="margin-top10">
-          <a-col :span="16">
-            <a-row class="detail-info">
-              <a-col v-if="useUserStore().administratorFlag && detail.detailUserId" :span="12">用户 ID {{ detail.detailUserId }}</a-col>
-              <a-col :span="12"> 用户名称： {{ detail.operateUserName || '-' }}</a-col>
-            </a-row>
-            <a-row class="detail-info">
-              <a-col :span="24"> 请求日期： {{ detail.createTime || '-' }}</a-col>
-            </a-row>
-            <a-row class="detail-info">
-              <a-col :span="12"> 请求IP： {{ detail.ip || '-' }}</a-col>
-              <a-col :span="12"> IP地区： {{ detail.ipRegion || '-' }}</a-col>
-            </a-row>
-            <a-row class="detail-info">
-              <a-col :span="12"> 请求url： {{ detail.url || '-' }}</a-col>
-              <a-col :span="12"> 客户端： {{ detail.os }} / {{ detail.browser }} {{ detail.device ? '/' + detail.device : detail.device }}</a-col>
-            </a-row>
-          </a-col>
-          <a-col :span="8">
-            <p class="detail-right-title">请求状态</p>
-            <a-typography-text class="detail-right" :type="detail.successFlag ? 'success' : 'danger'">
-              {{ detail.successFlag ? '成功' : '失败' }}
-            </a-typography-text>
-          </a-col>
-        </a-row>
-        <a-row class="detail-info">
-          <a-col :span="24"> 方法： {{ detail.method || '-' }}</a-col>
-        </a-row>
-        <a-row class="detail-info">
-          <a-col :span="24"> 说明： {{ detail.module }} - {{ detail.content }}</a-col>
-        </a-row>
-      </div>
+    <template v-else>
+      <section class="info-box" aria-label="请求信息">
+        <div class="request-heading">
+          <strong>{{ [detail.module, detail.content].filter(Boolean).join(' · ') || '请求信息' }}</strong>
+          <a-tag :color="detail.successFlag ? 'success' : 'error'">{{ detail.successFlag ? '请求成功' : '请求失败' }}</a-tag>
+        </div>
+        <dl class="request-fields">
+          <div>
+            <dt>用户名称</dt>
+            <dd>{{ detail.operateUserName || '-' }}</dd>
+          </div>
+          <div v-if="useUserStore().administratorFlag && detail.detailUserId">
+            <dt>用户 ID</dt>
+            <dd>{{ detail.detailUserId }}</dd>
+          </div>
+          <div>
+            <dt>请求日期</dt>
+            <dd>{{ detail.createTime || '-' }}</dd>
+          </div>
+          <div>
+            <dt>请求 IP</dt>
+            <dd>{{ detail.ip || '-' }}</dd>
+          </div>
+          <div>
+            <dt>IP 地区</dt>
+            <dd>{{ detail.ipRegion || '-' }}</dd>
+          </div>
+          <div>
+            <dt>客户端</dt>
+            <dd>{{ [detail.os, detail.browser, detail.device].filter(Boolean).join(' / ') || '-' }}</dd>
+          </div>
+          <div class="endpoint">
+            <dt>请求地址</dt>
+            <dd>
+              <code>{{ detail.method }} {{ detail.url || '-' }}</code>
+            </dd>
+          </div>
+        </dl>
+      </section>
       <div class="info-box">
         <h4>请求参数：</h4>
-        <JsonViewer :value="detail.param ? jsonValue(detail.param) : ''" :expanded="true" :expand-depth="10" copyable boxed sort theme="light" />
+        <JsonViewer
+          :value="detail.param ? jsonValue(detail.param) : ''"
+          :expanded="true"
+          :expand-depth="10"
+          copyable
+          boxed
+          sort
+          :theme="config.appearanceMode"
+        />
       </div>
       <div v-if="detail.successFlag" class="info-box">
         <h4>返回结果：</h4>
@@ -49,7 +62,7 @@
           copyable
           boxed
           sort
-          theme="light"
+          :theme="config.appearanceMode"
         />
       </div>
       <div v-if="detail.failReason" class="info-box">
@@ -65,6 +78,7 @@
   defineProps<{ navigation?: RecordNavigation }>();
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { reactive, ref } from 'vue';
+  import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { JsonViewer } from 'vue3-json-viewer';
   import uaparser from 'ua-parser-js';
 
@@ -112,6 +126,7 @@
   });
 
   const visible = ref(false);
+  const config = useAppConfigStore();
   const detail = reactive<OperateLogDetail>(createDefaultDetail());
 
   let sequence = 0;
@@ -165,34 +180,40 @@
   defineExpose({ show, visible, close });
 </script>
 <style scoped lang="less">
-  .detail-title {
-    display: flex;
-    align-items: center;
-    font-size: 20px;
-    font-weight: bold;
-  }
   .info-box {
-    padding: 10px 8px;
-  }
-  .detail-info {
-    .ant-col {
-      line-height: 1.46;
-      margin-bottom: 12px;
-      padding-right: 5px;
+    overflow-wrap: anywhere;
+    min-width: 0;
+    + .info-box {
+      margin-top: 20px;
+    }
+    :deep(.jv-container) {
+      max-width: 100%;
+      overflow: auto;
     }
   }
-  .detail-right-title {
-    text-align: right;
-    color: grey;
+  .request-heading {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--record-border);
   }
-  :deep(.ant-modal-body) {
-    padding: 10px !important;
-  }
-  .detail-right {
-    padding-left: 5px;
-    font-size: 20px;
-    font-weight: bold;
-    text-align: right;
-    float: right;
+  .request-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+    gap: 12px 20px;
+    margin: 14px 0 0;
+    dt {
+      color: var(--di-secondary);
+      font-size: 13px;
+    }
+    dd {
+      margin: 3px 0 0;
+    }
+    .endpoint {
+      grid-column: 1 / -1;
+    }
   }
 </style>

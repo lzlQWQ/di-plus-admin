@@ -1,17 +1,20 @@
 <template>
-  <a-card v-if="user.hasPermission('support:bizNo:query')" :bordered="false">
-    <a-form class="query-form" layout="inline" @finish="search">
-      <a-form-item label="关键字" class="query-form-item">
-        <a-input v-model:value.trim="term" allow-clear placeholder="业务名称 / 前缀 / 枚举键" style="width: 248px" />
-      </a-form-item>
-      <a-form-item class="query-form-item">
-        <a-space>
-          <a-button html-type="submit" type="primary">查询</a-button>
-          <a-button @click="reset">重置</a-button>
-        </a-space>
-      </a-form-item>
+  <a-card size="small" v-if="user.hasPermission('support:bizNo:query')" :bordered="false">
+    <a-form class="query-form" @submit="search">
+      <a-row class="query-form-row">
+        <a-form-item label="关键字" class="query-form-item">
+          <a-input v-model:value.trim="term" allow-clear placeholder="业务名称 / 前缀 / 枚举键" style="width: 248px" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space>
+            <a-button html-type="submit" type="primary">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
     </a-form>
     <a-alert
+      class="rule-hint"
       type="info"
       show-icon
       message="自动单号由两位业务前缀、十二位上海时间（yyMMddHHmmss）和四位随机数组成。下方示例尾数固定为 0000，查看不会发号。"
@@ -98,3 +101,9 @@
   }
   onMounted(load);
 </script>
+<style scoped>
+  .rule-hint {
+    margin-bottom: 12px;
+    overflow-wrap: anywhere;
+  }
+</style>

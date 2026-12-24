@@ -1,20 +1,20 @@
 <!--  * 代码生成 列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <div>
-    <a-form v-privilege="'support:codeGenerator:manage'" class="query-form">
+    <a-form @submit="onSearch()" v-privilege="'support:codeGenerator:manage'" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="表名" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.tableNameKeywords" placeholder="请输入表名关键字" />
         </a-form-item>
         <a-form-item class="query-form-item margin-left10">
-          <a-button-group>
-            <a-button type="primary" @click="onSearch">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit">
               <template #icon> <SearchOutlined /> </template> 查询
             </a-button>
             <a-button @click="resetQuery">
               <template #icon> <ReloadOutlined /> </template> 重置
             </a-button>
-          </a-button-group>
+          </a-space>
         </a-form-item>
       </a-row>
     </a-form>
