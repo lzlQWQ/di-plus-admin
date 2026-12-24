@@ -101,7 +101,7 @@
         :query="params"
         @query-change="onSearch"
         size="small"
-        :columns="columns"
+        :columns="displayColumns"
         :data-source="tableData"
         :pagination="false"
         :loading="tableLoading"
@@ -110,7 +110,10 @@
         bordered
       >
         <template #bodyCell="{ text, record, column }">
-          <template v-if="column.dataIndex === 'departmentName'">{{ text || '-' }}</template>
+          <template v-if="column.dataIndex === 'permissionLookup'">
+            <a-button type="link" size="small" @click.stop="openDirectPermissions(record, true)" @dblclick.stop>查看权限</a-button>
+          </template>
+          <template v-else-if="column.dataIndex === 'departmentName'">{{ text || '-' }}</template>
           <template v-else-if="column.dataIndex === 'administratorFlag'">
             <a-tag v-if="text === true" color="error">超管</a-tag>
           </template>
@@ -201,7 +204,7 @@
   ];
 
   const emit = defineEmits<{
-    openDirectPermissions: [userId: Id, label: string];
+    openDirectPermissions: [userId: Id, label: string, effective: boolean];
   }>();
 
   const userStore = useUserStore();
@@ -226,6 +229,23 @@
     () => `${userStore.getToken}|${userStore.permissionsReady ? '1' : '0'}|${[...allowedColumnKeys.value].join(',')}`
   );
   const columns = ref<UserTableColumn[]>(buildVisibleBaseColumns());
+  // 操作入口不参与表头配置、字段排序与导出。切换会话后按操作权重新计算。
+  const displayColumns = computed(() =>
+    userStore.hasPermission('system:user:permission:update')
+      ? [
+          ...columns.value,
+          {
+            title: '权限',
+            dataIndex: 'permissionLookup',
+            key: 'permissionLookup',
+            fixed: 'right' as const,
+            width: 106,
+            sorter: false,
+            filterable: false,
+          },
+        ]
+      : columns.value
+  );
   const tableOperatorKey = ref(0);
 
   const canBatchUpdateDepartment = computed(() => userStore.hasPermission('system:user:updateDepartment') && canEditField('departmentId'));
@@ -471,9 +491,9 @@
     userFormModal.value?.showDrawer(rowData);
   }
 
-  function openDirectPermissions(row: UserVO) {
+  function openDirectPermissions(row: UserVO, effective = false) {
     if (!userStore.hasPermission('system:user:permission:update')) return;
-    emit('openDirectPermissions', row.id, getVisibleUserLabel(row));
+    emit('openDirectPermissions', row.id, getVisibleUserLabel(row), effective);
   }
 
   function resetPassword(id: Id, name?: string) {

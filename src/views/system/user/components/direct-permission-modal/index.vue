@@ -93,7 +93,7 @@
             </div>
             <a-tabs v-model:activeKey="activeTab">
               <a-tab-pane key="menu" tab="功能权限">
-                <RoleTreeCheckbox :tree="menuTreeList" :model-value="effectivePermissions.menuIdList" :readonly="true" />
+                <RoleTreeCheckbox :tree="menuTreeList" :model-value="effectivePermissions.menuIdList" :readonly="true" :granted-only="true" />
               </a-tab-pane>
               <a-tab-pane key="scope" tab="数据范围">
                 <ScopeEditor
@@ -303,14 +303,14 @@
     }
   }
 
-  async function showModal(userId: Id, label = ''): Promise<void> {
+  async function showModal(userId: Id, label = '', effective = false): Promise<void> {
     if (!userStore.hasPermission('system:user:permission:update') || !userId) return;
     if (saving.value) return;
     const openSession = captureSession(userStore.getToken);
     if (visible.value && hasChanges.value && !(await panel.value?.requestClose())) return;
     if (!canEdit.value || !isCurrentSession(openSession, userStore.getToken)) return;
     targetLabel.value = label;
-    view.value = 'direct';
+    view.value = effective ? 'effective' : 'direct';
     const switchedTarget = targetUserId.value !== userId;
     targetUserId.value = userId;
     activeTab.value = 'menu';

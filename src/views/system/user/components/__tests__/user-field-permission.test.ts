@@ -756,7 +756,8 @@ describe('员工列表列设置、快捷操作、个人授权与密码弹窗', (
     expect(tableNode.props.rowSelection.selectedRowKeys).toEqual([sampleUser.id]);
 
     await click(root, '个人授权');
-    expect(onOpenDirectPermissions).toHaveBeenCalledWith(sampleUser.id, sampleUser.realName);
+    expect(onOpenDirectPermissions).toHaveBeenCalledWith(sampleUser.id, sampleUser.realName, false);
+    expect(tableNode.props.columns.some((column:any)=>column.dataIndex === 'permissionLookup')).toBe(true);
 
     // 第二行缺失状态字段，不允许发起启停。勾选和当前行分离。
     expect(all(root).filter(item => item.type === 'a-switch')).toHaveLength(0);
