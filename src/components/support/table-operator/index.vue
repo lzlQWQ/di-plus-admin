@@ -1,12 +1,12 @@
 <!--  *  表格列设置  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
   <span class="table-tool-actions">
-    <a-tooltip title="全屏" v-if="!fullScreenFlag">
+    <a-tooltip title="全屏" v-if="showFullscreen && !fullScreenFlag">
       <a-button type="text" @click="onFullScreen" size="small">
         <template #icon><fullscreen-outlined /></template>
       </a-button>
     </a-tooltip>
-    <a-tooltip title="取消全屏" v-if="fullScreenFlag">
+    <a-tooltip title="取消全屏" v-if="showFullscreen && fullScreenFlag">
       <a-button type="text" @click="onFullScreen" size="small">
         <template #icon><fullscreen-exit-outlined /></template>
       </a-button>
@@ -34,6 +34,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   const props = defineProps({
+    showFullscreen: { type: Boolean, default: true },
     // 表格列数组
     modelValue: { type: Array, default: () => [] }, // 刷新表格函数
     refresh: { type: Function, required: true }, // 表格id
