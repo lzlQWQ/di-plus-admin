@@ -2,128 +2,131 @@
   <component :is="group.main ? ArchiveColumns : 'div'" v-for="group in visibleGroups" :key="group.title">
     <a-card v-if="group.fields.length" :title="group.title" size="small" :bordered="false">
       <a-row :gutter="16">
-        <a-col
-          v-for="key in group.fields"
-          :key="key"
-          :xs="24"
-          :sm="group.main ? 24 : 12"
-          :lg="group.main ? 24 : wide.has(key) ? 12 : 8"
-          :xxl="group.main ? 24 : wide.has(key) ? 12 : 6"
-        >
-          <a-form-item
-            :data-change-field="key"
-            :label="fieldNames[key]"
-            :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
-          >
-            <template v-if="key === 'categoryId'">
-              <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
-              <span v-else>{{ draft.categoryId || '—' }}</span>
-            </template>
-            <template v-else-if="key === 'styleId'">
-              <a-space-compact v-if="user.hasPermission('product:style:query')" block>
-                <CommonSelect v-model:value="draft.styleId" type="productStyle" :disabled="locked(key)" />
-                <a-button
-                  v-if="!readonly && !locked('productionMinutes') && user.canViewField('productStyle', 'workMinutes')"
-                  :disabled="!draft.styleId"
-                  :loading="copying"
-                  @click="copyMinutes"
-                  >带入工时</a-button
-                >
+        <template v-for="key in group.fields" :key="key">
+          <a-col v-if="key === 'executionStandard' && canApplyStandard" :xs="24" :sm="12" :lg="8" :xxl="6">
+            <a-form-item label="从执行标准档案带入">
+              <a-space-compact block>
+                <CommonSelect type="productStandard" v-model:value="standardId" :disabled="applyingStandard" placeholder="选择已启用的标准" />
+                <a-button :disabled="!standardId" :loading="applyingStandard" @click="applyStandard">带入</a-button>
               </a-space-compact>
-              <span v-else>{{ draft.styleId || '—' }}</span>
-            </template>
-            <template v-else-if="key === 'sizeGroupId'">
-              <CommonSelect
-                v-if="user.hasPermission('product:sizeGroup:query')"
-                v-model:value="draft.sizeGroupId"
-                type="productSizeGroup"
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="group.main ? 24 : 12" :lg="group.main ? 24 : wide.has(key) ? 12 : 8" :xxl="group.main ? 24 : wide.has(key) ? 12 : 6">
+            <a-form-item
+              :data-change-field="key"
+              :label="fieldNames[key]"
+              :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
+            >
+              <template v-if="key === 'categoryId'">
+                <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
+                <span v-else>{{ draft.categoryId || '—' }}</span>
+              </template>
+              <template v-else-if="key === 'styleId'">
+                <a-space-compact v-if="user.hasPermission('product:style:query')" block>
+                  <CommonSelect v-model:value="draft.styleId" type="productStyle" :disabled="locked(key)" />
+                  <a-button
+                    v-if="!readonly && !locked('productionMinutes') && user.canViewField('productStyle', 'workMinutes')"
+                    :disabled="!draft.styleId"
+                    :loading="copying"
+                    @click="copyMinutes"
+                    >带入工时</a-button
+                  >
+                </a-space-compact>
+                <span v-else>{{ draft.styleId || '—' }}</span>
+              </template>
+              <template v-else-if="key === 'sizeGroupId'">
+                <CommonSelect
+                  v-if="user.hasPermission('product:sizeGroup:query')"
+                  v-model:value="draft.sizeGroupId"
+                  type="productSizeGroup"
+                  :disabled="locked(key)"
+                />
+                <span v-else>{{ draft.sizeGroupId || '—' }}</span>
+              </template>
+              <template v-else-if="key === 'setFlag' || key === 'splitBrandFlag'">
+                <BooleanSelect
+                  v-model:value="draft[key]"
+                  :true-label="key === 'setFlag' ? '套装' : '按品牌生成'"
+                  :false-label="key === 'setFlag' ? '普通款' : '不分品牌'"
+                  :placeholder="key === 'setFlag' ? '默认普通款' : '默认不分品牌'"
+                  style="width: 100%"
+                  :disabled="locked(key)"
+                />
+              </template>
+              <EnumSelect
+                v-else-if="key === 'productionType'"
+                v-model:value="draft.productionType"
+                enum-name="PRODUCT_PRODUCTION_ENUM"
                 :disabled="locked(key)"
               />
-              <span v-else>{{ draft.sizeGroupId || '—' }}</span>
-            </template>
-            <template v-else-if="key === 'setFlag' || key === 'splitBrandFlag'">
-              <BooleanSelect
-                v-model:value="draft[key]"
-                :true-label="key === 'setFlag' ? '套装' : '按品牌生成'"
-                :false-label="key === 'setFlag' ? '普通款' : '不分品牌'"
-                :placeholder="key === 'setFlag' ? '默认普通款' : '默认不分品牌'"
+              <a-select
+                v-else-if="key === 'productYear'"
+                v-model:value="draft.productYear"
+                allow-clear
+                show-search
+                option-filter-prop="label"
+                :options="years"
+                :disabled="locked(key)"
                 style="width: 100%"
-                :disabled="locked(key)"
               />
-            </template>
-            <EnumSelect
-              v-else-if="key === 'productionType'"
-              v-model:value="draft.productionType"
-              enum-name="PRODUCT_PRODUCTION_ENUM"
-              :disabled="locked(key)"
-            />
-            <a-select
-              v-else-if="key === 'productYear'"
-              v-model:value="draft.productYear"
-              allow-clear
-              show-search
-              option-filter-prop="label"
-              :options="years"
-              :disabled="locked(key)"
-              style="width: 100%"
-            />
-            <template v-else-if="isDict(key)">
-              <DictSelect
-                :value="draft[key]"
-                :options="choices.filter((row) => row.field === key)"
-                :loading="loading"
-                :allow-add="canAdd(key)"
-                :option-name="fieldNames[key]"
-                @open="loadOptions"
-                @add="startAdd(key, $event)"
-                @change="setText(key, $event)"
-                :dict-code="PRODUCT_DICT[key]"
-                :use-id="key !== 'theme'"
-                mode=""
-                width="100%"
-                :disabled="locked(key)"
-              />
-            </template>
-            <template v-else-if="key.endsWith('Id')">
-              <CommonSelect
-                v-if="!locked(key) && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName')"
+              <template v-else-if="isDict(key)">
+                <DictSelect
+                  :value="draft[key]"
+                  :options="choices.filter((row) => row.field === key)"
+                  :loading="loading"
+                  :allow-add="canAdd(key)"
+                  :option-name="fieldNames[key]"
+                  @open="loadOptions"
+                  @add="startAdd(key, $event)"
+                  @change="setText(key, $event)"
+                  :dict-code="PRODUCT_DICT[key]"
+                  :use-id="key !== 'theme'"
+                  mode=""
+                  width="100%"
+                  :disabled="locked(key)"
+                />
+              </template>
+              <template v-else-if="key.endsWith('Id')">
+                <CommonSelect
+                  v-if="!locked(key) && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName')"
+                  :value="textValue(key)"
+                  type="user"
+                  :disabled="locked(key)"
+                  @change="setText(key, $event)"
+                />
+                <span v-else>{{ staffName(key) }}</span>
+                <span v-if="draft.id && user.administratorFlag && draft[key]">（ID {{ draft[key] }}）</span>
+              </template>
+              <a-input-number
+                :formatter="decimalInput"
+                v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
                 :value="textValue(key)"
-                type="user"
+                string-mode
+                :precision="4"
+                :min="0"
                 :disabled="locked(key)"
+                style="width: 100%"
                 @change="setText(key, $event)"
               />
-              <span v-else>{{ staffName(key) }}</span>
-              <span v-if="draft.id && user.administratorFlag && draft[key]">（ID {{ draft[key] }}）</span>
-            </template>
-            <a-input-number
-              :formatter="decimalInput"
-              v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
-              :value="textValue(key)"
-              string-mode
-              :precision="4"
-              :min="0"
-              :disabled="locked(key)"
-              style="width: 100%"
-              @change="setText(key, $event)"
-            />
-            <a-textarea
-              v-else-if="wide.has(key)"
-              :value="textValue(key)"
-              :disabled="locked(key)"
-              :auto-size="{ minRows: 1, maxRows: 4 }"
-              @update:value="setText(key, $event)"
-            />
-            <a-input
-              v-else
-              :value="textValue(key)"
-              :placeholder="key === 'code' && !draft.id ? '留空自动生成，也可输入旧款号' : undefined"
-              allow-clear
-              :disabled="locked(key)"
-              @update:value="setText(key, $event)"
-            />
-            <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
-          </a-form-item>
-        </a-col>
+              <a-textarea
+                v-else-if="wide.has(key)"
+                :value="textValue(key)"
+                :disabled="locked(key)"
+                :auto-size="{ minRows: 1, maxRows: 4 }"
+                @update:value="setText(key, $event)"
+              />
+              <a-input
+                v-else
+                :value="textValue(key)"
+                :placeholder="key === 'code' && !draft.id ? '留空自动生成，也可输入旧款号' : undefined"
+                allow-clear
+                :disabled="locked(key)"
+                @update:value="setText(key, $event)"
+              />
+              <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
+            </a-form-item>
+          </a-col>
+        </template>
       </a-row>
     </a-card>
     <slot v-if="group.main" name="adjacent" />
@@ -164,6 +167,8 @@
   import type { ProductOption, OptionInput } from '/@/api/business/product/item/item-model';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import { productStandardApi } from '/@/api/business/product/standard/standard-api';
   import { productStyleApi } from '/@/api/business/product/style/style-api';
   import { fieldNames, type ItemFields, type Draft } from '/@/api/business/product/item/item-model';
   import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
@@ -200,7 +205,8 @@
     return names[key as keyof typeof names] || '—';
   }
   const visibleGroups = computed(() =>
-    itemGroups.filter(group => group.section === props.section)
+    itemGroups
+      .filter((group) => group.section === props.section)
       .map((g) => ({ ...g, main: g.section === 'base', fields: g.fields.filter((key) => user.canViewField('productItem', key)) }))
       .filter((g) => g.main || g.fields.length)
   );
@@ -311,6 +317,46 @@
       }
     } finally {
       if (token === generation) saving.value = false;
+    }
+  }
+  // 款号保存自己的文字快照，历史手填值不依赖来源是否仍然启用。
+  const standardId = ref<Id>();
+  const applyingStandard = ref(false);
+  const canApplyStandard = computed(
+    () =>
+      !locked('executionStandard') &&
+      user.canViewField('productItem', 'executionStandard') &&
+      user.hasPermission('product:standard:query') &&
+      user.hasPermission('product:item:query') &&
+      user.canViewField('productStandard', 'name') &&
+      user.canViewField('productStandard', 'standard')
+  );
+  watch([draft, canApplyStandard], () => (standardId.value = undefined));
+  async function applyStandard() {
+    const id = standardId.value;
+    if (!canApplyStandard.value || !id || applyingStandard.value) return;
+    const target = draft.value;
+    const { executionStandard, safetyCategory } = target;
+    const session = captureSession();
+    applyingStandard.value = true;
+    try {
+      const { data } = await productStandardApi.queryReference(id);
+      if (!isCurrentSession(session) || target !== draft.value || id !== standardId.value || !canApplyStandard.value || data.id !== id) return;
+      if (target.executionStandard !== executionStandard || target.safetyCategory !== safetyCategory) {
+        return message.info('内容已修改，如需覆盖请重新带入');
+      }
+      if (!data.standard || data.standard.length > 200) return message.warning('请核对执行标准，款号最多支持 200 个字符');
+      const includeSafe =
+        !locked('safetyCategory') && user.canViewField('productItem', 'safetyCategory') && user.canViewField('productStandard', 'safe');
+      if (includeSafe && data.safe && data.safe.length > 100) return message.warning('安全类别超过 100 个字符，请修改后再带入');
+      target.executionStandard = data.standard;
+      if (includeSafe && data.safe) target.safetyCategory = data.safe;
+      standardId.value = undefined;
+      message.success(includeSafe && data.safe ? '已带入执行标准和安全类别' : '已带入执行标准');
+    } catch (error) {
+      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      applyingStandard.value = false;
     }
   }
   const copying = ref(false);
