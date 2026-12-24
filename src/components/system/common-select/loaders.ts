@@ -4,6 +4,8 @@ import { productCategoryApi } from '/@/api/business/product/category/category-ap
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
+import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
+import { partnerSupplierAddressApi } from '/@/api/business/partner/supplier-address/supplier-address-api';
 import { basicCompanyApi } from '/@/api/business/basic/company/company-api';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productColorApi } from '/@/api/business/product/color/color-api';
@@ -36,6 +38,8 @@ export const COMMON_SELECT_LOADER_MAP = {
   productStyle: async () => (await productStyleApi.queryOptions()).data,
   basicCurrency: async () => (await basicCurrencyApi.queryOptions()).data,
   basicCountry: async () => (await basicCountryApi.queryOptions()).data,
+  basicDeliveryCategory: async () => (await basicDeliveryCategoryApi.queryOptions()).data,
+  deliverySupplier: async () => (await partnerSupplierAddressApi.suppliers()).data,
   basicCompany: async () => (await basicCompanyApi.queryOptions()).data,
   productBrand: async () => (await productBrandApi.queryOptions()).data,
   productColor: async () => (await productColorApi.queryOptions()).data,
