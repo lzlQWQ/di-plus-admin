@@ -56,6 +56,7 @@
       disabled?: boolean;
       placeholder?: string;
       excludeId?: Id;
+      country?: boolean;
       color?: boolean;
       material?: boolean;
       archive?: 'materialItem' | 'materialAccessory';
@@ -68,7 +69,7 @@
     }
   );
   const emit = defineEmits<{ 'update:value': [value: Id | undefined]; change: [value: Id | undefined] }>();
-  const { api, label, view, can } = useCatalogAccess(props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
+  const { api, label, view, can } = useCatalogAccess(props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
   const rows = shallowRef<ProductCategoryVO[]>([]);
   const nodes = computed(() => {
     const types = dict.getDictData(MATERIAL_KIND) as { id: Id; dataValue: string }[];

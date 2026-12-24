@@ -52,3 +52,18 @@
     min-width: 0;
   }
 }
+
+// 基础档案按侧栏可用宽度换列，表单与审计信息共用面板间距。
+.basic-form {
+  display: grid;
+  gap: var(--record-section-gap, 16px);
+  grid-template-columns: minmax(0, 1fr);
+  .basic-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+    gap: 14px 20px;
+    > .ant-form-item { min-width: 0; margin: 0; }
+    .ant-picker, .ant-input-number { width: 100%; }
+  }
+  .period-hint { font-size: 13px; opacity: 0.8; overflow-wrap: anywhere; }
+}

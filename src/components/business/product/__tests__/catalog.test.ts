@@ -433,3 +433,27 @@ it('面辅料扩展字段独立裁剪，复制新增移除规格行 ID，编辑�
   writableMaterialRows(input, false, permitted);
   expect(input.specs[0]).not.toHaveProperty('id');
 });
+
+describe('基础档案', () => {
+  it('按地区短码定位时保留父级路径并排除无关分支', () => {
+    const rows = [
+      {id:'1',version:0,name:'中国'}, {id:'2',version:0,name:'浙江',parentId:'1'},
+      {id:'3',version:0,name:'杭州',parentId:'2'}, {id:'4',version:0,name:'其他',parentId:'1'}
+    ];
+    const nodes=buildTree(rows, row=>row.name || '', true);
+    const result=filterCategories(nodes,'hz',row=>row.id==='3'?'HZ':'');
+    expect(result[0].children?.map(n=>n.id)).toEqual(['2']);
+    expect(result[0].children?.[0].children?.[0].id).toBe('3');
+    expect(buildTree(rows,row=>row.name || '',true,'2')[0].children?.map(n=>n.id)).toEqual(['4']);
+  });
+  it('仅提交有权编辑的汇率，保留十位精度与显式清空的日期', () => {
+    const fields:FieldSpec[]=[{key:'exchangeRate',title:'汇率'}, {key:'endDate',title:'截止日期'}, {key:'baseFlag',title:'本位币'}];
+    expect(changes(fields,{exchangeRate:'0.0000000001',endDate:null,baseFlag:true},{exchangeRate:'1',endDate:'2026-01-01'},f=>f.key!=='baseFlag'))
+      .toEqual({exchangeRate:'0.0000000001',endDate:null});
+  });
+  it('更换印章只传文件键，不提交预览数据或只读币种名称', () => {
+    const fields:FieldSpec[]=[{key:'sealFileId',title:'印章'}, {key:'currencyId',title:'本位币'}];
+    expect(changes(fields,{sealFileId:'2',seal:{id:'2'},currencyName:'测试币'},{sealFileId:'1'},()=>true))
+      .toEqual({sealFileId:'2'});
+  });
+});
