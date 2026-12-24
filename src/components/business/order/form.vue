@@ -173,11 +173,24 @@
           </a-form-item>
         </a-form>
         <a-tabs v-if="block === 'main'" v-model:active-key="tab" class="order-tabs" :tab-bar-gutter="16">
-          <template #rightExtra
-            ><a-button v-if="mainFields.length" type="link" size="small" @click="collapsed = !collapsed">{{
+          <template #rightExtra>
+            <ArchiveFill
+              v-if="editable"
+              :order="draft"
+              :production="production"
+              :fabric="isFabric(kind)"
+              :busy="busy"
+              :party-access="view('partyId') && available('partyId') && (production || user.hasPermission('partner:supplier:detail'))"
+              :purchase-title="purchase ? meta.title : undefined"
+              :item-access="view('lines') && lineView('itemId') && canPick"
+              :item-label="itemLabel"
+              :writable="canFill"
+              @apply="applyFill"
+            />
+            <a-button v-if="mainFields.length" type="link" size="small" @click="collapsed = !collapsed">{{
               collapsed ? '展开单头' : '收起单头'
-            }}</a-button></template
-          >
+            }}</a-button>
+          </template>
           <a-tab-pane key="main" :tab="production ? '订单数据' : requisition ? '申购明细' : '采购明细'" />
           <a-tab-pane v-if="production && view('lines') && visibleLine.length" key="vertical" tab="纵向明细" />
           <a-tab-pane v-if="view('lines') && visibleLine.length" key="summary" tab="汇总数据" />
@@ -356,6 +369,7 @@
                   value-format="YYYY-MM-DD"
                   :disabled="busy"
                 />
+                <ArchiveText v-else-if="column.dataIndex === 'part'" kind="part" :context="line" v-model:value="line.part" :disabled="busy" :maxlength="160" placeholder="使用部位" />
                 <PoInput v-else-if="column.dataIndex === 'po'" v-model:value="line.po" :disabled="busy" :maxlength="production ? 120 : 500" />
                 <VariantInput
                   v-else-if="['color', 'colorCode', 'spec', 'sizeName'].includes(column.dataIndex)"
@@ -557,6 +571,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ArchiveFill from './components/archive-fill.vue';
+  import type { FillRow } from './components/archive-fill';
+  import ArchiveText from '/@/components/business/archive-text.vue';
   import { ref, computed, reactive, nextTick, watch } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -1413,6 +1430,18 @@
   }
   // 只自动替换由当前地址带入且用户尚未编辑的派生值。
   const brought = new Map<string, { source: string; value: unknown }>();
+  function canFill(key: string) {
+    return write(key) && (!sources[key] || available(key));
+  }
+  function applyFill(rows: FillRow[]) {
+    if (busy.value || !rows.length || !rows.every((row) => canFill(row.field))) return;
+    for (const row of rows) {
+      brought.delete(row.field);
+      Reflect.set(draft.value, row.field, row.value);
+      if (row.field.endsWith('Id')) Reflect.set(draft.value, row.field.slice(0, -2) + 'Name', row.text);
+    }
+    message.success('已带入 ' + rows.length + ' 项，保存后生效');
+  }
   function clearAddress(source: string) {
     for (const [key, last] of brought) {
       if (last.source !== source) continue;
@@ -1433,10 +1462,27 @@
     void set(field, selection?.id);
     draft.value[field === 'partyId' ? 'partyName' : 'factoryName'] = selection?.name;
   }
-  async function set(k: string, value: unknown) {
+  async function set(k: string, value: unknown, confirmed = false) {
     if (!write(k)) return;
     const row = draft.value;
     const session = captureSession();
+    if (k === 'currencyId') {
+      if (row.currencyId === value) return;
+      if (!confirmed && write('exchangeRate') && row.exchangeRate) {
+        const { currencyId, exchangeRate } = row;
+        Modal.confirm({
+          title: value ? '切换币种并重新带入汇率？' : '清空币种和汇率？',
+          content: '当前汇率 ' + displayDecimal(exchangeRate) + ' 将被清除。',
+          okText: '确认更改',
+          cancelText: '取消',
+          onOk: () => {
+            if (row === draft.value && isCurrentSession(session) && row.currencyId === currencyId && row.exchangeRate === exchangeRate &&
+                write('exchangeRate') && available(k)) return set(k, value, true);
+          },
+        });
+        return;
+      }
+    }
     if ((k === 'deliveryAddressId' || k === 'supplierAddressId') && Reflect.get(row, k) !== value) clearAddress(k);
     if (k === 'partyId' && row.partyId !== value && write('supplierAddressId')) {
       clearAddress('supplierAddressId');
