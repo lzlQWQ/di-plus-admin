@@ -717,10 +717,11 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     app.mount(root);
     await settle();
 
-    // 1. TableOperator 绑定 TABLE_ID_CONST.BUSINESS.CUSTOMER_ARCHIVE (30018)，且不可见列 creditLimit 不可经列设置恢复
+    // 1. TableOperator 绑定 TABLE_ID_CONST.BUSINESS.CUSTOMER_ARCHIVE (30026)，且不可见列 creditLimit 不可经列设置恢复
     const tableOp = findNode(root, (item) => item.type === 'table-operator');
     expect(tableOp?.props.tableId).toBe(TABLE_ID_CONST.BUSINESS.CUSTOMER_ARCHIVE);
-    expect(tableOp?.props.tableId).toBe(30018);
+    expect(tableOp?.props.tableId).toBe(30026);
+    expect(tableOp?.props.tableId).not.toBe(TABLE_ID_CONST.BUSINESS.BASIC_CURRENCY);
     expect(listExposed!.columns.some((col) => col.dataIndex === 'creditLimit')).toBe(false);
     (tableOp?.props.onEmitColumns as (cols: unknown[]) => void)([
       { title: '编码', dataIndex: 'code' },
