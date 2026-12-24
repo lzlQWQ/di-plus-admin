@@ -8,7 +8,6 @@ export interface ScopeSelection {
   departmentIds: Id[];
   warehouseIds?: Id[];
   /** 仅用于展示原授权，不作为保存依据。 */
-  warehouseLocked?: boolean;
   invalidWarehouseIds?: Id[] | null;
 }
 export const roleApi = {

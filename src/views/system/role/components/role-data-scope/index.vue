@@ -35,7 +35,7 @@
             :options="batchOptions"
             v-model:value="warehouses"
           />
-          <a-button :disabled="!batchRows.length || target === undefined || saving" @click="batch">应用到 {{ batchRows.length }} 项</a-button>
+          <a-button :disabled="!filtered.length || target === undefined || saving" @click="batch">应用到 {{ filtered.length }} 项</a-button>
         </div>
         <div class="table-setting-block">
           <span>匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</span>
@@ -189,9 +189,8 @@
       return row.viewTypeList.find((item) => item.viewType === value)?.viewTypeName ?? '未设置';
     });
   });
-  const batchRows = computed(() => filtered.value.filter((row) => !warehouseGrants.value.get(row.dataScopeType)?.locked));
   const batchOptions = computed(() => {
-    const lists = batchRows.value.map((row) => warehouseGrants.value.get(row.dataScopeType)?.options ?? []);
+    const lists = filtered.value.map((row) => warehouseGrants.value.get(row.dataScopeType)?.options ?? []);
     const others = lists.slice(1).map((list) => new Set(list.map(({ value }) => value)));
     return lists[0]?.filter(({ value }) => others.every((ids) => ids.has(value))) ?? [];
   });
@@ -199,7 +198,7 @@
     warehouses.value = [];
   });
   const available = computed(() =>
-    options.filter(({ value }) => value === 'none' || batchRows.value.every((row) => row.viewTypeList.some((item) => item.viewType === value)))
+    options.filter(({ value }) => value === 'none' || filtered.value.every((row) => row.viewTypeList.some((item) => item.viewType === value)))
   );
   const pageRows = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
   watch([keyword, filter, onlyChanged, size], () => {
@@ -239,11 +238,11 @@
   function batch() {
     const value = target.value;
     const choice = available.value.find((entry) => entry.value === value);
-    if (!choice || !canEdit.value || !loaded.value || !batchRows.value.length || conflictBlocked.value || saving.value) return;
+    if (!choice || !canEdit.value || !loaded.value || !filtered.value.length || conflictBlocked.value || saving.value) return;
     if (value === custom && !departments.value.length) return message.warning('请为指定部门范围选择部门');
     const selectedWarehouses = batchOptions.value.filter(({ value }) => warehouses.value.includes(value)).map(({ value }) => value);
     if (value === warehouseView && !selectedWarehouses.length) return message.warning('请为指定仓库范围选择仓库');
-    const types = new Set(batchRows.value.map((item) => item.dataScopeType));
+    const types = new Set(filtered.value.map((item) => item.dataScopeType));
     const request = scopeRequestSeq;
     const snapshot = captureSession(userStore.getToken);
     Modal.confirm({

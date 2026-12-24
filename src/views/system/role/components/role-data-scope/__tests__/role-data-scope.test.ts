@@ -404,12 +404,12 @@ describe('角色仓库范围', () => {
     expect(view.groups()).toHaveLength(0);
   });
 
-  it('父子仓独立，拒绝候选外的 ID，保存整栏保留锁定原值', async () => {
-    roleMocks.queryRoleScope.mockResolvedValue({ data: [read, { ...operate, warehouseLocked: true }] });
+  it('父子仓独立，拒绝候选外的 ID，已授全部的操作范围也可编辑', async () => {
+    roleMocks.queryRoleScope.mockResolvedValue({ data: [read, operate] });
     warehouseMocks.queryTree.mockResolvedValue({ data: rows });
     const view = await mount(ref('600'), [301, 302]);
     await settle();
-    expect(view.groups()).toHaveLength(1);
+    expect(view.groups()).toHaveLength(2);
     expect(warehouseMocks.queryTree).toHaveBeenCalledWith({ roleId: '600', purpose: 'grantOperate' });
     const select = all(view.root).find((item) => item.type === 'a-select')!;
     expect(select.props.value).toEqual(['11']);

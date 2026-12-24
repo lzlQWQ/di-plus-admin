@@ -24,14 +24,13 @@
           <a-tag v-if="props.changedTypes?.has(item.dataScopeType)" color="blue">已变更</a-tag>
         </template>
         <template v-else-if="column.dataIndex === 'viewType'">
-          <template v-if="warehouses?.has(item.dataScopeType) && (props.readonly || warehouses.get(item.dataScopeType)?.locked)">
+          <template v-if="warehouses?.has(item.dataScopeType) && props.readonly">
             <a-tag v-if="getSelectedViewType(item.dataScopeType) === DATA_SCOPE_VIEW_TYPE_ENUM.ALL.value">全部</a-tag>
             <template v-else-if="getSelectedViewType(item.dataScopeType) === warehouseView">
               <a-tag v-for="choice in selectedWarehouses(item.dataScopeType)" :key="choice.value">{{ choice.label }}</a-tag>
               <span v-if="!selectedWarehouses(item.dataScopeType).length">—</span>
             </template>
             <span v-else>{{ props.effectiveMode ? '无访问范围' : '未设置' }}</span>
-            <div v-if="!props.effectiveMode && warehouses.get(item.dataScopeType)?.locked" class="scope-desc-text">超出可授范围，仅可查看</div>
           </template>
           <template v-else-if="props.effectiveMode">
             <div v-if="getEffectiveEntries(item.dataScopeType).length" class="effective-scope-group">
@@ -211,7 +210,7 @@
   function changeWarehouses(type: number, ids: Id[], removed?: Id) {
     const grant = props.warehouses?.get(type);
     const current = getSelectedItem(type);
-    if (!grant || grant.locked || props.readonly || props.effectiveMode || current?.viewType !== warehouseView) return;
+    if (!grant || props.readonly || props.effectiveMode || current?.viewType !== warehouseView) return;
     const choices = new Set(grant.options.map(({ value }) => value));
     // 保留没有可见标签的原授权；已失效的授权只能显式撤销。
     const retained = current.warehouseIds?.filter((id) => !choices.has(id) && id !== removed) ?? [];
@@ -229,7 +228,7 @@
   }
 
   function handleViewTypeChange(dataScopeType: number, viewType: number | undefined) {
-    if (props.readonly || props.effectiveMode || props.warehouses?.get(dataScopeType)?.locked) return;
+    if (props.readonly || props.effectiveMode) return;
     const existing = getSelectedItem(dataScopeType);
     const others = localValue.value.filter((entry) => entry.dataScopeType !== dataScopeType);
     if (viewType === undefined || viewType === null) {

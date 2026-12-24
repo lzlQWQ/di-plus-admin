@@ -164,7 +164,6 @@ export function areIdSetsEqual(left?: readonly Id[] | null, right?: readonly Id[
 /** 授权选仓只使用对应目标、用途下的已授权标签。 */
 export interface WarehouseGrant {
   options: { value: Id; label: string }[];
-  locked: boolean;
   invalidIds: Id[];
 }
 
@@ -193,13 +192,13 @@ export async function loadWarehouseGrants(
           if (label && (!readonly || selected?.warehouseIds?.includes(id))) options.push({ value: id, label });
         }
       }
-      grants.set(dataScopeType, { options, locked: selected?.warehouseLocked === true, invalidIds: selected?.invalidWarehouseIds ?? [] });
+      grants.set(dataScopeType, { options, invalidIds: selected?.invalidWarehouseIds ?? [] });
     })
   );
   return grants;
 }
 
-/** 按范围类型保留对应集合；锁定标志与失效提示不进入原值和写入请求。 */
+/** 按范围类型保留对应集合；失效提示不进入原值和写入请求。 */
 export function normalizeScopeList(items?: readonly ScopeSelection[] | null): ScopeSelection[] {
   if (!items?.length) return [];
   const map = new Map<number, ScopeSelection>();
