@@ -39,6 +39,9 @@ export const TABLE_ID_CONST = {
     PRODUCT_STYLE: 30002, // 款式风格
     BASIC_CURRENCY: 30018, // 币种档案
     BASIC_COUNTRY: 30019, // 国家地区档案
+    FABRIC_PURCHASE: 30030, // 面料采购单
+    ACCESSORY_PURCHASE: 30031, // 辅料采购单
+    PRODUCTION_ORDER: 30032, // 生产订单
     BASIC_TRANSPORT: 30021, // 运输方式
     BASIC_DELIVERY_ADDRESS: 30022, // 送货地址
     BASIC_DELIVERY_CATEGORY: 30023, // 送货公司分类
