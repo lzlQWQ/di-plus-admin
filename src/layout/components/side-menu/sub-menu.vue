@@ -5,7 +5,7 @@
     <template v-for="item in menuInfo.children" :key="item.id">
       <template v-if="item.visibleFlag && !item.disabledFlag">
         <template v-if="!item.children">
-          <a-menu-item :key="item.id" @click="turnToPage(item)">
+          <a-menu-item :key="item.id" :title="item.menuName" :aria-label="item.menuName" @click="turnToPage(item)">
             <template #icon> <component :is="$antIcons[item.icon]" /> </template> {{ item.menuName }}
           </a-menu-item>
         </template>

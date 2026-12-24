@@ -26,7 +26,7 @@
   const userStore = useUserStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
   const identityLabel = computed(() => userStore.departmentName || '');
-const sideMenuWidth = computed(() => 'width:' + useAppConfigStore().sideMenuWidth + 'px');
+const sideMenuWidth = computed(() => 'width:' + Math.min(420, Math.max(184, config.sideMenuWidth)) + 'px');
 const props = defineProps({ collapsed: { type: Boolean, required: false, default: false } });
 const menuRef = ref();
 watch(
@@ -107,7 +107,8 @@ function onGoHome() {
   .menu-scroll {
     padding-top: @header-user-height;
     height: calc(100dvh - 54px);
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
     scrollbar-width: thin;
     box-sizing: border-box;
   }

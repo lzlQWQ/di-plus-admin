@@ -40,13 +40,14 @@
   .menu-container {
     display: flex;
     height: calc(100dvh - 54px);
-    overflow: auto;
+    overflow: hidden;
     .top-menu {
-      width: 114px;
+      width: 112px;
+      overflow-y: auto;
       flex-shrink: 0;
     }
     .recursion-menu {
-      min-width: 126px;
+      min-width: clamp(168px, 15vw, 224px);
       flex: 1;
     }
   }
