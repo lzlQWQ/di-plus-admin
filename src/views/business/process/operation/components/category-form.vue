@@ -233,6 +233,7 @@
   import DataChangeLog from '/@/components/support/data-change-log/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
@@ -481,7 +482,7 @@
     const session = captureSession();
     loadingItems.value = true;
     try {
-      const res = await itemApi.page({ pageNum: 1, pageSize: 50, keyword: keyword?.trim() || undefined });
+      const res = await itemApi.page({ pageNum: 1, pageSize: PAGE_SIZE, keyword: keyword?.trim() || undefined });
       if (!mounted || seq !== itemSearchSeq || !isCurrentSession(session)) return;
       const list = Array.isArray(res.data?.list) ? res.data.list : [];
       const canViewItemCode = userStore.canViewField('productItem', 'code');
@@ -706,7 +707,7 @@
     const session = captureSession();
     const res: ResponseModel<PageResultModel<ProcessOperationLogVO>> = await processCategoryApi.queryLogs(targetId, {
       pageNum: Number(param.pageNum || 1),
-      pageSize: Number(param.pageSize || 10),
+      pageSize: Number(param.pageSize || PAGE_SIZE),
       keywords: typeof param.keywords === 'string' && param.keywords ? param.keywords : undefined,
     });
     if (!mounted || seq !== logRequestSeq || savedId.value !== targetId || !isCurrentSession(session)) return undefined;
