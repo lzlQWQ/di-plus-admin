@@ -22,6 +22,10 @@
         <a-alert v-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
         <a-tabs :active-key="tab" @change="changeTab" :destroy-inactive-tab-pane="false" class="item-tabs">
           <a-tab-pane key="base" tab="基本信息">
+            <div class="narrow-links">
+              <a-button v-if="view('colors') || view('sizes')" :disabled="locked" @click="changeTab('variants')">款色与款码{{variantCount}}</a-button>
+              <a-button v-if="view('images')" :disabled="locked" @click="changeTab('images')">查看款图</a-button>
+            </div>
             <a-alert
               v-if="view('skus') && draft.skus?.length"
               show-icon
@@ -29,25 +33,18 @@
               message="已生成规格，款号、类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
             />
             <a-form class="item-profile" layout="vertical" @submit.prevent>
-              <ItemFields v-model="draft" :readonly="readonly || locked || stale">
+              <ItemFields section="base" v-model="draft" :readonly="readonly || locked || stale">
                 <template #adjacent>
                   <Teleport :disabled="tab !== 'variants' || !variantHost" :to="variantHost || 'body'">
                     <ItemVariants :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
                   </Teleport>
                   <a-card v-if="view('images') || original" class="item-overview-card" size="small" title="款号概览">
-                    <ItemOverview v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
+                    <ItemOverview :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
                   </a-card>
                 </template>
               </ItemFields>
             </a-form>
-            <a-descriptions v-if="original && (view('createBy') || view('updateBy'))" size="small" bordered :column="{ xs: 1, sm: 2 }">
-              <a-descriptions-item v-if="view('createBy')" label="创建人">
-                {{ original.createByName || '—' }}<span v-if="user.administratorFlag && original.createBy && original.createBy !== '0'">（ID {{ original.createBy }}）</span>
-              </a-descriptions-item>
-              <a-descriptions-item v-if="view('updateBy')" label="更新人">
-                {{ original.updateByName || '—' }}<span v-if="user.administratorFlag && original.updateBy && original.updateBy !== '0'">（ID {{ original.updateBy }}）</span>
-              </a-descriptions-item>
-            </a-descriptions>
+            <ArchiveSummary :fields="summary" />
           </a-tab-pane>
           <a-tab-pane v-if="view('colors') || view('sizes')" key="variants" :tab="'款色与款码' + variantCount">
             <div ref="variantHost" class="variant-detail"></div>
@@ -88,14 +85,22 @@
               </div>
             </section>
           </a-tab-pane>
+          <a-tab-pane v-for="section in fieldSections" :key="section.key" :tab="section.title">
+            <a-form class="item-profile" layout="vertical" @submit.prevent>
+              <ItemFields v-model="draft" :section="section.key" :readonly="readonly || locked || stale" />
+            </a-form>
+          </a-tab-pane>
           <a-tab-pane v-if="view('brands')" key="relations" tab="品牌">
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
             <SetParts v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
-          <a-tab-pane v-if="['measurements', 'crafts', 'operations', 'attachments'].some(view)" key="tech" tab="尺寸与工艺">
-            <ItemTechnical v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+          <a-tab-pane v-if="view('images')" key="images" tab="款图">
+            <div ref="photoHost" class="photo-host"></div>
+          </a-tab-pane>
+          <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
+            <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
         </a-tabs>
       </div>
@@ -118,6 +123,8 @@
 </template>
 <script setup lang="ts">
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import { computed, nextTick, ref, shallowRef } from 'vue';
@@ -129,6 +136,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
   import ItemSkus from './detail.vue';
+  import { itemGroups, extraSections, technicalSections, sectionOf } from './components/item-sections';
   import ItemFields from './components/item-fields.vue';
   import ItemVariants from './components/item-variants.vue';
   import ItemRelations from './components/item-relations.vue';
@@ -145,6 +153,7 @@
   const view = (key: string) => user.canViewField('productItem', key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
   const original = shallowRef<Item>();
+  const summary = computed(() => original.value ? archiveSummaryFields(original.value, view, user.administratorFlag) : []);
   const draft = ref<Draft>(draftOf());
   const open = ref(false);
   const ready = ref(false);
@@ -174,12 +183,17 @@
   };
   const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => edit(key)));
   function changeTab(key: string | number) {
-    if (uploads.value && (tab.value === 'variants' || key === 'variants')) {
+    if (uploads.value && [tab.value, key].some(value => value === 'variants' || value === 'images')) {
       message.info('请等待图片上传完成');
       return;
     }
     tab.value = String(key);
+    const body = editor.value?.closest('.record-panel-body');
+    if (body) body.scrollTop = 0;
   }
+  const fieldSections = computed(() => extraSections.filter(section => itemGroups.some(group => group.section === section.key && group.fields.some(view))));
+  const techSections = computed(() => technicalSections.filter(section => section.fields.some(view)));
+  const photoHost = ref<HTMLElement>();
   const variantHost = ref<HTMLElement>();
   const editor = ref<HTMLElement>();
   async function toggleVariants(group: 'colors' | 'sizes') {
@@ -190,8 +204,9 @@
     card?.scrollIntoView({ block: 'start' });
   }
   function locate(key: string) {
-    if (['measurements', 'crafts', 'operations', 'attachments'].includes(key)) {
-      tab.value = 'tech';
+    const section = key === 'images' ? 'images' : sectionOf(key);
+    if (section) {
+      tab.value = section;
       return;
     }
     tab.value = ['colors', 'sizes'].includes(key)
@@ -347,6 +362,17 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--record-section-gap);
   }
+  .narrow-links {display:none;}
+  @container (max-width: 679px) {
+    .narrow-links:not(:empty) {display:flex; flex-wrap:wrap;gap:8px;margin-bottom:12px;}
+  }
+  /* 单栏时在宽表页签编辑款色款码，保留同一份组件和草稿。 */
+  @container (max-width: 679px) {
+    .item-editor :deep(.archive-columns > [data-change-field="sizes"]),
+    .item-editor :deep(.archive-columns > [data-change-field="colors"]) {
+      display: none;
+    }
+  }
   .item-editor :deep(.archive-columns > [data-change-field="sizes"]) {
     order: -1;
   }
@@ -385,6 +411,7 @@
     white-space: nowrap;
     flex: 1 1 240px;
   }
+  .photo-host { padding: 16px 6px; }
   .item-tabs :deep(.ant-tabs-tabpane) {
     min-width: 0;
   }

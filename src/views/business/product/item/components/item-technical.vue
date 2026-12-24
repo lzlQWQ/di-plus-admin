@@ -73,11 +73,11 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import type { Draft } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
-  const props = defineProps<{ readonly: boolean }>();
+  const props = defineProps<{ readonly: boolean; fields: string[] }>();
   const emit = defineEmits<{ pending: [boolean] }>();
   const model = defineModel<Draft>({ required: true });
   const user = useUserStore();
-  const view = (k: string) => user.canViewField('productItem', k);
+  const view = (k: string) => props.fields.includes(k) && user.canViewField('productItem', k);
   const edit = (k: string) => !props.readonly && user.canEditField('productItem', k);
   function change(files: UploadPreviewFile[]) {
     model.value.attachmentFiles = files;

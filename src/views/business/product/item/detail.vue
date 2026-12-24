@@ -82,7 +82,7 @@
             >
           </a-space>
         </div>
-        <div class="table-setting-block"><TableOperator v-model="columns" :table-id="null" :refresh="refresh" /></div>
+        <div class="table-setting-block"><TableOperator :show-fullscreen="false" v-model="columns" :table-id="null" :refresh="refresh" /></div>
       </div>
       <a-alert v-if="blocked" type="warning" show-icon message="款号有未保存的修改，保存后再处理规格。" />
       <RecordTable
