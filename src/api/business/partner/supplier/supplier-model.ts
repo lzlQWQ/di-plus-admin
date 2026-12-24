@@ -85,7 +85,14 @@ export interface PartnerSupplierVO {
   bankAccount2?: string | null;
   alipayAccount?: string | null;
   payUnit?: string | null;
+  currencyId?: Id | null;
+  exchangeRate?: string | null;
+  orderCompanyIds?: Id[] | null;
+  countryId?: Id | null;
   payTypeId?: Id | null;
+  currencyName?: string | null;
+  countryName?: string | null;
+  orderCompanyNames?: string | null;
   payTypeName?: string | null;
   discountRate?: DecimalFieldValue;
   invoiceTypeId?: Id | null;
@@ -191,6 +198,10 @@ export interface PartnerSupplierAddDTO {
   bankAccount2?: string | null;
   alipayAccount?: string | null;
   payUnit?: string | null;
+  currencyId?: Id | null;
+  exchangeRate?: string | null;
+  orderCompanyIds?: Id[] | null;
+  countryId?: Id | null;
   payTypeId?: Id | null;
   discountRate?: DecimalFieldValue;
   invoiceTypeId?: Id | null;
@@ -355,6 +366,10 @@ export interface PartnerSupplierImportRow extends Record<string, string> {
   thirdCategoryName: string;
   thirdCategoryCode: string;
   contactName: string;
+  exchangeRate: string;
+  orderCompanies: string;
+  currency: string;
+  country: string;
   taxRate: string;
   payType: string;
   invoiceTax: string;

@@ -994,11 +994,11 @@ describe('供应商档案管理端组件与契约测试', () => {
     attWrap.unmount();
   });
 
-  it('导入组件普通模板严格 25 列、多语言模板严格 6 列，且切换会话后丢弃列表迟到响应', async () => {
+  it('导入组件普通模板严格 29 列、多语言模板严格 6 列，且切换会话后丢弃列表迟到响应', async () => {
     const imp = mountComponent(ArchiveImport);
     await settle();
     const imports = all(imp.root).filter((item) => item.type === 'excel-import');
-    expect(imports.map((item) => item.props.columnCount)).toEqual([25, 6]);
+    expect(imports.map((item) => item.props.columnCount)).toEqual([29, 6]);
     imp.unmount();
 
     // 模拟会话切换丢弃迟到分页响应
