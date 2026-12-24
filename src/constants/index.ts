@@ -6,6 +6,7 @@
  */
 import { WAREHOUSE_TYPE_ENUM, WAREHOUSE_QUALITY_ENUM } from '/@/constants/business/basic/warehouse/warehouse-const';
 import { LOCATION_ORDER_ENUM } from '/@/constants/business/basic/location/location-const';
+import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
 import { PRODUCT_PRODUCTION_ENUM } from '/@/constants/business/product/item/item-const';
 import customerConst from '/@/constants/business/customer/customer-const';
 import processConst from '/@/constants/business/process/process-const';
@@ -33,6 +34,7 @@ export default {
   WAREHOUSE_TYPE_ENUM,
   WAREHOUSE_QUALITY_ENUM,
   LOCATION_ORDER_ENUM,
+  ORDER_REQUEST_TYPE_ENUM,
   PRODUCT_PRODUCTION_ENUM,
   ...customerConst,
   ...processConst,

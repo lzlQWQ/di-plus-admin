@@ -14,7 +14,7 @@
   >
     <div class="bom">
       <div class="filters">
-        <div v-if="canOrder && !review">
+        <div v-if="canOrder && !review && !orderOnly && !styleOnly">
           <label>来源</label>
           <a-radio-group v-model:value="mode" button-style="solid" @change="clear">
             <a-radio-button value="style">款号档案</a-radio-button><a-radio-button value="order">生产订单</a-radio-button>
@@ -88,11 +88,13 @@
         <a-button @click="trial" :loading="working" :disabled="!style || !allowed">重新试算</a-button>
       </div>
       <div class="note">
-        <span>采购量按适用件数 × 单件用量{{ includeLoss ? ' × (1 + 损耗率)' : '' }} 计算，并换算到采购单位。</span>
-        <span v-if="mode === 'order'"
-          >{{ usingSnapshot ? '采用订单 BOM 快照' : '该款未保存订单 BOM，采用当前款号资料' }}，按所选 PO、款色、尺码计算。</span
-        >
-        <span v-else>专用款色或款码按填写的件数各自试算，请勾选实际需要的行。</span>
+        <span>按适用件数 × 单件用量{{ includeLoss ? ' × (1 + 损耗率)' : '' }} 试算。</span>
+        <span v-if="mode === 'order'">{{
+          supplement || review
+            ? '按所选生产行试算毛需求，请核对后调整数量。'
+            : '按所选 PO、款色和尺码试算，带入量不超过当前未覆盖需求。保存时再次核对。'
+        }}</span>
+        <span v-else>按采购单位换算，专用款色或款码按填写的件数分别试算。</span>
       </div>
       <a-alert v-if="notice" type="warning" show-icon :message="notice" />
       <RecordTable
@@ -216,7 +218,7 @@
     put('weight', snapshot.gramWeight, 'gramWeight');
     put('width', snapshot.fabricWidth, 'fabricWidth');
     if (includeLoss) put('lossRate', row.lossRate);
-    const color = row.colorNumber?.match(/^(.*?)\s*\(([^()]+)\)$/);
+    const color = row.colorNumber?.match(/^(.*?)\s*[(（]([^()（）]+)[)）]$/);
     put('color', color?.[1] || row.colorNumber, 'colors');
     put('colorCode', color?.[2] || row.colorNumber, 'colors');
     return line;
@@ -232,16 +234,17 @@
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { orderApi, type Kind, type Order } from '/@/api/business/order/order-api';
+  import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
   import ItemPicker from '../item-picker.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  const props = defineProps<{ kind: Kind; remaining: number }>();
+  const props = defineProps<{ kind: Kind; remaining: number; orderOnly?: boolean; styleOnly?: boolean; supplement?: boolean }>();
   const emit = defineEmits<{ append: [Line[]] }>();
   const user = useUserStore(),
     dict = useDictStore(),
     production = orderApi('productionOrder');
-  const accessory = computed(() => props.kind === 'accessoryPurchase');
+  const accessory = computed(() => props.kind === 'accessoryPurchase' || props.kind === 'accessoryRequisition');
   const materialName = computed(() => (accessory.value ? '辅料' : '面料'));
   const review = ref<Line>();
   const title = computed(() => (review.value ? '核对生产需求 · ' : '导入款 BOM · ') + materialName.value);
@@ -273,10 +276,17 @@
   );
   const canOrder = computed(
     () =>
+      !props.styleOnly &&
+      (props.supplement ||
+        (user.hasPermission('order:materialplan:query') &&
+          user.hasPermission('order:materialplan:transfer') &&
+          user.canViewField('materialPlan', 'orderNo') &&
+          user.canViewField('materialPlan', 'lines') &&
+          ['remainingQty', 'plannedQty', 'itemId'].every((k) => user.canViewField('materialPlanLine', k)))) &&
       user.hasPermission('order:productionorder:query') &&
-      ['orderNo', 'lines'].every((k) => user.canViewField('productionOrder', k)) &&
+      ['orderNo', 'lines', 'status'].every((k) => user.canViewField('productionOrder', k)) &&
       ['itemId', 'quantity', 'color', 'sizeName', 'po'].every(orderLineView) &&
-      ['productionNo', 'po'].every(write) &&
+      ['productionNo', 'po', 'unitName'].every(write) &&
       user.canViewField('productionOrder', 'productionBom') &&
       orderLineView('itemCode')
   );
@@ -363,7 +373,7 @@
       ['单件用量', 'usage', 120],
       ...(includeLoss.value ? [['损耗率（%）', 'loss', 106]] : []),
       ...(write('price') && materialView('purchasePrice') ? [['采购单价', 'price', 115]] : []),
-      ['采购量', 'quantity', 174],
+      [props.kind.endsWith('Requisition') ? '申购量' : '采购量', 'quantity', 174],
     ].map(([title, key, width]) => ({ title, key, width, headerQuery: false }))
   );
   let generation = 0,
@@ -399,10 +409,10 @@
   function open(previous?: Line) {
     if (!allowed.value) return message.warning('请核对款号、用料、款色款码、面辅料单位及采购明细新增权限');
     if (!previous && props.remaining < 1) return message.warning('单据明细已满');
-    if (previous && !canOrder.value) return message.warning('缺少生产来源权限');
+    if ((previous || props.orderOnly) && !canOrder.value) return message.warning('缺少生产来源权限');
     session = captureSession();
     review.value = previous;
-    mode.value = 'style';
+    mode.value = props.orderOnly ? 'order' : 'style';
     pieces.value = 1;
     includeLoss.value = true;
     clear();
@@ -455,8 +465,8 @@
     try {
       const { data } = await production.detail(id);
       if (!valid(seq) || !data.orderNo || data.id !== id) return;
-      if (data.status === 'CANCELLED') {
-        notice.value = '已作废的订单不能作为采购来源';
+      if (!['APPROVED', 'FINANCED'].includes(data.status || '')) {
+        notice.value = '请选已审核、未结案的生产订单';
         return;
       }
       order.value = data;
@@ -529,6 +539,10 @@
         return;
       }
     }
+    if (mode.value === 'order' && !usingSnapshot.value) {
+      notice.value = '该款未保存订单 BOM，请先维护生产订单';
+      return;
+    }
     const fromOrder: Demand[] = saved
       .filter((r) => r.itemId === item.id && r.accessoryFlag === accessory.value && (!r.po || selectedPo.value.includes(String(r.po))))
       .map((r) => ({
@@ -563,6 +577,8 @@
     let current = 0,
       unavailable = false;
     working.value = true;
+    const free = new Map<string, string>();
+    const checkLimit = mode.value === 'order' && !props.supplement && !previous;
     async function worker() {
       while (valid(seq) && current < list.length) {
         const key = current++;
@@ -579,7 +595,7 @@
           continue;
         }
         if (m.frozen) {
-          snapshot.purchaseUnit = unitName(source.purchaseUnitId);
+          snapshot.purchaseUnit = snapshot.processUnit;
           snapshot.code = source.code;
           snapshot.name = source.name;
         }
@@ -601,20 +617,34 @@
           const matches = mode.value === 'order' ? lines.filter((l) => (!m.po || l.po === m.po) && matchingPieces(item!, m, [l]) !== '0') : [];
           row.pieces = mode.value === 'order' ? matchingPieces(item!, m, matches) : String(pieces.value || 0);
           let quantity = trialUsage(m, row.pieces, includeLoss.value);
+          if (checkLimit) {
+            const remaining = matches.reduce((total, line) => {
+              const value = free.get(m.sourceBomId + '/' + line.id);
+              if (value == null) throw new Error('无法核对需求，请刷新物料计划');
+              return total.plus(value);
+            }, new Quantity(0));
+            if (remaining.lte(0)) throw new Error('所选需求已全部覆盖');
+            if (includeLoss.value || remaining.lt(quantity)) quantity = remaining.toFixed();
+          }
           const from = source.processUnitId,
             to = source.purchaseUnitId;
+          if (m.frozen && !snapshot.processUnit) {
+            row.error = '订单 BOM 缺少用量单位';
+            continue;
+          }
           if (
-            !from ||
-            !to ||
-            !snapshot.processUnit ||
-            !snapshot.purchaseUnit ||
-            snapshot.processUnit !== unitName(from) ||
-            snapshot.purchaseUnit !== unitName(to)
+            !m.frozen &&
+            (!from ||
+              !to ||
+              !snapshot.processUnit ||
+              !snapshot.purchaseUnit ||
+              snapshot.processUnit !== unitName(from) ||
+              snapshot.purchaseUnit !== unitName(to))
           ) {
             row.error = '用料与当前单位不一致，请核对档案';
             continue;
           }
-          if (from !== to) {
+          if (!m.frozen && from && to && from !== to) {
             try {
               const converted = await api.calculate({ id: source.id, version: source.version, fromUnitId: from, toUnitId: to, quantity });
               if (!valid(seq)) return;
@@ -661,6 +691,18 @@
       }
     }
     try {
+      if (checkLimit) {
+        const result = await queryPlan({ pageNum: 1, pageSize: PAGE_SIZE, orderId: order.value?.id }).catch(() => undefined);
+        if (!valid(seq)) return;
+        const plan = result?.data.list?.[0];
+        if (!plan || plan.version !== order.value?.version) {
+          notice.value = '订单已变化或无法读取计划，请重新选单';
+          return;
+        }
+        for (const line of plan.lines || []) {
+          if (line.remainingQty != null) free.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.remainingQty);
+        }
+      }
       await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker));
       if (!valid(seq)) return;
       rows.value = output.sort((a, b) => a.key - b.key);

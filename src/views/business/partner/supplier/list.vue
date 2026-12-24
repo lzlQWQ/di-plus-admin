@@ -479,6 +479,7 @@
     { title: '收款人', dataIndex: 'payee', width: 130 },
     { title: '开户银行', dataIndex: 'bankName1', width: 180, ellipsis: true },
     { title: '银行账号一', dataIndex: 'bankAccount1', width: 170 },
+    { title: '合同条款', dataIndex: 'covenantName', width: 218, ellipsis: true, fieldCode: 'covenantId' },
     { title: '币种', dataIndex: 'currencyName', width: 218, ellipsis: true, fieldCode: 'currencyId' },
     { title: '汇率', dataIndex: 'exchangeRate', width: 154, ellipsis: true, fieldCode: 'exchangeRate' },
     { title: '接单公司', dataIndex: 'orderCompanyNames', width: 218, ellipsis: true, fieldCode: 'orderCompanyIds' },

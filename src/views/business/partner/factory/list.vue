@@ -263,7 +263,7 @@
     <!-- 详情与新建多页签面板 -->
     <FactoryForm ref="formRef" :configuration="configuration" :factory-types="factoryTypes" :navigation="list.navigation" @reload-list="queryPage" />
 
-    <!-- 20 列导入面板 -->
+    <!-- 26 列导入面板 -->
     <ArchiveImport ref="importRef" @success="queryPage" />
 
     <!-- 快捷修改备用字段1弹窗 -->
@@ -432,6 +432,7 @@
     { title: '开户银行2', dataIndex: 'bankName2', width: 160, ellipsis: true, permField: 'bankName2' },
     { title: '银行账号2', dataIndex: 'bankAccount2', width: 170, permField: 'bankAccount2' },
     { title: '税号', dataIndex: 'taxNumber', width: 160, permField: 'taxNumber' },
+    { title: '合同条款', dataIndex: 'covenantName', width: 218, ellipsis: true, permField: 'covenantId' },
     { title: '币种', dataIndex: 'currencyName', width: 218, ellipsis: true, permField: 'currencyId' },
     { title: '汇率', dataIndex: 'exchangeRate', width: 154, ellipsis: true, permField: 'exchangeRate' },
     { title: '接单公司', dataIndex: 'orderCompanyNames', width: 218, ellipsis: true, permField: 'orderCompanyIds' },

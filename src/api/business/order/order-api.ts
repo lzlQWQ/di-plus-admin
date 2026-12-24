@@ -11,6 +11,10 @@ export const fetchOrderSheets = (itemId: string) =>
     ResponseModel<Pick<Order, 'productionBom' | 'measurements'>>
   >;
 export interface Line {
+  requisitionLineId?: Id;
+  requisitionNo?: string;
+  purchasedQuantity?: string;
+  demandShares?: Record<string, string>;
   orderColorCode?: string;
   orderColor?: string;
   orderSize?: string;
@@ -107,6 +111,7 @@ export type SheetRow = {
   [key: string]: string | number | boolean | undefined;
 };
 export interface Order {
+  requestType?: 'ORDER' | 'SUPPLEMENT' | 'INDEPENDENT';
   productionBom?: SheetRow[];
   measurements?: SheetRow[];
   ratioPlans?: SheetRow[];
@@ -222,12 +227,15 @@ export interface Order {
   financeByName?: string;
 }
 export const kinds = {
+  fabricRequisition: { title: '面料申购单', perm: 'order:fabricrequisition', tableId: TABLE_ID_CONST.BUSINESS.FABRIC_REQUISITION },
+  accessoryRequisition: { title: '辅料申购单', perm: 'order:accessoryrequisition', tableId: TABLE_ID_CONST.BUSINESS.ACCESSORY_REQUISITION },
   fabricPurchase: { title: '面料采购单', perm: 'order:fabricpurchase', tableId: TABLE_ID_CONST.BUSINESS.FABRIC_PURCHASE },
   accessoryPurchase: { title: '辅料采购单', perm: 'order:accessorypurchase', tableId: TABLE_ID_CONST.BUSINESS.ACCESSORY_PURCHASE },
   productionOrder: { title: '生产订单', perm: 'order:productionorder', tableId: TABLE_ID_CONST.BUSINESS.PRODUCTION_ORDER },
 } as const;
 export type Kind = keyof typeof kinds;
 export const headerKeys = [
+  'requestType',
   'orderClass',
   'plannedOfflineDate',
   'sizeUnit',
@@ -299,6 +307,7 @@ export const headerKeys = [
   'termsEn',
 ] as const;
 export const lineKeys = [
+  'requisitionLineId',
   'orderColorCode',
   'orderColor',
   'orderSize',
@@ -362,6 +371,11 @@ export const lineKeys = [
   'styleCode',
 ] as const;
 export const labels: Record<string, string> = {
+  requestType: '申购类型',
+  requisitionLineId: '来源申购',
+  requisitionNo: '申购单号',
+  purchasedQuantity: '已转采购',
+  remainingQty: '待转采购',
   orderClass: '订单类别',
   plannedOfflineDate: '最晚下线日期',
   sizeUnit: '尺寸单位',
@@ -527,9 +541,19 @@ export const transitions: Record<string, string[]> = {
   CLOSED: ['reopen'],
   CANCELLED: ['restore'],
 };
+export const isRequisition = (kind: Kind) => kind === 'fabricRequisition' || kind === 'accessoryRequisition';
+export const isFabric = (kind: Kind) => kind === 'fabricPurchase' || kind === 'fabricRequisition';
+export function workflow(kind: Kind) {
+  if (!isRequisition(kind)) return { statusNames, transitions };
+  return {
+    statusNames: { DRAFT: '待审核', APPROVED: '已审核', CLOSED: '已结案', CANCELLED: '已作废' } as Record<string, string>,
+    transitions: { ...transitions, APPROVED: ['close', 'reject', 'unapprove'], FINANCED: [] } as Record<string, string[]>,
+  };
+}
 type ImportRow = Record<(typeof headerKeys)[number] | (typeof lineKeys)[number] | 'groupKey', string>;
 export const importColumns: (ExcelImportColumn<ImportRow> & { production?: boolean })[] = [
   { field: 'groupKey', title: '分组号' },
+  { field: 'requestType', title: '申购类型', production: false },
   { field: 'orderDate', title: '开单日期' },
   { field: 'deliveryDate', title: '交货日期' },
   { field: 'partyId', title: '供应商或客户名称' },
@@ -656,6 +680,30 @@ export const importColumns: (ExcelImportColumn<ImportRow> & { production?: boole
   { field: 'mateSource', title: '物料来源', production: false },
   { field: 'po', title: 'PO', production: false },
 ];
+// 与服务端申购模板一致，供应商结算项和采购合同不在申购环节录入。
+const purchaseOnly = new Set([
+  'orderType',
+  'payType',
+  'paymentStages',
+  'supplierAddressId',
+  'bankAccountId',
+  'actualTaxRate',
+  'invoiceType',
+  'payPeriod',
+  'payDate',
+  'onlineOrderNo',
+  'terms',
+  'termsEn',
+  'termsTw',
+  'notice',
+  'covenantId',
+]);
+export function orderImportColumns(kind: Kind) {
+  return importColumns.filter((column) => {
+    if (isRequisition(kind)) return column.field === 'factoryId' || (column.production !== true && !purchaseOnly.has(column.field));
+    return column.field !== 'requestType' && (column.production == null || column.production === (kind === 'productionOrder'));
+  });
+}
 function fabricPurchaseApi() {
   const importer: ExcelImportApi<ImportRow> = {
     downloadTemplate: () => getDownload('/admin/order/fabric-purchase/import-template'),
@@ -736,8 +784,71 @@ function productionOrderApi() {
   };
 }
 
+function fabricRequisitionApi() {
+  const importer: ExcelImportApi<ImportRow> = {
+    downloadTemplate: () => getDownload('/admin/order/fabric-requisition/import-template'),
+    importExcel: async (file) => {
+      const form = new FormData();
+      form.append('file', file);
+      return (await postRequest('/admin/order/fabric-requisition/imports/excel', form)).data as ExcelImportResultVO<ImportRow>;
+    },
+    importRows: async (rows) => (await postRequest('/admin/order/fabric-requisition/imports', { rows })).data as ExcelImportResultVO<ImportRow>,
+  };
+  return {
+    importer,
+    page: (params: object) => getRequest('/admin/order/fabric-requisition/page', params) as unknown as Promise<ResponseModel<PageResultModel<Order>>>,
+    history: (id: Id) =>
+      getRequest(`/admin/order/fabric-requisition/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
+    detail: (id: Id) => getRequest(`/admin/order/fabric-requisition/${id}`) as unknown as Promise<ResponseModel<Order>>,
+    save: (data: object, edit: boolean) =>
+      edit ? putRequest('/admin/order/fabric-requisition', data) : postRequest('/admin/order/fabric-requisition', data),
+    action: (op: string, row: Order, reason?: string) => {
+      const command = { id: row.id, version: row.version, reason };
+      return op === 'delete'
+        ? deleteRequest('/admin/order/fabric-requisition', command)
+        : putRequest(`/admin/order/fabric-requisition/${op}`, command);
+    },
+    exportRows: (params: object) => getDownload('/admin/order/fabric-requisition/exports', params),
+  };
+}
+
+function accessoryRequisitionApi() {
+  const importer: ExcelImportApi<ImportRow> = {
+    downloadTemplate: () => getDownload('/admin/order/accessory-requisition/import-template'),
+    importExcel: async (file) => {
+      const form = new FormData();
+      form.append('file', file);
+      return (await postRequest('/admin/order/accessory-requisition/imports/excel', form)).data as ExcelImportResultVO<ImportRow>;
+    },
+    importRows: async (rows) => (await postRequest('/admin/order/accessory-requisition/imports', { rows })).data as ExcelImportResultVO<ImportRow>,
+  };
+  return {
+    importer,
+    page: (params: object) =>
+      getRequest('/admin/order/accessory-requisition/page', params) as unknown as Promise<ResponseModel<PageResultModel<Order>>>,
+    history: (id: Id) =>
+      getRequest(`/admin/order/accessory-requisition/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
+    detail: (id: Id) => getRequest(`/admin/order/accessory-requisition/${id}`) as unknown as Promise<ResponseModel<Order>>,
+    save: (data: object, edit: boolean) =>
+      edit ? putRequest('/admin/order/accessory-requisition', data) : postRequest('/admin/order/accessory-requisition', data),
+    action: (op: string, row: Order, reason?: string) => {
+      const command = { id: row.id, version: row.version, reason };
+      return op === 'delete'
+        ? deleteRequest('/admin/order/accessory-requisition', command)
+        : putRequest(`/admin/order/accessory-requisition/${op}`, command);
+    },
+    exportRows: (params: object) => getDownload('/admin/order/accessory-requisition/exports', params),
+  };
+}
+
 export function orderApi(kind: Kind) {
-  return { fabricPurchase: fabricPurchaseApi, accessoryPurchase: accessoryPurchaseApi, productionOrder: productionOrderApi }[kind]();
+  return {
+    fabricRequisition: fabricRequisitionApi,
+    accessoryRequisition: accessoryRequisitionApi,
+    fabricPurchase: fabricPurchaseApi,
+    accessoryPurchase: accessoryPurchaseApi,
+    productionOrder: productionOrderApi,
+  }[kind]();
 }
 
 export const adjustmentApi = {

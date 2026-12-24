@@ -50,6 +50,8 @@
                 : field === 'companyId'
                 ? production
                   ? '接单公司'
+                  : requisition
+                  ? '申请公司'
                   : '付款公司'
                 : labels[field]
             "
@@ -57,6 +59,12 @@
             :class="{ wide: ['deliveryAddress', 'takeAddress', 'productionRemark', 'packingRemark'].includes(field) }"
           >
             <a-input v-if="sources[field] && (!available(field) || !write(field))" :value="snapshot(field)" disabled placeholder="—" />
+            <EnumSelect
+              v-else-if="field === 'requestType'"
+              enum-name="ORDER_REQUEST_TYPE_ENUM"
+              v-model:value="draft.requestType"
+              :disabled="!write(field)"
+            />
             <PartnerSelect
               v-else-if="field === 'factoryId' || (field === 'partyId' && !production)"
               :kind="field === 'partyId' ? 'supplier' : 'factory'"
@@ -165,16 +173,30 @@
           </a-form-item>
         </a-form>
         <a-tabs v-if="block === 'main'" v-model:active-key="tab" class="order-tabs" :tab-bar-gutter="16">
-          <template #rightExtra
-            ><a-button v-if="mainFields.length" type="link" size="small" @click="collapsed = !collapsed">{{
+          <template #rightExtra>
+            <ArchiveFill
+              v-if="editable"
+              :order="draft"
+              :production="production"
+              :fabric="isFabric(kind)"
+              :busy="busy"
+              :party-access="view('partyId') && available('partyId') && (production || user.hasPermission('partner:supplier:detail'))"
+              :purchase-title="purchase ? meta.title : undefined"
+              :item-access="view('lines') && lineView('itemId') && canPick"
+              :item-label="itemLabel"
+              :writable="canFill"
+              @apply="applyFill"
+            />
+            <a-button v-if="mainFields.length" type="link" size="small" @click="collapsed = !collapsed">{{
               collapsed ? '展开单头' : '收起单头'
-            }}</a-button></template
-          >
-          <a-tab-pane key="main" :tab="production ? '订单数据' : '采购明细'" />
+            }}</a-button>
+          </template>
+          <a-tab-pane key="main" :tab="production ? '订单数据' : requisition ? '申购明细' : '采购明细'" />
           <a-tab-pane v-if="production && view('lines') && visibleLine.length" key="vertical" tab="纵向明细" />
           <a-tab-pane v-if="view('lines') && visibleLine.length" key="summary" tab="汇总数据" />
-          <a-tab-pane v-if="!production && view('installments')" key="installments" tab="分期付款" />
-          <a-tab-pane v-if="!production && view('expenses')" key="expenses" tab="其它费用" />
+          <a-tab-pane v-if="hasShares" key="shares" tab="需求分摊" />
+          <a-tab-pane v-if="purchase && view('installments')" key="installments" tab="分期付款" />
+          <a-tab-pane v-if="purchase && view('expenses')" key="expenses" tab="其它费用" />
           <a-tab-pane
             v-if="production && draft.id && view('adjustmentStatus') && view('lines') && (draft.status === 'APPROVED' || draft.adjustmentStatus)"
             key="adjustment"
@@ -185,8 +207,8 @@
             :key="group"
             :tab="sheets[group].title + (draft[group]?.length ? ' · ' + draft[group]?.length : '')"
           />
-          <a-tab-pane v-if="moreFields.length" key="more" :tab="production ? '生产与交付' : '交付与结算'" />
-          <a-tab-pane v-if="!production && (view('covenantId') || textFields.length)" key="terms" tab="合同条款" />
+          <a-tab-pane v-if="moreFields.length" key="more" :tab="production ? '生产与交付' : requisition ? '交付信息' : '交付与结算'" />
+          <a-tab-pane v-if="purchase && (view('covenantId') || textFields.length)" key="terms" tab="合同条款" />
           <a-tab-pane
             v-if="view('orderPictures')"
             key="pictures"
@@ -200,6 +222,12 @@
         </a-tabs>
       </template>
       <template v-if="tab === 'main' || tab === 'vertical'">
+        <div v-if="requisition && view('requestType') && draft.requestType" class="source-hint">
+          <span v-if="draft.requestType === 'ORDER'">按生产订单 BOM 申购。保存即占用需求，审核后可分批转采购。</span>
+          <span v-else-if="draft.requestType === 'SUPPLEMENT'">额外补料不占原订单需求，请在备注中说明补料原因。</span>
+          <span v-else>独立申购不绑定生产订单。可直接选物料，或从款号档案带入用料。</span>
+        </div>
+        <div v-else-if="boundCount" class="source-hint">已关联申购 {{ boundCount }} 行。物料、规格及来源已锁定，可调整本次采购量和交期。</div>
         <PoMatrix
           v-if="production && tab === 'main' && view('lines') && visibleLine.length"
           :lines="draft.lines || []"
@@ -218,19 +246,22 @@
         <template v-else-if="view('lines') && visibleLine.length">
           <div class="line-title">
             <div>
-              <strong>{{ production ? '款色与尺码' : '采购明细' }}</strong
+              <strong>{{ production ? '款色与尺码' : requisition ? '申购明细' : '采购明细' }}</strong
               ><span>{{ draft.lines?.length || 0 }} 行</span>
             </div>
             <a-radio-group v-model:value="lineGroup" button-style="solid" class="line-groups">
               <a-radio-button v-for="group in enabledGroups" :key="group.key" :value="group.key">{{ group.title }}</a-radio-button>
             </a-radio-group>
             <a-space wrap v-if="editable && write('lines')">
-              <a-button v-if="!production && lineGroup === 'supply' && lineView('unitRate')" :disabled="busy" @click="convertSupplier"
-                >按采购量换算</a-button
-              >
-              <a-button v-if="!production && canAdd && canBom" :disabled="busy" @click="reviewSource()">导入款 BOM</a-button>
+              <a-button v-if="!production && lineGroup === 'supply' && lineView('unitRate')" :disabled="busy" @click="convertSupplier">{{
+                requisition ? '按申购量换算' : '按采购量换算'
+              }}</a-button>
+              <a-button v-if="purchase && canAdd && canTransfer(kind, user, !!draft.id)" :disabled="busy" @click="picker?.open()">选申购单</a-button>
+              <a-button v-if="!production && canAdd && canBom" :disabled="busy" @click="reviewSource()">{{
+                fromOrderOnly ? '选生产订单' : '导入款 BOM'
+              }}</a-button>
               <a-button v-if="!production && canPick && lineView('price')" :disabled="busy" @click="refreshPrices">更新单价</a-button>
-              <a-button :disabled="!canAdd || busy" @click="add()"><PlusOutlined />添加明细</a-button></a-space
+              <a-button v-if="!fromOrderOnly" :disabled="!canAdd || busy" @click="add()"><PlusOutlined />添加明细</a-button></a-space
             >
           </div>
           <a-alert v-if="!production && minWarning" type="warning" show-icon :message="minWarning" style="margin-bottom: 8px" />
@@ -252,23 +283,39 @@
                     >配码</a-button
                   >
                   <a-button
-                    v-if="!production && line.sourceOrderId && lineGroup === 'source' && canBom && canAdd && lineWrite('productionNo', line)"
+                    v-if="
+                      !production &&
+                      !line.requisitionLineId &&
+                      line.sourceOrderId &&
+                      lineGroup === 'source' &&
+                      canBom &&
+                      canAdd &&
+                      lineWrite('productionNo', line)
+                    "
                     type="link"
                     size="small"
                     :disabled="busy"
                     @click="reviewSource(line)"
                     >核对</a-button
                   >
-                  <a-button type="link" size="small" :disabled="!canAdd || busy" @click="add(line, index)">复制</a-button>
+                  <a-button
+                    v-if="!line.requisitionLineId && !fromOrderOnly"
+                    type="link"
+                    size="small"
+                    :disabled="!canAdd || busy"
+                    @click="add(line, index)"
+                    >复制</a-button
+                  >
                   <a-button danger type="text" size="small" :disabled="busy || (!!line.id && !lineWrite('quantity', line))" @click="remove(line)"
                     >移除</a-button
                   >
                 </a-space>
               </template>
+              <template v-else-if="column.dataIndex === 'remainingQty'">{{ displayDecimal(remainingQty(line)) || '—' }}</template>
               <template v-else-if="column.dataIndex === 'plannedQty'">{{ planText(line) }}</template>
               <template v-else-if="column.dataIndex === 'amount'">{{ displayDecimal(amount(line)) }}</template>
               <div v-else :data-change-field="'lines'">
-                <template v-if="!lineWrite(column.dataIndex, line)">
+                <template v-if="!lineWrite(column.dataIndex, line) || sourceLocked(line, column.dataIndex)">
                   <span class="readonly" :title="lineText(line, column.dataIndex)">{{ lineText(line, column.dataIndex) }}</span>
                 </template>
                 <a-auto-complete
@@ -322,6 +369,7 @@
                   value-format="YYYY-MM-DD"
                   :disabled="busy"
                 />
+                <ArchiveText v-else-if="column.dataIndex === 'part'" kind="part" :context="line" v-model:value="line.part" :disabled="busy" :maxlength="160" placeholder="使用部位" />
                 <PoInput v-else-if="column.dataIndex === 'po'" v-model:value="line.po" :disabled="busy" :maxlength="production ? 120 : 500" />
                 <VariantInput
                   v-else-if="['color', 'colorCode', 'spec', 'sizeName'].includes(column.dataIndex)"
@@ -362,9 +410,13 @@
         v-if="open && !production && canBom"
         ref="bom"
         :kind="kind"
+        :order-only="fromOrderOnly"
+        :style-only="requisition && draft.requestType === 'INDEPENDENT'"
+        :supplement="requisition && draft.requestType === 'SUPPLEMENT'"
         :remaining="500 - (draft.lines?.filter((r) => r.itemId).length || 0)"
         @append="appendBom"
       />
+      <DemandShares v-if="tab === 'shares' && hasShares" :rows="initial.lines || []" :line-view="lineView" />
       <OrderSummary v-if="tab === 'summary'" :rows="draft.lines || []" :production="production" :line-view="lineView" :view="view" />
       <Adjustment
         v-if="open && production && draft.id && (draft.status === 'APPROVED' || draft.adjustmentStatus) && view('lines') && view('adjustmentStatus')"
@@ -469,6 +521,14 @@
           @click="save"
           >保存</a-button
         >
+        <a-button
+          v-if="requisition && draft.status === 'APPROVED' && canTransfer(kind, user)"
+          type="primary"
+          :disabled="busy"
+          @click="emit('transfer', draft)"
+        >
+          转采购单
+        </a-button>
         <template v-if="draft.id && !panel?.dirty"
           ><a-button v-for="op in operations" :key="op" :disabled="busy" @click="emit('action', draft, op)">{{ actions[op] }}</a-button></template
         >
@@ -484,6 +544,7 @@
       </div>
     </template>
   </RecordPanel>
+  <RequisitionPicker v-if="purchase" ref="picker" :kind="kind" :draft="draft" :creating="!open" @append="appendTransfer" />
   <a-modal v-model:open="showMatrix" title="按颜色和尺码配量" width="min(960px,94vw)" ok-text="带入明细" @ok="applyMatrix">
     <RecordTable
       class="line-grid"
@@ -510,6 +571,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ArchiveFill from './components/archive-fill.vue';
+  import type { FillRow } from './components/archive-fill';
+  import ArchiveText from '/@/components/business/archive-text.vue';
   import { ref, computed, reactive, nextTick, watch } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -519,8 +583,9 @@
     orderApi,
     kinds,
     actions,
-    transitions,
-    statusNames,
+    workflow,
+    isRequisition,
+    isFabric,
     labels,
     headerKeys,
     lineKeys,
@@ -529,6 +594,16 @@
     type Order,
     type Line,
   } from '/@/api/business/order/order-api';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import DemandShares from '/@/components/business/order/components/demand-shares.vue';
+  import RequisitionPicker from '/@/components/business/order/components/requisition-picker.vue';
+  import {
+    canTransfer,
+    sourceKeys as bindingKeys,
+    boundFields,
+    remainingQty,
+    type Transfer,
+  } from '/@/components/business/order/components/requisition-transfer';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { MATERIAL_UNIT, MATERIAL_YEAR, MATERIAL_SEASON } from '/@/constants/support/dict-const';
@@ -585,14 +660,18 @@
     observer.observe(node);
     cleanup(() => observer.disconnect());
   });
-  const props = defineProps<{ kind: Kind; navigation: RecordNavigation }>();
-  const emit = defineEmits<{ saved: []; action: [row: Order, op: string] }>();
+  const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ saved: []; transfer: [row: Order]; action: [row: Order, op: string] }>();
   const user = useUserStore(),
     dict = useDictStore(),
     meta = kinds[props.kind],
     api = orderApi(props.kind),
     production = props.kind === 'productionOrder',
-    party = production ? '客户' : '供应商';
+    requisition = isRequisition(props.kind),
+    purchase = !production && !requisition,
+    party = production ? '客户' : requisition ? '建议供应商' : '供应商';
+  const { statusNames, transitions } = workflow(props.kind);
+  const picker = ref<InstanceType<typeof RequisitionPicker>>();
   const panel = ref<InstanceType<typeof RecordPanel>>(),
     open = ref(false),
     saving = ref(false),
@@ -616,6 +695,28 @@
     attachments = ref<UploadPreviewFile[]>([]);
   const can = (op: string) => user.hasPermission(meta.perm + ':' + op);
   const view = (k: string) => user.canViewField(props.kind, k);
+  const fromOrderOnly = computed(() => requisition && view('requestType') && draft.value.requestType === 'ORDER');
+  const boundCount = computed(() =>
+    purchase && view('lines') && lineView('requisitionNo') ? draft.value.lines?.filter((r) => r.requisitionNo).length : 0
+  );
+  const sourceLocked = (line: Line, key: string) =>
+    ((!!line.requisitionLineId || !!line.requisitionNo) && (boundFields as readonly string[]).includes(key)) ||
+    (!!line.sourceBomId &&
+      ([
+        'itemId',
+        'unitName',
+        'po',
+        'styleCode',
+        'orderColor',
+        'orderColorCode',
+        'orderSize',
+        'orderQty',
+        'singleQty',
+        'usageUnit',
+        'lossRate',
+      ].includes(key) ||
+        (key === 'spec' && !!line.spec) ||
+        (['color', 'colorCode'].includes(key) && !!line.colorCode)));
   const headerSummary = computed(() =>
     [
       view('partyId') && draft.value.partyName,
@@ -634,6 +735,17 @@
   const editable = computed(() => can('query') && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
   const write = (k: string) => editable.value && view(k) && user.canEditField(props.kind + (draft.value.id ? '' : 'Create'), k);
   const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k);
+  const hasShares = computed(
+    () =>
+      !production &&
+      !!draft.value.id &&
+      view('lines') &&
+      lineView('demandShares') &&
+      lineView('productionNo') &&
+      user.hasPermission('order:productionorder:query') &&
+      ['lines', 'orderNo'].every((k) => user.canViewField('productionOrder', k)) &&
+      initial.lines?.some((r) => r.sourceOrderId && r.productionNo && r.demandShares && Object.keys(r.demandShares).length)
+  );
   const selectedPlan = ref<string>();
   const canApplyPlan = computed(
     () =>
@@ -699,18 +811,22 @@
       .filter((v) => v[1])
       .map(([title, text]) => ({ key: title!, title: title!, text: text! }))
   );
-  const required = ['partyId', 'orderDate', 'deliveryDate'];
+  const required = [requisition ? 'requestType' : 'partyId', 'orderDate', 'deliveryDate'];
   const mainFields = computed(() =>
     (
       [
+        ...(requisition ? (['requestType'] as const) : []),
         'partyId',
         'orderDate',
         'deliveryDate',
         'companyId',
         'ownerId',
         'externalNo',
-        'orderType',
-        ...(production ? (['customerStyle', 'exFactoryDate', 'merchandiserId'] as const) : (['currencyId', 'exchangeRate', 'payType'] as const)),
+        ...(requisition
+          ? (['factoryId', 'currencyId', 'exchangeRate'] as const)
+          : production
+          ? (['orderType', 'customerStyle', 'exFactoryDate', 'merchandiserId'] as const)
+          : (['orderType', 'currencyId', 'exchangeRate', 'payType'] as const)),
       ] as const
     ).filter(view)
   );
@@ -739,6 +855,19 @@
               'extendedDate',
               'productionRemark',
               'packingRemark',
+            ] as const)
+          : requisition
+          ? ([
+              'taxRate',
+              'cutDate',
+              'deliveryType',
+              'purchaseSeason',
+              'purchaseWave',
+              'takeMan',
+              'takePhone',
+              'takeAddress',
+              'shipPlace',
+              'destination',
             ] as const)
           : ([
               'supplierAddressId',
@@ -779,7 +908,19 @@
         title: '基本资料',
         fields: production
           ? ['colorCode', 'sizeName', 'unitName', 'quantity', 'price', 'amount', 'dueDate', 'note']
-          : ['spec', 'colorCode', 'unitName', 'quantity', 'price', 'amount', 'rolls', 'dueDate', 'note'],
+          : [
+              'spec',
+              'colorCode',
+              'unitName',
+              'quantity',
+              ...(requisition && draft.value.id ? ['purchasedQuantity', 'remainingQty'] : []),
+              ...(boundCount.value ? ['requisitionNo'] : []),
+              'price',
+              'amount',
+              'rolls',
+              'dueDate',
+              'note',
+            ],
       },
       ...(production
         ? [
@@ -819,6 +960,7 @@
               key: 'source',
               title: '来源与交期',
               fields: [
+                ...(purchase ? ['requisitionNo'] : []),
                 'productionNo',
                 'styleCode',
                 'po',
@@ -874,13 +1016,17 @@
       ...(enabledGroups.value.find((g) => g.key === lineGroup.value) || enabledGroups.value[0]).fields,
     ].filter(
       (k) =>
-        lineView(k) &&
-        (props.kind !== 'accessoryPurchase' ||
+        (k === 'remainingQty'
+          ? lineView('quantity') && lineView('purchasedQuantity') && view('status') && draft.value.status === 'APPROVED'
+          : lineView(k)) &&
+        (production ||
+          isFabric(props.kind) ||
           !['rolls', 'weight', 'width', 'rollWeight', 'tareWeight', 'paperWeight', 'metersPerKg'].includes(k) ||
           draft.value.lines?.some((line) => Reflect.get(line, k) != null))
     )
   );
   const decimalKeys = [
+    'purchasedQuantity',
     'quantity',
     'price',
     'costPrice',
@@ -927,7 +1073,6 @@
   const canBom = computed(
     () => user.hasPermission('product:item:query') && ['materials', 'code', 'name'].every((k) => user.canViewField('productItem', k))
   );
-  const bindingKeys = ['sourceOrderId', 'sourceOrderVersion', 'sourceBomId', 'sourceLineIds'] as const;
   let reviewing: Line | undefined;
   function detach(row: Line) {
     for (const k of bindingKeys) Reflect.deleteProperty(row, k);
@@ -938,6 +1083,10 @@
   }
   function appendBom(rows: Line[]) {
     if (!write('lines') || !canAdd.value || busy.value || !canBom.value) return;
+    if (fromOrderOnly.value && rows.some((r) => !r.sourceBomId || !r.sourceLineIds?.length))
+      return message.warning('请先在生产订单中保存 BOM，再按订单申购');
+    if (requisition && draft.value.requestType === 'INDEPENDENT' && rows.some((r) => r.sourceOrderId))
+      return message.warning('独立申购不绑定生产订单，请先切换为订单申购或补料申购');
     const list = (draft.value.lines ??= []);
     const previous = reviewing;
     reviewing = undefined;
@@ -1077,7 +1226,7 @@
     if (!lineView('itemCode') && !lineView('itemName')) return false;
     const [resource, permission] = production
       ? ['productItem', 'product:item:query']
-      : props.kind === 'fabricPurchase'
+      : isFabric(props.kind)
       ? ['materialItem', 'material:item:query']
       : ['materialAccessory', 'material:accessory:query'];
     return user.hasPermission(permission) && ['name', 'code'].every((key) => user.canViewField(resource, key));
@@ -1096,6 +1245,8 @@
           ? 184
           : k === 'sizeName' || k === 'unitName' || k === 'rolls'
           ? 86
+          : k === 'requisitionNo'
+          ? 216
           : k === 'po'
           ? 170
           : ['color', 'colorCode', 'spec'].includes(k)
@@ -1225,7 +1376,7 @@
     choices[key] = rows;
   }
   async function options(token: number) {
-    if (production || !write('covenantId') || !available('covenantId')) return;
+    if (!purchase || !write('covenantId') || !available('covenantId')) return;
     const session = captureSession();
     const active = () => token === generation && isCurrentSession(session);
     const data = await collect(
@@ -1241,7 +1392,7 @@
   }
   watch([draft, () => draft.value.partyId] as const, async ([, id], _, onCleanup) => {
     choices.supplierAddressId = [];
-    if (!id || production || !write('supplierAddressId') || !available('supplierAddressId')) return;
+    if (!id || !purchase || !write('supplierAddressId') || !available('supplierAddressId')) return;
     const token = generation,
       session = captureSession();
     let cancelled = false;
@@ -1279,6 +1430,18 @@
   }
   // 只自动替换由当前地址带入且用户尚未编辑的派生值。
   const brought = new Map<string, { source: string; value: unknown }>();
+  function canFill(key: string) {
+    return write(key) && (!sources[key] || available(key));
+  }
+  function applyFill(rows: FillRow[]) {
+    if (busy.value || !rows.length || !rows.every((row) => canFill(row.field))) return;
+    for (const row of rows) {
+      brought.delete(row.field);
+      Reflect.set(draft.value, row.field, row.value);
+      if (row.field.endsWith('Id')) Reflect.set(draft.value, row.field.slice(0, -2) + 'Name', row.text);
+    }
+    message.success('已带入 ' + rows.length + ' 项，保存后生效');
+  }
   function clearAddress(source: string) {
     for (const [key, last] of brought) {
       if (last.source !== source) continue;
@@ -1299,10 +1462,27 @@
     void set(field, selection?.id);
     draft.value[field === 'partyId' ? 'partyName' : 'factoryName'] = selection?.name;
   }
-  async function set(k: string, value: unknown) {
+  async function set(k: string, value: unknown, confirmed = false) {
     if (!write(k)) return;
     const row = draft.value;
     const session = captureSession();
+    if (k === 'currencyId') {
+      if (row.currencyId === value) return;
+      if (!confirmed && write('exchangeRate') && row.exchangeRate) {
+        const { currencyId, exchangeRate } = row;
+        Modal.confirm({
+          title: value ? '切换币种并重新带入汇率？' : '清空币种和汇率？',
+          content: '当前汇率 ' + displayDecimal(exchangeRate) + ' 将被清除。',
+          okText: '确认更改',
+          cancelText: '取消',
+          onOk: () => {
+            if (row === draft.value && isCurrentSession(session) && row.currencyId === currencyId && row.exchangeRate === exchangeRate &&
+                write('exchangeRate') && available(k)) return set(k, value, true);
+          },
+        });
+        return;
+      }
+    }
     if ((k === 'deliveryAddressId' || k === 'supplierAddressId') && Reflect.get(row, k) !== value) clearAddress(k);
     if (k === 'partyId' && row.partyId !== value && write('supplierAddressId')) {
       clearAddress('supplierAddressId');
@@ -1383,7 +1563,7 @@
   const materialDefaults: Record<string, Partial<Line>> = {};
   const lookup = reactive<Record<string, ArchiveVariant>>({});
   function orderVariantAccess(key: string) {
-    const source = production ? 'productItem' : props.kind === 'fabricPurchase' ? 'materialItem' : 'materialAccessory';
+    const source = production ? 'productItem' : isFabric(props.kind) ? 'materialItem' : 'materialAccessory';
     return canPick.value && lineView('itemId') && user.canViewField(source, key);
   }
   function optionsFor(key: string, l: Line) {
@@ -1416,7 +1596,7 @@
       if (orderVariantAccess('unitId')) detail.unitName = unit(data.unitId);
       if (data.outPrice != null && user.canViewField('productItem', 'outPrice') && lineView('price')) detail.price = displayDecimal(data.outPrice);
     } else {
-      const { data } = await (props.kind === 'fabricPurchase' ? materialItemApi : materialAccessoryApi).queryDetail(id);
+      const { data } = await (isFabric(props.kind) ? materialItemApi : materialAccessoryApi).queryDetail(id);
       if (token === generation) {
         const unitRow = data.units?.find((u) => u.defaultUnit);
         materialDefaults[id] = {
@@ -1523,9 +1703,10 @@
     if (lineWrite('productionNo', copy) && copy.productionNo && line.sourceOrderId && line.sourceLineIds?.length)
       for (const key of bindingKeys) Reflect.set(copy, key, line[key]);
     if (copy.itemId) {
-      copy.itemCode = line.itemCode;
-      copy.itemName = line.itemName;
+      if (lineView('itemCode')) copy.itemCode = line.itemCode;
+      if (lineView('itemName')) copy.itemName = line.itemName;
     }
+    if (copy.requisitionLineId && lineView('requisitionNo')) copy.requisitionNo = line.requisitionNo;
     return copy;
   }
   function add(line?: Line, index?: number) {
@@ -1593,15 +1774,85 @@
     if (!view('lines') || !lineView(key)) return displayDecimal(key === 'quantity' ? draft.value.totalQty : draft.value.totalAmount);
     return (draft.value.lines || []).reduce((sum, line) => sum.add((key === 'quantity' ? line.quantity : amount(line)) || 0), new Money(0)).toFixed();
   }
-  async function start(row?: Order, copy = false) {
+  async function startFromPlan(lines: Line[]) {
+    if (
+      busy.value ||
+      open.value ||
+      production ||
+      !user.hasPermission('order:materialplan:transfer') ||
+      !user.hasPermission('order:materialplan:query')
+    )
+      return;
+    if (
+      !lines.length ||
+      lines.length > 500 ||
+      lines.some(
+        (r) => !r.itemId || !r.sourceOrderId || !r.sourceBomId || r.sourceOrderVersion == null || !r.sourceLineIds?.length || !r.productionNo
+      )
+    )
+      return message.warning('请重新选择含生产订单 BOM 的计划行，每单不超过 500 行');
+    if (!['productionNo', 'unitName', 'po'].every((k) => grant(props.kind + 'LineCreate', k)))
+      return message.warning('缺少生产单号、单位或 PO 新增权限');
+    await start(undefined, false, { lines });
+  }
+  function startTransfer(id: string) {
+    if (!purchase || busy.value || open.value || !canTransfer(props.kind, user)) return;
+    picker.value?.open(id);
+  }
+  async function appendTransfer(transfer: Transfer) {
+    if (!purchase || busy.value || !canTransfer(props.kind, user, !!draft.value.id)) return;
+    if (!open.value) {
+      await start(undefined, false, transfer);
+      return;
+    }
+    if (!canAdd.value || !openingSession || !isCurrentSession(openingSession)) return;
+    const list = (draft.value.lines ??= []);
+    if (list.length === 1 && !list[0].id && Object.values(list[0]).every((v) => v == null || v === '')) list.pop();
+    if (list.length + transfer.lines.length > 500) return message.warning('单据明细最多 500 行');
+    if (transfer.lines.some((r) => list.some((l) => r.requisitionLineId === l.requisitionLineId)))
+      return message.warning('该申购行已加入采购，请直接修改本次采购量');
+    list.push(...transfer.lines.map(duplicate));
+    lineGroup.value = 'base';
+  }
+  function applySource(source: Order) {
+    // 仅在从申购单发起新采购时预填单头。已打开的采购单不因选单而改变供应商或交付信息。
+    const today = dayjs().format('YYYY-MM-DD');
+    if (write('deliveryDate') && source.deliveryDate && source.deliveryDate >= today) draft.value.deliveryDate = source.deliveryDate;
+    for (const key of ['partyId', 'companyId', 'currencyId', 'deliveryAddressId', 'deliveryCompanyId', 'transportId'] as const) {
+      if (!source[key] || !write(key) || !available(key)) continue;
+      const label = key.replace(/Id$/, 'Name');
+      if (!Reflect.get(source, label)) continue;
+      draft.value[key] = source[key];
+      Reflect.set(draft.value, label, Reflect.get(source, label));
+    }
+    if (write('exchangeRate') && draft.value.currencyId && draft.value.currencyId === source.currencyId)
+      draft.value.exchangeRate = source.exchangeRate;
+    for (const key of [
+      'deliveryAddress',
+      'contactName',
+      'phone',
+      'deliveryType',
+      'purchaseSeason',
+      'purchaseWave',
+      'warehouse',
+      'taxRate',
+      'takeMan',
+      'takePhone',
+      'takeAddress',
+      'shipPlace',
+      'destination',
+    ] as const)
+      if (write(key) && source[key]) draft.value[key] = source[key];
+  }
+  async function start(row?: Order, copy = false, seed?: { lines: Line[]; source?: Order }) {
     if (busy.value || !can('query') || ((!row || copy) && !can('add'))) return;
     if (!row || copy) {
       if (!canPick.value)
         return message.warning('新单需要' + (production ? '款号' : '物料') + '查询权及编码、名称查看权，并需查看明细的档案编码或名称');
-      const missing = ['partyId', 'orderDate', 'deliveryDate', 'lines'].filter((k) => !view(k) || !user.canEditField(props.kind + 'Create', k));
+      const missing = [...required, 'lines'].filter((k) => !view(k) || !user.canEditField(props.kind + 'Create', k));
       for (const k of ['itemId', 'quantity']) if (!lineView(k) || !user.canEditField(props.kind + 'LineCreate', k)) missing.push(k);
       if (missing.length) return message.warning('缺少新增权限：' + missing.map((k) => labels[k]).join('、'));
-      if (!available('partyId')) return message.warning('新单需要' + party + '查询及名称查看权限');
+      if (!requisition && !available('partyId')) return message.warning('新单需要' + party + '查询及名称查看权限');
     }
     selectedPlan.value = undefined;
     const token = ++generation,
@@ -1621,6 +1872,12 @@
     try {
       const source: Order = row?.id ? (await api.detail(row.id)).data : {};
       if (token !== generation || !isCurrentSession(session)) return;
+      if (
+        copy &&
+        purchase &&
+        source.lines?.some((line) => (line.requisitionLineId || line.requisitionNo) && (!line.requisitionLineId || !canTransfer(props.kind, user)))
+      )
+        return message.warning('来源申购未授权，无法复制关联采购单');
       initial =
         source.id && !copy
           ? {
@@ -1661,6 +1918,15 @@
             draft.value.deliveryDate = undefined;
           for (const l of draft.value.lines ?? []) {
             if (l.dueDate && l.dueDate < dayjs().format('YYYY-MM-DD')) l.dueDate = undefined;
+          }
+        }
+        if (requisition && write('requestType') && !draft.value.requestType) draft.value.requestType = seed ? 'ORDER' : 'INDEPENDENT';
+        if (seed) {
+          if (seed.source) applySource(seed.source);
+          draft.value.lines = seed.lines.map(duplicate);
+          for (const line of draft.value.lines) {
+            if (seed.source && seed.source.currencyId !== draft.value.currencyId) line.price = undefined;
+            if (line.dueDate && line.dueDate < dayjs().format('YYYY-MM-DD')) line.dueDate = undefined;
           }
         }
         if (production && write('sizeUnit') && !draft.value.sizeUnit) draft.value.sizeUnit = 'cm';
@@ -1763,6 +2029,13 @@
     if (write('lines') && (!row.id || row.lines)) {
       if (!row.lines?.length) return invalid('请添加明细');
       for (const [i, l] of row.lines.entries()) {
+        if (lineWrite('productionNo', l) && (!l.id || l.sourceOrderId || (write('requestType') && row.requestType !== initial.requestType))) {
+          if (fromOrderOnly.value && (!l.sourceOrderId || !l.sourceBomId || !l.sourceLineIds?.length || l.sourceOrderVersion == null))
+            return invalid('第 ' + (i + 1) + ' 行须从生产订单 BOM 选取');
+          if (requisition && row.requestType === 'INDEPENDENT' && l.sourceOrderId)
+            return invalid('第 ' + (i + 1) + ' 行带有生产订单来源，请切换申购类型或移除此行');
+        }
+        if (!l.id && l.requisitionLineId && !canTransfer(props.kind, user, !!row.id)) return invalid('申购转采购权限已变化，请重新选单');
         if (!l.itemId && !l.id && lineWrite('itemId', l)) return invalid('第 ' + (i + 1) + ' 行请选择' + (production ? '款号' : '物料'));
         if (
           lineWrite('quantity', l) &&
@@ -1801,13 +2074,22 @@
       message.success('保存成功');
       close();
       emit('saved');
+    } catch {
+      // 接口层展示校验结果，留在当前草稿供用户纠正。
+      return;
     } finally {
       saving.value = false;
     }
   }
-  defineExpose({ start, close, leave, open });
+  defineExpose({ start, startFromPlan, startTransfer, close, leave, open });
 </script>
 <style scoped lang="less">
+  .source-hint {
+    color: var(--di-secondary);
+    background: var(--di-canvas);
+    border-radius: 6px;
+    padding: 8px 12px;
+  }
   .line-groups {
     display: flex;
     flex-wrap: wrap;
@@ -1849,6 +2131,12 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
     gap: 12px 18px;
+  }
+  @container (min-width: 830px) and (max-width: 1039px) {
+    .order-grid {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px 12px;
+    }
   }
   .order-grid :deep(.ant-form-item) {
     margin: 0;

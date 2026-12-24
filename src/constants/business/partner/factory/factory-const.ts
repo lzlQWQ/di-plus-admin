@@ -1,5 +1,5 @@
 /*
- * 加工厂档案枚举、字典编码与 20 列导入常量（由 T7 统一注册至 src/constants/index.ts）
+ * 加工厂档案枚举、字典编码与 26 列导入常量（由 T7 统一注册至 src/constants/index.ts）
  *
  * @author lzl
  * @since 2026-12-23
@@ -136,7 +136,7 @@ export const PARTNER_FACTORY_DICT_CODES = {
   QUALITY_REQ: 'partner_factory_quality_req',
 } as const;
 
-/** 加工厂 20 列固定导入列顺序定义（严禁多出 6 个分类列） */
+/** 加工厂 26 列固定导入列顺序定义（严禁多出 6 个分类列） */
 export const PARTNER_FACTORY_IMPORT_COLUMN_DEFS = [
   { field: 'name', title: '名称', width: 200 },
   { field: 'code', title: '编码', width: 160 },
@@ -163,6 +163,7 @@ export const PARTNER_FACTORY_IMPORT_COLUMN_DEFS = [
     { field: 'orderCompanies', title: '接单公司',width:170 },
     { field: 'currency', title: '币种',width:170 },
     { field: 'country', title: '国家地区',width:170 },
+    { field: 'covenantName', title: '合同条款',width:170 },
 ] as const;
 
 export default {

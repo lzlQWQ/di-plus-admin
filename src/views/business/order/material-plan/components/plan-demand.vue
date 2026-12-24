@@ -1,0 +1,283 @@
+<template>
+  <div class="table-btn-block">
+    <div class="table-operate-block">
+      <a-radio-group v-model:value="grouped" :disabled="blocked" button-style="solid">
+        <a-radio-button :value="false">需求明细</a-radio-button>
+        <a-radio-button :value="true">按 BOM 汇总</a-radio-button>
+      </a-radio-group>
+      <a-checkbox v-if="view('remainingQty')" v-model:checked="openOnly" :disabled="blocked">仅看未覆盖</a-checkbox>
+      <a-button v-if="hasAction('Requisition')" type="primary" :disabled="blocked || !ready('Requisition')" @click="create('Requisition')"
+        >生成申购单</a-button
+      >
+      <a-button v-if="hasAction('Purchase')" :disabled="blocked || !ready('Purchase')" @click="create('Purchase')">直接采购</a-button>
+    </div>
+    <div class="table-setting-block">
+      <TableOperator
+        :key="columnsKey"
+        :table-id="grouped ? TABLE_ID_CONST.BUSINESS.MATERIAL_PLAN_SUMMARY : TABLE_ID_CONST.BUSINESS.MATERIAL_PLAN"
+        :model-value="columns"
+        :refresh="refresh"
+        @update:model-value="setColumns"
+      />
+    </div>
+    <div class="guide">
+      <span v-if="warning" class="warning">{{ warning }}</span>
+      <span v-else-if="preview">{{ preview }}，保存草稿后占用需求。</span>
+      <span v-else-if="hasAction('Purchase') || hasAction('Requisition')">选中同类物料，可按未覆盖量分批制单。</span>
+      <span>按订单 BOM 用量计算，未扣减库存。</span>
+    </div>
+  </div>
+  <RecordTable
+    v-if="columns.length"
+    :key="columnsKey"
+    ref="table"
+    :custom-row="list.customRow"
+    :row-selection="selection"
+    :row-key="rowKey"
+    :columns="columns"
+    :loading="loading"
+    :data-source="displayed"
+    :local-value="localValue"
+    :pagination="false"
+    size="small"
+    bordered
+    @rows-change="showRows"
+  >
+    <template #bodyCell="{ column, text, record }">
+      <a-tag v-if="column.dataIndex === 'accessoryFlag' && text != null" :color="text ? 'blue' : 'purple'">{{ text ? '辅料' : '面料' }}</a-tag>
+      <strong v-else-if="column.dataIndex === 'remainingQty'" :class="hasDemand(record) ? 'pending' : 'covered'">{{ displayDecimal(text) }}</strong>
+      <span v-else-if="numbers.has(column.dataIndex)" class="quantity">{{ displayDecimal(text) }}</span>
+      <template v-else>{{ text ?? '—' }}</template>
+    </template>
+    <template #emptyText>{{
+      !lines.length ? '未找到可用需求，请检查订单 BOM、物料权限和筛选条件' : !displayed.length ? '没有未覆盖的需求' : '当前列筛选无结果'
+    }}</template>
+  </RecordTable>
+  <a-empty v-else description="请检查计划明细权限与列设置" />
+  <div class="query-table-page">
+    <span class="record-count">共 {{ visible.length }} 行 · 已选 {{ list.selected.length }} 行</span>
+    <a-button v-if="table?.hasQuery" type="link" @click="table?.reset()">清空明细筛选</a-button>
+    <span v-if="grouped">同一 BOM 行内汇总</span>
+  </div>
+  <OrderForm v-if="targetKind" :key="targetKind" ref="editor" :kind="targetKind" :navigation="{}" @saved="emit('saved')" />
+</template>
+<script setup lang="ts">
+  import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+  import Decimal from 'decimal.js';
+  import { message } from 'ant-design-vue';
+  import { type PlanLine, groupDemand, hasDemand, transferLine } from '/@/api/business/order/material-plan/material-plan-model';
+  import { kinds, isRequisition, type Kind } from '/@/api/business/order/order-api';
+  import OrderForm from '/@/components/business/order/form.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { displayDecimal } from '/@/lib/decimal';
+  const props = defineProps<{ lines: PlanLine[]; loading: boolean; refresh: () => void }>();
+  const emit = defineEmits<{ busy: [value: boolean]; saved: [] }>();
+  const user = useUserStore();
+  const grouped = ref(false),
+    openOnly = ref(false),
+    creating = ref(false);
+  const editor = ref<InstanceType<typeof OrderForm>>(),
+    targetKind = ref<Kind>();
+  const table = ref<{ hasQuery: boolean; reset: () => void }>();
+  const editing = computed(() => creating.value || !!editor.value?.open);
+  const blocked = computed(() => props.loading || editing.value);
+  watch(editing, (value) => emit('busy', value), { flush: 'sync' });
+  onBeforeUnmount(() => emit('busy', false));
+  const sources: Record<string, [string, string]> = {
+    sourceOrderNo: ['productionOrder', 'orderNo'],
+    itemId: ['productionOrderBom', 'materialId'],
+    itemCode: ['productionOrderBom', 'materialCode'],
+    itemName: ['productionOrderBom', 'materialName'],
+    accessoryFlag: ['productionOrderBom', 'accessoryFlag'],
+    spec: ['productionOrderBom', 'specName'],
+    colorCode: ['productionOrderBom', 'colorNumber'],
+    color: ['productionOrderBom', 'colorNumber'],
+    unitName: ['productionOrderBom', 'unitName'],
+    usageName: ['productionOrderBom', 'usageName'],
+    singleQty: ['productionOrderBom', 'quantity'],
+    lossRate: ['productionOrderBom', 'lossRate'],
+    styleCode: ['productionOrderLine', 'itemCode'],
+    po: ['productionOrderLine', 'po'],
+    orderQty: ['productionOrderLine', 'quantity'],
+    orderSize: ['productionOrderLine', 'sizeName'],
+    orderColor: ['productionOrderLine', 'color'],
+    orderColorCode: ['productionOrderLine', 'colorCode'],
+  };
+  const view = (key: string) => user.canViewField('materialPlanLine', key) && (!sources[key] || user.canViewField(...sources[key]));
+  const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'orderQty', 'singleQty', 'lossRate']);
+  const definitions = [
+    ['itemCode', '物料编码', 128],
+    ['itemName', '物料名称', 126],
+    ['po', 'PO', 104],
+    ['orderColor', '款色', 100],
+    ['orderSize', '尺码', 88],
+    ['remainingQty', '未覆盖', 117],
+    ['unitName', '单位', 84],
+    ['accessoryFlag', '类别', 100],
+    ['spec', '规格', 116],
+    ['colorCode', '物料色号', 132],
+    ['color', '物料颜色', 116],
+    ['plannedQty', '毛需求', 118],
+    ['pendingQty', '待转申购', 128],
+    ['purchasedQty', '采购占用', 128],
+    ['orderQty', '件数', 110],
+    ['styleCode', '款号', 146],
+    ['usageName', '使用部位', 126],
+    ['orderColorCode', '款色色号', 128],
+    ['singleQty', '单耗', 113],
+    ['lossRate', '损耗率（%）', 142],
+  ] as const;
+  const allowed = computed(() =>
+    definitions
+      .filter(([key]) => view(key))
+      .map(([dataIndex, title, width]) => ({
+        dataIndex,
+        title,
+        width,
+        ellipsis: true,
+        align: numbers.has(dataIndex) ? 'right' : 'left',
+      }))
+  );
+  const columns = ref([...allowed.value]);
+  const columnsKey = computed(() => Number(grouped.value) + '-' + allowed.value.map((c) => c.dataIndex).join(','));
+  watch(columnsKey, () => {
+    columns.value = [...allowed.value];
+    visible.value = [];
+    list.clear();
+    list.locate(undefined);
+  });
+  function setColumns(next: typeof columns.value) {
+    const revised = next.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
+    if (columns.value.some((c) => !revised.some((a) => a.dataIndex === c.dataIndex))) table.value?.reset();
+    columns.value = revised;
+  }
+  const rowKey = (row: PlanLine) => row.sourceBomId + '/' + row.sourceLineIds?.join('/');
+  function localValue(row: PlanLine, key: string) {
+    const value = row[key as keyof PlanLine];
+    if (key === 'accessoryFlag') return value == null ? '' : value ? '辅料' : '面料';
+    return numbers.has(key) ? displayDecimal(value) : value;
+  }
+  const included = computed(() => {
+    const permitted = props.lines.map((raw) => {
+      const row = { ...raw };
+      for (const key of Object.keys(raw)) {
+        if (!['sourceOrderId', 'sourceOrderVersion', 'sourceBomId', 'sourceLineIds'].includes(key) && !view(key)) Reflect.deleteProperty(row, key);
+      }
+      return row;
+    });
+    return openOnly.value && view('remainingQty') ? permitted.filter(hasDemand) : permitted;
+  });
+  const displayed = computed(() => (grouped.value ? groupDemand(included.value) : included.value));
+  const visible = ref<PlanLine[]>([]);
+  function showRows(rows: PlanLine[]) {
+    visible.value = rows;
+  }
+  const list = useRecordList(() => visible.value, { key: rowKey, disabled: () => blocked.value, open: () => {} });
+  const selection = computed(() => ({
+    ...list.table.rowSelection,
+    getCheckboxProps: (row: PlanLine) => ({ disabled: blocked.value || (view('remainingQty') && !hasDemand(row)) }),
+  }));
+  const selected = computed(() => list.targets);
+  watch(
+    () => props.lines,
+    () => {
+      list.clear();
+      list.locate(undefined);
+    }
+  );
+  const preview = computed(() => {
+    if (!selected.value.length || !view('remainingQty') || !view('unitName') || !selected.value.every((r) => r.unitName && hasDemand(r))) return '';
+    const Quantity = Decimal.clone({ precision: 60 });
+    const totals = new Map<string, Decimal>();
+    for (const r of selected.value) totals.set(r.unitName!, (totals.get(r.unitName!) || new Quantity(0)).plus(r.remainingQty!));
+    return '本次 ' + [...totals].map(([u, n]) => n.toFixed() + ' ' + u).join('、');
+  });
+  type Action = 'Requisition' | 'Purchase';
+  const kind = (accessory: boolean, action: Action): Kind =>
+    accessory
+      ? action === 'Requisition'
+        ? 'accessoryRequisition'
+        : 'accessoryPurchase'
+      : action === 'Requisition'
+      ? 'fabricRequisition'
+      : 'fabricPurchase';
+  function permits(k: Kind) {
+    return (
+      user.hasPermission('order:materialplan:query') &&
+      user.hasPermission('order:materialplan:transfer') &&
+      user.hasPermission('order:productionorder:query') &&
+      user.hasPermission(kinds[k].perm + ':add') &&
+      user.hasPermission(kinds[k].perm + ':query')
+    );
+  }
+  const hasAction = (action: Action) => permits(kind(false, action)) || permits(kind(true, action));
+  const warning = computed(() => {
+    const rows = selected.value;
+    if (!rows.length || (!hasAction('Purchase') && !hasAction('Requisition'))) return '';
+    if (
+      !['sourceOrderNo', 'itemId', 'accessoryFlag', 'plannedQty', 'remainingQty', 'unitName', 'po'].every(view) ||
+      !user.canViewField('materialPlan', 'orderNo')
+    )
+      return '请检查物料、类别、毛需求、未覆盖量、单位、PO 和单号查看权限。';
+    if (rows.some((r) => r.accessoryFlag == null || !r.sourceOrderNo || !r.itemId || !r.unitName)) return '请检查订单来源、单位及物料权限。';
+    if (rows.some((r) => r.accessoryFlag !== rows[0].accessoryFlag)) return '面料与辅料需分开制单，请选择同一类别。';
+    if (rows.some((r) => !hasDemand(r))) return '请选择仍有未覆盖量的需求。';
+    return '';
+  });
+  function ready(action: Action) {
+    return !!columns.value.length && !!selected.value.length && !warning.value && permits(kind(!!selected.value[0].accessoryFlag, action));
+  }
+  async function create(action: Action) {
+    if (blocked.value || !ready(action)) return;
+    creating.value = true;
+    const session = captureSession();
+    try {
+      const k = kind(!!selected.value[0].accessoryFlag, action);
+      const lineView = (key: string) => user.canViewField(k + 'Line', key);
+      const lineWrite = (key: string) => user.canEditField(k + 'LineCreate', key);
+      const required = ['lines', 'deliveryDate', 'orderDate', isRequisition(k) ? 'requestType' : 'partyId'];
+      if (required.some((key) => !user.canViewField(k, key) || !user.canEditField(k + 'Create', key)))
+        return message.warning('请检查' + kinds[k].title + '必填字段新增权限');
+      // 汇总保留全部需求供核对，转单只带未覆盖的生产行，不让已覆盖的 PO 再次参与分摊。
+      const groups = new Set(selected.value.map((row) => row.sourceBomId));
+      const demand = grouped.value ? groupDemand(included.value.filter((row) => groups.has(row.sourceBomId) && hasDemand(row))) : selected.value;
+      const lines = demand.map((row) => transferLine(row, lineView, lineWrite));
+      targetKind.value = k;
+      await nextTick();
+      if (!isCurrentSession(session) || !ready(action) || !lines.length) return;
+      await editor.value?.startFromPlan(lines);
+    } catch (e) {
+      if (isCurrentSession(session)) message.warning(e instanceof Error ? e.message : '无法生成单据，请重新查询');
+    } finally {
+      creating.value = false;
+    }
+  }
+</script>
+<style scoped>
+  .guide {
+    flex: 1 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    color: var(--di-secondary);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .warning,
+  .pending {
+    color: var(--di-link);
+  }
+  .covered {
+    color: var(--di-secondary);
+    font-weight: 400;
+  }
+  .quantity,
+  strong {
+    font-variant-numeric: tabular-nums;
+  }
+</style>

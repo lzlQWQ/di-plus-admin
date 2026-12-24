@@ -1,5 +1,5 @@
 <!--
-  * 供应商档案 Excel 导入弹窗组件（复用公共 ExcelImport，支持普通 25 列与多语言 6 列双模式）
+  * 供应商档案 Excel 导入弹窗组件（复用公共 ExcelImport，支持普通 30 列与多语言 6 列双模式）
   *
   * @author lzl
   * @since 2026-12-23
@@ -7,7 +7,7 @@
 <template>
   <ExcelImport
     ref="standardImportRef"
-    title="导入供应商档案（25 列普通模板）"
+    title="导入供应商档案（30 列普通模板）"
     :columns="STANDARD_COLUMNS"
     :api="supplierImportApi"
     @success="handleSuccess"
@@ -34,7 +34,7 @@
     success: [mode: SupplierImportMode];
   }>();
 
-  /** 严格对齐后端 PartnerSupplierImporter 的 25 列顺序 */
+  /** 严格对齐后端 PartnerSupplierImporter 的 30 列顺序 */
   const STANDARD_COLUMNS: ExcelImportColumn<PartnerSupplierImportRow>[] = [
     { field: 'supplierType', title: '类型', width: 120 },
     { field: 'name', title: '名称', width: 180 },
@@ -65,6 +65,7 @@
     { field: 'orderCompanies', title: '接单公司',width:170 },
     { field: 'currency', title: '币种',width:170 },
     { field: 'country', title: '国家地区',width:170 },
+    { field: 'covenantName', title: '合同条款',width:170 },
   ];
 
   /** 严格对齐后端 PartnerTranslationImporter 的 6 列顺序 */

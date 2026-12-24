@@ -511,6 +511,17 @@
                   <p v-if="isFieldReadonly('alipayAccount')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
+              <a-col v-if="canView('covenantId') && covenantSource" :xs="24" :md="12" :xl="6">
+                <a-form-item label="合同条款" name="covenantId">
+                  <CommonSelect
+                    type="basicCovenant"
+                    :value="draft.covenantId ?? undefined"
+                    :historical-label="original?.covenantName"
+                    :disabled="formReadonly || !canEdit('covenantId') || saving"
+                    @update:value="draft.covenantId = Array.isArray($event) ? undefined : $event"
+                  />
+                </a-form-item>
+              </a-col>
               <a-col v-if="canView('currencyId') && currencySource" :xs="24" :md="12" :xl="6">
                 <a-form-item label="币种" name="currencyId">
                   <CommonSelect
@@ -1109,6 +1120,7 @@
     bankAccount2: string;
     alipayAccount: string;
     payUnit: string;
+    covenantId: Id | undefined;
     currencyId: Id | undefined;
     exchangeRate: string | null;
     orderCompanyIds: Id[];
@@ -1262,6 +1274,7 @@
       bankAccount2: '',
       alipayAccount: '',
       payUnit: '',
+      covenantId: undefined,
       currencyId: undefined,
       exchangeRate: null,
       orderCompanyIds: [],
@@ -1360,9 +1373,11 @@
   }
 
   function canEdit(field: string): boolean {
-    return !formReadonly.value && userStore.canEditField(RESOURCE_CODE, field);
+    return !formReadonly.value && userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerSupplierCreate' : RESOURCE_CODE, field);
   }
 
+  const covenantSource = computed(() => userStore.hasPermission('basic:covenant:query') &&
+    ['name', 'covenantType'].every((key) => userStore.canViewField('basicCovenant', key)));
   const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
     RESOURCE_CODE,
     () => draft,
@@ -1444,6 +1459,7 @@
       bankAccount2: vo.bankAccount2 ?? '',
       alipayAccount: vo.alipayAccount ?? '',
       payUnit: vo.payUnit ?? '',
+      covenantId: vo.covenantId ?? undefined,
       currencyId: vo.currencyId ?? undefined,
       exchangeRate: vo.exchangeRate ?? null,
       orderCompanyIds: vo.orderCompanyIds ?? [],
@@ -1707,6 +1723,7 @@
     assignIfEditable('bankAccount2', toTrimmedOrNull(draft.bankAccount2));
     assignIfEditable('alipayAccount', toTrimmedOrNull(draft.alipayAccount));
     assignIfEditable('payUnit', toTrimmedOrNull(draft.payUnit));
+    if (canEdit('covenantId') && draft.covenantId) payload.covenantId = draft.covenantId;
     assignIfEditable('currencyId', draft.currencyId ?? null);
     assignIfEditable('exchangeRate', draft.exchangeRate ?? null);
     assignIfEditable('orderCompanyIds', draft.orderCompanyIds ?? null);
@@ -1809,6 +1826,7 @@
     putIfChanged('bankAccount2', origin.bankAccount2 ?? null, toTrimmedOrNull(draft.bankAccount2));
     putIfChanged('alipayAccount', origin.alipayAccount ?? null, toTrimmedOrNull(draft.alipayAccount));
     putIfChanged('payUnit', origin.payUnit ?? null, toTrimmedOrNull(draft.payUnit));
+    putIfChanged('covenantId', origin.covenantId ?? null, draft.covenantId ?? null);
     putIfChanged('currencyId', origin.currencyId ?? null, draft.currencyId ?? null);
     putIfChanged('exchangeRate', origin.exchangeRate ?? null, draft.exchangeRate ?? null);
     putIfChanged('orderCompanyIds', origin.orderCompanyIds ?? [], draft.orderCompanyIds ?? null);

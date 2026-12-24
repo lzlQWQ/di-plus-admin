@@ -1,5 +1,5 @@
 <!--
-  * 客户档案列表主页面（查询筛选、启停、两级审核、默认排序上下移、22列普通导入导出、多语言导入导出及操作手册）
+  * 客户档案列表主页面（查询筛选、启停、两级审核、默认排序上下移、24列普通导入导出、多语言导入导出及操作手册）
   *
   * @author lzl
   * @since 2026-12-23
@@ -249,10 +249,10 @@
     <!-- 侧边「基本信息」单页签新建/详情面板 -->
     <CustomerForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
 
-    <!-- 22 列普通 Excel 导入弹窗 -->
+    <!-- 24 列普通 Excel 导入弹窗 -->
     <ExcelImport
       ref="standardImportRef"
-      title="导入客户档案（22 列普通模板）"
+      title="导入客户档案（24 列普通模板）"
       :columns="STANDARD_IMPORT_COLUMNS"
       :api="customerImportApi"
       @success="queryPage"
@@ -454,6 +454,14 @@
     { title: '财审人', dataIndex: 'financeName', width: 100, permField: 'financeBy' },
     { title: '财审时间', dataIndex: 'financeTime', width: 165, permField: 'financeTime' },
     { title: '是否母公司', dataIndex: 'isParentCompany', width: 105, permField: 'isParentCompany' },
+    {
+      title: '所属国家地区', dataIndex: 'countryName', width: 160, ellipsis: true, permField: 'countryId',
+      extraCheck: () => userStore.hasPermission('basic:country:query') && canView('name', 'basicCountry'),
+    },
+    {
+      title: '默认币种', dataIndex: 'defaultCurrencyName', width: 160, ellipsis: true, permField: 'defaultCurrencyId',
+      extraCheck: () => userStore.hasPermission('basic:currency:query') && canView('name', 'basicCurrency') && canView('code', 'basicCurrency'),
+    },
     { title: '总公司', dataIndex: 'parentCompanyName', width: 170, ellipsis: true, permField: 'parentCompanyId' },
     {
       title: '仓库编码',

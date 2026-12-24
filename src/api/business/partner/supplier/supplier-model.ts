@@ -85,11 +85,13 @@ export interface PartnerSupplierVO {
   bankAccount2?: string | null;
   alipayAccount?: string | null;
   payUnit?: string | null;
+  covenantId?: Id | null;
   currencyId?: Id | null;
   exchangeRate?: string | null;
   orderCompanyIds?: Id[] | null;
   countryId?: Id | null;
   payTypeId?: Id | null;
+  covenantName?: string | null;
   currencyName?: string | null;
   countryName?: string | null;
   orderCompanyNames?: string | null;
@@ -198,6 +200,7 @@ export interface PartnerSupplierAddDTO {
   bankAccount2?: string | null;
   alipayAccount?: string | null;
   payUnit?: string | null;
+  covenantId?: Id | null;
   currencyId?: Id | null;
   exchangeRate?: string | null;
   orderCompanyIds?: Id[] | null;
@@ -346,7 +349,7 @@ export interface PartnerSupplierAttachmentDeleteDTO {
   rows: Array<{ id: Id; version: number }>;
 }
 
-/** 供应商普通 25 列导入原始行模型（严格对齐后端 PartnerSupplierImporter 顺序） */
+/** 供应商普通 30 列导入原始行模型（严格对齐后端 PartnerSupplierImporter 顺序） */
 export interface PartnerSupplierImportRow extends Record<string, string> {
   supplierType: string;
   name: string;
@@ -368,6 +371,7 @@ export interface PartnerSupplierImportRow extends Record<string, string> {
   contactName: string;
   exchangeRate: string;
   orderCompanies: string;
+  covenantName: string;
   currency: string;
   country: string;
   taxRate: string;
