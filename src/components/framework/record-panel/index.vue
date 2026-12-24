@@ -399,6 +399,7 @@
     }
 
     :deep(.ant-alert + .material-form),
+    :deep(.ant-form + .archive-summary),
     :deep(.ant-form + .ant-descriptions-bordered) {
       margin-block-start: var(--record-section-gap);
     }
