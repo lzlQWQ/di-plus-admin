@@ -27,11 +27,11 @@
     disabledOption: { type: Array, default: () => [] }, // 需要隐藏的选项枚举值
     hiddenOption: { type: Array, default: () => [] },
   });
-const valueDescList = ref([]);
+const valueDescList = ref<import('/@/types/enum').EnumItem[]>([]);
 onMounted(() => {
     const internalInstance = getCurrentInstance(); // 有效  全局
-    const enumPlugin = internalInstance.appContext.config.globalProperties.$enumPlugin;
-    valueDescList.value = enumPlugin.getValueDescList(props.enumName).filter((item) => !props.hiddenOption.includes(item.value));
+    const enumPlugin = internalInstance?.appContext.config.globalProperties.$enumPlugin;
+    valueDescList.value = enumPlugin?.getValueDescList(props.enumName ?? '').filter((item) => !props.hiddenOption.includes(item.value)) ?? [];
   });
 const selectValue = ref(props.value);
 watch(
@@ -43,7 +43,7 @@ watch(
     { immediate: true }
   );
 const emit = defineEmits(['update:value', 'change']);
-function handleChange(e) {
+function handleChange(e: { target: { value: string | number | boolean } }) {
     emit('update:value', e.target.value);
     emit('change', e.target.value);
   }

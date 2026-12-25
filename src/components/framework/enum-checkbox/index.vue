@@ -16,23 +16,23 @@
     disabledOption: { type: Array, default: () => [] }, // 需要隐藏的选项枚举值
     hiddenOption: { type: Array, default: () => [] },
   }); // ------------ 枚举数据 加载和构建 ------------
-const valueDescList = ref([]);
+const valueDescList = ref<import('/@/types/enum').EnumItem[]>([]);
 onMounted(() => {
     const internalInstance = getCurrentInstance(); // 有效  全局
-    const enumPlugin = internalInstance.appContext.config.globalProperties.$enumPlugin;
-    valueDescList.value = enumPlugin.getValueDescList(props.enumName).filter((item) => !props.hiddenOption.includes(item.value));
+    const enumPlugin = internalInstance?.appContext.config.globalProperties.$enumPlugin;
+    valueDescList.value = enumPlugin?.getValueDescList(props.enumName ?? '').filter((item) => !props.hiddenOption.includes(item.value)) ?? [];
   }); // ------------ 数据选中 事件及其相关 ------------
 const selectValue = ref(props.value);
 watch(
     () => props.value,
     (newValue) => {
       // 如果传入的值是被禁用或被隐藏的选项，则移除这些选项
-      selectValue.value = newValue.filter((item) => !props.hiddenOption.includes(item) && !props.disabledOption.includes(item));
+      selectValue.value = (newValue ?? []).filter((item) => !props.hiddenOption.includes(item) && !props.disabledOption.includes(item));
     },
     { immediate: true }
   );
 const emit = defineEmits(['update:value', 'change']);
-function handleChange(value) {
+function handleChange(value: unknown[]) {
     emit('update:value', value);
     emit('change', value);
   }

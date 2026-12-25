@@ -13,15 +13,15 @@ export const dictApi = {
     return getRequest('/admin/support/dict/data/list', undefined, config);
   }, // 分页查询 @author lzl
 
-  queryPage: (param) => {
+  queryPage: (param: object) => {
     return getRequest('/admin/support/dict/page', param);
   }, // 添加 @author lzl
 
-  create: (param) => {
+  create: (param: object) => {
     return postRequest('/admin/support/dict', param);
   }, // 更新 @author lzl
 
-  update: (param) => {
+  update: (param: object) => {
     return putRequest('/admin/support/dict', param);
   }, // 字典-删除- @author lzl
 
@@ -38,11 +38,11 @@ export const dictApi = {
     return getRequest(`/admin/support/dict/data/list/${toId(dictId)}`);
   }, // 字典数据 添加 - @author lzl
 
-  createData: (param) => {
+  createData: (param: object) => {
     return postRequest('/admin/support/dict/data', param);
   }, // 字典数据 更新- @author lzl
 
-  updateData: (param) => {
+  updateData: (param: object) => {
     return putRequest('/admin/support/dict/data', param);
   }, // 字典数据-删除- @author lzl
 

@@ -34,7 +34,7 @@ watch(
       selectValue.value = newValue;
     }
   );
-function onChange(value) {
+function onChange(value: typeof props.value) {
     emit('update:value', value);
     emit('change', value);
   }

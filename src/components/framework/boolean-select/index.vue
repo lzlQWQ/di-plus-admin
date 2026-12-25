@@ -28,7 +28,7 @@
     disabled: { type: Boolean, default: false },
   });
 const emit = defineEmits(['update:value', 'change']);
-function convertBoolean2number(value) {
+function convertBoolean2number(value: boolean | undefined) {
     let result = null;
     if (_.isNaN(value) || _.isNull(value) || _.isUndefined(value)) {
       result = null;
@@ -44,7 +44,7 @@ watch(
       selectValue.value = convertBoolean2number(newValue);
     }
   );
-const handleChange = (value) => {
+const handleChange = (value: number | undefined) => {
 let booleanResult = undefined;
     if (!_.isUndefined(value)) {
       booleanResult = value === 1;

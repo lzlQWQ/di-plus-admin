@@ -1,3 +1,14 @@
+interface DictEntry {
+  id: string;
+  dictCode: string;
+  dictName: string;
+  dictDisabledFlag: boolean;
+  dataLabel: string;
+  dataValue: string;
+  disabledFlag: boolean;
+  dataStyle?: string;
+}
+
 import { defineStore } from 'pinia';
 import { DICT_SPLIT } from '/@/constants/support/dict-const';
 import _ from 'lodash';
@@ -9,10 +20,10 @@ export const useDictStore = defineStore({
   state: () => ({
     // 字典code集合
 
-    dictList: [],
+    dictList: [] as { dictCode: string; dictName: string; disabledFlag: boolean }[],
     // 字典集合
 
-    dictMap: new Map(),
+    dictMap: new Map<string, DictEntry[]>(),
   }),
 
   actions: {
@@ -21,7 +32,7 @@ export const useDictStore = defineStore({
     },
     // 获取字典数据
 
-    getDictData(dictCode) {
+    getDictData(dictCode: string | undefined) {
       if (!dictCode) {
         return [];
       }
@@ -31,7 +42,7 @@ const dictDataList = this.dictMap.get(dictCode);
 
     // 获取字典的值名称
 
-    getDataList(dictCode, dataValue) {
+    getDataList(dictCode: string | undefined, dataValue: string | number | null | undefined) {
       if (_.isNil(dataValue) || _.isNaN(dataValue)) {
         return '';
       }
@@ -59,7 +70,7 @@ const result = [];
 
     // 获取字典的值名称
 
-    getDataLabels(dictCode, dataValue) {
+    getDataLabels(dictCode: string | undefined, dataValue: string | number | null | undefined) {
       if (_.isNil(dataValue) || _.isNaN(dataValue)) {
         return '';
       }
@@ -96,7 +107,7 @@ const result = [];
     },
     // 初始化字典
 
-    initData(dictDataList) {
+    initData(dictDataList: DictEntry[]) {
       this.dictMap.clear();
       this.dictList = [];
 

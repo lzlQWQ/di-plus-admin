@@ -1,6 +1,6 @@
 <template>
   <span v-if="props.useId">{{ dataList }}</span>
-  <template v-else-if="props.showStyle">
+  <template v-else-if="props.showStyle && Array.isArray(dataList)">
     <template v-for="(item, index) in dataList" :key="item.id">
       <span v-if="item.color" :style="{ color: token[item.color as keyof typeof token] as string }"> {{ item.dataLabel }} </span>
       <span v-else>{{ item.dataLabel }}</span>
@@ -36,7 +36,8 @@
       return useDictStore().getDataLabels(props.dictCode, props.dataValue);
     }
     let dictDataList = useDictStore().getDataList(props.dictCode, props.dataValue);
-    let dataList = [];
+    if (typeof dictDataList === 'string') return dictDataList;
+    const dataList: (typeof dictDataList[number] & { color?: string })[] = [];
     for (const item of dictDataList) {
       if (item.dataStyle) {
         dataList.push(
