@@ -1,8 +1,8 @@
-import type { Visible, Values } from './page-design';
+import { missingRequired, type Visible, type Values } from './page-design';
 import type { Module } from './modules';
 import { getRequest } from '/@/lib/axios';
 import { h, reactive } from 'vue';
-import { Modal } from 'ant-design-vue';
+import { message, Modal } from 'ant-design-vue';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import FieldInput from './field-input.vue';
 
@@ -42,7 +42,7 @@ export async function withNewFields<T extends object>(module: string, input: T, 
   const values = reactive<Values>({});
   return new Promise((resolve, reject) => {
     const abort = () => reject(new Error('已取消保存，请核对后重新提交'));
-    const dialog = Modal.confirm({
+    Modal.confirm({
       title: caption,
       width: 560,
       icon: null,
@@ -55,7 +55,7 @@ export async function withNewFields<T extends object>(module: string, input: T, 
           { style: 'display:grid;gap:14px;max-height:55vh;overflow:auto;padding:12px 4px' },
           items.map((f) =>
             h('label', { style: 'display:grid;gap:6px' }, [
-              f.field.name,
+              f.field.required ? '＊ ' + f.field.name : f.field.name,
               h(FieldInput, {
                 item: f,
                 value: values[f.field.code],
@@ -68,14 +68,20 @@ export async function withNewFields<T extends object>(module: string, input: T, 
           )
         ),
       onCancel: abort,
-      onOk() {
+      onOk(close: () => void) {
         if (!isCurrentSession(session) || sources.get(module) !== source) {
           abort();
+          close();
+          return;
+        }
+        const missing = missingRequired(items, values, {}, true);
+        if (missing) {
+          message.warning('请填写' + missing.field.name);
           return;
         }
         const extensions = Object.fromEntries(Object.entries(values).filter(([, v]) => v.length));
         resolve(Object.keys(extensions).length ? { ...input, extensions } : input);
-        dialog.destroy();
+        close();
       },
     });
   });

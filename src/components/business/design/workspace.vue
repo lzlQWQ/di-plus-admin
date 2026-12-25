@@ -43,7 +43,8 @@
     />
     <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" @close="close">
       <a-form v-if="current" layout="vertical">
-        <a-form-item v-for="f in design.fields.value.filter((item) => design.shown(item.field.code))" :key="f.field.code" :label="f.field.name">
+        <a-form-item v-for="f in design.fields.value.filter((item) => design.shown(item.field.code))" :key="f.field.code" :label="f.field.name"
+          :required="current.editable && f.edit && f.field.required">
           <FieldInput
             v-model:value="design.values.value[f.field.code]"
             :item="f"
@@ -69,7 +70,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { useDesign, type Values } from './page-design';
+  import { missingRequired, useDesign, type Values } from './page-design';
   import { modules } from './modules';
   import FieldInput from './field-input.vue';
   import FieldFilters from './field-filters.vue';
@@ -158,6 +159,8 @@
   }
   async function save() {
     if (!current.value || saving.value) return;
+    const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, false);
+    if (missing) return message.warning('请填写' + missing.field.name);
     const session = captureSession();
     saving.value = true;
     try {

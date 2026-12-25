@@ -1,6 +1,6 @@
 <template>
   <a-col v-for="item in items" :key="item.field.code" :xs="24" :md="full ? 24 : 12" :xxl="full ? 24 : 6">
-    <a-form-item :data-design-field="item.field.code" :label="item.field.name">
+    <a-form-item :data-design-field="item.field.code" :label="item.field.name" :required="item.field.required && (creating ? item.create : item.edit)">
       <FieldInput
         :item="item"
         v-model:value="values[item.field.code]"

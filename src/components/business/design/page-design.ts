@@ -15,12 +15,22 @@ export type Field = {
   searchable: boolean;
   inList: boolean;
   active: boolean;
+  required?: boolean;
+  serverValidate?: boolean | null;
 };
 type Option = { id: string; code: string; label: string };
 export type Visible = { field: Field & { code: string }; create: boolean; edit: boolean; options: Option[] };
 export type Values = Record<string, string[]>;
-export type Appearance = { order: string[]; hidden: string[]; formHidden: string[]; buttons: string[] };
+export type Appearance = {
+  order: string[];
+  hidden: string[];
+  formHidden: string[];
+  buttons: string[];
+  requiredFields?: string[];
+  clientOnlyFields?: string[];
+};
 export type Designer = {
+  requiredCandidates?: { value: string; label: string }[];
   page: { appearance: Appearance; revision: number; fields: Field[]; actions: { trigger: string; label: string; target: string }[] };
   dictionaries: Option[];
   targets: string[];
@@ -30,6 +40,15 @@ type Schema = { appearance: Appearance; revision: number; fields: Visible[]; but
 const paths = { productItem: 'product/item', materialItem: 'material/item', materialAccessory: 'material/accessory' };
 export type Resource = Module;
 export const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol('archive-design');
+
+// 旧单允许保留历史空值。未提交的键不改值，显式清空必须按原值判断。
+export function missingRequired(fields: Visible[], values: Values, initial: Values, creating: boolean) {
+  return fields.find(({ field, create, edit }) => {
+    if (!field.active || !field.required || !(creating ? create : edit)) return false;
+    if (!creating && (!Object.hasOwn(values, field.code) || !initial[field.code]?.some((v) => v.trim()))) return false;
+    return !values[field.code]?.some((v) => v.trim());
+  });
+}
 
 export function changedValues(fields: Visible[], values: Values, initial: Values, creating: boolean) {
   const changes: Values = {};
@@ -150,6 +169,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     display,
     reset,
     values,
+    initial,
     creating,
     patch,
     writable,

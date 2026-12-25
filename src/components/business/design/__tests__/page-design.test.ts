@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { changedValues, type Visible } from '../page-design';
+import { changedValues, missingRequired, type Visible } from '../page-design';
 
 vi.mock('/@/lib/axios', () => ({}));
 vi.mock('/@/store/modules/system/user', () => ({}));
@@ -21,6 +21,16 @@ describe('动态字段增量提交', () => {
     },
   ];
   const values = { ext_1: ['1', '2'], ext_2: ['编号'], ext_3: ['不可见'] };
+  it('页面必填与后端开关独立，新增和修改按对应写权判断', () => {
+    const required = fields.map(f => ({ ...f, field: { ...f.field, required: true, serverValidate: false } }));
+    expect(missingRequired(required, {}, {}, true)).toBe(required[0]);
+    expect(missingRequired(required, { ext_1: ['0'] }, {}, true)).toBeUndefined();
+    expect(missingRequired(required, { ext_1: [], ext_2: [] }, {}, false)).toBeUndefined();
+    expect(missingRequired(required, { ext_1: [] }, values, false)).toBeUndefined();
+    expect(missingRequired(required, { ext_2: ['  '] }, values, false)).toBe(required[1]);
+    expect(missingRequired(required, { ext_2: [] }, values, false)).toBe(required[1]);
+    expect(missingRequired(required, { ext_2: ['0'] }, values, false)).toBeUndefined();
+  });
   it('复制新增只能带入有新增填写权限的字段', () => {
     expect(changedValues(fields, values, {}, true)).toEqual({ ext_1: ['1', '2'] });
   });
