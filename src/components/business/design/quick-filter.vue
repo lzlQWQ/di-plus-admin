@@ -4,13 +4,13 @@
       <template #icon><FilterOutlined /></template>{{ projection ? '来源筛选' : '动态筛选' }}{{ count ? ' · ' + count : '' }}
     </a-button>
     <template #content>
-      <div class="quick-extra-panel" @keydown.enter.stop.prevent="apply()" @keydown.esc.stop="open = false">
+      <div class="quick-extra-panel" @keydown.esc.stop="open = false">
         <div class="heading">
           <strong>{{ modules[module].title }} · {{ projection ? '来源字段' : '动态字段' }}</strong>
           <a-button type="link" size="small" @click="apply(true)">清空条件</a-button>
         </div>
         <div class="choices">
-          <div v-for="f in searchable" :key="f.field.code" class="choice">
+          <div v-for="f in searchable" :key="f.field.code" class="choice" @keydown.enter.stop="confirmInput($event, f.field.kind)">
             <label>{{ f.field.name }}</label>
             <FieldInput filter :aria-label="f.field.name" :item="f" v-model:value="draft[f.field.code]" />
           </div>
@@ -24,7 +24,7 @@
   import { computed, ref, watch } from 'vue';
   import { FilterOutlined } from '@ant-design/icons-vue';
   import { modules, type Module } from './modules';
-  import { provideDesign, type Values } from './page-design';
+  import { filterValues, provideDesign, type Field, type Values } from './page-design';
   import FieldInput from './field-input.vue';
   const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
@@ -41,10 +41,15 @@
     open.value = false;
     if (Object.keys(current()).some((key) => !searchable.value.some((f) => f.field.code === key))) emit('apply', undefined);
   });
+  function confirmInput(event: KeyboardEvent, kind: Field['kind']) {
+    // 回车选字、选字典项和日期时保留面板，底部按钮使用原生键盘行为。
+    if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || (kind !== 'TEXT' && kind !== 'NUMBER')) return;
+    if (!(event.target instanceof HTMLInputElement)) return;
+    event.preventDefault();
+    apply();
+  }
   function apply(clear = false) {
-    const selected = Object.fromEntries(
-      searchable.value.map(({ field }) => [field.code, draft.value[field.code]] as const).filter(([, values]) => values?.length)
-    );
+    const selected = filterValues(searchable.value, draft.value);
     open.value = false;
     emit('apply', !clear && Object.keys(selected).length ? JSON.stringify(selected) : undefined);
   }
