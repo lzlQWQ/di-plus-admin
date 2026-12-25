@@ -1,3 +1,4 @@
+import type { provideDesign } from '/@/components/business/design/page-design';
 import { deliveryArchives } from '/@/components/business/delivery/fields';
 import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
 import type { BasicCovenantVO } from '/@/api/business/basic/covenant/covenant-model';
@@ -169,7 +170,7 @@ export function useCatalogAccess(resource: CatalogResource) {
   return { user, can, view, edit, label, api, title };
 }
 
-export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogColumn[], tree = false) {
+export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogColumn[], tree = false, design?: ReturnType<typeof provideDesign>) {
   const { user, can, view, edit, label, api } = useCatalogAccess(resource);
   const query = reactive<
     HeaderQuery & {
@@ -177,6 +178,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       pageSize: number;
       keyword?: string;
       locationName?: string;
+      extensionFilter?: string;
       bankName?: string;
       covenantType?: string;
       standardId?: Id;
@@ -249,11 +251,12 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       }
       return column;
     });
+    if (design) visible.splice(3,0,...(design.columns.value as CatalogColumn[]));
     if (!visible.length) visible.push({ title: 'ID', dataIndex: 'id', width: 210 });
     return visible;
   });
   const columns = ref<CatalogColumn[]>([]);
-  const signature = computed(() => allowed.value.map((c) => c.dataIndex).join(','));
+  const signature = computed(() => JSON.stringify(allowed.value.map((c) => [c.dataIndex,c.title])));
   watch(
     signature,
     () => {
@@ -365,6 +368,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   }
   async function reset(scope: { groupId?: Id } = { groupId: query.groupId }) {
     if (!(await leave())) return;
+    if (design) design.filters.value = {};
     Object.assign(query, {
       pageNum: 1,
       keyword: undefined,
@@ -543,10 +547,10 @@ export function writableMaterialRows(input: Values, existing: boolean, editable:
   }
 }
 
-export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void) {
+export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void, design?: ReturnType<typeof provideDesign>) {
   const { user, can, view, edit, api, title } = useCatalogAccess(resource);
   const formRef = ref<FormInstance>();
-  const { tab, tabs, resetTab, revealField } = useArchiveTabs(resource, (key) => view(key as Field));
+  const { tab, tabs, resetTab, revealField } = useArchiveTabs(resource, (key,label) => view(key as Field) || (label !== '成分明细' && !!design?.fields.value.some(f => f.field.anchor===key)));
   const open = ref(false);
   const saving = ref(false);
   const loading = ref(false);
@@ -567,11 +571,12 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const blocked = ref('');
   const changeLabels = Object.fromEntries(fields.map(({ key, title }) => [key, title]));
   const forceReadOnly = ref(false);
-  const readOnly = computed(() => forceReadOnly.value || loading.value || !fields.some(canChange));
+  const readOnly = computed(() => forceReadOnly.value || loading.value || (!fields.some(canChange) && !(design?.writable.value && can(original.value.id ? 'update' : 'add'))));
   const initial = shallowRef<Values>({});
   // 面板只跟踪可提交的业务差异，权限收回后不在高亮或退出提示中列出该字段。
   const trackedDraft = computed(() => (open.value && !readOnly.value ? changes(fields, draft.value, initial.value, canChange) : {}));
-  const dirty = computed(() => Object.keys(trackedDraft.value).length > 0);
+  const dirty = computed(() => Object.keys(trackedDraft.value).length > 0 ||
+    (!!design && open.value && !readOnly.value && Object.keys(design.patch.value).length > 0));
   const related = shallowRef<CatalogRow>();
   const source = useCatalogAccess(resource === 'productColor' ? 'productColorCategory' : resource === 'productSize' ? 'productSizeGroup' : resource);
   const relation = fields.find((field) => field.move);
@@ -614,6 +619,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     initial.value = {};
     open.value = false;
     loading.value = false;
+    if (design) design.designing.value=false;
     original.value = {};
     draft.value = {};
   }
@@ -684,6 +690,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           return;
         }
         original.value = data;
+        design?.reset(data,false);
         draft.value = { ...data };
         initial.value = data;
         if (detail || !fields.some(canChange)) {
@@ -707,6 +714,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           if (canChange({ key: 'imageIds', title: '物料图片' })) draft.value.imageFiles = seed.imageFiles;
           if (canChange({ key: 'attachmentIds', title: '附件' })) draft.value.attachmentFiles = seed.attachmentFiles;
         }
+        design?.reset(seed,true);
         initial.value = { ...draft.value };
       }
     } catch (error) {
@@ -736,6 +744,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       )
         return;
       const body = changes(fields, draft.value, original.value, canChange);
+      if (design && Object.keys(design.patch.value).length) Object.assign(body,{extensions:design.patch.value});
       if (resource === 'materialItem' || resource === 'materialAccessory') {
         writableMaterialRows(body, !!id, (key) => {
           if (key === 'locationSpecName' && !view('specifications')) return false;
@@ -755,7 +764,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       if (request !== epoch || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
-      reload(savedId, !!id);
+      reload(savedId, !!id && Object.keys(body).some((key) => key !== 'extensions'));
       return savedId;
     } catch (error) {
       if (request !== epoch || !isCurrentSession(session) || isStaleSessionError(error)) return;

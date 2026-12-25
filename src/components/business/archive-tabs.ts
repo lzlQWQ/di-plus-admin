@@ -112,9 +112,9 @@ const groups: Record<string, Record<string, string[]>> = {
 };
 
 // 页签只负责筛选已授权分区。表单仍由各档案控制字段读写、数据加载和提交。
-export function useArchiveTabs(resource: string, visible: (key: string) => boolean) {
+export function useArchiveTabs(resource: string, visible: (key: string, label?: string) => boolean) {
   const definition = groups[resource] ?? {};
-  const tabs = computed(() => Object.keys(definition).filter((label) => definition[label].some(visible)));
+  const tabs = computed(() => Object.keys(definition).filter((label) => definition[label].some(key => visible(key, label))));
   const tab = ref('');
   const resetTab = () => {
     tab.value = tabs.value[0] ?? '';
