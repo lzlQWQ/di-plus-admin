@@ -31,13 +31,13 @@
   import TableColumnModal from './table-column-modal.vue';
   import { message } from 'ant-design-vue';
   import { rememberDefaults } from '/@/components/business/design/company-order';
-  import { mergeColumn } from './table-column-merge';
+  import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   const props = defineProps({
     showFullscreen: { type: Boolean, default: true },
     // 表格列数组
-    modelValue: { type: Array, default: () => [] }, // 刷新表格函数
+    modelValue: { type: Array as PropType<TableColumn[]>, default: () => [] }, // 刷新表格函数
     refresh: { type: Function, required: true }, // 表格id
     tableId: { type: Number as PropType<number | null>, require: true },
   });
@@ -66,7 +66,7 @@
     if (!props.tableId || !privilege('support:tableColumn:query')) {
       return;
     }
-    let userTableColumnArray = [];
+    let userTableColumnArray: SavedColumn[] = [];
     try {
       let res = await tableColumnApi.queryColumns(props.tableId);
       if (res.data) {
@@ -86,7 +86,7 @@
     if (fullScreenFlag.value) {
       // 退出全屏
       handleExitFullScreen();
-      exitElementFullscreen(document.body);
+      exitElementFullscreen();
     } else {
       fullScreenFlag.value = true;
       useAppConfigStore().startFullScreen();
@@ -94,7 +94,8 @@
     }
   } // 处理退出全屏
   function handleExitFullScreen() {
-    document.querySelector('#adminHeader').style.display = 'block';
+    const header = document.getElementById('adminHeader');
+    if (header) header.style.display = 'block';
     fullScreenFlag.value = false;
     useAppConfigStore().exitFullScreen();
     document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -103,8 +104,13 @@
     document.removeEventListener('MSFullscreenChange', handleFullscreenChange); // Internet Explorer and Edge
   }
   //判断各种浏览器 -全屏
-  function launchElementFullScreen(element) {
-    document.querySelector('#adminHeader').style.display = 'none';
+  function launchElementFullScreen(element: HTMLElement & {
+    mozRequestFullScreen?: () => void;
+    webkitRequestFullScreen?: () => void;
+    msRequestFullscreen?: () => void;
+  }) {
+    const header = document.getElementById('adminHeader');
+    if (header) header.style.display = 'none';
     if (element.requestFullscreen) {
       element.requestFullscreen();
     } else if (element.mozRequestFullScreen) {
@@ -121,23 +127,33 @@
     document.addEventListener('webkitfullscreenchange', handleFullscreenChange); // Chrome, Safari and Opera
     document.addEventListener('MSFullscreenChange', handleFullscreenChange); // Internet Explorer and Edge
   }
+  type FullscreenDocument = Document & {
+    mozFullScreenElement?: Element | null;
+    webkitFullscreenElement?: Element | null;
+    msFullscreenElement?: Element | null;
+    mozCancelFullScreen?: () => void;
+    webkitExitFullscreen?: () => void;
+    msExitFullscreen?: () => void;
+  };
   function handleFullscreenChange() {
-    if (document.fullscreenElement || document.mozFullScreenElement || document.webkitFullscreenElement || document.msFullscreenElement) {
+    const browser: FullscreenDocument = document;
+    if (document.fullscreenElement || browser.mozFullScreenElement || browser.webkitFullscreenElement || browser.msFullscreenElement) {
       console.log('进入全屏模式');
     } else {
       console.log('退出全屏模式');
       handleExitFullScreen();
     }
   } //判断各种浏览器 -退出全屏
-  function exitElementFullscreen(element) {
+  function exitElementFullscreen() {
+    const browser: FullscreenDocument = document;
     if (document.exitFullscreen) {
       document.exitFullscreen();
-    } else if (document.mozCancelFullScreen) {
-      document.mozCancelFullScreen();
-    } else if (document.webkitExitFullscreen) {
-      document.webkitExitFullscreen();
-    } else if (document.msExitFullscreen) {
-      document.msExitFullscreen();
+    } else if (browser.mozCancelFullScreen) {
+      browser.mozCancelFullScreen();
+    } else if (browser.webkitExitFullscreen) {
+      browser.webkitExitFullscreen();
+    } else if (browser.msExitFullscreen) {
+      browser.msExitFullscreen();
     }
   } // ----------------- 弹窗 修改表格列 -------------------
   const tableColumnModal = ref();
@@ -145,8 +161,8 @@
     if (!canConfigureColumns.value) return;
     tableColumnModal.value.show(newColumn, props.tableId);
   } // 将弹窗修改的列数据，赋值给原表格 列数组
-  function updateColumn(changeColumnArray) {
-    let obj = {}; // 如果为空数组代表恢复默认，使用原始表格数据
+  function updateColumn(changeColumnArray: SavedColumn[]) {
+    let obj: ReturnType<typeof mergeColumn>; // 如果为空数组代表恢复默认，使用原始表格数据
     //合并列
     if (_.isEmpty(changeColumnArray)) {
       obj = mergeColumn(_.cloneDeep(originalColumn), changeColumnArray);

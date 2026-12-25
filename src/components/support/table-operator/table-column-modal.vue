@@ -94,7 +94,7 @@
   import _ from 'lodash';
   import Sortable from 'sortablejs';
   import { message, Modal } from 'ant-design-vue';
-  import { mergeColumn } from './table-column-merge';
+  import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   const privilege: (value: string) => boolean = getCurrentInstance()!.appContext.config.globalProperties.$privilege;
   const emit = defineEmits(['change']);
@@ -102,7 +102,7 @@
   const tableId = ref<number | null>(null);
   const ready = ref(false);
   const visible = ref(false); //显示
-  function show(columns, showTableId) {
+  function show(columns: TableColumn[], showTableId: number | null) {
     if (showTableId && !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
     headerQuery.headerFilters = [];
     headerQuery.headerSort = undefined;
@@ -118,7 +118,7 @@
     visible.value = false;
   }
   const saveFlag = ref(false); //获取用户的列数据
-  async function getUserTableColumns(tableId, columns) {
+  async function getUserTableColumns(tableId: number | null, columns: TableColumn[]) {
     if (!tableId) {
       return;
     }
@@ -209,7 +209,7 @@
       },
     });
   } //上移
-  function up(oldIndex) {
+  function up(oldIndex: number) {
     let newIndex = oldIndex - 1;
     if (newIndex < 0) {
       return;
@@ -219,7 +219,7 @@
     }
     moveTableData(oldIndex, newIndex);
   } //下移
-  function down(oldIndex) {
+  function down(oldIndex: number) {
     let newIndex = oldIndex + 1;
     if (newIndex >= tableData.value.length) {
       return;
@@ -229,12 +229,12 @@
     }
     moveTableData(oldIndex, newIndex);
   } //移动表格数据
-  function moveTableData(oldIndex, newIndex) {
+  function moveTableData(oldIndex: number, newIndex: number) {
     const currRow = tableData.value.splice(oldIndex, 1)[0];
     tableData.value.splice(newIndex, 0, currRow);
   } // ----------- table 批量操作 start -----------
   const selectedRowKeyList = ref<string[]>([]);
-  function onSelectChange(keyArray) {
+  function onSelectChange(keyArray: string[]) {
     const visibleKeys = new Set(shown.value.map((c) => c.columnKey));
     selectedRowKeyList.value = [...new Set([...selectedRowKeyList.value.filter((key) => !visibleKeys.has(key)), ...keyArray])];
   } // -------------------------提交表单【恢复默认、保存、取消】 ------------------------
@@ -270,7 +270,7 @@
     if (!tableId.value || !privilege('support:tableColumn:update')) return;
     submitLoading.value = true;
     try {
-      let columnList = [];
+      let columnList: SavedColumn[] = [];
       for (let index = 0; index < tableData.value.length; index++) {
         let item = tableData.value[index];
         let column = { columnKey: item.columnKey, sort: index + 1, width: item.width, showFlag: false };

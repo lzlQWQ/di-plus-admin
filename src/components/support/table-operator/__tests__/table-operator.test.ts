@@ -15,7 +15,7 @@ vi.mock('/@/components/framework/loading', () => ({ Loading: { show: vi.fn(), hi
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/store/modules/system/app-config', () => ({ useAppConfigStore: () => ({ startFullScreen: vi.fn(), exitFullScreen: vi.fn() }) }));
 
-const columns = () => [
+const columns = (): import('../table-column-merge').TableColumn[] => [
   { title: '名称', dataIndex: 'name', width: 200 },
   { title: '状态', dataIndex: 'status', width: 100 },
 ];
@@ -59,7 +59,7 @@ async function mount(actions: string[], tableId: number | null = 10, standalone 
       setup: (props) => () => h('table', { ...props }),
     })
   );
-  const instance = app.mount(root) as unknown as { show: (columns: ReturnType<typeof columns>, tableId: number | null) => void };
+  const instance = app.mount(root) as unknown as { show: (items: ReturnType<typeof columns>, tableId: number | null) => void };
   cleanups.push(() => app.unmount());
   await settle();
   return {

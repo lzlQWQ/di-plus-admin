@@ -62,7 +62,7 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { ref, watch, onMounted, defineAsyncComponent } from 'vue';
+  import { ref, watch, defineAsyncComponent, type Component } from 'vue';
   import dayjs from 'dayjs';
   import _ from 'lodash';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
@@ -76,34 +76,20 @@
     },
   });
 const components = {
-    'enum-select': defineAsyncComponent(() => import('/src/components/framework/enum-select/index.vue')),
-    'dict-select': defineAsyncComponent(() => import('/src/components/support/dict-select/index.vue')),
-    'user-select': defineAsyncComponent(() => import('/src/components/system/user-select/index.vue')),
-    'boolean-select': defineAsyncComponent(() => import('/src/components/framework/boolean-select/index.vue')),
+    'enum-select': defineAsyncComponent(() => import('/@/components/framework/enum-select/index.vue')),
+    'dict-select': defineAsyncComponent(() => import('/@/components/support/dict-select/index.vue')),
+    'user-select': defineAsyncComponent(() => import('/@/components/system/user-select/index.vue')),
+    'boolean-select': defineAsyncComponent(() => import('/@/components/framework/boolean-select/index.vue')),
   };
 
   const componentsKey = Object.keys(components);
-function getComponent(key) {
+function getComponent(key: keyof typeof components): Component {
     return components[key];
   }
-watch(
-    () => props.value,
-    () => {
-      if (props.column.filterOptions && (props.column.filterOptions.type === 'date-range' || props.column.filterOptions.type === 'datetime-range')) {
-        if (!_.isEmpty(props.value) && props.value.length === 2 && !_.isEmpty(props.value[0]) && !_.isEmpty(props.value[1])) {
-          createDateRange.value = [dayjs(props.value[0]), dayjs(props.value[1])];
-        } else {
-          createDateRange.value = [];
-        }
-      } else {
-        modelValue.value = props.value;
-      }
-    }
-  );
 const emits = defineEmits(['change', 'update:value']);
-const createDateRange = ref([]);
-const modelValue = ref(undefined);
-function changeCreateDate(dates, dateStrings) {
+const createDateRange = ref<dayjs.Dayjs[]>([]);
+const modelValue = ref<typeof props.value>();
+function changeCreateDate(_dates: dayjs.Dayjs[] | null, dateStrings: string[]) {
     // emits('update:value',dates)
 
     emits('change', {
@@ -116,7 +102,7 @@ function changeCreateDate(dates, dateStrings) {
 
   //是否立即查询
 
-  function change(search) {
+  function change(search: unknown) {
     let isSearch = true;
     if (search === 'no-search') {
       isSearch = false;
@@ -134,17 +120,24 @@ function submit() {
       search: true,
     });
   }
-onMounted(() => {
-    if (props.column.filterOptions && (props.column.filterOptions.type === 'date-range' || props.column.filterOptions.type === 'datetime-range')) {
-      if (!_.isEmpty(props.value) && props.value.length === 2 && !_.isEmpty(props.value[0]) && !_.isEmpty(props.value[1])) {
-        createDateRange.value = [dayjs(props.value[0]), dayjs(props.value[1])];
+  function isDateValue(value: unknown): value is string | dayjs.Dayjs | Date {
+    return (typeof value === 'string' && !_.isEmpty(value)) || dayjs.isDayjs(value) || value instanceof Date;
+  }
+
+  watch(
+    () => props.value,
+    (value) => {
+      const type = props.column.filterOptions?.type;
+      if (type === 'date-range' || type === 'datetime-range') {
+        createDateRange.value = Array.isArray(value) && value.length === 2 && value.every(isDateValue)
+          ? value.map((date) => dayjs(date))
+          : [];
       } else {
-        createDateRange.value = [];
+        modelValue.value = value;
       }
-    } else {
-      modelValue.value = props.value;
-    }
-  });
+    },
+    { immediate: true }
+  );
 </script>
 <style scoped lang="less">
   .container {

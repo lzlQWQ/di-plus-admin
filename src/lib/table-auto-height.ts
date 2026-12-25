@@ -9,7 +9,7 @@
 
 import { useAppConfigStore } from '../store/modules/system/app-config';
 
-export function calcTableHeight(heightRef, removeRefArray, extraRemoveHeight) {
+export function calcTableHeight(heightRef: { value: number }, removeRefArray: { value: { $el: HTMLElement } }[], extraRemoveHeight: number) {
   let removeHeight = 0;
   if (removeRefArray && removeRefArray.length > 0) {
     for (const item of removeRefArray) {
@@ -25,5 +25,6 @@ let due = 40;
   }
 
   removeHeight = removeHeight + extraRemoveHeight + due;
-  heightRef.value = document.querySelector('#adminLayoutContent').offsetHeight - removeHeight;
+  const area = document.querySelector<HTMLElement>('#adminLayoutContent');
+  if (area) heightRef.value = area.offsetHeight - removeHeight;
 }
