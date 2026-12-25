@@ -1,8 +1,23 @@
 <template>
-  <section class="sample-list">
+  <section class="sample-list" :class="{ embedded: item }">
     <div class="filters">
       <a-input v-if="view('number')" v-model:value="keyword" placeholder="搜索单据编号" allow-clear @press-enter="search" />
       <a-select v-if="view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
+      <SampleField
+        v-if="!item && reference && view(reference)"
+        :kind="kind"
+        :row="criteria"
+        :field="reference"
+        :label="names[reference]"
+        :placeholder="'搜索' + names[reference]"
+        class="reference"
+        @change="
+          (value, label) => {
+            change(criteria, reference, value, label);
+            search();
+          }
+        "
+      />
       <QuickFilter
         :module="resource"
         :value="extensionFilter"
@@ -27,6 +42,7 @@
           ><PlusOutlined />新建</a-button
         >
         <a-button :disabled="busy || !selected" @click="openSelected">详情</a-button>
+        <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
         <a-button
           v-for="op in operations"
           :key="op"
@@ -36,6 +52,7 @@
           >{{ actions[op] }}</a-button
         >
         <CompanyTools
+          v-if="!item"
           ref="company"
           inline-values
           :module="resource"
@@ -51,7 +68,7 @@
         :pagination="false"
         size="small"
         :loading="loading"
-        :scroll="{ x: 'max-content', y: 'max(210px, calc(100dvh - 350px))' }"
+        :scroll="{ x: 'max-content', y: item ? 'max(190px, calc(100dvh - 530px))' : 'max(210px, calc(100dvh - 350px))' }"
         :row-selection="{ type: 'checkbox', selectedRowKeys: checked.map((r) => r.id), onChange: select }"
         :custom-row="rowEvents"
       >
@@ -99,7 +116,7 @@
               :row="draft"
               :field="key"
               :label="names[key]"
-              :readonly="!write(key) || busy"
+              :readonly="!write(key) || busy || (!!item && key === 'styleId')"
               @change="(v, label) => change(draft, key, v, label)"
             />
           </a-form-item>
@@ -226,7 +243,11 @@
   } from '/@/api/business/sample/sample-api';
   import SampleField from './field.vue';
 
-  const { kind } = defineProps<{ kind: Kind }>();
+  import type { Item } from '/@/api/business/product/item/item-model';
+  const props = defineProps<{ kind: Kind; item?: Item }>();
+  const kind = props.kind;
+  const criteria = ref<Line>({});
+  const reference = kind === 'quote' || kind === 'order' ? 'styleId' : kind === 'wage' ? '' : 'sourceId';
   const resource = ('sample' + kind[0].toUpperCase() + kind.slice(1)) as Module;
   const [title, header, detail, mandatory, lineTitle] = configs[kind];
   const api = sampleApi(kind),
@@ -289,6 +310,7 @@
     busy = ref(false),
     tab = ref('lines'),
     open = ref(false);
+  defineExpose({ locked: computed(() => open.value || busy.value) });
   const company = ref<InstanceType<typeof CompanyTools>>();
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
@@ -300,6 +322,7 @@
   const canCreate = computed(
     () =>
       can('add') &&
+      !props.item?.disabledFlag &&
       view('status') &&
       canSaveSource.value &&
       ['lines', ...mandatory.split(' ')].every((key) => view(key) && user.canEditField(resource + 'Create', key))
@@ -425,7 +448,7 @@
     checked.value = [];
     rows.value = [];
     total.value = 0;
-    if (!can('query')) return;
+    if (!can('query') || (props.item && !view('styleId'))) return;
     loading.value = true;
     try {
       const { data } = await api.page({
@@ -433,6 +456,7 @@
         pageSize: size.value,
         keyword: view('number') ? keyword.value : undefined,
         status: view('status') ? status.value : undefined,
+        ...(props.item ? { styleId: props.item.id } : reference && view(reference) ? { [reference]: criteria.value[reference] } : {}),
         extensionFilter: extensionFilter.value,
       });
       if (token !== seq || !isCurrentSession(s)) return;
@@ -447,6 +471,7 @@
     void load();
   }
   function reset() {
+    criteria.value = {};
     keyword.value = '';
     status.value = undefined;
     extensionFilter.value = undefined;
@@ -467,6 +492,10 @@
     try {
       const record = r?.id ? (await api.detail(r.id)).data : undefined;
       if (token !== epoch || !isCurrentSession(s)) return;
+      if (record && props.item && record.styleId !== props.item.id) {
+        message.warning('单据关联的款号已变更，请刷新列表');
+        return;
+      }
       await extra.load(record?.id, record?.version);
       if (token !== epoch || !isCurrentSession(s)) return;
       session = s;
@@ -474,6 +503,10 @@
       draft.value = record
         ? JSON.parse(JSON.stringify(record))
         : { date: write('date') ? dayjs().format('YYYY-MM-DD') : undefined, lines: write('lines') ? [{}] : [] };
+      if (!record && props.item && write('styleId')) {
+        draft.value.styleId = props.item.id;
+        draft.value.styleName = [props.item.code, props.item.name].join(' · ');
+      }
       initial.value = JSON.stringify(draft.value);
       tab.value = view('lines') ? 'lines' : 'notes';
       open.value = true;
@@ -590,6 +623,12 @@
     background: var(--di-surface, var(--ant-color-bg-container));
     padding: 12px;
     min-width: 0;
+  }
+  .sample-list.embedded {
+    height: auto;
+  }
+  .filters .ant-select.reference {
+    width: min(265px, 100%);
   }
   .filters .ant-input-affix-wrapper {
     width: 220px;

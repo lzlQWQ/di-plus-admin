@@ -6,7 +6,7 @@
     allow-clear
     show-search
     :filter-option="false"
-    :placeholder="needsParent && !parent ? '请先选择来源' : '选择或搜索'"
+    :placeholder="needsParent && !parent ? '请先选择来源' : placeholder || '选择或搜索'"
     :disabled="needsParent && !parent"
     :loading="loading"
     :options="choices"
@@ -31,7 +31,7 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sampleApi, isOption, labelKey, numeric, type Line, type Kind } from '/@/api/business/sample/sample-api';
-  const props = defineProps<{ kind: Kind; field: string; row: Line; label: string; parent?: string; readonly?: boolean }>();
+  const props = defineProps<{ kind: Kind; field: string; row: Line; label: string; placeholder?: string; parent?: string; readonly?: boolean }>();
   const emit = defineEmits<{ change: [value?: string, label?: string] }>();
   const value = computed(() => (props.row[props.field] == null ? undefined : String(props.row[props.field])));
   const shown = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : String(props.row[labelKey(props.field)] ?? '—')));

@@ -105,6 +105,14 @@
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
             <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
+          <a-tab-pane v-for="link in linkedSheets" :key="link" :tab="link === 'quote' ? '报价单' : '样品订单'">
+            <SampleList ref="samplePanels" v-if="original && tab === link" :key="link + original.id" :kind="link" :item="original">
+              <template #quote="{ selected, busy: sheetBusy }">
+                <a-button v-for="field in priceTargets" :key="field" :disabled="locked || sheetBusy || selected?.status !== 'APPROVED' || selected?.amount == null"
+                  @click="selected && usePrice(selected,field)">带入{{fieldNames[field]}}</a-button>
+              </template>
+            </SampleList>
+          </a-tab-pane>
           <a-tab-pane v-if="original && user.hasPermission('product:route:query')" key="route" tab="款工艺路线">
             <ItemRoutePanel ref="routePanel" :item-id="original.id" embedded />
           </a-tab-pane>
@@ -142,7 +150,9 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import { computed, nextTick, ref, shallowRef } from 'vue';
-  import { message } from 'ant-design-vue';
+  import { message, Modal } from 'ant-design-vue';
+  import SampleList from '/@/components/business/sample/list.vue';
+  import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
@@ -190,7 +200,9 @@
   function pendingPhoto(start: boolean) {
     uploads.value += start ? 1 : -1;
   }
-  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked);
+  const samplePanels = ref<InstanceType<typeof SampleList>[]>([]);
+  const sampleOpen = computed(() => samplePanels.value.some(sheet => sheet.locked));
+  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value);
   const stale = ref(false);
   const labels = {
     ...fieldNames,
@@ -208,7 +220,38 @@
     parts: '套装组成',
   };
   const readonly = computed(() => !allowed() || (!design.writable.value && !Object.keys(labels).some((key) => writable(key))));
+  const linkedSheets = computed(() => {
+    if (!original.value || original.value.ownerSetId || !view('code') || !view('name') || !user.hasPermission('product:item:query')) return [];
+    return (['quote', 'order'] as const).filter(kind =>
+      user.hasPermission('sample:' + kind + ':query') && user.canViewField(kind === 'quote' ? 'sampleQuote' : 'sampleOrder', 'styleId'));
+  });
+  const priceTargets = computed(() => (['developmentPrice', 'bulkPrice'] as const)
+    .filter(key => !readonly.value && !stale.value && view(key) && edit(key) && design.shown(key)));
+  function usePrice(row: DocumentRow, key: 'developmentPrice' | 'bulkPrice') {
+    const current = original.value, session = captureSession();
+    if (!current || row.styleId !== current.id || !row.id || row.status !== 'APPROVED' || !priceTargets.value.includes(key)) return;
+    const id = row.id, amount = String(row.amount);
+    if (!/^\d{1,14}(\.\d{1,4})?$/.test(amount)) return message.warning('报价超出核价精度（14 位整数、4 位小数），请核对后手填');
+    const previous = draft.value[key];
+    Modal.confirm({
+      title: (previous == null || previous === '' ? '填写' : '替换') + fieldNames[key] + '？',
+      content: '已审核报价 ' + (row.number || '') + ' · ' + (previous || '未填写') + ' → ' + amount + ' 元。保存款号后生效，不修改货品规格价格。',
+      okText: '带入', cancelText: '取消',
+      onOk: async () => {
+        const { data } = await sampleApi('quote').detail(id);
+        if (!isCurrentSession(session) || !open.value || original.value !== current || locked.value || !priceTargets.value.includes(key)) return;
+        if (draft.value[key] !== previous || data.styleId !== current.id || data.status !== 'APPROVED' ||
+            data.version !== row.version || String(data.amount) !== amount) return message.warning('报价或款号已变化，请刷新后重新选择');
+        draft.value[key] = amount;
+        await changeTab('prices');
+      },
+    });
+  }
   async function changeTab(key: string | number) {
+    if (sampleOpen.value) {
+      message.info('请先保存或关闭已打开的关联单据');
+      return;
+    }
     const nextTab = String(key);
     if (uploads.value && [tab.value, nextTab].some((value) => value === 'variants' || value === 'images')) {
       message.info('请等待图片上传完成');
