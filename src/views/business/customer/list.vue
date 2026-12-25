@@ -71,7 +71,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="customer" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
     </a-form>
 
     <a-card size="small" :bordered="false">
@@ -287,6 +288,10 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -754,6 +759,7 @@
 
   function buildQueryParams(): CustomerArchiveQueryDTO {
     return {
+      ...dynamicParams(),
       pageNum: query.pageNum,
       pageSize: query.pageSize,
       code: query.code?.trim() || undefined,
@@ -822,6 +828,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
     auditFilter.value = 'all';
     query.code = undefined;

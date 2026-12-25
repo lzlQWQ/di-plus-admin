@@ -131,6 +131,7 @@ vi.mock('../../../../store/modules/system/app-config', () => ({
   useAppConfigStore: () => ({ startFullScreen: vi.fn(), exitFullScreen: vi.fn() }),
 }));
 
+vi.mock('/@/lib/axios', async () => (await import('/@/test-utils/empty-page-fields')).emptyPageFields());
 vi.mock('ant-design-vue', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('ant-design-vue');
   return {

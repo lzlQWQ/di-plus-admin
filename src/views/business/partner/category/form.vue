@@ -145,26 +145,29 @@
       </a-row>
     </a-form>
 
+    <InlineFields v-if="open" :disabled="readOnly || !!blocked || saving" />
+
     <template v-if="open && original.id">
       <a-descriptions v-if="detailItems.length" :column="1" bordered size="small">
         <a-descriptions-item v-for="item in detailItems" :key="item.key" :label="item.title">
           <span class="partner-category-detail-text">{{ item.text }}</span>
         </a-descriptions-item>
       </a-descriptions>
-      <a-empty v-else-if="readOnly" description="暂无可查看字段" />
+      <a-empty v-else-if="readOnly && !extra.visible.value.length && extra.ready.value" description="暂无可查看字段" />
     </template>
 
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="!!blocked" @click="save">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="!!blocked || !extra.ready.value" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
@@ -220,6 +223,7 @@
   let epoch = 0;
 
   const resourceCode = computed(() => getCategoryResourceCode(props.archiveType));
+  const extra = useInlineFields(resourceCode.value);
   const permissionPrefix = computed(() => getCategoryPermissionPrefix(props.archiveType));
   const title = computed(() => (props.archiveType === 'factory' ? '加工厂分类' : '供应商分类'));
 
@@ -271,7 +275,8 @@
   }
 
   const readOnly = computed(
-    () => forceReadOnly.value || externalReadOnly.value || !formFieldSpecs.value.some((spec) => canChangeField(spec.key))
+    () => forceReadOnly.value || externalReadOnly.value ||
+      (!(original.value.id && can('update') && extra.writable.value) && !formFieldSpecs.value.some((spec) => canChangeField(spec.key)))
   );
 
   const writable = (key: EditableFieldKey) => !readOnly.value && !blocked.value && canChangeField(key);
@@ -311,7 +316,7 @@
   }
 
   const trackedDraft = computed(() => (open.value && !readOnly.value ? collectChangedFields(draft.value, initial.value) : {}));
-  const dirty = computed(() => Object.keys(trackedDraft.value).length > 0);
+  const dirty = computed(() => extra.dirty.value || Object.keys(trackedDraft.value).length > 0);
 
   const readonlyMetaSpecs: Array<{ key: CategoryFieldKey; title: string }> = [
     { key: 'sourceTenantId', title: '来源企业标识' },
@@ -423,6 +428,7 @@
       draft.value = { ...nextDraft };
     }
     open.value = true;
+    await extra.load(row?.id, row?.version);
   }
 
   async function save(): Promise<void> {
@@ -434,7 +440,8 @@
     // 校验前即进入提交锁定状态，消除异步校验窗口期的重复点击风险
     saving.value = true;
     try {
-      await formRef.value?.validateFields();
+      if (!extra.validate()) return;
+      if (!targetId || !extra.dirty.value || Object.keys(trackedDraft.value).length) await formRef.value?.validateFields();
       if (requestEpoch !== epoch || !isCurrentSession(session) || readOnly.value) return;
       if (!can('query') || !can(targetId ? 'update' : 'create') || (!targetId && missingCreateFields().length > 0)) {
         return;
@@ -446,7 +453,7 @@
         if (targetVersion === undefined) {
           throw new Error('分类缺少版本号，请刷新后再操作');
         }
-        if (!Object.keys(delta).length) {
+        if (!Object.keys(delta).length && !extra.dirty.value) {
           message.info('没有需要保存的修改');
           return;
         }
@@ -455,10 +462,11 @@
           version: targetVersion,
           ...delta,
         };
-        await categoryApi.update(props.archiveType, payload);
+        if (Object.keys(delta).length) await categoryApi.update(props.archiveType, extra.attach(payload));
+        else await extra.saveOnly();
       } else {
         const payload: PartnerCategoryAddDTO = { ...delta };
-        const res = await categoryApi.create(props.archiveType, hasNewFields(resourceCode.value) ? await withNewFields(resourceCode.value, payload) : payload);
+        const res = await categoryApi.create(props.archiveType, extra.attach(payload));
         savedId = res?.data;
       }
 

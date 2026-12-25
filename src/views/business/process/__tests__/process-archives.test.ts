@@ -158,6 +158,16 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ resolve: (to: { path: string }) => ({ href: to.path }) }),
 }));
 
+const categoryFields = vi.hoisted(() => vi.fn());
+vi.mock('/@/lib/axios', async () => {
+  const api = await (await import('/@/test-utils/empty-page-fields')).emptyPageFields();
+  return {
+    ...api,
+    getRequest: (path: string, params?: unknown) =>
+      path === '/admin/pageFields/processCategory/page' ? categoryFields(params) : api.getRequest(path, params),
+  };
+});
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: { render() { return h('quick-filter'); } } }));
 vi.mock('ant-design-vue', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('ant-design-vue');
   return {
@@ -641,6 +651,37 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
 
   afterEach(() => {
     unbindTabSession();
+  });
+
+  it('分类动态筛选保留命中父链，禁用同级排序，清空恢复整树', async () => {
+    const tree = [{ id: '1', name: '前片', children: [{ id: '2', name: '合肩' }, { id: '3', name: '上袖' }] }];
+    categoryApiMock.queryTree.mockResolvedValue({ data: tree });
+    categoryFields.mockResolvedValue({ data: { rows: [{ id: '3' }] } });
+    const root = node('root');
+    const onTreeChange = vi.fn();
+    const app = createTestApp({ render: () => h(ProcessCategoryTree, { selectedId: '3', onTreeChange }) });
+    app.mount(root);
+    try {
+      await settle();
+      const apply = (value?: string) => findNode(root, (n) => n.type === 'quick-filter')!.props.onApply(value);
+      const branches = () => findNode(root, (n) => n.type === 'a-tree')!.props['tree-data'];
+      const up = () => findNode(root, (n) => n.type === 'a-button' && content(n).trim() === '上移')!.props.disabled;
+      expect(up()).toBe(false);
+      const filter = JSON.stringify({ stage: ['前道'] });
+      apply(filter);
+      await settle();
+      expect(categoryFields).toHaveBeenCalledWith(expect.objectContaining({ ids: '1,2,3', extensionFilter: filter }));
+      expect(branches()[0].key).toBe('1');
+      expect(branches()[0].children).toEqual([expect.objectContaining({ key: '3' })]);
+      expect(up()).toBe(true);
+      expect(onTreeChange).toHaveBeenLastCalledWith(tree);
+      apply();
+      await settle();
+      expect(branches()[0].children).toHaveLength(2);
+      expect(up()).toBe(false);
+    } finally {
+      app.unmount();
+    }
   });
 
   it('工序组档案：四态权限裁剪列防恢复、新建缺 name 改权阻断、自动编码锁定与差异提交/主动清空', async () => {

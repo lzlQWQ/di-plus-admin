@@ -1126,6 +1126,7 @@
               </a-col>
             </a-row>
           </div>
+          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <!-- 只读状态、来源与审计信息板块（编辑已有客户时随正文滚动） -->
@@ -1236,7 +1237,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail || uploading"
+            :disabled="!!blocked || loadFailed || loadingDetail || uploading || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -1258,7 +1259,8 @@
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
@@ -1570,6 +1572,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('customer');
   const logPanelOpen = ref(false);
 
   const imagePending1 = ref(false);
@@ -1843,7 +1846,7 @@
 
   const canSubmit = computed(() => {
     if (formReadonly.value || loadFailed.value) return false;
-    return [...SCALAR_EDITABLE_FIELDS, ...ARRAY_EDITABLE_FIELDS].some((field) => isWritableField(field));
+    return extra.writable.value || [...SCALAR_EDITABLE_FIELDS, ...ARRAY_EDITABLE_FIELDS].some((field) => isWritableField(field));
   });
 
   const panelTitle = computed(() => {
@@ -2141,7 +2144,8 @@
     return { payload: payload as unknown as CustomerArchiveUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
       for (const field of SCALAR_EDITABLE_FIELDS) {
@@ -2296,6 +2300,7 @@
     imageFileList2.value = [];
     draft.value = buildCreateDefaults();
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -2318,6 +2323,8 @@
       const res = await customerApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       hydrateFromDetail(res.data);
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -2338,17 +2345,19 @@
     const seq = openSeq;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
 
-      if (draft.value.imageFileId1 && draft.value.imageFileId2 && draft.value.imageFileId1 === draft.value.imageFileId2) {
+      if (!onlyExtra && draft.value.imageFileId1 && draft.value.imageFileId2 && draft.value.imageFileId1 === draft.value.imageFileId2) {
         message.warning('图片 1 与图片 2 不能绑定同一文件');
         return false;
       }
 
       if (!original.value) {
         const payload = buildCreatePayload();
-        await customerApi.create(hasNewFields('customer') ? await withNewFields('customer', payload) : payload);
+        await customerApi.create(extra.attach(payload));
         if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
         message.success('客户档案已创建');
         emit('reloadList');
@@ -2357,11 +2366,12 @@
       }
 
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await customerApi.update(payload);
+      if (hasChange) await customerApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
       message.success('客户档案已保存');
       emit('reloadList');

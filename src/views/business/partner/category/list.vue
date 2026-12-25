@@ -24,7 +24,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter :module="resourceCode" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
     </a-form>
 
     <a-card size="small" :bordered="false">
@@ -161,6 +162,10 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  import {filterTree} from '/@/components/business/design/tree-filter';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -398,7 +403,7 @@
   const canMoveSingle = computed(() => Boolean(list.single && !isExternalCategory(list.single)));
 
   function canOrderDirection(direction: 'up' | 'down'): boolean {
-    if (!list.single || isExternalCategory(list.single) || applied.keyword || query.keyword || headerActive.value) {
+    if (!list.single || isExternalCategory(list.single) || extensionFilter.value || applied.keyword || query.keyword || headerActive.value) {
       return false;
     }
     const adjacent = findAdjacentSibling(list.single, direction);
@@ -423,11 +428,12 @@
         categoryApi.queryConfiguration(archiveType.value),
         categoryApi.queryTree(archiveType.value),
       ]);
+      const matching=await filterTree(resourceCode.value,treeRes.data ?? [],extensionFilter.value);
       if (seq !== loadSequence || !isSessionAlive()) return;
       if (configRes?.data) {
         configuration.value = configRes.data;
       }
-      rows.value = Array.isArray(treeRes?.data) ? treeRes.data : [];
+      rows.value = matching;
     } catch (error) {
       if (seq === loadSequence && isSessionAlive() && !isStaleSessionError(error)) {
         failed.value = true;
@@ -454,16 +460,19 @@
       query.headerSort = applied.headerSort ? { ...applied.headerSort } : undefined;
       return;
     }
+    await loadAll();
     applied.keyword = query.keyword;
     applied.headerFilters = [...(query.headerFilters ?? [])];
     applied.headerSort = query.headerSort ? { ...query.headerSort } : undefined;
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
     query.keyword = undefined;
     query.headerFilters = [];
     query.headerSort = undefined;
+    await loadAll();
     applied.keyword = undefined;
     applied.headerFilters = [];
     applied.headerSort = undefined;
