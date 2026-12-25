@@ -146,6 +146,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -415,7 +416,7 @@
       }
       await formRef.value?.validate();
       if (!original.value) {
-        await productSuitPartApi.create(buildCreatePayload());
+        await productSuitPartApi.create(hasNewFields('productSuitPart') ? await withNewFields('productSuitPart', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('套装部位档案已创建');
         emit('reloadList');

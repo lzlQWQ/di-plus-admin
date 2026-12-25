@@ -39,7 +39,9 @@
         </a-form>
 
         <div class="table-btn-block">
-          <div class="table-operate-block"></div>
+          <div class="table-operate-block">
+          <CompanyTools ref="companyTools" module="productItemRoute" :columns="itemColumns" :rows="itemRows" />
+        </div>
           <div class="table-setting-block">
             <TableOperator
               v-if="userStore.permissionsReady"
@@ -57,7 +59,7 @@
 
         <RecordTable
           v-else
-          :columns="itemColumns"
+          :columns="companyTools?.arranged ?? itemColumns"
           :data-source="itemRows"
           :pagination="false"
           :loading="itemLoading"
@@ -110,6 +112,10 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import type { Id } from '/@/types/id';

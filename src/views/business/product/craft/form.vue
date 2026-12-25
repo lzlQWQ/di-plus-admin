@@ -202,6 +202,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -721,7 +722,7 @@
       }
       await formRef.value?.validate();
       if (!original.value) {
-        await productCraftApi.create(buildCreatePayload());
+        await productCraftApi.create(hasNewFields('productCraft') ? await withNewFields('productCraft', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工艺说明已创建');
         emit('reloadList');

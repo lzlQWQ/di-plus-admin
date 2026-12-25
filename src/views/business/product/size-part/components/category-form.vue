@@ -244,6 +244,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { Modal, message } from 'ant-design-vue';
@@ -712,7 +713,7 @@
     try {
       await formRef.value?.validate();
       if (!original.value) {
-        await productSizePartCategoryApi.create(buildCreatePayload());
+        await productSizePartCategoryApi.create(hasNewFields('productSizePartCategory') ? await withNewFields('productSizePartCategory', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('尺寸部位分类已创建');
         emit('reloadTree');

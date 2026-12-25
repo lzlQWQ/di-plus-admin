@@ -311,6 +311,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, addRowFields } from '/@/components/business/design/creation';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import Decimal from 'decimal.js';
   import { Modal, message } from 'ant-design-vue';
@@ -1256,6 +1257,7 @@
         message.info('当前没有未保存的修改');
         return true;
       }
+      if (hasNewFields('productSizePart')) await addRowFields('productSizePart',payload.rows);
       await productSizePartApi.saveBatch(payload);
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('尺寸部位已整分类原子保存');

@@ -497,6 +497,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import {
@@ -1135,7 +1136,7 @@
     const session = captureSession();
     saving.value = true;
     try {
-      await itemRouteApi.save(payload);
+      await itemRouteApi.save(!detail.value?.header?.version && hasNewFields('productItemRoute') ? await withNewFields('productItemRoute', payload) : payload);
       if (!isCurrentSession(session)) return false;
       message.success('款工艺路线已保存');
       await reload();
