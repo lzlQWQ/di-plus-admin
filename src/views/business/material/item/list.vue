@@ -79,7 +79,7 @@
             @click="download"
             >导出</a-button
           >
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="openFromButton">详情</a-button>
           <a-button v-if="canSync" :disabled="locked || !list.current" @click="list.current && promptTargets(list.current.id, true)"
             >同步款号</a-button
           >
@@ -109,7 +109,7 @@
             删除
           </a-button>
 
-          <CompanyTools @changed="requestRefresh" ref="companyTools" :module="resource" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" @changed="requestRefresh" ref="companyTools" :module="resource" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -343,6 +343,11 @@
     } finally {
       exporting.value = false;
     }
+  }
+  async function openFromButton(){
+    const row=list.current;
+    if(!row||locked.value||!(await leave()))return;
+    await form.value?.showModal(row,{},false,true);
   }
   async function copyItem() {
     const current = list.current;

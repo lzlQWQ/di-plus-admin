@@ -366,6 +366,7 @@
         if (replace || !executionStandard) target.executionStandard = data.standard ?? undefined;
         if (includeSafe && data.safe && (replace || !safetyCategory) && !locked('safetyCategory')) target.safetyCategory = data.safe;
         standardId.value = undefined;
+        if(target.executionStandard!==executionStandard||target.safetyCategory!==safetyCategory)design.queue('详情·带入');
         message.success('已带入所选标准资料');
       };
       const replace = (executionStandard && executionStandard !== data.standard) || (includeSafe && data.safe && safetyCategory && safetyCategory !== data.safe);
@@ -408,7 +409,7 @@
       if (text == null || text === '') return message.info(category ? '该分类未设置执行标准' : '该风格未设置参考工时');
       if (category && text.length > 200) return message.warning('款号执行标准最多支持 200 个字符');
       const apply = () => {
-        if (active()) target[field] = text;
+        if(active()&&previous!==text){target[field]=text;design.queue(category?'详情·带入当前分类标准':'详情·带入工时')}
       };
       if (!category && previous != null && displayDecimal(previous) === displayDecimal(text)) return;
       if (!previous || previous === text) return apply();

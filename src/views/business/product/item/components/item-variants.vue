@@ -20,6 +20,7 @@
       <a-button data-design-button="译名与配色" v-if="draft.colors.length" :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">
         {{ expanded && expanded === colorList.single ? '收起' : '译名与配色' }}
       </a-button>
+      <a-button data-design-button="发送所选款色" data-design-key="明细·colors" v-if="design.callable('明细·colors') || design.designing.value && design.schema.value?.appearance.flows?.['明细·colors']" :disabled="!colorList.targets.length || design.designing.value" :loading="design.busy.value" @click="sendRows('colors',colorList.targets)">发送所选款色</a-button>
       <a-button data-design-button="查看款色" v-if="draft.colors.length" :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
       <a-button v-if="colorTable?.hasQuery" @click="colorTable.reset()">重置筛选</a-button>
     </div>
@@ -112,6 +113,7 @@
           >移除所选</a-button
         >
       </template>
+      <a-button data-design-button="发送所选款码" data-design-key="明细·sizes" v-if="design.callable('明细·sizes') || design.designing.value && design.schema.value?.appearance.flows?.['明细·sizes']" :disabled="!sizeList.targets.length || design.designing.value" :loading="design.busy.value" @click="sendRows('sizes',sizeList.targets)">发送所选款码</a-button>
       <a-button data-design-button="查看款码" v-if="draft.sizes.length" :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
       <a-button v-if="sizeTable?.hasQuery" @click="sizeTable.reset()">重置筛选</a-button>
     </div>
@@ -232,7 +234,13 @@
   type TableControls = { readonly hasQuery: boolean; reset: () => void };
   const sizeTable = ref<TableControls>();
   const colorTable = ref<TableControls>();
-  const props = defineProps<{ readonly: boolean; original?: Item; compact?: boolean }>();
+  import {useDesign} from '/@/components/business/design/page-design';
+  const design=useDesign();
+  function sendRows(section:string,rows:readonly {id?:string}[]){
+    if(props.blocked||!props.original?.id||!rows.length||rows.some(row=>!row.id))return message.info('请先保存并选择明细');
+    void design.runHook('明细·'+section,[props.original.id],{section,ids:rows.map(row=>row.id!)});
+  }
+  const props = defineProps<{ readonly: boolean; original?: Item; blocked?:boolean; compact?: boolean }>();
   const draft = defineModel<Draft>({ required: true });
   const keys = new WeakMap<object, string>();
   let serial = 0;
@@ -394,6 +402,7 @@
           imageFile: c.imageFile ?? undefined,
         });
       }
+      design.queue('详情·带入颜色');
       colorIds.value = [];
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
@@ -425,6 +434,7 @@
           cupModel: s.cupModel ?? undefined,
           sortOrder: s.sortOrder ?? target.sizes.length + 1,
         });
+      design.queue('详情·带入组内尺码');
     } catch (error) {
       if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {

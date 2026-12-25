@@ -37,7 +37,7 @@
               <ItemFields section="base" v-model="draft" :readonly="readonly || locked || stale">
                 <template #adjacent>
                   <Teleport :disabled="tab !== 'variants' || !variantHost" :to="variantHost || 'body'">
-                    <ItemVariants :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+                    <ItemVariants :blocked="dirty || stale || locked" :compact="tab !== 'variants'" @expand="toggleVariants" v-model="draft" :original="original" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
                   </Teleport>
                   <a-card v-if="view('images') || original" class="item-overview-card" size="small" title="款号概览">
                     <ItemOverview :photo-host="tab === 'images' ? photoHost : undefined" v-model="draft" :readonly="readonly || busy || stale" :existing="!!original" @pending="pendingPhoto" />
@@ -124,7 +124,7 @@
           @click="save"
           >保存</a-button
         >
-        <DesignTools v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked" />
+        <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked" />
       </a-space>
     </template>
   </RecordPanel>
@@ -301,7 +301,7 @@
     draft.value = draftOf();
     original.value = undefined;
   }
-  async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>, copying = false) {
+  async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>, copying = false,notifyOpen=false) {
     if (locked.value || (row && !user.hasPermission('product:item:query'))) return;
     if (!row || copying) {
       if (!user.hasPermission('product:item:add')) return;
@@ -328,6 +328,7 @@
       baseline.value = draftValue(draft.value);
       ready.value = true;
       await nextTick();
+      if(notifyOpen&&item?.id&&request===seq&&design.callable('详情','click'))void design.runHook('详情',[item.id]);
       if (request === seq) panel.value?.resetChanges();
     } catch (error) {
       if (request === seq && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
@@ -399,8 +400,9 @@
         message.info('没有需要保存的变更');
         return;
       }
-      if (original.value) await itemApi.update(input);
-      else await itemApi.create(input);
+      const config=design.actionConfig();
+      if (original.value) await itemApi.update(input,...(config?[config] as const:[]));
+      else await itemApi.create(input,...(config?[config] as const:[]));
       if (!isCurrentSession(session)) return;
       emit('reloadList');
       if (original.value && routePanel.value?.hasUnsavedChanges()) {

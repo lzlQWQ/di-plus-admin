@@ -330,7 +330,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     open: boolean;
     saving: boolean;
     requestClose: () => Promise<boolean>;
-    showModal: (row?: CatalogRow, seed?: Values) => Promise<void>;
+    showModal: (row?: CatalogRow, seed?: Values, detail?:boolean, notifyOpen?:boolean) => Promise<void>;
   }>();
   const manage = ref(false);
   const locked = computed(() => !current() || loading.value || busy.value || asking.value || !!form.value?.saving || manage.value);
@@ -677,7 +677,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     },
     { flush: 'sync' }
   );
-  async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false) {
+  async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false,notifyOpen=false) {
     if (saving.value || !isCurrentSession(session) || !can('query') || (!row && (detail || !can('add')))) return;
     if (row && target === row.id && open.value) return;
     if (!row && missing().length) {
@@ -704,6 +704,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         if (extra && !(resource==='basicCountry' && String(data.id)==='1')) await extra.load(data.id, data.version);
         if (request !== epoch || !isCurrentSession(session)) return;
         original.value = data;
+        if(notifyOpen && design?.callable('详情','click'))void design.runHook('详情',[data.id]);
         design?.reset(data,false);
         draft.value = resource==='materialItem' || resource==='materialAccessory' ? JSON.parse(JSON.stringify(data)) : { ...data };
         initial.value = data;
@@ -780,6 +781,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           }
         }
       }
+      const config=design?.actionConfig();
+      const extraArgs=config?[config] as const:[] as const;
       let savedId = id;
       if (id && version !== undefined) {
         if (!Object.keys(body).length) {
@@ -787,8 +790,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           return;
         }
         if (extra && onlyExtensions.value) await extra.saveOnly();
-        else await api.update({ id, version, ...body });
-      } else if (!id) savedId = (await api.create(body))?.data;
+        else await api.update({ id, version, ...body },...extraArgs);
+      } else if (!id) savedId = (await api.create(body,...extraArgs))?.data;
       else throw new Error('编辑数据没有版本号，请刷新后再操作');
       if (request !== epoch || !isCurrentSession(session)) return;
       message.success('保存成功');

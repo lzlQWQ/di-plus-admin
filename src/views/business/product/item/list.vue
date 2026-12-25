@@ -90,14 +90,14 @@
           <a-button v-if="user.hasPermission('product:item:export')" :disabled="locked || failed" @click="download">导出</a-button>
           <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="locked || !list.single" @click="logs">变更记录</a-button>
           <ArchiveImport v-if="user.hasPermission('product:item:import')" target="productItem" :disabled="locked" @success="load" />
-          <a-button v-if="can('query')" :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button v-if="can('query')" :disabled="locked || !list.single" @click="openFromButton">详情</a-button>
           <template v-if="canStatus() && view('disabledFlag')">
             <a-button :disabled="!canChange(false)" @click="change(false)">启用</a-button>
             <a-button :disabled="!canChange(true)" @click="change(true)">停用</a-button>
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !list.targets.length" @click="change('delete')">删除</a-button>
 
-          <CompanyTools @changed="load" ref="companyTools" module="productItem" :columns="columns" :rows="rows" />
+          <CompanyTools :targets="list.targets" @changed="load" ref="companyTools" module="productItem" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -214,6 +214,11 @@
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
+  async function openFromButton(){
+    const row=list.single;
+    if(!row||locked.value||!can('query')||!(await leave()))return;
+    await form.value?.showModal(row,false,true);
+  }
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { UpOutlined, DownOutlined } from '@ant-design/icons-vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';

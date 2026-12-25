@@ -493,7 +493,7 @@
           @click="save"
           >保存</a-button
         >
-        <DesignTools :anchors="anchors" :id="original.id" :disabled="dirty || busy || loading || !!blocked" />
+        <DesignTools :snapshot="() => JSON.stringify(draft)" :anchors="anchors" :id="original.id" :disabled="dirty || busy || loading || !!blocked" />
       </a-space>
     </template>
   </RecordPanel>

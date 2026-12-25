@@ -231,7 +231,7 @@ vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: { re
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => ({
   ...await importOriginal<typeof import('/@/components/business/design/page-design')>(),
   useDesign: () => ({
-    fields: ref([]), writable: ref(false), patch: ref({}), reset: vi.fn(),
+    fields: ref([]), writable: ref(false), patch: ref({}), reset: vi.fn(), actionConfig:vi.fn(),
     schema: ref(), initial: ref({}), values: ref({}), creating: ref(false),
   }),
 }));

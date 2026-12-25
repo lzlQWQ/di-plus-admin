@@ -1,3 +1,4 @@
+import type {SessionRequestConfig} from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
@@ -17,9 +18,9 @@ export const materialItemApi = {
   queryPage: (params: PageParamModel & MaterialItemQueryDTO) =>
     getRequest('/admin/material/item/page', params) as unknown as Promise<ResponseModel<PageResultModel<MaterialItemVO>>>,
   queryDetail: (id: Id) => getRequest(`/admin/material/item/${id}`) as unknown as Promise<ResponseModel<MaterialItemVO>>,
-  create: (data: MaterialItemInput) => postRequest('/admin/material/item', data) as unknown as Promise<ResponseModel<Id>>,
-  update: (data: MaterialItemInput & Pick<MaterialItemVO, 'id' | 'version'>) =>
-    putRequest('/admin/material/item', data) as unknown as Promise<ResponseModel<void>>,
+  create: (data: MaterialItemInput, config?:SessionRequestConfig) => postRequest('/admin/material/item', data,config) as unknown as Promise<ResponseModel<Id>>,
+  update: (data: MaterialItemInput & Pick<MaterialItemVO, 'id' | 'version'>, config?:SessionRequestConfig) =>
+    putRequest('/admin/material/item', data,config) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<MaterialItemVO, 'id' | 'version'>) => deleteRequest('/admin/material/item', data) as unknown as Promise<ResponseModel<void>>,
   updateDisabled: (data: { id: Id; version: number; disabledFlag: boolean }) =>
     putRequest('/admin/material/item/disabled', data) as unknown as Promise<ResponseModel<void>>,
@@ -37,9 +38,9 @@ export const materialAccessoryApi = {
   queryPage: (params: PageParamModel & MaterialItemQueryDTO) =>
     getRequest('/admin/material/accessory/page', params) as unknown as Promise<ResponseModel<PageResultModel<MaterialItemVO>>>,
   queryDetail: (id: Id) => getRequest(`/admin/material/accessory/${id}`) as unknown as Promise<ResponseModel<MaterialItemVO>>,
-  create: (data: MaterialItemInput) => postRequest('/admin/material/accessory', data) as unknown as Promise<ResponseModel<Id>>,
-  update: (data: MaterialItemInput & Pick<MaterialItemVO, 'id' | 'version'>) =>
-    putRequest('/admin/material/accessory', data) as unknown as Promise<ResponseModel<void>>,
+  create: (data: MaterialItemInput, config?:SessionRequestConfig) => postRequest('/admin/material/accessory', data,config) as unknown as Promise<ResponseModel<Id>>,
+  update: (data: MaterialItemInput & Pick<MaterialItemVO, 'id' | 'version'>, config?:SessionRequestConfig) =>
+    putRequest('/admin/material/accessory', data,config) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<MaterialItemVO, 'id' | 'version'>) =>
     deleteRequest('/admin/material/accessory', data) as unknown as Promise<ResponseModel<void>>,
   updateDisabled: (data: { id: Id; version: number; disabledFlag: boolean }) =>

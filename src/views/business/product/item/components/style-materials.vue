@@ -188,6 +188,8 @@
   import { usageTotals, gross, type StyleMaterial } from '/@/api/business/product/item/item-model';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import {useDesign} from '/@/components/business/design/page-design';
+  const design=useDesign();
   const props = defineProps<{ readonly: boolean; colors: { code: string; name: string }[]; sizes: { code: string; name: string }[] }>();
   const model = defineModel<StyleMaterial[]>({ required: true });
   const user = useUserStore();
@@ -342,6 +344,7 @@
         },
       ];
       kind.value = '全部';
+      design.queue(accessory.value?'详情·引用辅料':'详情·引用面料');
       selectRow(newIndex);
       close();
     } catch (e) {
