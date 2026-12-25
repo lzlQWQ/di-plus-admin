@@ -4,7 +4,7 @@
       <slot name="basic" />
     </div>
     <div v-if="hasVariants" class="material-stack">
-      <a-card v-if="view('purchaseUnitId') || view('processUnitId')" class="unit-card" size="small" title="计量单位">
+      <a-card v-if="showSection('purchaseUnitId') || showSection('processUnitId')" class="unit-card" size="small" title="计量单位">
         <slot name="units" />
       </a-card>
       <slot name="process" />
@@ -385,6 +385,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const emit = defineEmits<{ switch: [tab: string] }>();
   const props = defineProps<{
+    showSection: (key: string) => boolean;
     tab: string;
     id?: string;
     version?: number;
@@ -395,9 +396,9 @@
     purchase?: string | null;
     process?: string | null;
   }>();
-  const hasBasic = computed(() => ['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors'].some(visible));
+  const hasBasic = computed(() => ['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors'].some(props.showSection));
   const hasVariants = computed(
-    () => ['purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate'].some(visible) || (hasBasic.value && visible('specifications'))
+    () => ['purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate'].some(props.showSection) || (hasBasic.value && visible('specifications'))
   );
   const specs = defineModel<MaterialSpec[]>('specs', { default: () => [] });
   const specCard = ref<{ $el: HTMLElement }>();

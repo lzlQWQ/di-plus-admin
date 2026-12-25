@@ -12,14 +12,14 @@
     />
     <a-form class="query-form" :disabled="locked" :model="query" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item label="关键字" class="query-form-item">
-          <a-input v-model:value.trim="query.keyword" allow-clear style="width: 200px" placeholder="编码 / 名称 / 成分 / 供应商" />
+        <a-form-item label="关键词" class="query-form-item">
+          <a-input v-model:value.trim="query.keyword" allow-clear style="width: clamp(152px, 16cqi, 200px)" placeholder="编码 / 名称 / 成分 / 供应商" />
         </a-form-item>
         <a-form-item v-if="!wide && view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
           <CategoryTreeSelect :archive="resource" v-model:value="query.categoryId" material width="200px" @change="search" />
         </a-form-item>
         <a-form-item v-if="view('locationNames')" label="货位" class="query-form-item">
-          <a-input v-model:value.trim="query.locationName" allow-clear style="width: 180px" placeholder="库位名称" />
+          <a-input v-model:value.trim="query.locationName" allow-clear style="width: clamp(120px, 13cqi, 180px)" placeholder="货位名称" />
         </a-form-item>
         <a-form-item v-if="view('imageIds')" label="图片" class="query-form-item">
           <BooleanSelect v-model:value="query.hasImage" true-label="有图" false-label="无图" placeholder="全部" @change="search" />
@@ -28,7 +28,7 @@
           <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" @change="search" />
         </a-form-item>
         <a-form-item class="query-form-item">
-          <a-space>
+          <div class="archive-query-actions">
             <a-button type="primary" html-type="submit">
               <template #icon><SearchOutlined /></template>
               查询
@@ -37,9 +37,15 @@
               <template #icon><ReloadOutlined /></template>
               重置
             </a-button>
-          </a-space>
+            <a-button v-if="design.searchable.value.length" type="link" style="padding-inline: 4px"
+              :aria-expanded="extraOpen" @click="extraOpen = !extraOpen">
+              扩展筛选{{ design.activeCount.value ? ' (' + design.activeCount.value + ')' : '' }}
+              <UpOutlined v-if="extraOpen" /><DownOutlined v-else />
+            </a-button>
+          </div>
         </a-form-item>
       </a-row>
+      <FieldFilters v-show="extraOpen" @change="query.extensionFilter = $event" />
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -131,7 +137,8 @@
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, text, record }">
-          <template v-if="column.dataIndex === 'disabledFlag'">
+            <span v-if="column.dataIndex?.startsWith('ext_')">{{ design.display(column.dataIndex,record) }}</span>
+            <template v-else-if="column.dataIndex === 'disabledFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag>
             <span v-else>—</span>
           </template>
@@ -221,6 +228,9 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { UpOutlined, DownOutlined } from '@ant-design/icons-vue';
+  import FieldFilters from '/@/components/business/design/field-filters.vue';
+  import { provideDesign } from '/@/components/business/design/page-design';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
@@ -250,6 +260,8 @@
   import { provide } from 'vue';
   const props = defineProps<{ accessory?: boolean }>();
   const resource = props.accessory ? 'materialAccessory' : 'materialItem';
+  const extraOpen = ref(false);
+  const design = provideDesign(resource);
   const materialItemApi = props.accessory ? materialAccessoryApi : fabricApi;
   provide('accessoryArchive', !!props.accessory);
   const tableId = props.accessory ? TABLE_ID_CONST.BUSINESS.MATERIAL_ACCESSORY : TABLE_ID_CONST.BUSINESS.MATERIAL_ITEM;
@@ -279,7 +291,7 @@
     pageChange,
     edit,
     view,
-  } = useCatalogTable(resource, baseColumns);
+  } = useCatalogTable(resource, baseColumns, false, design);
   const { names, reload } = useCatalogNames('materialCategory', () => view('categoryId'), requestRefresh);
   onMounted(reload);
   const canMove = computed(
