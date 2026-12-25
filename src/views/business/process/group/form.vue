@@ -220,6 +220,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -578,7 +579,7 @@
       await formRef.value?.validate();
       if (!original.value) {
         const payload = buildCreatePayload();
-        await processGroupApi.create(payload);
+        await processGroupApi.create(hasNewFields('processGroup') ? await withNewFields('processGroup', payload) : payload);
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工序组档案已创建');
         emit('reloadList');

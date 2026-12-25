@@ -465,6 +465,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import Decimal from 'decimal.js';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
@@ -1192,7 +1193,7 @@
       await formRef.value?.validate();
       if (!validateMutexFlags()) return false;
       if (!original.value) {
-        await processOperationApi.create(buildCreatePayload());
+        await processOperationApi.create(hasNewFields('processOperation') ? await withNewFields('processOperation', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工序档案已创建');
         emit('reloadList');

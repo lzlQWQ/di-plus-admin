@@ -142,7 +142,9 @@
               <a-button v-if="canExport" :loading="exportingScope === 'ALL'" :disabled="locked" @click="handleExportExcel('ALL')">
                 全部导出
               </a-button>
-            </div>
+
+          <CompanyTools ref="companyTools" module="processOperation" :columns="columns" :rows="rows" />
+        </div>
 
             <div class="table-setting-block">
               <TableOperator
@@ -159,7 +161,7 @@
           <a-alert v-if="failed" type="error" show-icon message="工序档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="columns"
+            :columns="companyTools?.arranged ?? columns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -267,6 +269,10 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import {

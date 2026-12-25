@@ -214,6 +214,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -664,7 +665,7 @@
     try {
       await formRef.value?.validate();
       if (!original.value) {
-        await processCategoryApi.create(buildCreatePayload());
+        await processCategoryApi.create(hasNewFields('processCategory') ? await withNewFields('processCategory', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工序分类已创建');
         emit('reloadTree');

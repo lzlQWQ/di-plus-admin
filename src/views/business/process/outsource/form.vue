@@ -261,6 +261,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import Decimal from 'decimal.js';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
@@ -824,7 +825,7 @@
     try {
       await formRef.value?.validate();
       if (!original.value) {
-        await processOutsourceApi.create(buildCreatePayload());
+        await processOutsourceApi.create(hasNewFields('processOutsource') ? await withNewFields('processOutsource', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('外发工序已创建');
         emit('reloadList');
