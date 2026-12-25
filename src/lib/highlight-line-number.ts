@@ -1,3 +1,4 @@
+interface LineOptions { singleLine?: boolean; startFrom?: number }
 // jshint multistr:true
 
 const TABLE_NAME = 'hljs-ln',
@@ -19,7 +20,7 @@ function addStyles() {
   ]);
   document.getElementsByTagName('head')[0].appendChild(css);
 }
-function initLineNumbersOnLoad(options) {
+function initLineNumbersOnLoad(options: LineOptions = {}) {
   if (document.readyState === 'interactive' || document.readyState === 'complete') {
     documentReady(options);
   } else {
@@ -28,7 +29,7 @@ function initLineNumbersOnLoad(options) {
     });
   }
 }
-function documentReady(options) {
+function documentReady(options: LineOptions) {
   try {
     const blocks = document.querySelectorAll('code.hljs,code.nohighlight');
 
@@ -44,26 +45,26 @@ function documentReady(options) {
     window.console.error('LineNumbers error: ', e);
   }
 }
-function isPluginDisabledForBlock(element) {
+function isPluginDisabledForBlock(element: Element) {
   return element.classList.contains('nohljsln');
 }
-function lineNumbersBlock(element, options) {
+function lineNumbersBlock(element: Element, options: LineOptions = {}) {
   if (typeof element !== 'object') return;
   element.innerHTML = lineNumbersInternal(element, options);
 }
-function lineNumbersInternal(element, options) {
+function lineNumbersInternal(element: Element, options: LineOptions) {
   const internalOptions = mapOptions(element, options);
 
   duplicateMultilineNodes(element);
 
   return addLineNumbersBlockFor(element.innerHTML, internalOptions);
 }
-function addLineNumbersBlockFor(inputHtml, options) {
+function addLineNumbersBlockFor(inputHtml: string, options: Required<LineOptions>) {
   const lines = getLines(inputHtml);
 
   // if last line contains only carriage return remove it
 
-  if (lines[lines.length - 1].trim() === '') {
+  if (lines.at(-1)?.trim() === '') {
     lines.pop();
   }
 
@@ -103,25 +104,25 @@ function addLineNumbersBlockFor(inputHtml, options) {
  * @param {Object} options External API options.
  * @returns {Object} Internal API options.
  */
-function mapOptions(element, options) {
+function mapOptions(element: Element, options: LineOptions) {
   options = options || {};
   return {
     singleLine: getSingleLineOption(options),
     startFrom: getStartFromOption(element, options),
   };
 }
-function getSingleLineOption(options) {
+function getSingleLineOption(options: LineOptions) {
   const defaultValue = false;
   if (options.singleLine) {
     return options.singleLine;
   }
   return defaultValue;
 }
-function getStartFromOption(element, options) {
+function getStartFromOption(element: Element, options: LineOptions) {
   const defaultValue = 1;
   let startFrom = defaultValue;
 
-  if (isFinite(options.startFrom)) {
+  if (options.startFrom != null && isFinite(options.startFrom)) {
     startFrom = options.startFrom;
   }
 
@@ -140,17 +141,17 @@ function getStartFromOption(element, options) {
  * Doing deep passage on child nodes.
  * @param {HTMLElement} element
  */
-function duplicateMultilineNodes(element) {
+function duplicateMultilineNodes(element: Node) {
   const nodes = element.childNodes;
   for (const node in nodes) {
 
     if (Object.prototype.hasOwnProperty.call(nodes, node)) {
       const child = nodes[node];
-      if (getLinesCount(child.textContent) > 0) {
+      if (getLinesCount(child.textContent ?? '') > 0) {
         if (child.childNodes.length > 0) {
           duplicateMultilineNodes(child);
         } else {
-          duplicateMultilineNode(child.parentNode);
+          if (child.parentElement) duplicateMultilineNode(child.parentElement);
         }
       }
     }
@@ -161,7 +162,7 @@ function duplicateMultilineNodes(element) {
  * Method for fix multi-line elements implementation in highlight.js
  * @param {HTMLElement} element
  */
-function duplicateMultilineNode(element) {
+function duplicateMultilineNode(element: Element) {
   const className = element.className;
 
   if (!/hljs-/.test(className)) return;
@@ -176,11 +177,11 @@ function duplicateMultilineNode(element) {
 
   element.innerHTML = result.trim();
 }
-function getLines(text) {
+function getLines(text: string) {
   if (text.length === 0) return [];
   return text.split(BREAK_LINE_REGEXP);
 }
-function getLinesCount(text) {
+function getLinesCount(text: string) {
   return (text.trim().match(BREAK_LINE_REGEXP) || []).length;
 }
 
@@ -190,9 +191,9 @@ for-string-formating-in-javascript}
  * @param {string} format
  * @param {array} args
  */
-function format(format, args) {
-  return format.replace(/\{(\d+)\}/g, function (m, n) {
-    return args[n] !== undefined ? args[n] : m;
+function format(format: string, args: (string | number)[]) {
+  return format.replace(/\{(\d+)\}/g, function (m: string, n: number) {
+    return args[n] !== undefined ? String(args[n]) : m;
   });
 }
 
@@ -201,7 +202,7 @@ function format(format, args) {
  * @param {String} attrName Attribute name.
  * @returns {String} Attribute value or empty.
  */
-function getAttribute(element, attrName) {
+function getAttribute(element: Element, attrName: string) {
   return element.hasAttribute(attrName) ? element.getAttribute(attrName) : null;
 }
 
@@ -210,7 +211,7 @@ function getAttribute(element, attrName) {
  * @param {Number} fallback Fallback value.
  * @returns Parsed number or fallback value.
  */
-function toNumber(str, fallback) {
+function toNumber(str: string, fallback: number) {
   if (!str) return fallback;
   const number = Number(str);
   return isFinite(number) ? number : fallback;

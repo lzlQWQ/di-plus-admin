@@ -12,13 +12,16 @@
         <a-button v-privilege="'support:codeGenerator:manage'" type="primary" @click="download"><strong>下载代码</strong></a-button>
       </a-row>
       <a-tabs v-model:activeKey="fileKey" size="small" @change="onChangeTab"> <a-tab-pane v-for="item in tabList" :key="item" :tab="item" /> </a-tabs>
-      <div>
-        <pre><code :class="codeClass">{{resultCode}}</code></pre>
+      <div v-if="resultCode" class="preview-title">
+        <span>{{ getLanguage() }}</span>
+        <CopyIcon :value="resultCode" label="复制代码" />
       </div>
+      <pre><code ref="sourceBlock" :key="renderKey" :class="codeClass">{{ resultCode }}</code></pre>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { type GeneratorTable } from '../../generator-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, nextTick, ref } from 'vue';
@@ -43,12 +46,12 @@
   import typescript from 'highlight.js/lib/languages/typescript';
   import java from 'highlight.js/lib/languages/java';
   import sql from 'highlight.js/lib/languages/sql';
-  import { message } from 'ant-design-vue'; // ------------------ 显示，关闭 ------------------
+  import CopyIcon from '/@/components/framework/copy-icon/index.vue';
   // 显示
   const visibleFlag = ref(false);
   const configLoaded = ref(false);
   let previewRequestId = 0;
-  async function showModal(tableInfo) {
+  async function showModal(tableInfo: GeneratorTable) {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
     const configRequestId = ++previewRequestId;
     tableName.value = tableInfo.tableName;
@@ -139,7 +142,7 @@
       return 'java';
     }
   }
-  function onChangeLanguageType(e) {
+  function onChangeLanguageType(e: { target: { value: string } }) {
     if (e.target.value === JS_FRONT_LANGUAGE || e.target.value === TS_FRONT_LANGUAGE) {
       fileKey.value = getFrontFileList()[0];
     } else if (e.target.value === LANGUAGE_LIST[3]) {
@@ -149,18 +152,18 @@
     }
     onChangeTab(fileKey.value);
   } // ------------------ 下载代码 ------------------
-  function download(rowData) {
+  function download() {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
     codeGeneratorApi.download(tableName.value);
   } // ------------------ 查询代码 ------------------
   const codeClass = ref('language-javascript');
-  const languageModuleMap = {
+  const languageModuleMap: Record<string, typeof javascript> = {
     javascript: javascript,
     typescript: typescript,
     java: java,
     sql: sql,
   };
-  function onChangeTab(tab) {
+  function onChangeTab(tab: string) {
     if (!configLoaded.value) {
       return;
     }
@@ -172,53 +175,38 @@
       generateCode(templateFile, tableName.value);
     });
   }
+  const sourceBlock = ref<HTMLElement>();
+  const renderKey = ref(0);
   const resultCode = ref('');
-  async function generateCode(templateFile, tableName) {
+  async function generateCode(templateFile: string, tableName: string) {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
     const requestId = ++previewRequestId;
+    resultCode.value = '';
     try {
       let result = await codeGeneratorApi.preview({ templateFile, tableName });
       if (!visibleFlag.value || requestId !== previewRequestId) {
         return;
       }
       resultCode.value = result.data;
-      nextTick(() => {
-        document.querySelectorAll('pre code').forEach((block) => {
-          block.setAttribute('highlighted', 'true');
-          hljs.highlightElement(block);
-          lineNumbersBlock(block);
-          block.innerHTML =
-            "<div><div style='padding: 5px 0px 10px 20px;float:right'><span style='margin-right: 10px;padding: 5px;border: white solid 1px;color:white;border-radius: 2px'>" +
-            block.className.match(/(?<=language-).*(?= hljs)/).toString() +
-            "</span><button class='ant-btn ant-btn-sm' >复制代码</button></div>" +
-            block.innerHTML +
-            '</div>';
-          let copyButton = block.querySelector('button');
-          if (copyButton != null) {
-            copyButton.onclick = function () {
-              copy(resultCode.value);
-              message.success('复制成功！');
-            };
-          }
-        });
-      });
+      // 高亮库会改写代码节点。即使两个模板内容相同，也要从本次的原文重新渲染。
+      renderKey.value = requestId;
+      await nextTick();
+      const block = sourceBlock.value;
+      if (!visibleFlag.value || requestId !== previewRequestId || !block || !resultCode.value) return;
+      hljs.highlightElement(block);
+      lineNumbersBlock(block);
     } catch (e) {
       errorReporter.captureError(e);
     }
-  }
-  function copy(value) {
-    let textarea = document.createElement('textarea');
-    document.body.appendChild(textarea);
-    textarea.value = value;
-    textarea.select();
-    document.execCommand('Copy');
-    document.body.removeChild(textarea);
   }
   defineExpose({ showModal });
 </script>
 <style lang="less" scoped>
   .preview-title {
     font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     margin: 5px 0px;
   }
   .preview-block {
