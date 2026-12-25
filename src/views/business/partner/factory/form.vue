@@ -1064,6 +1064,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { displayDecimal } from '/@/lib/decimal';
   import { usePartnerBasic } from '../basic-references';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -2130,7 +2131,7 @@
 
       if (!original.value) {
         const payload = buildCreatePayload();
-        const res = await factoryApi.create(payload);
+        const res = await factoryApi.create(hasNewFields('partnerFactory') ? await withNewFields('partnerFactory', payload) : payload);
         if (!mounted || !isCurrentSession(session)) return false;
         const createdId = res.data;
         message.success('加工厂已创建，现可继续维护收款账户与生产线');

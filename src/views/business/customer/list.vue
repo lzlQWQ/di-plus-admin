@@ -138,6 +138,8 @@
             <template #icon><BookOutlined /></template>
             操作手册
           </a-button>
+
+          <CompanyTools ref="companyTools" module="customer" :columns="columns" :rows="rows" />
         </div>
 
         <div class="table-setting-block">
@@ -159,7 +161,7 @@
       <a-alert v-if="failed" type="error" show-icon message="客户档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="rows"
         :pagination="false"
         :loading="loading"
@@ -285,6 +287,10 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';

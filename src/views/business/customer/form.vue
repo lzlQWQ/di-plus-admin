@@ -1258,6 +1258,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import Decimal from 'decimal.js';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
@@ -2347,7 +2348,7 @@
 
       if (!original.value) {
         const payload = buildCreatePayload();
-        await customerApi.create(payload);
+        await customerApi.create(hasNewFields('customer') ? await withNewFields('customer', payload) : payload);
         if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
         message.success('客户档案已创建');
         emit('reloadList');

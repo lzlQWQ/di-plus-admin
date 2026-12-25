@@ -164,6 +164,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
@@ -457,7 +458,7 @@
         await categoryApi.update(props.archiveType, payload);
       } else {
         const payload: PartnerCategoryAddDTO = { ...delta };
-        const res = await categoryApi.create(props.archiveType, payload);
+        const res = await categoryApi.create(props.archiveType, hasNewFields(resourceCode.value) ? await withNewFields(resourceCode.value, payload) : payload);
         savedId = res?.data;
       }
 

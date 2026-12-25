@@ -67,6 +67,8 @@
           <a-button v-if="can('delete')" danger :disabled="locked || !deletableRows.length" @click="handleBatchDelete">
             删除
           </a-button>
+
+          <CompanyTools ref="companyTools" :module="resourceCode" :columns="columns" :rows="displayRows" />
         </div>
 
         <div class="table-setting-block">
@@ -84,7 +86,7 @@
       <a-alert v-if="failed" type="error" show-icon message="分类数据加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="displayRows"
         :expanded-row-keys="manualExpandedKeys ?? defaultExpandedKeys"
         :pagination="false"
@@ -159,6 +161,10 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { message } from 'ant-design-vue';

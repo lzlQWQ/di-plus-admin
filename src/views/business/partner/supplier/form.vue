@@ -1029,6 +1029,7 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { usePartnerBasic } from '../basic-references';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -1871,7 +1872,7 @@
     try {
       await formRef.value?.validate();
       if (!original.value) {
-        const res = await supplierApi.create(buildCreatePayload());
+        const res = await supplierApi.create(hasNewFields('partnerSupplier') ? await withNewFields('partnerSupplier', buildCreatePayload()) : buildCreatePayload());
         if (!mounted || !isCurrentSession(session)) return;
         message.success('供应商档案新建成功');
         emit('reloadList');
