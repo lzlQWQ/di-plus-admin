@@ -1,0 +1,89 @@
+<template>
+  <a-popover v-if="searchable.length" v-model:open="open" trigger="click" placement="bottomRight" :destroy-tooltip-on-hide="true">
+    <a-button class="quick-extra" :type="count ? 'primary' : 'default'">
+      <template #icon><FilterOutlined /></template>{{ projection ? '来源筛选' : '动态筛选' }}{{ count ? ' · ' + count : '' }}
+    </a-button>
+    <template #content>
+      <div class="quick-extra-panel" @keydown.enter.stop.prevent="apply()" @keydown.esc.stop="open = false">
+        <div class="heading">
+          <strong>{{ modules[module].title }} · {{ projection ? '来源字段' : '动态字段' }}</strong>
+          <a-button type="link" size="small" @click="apply(true)">清空条件</a-button>
+        </div>
+        <div class="choices">
+          <div v-for="f in searchable" :key="f.field.code" class="choice">
+            <label>{{ f.field.name }}</label>
+            <FieldInput filter :aria-label="f.field.name" :item="f" v-model:value="draft[f.field.code]" />
+          </div>
+        </div>
+        <div class="footer"><a-button @click="open = false">取消</a-button><a-button type="primary" @click="apply()">应用筛选</a-button></div>
+      </div>
+    </template>
+  </a-popover>
+</template>
+<script setup lang="ts">
+  import { computed, ref, watch } from 'vue';
+  import { FilterOutlined } from '@ant-design/icons-vue';
+  import { modules, type Module } from './modules';
+  import { provideDesign, type Values } from './page-design';
+  import FieldInput from './field-input.vue';
+  const props = defineProps<{ module: Module; value?: string }>();
+  const emit = defineEmits<{ apply: [value?: string] }>();
+  const { searchable, schema } = provideDesign(props.module, true);
+  const projection = modules[props.module].source !== props.module;
+  const open = ref(false);
+  const draft = ref<Values>({});
+  const current = () => JSON.parse(props.value || '{}') as Values;
+  const count = computed(() => Object.keys(current()).length);
+  watch(open, (visible) => {
+    if (visible) draft.value = current();
+  });
+  watch(schema, () => {
+    open.value = false;
+    if (Object.keys(current()).some((key) => !searchable.value.some((f) => f.field.code === key))) emit('apply', undefined);
+  });
+  function apply(clear = false) {
+    const selected = Object.fromEntries(
+      searchable.value.map(({ field }) => [field.code, draft.value[field.code]] as const).filter(([, values]) => values?.length)
+    );
+    open.value = false;
+    emit('apply', !clear && Object.keys(selected).length ? JSON.stringify(selected) : undefined);
+  }
+</script>
+<style scoped lang="less">
+  .quick-extra-panel {
+    width: min(360px, 80vw);
+    padding: 4px;
+  }
+  .choices {
+    display: grid;
+    gap: 12px;
+    max-height: min(45vh, 420px);
+    overflow: auto;
+    padding: 4px;
+  }
+  .choice {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+  }
+  .choice > :deep(*) {
+    width: 100%;
+    min-width: 0;
+  }
+  .heading,
+  .footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .heading {
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+  .footer {
+    justify-content: flex-end;
+    padding-top: 12px;
+    margin-top: 10px;
+    border-top: 1px solid var(--di-line);
+  }
+</style>

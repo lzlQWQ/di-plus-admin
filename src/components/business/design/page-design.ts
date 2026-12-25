@@ -55,13 +55,16 @@ export function changedValues(fields: Visible[], values: Values, initial: Values
   for (const f of fields) {
     if (!(creating ? f.create : f.edit)) continue;
     const code = f.field.code;
-    if (!Object.hasOwn(values, code)) continue;
+    // 先读取响应式属性，旧记录首次填写不存在的键也必须触发脏状态重算。
     const next = values[code] ?? [];
+    if (!Object.hasOwn(values, code)) continue;
     if (JSON.stringify(next) !== JSON.stringify(initial[code] ?? [])) changes[code] = next;
   }
   return changes;
 }
 
+// 同一模块可能同时有列表、抽屉与嵌入编辑器。发布后同步最新授权布局。
+const published = ref<Partial<Record<Module,number>>>({});
 export function provideDesign(resource: Resource, workspace = false) {
   const user = useUserStore();
   const base = workspace ? '/admin/pageFields/' + resource : '/admin/' + paths[resource as keyof typeof paths];
@@ -121,6 +124,10 @@ export function provideDesign(resource: Resource, workspace = false) {
     },
     { immediate: true }
   );
+  watch(() => published.value[modules[resource].source], revision => {
+    if (schema.value && revision != null && revision !== schema.value.revision)
+      void refresh().catch(() => message.warning('页面设置已变化，请刷新页面'));
+  });
   function reset(row: unknown, isNew: boolean) {
     designing.value = false;
     creating.value = isNew;
@@ -155,6 +162,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     await refresh();
     if (!isCurrentSession(session)) return;
     designing.value = false;
+    published.value[modules[resource].source] = schema.value?.revision;
     message.success('页面已发布，适用于全公司');
   }
   function configure() {
