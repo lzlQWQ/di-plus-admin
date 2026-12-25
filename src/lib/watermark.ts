@@ -2,11 +2,14 @@
  * @date 2026-08-19
  */ import dayjs from 'dayjs';
 /** *  水印DOM id */ const WATER_MARK_DOM_ID = 'adminWaterMark';
-let adminWaterMarkIntervalId: NodeJS.Timer | null = null;
+let adminWaterMarkIntervalId: ReturnType<typeof setInterval> | null = null;
+let onWindowResize: (() => void) | undefined;
 /** * * 因为modal的z-index为1000，所以为了modal的黑色背景隐藏掉，z-index为 999 * * @param id * @param str * @returns */ function setWatermark(
   id,
   str
 ) {
+  const container = document.getElementById(id);
+  if (!container) return;
   //删掉之前的水印
 
   if (document.getElementById(WATER_MARK_DOM_ID) !== null) {
@@ -40,14 +43,16 @@ const div = document.createElement('div');
   div.style.width = '100%';
   div.style.height = '100%';
   div.style.background = 'url(' + can.toDataURL('image/png') + ') left top repeat';
-  document.getElementById(id).appendChild(div);
+  container.appendChild(div);
 }
 const watermark = {
   show: function () {
-    document.getElementById(WATER_MARK_DOM_ID).style.display = 'block';
+    const node = document.getElementById(WATER_MARK_DOM_ID);
+    if (node) node.style.display = 'block';
   },
   hide: function () {
-    document.getElementById(WATER_MARK_DOM_ID).style.display = 'hide';
+    const node = document.getElementById(WATER_MARK_DOM_ID);
+    if (node) node.style.display = 'none';
   }, // 该方法只允许调用一次
 
   set: function (id, str) {
@@ -56,14 +61,14 @@ const watermark = {
     if (document.getElementById(WATER_MARK_DOM_ID) !== null) {
       return;
     }
+    watermark.clear();
     setWatermark(id, str); //每隔1分钟检查一次水印
 
     adminWaterMarkIntervalId = setInterval(() => {
       setWatermark(id, str);
     }, 60000);
-    window.onresize = () => {
-      setWatermark(id, str);
-    };
+    onWindowResize = () => setWatermark(id, str);
+    window.addEventListener('resize', onWindowResize);
   }, // 清空水印
 
   clear: function () {
@@ -71,7 +76,8 @@ const watermark = {
     if (watermarkDom) {
       watermarkDom.remove();
     }
-    window.removeEventListener('resize', setWatermark);
+    if (onWindowResize) window.removeEventListener('resize', onWindowResize);
+    onWindowResize = undefined;
     if (adminWaterMarkIntervalId) {
       clearInterval(adminWaterMarkIntervalId);
       adminWaterMarkIntervalId = null;
