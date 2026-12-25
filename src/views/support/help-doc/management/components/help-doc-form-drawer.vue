@@ -72,6 +72,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -119,8 +120,8 @@
     title: undefined, // 标题
     author: undefined, // 作者
     sort: 0, // 排序
-    attachment: [], // 附件
-    relationIdList: [], //关联id集合
+    attachment: [] as UploadPreviewFile[], // 附件
+    relationIdList: [] as string[], //关联id集合
     contentHtml: '', // html内容
     contentText: '', // 纯文本内容
   };
@@ -133,7 +134,7 @@
     sort: [{ required: true, message: '请输入排序' }],
     contentHtml: [{ required: true, message: '请输入内容' }],
   }; // 查询详情
-  async function getDetail(helpDocId) {
+  async function getDetail(helpDocId: string) {
     loading.value = true;
     try {
       Loading.show();
@@ -152,7 +153,7 @@
       fullDetail.value = true;
       formData.id = result.data.id;
       formData.helpDocCatalogId = result.data.helpDocCatalogId ?? ROOT_ID;
-      formData.relationIdList = result.data.relationList ? result.data.relationList.map((e) => e.relationId) : [];
+      formData.relationIdList = result.data.relationList ? result.data.relationList.map((e: { relationId: string }) => e.relationId) : [];
       relateHomeFlag.value = formData.relationIdList.length === 1 && formData.relationIdList[0] === ROOT_ID;
     } catch (err) {
       onClose();
@@ -187,7 +188,7 @@
         param.relationList = [{ relationName: '首页', relationId: ROOT_ID }];
       } else {
         let relationList = menuTreeSelect.value.getMenuListByIdList(formData.relationIdList);
-        param.relationList = relationList.map((e) => Object.assign({}, { relationId: e.id, relationName: e.menuName }));
+        param.relationList = relationList.map((e: { id: string; menuName: string }) => Object.assign({}, { relationId: e.id, relationName: e.menuName }));
       }
       if (param.id) {
         await helpDocApi.update(param);
@@ -204,8 +205,8 @@
     }
   } // ----------------------- 上传附件 ----------------------------
   // 已上传的附件列表
-  const defaultFileList = ref([]);
-  function changeAttachment(fileList) {
+  const defaultFileList = ref<UploadPreviewFile[]>([]);
+  function changeAttachment(fileList: UploadPreviewFile[]) {
     defaultFileList.value = fileList;
     formData.attachment = _.isEmpty(fileList) ? [] : fileList;
   } // ----------------------- 以下是暴露的方法内容 ------------------------

@@ -43,6 +43,7 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import type { HelpCatalog } from '/@/api/support/help-doc-catalog-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { ExclamationCircleOutlined } from '@ant-design/icons-vue';
   import { computed, ref } from 'vue';
@@ -65,9 +66,9 @@
     showMenu: { type: Boolean, default: true },
   }); // ----------------------- 目录树的展示 ---------------------
   const topHelpDocCatalogId = ref(); // 所有目录列表
-  const helpDocCatalogList = ref([]); // 目录树形数据
-  const helpDocCatalogTreeData = ref([]); // 存放目录id和目录，用于查找
-  const idInfoMap = ref(new Map()); // 是否显示排序字段
+  const helpDocCatalogList = ref<HelpCatalog[]>([]); // 目录树形数据
+  const helpDocCatalogTreeData = ref<HelpCatalog[]>([]); // 存放目录id和目录，用于查找
+  const idInfoMap = ref(new Map<string, HelpCatalog>()); // 是否显示排序字段
   const showSortFlag = ref(false);
   onMounted(() => {
     queryHelpDocCatalogTree();
@@ -81,7 +82,7 @@
   async function queryHelpDocCatalogTree() {
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
     let res = await helpDocCatalogApi.queryAll();
-    let data = res.data.map(normalizeHelpDocCatalog);
+    const data: HelpCatalog[] = res.data.map(normalizeHelpDocCatalog);
     helpDocCatalogList.value = data;
     helpDocCatalogTreeData.value = buildHelpDocCatalogTree(data, HELP_DOC_CATALOG_PARENT_ID);
     idInfoMap.value.clear();
@@ -93,7 +94,7 @@
       selectTree(helpDocCatalogTreeData.value[0].id);
     }
   } // 构建目录树
-  function buildHelpDocCatalogTree(data, parentId) {
+  function buildHelpDocCatalogTree(data: HelpCatalog[], parentId: string) {
     let children = data.filter((e) => e.parentId === parentId) || [];
     children = _.sortBy(children, (e) => e.sort);
     children.forEach((e) => {
@@ -102,7 +103,7 @@
     updateHelpDocCatalogPreIdAndNextId(children);
     return children;
   } // 更新树的前置id和后置id
-  function updateHelpDocCatalogPreIdAndNextId(data) {
+  function updateHelpDocCatalogPreIdAndNextId(data: HelpCatalog[]) {
     for (let index = 0; index < data.length; index++) {
       if (index === 0) {
         data[index].nextId = data.length > 1 ? data[1].id : undefined;
@@ -117,11 +118,11 @@
       data[index].nextId = data[index + 1].id;
     }
   } // ----------------------- 树的选中 ---------------------
-  const selectedKeys = ref([]);
+  const selectedKeys = ref<string[]>([]);
   const checkedKeys = ref([]);
-  const breadcrumb = ref([]);
+  const breadcrumb = ref<string[]>([]);
   const currentSelectedHelpDocCatalogId = ref();
-  const selectedHelpDocCatalogChildren = ref([]);
+  const selectedHelpDocCatalogChildren = ref<HelpCatalog[]>([]);
   helpDocCatalogEmitter.on('selectTree', selectTree);
   async function onTreeSelect(ids: string[]) {
     if (!ids.length || ids[0] === selectedKeys.value[0]) return;
@@ -130,11 +131,11 @@
     selectTree(ids[0]);
     if (opened) showHelpDocCatalog(idInfoMap.value.get(ids[0]));
   }
-  function selectTree(id) {
+  function selectTree(id: string) {
     selectedKeys.value = [id];
     treeSelectChange(selectedKeys.value);
   }
-  function treeSelectChange(idList) {
+  function treeSelectChange(idList: string[]) {
     if (_.isEmpty(idList)) {
       breadcrumb.value = [];
       selectedHelpDocCatalogChildren.value = [];
@@ -142,7 +143,7 @@
     }
     let id = idList[0];
     selectedHelpDocCatalogChildren.value = helpDocCatalogList.value.filter((e) => e.parentId === id);
-    let filterHelpDocCatalogList = [];
+    const filterHelpDocCatalogList: HelpCatalog[] = [];
     recursionFilterHelpDocCatalog(filterHelpDocCatalogList, id, true);
     breadcrumb.value = filterHelpDocCatalogList.map((e) => e.name);
   } // -----------------------  筛选 ---------------------
@@ -163,13 +164,13 @@
       return;
     } // 筛选出名称符合的目录
     let filterDepartmenet = originData.filter((e) => e.name.indexOf(keywords.value) > -1);
-    let filterHelpDocCatalogList = []; // 循环筛选出的目录 构建目录树
+    const filterHelpDocCatalogList: HelpCatalog[] = []; // 循环筛选出的目录 构建目录树
     filterDepartmenet.forEach((e) => {
       recursionFilterHelpDocCatalog(filterHelpDocCatalogList, e.id, false);
     });
     helpDocCatalogTreeData.value = buildHelpDocCatalogTree(filterHelpDocCatalogList, HELP_DOC_CATALOG_PARENT_ID);
   } // 根据ID递归筛选目录
-  function recursionFilterHelpDocCatalog(resList, id, unshift) {
+  function recursionFilterHelpDocCatalog(resList: HelpCatalog[], id: string, unshift: boolean) {
     let info = idInfoMap.value.get(id);
     if (!info || resList.some((e) => e.id === id)) {
       return;
@@ -184,7 +185,7 @@
     }
   } // ----------------------- 表单操作：添加目录/修改目录/删除目录/上下移动 ---------------------
   const helpDocCatalogFormModal = ref(); // 添加
-  async function addHelpDocCatalog(e) {
+  async function addHelpDocCatalog(e?: HelpCatalog) {
     if (!e) return;
     if (!useUserStore().hasPermission('support:helpDoc:add')) return;
     if (!(await helpDocCatalogFormModal.value.requestClose())) return;
@@ -198,13 +199,13 @@
     let data = { id: undefined, name: '', parentId: ROOT_ID };
     helpDocCatalogFormModal.value.showModal(data);
   } // 编辑
-  function showHelpDocCatalog(e) {
+  function showHelpDocCatalog(e?: HelpCatalog) {
     if (!props.showMenu || props.checkable || !e || e.id !== selectedKeys.value[0]) return;
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
     currentSelectedHelpDocCatalogId.value = e.id;
     helpDocCatalogFormModal.value.showModal(e);
   } // 删除
-  function deleteHelpDocCatalog(id) {
+  function deleteHelpDocCatalog(id?: string) {
     if (!id || id === topHelpDocCatalogId.value) return;
     if (!useUserStore().hasPermission('support:helpDoc:delete')) return;
     Modal.confirm({
@@ -243,7 +244,7 @@
       onCancel() {},
     });
   }
-  function normalizeHelpDocCatalog(catalog) {
+  function normalizeHelpDocCatalog(catalog: HelpCatalog) {
     return { ...catalog, id: toId(catalog.id), parentId: catalog.parentId == null ? ROOT_ID : toId(catalog.parentId) };
   }
   onUnmounted(() => {

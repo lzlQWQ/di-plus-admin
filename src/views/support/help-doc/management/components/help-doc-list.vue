@@ -75,7 +75,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="queryHelpDocList"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
   </a-card>
@@ -103,8 +103,8 @@
   const queryFormState = {
     helpDocCatalogId: props.helpDocCatalogId == null ? undefined : toId(props.helpDocCatalogId), //目录
     keywords: '', //标题、作者
-    createTimeBegin: null, //创建-开始时间
-    createTimeEnd: null, //创建-截止时间
+    createTimeBegin: null as string | null, //创建-开始时间
+    createTimeEnd: null as string | null, //创建-截止时间
     pageNum: 1,
     pageSize: PAGE_SIZE,
   };
@@ -157,7 +157,7 @@
   const publishDate = ref([]);
   // 创建日期选择
   const createDate = ref([]);
-  function createDateChange(dates, dateStrings) {
+  function createDateChange(_dates: import("dayjs").Dayjs[] | string[] | null, dateStrings: string[]) {
     queryForm.createTimeBegin = dateStrings[0];
     queryForm.createTimeEnd = dateStrings[1];
   } // ------------------ 新建、编辑 ------------------
@@ -167,7 +167,7 @@
     return helpDocFormDrawerRef.value.showModal(row);
   } // ------------------ 删除 ------------------
   // 删除
-  function onDelete(helpDocId) {
+  function onDelete(helpDocId: string) {
     Modal.confirm({
       title: '提示',
       content: '确认删除此数据吗?',
@@ -176,7 +176,7 @@
       },
     });
   } // 删除API
-  async function deleteHelpDoc(helpDocId) {
+  async function deleteHelpDoc(helpDocId: string) {
     if (!useUserStore().hasPermission('support:helpDoc:delete')) return;
     try {
       tableLoading.value = true;

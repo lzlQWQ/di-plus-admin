@@ -54,7 +54,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="queryViewRecord"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
   </div>
@@ -86,7 +86,7 @@
   const tableLoading = ref(false);
   const defaultQueryForm = { helpDocId: props.helpDocId, keywords: '', pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...defaultQueryForm });
-  function buildDeviceInfo(userAgent) {
+  function buildDeviceInfo(userAgent: string) {
     if (!userAgent) {
       return '';
     }

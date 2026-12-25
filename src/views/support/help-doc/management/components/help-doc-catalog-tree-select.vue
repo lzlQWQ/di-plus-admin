@@ -16,6 +16,7 @@
   />
 </template>
 <script setup lang="ts">
+  import type { HelpCatalog } from '/@/api/support/help-doc-catalog-api';
   import { ROOT_ID } from '/@/types/id';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -28,7 +29,7 @@
     multiple: { type: Boolean, default: false },
   });
   const emit = defineEmits(['update:value']);
-  let treeData = ref([]);
+  let treeData = ref<HelpCatalog[]>([]);
   onMounted(queryCatalogTree); // 外部调用初始化
   async function queryCatalogTree() {
     if (!useUserStore().hasPermission('support:helpDoc:query')) return;
@@ -36,7 +37,7 @@
     let children = buildHelpDocCatalogTree(res.data, ROOT_ID);
     treeData.value = children;
   } // 构建目录树
-  function buildHelpDocCatalogTree(data, parentId) {
+  function buildHelpDocCatalogTree(data: HelpCatalog[], parentId: string) {
     let children = data.filter((e) => e.parentId === parentId) || [];
     children = _.sortBy(children, (e) => e.sort);
     children.forEach((e) => {
@@ -45,7 +46,7 @@
     updateHelpDocCatalogPreIdAndNextId(children);
     return children;
   } // 更新树的前置id和后置id
-  function updateHelpDocCatalogPreIdAndNextId(data) {
+  function updateHelpDocCatalogPreIdAndNextId(data: HelpCatalog[]) {
     for (let index = 0; index < data.length; index++) {
       if (index === 0) {
         data[index].nextId = data.length > 1 ? data[1].id : undefined;
@@ -60,7 +61,7 @@
       data[index].nextId = data[index + 1].id;
     }
   }
-  function treeSelectChange(e) {
+  function treeSelectChange(e: string | string[] | undefined) {
     emit('update:value', e);
   } // ----------------------- 以下是暴露的方法内容 ------------------------
   defineExpose({ queryCatalogTree });

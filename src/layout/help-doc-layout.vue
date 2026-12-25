@@ -39,6 +39,17 @@
   </a-layout>
 </template>
 <script setup lang="ts">
+  import type { HelpCatalog } from '/@/api/support/help-doc-catalog-api';
+  interface HelpNode {
+    id: string;
+    key: string;
+    title: string;
+    sort: number;
+    parentId?: string;
+    helpDocCatalogId?: string;
+    isLeaf?: boolean;
+    children?: HelpNode[];
+  }
   import _ from 'lodash';
   import { computed, onMounted, ref } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
@@ -49,7 +60,7 @@
   import { helpDocCatalogApi } from '/@/api/support/help-doc-catalog-api';
   const logoImg = '/brand/mark-white.svg';
   import { Loading } from '/@/components/framework/loading';
-  import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
+
   import watermark from '../lib/watermark';
   import { useUserStore } from '/@/store/modules/system/user';
   import HeaderAvatar from './components/header-user-space/header-avatar.vue';
@@ -65,12 +76,10 @@ const backTopTarget = () => {
   };
   const router = useRouter();
 const route = useRoute();
-function goHome() {
-    router.push({ name: HOME_PAGE_NAME });
-  } // ----------------------- 选中 节点 -----------------------------
-const expandedKeys = ref([]);
-const selectedKeys = ref([]);
-function selectHelpDoc(selectedKeys) {
+ // ----------------------- 选中 节点 -----------------------------
+const expandedKeys = ref<string[]>([]);
+const selectedKeys = ref<string[]>([]);
+function selectHelpDoc(selectedKeys: string[]) {
     let key = selectedKeys[0];
     if (!key || key.indexOf(TYPE_CATALOG_PREFIX) > -1) {
       return;
@@ -78,11 +87,11 @@ function selectHelpDoc(selectedKeys) {
 let helpDocId = toId(key.substr(TYPE_HELP_DOC_PREFIX.length));
     router.push({ path: '/help-doc/detail', query: { id: helpDocId } });
   } // 更新展开节点
-  function updateExpandedKeys(helpDocId, helpDocList, catalogList) {
+  function updateExpandedKeys(helpDocId: string | undefined, helpDocList: HelpNode[], catalogList: HelpNode[]) {
     expandedKeys.value = [TYPE_HELP_DOC_PREFIX + helpDocId];
     selectedKeys.value = [TYPE_HELP_DOC_PREFIX + helpDocId];
     let helpDoc = helpDocList.filter((e) => e.id === helpDocId);
-    let catalogId = null;
+    let catalogId: string | undefined;
     if (helpDoc.length > 0) {
       // 文档的目录字段是外键，文档自身主键为 id。
       catalogId = helpDoc[0].helpDocCatalogId;
@@ -102,7 +111,7 @@ let parentId = catalogId;
     }
   } // ----------------------- 帮助文档 目录 树 -----------------------------
   onMounted(queryHelpDocTree);
-const helpDocTreeData = ref([]);
+const helpDocTreeData = ref<HelpNode[]>([]);
 const TYPE_CATALOG_PREFIX = 'catalog_';
   const TYPE_HELP_DOC_PREFIX = 'help_doc_'; //目录默认id为0
   const HELP_DOC_CATALOG_PARENT_ID = ROOT_ID; //查询帮助文档树形结构
@@ -117,7 +126,7 @@ const TYPE_CATALOG_PREFIX = 'catalog_';
         item.key = TYPE_CATALOG_PREFIX + item.id;
         item.title = item.name;
       } //转为map，供递归使用
-      let helpDocMap = new Map();
+      const helpDocMap = new Map<string, HelpNode[]>();
       for (const item of helpDocList) {
         item.key = TYPE_HELP_DOC_PREFIX + item.id;
         // helpDocCatalogId is the foreign key to the catalog; the document primary key is id.
@@ -140,8 +149,8 @@ const TYPE_CATALOG_PREFIX = 'catalog_';
       Loading.hide();
     }
   } // 记录第一个树
-  let firstHelpDocId = null; // 构建目录树
-  function buildHelpDocCatalogTree(data, parentId, helpDocMap) {
+  let firstHelpDocId: string | null = null; // 构建目录树
+  function buildHelpDocCatalogTree(data: HelpNode[], parentId: string, helpDocMap: Map<string, HelpNode[]>) {
     let children = data.filter((e) => e.parentId === parentId) || []; //排序
     children = _.sortBy(children, (e) => e.sort);
 let helpDocList = helpDocMap.get(parentId);
@@ -162,10 +171,10 @@ let helpDocList = helpDocMap.get(parentId);
     }
     return children;
   }
-  function normalizeHelpDocCatalog(catalog) {
+  function normalizeHelpDocCatalog(catalog: HelpCatalog) {
     return { ...catalog, id: toId(catalog.id), parentId: toId(catalog.parentId) };
   }
-  function normalizeHelpDoc(helpDoc) {
+  function normalizeHelpDoc(helpDoc: HelpNode) {
     return { ...helpDoc, id: toId(helpDoc.id), helpDocCatalogId: helpDoc.helpDocCatalogId == null ? ROOT_ID : toId(helpDoc.helpDocCatalogId) };
   }
 </script>

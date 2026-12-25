@@ -53,14 +53,15 @@
     useAppConfigStore().hideHelpDoc();
   } // ------------------ 联系客服 --------------------------
   const contactModal = ref(); // ------------------ 意见反馈 --------------------------
-  let feedbackMessageList = ref([]);
+  type Feedback = { id: string; feedbackContent: string };
+  const feedbackMessageList = ref<Feedback[]>([]);
   onMounted(() => {
     // 首先查询多一些意见反馈
     queryFeedbackList(); // 更换显示
     scheduleShowFeedback();
   });
   onUnmounted(() => { if (scheduleShowInterval) clearInterval(scheduleShowInterval); });
-  let scheduleShowInterval = null;
+  let scheduleShowInterval: ReturnType<typeof setInterval> | null = null;
   let scheduleShowIndex = 0;
   function scheduleShowFeedback() {
     if (scheduleShowInterval != null) {
@@ -79,7 +80,7 @@
       }
     }, 3000);
   }
-  let feedbackList = []; // 查询意见反馈列表
+  let feedbackList: Feedback[] = []; // 查询意见反馈列表
   async function queryFeedbackList() {
     if (!useUserStore().hasPermission('support:feedback:query')) return;
     try {

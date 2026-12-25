@@ -4,11 +4,11 @@
 export const feedbackApi = {
   // 意见反馈-新增
 
-  create: (params) => {
+  create: (params: object) => {
     return postRequest('/admin/support/feedback', params);
   }, // 意见反馈-分页查询
 
-  queryPage: (params) => {
+  queryPage: (params: object) => {
     return getRequest('/admin/support/feedback/page', params);
   },
 };

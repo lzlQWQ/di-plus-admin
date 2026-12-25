@@ -26,7 +26,7 @@ const cases = [
 ];
 
 function elements(node: RootNode | TemplateChildNode): ElementNode[] {
-  const children = 'children' in node && Array.isArray(node.children) ? node.children.flatMap(child => elements(child)) : [];
+  const children = node.type === NodeTypes.ROOT || node.type === NodeTypes.ELEMENT ? node.children.flatMap(child => elements(child)) : [];
   return node.type === NodeTypes.ELEMENT ? [node, ...children] : children;
 }
 

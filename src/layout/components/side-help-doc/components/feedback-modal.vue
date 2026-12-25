@@ -40,11 +40,12 @@
   import { feedbackApi } from '/@/api/support/feedback-api';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { errorReporter } from '/@/lib/error-reporter';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import Upload from '/@/components/support/file-upload/index.vue';
 
   const user = useUserStore();
   const visible = ref(false);
-  const formDefault = { feedbackContent: '', feedbackAttachment: '' };
+  const formDefault = { feedbackContent: '', feedbackAttachment: '' as '' | UploadPreviewFile[] };
   const form = reactive({ ...formDefault });
 
   function show() {
@@ -78,7 +79,7 @@
     }
   }
 
-  function changeAttachment(fileList) {
+  function changeAttachment(fileList: UploadPreviewFile[]) {
     form.feedbackAttachment = fileList;
   }
 

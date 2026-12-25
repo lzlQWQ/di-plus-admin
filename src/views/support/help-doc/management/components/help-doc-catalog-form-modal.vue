@@ -37,6 +37,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  type CatalogForm = Partial<import('/@/api/support/help-doc-catalog-api').HelpCatalog>;
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -61,7 +62,7 @@
   }
   defineExpose({ showModal, visible, requestClose, editing: computed(() => !!formState.id) }); // ----------------------- modal 的显示与隐藏 ---------------------
   const emits = defineEmits(['refresh']);
-  async function showModal(data) {
+  async function showModal(data: CatalogForm) {
     if (visible.value && !(await requestClose())) return;
     if (!user.hasPermission(data?.id ? 'support:helpDoc:query' : 'support:helpDoc:add')) return;
     visible.value = true;
@@ -83,7 +84,7 @@
       { max: 50, message: '目录名称不能大于20个字符', trigger: 'blur' },
     ],
   }; // 更新表单数据
-  function updateFormData(data) {
+  function updateFormData(data: CatalogForm) {
     Object.assign(formState, defaultHelpDocCatalogForm);
     if (data) {
       Object.assign(formState, {

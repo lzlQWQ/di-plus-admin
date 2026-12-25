@@ -5,15 +5,15 @@ import { toId, type IdInput } from '/@/types/id';
 export const helpDocApi = {
   // 【管理】帮助文档-分页查询 @author lzl
 
-  query: (param) => {
+  query: (param: object) => {
     return getRequest('/admin/support/helpDoc/page', param);
   }, //【管理】帮助文档-更新 @author lzl
 
-  update: (param) => {
+  update: (param: object) => {
     return putRequest('/admin/support/helpDoc', param);
   }, // 【管理】帮助文档-添加 @author lzl
 
-  add: (param) => {
+  add: (param: object) => {
     return postRequest('/admin/support/helpDoc', param);
   }, //【管理】帮助文档-删除 @author lzl
 
@@ -38,7 +38,7 @@ export const helpDocApi = {
     return getRequest(`/admin/support/helpDoc/user/${toId(id)}`);
   }, //【用户】帮助文档-查询 查看记录 @author lzl
 
-  queryViewRecord(param) {
+  queryViewRecord(param: object) {
     return getRequest('/admin/support/helpDoc/user/record', param);
   },
 };
