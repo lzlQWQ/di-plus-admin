@@ -1,7 +1,15 @@
 <template>
   <a-space direction="vertical" style="width: 100%" size="middle">
     <a-card v-if="view('measurements')" size="small" title="尺寸表（厘米）" data-change-field="measurements">
-      <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="measurements" /></span><a-button data-design-button="新增尺寸" v-if="edit('measurements')" size="small" @click="model.measurements.push({})">新增尺寸</a-button></template>
+      <template #extra>
+        <a-space wrap>
+          <RowSettings group="measurements" />
+          <template v-if="edit('measurements')">
+            <TechnicalPicker :draft="model" measurement @append="items => model.measurements.push(...items)" />
+            <a-button data-design-button="新增尺寸" size="small" @click="model.measurements.push({})">新增尺寸</a-button>
+          </template>
+        </a-space>
+      </template>
       <div class="tech-row" v-for="(row, i) in model.measurements" :key="i">
         <ArchiveText kind="part" :context="row" v-model:value="row.position" placeholder="测量部位" :disabled="!edit('measurements')" :maxlength="100" />
         <a-select
@@ -27,7 +35,15 @@
       <a-empty v-if="!model.measurements.length" description="暂无尺寸" />
     </a-card>
     <a-card v-if="view('crafts')" size="small" title="工艺说明" data-change-field="crafts">
-      <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="crafts" /></span><a-button data-design-button="新增说明" v-if="edit('crafts')" size="small" @click="model.crafts.push({})">新增说明</a-button></template>
+      <template #extra>
+        <a-space wrap>
+          <RowSettings group="crafts" />
+          <template v-if="edit('crafts')">
+            <TechnicalPicker :draft="model" @append="items => model.crafts.push(...items)" />
+            <a-button data-design-button="新增说明" size="small" @click="model.crafts.push({})">新增说明</a-button>
+          </template>
+        </a-space>
+      </template>
       <div class="tech-row" v-for="(row, i) in model.crafts" :key="i">
         <ArchiveText kind="part" :context="row" v-model:value="row.position" :maxlength="100" placeholder="部位" :disabled="!edit('crafts')" />
         <a-textarea
@@ -82,6 +98,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   const props = defineProps<{ readonly: boolean; fields: string[] }>();
   const emit = defineEmits<{ pending: [boolean] }>();
+  import TechnicalPicker from './technical-picker.vue';
   const model = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const view = (k: string) => props.fields.includes(k) && user.canViewField('productItem', k);
