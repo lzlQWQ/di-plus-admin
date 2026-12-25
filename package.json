@@ -43,6 +43,12 @@
     "vue3-json-viewer": "2.3.1"
   },
   "devDependencies": {
+    "@types/crypto-js": "^4.2.2",
+    "@types/diff": "^5.2.3",
+    "@types/lodash": "^4.17.28",
+    "@types/nprogress": "^0.2.3",
+    "@types/sm-crypto": "^0.3.4",
+    "@types/ua-parser-js": "^0.7.39",
     "@types/sortablejs": "^1.15.9",
     "@vitejs/plugin-vue": "5.1.4",
     "@vitejs/plugin-vue-jsx": "4.0.1",
