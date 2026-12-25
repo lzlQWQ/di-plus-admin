@@ -578,6 +578,10 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const trackedDraft = computed(() => (open.value && !readOnly.value ? changes(fields, draft.value, initial.value, canChange) : {}));
   const dirty = computed(() => Object.keys(trackedDraft.value).length > 0 ||
     (!!design && open.value && !readOnly.value && Object.keys(design.patch.value).length > 0));
+  // 仅维护已存档的扩展值时，历史规格、关联和未填写的旧主表属性不参与本次提交。
+  const onlyExtensions = computed(() =>
+    !!original.value.id && dirty.value && !Object.keys(trackedDraft.value).length
+  );
   const related = shallowRef<CatalogRow>();
   const source = useCatalogAccess(resource === 'productColor' ? 'productColorCategory' : resource === 'productSize' ? 'productSizeGroup' : resource);
   const relation = fields.find((field) => field.move);
@@ -734,7 +738,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     const { id, version } = original.value;
     saving.value = true;
     try {
-      await formRef.value.validateFields();
+      if (!onlyExtensions.value) await formRef.value.validateFields();
       if (
         request !== epoch ||
         !isCurrentSession(session) ||
@@ -798,6 +802,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     requestClose,
     changeLabels,
     trackedDraft,
+    onlyExtensions,
+    revealField,
     blocked,
     formRef,
     open,
