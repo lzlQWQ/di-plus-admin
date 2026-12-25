@@ -65,6 +65,7 @@ export interface ProductItemRouteColorOptionVO {
 
 /** 款工艺路线明细行受控视图（全部业务字段可选，数值字段按 string | null 建模） */
 export interface ProductItemRouteVO {
+  rowExtensions?: Record<string, string[]>;
   id: Id;
   itemId: Id;
   version: number;
@@ -130,6 +131,7 @@ export interface ProductItemRouteDetailVO {
 
 /** 款工艺路线整款保存单行提交载荷（省略表示保留原值，显式 null/""/[] 表示清空） */
 export interface ProductItemRouteRowDTO {
+  rowExtensions?: Record<string, string[]>;
   id?: Id;
   version?: number;
   subItemId?: Id | null;
@@ -209,6 +211,7 @@ export interface ProductItemRouteLogVO {
 
 /** 前端编辑态路线行草稿 */
 export interface ProductItemRouteDraftRow {
+  rowExtensions?: Record<string, string[]>;
   rowKey: string;
   id?: Id;
   version?: number;
@@ -338,6 +341,7 @@ export function isNonNegativeDecimal(value: string | null | undefined): boolean 
 /** 将后端路线行转为可编辑草稿行 */
 export function toRouteDraftRow(vo: ProductItemRouteVO): ProductItemRouteDraftRow {
   return {
+    ...(vo.rowExtensions ? {rowExtensions: JSON.parse(JSON.stringify(vo.rowExtensions))} : {}),
     rowKey: vo.id,
     id: vo.id,
     version: vo.version,
@@ -454,6 +458,7 @@ export function validateRouteDraftRows(
  * 严格区分省略（保留原值）、显式清空（null/""/[]）、有效 0，并过滤无修改权字段。
  */
 export function buildRouteSavePayload(params: {
+  patchColumns?: (row:ProductItemRouteDraftRow, original:ProductItemRouteVO|undefined, target:ProductItemRouteRowDTO)=>boolean;
   itemId: Id;
   headerVersion: number;
   draftRows: ProductItemRouteDraftRow[];
@@ -578,6 +583,10 @@ export function buildRouteSavePayload(params: {
     const origAttachIds = orig?.attachmentFileIds ?? orig?.attachmentFiles?.map((f) => f.id) ?? [];
     assignIfAllowed('attachmentFileIds', params.canEdit('attachmentFileIds'), nextAttachIds, !sameIdList(nextAttachIds, origAttachIds));
 
+    if (params.patchColumns?.(row,orig,dto)) {
+      rowModified = true;
+      changedFieldSet.add('路线动态列');
+    }
     if (rowModified) {
       rows.push(dto);
     }

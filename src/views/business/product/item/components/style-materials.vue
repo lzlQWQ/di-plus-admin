@@ -1,6 +1,7 @@
 <template>
   <div class="style-materials">
     <a-space wrap>
+      <RowSettings group="materials" />
       <a-button data-design-button="引用面料" v-if="canUse(false) && !readonly" type="primary" :disabled="pending || model.length >= 200" @click="choose(false)">引用面料</a-button>
       <a-button data-design-button="引用辅料" v-if="canUse(true) && !readonly" :disabled="pending || model.length >= 200" @click="choose(true)">引用辅料</a-button>
       <span class="muted">保存时复制规格、色号、单位和年份季节。仅在确认同步后更新。</span>
@@ -129,6 +130,7 @@
         <a-button data-design-button="复制用料行" v-if="!readonly" size="small" :disabled="model.length >= 200" @click="duplicate(index)">复制用料行</a-button>
         <span v-if="row.quantity">含损耗用量 {{ gross(row) }} {{ row.snapshot?.processUnit }}</span>
       </a-space>
+      <RowFields group="materials" :row="row" :editable="!readonly" />
     </a-card>
   </div>
   <a-modal v-model:open="open" :title="accessory ? '选择辅料' : '选择面料'" :footer="null" :width="720" @cancel="close">
@@ -147,6 +149,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+
   import ArchiveText from '/@/components/business/archive-text.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import type { MaterialSpec } from '/@/api/business/material/item/item-model';

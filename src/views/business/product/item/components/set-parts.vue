@@ -1,6 +1,6 @@
 <template>
   <a-card data-change-field="parts" title="套装组成" size="small" :bordered="false">
-    <template #extra>
+    <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="parts" /></span>
       <a-space v-if="editable" wrap>
         <a-button data-design-button="新建内建子款" v-if="canCreateChild" @click="add()">新建内建子款</a-button>
         <a-button data-design-button="引用独立款" type="primary" @click="choose">引用独立款</a-button>
@@ -30,6 +30,7 @@
       <a-col><a-input-number v-model:value="part.sortOrder" addon-before="排序" :precision="0" :min="0" :disabled="!editable" /></a-col>
       <a-col><a-radio :checked="part.primaryFlag" :disabled="!editable" @change="primary(i)">主件</a-radio></a-col>
       <a-col v-if="editable"><a-checkbox v-model:checked="checked[i]" /></a-col>
+      <RowFields group="parts" :row="part" :editable="editable" />
     </a-row>
   </a-card>
   <RecordPanel v-model:open="open" title="选择独立普通款" :dirty="false">
@@ -75,6 +76,9 @@
   ></RecordPanel>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';

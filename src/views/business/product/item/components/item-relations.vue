@@ -1,6 +1,6 @@
 <template>
   <a-card v-if="view('brands')" data-change-field="brands" title="品牌" size="small" :bordered="false">
-    <template #extra>
+    <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="brands" /></span>
       <a-space wrap>
         <a-button data-design-button="添加品牌"
           v-if="edit('brands') && user.hasPermission('product:brand:query')"
@@ -27,10 +27,11 @@
         <a-radio :checked="row.primaryFlag" :disabled="!edit('brands')" @change="primary(draft.brands, i)">主品牌</a-radio>
         <a-checkbox v-if="edit('brands')" v-model:checked="checked[i]" :disabled="!!row.id && draft.skus?.some((s) => s.itemBrandId === row.id)" />
       </a-col>
+      <RowFields group="brands" :row="row" :editable="edit('brands')" />
     </a-row>
   </a-card>
   <a-card v-if="canViewCustomers" data-change-field="customers" title="客户" size="small" :bordered="false">
-    <template #extra>
+    <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="customers" /></span>
       <a-space wrap>
         <a-button data-design-button="添加客户"
           v-if="canEditCustomers && editCustomerField('customerId')"
@@ -88,10 +89,14 @@
           【无修改权限】
         </div>
       </a-col>
+      <RowFields group="customers" :row="row" :editable="canEditCustomers" />
     </a-row>
   </a-card>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+
   import { computed, ref } from 'vue';
   import type { Draft, ItemCustomer } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';

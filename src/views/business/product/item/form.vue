@@ -70,6 +70,7 @@
           </a-tab-pane>
           <a-tab-pane v-if="view('factories') && canReference('factory')" key="factories" :tab="'指定加工厂（' + draft.factories.length + '）'">
             <section data-change-field="factories" class="factory-panel">
+              <RowSettings group="factories" />
               <div v-if="factoryEditable && draft.factories.length < 200" class="factory-picker">
                 <PartnerSelect
                   kind="factory"
@@ -83,6 +84,7 @@
                 <strong>{{ row.factoryCode }} · {{ row.factoryName }}</strong>
                 <label>工厂款号<a-input v-model:value="row.factoryItemCode" :disabled="!factoryEditable" :maxlength="64" placeholder="选填" /></label>
                 <a-button v-if="factoryEditable" type="link" danger @click="draft.factories.splice(index, 1)">移除</a-button>
+      <RowFields group="factories" :row="row" :editable="factoryEditable" />
               </div>
             </section>
           </a-tab-pane>
@@ -128,6 +130,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+
   import DesignTools from '/@/components/business/design/design-tools.vue';
   import { missingRequired, useDesign } from '/@/components/business/design/page-design';
   import { missingRequired as missingMainField } from '/@/components/business/design/required-fields';
@@ -160,6 +165,9 @@
   const emit = defineEmits<{ reloadList: [] }>();
   defineProps<{ navigation?: RecordNavigation }>();
   const user = useUserStore();
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  const rowColumns=useRowColumns();
+  const rowGroups=['colors','sizes','materials','factories','customers','parts','brands','measurements','crafts','operations'];
   const design = useDesign();
   const anchors = itemGroups.flatMap(g=>g.fields.map(key=>({value:key, label:g.title+' · '+fieldNames[key]+' 后'})));
   const view = (key: string) => user.canViewField('productItem', key);
@@ -316,6 +324,7 @@
       original.value = copying ? undefined : item;
       design.reset(item, !original.value);
       draft.value = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
+      if (copying) rowColumns.resetCopy(draft.value,rowGroups);
       baseline.value = draftValue(draft.value);
       ready.value = true;
       await nextTick();
@@ -345,7 +354,8 @@
     if (edit('colors') && d.colors.some((row) => !!row.liningColorCode?.trim() !== !!row.liningColorName?.trim()))
       return invalid('variants', '内胆色号和色名须同时填写或清空');
     if (edit('brands') && d.brands.some((row) => !row.brandId)) return invalid('relations', '请选择关联品牌');
-    if (canEditCustomers.value && d.customers.length) {
+    // 未变更的历史客户不参与其他分组的保存校验，实际提交仍由服务端检查。
+    if (canEditCustomers.value && d.customers.length && draftValue(d.customers) !== draftValue(original.value?.customers ?? [])) {
       if (d.customers.some((row) => !row.id && !row.customerId)) return invalid('relations', '请选择关联客户');
       const customerIds = d.customers.map((row) => row.customerId).filter(Boolean);
       if (new Set(customerIds).size !== customerIds.length) return invalid('relations', '关联客户不能重复');
@@ -368,6 +378,11 @@
         message.warning('请填写' + fieldNames[requiredKey as keyof typeof fieldNames]);
         return;
       }
+      const invalidRow=rowColumns.missing(draft.value,original.value,writable);
+      if (invalidRow) {
+        locate(invalidRow.group);
+        return message.warning(invalidRow.message);
+      }
       const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, design.creating.value);
       if (missing) {
         locate(missing.field.anchor);
@@ -375,7 +390,7 @@
         return;
       }
       const input = onlyExtensions ? {} as ReturnType<typeof buildItemInput>
-        : buildItemInput(draft.value, original.value, writable, user.hasPermission('product:item:status'));
+        : buildItemInput(draft.value, original.value, writable, user.hasPermission('product:item:status'),rowColumns.prepare);
       if (Object.keys(design.patch.value).length) {
         input.extensions = design.patch.value;
         if (original.value) Object.assign(input,identity(original.value));
@@ -419,6 +434,8 @@
   const baseline = ref('');
   const dirty = computed(() => open.value && ready.value && !readonly.value && (draftValue(draft.value) !== baseline.value || !!Object.keys(design.patch.value).length));
   defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave });
+  import { provideRowSheet } from '/@/components/business/design/row-columns';
+  provideRowSheet(()=>draft.value, key=>!busy.value && !readonly.value && writable(key),()=>original.value);
 </script>
 <style scoped>
   .item-editor {

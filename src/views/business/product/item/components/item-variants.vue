@@ -1,6 +1,7 @@
 <template>
   <a-card v-if="view('colors')" data-change-field="colors" title="款色" :bordered="false" size="small">
     <template #extra>
+      <RowSettings group="colors" />
       <a-button size="small" type="link" :aria-label="compact ? '展开款色' : '返回基本信息'" @click="emit('expand', 'colors')">
         {{ compact ? '展开全部字段' : '返回基本信息' }}
       </a-button>
@@ -32,12 +33,13 @@
         v-bind="colorList.table"
         :row-key="rowKey"
         :data-source="draft.colors"
-        :columns="compact ? colorSummary : colorColumns"
+        :columns="[...(compact ? colorSummary : colorColumns), ...rowColumns.columns('colors')]"
         :local-value="colorValue"
         @rows-change="visibleColors = $event"
       >
         <template #bodyCell="{ record: row, column }">
-          <template v-if="column.dataIndex === 'code'"
+          <RowCell v-if="column.dynamic" :rows="[row]" group="colors" :item="column.dynamic" :editable="edit('colors')" />
+          <template v-else-if="column.dataIndex === 'code'"
             ><a-input v-model:value="row.code" placeholder="色号" :disabled="!edit('colors') || linked(row.id, 'color')" :maxlength="64"
           /></template>
           <template v-if="column.dataIndex === 'name'"
@@ -90,6 +92,7 @@
   </a-card>
   <a-card v-if="view('sizes')" data-change-field="sizes" title="款码" :bordered="false" size="small">
     <template #extra>
+      <RowSettings group="sizes" />
       <a-button size="small" type="link" :aria-label="compact ? '展开款码' : '返回基本信息'" @click="emit('expand', 'sizes')">
         {{ compact ? '展开全部字段' : '返回基本信息' }}
       </a-button>
@@ -122,11 +125,12 @@
         v-bind="sizeList.table"
         :row-key="rowKey"
         :data-source="draft.sizes"
-        :columns="compact ? sizeSummary : sizeColumns"
+        :columns="[...(compact ? sizeSummary : sizeColumns), ...rowColumns.columns('sizes')]"
         @rows-change="visibleSizes = $event"
       >
         <template #bodyCell="{ record: row, column }">
-          <template v-if="column.dataIndex === 'code'"
+          <RowCell v-if="column.dynamic" :rows="[row]" group="sizes" :item="column.dynamic" :editable="edit('sizes')" />
+          <template v-else-if="column.dataIndex === 'code'"
             ><a-input v-model:value="row.code" placeholder="尺码编码" :disabled="!edit('sizes') || linked(row.id, 'size')"
           /></template>
           <template v-if="column.dataIndex === 'name'"
@@ -200,6 +204,11 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  const rowColumns = useRowColumns();
+
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import { fittingColumns } from '/@/components/framework/record-list/table-space';

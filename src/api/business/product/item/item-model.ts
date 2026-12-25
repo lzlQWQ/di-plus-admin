@@ -474,7 +474,7 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean, original?: 
   };
 }
 
-export function buildItemInput(draft: Draft, original: Item | undefined, edit: FieldCheck, canStatus: boolean): ItemInput {
+export function buildItemInput(draft: Draft, original: Item | undefined, edit: FieldCheck, canStatus: boolean, prepare?: (group:string, draft:object, original:object|undefined, rows:object[])=>void): ItemInput {
   const result: ItemInput = {};
   const normalize = (value: unknown) => (typeof value === 'string' ? value.trim() || null : value ?? null);
   for (const field of Object.keys(fieldNames) as (keyof ItemFields)[]) {
@@ -486,6 +486,14 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
   const before = details(draftOf(original), edit, canStatus, original);
   for (const key of Object.keys(next) as (keyof typeof next)[]) {
     if (!edit(key)) continue;
+    if (prepare && !['images','attachments'].includes(key)) {
+      const clean=[...next[key]] as object[];
+      prepare(key,draft,original,clean);
+      const old=[...before[key]] as object[];
+      if(original) prepare(key,original,original,old);
+      Reflect.set(next,key,clean);
+      Reflect.set(before,key,old);
+    }
     if (draftValue(next[key]) !== draftValue(before[key])) result[key] = next[key];
   }
   if (original && Object.keys(result).length) Object.assign(result, identity(original));

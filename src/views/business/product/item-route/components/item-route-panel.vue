@@ -114,6 +114,7 @@
         </div>
 
         <div class="table-setting-block">
+          <RowSettings group="routes" :disabled="busy || !detail || loadFailed" />
           <TableOperator
             v-if="userStore.permissionsReady"
             :key="columnSignature"
@@ -128,7 +129,7 @@
 
       <!-- 工艺路线行内维护表格 -->
       <RecordTable
-        :columns="columns"
+        :columns="[...columns,...rowColumns.columns('routes')]"
         :data-source="draftRows"
         :pagination="false"
         :loading="loading"
@@ -140,7 +141,9 @@
       >
         <template #bodyCell="{ column, record }">
           <!-- 序号 -->
-          <template v-if="column.dataIndex === 'sortOrder'">
+          <RowCell v-if="column.dynamic" :item="column.dynamic" group="routes" :rows="[record]"
+            :editable="canSave && !isAudited && !busy" />
+          <template v-else-if="column.dataIndex === 'sortOrder'">
             <a-input-number
               v-if="isCellEditable('sortOrder')"
               v-model:value="record.sortOrder"
@@ -498,6 +501,9 @@
 </template>
 
 <script setup lang="ts">
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -611,6 +617,7 @@
   const busy = computed(() => loading.value || saving.value || auditing.value || pasting.value);
 
   const detail = ref<ProductItemRouteDetailVO | null>(null);
+  const rowColumns = useRowColumns(extra.design);
   const originalRows = ref<ProductItemRouteVO[]>([]);
   const draftRows = ref<ProductItemRouteDraftRow[]>([]);
   const deletedItems = ref<ProductItemRouteDeleteItemDTO[]>([]);
@@ -642,6 +649,8 @@
   // 文件管理弹窗
   const fileManagerOpen = ref(false);
   const activeFileRow = ref<ProductItemRouteDraftRow | null>(null);
+  const rowSheet = computed(() => ({id:detail.value?.header?.version ? detail.value.itemId : undefined, routes:draftRows.value}));
+  provideRowSheet(() => rowSheet.value, () => canSave.value && !isAudited.value && !busy.value);
   const activeFileField = ref<string>('imageFileIds');
 
   let loadSeq = 0;
@@ -1103,6 +1112,7 @@
       canEdit,
       canEditSubItem: canEditSubItem.value,
       canEditColors: canEditColors.value,
+      patchColumns: (row,prior,output) => rowColumns.patch('routes',row,prior,output),
       canDelete: canDelete.value,
     });
   }
@@ -1130,6 +1140,11 @@
   async function saveInternal(): Promise<boolean> {
     if (!detail.value || loadFailed.value || busy.value || isAudited.value || !canSave.value) return false;
     const { payload, hasChanges } = computeDiff();
+    const invalid = rowColumns.missing(rowSheet.value, {routes:originalRows.value}, () => true);
+    if (invalid) {
+      message.warning(invalid.message);
+      return false;
+    }
     if (!extra.validate()) return false;
     if (!hasChanges && !extra.dirty.value) {
       message.info('没有需要保存的变更');
