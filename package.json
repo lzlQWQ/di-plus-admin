@@ -32,6 +32,7 @@
     "mitt": "3.0.1",
     "nprogress": "0.2.0",
     "pinia": "2.1.7",
+    "re2js": "2.13.0",
     "sm-crypto": "0.3.13",
     "sortablejs": "1.15.0",
     "ua-parser-js": "1.0.35",

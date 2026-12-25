@@ -1,3 +1,4 @@
+import { violation, type FieldRule } from './value-rule';
 import { modules, designRights, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
@@ -28,6 +29,7 @@ export type Field = {
   searchable: boolean;
   inList: boolean;
   active: boolean;
+  rule?: FieldRule | null;
   required?: boolean;
   serverValidate?: boolean | null;
 };
@@ -41,12 +43,13 @@ export type Appearance = {
   hidden: string[];
   formHidden: string[];
   buttons: string[];
+  valueRules?: Record<string, FieldRule>;
   requiredFields?: string[];
   clientOnlyFields?: string[];
 };
 export type Designer = {
   usedFields?: string[];
-  requiredCandidates?: { value: string; label: string }[];
+  requiredCandidates?: { value: string; label: string; ruleKind?: FieldRule['kind'] }[];
   page: { removed?: string[]; appearance: Appearance; revision: number; fields: Field[]; actions: { trigger: string; label: string; target: string }[] };
   dictionaries: Option[];
   targets: string[];
@@ -81,6 +84,16 @@ export function missingRequired(fields: Visible[], values: Values, initial: Valu
     if (!creating && (!Object.hasOwn(values, field.code) || !initial[field.code]?.some((v) => v.trim()))) return false;
     return !values[field.code]?.some((v) => v.trim());
   });
+}
+
+export function fieldIssue(fields: Visible[], values: Values, initial: Values, creating: boolean) {
+  const missing = missingRequired(fields, values, initial, creating);
+  if (missing) return { field: missing.field, message: '请填写「' + missing.field.name + '」' };
+  for (const { field, create, edit } of fields) {
+    if (!field.active || !field.rule || !(creating ? create : edit)) continue;
+    const reason = violation(field.rule, values[field.code], creating ? undefined : initial[field.code]);
+    if (reason) return { field, message: '「' + field.name + '」' + reason };
+  }
 }
 
 export function changedValues(fields: Visible[], values: Values, initial: Values, creating: boolean) {
