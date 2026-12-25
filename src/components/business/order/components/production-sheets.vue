@@ -15,11 +15,11 @@
           <a-select v-model:value="versionId" placeholder="审核版本 / 替代方案" allow-clear show-search
             option-filter-prop="label" style="width:min(260px,68vw)" :options="versions" :disabled="!styleId || busy"
             @dropdown-visible-change="loadVersions" />
-          <a-button :loading="loading" :disabled="!styleId || !versionId || busy" @click="pullVersion">按版本带入</a-button>
+          <a-button :loading="loading" :disabled="!styleId || !versionId || busy" data-design-trigger="saved" :data-design-button="def.title + '·按版本带入'" @click="pullVersion">按版本带入</a-button>
         </template>
-        <a-button v-if="canPull" :disabled="!styleId || busy || !!sizeWarning" :loading="loading" @click="pull">从款号带入</a-button>
-        <a-button v-if="group === 'milestones' && canAdd" :disabled="busy || !order.deliveryDate" @click="schedule">按交期排节点</a-button>
-        <a-button type="primary" v-if="canAdd" :disabled="busy || (group !== 'milestones' && !styleId)" @click="add()">新增行</a-button>
+        <a-button v-if="canPull" :disabled="!styleId || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved" :data-design-button="def.title + '·从款号带入'" @click="pull">从款号带入</a-button>
+        <a-button v-if="group === 'milestones' && canAdd" :disabled="busy || !order.deliveryDate" data-design-trigger="saved" :data-design-button="def.title + '·按交期排节点'" @click="schedule">按交期排节点</a-button>
+        <a-button type="primary" v-if="canAdd" :disabled="busy || (group !== 'milestones' && !styleId)" data-design-trigger="saved" :data-design-button="def.title + '·新增行'" @click="add()">新增行</a-button>
       </a-space>
     </header>
     <a-alert v-if="group !== 'milestones' && !styles.length" show-icon message="请先在订单数据中选择款号，并确认有权查看款号。" />
@@ -40,8 +40,8 @@
         <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable" />
         <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'actions'" :size="4">
-          <a-button type="link" size="small" v-if="canAdd" :disabled="busy" @click="add(record)">复制</a-button>
-          <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" @click="remove(index)"
+          <a-button type="link" size="small" v-if="canAdd" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·复制'" @click="add(record)">复制</a-button>
+          <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·移除'" @click="remove(index)"
             >移除</a-button
           >
         </a-space>
@@ -153,7 +153,8 @@
   import { useRowColumns } from '/@/components/business/design/row-columns';
   const rowColumns = useRowColumns();
   const props = defineProps<{ group: Sheet; order: Order; rows: SheetRow[]; editable: boolean; busy: boolean }>();
-  const emit = defineEmits<{ change: [rows: SheetRow[]] }>();
+  const emit = defineEmits<{ change: [rows: SheetRow[]]; savedAction: [key: string] }>();
+  const onChange = (action: string) => emit('savedAction', '详情·' + def.value.title + '·' + action);
   const user = useUserStore(),
     dict = useDictStore(),
     styleId = ref<string>(),
@@ -302,6 +303,7 @@
     if (r) rowColumns.copy(props.group,r,row);
     if (!r && props.group === 'productionBom') row.accessoryFlag = !canMaterial({});
     emit('change', [...props.rows, row]);
+    onChange(r ? '复制' : '新增行');
   }
   function remove(i: number) {
     if (props.busy || !props.editable || !props.rows[i] || (props.rows[i].id && !writable(def.value.guard, props.rows[i]))) return;
@@ -309,13 +311,14 @@
       'change',
       props.rows.filter((_, j) => i !== j)
     );
+    onChange('移除');
   }
   const session = captureSession();
   let active = true;
   onBeforeUnmount(() => {
     active = false;
   });
-  function propose(rows: SheetRow[], item?: string) {
+  function propose(rows: SheetRow[], item?: string, action = '从款号带入') {
     if (!rows.length) return message.warning('当前没有可带入的资料');
     const group = props.group;
     const matches = (r: SheetRow) => group === 'milestones' || r.itemId === item;
@@ -360,11 +363,13 @@
           if (JSON.stringify(result) !== JSON.stringify(change)) return message.warning('权限已变化，请重新操作');
           if (group === 'milestones') {
             emit('change', result.rows);
+            onChange('按交期排节点');
             return;
           }
           let index = 0;
           const combined = props.rows.map((r) => (matches(r) ? result.rows[index++] : r));
           emit('change', [...combined, ...result.rows.slice(index)]);
+          onChange(action);
         } catch (e) {
           message.warning((e as Error).message);
         }
@@ -392,7 +397,7 @@
     try{
       const {data}=await approved.snapshot(id,item,substitute);
       if(!active||!isCurrentSession(session)||item!==styleId.value||versionId.value!==choice||!canVersion.value)return;
-      propose(data.map(row=>({...row,accessoryFlag:row.accessoryFlag==='true',sourceVersion:row.sourceVersion?Number(row.sourceVersion):undefined})),item);
+      propose(data.map(row=>({...row,accessoryFlag:row.accessoryFlag==='true',sourceVersion:row.sourceVersion?Number(row.sourceVersion):undefined})), item, '按版本带入');
     }finally{loading.value=false}
   }
   async function pull() {

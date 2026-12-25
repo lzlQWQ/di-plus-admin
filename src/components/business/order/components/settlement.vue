@@ -8,7 +8,7 @@
           >合计 <b>{{ sum }}</b></span
         >
         <span v-if="!expense && visible('percentage')">已分配 {{ ratio }}%</span>
-        <a-button v-if="editable && canAdd" type="primary" :disabled="rows.length >= 100" @click="append()"
+        <a-button v-if="editable && canAdd" type="primary" :disabled="rows.length >= 100" data-design-trigger="saved" :data-design-button="groupTitle + '·新增'" @click="append()"
           >新增{{ expense ? '费用' : '分期' }}</a-button
         >
       </a-space>
@@ -26,18 +26,13 @@
         <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable" />
         <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'settlementTools'">
-          <a-button v-if="canAdd" type="link" size="small" :disabled="rows.length >= 100" @click="append(record)">复制</a-button>
+          <a-button v-if="canAdd" type="link" size="small" :disabled="rows.length >= 100" data-design-trigger="saved" :data-design-button="groupTitle + '·复制'" @click="append(record)">复制</a-button>
           <a-button
             v-if="!record.id || (expense ? writable('quantity', record) : writable('percentage', record) && writable('amount', record))"
             danger
             type="text"
             size="small"
-            @click="
-              emit(
-                'update:rows',
-                rows.filter((row) => row !== record)
-              )
-            "
+            data-design-trigger="saved" :data-design-button="groupTitle + '·移除'" @click="remove(record)"
             >移除</a-button
           >
         </a-space>
@@ -86,10 +81,11 @@
   import { useRowColumns } from '/@/components/business/design/row-columns';
   const rowColumns = useRowColumns();
   const props = defineProps<{ rows: SettlementRow[]; group: 'expenses' | 'installments'; resource: string; editable: boolean; total?: string }>();
-  const emit = defineEmits<{ 'update:rows': [rows: SettlementRow[]] }>();
+  const emit = defineEmits<{ 'update:rows': [rows: SettlementRow[]]; savedAction: [key: string] }>();
   const user = useUserStore(),
     Money = Decimal.clone({ precision: 56 });
   const expense = computed(() => props.group === 'expenses');
+  const groupTitle = computed(() => expense.value ? '其它费用' : '分期付款');
   const visible = (k: string) => user.canViewField(props.resource, k);
   const writable = (k: string, r: SettlementRow) => props.editable && visible(k) && user.canEditField(props.resource + (r.id ? '' : 'Create'), k);
   const numeric = ['quantity', 'price', 'amount', 'percentage'];
@@ -128,6 +124,12 @@
     for (const k of fields.value) if (writable(k, target) && source) Reflect.set(target, k, Reflect.get(source, k));
     if (expense.value && !source) target.quantity = '1';
     emit('update:rows', [...props.rows, target]);
+    emit('savedAction', '详情·' + groupTitle.value + (source ? '·复制' : '·新增'));
+  }
+  function remove(record: SettlementRow) {
+    if (!props.editable || !props.rows.includes(record)) return;
+    emit('update:rows', props.rows.filter((row) => row !== record));
+    emit('savedAction', '详情·' + groupTitle.value + '·移除');
   }
   function changed(key: string, row: SettlementRow) {
     if (key === 'percentage' && writable('amount', row)) row.amount = undefined;

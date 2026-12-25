@@ -67,7 +67,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button type="primary" v-if="can('add')" :disabled="blocked || !canCreate" @click="editor?.start()"><PlusOutlined />新单</a-button>
-          <a-button :disabled="!target || blocked" @click="target && list.open(target)">详情</a-button>
+          <a-button :disabled="!target || blocked" @click="companyTools ? companyTools.detail(target?.id, () => target && list.open(target)) : target && list.open(target)">详情</a-button>
           <slot name="related" :target="target" :blocked="blocked" />
           <a-button
             v-if="requisition && canTransfer(kind, user)"
@@ -98,7 +98,7 @@
             >导出</a-button
           >
 
-          <CompanyTools ref="companyTools" :module="props.kind" :columns="columns" :rows="rows" inline-values @changed="load" />
+          <CompanyTools :targets="list.targets" ref="companyTools" :module="props.kind" :columns="columns" :rows="rows" inline-values @changed="load" />
         </div>
         <div class="table-setting-block">
           <TableOperator

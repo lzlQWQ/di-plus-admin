@@ -17,12 +17,12 @@
         <a-button v-if="!stock && can('add') && transferable" type="primary" @click="start()"
           ><template #icon><PlusOutlined /></template>新建</a-button
         >
-        <a-button :disabled="!selected" @click="start(selected)">详情</a-button>
+        <a-button :disabled="!selected" @click="companyTools ? companyTools.detail(selected?.id, () => start(selected)) : start(selected)">详情</a-button>
         <a-button v-for="op in operations(selected)" :key="op" :disabled="busy" :danger="danger(op)" @click="transition(selected!, op)">{{
           actions[op]
         }}</a-button>
         <span v-if="stock" class="stock-caption">按入库批次查看，点击物料查看流水</span>
-        <CompanyTools ref="companyTools" :key="stock?'stock':resource" :module="stock?'supplyInventory':resource as Module"  :columns="columns" :rows="rows" />
+        <CompanyTools :targets="checked.length ? checked : selected ? [selected] : []" ref="companyTools" :key="stock?'stock':resource" :module="stock?'supplyInventory':resource as Module"  :columns="columns" :rows="rows" />
         <div class="grow" />
         <a-button
           v-if="kind === 'Inbound' && !inventory && can('inventory')"
@@ -45,7 +45,7 @@
         size="small"
         :scroll="{ x: 'max-content', y: 'max(230px, calc(100dvh - 350px))' }"
         :custom-row="rowEvents"
-        :row-selection="{ type: 'radio', selectedRowKeys: selected ? [selected.id] : [], onChange: select }"
+        :row-selection="{ type: stock ? 'radio' : 'checkbox', selectedRowKeys: checked.map(r => r.id), onChange: select }"
       >
         <template #bodyCell="{ column, record }">
           <a-button v-if="column.key === columns[0]?.key" type="link" class="open" @click="start(record)">{{ display(record, column.key) }}</a-button>
@@ -108,7 +108,7 @@
             <a-input v-else v-model:value="draft[key]" :maxlength="200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
           </a-form-item>
         </a-form>
-        <InlineFields v-if="!stock" :disabled="busy || !editable" />
+        <InlineFields :unsaved="dirty" v-if="!stock" :disabled="busy || !editable" />
         <SourceFields v-else-if="current" module="supplyInventory" :id="current.id" />
         <a-descriptions v-if="!stock && summary.length && !dirty" size="small" bordered :column="2">
           <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
@@ -129,8 +129,9 @@
       <template #footer="{ close: leave }">
         <div class="tools">
           <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!current && !dirty" @click="save">保存草稿</a-button>
-          <a-button v-for="op in operations(current)" :key="op" :danger="danger(op)" :disabled="dirty || busy" @click="transition(current!, op)">{{
+          <a-button v-if="editable" type="primary" :loading="busy" :disabled="!!current && !dirty" data-design-button="保存" @click="save">保存草稿</a-button>
+          <a-button v-for="op in operations(current)" :key="op"
+            :data-design-button="actions[op]" :data-design-key="['approve', 'enable', 'disable'].includes(op) ? actions[op] : undefined" :danger="danger(op)" :disabled="dirty || busy" @click="transition(current!, op)">{{
             actions[op]
           }}</a-button>
         </div>
@@ -335,8 +336,19 @@
       if (t === ticket[k]) pending[k] = false;
     }
   }
-  const select = (_: unknown, records: SupplyRow[]) => (selected.value = records[0]);
-  const rowEvents = (r: SupplyRow) => ({ onClick: () => (selected.value = r), onDblclick: () => start(r) });
+  const checked = ref<SupplyRow[]>([]);
+  function select(_: unknown, records: SupplyRow[]) {
+    checked.value = records;
+    selected.value = records.length === 1 ? records[0] : undefined;
+  }
+  const rowEvents = (r: SupplyRow) => ({
+    onClick: (event: MouseEvent) => {
+      if (!(event.target as Element).closest('.ant-table-selection-column,button')) select(undefined, [r]);
+    },
+    onDblclick: (event: MouseEvent) => {
+      if (!(event.target as Element).closest('.ant-table-selection-column,button')) void start(r);
+    },
+  });
   function reset() {
     extensionFilter.value = undefined;
     status.value = stock.value ? 'POSTED' : undefined;
@@ -351,6 +363,7 @@
     const session = captureSession(),
       id = ++reading;
     selected.value = undefined;
+    checked.value = [];
     if (!can(stock.value ? 'inventory' : 'query') || !user.permissionsReady) {
       rows.value = [];
       total.value = 0;

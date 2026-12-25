@@ -11,19 +11,19 @@
       <a-space wrap :size="8">
         <RowSettings group="poRows" :po-groups="groups.map(g=>g.lines)" />
         <template v-if="editable">
-        <a-button type="primary" v-if="canAdd" :disabled="locked || lines.length >= 500" @click="add"><PlusOutlined />新增 PO</a-button>
-        <a-button v-if="canAdd" :disabled="locked || !selected" @click="copy">复制 PO</a-button>
-        <a-button v-if="canNewSize" :disabled="locked" @click="startSize">添加尺码</a-button>
-        <a-button v-if="canRatio" :disabled="locked || !selected || !selected.lines[0].itemId" @click="startRatio">按配比配码</a-button>
-        <a-button v-if="canPrice" :disabled="locked || !selected?.lines[0].itemId" @click="defaultPrice">默认单价</a-button>
+        <a-button type="primary" v-if="canAdd" :disabled="locked || lines.length >= 500" data-design-button="配码·新增PO" data-design-trigger="saved" @click="add"><PlusOutlined />新增 PO</a-button>
+        <a-button v-if="canAdd" :disabled="locked || !selected" data-design-button="配码·复制PO" data-design-trigger="saved" @click="copy">复制 PO</a-button>
+        <a-button v-if="canNewSize" :disabled="locked" data-design-button="配码·添加尺码" @click="startSize">添加尺码</a-button>
+        <a-button v-if="canRatio" :disabled="locked || !selected || !selected.lines[0].itemId" data-design-button="配码·按配比配码" data-design-trigger="saved" @click="startRatio">按配比配码</a-button>
+        <a-button v-if="canPrice" :disabled="locked || !selected?.lines[0].itemId" data-design-button="配码·默认单价" data-design-trigger="saved" @click="defaultPrice">默认单价</a-button>
         <a-space-compact>
-          <a-button :disabled="locked || selectedIndex <= 0" @click="move(-1)"><ArrowUpOutlined />上移</a-button>
-          <a-button :disabled="locked || selectedIndex < 0 || selectedIndex >= groups.length - 1" @click="move(1)"
+          <a-button :disabled="locked || selectedIndex <= 0" data-design-button="配码·上移" data-design-trigger="saved" @click="move(-1)"><ArrowUpOutlined />上移</a-button>
+          <a-button :disabled="locked || selectedIndex < 0 || selectedIndex >= groups.length - 1" data-design-button="配码·下移" data-design-trigger="saved" @click="move(1)"
             ><ArrowDownOutlined />下移</a-button
           >
         </a-space-compact>
-        <a-button v-if="canSize" :disabled="locked || !removableSize" @click="removeSize">移除尺码</a-button>
-        <a-button danger :disabled="locked || !selected || !writable(selected, 'quantity')" @click="remove">删除 PO</a-button>
+        <a-button v-if="canSize" :disabled="locked || !removableSize" data-design-button="配码·移除尺码" data-design-trigger="saved" @click="removeSize">移除尺码</a-button>
+        <a-button danger :disabled="locked || !selected || !writable(selected, 'quantity')" data-design-button="配码·删除PO" data-design-trigger="saved" @click="remove">删除 PO</a-button>
         </template>
       </a-space>
     </header>
@@ -204,7 +204,7 @@
     pick: (line: Line, id: string, code: string, name: string) => Promise<void>;
     duplicate: (line: Line) => Line;
   }>();
-  const emit = defineEmits<{ 'update:lines': [lines: Line[]] }>();
+  const emit = defineEmits<{ 'update:lines': [lines: Line[]]; savedAction: [key: string] }>();
   const host = ref<HTMLElement>(),
     width = ref(0);
   watch(host, (node, _, cleanup) => {
@@ -458,6 +458,7 @@
     if (props.lineWrite('dueDate', line)) line.dueDate = props.deliveryDate || undefined;
     const key = assign([line]);
     emit('update:lines', [...props.lines, line]);
+    emit('savedAction', '详情·配码·新增PO');
     void jump(key);
   }
   function copy() {
@@ -472,6 +473,7 @@
     const out = props.lines.slice();
     out.splice(last + 1, 0, ...added);
     emit('update:lines', out);
+    emit('savedAction', '详情·配码·复制PO');
     void jump(key);
   }
   let confirmation: ReturnType<typeof Modal.confirm> | undefined;
@@ -480,6 +482,7 @@
     if (locked.value || !props.editable || !groups.value[idx + step] || idx < 0) return;
     const key = selected.value.key;
     emit('update:lines', moveRows(groups.value, idx, step));
+    emit('savedAction', step > 0 ? '详情·配码·下移' : '详情·配码·上移');
     void jump(key);
   }
   function confirmOverwrite(title: string, changed: boolean, apply: () => void) {
@@ -517,7 +520,11 @@
     if (!price) return message.warning('当前款号没有可用的出货价，请核对档案和字段权限');
     const changed = g.lines.some((l) => l.price != null && displayDecimal(l.price) !== displayDecimal(price));
     confirmOverwrite('将当前 PO 单价设为 ' + displayDecimal(price) + '？', changed, () => {
-      if (props.canPick && g.lines.every((l) => props.lines.includes(l))) setField(g, 'price', price);
+      if (props.canPick && !locked.value && writable(g, 'price') && g.lines.every((l) => props.lines.includes(l))) {
+        const modified = g.lines.some((line) => line.price !== price);
+        setField(g, 'price', price);
+        if (modified) emit('savedAction', '详情·配码·默认单价');
+      }
     });
   }
   function shortcut(e: KeyboardEvent) {
@@ -562,7 +569,7 @@
       message.warning((err as Error).message);
     }
   }
-  function confirmRemove(lines: Line[], title: string) {
+  function confirmRemove(lines: Line[], title: string, button: string) {
     if (!props.editable || locked.value || !lines.length || !lines.every((l) => props.lineWrite('quantity', l)))
       return message.warning('无权移除此行数量');
     const session = captureSession();
@@ -573,24 +580,26 @@
       okType: 'danger',
       onOk() {
         if (disposed || locked.value || !props.editable || !isCurrentSession(session) || !lines.every((l) => props.lineWrite('quantity', l))) return;
+        if (!lines.every((line) => props.lines.includes(line))) return;
         emit(
           'update:lines',
           props.lines.filter((l) => !lines.includes(l))
         );
+        emit('savedAction', button);
         focused.value = undefined;
       },
     });
   }
   function remove() {
     const g = selected.value;
-    if (g) confirmRemove(g.lines, '删除当前 PO 行的 ' + g.lines.length + ' 条明细？');
+    if (g) confirmRemove(g.lines, '删除当前 PO 行的 ' + g.lines.length + ' 条明细？', '详情·配码·删除PO');
   }
   function removeSize() {
     const g = selected.value,
       size = selectedSize.value;
     if (!g || !size) return;
     const cell = g.cells.get(size);
-    if (cell && props.lineWrite('sizeName', cell)) confirmRemove([cell], '移除当前 PO 的 ' + size + ' 数量？');
+    if (cell && props.lineWrite('sizeName', cell)) confirmRemove([cell], '移除当前 PO 的 ' + size + ' 数量？', '详情·配码·移除尺码');
   }
   onBeforeUnmount(() => {
     disposed = true;
@@ -646,6 +655,7 @@
     if (!canRatio.value || !ratioOpen.value || ratioError.value || !ratioPlan.value.edits.length) return;
     try {
       submit(ratioPlan.value.edits);
+      emit('savedAction', '详情·配码·按配比配码');
       ratioOpen.value = false;
     } catch (err) {
       message.warning((err as Error).message);

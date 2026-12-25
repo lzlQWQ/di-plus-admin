@@ -741,8 +741,8 @@ function fabricPurchaseApi() {
     history: (id: Id) =>
       getRequest(`/admin/order/fabric-purchase/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
     detail: (id: Id) => getRequest(`/admin/order/fabric-purchase/${id}`) as unknown as Promise<ResponseModel<Order>>,
-    save: (data: object, edit: boolean) =>
-      edit ? putRequest('/admin/order/fabric-purchase', data) : postRequest('/admin/order/fabric-purchase', data),
+    save: (data: object, edit: boolean, config?: { params: { pageActions: string } }) =>
+      edit ? putRequest('/admin/order/fabric-purchase', data, ...(config ? [config] : [])) : postRequest('/admin/order/fabric-purchase', data, ...(config ? [config] : [])),
     action: (op: string, row: Order, reason?: string) => {
       const command = { id: row.id, version: row.version, reason };
       return op === 'delete' ? deleteRequest('/admin/order/fabric-purchase', command) : putRequest(`/admin/order/fabric-purchase/${op}`, command);
@@ -767,8 +767,8 @@ function accessoryPurchaseApi() {
     history: (id: Id) =>
       getRequest(`/admin/order/accessory-purchase/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
     detail: (id: Id) => getRequest(`/admin/order/accessory-purchase/${id}`) as unknown as Promise<ResponseModel<Order>>,
-    save: (data: object, edit: boolean) =>
-      edit ? putRequest('/admin/order/accessory-purchase', data) : postRequest('/admin/order/accessory-purchase', data),
+    save: (data: object, edit: boolean, config?: { params: { pageActions: string } }) =>
+      edit ? putRequest('/admin/order/accessory-purchase', data, ...(config ? [config] : [])) : postRequest('/admin/order/accessory-purchase', data, ...(config ? [config] : [])),
     action: (op: string, row: Order, reason?: string) => {
       const command = { id: row.id, version: row.version, reason };
       return op === 'delete'
@@ -795,8 +795,8 @@ function productionOrderApi() {
     history: (id: Id) =>
       getRequest(`/admin/order/production-order/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
     detail: (id: Id) => getRequest(`/admin/order/production-order/${id}`) as unknown as Promise<ResponseModel<Order>>,
-    save: (data: object, edit: boolean) =>
-      edit ? putRequest('/admin/order/production-order', data) : postRequest('/admin/order/production-order', data),
+    save: (data: object, edit: boolean, config?: { params: { pageActions: string } }) =>
+      edit ? putRequest('/admin/order/production-order', data, ...(config ? [config] : [])) : postRequest('/admin/order/production-order', data, ...(config ? [config] : [])),
     action: (op: string, row: Order, reason?: string) => {
       const command = { id: row.id, version: row.version, reason };
       return op === 'delete' ? deleteRequest('/admin/order/production-order', command) : putRequest(`/admin/order/production-order/${op}`, command);
@@ -821,8 +821,8 @@ function fabricRequisitionApi() {
     history: (id: Id) =>
       getRequest(`/admin/order/fabric-requisition/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
     detail: (id: Id) => getRequest(`/admin/order/fabric-requisition/${id}`) as unknown as Promise<ResponseModel<Order>>,
-    save: (data: object, edit: boolean) =>
-      edit ? putRequest('/admin/order/fabric-requisition', data) : postRequest('/admin/order/fabric-requisition', data),
+    save: (data: object, edit: boolean, config?: { params: { pageActions: string } }) =>
+      edit ? putRequest('/admin/order/fabric-requisition', data, ...(config ? [config] : [])) : postRequest('/admin/order/fabric-requisition', data, ...(config ? [config] : [])),
     action: (op: string, row: Order, reason?: string) => {
       const command = { id: row.id, version: row.version, reason };
       return op === 'delete'
@@ -850,8 +850,8 @@ function accessoryRequisitionApi() {
     history: (id: Id) =>
       getRequest(`/admin/order/accessory-requisition/${id}/history`) as unknown as Promise<ResponseModel<{ time: string; operation: string }[]>>,
     detail: (id: Id) => getRequest(`/admin/order/accessory-requisition/${id}`) as unknown as Promise<ResponseModel<Order>>,
-    save: (data: object, edit: boolean) =>
-      edit ? putRequest('/admin/order/accessory-requisition', data) : postRequest('/admin/order/accessory-requisition', data),
+    save: (data: object, edit: boolean, config?: { params: { pageActions: string } }) =>
+      edit ? putRequest('/admin/order/accessory-requisition', data, ...(config ? [config] : [])) : postRequest('/admin/order/accessory-requisition', data, ...(config ? [config] : [])),
     action: (op: string, row: Order, reason?: string) => {
       const command = { id: row.id, version: row.version, reason };
       return op === 'delete'

@@ -243,6 +243,7 @@
         </div>
         <div v-else-if="boundCount" class="source-hint">已关联申购 {{ boundCount }} 行。物料、规格及来源已锁定，可调整本次采购量和交期。</div>
         <PoMatrix
+          @saved-action="design.queue"
           v-if="production && tab === 'main' && view('lines') && visibleLine.length"
           :lines="draft.lines || []"
           @update:lines="draft.lines = $event"
@@ -275,8 +276,8 @@
               <a-button v-if="!production && canAdd && canBom" :disabled="busy" @click="reviewSource()">{{
                 fromOrderOnly ? '选生产订单' : '导入款 BOM'
               }}</a-button>
-              <a-button v-if="!production && canPick && lineView('price')" :disabled="busy" @click="refreshPrices">更新单价</a-button>
-              <a-button v-if="!fromOrderOnly" :disabled="!canAdd || busy" @click="add()"><PlusOutlined />添加明细</a-button></a-space
+              <a-button v-if="!production && canPick && lineView('price')" :disabled="busy" data-design-trigger="saved" data-design-button="更新单价" @click="refreshPrices">更新单价</a-button>
+              <a-button v-if="!fromOrderOnly" :disabled="!canAdd || busy" data-design-button="明细·添加明细" data-design-trigger="saved" @click="add()"><PlusOutlined />添加明细</a-button></a-space
             >
           </div>
           <a-alert v-if="!production && minWarning" type="warning" show-icon :message="minWarning" style="margin-bottom: 8px" />
@@ -295,7 +296,7 @@
               <template v-else-if="column.dataIndex === 'position'">{{ index + 1 }}</template>
               <template v-else-if="column.dataIndex === 'tools'">
                 <a-space :size="8">
-                  <a-button v-if="production && !line.id" type="link" size="small" :disabled="!canAdd || busy || !line.itemId" @click="matrix(line)"
+                  <a-button v-if="production && !line.id" type="link" size="small" :disabled="!canAdd || busy || !line.itemId" data-design-trigger="saved" data-design-button="明细·配码" @click="matrix(line)"
                     >配码</a-button
                   >
                   <a-button
@@ -319,10 +320,10 @@
                     type="link"
                     size="small"
                     :disabled="!canAdd || busy"
-                    @click="add(line, index)"
+                    data-design-button="明细·复制" data-design-trigger="saved" @click="add(line, index)"
                     >复制</a-button
                   >
-                  <a-button danger type="text" size="small" :disabled="busy || (!!line.id && !lineWrite('quantity', line))" @click="remove(line)"
+                  <a-button danger type="text" size="small" :disabled="busy || (!!line.id && !lineWrite('quantity', line))" data-design-button="明细·移除" data-design-trigger="saved" @click="remove(line)"
                     >移除</a-button
                   >
                 </a-space>
@@ -454,9 +455,10 @@
       />
       <a-space v-if="activeSheet === 'ratioPlans' && canApplyPlan && planOptions.length" wrap style="margin-bottom: 12px">
         <a-select v-model:value="selectedPlan" :options="planOptions" placeholder="选择配比方案" style="width: min(320px, 70vw)" />
-        <a-button :disabled="busy || !selectedPlan" @click="applyPlan">按方案填订单数量</a-button>
+        <a-button :disabled="busy || !selectedPlan" data-design-trigger="saved" data-design-button="按方案填订单数量" @click="applyPlan">按方案填订单数量</a-button>
       </a-space>
       <ProductionSheets
+        @saved-action="design.queue"
         v-if="activeSheet"
         :key="activeSheet"
         :order="draft"
@@ -467,6 +469,7 @@
         @change="changeSheet"
       />
       <Settlement
+        @saved-action="design.queue"
         v-if="tab === 'expenses' || tab === 'installments'"
         :key="tab"
         :group="tab"
@@ -535,13 +538,14 @@
           type="primary"
           :loading="saving"
           :disabled="busy"
-          @click="save"
+          data-design-button="保存" @click="save"
           >保存</a-button
         >
         <template v-if="design.rights.value.fields || design.rights.value.required || design.rights.value.layout">
           <a-button type="dashed" :disabled="busy || !design.schema.value" @click="fieldEditor?.openEditor()">字段管理</a-button>
-          <DesignTools ref="fieldEditor" embedded :disabled="busy" :anchors="[{ value: 'record', label: '单头 · 动态字段' }]" />
         </template>
+        <DesignTools ref="fieldEditor"
+          :id="draft.id" :disabled="busy || !!panel?.dirty" :anchors="[{ value: 'record', label: '单头 · 动态字段' }]" />
         <a-button
           v-if="requisition && draft.status === 'APPROVED' && canTransfer(kind, user)"
           type="primary"
@@ -551,7 +555,7 @@
           转采购单
         </a-button>
         <template v-if="draft.id && !panel?.dirty"
-          ><a-button v-for="op in operations" :key="op" :disabled="busy" @click="emit('action', draft, op)">{{ actions[op] }}</a-button></template
+          ><a-button v-for="op in operations" :key="op" :data-design-button="actions[op]" :data-design-key="op === 'approve' ? '审核' : undefined" :disabled="busy" @click="emit('action', draft, op)">{{ actions[op] }}</a-button></template
         >
       </a-space>
       <div class="totals">
@@ -827,6 +831,7 @@
           const next = preview();
           if (JSON.stringify(next) !== before) return message.warning('方案或明细已变化，请重新核对');
           next.forEach(({ line, ...patch }) => Object.assign(line, patch));
+          if (next.length) design.queue('详情·按方案填订单数量');
           tab.value = 'main';
         },
       });
@@ -1247,6 +1252,7 @@
               r.price = prices.get(r.itemId!);
               count++;
             }
+          if (count) design.queue('详情·更新单价');
           message.info('已更新 ' + count + ' 行采购单价');
         } finally {
           pending.value--;
@@ -1330,7 +1336,10 @@
     if (!list || !write('lines')) return;
     const pos = list.indexOf(line);
     if (line.id && !lineWrite('quantity', line)) return;
-    if (pos >= 0) list.splice(pos, 1);
+    if (pos >= 0) {
+      list.splice(pos, 1);
+      design.queue('详情·明细·移除');
+    }
   }
   function snapshot(field: string) {
     const label = Reflect.get(draft.value, field.replace(/Id$/, 'Name'));
@@ -1758,11 +1767,12 @@
     if (copy.requisitionLineId && lineView('requisitionNo')) copy.requisitionNo = line.requisitionNo;
     return copy;
   }
-  function add(line?: Line, index?: number) {
+  function add(line?: Line, index?: number, initial = false) {
     if (!canAdd.value || pending.value || saving.value) return;
     const list = (draft.value.lines ??= []);
     if (list.length >= 500) return message.warning('每单最多 500 行明细');
     list.splice(index == null ? list.length : index + 1, 0, line ? duplicate(line) : {});
+    if (!initial) design.queue(line ? '详情·明细·复制' : '详情·明细·添加明细');
   }
   const showMatrix = ref(false),
     colors = ref<string[]>([]),
@@ -1798,6 +1808,7 @@
     );
     if (!items.length || pos < 0 || list.length + items.length > 501) return message.warning('请检查配码数量，每单最多 500 行');
     list.splice(pos, 1, ...items);
+    design.queue('详情·明细·配码');
     showMatrix.value = false;
   }
   const minWarning = computed(() => {
@@ -1985,7 +1996,7 @@
         }
         if (production && write('sizeUnit') && !draft.value.sizeUnit) draft.value.sizeUnit = 'cm';
         if (write('orderDate')) draft.value.orderDate = dayjs().format('YYYY-MM-DD');
-        if (!draft.value.lines?.length) add();
+        if (!draft.value.lines?.length) add(undefined, undefined, true);
       }
       attachments.value = source.id && !copy ? source.attachmentFiles || [] : [];
       try {
@@ -1996,6 +2007,7 @@
       if (token !== generation || !isCurrentSession(session)) return;
       if (!copy) defaultTerms();
       open.value = true;
+      if (draft.value.id) design.opened(draft.value.id);
     } finally {
       if (token === generation) {
         loading.value = false;
@@ -2154,7 +2166,9 @@
     if (!session || !isCurrentSession(session)) return;
     saving.value = true;
     try {
-      await api.save(input, update);
+      const config = design.actionConfig();
+      if (config) await api.save(input, update, config);
+      else await api.save(input, update);
       if (token !== generation || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
