@@ -40,6 +40,7 @@
   />
 </template>
 <script setup lang="ts">
+  import { Input as AInput, InputNumber as AInputNumber, DatePicker as ADatePicker, Select as ASelect } from 'ant-design-vue';
   import { computed } from 'vue';
   import type { Visible } from './page-design';
   const props = defineProps<{ item: Visible; value?: string[]; disabled?: boolean; filter?: boolean }>();
@@ -50,7 +51,7 @@
     const stale = (props.value ?? []).filter((v) => !options.some((o) => o.value === v));
     return [...options, ...stale.map((value) => ({ value, label: '已失效', disabled: true }))];
   });
-  function change(value?: string | string[] | null) {
-    emit('update:value', Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : [value]);
+  function change(value?: unknown) {
+    emit('update:value', Array.isArray(value) ? value.map(String) : value === undefined || value === null || value === '' ? [] : [String(value)]);
   }
 </script>

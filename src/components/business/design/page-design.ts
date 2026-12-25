@@ -1,3 +1,4 @@
+import { modules, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -18,15 +19,16 @@ export type Field = {
 type Option = { id: string; code: string; label: string };
 export type Visible = { field: Field & { code: string }; create: boolean; edit: boolean; options: Option[] };
 export type Values = Record<string, string[]>;
+export type Appearance = { order: string[]; hidden: string[]; formHidden: string[]; buttons: string[] };
 export type Designer = {
-  page: { revision: number; fields: Field[]; actions: { trigger: string; label: string; target: string }[] };
+  page: { appearance: Appearance; revision: number; fields: Field[]; actions: { trigger: string; label: string; target: string }[] };
   dictionaries: Option[];
   targets: string[];
   events: { eventNo: string; created: string; actionCode: string; targetKey: string; result: string }[];
 };
-type Schema = { revision: number; fields: Visible[]; buttons: string[] };
+type Schema = { appearance: Appearance; revision: number; fields: Visible[]; buttons: string[] };
 const paths = { productItem: 'product/item', materialItem: 'material/item', materialAccessory: 'material/accessory' };
-export type Resource = keyof typeof paths;
+export type Resource = Module;
 export const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol('archive-design');
 
 export function changedValues(fields: Visible[], values: Values, initial: Values, creating: boolean) {
@@ -41,9 +43,9 @@ export function changedValues(fields: Visible[], values: Values, initial: Values
   return changes;
 }
 
-export function provideDesign(resource: Resource) {
+export function provideDesign(resource: Resource, workspace = false) {
   const user = useUserStore();
-  const base = '/admin/' + paths[resource];
+  const base = workspace ? '/admin/pageFields/' + resource : '/admin/' + paths[resource as keyof typeof paths];
   const path = '/admin/system/pageDesign/' + resource;
   const fields = ref<Visible[]>([]);
   const schema = ref<Schema>();
@@ -88,7 +90,12 @@ export function provideDesign(resource: Resource) {
       initial.value = {};
       filters.value = {};
       designing.value = false;
-      if (user.permissionsReady && ['query', 'add'].some((op) => user.hasPermission(paths[resource].replace('/', ':') + ':' + op)))
+      if (
+        user.permissionsReady &&
+        (resource === 'supplyInventory'
+          ? user.hasPermission('supply:inbound:inventory') && user.hasPermission('supply:inbound:query')
+          : (workspace ? ['query'] : ['query', 'add']).some((op) => user.hasPermission(modules[resource].permission + ':' + op)))
+      )
         void refresh().catch(() => {
           if (user.permissionsReady && !schema.value) message.warning('扩展字段加载失败，请刷新页面重试');
         });
@@ -154,6 +161,8 @@ export function provideDesign(resource: Resource) {
     notify,
     publish,
     configure,
+    refresh,
+    shown: (key: string) => designing.value || !schema.value?.appearance?.formHidden.includes(key),
   };
   provide(designKey, design);
   return design;
