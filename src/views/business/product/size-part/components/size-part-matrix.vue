@@ -896,9 +896,9 @@
         return;
       }
 
-      const missing = matrixFields.missing(row);
+      const missing = matrixFields.issue(row)?.message;
       if (missing) {
-        errors.push(`第 ${rowNo} 行请填写${missing}`);
+        errors.push(`第 ${rowNo} 行 ${missing}`);
         return;
       }
       const extensions = matrixFields.patch(row);

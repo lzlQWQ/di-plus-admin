@@ -1,5 +1,5 @@
 import { inject, provide, type InjectionKey } from 'vue';
-import { designKey, changedValues, missingRequired, rowLabel, type Values, type Visible } from './page-design';
+import { designKey, changedValues, fieldIssue, rowLabel, type Values, type Visible } from './page-design';
 
 export type DetailRow = { id?: string; factoryId?: string; rowExtensions?: Values };
 const identity = (group:string,r:DetailRow) => group === 'factories' ? r.factoryId : r.id;
@@ -56,15 +56,16 @@ export function useRowColumns(own?: ReturnType<typeof import("./page-design").pr
     for (const f of design?.rowFields?.value ?? []) {
       const section = f.field.anchor.slice(5);
       const group = section === 'poRows' ? 'lines' : section;
-      if (!f.field.required || !writable(group)) continue;
+      if ((!f.field.required && !f.field.rule) || !writable(group)) continue;
       const rows:DetailRow[] = Reflect.get(current,group) ?? [];
       const old:DetailRow[] = original ? Reflect.get(original,group) ?? [] : [];
       const previous = new Map(old.map(r => [identity(group,r),r]));
       for (const [index,row] of rows.entries()) {
         const key=identity(group,row);
         const prior=key ? previous.get(key) : undefined;
-        if (missingRequired([f],row.rowExtensions ?? {},prior?.rowExtensions ?? {},!prior)) {
-          return {group,section,code:f.field.code,message:rowLabel(design!.resource,section)+'第 '+(index+1)+' 行请填写「'+f.field.name+'」'};
+        const issue = fieldIssue([f],row.rowExtensions ?? {},prior?.rowExtensions ?? {},!prior);
+        if (issue) {
+          return {group,section,code:f.field.code,message:rowLabel(design!.resource,section)+'第 '+(index+1)+' 行 '+issue.message};
         }
       }
     }

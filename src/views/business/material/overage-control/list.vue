@@ -1185,9 +1185,9 @@
       return true;
     }
     for (const [index, row] of draftRows.value.entries()) {
-      const missing = matrixFields.missing(row);
+      const missing = matrixFields.issue(row)?.message;
       if (missing) {
-        message.warning(`第 ${index + 1} 行请填写${missing}`);
+        message.warning(`第 ${index + 1} 行 ${missing}`);
         return false;
       }
     }

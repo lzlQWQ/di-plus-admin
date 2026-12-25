@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import { getRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
-import { changedValues, missingRequired, provideDesign, type Visible, type Values } from './page-design';
+import { changedValues, fieldIssue, provideDesign, type Visible, type Values } from './page-design';
 
 type Source = { id: string; version: number; extensions?: Values; editable: boolean };
 type Row = { rowKey: string; id?: string; version?: number };
@@ -52,8 +52,8 @@ export function useMatrixFields<R extends Row>(module: 'materialControl' | 'prod
     const changed = changedValues(fields.value, values(row), initial(row), !row.id);
     if (Object.keys(changed).length) return changed;
   }
-  function missing(row: R) {
-    if (editable(row)) return missingRequired(fields.value, values(row), initial(row), !row.id)?.field.name;
+  function issue(row: R) {
+    if (editable(row)) return fieldIssue(fields.value, values(row), initial(row), !row.id);
   }
   function columns(base: readonly Column[]) {
     const items = new Map(fields.value.map((item) => [item.field.code, item]));
@@ -81,5 +81,5 @@ export function useMatrixFields<R extends Row>(module: 'materialControl' | 'prod
     }
     return result;
   }
-  return { design, read, reset, editable, values, change, patch, missing, columns };
+  return { design, read, reset, editable, values, change, patch, issue, missing: (row: R) => issue(row)?.field.name, columns };
 }
