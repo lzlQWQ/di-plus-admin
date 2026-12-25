@@ -154,7 +154,7 @@
               <RecordTable
                 :query="headers[group.resourceCode]"
                 :data-source="group.fields"
-                :columns="columns"
+                :columns="group.fields.some((f) => isDynamic(f.fieldCode)) ? dynamicColumns : columns"
                 :pagination="false"
                 size="small"
                 row-key="fieldCode"
@@ -166,7 +166,16 @@
                   <template v-if="column.dataIndex === 'fieldName'">
                     <div class="field-name-cell">
                       <span class="field-name-text">{{ field.fieldName }}</span>
-                      <a-tag v-if="changed.has(group.resourceCode + '\0' + field.fieldCode)" color="blue" class="field-cell-tag"> 已修改 </a-tag>
+                      <a-tag
+                        v-if="
+                          changed.has(group.resourceCode + '\0' + field.fieldCode) ||
+                          changed.has(group.resourceCode + '\0' + field.fieldCode + '_new')
+                        "
+                        color="blue"
+                        class="field-cell-tag"
+                      >
+                        已修改
+                      </a-tag>
                       <a-tag v-if="!field.editable" class="field-cell-tag readonly-tag">仅查看</a-tag>
                     </div>
                   </template>
@@ -181,6 +190,19 @@
                     >
                       查看
                     </a-checkbox>
+                  </template>
+                  <template v-else-if="column.dataIndex === 'canCreate'">
+                    <a-checkbox
+                      v-if="isDynamic(field.fieldCode)"
+                      :checked="getFieldState(group.resourceCode, field.fieldCode + '_new').canEdit"
+                      :disabled="props.readonly"
+                      :data-resource="group.resourceCode"
+                      :data-field="field.fieldCode"
+                      data-action="create"
+                      @change="onCreateChange(group.resourceCode, field, $event)"
+                      >新增填写</a-checkbox
+                    >
+                    <span v-else>—</span>
                   </template>
                   <template v-else-if="column.dataIndex === 'canEdit'">
                     <a-checkbox
@@ -273,8 +295,9 @@
     }
   );
 
-  const visibleFilters = computed(() => props.readonly && !props.changedFields
-    ? filterOptions.filter(option => option.value !== 'changed') : filterOptions);
+  const visibleFilters = computed(() =>
+    props.readonly && !props.changedFields ? filterOptions.filter((option) => option.value !== 'changed') : filterOptions
+  );
   const changed = computed(() => new Set(props.changedFields?.map((item) => item.resourceCode + '\0' + item.fieldCode)));
   const emit = defineEmits<{
     'update:modelValue': [value: FieldPermission[]];
@@ -286,6 +309,17 @@
     { title: '修改权限', dataIndex: 'canEdit', width: 140 },
   ];
 
+  const dynamicColumns = [columns[0], columns[1], { title: '动态字段新增', dataIndex: 'canCreate', width: 144 }, columns[2]];
+  const isDynamic = (key: string) => /^ext_\d+$/.test(key);
+  function onCreateChange(resourceCode: string, field: FieldPermissionCatalogItem, event: unknown) {
+    const extra = fieldDefinitionMap.value.get(resourceCode + '\0' + field.fieldCode + '_new');
+    if (!extra) return;
+    const checked = resolveChecked(event, getFieldState(resourceCode, extra.fieldCode).canEdit);
+    applyBatchUpdate(
+      [field, extra].map((field) => ({ resourceCode, field })),
+      (prev, target) => (target === extra ? { canView: checked, canEdit: checked } : { ...prev, canView: checked || prev.canView })
+    );
+  }
   const user = useUserStore();
   const modules = ref<string[]>([]);
   const moduleOptions = computed(() => props.groups.map((group) => ({ value: group.resourceCode, label: group.resourceName })));
@@ -323,6 +357,7 @@
 
   function fieldValue(resourceCode: string, field: FieldPermissionCatalogItem, key: string) {
     const state = getFieldState(resourceCode, field.fieldCode);
+    if (key === 'canCreate') return isDynamic(field.fieldCode) && getFieldState(resourceCode, field.fieldCode + '_new').canEdit;
     if (key === 'canView') return state.canView;
     if (key === 'canEdit') return state.canEdit;
     return field.fieldName;
@@ -399,11 +434,12 @@
   function matchesStatus(resourceCode: string, fieldCode: string): boolean {
     if (statusFilter.value === 'all') return true;
     const key = `${resourceCode}\0${fieldCode}`;
-    if (statusFilter.value === 'changed') return changed.value.has(key);
+    if (statusFilter.value === 'changed') return changed.value.has(key) || changed.value.has(key + '_new');
     const state = getFieldState(resourceCode, fieldCode);
     if (statusFilter.value === 'unauthorized') return !state.canView && !state.canEdit;
-    if (statusFilter.value === 'editable') return state.canEdit;
-    return state.canView && !state.canEdit;
+    const canWrite = state.canEdit || (isDynamic(fieldCode) && getFieldState(resourceCode, fieldCode + '_new').canEdit);
+    if (statusFilter.value === 'editable') return canWrite;
+    return state.canView && !canWrite;
   }
 
   const visibleGroups = computed<VisibleFieldGroup[]>(() => {
@@ -412,6 +448,7 @@
     for (const group of props.groups) {
       if (modules.value.length && !modules.value.includes(group.resourceCode)) continue;
       const matches = group.fields.filter((field) => {
+        if (/^ext_\d+_new$/.test(field.fieldCode)) return false;
         const text = [group.resourceName, group.resourceCode, field.fieldName, field.fieldCode].join(' ').toLowerCase();
         return words.every((word) => text.includes(word)) && matchesStatus(group.resourceCode, field.fieldCode);
       });
@@ -427,7 +464,8 @@
         const state = getFieldState(group.resourceCode, field.fieldCode);
         if (state.canView) viewCount += 1;
         if (field.editable && state.canEdit) editCount += 1;
-        if (changed.value.has(`${group.resourceCode}\0${field.fieldCode}`)) changedCount += 1;
+        if (changed.value.has(`${group.resourceCode}\0${field.fieldCode}`) || changed.value.has(group.resourceCode + '\0' + field.fieldCode + '_new'))
+          changedCount += 1;
       }
 
       const totalCount = fields.length;
@@ -530,7 +568,8 @@
    */
   function applyBatchUpdate(
     targets: { resourceCode: string; field: FieldPermissionCatalogItem }[],
-    updater: (prev: FieldActionState, field: FieldPermissionCatalogItem) => FieldActionState
+    updater: (prev: FieldActionState, field: FieldPermissionCatalogItem) => FieldActionState,
+    clearCreate = false
   ) {
     if (props.readonly || targets.length === 0) return;
 
@@ -560,6 +599,7 @@
       if (!nextView) {
         nextEdit = false;
       }
+      if (isDynamic(field.fieldCode) && (!nextView || clearCreate)) nextMap.delete(key + '_new');
       if (nextView) {
         nextMap.set(key, {
           resourceCode,
@@ -599,7 +639,7 @@
 
   function applyGroupViewOnly(group: VisibleFieldGroup) {
     const targets = group.fields.map((field) => ({ resourceCode: group.resourceCode, field }));
-    applyBatchUpdate(targets, () => ({ canView: true, canEdit: false }));
+    applyBatchUpdate(targets, () => ({ canView: true, canEdit: false }), true);
   }
 
   function applyGroupClear(group: VisibleFieldGroup) {
@@ -623,8 +663,8 @@
     const title = { edit: '批量授予修改', view: '统一设为仅查看', clear: '清空本次匹配的权限' }[action];
     const detail = {
       edit: editable + ' 项可修改，' + (targets.length - editable) + ' 项只授予查看。',
-      view: '已授予的修改权限将撤销，未授权字段将可查看。',
-      clear: '将同时撤销查看与修改权限。',
+      view: '已授予的修改和动态字段新增填写权限将撤销，未授权字段将可查看。',
+      clear: '将同时撤销查看、动态字段新增填写与修改权限。',
     }[action];
     Modal.confirm({
       title: title + ' · ' + targets.length + ' 个字段',
@@ -648,7 +688,7 @@
   }
 
   function applyGlobalViewOnly() {
-    applyBatchUpdate(visibleFieldTargets.value, () => ({ canView: true, canEdit: false }));
+    applyBatchUpdate(visibleFieldTargets.value, () => ({ canView: true, canEdit: false }), true);
   }
 
   function applyGlobalClear() {
@@ -684,7 +724,13 @@
       nextView = true;
     }
 
-    const others = localValue.value.filter((item) => !(item.resourceCode === resourceCode && item.fieldCode === fieldCode));
+    const others = localValue.value.filter(
+      (item) =>
+        !(
+          item.resourceCode === resourceCode &&
+          (item.fieldCode === fieldCode || (!nextView && isDynamic(fieldCode) && item.fieldCode === fieldCode + '_new'))
+        )
+    );
     const nextList = nextView || nextEdit ? [...others, { resourceCode, fieldCode, canView: nextView, canEdit: nextEdit }] : others;
     previous.value = localValue.value;
     localValue.value = nextList;
@@ -926,7 +972,13 @@
     font-size: 12px;
     color: var(--di-secondary);
   }
-.field-selection {
-  :deep(.ant-checkbox-indeterminate .ant-checkbox-inner::after) { width: 10px; height: 2px; border: 0; border-radius: 1px; background: var(--di-link); }
-}
+  .field-selection {
+    :deep(.ant-checkbox-indeterminate .ant-checkbox-inner::after) {
+      width: 10px;
+      height: 2px;
+      border: 0;
+      border-radius: 1px;
+      background: var(--di-link);
+    }
+  }
 </style>
