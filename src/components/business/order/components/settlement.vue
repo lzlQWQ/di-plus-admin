@@ -1,6 +1,7 @@
 <template>
   <section :data-change-field="group" class="settlement">
     <header>
+      <RowSettings :group="group" />
       <strong>{{ expense ? '其它费用' : '分期付款' }} · {{ rows.length }} 行</strong>
       <a-space wrap>
         <span v-if="visible('amount')"
@@ -22,7 +23,8 @@
       :scroll="{ x: 'max-content', y: 'max(290px, 54vh)' }"
     >
       <template #bodyCell="{ column, record, index }">
-        <span v-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
+        <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable" />
+        <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'settlementTools'">
           <a-button v-if="canAdd" type="link" size="small" :disabled="rows.length >= 100" @click="append(record)">复制</a-button>
           <a-button
@@ -79,6 +81,10 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { useUserStore } from '/@/store/modules/system/user';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  const rowColumns = useRowColumns();
   const props = defineProps<{ rows: SettlementRow[]; group: 'expenses' | 'installments'; resource: string; editable: boolean; total?: string }>();
   const emit = defineEmits<{ 'update:rows': [rows: SettlementRow[]] }>();
   const user = useUserStore(),
@@ -106,6 +112,7 @@
   const columns = computed(() => [
     { title: '序号', dataIndex: 'idx', width: 60, headerQuery: false },
     ...fields.value.map((k) => ({ title: labels[k], dataIndex: k, width: k === 'remark' ? 245 : 176, headerQuery: false })),
+    ...rowColumns.columns(props.group),
     ...(props.editable ? [{ title: '操作', dataIndex: 'settlementTools', width: 135, headerQuery: false }] : []),
   ]);
   const keys = new WeakMap<SettlementRow, number>();
@@ -117,6 +124,7 @@
   function append(source?: SettlementRow) {
     if (!props.editable || !canAdd.value || props.rows.length >= 100) return;
     const target: SettlementRow = {};
+    if(source) rowColumns.copy(props.group,source,target);
     for (const k of fields.value) if (writable(k, target) && source) Reflect.set(target, k, Reflect.get(source, k));
     if (expense.value && !source) target.quantity = '1';
     emit('update:rows', [...props.rows, target]);

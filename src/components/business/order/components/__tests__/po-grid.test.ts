@@ -151,3 +151,14 @@ describe('生产订单横向配码', () => {
     expect(() => fillQuantities(groups, sizes, 0, 2, 'right')).toThrow();
   });
 });
+
+it('纵向动态列逐码独立，只有配码列参与横向分组', () => {
+  const lines = ['S', 'M', 'L'].map((size,index) => ({
+    ...row(String(index+1),size),
+    rowExtensions: {ext_pack:[index===2 ? '散装' : '整箱'],ext_spare:[String(index)]},
+  }));
+  const groups = groupLines(lines,true,['ext_pack']);
+  expect(groups.map(g=>g.lines.length)).toEqual([2,1]);
+  expect(groups[0].cells.get('M')).toBe(lines[1]);
+  expect(groupLines(lines,true)).toHaveLength(1);
+});

@@ -266,6 +266,7 @@
             <a-radio-group v-model:value="lineGroup" button-style="solid" class="line-groups">
               <a-radio-button v-for="group in enabledGroups" :key="group.key" :value="group.key">{{ group.title }}</a-radio-button>
             </a-radio-group>
+            <RowSettings group="lines" :disabled="busy" />
             <a-space wrap v-if="editable && write('lines')">
               <a-button v-if="!production && lineGroup === 'supply' && lineView('unitRate')" :disabled="busy" @click="convertSupplier">{{
                 requisition ? '按申购量换算' : '按采购量换算'
@@ -290,7 +291,8 @@
             :scroll="{ y: 'max(330px, 54vh)' }"
           >
             <template #bodyCell="{ column, record: line, index }">
-              <template v-if="column.dataIndex === 'position'">{{ index + 1 }}</template>
+              <RowCell v-if="column.dynamic" group="lines" :item="column.dynamic" :rows="[line]" :editable="write('lines') && !busy" />
+              <template v-else-if="column.dataIndex === 'position'">{{ index + 1 }}</template>
               <template v-else-if="column.dataIndex === 'tools'">
                 <a-space :size="8">
                   <a-button v-if="production && !line.id" type="link" size="small" :disabled="!canAdd || busy || !line.itemId" @click="matrix(line)"
@@ -683,10 +685,14 @@
     observer.observe(node);
     cleanup(() => observer.disconnect());
   });
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
   const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
   // 从物料计划开单或从申购转采购时，必须使用目标单据自己的授权定义。
   const parentDesign = inject(designKey, null);
   const design = parentDesign?.resource === props.kind ? parentDesign : provideDesign(props.kind, true);
+  const rowColumns = useRowColumns(design);
   const fieldEditor = ref<InstanceType<typeof DesignTools>>();
   const extensionValues = design.values;
   const configured = (key: string) => isRequired(design.schema.value?.appearance, key);
@@ -1253,6 +1259,7 @@
   function childPayload(group: Child, row: SettlementRow, before?: SettlementRow, copy = false) {
     const resource = childResource(group);
     const target: SettlementRow = !copy && row.id ? { id: row.id } : {};
+    rowColumns.patch(group,row,copy ? undefined : before,target);
     const keys = group === 'expenses' ? ['name', 'quantity', 'price', 'remark'] : ['period', 'percentage', 'amount', 'payDate', 'remark'];
     for (const k of keys) {
       if (!user.canViewField(resource, k) || !user.canEditField(resource + (target.id ? '' : 'Create'), k)) continue;
@@ -1294,6 +1301,7 @@
           : 114,
       headerQuery: false,
     })),
+    ...rowColumns.columns('lines'),
     ...(write('lines')
       ? [
           {
@@ -1739,6 +1747,7 @@
   }
   function duplicate(line: Line) {
     const copy: Line = {};
+    rowColumns.copy('lines',line,copy);
     for (const key of lineKeys) if (lineWrite(key, copy)) Reflect.set(copy, key, line[key]);
     if (lineWrite('productionNo', copy) && copy.productionNo && line.sourceOrderId && line.sourceLineIds?.length)
       for (const key of bindingKeys) Reflect.set(copy, key, line[key]);
@@ -1936,7 +1945,11 @@
       design.reset(source, !draft.value.id);
       if (copy)
         for (const key of availableSheets.value)
-          if (write(key) && source[key]) draft.value[key] = cloneForDisplay(key, source[key]!, grant, (r, k) => user.canViewField(r, k));
+          if (write(key) && source[key]) {
+            const rows=cloneForDisplay(key, source[key]!, grant, (r, k) => user.canViewField(r, k));
+            rows.forEach((r,i)=>rowColumns.copy(key,source[key]![i],r));
+            draft.value[key]=rows;
+          }
       if (!draft.value.id) {
         if (copy) {
           for (const k of headerKeys)
@@ -2020,7 +2033,11 @@
     }
     for (const key of availableSheets.value) {
       if (!write(key) || !row[key] || JSON.stringify(initial[key] || []) === JSON.stringify(row[key])) continue;
-      data[key] = sheetPayload(key, row[key]!, initial[key] || [], grant);
+      const previous = new Map(initial[key]?.map(r => [r.id,r]));
+      const rows = row[key]!;
+      const updates = sheetPayload(key, rows, initial[key] || [], grant);
+      updates.forEach((r,i) => rowColumns.patch(key,rows[i],previous.get(rows[i].id),r));
+      data[key] = updates;
     }
     if (write('lines') && row.lines) {
       // 编辑时只上传发生变化的列。整行列表的主键和顺序用于识别保留与移除。
@@ -2029,6 +2046,7 @@
       const updates = row.lines.map((line, index) => {
         const before = line.id ? old.get(line.id) : undefined;
         const entry: Record<string, unknown> = line.id ? { id: line.id } : {};
+        if (rowColumns.patch('lines',line,before,entry)) changed = true;
         if (!before || initial.lines?.[index]?.id !== line.id) changed = true;
         for (const key of lineKeys) {
           if (!lineWrite(key, line) || (before?.[key] ?? null) === (line[key] ?? null)) continue;
@@ -2048,6 +2066,11 @@
   async function save() {
     if (!editable.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return;
     const row = draft.value;
+    const requiredRow = rowColumns.missing(row, initial, write);
+    if (requiredRow) {
+      tab.value = requiredRow.group === 'lines' ? (production && requiredRow.section === 'lines' ? 'vertical' : 'main') : requiredRow.group;
+      return message.warning(requiredRow.message);
+    }
     const missing = missingRequired(extraFields.value, extensionValues.value, design.initial.value, !row.id);
     if (missing) {
       collapsed.value = false;
@@ -2144,6 +2167,8 @@
     }
   }
   defineExpose({ start, startFromPlan, startTransfer, close, leave, open });
+  import { provideRowSheet } from '/@/components/business/design/row-columns';
+  provideRowSheet(()=>draft.value, key=>!busy.value && write(key));
 </script>
 <style scoped lang="less">
   .source-hint {

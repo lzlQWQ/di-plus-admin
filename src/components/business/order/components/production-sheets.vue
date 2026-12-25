@@ -1,6 +1,7 @@
 <template>
   <section class="sheet" :data-change-field="group">
     <header>
+      <RowSettings :group="group" />
       <strong>{{ def.title }} · {{ rows.length }} 行</strong>
       <a-space wrap v-if="editable">
         <a-select
@@ -36,7 +37,8 @@
       :scroll="{ x: 'max-content', y: 'max(260px, 55dvh)' }"
     >
       <template #bodyCell="{ column, record, index }">
-        <span v-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
+        <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable" />
+        <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'actions'" :size="4">
           <a-button type="link" size="small" v-if="canAdd" :disabled="busy" @click="add(record)">复制</a-button>
           <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" @click="remove(index)"
@@ -146,6 +148,10 @@
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  const rowColumns = useRowColumns();
   const props = defineProps<{ group: Sheet; order: Order; rows: SheetRow[]; editable: boolean; busy: boolean }>();
   const emit = defineEmits<{ change: [rows: SheetRow[]] }>();
   const user = useUserStore(),
@@ -193,6 +199,7 @@
     ...Object.entries(def.value.fields)
       .filter(([k]) => visible(k))
       .map(([dataIndex, title]) => ({ title, dataIndex, width: widths[dataIndex] || 128, headerQuery: false })),
+    ...rowColumns.columns(props.group),
     ...(props.editable ? [{ title: '操作', dataIndex: 'actions', width: 130, headerQuery: false }] : []),
   ]);
   watch(
@@ -292,6 +299,7 @@
     if (r && props.group === 'productionBom' && (!r.materialId || !canMaterial(r))) return message.warning('无法复制无权查看的物料');
     if (r && props.group !== 'milestones' && !r.itemId) return message.warning('无法复制无权查看的款号');
     const row: SheetRow = r ? copyRows([r])[0] : props.group === 'milestones' ? {} : { itemId: styleId.value };
+    if (r) rowColumns.copy(props.group,r,row);
     if (!r && props.group === 'productionBom') row.accessoryFlag = !canMaterial({});
     emit('change', [...props.rows, row]);
   }

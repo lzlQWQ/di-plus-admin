@@ -180,7 +180,7 @@ export interface MatrixEdit {
   ratioQty?: number;
 }
 
-const perSize = new Set(['id', 'sizeName', 'quantity', 'ratio', 'ratioQty', 'amount', 'requestedPo', 'requestedQuantity']);
+const perSize = new Set(['rowExtensions', 'id', 'sizeName', 'quantity', 'ratio', 'ratioQty', 'amount', 'requestedPo', 'requestedQuantity']);
 function signature(line: Line) {
   return JSON.stringify(
     Object.entries(line)
@@ -191,11 +191,11 @@ function signature(line: Line) {
 
 // 同码重复的历史行要分开。不知道实际款号或尺码时也不猜测归属。
 // 未保存的新行在首次加载后通过编辑会话键保持归属，编辑 PO、颜色时不意外合并。
-export function groupLines(lines: Line[], identify: boolean): PoGroup[] {
+export function groupLines(lines: Line[], identify: boolean, poCodes: string[] = []): PoGroup[] {
   const index = new Map<string, PoGroup>();
   const groups: PoGroup[] = [];
   for (const line of lines) {
-    const key = signature(line);
+    const key = signature(line) + JSON.stringify(poCodes.map(code => Reflect.get(line,'rowExtensions')?.[code] ?? []));
     const size = line.sizeName || '';
     let group = identify && line.itemId && size ? index.get(key) : undefined;
     if (!group || group.cells.has(size)) {

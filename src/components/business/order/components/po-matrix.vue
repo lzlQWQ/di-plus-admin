@@ -8,7 +8,9 @@
           >合计 <b>{{ total }}</b> 件</span
         >
       </div>
-      <a-space v-if="editable" wrap :size="8">
+      <a-space wrap :size="8">
+        <RowSettings group="poRows" :po-groups="groups.map(g=>g.lines)" />
+        <template v-if="editable">
         <a-button type="primary" v-if="canAdd" :disabled="locked || lines.length >= 500" @click="add"><PlusOutlined />新增 PO</a-button>
         <a-button v-if="canAdd" :disabled="locked || !selected" @click="copy">复制 PO</a-button>
         <a-button v-if="canNewSize" :disabled="locked" @click="startSize">添加尺码</a-button>
@@ -22,6 +24,7 @@
         </a-space-compact>
         <a-button v-if="canSize" :disabled="locked || !removableSize" @click="removeSize">移除尺码</a-button>
         <a-button danger :disabled="locked || !selected || !writable(selected, 'quantity')" @click="remove">删除 PO</a-button>
+        </template>
       </a-space>
     </header>
     <div v-if="editable && lineView('quantity')" class="hint">
@@ -42,7 +45,8 @@
       bordered
     >
       <template #bodyCell="{ column, record: group, index }">
-        <template v-if="column.key === 'index'">
+        <RowCell v-if="column.dynamic" group="poRows" :item="column.dynamic" :rows="group.lines" :editable="editable && !locked" />
+        <template v-else-if="column.key === 'index'">
           <button class="row-index" type="button" :aria-label="'选择第 ' + (index + 1) + ' 行'" @click="activate(group)">{{ index + 1 }}</button>
         </template>
         <template v-else-if="column.key === 'itemId'">
@@ -183,6 +187,10 @@
   } from '/@/components/business/order/components/po-grid';
   import VariantInput from '/@/components/business/order/components/variant-input.vue';
   import PoInput from '/@/components/business/order/components/po-input.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  const rowColumns = useRowColumns();
   const props = defineProps<{
     lines: Line[];
     busy: boolean;
@@ -231,7 +239,7 @@
     (lines) => {
       const incoming = lines.filter((l) => !owner.has(toRaw(l)));
       if (incoming.length) {
-        for (const group of groupLines(incoming, props.lineView('itemId') && props.lineView('sizeName'))) assign(group.lines);
+        for (const group of groupLines(incoming, props.lineView('itemId') && props.lineView('sizeName'), rowColumns.fields('poRows').map(f => f.field.code))) assign(group.lines);
       }
     },
     { immediate: true, flush: 'sync' }
@@ -316,6 +324,7 @@
       { title: 'PO', key: 'po', width: 158 },
       { title: '色号', key: 'colorCode', width: 124 },
       { title: '颜色', key: 'color', width: 133 },
+      ...rowColumns.columns('poRows'),
       ...(props.lineView('quantity')
         ? sizes.value.map((sizeKey, sizeIndex) => ({ title: sizeKey || '未分码', sizeKey, sizeIndex, key: 'size' + sizeIndex, width: 96 }))
         : []),
@@ -324,7 +333,7 @@
       { title: '合计', key: 'sum', width: 108, fixed: wide ? 'right' : undefined },
     ];
     return fields
-      .filter((c) => c.key === 'index' || 'sizeKey' in c || props.lineView(c.key === 'sum' ? 'quantity' : c.key))
+      .filter((c) => c.key === 'index' || 'dynamic' in c || 'sizeKey' in c || props.lineView(c.key === 'sum' ? 'quantity' : c.key))
       .map((c) => ({ ...c, customCell: () => ({ 'data-po-field': c.key }), headerQuery: false }));
   });
   function writable(group: PoGroup, key: string) {
@@ -383,7 +392,11 @@
   }
   function submit(edits: MatrixEdit[]) {
     if (locked.value || !props.editable || edits.some((e) => !canEditCell(e.group, e.size))) throw new Error('请核对尺码与数量的编辑权限');
-    const { output, owners } = planEdits(edits, { lines: props.lines, canAdd: props.canAdd, write: props.lineWrite, duplicate: props.duplicate });
+    const { output, owners } = planEdits(edits, { lines: props.lines, canAdd: props.canAdd, write: props.lineWrite, duplicate: base => {
+      const copy = props.duplicate(base);
+      rowColumns.copy('poRows',base,copy);
+      return copy;
+    } });
     for (const [l, k] of owners) assign([l], k);
     emit('update:lines', output);
   }
