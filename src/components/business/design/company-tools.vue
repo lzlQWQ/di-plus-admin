@@ -1,0 +1,511 @@
+<template>
+  <div ref="root" class="company-tools">
+    <a-button v-if="fields.length && !draft" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
+    <a-button v-if="user.administratorFlag && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
+      ><template #icon><EditOutlined /></template>{{ designName }}</a-button
+    >
+    <template v-if="draft">
+      <div class="design-strip" role="group" aria-label="公司布局操作">
+        <a-button type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
+        <a-button @click="openFields()" :disabled="saving"
+          ><template #icon><FormOutlined /></template>字段管理</a-button
+        >
+        <a-button @click="restore = true" :disabled="saving"
+          ><template #icon><EyeOutlined /></template>显示与隐藏</a-button
+        >
+        <a-button @click="cancel" :disabled="saving">退出设计</a-button>
+      </div>
+      <div v-if="selected" class="design-strip" role="group" aria-label="选中项操作">
+        <strong>{{ selected.label }}</strong>
+        <a-button v-if="!selected.button" :disabled="saving || visiblePosition <= 0" @click="move(-1)"
+          ><template #icon><ArrowLeftOutlined /></template>左移</a-button
+        >
+        <a-button v-if="!selected.button" :disabled="saving || visiblePosition >= visibleKeys.length - 1" @click="move(1)"
+          ><template #icon><ArrowRightOutlined /></template>右移</a-button
+        >
+        <a-button @click="hide" :disabled="saving"
+          ><template #icon><EyeInvisibleOutlined /></template>隐藏{{ selected.button ? '按钮' : '列' }}</a-button
+        >
+        <a-button v-if="selected.key.startsWith('ext_')" :disabled="saving" @click="openFields(selected.key)">编辑字段</a-button>
+        <a-button v-if="action" :disabled="saving" @click="openFields(undefined, action)">配置联动</a-button>
+      </div>
+      <span v-else class="design-tip">{{ embedded ? '编辑公司共享字段' : '点虚线按钮或列头调整 · 暂不应用个人列设置' }}</span>
+      <a-drawer v-model:open="restore" title="公司显示设置" :width="'min(480px,100vw)'">
+        <p>取消勾选后，全公司默认隐藏。个人列设置仍单独保留。此处只控制界面，数据访问仍由权限控制。</p>
+        <a-tabs>
+          <a-tab-pane key="columns" tab="列表列">
+            <div class="sort-hint">
+              <span>拖动左侧手柄排序，勾选控制显示</span>
+              <a-button type="link" :disabled="!orderChanged" @click="appearance.order = [...previousOrder]">撤销本次排序</a-button>
+            </div>
+            <div ref="columnList" class="column-order" role="list" aria-label="公司列表列顺序">
+              <div v-for="(c, i) in settingsColumns" :key="keyOf(c)" class="column-entry" role="listitem">
+                <a-button
+                  class="drag-grip"
+                  type="text"
+                  :aria-label="'移动列 ' + c.title"
+                  title="拖动排序，也可用上下方向键"
+                  @keydown.up.prevent="reorder(i, i - 1)"
+                  @keydown.down.prevent="reorder(i, i + 1)"
+                  @keydown.home.prevent="reorder(i, 0)"
+                  @keydown.end.prevent="reorder(i, settingsColumns.length - 1)"
+                >
+                  <template #icon><HolderOutlined /></template>
+                </a-button>
+                <a-checkbox :checked="!appearance.hidden.includes(keyOf(c))" @change="toggle('hidden', keyOf(c))">{{ c.title }}</a-checkbox>
+                <small>{{ appearance.hidden.includes(keyOf(c)) ? '已隐藏' : i + 1 }}</small>
+              </div>
+            </div>
+            <a-empty v-if="!settingsColumns.length" description="没有可排列的列" />
+          </a-tab-pane>
+          <a-tab-pane key="form" tab="详情字段">
+            <div v-for="c in formOptions" :key="c.value" class="setting">
+              <a-checkbox
+                :checked="!appearance.formHidden.includes(c.value)"
+                :disabled="required.includes(c.value)"
+                @change="toggle('formHidden', c.value)"
+                >{{ c.label }}</a-checkbox
+              >
+            </div>
+            <a-empty v-if="!formOptions.length" description="还没有动态字段" />
+          </a-tab-pane>
+          <a-tab-pane key="buttons" tab="操作按钮">
+            <div v-for="name in buttonNames" :key="name" class="setting">
+              <a-checkbox :checked="!appearance.buttons.includes(name)" @change="toggle('buttons', name)">{{ name }}</a-checkbox>
+            </div>
+          </a-tab-pane>
+        </a-tabs>
+        <template #footer>
+          <div class="sort-hint"><span>关闭后预览，发布后全公司生效</span><a-button @click="restore = false">完成</a-button></div>
+        </template>
+      </a-drawer>
+    </template>
+    <DesignTools v-if="!projection" ref="editor" embedded :disabled="saving" :anchors="anchors" />
+    <Workspace v-if="workspace" @close="workspace = false" @saved="saved" />
+    <a-button v-for="key in children" :key="key" @click="child = key">{{ modules[key].title }}字段</a-button>
+    <a-drawer v-if="child" :open="true" :width="'min(800px,100vw)'" :title="modules[child].title" @close="child = undefined">
+      <CompanyTools :key="child" :module="child" :columns="[]" :rows="[]" embedded />
+    </a-drawer>
+  </div>
+</template>
+<script setup lang="ts">
+  import { ref, computed, watch, onMounted, onBeforeUnmount, onDeactivated, nextTick } from 'vue';
+  import Sortable from 'sortablejs';
+  import {
+    HolderOutlined,
+    EditOutlined,
+    FormOutlined,
+    EyeOutlined,
+    EyeInvisibleOutlined,
+    ArrowLeftOutlined,
+    ArrowRightOutlined,
+  } from '@ant-design/icons-vue';
+  import { Modal, message } from 'ant-design-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { getRequest } from '/@/lib/axios';
+  import { registerFields } from './creation';
+  import { modules, type Module } from './modules';
+  import { provideDesign, designKey, type Values, type Designer, type Appearance } from './page-design';
+  import { inject } from 'vue';
+  import DesignTools from './design-tools.vue';
+  import Workspace from './workspace.vue';
+  import { itemGroups } from '/@/views/business/product/item/components/item-sections';
+  import { fieldNames } from '/@/api/business/product/item/item-model';
+  import { fields as materialFields } from '/@/constants/business/material/item/item-const';
+
+  import { companyOrder, designColumns, moveColumn } from './company-order';
+  type Column = { key?: string; dataIndex?: string; title?: unknown; personalOrder?: boolean };
+  type Row = { id?: string; itemId?: string; children?: Row[]; extensions?: Values };
+  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; embedded?: boolean }>();
+  const emit = defineEmits(['changed']);
+  const user = useUserStore();
+  const parent = inject(designKey, null);
+  const resource = props.module;
+  const meta = modules[resource];
+  const opening = ref(false);
+  let requestNo = 0;
+  const split: Partial<Record<Module, string>> = { basicWarehouse: '仓库', basicLocation: '库位', productSize: '尺码', productSizeGroup: '尺码组' };
+  const designName = split[resource] ? split[resource] + ' · 公司页面设计' : '公司页面设计';
+  const projection = meta.source !== resource;
+  const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
+  const design = provideDesign(resource, true);
+  const { fields, schema } = design;
+  const unregister =
+    original || projection ? () => {} : registerFields(resource, () => fields.value.filter((f) => f.create && design.shown(f.field.code)));
+  onBeforeUnmount(unregister);
+  const child = ref<Module>();
+  const children = computed(() =>
+    props.embedded || ['basicLocation', 'productSize'].includes(resource)
+      ? []
+      : (Object.keys(modules) as Module[]).filter(
+          (k) => k !== resource && modules[k].path === meta.path && user.hasPermission(modules[k].permission + ':query')
+        )
+  );
+  const editor = ref<InstanceType<typeof DesignTools>>();
+  const root = ref<HTMLElement>();
+  const workspace = ref(false),
+    restore = ref(false),
+    saving = ref(false);
+  const draft = ref<Designer['page']>();
+  const selected = ref<{ label: string; key: string; button: boolean }>();
+  const buttonNames = ref<string[]>([]);
+  const required = ['name', 'code', 'purchaseUnitId', 'processUnitId', 'categoryId'];
+  const anchors =
+    resource === 'productItem'
+      ? itemGroups.flatMap((g) => g.fields.map((k) => ({ value: k, label: g.title + ' · ' + fieldNames[k] + ' 后' })))
+      : original
+      ? [
+          'code',
+          'name',
+          'categoryId',
+          'composition',
+          'gramWeight',
+          'fabricWidth',
+          'colors',
+          'purchaseUnitId',
+          'processUnitId',
+          'shrinkWarp',
+          'shrinkWeft',
+          'lossRate',
+          'supplierName',
+          'supplierCode',
+          'costPrice',
+          'purchasePrice',
+          'netPrice',
+          'minOrder',
+          'leadDays',
+          'safetyStock',
+          'imageIds',
+          'attachmentIds',
+          'remark',
+        ].map((k) => ({ value: k, label: (materialFields.find((f) => f.key === k)?.title ?? k) + ' 后' }))
+      : [{ value: 'record', label: '主记录 · 动态字段' }];
+  const formOptions = computed(() => [
+    ...(original ? anchors.map((a) => ({ ...a, label: a.label.replace(/ 后$/, '') })) : []),
+    ...fields.value.map((f) => ({ value: f.field.code, label: f.field.name })),
+  ]);
+  const actions: Record<string, string> = {
+    新建: 'create',
+    删除: 'delete',
+    启用: 'updateStatus',
+    停用: 'updateStatus',
+    批量移动分类: 'updateCategory',
+    同步款号: 'updateReferences',
+    生成规格: 'generateSkus',
+    批量导入图片: 'updatePictures',
+  };
+  const action = computed(() => (original && selected.value?.button ? actions[selected.value.label] : undefined));
+  const blank = (): Appearance => ({ order: [], hidden: [], formHidden: [], buttons: [] });
+  const appearance = computed(() => draft.value?.appearance ?? schema.value?.appearance ?? blank());
+  const keyOf = (c: Column) => String(c.dataIndex ?? c.key ?? '');
+  const extras = ref<Record<string, Row>>({});
+  let seq = 0;
+  function rowId(row: Row) {
+    return String(resource === 'productItemRoute' ? row.itemId ?? row.id : row.id);
+  }
+  function collect(rows: readonly Row[]): string[] {
+    return rows.flatMap((r) => [...(r.id || r.itemId ? [rowId(r)] : []), ...collect(r.children ?? [])]);
+  }
+  async function populate() {
+    const token = ++seq,
+      session = captureSession();
+    extras.value = {};
+    if (original || !design.columns.value.length) return;
+    const ids = [...new Set(collect(props.rows))].filter((id) => /^[0-9]+$/.test(id));
+    const result: Record<string, Row> = {};
+    for (let i = 0; i < ids.length; i += 150) {
+      const { data } = (await getRequest('/admin/pageFields/' + resource + '/page', {
+        ids: ids.slice(i, i + 150).join(','),
+        size: 150,
+      })) as unknown as { data: { rows: Row[] } };
+      if (token !== seq || !isCurrentSession(session)) return;
+      for (const r of data.rows) result[String(r.id)] = r;
+    }
+    extras.value = result;
+  }
+  watch([() => props.rows, schema], populate, { immediate: true });
+  watch(
+    () => parent?.schema.value?.revision,
+    (revision, old) => {
+      if (original && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
+    }
+  );
+  const available = computed(() => {
+    const list: Column[] = [...(draft.value ? designColumns(props.columns) : props.columns)];
+    const snapshots = extras.value;
+    if (!original)
+      list.splice(
+        Math.min(3, list.length),
+        0,
+        ...design.columns.value.map((c) => ({
+          ...c,
+          companyDisplay: (r: Row) => design.display(c.dataIndex, snapshots[rowId(r)] ?? {}),
+          customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, snapshots[rowId(record)] ?? {}),
+        }))
+      );
+    return list;
+  });
+  function ordered() {
+    return companyOrder(available.value, appearance.value.order, keyOf, !!draft.value);
+  }
+  const keys = computed(() => [...new Set(ordered().map(keyOf).filter(Boolean))]);
+  const visibleKeys = computed(() => keys.value.filter((k) => !appearance.value.hidden.includes(k)));
+  const visiblePosition = computed(() => visibleKeys.value.indexOf(selected.value?.key ?? ''));
+  const position = computed(() => keys.value.indexOf(selected.value?.key ?? ''));
+  const arranged = computed(() => {
+    const all = ordered();
+    const list = all.filter((c) => !appearance.value.hidden.includes(keyOf(c)));
+    if (!draft.value) return list;
+    return list.map((c) => ({
+      ...c,
+      companySelect: () => {
+        selected.value = { key: keyOf(c), label: String(c.title), button: false };
+      },
+    }));
+  });
+  defineExpose({ arranged });
+  const columnList = ref<HTMLElement>();
+  const previousOrder = ref<string[]>([]);
+  const orderChanged = computed(() => JSON.stringify(previousOrder.value) !== JSON.stringify(appearance.value.order));
+  const settingsColumns = computed(() =>
+    Array.from(
+      new Map(
+        ordered()
+          .filter((c) => keyOf(c))
+          .map((c) => [keyOf(c), c])
+      ).values()
+    )
+  );
+  watch(restore, (open) => {
+    if (open) previousOrder.value = [...appearance.value.order];
+  });
+  function reorder(from: number, to: number) {
+    if (!draft.value || saving.value || from === to || from < 0 || to < 0 || to >= keys.value.length) return;
+    appearance.value.order = moveColumn(keys.value, from, to, appearance.value.order);
+  }
+  function move(delta: number) {
+    if (visiblePosition.value >= 0) reorder(position.value, keys.value.indexOf(visibleKeys.value[visiblePosition.value + delta]));
+  }
+  watch(
+    columnList,
+    (element, _before, onCleanup) => {
+      if (!element) return;
+      const sortable = Sortable.create(element, {
+        animation: 140,
+        handle: '.drag-grip',
+        draggable: '.column-entry',
+        ghostClass: 'column-ghost',
+        chosenClass: 'column-chosen',
+        forceFallback: true,
+        fallbackTolerance: 4,
+        scrollSensitivity: 54,
+        scrollSpeed: 12,
+        onEnd({ oldIndex, newIndex, item }) {
+          if (oldIndex == null || newIndex == null || oldIndex === newIndex) return;
+          // 先还原拖动库的临时 DOM 顺序，随后交给 Vue 按稳定字段键渲染。
+          item.remove();
+          element.insertBefore(item, element.children[oldIndex] ?? null);
+          reorder(oldIndex, newIndex);
+        },
+      });
+      onCleanup(() => sortable.destroy());
+    },
+    { flush: 'post' }
+  );
+  function toggle(group: 'hidden' | 'buttons' | 'formHidden', key: string) {
+    const list = appearance.value[group];
+    if (group === 'hidden' && !list.includes(key) && arranged.value.length <= 1) return message.warning('请至少保留一列');
+    if (group === 'formHidden' && required.includes(key)) return;
+    if (list.includes(key)) list.splice(list.indexOf(key), 1);
+    else list.push(key);
+  }
+  function hide() {
+    if (selected.value) toggle(selected.value.button ? 'buttons' : 'hidden', selected.value.key);
+    selected.value = undefined;
+  }
+  let host: HTMLElement | undefined, observer: MutationObserver | undefined;
+  const label = (button: HTMLElement) => button.innerText.replace(/\s+/g, '') || button.textContent?.replace(/\s+/g, '') || '';
+  function buttons() {
+    return Array.from(host?.querySelectorAll<HTMLElement>('button') ?? []).filter((b) => !b.closest('.company-tools') && label(b));
+  }
+  function repaint() {
+    const set = buttons();
+    for (const b of set) {
+      b.classList.toggle('company-hidden', appearance.value.buttons.includes(label(b)));
+      b.classList.toggle('company-target', !!draft.value);
+    }
+    buttonNames.value = [...new Set([...set.map(label), ...appearance.value.buttons])];
+  }
+  function pick(e: MouseEvent) {
+    let b = (e.target as HTMLElement).closest('button') as HTMLElement | null;
+    if (!b && draft.value)
+      b =
+        buttons().find((item) => {
+          const bounds = item.getBoundingClientRect();
+          return e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom;
+        }) ?? null;
+    if (!draft.value || !b || b.closest('.company-tools')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    selected.value = { key: label(b), label: label(b), button: true };
+  }
+  onMounted(() => {
+    if (props.embedded || typeof MutationObserver === 'undefined') return;
+    host = root.value?.parentElement ?? undefined;
+    host?.addEventListener('click', pick, true);
+    observer = new MutationObserver(repaint);
+    if (host) observer.observe(host, { childList: true, subtree: true, characterData: true });
+    repaint();
+  });
+  watch([appearance, draft], repaint, { deep: true });
+  onBeforeUnmount(() => {
+    observer?.disconnect();
+    host?.removeEventListener('click', pick, true);
+    for (const b of buttons()) b.classList.remove('company-hidden', 'company-target');
+  });
+  onDeactivated(() => {
+    cancel();
+    workspace.value = false;
+    child.value = undefined;
+  });
+  watch(schema, (_new, previous) => {
+    if (previous) cancel();
+    if (parent?.resource === resource && parent.schema.value?.revision !== schema.value?.revision) void parent.refresh();
+  });
+  async function start() {
+    if (opening.value || !schema.value) return;
+    const session = captureSession();
+    const current = ++requestNo;
+    opening.value = true;
+    try {
+      const { data } = await design.configure();
+      if (current !== requestNo || !isCurrentSession(session)) return;
+      draft.value = data.page;
+    } finally {
+      if (current === requestNo) opening.value = false;
+    }
+  }
+  function cancel() {
+    requestNo++;
+    opening.value = false;
+    draft.value = undefined;
+    restore.value = false;
+    selected.value = undefined;
+  }
+  function publish() {
+    if (!draft.value) return;
+    Modal.confirm({
+      title: '发布到全公司？',
+      content: '新布局对所有用户生效，个人配置和字段权限会保留。',
+      okText: '确认发布',
+      onOk: async () => {
+        if (!draft.value) return;
+        saving.value = true;
+        try {
+          await design.publish(draft.value);
+          cancel();
+        } finally {
+          saving.value = false;
+        }
+      },
+    });
+  }
+  async function openFields(code?: string, op?: string) {
+    if (JSON.stringify(draft.value?.appearance) !== JSON.stringify(schema.value?.appearance))
+      return message.info('请先发布布局调整，或退出设计后重试');
+    await nextTick();
+    await editor.value?.openEditor(undefined, code, op);
+  }
+  function saved() {
+    void populate();
+    emit('changed');
+  }
+</script>
+<style scoped>
+  .company-tools,
+  .design-strip,
+  .setting {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+  .company-tools:empty {
+    display: none;
+  }
+  .company-tools > .ant-btn,
+  .design-strip > .ant-btn {
+    margin: 0;
+  }
+  .design-strip > strong {
+    padding-inline: 8px;
+    overflow-wrap: anywhere;
+  }
+  .design-tip {
+    color: var(--di-text-secondary);
+    font-size: 12px;
+  }
+  .sort-hint,
+  .column-entry {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .sort-hint {
+    justify-content: space-between;
+    color: var(--di-text-secondary);
+    font-size: 13px;
+  }
+  .column-entry {
+    min-height: 42px;
+    padding: 4px 10px 4px 4px;
+    border-bottom: 1px solid var(--di-line);
+    background: var(--di-surface);
+  }
+  .column-entry:hover,
+  .column-chosen {
+    background: var(--di-muted);
+  }
+  .column-ghost {
+    opacity: 0.38;
+    outline: 1px dashed var(--di-purple);
+  }
+  .column-entry small {
+    margin-left: auto;
+    color: var(--di-text-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .drag-grip {
+    cursor: grab;
+    touch-action: none;
+    flex: none;
+    color: var(--di-text-secondary);
+  }
+  .drag-grip:active {
+    cursor: grabbing;
+  }
+  .setting {
+    justify-content: space-between;
+    min-height: 38px;
+  }
+  :global(.company-hidden) {
+    display: none !important;
+  }
+  :global(button.company-target:disabled) {
+    pointer-events: none !important;
+  }
+  :global(button.company-target) {
+    outline: 1px dashed var(--di-purple);
+    outline-offset: 1px;
+    cursor: pointer;
+  }
+  :global(button.company-target:hover),
+  :global(button.company-target:focus-visible) {
+    outline: 2px dashed var(--di-purple);
+    outline-offset: 2px;
+  }
+</style>
