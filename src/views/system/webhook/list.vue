@@ -1,0 +1,157 @@
+<template>
+  <section class="hook-page">
+    <a-tabs v-model:active-key="tab">
+      <a-tab-pane v-if="can('query')" key="list" tab="Webhook 配置">
+        <div class="bar">
+          <a-input-search v-model:value="search" placeholder="搜索配置、分类" allow-clear />
+          <a-select v-model:value="category" :options="groups" show-search option-filter-prop="label" />
+          <a-select v-model:value="archive" :options="[{ value: '', label: '全部档案' }, ...archives]" />
+          <a-button @click="load" :loading="busy">刷新</a-button>
+          <a-button v-if="can('add')" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
+            ><PlusOutlined />新建 Webhook</a-button
+          >
+        </div>
+        <RecordTable
+          row-key="id"
+          :columns="columns"
+          :data-source="filtered"
+          :loading="busy"
+          :scroll="{ x: 760, y: 'max(220px,calc(100dvh - 330px))' }"
+          :pagination="false"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'archive'">{{ archives.find((a) => a.value === record.resource)?.label }}</template>
+            <a-badge
+              v-else-if="column.key === 'status'"
+              :status="record.disabled ? 'default' : 'success'"
+              :text="record.disabled ? '停用' : '启用'"
+            />
+            <template v-else-if="column.key === 'actions'">
+              <a-space>
+                <a-button size="small" @click="editor?.show(record)">详情</a-button>
+                <a-button v-if="can('logs')" size="small" @click="log = record">投递日志</a-button>
+                <a-popconfirm
+                  v-if="can('status')"
+                  :title="record.disabled ? '重新启用此配置？' : '停用后将取消待发送的通知，继续吗？'"
+                  @confirm="toggle(record)"
+                >
+                  <a-button size="small" :danger="!record.disabled">{{ record.disabled ? '启用' : '停用' }}</a-button>
+                </a-popconfirm>
+              </a-space>
+            </template>
+            <template v-else>{{ record[column.dataIndex] }}</template>
+          </template>
+        </RecordTable>
+      </a-tab-pane>
+      <a-tab-pane v-if="can('logs')" key="logs" tab="投递日志"><DeliveryLog v-if="tab === 'logs'" /></a-tab-pane>
+    </a-tabs>
+    <HookForm ref="editor" @saved="load" />
+    <a-drawer v-if="log" open :title="log.name + ' · 投递日志'" :width="'min(720px,100vw)'" @close="log = undefined"
+      ><DeliveryLog :id="log.id"
+    /></a-drawer>
+  </section>
+</template>
+<script setup lang="ts">
+  import { ref, computed, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { PlusOutlined } from '@ant-design/icons-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { archives, hooksApi, type Hook, type Options } from './hooks';
+  import DeliveryLog from './delivery-log.vue';
+  import HookForm from './form.vue';
+  const user = useUserStore(),
+    can = (op: string) => user.hasPermission('system:webhook:' + op);
+  const tab = ref(can('query') ? 'list' : 'logs'),
+    options = ref<Options>(),
+    editor = ref<InstanceType<typeof HookForm>>(),
+    log = ref<Hook>();
+  const busy = ref(false),
+    search = ref(''),
+    category = ref(''),
+    archive = ref('');
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  const columns = computed(() => [
+    ...(options.value?.view.includes('category') ? [{ key: 'category', dataIndex: 'category', title: '分类', width: 180 }] : []),
+    ...(options.value?.view.includes('name') ? [{ key: 'name', dataIndex: 'name', title: '配置名称', width: 240 }] : []),
+    { key: 'archive', title: '业务档案', width: 160 },
+    { key: 'status', title: '状态', width: 96 },
+    { key: 'actions', title: '操作', width: 240 },
+  ]);
+  const items = computed(() => options.value?.items ?? []);
+  const groups = computed(() => [
+    { value: '', label: '全部分类 · ' + items.value.length },
+    ...[...new Set(items.value.flatMap((i) => (i.category ? [i.category] : [])))].map((value) => ({
+      value,
+      label: value + ' · ' + items.value.filter((i) => i.category === value).length,
+    })),
+  ]);
+  const filtered = computed(() =>
+    items.value.filter(
+      (i) =>
+        (!category.value || i.category === category.value) &&
+        (!archive.value || i.resource === archive.value) &&
+        [i.name, i.category].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())
+    )
+  );
+  let seq = 0;
+  async function load() {
+    const turn = ++seq,
+      session = captureSession();
+    if (!can('query')) return;
+    busy.value = true;
+    try {
+      const result = await hooksApi.list();
+      if (turn === seq && isCurrentSession(session)) {
+        options.value = result;
+        if (!groups.value.some((g) => g.value === category.value)) category.value = '';
+      }
+    } finally {
+      if (turn === seq) busy.value = false;
+    }
+  }
+  async function toggle(row: Hook) {
+    try {
+      await hooksApi.status(row);
+    } catch {
+      message.warning('启停未确认，请核对最新状态');
+    } finally {
+      await load();
+    }
+  }
+  watch(
+    () => [user.permissionsReady, user.permissionVersion],
+    () => {
+      options.value = undefined;
+      log.value = undefined;
+      tab.value = can('query') ? 'list' : 'logs';
+      void load();
+    },
+    { immediate: true }
+  );
+</script>
+<style scoped>
+  .hook-page {
+    padding: 0 16px 16px;
+    background: var(--di-surface);
+    height: 100%;
+    overflow: auto;
+  }
+  .bar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .bar .ant-input-search {
+    flex: 1 1 210px;
+    max-width: 360px;
+  }
+  .bar .ant-select {
+    min-width: 160px;
+  }
+  .bar .ant-btn-primary {
+    margin-inline-start: auto;
+  }
+</style>

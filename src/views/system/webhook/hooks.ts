@@ -1,0 +1,126 @@
+import { getRequest, postRequest, putRequest } from '/@/lib/axios';
+
+export const archives = [
+  { value: 'productItem', label: '款号档案' },
+  { value: 'materialItem', label: '面料档案' },
+  { value: 'materialAccessory', label: '辅料档案' },
+];
+export type Source = { path: string; label: string; type: string };
+export type Mapping = { key: string; kind: string; path?: string; value?: string; children?: Mapping[] };
+export type Hook = {
+  id: string;
+  version: number;
+  disabled: boolean;
+  resource: string;
+  name?: string;
+  category?: string;
+  origin?: string;
+  headers?: string[];
+  mapping?: Mapping[];
+};
+export type Options = { items: Hook[]; sources: Source[]; view: string[]; add: string[]; edit: string[] };
+export type Delivery = {
+  requestId: string;
+  time: string;
+  count: number;
+  name: string;
+  category: string;
+  resource: string;
+  button: string;
+  result: string;
+};
+const base = '/admin/system/webhooks';
+export const hooksApi = {
+  list: async (resource?: string): Promise<Options> => (await getRequest(base, { resource })).data,
+  detail: async (id: string): Promise<Hook> => (await getRequest(base + '/' + id)).data,
+  save: async (id: string | undefined, input: object) =>
+    id ? (await putRequest(base + '/' + id, input), id) : ((await postRequest(base, input)).data as string),
+  status: (item: Hook) => putRequest(base + '/' + item.id + '/status', { disabled: !item.disabled, version: item.version }),
+  logs: async (resource?: string, id?: string): Promise<Delivery[]> => (await getRequest(base + '/logs', { resource, id })).data,
+};
+export const sampleId = 'ff3ab671-41af-4833-81c0-5a801c9c3332';
+export function template(sources: Source[], group?: string): Mapping[] {
+  const has = (path: string) => sources.some((s) => s.path === path);
+  const children: Mapping[] = ['id', 'code', 'name'].filter(has).map((key) => ({ key, path: key, kind: 'RAW' }));
+  if (group && has(group)) {
+    const rows = sources.filter(
+      (s) => s.path.startsWith(group + '.') && s.path.split('.').length === 2 && !['ARRAY', 'IMAGE', 'IMAGES'].includes(s.type)
+    );
+    children.push({
+      key: group,
+      path: group,
+      kind: 'ARRAY',
+      children: rows
+        .filter((s) => ['code', 'name', 'id', 'sortOrder', 'unitId', 'unitQty', 'purchaseQty'].includes(s.path.split('.')[1]))
+        .map((s) => ({ key: s.path.split('.')[1], path: s.path, kind: 'RAW' })),
+    });
+  }
+  return [
+    { key: 'requestId', kind: 'REQUEST_ID' },
+    { key: 'records', kind: 'ARRAY', path: 'records', children },
+  ];
+}
+export function example(nodes: Mapping[], sources: Source[], index = 0, batch = true): Record<string, unknown> {
+  const result: Record<string, unknown> = Object.create(null);
+  for (const n of nodes) {
+    const source = sources.find((s) => s.path === n.path);
+    const key = n.path?.split('.').at(-1);
+    const values: Record<string, unknown> = {
+      REQUEST_ID: sampleId,
+      ACTION: 'update',
+      TIME: 1798200000000,
+      CONST: n.value ?? '',
+      URL: 'https://files.example.com/demo.png',
+      BASE64: 'iVBORw0KGgoAAAANSUhEUg…',
+    };
+    let value: unknown = values[n.kind];
+    if (n.kind === 'OBJECT') value = example(n.children ?? [], sources, index);
+    if (n.kind === 'ARRAY') value = (n.path === 'records' && !batch ? [0] : [0, 1]).map((i) => example(n.children ?? [], sources, i, batch));
+    if (n.kind === 'RAW' || n.kind === 'DISPLAY') {
+      const display = n.kind === 'DISPLAY';
+      const samples: Record<string, unknown> = {
+        id: String(10001 + index),
+        code: 'KH-00' + (index + 1),
+        name: '示例夹克',
+        disabledFlag: display ? '启用' : false,
+      };
+      const type = source?.type;
+      value =
+        samples[key ?? ''] ??
+        (/Id$/.test(key ?? '') || type === 'SINGLE'
+          ? display
+            ? key === 'seasonId'
+              ? '春季'
+              : key === 'unitId'
+              ? '件'
+              : '示例选项'
+            : '10001'
+          : type === 'MULTI'
+          ? display
+            ? '蓝、白'
+            : ['10001', '10002']
+          : type === 'Integer'
+          ? 12
+          : type === 'BigDecimal'
+          ? 12.5
+          : type === 'NUMBER'
+          ? '12.5'
+          : type === 'Boolean'
+          ? display
+            ? '是'
+            : true
+          : type === 'DATE'
+          ? '2026-12-25'
+          : source?.label ?? '示例值');
+      if (n.path === 'sizes.name' || n.path === 'sizes.code') value = index ? 'M' : 'S';
+      if (n.path === 'colors.name') value = index ? '浅灰' : '藏青';
+    }
+    if (source?.type === 'IMAGES') value = [value];
+    result[n.key || '待命名'] = value;
+  }
+  return result;
+}
+export function childSources(sources: Source[], prefix: string, depth: number) {
+  const arrays = sources.filter((s) => s.type === 'ARRAY' && s.path !== 'records').sort((a, b) => b.path.length - a.path.length);
+  return sources.filter((s) => (s.path !== 'records' || !depth) && (arrays.find((a) => s.path.startsWith(a.path + '.'))?.path ?? '') === prefix);
+}
