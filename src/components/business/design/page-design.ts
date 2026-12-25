@@ -6,13 +6,15 @@ import { useUserStore } from '/@/store/modules/system/user';
 import { message } from 'ant-design-vue';
 
 const detailTitles: Record<string,string> = {
+  revision:'版本用料',movements:'库存流水',history:'处理记录',contacts:'联系人',locations:'货位',rates:'汇率',addresses:'地址',
+  files:'文件',attachments:'附件',items:'明细',products:'产品',details:'明细',lines:'明细',
   routes:'款工艺路线',poRows:'PO 配码',productionBom:'订单 BOM',measurements:'尺寸',ratioPlans:'配比方案',milestones:'周期节点',
   installments:'分期付款',expenses:'其他费用',colors:'款色',sizes:'款码',factories:'指定加工厂',materials:'面辅料',
   brands:'品牌',parts:'套装组成',crafts:'工艺',operations:'工序',customers:'客户',specs:'规格',units:'辅助单位',
   seasons:'年份季节',elements:'成分',attributes:'扩展属性',risks:'风险评估',
 };
 export function rowLabel(resource:string, group:string) {
-  return group==='lines' ? (resource==='productionOrder'?'分码明细':resource.endsWith('Purchase')?'采购明细':'申购明细')
+  return group==='lines' ? (resource==='productionOrder'?'分码明细':resource.endsWith('Purchase')?'采购明细':resource.endsWith('Requisition')?'申购明细':'明细')
     : detailTitles[group] ?? group;
 }
 
@@ -51,8 +53,25 @@ export type Designer = {
   events: { eventNo: string; created: string; actionCode: string; targetKey: string; result: string }[];
 };
 type Schema = { appearance: Appearance; revision: number; fields: Visible[]; buttons: string[] };
+// 旧布局可能只持久化过隐藏项，补齐缺失数组并保留已有设置。
+function normalizeAppearance(value?: Partial<Appearance>): Appearance {
+  return {
+    ...value,
+    order: value?.order ?? [],
+    hidden: value?.hidden ?? [],
+    formHidden: value?.formHidden ?? [],
+    buttons: value?.buttons ?? [],
+  };
+}
 const paths = { productItem: 'product/item', materialItem: 'material/item', materialAccessory: 'material/accessory' };
 export type Resource = Module;
+export function webhookPath(resource: Module) {
+  return '/admin/' + (Object.hasOwn(paths, resource) ? paths[resource as keyof typeof paths] : 'pageFields/' + resource) + '/webhook-events';
+}
+export function webhookPermission(resource: Module) {
+  return (Object.hasOwn(paths, resource) ? modules[resource].permission : 'design:' + resource) + ':webhook';
+}
+
 export const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol('archive-design');
 
 // 旧单允许保留历史空值。未提交的键不改值，显式清空必须按原值判断。
@@ -89,6 +108,24 @@ export function filterValues(fields: Visible[], values: Values) {
 }
 
 // 同一模块可能同时有列表、抽屉与嵌入编辑器。发布后同步最新授权布局。
+// 仅显式打开详情时登记，详情在主记录成功加载后匹配本次请求。取消、加载失败和切换记录均不发。
+const pendingDetails = new Map<Module, { id: string; ready: boolean }>();
+export async function openBusinessDetail(resource: Module, id: string | undefined, open: () => unknown, send: (id: string) => void) {
+  if (!id) return open();
+  const request = { id, ready: false };
+  pendingDetails.set(resource, request);
+  try {
+    await open();
+    if (pendingDetails.get(resource) === request && request.ready) send(id);
+  } finally {
+    if (pendingDetails.get(resource) === request) pendingDetails.delete(resource);
+  }
+}
+export function markDetailOpened(resource: Module, id: string) {
+  const request = pendingDetails.get(resource);
+  if (request?.id === id) request.ready = true;
+}
+
 const published = ref<Partial<Record<Module,number>>>({});
 export function provideDesign(resource: Resource, workspace = false) {
   const user = useUserStore();
@@ -128,7 +165,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     const session = captureSession();
     const result = (await getRequest(base + '/extensions')) as unknown as { data: Schema };
     if (seq !== version || !isCurrentSession(session)) return;
-    schema.value = result.data;
+    schema.value = { ...result.data, buttons: result.data.buttons ?? [], appearance: normalizeAppearance(result.data.appearance) };
     fields.value = result.data.fields.filter((f: Visible) => !f.field.anchor?.startsWith('rows.'));
     filters.value = Object.fromEntries(Object.entries(filters.value).filter(([key]) => searchable.value.some((f) => f.field.code === key)));
   }
@@ -159,20 +196,31 @@ export function provideDesign(resource: Resource, workspace = false) {
       void refresh().catch(() => message.warning('页面设置已变化，请刷新页面'));
   });
   const pending=new Map<string,number>();
+  watch(() => schema.value?.revision, () => pending.clear());
   function callable(key:string,trigger?:string) {
     const appearance=schema.value?.appearance,flow=appearance?.flows?.[key];
     return !!flow && (!trigger||trigger===flow.trigger) && !appearance?.buttons.includes(key)
-      && user.hasPermission('system:webhook:send') && user.hasPermission(modules[resource].permission+':webhook')
+      && user.permissionsReady && modules[resource].source === resource && user.hasPermission('system:webhook:send') && user.hasPermission(webhookPermission(resource))
       && user.hasPermission(modules[resource].permission+':query');
   }
   async function runHook(button:string,ids:string[],selection?:{section:string;ids:string[]}) {
-    if(!callable(button)||busy.value||!schema.value)return;
-    if(!ids.length||ids.length>100||ids.some(id=>!id)){message.warning('请选择 1 至 100 条已保存的记录');return}
+    if (busy.value || !schema.value || (!callable(button, 'manual') && !callable(button, 'click'))) return false;
+    if (!button.startsWith('明细·') && selection) return false;
+    if (button.startsWith('明细·') && (ids.length !== 1 || !selection || selection.section !== button.slice(3) ||
+        !selection.ids.length || selection.ids.length > 200 || selection.ids.some((id) => !id) ||
+        new Set(selection.ids).size !== selection.ids.length)) {
+      message.warning('请选择 1 至 200 条已保存的明细');
+      return false;
+    }
+    if(!ids.length||ids.length>100||ids.some(id=>!id)||new Set(ids).size!==ids.length){message.warning('请选择 1 至 100 条已保存的记录');return}
     const session=captureSession();
     busy.value=true;
     try{
-      const result=await postRequest('/admin/'+paths[resource as keyof typeof paths]+'/webhook-events',{button,revision:schema.value.revision,ids,selection});
-      if(isCurrentSession(session))message.success('已入队 · '+result.data);
+      const result=await postRequest(webhookPath(resource),{button,revision:schema.value.revision,ids,selection});
+      if(isCurrentSession(session)) {
+        message.success('已入队 · '+result.data);
+        return true;
+      }
     }catch{
       if(isCurrentSession(session))message.warning('未确认通知入队，请检查投递日志');
     }finally{busy.value=false}
@@ -228,12 +276,16 @@ export function provideDesign(resource: Resource, workspace = false) {
     published.value[modules[resource].source] = schema.value?.revision;
     message.success('页面已发布，适用于全公司');
   }
-  function configure() {
+  async function configure() {
     if (!rights.value.edit) throw new Error('没有编辑页面权限');
-    return getRequest(path) as unknown as Promise<{ data: Designer }>;
+    const result = (await getRequest(path)) as unknown as { data: Designer };
+    result.data.page.appearance = normalizeAppearance(result.data.page.appearance);
+    return result;
   }
   const design = {
     resource,
+    markCopy: () => { copying = true; },
+    opened: (id: string) => markDetailOpened(resource, id),
     fields,
     rowFields,
     searchable,

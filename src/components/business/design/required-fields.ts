@@ -8,6 +8,20 @@ export function systemFields(resource: string) {
     case 'materialItem':
     case 'materialAccessory':
       return ['code', 'name', 'categoryId', 'purchaseUnitId', 'processUnitId'];
+    case 'sampleQuote':
+      return ['number','date','styleId','lines'];
+    case 'sampleOrder':
+      return ['number','date','styleId','customerId','dueDate','sampleType','lines'];
+    case 'sampleSchedule':
+    case 'sampleProgress':
+    case 'sampleCapacity':
+      return ['number','date','sourceId','lines'];
+    case 'sampleReview':
+      return ['number','date','sourceId','employeeId','result','lines'];
+    case 'sampleLoan':
+      return ['number','date','sourceId','employeeId','dueDate','lines'];
+    case 'sampleWage':
+      return ['number','date','employeeId','lines'];
     case 'productionOrder':
     case 'fabricPurchase':
     case 'accessoryPurchase':

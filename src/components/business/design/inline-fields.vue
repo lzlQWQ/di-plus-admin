@@ -1,16 +1,25 @@
 <template>
-  <section v-if="problem || visible.length || admin" ref="section" class="inline-fields" aria-label="动态字段">
+  <DesignTools v-if="!projection && !admin && !buttonAccess && ready" :id="recordId" :disabled="true" :anchors="[]" />
+  <section v-if="problem || visible.length || admin || buttonAccess" ref="section" class="inline-fields" aria-label="动态字段">
     <div class="inline-title">
-      <strong>{{ projection ? '来源动态字段' : '动态字段' }}</strong>
+      <strong v-if="problem || visible.length || admin">{{ projection ? '来源动态字段' : '动态字段' }}</strong>
       <a-button
         v-if="admin"
         size="small"
         type="dashed"
-        :disabled="!ready || dirty"
+        :disabled="!ready || dirty || !!unsaved"
         @click="editor?.openEditor(visible.length || !design.rights.value.fields ? undefined : 'record')"
       >
         {{ visible.length || !design.rights.value.fields ? '字段设置' : '＋ 新增字段' }}
       </a-button>
+      <DesignTools
+        v-if="!projection && (admin || buttonAccess)"
+        ref="editor"
+        :embedded="false"
+        :id="recordId"
+        :disabled="!ready || dirty || !!unsaved"
+        :anchors="[{ value: 'record', label: '主记录 · 动态字段' }]"
+      />
       <a-pagination
         v-if="visible.length > perPage"
         v-model:current="page"
@@ -43,7 +52,6 @@
         />
       </div>
     </div>
-    <DesignTools v-if="admin" embedded ref="editor" :disabled="!ready || dirty" :anchors="[{ value: 'record', label: '主记录 · 动态字段' }]" />
   </section>
 </template>
 <script setup lang="ts">
@@ -53,8 +61,8 @@
   import type { Visible } from './page-design';
   import FieldInput from './field-input.vue';
   import DesignTools from './design-tools.vue';
-  const props = defineProps<{ disabled?: boolean }>();
-  const { design, section, visible, writable, problem, invalid, dirty, ready } = useInlineRecord();
+  const props = defineProps<{ disabled?: boolean; unsaved?: boolean }>();
+  const { design, section, recordId, visible, writable, problem, invalid, dirty, ready } = useInlineRecord();
   const { values, creating, resource } = design;
   const perPage = 8;
   const page = ref(1);
@@ -72,6 +80,9 @@
   });
   const projection = modules[resource].source !== resource;
   const admin = computed(() => !projection && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout));
+  const buttonAccess = computed(() => !projection && (design.rights.value.buttons || (!!recordId.value &&
+    Object.keys(design.schema.value?.appearance.flows ?? {}).some((key) =>
+      (key === '详情·独立发送' || key.startsWith('明细·')) && design.callable(key, 'manual')))));
   const editor = ref<InstanceType<typeof DesignTools>>();
   const editable = (f: Visible) => !props.disabled && writable.value && (creating.value ? f.create : f.edit);
 </script>

@@ -11,6 +11,7 @@
         >
       </div>
       <p v-if="!trigger">该操作没有可确认的已保存记录。请使用列表独立发送，或绑定详情保存按钮。</p>
+      <p v-else-if="busy">正在加载可绑定的配置…</p>
       <p v-else-if="!canBind">需要查询、绑定配置以及查看分类和名称的权限。</p>
       <template v-else>
         <p>{{ hint }}</p>
@@ -60,7 +61,7 @@
     options = ref<Options>();
   const supported = computed(() => archives.some((a) => a.value === props.resource));
   const canBind = computed(
-    () => can('query') && can('bind') && (!options.value || ['name', 'category'].every((k) => options.value?.view.includes(k)))
+    () => can('query') && can('bind') && (!!options.value && ['name', 'category'].every((k) => options.value?.view.includes(k)))
   );
   const flow = computed(() => layout.value.flows?.[props.buttonKey]);
   const current = computed(() => options.value?.items.find((i) => i.id === flow.value?.hook));
@@ -91,11 +92,16 @@
     const turn = ++seq,
       session = captureSession();
     options.value = undefined;
-    if (!supported.value || !canBind.value || !props.trigger) return;
+    if (!supported.value || !user.permissionsReady || !can('query') || !can('bind') || !props.trigger) {
+      busy.value = false;
+      return;
+    }
     busy.value = true;
     try {
       const response = await hooksApi.list(props.resource);
       if (turn === seq && isCurrentSession(session)) options.value = response;
+    } catch {
+      if (turn === seq) options.value = undefined;
     } finally {
       if (turn === seq) busy.value = false;
     }

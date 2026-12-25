@@ -4,18 +4,18 @@
     <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
       ><template #icon><EditOutlined /></template>{{ designName }}</a-button
     >
-    <a-button v-if="original && (design.callable('列表·独立发送') || draft && appearance.flows?.['列表·独立发送'])"
+    <a-button v-if="!projection && !embedded && (design.callable('列表·独立发送') || draft && appearance.flows?.['列表·独立发送'])"
       :class="{'company-target':draft,'design-muted':draft && appearance.buttons.includes('列表·独立发送')}"
-      :loading="design.busy.value" :disabled="draft ? !rights.buttons : !targets?.length"
+      :loading="design.busy.value" :disabled="draft ? !rights.buttons : !targets?.length || unsaved"
       @click="standalone">{{appearance.aliases?.['列表·独立发送'] || '发送通知'}}</a-button>
     <template v-if="draft">
       <div class="design-strip" role="group" aria-label="公司布局操作">
         <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
         <span v-if="!rights.publish" class="design-tip">仅预览，未获发布权限</span>
-        <a-button v-if="rights.fields || rights.required || rights.layout || (original && rights.buttons)" @click="openFields()" :disabled="saving"
+        <a-button v-if="rights.fields || rights.required || rights.layout || rights.buttons" @click="openFields()" :disabled="saving"
           ><template #icon><FormOutlined /></template>字段管理</a-button
         >
-        <a-button v-if="rights.layout && !embedded" :disabled="saving" @click="settings('columns')">
+        <a-button v-if="rights.layout && !embedded && !compact" :disabled="saving" @click="settings('columns')">
           <template #icon><TableOutlined /></template>配置表头
         </a-button>
         <a-button v-if="rights.layout || rights.buttons || rights.required" @click="settings(rights.layout || rights.required ? 'form' : 'buttons')" :disabled="saving"
@@ -31,7 +31,7 @@
         <a-button v-if="!selected.button && rights.layout" :disabled="saving || visiblePosition >= visibleKeys.length - 1" @click="move(1)"
           ><template #icon><ArrowRightOutlined /></template>右移</a-button
         >
-        <a-button v-if="selected.button ? rights.buttons : rights.layout" @click="hide" :disabled="saving"
+        <a-button v-if="selected.button ? rights.buttons && selected.key !== '保存' : rights.layout" @click="hide" :disabled="saving"
           ><template #icon><EyeInvisibleOutlined /></template>隐藏{{ selected.button ? '按钮' : '列' }}</a-button
         >
         <a-button v-if="(rights.fields || rights.required || rights.layout) && selected.key.startsWith('ext_')" :disabled="saving" @click="openFields(selected.key)">编辑字段</a-button>
@@ -41,7 +41,7 @@
       <a-drawer v-if="selected?.button && rights.buttons" v-model:open="buttonOpen" title="按钮设置" :width="'min(560px,100vw)'">
         <div class="sort-hint">
           <strong>{{selected.label}}</strong>
-          <a-switch :checked="!appearance.buttons.includes(selected.key)" checked-children="全公司显示" un-checked-children="全公司隐藏"
+          <a-switch v-if="selected.key !== '保存'" :checked="!appearance.buttons.includes(selected.key)" checked-children="全公司显示" un-checked-children="全公司隐藏"
             @change="switchButton(selected.key)" />
         </div>
         <Binding :key="selected.key" :resource="resource" :appearance="appearance" :label="selected.label" :button-key="selected.key" :trigger="action" />
@@ -50,7 +50,7 @@
       <a-drawer v-model:open="restore" title="公司显示设置" :width="'min(480px,100vw)'">
         <p>取消勾选后，全公司默认隐藏。个人列设置仍单独保留。此处只控制界面，数据访问仍由权限控制。</p>
         <a-tabs v-model:active-key="settingsTab">
-          <a-tab-pane v-if="rights.layout" key="columns" tab="列表表头">
+          <a-tab-pane v-if="rights.layout && !compact" key="columns" tab="列表表头">
             <p class="design-tip">勾选列并拖动排序。发布后，仅有字段查看权的用户能看到对应数据。</p>
             <div v-if="headerFields.length" class="dynamic-heads">
               <strong>动态字段</strong>
@@ -109,7 +109,7 @@
           </a-tab-pane>
           <a-tab-pane v-if="rights.buttons" key="buttons" tab="操作按钮">
             <div v-for="name in buttonNames" :key="name" class="setting">
-              <a-checkbox :checked="!appearance.buttons.includes(name)" @change="toggle('buttons', name)">{{ name }}</a-checkbox>
+              <a-checkbox :disabled="['详情·保存', '保存'].includes(name)" :checked="!appearance.buttons.includes(name)" @change="toggle('buttons', name)">{{ name }}</a-checkbox>
             </div>
           </a-tab-pane>
         </a-tabs>
@@ -144,7 +144,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { getRequest } from '/@/lib/axios';
   import { modules, type Module } from './modules';
-  import { provideDesign, designKey, type Values, type Designer, type Appearance } from './page-design';
+  import { provideDesign, openBusinessDetail, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
   import Binding from '/@/views/system/webhook/binding.vue';
@@ -160,7 +160,7 @@
   import { companyOrder, designColumns, moveColumn } from './company-order';
   type Column = { key?: string; dataIndex?: string; title?: unknown; personalOrder?: boolean };
   type Row = { id?: string; itemId?: string; children?: Row[]; extensions?: Values };
-  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; targets?:readonly Row[]; embedded?: boolean; inlineValues?: boolean }>();
+  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; targets?:readonly Row[]; unsaved?: boolean; compact?: boolean; embedded?: boolean; inlineValues?: boolean }>();
   const emit = defineEmits(['changed']);
   const user = useUserStore();
   const parent = inject(designKey, null);
@@ -176,7 +176,7 @@
   const { fields, schema, rights } = design;
   const child = ref<Module>();
   const children = computed(() =>
-    props.embedded || ['basicLocation', 'productSize'].includes(resource)
+    props.embedded || props.compact || ['basicLocation', 'productSize'].includes(resource)
       ? []
       : (Object.keys(modules) as Module[]).filter(
           (k) => k !== resource && modules[k].path === meta.path && user.hasPermission(modules[k].permission + ':query')
@@ -274,7 +274,16 @@
 
     批量导图: 'updatePictures',
   };
-  const action = computed(() => (original && selected.value?.button ? actions[selected.value.key] : undefined));
+  const action = computed(() => {
+    if (!selected.value?.button) return;
+    const key = selected.value.key;
+    if (original) return actions[key];
+    if (key === '作废' && resource.startsWith('sample')) return 'void';
+    if (key === '归还' && resource === 'sampleLoan') return 'return';
+    if (key === '审核') return 'approve';
+    if (key === '保存') return 'save';
+    return ['新建', '启用', '停用', '详情', '复制新增', '列表·独立发送'].includes(key) ? actions[key] : undefined;
+  });
   const blank = (): Appearance => ({ order: [], hidden: [], formHidden: [], buttons: [] });
   const appearance = computed(() => draft.value?.appearance ?? schema.value?.appearance ?? blank());
   const keyOf = (c: Column) => String(c.dataIndex ?? c.key ?? '');
@@ -290,7 +299,7 @@
     const token = ++seq,
       session = captureSession();
     extras.value = {};
-    if (original || props.inlineValues || !design.columns.value.length) return;
+    if (original || props.inlineValues || props.compact || !design.columns.value.length) return;
     const ids = [...new Set(collect(props.rows))].filter((id) => /^[0-9]+$/.test(id));
     const result: Record<string, Row> = {};
     for (let i = 0; i < ids.length; i += 150) {
@@ -351,7 +360,16 @@
       },
     }));
   });
-  defineExpose({ arranged });
+  function detail(id: string | undefined, open: () => unknown) {
+    if (!design.callable('详情', 'click')) return open();
+    const session = captureSession();
+    const rev = schema.value?.revision;
+    return openBusinessDetail(resource, id, open, (key) => {
+      if (isCurrentSession(session) && rev === schema.value?.revision) void design.runHook('详情', [key]);
+    });
+  }
+  const selectionEnabled = computed(() => !projection && !props.embedded && design.callable('列表·独立发送'));
+  defineExpose({ arranged, detail, selectionEnabled });
   const columnList = ref<HTMLElement>();
   const previousOrder = ref<string[]>([]);
   const orderChanged = computed(() => JSON.stringify(previousOrder.value) !== JSON.stringify(appearance.value.order));
@@ -417,6 +435,7 @@
     }
     if (group === 'hidden' && !list.includes(key) && arranged.value.length <= 1) return message.warning('请至少保留一列');
     if (group === 'formHidden' && cannotHide(key)) return;
+    if (group === 'buttons' && ['详情·保存', '保存'].includes(key)) return;
     if (list.includes(key)) list.splice(list.indexOf(key), 1);
     else {
       list.push(key);
@@ -435,11 +454,17 @@
     if(draft.value){
       selected.value={key:'列表·独立发送',label:'发送通知',button:true};
       buttonOpen.value=true;
-    }else void design.runHook('列表·独立发送',(props.targets??[]).map(r=>r.id??''));
+    }else void design.runHook('列表·独立发送',(props.targets??[]).map(r=>resource==='productItemRoute'? r.itemId ?? r.id ?? '' : r.id ?? ''));
   }
-  const label = (button: HTMLElement) => button.dataset.companyKey || button.innerText.replace(/\s+/g, '') || button.textContent?.replace(/\s+/g, '') || '';
+  const label = (button: HTMLElement) => {
+    if (button.dataset.companyKey) return button.dataset.companyKey;
+    const name = (button.innerText || button.textContent || '').replace(/\s+/g, '');
+    if (resource === 'processOperation' && name === '复制') return '复制新增';
+    return ['新单', '新增'].includes(name) ? '新建' : name === '编辑' ? '详情' : name;
+  };
   function buttons() {
-    return Array.from(host?.querySelectorAll<HTMLElement>('button') ?? []).filter((b) => !b.closest('.company-tools') && label(b));
+    return Array.from(host?.querySelectorAll<HTMLElement>('button') ?? []).filter((b) =>
+      !b.closest('.company-tools, .ant-tree, .ant-input-affix-wrapper, [data-ignore-buttons]') && label(b));
   }
   function repaint() {
     const set = buttons();
@@ -465,7 +490,7 @@
           const bounds = item.getBoundingClientRect();
           return e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom;
         }) ?? null;
-    if (!b || b.closest('.company-tools')) return;
+    if (!b || !buttons().includes(b)) return;
     if(!draft.value)return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -473,8 +498,8 @@
     selected.value = { key: label(b), label: label(b), button: true };
   }
   onMounted(() => {
-    if (props.embedded || typeof MutationObserver === 'undefined') return;
-    host = root.value?.parentElement ?? undefined;
+    if (props.embedded || typeof MutationObserver === 'undefined' || typeof root.value?.closest !== 'function') return;
+    host = root.value?.closest<HTMLElement>('[data-button-area]') ?? root.value?.parentElement ?? undefined;
     host?.addEventListener('click', pick, true);
     observer = new MutationObserver(repaint);
     if (host) observer.observe(host, { childList: true, subtree: true, characterData: true });

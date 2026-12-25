@@ -5,9 +5,9 @@
         <div class="bar">
           <a-input-search v-model:value="search" placeholder="搜索配置、分类" allow-clear />
           <a-select v-model:value="category" :options="groups" show-search option-filter-prop="label" />
-          <a-select v-model:value="archive" :options="[{ value: '', label: '全部档案' }, ...archives]" />
+          <a-select show-search option-filter-prop="label" v-model:value="archive" :options="[{ value: '', label: '全部模块' }, ...allowedModules]" />
           <a-button @click="load" :loading="busy">刷新</a-button>
-          <a-button v-if="can('add')" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
+          <a-button v-if="can('add') && allowedModules.length" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
             ><PlusOutlined />新建 Webhook</a-button
           >
         </div>
@@ -57,11 +57,16 @@
   import { PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { modules } from '/@/components/business/design/modules';
   import { archives, hooksApi, type Hook, type Options } from './hooks';
   import DeliveryLog from './delivery-log.vue';
   import HookForm from './form.vue';
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('system:webhook:' + op);
+  const allowedModules = computed(() => archives.filter(({ value }) => user.permissionsReady && user.hasPermission(modules[value].permission + ':query')));
+  watch(allowedModules, (list) => {
+    if (!list.some(({ value }) => value === archive.value)) archive.value = '';
+  });
   const tab = ref(can('query') ? 'list' : 'logs'),
     options = ref<Options>(),
     editor = ref<InstanceType<typeof HookForm>>(),
@@ -74,7 +79,7 @@
   const columns = computed(() => [
     ...(options.value?.view.includes('category') ? [{ key: 'category', dataIndex: 'category', title: '分类', width: 180 }] : []),
     ...(options.value?.view.includes('name') ? [{ key: 'name', dataIndex: 'name', title: '配置名称', width: 240 }] : []),
-    { key: 'archive', title: '业务档案', width: 160 },
+    { key: 'archive', title: '业务模块', width: 160 },
     { key: 'status', title: '状态', width: 96 },
     { key: 'actions', title: '操作', width: 240 },
   ]);

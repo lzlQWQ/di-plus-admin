@@ -1,10 +1,18 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 
-export const archives = [
-  { value: 'productItem', label: '款号档案' },
-  { value: 'materialItem', label: '面料档案' },
-  { value: 'materialAccessory', label: '辅料档案' },
-];
+import { modules, type Module } from '/@/components/business/design/modules';
+
+export const archives = (Object.keys(modules) as Module[])
+  .filter((key) => modules[key].source === key)
+  .map((value) => ({ value, label: modules[value].title }));
+export interface HookSection {
+  value: string;
+  label: string;
+}
+export interface HookRow {
+  id: string;
+  label: string;
+}
 export type Source = { path: string; label: string; type: string };
 export type Mapping = { key: string; kind: string; path?: string; value?: string; children?: Mapping[] };
 export type Hook = {
@@ -31,6 +39,10 @@ export type Delivery = {
 };
 const base = '/admin/system/webhooks';
 export const hooksApi = {
+  sections: async (resource: Module): Promise<HookSection[]> =>
+    (await getRequest('/admin/pageFields/' + resource + '/webhook-sections')).data,
+  rows: async (resource: Module, id: string, section: string): Promise<HookRow[]> =>
+    (await getRequest('/admin/pageFields/' + resource + '/' + encodeURIComponent(id) + '/webhook-rows', { section })).data,
   list: async (resource?: string): Promise<Options> => (await getRequest(base, { resource })).data,
   detail: async (id: string): Promise<Hook> => (await getRequest(base + '/' + id)).data,
   save: async (id: string | undefined, input: object) =>
@@ -41,17 +53,17 @@ export const hooksApi = {
 export const sampleId = 'ff3ab671-41af-4833-81c0-5a801c9c3332';
 export function template(sources: Source[], group?: string): Mapping[] {
   const has = (path: string) => sources.some((s) => s.path === path);
-  const children: Mapping[] = ['id', 'code', 'name'].filter(has).map((key) => ({ key, path: key, kind: 'RAW' }));
+  const children: Mapping[] = ['id', 'code', 'name', 'orderNo', 'number'].filter(has).map((key) => ({ key, path: key, kind: 'RAW' }));
   if (group && has(group)) {
     const rows = sources.filter(
       (s) => s.path.startsWith(group + '.') && s.path.split('.').length === 2 && !['ARRAY', 'IMAGE', 'IMAGES'].includes(s.type)
     );
+    const common = rows.filter((s) => ['code', 'name', 'id', 'sortOrder', 'unitId', 'unitQty', 'purchaseQty', 'quantity', 'po', 'itemId'].includes(s.path.split('.')[1]));
     children.push({
       key: group,
       path: group,
       kind: 'ARRAY',
-      children: rows
-        .filter((s) => ['code', 'name', 'id', 'sortOrder', 'unitId', 'unitQty', 'purchaseQty'].includes(s.path.split('.')[1]))
+      children: (common.length ? common : rows.slice(0, 4))
         .map((s) => ({ key: s.path.split('.')[1], path: s.path, kind: 'RAW' })),
     });
   }

@@ -1,0 +1,106 @@
+import { describe, expect, it, vi } from 'vitest';
+import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission } from '../page-design';
+import { modules, type Module } from '../modules';
+import { archives, template } from '/@/views/system/webhook/hooks';
+
+const { user, sendRequest } = vi.hoisted(() => ({
+  user: { permissionsReady: false, hasPermission: vi.fn((key: string) => !!key) },
+  sendRequest: vi.fn(async () => ({ data: 'test-request' })),
+}));
+vi.mock('/@/lib/axios', () => ({ postRequest: sendRequest }));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), success: vi.fn() } }));
+vi.mock('vue', async (load) => ({ ...await load<typeof import('vue')>(), provide: vi.fn() }));
+
+describe('业务页面 Webhook', () => {
+  it('每个可设计的主记录自动进入配置目录，两个来源视图没有独立授权', () => {
+    const resources = (Object.keys(modules) as Module[]).filter((resource) => modules[resource].source === resource);
+    expect(archives.map((entry) => entry.value)).toEqual(resources);
+    expect(resources).not.toContain('materialPlan');
+    expect(resources).not.toContain('supplyInventory');
+    for (const key of resources) {
+      if (['productItem', 'materialItem', 'materialAccessory'].includes(key)) {
+        expect(webhookPermission(key)).toBe(modules[key].permission + ':webhook');
+        expect(webhookPath(key)).toMatch(/^\/admin\/(product|material)\/(item|accessory)\/webhook-events$/);
+      } else {
+        expect(webhookPermission(key)).toBe('design:' + key + ':webhook');
+        expect(webhookPath(key)).toBe('/admin/pageFields/' + key + '/webhook-events');
+      }
+    }
+  });
+  it('详情成功加载同资源同记录才发送，不对取消、失败或其他选中行误发', async () => {
+    const send = vi.fn();
+    await openBusinessDetail('productionOrder', '11', () => undefined, send);
+    await openBusinessDetail('productionOrder', '11', () => markDetailOpened('productionOrder', '22'), send);
+    await openBusinessDetail('productionOrder', '11', () => markDetailOpened('fabricPurchase', '11'), send);
+    await expect(openBusinessDetail('productionOrder', '11', async () => {
+      markDetailOpened('productionOrder', '11');
+      throw new Error('业务未完成');
+    }, send)).rejects.toThrow('业务未完成');
+    expect(send).not.toHaveBeenCalled();
+    await openBusinessDetail('productionOrder', '11', () => markDetailOpened('productionOrder', '11'), send);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('11');
+  });
+  it('同模块连续打开两条只能发送最后成功的记录', async () => {
+    const send = vi.fn();
+    await openBusinessDetail('customer', '1', async () => {
+      await openBusinessDetail('customer', '2', async () => {
+        markDetailOpened('customer', '1');
+        markDetailOpened('customer', '2');
+      }, send);
+    }, send);
+    expect(send.mock.calls).toEqual([['2']]);
+  });
+  it('运行前检查业务查询、独立调用和模块授权，拒绝隐藏、错组、重复、越界和多主单混选', async () => {
+    user.permissionsReady = false;
+    const design = provideDesign('productionOrder', true);
+    const key = '明细·lines';
+    const selection = { section: 'lines', ids: ['10000000000000001', '10000000000000002'] };
+    design.schema.value = {
+      fields: [], buttons: [], revision: 3,
+      appearance: { buttons: [], hidden: [], formHidden: [], order: [], flows: {
+        [key]: { kind: 'WEBHOOK', trigger: 'manual', hook: '123' },
+        '详情·明细·复制': { kind: 'WEBHOOK', trigger: 'saved', hook: '124' },
+      } },
+    };
+    expect(design.callable(key)).toBe(false);
+    user.permissionsReady = true;
+    for (const denied of ['system:webhook:send', 'design:productionOrder:webhook', modules.productionOrder.permission + ':query']) {
+      user.hasPermission.mockImplementation((grant) => grant !== denied);
+      await design.runHook(key, ['10'], selection);
+    }
+    user.hasPermission.mockReturnValue(true);
+    design.schema.value.appearance.buttons = [key];
+    await design.runHook(key, ['10'], selection);
+    design.schema.value.appearance.buttons = [];
+    await design.runHook(key, ['10'], { ...selection, section: 'milestones' });
+    await design.runHook(key, ['10'], { ...selection, ids: ['1', '1'] });
+    await design.runHook(key, ['10'], { ...selection, ids: Array.from({ length: 201 }, (_, i) => String(i + 1)) });
+    await design.runHook(key, ['10', '11'], selection);
+    await design.runHook('详情·明细·复制', ['10']);
+    expect(sendRequest).not.toHaveBeenCalled();
+    await design.runHook(key, ['10'], selection);
+    expect(sendRequest).toHaveBeenCalledExactlyOnceWith('/admin/pageFields/productionOrder/webhook-events', {
+      ids: ['10'], revision: 3, selection, button: key,
+    });
+    design.queue('详情·明细·复制');
+    design.queue('详情·明细·复制');
+    expect(JSON.parse(design.actionConfig()!.params.pageActions)).toEqual({ revision: 3, copy: false, buttons: ['详情·明细·复制'] });
+    user.hasPermission.mockReturnValue(false);
+    expect(design.actionConfig()).toBeUndefined();
+    user.hasPermission.mockReturnValue(true);
+    design.reset({}, false);
+    expect(design.actionConfig()).toBeUndefined();
+  });
+  it('没有编码或名称的单据也能按已授权字段生成有效的明细示例', () => {
+    const nodes = template([
+      { path: 'orderNo', label: '单号', type: 'String' },
+      { path: 'expenses', label: '费用', type: 'ARRAY' },
+      { path: 'expenses.amount', label: '金额', type: 'BigDecimal' },
+    ], 'expenses');
+    expect(nodes[1].children?.[0].path).toBe('orderNo');
+    expect(nodes[1].children?.[1].children?.[0].path).toBe('expenses.amount');
+  });
+});

@@ -12,8 +12,8 @@
     <a-spin :spinning="busy">
       <a-form v-if="options" layout="vertical" class="hook-form">
         <div class="metadata">
-          <a-form-item label="业务档案"
-            ><a-select :options="available" :disabled="!!current || !!fixed" :value="resource" @change="switchResource"
+          <a-form-item label="业务模块"
+            ><a-select show-search option-filter-prop="label" :options="available" :disabled="!!current || !!fixed" :value="resource" @change="switchResource"
           /></a-form-item>
           <a-form-item v-if="see('category')" label="分类" required>
             <a-auto-complete
@@ -143,7 +143,7 @@
       : [first, example(mapping.value, fields, 1, true)];
   });
   const samples = computed(
-    () => options.value?.sources.filter((s) => ['sizes', 'colors', 'specs', 'units'].includes(s.path) && s.type === 'ARRAY') ?? []
+    () => options.value?.sources.filter((s) => s.path !== 'records' && !s.path.includes('.') && s.type === 'ARRAY') ?? []
   );
   const snapshot = () => JSON.stringify([name.value, category.value, address.value, headers.value, mapping.value, resource.value]);
   let baseline = '',
@@ -173,7 +173,7 @@
     });
   }
   async function switchResource(value: string) {
-    Modal.confirm({ title: '切换档案将重置当前配置，继续吗？', onOk: () => show(undefined, undefined, value) });
+    Modal.confirm({ title: '切换模块将重置当前配置，继续吗？', onOk: () => show(undefined, undefined, value) });
   }
   async function show(item?: Hook, scope?: string, first?: string) {
     clear();
@@ -181,7 +181,7 @@
       session = captureSession();
     fixed.value = scope ?? '';
     resource.value = scope ?? item?.resource ?? first ?? available.value[0]?.value ?? '';
-    if (!resource.value) return message.warning('请先取得业务档案查询权限');
+    if (!resource.value) return message.warning('请先取得业务模块查询权限');
     current.value = item;
     tab.value = 'request';
     open.value = true;

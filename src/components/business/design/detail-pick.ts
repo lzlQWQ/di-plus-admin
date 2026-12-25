@@ -35,12 +35,15 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
   const tools = ref<HTMLElement>();
   let panel: HTMLElement | null | undefined;
   let observer: MutationObserver | undefined;
+  const rootSelector = '.item-route-panel,.record-panel';
+  const belongs = (element: Element) => element.closest(rootSelector) === panel;
   const selector = '[data-design-button]';
   function repaint() {
     if (!panel) return;
     panel.classList.toggle('picking-detail', designing.value);
     const hidden = appearance()?.buttons ?? [];
     panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+      if (!belongs(el)) return;
       const key = el.dataset.designKey ?? '详情·' + el.dataset.designButton;
       paintLabel(el,appearance()?.aliases?.[key]);
       const hide = hidden.includes(key);
@@ -49,21 +52,21 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
     });
   }
   function capture(event: MouseEvent) {
-    if (!panel || !(event.target instanceof Element)) return;
+    if (!panel || !(event.target instanceof Element) || !belongs(event.target)) return;
     if(!designing.value){
       const btn=event.target.closest<HTMLElement>(selector);
       if(event.type==='click'&&btn?.dataset.designButton&&!btn.matches(':disabled'))activate?.('详情·'+btn.dataset.designButton);
       return;
     }
     const el = event.target;
-    if (el.closest('.insert-field,.ant-tabs-nav')) return;
+    if (el.closest('.insert-field,.ant-tabs-nav,.design-actions,.inline-title') && !el.closest(selector)) return;
     let button = el.closest<HTMLElement>(selector);
     if (!button && event.detail !== 0) {
       button =
         Array.from(panel.querySelectorAll<HTMLElement>(selector + ':disabled')).find((b) => {
           const r = b.getBoundingClientRect();
           return (
-            r.width > 0 && r.height > 0 && event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom
+            belongs(b) && r.width > 0 && r.height > 0 && event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom
           );
         }) ?? null;
     }
@@ -74,13 +77,17 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
     event.stopImmediatePropagation();
     if (event.type !== 'click') return;
     const label = button?.dataset.designButton;
-    if (label) {
+    if (label && button) {
       const name = label.split('·').at(-1)!;
-      pick({ label, button:button?.dataset.designKey ?? '详情·' + label, action:button?.dataset.designKey?'manual':actions[name] });
+      const key = button.dataset.designKey;
+      const common: Record<string, string> = { 审核: 'approve', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable' };
+      const action = key ? common[key] ?? 'manual' : button.dataset.designTrigger === 'saved' ? 'saved' : actions[name];
+      pick({ label, button: key ?? '详情·' + label, action });
     } else if (field) pick({ label: field, field });
   }
   onMounted(() => {
-    panel = tools.value?.closest<HTMLElement>('.record-panel');
+    if (typeof MutationObserver === 'undefined' || typeof tools.value?.closest !== 'function') return;
+    panel = tools.value.closest<HTMLElement>(rootSelector);
     if (!panel) return;
     panel.addEventListener('click', capture, true);
     panel.addEventListener('mousedown', capture, true);
@@ -91,6 +98,11 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
   watch([designing, appearance], repaint, { deep: true });
   onBeforeUnmount(() => {
     observer?.disconnect();
+    panel?.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+      if (!belongs(el)) return;
+      paintLabel(el);
+      el.classList.remove('design-concealed', 'design-muted');
+    });
     panel?.removeEventListener('click', capture, true);
     panel?.removeEventListener('mousedown', capture, true);
     panel?.classList.remove('picking-detail');

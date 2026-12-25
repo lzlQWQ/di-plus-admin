@@ -1,6 +1,6 @@
 <template>
   <span v-if="!embedded" ref="mountPoint" hidden />
-  <div v-if="rights.edit || (schema?.buttons?.length && id) || callable('详情·独立发送')" class="design-actions">
+  <div v-if="rights.edit || (schema?.buttons?.length && id) || callable('详情·独立发送') || hasDetailFlow" class="design-actions">
     <a-button
       v-if="schema?.buttons?.length && id"
       data-design-button="独立通知"
@@ -11,18 +11,19 @@
       {{ schema.buttons[0] }}
     </a-button>
     <a-button v-if="!embedded && id && (callable('详情·独立发送') || designing && schema?.appearance.flows?.['详情·独立发送'])"
-      data-design-button="独立发送" :disabled="disabled || designing" :loading="busy" @click="runHook('详情·独立发送',[id])">发送通知</a-button>
+      data-design-button="独立发送" :disabled="disabled && !designing" :loading="busy" @click="runHook('详情·独立发送',[id])">发送通知</a-button>
+    <HookRows v-if="!embedded && id && hasDetailFlow" :id="id" :disabled="disabled" />
     <template v-if="rights.edit">
       <template v-if="!embedded">
-        <a-button v-if="!designing" type="dashed" :disabled="disabled" @click="designing = true"
+        <a-button v-if="!designing && (original || rights.buttons)" type="dashed" :disabled="disabled" @click="designing = true"
           ><template #icon><EditOutlined /></template>编辑页面</a-button
         >
-        <template v-else>
+        <template v-else-if="designing">
           <a-button v-if="canConfigure || hooks" @click="openEditor()"
             ><template #icon><FormOutlined /></template>字段与按钮</a-button
           >
           <a-button @click="designing = false">退出设计</a-button>
-          <span class="tip">点按钮或字段配置，点 ＋ 插入</span>
+          <span class="tip">点虚线按钮配置{{ original ? '，点 ＋ 插入字段' : '' }}</span>
         </template>
       </template>
       <a-drawer
@@ -145,9 +146,10 @@
               </a-tab-pane>
               <a-tab-pane v-if="hooks" key="actions" tab="按钮联动">
                 <p>在设计模式下点原按钮配置联动，或在这里增加独立的发送按钮。</p>
-                <a-radio-group v-model:value="position" button-style="solid" :options="positions" option-type="button" />
+                <a-radio-group v-model:value="position" class="hook-positions" button-style="solid" :options="positions" option-type="button" />
+                <a-checkbox v-if="draft.page.appearance.flows?.[position]" :checked="!draft.page.appearance.buttons.includes(position)" @change="togglePosition">全公司显示</a-checkbox>
                 <Binding :key="position" :resource="resource" :appearance="draft.page.appearance"
-                  :button-key="position" :label="position==='明细·sizes'?'发送所选款码':position==='明细·colors'?'发送所选款色':'发送通知'" trigger="manual" />
+                  :button-key="position" :label="position.startsWith('明细·') ? '发送' + rowLabel(resource, position.slice(3)) : '发送通知'" trigger="manual" />
                 <a-collapse v-if="draft.targets.length || draft.page.actions.length" ghost>
                   <a-collapse-panel key="existing" header="兼容已有的通知绑定">
                 <div v-for="op in actions" :key="op.value" class="action-row">
@@ -200,7 +202,9 @@
   import { message, Modal } from 'ant-design-vue';
   import { EditOutlined, FormOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { useDesign, types, type Field, type Designer } from './page-design';
+  import HookRows from './hook-rows.vue';
+  import { hooksApi, type HookSection } from '/@/views/system/webhook/hooks';
+  import { rowLabel, useDesign, types, type Field, type Designer } from './page-design';
   import { useDetailPick, type DetailTarget } from './detail-pick';
   import Binding from '/@/views/system/webhook/binding.vue';
   import DeliveryLog from '/@/views/system/webhook/delivery-log.vue';
@@ -213,7 +217,9 @@
   const original = !props.section && ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const manage = computed(() => props.section ? rights.value.rows : rights.value.fields);
   const arrange = computed(() => props.section ? rights.value.rows : rights.value.layout);
-  const hooks = computed(() => original && rights.value.buttons);
+  const hooks = computed(() => !props.section && rights.value.buttons);
+  const hasDetailFlow = computed(() => Object.keys(schema.value?.appearance.flows ?? {}).some((key) =>
+    key.startsWith('明细·') && (designing.value || callable(key, 'manual'))));
   const canConfigure = computed(() => manage.value || arrange.value || rights.value.required);
   watch(rights, () => {
     seq++;
@@ -267,8 +273,31 @@
   }).map(([value, label]) => ({ value, label }));
   const picked = ref<DetailTarget>();
   const position=ref(props.embedded?'列表·独立发送':'详情·独立发送');
-  const positions=[{label:'详情底部',value:'详情·独立发送'},{label:'列表多选',value:'列表·独立发送'},
-    ...(resource==='productItem'?[{label:'款码多选',value:'明细·sizes'},{label:'款色多选',value:'明细·colors'}]:[])];
+  const sections = ref<HookSection[]>([]);
+  const positions = computed(() => [
+    ...(resource === 'materialControl' ? [] : [{ label: '详情底部', value: '详情·独立发送' }]),
+    { label: '列表多选', value: '列表·独立发送' },
+    ...sections.value.map((entry) => ({ value: '明细·' + entry.value, label: entry.label + '多选' })),
+  ]);
+  function togglePosition() {
+    const list = draft.value?.page.appearance.buttons;
+    if (!list || !rights.value.buttons) return;
+    const i = list.indexOf(position.value);
+    if (i === -1) list.push(position.value);
+    else list.splice(i, 1);
+  }
+  watch([open, tab], async () => {
+    if (!open.value || tab.value !== 'actions' || !hooks.value || !user.hasPermission('system:webhook:query') ||
+        !user.hasPermission('system:webhook:bind') || !user.canViewField('systemWebhook', 'mapping')) return;
+    const token = seq;
+    const session = captureSession();
+    try {
+      const data = await hooksApi.sections(resource);
+      if (open.value && token === seq && isCurrentSession(session)) sections.value = data;
+    } catch {
+      if (token === seq && open.value) message.warning('可选明细加载失败，请重试');
+    }
+  });
   const pickedTrigger=computed(()=>{
     const item=picked.value;
     if(!hooks.value||!item?.button)return;
@@ -276,6 +305,7 @@
     if(item.label==='独立发送')return 'manual';
     if(['独立通知','规格详情','指定外部条码'].includes(item.label))return undefined;
     if(item.action)return item.action;
+    if (!original && !props.snapshot) return;
     return ['查看款色','查看款码','译名与配色'].includes(item.label)?'click':'saved';
   });
   const canHide = computed(() => {
@@ -396,6 +426,8 @@
     if (!rights.value.edit || saving.value || props.disabled) return;
     const session = captureSession();
     const request = ++seq;
+    sections.value = [];
+    position.value = props.embedded || resource === 'materialControl' ? '列表·独立发送' : '详情·独立发送';
     picked.value = target;
     requiredSearch.value = '';
     tab.value = target ? 'picked' : canConfigure.value ? 'fields' : 'actions';
@@ -499,6 +531,17 @@
   :global(.picking-detail [data-design-button]:disabled) {
     pointer-events: none !important;
   }
+  .hook-positions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .hook-positions :deep(.ant-radio-button-wrapper) {
+    border: 1px solid var(--di-line);
+    border-radius: 6px;
+  }
+  .hook-positions :deep(.ant-radio-button-wrapper::before) { display: none; }
   .design-actions {
     display: flex;
     align-items: center;

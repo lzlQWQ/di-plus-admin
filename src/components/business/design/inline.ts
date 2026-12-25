@@ -24,6 +24,7 @@ export function useInlineFields(resource: Module) {
   const problem = ref('');
   const invalid = ref('');
   const record = ref<Entry>();
+  const recordId = ref<string>();
   const section = ref<HTMLElement>();
   const visible = computed(() => fields.value.filter(({ field }) => shown(field.code)));
   const writable = computed(
@@ -51,6 +52,7 @@ export function useInlineFields(resource: Module) {
     problem.value = '';
     invalid.value = '';
     record.value = undefined;
+    recordId.value = undefined;
     design.reset({}, !key);
     try {
       if (!schema.value && user.permissionsReady && user.hasPermission(modules[resource].permission + ':query')) await design.refresh();
@@ -66,7 +68,9 @@ export function useInlineFields(resource: Module) {
         record.value = row;
         design.reset(row, false);
       }
+      recordId.value = key;
       ready.value = true;
+      if (key) design.opened(key);
     } catch {
       if (token === seq && isCurrentSession(session)) problem.value = '动态字段加载失败，请重新打开详情';
     }
@@ -108,6 +112,7 @@ export function useInlineFields(resource: Module) {
   }
   const extra = {
     design,
+    recordId,
     patch,
     reset: () => design.reset(record.value ?? {}, !record.value),
     visible,
