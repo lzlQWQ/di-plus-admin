@@ -1,19 +1,24 @@
 <template>
   <div>
-    <nav class="scope-modules" aria-label="按模块筛选数据范围">
-      <button v-for="item in moduleCounts" :key="item.name" type="button" :aria-pressed="moduleName === item.name" @click="moduleName = item.name">
-        {{ item.name }} <span>{{ item.count }}</span>
-      </button>
-    </nav>
     <div class="role-query">
-      <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"
-        ><template #prefix><SearchOutlined /></template
-      ></a-input>
+      <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"><template #prefix><SearchOutlined /></template></a-input>
+      <a-select v-model:value="moduleNames" mode="multiple" :max-tag-count="1" allow-clear show-search option-filter-prop="label"
+        placeholder="全部模块" class="module-filter" :options="moduleCounts.map(item=>({label:item.name+' · '+item.count,value:item.name}))" />
       <EnumSelect v-model:value="filter" :options="options" placeholder="所有数据范围" width="156px" />
-      <a-checkbox v-if="!props.effectiveMode" v-model:checked="onlyChanged">只看变更</a-checkbox>
+      <a-radio-group v-model:value="state" button-style="solid">
+        <a-radio-button value="all">全部</a-radio-button>
+        <a-radio-button value="granted">已授权</a-radio-button>
+        <a-radio-button value="missing">未授权</a-radio-button>
+        <a-radio-button v-if="!props.effectiveMode" value="changed">已变更</a-radio-button>
+      </a-radio-group>
       <a-button @click="reset">重置</a-button>
-      <a-button v-if="canEdit" :type="batchOpen ? 'primary' : 'default'" @click="toggleBatch">{{ batchOpen ? '收起批量设置' : '批量设置' }}</a-button>
-      <a-button v-if="canEdit && previous" @click="undo">撤销上一步</a-button>
+    </div>
+    <div class="table-btn-block">
+      <div v-if="canEdit" class="table-operate-block">
+        <a-button :type="batchOpen ? 'primary' : 'default'" @click="toggleBatch">{{ batchOpen ? '收起批量设置' : '批量设置' }}</a-button>
+        <a-button :disabled="!previous" @click="undo">撤销上一步</a-button>
+      </div>
+      <div class="table-setting-block">匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</div>
     </div>
     <div v-if="canEdit && batchOpen" class="table-btn-block">
       <div class="table-operate-block">
@@ -49,9 +54,7 @@
         />
         <a-button :disabled="!filtered.length || target === undefined" @click="batch">应用到 {{ filtered.length }} 项</a-button>
       </div>
-      <div class="table-setting-block">
-        <span>匹配 {{ filtered.length }} / {{ dataScopeList.length }} 项</span>
-      </div>
+
     </div>
     <div ref="list" class="role-scroll">
       <ScopeSelection
@@ -134,10 +137,11 @@
   const selectedWarehouses = ref<Id[]>([]);
   const custom = DATA_SCOPE_VIEW_TYPE_ENUM.CUSTOM_DEPARTMENTS.value;
   const options = [{ value: 'none', desc: '未设置' }, ...Object.values(DATA_SCOPE_VIEW_TYPE_ENUM)];
-  const moduleName = ref('全部');
+  const moduleNames = ref<string[]>([]);
   function moduleOf(type: number) {
     if (type === 1) return '系统';
     if (type >= 101 && type <= 108) return '款号';
+    if(type===301||type===302)return '仓库授权';
     if (type === 201 || type === 202) return '物料';
     if (type >= 401 && type <= 405) return '订单与采购';
     if (type >= 505 && type <= 514) return '仓储';
@@ -146,7 +150,7 @@
     return '其他';
   }
   const moduleCounts = computed(() => {
-    const counts = new Map([['全部', dataScopeList.value.length]]);
+    const counts = new Map<string,number>();
     dataScopeList.value.forEach((item) => {
       const name = moduleOf(item.dataScopeType);
       counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -166,7 +170,7 @@
   const businesses = ref<number[]>([]);
   const businessOptions = computed(() => dataScopeList.value.map((row) => ({ label: row.dataScopeTypeName, value: row.dataScopeType })));
   const filter = ref<number | string>();
-  const onlyChanged = ref(false);
+  const state = ref('all');
   const target = ref<number | string>();
   const departments = ref<Id[]>([]);
   const page = ref(1);
@@ -191,11 +195,13 @@
   const filtered = computed(() => {
     const term = keyword.value.trim().toLowerCase();
     const matches = dataScopeList.value.filter((row) => {
-      if (moduleName.value !== '全部' && moduleName.value !== moduleOf(row.dataScopeType)) return false;
+      if (moduleNames.value.length && !moduleNames.value.includes(moduleOf(row.dataScopeType))) return false;
       if (businesses.value.length && !businesses.value.includes(row.dataScopeType)) return false;
       const names = namesFor(row);
       if (filter.value !== undefined && !names.some(({ value }) => value === filter.value)) return false;
-      if (onlyChanged.value && !changedTypes.value.has(row.dataScopeType)) return false;
+      if(state.value==='granted'&&!selections.value.has(row.dataScopeType))return false;
+      if(state.value==='missing'&&selections.value.has(row.dataScopeType))return false;
+      if (state.value==='changed' && !changedTypes.value.has(row.dataScopeType)) return false;
       const text = [row.dataScopeTypeName, row.dataScopeTypeDesc, ...names.map(({ desc }) => desc)].join(' ').toLowerCase();
       return term.split(/\s+/).every((word) => text.includes(word));
     });
@@ -221,7 +227,7 @@
     options.filter(({ value }) => value === 'none' || filtered.value.every((row) => row.viewTypeList.some((item) => item.viewType === value)))
   );
   const pageRows = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
-  watch([moduleName, keyword, businesses, filter, onlyChanged, size], () => {
+  watch([moduleNames, keyword, businesses, filter, state, size], () => {
     page.value = 1;
     scrollTop();
   });
@@ -235,12 +241,12 @@
   }
   function reset() {
     if (batchOpen.value) toggleBatch();
-    moduleName.value = '全部';
+    moduleNames.value=[];
     headerQuery.value = {};
     keyword.value = '';
     businesses.value = [];
     filter.value = undefined;
-    onlyChanged.value = false;
+    state.value='all';
     page.value = 1;
     scrollTop();
   }
@@ -294,28 +300,4 @@
 </script>
 <style scoped lang="less">
   @import '../role-tree/index.less';
-  .scope-modules {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    margin-bottom: 12px;
-  }
-  .scope-modules button {
-    background: none;
-    border: 1px solid var(--di-line);
-    border-radius: 6px;
-    padding: 5px 10px;
-    color: var(--di-text);
-    cursor: pointer;
-  }
-  .scope-modules button span {
-    font-variant-numeric: tabular-nums;
-    color: var(--di-secondary);
-    margin-left: 3px;
-  }
-  .scope-modules button[aria-pressed='true'] {
-    background: var(--di-selected);
-    border-color: var(--di-link);
-    color: var(--di-link);
-  }
 </style>

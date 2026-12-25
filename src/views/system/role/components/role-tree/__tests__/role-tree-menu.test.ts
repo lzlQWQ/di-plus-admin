@@ -140,6 +140,8 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
   return component;
 }
 
+import PermissionActions from '../../permission-actions.vue';
+ensureClientRender(PermissionActions as Record<string, any>,'../../permission-actions.vue');
 ensureClientRender(SearchMenu as Record<string, any>, '../search-menu.vue');
 ensureClientRender(SearchCheckbox as Record<string, any>, '../search-checkbox.vue');
 ensureClientRender(RoleTree as Record<string, any>, '../index.vue');
@@ -296,7 +298,7 @@ describe('角色功能权限保存、竞态与异常处理', () => {
     menuMocks.update.mockResolvedValue({ code: 0, ok: true, data: null });
     const editView = await mountRoleTree();
 
-    await click(editView.root, '清空');
+    await click(editView.root, '清空全部功能');
     await click(editView.root, '保存');
 
     expect(roleMenuApi.update).toHaveBeenCalledTimes(1);

@@ -9,7 +9,7 @@
     <template v-if="props.groups.length">
       <div class="field-toolbar">
         <div class="field-toolbar-left">
-          <a-input v-model:value="keyword" allow-clear placeholder="搜索模块、字段或编码" class="field-search-input" />
+          <a-input v-model:value="keyword" allow-clear placeholder="搜索模块、字段或编码" class="field-search-input"><template #prefix><SearchOutlined /></template></a-input>
           <a-select
             v-model:value="modules"
             mode="multiple"
@@ -21,19 +21,9 @@
             placeholder="全部模块"
             class="field-search-input"
           />
-          <div class="field-filter-group" role="group" aria-label="字段状态筛选">
-            <button
-              v-for="option in visibleFilters"
-              :key="option.value"
-              type="button"
-              class="field-filter-btn"
-              :class="{ 'is-active': statusFilter === option.value }"
-              :data-filter="option.value"
-              @click="statusFilter = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
+          <a-radio-group v-model:value="statusFilter" button-style="solid" aria-label="字段状态筛选">
+            <a-radio-button v-for="option in visibleFilters" :key="option.value" :value="option.value" :data-filter="option.value">{{option.label}}</a-radio-button>
+          </a-radio-group>
           <a-button @click="reset">重置</a-button>
         </div>
         <div class="field-toolbar-right">
@@ -241,6 +231,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import {SearchOutlined} from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -253,7 +244,7 @@
 
   defineOptions({ name: 'FieldSelection' });
 
-  type StatusFilter = 'editable' | 'all' | 'changed' | 'unauthorized' | 'viewOnly';
+  type StatusFilter = 'create' | 'granted' | 'editable' | 'all' | 'changed' | 'unauthorized' | 'viewOnly';
 
   interface VisibleFieldGroup {
     resourceCode: string;
@@ -273,10 +264,11 @@
 
   const filterOptions: { value: StatusFilter; label: string }[] = [
     { value: 'all', label: '全部' },
-    { value: 'changed', label: '已变更' },
+    { value: 'granted', label: '已授权' },
     { value: 'unauthorized', label: '未授权' },
+    { value: 'changed', label: '已变更' },
     { value: 'viewOnly', label: '仅查看' },
-    { value: 'editable', label: '可修改' },
+    { value: 'create', label: '可新增' }, { value: 'editable', label: '可修改' },
   ];
 
   const props = withDefaults(
@@ -310,7 +302,7 @@
   ];
 
   const dynamicColumns = [columns[0], columns[1], { title: '动态字段新增', dataIndex: 'canCreate', width: 144 }, columns[2]];
-  const isDynamic = (key: string) => /^ext_\d+$/.test(key);
+  const isDynamic = (key: string) => /^ext_(?:\d+|name|category|address|headers|mapping)$/.test(key);
   function onCreateChange(resourceCode: string, field: FieldPermissionCatalogItem, event: unknown) {
     const extra = fieldDefinitionMap.value.get(resourceCode + '\0' + field.fieldCode + '_new');
     if (!extra) return;
@@ -436,9 +428,11 @@
     const key = `${resourceCode}\0${fieldCode}`;
     if (statusFilter.value === 'changed') return changed.value.has(key) || changed.value.has(key + '_new');
     const state = getFieldState(resourceCode, fieldCode);
-    if (statusFilter.value === 'unauthorized') return !state.canView && !state.canEdit;
     const canWrite = state.canEdit || (isDynamic(fieldCode) && getFieldState(resourceCode, fieldCode + '_new').canEdit);
-    if (statusFilter.value === 'editable') return canWrite;
+    if(statusFilter.value==='granted')return state.canView||canWrite;
+    if(statusFilter.value==='unauthorized')return !state.canView&&!canWrite;
+    if (statusFilter.value === 'create') return isDynamic(fieldCode) && getFieldState(resourceCode,fieldCode+'_new').canEdit;
+    if (statusFilter.value === 'editable') return state.canEdit;
     return state.canView && !canWrite;
   }
 
@@ -448,7 +442,7 @@
     for (const group of props.groups) {
       if (modules.value.length && !modules.value.includes(group.resourceCode)) continue;
       const matches = group.fields.filter((field) => {
-        if (/^ext_\d+_new$/.test(field.fieldCode)) return false;
+        if (field.fieldCode.endsWith('_new') && isDynamic(field.fieldCode.slice(0,-4))) return false;
         const text = [group.resourceName, group.resourceCode, field.fieldName, field.fieldCode].join(' ').toLowerCase();
         return words.every((word) => text.includes(word)) && matchesStatus(group.resourceCode, field.fieldCode);
       });
@@ -765,36 +759,6 @@
   .field-match {
     color: var(--di-secondary);
     font-size: 13px;
-  }
-  .field-filter-group {
-    flex-wrap: wrap;
-    display: inline-flex;
-    border: 1px solid var(--di-border);
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--di-surface);
-  }
-  .field-filter-btn {
-    border: 0;
-    border-right: 1px solid var(--di-border);
-    background: var(--di-surface);
-    color: var(--di-text);
-    padding: 4px 10px;
-    font-size: 13px;
-    line-height: 20px;
-    cursor: pointer;
-    transition: all 0.2s;
-    &:last-child {
-      border-right: 0;
-    }
-    &:hover {
-      color: var(--di-link);
-    }
-    &.is-active {
-      background: var(--di-selected);
-      color: var(--di-link);
-      font-weight: 500;
-    }
   }
   .field-action-btn {
     border: 1px solid var(--di-border);

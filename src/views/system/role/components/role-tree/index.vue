@@ -5,19 +5,11 @@
     </a-alert>
     <a-alert v-if="conflictBlocked" type="warning" message="保存结果有待核对。请刷新后再修改。" />
     <template v-if="ready">
-      <div class="table-btn-block">
-        <div class="table-operate-block">
-          <a-button :disabled="saving" @click="refresh">刷新</a-button>
-          <template v-if="editable">
-            <a-button v-if="dirty" :disabled="saving" @click="discard">放弃更改</a-button>
-            <a-button v-privilege="'system:role:menu:update'" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</a-button>
-            <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
-          </template>
-        </div>
-        <div v-if="editable" class="table-setting-block">
-          <a-button danger :disabled="saving || !store.checkedData.length" @click="clearAll">清空</a-button>
-        </div>
-      </div>
+      <PermissionActions  :loading="loading" :saving="saving" :editable="editable" :dirty="dirty" :count="added.length+removed.length" @refresh="refresh" @discard="discard">
+        <template #save><a-button v-privilege="'system:role:menu:update'" type="primary" :loading="saving" :disabled="!dirty" @click="save">保存</a-button></template>
+        <a-button v-if="dirty" type="link" @click="review">新增 {{ added.length }} · 移除 {{ removed.length }}</a-button>
+        <template #extra><a-button v-if="editable" danger :disabled="saving || !store.checkedData.length" @click="clearAll">清空全部功能</a-button></template>
+      </PermissionActions>
       <div class="role-query">
         <a-input
           v-model:value="keyword"
@@ -103,6 +95,7 @@
   </a-spin>
 </template>
 <script setup lang="ts">
+  import PermissionActions from '../permission-actions.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { computed, inject, onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
   import { message, Modal } from 'ant-design-vue';

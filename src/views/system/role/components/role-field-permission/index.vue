@@ -6,12 +6,8 @@
 -->
 <template>
   <div>
-    <div class="field-header">
-      <a-space v-if="selectRoleId && canRead" wrap>
-        <a-tag v-if="hasChanges" color="blue">待保存 {{ pendingChanges.length }} 项</a-tag>
-        <a-button :loading="loading" :disabled="saving" @click="reloadRoleFields">刷新</a-button>
-        <a-button v-if="canEdit" :disabled="!hasChanges || saving" @click="discard">放弃更改</a-button>
-        <a-button
+    <PermissionActions v-if="selectRoleId && canRead" :loading="loading" :saving="saving" :editable="canEdit" :dirty="hasChanges" :count="pendingChanges.length" @refresh="reloadRoleFields" @discard="discard">
+        <template #save><a-button
           v-if="canEdit"
           v-privilege="'system:role:field:update'"
           type="primary"
@@ -20,17 +16,17 @@
           @click="saveRoleFields"
         >
           保存
-        </a-button>
-        <a-button
+        </a-button></template>
+        <template #extra><a-button
           v-if="canEdit"
           :disabled="loading || !loaded || loadFailed || conflictBlocked || saving"
           @click="openCopyModal"
         >
           从角色复制
         </a-button>
-      </a-space>
-    </div>
-    <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
+      </template>
+      </PermissionActions>
+      <p class="field-tip-text">按业务字段配置角色的查看和修改权限，勾选修改自动勾选查看，业务只读字段不可授予修改。</p>
     <a-alert v-if="loadFailed" type="error" show-icon message="角色字段权限加载失败，请刷新后重试" style="margin-bottom: 12px" />
     <a-alert
       v-else-if="conflictBlocked"
@@ -53,6 +49,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import PermissionActions from '../permission-actions.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { message } from 'ant-design-vue';
   import { computed, inject, ref, watch, type Ref } from 'vue';

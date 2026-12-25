@@ -148,6 +148,8 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
   return component;
 }
 
+import PermissionActions from '../../permission-actions.vue';
+ensureClientRender(PermissionActions as Record<string, any>,'../../permission-actions.vue');
 ensureClientRender(RoleList as Record<string, any>, '../../role-list/index.vue');
 ensureClientRender(RoleSetting as Record<string, any>, '../../role-setting/index.vue');
 ensureClientRender(RecordPreview as Record<string, any>, '../../../../../../components/framework/record-list/record-preview.vue');
@@ -198,7 +200,7 @@ function mountFieldSelection(
     })
   );
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input', 'a-pagination', 'a-select', 'a-button']) {
+  for (const name of ['a-checkbox', 'a-tag', 'a-empty', 'a-input', 'a-pagination', 'a-select', 'a-button','a-radio-group','a-radio-button']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -312,6 +314,26 @@ describe('字段权限选择控件 FieldSelection', () => {
     view.findBox('ext_123','edit')!.props.onChange({target:{checked:true}});
     await settle();
     view.findBox('ext_123','view')!.props.onChange({target:{checked:false}});
+    await settle();
+    expect(view.model.value).toEqual([]);
+  });
+
+  it('Webhook 映射的新增、查看、修改配对及撤权', async () => {
+    const resourceCode = 'systemWebhook';
+    const view = mountFieldSelection([], false, { groups: [{ resourceCode, resourceName: 'Webhook 管理', fields: [
+      {fieldCode:'ext_mapping',fieldName:'JSON · 动态',editable:true},
+      {fieldCode:'ext_mapping_new',fieldName:'JSON · 新增填写',editable:true},
+    ] }] });
+    await view.expandGroup(resourceCode);
+    expect(view.findBox('ext_mapping_new','view')).toBeUndefined();
+    view.findBox('ext_mapping','create')!.props.onChange({target:{checked:true}});
+    await settle();
+    expect(view.findBox('ext_mapping','view')!.props.checked).toBe(true);
+    expect(view.findBox('ext_mapping','edit')!.props.checked).toBe(false);
+    expect(view.model.value.find(f => f.fieldCode==='ext_mapping_new')?.canEdit).toBe(true);
+    view.findBox('ext_mapping','edit')!.props.onChange({target:{checked:true}});
+    await settle();
+    view.findBox('ext_mapping','view')!.props.onChange({target:{checked:false}});
     await settle();
     expect(view.model.value).toEqual([]);
   });
@@ -610,23 +632,17 @@ describe('字段权限选择控件 FieldSelection', () => {
     // 清空关键词并切换状态筛选：已修改 / 仅查看 / 未授权
     searchInput.props['onUpdate:value']('');
     await settle();
-    all(view.root)
-      .find((item) => item.props['data-filter'] === 'changed')!
-      .props.onClick();
+    all(view.root).find(item=>item.type==='a-radio-group')!.props['onUpdate:value']('changed');
     await settle();
     expect(view.findBox('phone', 'view')).toBeDefined();
     expect(view.findBox('remark', 'view')).toBeUndefined();
 
-    all(view.root)
-      .find((item) => item.props['data-filter'] === 'unauthorized')!
-      .props.onClick();
+    all(view.root).find(item=>item.type==='a-radio-group')!.props['onUpdate:value']('unauthorized');
     await settle();
     expect(view.findBox('createTime', 'view')).toBeDefined();
     expect(view.findBox('phone', 'view')).toBeUndefined();
 
-    all(view.root)
-      .find((item) => item.props['data-filter'] === 'viewOnly')!
-      .props.onClick();
+    all(view.root).find(item=>item.type==='a-radio-group')!.props['onUpdate:value']('viewOnly');
     await settle();
     expect(view.findBox('phone', 'view')).toBeDefined();
     expect(view.findBox('remark', 'view')).toBeUndefined();

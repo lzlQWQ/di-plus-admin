@@ -6,23 +6,17 @@
 -->
 <template>
   <div>
-    <div v-if="selectRoleId && canRead" class="table-btn-block">
-      <div class="table-operate-block">
-        <a-button :loading="loading" :disabled="saving" @click="refresh">刷新</a-button>
-        <template v-if="canEdit">
-          <a-button v-if="hasChanges" :disabled="saving" @click="discard">放弃更改</a-button>
-          <a-button
+    <PermissionActions v-if="selectRoleId && canRead" :loading="loading" :saving="saving" :editable="canEdit" :dirty="hasChanges" :count="differences.length" @refresh="refresh" @discard="discard">
+        <template #save><a-button
             v-privilege="'system:role:dataScope:update'"
             type="primary"
             :loading="saving"
             :disabled="loading || !loaded || loadFailed || conflictBlocked || !hasChanges"
             @click="updateDataScope"
             >保存</a-button
-          >
-        </template>
-      </div>
-    </div>
-    <a-alert v-if="loaded" class="scope-tip" type="info" message="本部门和指定部门分别授权。未设置表示本角色不授予范围，批量设置作用于全部匹配项。" />
+          ></template>
+      </PermissionActions>
+      <a-alert v-if="loaded" class="scope-tip" type="info" message="本部门和指定部门分别授权。未设置表示本角色不授予范围，批量设置作用于全部匹配项。" />
     <a-alert v-if="loadFailed" class="scope-tip" type="error" show-icon message="角色数据范围加载失败，请刷新后重试" />
     <a-alert v-else-if="conflictBlocked" class="scope-tip" type="warning" show-icon message="授权版本或保存结果有待核对。请刷新后再修改。" />
     <a-spin :spinning="loading">
@@ -39,6 +33,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import PermissionActions from '../permission-actions.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { message } from 'ant-design-vue';
   import { computed, inject, onMounted, ref, watch, type Ref } from 'vue';

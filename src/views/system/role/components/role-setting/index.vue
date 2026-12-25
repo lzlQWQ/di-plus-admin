@@ -144,6 +144,19 @@
   .role-setting :deep(.ant-card-body) {
     padding: 4px 20px 18px;
   }
+  .role-setting :deep(:is(.role-query,.field-toolbar-left)) {
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    width:100%; margin:0 0 12px; padding:10px 12px;
+    background:var(--di-muted); border:1px solid var(--di-line); border-radius:8px;
+    .ant-input-affix-wrapper {width:auto; flex:1 1 220px; max-width:380px;min-width:0}
+    .ant-select {max-width:100%}
+    .ant-radio-group{display:flex;flex-wrap:wrap;row-gap:4px}
+    .ant-radio-button-wrapper{padding-inline:10px}
+  }
+  .role-setting :deep(.field-toolbar){display:block;background:none;border:none;padding:0}
+  .role-setting :deep(.field-match){order:2;margin-inline-start:auto}
+  .role-setting :deep(.field-action-btn){font-size:14px;padding-inline:14px}
+  .role-setting :deep(.table-btn-block){display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
   .review-actions {
     display: flex;
     flex-wrap: wrap;
