@@ -7,7 +7,7 @@
   import { observeTableSpace, selectionColumnWidth } from './table-space';
   import './record-table.less';
 
-  type Column = { companySelect?: () => void; companyDisplay?: (row: object) => string; headerQuery?: boolean | 'resize'; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
+  type Column = { companySelect?: () => void; companySelected?: boolean; companyDisplay?: (row: object) => string; headerQuery?: boolean | 'resize'; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
   const fieldOf = (column: Column) => column.headerQuery === false ? '' : column.dataIndex || column.key || '';
   export default defineComponent({
     name: 'RecordTable',
@@ -81,6 +81,7 @@
       function headerCell(data: { column: Column; title?: unknown }) {
         if (data.column.companySelect) return h(columnButton, {
           type: 'dashed', block: true, class: 'company-column',
+          'aria-pressed': !!data.column.companySelected,
           onClick: (event: MouseEvent) => { event.stopPropagation(); data.column.companySelect?.(); }
         }, { default: () => String(data.column.title) });
         const field = fieldOf(data.column);
@@ -163,4 +164,10 @@
   });
 </script><style scoped>
   .company-column { text-align: left; padding-inline: 4px; font-weight: inherit; }
+  .ant-btn.company-column[aria-pressed='true'] {
+    background: var(--di-selected);
+    border: 1px solid var(--di-link);
+    color: var(--di-link);
+    box-shadow: inset 0 -2px var(--di-link);
+  }
 </style>

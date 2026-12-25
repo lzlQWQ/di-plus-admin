@@ -39,7 +39,7 @@
               <a-button type="link" :disabled="!orderChanged" @click="appearance.order = [...previousOrder]">撤销本次排序</a-button>
             </div>
             <div ref="columnList" class="column-order" role="list" aria-label="公司列表列顺序">
-              <div v-for="(c, i) in settingsColumns" :key="keyOf(c)" class="column-entry" role="listitem">
+              <div v-for="(c, i) in settingsColumns" :key="keyOf(c)" class="column-entry" :class="{ 'is-selected': selectedColumn === keyOf(c) }" role="listitem">
                 <a-button
                   class="drag-grip"
                   type="text"
@@ -149,6 +149,7 @@
     saving = ref(false);
   const draft = ref<Designer['page']>();
   const selected = ref<{ label: string; key: string; button: boolean }>();
+  const selectedColumn = computed(() => selected.value?.button ? undefined : selected.value?.key);
   const buttonNames = ref<string[]>([]);
   const required = ['name', 'code', 'purchaseUnitId', 'processUnitId', 'categoryId'];
   const anchors =
@@ -259,6 +260,7 @@
     if (!draft.value) return list;
     return list.map((c) => ({
       ...c,
+      companySelected: selectedColumn.value === keyOf(c),
       companySelect: () => {
         selected.value = { key: keyOf(c), label: String(c.title), button: false };
       },
@@ -318,11 +320,13 @@
     if (group === 'hidden' && !list.includes(key) && arranged.value.length <= 1) return message.warning('请至少保留一列');
     if (group === 'formHidden' && required.includes(key)) return;
     if (list.includes(key)) list.splice(list.indexOf(key), 1);
-    else list.push(key);
+    else {
+      list.push(key);
+      if (selected.value?.key === key && group === (selected.value.button ? 'buttons' : 'hidden')) selected.value = undefined;
+    }
   }
   function hide() {
     if (selected.value) toggle(selected.value.button ? 'buttons' : 'hidden', selected.value.key);
-    selected.value = undefined;
   }
   let host: HTMLElement | undefined, observer: MutationObserver | undefined;
   const label = (button: HTMLElement) => button.innerText.replace(/\s+/g, '') || button.textContent?.replace(/\s+/g, '') || '';
@@ -334,6 +338,7 @@
     for (const b of set) {
       b.classList.toggle('company-hidden', appearance.value.buttons.includes(label(b)));
       b.classList.toggle('company-target', !!draft.value);
+      b.classList.toggle('company-picked', !!draft.value && !!selected.value?.button && selected.value.key === label(b));
     }
     buttonNames.value = [...new Set([...set.map(label), ...appearance.value.buttons])];
   }
@@ -358,11 +363,11 @@
     if (host) observer.observe(host, { childList: true, subtree: true, characterData: true });
     repaint();
   });
-  watch([appearance, draft], repaint, { deep: true });
+  watch([appearance, draft, selected], repaint, { deep: true });
   onBeforeUnmount(() => {
     observer?.disconnect();
     host?.removeEventListener('click', pick, true);
-    for (const b of buttons()) b.classList.remove('company-hidden', 'company-target');
+    for (const b of buttons()) b.classList.remove('company-hidden', 'company-target', 'company-picked');
   });
   onDeactivated(() => {
     cancel();
@@ -469,6 +474,10 @@
   .column-chosen {
     background: var(--di-muted);
   }
+  .column-entry.is-selected {
+    background: var(--di-selected);
+    box-shadow: inset 3px 0 var(--di-link);
+  }
   .column-ghost {
     opacity: 0.38;
     outline: 1px dashed var(--di-purple);
@@ -506,6 +515,10 @@
   :global(button.company-target:hover),
   :global(button.company-target:focus-visible) {
     outline: 2px dashed var(--di-purple);
+    outline-offset: 2px;
+  }
+  :global(button.company-target.company-picked) {
+    outline: 2px solid var(--di-link);
     outline-offset: 2px;
   }
 </style>
