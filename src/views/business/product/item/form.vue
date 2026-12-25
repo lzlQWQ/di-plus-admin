@@ -129,7 +129,8 @@
 </template>
 <script setup lang="ts">
   import DesignTools from '/@/components/business/design/design-tools.vue';
-  import { useDesign } from '/@/components/business/design/page-design';
+  import { missingRequired, useDesign } from '/@/components/business/design/page-design';
+  import { missingRequired as missingMainField } from '/@/components/business/design/required-fields';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
@@ -361,6 +362,18 @@
       // 仅更新扩展字段时，旧资料里未维护的客户或款色不参与本次变更。
       const onlyExtensions = original.value && draftValue(draft.value) === baseline.value;
       if (!onlyExtensions && !validate()) return;
+      const requiredKey = !onlyExtensions && missingMainField(design.schema.value?.appearance, draft.value, original.value, (key) => view(key) && writable(key));
+      if (requiredKey) {
+        locate(requiredKey);
+        message.warning('请填写' + fieldNames[requiredKey as keyof typeof fieldNames]);
+        return;
+      }
+      const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, design.creating.value);
+      if (missing) {
+        locate(missing.field.anchor);
+        message.warning('请填写' + missing.field.name);
+        return;
+      }
       const input = onlyExtensions ? {} as ReturnType<typeof buildItemInput>
         : buildItemInput(draft.value, original.value, writable, user.hasPermission('product:item:status'));
       if (Object.keys(design.patch.value).length) {

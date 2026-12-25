@@ -18,7 +18,7 @@
             <a-form-item
               :data-design-field="key" :data-change-field="key"
               :label="fieldNames[key]"
-              :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
+              :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode) || (edit(key) && isRequired(design.schema.value?.appearance, key))"
             >
               <template v-if="key === 'categoryId'">
                 <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
@@ -166,6 +166,7 @@
 <script setup lang="ts">
   import FieldSlot from '/@/components/business/design/field-slot.vue';
   import { useDesign } from '/@/components/business/design/page-design';
+  import { isRequired } from '/@/components/business/design/required-fields';
   const design=useDesign();
   import ArchiveColumns from '/@/components/business/archive-columns.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
