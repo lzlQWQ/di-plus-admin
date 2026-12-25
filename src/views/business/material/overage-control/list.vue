@@ -239,7 +239,9 @@
                   <template #icon><HistoryOutlined /></template>
                   变更记录
                 </a-button>
-              </div>
+
+          <CompanyTools ref="companyTools" module="materialControl" :columns="ruleColumns" :rows="draftRows" />
+        </div>
 
               <div class="table-setting-block">
                 <TableOperator
@@ -263,7 +265,7 @@
 
             <RecordTable
               v-else
-              :columns="ruleColumns"
+              :columns="companyTools?.arranged ?? ruleColumns"
               :data-source="draftRows"
               :pagination="false"
               :loading="ruleLoading"
@@ -518,6 +520,11 @@
 </template>
 
 <script setup lang="ts">
+  import { hasNewFields, addRowFields } from '/@/components/business/design/creation';
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -1151,6 +1158,7 @@
     const session = captureSession();
     saving.value = true;
     try {
+      if (hasNewFields('materialControl')) await addRowFields('materialControl',payload.rows);
       await materialOverageControlApi.saveBatch(payload);
       if (!isCurrentSession(session)) return false;
       message.success('超数控制规则已保存');
