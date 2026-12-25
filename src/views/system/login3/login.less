@@ -1,75 +1,97 @@
 .login-container {
-  min-height: 100%;
-  padding: clamp(16px, 5vw, 64px);
-  display: grid;
-  place-items: center;
-  background: var(--di-canvas);
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+  background: var(--di-surface);
 }
 
-.login-card {
-  width: min(100%, 920px);
-  min-width: 0;
+.login-layout {
   display: grid;
-  grid-template-columns: 1fr 1.08fr;
-  background: var(--di-surface);
-  border: 1px solid var(--di-line);
-  border-radius: 20px;
-  overflow: hidden;
-  box-shadow: 0 18px 65px rgb(39 24 86 / 10%);
+  min-height: 100%;
+  grid-template-columns: minmax(0, 3fr) minmax(460px, 2fr);
 }
 
 .brand-panel {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 44px 36px;
+  align-items: center;
+  align-self: stretch;
+  align-content: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: clamp(32px, 4vw, 80px);
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--di-text);
-  font-size: 22px;
+  font-size: clamp(23px, 1.8vw, 36px);
   font-weight: 650;
-  line-height: 36px;
-  background: var(--di-selected) url(/brand/ribbon.svg) right bottom / 90% auto no-repeat;
+  line-height: 1.3;
+  background: var(--di-selected) url(/brand/ribbon.svg) right bottom / min(90%, 89vh) auto no-repeat;
   .brand-mark {
-    width: 40px;
-    height: 36px;
+    width: 1.8em;
+    height: 1.65em;
     object-fit: contain;
   }
 }
 
 .login {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  box-sizing: border-box;
+  margin: auto;
+  width: calc(100% - 80px);
+  max-width: 400px;
   min-width: 0;
-  min-height: 510px;
-  padding: 48px clamp(32px, 5vw, 64px);
+  padding: 48px 0;
   .login-title {
-    font-size: 26px;
+    font-size: clamp(26px, 2vw, 32px);
+    line-height: 1.4;
     font-weight: 650;
     color: var(--di-text);
-    margin-bottom: 32px;
+    margin: 0 0 36px;
   }
-  .ant-input,
-  .ant-input-affix-wrapper,
+  .login-form :deep(.ant-form-item-label > label) {
+    font-weight: 500;
+    color: var(--di-text);
+  }
+  .login-form :deep(.ant-input-affix-wrapper),
+  .login-form :deep(input.ant-input:not(.ant-input-affix-wrapper input)),
   .code-btn {
-    height: 44px;
+    height: 46px;
+    font-size: 15px;
+  }
+  .login-form :deep(.ant-input-affix-wrapper input) {
+    font-size: inherit;
+  }
+  .verification {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    min-width: 0;
+    .ant-input {
+      min-width: 0;
+    }
   }
   .code-btn {
-    width: 110px;
-    padding-inline: 4px;
-  }
-  .captcha-input {
-    width: calc(100% - 124px);
+    min-width: 116px;
+    padding-inline: 8px;
+    font-size: 14px;
   }
   .captcha-img {
-    width: 114px;
-    margin-left: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
     cursor: pointer;
+    img {
+      width: 114px;
+      height: 44px;
+      object-fit: contain;
+    }
   }
   .btn {
     width: 100%;
-    height: 46px;
+    height: 48px;
     font-weight: 600;
     font-size: 16px;
+    margin-top: 8px;
   }
   .ant-form-item:last-child {
     margin-bottom: 0;
@@ -77,21 +99,37 @@
 }
 
 @media (max-width: 800px) {
-  .login-card {
-    grid-template-columns: 1fr;
-    max-width: 460px;
+  .login-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
   .brand-panel {
-    padding: 24px;
-    font-size: 18px;
-    background-size: 88px auto;
+    padding: 28px 24px;
+    min-height: clamp(108px, 21dvh, 175px);
+    align-content: center;
+    gap: 9px;
+    font-size: clamp(18px, 5vw, 23px);
+    background-size: min(28%, 145px) auto;
   }
   .login {
-    padding: 30px 24px;
+    width: calc(100% - 48px);
+    padding: 36px 0;
+    .login-title {
+      font-size: 24px;
+      margin-bottom: 24px;
+    }
+  }
+}
+
+@media (max-height: 560px) {
+  .brand-panel {
     min-height: 0;
+    padding: 18px 24px;
+  }
+  .login {
+    padding-block: 24px;
   }
   .login .login-title {
-    font-size: 22px;
-    margin-bottom: 24px;
+    margin-bottom: 18px;
   }
 }

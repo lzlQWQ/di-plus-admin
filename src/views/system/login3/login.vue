@@ -1,32 +1,34 @@
 <!--  * 登录  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
   <div class="login-container">
-    <div class="login-card">
+    <div class="login-layout">
       <div class="brand-panel">
         <img class="brand-mark" :src="config.appearanceMode === 'dark' ? '/brand/mark-white.svg' : '/brand/mark.svg'" alt="" />
         <span>{{ websiteName }}</span>
       </div>
       <div class="login">
         <h1 class="login-title">账号登录</h1>
-        <a-form ref="formRef" class="login-form" :model="loginForm" :rules="rules">
-          <a-form-item name="username"> <a-input v-model:value.trim="loginForm.username" placeholder="请输入用户名" /> </a-form-item>
-          <a-form-item name="emailCode" v-if="emailCodeShowFlag">
-            <a-input-group compact>
-              <a-input style="width: calc(100% - 110px)" v-model:value="loginForm.emailCode" autocomplete="on" placeholder="请输入邮箱验证码" />
+        <a-form ref="formRef" class="login-form" layout="vertical" :required-mark="false" :model="loginForm" :rules="rules">
+          <a-form-item name="username" label="用户名"> <a-input autocomplete="username" v-model:value.trim="loginForm.username" placeholder="请输入用户名" /> </a-form-item>
+          <a-form-item name="emailCode" label="邮箱验证码" v-if="emailCodeShowFlag">
+            <div class="verification">
+              <a-input v-model:value="loginForm.emailCode" autocomplete="one-time-code" placeholder="请输入邮箱验证码" />
               <a-button @click="sendSmsCode" class="code-btn" type="primary" :disabled="emailCodeButtonDisabled"> {{ emailCodeTips }} </a-button>
-            </a-input-group>
+            </div>
           </a-form-item>
-          <a-form-item name="password">
+          <a-form-item name="password" label="密码">
             <a-input-password
               v-model:value="loginForm.password"
-              autocomplete="on"
+              autocomplete="current-password"
               :type="showPassword ? 'text' : 'password'"
-              placeholder="请输入密码：至少三种字符，最小 8 位"
+              placeholder="请输入密码"
             />
           </a-form-item>
-          <a-form-item v-if="captchaEnabled" name="captchaCode">
+          <a-form-item v-if="captchaEnabled" name="captchaCode" label="图形验证码">
+            <div class="verification">
             <a-input class="captcha-input" v-model:value.trim="loginForm.captchaCode" placeholder="请输入验证码" />
-            <img class="captcha-img" :src="captchaBase64Image" @click="getCaptcha" />
+            <button class="captcha-img" type="button" aria-label="刷新图形验证码" @click="getCaptcha"><img :src="captchaBase64Image" alt="图形验证码" /></button>
+            </div>
           </a-form-item>
           <a-form-item> <a-button type="primary" class="btn" :loading="submitting" @click="onLogin">登录</a-button> </a-form-item>
         </a-form>
@@ -73,7 +75,7 @@
   const formRef = ref();
   onMounted(() => {
     document.onkeyup = (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing && !(e.target instanceof HTMLButtonElement)) {
         onLogin();
       }
     };
