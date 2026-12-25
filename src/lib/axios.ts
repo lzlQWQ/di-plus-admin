@@ -207,7 +207,7 @@ httpClient.interceptors.response.use(
     }
     if (body.dataType === DATA_TYPE_ENUM.ENCRYPT.value) {
       body.encryptData = body.data;
-      body.data = JSON.parse(decryptData(body.data));
+      body.data = JSON.parse(decryptData(body.data) ?? 'null');
       if (!isSnapshotValidForMode(snapshot, mode)) {
         return Promise.reject(createStaleSessionError());
       }

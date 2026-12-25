@@ -93,7 +93,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="onSearch"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
   </a-card>
@@ -123,10 +123,10 @@
   ]); // ---------------------------- 查询数据表单和方法 ----------------------------
   const queryFormState = {
     username: undefined, //登录名
-    lockFlag: true, // 锁定状态
+    lockFlag: true as boolean | undefined, // 锁定状态
     loginLockBeginTime: [], //登录失败锁定时间
-    loginLockBeginTimeBegin: undefined, //登录失败锁定时间 开始
-    loginLockBeginTimeEnd: undefined, //登录失败锁定时间 结束
+    loginLockBeginTimeBegin: undefined as string | undefined, //登录失败锁定时间 开始
+    loginLockBeginTimeEnd: undefined as string | undefined, //登录失败锁定时间 结束
     pageNum: 1,
     pageSize: PAGE_SIZE,
   }; // 查询表单form
@@ -162,7 +162,7 @@
       if (seq === requestSeq) tableLoading.value = false;
     }
   }
-  function onChangeLoginLockBeginTime(dates, dateStrings) {
+  function onChangeLoginLockBeginTime(_dates: import("dayjs").Dayjs[] | string[] | null, dateStrings: string[]) {
     queryForm.loginLockBeginTimeBegin = dateStrings[0];
     queryForm.loginLockBeginTimeEnd = dateStrings[1];
   }

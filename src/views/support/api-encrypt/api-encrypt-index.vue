@@ -124,7 +124,7 @@
 async function testRequestEncrypt() {
     if (!useUserStore().hasPermission('support:apiEncrypt:manage')) return;
     // 参数加密
-    requestEncryptFormStr.value = JSON.stringify(requestEncryptForm);    requestEncryptFormEncryptStr.value = encryptData(requestEncryptForm);    // 发送请求
+    requestEncryptFormStr.value = JSON.stringify(requestEncryptForm);    requestEncryptFormEncryptStr.value = encryptData(requestEncryptForm) ?? '';    // 发送请求
     const result = await encryptApi.testRequestEncrypt(requestEncryptForm);    requestEncryptResponse.value = JSON.stringify(result.data);  }  // ---------------------------- 第二种：返回结果解密 ----------------------------
 const responseEncryptForm = reactive({    age: 100, // 年龄
     name: 'lzl', //姓名
@@ -135,7 +135,7 @@ const responseStr = ref('');
 async function testResponseEncrypt() {
     if (!useUserStore().hasPermission('support:apiEncrypt:manage')) return;
     responseEncryptFormStr.value = JSON.stringify(responseEncryptForm);
-const result = await encryptApi.testResponseEncrypt(responseEncryptForm);    responseEncryptStr.value = result.encryptData;    responseStr.value = JSON.stringify(result.data);  }  // ---------------------------- 第三种：请求加密、返回解密 ----------------------------
+const result = await encryptApi.testResponseEncrypt(responseEncryptForm);    responseEncryptStr.value = result.encryptData ?? '';    responseStr.value = JSON.stringify(result.data);  }  // ---------------------------- 第三种：请求加密、返回解密 ----------------------------
 const form = reactive({    age: 100, // 年龄
     name: 'lzl', //姓名
   });
@@ -145,8 +145,8 @@ const responseEncrypt = ref('');
 const responseDecryptStr = ref('');
 async function testBoth() {
     if (!useUserStore().hasPermission('support:apiEncrypt:manage')) return;
-    formStr.value = JSON.stringify(form);    formEncryptStr.value = encryptData(form);
-const result = await encryptApi.testDecryptAndEncrypt(form);    responseEncrypt.value = result.encryptData;    responseDecryptStr.value = JSON.stringify(result.data);  }  // ---------------------------- 第四种：测试数组 ----------------------------
+    formStr.value = JSON.stringify(form);    formEncryptStr.value = encryptData(form) ?? '';
+const result = await encryptApi.testDecryptAndEncrypt(form);    responseEncrypt.value = result.encryptData ?? '';    responseDecryptStr.value = JSON.stringify(result.data);  }  // ---------------------------- 第四种：测试数组 ----------------------------
 const arrayForm = reactive([    {      age: 1, // 年龄
       name: '卓1', //姓名
     },
@@ -162,6 +162,6 @@ const arrayFormResponseEncrypt = ref('');
 const arrayFormResponseDecryptStr = ref('');
 async function testArray() {
     if (!useUserStore().hasPermission('support:apiEncrypt:manage')) return;
-    arrayFormStr.value = JSON.stringify(arrayForm);    arrayFormEncryptStr.value = encryptData(arrayForm);
-const result = await encryptApi.testArray(arrayForm);    arrayFormResponseEncrypt.value = result.encryptData;    arrayFormResponseDecryptStr.value = JSON.stringify(result.data);  }
+    arrayFormStr.value = JSON.stringify(arrayForm);    arrayFormEncryptStr.value = encryptData(arrayForm) ?? '';
+const result = await encryptApi.testArray(arrayForm);    arrayFormResponseEncrypt.value = result.encryptData ?? '';    arrayFormResponseDecryptStr.value = JSON.stringify(result.data);  }
 </script>

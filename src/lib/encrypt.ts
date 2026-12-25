@@ -1,7 +1,7 @@
 import CryptoJS from 'crypto-js';
 import CryptoSM from 'sm-crypto';
 
-function object2string(data) {
+function object2string(data: unknown) {
   if (typeof data === 'object') {
     return JSON.stringify(data);
   }
@@ -18,7 +18,7 @@ let str = JSON.stringify(data);
 /**
  * 字符串转为数字
  */
-function stringToHex(str) {
+function stringToHex(str: string) {
   let hex = '';
   for (let i = 0; i < str.length; i++) {
     hex += str.charCodeAt(i).toString(16).padStart(2, '0');
@@ -40,7 +40,7 @@ const API_ENCRYPT_KEY = import.meta.env.VITE_API_ENCRYPT_KEY || 'diplus_api_key2
 const AES_KEY = API_ENCRYPT_KEY;
 
 export const AES = {
-  encryptData: function (data) {
+  encryptData: function (data: unknown) {
     // AES 加密 并转为 base64
 
     const utf8Data = CryptoJS.enc.Utf8.parse(object2string(data));
@@ -52,7 +52,7 @@ const encrypted = CryptoJS.AES.encrypt(utf8Data, key, {
     return CryptoJS.enc.Base64.stringify(encrypted.ciphertext);
   },
 
-  decryptData: function (data) {
+  decryptData: function (data: string) {
     //  第一步：Base64 解码
 
     const words = CryptoJS.enc.Base64.parse(data);
@@ -60,7 +60,7 @@ const encrypted = CryptoJS.AES.encrypt(utf8Data, key, {
     // 第二步：AES 解密
 
     const key = CryptoJS.enc.Utf8.parse(AES_KEY);
-    return CryptoJS.AES.decrypt({ ciphertext: words }, key, {
+    return CryptoJS.AES.decrypt(CryptoJS.lib.CipherParams.create({ ciphertext: words }), key, {
       mode: CryptoJS.mode.ECB,
       padding: CryptoJS.pad.Pkcs7,
     }).toString(CryptoJS.enc.Utf8);
@@ -83,7 +83,7 @@ const encrypted = CryptoJS.AES.encrypt(utf8Data, key, {
 const SM4_KEY = API_ENCRYPT_KEY;
 
 const SM4 = {
-  encryptData: function (data) {
+  encryptData: function (data: unknown) {
     // 第一步：SM4 加密
 
     const encryptData = CryptoSM.sm4.encrypt(object2string(data), stringToHex(SM4_KEY));
@@ -92,7 +92,7 @@ const SM4 = {
     return CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(encryptData));
   },
 
-  decryptData: function (data) {
+  decryptData: function (data: string) {
     // 第一步：Base64 解码
 
     const words = CryptoJS.enc.Base64.parse(data);
@@ -114,13 +114,13 @@ const EncryptObject = SM4;
 /**
  * 加密
  */
-export const encryptData = function (data) {
+export const encryptData = function (data: unknown) {
   return !data ? null : EncryptObject.encryptData(data);
 };
 
 /**
  * 解密
  */
-export const decryptData = function (data) {
+export const decryptData = function (data: string | null | undefined) {
   return !data ? null : EncryptObject.decryptData(data);
 };

@@ -50,7 +50,7 @@
     }
   }
 
-  function toAccount(menuId) {
+  function toAccount(menuId?: string) {
     router.push({ path: '/account', query: { menuId } });
   }
 
@@ -58,9 +58,7 @@
     return document.body;
   }
 
-  function showUpdatePwdModal() {
-    resetPasswordRef.value.showModal();
-  }
+
 
   function updateAvatar() {
     if (!useUserStore().realName) {
@@ -73,7 +71,7 @@
     }
   }
 
-  function hashcode(str) {
+  function hashcode(str: string) {
     let hash = 1;
     for (let i = 0; i < str.length; i++) {
       hash = (hash << 5) - hash + str.charCodeAt(i);

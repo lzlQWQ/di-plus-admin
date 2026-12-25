@@ -161,8 +161,8 @@
       console.log(e);
     }
   }
-  let refreshCaptchaInterval = null;
-  function beginRefreshCaptchaInterval(expireSeconds) {
+  let refreshCaptchaInterval: ReturnType<typeof setInterval> | null = null;
+  function beginRefreshCaptchaInterval(expireSeconds: number) {
     if (refreshCaptchaInterval === null) {
       refreshCaptchaInterval = setInterval(getCaptcha, (expireSeconds - 5) * 1000);
     }
@@ -180,7 +180,7 @@
   const emailCodeShowFlag = ref(false);
   let emailCodeTips = ref('获取邮箱验证码');
   let emailCodeButtonDisabled = ref(false); // 定时器
-  let countDownTimer = null; // 开始倒计时
+  let countDownTimer: ReturnType<typeof setInterval> | null = null; // 开始倒计时
   function runCountDown() {
     emailCodeButtonDisabled.value = true;
     let countDown = 60;
@@ -190,7 +190,7 @@
         countDown--;
         emailCodeTips.value = `${countDown}秒后重新获取`;
       } else {
-        clearInterval(countDownTimer);
+        if (countDownTimer) clearInterval(countDownTimer);
         emailCodeButtonDisabled.value = false;
         emailCodeTips.value = '获取验证码';
       }

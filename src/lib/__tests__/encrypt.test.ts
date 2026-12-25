@@ -10,7 +10,9 @@ describe('接口加解密', () => {
 
     const payload = { username: 'admin', loginDevice: 1 };
     const encryptedPayload = encryptData(payload);
-    expect(JSON.parse(decryptData(encryptedPayload))).toEqual(payload);
+    const decrypted = decryptData(encryptedPayload);
+    if (decrypted === null) throw new Error('解密结果为空');
+    expect(JSON.parse(decrypted)).toEqual(payload);
   });
 
   it('默认 16 字节密钥支持 AES 加解密往返', () => {

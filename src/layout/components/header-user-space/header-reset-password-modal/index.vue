@@ -41,7 +41,7 @@
     newPassword: [{ type: 'string', pattern: reg, message: '密码格式错误' }],
     confirmPwd: [{ type: 'string', pattern: reg, message: '请输入确认密码' }],
   };
-  const formDefault = { oldPassword: '', newPassword: '' };
+  const formDefault = { oldPassword: '', newPassword: '', confirmPwd: undefined as string | undefined };
   let form = reactive({ ...formDefault });
   async function updatePwd() {
     if (saving.value || !visible.value) return;
