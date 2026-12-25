@@ -4,7 +4,7 @@
  * @author lzl
  * @since 2026-12-24
  */
-import { deleteRequest, getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
+import { type SessionRequestConfig, deleteRequest, getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { toId, type Id, type IdInput } from '/@/types/id';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
@@ -75,8 +75,8 @@ export const processOperationApi = {
     getRequest(`/admin/process/operation/${toId(id)}`) as unknown as Promise<ResponseModel<ProcessOperationVO>>,
 
   /** 新建工序档案，返回新建主键 ID */
-  create: (data: ProcessOperationAddDTO): Promise<ResponseModel<Id>> =>
-    postRequest('/admin/process/operation', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: ProcessOperationAddDTO, config?: SessionRequestConfig): Promise<ResponseModel<Id>> =>
+    postRequest('/admin/process/operation', data, config) as unknown as Promise<ResponseModel<Id>>,
 
   /** 编辑工序档案（仅提交差异字段） */
   update: (data: ProcessOperationUpdateDTO): Promise<ResponseModel<void>> =>

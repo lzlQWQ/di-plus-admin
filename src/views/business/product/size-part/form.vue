@@ -37,7 +37,7 @@
       </div>
 
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
-      <InlineFields v-if="!logsOnly" :disabled="saving || !canSave" />
+      <InlineFields :unsaved="dirty" v-if="!logsOnly" :disabled="saving || !canSave" />
       <ArchiveSummary v-if="auditFields.length" :fields="auditFields" />
     </div>
 
@@ -54,7 +54,7 @@
       <div class="size-part-detail-footer">
         <a-space>
           <a-button :disabled="saving" @click="closePanel">关闭</a-button>
-          <a-button v-if="canSave" type="primary" :disabled="!dirty" :loading="saving" @click="handleSave">保存动态字段</a-button>
+          <a-button v-if="canSave" type="primary" :disabled="!dirty" :loading="saving" data-design-button="保存" @click="handleSave">保存动态字段</a-button>
         </a-space>
       </div>
     </template>
@@ -225,7 +225,7 @@
     activeTab.value = initialTab === 'logs' && canQueryLogs.value ? TAB_LOGS : TAB_BASIC;
     open.value = true;
     void loadMeasureBlob(row.measureImageFileId);
-    if (!logsOnly.value) void extra.load(row.id, row.version);
+    if (!logsOnly.value) return extra.load(row.id, row.version);
   }
 
   async function handleQueryLogs(

@@ -36,7 +36,7 @@
             :disabled="locked"
             @success="requestRefresh"
           />
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button :disabled="locked" @click="showSizes()">
             <template #icon><OrderedListOutlined /></template>
             全部尺码
@@ -54,7 +54,7 @@
             删除
           </a-button>
 
-          <CompanyTools ref="companyTools" module="productSizeGroup" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="productSizeGroup" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator

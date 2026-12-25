@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -14,7 +15,7 @@ export const basicDeliveryCategoryApi = {
   queryDetail: (id: Id) => getRequest(`/admin/basic/delivery-category/${id}`) as unknown as Promise<ResponseModel<BasicDeliveryCategoryVO>>,
   queryList: (params?: BasicDeliveryCategoryQueryDTO) => getRequest('/admin/basic/delivery-category/list', params) as unknown as Promise<ResponseModel<BasicDeliveryCategoryVO[]>>,
   queryOptions: () => getRequest('/admin/basic/delivery-category/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: BasicDeliveryCategoryInput) => postRequest('/admin/basic/delivery-category', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: BasicDeliveryCategoryInput, config?: SessionRequestConfig) => postRequest('/admin/basic/delivery-category', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: BasicDeliveryCategoryInput & Pick<BasicDeliveryCategoryVO, 'id' | 'version'>) =>
     putRequest('/admin/basic/delivery-category', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<BasicDeliveryCategoryVO, 'id' | 'version'>) =>

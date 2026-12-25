@@ -429,7 +429,7 @@
               </a-col>
             </a-row>
           </div>
-          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+          <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <!-- 只读状态、审核与审计信息 -->
@@ -446,7 +446,7 @@
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
-            @click="handleSave"
+            data-design-button="保存" @click="handleSave"
           >
             保存
           </a-button>
@@ -1204,7 +1204,11 @@
       if (!onlyExtra) await formRef.value?.validate();
       if (!onlyExtra && !validateMutexFlags()) return false;
       if (!original.value) {
-        await processOperationApi.create(extra.attach(buildCreatePayload()));
+        if (isCopyMode.value) extra.design.markCopy();
+        const config = extra.design.actionConfig();
+        const input = extra.attach(buildCreatePayload());
+        if (config) await processOperationApi.create(input, config);
+        else await processOperationApi.create(input);
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工序档案已创建');
         emit('reloadList');

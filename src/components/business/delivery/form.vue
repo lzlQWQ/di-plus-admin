@@ -140,7 +140,7 @@
           </a-form-item>
         </div>
       </a-form>
-      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
       <template v-if="open && !loading">
         <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </template>
@@ -148,7 +148,7 @@
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving || uploading || readingCovenant" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="readingCovenant || uploading || loading || !!blocked" @click="save">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="readingCovenant || uploading || loading || !!blocked" data-design-button="保存" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>

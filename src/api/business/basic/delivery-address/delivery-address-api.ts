@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -13,7 +14,7 @@ export const basicDeliveryAddressApi = {
     getRequest('/admin/basic/delivery-address/page', params) as unknown as Promise<ResponseModel<PageResultModel<BasicDeliveryAddressVO>>>,
   queryDetail: (id: Id) => getRequest(`/admin/basic/delivery-address/${id}`) as unknown as Promise<ResponseModel<BasicDeliveryAddressVO>>,
   queryOptions: () => getRequest('/admin/basic/delivery-address/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: BasicDeliveryAddressInput) => postRequest('/admin/basic/delivery-address', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: BasicDeliveryAddressInput, config?: SessionRequestConfig) => postRequest('/admin/basic/delivery-address', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: BasicDeliveryAddressInput & Pick<BasicDeliveryAddressVO, 'id' | 'version'>) =>
     putRequest('/admin/basic/delivery-address', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<BasicDeliveryAddressVO, 'id' | 'version'>) =>

@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -14,7 +15,7 @@ export const partnerSupplierAddressApi = {
   queryDetail: (id: Id) => getRequest(`/admin/partner/supplier-address/${id}`) as unknown as Promise<ResponseModel<PartnerSupplierAddressVO>>,
   suppliers: () => getRequest('/admin/partner/supplier-address/suppliers') as unknown as Promise<ResponseModel<SelectOption[]>>,
   queryOptions: () => getRequest('/admin/partner/supplier-address/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: PartnerSupplierAddressInput) => postRequest('/admin/partner/supplier-address', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: PartnerSupplierAddressInput, config?: SessionRequestConfig) => postRequest('/admin/partner/supplier-address', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: PartnerSupplierAddressInput & Pick<PartnerSupplierAddressVO, 'id' | 'version'>) =>
     putRequest('/admin/partner/supplier-address', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<PartnerSupplierAddressVO, 'id' | 'version'>) =>

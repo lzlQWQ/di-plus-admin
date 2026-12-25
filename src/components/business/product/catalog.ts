@@ -330,7 +330,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     open: boolean;
     saving: boolean;
     requestClose: () => Promise<boolean>;
-    showModal: (row?: CatalogRow, seed?: Values, detail?:boolean, notifyOpen?:boolean) => Promise<void>;
+    showModal: (row?: CatalogRow, seed?: Values, detail?:boolean, notifyOpen?:boolean, copy?: boolean) => Promise<void>;
   }>();
   const manage = ref(false);
   const locked = computed(() => !current() || loading.value || busy.value || asking.value || !!form.value?.saving || manage.value);
@@ -409,10 +409,11 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     });
     return pendingRefresh;
   }
-  async function create(seed: Values = {}) {
+  async function create(seed: Values = {}, copy = false) {
     if (!can('add') || !(await leave())) return;
     list.locate(undefined);
-    await form.value?.showModal(undefined, seed);
+    if (copy) await form.value?.showModal(undefined, seed, false, false, true);
+    else await form.value?.showModal(undefined, seed);
   }
   function applicable(row: CatalogRow, action: CatalogAction, target?: boolean) {
     if (action === 'delete') return can('delete') && !(resource === 'productColor' && row.approvedFlag === true);
@@ -677,7 +678,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     },
     { flush: 'sync' }
   );
-  async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false,notifyOpen=false) {
+  async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false,notifyOpen=false, copy=false) {
     if (saving.value || !isCurrentSession(session) || !can('query') || (!row && (detail || !can('add')))) return;
     if (row && target === row.id && open.value) return;
     if (!row && missing().length) {
@@ -731,7 +732,10 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           if (canChange({ key: 'imageIds', title: '物料图片' })) draft.value.imageFiles = seed.imageFiles;
           if (canChange({ key: 'attachmentIds', title: '附件' })) draft.value.attachmentFiles = seed.attachmentFiles;
         }
-        if (extra) await extra.load();
+        if (extra) {
+          await extra.load();
+          if (copy) extra.design.markCopy();
+        }
         if (request !== epoch || !isCurrentSession(session)) return;
         design?.reset(seed,true);
         initial.value = { ...draft.value };
@@ -781,7 +785,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           }
         }
       }
-      const config=design?.actionConfig();
+      const config=(design ?? extra?.design)?.actionConfig();
       const extraArgs=config?[config] as const:[] as const;
       let savedId = id;
       if (id && version !== undefined) {

@@ -77,7 +77,7 @@
               </a-col>
             </a-row>
           </a-form>
-      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
           <template v-if="open && !loading && original.id">
             <ArchiveSummary v-if="details.length" :single-column="split" :fields="details" />
             <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -117,7 +117,7 @@
           :type="canContinue ? 'default' : 'primary'"
           :loading="saving"
           :disabled="loading || !!blocked || childBusy"
-          @click="save"
+          data-design-button="保存" @click="save"
           >保存</a-button
         >
         <a-button v-if="canContinue" type="primary" :loading="saving" @click="saveAndContinue">保存并维护尺码</a-button>

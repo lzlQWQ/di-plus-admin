@@ -69,6 +69,8 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <MatrixSettings :disabled="locked || isDirty" />
+          <CompanyTools compact module="productSizePart" :columns="matrixColumns" :rows="draftRows"
+            :targets="selectedOrCurrentRows" :unsaved="locked || isDirty" inline-values />
           <a-button v-if="canCreate" type="primary" :disabled="locked" @click="handleAddRow">
             <template #icon><PlusOutlined /></template>
             新增
@@ -321,6 +323,7 @@
 </template>
 
 <script setup lang="ts">
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
   import MatrixSettings from '/@/components/business/design/matrix-settings.vue';
   import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
   import { useMatrixFields } from '/@/components/business/design/matrix-fields';

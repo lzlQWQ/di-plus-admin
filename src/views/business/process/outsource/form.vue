@@ -226,7 +226,7 @@
               <p v-if="showNoEditTip('remark')" class="field-readonly-tip">【无修改权限】</p>
             </a-form-item>
           </div>
-          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+          <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <ArchiveSummary v-if="open && !loadFailed && original && auditFields.length" :fields="auditFields" />
@@ -242,7 +242,7 @@
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
-            @click="handleSave"
+            data-design-button="保存" @click="handleSave"
           >
             保存
           </a-button>

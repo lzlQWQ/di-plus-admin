@@ -1126,7 +1126,7 @@
               </a-col>
             </a-row>
           </div>
-          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+          <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <!-- 只读状态、来源与审计信息板块（编辑已有客户时随正文滚动） -->
@@ -1238,7 +1238,7 @@
             type="primary"
             :loading="saving"
             :disabled="!!blocked || loadFailed || loadingDetail || uploading || !extra.ready.value"
-            @click="handleSave"
+            data-design-button="保存" @click="handleSave"
           >
             保存
           </a-button>

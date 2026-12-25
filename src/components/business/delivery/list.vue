@@ -55,7 +55,7 @@
             新建
           </a-button>
           <a-button v-if="can('add')" :disabled="locked || copying || !list.current" @click="copyCurrent">复制新增</a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <ArchiveImport v-if="!supplierId && can('import')" :target="resource" :disabled="locked" @success="requestRefresh" />
           <a-button v-if="can('export')" :disabled="locked" @click="exportRows">导出</a-button>
           <a-button
@@ -76,7 +76,7 @@
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !batchRows('delete').length" @click="batch('delete')"> 删除 </a-button>
 
-          <CompanyTools ref="companyTools" :module="props.resource" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" :module="props.resource" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -251,7 +251,7 @@
       if (props.resource === 'basicCovenant') delete input.defaultFlag;
       if (props.resource === 'basicBankAccount') delete input.bankAccount;
       if (props.supplierId && input.supplierId !== props.supplierId) return;
-      await create(input);
+      await create(input, true);
     } catch (error) {
       errorReporter.captureError(error);
     } finally {

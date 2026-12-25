@@ -94,7 +94,7 @@
             </a-form-item>
           </a-col>
         </a-row>
-        <InlineFields :disabled="formReadonly || saving || !!blocked" />
+        <InlineFields :unsaved="isPanelDirty" :disabled="formReadonly || saving || !!blocked" />
       </a-form>
 
       <ArchiveSummary v-if="open && original && auditFields.length" :fields="auditFields" />
@@ -104,7 +104,7 @@
       <div class="category-form-footer">
         <a-space>
           <a-button :disabled="saving" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="canSubmit" type="primary" :loading="saving" :disabled="!!blocked || !extra.ready.value" @click="handleSave">
+          <a-button v-if="canSubmit" type="primary" :loading="saving" :disabled="!!blocked || !extra.ready.value" data-design-button="保存" @click="handleSave">
             保存
           </a-button>
         </a-space>

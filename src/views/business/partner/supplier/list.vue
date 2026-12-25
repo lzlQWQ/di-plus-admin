@@ -72,7 +72,7 @@
                 <template #icon><PlusOutlined /></template>
                 新建
               </a-button>
-              <a-button v-if="canDetail" :disabled="locked || !list.current" @click="handleOpenDetail">
+              <a-button v-if="canDetail" :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -126,7 +126,7 @@
                 操作手册
               </a-button>
 
-          <CompanyTools ref="companyTools" module="partnerSupplier" :columns="columns" :rows="rows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="partnerSupplier" :columns="columns" :rows="rows" />
         </div>
             <div class="table-setting-block">
               <TableOperator
@@ -797,7 +797,7 @@
 
   function handleOpenDetail() {
     if (!list.current) return;
-    void formRef.value?.openDetail(list.current.id);
+    return formRef.value?.openDetail(list.current.id);
   }
 
   /** 本页相邻两行上移/下移调序 */

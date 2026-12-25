@@ -70,14 +70,14 @@
             </a-form-item>
           </a-card>
         </ArchiveColumns>
-        <InlineFields v-if="!loading" :disabled="readOnly || !!blocked || saving" />
+        <InlineFields :unsaved="!!panel?.dirty" v-if="!loading" :disabled="readOnly || !!blocked || saving" />
         <ArchiveSummary v-if="original" :fields="archiveSummaryFields(original, view, user.administratorFlag)" />
       </a-form>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked || !extra.ready.value" @click="save()">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked || !extra.ready.value" data-design-button="保存" @click="save()">保存</a-button>
         <a-button v-if="!original && !readOnly" :disabled="loading || saving || !!blocked || !extra.ready.value" @click="save(true)">保存并继续</a-button>
       </a-space>
     </template>

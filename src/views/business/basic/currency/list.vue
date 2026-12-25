@@ -59,7 +59,7 @@
           </a-button>
           <a-button v-if="user.hasPermission('basic:currency:add')" :disabled="locked || !list.current" @click="nextPeriod">新增汇率期间</a-button>
           <a-button v-if="canCopy" :disabled="locked || copying || !list.targets.length" @click="copyMonth(true)">复制到当月</a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button v-if="user.hasPermission('basic:currency:export')" :disabled="locked" @click="basicCurrencyApi.exportRows(appliedQuery())"
             >导出</a-button
           >
@@ -84,7 +84,7 @@
             删除
           </a-button>
 
-          <CompanyTools ref="companyTools" module="basicCurrency" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="basicCurrency" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator

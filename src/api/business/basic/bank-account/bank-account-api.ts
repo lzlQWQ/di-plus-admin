@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -13,7 +14,7 @@ export const basicBankAccountApi = {
     getRequest('/admin/basic/bank-account/page', params) as unknown as Promise<ResponseModel<PageResultModel<BasicBankAccountVO>>>,
   queryDetail: (id: Id) => getRequest(`/admin/basic/bank-account/${id}`) as unknown as Promise<ResponseModel<BasicBankAccountVO>>,
   queryOptions: () => getRequest('/admin/basic/bank-account/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: BasicBankAccountInput) => postRequest('/admin/basic/bank-account', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: BasicBankAccountInput, config?: SessionRequestConfig) => postRequest('/admin/basic/bank-account', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: BasicBankAccountInput & Pick<BasicBankAccountVO, 'id' | 'version'>) =>
     putRequest('/admin/basic/bank-account', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<BasicBankAccountVO, 'id' | 'version'>) =>

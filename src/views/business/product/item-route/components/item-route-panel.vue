@@ -45,7 +45,7 @@
         style="margin-bottom: 12px"
       />
 
-      <InlineFields v-if="detail && !loading && !loadFailed" :disabled="busy || !canSave || isAudited" />
+      <InlineFields :unsaved="hasUnsavedChanges()" v-if="detail && !loading && !loadFailed" :disabled="busy || !canSave || isAudited" />
       <!-- 工具栏 -->
       <div class="table-btn-block">
         <div class="table-operate-block">
@@ -71,7 +71,7 @@
             type="primary"
             :loading="saving"
             :disabled="busy || isAudited || !detail || loadFailed || !extra.ready.value || !hasUnsavedChanges()"
-            @click="handleSave"
+            data-design-button="保存" @click="handleSave"
           >
             <template #icon><SaveOutlined /></template>
             保存
@@ -89,7 +89,7 @@
             v-if="canAudit && !isAudited"
             :loading="auditing"
             :disabled="busy || !detail || !originalRows.length"
-            @click="handleAudit"
+            data-design-button="审核" data-design-key="审核" @click="handleAudit"
           >
             <template #icon><CheckCircleOutlined /></template>
             审核

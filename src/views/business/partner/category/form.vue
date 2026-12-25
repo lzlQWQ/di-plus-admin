@@ -145,7 +145,7 @@
       </a-row>
     </a-form>
 
-    <InlineFields v-if="open" :disabled="readOnly || !!blocked || saving" />
+    <InlineFields :unsaved="dirty" v-if="open" :disabled="readOnly || !!blocked || saving" />
 
     <template v-if="open && original.id">
       <a-descriptions v-if="detailItems.length" :column="1" bordered size="small">
@@ -159,7 +159,7 @@
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="!!blocked || !extra.ready.value" @click="save">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="!!blocked || !extra.ready.value" data-design-button="保存" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>

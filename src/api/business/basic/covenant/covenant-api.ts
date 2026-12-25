@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -15,7 +16,7 @@ export const basicCovenantApi = {
   queryReference: (id: Id) =>
     getRequest(`/admin/basic/covenant/${id}/reference`) as unknown as Promise<ResponseModel<SelectOption>>,
   queryOptions: () => getRequest('/admin/basic/covenant/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: BasicCovenantInput) => postRequest('/admin/basic/covenant', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: BasicCovenantInput, config?: SessionRequestConfig) => postRequest('/admin/basic/covenant', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: BasicCovenantInput & Pick<BasicCovenantVO, 'id' | 'version'>) =>
     putRequest('/admin/basic/covenant', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<BasicCovenantVO, 'id' | 'version'>) => deleteRequest('/admin/basic/covenant', data) as unknown as Promise<ResponseModel<void>>,

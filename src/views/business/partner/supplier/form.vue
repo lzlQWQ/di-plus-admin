@@ -917,7 +917,7 @@
             </a-row>
 
             </div>
-            <InlineFields v-if="!detailLoading" :disabled="formReadonly || saving || !!blockedReason || submitBlocked" />
+            <InlineFields :unsaved="dirty" v-if="!detailLoading" :disabled="formReadonly || saving || !!blockedReason || submitBlocked" />
             <div v-if="original" class="form-section-card">
               <div class="form-section-title">审核与系统状态（只读）</div>
               <a-descriptions bordered size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
@@ -1019,7 +1019,7 @@
             type="primary"
             :loading="saving"
             :disabled="submitBlocked || detailLoading || !extra.ready.value"
-            @click="handleSaveBasic"
+            data-design-button="保存" @click="handleSaveBasic"
           >
             保存
           </a-button>

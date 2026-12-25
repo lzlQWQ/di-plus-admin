@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -13,7 +14,7 @@ export const basicTransportApi = {
     getRequest('/admin/basic/transport/page', params) as unknown as Promise<ResponseModel<PageResultModel<BasicTransportVO>>>,
   queryDetail: (id: Id) => getRequest(`/admin/basic/transport/${id}`) as unknown as Promise<ResponseModel<BasicTransportVO>>,
   queryOptions: () => getRequest('/admin/basic/transport/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: BasicTransportInput) => postRequest('/admin/basic/transport', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: BasicTransportInput, config?: SessionRequestConfig) => postRequest('/admin/basic/transport', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: BasicTransportInput & Pick<BasicTransportVO, 'id' | 'version'>) =>
     putRequest('/admin/basic/transport', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<BasicTransportVO, 'id' | 'version'>) =>

@@ -28,7 +28,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button
             v-if="user.hasPermission('product:style:delete')"
             danger
@@ -38,7 +38,7 @@
             删除
           </a-button>
 
-          <CompanyTools ref="companyTools" module="productStyle" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="productStyle" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator

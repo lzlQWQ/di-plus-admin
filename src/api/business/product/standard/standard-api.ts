@@ -1,3 +1,4 @@
+import type { SessionRequestConfig } from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -14,7 +15,7 @@ export const productStandardApi = {
   queryDetail: (id: Id) => getRequest(`/admin/product/standard/${id}`) as unknown as Promise<ResponseModel<ProductStandardVO>>,
   queryReference: (id: Id) => getRequest(`/admin/product/standard/${id}/reference`) as unknown as Promise<ResponseModel<ProductStandardVO>>,
   queryOptions: () => getRequest('/admin/product/standard/options') as unknown as Promise<ResponseModel<SelectOption[]>>,
-  create: (data: ProductStandardInput) => postRequest('/admin/product/standard', data) as unknown as Promise<ResponseModel<Id>>,
+  create: (data: ProductStandardInput, config?: SessionRequestConfig) => postRequest('/admin/product/standard', data, config) as unknown as Promise<ResponseModel<Id>>,
   update: (data: ProductStandardInput & Pick<ProductStandardVO, 'id' | 'version'>) =>
     putRequest('/admin/product/standard', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<ProductStandardVO, 'id' | 'version'>) =>

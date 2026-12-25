@@ -33,7 +33,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <ArchiveImport v-if="user.hasPermission('basic:company:import')" target="basicCompany" :disabled="locked" @success="requestRefresh" />
           <a-button v-if="user.hasPermission('basic:company:export')" :disabled="locked" @click="basicCompanyApi.exportRows(appliedQuery())"
             >导出</a-button
@@ -63,7 +63,7 @@
             删除
           </a-button>
 
-          <CompanyTools ref="companyTools" module="basicCompany" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="basicCompany" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator

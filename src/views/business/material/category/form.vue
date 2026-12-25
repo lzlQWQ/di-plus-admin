@@ -226,7 +226,7 @@
           </a-row>
         </a-card>
       </a-form>
-      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
       <ArchiveSummary
         v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
         :key="original.id"
@@ -244,7 +244,7 @@
           type="primary"
           :loading="saving"
           :disabled="busy || loading || !!blocked"
-          @click="save"
+          data-design-button="保存" @click="save"
           >保存</a-button
         >
       </a-space>

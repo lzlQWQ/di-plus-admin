@@ -30,7 +30,7 @@
           <div class="table-btn-block">
             <div class="table-operate-block">
               <a-button v-if="can('add')" type="primary" :disabled="locked || !selected || selected.enabled === false" @click="create">新建</a-button>
-              <a-button :disabled="locked || !editableNode" @click="list.open()">详情</a-button>
+              <a-button :disabled="locked || !editableNode" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
               <a-button v-if="can('move') && edit('parentId')" :disabled="locked || !editableNode || !!blocked" @click="move">移动</a-button>
               <a-button v-if="can('up') && edit('sortOrder')" :disabled="locked || !neighbor(-1)" @click="order(-1)">上移</a-button>
               <a-button v-if="can('down') && edit('sortOrder')" :disabled="locked || !neighbor(1)" @click="order(1)">下移</a-button>
@@ -38,7 +38,7 @@
               <a-button v-if="can('export')" v-privilege="'basic:warehouse:export'" :disabled="locked" @click="exportExcel">导出</a-button>
               <a-button v-if="can('delete')" danger :disabled="locked || !editableNode || !!blocked" @click="remove">删除</a-button>
 
-          <CompanyTools ref="companyTools" module="basicWarehouse" :columns="columns" :rows="tree" />
+          <CompanyTools :targets="list.targets.some(r => r.root) ? [] : list.targets" ref="companyTools" module="basicWarehouse" :columns="columns" :rows="tree" />
         </div>
             <div class="table-setting-block">
               <TableOperator
@@ -55,6 +55,7 @@
             :columns="companyTools?.arranged ?? columns"
             :data-source="tree"
             :custom-row="list.customRow"
+            :row-selection="{ ...list.table.rowSelection, getCheckboxProps: (record: Node) => ({ disabled: !!record.root || locked }) }"
             :pagination="false"
             row-key="id"
             :loading="loading"

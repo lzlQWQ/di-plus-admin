@@ -41,7 +41,7 @@
 
         <div class="table-btn-block">
           <div class="table-operate-block">
-          <CompanyTools ref="companyTools" module="productItemRoute" :columns="itemColumns" :rows="itemRows" />
+          <CompanyTools :targets="hookTargets" :unsaved="!!routePanel?.hasUnsavedChanges()" ref="companyTools" module="productItemRoute" :columns="itemColumns" :rows="itemRows" />
         </div>
           <div class="table-setting-block">
             <TableOperator
@@ -69,6 +69,7 @@
           row-key="id"
           :query="query"
           :custom-row="customItemRow"
+          :row-selection="{ selectedRowKeys: hookKeys, onChange: chooseRows }"
           :row-class-name="itemRowClassName"
           :scroll="{ x: 'max-content' }"
           @query-change="handleSearch"
@@ -165,6 +166,14 @@
   const itemRows = ref<ProductItemRouteItemSummaryVO[]>([]);
   const itemTotal = ref(0);
   const selectedItemId = ref<Id | undefined>();
+  const hookKeys = ref<string[]>([]);
+  const hookTargets = computed(() =>
+    itemRows.value.filter((row) => hookKeys.value.length ? hookKeys.value.includes(row.id) : selectedItemId.value === row.id)
+  );
+  function chooseRows(keys: (number | string)[]) {
+    const ids = new Set(keys);
+    hookKeys.value = itemRows.value.filter((r) => ids.has(r.id)).map((r) => r.id);
+  }
   const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
   let itemSeq = 0;
 
@@ -211,6 +220,7 @@
   }
 
   async function loadItemPage() {
+    hookKeys.value = [];
     if (!canQuery.value) return;
     const seq = ++itemSeq;
     const session = captureSession();
@@ -276,7 +286,8 @@
 
   function customItemRow(record: ProductItemRouteItemSummaryVO) {
     return {
-      onClick: () => {
+      onClick: (event: MouseEvent) => {
+        if ((event.target as Element).closest('.ant-table-selection-column')) return;
         void handleSelectItem(record);
       },
     };

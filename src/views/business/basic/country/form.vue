@@ -140,7 +140,7 @@
           </div>
         </a-card>
       </a-form>
-      <InlineFields v-if="open && !loading && String(original.id)!=='1'" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && String(original.id)!=='1'" :disabled="saving || readOnly" />
       <template v-if="open && !loading">
         <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </template>
@@ -154,7 +154,7 @@
           type="primary"
           :loading="saving"
           :disabled="loading || !!blocked"
-          @click="save"
+          data-design-button="保存" @click="save"
           >保存</a-button
         >
       </a-space>

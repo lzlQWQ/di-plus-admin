@@ -76,7 +76,7 @@
         <a-card v-else size="small" :bordered="false">
           <div class="table-btn-block">
             <div class="table-operate-block">
-              <a-button :disabled="locked || !list.current" @click="handleOpenDetail">
+              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -102,7 +102,7 @@
                 导出
               </a-button>
 
-              <CompanyTools ref="companyTools" module="productSizePart" :columns="columns" :rows="rows" @changed="queryPage" />
+              <CompanyTools :targets="list.targets" ref="companyTools" module="productSizePart" :columns="columns" :rows="rows" @changed="queryPage" />
             </div>
 
             <div class="table-setting-block">
@@ -558,7 +558,7 @@
 
   function handleOpenDetail() {
     if (!list.current || locked.value) return;
-    detailFormRef.value?.showDetail(list.current, 'basic');
+    return detailFormRef.value?.showDetail(list.current, 'basic');
   }
 
   function handleOpenRowLogs(row: ProductSizePartVO) {

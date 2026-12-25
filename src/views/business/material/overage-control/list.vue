@@ -244,7 +244,7 @@
                 </a-button>
 
           <MatrixSettings :disabled="busy || hasUnsavedChanges()" />
-                <CompanyTools ref="companyTools" module="materialControl" :columns="ruleColumns" :rows="draftRows" inline-values @changed="handleRuleManualRefresh" />
+                <CompanyTools :unsaved="hasUnsavedChanges()" :targets="selectedRows" ref="companyTools" module="materialControl" :columns="ruleColumns" :rows="draftRows" inline-values @changed="handleRuleManualRefresh" />
         </div>
 
               <div class="table-setting-block">

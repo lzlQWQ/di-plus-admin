@@ -217,7 +217,7 @@
             </a-col>
           </a-row>
         </div>
-        <InlineFields :disabled="formReadonly || saving || !!blocked" />
+        <InlineFields :unsaved="isPanelDirty" :disabled="formReadonly || saving || !!blocked" />
       </a-form>
 
       <ArchiveSummary v-if="open && original && auditFields.length" :fields="auditFields" />
@@ -232,7 +232,7 @@
             type="primary"
             :loading="saving"
             :disabled="!!blocked || uploadingSlot !== '' || !extra.ready.value"
-            @click="handleSave"
+            data-design-button="保存" @click="handleSave"
           >
             保存
           </a-button>

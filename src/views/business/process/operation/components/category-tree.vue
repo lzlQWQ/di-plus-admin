@@ -5,7 +5,7 @@
   * @since 2026-12-24
   -->
 <template>
-  <div v-if="canQuery" class="process-category-tree">
+  <div v-if="canQuery" data-button-area class="process-category-tree">
     <div class="process-category-tree__header">
       <a-input
         v-model:value.trim="keyword"
@@ -22,14 +22,15 @@
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
-        <QuickFilter module="processCategory" :value="extensionFilter" @apply="doFilter" />
+        <CompanyTools ref="hookTools" compact module="processCategory" :columns="[]" :rows="treeNodes" :targets="hookTargets" :unsaved="disabled || busy || loading" />
+        <QuickFilter data-ignore-buttons module="processCategory" :value="extensionFilter" @apply="doFilter" />
         <a-button v-if="selectedId" :disabled="disabled || busy" @click="handleSelectAll">全部</a-button>
       </div>
     </div>
 
     <div v-if="selectedNode && hasNodeActions" class="process-category-tree__node-actions">
       <a-button v-if="canCreate && canEdit('parentId')" :disabled="disabled || busy" @click="openCreate(true)">加下级</a-button>
-      <a-button v-if="canUpdate" :disabled="disabled || busy" @click="openEdit">编辑</a-button>
+      <a-button v-if="canUpdate" :disabled="disabled || busy" @click="hookTools ? hookTools.detail(selectedId, openEdit) : openEdit()">编辑</a-button>
       <a-button
         v-if="canSort"
         :disabled="disabled || busy || !canMoveOrder('UP')"
@@ -60,6 +61,8 @@
           default-expand-all
           :disabled="disabled || busy"
           :tree-data="filteredTreeData"
+          :checkable="hookTools?.selectionEnabled" check-strictly
+          :checked-keys="hookIds" @check="checkHooks"
           :selected-keys="selectedId ? [selectedId] : []"
           @select="handleTreeSelect"
         />
@@ -100,6 +103,8 @@
 </template>
 
 <script setup lang="ts">
+  import { watch as watchHook } from 'vue';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { filterTree } from '/@/components/business/design/tree-filter';
   import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
@@ -230,8 +235,17 @@
     return result;
   }
 
+  const hookTools = ref<InstanceType<typeof CompanyTools>>();
+  const hookIds = ref<string[]>([]);
+  const hookTargets = computed(() => hookTools.value?.selectionEnabled && hookIds.value.length
+    ? hookIds.value.map((id) => ({ id }))
+    : selectedNode.value ? [selectedNode.value] : []);
+  function checkHooks(keys: (string | number)[] | { checked: (string | number)[] }) {
+    hookIds.value = (Array.isArray(keys) ? keys : keys.checked).filter((key): key is string => typeof key === 'string');
+  }
   const filteredTreeData = computed(() => filterAntTree(toAntTree(visibleNodes.value), keyword.value));
 
+  watchHook([filteredTreeData, () => hookTools.value?.selectionEnabled], () => { hookIds.value = []; });
   const moveTargetTreeOptions = computed<AntTreeNode[]>(() => {
     const excludeSet = new Set<Id>();
     if (selectedNode.value) collectDescendantIds(selectedNode.value, excludeSet);
@@ -408,7 +422,7 @@
   .process-category-tree__node-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
   }
   .process-category-tree__body {
     max-height: calc(100vh - 280px);

@@ -146,7 +146,7 @@
             /></strong>
           </a-space> </a-card
       ></a-form>
-      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
       <ArchiveSummary v-if="open && !loading && original.id" :key="original.id" :fields="details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))" />
     </a-spin>
     <template #footer="{ close: closePanel }">
@@ -158,7 +158,7 @@
           type="primary"
           :loading="saving"
           :disabled="busy || loading || !!blocked"
-          @click="save"
+          data-design-button="保存" @click="save"
           >保存</a-button
         >
       </a-space>

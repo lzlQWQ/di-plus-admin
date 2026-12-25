@@ -114,7 +114,7 @@
           </template>
         </a-row>
       </a-form>
-      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="visibleDetails.length" :fields="visibleDetails" />
         <a-empty v-else-if="readOnly && !view('imageFileId')" description="暂无可查看字段" />
@@ -123,7 +123,7 @@
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked" @click="save">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked" data-design-button="保存" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>

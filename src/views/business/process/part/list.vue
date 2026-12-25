@@ -74,7 +74,7 @@
               <a-button v-if="canCreate && canEdit('parentId')" :disabled="locked || !list.single" @click="handleCreate(true)">
                 新增下级
               </a-button>
-              <a-button :disabled="locked || !list.current" @click="handleOpenDetail">
+              <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -111,7 +111,7 @@
                 导出
               </a-button>
 
-          <CompanyTools ref="companyTools" module="processPart" :columns="columns" :rows="treeRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="processPart" :columns="columns" :rows="treeRows" />
         </div>
 
             <div class="table-setting-block">

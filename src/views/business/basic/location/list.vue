@@ -26,7 +26,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" :disabled="locked || !warehouseId || enabled === false" @click="create">新建</a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button v-if="allowed('move')" :disabled="batchDisabled" @click="move">移动</a-button>
           <a-button v-if="allowed('enable')" :disabled="batchDisabled" @click="changeStatus(true)">批量启用</a-button>
           <a-button v-if="allowed('disable')" :disabled="batchDisabled" @click="changeStatus(false)">批量停用</a-button>
@@ -36,7 +36,7 @@
           <a-button v-if="can('delete')" :disabled="batchDisabled" danger @click="remove">删除</a-button>
           <a-button v-if="canManual" :loading="manualLoading" @click="openManual">操作手册</a-button>
 
-          <CompanyTools ref="companyTools" module="basicLocation" :columns="columns" :rows="rows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="basicLocation" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator

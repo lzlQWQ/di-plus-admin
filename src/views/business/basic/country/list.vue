@@ -50,7 +50,7 @@
             >
           </template>
           <a-button v-if="view('parentId')" @click="toggleTree">{{ expanded ? '全部收起' : '全部展开' }}</a-button>
-          <a-button :disabled="locked || !list.current" @click="list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button v-if="user.hasPermission('basic:country:export')" :disabled="locked" @click="basicCountryApi.exportRows(appliedQuery())"
             >导出</a-button
           >
@@ -75,7 +75,7 @@
             删除
           </a-button>
 
-          <CompanyTools ref="companyTools" module="basicCountry" :columns="columns" :rows="displayRows" />
+          <CompanyTools :targets="list.targets" ref="companyTools" module="basicCountry" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
