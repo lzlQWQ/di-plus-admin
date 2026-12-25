@@ -1,0 +1,97 @@
+import { getRequest, postRequest, putRequest } from '/@/lib/axios';
+import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { Values } from '/@/components/business/design/page-design';
+
+export const configs = {
+  quote: [
+    '报价单',
+    'date styleId customerId laborCost otherCost profitRate',
+    'materialId spec quantity price',
+    'date styleId materialId quantity price',
+    '用料明细',
+  ],
+  order: [
+    '样品订单',
+    'date styleId customerId sampleType dueDate',
+    'color size quantity',
+    'date styleId customerId dueDate sampleType color size quantity',
+    '款色与尺码',
+  ],
+  schedule: [
+    '样板排期',
+    'date sourceId',
+    'employeeId nodeId startDate endDate quantity',
+    'date sourceId employeeId nodeId startDate endDate quantity',
+    '排期明细',
+  ],
+  review: ['样衣评审', 'date sourceId employeeId result', 'part issue suggestion', 'date sourceId employeeId result part issue', '评审意见'],
+  loan: ['样衣借还', 'date sourceId employeeId dueDate', 'color size quantity', 'date sourceId employeeId dueDate color size quantity', '借用明细'],
+  progress: ['样板生产进度', 'date sourceId', 'nodeId employeeId quantity progress', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
+  capacity: ['样衣产能登记', 'date sourceId', 'employeeId hours quantity', 'date sourceId employeeId hours quantity', '工时与产量'],
+  wage: ['样衣工工资', 'date employeeId', 'sourceId workName quantity price', 'date employeeId workName quantity price', '计件明细'],
+} as const;
+export type Kind = keyof typeof configs;
+export type Line = { id?: string; rowExtensions?: Values; [key: string]: unknown };
+export type DocumentRow = Line & { version?: number; status?: string; lines?: Line[]; extensions?: Values };
+export type Option = { id: string; label: string };
+export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', VOID: '已作废', RETURNED: '已归还' };
+export const captions: Record<string, string> = {
+  number: '单据编号',
+  status: '状态',
+  date: '业务日期',
+  styleId: '款号',
+  customerId: '客户',
+  sampleType: '样品类型',
+  dueDate: '交期',
+  sourceId: '样品订单',
+  employeeId: '员工',
+  result: '评审结果',
+  materialId: '面辅料',
+  spec: '规格',
+  quantity: '数量',
+  price: '单价（元）',
+  lineAmount: '金额（元）',
+  color: '颜色',
+  size: '尺码',
+  nodeId: '节点',
+  startDate: '开始日期',
+  endDate: '完成日期',
+  progress: '进度（%）',
+  part: '部位',
+  issue: '评审问题',
+  suggestion: '改进建议',
+  hours: '工时',
+  workName: '工作内容',
+  laborCost: '工费（元）',
+  otherCost: '其他费用（元）',
+  profitRate: '利润率（%）',
+  amount: '合计（元）',
+  returnDate: '归还日期',
+  remark: '备注',
+  lineRemark: '明细备注',
+  createTime: '创建时间',
+  updateTime: '更新时间',
+  lines: '明细',
+};
+export const numeric = new Set(['quantity', 'price', 'laborCost', 'otherCost', 'profitRate', 'hours', 'progress', 'lineAmount', 'amount']);
+export const isOption = (key: string) => key.endsWith('Id') || key === 'color' || key === 'size';
+export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
+export function changes(row: Line, old: Line | undefined, keys: string[]) {
+  const body: Line = {};
+  for (const key of keys) {
+    const value = String(row[key] ?? '').trim();
+    if (value !== String(old?.[key] ?? '')) body[key] = value || null;
+  }
+  return body;
+}
+const response = <T>(req: unknown) => req as Promise<ResponseModel<T>>;
+export function sampleApi(kind: Kind) {
+  return {
+    page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/sample/${kind}/page`, params)),
+    detail: (id: string) => response<DocumentRow>(getRequest(`/admin/sample/${kind}/${id}`)),
+    options: (field: string, keyword?: string, parent?: string) => response<Option[]>(getRequest(`/admin/sample/${kind}/options/${field}`, { keyword, parent })),
+    save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
+      response<string>(body.id ? putRequest(`/admin/sample/${kind}`, body, config) : postRequest(`/admin/sample/${kind}`, body, config)),
+    transition: (op: string, { id, version }: DocumentRow) => response<string>(postRequest(`/admin/sample/${kind}/transitions/${op}`, { id, version })),
+  };
+}

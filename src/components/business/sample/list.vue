@@ -1,0 +1,644 @@
+<template>
+  <section class="sample-list">
+    <div class="filters">
+      <a-input v-if="view('number')" v-model:value="keyword" placeholder="搜索单据编号" allow-clear @press-enter="search" />
+      <a-select v-if="view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
+      <QuickFilter
+        :module="resource"
+        :value="extensionFilter"
+        @apply="
+          (v) => {
+            extensionFilter = v;
+            search();
+          }
+        "
+      />
+      <a-button type="primary" @click="search">查询</a-button>
+      <a-button @click="reset">重置</a-button>
+    </div>
+    <main>
+      <div class="toolbar">
+        <a-button
+          v-if="can('add')"
+          type="primary"
+          :disabled="busy || !canCreate"
+          :title="canCreate ? undefined : '请核对单据状态、必填项及来源权限'"
+          @click="start()"
+          ><PlusOutlined />新建</a-button
+        >
+        <a-button :disabled="busy || !selected" @click="openSelected">详情</a-button>
+        <a-button
+          v-for="op in operations"
+          :key="op"
+          :danger="op === 'void'"
+          :disabled="busy || !allowed(selected, op)"
+          @click="transition(selected, op)"
+          >{{ actions[op] }}</a-button
+        >
+        <CompanyTools
+          ref="company"
+          inline-values
+          :module="resource"
+          :columns="columns"
+          :rows="rows"
+          :targets="checked.length ? checked : selected ? [selected] : []"
+        />
+      </div>
+      <RecordTable
+        row-key="id"
+        :columns="company?.arranged ?? columns"
+        :data-source="rows"
+        :pagination="false"
+        size="small"
+        :loading="loading"
+        :scroll="{ x: 'max-content', y: 'max(210px, calc(100dvh - 350px))' }"
+        :row-selection="{ type: 'checkbox', selectedRowKeys: checked.map((r) => r.id), onChange: select }"
+        :custom-row="rowEvents"
+      >
+        <template #bodyCell="{ column, record }">
+          <a-button v-if="column.key === 'number'" type="link" @click.stop="openRecord(record)" @dblclick.stop>{{ record.number }}</a-button>
+          <a-tag v-else-if="column.key === 'status'" :color="tint(record.status)">{{ states[record.status] }}</a-tag>
+          <template v-else-if="names[column.key]">{{ display(record, column.key) }}</template>
+        </template>
+      </RecordTable>
+      <a-pagination
+        v-model:current="page"
+        v-model:page-size="size"
+        :total="total"
+        show-size-changer
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
+        @change="load"
+      />
+    </main>
+    <RecordPanel
+      :open="open"
+      :title="title + ' · ' + (original?.number ?? (original ? '详情' : '新建'))"
+      :initial-dock-width="1100"
+      :draft="draft"
+      :dirty="dirty"
+      :change-labels="names"
+      :busy="busy"
+      :tracking-ready="open"
+      :save-changes="editable ? save : undefined"
+      @close="close"
+    >
+      <div class="sample-sheet">
+        <div class="sheet-summary">
+          <a-tag v-if="original?.status" :color="tint(original.status)">{{ states[original.status] }}</a-tag>
+          <span v-if="kind === 'wage'">仅登记内部计件工资，不发起付款</span>
+          <span v-if="kind === 'loan'">按样品单的颜色和尺码借出，审核后可整单归还</span>
+          <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
+          <span v-if="original?.returnDate">归还日期 {{ original.returnDate }}</span>
+          <strong v-if="view('amount') && original?.amount != null">已保存金额 ¥ {{ displayDecimal(original.amount) }}</strong>
+        </div>
+        <a-form layout="vertical" class="sample-grid">
+          <a-form-item v-for="key in headFields" :key="key" :label="names[key]" :required="required(key)" :data-design-field="key">
+            <SampleField
+              :kind="kind"
+              :row="draft"
+              :field="key"
+              :label="names[key]"
+              :readonly="!write(key) || busy"
+              @change="(v, label) => change(draft, key, v, label)"
+            />
+          </a-form-item>
+        </a-form>
+        <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
+        <a-tabs v-model:activeKey="tab" size="small">
+          <a-tab-pane v-if="view('lines')" key="lines" :tab="lineTitle + '（' + lines.length + '）'">
+            <div class="toolbar">
+              <a-button
+                v-if="write('lines')"
+                type="primary"
+                data-design-button="添加明细"
+                data-design-trigger="saved"
+                :disabled="busy"
+                @click="changeLines()"
+                ><PlusOutlined />添加明细</a-button
+              >
+              <RowSettings group="lines" :disabled="busy || dirty" />
+            </div>
+            <RecordTable
+              class="sample-scroller"
+              :columns="lineColumns"
+              :data-source="lines"
+              :row-key="rowKey"
+              :pagination="false"
+              size="small"
+              bordered
+              :scroll="{ x: 'max-content', y: 'max(240px, calc(100dvh - 480px))' }"
+            >
+              <template #bodyCell="{ column, record, index }">
+                <span v-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
+                <RowCell v-else-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
+                <a-button
+                  v-else-if="column.dataIndex === 'actions'"
+                  danger
+                  type="link"
+                  :disabled="busy"
+                  data-design-button="移除明细"
+                  data-design-trigger="saved"
+                  @click="changeLines(index)"
+                  >移除</a-button
+                >
+                <SampleField
+                  v-else
+                  :kind="kind"
+                  :field="column.dataIndex"
+                  :parent="parent"
+                  :row="record"
+                  :label="names[column.dataIndex]"
+                  :readonly="!write('lines') || !write(column.dataIndex) || busy"
+                  @change="(v, label) => change(record, column.dataIndex, v, label)"
+                />
+              </template>
+            </RecordTable>
+          </a-tab-pane>
+          <a-tab-pane key="notes" tab="备注与记录">
+            <a-textarea
+              v-if="view('remark') && extra.design.shown('remark')"
+              v-model:value="draft.remark"
+              :disabled="!write('remark') || busy"
+              :rows="3"
+              placeholder="备注"
+              aria-label="备注"
+            />
+            <div class="sheet-summary">
+              <span v-for="key in ['createTime', 'updateTime'].filter(view)" :key="key">{{ names[key] }} {{ display(draft, key) }}</span>
+            </div>
+          </a-tab-pane>
+        </a-tabs>
+      </div>
+      <template #footer="{ close: leave }">
+        <div class="toolbar">
+          <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button v-if="editable" data-design-button="保存" type="primary" :disabled="!!original && !dirty" :loading="busy" @click="save"
+            >保存草稿</a-button
+          >
+          <a-button
+            v-for="op in operations"
+            :key="op"
+            :data-design-button="actions[op]"
+            :data-design-key="actions[op]"
+            :disabled="busy || dirty || !allowed(original, op)"
+            :danger="op === 'void'"
+            @click="transition(original, op)"
+            >{{ actions[op] }}</a-button
+          >
+        </div>
+      </template>
+    </RecordPanel>
+  </section>
+</template>
+
+<script setup lang="ts">
+  import { ref, computed, watch } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
+  import { PlusOutlined } from '@ant-design/icons-vue';
+  import dayjs from 'dayjs';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { displayDecimal } from '/@/lib/decimal';
+  import InlineFields from '../design/inline-fields.vue';
+  import QuickFilter from '../design/quick-filter.vue';
+  import CompanyTools from '../design/company-tools.vue';
+  import RowSettings from '../design/row-settings.vue';
+  import RowCell from '../design/row-cell.vue';
+  import { useRowColumns, provideRowSheet } from '../design/row-columns';
+  import { useInlineFields } from '../design/inline';
+  import type { Module } from '../design/modules';
+  import {
+    sampleApi,
+    captions,
+    changes,
+    configs,
+    isOption,
+    labelKey,
+    numeric,
+    states,
+    type Kind,
+    type DocumentRow,
+    type Line,
+  } from '/@/api/business/sample/sample-api';
+  import SampleField from './field.vue';
+
+  const { kind } = defineProps<{ kind: Kind }>();
+  const resource = ('sample' + kind[0].toUpperCase() + kind.slice(1)) as Module;
+  const [title, header, detail, mandatory, lineTitle] = configs[kind];
+  const api = sampleApi(kind),
+    user = useUserStore();
+  const names: Record<string, string> = {
+    ...captions,
+    ...(kind === 'loan' ? { dueDate: '应还日期', employeeId: '借用人' } : {}),
+    ...(kind === 'quote' ? { amount: '报价（元）' } : {}),
+  };
+  const statuses = Object.entries(states)
+    .filter(([key]) => kind === 'loan' || key !== 'RETURNED')
+    .map(([value, label]) => ({ value, label }));
+  const actions: Record<string, string> = { approve: '审核', return: '归还', void: '作废' };
+  const can = (key: string) => user.permissionsReady && user.hasPermission('sample:' + kind + ':' + key);
+  function linked(key: string): boolean {
+    const field = (name: string, code: string) => user.canViewField(name, code);
+    switch (key) {
+      case 'employeeId':
+        return user.hasPermission('system:user:query') && field('systemUser', 'realName');
+      case 'customerId':
+        return user.hasPermission('customer:archive:query') && field('customer', 'name');
+      case 'styleId':
+        return user.hasPermission('product:item:query') && field('productItem', 'code') && field('productItem', 'name');
+      case 'sourceId':
+        return user.hasPermission('sample:order:query') && field('sampleOrder', 'number') && field('sampleOrder', 'status');
+      case 'materialId':
+        return [
+          ['material:item:query', 'materialItem'],
+          ['material:accessory:query', 'materialAccessory'],
+        ].some(([perm, mod]) => user.hasPermission(perm) && field(mod, 'code') && field(mod, 'name'));
+      case 'nodeId':
+        return user.hasPermission('support:dict:query');
+      case 'color':
+      case 'size':
+        return kind === 'loan'
+          ? view('sourceId') &&
+              field('sampleOrder', 'lines') &&
+              field('sampleOrder', key) &&
+              field('sampleOrder', 'styleId') &&
+              linked('styleId') &&
+              field('productItem', key + 's')
+          : view('styleId') && field('productItem', key + 's');
+      default:
+        return true;
+    }
+  }
+  function view(key: string): boolean {
+    return user.canViewField(resource, key) && linked(key) && (kind !== 'wage' || !['amount', 'price', 'lineAmount'].includes(key) || can('amount'));
+  }
+  const keyword = ref(''),
+    status = ref<string>(),
+    extensionFilter = ref<string>(),
+    rows = ref<DocumentRow[]>([]),
+    checked = ref<DocumentRow[]>([]),
+    selected = ref<DocumentRow>();
+  const page = ref(1),
+    size = ref(PAGE_SIZE),
+    total = ref(0),
+    loading = ref(false),
+    busy = ref(false),
+    tab = ref('lines'),
+    open = ref(false);
+  const company = ref<InstanceType<typeof CompanyTools>>();
+  const original = ref<DocumentRow>(),
+    draft = ref<DocumentRow & { remark?: string }>({});
+  const initial = ref(''),
+    extra = useInlineFields(resource),
+    cols = useRowColumns(extra.design);
+  const dirty = computed(() => open.value && (extra.dirty.value || initial.value !== JSON.stringify(draft.value)));
+  const canSaveSource = computed(() => kind !== 'loan' || (view('color') && view('size') && user.canViewField('sampleOrder', 'quantity')));
+  const canCreate = computed(
+    () =>
+      can('add') &&
+      view('status') &&
+      canSaveSource.value &&
+      ['lines', ...mandatory.split(' ')].every((key) => view(key) && user.canEditField(resource + 'Create', key))
+  );
+  const editable = computed(() =>
+    original.value ? view('status') && canSaveSource.value && original.value.status === 'DRAFT' && can('update') : canCreate.value
+  );
+  const required = (key: string) => mandatory.split(' ').includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
+  const write = (k: string) => editable.value && view(k) && user.canEditField(resource + (original.value ? '' : 'Create'), k);
+  const lines = computed(() => draft.value.lines ?? []);
+  const dynamic = computed(() => cols.fields('lines'));
+  provideRowSheet(
+    () => draft.value,
+    () => write('lines'),
+    () => original.value
+  );
+  const parent = computed(() => String(draft.value[kind === 'loan' ? 'sourceId' : 'styleId'] ?? ''));
+  const money = kind === 'quote' || kind === 'wage';
+  const fields = header.split(' '),
+    details = detail.split(' ');
+  const headFields = computed(() => fields.filter((k) => view(k) && extra.design.shown(k)));
+  const lineFields = computed(() => [...details, ...(money ? ['lineAmount'] : []), 'lineRemark'].filter(view));
+  const lineColumns = computed(() => [
+    { title: '行', dataIndex: 'idx', width: 52, headerQuery: false },
+    ...lineFields.value.map((k) => ({
+      dataIndex: k,
+      title: names[k] + (required(k) ? ' *' : ''),
+      width: isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
+      headerQuery: false,
+    })),
+    ...dynamic.value.map((entry) => ({
+      dataIndex: entry.field.code,
+      title: entry.field.name + (entry.field.required ? ' *' : ''),
+      width: 205,
+      dynamic: entry,
+      headerQuery: false,
+    })),
+    ...(write('lines') ? [{ title: '操作', dataIndex: 'actions', width: 82, headerQuery: false }] : []),
+  ]);
+  const keys = [
+    'number',
+    'status',
+    ...fields,
+    ...(money ? ['amount'] : []),
+    ...(kind === 'loan' ? ['returnDate'] : []),
+    'remark',
+    'createTime',
+    'updateTime',
+  ];
+  const columns = computed(() =>
+    keys.filter(view).map((key) => ({
+      key,
+      dataIndex: key,
+      title: names[key],
+      width: key === 'number' || key.endsWith('Id') ? 212 : key.endsWith('Time') ? 186 : 144,
+    }))
+  );
+  const operations = computed(() =>
+    Object.keys(actions).filter(
+      (k) =>
+        (k !== 'return' || (kind === 'loan' && view('sourceId'))) &&
+        (k !== 'approve' || (canSaveSource.value && (kind !== 'wage' || view('amount')))) &&
+        can(k) &&
+        view('status')
+    )
+  );
+  const allowed = (r: DocumentRow | undefined, k: string) =>
+    !!r &&
+    (k === 'return'
+      ? r.status === 'APPROVED' && kind === 'loan'
+      : r.status === 'DRAFT' || (k === 'void' && r.status === 'APPROVED' && kind !== 'loan'));
+  const tint = (v: string) => (({ APPROVED: 'green', RETURNED: 'blue', DRAFT: 'gold' }) as Record<string, string>)[v];
+  const display = (r: Line, key: string) =>
+    numeric.has(key) ? displayDecimal(r[key]) : String(r[labelKey(key)] ?? '—').replace(/^(\d{4}-\d{2}-\d{2})T/, '$1 ');
+  const localKeys = new WeakMap<Line, number>();
+  let serial = 0,
+    seq = 0,
+    epoch = 0,
+    session = captureSession();
+  function changeLines(index?: number) {
+    if (!write('lines') || busy.value) return;
+    if (index === undefined) lines.value.push({});
+    else lines.value.splice(index, 1);
+    extra.design.queue(index === undefined ? '详情·添加明细' : '详情·移除明细');
+  }
+  function rowKey(r: Line) {
+    if (!localKeys.has(r)) localKeys.set(r, ++serial);
+    return localKeys.get(r);
+  }
+  function select(_: unknown, list: DocumentRow[]) {
+    checked.value = list;
+    selected.value = list.length === 1 ? list[0] : undefined;
+  }
+  const rowEvents = (record: DocumentRow) => ({
+    onClick: () => {
+      selected.value = record;
+    },
+    onDblclick: () => openRecord(record),
+    class: record.id === selected.value?.id ? 'sample-active' : '',
+  });
+  function change(row: Line, key: string, value?: string, label?: string) {
+    if (row[key] === value) return;
+    row[key] = value;
+    if (key.endsWith('Id')) row[labelKey(key)] = label;
+    if (row === draft.value && (key === 'styleId' || key === 'sourceId') && (kind === 'order' || kind === 'loan')) {
+      for (const line of lines.value) {
+        line.color = undefined;
+        line.size = undefined;
+      }
+    }
+  }
+  function close() {
+    ++epoch;
+    open.value = false;
+    original.value = undefined;
+    draft.value = {};
+    busy.value = false;
+  }
+  async function load() {
+    const token = ++seq,
+      s = captureSession();
+    selected.value = undefined;
+    checked.value = [];
+    rows.value = [];
+    total.value = 0;
+    if (!can('query')) return;
+    loading.value = true;
+    try {
+      const { data } = await api.page({
+        pageNum: page.value,
+        pageSize: size.value,
+        keyword: view('number') ? keyword.value : undefined,
+        status: view('status') ? status.value : undefined,
+        extensionFilter: extensionFilter.value,
+      });
+      if (token !== seq || !isCurrentSession(s)) return;
+      rows.value = data.list;
+      total.value = Number(data.total);
+    } finally {
+      if (seq === token) loading.value = false;
+    }
+  }
+  function search() {
+    page.value = 1;
+    void load();
+  }
+  function reset() {
+    keyword.value = '';
+    status.value = undefined;
+    extensionFilter.value = undefined;
+    search();
+  }
+  function openSelected() {
+    if (selected.value) return openRecord(selected.value);
+  }
+  function openRecord(r: DocumentRow) {
+    if (busy.value || open.value || !can('query')) return;
+    return company.value ? company.value.detail(r.id, () => start(r)) : start(r);
+  }
+  async function start(r?: DocumentRow) {
+    if (busy.value || open.value || !can('query') || (!r && !canCreate.value)) return;
+    const token = ++epoch,
+      s = captureSession();
+    busy.value = true;
+    try {
+      const record = r?.id ? (await api.detail(r.id)).data : undefined;
+      if (token !== epoch || !isCurrentSession(s)) return;
+      await extra.load(record?.id, record?.version);
+      if (token !== epoch || !isCurrentSession(s)) return;
+      session = s;
+      original.value = record;
+      draft.value = record
+        ? JSON.parse(JSON.stringify(record))
+        : { date: write('date') ? dayjs().format('YYYY-MM-DD') : undefined, lines: write('lines') ? [{}] : [] };
+      initial.value = JSON.stringify(draft.value);
+      tab.value = view('lines') ? 'lines' : 'notes';
+      open.value = true;
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
+  function missing(r: Line, old: Line | undefined, keys: string[]) {
+    return keys.find((k) => required(k) && write(k) && (!old || old[k]) && !String(r[k] ?? '').trim());
+  }
+  async function save() {
+    if (!editable.value || busy.value || !isCurrentSession(session) || !extra.validate()) return;
+    const old = original.value;
+    const absent = missing(draft.value, old, [...fields, 'remark']);
+    if (absent) {
+      if (absent === 'remark') tab.value = 'notes';
+      message.warning('请填写' + names[absent]);
+      return;
+    }
+    const body: DocumentRow = changes(draft.value, old, [...fields, 'remark'].filter(write));
+    if (old) {
+      body.id = old.id;
+      body.version = old.version;
+    }
+    if (write('lines') && (!old || JSON.stringify(old.lines) !== JSON.stringify(lines.value))) {
+      if (!lines.value.length) {
+        tab.value = 'lines';
+        message.warning('请至少填写一行明细');
+        return;
+      }
+      const result: Line[] = [];
+      for (const [index, row] of lines.value.entries()) {
+        const before = row.id ? old?.lines?.find((v) => v.id === row.id) : undefined;
+        const empty = missing(row, before, details);
+        if (empty) {
+          tab.value = 'lines';
+          message.warning('请填写第 ' + (index + 1) + ' 行的' + names[empty]);
+          return;
+        }
+        result.push(changes(row, before, [...details, 'lineRemark'].filter(write)));
+      }
+      const error = cols.missing(draft.value, old, () => true);
+      if (error) {
+        tab.value = 'lines';
+        message.warning(error.message);
+        return;
+      }
+      cols.prepare('lines', draft.value, old, result);
+      body.lines = result;
+    }
+    const token = epoch;
+    busy.value = true;
+    try {
+      await api.save(extra.attach(body), extra.design.actionConfig());
+      if (token !== epoch || !isCurrentSession(session)) return;
+      message.success('已保存草稿');
+      close();
+      await load();
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
+  function transition(r: DocumentRow | undefined, op: string) {
+    if (!r || !allowed(r, op) || busy.value || dirty.value) return;
+    const s = captureSession(),
+      token = epoch;
+    Modal.confirm({
+      title: '确认' + actions[op] + '「' + (r.number ?? title) + '」？',
+      okText: actions[op],
+      cancelText: '取消',
+      okType: op === 'void' ? 'danger' : 'primary',
+      onOk: async () => {
+        if (!can(op) || busy.value || dirty.value || !isCurrentSession(s) || token !== epoch) return;
+        busy.value = true;
+        try {
+          await api.transition(op, r);
+          if (token !== epoch || !isCurrentSession(s)) return;
+          message.success('已' + actions[op]);
+          close();
+          await load();
+        } finally {
+          if (epoch === token) busy.value = false;
+        }
+      },
+    });
+  }
+  watch(
+    () => [user.permissionsReady, can('query'), can('amount'), ...keys.map(view), ...details.map(view)],
+    () => {
+      close();
+      reset();
+    },
+    { immediate: true }
+  );
+</script>
+<style scoped>
+  .sample-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    height: 100%;
+  }
+  .filters,
+  .toolbar,
+  .sheet-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .filters,
+  main {
+    background: var(--di-surface, var(--ant-color-bg-container));
+    padding: 12px;
+    min-width: 0;
+  }
+  .filters .ant-input-affix-wrapper {
+    width: 220px;
+  }
+  .filters .ant-select {
+    width: 134px;
+  }
+  main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    overflow: auto;
+  }
+  main > .ant-pagination {
+    margin-top: auto;
+    align-self: flex-end;
+    padding-top: 8px;
+  }
+  .sample-list :deep(.sample-active > td) {
+    background: var(--di-muted);
+  }
+  .sample-sheet {
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sheet-summary:empty {
+    display: none;
+  }
+  .sheet-summary strong {
+    margin-left: auto;
+  }
+  .sample-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(208px, 100%), 1fr));
+    gap: 12px 16px;
+  }
+  .sample-grid .ant-form-item {
+    margin: 0;
+    min-width: 0;
+  }
+  .sample-scroller {
+    margin-top: 12px;
+  }
+  .sheet-summary {
+    color: var(--di-text-secondary);
+    line-height: 28px;
+  }
+</style>
