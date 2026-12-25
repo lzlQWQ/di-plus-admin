@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   accessory: vi.fn(),
   manual: { queryListByRelation: vi.fn(), queryUserDetail: vi.fn() },
 }));
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(async () => ({ data: { fields: [], appearance: { formHidden: [] } } })) }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ meta: { id: '592' } }) }));
 vi.mock('/@/api/business/basic/warehouse/warehouse-api', () => ({ warehouseApi: state.warehouse }));
 vi.mock('/@/api/business/basic/location/location-api', () => ({ locationApi: state.location }));

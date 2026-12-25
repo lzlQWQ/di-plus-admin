@@ -36,7 +36,9 @@
               <a-button v-if="can('import')" :disabled="locked" @click="openImport">导入</a-button>
               <a-button v-if="can('export')" v-privilege="'basic:warehouse:export'" :disabled="locked" @click="exportExcel">导出</a-button>
               <a-button v-if="can('delete')" danger :disabled="locked || !editableNode || !!blocked" @click="remove">删除</a-button>
-            </div>
+
+          <CompanyTools ref="companyTools" module="basicWarehouse" :columns="columns" :rows="tree" />
+        </div>
             <div class="table-setting-block">
               <TableOperator
                 :key="signature"
@@ -49,7 +51,7 @@
           </div>
           <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '仓库加载失败，请刷新重试'" />
           <RecordTable
-            :columns="columns"
+            :columns="companyTools?.arranged ?? columns"
             :data-source="tree"
             :custom-row="list.customRow"
             :pagination="false"
@@ -132,6 +134,10 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';

@@ -117,6 +117,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, ref, onBeforeUnmount } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -415,7 +416,7 @@
         }
         await warehouseApi.update({ ...values, id: row.id, version: row.version! });
       } else {
-        const { data } = await warehouseApi.create({ ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() });
+        const { data } = await warehouseApi.create(hasNewFields('basicWarehouse') ? await withNewFields('basicWarehouse', { ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() }) : { ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() });
         if (!active(current)) return;
         message.success(data ? '新建成功' : '新建成功，如需查看请联系管理员授权');
         close();

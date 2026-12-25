@@ -74,6 +74,8 @@
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !batchRows('delete').length" @click="batch('delete')"> 删除 </a-button>
+
+          <CompanyTools ref="companyTools" :module="props.resource" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -91,7 +93,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -142,6 +144,10 @@
   <a-result v-else status="403" :title="resource === 'partnerSupplierAddress' ? '请检查档案查询权、供应商查询权及关联字段权限' : '请检查档案查询权限'" />
 </template>
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import CategoryTreeSelect from '../product/category-tree-select/index.vue';
   import { useCategorySidebar } from '../product/category-tree-select/sidebar';
   import CommonSelect from '/@/components/system/common-select/index.vue';

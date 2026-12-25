@@ -34,6 +34,8 @@
           <a-button v-if="can('export')" v-privilege="'basic:location:export'" :disabled="locked || !warehouseId" @click="exportExcel">导出</a-button>
           <a-button v-if="can('delete')" :disabled="batchDisabled" danger @click="remove">删除</a-button>
           <a-button v-if="canManual" :loading="manualLoading" @click="openManual">操作手册</a-button>
+
+          <CompanyTools ref="companyTools" module="basicLocation" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -50,7 +52,7 @@
         <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '库位加载失败，请刷新重试'" />
         <RecordTable
           v-bind="list.table"
-          :columns="columns"
+          :columns="companyTools?.arranged ?? columns"
           :data-source="rows"
           :loading="loading"
           :query="query"
@@ -127,6 +129,10 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { message } from 'ant-design-vue';

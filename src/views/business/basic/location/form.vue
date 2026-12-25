@@ -82,6 +82,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import { computed, ref, onBeforeUnmount, nextTick } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -285,7 +286,7 @@
         }
         await locationApi.update({ ...values, id: row.id, version: row.version });
       } else {
-        const { data } = await locationApi.create({ ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() });
+        const { data } = await locationApi.create(hasNewFields('basicLocation') ? await withNewFields('basicLocation', { ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() }) : { ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() });
         if (!active(current)) return;
         if (!data) message.info('如需查看新库位请联系管理员授权');
       }

@@ -1,3 +1,4 @@
+import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
 import type { provideDesign } from '/@/components/business/design/page-design';
 import { deliveryArchives } from '/@/components/business/delivery/fields';
 import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
@@ -759,7 +760,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           return;
         }
         await api.update({ id, version, ...body });
-      } else if (!id) savedId = (await api.create(body))?.data;
+      } else if (!id) savedId = (await api.create(hasNewFields(resource) ? await withNewFields(resource, body) : body))?.data;
       else throw new Error('编辑数据没有版本号，请刷新后再操作');
       if (request !== epoch || !isCurrentSession(session)) return;
       message.success('保存成功');
