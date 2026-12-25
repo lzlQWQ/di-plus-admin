@@ -48,6 +48,12 @@
                   />
                   <small v-else>保存入口与必填项保持显示</small>
                 </div>
+                <CompanyRequired
+                  v-if="picked.field && (pickedDynamic || systemRequired(resource, picked.field) || draft.requiredCandidates?.some(c => c.value === picked?.field))"
+                  :dynamic="pickedDynamic"
+                  :locked="systemRequired(resource, picked.field)"
+                  :appearance="draft.page.appearance" :field="picked.field" :label="picked.label"
+                />
                 <a-button v-if="picked.field?.startsWith('ext_')" @click="tab = 'fields'">编辑字段与插入位置</a-button>
                 <template v-if="quickActions.length">
                   <p>操作成功后通知一次。选择接收目标即可绑定。</p>
@@ -87,8 +93,8 @@
                     <a-select v-model:value="selected.anchor" show-search option-filter-prop="label" :options="anchors" />
                   </a-form-item>
                   <a-form-item label="类型" :extra="selected.code ? '已发布字段锁定类型和数据来源，旧值会一直保留。' : ''">
-                    <a-select
-                      v-model:value="selected.kind"
+                    <a-radio-group
+                      v-model:value="selected.kind" option-type="button" button-style="solid"
                       :disabled="!!selected.code"
                       :options="kindOptions"
                       @change="selected.dictionary = undefined"
@@ -107,8 +113,15 @@
                   <div class="design-bar">
                     <a-checkbox v-model:checked="selected.inList">列表显示</a-checkbox>
                     <a-checkbox v-model:checked="selected.searchable">允许筛选</a-checkbox>
+                    <a-checkbox v-model:checked="selected.required" :disabled="!!selected.code && draft.page.appearance.formHidden.includes(selected.code)"
+                      @change="selected.serverValidate = true">必填</a-checkbox>
+                    <a-checkbox :checked="!!selected.required && selected.serverValidate !== false" :disabled="!selected.required"
+                      @change="selected.serverValidate = $event.target.checked">后端校验</a-checkbox>
                     <a-switch v-model:checked="selected.active" checked-children="已启用" un-checked-children="已停用" />
                   </div>
+                  <p v-if="selected.required" class="tip">
+                    {{ selected.serverValidate === false ? '仅页面要求填写，接口和导入不额外校验。' : '页面、接口和导入都校验。' }}无填写权限免填，历史空值可保留。
+                  </p>
                   <div class="design-bar">
                     <a-button @click="move(-1)" :disabled="index === 0">上移</a-button>
                     <a-button @click="move(1)" :disabled="index >= draft.page.fields.length - 1">下移</a-button>
@@ -119,6 +132,15 @@
                   >
                 </a-form>
                 <a-empty v-else description="暂无动态字段，点击「新增字段」开始配置" />
+              </a-tab-pane>
+              <a-tab-pane v-if="draft.requiredCandidates?.length" key="required" tab="主字段必填">
+                <p>系统必填项不可取消。关闭后端校验后，网页仍要求填写。历史空值可以保留。</p>
+                <a-input v-model:value="requiredSearch" allow-clear placeholder="查找主字段" />
+                <div v-for="c in requiredOptions" :key="c.value" class="rule-row">
+                  <span>{{ c.label }}</span>
+                  <CompanyRequired :appearance="draft.page.appearance" :label="c.label" :field="c.value" :locked="systemRequired(resource, c.value)" />
+                </div>
+                <a-empty v-if="!requiredOptions.length" description="未找到匹配字段" />
               </a-tab-pane>
               <a-tab-pane v-if="original" key="actions" tab="按钮联动">
                 <p>业务操作成功后通知一次。独立按钮放在详情底部，使用者还需「调用 Webhook」权限。</p>
@@ -177,6 +199,8 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useDesign, types, type Field, type Designer } from './page-design';
   import { useDetailPick, type DetailTarget } from './detail-pick';
+  import CompanyRequired from './company-required.vue';
+  import { isRequired, systemRequired, systemFields } from './required-fields';
   const props = defineProps<{ embedded?: boolean; id?: string; disabled: boolean; anchors: { label: string; value: string }[] }>();
   const { designing, anchor, resource, schema, busy, notify, configure, publish } = useDesign();
   const user = useUserStore();
@@ -187,7 +211,20 @@
   const saving = ref(false);
   const tab = ref('fields');
   const draft = ref<Designer>();
+  const requiredSearch = ref('');
+  const requiredOptions = computed(() => {
+    const labels: Record<string, string> = {
+      requestType: '申购类型', partyId: resource === 'productionOrder' ? '客户' : '供应商',
+      orderDate: '开单日期', deliveryDate: '交货日期',
+    };
+    const fixed = systemFields(resource).map(value => ({
+      value, label: labels[value] ?? props.anchors.find(a => a.value === value)?.label.replace(/ 后$/, '') ?? value,
+    }));
+    return [...fixed, ...(draft.value?.requiredCandidates ?? [])].filter(c =>
+      c.label.toLowerCase().includes(requiredSearch.value.trim().toLowerCase()));
+  });
   const selected = computed(() => draft.value?.page.fields[index.value]);
+  const pickedDynamic = computed(() => draft.value?.page.fields.find(f => f.code === picked.value?.field && !!f.code));
   const fieldOptions = computed(
     () => draft.value?.page.fields.map((f, i) => ({ label: i + 1 + ' · ' + (f.name || '新字段') + (f.active ? '' : '（停用）'), value: i }))
   );
@@ -216,9 +253,12 @@
   const quickActions = computed(() =>
     actions.filter((op) => (picked.value?.label === '保存' ? ['create', 'update'].includes(op.value) : op.value === picked.value?.action))
   );
-  const canHide = computed(
-    () => picked.value?.label !== '保存' && !['name', 'code', 'purchaseUnitId', 'processUnitId', 'categoryId'].includes(picked.value?.field ?? '')
-  );
+  const canHide = computed(() => {
+    const key = picked.value?.field;
+    if (!key) return picked.value?.label !== '保存';
+    return !systemRequired(resource, key) && !isRequired(draft.value?.page.appearance, key)
+      && !draft.value?.page.fields.some(f => f.code === key && f.required);
+  });
   const hiddenKeys = computed(() => (picked.value?.field ? draft.value?.page.appearance.formHidden : draft.value?.page.appearance.buttons));
   const pickedKey = computed(() => picked.value?.field ?? picked.value?.button ?? '');
   const hidden = computed(() => hiddenKeys.value?.includes(pickedKey.value));
@@ -253,7 +293,7 @@
   }
   function add(after: string) {
     if (!draft.value) return;
-    index.value = draft.value.page.fields.push({ name: '', kind: 'SINGLE', anchor: after, searchable: true, inList: true, active: true }) - 1;
+    index.value = draft.value.page.fields.push({ name: '', kind: 'TEXT', anchor: after, searchable: true, inList: true, active: true, required: false, serverValidate: true }) - 1;
   }
   function move(direction: number) {
     const list = draft.value!.page.fields;
@@ -285,6 +325,7 @@
     const session = captureSession();
     const request = ++seq;
     picked.value = target;
+    requiredSearch.value = '';
     tab.value = target ? 'picked' : 'fields';
     open.value = true;
     saving.value = true;
@@ -350,6 +391,15 @@
   }
 </script>
 <style scoped>
+  .rule-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 10px;
+    border-bottom: 1px solid var(--di-line);
+  }
   .quick-detail {
     display: flex;
     gap: 16px;

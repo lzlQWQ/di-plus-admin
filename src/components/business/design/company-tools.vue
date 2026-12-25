@@ -59,15 +59,30 @@
             <a-empty v-if="!settingsColumns.length" description="没有可排列的列" />
           </a-tab-pane>
           <a-tab-pane key="form" tab="详情字段">
-            <div v-for="c in formOptions" :key="c.value" class="setting">
+            <p v-if="candidates.length || fields.length" class="design-tip">
+              必填项须显示。取消后端校验仅影响公司新增的规则，网页仍会校验。历史空值可保留。
+            </p>
+            <a-input v-if="formOptions.length > 8" v-model:value="fieldKeyword" placeholder="查找字段" allow-clear />
+            <div v-for="c in filteredOptions" :key="c.value" class="setting form-setting">
               <a-checkbox
+                v-if="original || c.dynamic"
                 :checked="!appearance.formHidden.includes(c.value)"
-                :disabled="required.includes(c.value)"
+                :disabled="cannotHide(c.value)"
+                :aria-label="'显示' + c.label"
                 @change="toggle('formHidden', c.value)"
-                >{{ c.label }}</a-checkbox
+                >{{ c.label }}<small v-if="c.dynamic" class="design-tip"> · 动态</small></a-checkbox
               >
+              <span v-else class="field-label">{{ c.label }}</span>
+              <CompanyRequired
+                v-if="c.dynamic || required.includes(c.value) || candidateKeys.has(c.value)"
+                :appearance="appearance"
+                :locked="required.includes(c.value)"
+                :field="c.value"
+                :label="c.label"
+                :dynamic="c.dynamic"
+              />
             </div>
-            <a-empty v-if="!formOptions.length" description="还没有动态字段" />
+            <a-empty v-if="!filteredOptions.length" :description="formOptions.length ? '未找到匹配字段' : '还没有动态字段'" />
           </a-tab-pane>
           <a-tab-pane key="buttons" tab="操作按钮">
             <div v-for="name in buttonNames" :key="name" class="setting">
@@ -109,6 +124,8 @@
   import { provideDesign, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
+  import CompanyRequired from './company-required.vue';
+  import { isRequired, systemFields } from './required-fields';
   import Workspace from './workspace.vue';
   import { itemGroups } from '/@/views/business/product/item/components/item-sections';
   import { fieldNames } from '/@/api/business/product/item/item-model';
@@ -117,7 +134,7 @@
   import { companyOrder, designColumns, moveColumn } from './company-order';
   type Column = { key?: string; dataIndex?: string; title?: unknown; personalOrder?: boolean };
   type Row = { id?: string; itemId?: string; children?: Row[]; extensions?: Values };
-  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; embedded?: boolean }>();
+  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; embedded?: boolean; inlineValues?: boolean }>();
   const emit = defineEmits(['changed']);
   const user = useUserStore();
   const parent = inject(designKey, null);
@@ -151,7 +168,17 @@
   const selected = ref<{ label: string; key: string; button: boolean }>();
   const selectedColumn = computed(() => selected.value?.button ? undefined : selected.value?.key);
   const buttonNames = ref<string[]>([]);
-  const required = ['name', 'code', 'purchaseUnitId', 'processUnitId', 'categoryId'];
+  const required = systemFields(resource);
+  const candidates = ref<{ value: string; label: string }[]>([]);
+  let initialLayout = '';
+  const candidateKeys = computed(() => new Set(candidates.value.map((c) => c.value)));
+  const fieldKeyword = ref('');
+  const orderSystemLabels: Record<string, string> = {
+    requestType: '申购类型',
+    partyId: resource === 'productionOrder' ? '客户' : '供应商',
+    orderDate: '开单日期',
+    deliveryDate: '交货日期',
+  };
   const anchors =
     resource === 'productItem'
       ? itemGroups.flatMap((g) => g.fields.map((k) => ({ value: k, label: g.title + ' · ' + fieldNames[k] + ' 后' })))
@@ -182,10 +209,24 @@
           'remark',
         ].map((k) => ({ value: k, label: (materialFields.find((f) => f.key === k)?.title ?? k) + ' 后' }))
       : [{ value: 'record', label: '主记录 · 动态字段' }];
-  const formOptions = computed(() => [
-    ...(original ? anchors.map((a) => ({ ...a, label: a.label.replace(/ 后$/, '') })) : []),
-    ...fields.value.map((f) => ({ value: f.field.code, label: f.field.name })),
-  ]);
+  const formOptions = computed(() => {
+    const fixed = original
+      ? anchors.map((a) => ({ value: a.value, label: a.label.replace(/ 后$/, '') }))
+      : [...required.map((value) => ({ value, label: orderSystemLabels[value] })), ...candidates.value];
+    return [
+      ...fixed.map((a) => ({ ...a, dynamic: undefined })),
+      ...fields.value.map(({ field }) => ({
+        value: field.code,
+        label: field.name,
+        dynamic: draft.value?.fields.find((f) => f.code === field.code),
+      })),
+    ];
+  });
+  const filteredOptions = computed(() => formOptions.value.filter((c) => c.label.toLowerCase().includes(fieldKeyword.value.trim().toLowerCase())));
+  function cannotHide(key: string) {
+    return required.includes(key) || isRequired(appearance.value, key) ||
+      draft.value?.fields.some((f) => f.code === key && f.required);
+  }
   const actions: Record<string, string> = {
     新建: 'create',
     删除: 'delete',
@@ -212,7 +253,7 @@
     const token = ++seq,
       session = captureSession();
     extras.value = {};
-    if (original || !design.columns.value.length) return;
+    if (original || props.inlineValues || !design.columns.value.length) return;
     const ids = [...new Set(collect(props.rows))].filter((id) => /^[0-9]+$/.test(id));
     const result: Record<string, Row> = {};
     for (let i = 0; i < ids.length; i += 150) {
@@ -229,7 +270,7 @@
   watch(
     () => parent?.schema.value?.revision,
     (revision, old) => {
-      if (original && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
+      if ((original || props.inlineValues) && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
     }
   );
   const available = computed(() => {
@@ -241,8 +282,8 @@
         0,
         ...design.columns.value.map((c) => ({
           ...c,
-          companyDisplay: (r: Row) => design.display(c.dataIndex, snapshots[rowId(r)] ?? {}),
-          customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, snapshots[rowId(record)] ?? {}),
+          companyDisplay: (r: Row) => design.display(c.dataIndex, props.inlineValues ? r : snapshots[rowId(r)] ?? {}),
+          customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, props.inlineValues ? record : snapshots[rowId(record)] ?? {}),
         }))
       );
     return list;
@@ -280,7 +321,10 @@
     )
   );
   watch(restore, (open) => {
-    if (open) previousOrder.value = [...appearance.value.order];
+    if (open) {
+      previousOrder.value = [...appearance.value.order];
+      fieldKeyword.value = '';
+    }
   });
   function reorder(from: number, to: number) {
     if (!draft.value || saving.value || from === to || from < 0 || to < 0 || to >= keys.value.length) return;
@@ -318,7 +362,7 @@
   function toggle(group: 'hidden' | 'buttons' | 'formHidden', key: string) {
     const list = appearance.value[group];
     if (group === 'hidden' && !list.includes(key) && arranged.value.length <= 1) return message.warning('请至少保留一列');
-    if (group === 'formHidden' && required.includes(key)) return;
+    if (group === 'formHidden' && cannotHide(key)) return;
     if (list.includes(key)) list.splice(list.indexOf(key), 1);
     else {
       list.push(key);
@@ -386,6 +430,8 @@
     try {
       const { data } = await design.configure();
       if (current !== requestNo || !isCurrentSession(session)) return;
+      candidates.value = data.requiredCandidates ?? [];
+      initialLayout = JSON.stringify(data.page);
       draft.value = data.page;
     } finally {
       if (current === requestNo) opening.value = false;
@@ -395,6 +441,7 @@
     requestNo++;
     opening.value = false;
     draft.value = undefined;
+    initialLayout = '';
     restore.value = false;
     selected.value = undefined;
   }
@@ -417,7 +464,7 @@
     });
   }
   async function openFields(code?: string, op?: string) {
-    if (JSON.stringify(draft.value?.appearance) !== JSON.stringify(schema.value?.appearance))
+    if (JSON.stringify(draft.value) !== initialLayout)
       return message.info('请先发布布局调整，或退出设计后重试');
     await nextTick();
     await editor.value?.openEditor(undefined, code, op);
@@ -500,6 +547,17 @@
   .setting {
     justify-content: space-between;
     min-height: 38px;
+  }
+  .form-setting {
+    border-bottom: 1px solid var(--di-line);
+    padding-block: 8px;
+  }
+  .form-setting > .ant-checkbox-wrapper,
+  .field-label {
+    flex: 1 1 160px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    margin: 0;
   }
   :global(.company-hidden) {
     display: none !important;
