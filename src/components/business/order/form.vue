@@ -572,6 +572,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
   import ArchiveFill from './components/archive-fill.vue';
   import type { FillRow } from './components/archive-fill';
   import ArchiveText from '/@/components/business/archive-text.vue';
@@ -2073,7 +2074,7 @@
       session = openingSession;
     saving.value = true;
     try {
-      await api.save(input, !!row.id);
+      await api.save(!row.id && hasNewFields(props.kind) ? await withNewFields(props.kind, input) : input, !!row.id);
       if (token !== generation || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();

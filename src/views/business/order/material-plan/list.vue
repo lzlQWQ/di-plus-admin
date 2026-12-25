@@ -33,7 +33,9 @@
           <div class="table-operate-block">
             <strong>生产订单</strong>
             <small>已审核</small>
-          </div>
+
+          <CompanyTools ref="companyTools" module="materialPlan" :columns="columns" :rows="rows" />
+        </div>
           <div class="table-setting-block">
             <TableOperator
               :key="accessKey"
@@ -49,7 +51,7 @@
           v-if="columns.length"
           :custom-row="orderRow"
           :query="query"
-          :columns="columns"
+          :columns="companyTools?.arranged ?? columns"
           :loading="loading"
           :data-source="rows"
           row-key="id"
@@ -103,6 +105,10 @@
   <a-result v-else status="403" title="请检查物料计划与生产订单查询权，以及单号和生产状态查看权" />
 </template>
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, ref, reactive, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { SearchOutlined, ReloadOutlined, LeftOutlined } from '@ant-design/icons-vue';

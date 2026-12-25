@@ -93,6 +93,8 @@
             @click="exportRows"
             >导出</a-button
           >
+
+          <CompanyTools ref="companyTools" :module="props.kind" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -111,7 +113,7 @@
         v-bind="list.table"
         :query="query"
         @query-change="search"
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :loading="loading"
         :data-source="rows"
         :pagination="false"
@@ -185,6 +187,10 @@
   <a-result v-else status="403" title="请检查单据查询权限" />
 </template>
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { ref, reactive, computed, onMounted, watch } from 'vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
