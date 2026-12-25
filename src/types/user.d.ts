@@ -56,10 +56,10 @@ export interface LoginResultVo extends LoginResultInput {
 export interface UserTagNav {
   menuName: string;
   menuTitle: string;
-  menuQuery: Record<string, unknown>;
+  menuQuery: import('vue-router').LocationQueryRaw;
   menuIcon?: string;
   fromMenuName?: string;
-  fromMenuQuery?: Record<string, unknown>;
+  fromMenuQuery?: import('vue-router').LocationQueryRaw;
 }
 
 export interface UserState {

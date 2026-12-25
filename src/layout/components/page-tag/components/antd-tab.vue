@@ -35,6 +35,7 @@
   </a-row>
 </template>
 <script setup lang="ts">
+  import type { UserTagNav } from '/@/types/user';
   import { AppstoreOutlined, CloseOutlined } from '@ant-design/icons-vue';
   import { computed, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
@@ -50,12 +51,12 @@ const tagNav = computed(() => useUserStore().getTagNav || []);
 const selectedKey = ref(route.name);
 watch(
     () => route.name,
-    (newValue, oldValue) => {
+    (newValue) => {
       selectedKey.value = newValue;
     },
     { immediate: true }
   ); //选择某个标签页
-  function selectTab(name) {
+  function selectTab(name: string) {
     if (selectedKey.value === name) {
       return;
     } // 寻找tag
@@ -66,7 +67,7 @@ watch(
     } // router.push({ name, query: Object.assign({ _keepAlive: 1 }, tag.menuQuery) });
     router.push({ name, query: tag.menuQuery });
   } //通过菜单关闭
-  function closeByMenu(closeAll) {
+  function closeByMenu(closeAll: boolean) {
     let find = tagNav.value.find((e) => e.menuName === selectedKey.value);
     if (!find || closeAll) {
       closeTag(null, true);
@@ -74,7 +75,7 @@ watch(
       closeTag(find, true);
     }
   } //直接关闭
-  function closeTag(item, closeAll) {
+  function closeTag(item: UserTagNav | null, closeAll: boolean) {
     // 关闭单个tag
     if (item && !closeAll) {
       let goName = HOME_PAGE_NAME;
@@ -101,9 +102,7 @@ watch(
   }
 const { useToken } = theme;
   const { token } = useToken();
-const borderRadius = computed(() => {
-    return token.value.borderRadius + 'px';
-  });
+
 </script>
 <style scoped lang="less">
   @page-tag-operate-width: 40px;
@@ -162,7 +161,7 @@ const borderRadius = computed(() => {
       margin: 8px 0 0 5px;
       min-width: 60px;
       height: 32px;
-      border-radius: v-bind(borderRadius) v-bind(borderRadius) 0 0;
+      border-radius: v-bind("token.borderRadius + 'px'") v-bind("token.borderRadius + 'px'") 0 0;
       border-bottom: 0;
     }
     :deep(.ant-tabs-tab-active) {

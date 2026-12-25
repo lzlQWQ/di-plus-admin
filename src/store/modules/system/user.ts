@@ -34,7 +34,7 @@ interface ParentMenuBreadcrumbItem {
 
 interface TagRouteLike {
   name?: string | symbol | null;
-  query?: Record<string, unknown>;
+  query?: LocationQueryRaw;
   meta?: {
     title?: unknown;
     icon?: unknown;

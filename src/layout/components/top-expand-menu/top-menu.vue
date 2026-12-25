@@ -6,7 +6,7 @@
       <template v-for="item in menuTree" :key="item.id">
         <template v-if="item.visibleFlag">
           <a-menu-item :key="item.id.toString()" @click="onSelectMenu(item)">
-            <template #icon> <component :is="$antIcons[item.icon]" /> </template> {{ item.menuName }}
+            <template #icon> <component :is="$antIcons[item.icon ?? '']" /> </template> {{ item.menuName }}
           </a-menu-item>
         </template>
       </template>
@@ -14,6 +14,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import type { MenuVo } from '/@/types/user';
   import _ from 'lodash';
   import { computed, ref } from 'vue';
   import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
@@ -25,19 +26,17 @@
   const config = useAppConfigStore();
   const menuTree = computed(() => useUserStore().getMenuTree || []);
 const props = defineProps({ collapsed: { type: Boolean, default: false } }); // 展开菜单的顶级目录名字适配，只展示两个字为好
-  function menuNameAdapter(name) {
-    return name.substr(0, 2);
-  } // 选中的顶级菜单
-  const selectedKeys = ref([]); // 选中菜单，页面跳转
-  function onSelectMenu(menuItem) {
+ // 选中的顶级菜单
+  const selectedKeys = ref<string[]>([]); // 选中菜单，页面跳转
+  function onSelectMenu(menuItem: MenuVo) {
     selectedKeys.value = [toId(menuItem.id)];
-    if (menuItem.menuType === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children.every((e) => !e.visibleFlag))) {
+    if (menuItem.menuType === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children?.every((e) => !e.visibleFlag))) {
       useUserStore().deleteKeepAliveIncludes(toId(menuItem.id));
       router.push({ name: toId(menuItem.id) });
     }
     menuEmitter.emit('selectTopMenu', menuItem);
   } // 更新选中的菜单
-  function updateSelectKey(key) {
+  function updateSelectKey(key: string) {
     selectedKeys.value = [toId(key)];
     let selectMenu = _.find(menuTree.value, (menu) => menu.id === toId(key));
     if (selectMenu) {
@@ -47,7 +46,7 @@ const props = defineProps({ collapsed: { type: Boolean, default: false } }); // 
 defineExpose({ updateSelectKey }); // 动态计算当前导航宽度
   let hasSideMenu = ref(false);
   menuEmitter.on('sideMenuChange', (data) => {
-    hasSideMenu.value = data;
+    hasSideMenu.value = !!data;
   });
 const menuInfo = computed(() => {
     let width = '100vw';

@@ -9,7 +9,7 @@
             <template #tab>
               <span class="page-tag-span">
                 <home-outlined v-if="item.menuName === HOME_PAGE_NAME" class="page-tag-close page-tag-icon" />
-                <component class="page-tag-icon" v-else :is="$antIcons[item.menuIcon]" /> {{ item.menuTitle }}
+                <component class="page-tag-icon" v-else :is="$antIcons[item.menuIcon ?? '']" /> {{ item.menuTitle }}
                 <close-outlined @click.stop="closeTag(item, false)" v-if="item.menuName !== HOME_PAGE_NAME" class="page-tag-close" />
               </span>
             </template>
@@ -36,6 +36,7 @@
   </a-row>
 </template>
 <script setup lang="ts">
+  import type { UserTagNav } from '/@/types/user';
   import { AppstoreOutlined, CloseOutlined } from '@ant-design/icons-vue';
   import { computed, ref, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
@@ -51,12 +52,12 @@ const tagNav = computed(() => useUserStore().getTagNav || []);
 const selectedKey = ref(route.name);
 watch(
     () => route.name,
-    (newValue, oldValue) => {
+    (newValue) => {
       selectedKey.value = newValue;
     },
     { immediate: true }
   ); //选择某个标签页
-  function selectTab(name) {
+  function selectTab(name: string) {
     if (selectedKey.value === name) {
       return;
     } // 寻找tag
@@ -67,7 +68,7 @@ watch(
     } // router.push({ name, query: Object.assign({ _keepAlive: 1 }, tag.menuQuery) });
     router.push({ name, query: tag.menuQuery });
   } //通过菜单关闭
-  function closeByMenu(closeAll) {
+  function closeByMenu(closeAll: boolean) {
     let find = tagNav.value.find((e) => e.menuName === selectedKey.value);
     if (!find || closeAll) {
       closeTag(null, true);
@@ -75,7 +76,7 @@ watch(
       closeTag(find, true);
     }
   } //直接关闭
-  function closeTag(item, closeAll) {
+  function closeTag(item: UserTagNav | null, closeAll: boolean) {
     // 关闭单个tag
     if (item && !closeAll) {
       let goName = HOME_PAGE_NAME;
@@ -102,7 +103,7 @@ watch(
   }
 const { useToken } = theme;
   const { token } = useToken();
-const borderRadius = token.value.borderRadius + 'px';
+
 </script>
 <style scoped lang="less">
   @page-tag-operate-width: 40px;
@@ -168,7 +169,7 @@ const borderRadius = token.value.borderRadius + 'px';
     }
     :deep(.ant-tabs-small > .ant-tabs-nav .ant-tabs-tab) {
       padding: 5px 8px 3px 20px;
-      border-radius: v-bind(borderRadius);
+      border-radius: v-bind("token.borderRadius + 'px'");
       margin: 0 0 0 5px !important;
     }
     :deep(.ant-tabs-tab-active) {

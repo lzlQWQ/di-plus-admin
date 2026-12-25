@@ -54,16 +54,16 @@ async (to, from, next) => {
   const toRouterInfo = routeId ? routerMap.get(routeId) : undefined;
   if (toRouterInfo && _.isFunction(toRouterInfo.component) && toRouterInfo.meta.renameComponentFlag === false) {
     // 因为组件component 为 lazy load是个方法，所以可以直接执行component()方法
-    toRouterInfo.component().then((val) => {
+    toRouterInfo.component().then((val: { default: { name?: string } }) => {
       // 修改组件的name
-      val.default.name = to.meta.componentName; // 记录已经修改过 组件的name
+      if (typeof to.meta.componentName === 'string') val.default.name = to.meta.componentName; // 记录已经修改过 组件的name
       toRouterInfo.meta.renameComponentFlag = true;
     });
   } // 设置tagNav
   useUserStore().setTagNav(to, from); // 设置keepAlive
   if (to.meta.keepAlive) {
     nextTick(() => {
-      useUserStore().pushKeepAliveIncludes(to.meta.componentName);
+      if (typeof to.meta.componentName === 'string') useUserStore().pushKeepAliveIncludes(to.meta.componentName);
     });
   }
   next();

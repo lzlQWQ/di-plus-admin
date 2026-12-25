@@ -60,14 +60,14 @@
       <!--中间内容-->
       <a-layout-content :id="LAYOUT_ELEMENT_IDS.content" class="admin-layout-content">
         <!--不keepAlive的iframe使用单个iframe组件-->
-        <IframeIndex v-if="iframeNotKeepAlivePageFlag" :key="route.name" :name="route.name" :url="route.meta.frameUrl" />
+        <IframeIndex v-if="iframeNotKeepAlivePageFlag" :key="route.name ?? undefined" :name="typeof route.name === 'string' ? route.name : undefined" :url="typeof route.meta.frameUrl === 'string' ? route.meta.frameUrl : undefined" />
         <!--keepAlive的iframe 每个页面一个iframe组件-->
         <IframeIndex
           v-for="item in keepAliveIframePages"
           v-show="route.name === item.name"
           :key="item.name"
-          :name="item.name"
-          :url="item.meta.frameUrl"
+          :name="typeof item.name === 'string' ? item.name : undefined"
+          :url="typeof item.meta.frameUrl === 'string' ? item.meta.frameUrl : undefined"
         />
         <!--非iframe使用router-view-->
         <div
@@ -77,7 +77,7 @@
         >
           <router-view v-slot="{ Component }">
             <keep-alive :include="keepAliveIncludes">
-              <component :is="Component" :key="route.name" />
+              <component :is="Component" :key="route.name ?? undefined" />
             </keep-alive>
           </router-view>
         </div>
@@ -178,16 +178,17 @@ watch(
 const rightWidth = ref(0);
 function sizeComputed() {
     const tagParentElement = document.querySelector('.location-breadcrumb');
-const tagsElement = tagParentElement.querySelector('.ant-tabs-nav-list');
+const tagsElement = tagParentElement?.querySelector('.ant-tabs-nav-list');
 const parentElement = document.querySelector('.layout-header-user');
-const rightElement = document.querySelector('.layout-header-right');
+const rightElement = document.querySelector<HTMLElement>('.layout-header-right');
+    if (!rightElement) return;
     rightWidth.value = rightElement.offsetWidth;
-    let ro = new ResizeObserver((e) => {
+    let ro = new ResizeObserver(() => {
       rightWidth.value = rightElement.offsetWidth + 10;
     });
     ro.observe(rightElement);
-    ro.observe(tagsElement);
-    ro.observe(parentElement);
+    if (tagsElement) ro.observe(tagsElement);
+    if (parentElement) ro.observe(parentElement);
   }
 
   //是否隐藏菜单

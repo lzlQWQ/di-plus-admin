@@ -1,3 +1,4 @@
+import type { RouteRecordRaw } from 'vue-router';
 /* * 首页路由 * * @author lzl * @date 2026-08-19 */ import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
 import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
 import AdminLayout from '/@/layout/index.vue';

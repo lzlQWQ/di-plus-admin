@@ -11,7 +11,7 @@
       <template v-for="item in menuTree" :key="item.id">
         <template v-if="item.visibleFlag">
           <a-menu-item :key="item.id.toString()" @click="onSelectMenu(item)">
-            <template #icon> <component :is="$antIcons[item.icon]" /> </template> {{ item.menuName }}
+            <template #icon> <component :is="$antIcons[item.icon ?? '']" /> </template> {{ item.menuName }}
           </a-menu-item>
         </template>
       </template>
@@ -19,6 +19,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import type { MenuVo } from '/@/types/user';
   import _ from 'lodash';
   import { computed, ref } from 'vue';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
@@ -32,16 +33,16 @@
   const websiteName = computed(() => useAppConfigStore().websiteName);
 const theme = computed(() => useAppConfigStore().sideMenuTheme);
 const menuTree = computed(() => useUserStore().getMenuTree || []);
-  const selectedKeys = ref([]); // 选中菜单，页面跳转
-  function onSelectMenu(menuItem) {
+  const selectedKeys = ref<string[]>([]); // 选中菜单，页面跳转
+  function onSelectMenu(menuItem: MenuVo) {
     selectedKeys.value = [toId(menuItem.id)];
-    if (menuItem.menuType === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children.every((e) => !e.visibleFlag))) {
+    if (menuItem.menuType === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children?.every((e) => !e.visibleFlag))) {
       useUserStore().deleteKeepAliveIncludes(toId(menuItem.id));
       router.push({ name: toId(menuItem.id) });
     }
     menuEmitter.emit('selectTopMenu', menuItem);
   } // 更新选中的菜单
-  function updateSelectKey(key) {
+  function updateSelectKey(key: string) {
     selectedKeys.value = [toId(key)];
     let selectMenu = _.find(menuTree.value, (menu) => menu.id === toId(key));
     if (selectMenu) {

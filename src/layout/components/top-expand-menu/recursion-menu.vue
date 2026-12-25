@@ -2,7 +2,7 @@
 <template>
   <div class="recursion-container" v-show="topMenu.children && topMenu.children.length > 0">
     <!-- 顶部logo区域 -->
-    <div class="logo" @click="onGoHome" :style="sideMenuWidth" v-if="!collapsed">
+    <div class="logo" @click="onGoHome" :style="{ width: sideMenuWidth + 'px' }" v-if="!collapsed">
       <img class="logo-img" :src="config.menuLogo" alt="" />
       <div class="title">{{ websiteName }}</div>
     </div>
@@ -13,7 +13,7 @@
         <template v-if="item.visibleFlag">
           <template v-if="$lodash.isEmpty(item.children)">
             <a-menu-item :key="item.id.toString()" @click="turnToPage(item)">
-              <template #icon v-if="item.icon"> <component :is="$antIcons[item.icon]" /> </template> {{ item.menuName }}
+              <template #icon v-if="item.icon"> <component :is="$antIcons[item.icon ?? '']" /> </template> {{ item.menuName }}
             </a-menu-item>
           </template>
           <template v-else> <SubMenu :menu-info="item" :key="item.id" @turnToPage="turnToPage" /> </template>
@@ -23,6 +23,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import type { MenuVo } from '/@/types/user';
   import '../side-menu/navigation.less';
   import { ref, computed, watch } from 'vue';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
@@ -38,7 +39,7 @@
 const theme = computed(() => useAppConfigStore().sideMenuTheme);
 defineProps({ collapsed: { type: Boolean, default: false } }); //菜单宽度
   const sideMenuWidth = computed(() => useAppConfigStore().$state.sideMenuWidth); // 选中的顶级菜单
-  let topMenu = ref({});
+  const topMenu = ref<Partial<MenuVo>>({});
   menuEmitter.on('selectTopMenu', onSelectTopMenu); //动态通知顶部菜单栏侧边栏状态
   watch(
     topMenu,
@@ -48,7 +49,7 @@ defineProps({ collapsed: { type: Boolean, default: false } }); //菜单宽度
     },
     { immediate: true, deep: true }
   ); // 监听选中顶级菜单事件
-  function onSelectTopMenu(selectedTopMenu) {
+  function onSelectTopMenu(selectedTopMenu: MenuVo) {
     topMenu.value = selectedTopMenu;
     if (selectedTopMenu.children && selectedTopMenu.children.length > 0) {
       openKeys.value = _.map(selectedTopMenu.children, 'id').map((e) => e.toString());
@@ -58,9 +59,9 @@ defineProps({ collapsed: { type: Boolean, default: false } }); //菜单宽度
     selectedKeys.value = [];
   } //展开的菜单
   let currentRoute = useRoute();
-const selectedKeys = ref([]);
-const openKeys = ref([]);
-function updateSelectKeyAndOpenKey(parentList, currentSelectKey) {
+const selectedKeys = ref<string[]>([]);
+const openKeys = ref<string[]>([]);
+function updateSelectKeyAndOpenKey(parentList: { name: string }[], currentSelectKey: string) {
     if (!parentList) {
       return;
     } //获取需要展开的menu key集合
@@ -70,11 +71,11 @@ function updateSelectKeyAndOpenKey(parentList, currentSelectKey) {
 watch(
     currentRoute,
     (value) => {
-      selectedKeys.value = [value.name];
+      selectedKeys.value = typeof value.name === 'string' ? [value.name] : [];
     },
     { immediate: true }
   ); // 页面跳转
-  function turnToPage(route) {
+  function turnToPage(route: MenuVo) {
     useUserStore().deleteKeepAliveIncludes(route.id.toString());
     router.push({ name: route.id.toString() });
   }

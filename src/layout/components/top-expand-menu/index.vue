@@ -8,18 +8,18 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { onMounted, ref, watch, computed } from 'vue';
+  import { onMounted, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import RecursionMenu from './recursion-menu.vue';
   import TopMenu from './top-menu.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  const props = defineProps({ placeholder: { type: String, default: '请选择' }, collapsed: { type: Boolean, required: false, default: false } }); // 选中的顶级菜单
+  defineProps({ placeholder: { type: String, default: '请选择' }, collapsed: { type: Boolean, required: false, default: false } }); // 选中的顶级菜单
 const topMenuRef = ref();// 二级菜单引用
 const recursionMenuRef = ref();
 let currentRoute = useRoute();// 根据路由更新菜单展开和选中状态
 function updateSelectKeyAndOpenKey() {
   // 第一步，根据路由 更新选中 顶级菜单
-  let parentList = useUserStore().menuParentIdListMap.get(currentRoute.name) || [];  if (parentList.length === 0) {    topMenuRef.value.updateSelectKey(currentRoute.name);    return;  }  topMenuRef.value.updateSelectKey(parentList[0].name);  //第二步，根据路由 更新 二级菜单的selectKey和openKey
+  let parentList = useUserStore().menuParentIdListMap.get(typeof currentRoute.name === 'string' ? currentRoute.name : '') || [];  if (parentList.length === 0) {    topMenuRef.value.updateSelectKey(currentRoute.name);    return;  }  topMenuRef.value.updateSelectKey(parentList[0].name);  //第二步，根据路由 更新 二级菜单的selectKey和openKey
   recursionMenuRef.value.updateSelectKeyAndOpenKey(parentList, currentRoute.name);}
 onMounted(updateSelectKeyAndOpenKey);//监听路由的变化，进行更新菜单展开项目
 watch(currentRoute, () => {

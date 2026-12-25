@@ -18,7 +18,7 @@ const router = useRouter(); // 需要keep-alive的页面
   const tagNav = computed(() => useUserStore().getTagNav || []); // 已打开的iframe列表
 
   const keepAliveIframePages = computed(() => {
-    let routes = router.getRoutes();
+    const routes = router.getRoutes();
     return routes.filter((e) => e.meta.frameFlag && e.meta.keepAlive && tagNav.value.some((t) => t.menuName == e.name));
   });
   return { route, keepAliveIncludes, iframeNotKeepAlivePageFlag, keepAliveIframePages };

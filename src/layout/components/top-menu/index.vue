@@ -42,16 +42,14 @@ function showSetting() {
     headerSetting.value.show();
   } //消息通知
   const headerMessage = ref();
-function showMessage() {
-    headerMessage.value.showMessage();
-  }
+
 const websiteName = computed(() => useAppConfigStore().websiteName);
 const sideMenuTheme = computed(() => useAppConfigStore().sideMenuTheme);
 const props = defineProps({ collapsed: { type: Boolean, required: false, default: false } });
 const menuRef = ref();
 watch(
     () => props.collapsed,
-    (newValue, oldValue) => {
+    (newValue) => {
       // 如果是展开菜单的话，重新获取更新菜单的展开项: openkeys和selectKeys
       if (!newValue) {
         menuRef.value.updateSelectKeys();
