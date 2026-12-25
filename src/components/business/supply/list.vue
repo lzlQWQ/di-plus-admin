@@ -21,6 +21,7 @@
           actions[op]
         }}</a-button>
         <span v-if="stock" class="stock-caption">按入库批次查看，点击物料查看流水</span>
+        <CompanyTools ref="companyTools" :key="stock?'stock':resource" :module="stock?'supplyInventory':resource as Module"  :columns="columns" :rows="rows" />
         <div class="grow" />
         <a-button
           v-if="kind === 'Inbound' && !inventory && can('inventory')"
@@ -35,7 +36,7 @@
       </div>
       <RecordTable
         row-key="id"
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -134,6 +135,12 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  import type { Module } from '/@/components/business/design/modules';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, ref, watch, reactive, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue';
@@ -418,7 +425,8 @@
     const token = generation;
     busy.value = true;
     try {
-      await api.save({ id: current.value?.id, version: current.value?.version, values });
+      const command = { id: current.value?.id, version: current.value?.version, values };
+      await api.save(!current.value?.id && hasNewFields(resource) ? await withNewFields(resource, command) : command);
       if (token !== generation || !isCurrentSession(openingSession)) return;
       message.success('已保存草稿');
       close();
