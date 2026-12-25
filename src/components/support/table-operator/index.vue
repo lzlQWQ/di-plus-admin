@@ -30,6 +30,7 @@
   import { computed, getCurrentInstance, onMounted, ref, watch, reactive, type PropType } from 'vue';
   import TableColumnModal from './table-column-modal.vue';
   import { message } from 'ant-design-vue';
+  import { rememberDefaults } from '/@/components/business/design/company-order';
   import { mergeColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
@@ -162,7 +163,13 @@
     });
     emit(
       'update:modelValue',
-      newColumns.filter((e) => e.showFlag)
+      rememberDefaults(
+        newColumns.filter((e) => e.showFlag).map((e: { dataIndex?: string }) => ({
+          ...e,
+          personalOrder: Array.isArray(changeColumnArray) && changeColumnArray.some((entry: { columnKey?: string }) => entry.columnKey === e.dataIndex),
+        })),
+        originalColumn
+      )
     );
   } // ========= 定义 watch 监听 ===============
   watch(
