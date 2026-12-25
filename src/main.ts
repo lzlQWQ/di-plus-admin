@@ -99,7 +99,7 @@ async function initVue() {
   }); // 注册图标组件
 
   Object.keys(antIcons).forEach((key) => {
-    app.component(key, antIcons[key]);
+    app.component(key, antIcons[key as keyof typeof antIcons]);
   }); //全局
 
   app.config.globalProperties.$antIcons = antIcons;

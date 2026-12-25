@@ -41,7 +41,7 @@ const selectIconArray = ref([...outlinedIconArray]);
 const iconLoopArray = computed(() => {
     return _.slice(selectIconArray.value, 0, showMoreIndex.value);
   });
-watch(iconStyle, (newValue, oldValue) => {
+watch(iconStyle, () => {
     updateSelectIconArray();
   });
 let searchValue = ref('');
@@ -64,7 +64,7 @@ function updateSelectIconArray() {
     }
   } // ------------ 对外抛出选择图标事件 ------------
 const emit = defineEmits(['updateIcon']);
-function handleClick(icon) {
+function handleClick(icon: string) {
     visible.value = false;
     emit('updateIcon', icon);
   }

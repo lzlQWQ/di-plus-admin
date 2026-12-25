@@ -5,15 +5,15 @@
 let adminWaterMarkIntervalId: ReturnType<typeof setInterval> | null = null;
 let onWindowResize: (() => void) | undefined;
 /** * * 因为modal的z-index为1000，所以为了modal的黑色背景隐藏掉，z-index为 999 * * @param id * @param str * @returns */ function setWatermark(
-  id,
-  str
+  id: string,
+  str: string
 ) {
   const container = document.getElementById(id);
   if (!container) return;
   //删掉之前的水印
 
   if (document.getElementById(WATER_MARK_DOM_ID) !== null) {
-    document.getElementById(WATER_MARK_DOM_ID).remove();
+    document.getElementById(WATER_MARK_DOM_ID)?.remove();
   }
   str = str + ' ' + dayjs().format('YYYY-MM-DD HH:mm'); //创建一个画布
 
@@ -21,7 +21,8 @@ let onWindowResize: (() => void) | undefined;
 
   can.width = 400;
   can.height = 200;
-  const cans = can.getContext('2d'); //旋转角度
+  const cans = can.getContext('2d');
+  if (!cans) return; //旋转角度
 
   cans.rotate((-15 * Math.PI) / 150);
   cans.font = '16px Microsoft JhengHei'; //设置填充绘画的颜色、渐变或者模式
@@ -55,7 +56,7 @@ const watermark = {
     if (node) node.style.display = 'none';
   }, // 该方法只允许调用一次
 
-  set: function (id, str) {
+  set: function (id: string, str: string) {
     // 如果存在水印，则不允许再调用了
 
     if (document.getElementById(WATER_MARK_DOM_ID) !== null) {

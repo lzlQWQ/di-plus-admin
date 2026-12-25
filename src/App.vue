@@ -158,7 +158,9 @@
   let spinStore = useSpinStore();
 const spinning = computed(() => spinStore.loading); // 主题颜色
   const brandTheme = useBrandTheme(useAppConfigStore());
-function transformCellText({ text, column, record, index }) {
+function transformCellText({ text, column, index }: {
+    text: string; column: { textEllipsisFlag?: boolean; dataIndex?: string }; index: number;
+  }) {
     if (column && column.textEllipsisFlag === true) {
       return h(
         Popover,
@@ -169,7 +171,7 @@ function transformCellText({ text, column, record, index }) {
           content: () =>
             h('div', { style: { display: 'flex' } }, [
               h('div', text),
-              h(CopyIcon, { value: document.getElementById(`${column.dataIndex}${index}`).innerText }),
+              h(CopyIcon, { value: document.getElementById(`${column.dataIndex}${index}`)?.innerText ?? '' }),
             ]),
         }
       );

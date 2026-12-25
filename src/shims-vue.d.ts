@@ -1,5 +1,5 @@
 /* * 枚举、图标、工具类 * * @author lzl * @date 2026-08-19 */ import { EnumPlugin } from '/@/types/enum';
-import * as lodash from 'lodash';
+import lodash from 'lodash';
 declare module '*.vue' {
   import { Component } from 'vue';
   const component: Component;
@@ -9,7 +9,8 @@ declare module '@vue/runtime-core' {
   interface ComponentCustomProperties {
     // 常量插件
     $enumPlugin: EnumPlugin; // 常量图标
-    $antIcons: Object; // lodash工具类
-    $lodash: lodash;
+    $privilege: (permission: string) => boolean;
+    $antIcons: Readonly<Record<string, import('vue').Component | undefined>>; // lodash工具类
+    $lodash: typeof lodash;
   }
 }
