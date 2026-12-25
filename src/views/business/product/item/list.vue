@@ -96,6 +96,8 @@
             <a-button :disabled="!canChange(true)" @click="change(true)">停用</a-button>
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !list.targets.length" @click="change('delete')">删除</a-button>
+
+          <CompanyTools @changed="load" ref="companyTools" module="productItem" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -113,7 +115,7 @@
         <RecordTable
           :query="query"
           @query-change="search"
-          :columns="columns"
+          :columns="companyTools?.arranged ?? columns"
           :data-source="rows"
           row-key="id"
           v-bind="list.table"
@@ -209,6 +211,10 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { UpOutlined, DownOutlined } from '@ant-design/icons-vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';

@@ -118,6 +118,7 @@
           type="primary"
           :loading="busy"
           :disabled="locked || stale || (!!original && !dirty)"
+          data-design-button="保存"
           @click="save"
           >保存</a-button
         >

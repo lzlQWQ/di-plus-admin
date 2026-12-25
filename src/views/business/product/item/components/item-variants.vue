@@ -9,17 +9,17 @@
       <template v-if="edit('colors')">
         <div v-if="user.hasPermission('product:color:query')" class="color-picker">
           <CommonSelect v-model:value="colorIds" type="productColor" multiple width="100%" placeholder="已审核的启用颜色" />
-          <a-button :loading="pending" :disabled="!colorIds.length" @click="addColors">带入颜色</a-button>
+          <a-button data-design-button="带入颜色" :loading="pending" :disabled="!colorIds.length" @click="addColors">带入颜色</a-button>
         </div>
-        <a-button type="primary" @click="draft.colors.push({ code: '', name: '', sortOrder: draft.colors.length + 1 })">添加款色</a-button>
-        <a-button danger :disabled="!colorList.targets.length || colorList.targets.some((row) => linked(row.id, 'color'))" @click="removeColor"
+        <a-button data-design-button="添加款色" type="primary" @click="draft.colors.push({ code: '', name: '', sortOrder: draft.colors.length + 1 })">添加款色</a-button>
+        <a-button data-design-button="款色·移除所选" danger :disabled="!colorList.targets.length || colorList.targets.some((row) => linked(row.id, 'color'))" @click="removeColor"
           >移除所选</a-button
         >
       </template>
-      <a-button v-if="draft.colors.length" :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">
+      <a-button data-design-button="译名与配色" v-if="draft.colors.length" :disabled="!colorList.single" @click="expanded = expanded === colorList.single ? undefined : colorList.single">
         {{ expanded && expanded === colorList.single ? '收起' : '译名与配色' }}
       </a-button>
-      <a-button v-if="draft.colors.length" :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
+      <a-button data-design-button="查看款色" v-if="draft.colors.length" :disabled="!colorList.current" @click="colorList.open()">查看款色</a-button>
       <a-button v-if="colorTable?.hasQuery" @click="colorTable.reset()">重置筛选</a-button>
     </div>
     <p v-if="!readonly && !edit('colors')" class="denied">【无修改权限】</p>
@@ -96,7 +96,7 @@
     </template>
     <div v-if="edit('sizes') || draft.sizes.length" class="variant-tools" :class="{ compact }">
       <template v-if="edit('sizes')">
-        <a-button
+        <a-button data-design-button="带入组内尺码"
           v-if="user.hasPermission('product:sizeGroup:query') && view('sizeGroupId')"
           :disabled="!draft.sizeGroupId"
           :loading="pending"
@@ -104,12 +104,12 @@
           @click="addSizes"
           >带入组内尺码</a-button
         >
-        <a-button type="primary" @click="draft.sizes.push({ code: '', name: '', sortOrder: draft.sizes.length + 1 })">添加款码</a-button>
-        <a-button danger :disabled="!sizeList.targets.length || sizeList.targets.some((row) => linked(row.id, 'size'))" @click="removeSize"
+        <a-button data-design-button="添加款码" type="primary" @click="draft.sizes.push({ code: '', name: '', sortOrder: draft.sizes.length + 1 })">添加款码</a-button>
+        <a-button data-design-button="款码·移除所选" danger :disabled="!sizeList.targets.length || sizeList.targets.some((row) => linked(row.id, 'size'))" @click="removeSize"
           >移除所选</a-button
         >
       </template>
-      <a-button v-if="draft.sizes.length" :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
+      <a-button data-design-button="查看款码" v-if="draft.sizes.length" :disabled="!sizeList.current" @click="sizeList.open()">查看款码</a-button>
       <a-button v-if="sizeTable?.hasQuery" @click="sizeTable.reset()">重置筛选</a-button>
     </div>
     <p v-if="!readonly && !edit('sizes')" class="denied">【无修改权限】</p>

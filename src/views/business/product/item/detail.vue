@@ -57,24 +57,24 @@
               :disabled="blocked || busy"
               @change="act('itemStatus')"
             />
-            <a-button v-if="generateAllowed()" type="primary" :disabled="busy || blocked" @click="showGeneration">生成规格</a-button>
+            <a-button data-design-button="生成规格" v-if="generateAllowed()" type="primary" :disabled="busy || blocked" @click="showGeneration">生成规格</a-button>
             <a-popconfirm v-if="canPrice()" title="按款号及款码的当前价格更新所有未审核规格？" @confirm="act('price')">
-              <a-button :disabled="blocked || busy || !item.skus?.length">更新未审核价格</a-button>
+              <a-button data-design-button="更新未审核价格" :disabled="blocked || busy || !item.skus?.length">更新未审核价格</a-button>
             </a-popconfirm>
-            <a-button :disabled="!list.current || busy" @click="list.open()">规格详情</a-button>
+            <a-button data-design-button="规格详情" :disabled="!list.current || busy" @click="list.open()">规格详情</a-button>
             <template v-if="statusAllowed('productSku') && view('disabledFlag', 'productSku')">
-              <a-button :disabled="blocked || !eligible('disabledFlag', false).length" @click="batch('disabledFlag', false)">启用</a-button>
-              <a-button :disabled="blocked || !eligible('disabledFlag', true).length" @click="batch('disabledFlag', true)">停用</a-button>
+              <a-button data-design-button="货品规格·启用" :disabled="blocked || !eligible('disabledFlag', false).length" @click="batch('disabledFlag', false)">启用</a-button>
+              <a-button data-design-button="货品规格·停用" :disabled="blocked || !eligible('disabledFlag', true).length" @click="batch('disabledFlag', true)">停用</a-button>
             </template>
             <template v-if="canApprove() && view('priceApprovedFlag', 'productSku')">
-              <a-button :disabled="blocked || !eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)"
+              <a-button data-design-button="审核价格" :disabled="blocked || !eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)"
                 >审核价格</a-button
               >
-              <a-button :disabled="blocked || !eligible('priceApprovedFlag', false).length" @click="batch('priceApprovedFlag', false)"
+              <a-button data-design-button="撤审价格" :disabled="blocked || !eligible('priceApprovedFlag', false).length" @click="batch('priceApprovedFlag', false)"
                 >撤审价格</a-button
               >
             </template>
-            <a-button
+            <a-button data-design-button="套装对照"
               v-if="item.setFlag && view('mappings') && view('parts')"
               :disabled="blocked || !list.single"
               @click="list.single && openMapping(list.single)"
@@ -147,8 +147,8 @@
     <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
     <a-alert type="info" show-icon message="只补齐启用款色、款码与可用品牌的新组合。新增规格默认停用，已有条码、价格和启停状态均保留。" />
     <p>未指定的条码由系统分配。如需使用外部条码，请选择相应组合并填写。</p>
-    <a-button v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
-    <a-button danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
+    <a-button data-design-button="指定外部条码" v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
+    <a-button data-design-button="货品规格·移除所选" danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
     <a-row v-for="(row, i) in manual" :key="i" data-change-field="manual" class="barcode-line" :gutter="[10, 8]">
       <a-col :xs="12" :md="5"
         ><a-select v-model:value="row.itemColorId" placeholder="款色"

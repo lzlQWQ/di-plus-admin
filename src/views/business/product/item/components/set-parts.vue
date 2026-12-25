@@ -2,9 +2,9 @@
   <a-card data-change-field="parts" title="套装组成" size="small" :bordered="false">
     <template #extra>
       <a-space v-if="editable" wrap>
-        <a-button v-if="canCreateChild" @click="add()">新建内建子款</a-button>
-        <a-button type="primary" @click="choose">引用独立款</a-button>
-        <a-button danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
+        <a-button data-design-button="新建内建子款" v-if="canCreateChild" @click="add()">新建内建子款</a-button>
+        <a-button data-design-button="引用独立款" type="primary" @click="choose">引用独立款</a-button>
+        <a-button data-design-button="套装组成·移除所选" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
       </a-space>
     </template>
     <p v-if="!readonly && !editable" class="denied">【无修改权限】</p>

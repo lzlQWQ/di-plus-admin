@@ -1,7 +1,7 @@
 <template>
   <a-space direction="vertical" style="width: 100%" size="middle">
     <a-card v-if="view('measurements')" size="small" title="尺寸表（厘米）" data-change-field="measurements">
-      <template #extra><a-button v-if="edit('measurements')" size="small" @click="model.measurements.push({})">新增尺寸</a-button></template>
+      <template #extra><a-button data-design-button="新增尺寸" v-if="edit('measurements')" size="small" @click="model.measurements.push({})">新增尺寸</a-button></template>
       <div class="tech-row" v-for="(row, i) in model.measurements" :key="i">
         <ArchiveText kind="part" :context="row" v-model:value="row.position" placeholder="测量部位" :disabled="!edit('measurements')" :maxlength="100" />
         <a-select
@@ -21,12 +21,12 @@
           :disabled="!edit('measurements')"
         />
         <a-input v-model:value="row.remark" placeholder="量法说明" :disabled="!edit('measurements')" :maxlength="500" />
-        <a-button v-if="edit('measurements')" danger type="link" @click="model.measurements.splice(i, 1)">移除</a-button>
+        <a-button data-design-button="尺寸表（厘米）·移除" v-if="edit('measurements')" danger type="link" @click="model.measurements.splice(i, 1)">移除</a-button>
       </div>
       <a-empty v-if="!model.measurements.length" description="暂无尺寸" />
     </a-card>
     <a-card v-if="view('crafts')" size="small" title="工艺说明" data-change-field="crafts">
-      <template #extra><a-button v-if="edit('crafts')" size="small" @click="model.crafts.push({})">新增说明</a-button></template>
+      <template #extra><a-button data-design-button="新增说明" v-if="edit('crafts')" size="small" @click="model.crafts.push({})">新增说明</a-button></template>
       <div class="tech-row" v-for="(row, i) in model.crafts" :key="i">
         <ArchiveText kind="part" :context="row" v-model:value="row.position" :maxlength="100" placeholder="部位" :disabled="!edit('crafts')" />
         <a-textarea
@@ -37,18 +37,18 @@
           :disabled="!edit('crafts')"
           auto-size
         />
-        <a-button v-if="edit('crafts')" danger type="link" @click="model.crafts.splice(i, 1)">移除</a-button>
+        <a-button data-design-button="工艺说明·移除" v-if="edit('crafts')" danger type="link" @click="model.crafts.splice(i, 1)">移除</a-button>
       </div>
       <span v-if="!model.crafts.length">暂无工艺说明</span>
     </a-card>
     <a-card v-if="view('operations')" size="small" title="二次工艺" data-change-field="operations">
-      <template #extra><a-button v-if="edit('operations')" size="small" @click="model.operations.push({})">新增工序</a-button></template>
+      <template #extra><a-button data-design-button="新增工序" v-if="edit('operations')" size="small" @click="model.operations.push({})">新增工序</a-button></template>
       <div class="tech-row" v-for="(row, i) in model.operations" :key="i">
         <ArchiveText kind="operation" :context="row" v-model:value="row.name" placeholder="工序名称" :maxlength="100" :disabled="!edit('operations')" />
         <ArchiveText kind="part" :context="row" v-model:value="row.position" placeholder="加工部位" :maxlength="100" :disabled="!edit('operations')" />
         <a-input-number :formatter="decimalInput" v-model:value="row.quantity" placeholder="数量" :precision="4" :min="0" string-mode :disabled="!edit('operations')" />
         <a-input v-model:value="row.remark" placeholder="工艺要求" :maxlength="500" :disabled="!edit('operations')" />
-        <a-button v-if="edit('operations')" danger type="link" @click="model.operations.splice(i, 1)">移除</a-button>
+        <a-button data-design-button="二次工艺·移除" v-if="edit('operations')" danger type="link" @click="model.operations.splice(i, 1)">移除</a-button>
       </div>
       <span v-if="!model.operations.length">暂无二次工艺</span>
     </a-card>
