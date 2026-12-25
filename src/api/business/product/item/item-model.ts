@@ -4,6 +4,7 @@ import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 
 export interface ItemQuery extends PageParamModel {
+  extensionFilter?: string;
   keyword?: string;
   barcode?: string;
   categoryId?: Id;
@@ -210,6 +211,7 @@ export interface StyleMaterial {
   };
 }
 export interface Item extends ItemFields, Identity {
+  extensions?: Record<string,string[]>;
   createBy?: Id;
   updateBy?: Id;
   createByName?: string;

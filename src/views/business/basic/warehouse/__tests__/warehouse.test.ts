@@ -11,6 +11,8 @@ import LocationForm from '../../location/form.vue';
 import RecordHeader from '/@/components/framework/record-list/record-header.vue';
 
 const state = vi.hoisted(() => ({
+  pageFields: vi.fn(),
+  saveFields: vi.fn(),
   denied: new Set<string>(),
   current: true,
   validate: vi.fn(),
@@ -20,6 +22,7 @@ const state = vi.hoisted(() => ({
   accessory: vi.fn(),
   manual: { queryListByRelation: vi.fn(), queryUserDetail: vi.fn() },
 }));
+vi.mock('/@/lib/axios', () => ({ getRequest: state.pageFields, putRequest: state.saveFields }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ meta: { id: '592' } }) }));
 vi.mock('/@/api/business/basic/warehouse/warehouse-api', () => ({ warehouseApi: state.warehouse }));
 vi.mock('/@/api/business/basic/location/location-api', () => ({ locationApi: state.location }));
@@ -42,6 +45,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('ant-design-vue', () => ({
+  Input: 'extra-text',
   message: { success: vi.fn(), warning: state.warn, info: vi.fn() },
   theme: { useToken: () => ({ token: { value: {} } }) },
   Modal: {},
@@ -129,6 +133,7 @@ const page = (id: string) => ({ data: { list: [{ id, version: 6, name: '库位' 
 const cleanups: (() => void)[] = [];
 beforeEach(() => {
   state.current = true;
+  state.pageFields.mockResolvedValue({ data: { fields: [], appearance: { formHidden: [] } } });
   state.denied.clear();
   warehouse.queryTree.mockResolvedValue({ data: stores });
   warehouse.queryDetail.mockResolvedValue({ data: stores[1] });
@@ -270,6 +275,61 @@ describe('仓库与直属库位', () => {
     const { root } = await mount(WarehouseList);
     expect(content(root)).not.toContain('操作手册');
     expect(manual.queryListByRelation).not.toHaveBeenCalled();
+  });
+});
+describe('库位详情动态字段', () => {
+  function layout(version = 6, editable = true) {
+    const fields = [{ field: { code: 'site', kind: 'TEXT', name: '库区', active: true }, create: true, edit: true, options: [] }];
+    const rows = [{ id: '20', version, editable, extensions: { site: ['北区'] } }];
+    state.pageFields.mockImplementation(async (url: string) => ({ data: url.endsWith('/extensions') ? { revision: 3, fields } : { rows } }));
+  }
+  it('仅更改动态字段走版本校验接口，混合编辑和新增随原业务一起保存', async () => {
+    layout();
+    const { root, instance, panel } = await mount(LocationForm);
+    const site = () => elements(root, 'extra-text')[0].props;
+    await instance.value.showModal('20', '2');
+    await settle();
+    expect(site().value).toBe('北区');
+    site()['onUpdate:value']('南区');
+    await settle();
+    expect(panel().dirty).toBe(true);
+    await click(root, '保存');
+    expect(state.saveFields).toHaveBeenCalledWith('/admin/pageFields/basicLocation/values', {
+      id: '20',
+      version: 6,
+      revision: 3,
+      values: { site: ['南区'] },
+    });
+    expect(location.update).not.toHaveBeenCalled();
+
+    await instance.value.showModal('20', '2');
+    await settle();
+    panel().draft.name = '南库';
+    site()['onUpdate:value']('南区');
+    await click(root, '保存');
+    expect(location.update).toHaveBeenCalledWith({ id: '20', version: 6, name: '南库', extensions: { site: ['南区'] } });
+
+    await instance.value.showModal(undefined, '2');
+    await settle();
+    expect(site().value).toBeUndefined();
+    panel().draft.name = '新库';
+    site()['onUpdate:value']('东区');
+    location.create.mockResolvedValueOnce({ data: '22' });
+    await click(root, '保存');
+    expect(location.create).toHaveBeenCalledWith(expect.objectContaining({ name: '新库', extensions: { site: ['东区'] } }));
+    expect(state.saveFields).toHaveBeenCalledOnce();
+  });
+  it('无动态写权限禁止编辑，主表和扩展信息版本不一致时阻止保存', async () => {
+    layout(6, false);
+    const { root, instance } = await mount(LocationForm);
+    await instance.value.showModal('20', '2');
+    await settle();
+    expect(elements(root, 'extra-text')[0].props.disabled).toBe(true);
+    layout(7);
+    await instance.value.showModal('20', '2');
+    await settle();
+    expect(elements(root, 'extra-text')).toHaveLength(0);
+    expect(elements(root, 'button').find((item) => content(item) === '保存')?.props.disabled).toBe(true);
   });
 });
 describe('表单写入', () => {

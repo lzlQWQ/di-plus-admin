@@ -7,18 +7,18 @@
             <a-form-item label="执行标准来源">
               <a-space-compact v-if="canApplyStandard" block>
                 <CommonSelect type="productStandard" v-model:value="standardId" :disabled="applyingStandard" placeholder="选择已启用的标准" />
-                <a-button :disabled="!standardId" :loading="applyingStandard" @click="applyStandard">带入</a-button>
+                <a-button data-design-button="带入" :disabled="!standardId" :loading="applyingStandard" @click="applyStandard">带入</a-button>
               </a-space-compact>
-              <a-button v-if="canCopyCategory" type="link" size="small" :loading="copying" @click="copyReference('executionStandard')">
+              <a-button data-design-button="带入当前分类标准" v-if="canCopyCategory" type="link" size="small" :loading="copying" @click="copyReference('executionStandard')">
                 带入当前分类标准
               </a-button>
             </a-form-item>
           </a-col>
-          <a-col :xs="24" :sm="group.main ? 24 : 12" :lg="group.main ? 24 : wide.has(key) ? 12 : 8" :xxl="group.main ? 24 : wide.has(key) ? 12 : 6">
+          <a-col v-if="user.canViewField('productItem',key) && design.shown(key)" :xs="24" :sm="group.main ? 24 : 12" :lg="group.main ? 24 : wide.has(key) ? 12 : 8" :xxl="group.main ? 24 : wide.has(key) ? 12 : 6">
             <a-form-item
-              :data-change-field="key"
+              :data-design-field="key" :data-change-field="key"
               :label="fieldNames[key]"
-              :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode)"
+              :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode) || (edit(key) && isRequired(design.schema.value?.appearance, key))"
             >
               <template v-if="key === 'categoryId'">
                 <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
@@ -27,7 +27,7 @@
               <template v-else-if="key === 'styleId'">
                 <a-space-compact v-if="user.hasPermission('product:style:query')" block>
                   <CommonSelect v-model:value="draft.styleId" type="productStyle" :disabled="locked(key)" />
-                  <a-button
+                  <a-button data-design-button="带入工时"
                     v-if="!readonly && !locked('productionMinutes') && user.canViewField('productStyle', 'workMinutes')"
                     :disabled="!draft.styleId"
                     :loading="copying"
@@ -129,6 +129,7 @@
               <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
             </a-form-item>
           </a-col>
+          <FieldSlot :after="key" :full="group.main" :disabled="readonly" />
         </template>
       </a-row>
     </a-card>
@@ -163,6 +164,10 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import FieldSlot from '/@/components/business/design/field-slot.vue';
+  import { useDesign } from '/@/components/business/design/page-design';
+  import { isRequired } from '/@/components/business/design/required-fields';
+  const design=useDesign();
   import ArchiveColumns from '/@/components/business/archive-columns.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
@@ -211,7 +216,7 @@
   const visibleGroups = computed(() =>
     itemGroups
       .filter((group) => group.section === props.section)
-      .map((g) => ({ ...g, main: g.section === 'base', fields: g.fields.filter((key) => user.canViewField('productItem', key)) }))
+      .map((g) => ({ ...g, main: g.section === 'base', fields: g.fields.filter((key) => user.canViewField('productItem', key) || design.fields.value.some(item=>item.field.anchor===key)) }))
       .filter((g) => g.main || g.fields.length)
   );
   const wide = new Set<Field>([

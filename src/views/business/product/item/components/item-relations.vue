@@ -2,13 +2,13 @@
   <a-card v-if="view('brands')" data-change-field="brands" title="品牌" size="small" :bordered="false">
     <template #extra>
       <a-space wrap>
-        <a-button
+        <a-button data-design-button="添加品牌"
           v-if="edit('brands') && user.hasPermission('product:brand:query')"
           type="primary"
           @click="draft.brands.push({ primaryFlag: !draft.brands.length })"
           >添加品牌</a-button
         >
-        <a-button v-if="edit('brands')" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
+        <a-button data-design-button="品牌·移除所选" v-if="edit('brands')" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
       </a-space>
     </template>
     <p v-if="!readonly && !edit('brands')" class="denied">【无修改权限】</p>
@@ -32,13 +32,13 @@
   <a-card v-if="canViewCustomers" data-change-field="customers" title="客户" size="small" :bordered="false">
     <template #extra>
       <a-space wrap>
-        <a-button
+        <a-button data-design-button="添加客户"
           v-if="canEditCustomers && editCustomerField('customerId')"
           type="primary"
           @click="addCustomer"
           >添加客户</a-button
         >
-        <a-button v-if="canEditCustomers" danger :disabled="!checkedCustomers.some(Boolean)" @click="removeCustomers">移除所选</a-button>
+        <a-button data-design-button="客户·移除所选" v-if="canEditCustomers" danger :disabled="!checkedCustomers.some(Boolean)" @click="removeCustomers">移除所选</a-button>
       </a-space>
     </template>
     <p v-if="!readonly && !canEditCustomers" class="denied">【无修改权限】</p>

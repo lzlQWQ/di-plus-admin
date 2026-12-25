@@ -1,0 +1,76 @@
+import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import type { Appearance } from './page-design';
+
+export type DetailTarget = { label: string; button?: string; action?: string; field?: string };
+const actions: Record<string, string> = {
+  独立通知: 'manual',
+  生成规格: 'generateSkus',
+  启用: 'updateSkuStatus',
+  停用: 'updateSkuStatus',
+  更新未审核价格: 'updatePrices',
+  审核价格: 'updatePriceApproval',
+  撤审价格: 'updatePriceApproval',
+  套装对照: 'updateMappings',
+};
+
+// 仅匹配显式标记的业务按钮，避免把客户数据、行内容或弹窗按钮写进全公司布局。
+export function useDetailPick(designing: Ref<boolean>, appearance: () => Appearance | undefined, pick: (item: DetailTarget) => void) {
+  const tools = ref<HTMLElement>();
+  let panel: HTMLElement | null | undefined;
+  let observer: MutationObserver | undefined;
+  const selector = '[data-design-button]';
+  function repaint() {
+    if (!panel) return;
+    panel.classList.toggle('picking-detail', designing.value);
+    const hidden = appearance()?.buttons ?? [];
+    panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+      const key = '详情·' + el.dataset.designButton;
+      const hide = hidden.includes(key);
+      el.classList.toggle('design-concealed', hide && !designing.value);
+      el.classList.toggle('design-muted', hide && designing.value);
+    });
+  }
+  function capture(event: MouseEvent) {
+    if (!designing.value || !panel || !(event.target instanceof Element)) return;
+    const el = event.target;
+    if (el.closest('.insert-field,.ant-tabs-nav')) return;
+    let button = el.closest<HTMLElement>(selector);
+    if (!button && event.detail !== 0) {
+      button =
+        Array.from(panel.querySelectorAll<HTMLElement>(selector + ':disabled')).find((b) => {
+          const r = b.getBoundingClientRect();
+          return (
+            r.width > 0 && r.height > 0 && event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom
+          );
+        }) ?? null;
+    }
+    if (!button && !el.closest('.record-panel-body')) return;
+    const field = el.closest<HTMLElement>('[data-design-field]')?.dataset.designField;
+    if (!button && !field && !el.closest('button,.ant-upload')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type !== 'click') return;
+    const label = button?.dataset.designButton;
+    if (label) {
+      const name = label.split('·').at(-1)!;
+      pick({ label, button: '详情·' + label, action: actions[name] });
+    } else if (field) pick({ label: field, field });
+  }
+  onMounted(() => {
+    panel = tools.value?.closest<HTMLElement>('.record-panel');
+    if (!panel) return;
+    panel.addEventListener('click', capture, true);
+    panel.addEventListener('mousedown', capture, true);
+    observer = new MutationObserver(repaint);
+    observer.observe(panel, { childList: true, subtree: true });
+    repaint();
+  });
+  watch([designing, appearance], repaint, { deep: true });
+  onBeforeUnmount(() => {
+    observer?.disconnect();
+    panel?.removeEventListener('click', capture, true);
+    panel?.removeEventListener('mousedown', capture, true);
+    panel?.classList.remove('picking-detail');
+  });
+  return tools;
+}

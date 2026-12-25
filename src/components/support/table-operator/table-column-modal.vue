@@ -190,7 +190,8 @@
   ]; // --------------------- 表格移动【拖拽移动、上移、下移】 --------------------------------
   //初始化拖拽
   function initDrag() {
-    let tbody = document.querySelector('#tableColumnModalTable tbody');
+    const tbody = document.querySelector<HTMLElement>('#tableColumnModalTable tbody');
+    if (!tbody) return;
     Sortable.create(tbody, {
       animation: 300,
       dragClass: 'ghost-class', //设置拖拽样式类名
@@ -201,7 +202,7 @@
         return !headerQuery.headerSort && !headerQuery.headerFilters?.length;
       },
       onEnd({ newIndex, oldIndex }) {
-        if (newIndex === oldIndex) {
+        if (newIndex == null || oldIndex == null || newIndex === oldIndex) {
           return;
         }
         moveTableData(oldIndex, newIndex);

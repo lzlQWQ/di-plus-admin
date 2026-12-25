@@ -97,7 +97,8 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          </a-row>
+          <a-form-item class="query-form-item"><QuickFilter module="partnerFactory" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
         </a-form>
 
         <a-card size="small" :bordered="false">
@@ -157,7 +158,9 @@
                 <template #icon><BookOutlined /></template>
                 操作手册
               </a-button>
-            </div>
+
+          <CompanyTools ref="companyTools" module="partnerFactory" :columns="columns" :rows="rows" />
+        </div>
 
             <div class="table-setting-block">
               <TableOperator
@@ -178,7 +181,7 @@
           <a-alert v-if="failed" type="error" show-icon message="加工厂列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="columns"
+            :columns="companyTools?.arranged ?? columns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -345,6 +348,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { displayDecimal } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute } from 'vue-router';
@@ -656,6 +667,7 @@
 
   function buildQueryParams(): PartnerFactoryQueryDTO {
     return {
+      ...dynamicParams(),
       pageNum: query.pageNum,
       pageSize: query.pageSize,
       keyword: query.keyword?.trim() || undefined,
@@ -721,6 +733,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
     query.keyword = '';
     query.handoverPoint = null;

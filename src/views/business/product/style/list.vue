@@ -18,7 +18,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="productStyle" :value="query.extensionFilter" @apply="value => { query.extensionFilter = value; search(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -36,6 +37,8 @@
           >
             删除
           </a-button>
+
+          <CompanyTools ref="companyTools" module="productStyle" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -52,7 +55,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -84,6 +87,11 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { onMounted } from 'vue';
   import { useCatalogTable } from '/@/components/business/product/catalog';

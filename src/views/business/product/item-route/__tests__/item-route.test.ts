@@ -100,6 +100,7 @@ vi.mock('../../../../../store/modules/system/user', () => ({
   }),
 }));
 
+vi.mock('/@/lib/axios', async () => (await import('/@/test-utils/empty-page-fields')).emptyPageFields());
 vi.mock('ant-design-vue', () => ({
   message: messageMock,
   Modal: { confirm: vi.fn() },
@@ -222,6 +223,16 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
           )
         );
     },
+  }),
+}));
+
+// 正常挂载由款号列表向详情提供页面设计上下文。此处只提供无动态字段的空布局。
+vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: { render: () => null } }));
+vi.mock('/@/components/business/design/page-design', async (importOriginal) => ({
+  ...await importOriginal<typeof import('/@/components/business/design/page-design')>(),
+  useDesign: () => ({
+    fields: ref([]), writable: ref(false), patch: ref({}), reset: vi.fn(),
+    schema: ref(), initial: ref({}), values: ref({}), creating: ref(false),
   }),
 }));
 

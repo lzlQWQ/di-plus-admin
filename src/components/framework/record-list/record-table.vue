@@ -7,7 +7,7 @@
   import { observeTableSpace, selectionColumnWidth } from './table-space';
   import './record-table.less';
 
-  type Column = { headerQuery?: boolean | 'resize'; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
+  type Column = { companySelect?: () => void; companySelected?: boolean; companyDisplay?: (row: object) => string; headerQuery?: boolean | 'resize'; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
   const fieldOf = (column: Column) => column.headerQuery === false ? '' : column.dataIndex || column.key || '';
   export default defineComponent({
     name: 'RecordTable',
@@ -23,6 +23,7 @@
     emits: ['queryChange', 'rowsChange', 'localTotal'],
     setup(props, { emit, slots, attrs, expose }) {
       const table = resolveComponent('a-table');
+      const columnButton = resolveComponent('a-button');
       const { token } = theme.useToken();
       const local = reactive<HeaderQuery>({});
       const query = computed<HeaderQuery>(() => props.query || local);
@@ -78,6 +79,11 @@
         },
       });
       function headerCell(data: { column: Column; title?: unknown }) {
+        if (data.column.companySelect) return h(columnButton, {
+          type: 'dashed', block: true, class: 'company-column',
+          'aria-pressed': !!data.column.companySelected,
+          onClick: (event: MouseEvent) => { event.stopPropagation(); data.column.companySelect?.(); }
+        }, { default: () => String(data.column.title) });
         const field = fieldOf(data.column);
         const original = slots.headerCell?.(data) ?? data.title ?? data.column.title;
         if (!field || typeof field !== 'string' || data.column.children) return original;
@@ -146,8 +152,22 @@
               x: columns.value.reduce((n, c) => n + (Number(c.width) || 160), attrs.rowSelection || attrs['row-selection'] ? selectionColumnWidth : 0),
             },
           },
-          { ...slots, headerCell }
+          {
+            ...slots, headerCell,
+            ...(columns.value.some(c => c.companyDisplay) ? {
+              bodyCell: (data: {column:Column;record:object;text:unknown}) => data.column.companyDisplay
+                ? [data.column.companyDisplay(data.record)] : slots.bodyCell?.(data) ?? [],
+            } : {}),
+          }
         );
     },
   });
-</script>
+</script><style scoped>
+  .company-column { text-align: left; padding-inline: 4px; font-weight: inherit; }
+  .ant-btn.company-column[aria-pressed='true'] {
+    background: var(--di-selected);
+    border: 1px solid var(--di-link);
+    color: var(--di-link);
+    box-shadow: inset 0 -2px var(--di-link);
+  }
+</style>

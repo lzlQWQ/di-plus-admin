@@ -139,8 +139,11 @@
             />
           </a-form-item>
         </div>
-        <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </a-form>
+      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <template v-if="open && !loading">
+        <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
+      </template>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -151,6 +154,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveText from '/@/components/business/archive-text.vue';
   import { decimalControlValue, decimalInput } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';

@@ -23,7 +23,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="basicCompany" :value="query.extensionFilter" @apply="value => { query.extensionFilter = value; search(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -61,6 +62,8 @@
           >
             删除
           </a-button>
+
+          <CompanyTools ref="companyTools" module="basicCompany" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -77,7 +80,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -117,6 +120,11 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { basicCompanyApi } from '/@/api/business/basic/company/company-api';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import { useRouter } from 'vue-router';

@@ -90,6 +90,7 @@ export interface MaterialOverageControlVO {
 
 /** 批量保存（仅增改）单行提交载荷 */
 export interface MaterialOverageControlRowDTO {
+  extensions?: Record<string, string[]>;
   id?: Id;
   version?: number;
   billType?: number | null;
@@ -506,6 +507,7 @@ export function validateOverageDraftRows(
  * - 按行仅提交变更且具备修改权的字段，保留显式清空与有效 '0'
  */
 export function buildOverageBatchSavePayload(params: {
+  extensionsOf?: (row: MaterialOverageDraftRow) => Record<string, string[]> | undefined;
   billType: number;
   mateType: number;
   providerId: Id;
@@ -522,7 +524,12 @@ export function buildOverageBatchSavePayload(params: {
     const isNew = !row.id;
     const orig = row.id ? originalMap.get(row.id) : undefined;
     const dto: MaterialOverageControlRowDTO = isNew ? {} : { id: row.id, version: row.version };
-    let modified = isNew;
+    const extensions = params.extensionsOf?.(row);
+    if (extensions) {
+      dto.extensions = extensions;
+      changedFieldSet.add('动态字段');
+    }
+    let modified = isNew || !!extensions;
 
     const assign = <K extends keyof MaterialOverageControlRowDTO>(
       field: K,

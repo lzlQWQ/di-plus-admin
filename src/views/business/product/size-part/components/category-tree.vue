@@ -22,6 +22,7 @@
           <template #icon><ReloadOutlined /></template>
           刷新
         </a-button>
+        <QuickFilter module="productSizePartCategory" :value="extensionFilter" @apply="doFilter" />
         <a-button v-if="selectedId" :disabled="disabled || busy" @click="handleSelectAll">全部</a-button>
       </div>
     </div>
@@ -32,7 +33,7 @@
       <a-button
         v-if="canSort"
         :disabled="disabled || busy || !canMoveOrder('UP')"
-        :title="keyword ? '过滤态不支持上移/下移' : ''"
+        :title="keyword || extensionFilter ? '过滤态不支持上移/下移' : ''"
         @click="handleMoveOrder('UP')"
       >
         上移
@@ -40,7 +41,7 @@
       <a-button
         v-if="canSort"
         :disabled="disabled || busy || !canMoveOrder('DOWN')"
-        :title="keyword ? '过滤态不支持上移/下移' : ''"
+        :title="keyword || extensionFilter ? '过滤态不支持上移/下移' : ''"
         @click="handleMoveOrder('DOWN')"
       >
         下移
@@ -54,7 +55,7 @@
       <a-spin v-else :spinning="loading">
         <a-tree
           v-if="filteredTreeData.length"
-          :key="keyword"
+          :key="keyword + (extensionFilter || '')"
           block-node
           default-expand-all
           :disabled="disabled || busy"
@@ -99,6 +100,8 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { filterTree } from '/@/components/business/design/tree-filter';
   import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue';
@@ -148,6 +151,13 @@
   const hasNodeActions = computed(() => canCreate.value || canUpdate.value || canSort.value || canMove.value || canDelete.value);
 
   const keyword = ref('');
+  const extensionFilter = ref<string>();
+  const visibleNodes = shallowRef<ProductSizePartCategoryVO[]>([]);
+  function doFilter(value?: string) {
+    if (extensionFilter.value === value) return;
+    extensionFilter.value = value;
+    void loadTree();
+  }
   const loading = ref(false);
   const failed = ref(false);
   const busy = ref(false);
@@ -216,7 +226,7 @@
     return result;
   }
 
-  const filteredTreeData = computed(() => filterAntTree(toAntTree(treeNodes.value), keyword.value));
+  const filteredTreeData = computed(() => filterAntTree(toAntTree(visibleNodes.value), keyword.value));
 
   const moveTargetTreeOptions = computed<AntTreeNode[]>(() => {
     const excludeSet = new Set<Id>();
@@ -225,7 +235,7 @@
   });
 
   function canMoveOrder(direction: ProductArchiveOrderDirection): boolean {
-    if (keyword.value.trim() || !selectedMeta.value) return false;
+    if (keyword.value.trim() || extensionFilter.value || !selectedMeta.value) return false;
     const { siblings, index } = selectedMeta.value;
     return direction === 'UP' ? index > 0 : index < siblings.length - 1;
   }
@@ -239,9 +249,14 @@
     try {
       const res = await productSizePartCategoryApi.queryTree();
       if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
-      treeNodes.value = Array.isArray(res.data) ? res.data : [];
+      const nodes = Array.isArray(res.data) ? res.data : [];
+      const visible = extensionFilter.value ? await filterTree('productSizePartCategory', nodes, extensionFilter.value) : nodes;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      // 仅裁剪左侧展示树，移动及上级选择仍使用完整授权树，避免漏判循环关系。
+      treeNodes.value = nodes;
+      visibleNodes.value = visible;
       emit('treeChange', treeNodes.value);
-      if (props.selectedId && !findNodeAndSiblings(treeNodes.value, props.selectedId)) {
+      if (props.selectedId && !findNodeAndSiblings(visible, props.selectedId)) {
         emit('select', undefined);
       }
     } catch (error) {

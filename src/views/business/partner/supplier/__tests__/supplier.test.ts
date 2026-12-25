@@ -206,6 +206,7 @@ vi.mock('/@/lib/error-reporter', () => ({
   errorReporter: { captureError: vi.fn() },
 }));
 
+vi.mock('/@/lib/axios', async () => (await import('/@/test-utils/empty-page-fields')).emptyPageFields());
 vi.mock('ant-design-vue', () => ({
   message: {
     warning: messageWarningMock,

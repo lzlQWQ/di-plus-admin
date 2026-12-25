@@ -51,7 +51,10 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          </a-row>
+          <a-form-item class="query-form-item">
+            <QuickFilter module="productSizePart" :value="extensionFilter" @apply="applyExtensionFilter" />
+          </a-form-item>
+        </a-row>
         </a-form>
 
         <!-- 视图 B：选中具体分类 -> 动态尺码矩阵 -->
@@ -59,7 +62,7 @@
           v-if="selectedCategoryId"
           ref="matrixRef"
           :category-id="selectedCategoryId"
-          :code="appliedFilter.code"
+          :extension-filter="extensionFilter" :code="appliedFilter.code"
           :name="appliedFilter.name"
           :status="appliedFilter.status"
           :exporting="exporting"
@@ -98,6 +101,8 @@
                 <template #icon><ExportOutlined /></template>
                 导出
               </a-button>
+
+              <CompanyTools ref="companyTools" module="productSizePart" :columns="columns" :rows="rows" @changed="queryPage" />
             </div>
 
             <div class="table-setting-block">
@@ -115,7 +120,7 @@
           <a-alert v-if="failed" type="error" show-icon message="尺寸部位汇总列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="columns"
+            :columns="companyTools?.arranged ?? columns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -155,7 +160,7 @@
       </div>
     </div>
 
-    <ProductSizePartForm ref="detailFormRef" :navigation="selectedCategoryId ? undefined : list.navigation" />
+    <ProductSizePartForm ref="detailFormRef" :navigation="selectedCategoryId ? undefined : list.navigation" @saved="queryPage" />
 
     <ExcelImport
       ref="importRef"
@@ -197,6 +202,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -432,6 +445,7 @@
 
   function buildQueryParams(): ProductSizePartQueryDTO {
     return {
+      ...dynamicParams(),
       pageNum: query.pageNum,
       pageSize: query.pageSize,
       categoryId: selectedCategoryId.value,
@@ -499,9 +513,15 @@
     }
   }
 
-  async function handleSearch() {
+  function handleSearch() {
+    return applyExtensionFilter(extensionFilter.value);
+  }
+
+  async function applyExtensionFilter(value?: string) {
+    // 字段条件会触发子矩阵重载，必须在确认放弃草稿后才能写入。
+    if (!(await guardBeforeSwitch())) return;
+    extensionFilter.value = value;
     if (selectedCategoryId.value) {
-      if (!(await guardBeforeSwitch())) return;
       appliedFilter.code = query.code?.trim() || undefined;
       appliedFilter.name = query.name?.trim() || undefined;
       appliedFilter.status = query.status;
@@ -513,6 +533,7 @@
 
   async function handleReset() {
     if (!(await guardBeforeSwitch())) return;
+    extensionFilter.value = undefined;
     const currentPageSize = query.pageSize;
     query.code = undefined;
     query.name = undefined;

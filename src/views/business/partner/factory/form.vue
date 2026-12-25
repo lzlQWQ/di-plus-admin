@@ -1014,6 +1014,7 @@
                 </a-col>
               </a-row>
             </div>
+            <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
           </a-form>
         </a-tab-pane>
 
@@ -1052,7 +1053,7 @@
             v-if="activeTab === 'basic' && canSubmitBasic"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail"
+            :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -1064,6 +1065,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { usePartnerBasic } from '../basic-references';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -1334,6 +1337,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('partnerFactory');
   const detailOnlyMode = ref(false);
 
   const panelRef = ref<{ requestClose: () => Promise<boolean>; resetChanges?: () => void }>();
@@ -1502,7 +1506,7 @@
     const anyContactWritable =
       canEditContact('otherContactSlot') ||
       ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some((key) => canEditContact(key));
-    return anyScalarWritable || anyArrayWritable || anyContactWritable;
+    return extra.writable.value || anyScalarWritable || anyArrayWritable || anyContactWritable;
   });
 
   const panelTitle = computed(() => {
@@ -1839,7 +1843,7 @@
     return buildUpdatePayload().hasChange;
   });
 
-  const isPanelDirty = computed(() => basicDirty.value || Boolean(linesRef.value?.isDirty()));
+  const isPanelDirty = computed(() => basicDirty.value || extra.dirty.value || Boolean(linesRef.value?.isDirty()));
 
   function buildCreateDefaults(seedTypeId?: Id | null): FactoryFormDraft {
     return {
@@ -2080,7 +2084,7 @@
     imageFileList2.value = [];
     imageFileList3.value = [];
     open.value = true;
-    await Promise.all([loadReferenceOptions(seq, session, true, false), seedCurrency(() => seq === openSeq && !original.value)]);
+    await Promise.all([extra.load(undefined, undefined), loadReferenceOptions(seq, session, true, false), seedCurrency(() => seq === openSeq && !original.value)]);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -2099,6 +2103,8 @@
       const [detailRes] = await Promise.all([factoryApi.queryDetail(id), loadReferenceOptions(seq, session, false, detailOnly)]);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       hydrateFromDetail(detailRes.data);
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -2117,7 +2123,9 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !basicDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       // 防御性校验交接点不可手工新选历史值 1/3/5
       const legacySet = new Set<number>(PARTNER_FACTORY_LEGACY_HANDOVER_POINTS);
       const nextHandover = draft.value.handoverPoint;
@@ -2130,7 +2138,7 @@
 
       if (!original.value) {
         const payload = buildCreatePayload();
-        const res = await factoryApi.create(payload);
+        const res = await factoryApi.create(extra.attach(payload));
         if (!mounted || !isCurrentSession(session)) return false;
         const createdId = res.data;
         message.success('加工厂已创建，现可继续维护收款账户与生产线');
@@ -2144,11 +2152,12 @@
       }
 
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的基本信息修改');
         return true;
       }
-      await factoryApi.update(payload);
+      if (hasChange) await factoryApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('加工厂信息已保存');
       emit('reloadList');

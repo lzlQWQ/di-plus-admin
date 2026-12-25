@@ -8,7 +8,8 @@
     :busy="saving"
     :title="!original ? '新建库位' : readOnly ? '库位详情' : '编辑库位'"
     :draft="draft"
-    :change-labels="locationLabels"
+    :dirty="extra.dirty.value || undefined"
+    :change-labels="{ ...locationLabels, extensions: '动态字段' }"
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     @close="close"
@@ -69,19 +70,22 @@
             </a-form-item>
           </a-card>
         </ArchiveColumns>
+        <InlineFields v-if="!loading" :disabled="readOnly || !!blocked || saving" />
         <ArchiveSummary v-if="original" :fields="archiveSummaryFields(original, view, user.administratorFlag)" />
       </a-form>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked" @click="save()">保存</a-button>
-        <a-button v-if="!original && !readOnly" :disabled="loading || saving || !!blocked" @click="save(true)">保存并继续</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked || !extra.ready.value" @click="save()">保存</a-button>
+        <a-button v-if="!original && !readOnly" :disabled="loading || saving || !!blocked || !extra.ready.value" @click="save(true)">保存并继续</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, ref, onBeforeUnmount, nextTick } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -111,6 +115,7 @@
   const saving = ref(false);
   const loading = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('basicLocation');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const form = ref<FormInstance>();
   const draft = ref<Partial<LocationAddDTO>>({});
@@ -233,6 +238,8 @@
       const row = id ? (await locationApi.queryDetail(id)).data : undefined;
       if (!active(current)) return;
       original.value = row;
+      await extra.load(row?.id, row?.version);
+      if (!active(current)) return;
       const source = row ?? initial(warehouseId);
       for (const key of fields) {
         if (!view(key)) continue;
@@ -271,7 +278,8 @@
     saving.value = true;
     try {
       try {
-        await form.value.validateFields();
+        if (!extra.validate()) return;
+        if (!original.value || !extra.dirty.value || Object.keys(changes()).length) await form.value.validateFields();
       } catch {
         return;
       }
@@ -279,19 +287,22 @@
       const row = original.value;
       const values = changes();
       if (row) {
-        if (!Object.keys(values).length) {
+        if (!Object.keys(values).length && !extra.dirty.value) {
           close();
           return;
         }
-        await locationApi.update({ ...values, id: row.id, version: row.version });
+        if (Object.keys(values).length) await locationApi.update(extra.attach({ ...values, id: row.id, version: row.version }));
+        else await extra.saveOnly();
       } else {
-        const { data } = await locationApi.create({ ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() });
+        const { data } = await locationApi.create(extra.attach({ ...values, warehouseId: draft.value.warehouseId!, name: draft.value.name!.trim() }));
         if (!active(current)) return;
         if (!data) message.info('如需查看新库位请联系管理员授权');
       }
       if (!active(current)) return;
       message.success('保存成功');
       if (again && !row) {
+        await extra.load(undefined, undefined);
+        if (!active(current)) return;
         draft.value = initial(draft.value.warehouseId!);
         for (const key of fields) if (!view(key)) delete draft.value[key];
         await nextTick();

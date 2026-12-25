@@ -163,7 +163,10 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          </a-row>
+          <a-form-item class="query-form-item">
+            <QuickFilter module="materialControl" :value="extensionFilter" @apply="applyExtensionFilter" />
+          </a-form-item>
+        </a-row>
         </a-form>
 
         <a-card size="small" :bordered="false">
@@ -239,7 +242,10 @@
                   <template #icon><HistoryOutlined /></template>
                   变更记录
                 </a-button>
-              </div>
+
+          <MatrixSettings :disabled="busy || hasUnsavedChanges()" />
+                <CompanyTools ref="companyTools" module="materialControl" :columns="ruleColumns" :rows="draftRows" inline-values @changed="handleRuleManualRefresh" />
+        </div>
 
               <div class="table-setting-block">
                 <TableOperator
@@ -263,7 +269,7 @@
 
             <RecordTable
               v-else
-              :columns="ruleColumns"
+              :columns="editableRuleColumns"
               :data-source="draftRows"
               :pagination="false"
               :loading="ruleLoading"
@@ -276,8 +282,17 @@
               @query-change="handleRuleSearch"
             >
               <template #bodyCell="{ column, record }">
+                <MatrixFieldCell
+                  v-if="column.matrixFields"
+                  :items="column.matrixFields"
+                  :grouped="column.grouped"
+                  :values="matrixFields.values(record)"
+                  :creating="!record.id"
+                  :disabled="busy || !matrixFields.editable(record)"
+                  @change="(item, values) => matrixFields.change(record, item, values)"
+                />
                 <!-- 物料列（受限物料行保护不泄露码名且禁改关联） -->
-                <template v-if="column.dataIndex === 'materialId'">
+                <template v-else-if="column.dataIndex === 'materialId'">
                   <a-tag v-if="record.materialReadonly" color="warning">受限物料（无查看权限）</a-tag>
                   <a-tag v-else-if="!record.materialId || record.materialId === OVERAGE_NONE_ID" color="default">
                     全物料兜底
@@ -518,6 +533,17 @@
 </template>
 
 <script setup lang="ts">
+  import MatrixSettings from '/@/components/business/design/matrix-settings.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
+  import { useMatrixFields } from '/@/components/business/design/matrix-fields';
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -737,6 +763,10 @@
   }
 
   const ruleColumns = ref(buildRuleColumns());
+  const matrixFields = useMatrixFields<MaterialOverageDraftRow>('materialControl', (row) =>
+    row.checkState !== MATERIAL_OVERAGE_CHECK_STATE_ENUM.APPROVED.value && (row.id ? canUpdate.value : canCreate.value)
+  );
+  const editableRuleColumns = computed(() => matrixFields.columns(companyTools.value?.arranged ?? ruleColumns.value));
   const ruleColumnSignature = computed(() => buildRuleColumns().map((c) => c.dataIndex).join(','));
   watch(ruleColumnSignature, () => {
     ruleColumns.value = buildRuleColumns();
@@ -806,6 +836,7 @@
   // -------------------- 草稿差异与离开确认 --------------------
   function computeDiff() {
     return buildOverageBatchSavePayload({
+      extensionsOf: matrixFields.patch,
       billType: billType.value,
       mateType: mateType.value,
       providerId: isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID,
@@ -821,6 +852,7 @@
   }
 
   function resetDraftToBaseline() {
+    matrixFields.reset();
     const pid = isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID;
     draftRows.value = originalRows.value.map((r) => toOverageDraftRow(r, billType.value, mateType.value, pid));
     selectedRowKeys.value = [];
@@ -966,6 +998,7 @@
   // -------------------- 右侧规则查询与维护 --------------------
   function buildQueryParams(): MaterialOverageControlQueryDTO {
     return {
+      ...dynamicParams(),
       ...ruleQuery,
       billType: billType.value,
       mateType: mateType.value,
@@ -991,6 +1024,9 @@
       const res = await materialOverageControlApi.queryPage(buildQueryParams());
       if (seq !== ruleSeq || !isCurrentSession(session)) return;
       const list = res.data?.list || [];
+      const source = await matrixFields.read(list);
+      if (seq !== ruleSeq || !isCurrentSession(session)) return;
+      matrixFields.reset(source);
       const pid = isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID;
       originalRows.value = list.map((r) => structuredClone(r));
       draftRows.value = list.map((r) => toOverageDraftRow(r, billType.value, mateType.value, pid));
@@ -1006,14 +1042,20 @@
     }
   }
 
-  async function handleRuleSearch() {
+  function handleRuleSearch() {
+    return applyExtensionFilter(extensionFilter.value);
+  }
+
+  async function applyExtensionFilter(value?: string) {
     if (!(await confirmLeaveDraft())) return;
+    extensionFilter.value = value;
     ruleQuery.pageNum = 1;
     await loadRulePage();
   }
 
   async function handleRuleReset() {
     if (!(await confirmLeaveDraft())) return;
+    extensionFilter.value = undefined;
     ruleQuery.keyword = undefined;
     ruleQuery.headerFilters = undefined;
     ruleQuery.headerSort = undefined;
@@ -1142,8 +1184,18 @@
       message.info('没有需要保存的变更');
       return true;
     }
+    for (const [index, row] of draftRows.value.entries()) {
+      const missing = matrixFields.missing(row);
+      if (missing) {
+        message.warning(`第 ${index + 1} 行请填写${missing}`);
+        return false;
+      }
+    }
     const pendingRows = draftRows.value.filter((r) => r.checkState !== MATERIAL_OVERAGE_CHECK_STATE_ENUM.APPROVED.value);
-    const errMsg = validateOverageDraftRows(pendingRows, { canView, canEdit });
+    const onlyExtensions = payload.rows.every((row) =>
+      row.id && row.extensions && Object.keys(row).every((key) => ['id', 'version', 'extensions'].includes(key))
+    );
+    const errMsg = onlyExtensions ? null : validateOverageDraftRows(pendingRows, { canView, canEdit });
     if (errMsg) {
       message.warning(errMsg);
       return false;

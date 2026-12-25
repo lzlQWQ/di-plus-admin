@@ -1,3 +1,5 @@
+import { useInlineFields } from '/@/components/business/design/inline';
+import type { provideDesign } from '/@/components/business/design/page-design';
 import { deliveryArchives } from '/@/components/business/delivery/fields';
 import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
 import type { BasicCovenantVO } from '/@/api/business/basic/covenant/covenant-model';
@@ -169,7 +171,7 @@ export function useCatalogAccess(resource: CatalogResource) {
   return { user, can, view, edit, label, api, title };
 }
 
-export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogColumn[], tree = false) {
+export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogColumn[], tree = false, design?: ReturnType<typeof provideDesign>) {
   const { user, can, view, edit, label, api } = useCatalogAccess(resource);
   const query = reactive<
     HeaderQuery & {
@@ -177,6 +179,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       pageSize: number;
       keyword?: string;
       locationName?: string;
+      extensionFilter?: string;
       bankName?: string;
       covenantType?: string;
       standardId?: Id;
@@ -249,11 +252,12 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       }
       return column;
     });
+    if (design) visible.splice(3,0,...(design.columns.value as CatalogColumn[]));
     if (!visible.length) visible.push({ title: 'ID', dataIndex: 'id', width: 210 });
     return visible;
   });
   const columns = ref<CatalogColumn[]>([]);
-  const signature = computed(() => allowed.value.map((c) => c.dataIndex).join(','));
+  const signature = computed(() => JSON.stringify(allowed.value.map((c) => [c.dataIndex,c.title])));
   watch(
     signature,
     () => {
@@ -273,6 +277,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     try {
       if (tree && 'queryList' in api) {
         const response = await api.queryList({
+          ...(applied.extensionFilter ? { extensionFilter: applied.extensionFilter } : {}),
           keyword: resource === 'basicCountry' ? undefined : applied.keyword,
           ...(resource === 'materialCategory' ? { disabledFlag: applied.disabledFlag } : {}),
         });
@@ -365,9 +370,11 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   }
   async function reset(scope: { groupId?: Id } = { groupId: query.groupId }) {
     if (!(await leave())) return;
+    if (design) design.filters.value = {};
     Object.assign(query, {
       pageNum: 1,
       keyword: undefined,
+      extensionFilter: undefined,
       ...(resource === 'materialItem' || resource === 'materialAccessory' ? { locationName: undefined } : {}),
       bankName: undefined,
       covenantType: undefined,
@@ -410,7 +417,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     if (action === 'delete') return can('delete') && !(resource === 'productColor' && row.approvedFlag === true);
     if (action === 'disabled') return can('disabled') && edit('disabledFlag') && typeof row.disabledFlag === 'boolean' && row.disabledFlag !== target;
     if (action === 'approve') return can('approve') && edit('approvedFlag') && typeof row.approvedFlag === 'boolean' && row.approvedFlag !== target;
-    return can('update') && edit('sortOrder') && !applied.keyword && !query.keyword && !headerActive.value;
+    return can('update') && edit('sortOrder') && !applied.extensionFilter && !applied.keyword && !query.keyword && !headerActive.value;
   }
   async function execute(row: CatalogRow, action: CatalogAction, target?: boolean) {
     if (!valid(row) || !applicable(row, action, target)) throw new Error('记录或权限已变更，请刷新核对');
@@ -543,10 +550,11 @@ export function writableMaterialRows(input: Values, existing: boolean, editable:
   }
 }
 
-export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void) {
+export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void, design?: ReturnType<typeof provideDesign>) {
   const { user, can, view, edit, api, title } = useCatalogAccess(resource);
+  const extra = design ? undefined : useInlineFields(resource);
   const formRef = ref<FormInstance>();
-  const { tab, tabs, resetTab, revealField } = useArchiveTabs(resource, (key) => view(key as Field));
+  const { tab, tabs, resetTab, revealField } = useArchiveTabs(resource, (key,label) => view(key as Field) || (label !== '成分明细' && !!design?.fields.value.some(f => f.field.anchor===key)));
   const open = ref(false);
   const saving = ref(false);
   const loading = ref(false);
@@ -567,11 +575,16 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const blocked = ref('');
   const changeLabels = Object.fromEntries(fields.map(({ key, title }) => [key, title]));
   const forceReadOnly = ref(false);
-  const readOnly = computed(() => forceReadOnly.value || loading.value || !fields.some(canChange));
+  const readOnly = computed(() => forceReadOnly.value || loading.value || (!fields.some(canChange) && !((design?.writable.value || extra?.writable.value) && can(original.value.id ? 'update' : 'add'))));
   const initial = shallowRef<Values>({});
   // 面板只跟踪可提交的业务差异，权限收回后不在高亮或退出提示中列出该字段。
   const trackedDraft = computed(() => (open.value && !readOnly.value ? changes(fields, draft.value, initial.value, canChange) : {}));
-  const dirty = computed(() => Object.keys(trackedDraft.value).length > 0);
+  const dirty = computed(() => Object.keys(trackedDraft.value).length > 0 ||
+    (open.value && !readOnly.value && (!!extra?.dirty.value || (!!design && Object.keys(design.patch.value).length > 0))));
+  // 仅维护已存档的扩展值时，历史规格、关联和未填写的旧主表属性不参与本次提交。
+  const onlyExtensions = computed(() =>
+    !!original.value.id && dirty.value && !Object.keys(trackedDraft.value).length
+  );
   const related = shallowRef<CatalogRow>();
   const source = useCatalogAccess(resource === 'productColor' ? 'productColorCategory' : resource === 'productSize' ? 'productSizeGroup' : resource);
   const relation = fields.find((field) => field.move);
@@ -614,6 +627,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     initial.value = {};
     open.value = false;
     loading.value = false;
+    if (design) design.designing.value=false;
     original.value = {};
     draft.value = {};
   }
@@ -683,7 +697,10 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           reload();
           return;
         }
+        if (extra && !(resource==='basicCountry' && String(data.id)==='1')) await extra.load(data.id, data.version);
+        if (request !== epoch || !isCurrentSession(session)) return;
         original.value = data;
+        design?.reset(data,false);
         draft.value = { ...data };
         initial.value = data;
         if (detail || !fields.some(canChange)) {
@@ -707,6 +724,9 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           if (canChange({ key: 'imageIds', title: '物料图片' })) draft.value.imageFiles = seed.imageFiles;
           if (canChange({ key: 'attachmentIds', title: '附件' })) draft.value.attachmentFiles = seed.attachmentFiles;
         }
+        if (extra) await extra.load();
+        if (request !== epoch || !isCurrentSession(session)) return;
+        design?.reset(seed,true);
         initial.value = { ...draft.value };
       }
     } catch (error) {
@@ -725,7 +745,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     const { id, version } = original.value;
     saving.value = true;
     try {
-      await formRef.value.validateFields();
+      if (extra && !extra.validate()) return;
+      if (!onlyExtensions.value) await formRef.value.validateFields();
       if (
         request !== epoch ||
         !isCurrentSession(session) ||
@@ -735,7 +756,9 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         (!id && missing().length)
       )
         return;
-      const body = changes(fields, draft.value, original.value, canChange);
+      const changeset = changes(fields, draft.value, original.value, canChange);
+      const body = extra ? extra.attach(changeset) : changeset;
+      if (design && Object.keys(design.patch.value).length) Object.assign(body,{extensions:design.patch.value});
       if (resource === 'materialItem' || resource === 'materialAccessory') {
         writableMaterialRows(body, !!id, (key) => {
           if (key === 'locationSpecName' && !view('specifications')) return false;
@@ -749,13 +772,14 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           message.info('没有需要保存的修改');
           return;
         }
-        await api.update({ id, version, ...body });
+        if (extra && onlyExtensions.value) await extra.saveOnly();
+        else await api.update({ id, version, ...body });
       } else if (!id) savedId = (await api.create(body))?.data;
       else throw new Error('编辑数据没有版本号，请刷新后再操作');
       if (request !== epoch || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
-      reload(savedId, !!id);
+      reload(savedId, !!id && Object.keys(body).some((key) => key !== 'extensions'));
       return savedId;
     } catch (error) {
       if (request !== epoch || !isCurrentSession(session) || isStaleSessionError(error)) return;
@@ -788,6 +812,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     requestClose,
     changeLabels,
     trackedDraft,
+    onlyExtensions,
+    revealField,
     blocked,
     formRef,
     open,

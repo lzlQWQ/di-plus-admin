@@ -121,6 +121,7 @@ export type SheetRow = {
   [key: string]: string | number | boolean | undefined;
 };
 export interface Order {
+  extensions?: Record<string, string[]>;
   requestType?: 'ORDER' | 'SUPPLEMENT' | 'INDEPENDENT';
   productionBom?: SheetRow[];
   measurements?: SheetRow[];

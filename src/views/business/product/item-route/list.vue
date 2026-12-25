@@ -35,11 +35,14 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          </a-row>
+          <a-form-item class="query-form-item"><QuickFilter module="productItemRoute" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
         </a-form>
 
         <div class="table-btn-block">
-          <div class="table-operate-block"></div>
+          <div class="table-operate-block">
+          <CompanyTools ref="companyTools" module="productItemRoute" :columns="itemColumns" :rows="itemRows" />
+        </div>
           <div class="table-setting-block">
             <TableOperator
               v-if="userStore.permissionsReady"
@@ -57,7 +60,7 @@
 
         <RecordTable
           v-else
-          :columns="itemColumns"
+          :columns="companyTools?.arranged ?? itemColumns"
           :data-source="itemRows"
           :pagination="false"
           :loading="itemLoading"
@@ -110,6 +113,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import type { Id } from '/@/types/id';
@@ -207,6 +218,7 @@
     itemFailed.value = false;
     try {
       const res = await itemRouteApi.queryItemPage({
+        ...dynamicParams(),
         ...query,
         noPriceOnly: query.noPriceOnly ? true : undefined,
       });
@@ -237,6 +249,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await ensureRightClean())) return;
     query.code = undefined;
     query.name = undefined;

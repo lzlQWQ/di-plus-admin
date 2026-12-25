@@ -78,6 +78,7 @@
           </a-col>
         </a-row>
       </a-form>
+      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="details.length" :fields="details" />
         <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -100,6 +101,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { decimalInput } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';

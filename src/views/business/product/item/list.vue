@@ -49,13 +49,19 @@
           </a-form-item>
         </template>
         <a-form-item class="query-form-item">
-          <a-space>
+          <div class="archive-query-actions">
             <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
             <a-button type="link" @click="expanded = !expanded">{{ expanded ? '收起' : '展开' }}</a-button>
-          </a-space>
+            <a-button v-if="design.searchable.value.length" type="link" style="padding-inline: 4px"
+              :aria-expanded="extraOpen" @click="extraOpen = !extraOpen">
+              扩展筛选{{ design.activeCount.value ? ' (' + design.activeCount.value + ')' : '' }}
+              <UpOutlined v-if="extraOpen" /><DownOutlined v-else />
+            </a-button>
+          </div>
         </a-form-item>
       </a-row>
+      <FieldFilters v-show="extraOpen" @change="query.extensionFilter = $event" />
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -90,6 +96,8 @@
             <a-button :disabled="!canChange(true)" @click="change(true)">停用</a-button>
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !list.targets.length" @click="change('delete')">删除</a-button>
+
+          <CompanyTools @changed="load" ref="companyTools" module="productItem" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -107,7 +115,7 @@
         <RecordTable
           :query="query"
           @query-change="search"
-          :columns="columns"
+          :columns="companyTools?.arranged ?? columns"
           :data-source="rows"
           row-key="id"
           v-bind="list.table"
@@ -118,7 +126,8 @@
           :scroll="{ x: 'max-content' }"
         >
           <template #bodyCell="{ column, text, record }">
-            <ProductPhoto v-if="column.dataIndex === 'images'" :file="record.images?.[0]?.file" />
+            <span v-if="column.dataIndex?.startsWith('ext_')">{{ design.display(column.dataIndex,record) }}</span>
+            <ProductPhoto v-else-if="column.dataIndex === 'images'" :file="record.images?.[0]?.file" />
             <template v-else-if="column.dataIndex === 'factories'">
               <div v-for="factory in record.factories" :key="factory.factoryId">
                 {{ factory.factoryCode }} · {{ factory.factoryName }}<span v-if="factory.factoryItemCode">（{{ factory.factoryItemCode }}）</span>
@@ -202,6 +211,13 @@
 </template>
 
 <script setup lang="ts">
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
+  import { UpOutlined, DownOutlined } from '@ant-design/icons-vue';
+  import FieldFilters from '/@/components/business/design/field-filters.vue';
+  import { provideDesign } from '/@/components/business/design/page-design';
   import { displayDecimal } from '/@/lib/decimal';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { canReference } from '/@/components/business/partner/reference';
@@ -233,6 +249,8 @@
   import type { Id } from '/@/types/id';
   const wide = useCategorySidebar();
   const user = useUserStore();
+  const extraOpen = ref(false);
+  const design = provideDesign('productItem');
   const router = useRouter();
   const applied = ref<ItemQuery>();
   const pictures = ref(false),
@@ -347,6 +365,7 @@
       { title: '款图', dataIndex: 'images', width: 86 },
       { title: '款号', dataIndex: 'code', width: 130 },
       { title: '款名', dataIndex: 'name', width: 240 },
+      ...design.columns.value,
       { title: '类型', dataIndex: 'setFlag', width: 82 },
       { title: '规格规则', dataIndex: 'splitBrandFlag', width: 92 },
       ...(canReference('factory') ? [{ title: '指定加工厂 / 工厂款号', dataIndex: 'factories', width: 230, headerQuery: false }] : []),
@@ -358,9 +377,9 @@
       { title: '创建人', dataIndex: 'createByName', width: 128 },
       { title: '更新人', dataIndex: 'updateByName', width: 128 },
       { title: '创建时间', dataIndex: 'createTime', width: 159 },
-    ].filter((col) => view(col.dataIndex === 'createByName' ? 'createBy' : col.dataIndex === 'updateByName' ? 'updateBy' : col.dataIndex))
+    ].filter((col) => col.dataIndex.startsWith('ext_') || view(col.dataIndex === 'createByName' ? 'createBy' : col.dataIndex === 'updateByName' ? 'updateBy' : col.dataIndex))
   );
-  const columnKey = computed(() => visible.value.map((c) => c.dataIndex).join(','));
+  const columnKey = computed(() => JSON.stringify(visible.value.map((c) => [c.dataIndex,c.title])));
   const saved = ref(visible.value);
   const columns = computed({
     get: () => saved.value.filter((col) => visible.value.some((c) => c.dataIndex === col.dataIndex)),
@@ -371,7 +390,7 @@
   let seq = 0;
   watch(columnKey, () => {
     saved.value = visible.value;
-    rows.value = [];
+    if (!design.schema.value) rows.value = [];
   });
   const locked = computed(() => batchOpen.value || loading.value || busy.value || !!form.value?.locked);
   const leave = () => form.value?.beforeLeave() ?? true;
@@ -393,6 +412,7 @@
     void load();
   }
   function reset() {
+    design.filters.value = {};
     query.value = { pageNum: 1, pageSize: query.value.pageSize };
     void load();
   }

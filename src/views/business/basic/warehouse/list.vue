@@ -23,7 +23,8 @@
                 <a-button @click="reset">重置</a-button>
               </a-space></a-form-item
             >
-          </a-row>
+          <a-form-item class="query-form-item"><QuickFilter module="basicWarehouse" :value="extensionFilter" @apply="value => { extensionFilter = value; queryTree(); }" /></a-form-item>
+        </a-row>
         </a-form>
         <a-card size="small" :bordered="false">
           <div class="table-btn-block">
@@ -36,7 +37,9 @@
               <a-button v-if="can('import')" :disabled="locked" @click="openImport">导入</a-button>
               <a-button v-if="can('export')" v-privilege="'basic:warehouse:export'" :disabled="locked" @click="exportExcel">导出</a-button>
               <a-button v-if="can('delete')" danger :disabled="locked || !editableNode || !!blocked" @click="remove">删除</a-button>
-            </div>
+
+          <CompanyTools ref="companyTools" module="basicWarehouse" :columns="columns" :rows="tree" />
+        </div>
             <div class="table-setting-block">
               <TableOperator
                 :key="signature"
@@ -49,7 +52,7 @@
           </div>
           <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '仓库加载失败，请刷新重试'" />
           <RecordTable
-            :columns="columns"
+            :columns="companyTools?.arranged ?? columns"
             :data-source="tree"
             :custom-row="list.customRow"
             :pagination="false"
@@ -132,6 +135,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  import {filterTree} from '/@/components/business/design/tree-filter';
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -246,7 +257,8 @@
     loading.value = true;
     failed.value = false;
     try {
-      const { data } = await warehouseApi.queryTree(input);
+      const response = await warehouseApi.queryTree(input);
+      const data=await filterTree('basicWarehouse',response.data,extensionFilter.value);
       if (!active() || sequence !== current) return;
       rows.value = data;
       applied.value = input;
@@ -267,6 +279,7 @@
     return queryTree(applied.value);
   }
   function reset() {
+    extensionFilter.value = undefined;
     filters.value = {};
     void queryTree();
   }

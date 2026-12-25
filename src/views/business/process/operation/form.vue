@@ -429,6 +429,7 @@
               </a-col>
             </a-row>
           </div>
+          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <!-- 只读状态、审核与审计信息 -->
@@ -444,7 +445,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail"
+            :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -465,6 +466,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
@@ -677,6 +680,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('processOperation');
   const original = ref<ProcessOperationVO | null>(null);
   const draft = ref<OperationFormDraft>({});
   const createBaseline = ref<OperationFormDraft | null>(null);
@@ -715,7 +719,7 @@
 
   const canSubmit = computed(() => {
     if (isAuditedLocked.value) return false;
-    return ALL_EDITABLE_FIELDS.some((field) => isWritableField(field));
+    return (!!original.value && canUpdatePerm.value && extra.writable.value) || ALL_EDITABLE_FIELDS.some((field) => isWritableField(field));
   });
 
   const formReadonly = computed(() => !canSubmit.value);
@@ -1080,7 +1084,8 @@
     return { payload: payload as unknown as ProcessOperationUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
       const baseline = createBaseline.value;
@@ -1122,6 +1127,7 @@
     draft.value = initialDraft;
     createBaseline.value = { ...initialDraft, partIds: [...(initialDraft.partIds ?? [])] };
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -1147,6 +1153,8 @@
       const res = await processOperationApi.queryDetail(sourceId);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       draft.value = buildCopyDraft(res.data);
+      await extra.load(undefined, undefined);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -1173,6 +1181,8 @@
       const res = await processOperationApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       hydrateFromDetail(res.data);
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -1189,10 +1199,12 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
-      if (!validateMutexFlags()) return false;
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
+      if (!onlyExtra && !validateMutexFlags()) return false;
       if (!original.value) {
-        await processOperationApi.create(buildCreatePayload());
+        await processOperationApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工序档案已创建');
         emit('reloadList');
@@ -1200,11 +1212,12 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await processOperationApi.update(payload);
+      if (hasChange) await processOperationApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('工序档案已保存');
       emit('reloadList');

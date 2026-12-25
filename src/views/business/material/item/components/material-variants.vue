@@ -4,7 +4,7 @@
       <slot name="basic" />
     </div>
     <div v-if="hasVariants" class="material-stack">
-      <a-card v-if="view('purchaseUnitId') || view('processUnitId')" class="unit-card" size="small" title="计量单位">
+      <a-card v-if="showSection('purchaseUnitId') || showSection('processUnitId')" class="unit-card" size="small" title="计量单位">
         <slot name="units" />
       </a-card>
       <slot name="process" />
@@ -26,7 +26,7 @@
   </ArchiveColumns>
   <a-card class="seasons" v-show="tab === '年份季节'" v-if="view('seasons')" data-section="年份季节" title="年份季节" size="small">
     <template #extra
-      ><a-button size="small" v-if="writable('seasons')" :disabled="busy || seasons.length >= 100" @click="seasons = [...seasons, {}]"
+      ><a-button data-design-button="添加年份季节" size="small" v-if="writable('seasons')" :disabled="busy || seasons.length >= 100" @click="seasons = [...seasons, {}]"
         >添加年份季节</a-button
       ></template
     >
@@ -52,7 +52,7 @@
         :disabled="busy || !writable('seasons')"
         @update:value="patch('seasons', index, 'seasonId', $event)"
       />
-      <a-button v-if="writable('seasons')" size="small" :disabled="busy" danger @click="move('seasons', index)">移除</a-button>
+      <a-button data-design-button="年份季节·移除" v-if="writable('seasons')" size="small" :disabled="busy" danger @click="move('seasons', index)">移除</a-button>
     </div>
   </a-card>
   <a-card
@@ -68,7 +68,7 @@
       >规格明细 <span class="count">{{ specs.length }}</span></template
     >
     <template #extra>
-      <a-button v-if="writable('specs')" size="small" :disabled="busy || specs.length >= 100" @click="addSpec">添加规格</a-button>
+      <a-button data-design-button="添加规格" v-if="writable('specs')" size="small" :disabled="busy || specs.length >= 100" @click="addSpec">添加规格</a-button>
     </template>
     <div v-if="!specs.length" class="empty blank">暂无规格</div>
     <section v-for="(s, index) in specs" :key="index" :data-spec-index="index" class="spec-row" :aria-label="'规格 ' + (index + 1)">
@@ -86,8 +86,8 @@
             {{ expanded.has(index) ? '收起明细' : '尺寸与更多' }}<UpOutlined v-if="expanded.has(index)" /><DownOutlined v-else />
           </a-button>
           <template v-if="writable('specs')">
-            <a-button v-if="specs.length > 1" size="small" :disabled="busy || !index" @click="shiftSpec(index)">上移</a-button>
-            <a-button size="small" danger :disabled="busy" @click="removeSpec(index)">移除</a-button>
+            <a-button data-design-button="规格·上移" v-if="specs.length > 1" size="small" :disabled="busy || !index" @click="shiftSpec(index)">上移</a-button>
+            <a-button data-design-button="规格·移除" size="small" danger :disabled="busy" @click="removeSpec(index)">移除</a-button>
           </template>
         </div>
       </div>
@@ -244,7 +244,7 @@
 
   <a-card v-if="view('units')" v-show="tab === '辅助单位'" title="辅助单位" data-section="工艺单位" class="unit-card" size="small">
     <template #extra
-      ><a-button
+      ><a-button data-design-button="添加辅助单位"
         v-if="view('units') && writable('units')"
         size="small"
         :disabled="busy || units.length >= 100"
@@ -290,7 +290,7 @@
             placeholder="用途说明"
             @update:value="patch('units', index, 'remark', $event)"
           />
-          <a-button v-if="view('units') && writable('units')" size="small" :disabled="busy" danger @click="move('units', index)">移除</a-button>
+          <a-button data-design-button="辅助单位·移除" v-if="view('units') && writable('units')" size="small" :disabled="busy" danger @click="move('units', index)">移除</a-button>
         </div>
         <div class="options">
           <a-checkbox
@@ -352,9 +352,9 @@
     <div v-else class="row">
       <DecimalNumber v-model:value="amount" :precision="8" placeholder="数量" />
       <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="from" placeholder="原单位" />
-      <a-button @click="swap" :disabled="!from || !to" aria-label="交换单位">⇄</a-button>
+      <a-button data-design-button="⇄" @click="swap" :disabled="!from || !to" aria-label="交换单位">⇄</a-button>
       <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="to" placeholder="目标单位" />
-      <a-button :loading="calculating" :disabled="busy || !from || !to || !amount" @click="calculate">试算</a-button>
+      <a-button data-design-button="试算" :loading="calculating" :disabled="busy || !from || !to || !amount" @click="calculate">试算</a-button>
       <strong v-if="answer !== undefined">{{ displayDecimal(answer) }} <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="to" /></strong>
     </div>
   </a-card>
@@ -385,6 +385,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const emit = defineEmits<{ switch: [tab: string] }>();
   const props = defineProps<{
+    showSection: (key: string) => boolean;
     tab: string;
     id?: string;
     version?: number;
@@ -395,9 +396,9 @@
     purchase?: string | null;
     process?: string | null;
   }>();
-  const hasBasic = computed(() => ['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors'].some(visible));
+  const hasBasic = computed(() => ['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors'].some(props.showSection));
   const hasVariants = computed(
-    () => ['purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate'].some(visible) || (hasBasic.value && visible('specifications'))
+    () => ['purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate'].some(props.showSection) || (hasBasic.value && visible('specifications'))
   );
   const specs = defineModel<MaterialSpec[]>('specs', { default: () => [] });
   const specCard = ref<{ $el: HTMLElement }>();

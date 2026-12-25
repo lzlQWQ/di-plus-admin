@@ -67,3 +67,11 @@
   }
   .period-hint { font-size: 13px; opacity: 0.8; overflow-wrap: anywhere; }
 }
+
+// 避免 Space 换行负边距压缩控件高度，使按钮和同排输入框共用一条基线。
+.product-catalog .archive-query-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -1,5 +1,5 @@
 <!--
-  * 尺寸部位档案只读详情与变更记录面板（供汇总列表浏览详情与矩阵行查看变更记录复用）
+  * 尺寸部位详情仅维护动态字段，矩阵行进入变更记录时保持只读。
   *
   * @author lzl
   * @since 2026-12-24
@@ -10,7 +10,9 @@
     :open="open"
     :title="panelTitle"
     :navigation="navigation"
-    :dirty="false"
+    :busy="saving"
+    :dirty="dirty"
+    :save-changes="canSave ? handleSave : undefined"
     @close="close"
   >
     <template #sections>
@@ -34,6 +36,8 @@
         </div>
       </div>
 
+      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+      <InlineFields v-if="!logsOnly" :disabled="saving || !canSave" />
       <ArchiveSummary v-if="auditFields.length" :fields="auditFields" />
     </div>
 
@@ -49,7 +53,8 @@
     <template #footer="{ close: closePanel }">
       <div class="size-part-detail-footer">
         <a-space>
-          <a-button @click="closePanel">关闭</a-button>
+          <a-button :disabled="saving" @click="closePanel">关闭</a-button>
+          <a-button v-if="canSave" type="primary" :disabled="!dirty" :loading="saving" @click="handleSave">保存动态字段</a-button>
         </a-space>
       </div>
     </template>
@@ -60,12 +65,15 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
   import type { PageResultModel } from '/@/api/base-model/page-result-model';
   import type { ResponseModel } from '/@/api/base-model/response-model';
   import { productSizePartApi } from '/@/api/business/product/size-part/size-part-api';
   import type { ProductSizePartLogVO, ProductSizePartVO } from '/@/api/business/product/size-part/size-part-model';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import DataChangeLog from '/@/components/support/data-change-log/index.vue';
@@ -75,12 +83,14 @@
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
   import { displayDecimal } from '/@/lib/decimal';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
 
   defineOptions({ name: 'ProductSizePartForm' });
 
   defineProps<{ navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ saved: [] }>();
 
   const RESOURCE = 'productSizePart';
   const CATEGORY_RESOURCE = 'productSizePartCategory';
@@ -94,6 +104,12 @@
   const activeTab = ref(TAB_BASIC);
   const record = ref<ProductSizePartVO | null>(null);
   const measureBlobUrl = ref('');
+  const extra = useInlineFields(RESOURCE);
+  const logsOnly = ref(false);
+  const saving = ref(false);
+  const blocked = ref('');
+  const dirty = computed(() => open.value && !logsOnly.value && extra.dirty.value);
+  const canSave = computed(() => open.value && !logsOnly.value && !blocked.value && extra.writable.value && userStore.hasPermission('product:sizePart:update'));
 
   let mounted = true;
   let logSeq = 0;
@@ -203,10 +219,13 @@
 
   function showDetail(row: ProductSizePartVO, initialTab: 'basic' | 'logs' = 'basic') {
     logSeq += 1;
+    logsOnly.value = initialTab === 'logs';
+    blocked.value = '';
     record.value = row;
     activeTab.value = initialTab === 'logs' && canQueryLogs.value ? TAB_LOGS : TAB_BASIC;
     open.value = true;
     void loadMeasureBlob(row.measureImageFileId);
+    if (!logsOnly.value) void extra.load(row.id, row.version);
   }
 
   async function handleQueryLogs(
@@ -226,12 +245,39 @@
   }
 
   async function requestClose(): Promise<boolean> {
-    close();
-    return true;
+    if (!open.value) return true;
+    return panelRef.value?.requestClose() ?? false;
+  }
+
+  async function handleSave(): Promise<boolean> {
+    if (!canSave.value || saving.value || !dirty.value) return false;
+    activeTab.value = TAB_BASIC;
+    if (!extra.validate()) return false;
+    const session = captureSession();
+    const targetId = record.value?.id;
+    saving.value = true;
+    try {
+      await extra.saveOnly();
+      if (!mounted || !isCurrentSession(session) || targetId !== record.value?.id) return false;
+      message.success('尺寸部位动态字段已保存');
+      close();
+      emit('saved');
+      return true;
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || targetId !== record.value?.id || isStaleSessionError(error)) return false;
+      errorReporter.captureError(error);
+      const { code, msg } = readSaveFailure(error);
+      if (!code || code === 30004) blocked.value = '请求结果未知，请刷新核对后再操作';
+      else if ([30038, 30002, 30005].includes(code)) blocked.value = msg || '数据版本或权限已发生变化，请刷新核对后再保存';
+      return false;
+    } finally {
+      if (mounted) saving.value = false;
+    }
   }
 
   function close() {
     logSeq += 1;
+    extra.reset();
     revokeMeasureBlob();
     open.value = false;
     activeTab.value = TAB_BASIC;

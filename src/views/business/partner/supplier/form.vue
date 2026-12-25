@@ -917,6 +917,7 @@
             </a-row>
 
             </div>
+            <InlineFields v-if="!detailLoading" :disabled="formReadonly || saving || !!blockedReason || submitBlocked" />
             <div v-if="original" class="form-section-card">
               <div class="form-section-title">审核与系统状态（只读）</div>
               <a-descriptions bordered size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
@@ -1017,7 +1018,7 @@
             v-if="activeTab === 'basic' && !formReadonly && !blockedReason"
             type="primary"
             :loading="saving"
-            :disabled="submitBlocked"
+            :disabled="submitBlocked || detailLoading || !extra.ready.value"
             @click="handleSaveBasic"
           >
             保存
@@ -1029,6 +1030,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { usePartnerBasic } from '../basic-references';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -1193,6 +1196,7 @@
   const detailLoading = ref(false);
   const saving = ref(false);
   const original = shallowRef<PartnerSupplierVO | null>(null);
+  const extra = useInlineFields('partnerSupplier');
   const baselineJson = ref('');
   const contactsDirty = ref(false);
   const formRef = ref<{ validate: () => Promise<void>; clearValidate: () => void }>();
@@ -1365,7 +1369,7 @@
   const dirty = computed(() => {
     if (!open.value) return false;
     const basicChanged = JSON.stringify(draft) !== baselineJson.value;
-    return basicChanged || Boolean(payTypesRef.value?.hasDirtyChanges) || Boolean(attachmentsRef.value?.hasDirtyChanges);
+    return basicChanged || extra.dirty.value || Boolean(payTypesRef.value?.hasDirtyChanges) || Boolean(attachmentsRef.value?.hasDirtyChanges);
   });
 
   function canView(field: string): boolean {
@@ -1537,7 +1541,7 @@
     open.value = true;
     formRef.value?.clearValidate();
     const seq = detailSeq;
-    await Promise.all([loadRoleOptionsIfNeeded(), seedCurrency(() => seq === detailSeq && !original.value)]);
+    await Promise.all([extra.load(undefined, undefined), loadRoleOptionsIfNeeded(), seedCurrency(() => seq === detailSeq && !original.value)]);
     if (seq === detailSeq && !original.value) baselineJson.value = JSON.stringify(draft);
   }
 
@@ -1555,6 +1559,8 @@
       if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
       original.value = detailRes.data;
       applyDetailToDraft(detailRes.data);
+      await extra.load(id, detailRes.data.version);
+      if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
       formRef.value?.clearValidate();
       await loadRoleOptionsIfNeeded();
     } catch (error) {
@@ -1869,9 +1875,10 @@
     const session = captureSession();
     saving.value = true;
     try {
-      await formRef.value?.validate();
+      if (detailLoading.value || !extra.validate()) return;
+      if (!original.value || !extra.dirty.value || JSON.stringify(draft) !== baselineJson.value) await formRef.value?.validate();
       if (!original.value) {
-        const res = await supplierApi.create(buildCreatePayload());
+        const res = await supplierApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return;
         message.success('供应商档案新建成功');
         emit('reloadList');
@@ -1884,11 +1891,12 @@
         return;
       }
       const diffPayload = buildUpdateDiffPayload(original.value);
-      if (Object.keys(diffPayload).length <= 3) {
+      if (Object.keys(diffPayload).length <= 3 && !extra.dirty.value) {
         message.info('基本信息未发生变化');
         return;
       }
-      await supplierApi.update(diffPayload);
+      if (Object.keys(diffPayload).length > 3) await supplierApi.update(extra.attach(diffPayload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return;
       message.success('供应商档案保存成功');
       emit('reloadList');

@@ -28,7 +28,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="productSuitPart" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
     </a-form>
 
     <a-card size="small" :bordered="false">
@@ -50,6 +51,8 @@
             <template #icon><ExportOutlined /></template>
             导出
           </a-button>
+
+          <CompanyTools ref="companyTools" module="productSuitPart" :columns="columns" :rows="rows" />
         </div>
 
         <div class="table-setting-block">
@@ -67,7 +70,7 @@
       <a-alert v-if="failed" type="error" show-icon message="套装部位档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="rows"
         :pagination="false"
         :loading="loading"
@@ -102,6 +105,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { DeleteOutlined, ExportOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
@@ -217,6 +228,7 @@
 
   function buildQueryParams(): ProductSuitPartQueryDTO {
     return {
+      ...dynamicParams(),
       pageNum: query.pageNum,
       pageSize: query.pageSize,
       code: query.code?.trim() || undefined,
@@ -262,6 +274,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
     const currentPageSize = query.pageSize;
     query.code = undefined;

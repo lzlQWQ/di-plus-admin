@@ -8,7 +8,8 @@
     :busy="saving"
     :title="!original ? '新建仓库' : readOnly ? '仓库详情' : '编辑仓库'"
     :draft="draft"
-    :change-labels="warehouseLabels"
+    :dirty="extra.dirty.value || undefined"
+    :change-labels="{ ...warehouseLabels, extensions: '动态字段' }"
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     @close="close"
@@ -105,18 +106,21 @@
             </a-form-item>
           </a-card>
         </ArchiveColumns>
+        <InlineFields v-if="!loading" :disabled="readOnly || !!blocked || saving" />
         <ArchiveSummary v-if="original" :fields="archiveSummaryFields(original, view, user.administratorFlag)" />
       </a-form>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="saving" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked" @click="save()">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!blocked || !extra.ready.value" @click="save()">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, ref, onBeforeUnmount } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
@@ -152,6 +156,7 @@
   const saving = ref(false);
   const loading = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('basicWarehouse');
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const form = ref<FormInstance>();
   const draft = ref<Partial<WarehouseAddDTO>>({});
@@ -356,6 +361,8 @@
       const row = id ? (await warehouseApi.queryDetail(id)).data : undefined;
       if (!active(current)) return;
       original.value = row;
+      await extra.load(row?.id, row?.version);
+      if (!active(current)) return;
       const source = row ?? initial(parentId);
       for (const key of fields) {
         if (!view(key)) continue;
@@ -395,7 +402,8 @@
     saving.value = true;
     try {
       try {
-        await form.value.validateFields();
+        if (!extra.validate()) return;
+        if (!original.value || !extra.dirty.value || Object.keys(changes()).length) await form.value.validateFields();
       } catch (error) {
         const key = (error as { errorFields?: { name: string[] }[] }).errorFields?.[0]?.name[0];
         if (key) revealField(key);
@@ -409,13 +417,14 @@
       }
       const values = changes();
       if (row) {
-        if (!Object.keys(values).length) {
+        if (!Object.keys(values).length && !extra.dirty.value) {
           close();
           return;
         }
-        await warehouseApi.update({ ...values, id: row.id, version: row.version! });
+        if (Object.keys(values).length) await warehouseApi.update(extra.attach({ ...values, id: row.id, version: row.version! }));
+        else await extra.saveOnly();
       } else {
-        const { data } = await warehouseApi.create({ ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() });
+        const { data } = await warehouseApi.create(extra.attach({ ...values, parentId: draft.value.parentId!, name: draft.value.name!.trim() }));
         if (!active(current)) return;
         message.success(data ? '新建成功' : '新建成功，如需查看请联系管理员授权');
         close();

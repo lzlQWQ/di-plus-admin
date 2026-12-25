@@ -1,13 +1,13 @@
 <template>
   <div class="style-materials">
     <a-space wrap>
-      <a-button v-if="canUse(false) && !readonly" type="primary" :disabled="pending || model.length >= 200" @click="choose(false)">引用面料</a-button>
-      <a-button v-if="canUse(true) && !readonly" :disabled="pending || model.length >= 200" @click="choose(true)">引用辅料</a-button>
+      <a-button data-design-button="引用面料" v-if="canUse(false) && !readonly" type="primary" :disabled="pending || model.length >= 200" @click="choose(false)">引用面料</a-button>
+      <a-button data-design-button="引用辅料" v-if="canUse(true) && !readonly" :disabled="pending || model.length >= 200" @click="choose(true)">引用辅料</a-button>
       <span class="muted">保存时复制规格、色号、单位和年份季节。仅在确认同步后更新。</span>
     </a-space>
     <a-space wrap v-if="model.length">
       <a-segmented v-model:value="kind" :options="['全部', '面料', '辅料']" />
-      <a-button @click="preview = true">用料清单试算</a-button>
+      <a-button data-design-button="用料清单试算" @click="preview = true">用料清单试算</a-button>
     </a-space>
     <a-modal v-model:open="preview" title="用料清单试算" :width="860" :footer="null">
       <a-space wrap>
@@ -56,7 +56,7 @@
             >主面料</a-checkbox
           >
           <a-tag>来源版本 {{ row.sourceVersion }}</a-tag
-          ><a-button v-if="!readonly" danger size="small" @click="remove(index)">移除</a-button></a-space
+          ><a-button data-design-button="移除" v-if="!readonly" danger size="small" @click="remove(index)">移除</a-button></a-space
         ></template
       >
       <a-descriptions size="small" :column="{ xs: 1, sm: 1, md: 2 }">
@@ -126,7 +126,7 @@
         <label>款号用料说明<a-input v-model:value="row.remark" :disabled="readonly" :maxlength="300" /></label>
       </div>
       <a-space wrap style="margin-top: 10px">
-        <a-button v-if="!readonly" size="small" :disabled="model.length >= 200" @click="duplicate(index)">复制用料行</a-button>
+        <a-button data-design-button="复制用料行" v-if="!readonly" size="small" :disabled="model.length >= 200" @click="duplicate(index)">复制用料行</a-button>
         <span v-if="row.quantity">含损耗用量 {{ gross(row) }} {{ row.snapshot?.processUnit }}</span>
       </a-space>
     </a-card>

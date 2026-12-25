@@ -1,7 +1,7 @@
 <template>
   <a-card v-if="view('locations')" v-show="tab === '货位'" size="small" data-section="货位" title="货位">
     <template #extra>
-      <a-button v-if="mayAdd" size="small" :disabled="busy" @click="addLocation">添加货位</a-button>
+      <a-button data-design-button="添加货位" v-if="mayAdd" size="small" :disabled="busy" @click="addLocation">添加货位</a-button>
     </template>
     <div v-if="!locations?.length" class="empty">暂无货位</div>
     <div v-for="(row, index) in locations" :key="row.id ?? index" class="detail-line">
@@ -26,7 +26,7 @@
           </a-button>
         </div>
       </div>
-      <a-button v-if="mayRemove(row)" type="link" danger :disabled="busy" @click="removeLocation(index)">移除</a-button>
+      <a-button data-design-button="货位·移除" v-if="mayRemove(row)" type="link" danger :disabled="busy" @click="removeLocation(index)">移除</a-button>
       <div v-if="picking === index && editColumn('locationId')" class="location-picker">
         <a-select :value="warehouse" :options="warehouses" show-search option-filter-prop="label" placeholder="选择仓库" @change="chooseWarehouse" />
         <a-select :value="undefined" :disabled="!warehouse" :loading="fetching" :options="options" show-search option-filter-prop="label"
@@ -37,7 +37,7 @@
   </a-card>
   <a-card v-if="view('composition')" size="small" v-show="tab === '成分明细'" data-section="成分明细" title="成分明细">
     <template #extra
-      ><a-button v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
+      ><a-button data-design-button="添加成分" v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
         >添加成分</a-button
       ></template
     >
@@ -90,9 +90,9 @@
         /></label>
       </div>
       <a-space v-if="writable('composition')" :size="8" wrap>
-        <a-button size="small" :disabled="busy || index === 0" @click="move('elements', index, -1)">上移</a-button>
-        <a-button size="small" :disabled="busy || index + 1 === elements?.length" @click="move('elements', index, 1)">下移</a-button>
-        <a-button size="small" danger :disabled="busy" @click="move('elements', index, 0)">移除</a-button>
+        <a-button data-design-button="成分明细·上移" size="small" :disabled="busy || index === 0" @click="move('elements', index, -1)">上移</a-button>
+        <a-button data-design-button="成分明细·下移" size="small" :disabled="busy || index + 1 === elements?.length" @click="move('elements', index, 1)">下移</a-button>
+        <a-button data-design-button="成分明细·移除" size="small" danger :disabled="busy" @click="move('elements', index, 0)">移除</a-button>
       </a-space>
     </div>
     <a-space wrap
@@ -103,7 +103,7 @@
   >
   <a-card v-if="view('attributes')" size="small" v-show="tab === '扩展属性'" data-section="扩展属性" title="扩展属性">
     <template #extra
-      ><a-button v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
+      ><a-button data-design-button="添加属性" v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
         >添加属性</a-button
       ></template
     >
@@ -129,15 +129,15 @@
         /></label>
       </div>
       <a-space v-if="writable('attributes')" :size="8" wrap>
-        <a-button size="small" :disabled="busy || index === 0" @click="move('attributes', index, -1)">上移</a-button>
-        <a-button size="small" :disabled="busy || index + 1 === attributes?.length" @click="move('attributes', index, 1)">下移</a-button>
-        <a-button size="small" danger :disabled="busy" @click="move('attributes', index, 0)">移除</a-button>
+        <a-button data-design-button="扩展属性·上移" size="small" :disabled="busy || index === 0" @click="move('attributes', index, -1)">上移</a-button>
+        <a-button data-design-button="扩展属性·下移" size="small" :disabled="busy || index + 1 === attributes?.length" @click="move('attributes', index, 1)">下移</a-button>
+        <a-button data-design-button="扩展属性·移除" size="small" danger :disabled="busy" @click="move('attributes', index, 0)">移除</a-button>
       </a-space>
     </div>
   </a-card>
   <a-card v-if="view('risks')" size="small" v-show="tab === '风险评估'" data-section="风险评估" title="风险评估">
     <template #extra
-      ><a-button v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
+      ><a-button data-design-button="添加风险" v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
         >添加风险</a-button
       ></template
     >
@@ -179,9 +179,9 @@
         /></label>
       </div>
       <a-space v-if="writable('risks')" :size="8" wrap>
-        <a-button size="small" :disabled="busy || index === 0" @click="move('risks', index, -1)">上移</a-button>
-        <a-button size="small" :disabled="busy || index + 1 === risks?.length" @click="move('risks', index, 1)">下移</a-button>
-        <a-button size="small" danger :disabled="busy" @click="move('risks', index, 0)">移除</a-button>
+        <a-button data-design-button="风险评估·上移" size="small" :disabled="busy || index === 0" @click="move('risks', index, -1)">上移</a-button>
+        <a-button data-design-button="风险评估·下移" size="small" :disabled="busy || index + 1 === risks?.length" @click="move('risks', index, 1)">下移</a-button>
+        <a-button data-design-button="风险评估·移除" size="small" danger :disabled="busy" @click="move('risks', index, 0)">移除</a-button>
       </a-space>
     </div>
   </a-card>

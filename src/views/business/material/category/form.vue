@@ -226,6 +226,7 @@
           </a-row>
         </a-card>
       </a-form>
+      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
       <ArchiveSummary
         v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
         :key="original.id"
@@ -251,6 +252,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import { fields } from '/@/constants/business/material/category/category-const';

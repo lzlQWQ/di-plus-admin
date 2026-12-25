@@ -1,0 +1,126 @@
+<template>
+  <section v-if="problem || visible.length || admin" ref="section" class="inline-fields" aria-label="动态字段">
+    <div class="inline-title">
+      <strong>{{ projection ? '来源动态字段' : '动态字段' }}</strong>
+      <a-button
+        v-if="admin"
+        size="small"
+        type="dashed"
+        :disabled="!ready || dirty"
+        @click="editor?.openEditor(visible.length ? undefined : 'record')"
+      >
+        {{ visible.length ? '字段设置' : '＋ 新增字段' }}
+      </a-button>
+      <a-pagination
+        v-if="visible.length > perPage"
+        v-model:current="page"
+        @change="invalid = ''"
+        size="small"
+        simple
+        :page-size="perPage"
+        :total="visible.length"
+        :show-size-changer="false"
+      />
+      <span v-if="admin && dirty">保存修改后可设置字段</span>
+    </div>
+    <a-alert v-if="problem" type="warning" :message="problem" />
+    <a-skeleton v-else-if="!ready && visible.length" active :title="false" :paragraph="{ rows: 1 }" />
+    <div v-else-if="visible.length" class="inline-grid">
+      <div
+        v-for="f in displayed"
+        :key="f.field.code"
+        class="inline-item"
+        :data-field="f.field.code"
+        :data-invalid="invalid === f.field.code && !values[f.field.code]?.some((v) => v.trim())"
+      >
+        <label><span v-if="f.field.required && editable(f)">*</span>{{ f.field.name }}</label>
+        <FieldInput
+          :item="f"
+          :value="values[f.field.code]"
+          :disabled="!editable(f)"
+          :aria-label="f.field.name"
+          @update:value="values[f.field.code] = $event"
+        />
+      </div>
+    </div>
+    <DesignTools v-if="admin" embedded ref="editor" :disabled="!ready || dirty" :anchors="[{ value: 'record', label: '主记录 · 动态字段' }]" />
+  </section>
+</template>
+<script setup lang="ts">
+  import { computed, ref, watch } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { useInlineRecord } from './inline';
+  import { modules } from './modules';
+  import type { Visible } from './page-design';
+  import FieldInput from './field-input.vue';
+  import DesignTools from './design-tools.vue';
+  const props = defineProps<{ disabled?: boolean }>();
+  const { design, section, visible, writable, problem, invalid, dirty, ready } = useInlineRecord();
+  const { values, creating, resource } = design;
+  const perPage = 8;
+  const page = ref(1);
+  const displayed = computed(() => visible.value.slice((page.value - 1) * perPage, page.value * perPage));
+  watch(
+    ready,
+    () => {
+      page.value = 1;
+    },
+    { flush: 'sync' }
+  );
+  watch(invalid, (key) => {
+    const idx = visible.value.findIndex((f) => f.field.code === key);
+    if (idx >= 0) page.value = Math.floor(idx / perPage) + 1;
+  });
+  const projection = modules[resource].source !== resource;
+  const user = useUserStore();
+  const admin = computed(() => user.administratorFlag && !projection);
+  const editor = ref<InstanceType<typeof DesignTools>>();
+  const editable = (f: Visible) => !props.disabled && writable.value && (creating.value ? f.create : f.edit);
+</script>
+<style scoped lang="less">
+  .inline-fields {
+    grid-column: 1/-1;
+    width: 100%;
+    min-width: 0;
+    margin: 12px 0 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--di-line);
+  }
+  .inline-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .inline-title span {
+    font-size: 12px;
+    opacity: 0.75;
+  }
+  .inline-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(228px, 100%), 1fr));
+    gap: 12px 16px;
+    margin-top: 12px;
+  }
+  .inline-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .inline-item > :deep(*) {
+    width: 100%;
+  }
+  .inline-item label {
+    overflow-wrap: anywhere;
+  }
+  .inline-item label span {
+    color: var(--ant-color-error, #d4380d);
+    margin-right: 4px;
+  }
+  .inline-item[data-invalid='true'] {
+    outline: 1px solid var(--ant-color-error, #d4380d);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+</style>

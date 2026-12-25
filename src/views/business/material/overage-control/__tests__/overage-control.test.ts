@@ -69,6 +69,13 @@ const { permState, controlApiMock, modalConfirmMock, messageMock } = vi.hoisted(
   },
 }));
 
+vi.mock('/@/lib/axios', () => ({
+  getRequest: async (path: string, params: { ids: string }) => ({
+    data: path.endsWith('/extensions')
+      ? { fields: [], appearance: { formHidden: [], hidden: [] } }
+      : { rows: params.ids.split(',').map((id) => ({ id, version: id === '401' ? 2 : id === '402' ? 3 : 1, editable: true })) },
+  }),
+}));
 vi.mock('../../../../../store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -444,6 +451,25 @@ describe('物料超数控制单据类别过滤、控制方式互斥与区间校�
     ]);
     expect(JSON.stringify(result.payload)).not.toContain('9999');
     expect(JSON.stringify(result.payload)).not.toContain('202');
+  });
+
+  it('仅动态字段变化时保留原行版本、新增行与审核行独立处理', () => {
+    const defaults = { version: 2, billType: 1, providerId: '9001', mateType: 1 };
+    const originalRows = [{ ...defaults, id: '1', checkState: 0 }, { ...defaults, id: '2', checkState: 1 }];
+    const draftRows = originalRows.map((row) => toOverageDraftRow(row, 1, 1, '9001'));
+    const result = buildOverageBatchSavePayload({
+      ...defaults,
+      draftRows: [...draftRows, { ...draftRows[0], id: undefined, version: undefined, rowKey: 'new' }],
+      originalRows,
+      canEdit: () => false,
+      extensionsOf: (row) => ({ ext_1: row.id ? [] : ['0.00000011'] }),
+    });
+    expect(result.hasChanges).toBe(true);
+    expect(result.changedFields).toEqual(['动态字段']);
+    expect(result.payload.rows).toEqual([
+      { id: '1', version: 2, extensions: { ext_1: [] } },
+      { extensions: { ext_1: ['0.00000011'] } },
+    ]);
   });
 });
 

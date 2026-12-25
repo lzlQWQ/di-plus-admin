@@ -53,25 +53,25 @@
           :purchase="draft.purchaseUnitId"
           :process="draft.processUnitId"
           :busy="busy"
-          :view="view"
+          :view="view" :show-section="showSection"
           :writable="writable"
         >
           <template #basic>
             <a-card
               v-if="
-                view('colors') ||
-                view('code') ||
-                view('composition') ||
-                view('gramWeight') ||
-                view('fabricWidth') ||
-                view('name') ||
-                view('categoryId')
+                showSection('colors') ||
+                showSection('code') ||
+                showSection('composition') ||
+                showSection('gramWeight') ||
+                showSection('fabricWidth') ||
+                showSection('name') ||
+                showSection('categoryId')
               "
               size="small"
               title="基本信息"
               data-section="基本信息"
               ><a-row :gutter="20">
-                <a-col v-if="view('code')" :span="24"
+                <a-col v-if="view('code') && design.shown('code')" data-design-field="code" :span="24"
                   ><a-form-item label="物料编码"
                     ><strong v-if="original.id">{{ original.code }}</strong>
                     <a-input
@@ -82,13 +82,15 @@
                       allow-clear
                       placeholder="留空自动生成，也可输入旧编码" /></a-form-item
                 ></a-col>
-                <a-col v-if="view('name')" :xs="24" :md="24"
+                <FieldSlot after="code" :disabled="readOnly || busy || !!blocked" :full="true" />
+                <a-col v-if="view('name') && design.shown('name')" data-design-field="name" :xs="24" :md="24"
                   ><a-form-item name="name" label="物料名称" :rules="writable('name') ? [{ required: true, message: '请填写物料名称' }] : []"
                     ><a-input v-model:value="draft.name" :disabled="!writable('name') || busy" :maxlength="160" allow-clear />
                     <div v-if="!writable('name') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('categoryId')" :xs="24" :md="24"
+                <FieldSlot after="name" :disabled="readOnly || busy || !!blocked" :full="true" />
+                <a-col v-if="view('categoryId') && design.shown('categoryId')" data-design-field="categoryId" :xs="24" :md="24"
                   ><a-form-item
                     name="categoryId"
                     label="物料分类"
@@ -97,8 +99,9 @@
                     <div v-if="!writable('categoryId') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('composition')" :xs="24" :md="24"
-                  ><a-form-item name="composition" label="成分"
+                <FieldSlot after="categoryId" :disabled="readOnly || busy || !!blocked" :full="true" />
+                <a-col v-if="view('composition') && design.shown('composition')" data-design-field="composition" :xs="24" :md="24"
+                  ><a-form-item name="composition" :required="companyRequired('composition')" label="成分"
                     ><a-input
                       v-if="!draft.elements?.length"
                       v-model:value="draft.composition"
@@ -110,8 +113,9 @@
                     <div v-if="!writable('composition') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('gramWeight')" :xs="24" :md="24"
-                  ><a-form-item name="gramWeight" label="克重（g/㎡）"
+                <FieldSlot after="composition" :disabled="readOnly || busy || !!blocked" :full="true" />
+                <a-col v-if="view('gramWeight') && design.shown('gramWeight')" data-design-field="gramWeight" :xs="24" :md="24"
+                  ><a-form-item name="gramWeight" :required="companyRequired('gramWeight')" label="克重（g/㎡）"
                     ><DecimalNumber
                       v-model:value="draft.gramWeight"
                       :disabled="!writable('gramWeight') || busy"
@@ -122,8 +126,9 @@
                     <div v-if="!writable('gramWeight') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('fabricWidth')" :xs="24" :md="24"
-                  ><a-form-item name="fabricWidth" label="幅宽（cm）"
+                <FieldSlot after="gramWeight" :disabled="readOnly || busy || !!blocked" :full="true" />
+                <a-col v-if="view('fabricWidth') && design.shown('fabricWidth')" data-design-field="fabricWidth" :xs="24" :md="24"
+                  ><a-form-item name="fabricWidth" :required="companyRequired('fabricWidth')" label="幅宽（cm）"
                     ><DecimalNumber
                       v-model:value="draft.fabricWidth"
                       :disabled="!writable('fabricWidth') || busy"
@@ -134,8 +139,9 @@
                     <div v-if="!writable('fabricWidth') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('colors')" :span="24">
-                  <a-form-item name="colors" label="颜色及色号">
+                <FieldSlot after="fabricWidth" :disabled="readOnly || busy || !!blocked" :full="true" />
+                <a-col v-if="view('colors') && design.shown('colors')" data-design-field="colors" :span="24">
+                  <a-form-item name="colors" :required="companyRequired('colors')" label="颜色及色号">
                     <DictSelect
                       :value="draft.colors ?? []"
                       @update:value="draft.colors = $event ?? []"
@@ -148,12 +154,13 @@
                     />
                   </a-form-item>
                 </a-col>
+                <FieldSlot after="colors" :disabled="readOnly || busy || !!blocked" :full="true" />
               </a-row>
             </a-card>
           </template>
           <template #units>
             <a-row :gutter="20">
-              <a-col v-if="view('purchaseUnitId')" :xs="24" :md="24"
+              <a-col v-if="view('purchaseUnitId') && design.shown('purchaseUnitId')" data-design-field="purchaseUnitId" :xs="24" :md="24"
                 ><a-form-item
                   name="purchaseUnitId"
                   label="采购单位"
@@ -170,7 +177,8 @@
                   <div v-if="!writable('purchaseUnitId') && !blocked" class="denied">无修改权限</div></a-form-item
                 ></a-col
               >
-              <a-col v-if="view('processUnitId')" :xs="24" :md="24"
+              <FieldSlot after="purchaseUnitId" :disabled="readOnly || busy || !!blocked" :full="true" />
+              <a-col v-if="view('processUnitId') && design.shown('processUnitId')" data-design-field="processUnitId" :xs="24" :md="24"
                 ><a-form-item
                   name="processUnitId"
                   label="工艺单位"
@@ -187,13 +195,14 @@
                   <div v-if="!writable('processUnitId') && !blocked" class="denied">无修改权限</div></a-form-item
                 ></a-col
               >
+              <FieldSlot after="processUnitId" :disabled="readOnly || busy || !!blocked" :full="true" />
             </a-row>
           </template>
           <template #process>
-            <a-card v-if="view('shrinkWarp') || view('shrinkWeft') || view('lossRate')" size="small" data-section="规格与工艺" title="规格与工艺"
+            <a-card v-if="showSection('shrinkWarp') || showSection('shrinkWeft') || showSection('lossRate')" size="small" data-section="规格与工艺" title="规格与工艺"
               ><a-row :gutter="20">
-                <a-col v-if="view('shrinkWarp')" :xs="24" :md="8"
-                  ><a-form-item name="shrinkWarp" label="经缩率（%）"
+                <a-col v-if="view('shrinkWarp') && design.shown('shrinkWarp')" data-design-field="shrinkWarp" :xs="24" :md="8"
+                  ><a-form-item name="shrinkWarp" :required="companyRequired('shrinkWarp')" label="经缩率（%）"
                     ><DecimalNumber
                       v-model:value="draft.shrinkWarp"
                       :disabled="!writable('shrinkWarp') || busy"
@@ -204,8 +213,9 @@
                     <div v-if="!writable('shrinkWarp') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('shrinkWeft')" :xs="24" :md="8"
-                  ><a-form-item name="shrinkWeft" label="纬缩率（%）"
+            <FieldSlot after="shrinkWarp" :disabled="readOnly || busy || !!blocked" :full="false" />
+                <a-col v-if="view('shrinkWeft') && design.shown('shrinkWeft')" data-design-field="shrinkWeft" :xs="24" :md="8"
+                  ><a-form-item name="shrinkWeft" :required="companyRequired('shrinkWeft')" label="纬缩率（%）"
                     ><DecimalNumber
                       v-model:value="draft.shrinkWeft"
                       :disabled="!writable('shrinkWeft') || busy"
@@ -216,8 +226,9 @@
                     <div v-if="!writable('shrinkWeft') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
-                <a-col v-if="view('lossRate')" :xs="24" :md="8"
-                  ><a-form-item name="lossRate" label="损耗率（%）"
+            <FieldSlot after="shrinkWeft" :disabled="readOnly || busy || !!blocked" :full="false" />
+                <a-col v-if="view('lossRate') && design.shown('lossRate')" data-design-field="lossRate" :xs="24" :md="8"
+                  ><a-form-item name="lossRate" :required="companyRequired('lossRate')" label="损耗率（%）"
                     ><DecimalNumber
                       v-model:value="draft.lossRate"
                       :disabled="!writable('lossRate') || busy"
@@ -228,6 +239,7 @@
                     <div v-if="!writable('lossRate') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
+            <FieldSlot after="lossRate" :disabled="readOnly || busy || !!blocked" :full="false" />
               </a-row></a-card
             >
           </template>
@@ -255,22 +267,22 @@
         />
         <a-card
           v-if="
-            view('supplierName') ||
-            view('supplierCode') ||
-            view('costPrice') ||
-            view('purchasePrice') ||
-            view('netPrice') ||
-            view('minOrder') ||
-            view('leadDays') ||
-            view('safetyStock')
+            showSection('supplierName') ||
+            showSection('supplierCode') ||
+            showSection('costPrice') ||
+            showSection('purchasePrice') ||
+            showSection('netPrice') ||
+            showSection('minOrder') ||
+            showSection('leadDays') ||
+            showSection('safetyStock')
           "
           size="small"
           v-show="tab === '采购与库存'"
           data-section="采购信息"
           title="采购与库存"
           ><a-row :gutter="20">
-            <a-col v-if="view('supplierName')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="supplierName" label="供应商">
+            <a-col v-if="view('supplierName') && design.shown('supplierName')" data-design-field="supplierName" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="supplierName" :required="companyRequired('supplierName')" label="供应商">
                 <div class="supplier-choice">
                   <PartnerSelect
                     v-if="canReference('supplier') && (draft.supplierId || pickingSupplier)"
@@ -296,14 +308,16 @@
                 <div v-if="!writable('supplierName') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('supplierCode')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="supplierCode" label="供应商料号"
+            <FieldSlot after="supplierName" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('supplierCode') && design.shown('supplierCode')" data-design-field="supplierCode" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="supplierCode" :required="companyRequired('supplierCode')" label="供应商料号"
                 ><a-input v-model:value="draft.supplierCode" :disabled="!writable('supplierCode') || busy" :maxlength="80" allow-clear />
                 <div v-if="!writable('supplierCode') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('costPrice')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="costPrice" label="成本价"
+            <FieldSlot after="supplierCode" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('costPrice') && design.shown('costPrice')" data-design-field="costPrice" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="costPrice" :required="companyRequired('costPrice')" label="成本价"
                 ><DecimalNumber
                   v-model:value="draft.costPrice"
                   :disabled="!writable('costPrice') || busy"
@@ -314,8 +328,9 @@
                 <div v-if="!writable('costPrice') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('purchasePrice')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="purchasePrice" label="含税采购价"
+            <FieldSlot after="costPrice" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('purchasePrice') && design.shown('purchasePrice')" data-design-field="purchasePrice" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="purchasePrice" :required="companyRequired('purchasePrice')" label="含税采购价"
                 ><DecimalNumber
                   v-model:value="draft.purchasePrice"
                   :disabled="!writable('purchasePrice') || busy"
@@ -326,8 +341,9 @@
                 <div v-if="!writable('purchasePrice') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('netPrice')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="netPrice" label="未税采购价"
+            <FieldSlot after="purchasePrice" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('netPrice') && design.shown('netPrice')" data-design-field="netPrice" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="netPrice" :required="companyRequired('netPrice')" label="未税采购价"
                 ><DecimalNumber
                   v-model:value="draft.netPrice"
                   :disabled="!writable('netPrice') || busy"
@@ -338,8 +354,9 @@
                 <div v-if="!writable('netPrice') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('minOrder')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="minOrder" label="起订量"
+            <FieldSlot after="netPrice" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('minOrder') && design.shown('minOrder')" data-design-field="minOrder" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="minOrder" :required="companyRequired('minOrder')" label="起订量"
                 ><DecimalNumber
                   v-model:value="draft.minOrder"
                   :disabled="!writable('minOrder') || busy"
@@ -350,8 +367,9 @@
                 <div v-if="!writable('minOrder') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('leadDays')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="leadDays" label="采购周期（天）"
+            <FieldSlot after="minOrder" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('leadDays') && design.shown('leadDays')" data-design-field="leadDays" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="leadDays" :required="companyRequired('leadDays')" label="采购周期（天）"
                 ><a-input-number
                   v-model:value="draft.leadDays"
                   :disabled="!writable('leadDays') || busy"
@@ -362,8 +380,9 @@
                 <div v-if="!writable('leadDays') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('safetyStock')" :xs="24" :md="12" :xl="8"
-              ><a-form-item name="safetyStock" label="安全库存"
+            <FieldSlot after="leadDays" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('safetyStock') && design.shown('safetyStock')" data-design-field="safetyStock" :xs="24" :md="12" :xl="8"
+              ><a-form-item name="safetyStock" :required="companyRequired('safetyStock')" label="安全库存"
                 ><DecimalNumber
                   v-model:value="draft.safetyStock"
                   :disabled="!writable('safetyStock') || busy"
@@ -374,12 +393,13 @@
                 <div v-if="!writable('safetyStock') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
+            <FieldSlot after="safetyStock" :disabled="readOnly || busy || !!blocked" :full="false" />
           </a-row></a-card
         >
-        <a-card v-if="view('imageIds')" v-show="tab === '图片列表'" data-section="图片列表" size="small" title="图片列表">
+        <a-card v-if="showSection('imageIds')" v-show="tab === '图片列表'" data-section="图片列表" size="small" title="图片列表">
           <a-row :gutter="20">
-            <a-col v-if="view('imageIds')" :xs="24" :md="24"
-              ><a-form-item name="imageIds" label="物料图片"
+            <a-col v-if="view('imageIds') && design.shown('imageIds')" data-design-field="imageIds" :xs="24" :md="24"
+              ><a-form-item name="imageIds" :required="companyRequired('imageIds')" label="物料图片"
                 ><FileUpload
                   :default-file-list="images"
                   :disabled="!writable('imageIds') || saving"
@@ -403,12 +423,13 @@
                 <div v-if="!writable('imageIds') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
+            <FieldSlot after="imageIds" :disabled="readOnly || busy || !!blocked" :full="false" />
           </a-row>
         </a-card>
-        <a-card v-show="tab === '附件与备注'" data-section="文件列表" v-if="view('attachmentIds') || view('remark')" size="small" title="附件与备注"
+        <a-card v-show="tab === '附件与备注'" data-section="文件列表" v-if="showSection('attachmentIds') || showSection('remark')" size="small" title="附件与备注"
           ><a-row :gutter="20">
-            <a-col v-if="view('attachmentIds')" :xs="24" :md="24"
-              ><a-form-item name="attachmentIds" label="附件"
+            <a-col v-if="view('attachmentIds') && design.shown('attachmentIds')" data-design-field="attachmentIds" :xs="24" :md="24"
+              ><a-form-item name="attachmentIds" :required="companyRequired('attachmentIds')" label="附件"
                 ><FileUpload
                   :default-file-list="attachments"
                   :disabled="!writable('attachmentIds') || saving"
@@ -432,12 +453,14 @@
                 <div v-if="!writable('attachmentIds') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
-            <a-col v-if="view('remark')" :xs="24" :md="24"
-              ><a-form-item name="remark" label="备注"
+            <FieldSlot after="attachmentIds" :disabled="readOnly || busy || !!blocked" :full="false" />
+            <a-col v-if="view('remark') && design.shown('remark')" data-design-field="remark" :xs="24" :md="24"
+              ><a-form-item name="remark" :required="companyRequired('remark')" label="备注"
                 ><a-textarea v-model:value="draft.remark" :disabled="!writable('remark') || busy" :maxlength="1000" :rows="3" show-count />
                 <div v-if="!writable('remark') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
+            <FieldSlot after="remark" :disabled="readOnly || busy || !!blocked" :full="false" />
           </a-row></a-card
         >
       </a-form>
@@ -466,14 +489,20 @@
           type="primary"
           :loading="saving"
           :disabled="busy || loading || !!blocked"
+          data-design-button="保存"
           @click="save"
           >保存</a-button
         >
+        <DesignTools :anchors="anchors" :id="original.id" :disabled="dirty || busy || loading || !!blocked" />
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import DesignTools from '/@/components/business/design/design-tools.vue';
+  import { missingRequired, useDesign } from '/@/components/business/design/page-design';
+  import { isRequired, missingRequired as missingMainField } from '/@/components/business/design/required-fields';
+  import { message } from 'ant-design-vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -496,6 +525,10 @@
   import { canReference } from '/@/components/business/partner/reference';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
   import { inject } from 'vue';
+  import FieldSlot from '/@/components/business/design/field-slot.vue';
+  const design=useDesign();
+  const showSection = (key: string) => view(key as Parameters<typeof view>[0]) || design.fields.value.some(f=>f.field.anchor===key);
+  const anchors=['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors', 'purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate', 'supplierName', 'supplierCode', 'costPrice', 'purchasePrice', 'netPrice', 'minOrder', 'leadDays', 'safetyStock', 'imageIds', 'attachmentIds', 'remark'].map(key=>({value:key,label:(fields.find(f=>f.key===key)?.title ?? key)+' 后'}));
   const accessory = inject('accessoryArchive', false);
   const resource = accessory ? 'materialAccessory' : 'materialItem';
 
@@ -513,6 +546,8 @@
     requestClose,
     changeLabels,
     trackedDraft,
+    onlyExtensions,
+    revealField,
     blocked,
     formRef,
     tab,
@@ -531,7 +566,7 @@
     save: submit,
     showModal,
     close,
-  } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated));
+  } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated),design);
   const pickingSupplier = ref(false);
   watch([open, () => original.value.id], () => {
     pickingSupplier.value = false;
@@ -553,9 +588,27 @@
   );
   const variants = ref<InstanceType<typeof MaterialVariants>>();
   const detailEditor = ref<InstanceType<typeof MaterialDetails>>();
+  const companyRequired = (key: Parameters<typeof writable>[0]) => writable(key) && isRequired(design.schema.value?.appearance, key);
   async function save() {
-    if ((await variants.value?.validate()) === false) return;
-    if (detailEditor.value?.validate() === false) return;
+    if (!onlyExtensions.value) {
+      if ((await variants.value?.validate()) === false) return;
+      if (detailEditor.value?.validate() === false) return;
+      const values = draft.value.elements?.length ? { ...draft.value, composition: compositionSummary.value } : draft.value;
+      const requiredKey = missingMainField(design.schema.value?.appearance, values, original.value.id ? original.value : undefined, (key) =>
+        writable(key as Parameters<typeof writable>[0])
+      );
+      if (requiredKey) {
+        revealField(requiredKey);
+        message.warning('请填写' + changeLabels[requiredKey]);
+        return;
+      }
+    }
+    const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, design.creating.value);
+    if (missing) {
+      revealField(missing.field.anchor);
+      message.warning('请填写' + missing.field.name);
+      return;
+    }
     return submit();
   }
   const pending = ref(0);

@@ -18,7 +18,8 @@
             <a-button @click="reset">重置</a-button>
           </a-space></a-form-item
         >
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="basicLocation" :value="extensionFilter" @apply="value => { extensionFilter = value; search(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <h3 class="warehouse-caption" v-if="warehouseId">{{ warehouseLabel }}<span v-if="enabled === false">（已停用）</span> · 直属库位</h3>
@@ -34,6 +35,8 @@
           <a-button v-if="can('export')" v-privilege="'basic:location:export'" :disabled="locked || !warehouseId" @click="exportExcel">导出</a-button>
           <a-button v-if="can('delete')" :disabled="batchDisabled" danger @click="remove">删除</a-button>
           <a-button v-if="canManual" :loading="manualLoading" @click="openManual">操作手册</a-button>
+
+          <CompanyTools ref="companyTools" module="basicLocation" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -50,7 +53,7 @@
         <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '库位加载失败，请刷新重试'" />
         <RecordTable
           v-bind="list.table"
-          :columns="columns"
+          :columns="companyTools?.arranged ?? columns"
           :data-source="rows"
           :loading="loading"
           :query="query"
@@ -127,6 +130,14 @@
   </section>
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { message } from 'ant-design-vue';
@@ -249,7 +260,7 @@
     list.clear();
     list.locate(undefined);
     try {
-      const { data } = await locationApi.queryPage({ ...filter, warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
+      const { data } = await locationApi.queryPage({ ...filter, ...dynamicParams(), warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
       if (!active() || sequence !== current) return;
       applied.value = { ...filter };
       total.value = data.total;
@@ -280,6 +291,7 @@
     void queryPage({ name: query.name, enabled: query.enabled, order: query.order ?? 'code' });
   }
   function reset() {
+    extensionFilter.value = undefined;
     Object.assign(query, { name: undefined, enabled: undefined, order: 'code' });
     search();
   }

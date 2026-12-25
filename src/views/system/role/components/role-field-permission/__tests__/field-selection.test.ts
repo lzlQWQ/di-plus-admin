@@ -218,7 +218,7 @@ function mountFieldSelection(
     emitSpy,
     selectionRef,
     expandGroup,
-    findBox: (fieldCode: string, action: 'view' | 'edit') =>
+    findBox: (fieldCode: string, action: 'view' | 'edit' | 'create') =>
       all(root).find(
         (item) =>
           item.type === 'a-checkbox' &&
@@ -296,6 +296,26 @@ async function mountRoleFieldPage(
 }
 
 describe('字段权限选择控件 FieldSelection', () => {
+  it('动态字段新增独立于修改，撤查看同时撤两项写权限', async () => {
+    const resourceCode = 'productItem';
+    const view = mountFieldSelection([], false, { groups: [{ resourceCode, resourceName: '款号档案', fields: [
+      {fieldCode:'ext_123',fieldName:'IP · 动态',editable:true},
+      {fieldCode:'ext_123_new',fieldName:'IP · 新增填写',editable:true},
+    ] }] });
+    await view.expandGroup(resourceCode);
+    expect(view.findBox('ext_123_new','view')).toBeUndefined();
+    view.findBox('ext_123','create')!.props.onChange({target:{checked:true}});
+    await settle();
+    expect(view.findBox('ext_123','view')!.props.checked).toBe(true);
+    expect(view.findBox('ext_123','edit')!.props.checked).toBe(false);
+    expect(view.model.value.find(f => f.fieldCode==='ext_123_new')?.canEdit).toBe(true);
+    view.findBox('ext_123','edit')!.props.onChange({target:{checked:true}});
+    await settle();
+    view.findBox('ext_123','view')!.props.onChange({target:{checked:false}});
+    await settle();
+    expect(view.model.value).toEqual([]);
+  });
+
   it('多模块和空格关键字仅对匹配项批量授予，可撤销到原值', async () => {
     const groups = [
       ...catalogGroups,

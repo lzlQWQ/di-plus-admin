@@ -203,6 +203,7 @@
               </a-col>
             </a-row>
           </div>
+          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <ArchiveSummary v-if="open && !loadFailed && original && summaryFields.length" :fields="summaryFields" />
@@ -217,7 +218,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail"
+            :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -238,6 +239,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -356,6 +359,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('processPart');
   const original = ref<ProcessPartVO | null>(null);
   const draft = ref<PartFormDraft>({});
   const logPanelOpen = ref(false);
@@ -392,7 +396,7 @@
     return true;
   }
 
-  const canSubmit = computed(() => EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: PartEditableField): boolean {
@@ -549,7 +553,8 @@
     return { payload: payload as unknown as ProcessPartUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
       return Boolean(
@@ -588,6 +593,7 @@
       isAccessoryBomPart: canView('isAccessoryBomPart') && canEdit('isAccessoryBomPart') ? 0 : undefined,
     };
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -622,6 +628,8 @@
         sortOrder: detail.sortOrder ?? null,
         remark: detail.remark ?? null,
       };
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -638,9 +646,11 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!original.value) {
-        await processPartApi.create(buildCreatePayload());
+        await processPartApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('部位档案已创建');
         emit('reloadList');
@@ -648,11 +658,12 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await processPartApi.update(payload);
+      if (hasChange) await processPartApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('部位档案已保存');
       emit('reloadList');

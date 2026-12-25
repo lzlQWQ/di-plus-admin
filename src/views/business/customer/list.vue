@@ -71,7 +71,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="customer" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
     </a-form>
 
     <a-card size="small" :bordered="false">
@@ -138,6 +139,8 @@
             <template #icon><BookOutlined /></template>
             操作手册
           </a-button>
+
+          <CompanyTools ref="companyTools" module="customer" :columns="columns" :rows="rows" />
         </div>
 
         <div class="table-setting-block">
@@ -159,7 +162,7 @@
       <a-alert v-if="failed" type="error" show-icon message="客户档案列表加载失败，请刷新重试" style="margin-bottom: 12px" />
       <RecordTable
         v-else
-        :columns="columns"
+        :columns="companyTools?.arranged ?? columns"
         :data-source="rows"
         :pagination="false"
         :loading="loading"
@@ -285,6 +288,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';
@@ -748,6 +759,7 @@
 
   function buildQueryParams(): CustomerArchiveQueryDTO {
     return {
+      ...dynamicParams(),
       pageNum: query.pageNum,
       pageSize: query.pageSize,
       code: query.code?.trim() || undefined,
@@ -816,6 +828,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
     auditFilter.value = 'all';
     query.code = undefined;

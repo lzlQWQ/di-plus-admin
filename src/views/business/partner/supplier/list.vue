@@ -61,7 +61,8 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          </a-row>
+          <a-form-item class="query-form-item"><QuickFilter module="partnerSupplier" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
         </a-form>
 
         <a-card size="small" :bordered="false">
@@ -124,7 +125,9 @@
                 <template #icon><BookOutlined /></template>
                 操作手册
               </a-button>
-            </div>
+
+          <CompanyTools ref="companyTools" module="partnerSupplier" :columns="columns" :rows="rows" />
+        </div>
             <div class="table-setting-block">
               <TableOperator
                 v-if="userStore.permissionsReady && canSettings"
@@ -140,7 +143,7 @@
           <a-alert v-if="failed" type="error" show-icon message="供应商列表加载失败，请刷新重试" />
           <RecordTable
             v-else
-            :columns="columns"
+            :columns="companyTools?.arranged ?? columns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -303,6 +306,14 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import { defineAsyncComponent as companyComponent } from 'vue';
+  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
+  import { shallowRef as companyRef } from 'vue';
+  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
   import type { BasicCurrencyVO } from '/@/api/business/basic/currency/currency-model';
   import { displayDecimal } from '/@/lib/decimal';
@@ -715,7 +726,7 @@
     loading.value = true;
     failed.value = false;
     try {
-      const res = await supplierApi.queryPage({ ...query });
+      const res = await supplierApi.queryPage({ ...query, ...dynamicParams() });
       if (!mounted || seq !== pageSeq || !isCurrentSession(session)) return;
       rows.value = (res.data?.list ?? []).map((item) => ({ ...item }));
       total.value = Number(res.data?.total ?? 0);
@@ -747,6 +758,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await leaveEditor())) return;
     query.pageNum = 1;
     query.keyword = undefined;

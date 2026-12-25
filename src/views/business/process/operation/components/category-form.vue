@@ -179,6 +179,7 @@
               </a-form-item>
             </a-col>
           </a-row>
+          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <ArchiveSummary v-if="open && !loadFailed && original && auditFields.length" :fields="auditFields" />
@@ -193,7 +194,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail"
+            :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -214,6 +215,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -298,6 +301,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('processCategory');
   const original = ref<ProcessCategoryVO | null>(null);
   const draft = ref<CategoryDraft>({});
   const logPanelOpen = ref(false);
@@ -340,7 +344,7 @@
     return true;
   }
 
-  const canSubmit = computed(() => ALL_FIELDS.some((f) => isWritableField(f)));
+  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || ALL_FIELDS.some((f) => isWritableField(f)));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: CategoryEditableField): boolean {
@@ -534,7 +538,8 @@
     return normalizeScalar(field, draft.value[field]) !== normalizeScalar(field, (original.value as unknown as Record<string, unknown>)[field]);
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
       return Boolean(
@@ -612,6 +617,7 @@
       itemCategoryIds: [],
     };
     open.value = true;
+    await extra.load(undefined, undefined);
     void loadItemOptions();
     await nextTick();
     panelRef.value?.resetChanges?.();
@@ -646,6 +652,8 @@
         remark: detail.remark ?? null,
       };
       void loadItemOptions();
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -662,9 +670,11 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!original.value) {
-        await processCategoryApi.create(buildCreatePayload());
+        await processCategoryApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工序分类已创建');
         emit('reloadTree');
@@ -672,11 +682,12 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await processCategoryApi.update(payload);
+      if (hasChange) await processCategoryApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('工序分类已保存');
       emit('reloadTree');

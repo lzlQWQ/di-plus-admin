@@ -226,6 +226,7 @@
               <p v-if="showNoEditTip('remark')" class="field-readonly-tip">【无修改权限】</p>
             </a-form-item>
           </div>
+          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <ArchiveSummary v-if="open && !loadFailed && original && auditFields.length" :fields="auditFields" />
@@ -240,7 +241,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail"
+            :disabled="!!blocked || loadFailed || loadingDetail || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -261,6 +262,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
@@ -414,6 +417,7 @@
   const loadFailed = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('processOutsource');
   const original = ref<ProcessOutsourceVO | null>(null);
   const draft = ref<OutsourceFormDraft>({});
   const logPanelOpen = ref(false);
@@ -453,7 +457,7 @@
     return true;
   }
 
-  const canSubmit = computed(() => ALL_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || ALL_FIELDS.some((field) => isWritableField(field)));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: OutsourceEditableField): boolean {
@@ -705,7 +709,8 @@
     return { payload: payload as unknown as ProcessOutsourceUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
       return Boolean(
@@ -762,6 +767,7 @@
     }
     draft.value = next;
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -806,6 +812,8 @@
         defaultOrderQuote: detail.defaultOrderQuote ?? null,
         remark: detail.remark ?? null,
       };
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -822,9 +830,11 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!original.value) {
-        await processOutsourceApi.create(buildCreatePayload());
+        await processOutsourceApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('外发工序已创建');
         emit('reloadList');
@@ -832,11 +842,12 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await processOutsourceApi.update(payload);
+      if (hasChange) await processOutsourceApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('外发工序已保存');
       emit('reloadList');
