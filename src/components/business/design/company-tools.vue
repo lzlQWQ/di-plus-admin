@@ -83,7 +83,7 @@
           </a-tab-pane>
           <a-tab-pane v-if="rights.layout || rights.required" key="form" tab="详情字段">
             <p v-if="candidates.length || fields.length" class="design-tip">
-              必填项须显示。取消后端校验仅影响公司新增的规则，网页仍会校验。历史空值可保留。
+              必填项须显示。值校验只检查已填写的内容，未修改的历史值可保留。
             </p>
             <a-input v-if="formOptions.length > 8" v-model:value="fieldKeyword" placeholder="查找字段" allow-clear />
             <div v-for="c in filteredOptions" :key="c.value" class="setting form-setting">
@@ -99,6 +99,7 @@
               <CompanyRequired
                 v-if="rights.required && (c.dynamic || required.includes(c.value) || candidateKeys.has(c.value))"
                 :appearance="appearance"
+                :rule-kind="candidates.find(option => option.value === c.value)?.ruleKind"
                 :locked="required.includes(c.value)"
                 :field="c.value"
                 :label="c.label"
@@ -204,7 +205,7 @@
   const selectedColumn = computed(() => selected.value?.button ? undefined : selected.value?.key);
   const buttonNames = ref<string[]>([]);
   const required = systemFields(resource);
-  const candidates = ref<{ value: string; label: string }[]>([]);
+  const candidates = ref<NonNullable<Designer['requiredCandidates']>>([]);
   let initialLayout = '';
   const candidateKeys = computed(() => new Set(candidates.value.map((c) => c.value)));
   const fieldKeyword = ref('');

@@ -13,21 +13,34 @@
       <a-checkbox
         :checked="required && (dynamic ? dynamic.serverValidate !== false : !appearance.clientOnlyFields?.includes(field))"
         :disabled="!required || hidden"
-        :aria-label="label + '后端校验'"
+        :aria-label="label + '后端必填'"
         title="关闭后，网页仍要求填写，接口和导入不再额外校验此项"
         @change="toggleServerValidation($event.target.checked)"
-        >后端校验</a-checkbox
+        >后端必填</a-checkbox
       >
+      <ValueRule v-if="kind && kind !== 'SINGLE'" :label="label" :kind="kind" :rule="dynamic ? dynamic.rule : appearance.valueRules?.[field]"
+        :dynamic="!!dynamic" @change="setRule" />
     </template>
   </span>
 </template>
 
 <script setup lang="ts">
+  import ValueRule from './value-rule.vue';
+  import type { FieldRule } from './value-rule';
   import { computed } from 'vue';
   import { LockOutlined } from '@ant-design/icons-vue';
   import type { Appearance, Field } from './page-design';
   import { isRequired, setRequired, setServerValidation } from './required-fields';
-  const props = defineProps<{ appearance: Appearance; field: string; label: string; locked?: boolean; dynamic?: Field }>();
+  const props = defineProps<{ appearance: Appearance; field: string; label: string; locked?: boolean; dynamic?: Field; ruleKind?: FieldRule['kind'] }>();
+  const kind = computed(() => props.dynamic?.kind ?? props.ruleKind);
+  function setRule(rule?: FieldRule) {
+    if (props.locked) return;
+    if (props.dynamic) return Object.assign(props.dynamic, { rule });
+    const valueRules = { ...props.appearance.valueRules };
+    if (rule) valueRules[props.field] = rule;
+    else delete valueRules[props.field];
+    Object.assign(props.appearance, { valueRules });
+  }
   const required = computed(() => props.dynamic ? !!props.dynamic.required : isRequired(props.appearance, props.field));
   const hidden = computed(() => props.appearance.formHidden.includes(props.field));
   function toggleRequired(value: boolean) {

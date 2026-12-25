@@ -54,6 +54,7 @@
                 <CompanyRequired
                   v-if="rights.required && picked.field && (pickedDynamic || systemRequired(resource, picked.field) || draft.requiredCandidates?.some(c => c.value === picked?.field))"
                   :dynamic="pickedDynamic"
+                  :rule-kind="draft.requiredCandidates?.find(option => option.value === picked?.field)?.ruleKind"
                   :locked="systemRequired(resource, picked.field)"
                   :appearance="draft.page.appearance" :field="picked.field" :label="picked.label"
                 />
@@ -92,7 +93,7 @@
                       v-model:value="selected.kind" option-type="button" button-style="solid"
                       :disabled="!manage || !!selected.code"
                       :options="kindOptions"
-                      @change="selected.dictionary = undefined"
+                      @change="selected.dictionary = undefined; selected.rule = undefined"
                     />
                   </a-form-item>
                   <a-form-item v-if="isDictionary(selected)" label="数据字典" required>
@@ -112,11 +113,13 @@
                     <a-checkbox v-if="rights.required" v-model:checked="selected.required" :disabled="!!selected.code && draft.page.appearance.formHidden.includes(selected.code)"
                       @change="selected.serverValidate = true">必填</a-checkbox>
                     <a-checkbox v-if="rights.required" :checked="!!selected.required && selected.serverValidate !== false" :disabled="!selected.required"
-                      @change="selected.serverValidate = $event.target.checked">后端校验</a-checkbox>
-                    <a-switch v-if="manage" :disabled="selected.required && !rights.required" v-model:checked="selected.active" checked-children="已启用" un-checked-children="已停用" />
+                      @change="selected.serverValidate = $event.target.checked">后端必填</a-checkbox>
+                    <ValueRule v-if="rights.required && selected.kind !== 'SINGLE'" :key="index" :kind="selected.kind" :rule="selected.rule"
+                      :label="selected.name || '新字段'" dynamic @change="selected.rule = $event" />
+                    <a-switch v-if="manage" :disabled="!!(selected.required || selected.rule) && !rights.required" v-model:checked="selected.active" checked-children="已启用" un-checked-children="已停用" />
                   </div>
                   <p v-if="selected.required" class="tip">
-                    {{ selected.serverValidate === false ? '仅页面要求填写，接口和导入不额外校验。' : '页面、接口和导入都校验。' }}无填写权限免填，历史空值可保留。
+                    {{ selected.serverValidate === false ? '仅网页要求必填。' : '页面、接口和导入都要求必填。' }}无填写权限免填，历史空值可保留。
                   </p>
                   <div class="design-bar">
                     <a-button v-if="arrange" @click="move(-1)" :disabled="index === 0">上移</a-button>
@@ -124,7 +127,7 @@
                     <a-button v-if="!selected.code" danger type="text" @click="remove">移除未发布字段</a-button>
                     <template v-else-if="manage && rights.remove">
                       <span v-if="draft.usedFields?.includes(selected.code)" class="tip">已有数据，只能停用</span>
-                      <span v-else-if="selected.required && !rights.required" class="tip">删除必填项需必填管理权限</span>
+                      <span v-else-if="!!(selected.required || selected.rule) && !rights.required" class="tip">删除带校验的字段需必填管理权限</span>
                       <a-button v-else danger @click="confirmRemove">删除{{ section ? '明细列' : '字段' }}</a-button>
                     </template>
                   </div>
@@ -135,12 +138,12 @@
                 <a-empty v-else :description="manage ? '暂无动态字段，点击「新增字段」开始配置' : '暂无动态字段'" />
                 <a-alert v-if="draft.page.removed?.length" type="warning" show-icon :message="'待删除 ' + draft.page.removed.length + ' 项，发布后生效。取消可放弃本次修改。'" />
               </a-tab-pane>
-              <a-tab-pane v-if="rights.required && draft.requiredCandidates?.length" key="required" tab="主字段必填">
-                <p>系统必填项不可取消。关闭后端校验后，网页仍要求填写。历史空值可以保留。</p>
+              <a-tab-pane v-if="rights.required && draft.requiredCandidates?.length" key="required" tab="主字段校验">
+                <p>系统必填项不可取消。选填项也可设置值校验，未修改的历史值可保留。</p>
                 <a-input v-model:value="requiredSearch" allow-clear placeholder="查找主字段" />
                 <div v-for="c in requiredOptions" :key="c.value" class="rule-row">
                   <span>{{ c.label }}</span>
-                  <CompanyRequired :appearance="draft.page.appearance" :label="c.label" :field="c.value" :locked="systemRequired(resource, c.value)" />
+                  <CompanyRequired :appearance="draft.page.appearance" :label="c.label" :field="c.value" :rule-kind="draft.requiredCandidates?.find(option => option.value === c.value)?.ruleKind" :locked="systemRequired(resource, c.value)" />
                 </div>
                 <a-empty v-if="!requiredOptions.length" description="未找到匹配字段" />
               </a-tab-pane>
@@ -210,6 +213,7 @@
   import DeliveryLog from '/@/views/system/webhook/delivery-log.vue';
   import {useUserStore} from '/@/store/modules/system/user';
   const user=useUserStore();
+  import ValueRule from './value-rule.vue';
   import CompanyRequired from './company-required.vue';
   import { isRequired, systemRequired, systemFields } from './required-fields';
   const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; snapshot?:()=>string; anchors: { label: string; value: string }[] }>();
