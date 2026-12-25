@@ -499,8 +499,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { mainViolation } from '/@/components/business/design/value-rule';
   import DesignTools from '/@/components/business/design/design-tools.vue';
-  import { missingRequired, useDesign } from '/@/components/business/design/page-design';
+  import { fieldIssue, useDesign } from '/@/components/business/design/page-design';
   import { isRequired, missingRequired as missingMainField } from '/@/components/business/design/required-fields';
   import { message } from 'ant-design-vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
@@ -609,11 +610,17 @@
         message.warning('请填写' + changeLabels[requiredKey]);
         return;
       }
+      const issue = mainViolation(design.schema.value?.appearance, values, original.value.id ? original.value : undefined,
+        (key) => writable(key as Parameters<typeof writable>[0]));
+      if (issue) {
+        revealField(issue.key);
+        return message.warning((changeLabels[issue.key] ?? issue.key) + '，' + issue.message);
+      }
     }
-    const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, design.creating.value);
+    const missing = fieldIssue(design.fields.value, design.values.value, design.initial.value, design.creating.value);
     if (missing) {
       revealField(missing.field.anchor);
-      message.warning('请填写' + missing.field.name);
+      message.warning(missing.message);
       return;
     }
     return submit();

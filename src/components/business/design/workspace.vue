@@ -70,7 +70,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { missingRequired, useDesign, type Values } from './page-design';
+  import { fieldIssue, useDesign, type Values } from './page-design';
   import { modules } from './modules';
   import FieldInput from './field-input.vue';
   import FieldFilters from './field-filters.vue';
@@ -159,8 +159,8 @@
   }
   async function save() {
     if (!current.value || saving.value) return;
-    const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, false);
-    if (missing) return message.warning('请填写' + missing.field.name);
+    const missing = fieldIssue(design.fields.value, design.values.value, design.initial.value, false);
+    if (missing) return message.warning(missing.message);
     const session = captureSession();
     saving.value = true;
     try {

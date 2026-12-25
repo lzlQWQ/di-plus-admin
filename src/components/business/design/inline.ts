@@ -4,7 +4,7 @@ import { getRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { useUserStore } from '/@/store/modules/system/user';
 import { modules, type Module } from './modules';
-import { missingRequired, provideDesign, type Values } from './page-design';
+import { fieldIssue, provideDesign, type Values } from './page-design';
 
 interface Entry {
   id: string;
@@ -91,10 +91,10 @@ export function useInlineFields(resource: Module) {
       message.warning(problem.value || '请等待动态字段加载完成');
       return false;
     }
-    const missing = writable.value && missingRequired(visible.value, values.value, initial.value, creating.value);
+    const missing = writable.value && fieldIssue(visible.value, values.value, initial.value, creating.value);
     invalid.value = missing ? missing.field.code : '';
     if (!missing) return true;
-    message.warning('请填写' + missing.field.name);
+    message.warning(missing.message);
     void nextTick(() => {
       const el = section.value?.querySelector<HTMLElement>('[data-invalid="true"]');
       el?.scrollIntoView({ block: 'center' });

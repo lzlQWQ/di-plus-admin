@@ -138,11 +138,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { mainViolation } from '/@/components/business/design/value-rule';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowFields from '/@/components/business/design/row-fields.vue';
 
   import DesignTools from '/@/components/business/design/design-tools.vue';
-  import { missingRequired, useDesign } from '/@/components/business/design/page-design';
+  import { fieldIssue, useDesign } from '/@/components/business/design/page-design';
   import { missingRequired as missingMainField } from '/@/components/business/design/required-fields';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
@@ -422,15 +423,20 @@
         message.warning('请填写' + fieldNames[requiredKey as keyof typeof fieldNames]);
         return;
       }
+      const issue = !onlyExtensions && mainViolation(design.schema.value?.appearance, draft.value, original.value, (key) => view(key) && writable(key));
+      if (issue) {
+        locate(issue.key);
+        return message.warning((fieldNames[issue.key as keyof typeof fieldNames] ?? issue.key) + '，' + issue.message);
+      }
       const invalidRow=rowColumns.missing(draft.value,original.value,writable);
       if (invalidRow) {
         locate(invalidRow.group);
         return message.warning(invalidRow.message);
       }
-      const missing = missingRequired(design.fields.value, design.values.value, design.initial.value, design.creating.value);
+      const missing = fieldIssue(design.fields.value, design.values.value, design.initial.value, design.creating.value);
       if (missing) {
         locate(missing.field.anchor);
-        message.warning('请填写' + missing.field.name);
+        message.warning(missing.message);
         return;
       }
       const input = onlyExtensions ? {} as ReturnType<typeof buildItemInput>

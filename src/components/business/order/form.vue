@@ -596,7 +596,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { designKey, provideDesign, missingRequired, type Visible } from '/@/components/business/design/page-design';
+  import { mainViolation } from '/@/components/business/design/value-rule';
+  import { designKey, provideDesign, fieldIssue, type Visible } from '/@/components/business/design/page-design';
   import { isRequired, missingRequired as missingHeader } from '/@/components/business/design/required-fields';
   import FieldInput from '/@/components/business/design/field-input.vue';
   import DesignTools from '/@/components/business/design/design-tools.vue';
@@ -2083,11 +2084,11 @@
       tab.value = requiredRow.group === 'lines' ? (production && requiredRow.section === 'lines' ? 'vertical' : 'main') : requiredRow.group;
       return message.warning(requiredRow.message);
     }
-    const missing = missingRequired(extraFields.value, extensionValues.value, design.initial.value, !row.id);
+    const missing = fieldIssue(extraFields.value, extensionValues.value, design.initial.value, !row.id);
     if (missing) {
       collapsed.value = false;
       tab.value = extraFields.value.length > inlineLimit ? 'extensions' : 'main';
-      return message.warning('请填写' + missing.field.name);
+      return message.warning(missing.message);
     }
     // 只改单头扩展时，不要求用户补录旧单的 PO、结算资料或历史明细。
     const input = payload();
@@ -2099,12 +2100,14 @@
     };
     for (const key of required)
       if (write(key) && (!row.id || key in row) && !Reflect.get(row, key)) return invalid('请填写' + (key === 'partyId' ? party : labels[key]));
-    const missingKey = missingHeader(design.schema.value?.appearance, row, row.id ? initial : undefined, write);
+    const issue = mainViolation(design.schema.value?.appearance, row, row.id ? initial : undefined, write);
+    const missingKey = issue?.key ?? missingHeader(design.schema.value?.appearance, row, row.id ? initial : undefined, write);
     if (missingKey) {
       collapsed.value = false;
       tab.value = moreFields.value.some(k => k === missingKey) ? 'more'
         : ['covenantId', 'terms', 'termsTw', 'termsEn', 'notice'].includes(missingKey) ? 'terms' : 'main';
-      return message.warning('请填写' + (labels[missingKey] ?? missingKey));
+      const label = labels[missingKey] ?? missingKey;
+      return message.warning(issue ? label + '，' + issue.message : '请填写' + label);
     }
     if (row.orderDate && row.deliveryDate && (write('orderDate') || write('deliveryDate')) && row.orderDate > row.deliveryDate)
       return invalid('交货日期不能早于开单日期');

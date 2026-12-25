@@ -219,6 +219,7 @@
 </template>
 
 <script setup lang="ts">
+  import { mainViolation } from '/@/components/business/design/value-rule';
   import { ref, computed, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -542,6 +543,11 @@
       if (absent === 'remark') tab.value = 'notes';
       message.warning('请填写' + names[absent]);
       return;
+    }
+    const issue = mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
+    if (issue) {
+      if (issue.key === 'remark') tab.value = 'notes';
+      return message.warning((names[issue.key] ?? issue.key) + '，' + issue.message);
     }
     const body: DocumentRow = changes(draft.value, old, [...fields, 'remark'].filter(write));
     if (old) {
