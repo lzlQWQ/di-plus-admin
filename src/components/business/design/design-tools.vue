@@ -1,138 +1,187 @@
 <template>
-  <a-button v-if="schema?.buttons?.length && id" :loading="busy" :disabled="disabled || designing" @click="notify(id)">
-    {{ schema.buttons[0] }}
-  </a-button>
-  <template v-if="user.administratorFlag">
-    <a-button v-if="!designing" :disabled="disabled" @click="designing = true"><EditOutlined />编辑页面</a-button>
-    <template v-else>
-      <a-button type="primary" @click="openEditor()">字段与按钮</a-button>
-      <a-button @click="designing = false">退出设计</a-button>
-      <span class="tip">点击字段之间的 ＋ 插入</span>
-    </template>
-    <a-drawer
-      :open="open"
-      title="编辑页面"
-      :width="'min(600px, 100vw)'"
-      :mask-closable="!saving"
-      :closable="!saving"
-      :keyboard="!saving"
-      @close="close"
+  <span v-if="!embedded" ref="mountPoint" hidden />
+  <div v-if="user.administratorFlag || (schema?.buttons?.length && id)" class="design-actions">
+    <a-button
+      v-if="schema?.buttons?.length && id"
+      data-design-button="独立通知"
+      :loading="busy"
+      :disabled="disabled || designing"
+      @click="notify(id)"
     >
-      <a-spin :spinning="saving">
-        <template v-if="draft">
-          <a-alert show-icon message="发布后全公司共用此布局，数据按档案和字段权限显示。" type="info" />
-          <a-tabs v-model:active-key="tab">
-            <a-tab-pane key="fields" tab="动态字段">
-              <div class="design-bar">
-                <a-select
-                  v-model:value="index"
-                  show-search
-                  option-filter-prop="label"
-                  style="flex: 1; min-width: 0"
-                  placeholder="选择字段"
-                  :options="fieldOptions"
-                />
-                <a-button @click="add(anchors[0].value)"><PlusOutlined />新增字段</a-button>
-              </div>
-              <a-form v-if="selected" layout="vertical" :model="selected" class="design-form">
-                <a-form-item label="字段名称" required>
-                  <a-input v-model:value.trim="selected.name" placeholder="例如 IP" :maxlength="32" />
-                </a-form-item>
-                <a-form-item label="插入位置" required>
-                  <a-select v-model:value="selected.anchor" show-search option-filter-prop="label" :options="anchors" />
-                </a-form-item>
-                <a-form-item label="类型" :extra="selected.code ? '已发布字段锁定类型和数据来源，旧值会一直保留。' : ''">
-                  <a-select
-                    v-model:value="selected.kind"
-                    :disabled="!!selected.code"
-                    :options="kindOptions"
-                    @change="selected.dictionary = undefined"
+      {{ schema.buttons[0] }}
+    </a-button>
+    <template v-if="user.administratorFlag">
+      <template v-if="!embedded">
+        <a-button v-if="!designing" type="dashed" :disabled="disabled" @click="designing = true"
+          ><template #icon><EditOutlined /></template>编辑页面</a-button
+        >
+        <template v-else>
+          <a-button @click="openEditor()"
+            ><template #icon><FormOutlined /></template>字段与按钮</a-button
+          >
+          <a-button @click="designing = false">退出设计</a-button>
+          <span class="tip">点按钮或字段配置，点 ＋ 插入</span>
+        </template>
+      </template>
+      <a-drawer
+        :open="open"
+        title="编辑页面"
+        :width="'min(600px, 100vw)'"
+        :mask-closable="!saving"
+        :closable="!saving"
+        :keyboard="!saving"
+        @close="close"
+      >
+        <a-spin :spinning="saving">
+          <template v-if="draft">
+            <a-alert show-icon message="发布后全公司共用此布局，数据按档案和字段权限显示。" type="info" />
+            <a-tabs v-model:active-key="tab">
+              <a-tab-pane v-if="picked" key="picked" :tab="picked.label">
+                <div class="quick-detail">
+                  <strong>{{ picked.label }}</strong>
+                  <a-switch
+                    v-if="canHide"
+                    :checked="!hidden"
+                    checked-children="全公司显示"
+                    un-checked-children="全公司隐藏"
+                    @change="toggleDisplay"
                   />
-                </a-form-item>
-                <a-form-item v-if="isDictionary(selected)" label="数据字典" required>
+                  <small v-else>保存入口与必填项保持显示</small>
+                </div>
+                <a-button v-if="picked.field?.startsWith('ext_')" @click="tab = 'fields'">编辑字段与插入位置</a-button>
+                <template v-if="quickActions.length">
+                  <p>操作成功后通知一次。选择接收目标即可绑定。</p>
+                  <a-alert v-if="!draft.targets.length" message="暂无接收目标，请先配置服务端 diplus.page-hooks。" type="warning" show-icon />
+                  <div v-for="op in quickActions" :key="op.value" class="action-row">
+                    <strong>{{ op.label }}</strong>
+                    <a-select allow-clear :value="binding(op.value)?.target" placeholder="不发送通知" :options="targets" @change="bind(op, $event)" />
+                  </div>
+                  <a-input
+                    v-if="picked.action === 'manual' && manual"
+                    v-model:value.trim="manual.label"
+                    placeholder="输入独立按钮名称"
+                    :maxlength="24"
+                  />
+                </template>
+                <p v-else-if="picked.button">此按钮仅在页面内操作，未单独保存。需要在保存后通知时，请配置底部的保存按钮。</p>
+              </a-tab-pane>
+              <a-tab-pane key="fields" tab="动态字段">
+                <div class="design-bar">
                   <a-select
-                    v-model:value="selected.dictionary"
-                    :disabled="!!selected.code"
+                    v-model:value="index"
                     show-search
                     option-filter-prop="label"
-                    placeholder="选择已启用的数据字典"
-                    :options="dictOptions"
+                    style="flex: 1; min-width: 0"
+                    placeholder="选择字段"
+                    :options="fieldOptions"
                   />
-                </a-form-item>
-                <div class="design-bar">
-                  <a-checkbox v-model:checked="selected.inList">列表显示</a-checkbox>
-                  <a-checkbox v-model:checked="selected.searchable">允许筛选</a-checkbox>
-                  <a-switch v-model:checked="selected.active" checked-children="已启用" un-checked-children="已停用" />
+                  <a-button @click="add(anchors[0].value)"
+                    ><template #icon><PlusOutlined /></template>新增字段</a-button
+                  >
                 </div>
-                <div class="design-bar">
-                  <a-button @click="move(-1)" :disabled="index === 0">上移</a-button>
-                  <a-button @click="move(1)" :disabled="index >= draft.page.fields.length - 1">下移</a-button>
-                  <a-button v-if="!selected.code" danger type="text" @click="remove">移除未发布字段</a-button>
-                </div>
-                <a-typography-text type="secondary"
-                  >同一位置按字段顺序排列。新字段默认仅管理员可见。请在系统管理的角色或个人字段权限中搜索字段名称，分别勾选查看、新增填写和修改。</a-typography-text
-                >
-              </a-form>
-              <a-empty v-else description="还没有动态字段，可从原表单直接选择插入位置" />
-            </a-tab-pane>
-            <a-tab-pane key="actions" tab="按钮联动">
-              <p>业务操作成功后通知一次。独立按钮放在详情底部，使用者还需「调用 Webhook」权限。</p>
-              <a-alert
-                v-if="!draft.targets.length"
-                message="尚未设置接收目标，请在服务端配置 diplus.page-hooks 后再绑定。"
-                show-icon
-                type="warning"
-              />
-              <div v-for="op in actions" :key="op.value" class="action-row">
-                <strong>{{ op.label }}</strong>
-                <a-select
-                  allow-clear
-                  :value="binding(op.value)?.target"
-                  placeholder="不发送通知"
-                  :options="targets"
-                  style="width: 100%"
-                  @change="bind(op, $event)"
+                <a-form v-if="selected" layout="vertical" :model="selected" class="design-form">
+                  <a-form-item label="字段名称" required>
+                    <a-input v-model:value.trim="selected.name" placeholder="例如 IP" :maxlength="32" />
+                  </a-form-item>
+                  <a-form-item label="插入位置" required>
+                    <a-select v-model:value="selected.anchor" show-search option-filter-prop="label" :options="anchors" />
+                  </a-form-item>
+                  <a-form-item label="类型" :extra="selected.code ? '已发布字段锁定类型和数据来源，旧值会一直保留。' : ''">
+                    <a-select
+                      v-model:value="selected.kind"
+                      :disabled="!!selected.code"
+                      :options="kindOptions"
+                      @change="selected.dictionary = undefined"
+                    />
+                  </a-form-item>
+                  <a-form-item v-if="isDictionary(selected)" label="数据字典" required>
+                    <a-select
+                      v-model:value="selected.dictionary"
+                      :disabled="!!selected.code"
+                      show-search
+                      option-filter-prop="label"
+                      placeholder="选择已启用的数据字典"
+                      :options="dictOptions"
+                    />
+                  </a-form-item>
+                  <div class="design-bar">
+                    <a-checkbox v-model:checked="selected.inList">列表显示</a-checkbox>
+                    <a-checkbox v-model:checked="selected.searchable">允许筛选</a-checkbox>
+                    <a-switch v-model:checked="selected.active" checked-children="已启用" un-checked-children="已停用" />
+                  </div>
+                  <div class="design-bar">
+                    <a-button @click="move(-1)" :disabled="index === 0">上移</a-button>
+                    <a-button @click="move(1)" :disabled="index >= draft.page.fields.length - 1">下移</a-button>
+                    <a-button v-if="!selected.code" danger type="text" @click="remove">移除未发布字段</a-button>
+                  </div>
+                  <a-typography-text type="secondary"
+                    >同一位置按字段顺序排列。新字段默认仅管理员可见。请在系统管理的角色或个人字段权限中搜索字段名称，分别勾选查看、新增填写和修改。</a-typography-text
+                  >
+                </a-form>
+                <a-empty v-else description="暂无动态字段，点击「新增字段」开始配置" />
+              </a-tab-pane>
+              <a-tab-pane v-if="original" key="actions" tab="按钮联动">
+                <p>业务操作成功后通知一次。独立按钮放在详情底部，使用者还需「调用 Webhook」权限。</p>
+                <a-alert
+                  v-if="!draft.targets.length"
+                  message="尚未设置接收目标，请在服务端配置 diplus.page-hooks 后再绑定。"
+                  show-icon
+                  type="warning"
                 />
-                <a-input v-if="op.value === 'manual' && manual" v-model:value.trim="manual.label" placeholder="输入独立按钮名称" :maxlength="24" />
-              </div>
-            </a-tab-pane>
-            <a-tab-pane key="history" tab="最近投递">
-              <a-empty v-if="!draft.events.length" description="暂无通知记录" />
-              <a-list :data-source="draft.events" size="small">
-                <template #renderItem="{ item }">
-                  <a-list-item>
-                    <div>
-                      {{ actions.find((a) => a.value === item.actionCode)?.label }} → {{ item.targetKey }}<br /><small
-                        >{{ item.created }} · {{ item.eventNo }}</small
-                      >
-                    </div>
-                    <a-tag :color="item.result.startsWith('HTTP_2') ? 'green' : 'default'">{{ item.result }}</a-tag>
-                  </a-list-item>
-                </template>
-              </a-list>
-            </a-tab-pane>
-          </a-tabs>
+                <div v-for="op in actions" :key="op.value" class="action-row">
+                  <strong>{{ op.label }}</strong>
+                  <a-select
+                    allow-clear
+                    :value="binding(op.value)?.target"
+                    placeholder="不发送通知"
+                    :options="targets"
+                    style="width: 100%"
+                    @change="bind(op, $event)"
+                  />
+                  <a-input v-if="op.value === 'manual' && manual" v-model:value.trim="manual.label" placeholder="输入独立按钮名称" :maxlength="24" />
+                </div>
+              </a-tab-pane>
+              <a-tab-pane v-if="original" key="history" tab="最近投递">
+                <a-empty v-if="!draft.events.length" description="暂无通知记录" />
+                <a-list :data-source="draft.events" size="small">
+                  <template #renderItem="{ item }">
+                    <a-list-item>
+                      <div>
+                        {{ actions.find((a) => a.value === item.actionCode)?.label }} → {{ item.targetKey }}<br /><small
+                          >{{ item.created }} · {{ item.eventNo }}</small
+                        >
+                      </div>
+                      <a-tag :color="item.result.startsWith('HTTP_2') ? 'green' : 'default'">{{ item.result }}</a-tag>
+                    </a-list-item>
+                  </template>
+                </a-list>
+              </a-tab-pane>
+            </a-tabs>
+          </template>
+        </a-spin>
+        <template #footer>
+          <a-space>
+            <a-button type="primary" :loading="saving" :disabled="!draft" @click="save">发布页面</a-button>
+            <a-button :disabled="saving" @click="close">取消</a-button>
+          </a-space>
         </template>
-      </a-spin>
-      <template #footer>
-        <a-space>
-          <a-button type="primary" :loading="saving" :disabled="!draft" @click="save">发布页面</a-button>
-          <a-button :disabled="saving" @click="close">取消</a-button>
-        </a-space>
-      </template>
-    </a-drawer>
-  </template>
+      </a-drawer>
+    </template>
+  </div>
 </template>
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
-  import { EditOutlined, PlusOutlined } from '@ant-design/icons-vue';
+  import { EditOutlined, FormOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useDesign, types, type Field, type Designer } from './page-design';
-  const props = defineProps<{ id?: string; disabled: boolean; anchors: { label: string; value: string }[] }>();
+  import { useDetailPick, type DetailTarget } from './detail-pick';
+  const props = defineProps<{ embedded?: boolean; id?: string; disabled: boolean; anchors: { label: string; value: string }[] }>();
   const { designing, anchor, resource, schema, busy, notify, configure, publish } = useDesign();
   const user = useUserStore();
+  const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
+  defineExpose({ openEditor });
   const open = ref(false);
   const index = ref(0);
   const saving = ref(false);
@@ -163,6 +212,35 @@
         }
       : { updateReferences: '同步款号' }),
   }).map(([value, label]) => ({ value, label }));
+  const picked = ref<DetailTarget>();
+  const quickActions = computed(() =>
+    actions.filter((op) => (picked.value?.label === '保存' ? ['create', 'update'].includes(op.value) : op.value === picked.value?.action))
+  );
+  const canHide = computed(
+    () => picked.value?.label !== '保存' && !['name', 'code', 'purchaseUnitId', 'processUnitId', 'categoryId'].includes(picked.value?.field ?? '')
+  );
+  const hiddenKeys = computed(() => (picked.value?.field ? draft.value?.page.appearance.formHidden : draft.value?.page.appearance.buttons));
+  const pickedKey = computed(() => picked.value?.field ?? picked.value?.button ?? '');
+  const hidden = computed(() => hiddenKeys.value?.includes(pickedKey.value));
+  function toggleDisplay() {
+    const list = hiddenKeys.value;
+    if (!list || !canHide.value) return;
+    if (hidden.value) list.splice(list.indexOf(pickedKey.value), 1);
+    else list.push(pickedKey.value);
+  }
+  const mountPoint = useDetailPick(
+    designing,
+    () => schema.value?.appearance,
+    (item) => {
+      if (open.value || props.embedded) return;
+      if (item.field)
+        item.label =
+          schema.value?.fields.find((f) => f.field.code === item.field)?.field.name ??
+          props.anchors.find((a) => a.value === item.field)?.label.replace(/ 后$/, '') ??
+          item.label;
+      void openEditor(undefined, item.field, undefined, item);
+    }
+  );
   const binding = (key: string) => draft.value?.page.actions.find((a) => a.trigger === key);
   const manual = computed(() => binding('manual'));
   const isDictionary = (field: Field) => ['SINGLE', 'MULTI'].includes(field.kind);
@@ -202,11 +280,12 @@
       draft.value = undefined;
     }
   });
-  async function openEditor(after?: string) {
+  async function openEditor(after?: string, code?: string, action?: string, target?: DetailTarget) {
     if (!user.administratorFlag || saving.value || props.disabled) return;
     const session = captureSession();
     const request = ++seq;
-    tab.value = 'fields';
+    picked.value = target;
+    tab.value = target ? 'picked' : 'fields';
     open.value = true;
     saving.value = true;
     draft.value = undefined;
@@ -217,6 +296,15 @@
       draft.value = result.data;
       baseline = JSON.stringify(result.data.page);
       if (after) add(after);
+      if (code)
+        index.value = Math.max(
+          0,
+          result.data.page.fields.findIndex((f) => f.code === code)
+        );
+      if (action && original) {
+        tab.value = 'actions';
+        actions.sort((a, b) => Number(b.value === action) - Number(a.value === action));
+      }
     } catch {
       open.value = false;
     } finally {
@@ -262,10 +350,43 @@
   }
 </script>
 <style scoped>
+  .quick-detail {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    margin: 16px 0;
+  }
+  :global(.design-concealed) {
+    display: none !important;
+  }
+  :global(.design-muted) {
+    opacity: 0.55;
+  }
+  :global(.picking-detail [data-design-button]),
+  :global(.picking-detail [data-design-field] .ant-form-item-label) {
+    outline: 1px dashed var(--di-purple);
+    outline-offset: 1px;
+    cursor: pointer;
+  }
+  :global(.picking-detail [data-design-field] :is(input, textarea, .ant-select, .ant-input-number)),
+  :global(.picking-detail [data-design-button]:disabled) {
+    pointer-events: none !important;
+  }
+  .design-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+  .design-actions > .ant-btn {
+    margin: 0;
+  }
+
   .design-bar {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     margin-bottom: 16px;
   }
@@ -277,7 +398,7 @@
     display: grid;
     grid-template-columns: minmax(94px, 1fr) minmax(0, 2fr);
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     padding: 12px 0;
     border-bottom: 1px solid #8883;
   }
