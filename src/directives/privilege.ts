@@ -1,3 +1,4 @@
+import type { DirectiveBinding } from 'vue';
 /* * 权限 * * @author lzl
  * @date 2026-08-19
  */ import { useUserStore } from '/@/store/modules/system/user';
@@ -9,7 +10,7 @@ export function privilegeDirective(el: { parentNode: { removeChild: (arg0: any) 
     return true;
   } // 获取功能点权限
 
-  let userPointsList = useUserStore().getPointList;
+  const userPointsList = useUserStore().getPointList;
   if (!userPointsList) {
     return false;
   } // 如果没有权限，删除节点

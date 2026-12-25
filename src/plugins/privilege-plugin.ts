@@ -10,7 +10,7 @@ const privilege = (value: string) => {
     return true;
   } // 获取功能点权限
 
-  let userPointsList = useUserStore().getPointList;
+  const userPointsList = useUserStore().getPointList;
   if (!userPointsList) {
     return false;
   }

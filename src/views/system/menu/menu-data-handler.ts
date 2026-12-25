@@ -1,7 +1,24 @@
+interface TreeRow { id: string; parentId?: unknown; children?: TreeRow[] }
+interface MenuRow extends TreeRow {
+  menuName: string;
+  disabledFlag: boolean;
+  menuType: number;
+  component?: string;
+  path?: string;
+  apiPerms?: string;
+  webPerms?: string;
+  frameFlag?: boolean;
+  cacheFlag?: boolean;
+  visibleFlag?: boolean;
+  children?: MenuRow[];
+  [key: string]: unknown;
+}
+interface MenuFilter { keywords?: string; menuType?: string | number; frameFlag?: number; cacheFlag?: number; visibleFlag?: number; disabledFlag?: number }
+
 /* * 此文件是处理 菜单数据的类，主要用于： * 1、菜单树形表格的构造 * 2、菜单的前端过滤 * * @author lzl
  * @date 2026-08-19
  */ import _ from 'lodash';
-/** * 过滤菜单 * @param {*} menuList * @param {*} queryForm * @returns */ export const filterMenuByQueryForm = (menuList, queryForm) => {
+/** * 过滤菜单 * @param {*} menuList * @param {*} queryForm * @returns */ export const filterMenuByQueryForm = (menuList: MenuRow[], queryForm: MenuFilter) => {
   if (!menuList || menuList.length === 0) {
     return [];
   }
@@ -13,7 +30,7 @@ const filterResult = [];
   }
   return filterResult;
 };
-/** * 构建菜单表格树形数据 */ export const buildMenuTableTree = (menuList) => {
+/** * 构建菜单表格树形数据 */ export const buildMenuTableTree = <T extends TreeRow>(menuList: T[]): T[] => {
   const topMenuList = [];
   const idSet = new Set();
   for (const menu of menuList) {
@@ -29,7 +46,7 @@ const filterResult = [];
   recursiveMenuTree(menuList, topMenuList);
   return topMenuList;
 };
-/** * 递归遍历菜单树形数据 * @param {*} menuList * @param {*} parentArray */ function recursiveMenuTree(menuList, parentArray) {
+/** * 递归遍历菜单树形数据 * @param {*} menuList * @param {*} parentArray */ function recursiveMenuTree(menuList: TreeRow[], parentArray: TreeRow[]) {
   for (const parent of parentArray) {
     const children = menuList.filter((e) => e.parentId === parent.id);
     if (children.length > 0) {
@@ -38,7 +55,7 @@ const filterResult = [];
     }
   }
 }
-/** * 过滤菜单状态 * @param {*} menu * @param {*} queryForm * @returns */ function isMenuExistMenuFlag(menu, queryForm) {
+/** * 过滤菜单状态 * @param {*} menu * @param {*} queryForm * @returns */ function isMenuExistMenuFlag(menu: MenuRow, queryForm: MenuFilter) {
   let frameFlagCondition = false;
   if (!_.isNil(queryForm.frameFlag)) {
     frameFlagCondition = !_.isNil(menu.frameFlag) && menu.frameFlag === (queryForm.frameFlag === 1);
@@ -65,7 +82,7 @@ let disabledFlagCondition = false;
   }
   return frameFlagCondition && cacheFlagCondition && visibleFlagCondition && disabledFlagCondition;
 }
-/** * 过滤菜单类型 * @param {*} menu * @param {*} menuType * @returns */ function isMenuExistMenuType(menu, menuType) {
+/** * 过滤菜单类型 * @param {*} menu * @param {*} menuType * @returns */ function isMenuExistMenuType(menu: MenuRow, menuType: MenuFilter['menuType']) {
   if (!menuType) {
     return true;
   }
@@ -74,7 +91,7 @@ let disabledFlagCondition = false;
   }
   return false;
 }
-/** * 过滤关键字 */ function isMenuExistKeywords(menu, keywords) {
+/** * 过滤关键字 */ function isMenuExistKeywords(menu: MenuRow, keywords: string | undefined) {
   if (!keywords) {
     return true;
   }

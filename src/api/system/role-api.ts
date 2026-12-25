@@ -14,10 +14,10 @@ export const roleApi = {
   /**   * 获取所有角色   */ queryAll: () => {
     return getRequest('/admin/role/list');
   },
-  /**   * 添加角色   */ create: (data) => {
+  /**   * 添加角色   */ create: (data: object) => {
     return postRequest('/admin/role', data);
   },
-  /**   * 更新角色   */ update: (data) => {
+  /**   * 更新角色   */ update: (data: object) => {
     return putRequest('/admin/role', data);
   },
   /**   * 删除角色   */ delete: (id: IdInput) => {
@@ -36,19 +36,19 @@ export const roleApi = {
   /**   * 获取某角色所设置的数据范围   */ queryRoleScope: (id: IdInput) => {
     return getRequest(`/admin/role/dataScope/list/${toId(id)}`);
   },
-  /**   * 获取角色成员-用户列表   */ queryUserPage: (params) => {
+  /**   * 获取角色成员-用户列表   */ queryUserPage: (params: object) => {
     return getRequest('/admin/role/user/page', params);
   },
   /**   * 从角色成员列表中移除用户   */ removeUser: (userId: IdInput, roleId: IdInput) => {
     return deleteRequest('/admin/role/user', { userId: toId(userId), roleId: toId(roleId) });
   },
-  /**   * 从角色成员列表中批量移除用户   */ batchRemoveUsers: (data) => {
+  /**   * 从角色成员列表中批量移除用户   */ batchRemoveUsers: (data: object) => {
     return deleteRequest('/admin/role/user/batch', data);
   },
   /**   * 根据角色id获取角色用户列表(无分页)   */ queryUsers: (id: IdInput) => {
     return getRequest(`/admin/role/user/list/${toId(id)}`);
   },
-  /**   * 角色成员列表中批量添加用户   */ batchAddUsers: (data) => {
+  /**   * 角色成员列表中批量添加用户   */ batchAddUsers: (data: object) => {
     return postRequest('/admin/role/user/batch', data);
   },
 };

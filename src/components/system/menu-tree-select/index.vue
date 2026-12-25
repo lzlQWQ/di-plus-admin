@@ -28,12 +28,13 @@
     multiple: { type: Boolean, default: false },
   });
 const emit = defineEmits(['update:value']);
-let treeData = ref([]);
+type MenuVo = import('/@/types/user').MenuVo;
+  const treeData = ref<MenuVo[]>([]);
 onMounted(queryMenuTree); // 外部调用初始化
-  let menuList = [];
+  let menuList: MenuVo[] = [];
   async function queryMenuTree() {
     let res = await menuApi.queryList();
-    menuList = res.data.filter((e) => e.menuType === MENU_TYPE_ENUM.MENU.value || e.menuType === MENU_TYPE_ENUM.CATALOG.value);
+    menuList = res.data.filter((e: MenuVo) => e.menuType === MENU_TYPE_ENUM.MENU.value || e.menuType === MENU_TYPE_ENUM.CATALOG.value);
     for (const item of menuList) {
       if (item.menuType === MENU_TYPE_ENUM.CATALOG.value) {
         item.disabled = true;
@@ -41,10 +42,10 @@ onMounted(queryMenuTree); // 外部调用初始化
     }
     treeData.value = buildMenuTableTree(menuList);
   }
-  /**   * 根据id集合，获取菜单集合   */ function getMenuListByIdList(idList) {
+  /**   * 根据id集合，获取菜单集合   */ function getMenuListByIdList(idList: string[]) {
     return _.cloneDeep(menuList.filter((e) => idList.indexOf(e.id) > -1));
   }
-function onSelectChange(e) {
+function onSelectChange(e: string | string[] | undefined) {
     emit('update:value', e);
   } // ----------------------- 以下是暴露的方法内容 ------------------------
 defineExpose({ queryMenuTree, getMenuListByIdList });
