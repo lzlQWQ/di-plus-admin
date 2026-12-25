@@ -27,6 +27,9 @@
           <a-space wrap>
             <a-button html-type="submit" type="primary"><SearchOutlined />查询</a-button>
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
+            <a-button v-if="searchable.length" type="link" :aria-expanded="extraOpen" @click="extraOpen = !extraOpen">
+              动态筛选{{ activeCount ? '（' + activeCount + '）' : '' }}<UpOutlined v-if="extraOpen" /><DownOutlined v-else />
+            </a-button>
             <a-button v-if="colorHint || view('deliveryDate') || canSelectParty" type="link" @click="toggleMore" :aria-expanded="more">
               {{ more ? '收起并清空更多条件' : '更多筛选' }}
             </a-button>
@@ -58,6 +61,7 @@
           />
         </a-form-item>
       </a-row>
+      <FieldFilters v-show="extraOpen" @change="query.extensionFilter = $event" />
     </a-form>
     <a-card :bordered="false" size="small">
       <div class="table-btn-block">
@@ -94,7 +98,7 @@
             >导出</a-button
           >
 
-          <CompanyTools ref="companyTools" :module="props.kind" :columns="columns" :rows="rows" />
+          <CompanyTools ref="companyTools" :module="props.kind" :columns="columns" :rows="rows" inline-values @changed="load" />
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -198,7 +202,9 @@
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import type { Id } from '/@/types/id';
   import { message } from 'ant-design-vue';
-  import { PlusOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
+  import { PlusOutlined, SearchOutlined, ReloadOutlined, UpOutlined, DownOutlined } from '@ant-design/icons-vue';
+  import { provideDesign } from '/@/components/business/design/page-design';
+  import FieldFilters from '/@/components/business/design/field-filters.vue';
   import {
     actions,
     workflow,
@@ -224,6 +230,8 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import OrderForm from '/@/components/business/order/form.vue';
   const props = defineProps<{ kind: Kind }>();
+  const { searchable, activeCount, filters, schema } = provideDesign(props.kind, true);
+  const extraOpen = ref(false);
   const user = useUserStore(),
     meta = kinds[props.kind],
     api = orderApi(props.kind);
@@ -305,6 +313,7 @@
     if (isCurrentSession(session) && !blocked.value) purchaseEditor.value?.startTransfer(row.id);
   }
   const query = reactive({
+      extensionFilter: undefined as string | undefined,
       pageNum: 1,
       pageSize: PAGE_SIZE,
       keyword: '',
@@ -462,6 +471,9 @@
     search();
   });
   let generation = 0;
+  watch(() => schema.value?.revision, (revision, prior) => {
+    if (prior !== undefined && revision !== undefined && prior !== revision) search();
+  });
   async function load() {
     if (!can('query') || !user.permissionsReady) return;
     const token = ++generation,
@@ -532,6 +544,8 @@
     search();
   }
   function reset() {
+    filters.value = {};
+    extraOpen.value = false;
     more.value = false;
     clearMore();
     Object.assign(query, {

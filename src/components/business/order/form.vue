@@ -4,7 +4,7 @@
     :initial-dock-width="1024"
     :open="open"
     :title="draft.id ? meta.title + ' · ' + (draft.orderNo || '详情') : '新建' + meta.title"
-    :draft="adjustDraft ? { ...draft, adjustmentDraft: adjustDraft } : draft"
+    :draft="{ ...draft, extensions: extensionValues, adjustmentDraft: adjustDraft }"
     :change-labels="{
       ...labels,
       productionBom: '订单 BOM',
@@ -12,11 +12,12 @@
       ratioPlans: '配比方案',
       milestones: '周期节点',
       adjustmentDraft: 'PO 调整',
+      extensions: '动态字段',
     }"
     :busy="busy"
     :navigation="draft.id ? navigation : undefined"
     :tracking-ready="!loading"
-    :save-changes="editable && (headerKeys.some(write) || availableSheets.some(write)) ? save : undefined"
+    :save-changes="canSave ? save : undefined"
     @close="close"
   >
     <section ref="body" class="order-body">
@@ -34,7 +35,7 @@
           :model="draft"
           :disabled="!editable || busy"
           class="order-grid"
-          v-if="block === 'main' ? !collapsed && mainFields.length : tab === 'more'"
+          v-if="block === 'main' ? !collapsed && (mainFields.length || inlineFields.length) : tab === 'more'"
         >
           <a-form-item
             v-for="field in block === 'main' ? mainFields : moreFields"
@@ -55,7 +56,7 @@
                   : '付款公司'
                 : labels[field]
             "
-            :required="required.includes(field)"
+            :required="required.includes(field) || configured(field)"
             :class="{ wide: ['deliveryAddress', 'takeAddress', 'productionRemark', 'packingRemark'].includes(field) }"
           >
             <a-input v-if="sources[field] && (!available(field) || !write(field))" :value="snapshot(field)" disabled placeholder="—" />
@@ -171,6 +172,12 @@
             <div v-if="editable && !write(field)" class="denied">【无修改权限】</div>
             <div v-else-if="editable && sources[field] && !available(field)" class="denied">缺少来源查询或字段权限</div>
           </a-form-item>
+          <template v-if="block === 'main'">
+            <a-form-item v-for="f in inlineFields" :key="f.field.code" :label="f.field.name"
+              :required="f.field.required && canFillExtension(f)" data-change-field="extensions">
+              <FieldInput v-model:value="extensionValues[f.field.code]" :item="f" :disabled="!canFillExtension(f)" />
+            </a-form-item>
+          </template>
         </a-form>
         <a-tabs v-if="block === 'main'" v-model:active-key="tab" class="order-tabs" :tab-bar-gutter="16">
           <template #rightExtra>
@@ -192,6 +199,7 @@
             }}</a-button>
           </template>
           <a-tab-pane key="main" :tab="production ? '订单数据' : requisition ? '申购明细' : '采购明细'" />
+          <a-tab-pane v-if="extraFields.length > inlineLimit" key="extensions" :tab="'动态字段 · ' + extraFields.length" />
           <a-tab-pane v-if="production && view('lines') && visibleLine.length" key="vertical" tab="纵向明细" />
           <a-tab-pane v-if="view('lines') && visibleLine.length" key="summary" tab="汇总数据" />
           <a-tab-pane v-if="hasShares" key="shares" tab="需求分摊" />
@@ -221,6 +229,12 @@
           />
         </a-tabs>
       </template>
+      <a-form v-if="tab === 'extensions'" layout="vertical" class="order-grid" :model="extensionValues">
+        <a-form-item v-for="f in extraFields" :key="f.field.code" :label="f.field.name"
+          :required="f.field.required && canFillExtension(f)" data-change-field="extensions">
+          <FieldInput v-model:value="extensionValues[f.field.code]" :item="f" :disabled="!canFillExtension(f)" />
+        </a-form-item>
+      </a-form>
       <template v-if="tab === 'main' || tab === 'vertical'">
         <div v-if="requisition && view('requestType') && draft.requestType" class="source-hint">
           <span v-if="draft.requestType === 'ORDER'">按生产订单 BOM 申购。保存即占用需求，审核后可分批转采购。</span>
@@ -401,7 +415,7 @@
           </RecordTable>
         </template>
         <a-form layout="vertical" class="order-grid lower" v-if="view('remark')">
-          <a-form-item label="备注" data-change-field="remark" class="wide"
+          <a-form-item label="备注" :required="configured('remark')" data-change-field="remark" class="wide"
             ><a-input v-model:value="draft.remark" :maxlength="1000" :disabled="!write('remark')" allow-clear
           /></a-form-item>
         </a-form>
@@ -465,7 +479,7 @@
         "
       />
       <a-form v-if="tab === 'terms'" layout="vertical" class="terms">
-        <a-form-item label="条款模板" v-if="view('covenantId')">
+        <a-form-item label="条款模板" :required="configured('covenantId')" v-if="view('covenantId')">
           <a-input v-if="!write('covenantId') || !available('covenantId')" :value="draft.covenantName" disabled placeholder="—" />
           <a-select
             v-else
@@ -477,7 +491,7 @@
             placeholder="选择适用条款，带入正文"
             @change="set('covenantId', $event)"
         /></a-form-item>
-        <a-form-item v-for="k in textFields" :key="k" :label="labels[k]" :data-change-field="k"
+        <a-form-item v-for="k in textFields" :key="k" :label="labels[k]" :required="configured(k)" :data-change-field="k"
           ><a-textarea
             v-model:value="draft[k]"
             :disabled="!write(k)"
@@ -515,13 +529,17 @@
       <a-space wrap
         ><a-button @click="leavePanel" :disabled="busy">关闭</a-button>
         <a-button
-          v-if="editable && (headerKeys.some(write) || availableSheets.some(write))"
+          v-if="canSave"
           type="primary"
           :loading="saving"
           :disabled="busy"
           @click="save"
           >保存</a-button
         >
+        <template v-if="user.administratorFlag">
+          <a-button type="dashed" :disabled="busy || !design.schema.value" @click="fieldEditor?.openEditor()">字段管理</a-button>
+          <DesignTools ref="fieldEditor" embedded :disabled="busy" :anchors="[{ value: 'record', label: '单头 · 动态字段' }]" />
+        </template>
         <a-button
           v-if="requisition && draft.status === 'APPROVED' && canTransfer(kind, user)"
           type="primary"
@@ -572,11 +590,14 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { designKey, provideDesign, missingRequired, type Visible } from '/@/components/business/design/page-design';
+  import { isRequired, missingRequired as missingHeader } from '/@/components/business/design/required-fields';
+  import FieldInput from '/@/components/business/design/field-input.vue';
+  import DesignTools from '/@/components/business/design/design-tools.vue';
   import ArchiveFill from './components/archive-fill.vue';
   import type { FillRow } from './components/archive-fill';
   import ArchiveText from '/@/components/business/archive-text.vue';
-  import { ref, computed, reactive, nextTick, watch } from 'vue';
+  import { ref, computed, reactive, nextTick, watch, inject } from 'vue';
   import { message, Modal, theme } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
@@ -663,6 +684,12 @@
     cleanup(() => observer.disconnect());
   });
   const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
+  // 从物料计划开单或从申购转采购时，必须使用目标单据自己的授权定义。
+  const parentDesign = inject(designKey, null);
+  const design = parentDesign?.resource === props.kind ? parentDesign : provideDesign(props.kind, true);
+  const fieldEditor = ref<InstanceType<typeof DesignTools>>();
+  const extensionValues = design.values;
+  const configured = (key: string) => isRequired(design.schema.value?.appearance, key);
   const emit = defineEmits<{ saved: []; transfer: [row: Order]; action: [row: Order, op: string] }>();
   const user = useUserStore(),
     dict = useDictStore(),
@@ -735,7 +762,15 @@
   });
   const lineView = (k: string) => user.canViewField(props.kind + 'Line', k);
   const editable = computed(() => can('query') && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
+  const inlineLimit = 5;
+  const extraFields = computed(() => design.fields.value.filter(f => design.shown(f.field.code) && (draft.value.id || f.create)));
+  const inlineFields = computed(() => extraFields.value.length <= inlineLimit ? extraFields.value : []);
+  const canFillExtension = (f: Visible) => editable.value && !busy.value && (draft.value.id ? f.edit : f.create);
+  watch(extraFields, (fields) => {
+    if (tab.value === 'extensions' && fields.length <= inlineLimit) tab.value = 'main';
+  });
   const write = (k: string) => editable.value && view(k) && user.canEditField(props.kind + (draft.value.id ? '' : 'Create'), k);
+  const canSave = computed(() => editable.value && (headerKeys.some(write) || availableSheets.value.some(write) || design.writable.value));
   const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k);
   const hasShares = computed(
     () =>
@@ -1898,6 +1933,7 @@
           : {};
       for (const key of availableSheets.value) if (initial[key]) initial[key] = initial[key]?.map((r) => ({ ...r }));
       draft.value = !copy && row ? source : { lines: [] };
+      design.reset(source, !draft.value.id);
       if (copy)
         for (const key of availableSheets.value)
           if (write(key) && source[key]) draft.value[key] = cloneForDisplay(key, source[key]!, grant, (r, k) => user.canViewField(r, k));
@@ -1960,6 +1996,7 @@
     open.value = false;
     showMatrix.value = false;
     draft.value = {};
+    design.reset({}, false);
     initial = {};
     adjustDraft.value = '';
     openingSession = undefined;
@@ -1971,6 +2008,7 @@
   function payload() {
     const row = draft.value;
     const data: Record<string, unknown> = row.id ? { id: row.id, version: row.version } : {};
+    if (Object.keys(design.patch.value).length) data.extensions = design.patch.value;
     for (const k of headerKeys) {
       if (k === 'lines' || !write(k) || (sources[k] && !available(k))) continue;
       if (row.id && JSON.stringify(initial[k] ?? null) === JSON.stringify(row[k] ?? null)) continue;
@@ -2010,6 +2048,15 @@
   async function save() {
     if (!editable.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return;
     const row = draft.value;
+    const missing = missingRequired(extraFields.value, extensionValues.value, design.initial.value, !row.id);
+    if (missing) {
+      collapsed.value = false;
+      tab.value = extraFields.value.length > inlineLimit ? 'extensions' : 'main';
+      return message.warning('请填写' + missing.field.name);
+    }
+    // 只改单头扩展时，不要求用户补录旧单的 PO、结算资料或历史明细。
+    const input = payload();
+    if (row.id && input.extensions && Object.keys(input).length === 3) return persist(input, true);
     const invalid = (s: string) => {
       tab.value = 'main';
       collapsed.value = false;
@@ -2017,6 +2064,13 @@
     };
     for (const key of required)
       if (write(key) && (!row.id || key in row) && !Reflect.get(row, key)) return invalid('请填写' + (key === 'partyId' ? party : labels[key]));
+    const missingKey = missingHeader(design.schema.value?.appearance, row, row.id ? initial : undefined, write);
+    if (missingKey) {
+      collapsed.value = false;
+      tab.value = moreFields.value.some(k => k === missingKey) ? 'more'
+        : ['covenantId', 'terms', 'termsTw', 'termsEn', 'notice'].includes(missingKey) ? 'terms' : 'main';
+      return message.warning('请填写' + (labels[missingKey] ?? missingKey));
+    }
     if (row.orderDate && row.deliveryDate && (write('orderDate') || write('deliveryDate')) && row.orderDate > row.deliveryDate)
       return invalid('交货日期不能早于开单日期');
     if (!production && row.paymentStages === '单期' && (row.installments?.length || 0) > 1 && write('installments')) {
@@ -2065,16 +2119,19 @@
         return message.warning(sheets[k].title + '第 ' + (index + 1) + ' 行缺少必要信息');
       }
     }
-    const input = payload();
     if (row.id && Object.keys(input).length === 2) {
       message.info('没有可保存的修改');
       return;
     }
+    return persist(input, !!row.id);
+  }
+  async function persist(input: Record<string, unknown>, update: boolean) {
     const token = generation,
       session = openingSession;
+    if (!session || !isCurrentSession(session)) return;
     saving.value = true;
     try {
-      await api.save(!row.id && hasNewFields(props.kind) ? await withNewFields(props.kind, input) : input, !!row.id);
+      await api.save(input, update);
       if (token !== generation || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
