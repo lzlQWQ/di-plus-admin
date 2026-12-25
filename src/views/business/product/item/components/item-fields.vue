@@ -14,7 +14,7 @@
               </a-button>
             </a-form-item>
           </a-col>
-          <a-col :xs="24" :sm="group.main ? 24 : 12" :lg="group.main ? 24 : wide.has(key) ? 12 : 8" :xxl="group.main ? 24 : wide.has(key) ? 12 : 6">
+          <a-col v-if="user.canViewField('productItem',key)" :xs="24" :sm="group.main ? 24 : 12" :lg="group.main ? 24 : wide.has(key) ? 12 : 8" :xxl="group.main ? 24 : wide.has(key) ? 12 : 6">
             <a-form-item
               :data-change-field="key"
               :label="fieldNames[key]"
@@ -129,6 +129,7 @@
               <div v-if="!readonly && !edit(key)" class="denied">【无修改权限】</div>
             </a-form-item>
           </a-col>
+          <FieldSlot :after="key" :full="group.main" :disabled="readonly" />
         </template>
       </a-row>
     </a-card>
@@ -163,6 +164,9 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import FieldSlot from '/@/components/business/design/field-slot.vue';
+  import { useDesign } from '/@/components/business/design/page-design';
+  const design=useDesign();
   import ArchiveColumns from '/@/components/business/archive-columns.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
@@ -211,7 +215,7 @@
   const visibleGroups = computed(() =>
     itemGroups
       .filter((group) => group.section === props.section)
-      .map((g) => ({ ...g, main: g.section === 'base', fields: g.fields.filter((key) => user.canViewField('productItem', key)) }))
+      .map((g) => ({ ...g, main: g.section === 'base', fields: g.fields.filter((key) => user.canViewField('productItem', key) || design.fields.value.some(item=>item.field.anchor===key)) }))
       .filter((g) => g.main || g.fields.length)
   );
   const wide = new Set<Field>([

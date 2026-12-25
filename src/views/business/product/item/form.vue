@@ -121,11 +121,14 @@
           @click="save"
           >保存</a-button
         >
+        <DesignTools v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked" />
       </a-space>
     </template>
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import DesignTools from '/@/components/business/design/design-tools.vue';
+  import { useDesign } from '/@/components/business/design/page-design';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
@@ -135,7 +138,7 @@
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { buildItemInput, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
+  import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
@@ -155,6 +158,8 @@
   const emit = defineEmits<{ reloadList: [] }>();
   defineProps<{ navigation?: RecordNavigation }>();
   const user = useUserStore();
+  const design = useDesign();
+  const anchors = itemGroups.flatMap(g=>g.fields.map(key=>({value:key, label:g.title+' · '+fieldNames[key]+' 后'})));
   const view = (key: string) => user.canViewField('productItem', key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
   const canViewCustomers = computed(() => view('customers') && user.hasPermission('customer:archive:query'));
@@ -192,7 +197,7 @@
     images: '款式图片',
     parts: '套装组成',
   };
-  const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => writable(key)));
+  const readonly = computed(() => !allowed() || (!design.writable.value && !Object.keys(labels).some((key) => writable(key))));
   async function changeTab(key: string | number) {
     const nextTab = String(key);
     if (uploads.value && [tab.value, nextTab].some((value) => value === 'variants' || value === 'images')) {
@@ -207,7 +212,7 @@
     const body = typeof editor.value?.closest === 'function' ? editor.value.closest('.record-panel-body') : null;
     if (body) body.scrollTop = 0;
   }
-  const fieldSections = computed(() => extraSections.filter(section => itemGroups.some(group => group.section === section.key && group.fields.some(view))));
+  const fieldSections = computed(() => extraSections.filter(section => itemGroups.some(group => group.section === section.key && group.fields.some(key=>view(key)||design.fields.value.some(item=>item.field.anchor===key)))));
   const techSections = computed(() => technicalSections.filter(section => section.fields.some(view)));
   const photoHost = ref<HTMLElement>();
   const variantHost = ref<HTMLElement>();
@@ -307,6 +312,7 @@
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
       if (request !== seq || !isCurrentSession(session)) return;
       original.value = copying ? undefined : item;
+      design.reset(item, !original.value);
       draft.value = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
       baseline.value = draftValue(draft.value);
       ready.value = true;
@@ -351,8 +357,15 @@
     if (stale.value || !ready.value || locked.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
     busy.value = true;
     try {
-      if (!validate()) return;
-      const input = buildItemInput(draft.value, original.value, writable, user.hasPermission('product:item:status'));
+      // 仅更新扩展字段时，旧资料里未维护的客户或款色不参与本次变更。
+      const onlyExtensions = original.value && draftValue(draft.value) === baseline.value;
+      if (!onlyExtensions && !validate()) return;
+      const input = onlyExtensions ? {} as ReturnType<typeof buildItemInput>
+        : buildItemInput(draft.value, original.value, writable, user.hasPermission('product:item:status'));
+      if (Object.keys(design.patch.value).length) {
+        input.extensions = design.patch.value;
+        if (original.value) Object.assign(input,identity(original.value));
+      }
       if (!Object.keys(input).length) {
         message.info('没有需要保存的变更');
         return;
@@ -366,6 +379,7 @@
         const refreshed = (await itemApi.detail(original.value.id, original.value.ownerSetId)).data;
         if (!isCurrentSession(session)) return;
         original.value = refreshed;
+        design.reset(refreshed, false);
         draft.value = draftOf(structuredClone(refreshed));
         baseline.value = draftValue(draft.value);
         await nextTick();
@@ -389,7 +403,7 @@
     }
   }
   const baseline = ref('');
-  const dirty = computed(() => open.value && ready.value && !readonly.value && draftValue(draft.value) !== baseline.value);
+  const dirty = computed(() => open.value && ready.value && !readonly.value && (draftValue(draft.value) !== baseline.value || !!Object.keys(design.patch.value).length));
   defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave });
 </script>
 <style scoped>

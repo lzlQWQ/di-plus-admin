@@ -225,6 +225,12 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
   }),
 }));
 
+// 正常挂载由款号列表向详情提供页面设计上下文。此处只提供无动态字段的空布局。
+vi.mock('/@/components/business/design/design-tools.vue', () => ({ default: { render: () => null } }));
+vi.mock('/@/components/business/design/page-design', () => ({
+  useDesign: () => ({ fields: ref([]), writable: ref(false), patch: ref({}), reset: vi.fn() }),
+}));
+
 // 为 product/item/form.vue 桩掉无关子页签组件，专注验证全路径路线草稿保护
 vi.mock('../../item/components/item-overview.vue', () => ({
   default: defineComponent({ name: 'ItemOverviewStub', setup: () => () => h('item-overview') }),
