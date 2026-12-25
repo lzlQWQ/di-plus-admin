@@ -56,7 +56,7 @@
   import { Modal } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { errorReporter } from '/@/lib/error-reporter'; //------------------------ 删除 ---------------------
-  async function remove(key) {
+  async function remove(key: string) {
     if (!useUserStore().hasPermission('support:cache:delete')) return;
     try {
       await cacheApi.remove(key);
@@ -95,7 +95,7 @@
     try {
       tableLoading.value = true;
       let res = await cacheApi.queryNames();
-      tableData.value = res.data.map((e) => Object.assign({}, { key: e }));
+      tableData.value = res.data.map((e: string) => Object.assign({}, { key: e }));
     } catch (e) {
       errorReporter.captureError(e);
     } finally {

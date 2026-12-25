@@ -8,11 +8,11 @@ export const reloadApi = {
     return getRequest('/admin/support/reload');
   }, // 获取reload result @author lzl
 
-  queryResult: (tag) => {
+  queryResult: (tag: string) => {
     return getRequest(`/admin/support/reload/result/${tag}`);
   }, // 执行reload @author lzl
 
-  execute: (reloadForm) => {
+  execute: (reloadForm: object) => {
     return putRequest('/admin/support/reload', reloadForm);
   },
 };

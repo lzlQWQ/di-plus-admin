@@ -37,7 +37,7 @@
   defineExpose({ showModal, requestClose: () => panel.value?.requestClose() }); // ----------------------- 表单 隐藏 与 显示 ------------------------
   // 是否展示
   const visible = ref(false);
-  async function showModal(tag) {
+  async function showModal(tag: string) {
     if (visible.value && !(await panel.value?.requestClose())) return;
     form.tag = tag;
     form.identification = '';
@@ -87,7 +87,7 @@
           Loading.hide();
         }
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         console.log('error', error);
         message.error('参数验证错误，请仔细填写表单数据!');
       });

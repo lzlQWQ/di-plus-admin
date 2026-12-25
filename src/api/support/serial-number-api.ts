@@ -4,7 +4,7 @@
 export const serialNumberApi = {
   // 生成单号 @author lzl
 
-  generate: (generateForm) => {
+  generate: (generateForm: object) => {
     return postRequest('/admin/support/serialNumber', generateForm);
   }, // 获取所有单号定义 @author lzl
 
@@ -12,7 +12,7 @@ export const serialNumberApi = {
     return getRequest('/admin/support/serialNumber/list');
   }, // 获取生成记录 @author lzl
 
-  queryRecord: (form) => {
+  queryRecord: (form: object) => {
     return getRequest('/admin/support/serialNumber/record', form);
   },
 };

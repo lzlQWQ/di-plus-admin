@@ -69,7 +69,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="ajaxQuery"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
   </a-card>
@@ -88,7 +88,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const'; //------------------------ 时间选择 ---------------------
   const defaultChooseTimeRange = defaultTimeRanges;
   const createDateRange = ref([]); // 时间变动
-  function changeCreateDate(dates, dateStrings) {
+  function changeCreateDate(_dates: import("dayjs").Dayjs[] | string[] | null, dateStrings: string[]) {
     queryForm.startDate = dateStrings[0];
     queryForm.endDate = dateStrings[1];
   } //------------------------ 表格渲染 ---------------------
@@ -99,7 +99,7 @@
     { title: '进程开启时间', dataIndex: 'processStartTime', width: 150 },
     { title: '心跳当前时间', dataIndex: 'heartBeatTime', width: 150 },
   ]);
-  const queryFormState = { pageNum: 1, pageSize: PAGE_SIZE, keywords: '', startDate: undefined, endDate: undefined };
+  const queryFormState = { pageNum: 1, pageSize: PAGE_SIZE, keywords: '', startDate: undefined as string | undefined, endDate: undefined as string | undefined };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);

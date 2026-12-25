@@ -4,11 +4,11 @@
 export const cacheApi = {
   // 获取某个缓存的所有key @author lzl
 
-  queryKeys: (cacheName) => {
+  queryKeys: (cacheName: string) => {
     return getRequest(`/admin/support/cache/keys/${cacheName}`);
   }, // 移除某个缓存 @author lzl
 
-  remove: (cacheName) => {
+  remove: (cacheName: string) => {
     return deleteRequest(`/admin/support/cache/${cacheName}`);
   }, // 获取所有缓存 @author lzl
 

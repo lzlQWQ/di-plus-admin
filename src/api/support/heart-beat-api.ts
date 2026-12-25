@@ -4,7 +4,7 @@
 export const heartBeatApi = {
   // 分页查询 @author lzl
 
-  queryList: (param) => {
+  queryList: (param: object) => {
     return getRequest('/admin/support/heartBeat/page', param);
   },
 };
