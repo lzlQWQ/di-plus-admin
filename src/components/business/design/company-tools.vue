@@ -1,39 +1,49 @@
 <template>
   <div ref="root" class="company-tools">
     <a-button v-if="fields.length && !draft" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
-    <a-button v-if="user.administratorFlag && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
+    <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
       ><template #icon><EditOutlined /></template>{{ designName }}</a-button
     >
     <template v-if="draft">
       <div class="design-strip" role="group" aria-label="公司布局操作">
-        <a-button type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
-        <a-button @click="openFields()" :disabled="saving"
+        <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
+        <span v-if="!rights.publish" class="design-tip">仅预览，未获发布权限</span>
+        <a-button v-if="rights.fields || rights.required || rights.layout || (original && rights.buttons)" @click="openFields()" :disabled="saving"
           ><template #icon><FormOutlined /></template>字段管理</a-button
         >
-        <a-button @click="restore = true" :disabled="saving"
+        <a-button v-if="rights.layout && !embedded" :disabled="saving" @click="settings('columns')">
+          <template #icon><TableOutlined /></template>配置表头
+        </a-button>
+        <a-button v-if="rights.layout || rights.buttons || rights.required" @click="settings(rights.layout || rights.required ? 'form' : 'buttons')" :disabled="saving"
           ><template #icon><EyeOutlined /></template>显示与隐藏</a-button
         >
         <a-button @click="cancel" :disabled="saving">退出设计</a-button>
       </div>
       <div v-if="selected" class="design-strip" role="group" aria-label="选中项操作">
         <strong>{{ selected.label }}</strong>
-        <a-button v-if="!selected.button" :disabled="saving || visiblePosition <= 0" @click="move(-1)"
+        <a-button v-if="!selected.button && rights.layout" :disabled="saving || visiblePosition <= 0" @click="move(-1)"
           ><template #icon><ArrowLeftOutlined /></template>左移</a-button
         >
-        <a-button v-if="!selected.button" :disabled="saving || visiblePosition >= visibleKeys.length - 1" @click="move(1)"
+        <a-button v-if="!selected.button && rights.layout" :disabled="saving || visiblePosition >= visibleKeys.length - 1" @click="move(1)"
           ><template #icon><ArrowRightOutlined /></template>右移</a-button
         >
-        <a-button @click="hide" :disabled="saving"
+        <a-button v-if="selected.button ? rights.buttons : rights.layout" @click="hide" :disabled="saving"
           ><template #icon><EyeInvisibleOutlined /></template>隐藏{{ selected.button ? '按钮' : '列' }}</a-button
         >
-        <a-button v-if="selected.key.startsWith('ext_')" :disabled="saving" @click="openFields(selected.key)">编辑字段</a-button>
-        <a-button v-if="action" :disabled="saving" @click="openFields(undefined, action)">配置联动</a-button>
+        <a-button v-if="(rights.fields || rights.required || rights.layout) && selected.key.startsWith('ext_')" :disabled="saving" @click="openFields(selected.key)">编辑字段</a-button>
+        <a-button v-if="rights.buttons && action" :disabled="saving" @click="openFields(undefined, action)">配置联动</a-button>
       </div>
       <span v-else class="design-tip">{{ embedded ? '编辑公司共享字段' : '点虚线按钮或列头调整 · 暂不应用个人列设置' }}</span>
       <a-drawer v-model:open="restore" title="公司显示设置" :width="'min(480px,100vw)'">
         <p>取消勾选后，全公司默认隐藏。个人列设置仍单独保留。此处只控制界面，数据访问仍由权限控制。</p>
-        <a-tabs>
-          <a-tab-pane key="columns" tab="列表列">
+        <a-tabs v-model:active-key="settingsTab">
+          <a-tab-pane v-if="rights.layout" key="columns" tab="列表表头">
+            <p class="design-tip">勾选列并拖动排序。发布后，仅有字段查看权的用户能看到对应数据。</p>
+            <div v-if="headerFields.length" class="dynamic-heads">
+              <strong>动态字段</strong>
+              <a-checkbox v-for="field in headerFields" :key="field.code" :checked="listed(field.code)"
+                @change="toggle('hidden', field.code)">{{ field.name }}</a-checkbox>
+            </div>
             <div class="sort-hint">
               <span>拖动左侧手柄排序，勾选控制显示</span>
               <a-button type="link" :disabled="!orderChanged" @click="appearance.order = [...previousOrder]">撤销本次排序</a-button>
@@ -52,20 +62,20 @@
                 >
                   <template #icon><HolderOutlined /></template>
                 </a-button>
-                <a-checkbox :checked="!appearance.hidden.includes(keyOf(c))" @change="toggle('hidden', keyOf(c))">{{ c.title }}</a-checkbox>
-                <small>{{ appearance.hidden.includes(keyOf(c)) ? '已隐藏' : i + 1 }}</small>
+                <a-checkbox :checked="listed(keyOf(c))" @change="toggle('hidden', keyOf(c))">{{ c.title }}</a-checkbox>
+                <small>{{ !listed(keyOf(c)) ? '已隐藏' : i + 1 }}</small>
               </div>
             </div>
             <a-empty v-if="!settingsColumns.length" description="没有可排列的列" />
           </a-tab-pane>
-          <a-tab-pane key="form" tab="详情字段">
+          <a-tab-pane v-if="rights.layout || rights.required" key="form" tab="详情字段">
             <p v-if="candidates.length || fields.length" class="design-tip">
               必填项须显示。取消后端校验仅影响公司新增的规则，网页仍会校验。历史空值可保留。
             </p>
             <a-input v-if="formOptions.length > 8" v-model:value="fieldKeyword" placeholder="查找字段" allow-clear />
             <div v-for="c in filteredOptions" :key="c.value" class="setting form-setting">
               <a-checkbox
-                v-if="original || c.dynamic"
+                v-if="rights.layout && (original || c.dynamic)"
                 :checked="!appearance.formHidden.includes(c.value)"
                 :disabled="cannotHide(c.value)"
                 :aria-label="'显示' + c.label"
@@ -74,7 +84,7 @@
               >
               <span v-else class="field-label">{{ c.label }}</span>
               <CompanyRequired
-                v-if="c.dynamic || required.includes(c.value) || candidateKeys.has(c.value)"
+                v-if="rights.required && (c.dynamic || required.includes(c.value) || candidateKeys.has(c.value))"
                 :appearance="appearance"
                 :locked="required.includes(c.value)"
                 :field="c.value"
@@ -84,7 +94,7 @@
             </div>
             <a-empty v-if="!filteredOptions.length" :description="formOptions.length ? '未找到匹配字段' : '还没有动态字段'" />
           </a-tab-pane>
-          <a-tab-pane key="buttons" tab="操作按钮">
+          <a-tab-pane v-if="rights.buttons" key="buttons" tab="操作按钮">
             <div v-for="name in buttonNames" :key="name" class="setting">
               <a-checkbox :checked="!appearance.buttons.includes(name)" @change="toggle('buttons', name)">{{ name }}</a-checkbox>
             </div>
@@ -108,6 +118,7 @@
   import Sortable from 'sortablejs';
   import {
     HolderOutlined,
+    TableOutlined,
     EditOutlined,
     FormOutlined,
     EyeOutlined,
@@ -146,7 +157,7 @@
   const projection = meta.source !== resource;
   const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const design = provideDesign(resource, true);
-  const { fields, schema } = design;
+  const { fields, schema, rights } = design;
   const child = ref<Module>();
   const children = computed(() =>
     props.embedded || ['basicLocation', 'productSize'].includes(resource)
@@ -161,6 +172,18 @@
     restore = ref(false),
     saving = ref(false);
   const draft = ref<Designer['page']>();
+  const settingsTab = ref('columns');
+  function settings(tab: string) {
+    settingsTab.value = tab;
+    restore.value = true;
+  }
+  // 设计时纳入尚未加入列表的动态定义，预览值仍取业务接口的可见字段。
+  const headerFields = computed(() => (draft.value?.fields ?? []).filter(
+    (f): f is typeof f & { code: string } => !!f.code && f.active && !f.anchor.startsWith('rows.')
+  ));
+  function listed(key: string) {
+    return !appearance.value.hidden.includes(key) && !headerFields.value.some(f => f.code === key && !f.inList);
+  }
   const selected = ref<{ label: string; key: string; button: boolean }>();
   const selectedColumn = computed(() => selected.value?.button ? undefined : selected.value?.key);
   const buttonNames = ref<string[]>([]);
@@ -282,18 +305,25 @@
           customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, props.inlineValues ? record : snapshots[rowId(record)] ?? {}),
         }))
       );
+    for (const field of headerFields.value) {
+      if (list.some(c => keyOf(c) === field.code)) continue;
+      const render = (row: Row) => design.display(field.code, original || props.inlineValues ? row : snapshots[rowId(row)] ?? {});
+      const column = { title: field.name, dataIndex: field.code, width: 156, headerQuery: false,
+        companyDisplay: render, customRender: ({record}: {record: Row}) => render(record) };
+      list.push(column);
+    }
     return list;
   });
   function ordered() {
     return companyOrder(available.value, appearance.value.order, keyOf, !!draft.value);
   }
   const keys = computed(() => [...new Set(ordered().map(keyOf).filter(Boolean))]);
-  const visibleKeys = computed(() => keys.value.filter((k) => !appearance.value.hidden.includes(k)));
+  const visibleKeys = computed(() => keys.value.filter(listed));
   const visiblePosition = computed(() => visibleKeys.value.indexOf(selected.value?.key ?? ''));
   const position = computed(() => keys.value.indexOf(selected.value?.key ?? ''));
   const arranged = computed(() => {
     const all = ordered();
-    const list = all.filter((c) => !appearance.value.hidden.includes(keyOf(c)));
+    const list = all.filter((c) => listed(keyOf(c)));
     if (!draft.value) return list;
     return list.map((c) => ({
       ...c,
@@ -357,6 +387,16 @@
   );
   function toggle(group: 'hidden' | 'buttons' | 'formHidden', key: string) {
     const list = appearance.value[group];
+    const dynamic = group === 'hidden' && headerFields.value.find(f => f.code === key);
+    if (dynamic) {
+      if (!rights.value.layout) return;
+      const show = !listed(key);
+      if (!show && arranged.value.length <= 1) return message.warning('请至少保留一列');
+      dynamic.inList = show;
+      appearance.value.hidden = list.filter(k => k !== key);
+      if (!show && selectedColumn.value === key) selected.value = undefined;
+      return;
+    }
     if (group === 'hidden' && !list.includes(key) && arranged.value.length <= 1) return message.warning('请至少保留一列');
     if (group === 'formHidden' && cannotHide(key)) return;
     if (list.includes(key)) list.splice(list.indexOf(key), 1);
@@ -414,12 +454,13 @@
     workspace.value = false;
     child.value = undefined;
   });
+  watch(rights, cancel);
   watch(schema, (_new, previous) => {
     if (previous) cancel();
     if (parent?.resource === resource && parent.schema.value?.revision !== schema.value?.revision) void parent.refresh();
   });
   async function start() {
-    if (opening.value || !schema.value) return;
+    if (!rights.value.edit || opening.value || !schema.value) return;
     const session = captureSession();
     const current = ++requestNo;
     opening.value = true;
@@ -442,7 +483,7 @@
     selected.value = undefined;
   }
   function publish() {
-    if (!draft.value) return;
+    if (!rights.value.publish || !draft.value) return;
     Modal.confirm({
       title: '发布到全公司？',
       content: '新布局对所有用户生效，个人配置和字段权限会保留。',
@@ -471,6 +512,13 @@
   }
 </script>
 <style scoped>
+  .dynamic-heads {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 12px 0;
+    align-items: center;
+  }
   .company-tools,
   .design-strip,
   .setting {
