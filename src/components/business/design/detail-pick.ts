@@ -1,20 +1,37 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import type { Appearance } from './page-design';
 
+// 只替换按钮的文字节点，保留原生图标、加载状态和点击处理。
+const originalText = new WeakMap<Text,{original:string;last:string}>();
+export function paintLabel(button:HTMLElement,alias?:string){
+  const walker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);
+  let node=walker.nextNode() as Text|null;
+  while(node){
+    if(node.data.trim()&&!node.parentElement?.closest('svg,.anticon')){
+      let state=originalText.get(node);
+      if(!state||state.last!==node.data) state={original:node.data,last:node.data};
+      const value=alias||state.original;
+      if(node.data!==value)node.data=value;
+      originalText.set(node,{...state,last:value});
+      return;
+    }
+    node=walker.nextNode() as Text|null;
+  }
+}
 export type DetailTarget = { label: string; button?: string; action?: string; field?: string };
 const actions: Record<string, string> = {
   独立通知: 'manual',
   生成规格: 'generateSkus',
-  启用: 'updateSkuStatus',
-  停用: 'updateSkuStatus',
+  启用: 'skuEnable',
+  停用: 'skuDisable',
   更新未审核价格: 'updatePrices',
-  审核价格: 'updatePriceApproval',
-  撤审价格: 'updatePriceApproval',
+  审核价格: 'approvePrice',
+  撤审价格: 'revokePrice',
   套装对照: 'updateMappings',
 };
 
 // 仅匹配显式标记的业务按钮，避免把客户数据、行内容或弹窗按钮写进全公司布局。
-export function useDetailPick(designing: Ref<boolean>, appearance: () => Appearance | undefined, pick: (item: DetailTarget) => void) {
+export function useDetailPick(designing: Ref<boolean>, appearance: () => Appearance | undefined, pick: (item: DetailTarget) => void, activate?: (key:string)=>void) {
   const tools = ref<HTMLElement>();
   let panel: HTMLElement | null | undefined;
   let observer: MutationObserver | undefined;
@@ -24,14 +41,20 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
     panel.classList.toggle('picking-detail', designing.value);
     const hidden = appearance()?.buttons ?? [];
     panel.querySelectorAll<HTMLElement>(selector).forEach((el) => {
-      const key = '详情·' + el.dataset.designButton;
+      const key = el.dataset.designKey ?? '详情·' + el.dataset.designButton;
+      paintLabel(el,appearance()?.aliases?.[key]);
       const hide = hidden.includes(key);
       el.classList.toggle('design-concealed', hide && !designing.value);
       el.classList.toggle('design-muted', hide && designing.value);
     });
   }
   function capture(event: MouseEvent) {
-    if (!designing.value || !panel || !(event.target instanceof Element)) return;
+    if (!panel || !(event.target instanceof Element)) return;
+    if(!designing.value){
+      const btn=event.target.closest<HTMLElement>(selector);
+      if(event.type==='click'&&btn?.dataset.designButton&&!btn.matches(':disabled'))activate?.('详情·'+btn.dataset.designButton);
+      return;
+    }
     const el = event.target;
     if (el.closest('.insert-field,.ant-tabs-nav')) return;
     let button = el.closest<HTMLElement>(selector);
@@ -53,7 +76,7 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
     const label = button?.dataset.designButton;
     if (label) {
       const name = label.split('·').at(-1)!;
-      pick({ label, button: '详情·' + label, action: actions[name] });
+      pick({ label, button:button?.dataset.designKey ?? '详情·' + label, action:button?.dataset.designKey?'manual':actions[name] });
     } else if (field) pick({ label: field, field });
   }
   onMounted(() => {

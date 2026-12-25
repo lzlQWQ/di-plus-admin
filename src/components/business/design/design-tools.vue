@@ -1,6 +1,6 @@
 <template>
   <span v-if="!embedded" ref="mountPoint" hidden />
-  <div v-if="rights.edit || (schema?.buttons?.length && id)" class="design-actions">
+  <div v-if="rights.edit || (schema?.buttons?.length && id) || callable('详情·独立发送')" class="design-actions">
     <a-button
       v-if="schema?.buttons?.length && id"
       data-design-button="独立通知"
@@ -10,6 +10,8 @@
     >
       {{ schema.buttons[0] }}
     </a-button>
+    <a-button v-if="!embedded && id && (callable('详情·独立发送') || designing && schema?.appearance.flows?.['详情·独立发送'])"
+      data-design-button="独立发送" :disabled="disabled || designing" :loading="busy" @click="runHook('详情·独立发送',[id])">发送通知</a-button>
     <template v-if="rights.edit">
       <template v-if="!embedded">
         <a-button v-if="!designing" type="dashed" :disabled="disabled" @click="designing = true"
@@ -26,7 +28,7 @@
       <a-drawer
         :open="open"
         title="编辑页面"
-        :width="'min(600px, 100vw)'"
+        :width="'min(680px, 100vw)'"
         :mask-closable="!saving"
         :closable="!saving"
         :keyboard="!saving"
@@ -55,21 +57,8 @@
                   :appearance="draft.page.appearance" :field="picked.field" :label="picked.label"
                 />
                 <a-button v-if="canConfigure && picked.field?.startsWith('ext_')" @click="tab = 'fields'">编辑字段与插入位置</a-button>
-                <template v-if="hooks && quickActions.length">
-                  <p>操作成功后通知一次。选择接收目标即可绑定。</p>
-                  <a-alert v-if="!draft.targets.length" message="暂无接收目标，请先配置服务端 diplus.page-hooks。" type="warning" show-icon />
-                  <div v-for="op in quickActions" :key="op.value" class="action-row">
-                    <strong>{{ op.label }}</strong>
-                    <a-select allow-clear :value="binding(op.value)?.target" placeholder="不发送通知" :options="targets" @change="bind(op, $event)" />
-                  </div>
-                  <a-input
-                    v-if="picked.action === 'manual' && manual"
-                    v-model:value.trim="manual.label"
-                    placeholder="输入独立按钮名称"
-                    :maxlength="24"
-                  />
-                </template>
-                <p v-else-if="hooks && picked.button">此按钮仅在页面内操作，未单独保存。需要在保存后通知时，请配置底部的保存按钮。</p>
+                <Binding v-if="picked.button && rights.buttons" :resource="resource" :appearance="draft.page.appearance"
+                  :button-key="picked.button" :label="picked.label" :trigger="pickedTrigger" />
               </a-tab-pane>
               <a-tab-pane v-if="canConfigure" key="fields" :tab="section ? anchors[0].label + ' · 动态列' : '动态字段'">
                 <a-space v-if="section && draft.page.fields.length" wrap style="margin-bottom: 12px">
@@ -155,13 +144,12 @@
                 <a-empty v-if="!requiredOptions.length" description="未找到匹配字段" />
               </a-tab-pane>
               <a-tab-pane v-if="hooks" key="actions" tab="按钮联动">
-                <p>业务操作成功后通知一次。独立按钮放在详情底部，使用者还需「调用 Webhook」权限。</p>
-                <a-alert
-                  v-if="!draft.targets.length"
-                  message="尚未设置接收目标，请在服务端配置 diplus.page-hooks 后再绑定。"
-                  show-icon
-                  type="warning"
-                />
+                <p>在设计模式下点原按钮配置联动，或在这里增加独立的发送按钮。</p>
+                <a-radio-group v-model:value="position" button-style="solid" :options="positions" option-type="button" />
+                <Binding :key="position" :resource="resource" :appearance="draft.page.appearance"
+                  :button-key="position" :label="position==='明细·sizes'?'发送所选款码':position==='明细·colors'?'发送所选款色':'发送通知'" trigger="manual" />
+                <a-collapse v-if="draft.targets.length || draft.page.actions.length" ghost>
+                  <a-collapse-panel key="existing" header="兼容已有的通知绑定">
                 <div v-for="op in actions" :key="op.value" class="action-row">
                   <strong>{{ op.label }}</strong>
                   <a-select
@@ -174,9 +162,12 @@
                   />
                   <a-input v-if="op.value === 'manual' && manual" v-model:value.trim="manual.label" placeholder="输入独立按钮名称" :maxlength="24" />
                 </div>
+                  </a-collapse-panel>
+                </a-collapse>
               </a-tab-pane>
-              <a-tab-pane v-if="hooks" key="history" tab="最近投递">
-                <a-empty v-if="!draft.events.length" description="暂无通知记录" />
+              <a-tab-pane v-if="hooks" key="history"  tab="最近投递">
+                <DeliveryLog v-if="tab==='history' && user.hasPermission('system:webhook:logs')" :resource="resource" />
+                <p v-else-if="!user.hasPermission('system:webhook:logs')">查看新通知需要投递日志权限。</p>
                 <a-list :data-source="draft.events" size="small">
                   <template #renderItem="{ item }">
                     <a-list-item>
@@ -211,10 +202,14 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useDesign, types, type Field, type Designer } from './page-design';
   import { useDetailPick, type DetailTarget } from './detail-pick';
+  import Binding from '/@/views/system/webhook/binding.vue';
+  import DeliveryLog from '/@/views/system/webhook/delivery-log.vue';
+  import {useUserStore} from '/@/store/modules/system/user';
+  const user=useUserStore();
   import CompanyRequired from './company-required.vue';
   import { isRequired, systemRequired, systemFields } from './required-fields';
-  const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; anchors: { label: string; value: string }[] }>();
-  const { rights, designing, anchor, resource, schema, busy, notify, configure, publish } = useDesign();
+  const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; snapshot?:()=>string; anchors: { label: string; value: string }[] }>();
+  const { rights, designing, anchor, resource, schema, busy, notify, callable,runHook,queue,configure, publish } = useDesign();
   const original = !props.section && ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const manage = computed(() => props.section ? rights.value.rows : rights.value.fields);
   const arrange = computed(() => props.section ? rights.value.rows : rights.value.layout);
@@ -271,9 +266,18 @@
       : { updateReferences: '同步款号' }),
   }).map(([value, label]) => ({ value, label }));
   const picked = ref<DetailTarget>();
-  const quickActions = computed(() =>
-    actions.filter((op) => (picked.value?.label === '保存' ? ['create', 'update'].includes(op.value) : op.value === picked.value?.action))
-  );
+  const position=ref(props.embedded?'列表·独立发送':'详情·独立发送');
+  const positions=[{label:'详情底部',value:'详情·独立发送'},{label:'列表多选',value:'列表·独立发送'},
+    ...(resource==='productItem'?[{label:'款码多选',value:'明细·sizes'},{label:'款色多选',value:'明细·colors'}]:[])];
+  const pickedTrigger=computed(()=>{
+    const item=picked.value;
+    if(!hooks.value||!item?.button)return;
+    if(item.label==='保存')return 'save';
+    if(item.label==='独立发送')return 'manual';
+    if(['独立通知','规格详情','指定外部条码'].includes(item.label))return undefined;
+    if(item.action)return item.action;
+    return ['查看款色','查看款码','译名与配色'].includes(item.label)?'click':'saved';
+  });
   const canHide = computed(() => {
     const key = picked.value?.field;
     if (!key) return picked.value?.label !== '保存';
@@ -300,6 +304,18 @@
           props.anchors.find((a) => a.value === item.field)?.label.replace(/ 后$/, '') ??
           item.label;
       void openEditor(undefined, item.field, undefined, item);
+    },
+    (key)=>{
+      if(!callable(key)||['详情·带入组内尺码','详情·带入颜色','详情·引用面料','详情·引用辅料','详情·带入工时','详情·带入','详情·带入当前分类标准'].includes(key))return;
+      if(callable(key,'click')){
+        if(!props.id||props.disabled){message.info('请先保存，未发送通知');return}
+        const id=props.id;
+        queueMicrotask(()=>void runHook(key,[id]));
+      }else if(callable(key,'saved')&&props.snapshot){
+        const snapshot=props.snapshot();
+        const id=props.id;
+        setTimeout(()=>{if(mountPoint.value?.isConnected&&id===props.id&&snapshot!==props.snapshot?.())queue(key)},0);
+      }
     }
   );
   const binding = (key: string) => draft.value?.page.actions.find((a) => a.trigger === key);
@@ -469,7 +485,9 @@
     display: none !important;
   }
   :global(.design-muted) {
-    opacity: 0.55;
+    opacity: 0.7;
+    border: 1px dashed currentColor !important;
+    text-decoration: line-through;
   }
   :global(.picking-detail [data-design-button]),
   :global(.picking-detail [data-design-field] .ant-form-item-label) {

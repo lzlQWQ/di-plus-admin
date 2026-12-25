@@ -33,6 +33,8 @@ type Option = { id: string; code: string; label: string };
 export type Visible = { field: Field & { code: string }; create: boolean; edit: boolean; options: Option[] };
 export type Values = Record<string, string[]>;
 export type Appearance = {
+  aliases?:Record<string,string>;
+  flows?:Record<string,{kind:'WEBHOOK';hook:string;trigger:string}>;
   order: string[];
   hidden: string[];
   formHidden: string[];
@@ -156,7 +158,39 @@ export function provideDesign(resource: Resource, workspace = false) {
     if (schema.value && revision != null && revision !== schema.value.revision)
       void refresh().catch(() => message.warning('页面设置已变化，请刷新页面'));
   });
+  const pending=new Map<string,number>();
+  function callable(key:string,trigger?:string) {
+    const appearance=schema.value?.appearance,flow=appearance?.flows?.[key];
+    return !!flow && (!trigger||trigger===flow.trigger) && !appearance?.buttons.includes(key)
+      && user.hasPermission('system:webhook:send') && user.hasPermission(modules[resource].permission+':webhook')
+      && user.hasPermission(modules[resource].permission+':query');
+  }
+  async function runHook(button:string,ids:string[],selection?:{section:string;ids:string[]}) {
+    if(!callable(button)||busy.value||!schema.value)return;
+    if(!ids.length||ids.length>100||ids.some(id=>!id)){message.warning('请选择 1 至 100 条已保存的记录');return}
+    const session=captureSession();
+    busy.value=true;
+    try{
+      const result=await postRequest('/admin/'+paths[resource as keyof typeof paths]+'/webhook-events',{button,revision:schema.value.revision,ids,selection});
+      if(isCurrentSession(session))message.success('已入队 · '+result.data);
+    }catch{
+      if(isCurrentSession(session))message.warning('未确认通知入队，请检查投递日志');
+    }finally{busy.value=false}
+  }
+  function queue(button:string) {
+    if(!callable(button,'saved')||!schema.value)return;
+    pending.set(button,schema.value.revision);
+    message.info('请先保存，成功后将发送已保存的数据');
+  }
+  let copying=false;
+  function actionConfig(){
+    const revision=schema.value?.revision;
+    const buttons=[...pending].filter(([key,rev])=>rev===revision&&callable(key,'saved')).map(([key])=>key);
+    return buttons.length||copying ? {params:{pageActions:JSON.stringify({revision,buttons,copy:copying})}} : undefined;
+  }
   function reset(row: unknown, isNew: boolean) {
+    pending.clear();
+    copying=isNew&&!!(row as {id?:string})?.id;
     designing.value = false;
     creating.value = isNew;
     const source = (row as { extensions?: Values })?.extensions ?? {};
@@ -218,7 +252,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     anchor,
     schema,
     busy,
-    notify,
+    notify,callable,runHook,actionConfig,queue,
     publish,
     configure,
     refresh,

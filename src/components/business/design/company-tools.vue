@@ -4,6 +4,10 @@
     <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
       ><template #icon><EditOutlined /></template>{{ designName }}</a-button
     >
+    <a-button v-if="original && (design.callable('列表·独立发送') || draft && appearance.flows?.['列表·独立发送'])"
+      :class="{'company-target':draft,'design-muted':draft && appearance.buttons.includes('列表·独立发送')}"
+      :loading="design.busy.value" :disabled="draft ? !rights.buttons : !targets?.length"
+      @click="standalone">{{appearance.aliases?.['列表·独立发送'] || '发送通知'}}</a-button>
     <template v-if="draft">
       <div class="design-strip" role="group" aria-label="公司布局操作">
         <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
@@ -31,9 +35,18 @@
           ><template #icon><EyeInvisibleOutlined /></template>隐藏{{ selected.button ? '按钮' : '列' }}</a-button
         >
         <a-button v-if="(rights.fields || rights.required || rights.layout) && selected.key.startsWith('ext_')" :disabled="saving" @click="openFields(selected.key)">编辑字段</a-button>
-        <a-button v-if="rights.buttons && action" :disabled="saving" @click="openFields(undefined, action)">配置联动</a-button>
+        <a-button v-if="rights.buttons && selected.button" :disabled="saving" @click="buttonOpen=true">按钮设置</a-button>
       </div>
       <span v-else class="design-tip">{{ embedded ? '编辑公司共享字段' : '点虚线按钮或列头调整 · 暂不应用个人列设置' }}</span>
+      <a-drawer v-if="selected?.button && rights.buttons" v-model:open="buttonOpen" title="按钮设置" :width="'min(560px,100vw)'">
+        <div class="sort-hint">
+          <strong>{{selected.label}}</strong>
+          <a-switch :checked="!appearance.buttons.includes(selected.key)" checked-children="全公司显示" un-checked-children="全公司隐藏"
+            @change="switchButton(selected.key)" />
+        </div>
+        <Binding :key="selected.key" :resource="resource" :appearance="appearance" :label="selected.label" :button-key="selected.key" :trigger="action" />
+        <template #footer><div class="sort-hint"><span>完成后点击「发布到全公司」生效</span><a-button type="primary" @click="buttonOpen=false">完成</a-button></div></template>
+      </a-drawer>
       <a-drawer v-model:open="restore" title="公司显示设置" :width="'min(480px,100vw)'">
         <p>取消勾选后，全公司默认隐藏。个人列设置仍单独保留。此处只控制界面，数据访问仍由权限控制。</p>
         <a-tabs v-model:active-key="settingsTab">
@@ -134,6 +147,9 @@
   import { provideDesign, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
+  import Binding from '/@/views/system/webhook/binding.vue';
+  import {paintLabel} from './detail-pick';
+  const buttonOpen=ref(false);
   import CompanyRequired from './company-required.vue';
   import { isRequired, systemFields } from './required-fields';
   import Workspace from './workspace.vue';
@@ -144,7 +160,7 @@
   import { companyOrder, designColumns, moveColumn } from './company-order';
   type Column = { key?: string; dataIndex?: string; title?: unknown; personalOrder?: boolean };
   type Row = { id?: string; itemId?: string; children?: Row[]; extensions?: Values };
-  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; embedded?: boolean; inlineValues?: boolean }>();
+  const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; targets?:readonly Row[]; embedded?: boolean; inlineValues?: boolean }>();
   const emit = defineEmits(['changed']);
   const user = useUserStore();
   const parent = inject(designKey, null);
@@ -248,15 +264,17 @@
   }
   const actions: Record<string, string> = {
     新建: 'create',
-    删除: 'delete',
-    启用: 'updateStatus',
-    停用: 'updateStatus',
+    详情:'click',
+    复制新增:'copy',
+    '列表·独立发送':'manual',
+    启用: 'enable',
+    停用: 'disable',
     批量移动分类: 'updateCategory',
     同步款号: 'updateReferences',
-    生成规格: 'generateSkus',
-    批量导入图片: 'updatePictures',
+
+    批量导图: 'updatePictures',
   };
-  const action = computed(() => (original && selected.value?.button ? actions[selected.value.label] : undefined));
+  const action = computed(() => (original && selected.value?.button ? actions[selected.value.key] : undefined));
   const blank = (): Appearance => ({ order: [], hidden: [], formHidden: [], buttons: [] });
   const appearance = computed(() => draft.value?.appearance ?? schema.value?.appearance ?? blank());
   const keyOf = (c: Column) => String(c.dataIndex ?? c.key ?? '');
@@ -409,14 +427,31 @@
     if (selected.value) toggle(selected.value.button ? 'buttons' : 'hidden', selected.value.key);
   }
   let host: HTMLElement | undefined, observer: MutationObserver | undefined;
-  const label = (button: HTMLElement) => button.innerText.replace(/\s+/g, '') || button.textContent?.replace(/\s+/g, '') || '';
+  function switchButton(key:string){
+    const list=appearance.value.buttons;
+    if(list.includes(key))list.splice(list.indexOf(key),1);else list.push(key);
+  }
+  function standalone(){
+    if(draft.value){
+      selected.value={key:'列表·独立发送',label:'发送通知',button:true};
+      buttonOpen.value=true;
+    }else void design.runHook('列表·独立发送',(props.targets??[]).map(r=>r.id??''));
+  }
+  const label = (button: HTMLElement) => button.dataset.companyKey || button.innerText.replace(/\s+/g, '') || button.textContent?.replace(/\s+/g, '') || '';
   function buttons() {
     return Array.from(host?.querySelectorAll<HTMLElement>('button') ?? []).filter((b) => !b.closest('.company-tools') && label(b));
   }
   function repaint() {
     const set = buttons();
     for (const b of set) {
-      b.classList.toggle('company-hidden', appearance.value.buttons.includes(label(b)));
+      const key=label(b);
+      const alias=appearance.value.aliases?.[key];
+      if(alias)b.dataset.companyKey=key;
+      paintLabel(b,alias);
+      if(!alias)delete b.dataset.companyKey;
+      const hidden=appearance.value.buttons.includes(key);
+      b.classList.toggle('company-hidden', !draft.value && hidden);
+      b.classList.toggle('design-muted',!!draft.value && hidden);
       b.classList.toggle('company-target', !!draft.value);
       b.classList.toggle('company-picked', !!draft.value && !!selected.value?.button && selected.value.key === label(b));
     }
@@ -430,9 +465,11 @@
           const bounds = item.getBoundingClientRect();
           return e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom;
         }) ?? null;
-    if (!draft.value || !b || b.closest('.company-tools')) return;
+    if (!b || b.closest('.company-tools')) return;
+    if(!draft.value)return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    buttonOpen.value=rights.value.buttons;
     selected.value = { key: label(b), label: label(b), button: true };
   }
   onMounted(() => {
@@ -479,6 +516,7 @@
     opening.value = false;
     draft.value = undefined;
     initialLayout = '';
+    buttonOpen.value=false;
     restore.value = false;
     selected.value = undefined;
   }
