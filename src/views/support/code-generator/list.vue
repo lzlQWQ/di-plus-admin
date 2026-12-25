@@ -77,7 +77,7 @@
           v-model:pageSize="queryForm.pageSize"
           :total="total"
           @change="ajaxQuery"
-          :show-total="(total) => `共${total}条`"
+          :show-total="(total: number) => `共${total}条`"
         />
       </div>
     </a-card>
@@ -86,6 +86,7 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { type GeneratorTable } from './generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -105,7 +106,7 @@
   const queryFormState = { configKey: '', pageNum: 1, pageSize: PAGE_SIZE, tableNameKeywords: undefined };
   const queryForm = reactive({ ...queryFormState });
   const tableLoading = ref(false);
-  const tableData = ref<Record<string, any>[]>([]);
+  const tableData = ref<GeneratorTable[]>([]);
   const total = ref(0);
   function resetQuery() {
     Object.assign(queryForm, queryFormState, { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
@@ -134,14 +135,14 @@
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const codeGeneratorTableConfigFormRef = ref();
-  function showConfig(rowData) {
+  function showConfig(rowData: GeneratorTable) {
     return codeGeneratorTableConfigFormRef.value.showModal(rowData);
   } // ------------------------- 预览 弹窗 ------------------------------
   const codeGeneratorPreviewModalRef = ref();
-  function showPreview(rowData) {
+  function showPreview(rowData: GeneratorTable) {
     codeGeneratorPreviewModalRef.value.showModal(rowData);
   } // ------------------------- 下载 ------------------------------
-  function download(rowData) {
+  function download(rowData: GeneratorTable) {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
     codeGeneratorApi.download(rowData.tableName);
   }

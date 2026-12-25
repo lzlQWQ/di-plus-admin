@@ -64,6 +64,7 @@
 </template>
 
 <script setup lang="ts">
+  import { type GeneratorConfig, type GeneratorColumn, type GeneratorQuery } from '../../generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -83,10 +84,10 @@
     { title: '宽度', dataIndex: 'width', width: 150 },
   ];
   const tableData = ref<Record<string, any>[]>([]);
-  const tableColumns = ref([]);
+  const tableColumns = ref<GeneratorColumn[]>([]);
   let rowKeyCounter = 1;
 
-  function setData(tableColumnInfos, config) {
+  function setData(tableColumnInfos: GeneratorColumn[], config: GeneratorConfig) {
     rowKeyCounter = 1;
     const jsonColumnNames = new Set(tableColumnInfos.filter((column) => isJsonDataType(column.dataType)).map((column) => column.columnName));
     const configFields = config?.queryFields ?? [];
@@ -97,7 +98,7 @@
     nextTick(() => initDrag());
   }
 
-  function containsJsonColumn(columnNameList, jsonColumnNames: Set<string>) {
+  function containsJsonColumn(columnNameList: GeneratorQuery['columnNameList'], jsonColumnNames: Set<string>) {
     const columnNames = Array.isArray(columnNameList) ? columnNameList : columnNameList ? [columnNameList] : [];
     return columnNames.some((columnName) => jsonColumnNames.has(columnName));
   }
@@ -133,11 +134,11 @@
     });
   }
 
-  function onChangeQueryType(queryType, record) {
+  function onChangeQueryType(queryType: string, record: GeneratorQuery) {
     record.columnNameList = queryType === CODE_QUERY_FIELD_QUERY_TYPE_ENUM.LIKE.value ? [] : null;
   }
 
-  function onSelectColumn(record) {
+  function onSelectColumn(record: GeneratorQuery) {
     if (Array.isArray(record.columnNameList)) {
       return;
     }

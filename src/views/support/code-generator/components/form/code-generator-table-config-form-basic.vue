@@ -86,42 +86,43 @@
   </a-row>
 </template>
 <script setup lang="ts">
+  import { type GeneratorConfig, useGeneratorTable } from '../../generator-model';
   import { message, theme } from 'ant-design-vue';
   import dayjs from 'dayjs';
-  import { computed, inject, reactive, ref } from 'vue';
+  import { computed, reactive, ref } from 'vue';
   import { CODE_FRONT_LANGUAGE_ENUM } from '/@/constants/support/code-generator-const';
   import { convertLowerHyphen, convertUpperCamel } from '/@/utils/str-util';
   import { JS_FILE_LIST, TS_FILE_LIST } from '../../code-generator-util';
-  const tableInfo = inject('tableInfo');
+  const tableInfo = useGeneratorTable();
 const activeKey = ref('1'); // ------------- 表单 -------------
 const formRef = ref();
-const defaultFormData = {    moduleName: undefined, // Java 包下的业务模块名
+const defaultFormData = {    moduleName: undefined as string | undefined, // Java 包下的业务模块名
     parentMenuNo: '', // 上级菜单编码
-    javaClassName: undefined, // Java 类名
+    javaClassName: undefined as string | undefined, // Java 类名
     javaPackageName: 'com.diluxue.diplus.boot.module.business', // Java 基础包名
-    description: undefined, // 注释信息
-    frontAuthor: undefined, // 前端作者
+    description: undefined as string | undefined, // 注释信息
+    frontAuthor: undefined as string | null | undefined, // 前端作者
     frontLanguage: CODE_FRONT_LANGUAGE_ENUM.TS.value, // 前端语言
-    frontDate: undefined, // 前端时间
-    backendAuthor: undefined, // 后端作者
-    backendDate: undefined, // 后端时间
+    frontDate: undefined as dayjs.Dayjs | undefined, // 前端时间
+    backendAuthor: undefined as string | null | undefined, // 后端作者
+    backendDate: undefined as dayjs.Dayjs | undefined, // 后端时间
   };
 const formData = reactive({ ...defaultFormData });
 const formRules = {    moduleName: [{ required: true, message: '请输入 模块名' }],    parentMenuNo: [{ max: 50, message: '上级菜单编码不能大于50个字符', trigger: 'blur' }],    javaClassName: [{ required: true, message: '请输入 Java类名' }],    javaPackageName: [{ required: true, message: '请输入 java包名' }],    frontAuthor: [{ required: true, message: '请输入 前端作者' }],    frontLanguage: [{ required: true, message: '请选择 前端语言' }],    frontDate: [{ required: true, message: '请输入 前端时间' }],    backendAuthor: [{ required: true, message: '请输入 后端作者' }],    backendDate: [{ required: true, message: '请输入 后端时间' }],  };  //初始化设置数据
-  function setData(config) {    //基础信息
+  function setData(config: GeneratorConfig) {    //基础信息
     Object.assign(formData, defaultFormData);
     let basic = config.basic;    //命名
-    const hasJavaClassName = basic && basic.javaClassName;    formData.moduleName = hasJavaClassName ? basic.moduleName : undefined;    formData.javaClassName = hasJavaClassName ? basic.javaClassName : basic && basic.moduleName ? basic.moduleName : tableInfo.tableName;    formData.javaClassName = convertUpperCamel(formData.javaClassName);    //注释
+    const hasJavaClassName = basic && basic.javaClassName;    formData.moduleName = hasJavaClassName ? basic.moduleName : undefined;    formData.javaClassName = hasJavaClassName ? basic.javaClassName : basic && basic.moduleName ? basic.moduleName : tableInfo.tableName;    formData.javaClassName = convertUpperCamel(formData.javaClassName ?? '');    //注释
     formData.parentMenuNo = basic?.parentMenuNo ?? '';
     formData.description = basic && basic.description ? basic.description : tableInfo.tableComment;    //时间
-    formData.frontDate = basic && basic.frontDate ? basic.frontDate : tableInfo.createTime;    formData.frontDate = dayjs(formData.frontDate);    formData.backendDate = basic && basic.backendDate ? basic.backendDate : tableInfo.createTime;    formData.backendDate = dayjs(formData.backendDate);    //其他字段
+    formData.frontDate = dayjs(basic?.frontDate || tableInfo.createTime);    formData.backendDate = dayjs(basic?.backendDate || tableInfo.createTime);    //其他字段
     formData.frontAuthor = basic && basic.frontAuthor ? basic.frontAuthor : null;    formData.frontLanguage = basic && basic.frontLanguage === CODE_FRONT_LANGUAGE_ENUM.JS.value ? CODE_FRONT_LANGUAGE_ENUM.JS.value : CODE_FRONT_LANGUAGE_ENUM.TS.value;    formData.javaPackageName = basic && basic.javaPackageName ? basic.javaPackageName : 'com.diluxue.diplus.boot.module.business';    formData.backendAuthor = basic && basic.backendAuthor ? basic.backendAuthor : null;  }
 // 获取表单数据
   const timeFormat = 'YYYY-MM-DD HH:mm:ss';  function getBasicForm() {    return Object.assign({}, formData, {      parentMenuNo: formData.parentMenuNo.trim(),      frontDate: dayjs(formData.frontDate).format(timeFormat),      backendDate: dayjs(formData.backendDate).format(timeFormat),    });  }  // 校验表单
-  function validateForm() {    return new Promise((resolve, reject) => {      formRef.value        .validate()        .then(() => {          resolve(true);        })        .catch((error) => {          message.error(' 请检查【1.基础命名】表单，有参数验证错误');          reject(error);        });    });  }
+  function validateForm() {    return new Promise((resolve, reject) => {      formRef.value        .validate()        .then(() => {          resolve(true);        })        .catch((error: unknown) => {          message.error(' 请检查【1.基础命名】表单，有参数验证错误');          reject(error);        });    });  }
 defineExpose({    setData,    getBasicForm,    validateForm,  });  // ------------- 预览 -------------
-const frontName = computed(() => convertLowerHyphen(formData.javaClassName));
-const frontFileLabelMap = { list: '列表', form: '表单', api: '请求', model: '模型', const: '常量' };
+const frontName = computed(() => convertLowerHyphen(formData.javaClassName ?? ''));
+const frontFileLabelMap: Record<string, string> = { list: '列表', form: '表单', api: '请求', model: '模型', const: '常量' };
 const frontNameList = computed(() => {
     const templateFiles = formData.frontLanguage === CODE_FRONT_LANGUAGE_ENUM.JS.value ? JS_FILE_LIST : TS_FILE_LIST;
     return templateFiles.map((templateFile) => {

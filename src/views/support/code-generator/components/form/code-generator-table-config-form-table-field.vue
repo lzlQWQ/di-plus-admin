@@ -36,6 +36,7 @@
   <RecordPreview :list="list" :columns="columns" title="字段详情" />
 </template>
 <script setup lang="ts">
+  import { type GeneratorConfig, type GeneratorColumn, type GeneratorField } from '../../generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -53,7 +54,7 @@
   ]);
   const tableData = ref<Record<string, any>[]>([]); // -------------------  表格数据 -------------------
   //初始化设置数据
-  function setData(tableColumns, config) {
+  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig) {
     let fields = [];
     for (let column of tableColumns) {
       let configField = getConfigField(config.tableFields, column.columnName);
@@ -71,7 +72,7 @@
     }
     tableData.value = fields;
   } // 获取配置过的字段信息
-  function getConfigField(configFields, columnName) {
+  function getConfigField(configFields: GeneratorField[] | null | undefined, columnName: string) {
     if (!configFields) {
       return null;
     }

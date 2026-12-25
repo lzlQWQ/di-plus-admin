@@ -71,6 +71,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { type GeneratorTable, type GeneratorColumn, type GeneratorConfig } from '../../generator-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -95,7 +96,7 @@
   function requestClose() {
     return !visibleFlag.value || panel.value?.requestClose() || false;
   }
-  async function showModal(table) {
+  async function showModal(table: GeneratorTable) {
     if (visibleFlag.value && !(await requestClose())) return;
     if (!user.hasPermission('support:codeGenerator:manage')) return;
     loading.value = true;
@@ -116,8 +117,8 @@
   const deleteRef = ref();
   const queryRef = ref();
   const tableFieldRef = ref(); // ------------------ 表的列信息 、配置信息------------------
-  const tableColumns = ref([]);
-  const tableConfig = ref({}); // 查询表的列
+  const tableColumns = ref<GeneratorColumn[]>([]);
+  const tableConfig = ref<GeneratorConfig>({}); // 查询表的列
   async function getTableColumns() {
     try {
       Loading.show();
@@ -141,7 +142,7 @@
       Loading.hide();
     }
   } // ------------------ 表信息 ------------------
-  const tableInfo = reactive({
+  const tableInfo = reactive<GeneratorTable>({
     tableName: '', //表名
     tableComment: '', //备注
     createTime: '', //表创建时间

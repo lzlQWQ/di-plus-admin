@@ -96,6 +96,7 @@
 </template>
 
 <script setup lang="ts">
+  import { type GeneratorConfig, type GeneratorColumn, type GeneratorField } from '../../generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -136,11 +137,11 @@
   const tableData = ref<Record<string, any>[]>([]);
   const DEFAULT_EXCLUDED_COLUMNS = new Set(['id', 'deleted', 'create_by', 'create_time', 'update_by', 'update_time']);
 
-  function isJsonField(record) {
+  function isJsonField(record: { dataType?: string }) {
     return isJsonDataType(record.dataType);
   }
 
-  function setData(tableColumns, config) {
+  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig) {
     Object.assign(formData, defaultFormData);
     if (config.insertAndUpdate) {
       formData.isSupportInsertAndUpdate = config.insertAndUpdate.isSupportInsertAndUpdate ?? defaultFormData.isSupportInsertAndUpdate;
@@ -174,7 +175,7 @@
     tableData.value = fields;
   }
 
-  function getConfigField(configFields, columnName) {
+  function getConfigField(configFields: GeneratorField[] | null | undefined, columnName: string) {
     return configFields?.find((item) => item.columnName === columnName) ?? null;
   }
 
@@ -199,7 +200,7 @@
     return formRef.value
       .validate()
       .then(() => true)
-      .catch((error) => {
+      .catch((error: unknown) => {
         message.error('请检查【3.增加、修改】表单，有参数验证错误');
         return Promise.reject(error);
       });

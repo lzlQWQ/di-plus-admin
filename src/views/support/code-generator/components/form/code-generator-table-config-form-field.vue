@@ -76,10 +76,11 @@
 </template>
 
 <script setup lang="ts">
+  import { type GeneratorConfig, type GeneratorColumn, type GeneratorField, useGeneratorTable } from '../../generator-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { computed, inject, ref } from 'vue';
+  import { computed, ref } from 'vue';
   import {
     checkExistEnum,
     convertJavaEnumName,
@@ -100,7 +101,7 @@
   const dictRef = ref();
   const jsonConfigModalRef = ref();
   const jsonConfigTargetColumnName = ref('');
-  const tableInfo = inject('tableInfo');
+  const tableInfo = useGeneratorTable();
   const columns = [
     { title: '列名', dataIndex: 'columnName', width: 120, ellipsis: true },
     { title: '列描述', dataIndex: 'columnComment', width: 120, ellipsis: true },
@@ -114,17 +115,17 @@
     { title: '字典', dataIndex: 'dict', width: 150 },
     { title: '枚举', dataIndex: 'enumName', width: 150 },
   ];
-  const tableData = ref<Record<string, any>[]>([]);
+  const tableData = ref<(GeneratorField & GeneratorColumn)[]>([]);
 
   function refreshDict() {
     useDictStore().refreshData();
   }
 
-  function isJsonField(record) {
+  function isJsonField(record: { dataType?: string }) {
     return isJsonDataType(record.dataType);
   }
 
-  function setData(tableColumns, config) {
+  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig) {
     const fields = [];
     const basic = config.basic;
     let removePrefixTableName = tableInfo.tableName;
@@ -163,14 +164,14 @@
     tableData.value = fields;
   }
 
-  function getConfigField(configFields, columnName) {
+  function getConfigField(configFields: GeneratorField[] | null | undefined, columnName: string) {
     if (!configFields) {
       return null;
     }
     return configFields.find((item) => item.columnName === columnName) ?? null;
   }
 
-  function showJsonConfig(record) {
+  function showJsonConfig(record: GeneratorField) {
     if (jsonConfigModalRef.value?.visible) return;
     jsonConfigTargetColumnName.value = record.columnName;
     jsonConfigModalRef.value.showModal(record.jsonConfig);
@@ -199,8 +200,8 @@
         dataType: field.dataType,
         label: field.label,
         fieldName: field.fieldName,
-        javaType: jsonField ? derivedJsonTypes.javaType : field.javaType,
-        jsType: jsonField ? derivedJsonTypes.jsType : field.jsType,
+        javaType: derivedJsonTypes ? derivedJsonTypes.javaType : field.javaType,
+        jsType: derivedJsonTypes ? derivedJsonTypes.jsType : field.jsType,
         jsonConfig: jsonField ? field.jsonConfig : null,
         dict: jsonField ? null : field.dict,
         enumName: jsonField ? null : field.enumName,
@@ -211,7 +212,7 @@
   }
 
   defineExpose({ setData, getFieldsForm, nestedOpen: computed(() => !!jsonConfigModalRef.value?.visible) });
-  const displayedRows = ref<Record<string, any>[]>([]);
+  const displayedRows = ref<(GeneratorField & GeneratorColumn)[]>([]);
   const list = useRecordList(() => displayedRows.value, { key: (row) => row.columnName });
   function fieldValue(row: Record<string, any>, field: string) {
     if (field === 'jsonConfig') return isJsonField(row) ? (row.jsonConfig ? '已配置' : '待配置') : '-';

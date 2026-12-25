@@ -1,0 +1,76 @@
+import { inject } from 'vue';
+import type { JsonFieldConfig } from './code-generator-util';
+
+export interface GeneratorTable {
+  tableName: string;
+  tableComment: string;
+  createTime: string | Date;
+  updateTime?: string;
+}
+
+export function useGeneratorTable() {
+  const table = inject<GeneratorTable>('tableInfo');
+  if (!table) throw new Error('缺少代码生成器表信息');
+  return table;
+}
+
+export interface GeneratorColumn {
+  columnName: string;
+  columnComment: string;
+  dataType: string;
+  nullableFlag: boolean;
+  primaryKeyFlag: boolean;
+  autoIncreaseFlag: boolean;
+}
+
+export interface GeneratorField {
+  columnName: string;
+  fieldName?: string;
+  label?: string;
+  javaType?: string;
+  jsType?: string;
+  jsonConfig?: JsonFieldConfig | null;
+  dict?: string | null;
+  enumName?: string | null;
+  requiredFlag?: boolean;
+  insertFlag?: boolean;
+  updateFlag?: boolean;
+  frontComponent?: string;
+  showFlag?: boolean;
+  width?: number | null;
+  ellipsisFlag?: boolean;
+}
+
+export interface GeneratorQuery {
+  columnNameList: string | string[] | null;
+  fieldName: string;
+  label: string;
+  queryTypeEnum: string;
+  width: string;
+}
+
+export interface GeneratorConfig {
+  basic?: {
+    moduleName?: string;
+    javaClassName?: string;
+    parentMenuNo?: string;
+    description?: string;
+    frontLanguage?: string;
+    javaPackageName?: string;
+    frontAuthor?: string;
+    backendAuthor?: string;
+    frontDate?: string;
+    backendDate?: string;
+  };
+  fields?: GeneratorField[];
+  tableFields?: GeneratorField[];
+  queryFields?: GeneratorQuery[];
+  insertAndUpdate?: {
+    fieldList?: GeneratorField[];
+    isSupportInsertAndUpdate?: boolean;
+    pageType?: string;
+    width?: number;
+    countPerLine?: number;
+  };
+  deleteInfo?: { isSupportDelete: boolean; isPhysicallyDeleted?: boolean; deleteEnum?: string };
+}

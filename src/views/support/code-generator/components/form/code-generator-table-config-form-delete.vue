@@ -19,23 +19,24 @@
   </a-form>
 </template>
 <script setup lang="ts">
+  import { type GeneratorConfig, type GeneratorColumn, useGeneratorTable } from '../../generator-model';
   import { message } from 'ant-design-vue';
-  import { inject, reactive, ref } from 'vue';
+  import { reactive, ref } from 'vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { CODE_DELETE_ENUM } from '/@/constants/support/code-generator-const';
-  const tableInfo = inject('tableInfo'); // ------------- 表单 -------------
+  const tableInfo = useGeneratorTable(); // ------------- 表单 -------------
 const formRef = ref();
 const defaultFormData = {    isSupportDelete: true, // 是否支持删除
-    isPhysicallyDeleted: undefined, // 是否为物理删除
-    deleteEnum: undefined, // 删除类型
+    isPhysicallyDeleted: undefined as boolean | undefined, // 是否为物理删除
+    deleteEnum: undefined as string | undefined, // 删除类型
   };
   const formData = reactive({ ...defaultFormData });
 const formRules = {    isSupportDelete: [{ required: true, message: '请输入 isSupportDelete' }],    isPhysicallyDeleted: [{ required: true, message: '请输入 是否为物理删除' }],    deleteEnum: [{ required: true, message: '请输入 删除类型' }],  };  //初始化设置数据
-  function setData(tableColumns, config) {    //删除字段
+  function setData(tableColumns: GeneratorColumn[], config: GeneratorConfig) {    //删除字段
     let deletedColumn = tableColumns && tableColumns.find((e) => e.columnName === 'deleted');    //表单
     let deleteInfo = config.deleteInfo;    formData.isSupportDelete = deleteInfo ? deleteInfo.isSupportDelete : true;    formData.isPhysicallyDeleted = deleteInfo && deleteInfo.isPhysicallyDeleted !== undefined ? deleteInfo.isPhysicallyDeleted : !deletedColumn;    formData.deleteEnum = deleteInfo && deleteInfo.deleteEnum ? deleteInfo.deleteEnum : CODE_DELETE_ENUM.SINGLE_AND_BATCH.value;  }  // 获取表单数据
   function getForm() {    return Object.assign({}, formData);  }  // 校验表单
-  function validateForm() {    return new Promise((resolve, reject) => {      formRef.value        .validate()        .then(() => {          resolve(true);        })        .catch((error) => {          message.error(' 请检查【4.删除】表单，有参数验证错误');          reject(error);        });    });  }
+  function validateForm() {    return new Promise((resolve, reject) => {      formRef.value        .validate()        .then(() => {          resolve(true);        })        .catch((error: unknown) => {          message.error(' 请检查【4.删除】表单，有参数验证错误');          reject(error);        });    });  }
 defineExpose({    setData,    getForm,    validateForm,  });
 </script>
 <style lang="less" scoped>

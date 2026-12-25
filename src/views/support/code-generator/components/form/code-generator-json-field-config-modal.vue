@@ -134,7 +134,8 @@
     { title: '标量类型', dataIndex: 'scalarType', width: 180 },
   ];
 
-  function createDefaultConfig(): JsonFieldConfig {
+  type EditorConfig = JsonFieldConfig & Required<Pick<JsonFieldConfig, 'generatedType' | 'referencedType'>>;
+  function createDefaultConfig(): EditorConfig {
     return {
       shape: JSON_FIELD_SHAPE.BASIC_ARRAY,
       scalarType: 'String',
@@ -144,7 +145,7 @@
     };
   }
 
-  const formData = reactive<JsonFieldConfig>(createDefaultConfig());
+  const formData = reactive(createDefaultConfig());
   const isGeneratedObject = computed(() => formData.shape !== JSON_FIELD_SHAPE.BASIC_ARRAY && formData.objectSource === JSON_OBJECT_SOURCE.GENERATED);
 
   function ensureConfigShape() {
