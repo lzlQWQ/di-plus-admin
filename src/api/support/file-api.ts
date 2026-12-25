@@ -15,15 +15,15 @@ export const fileApi = {
     });
   },
   /**   * 分页查询  @author lzl
-   */ queryPage: (param) => {
+   */ queryPage: (param: object) => {
     return getRequest('/admin/support/file/page', param);
   },
   /**   * 获取文件URL：根据fileKey @author lzl
-   */ queryUrl: (fileKey) => {
+   */ queryUrl: (fileKey: string) => {
     return getRequest(`/admin/support/file/url/${fileKey}`);
   },
   /**   * 下载文件流（根据fileKey） @author lzl
-   */ download: (fileKey) => {
+   */ download: (fileKey: string) => {
     return getDownload(`/admin/support/file/${fileKey}/content`);
   },
 };

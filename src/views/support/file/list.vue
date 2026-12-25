@@ -102,7 +102,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="queryData"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
     <FilePreviewModal ref="filePreviewModalRef" />
@@ -153,14 +153,14 @@
     fileType: undefined, //文件类型
     creatorName: undefined, //创建人
     createTime: [], //创建时间
-    createTimeBegin: undefined, //创建时间 开始
-    createTimeEnd: undefined, //创建时间 结束
+    createTimeBegin: undefined as string | undefined, //创建时间 开始
+    createTimeEnd: undefined as string | undefined, //创建时间 结束
     pageNum: 1,
     pageSize: PAGE_SIZE,
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据
-  const tableData = ref<Record<string, any>[]>([]); // 总数
+  const tableData = ref<{ fileKey: string; id: string }[]>([]); // 总数
   const total = ref(0); // 重置查询条件
   function resetQuery() {
     let pageSize = queryForm.pageSize;
@@ -189,11 +189,11 @@
       if (seq === requestSeq) tableLoading.value = false;
     }
   }
-  function onChangeCreateTime(dates, dateStrings) {
+  function onChangeCreateTime(_dates: import("dayjs").Dayjs[] | string[] | null, dateStrings: string[]) {
     queryForm.createTimeBegin = dateStrings[0];
     queryForm.createTimeEnd = dateStrings[1];
   }
-  function getFileSize(size) {
+  function getFileSize(size: number) {
     //把字节转换成正常文件大小
     if (!size) return '';
     var num = 1024.0; //byte
@@ -205,11 +205,11 @@
   }
   // 查看文件
   const filePreviewModalRef = ref();
-  function view(file) {
+  function view(file: object) {
     if (!useUserStore().hasPermission('support:file:query')) return;
     filePreviewModalRef.value.showPreview(file);
   } // 下载文件
-  async function download(file) {
+  async function download(file: { fileKey: string }) {
     if (!useUserStore().hasPermission('support:file:query')) return;
     try {
       await fileApi.download(file.fileKey);

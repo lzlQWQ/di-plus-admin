@@ -233,7 +233,7 @@
     } else if (accessUrl) {
       // 其他非图片类型新窗口打开文件地址
       window.open(accessUrl, '_blank');
-    } else {
+    } else if (file.fileKey) {
       fileApi.download(file.fileKey);
     }
   }; // ------------------------ 清空 上传 ------------------------

@@ -51,19 +51,19 @@
               :field="column.key"
               :value="record.data[column.key]"
               :original-value="validatedRows.get(record.rowNumber)?.data[column.key]"
-              :disabled="busy || uncertain || !canEditImportCell(record, column.key)"
+              :disabled="busy || uncertain || !canEditImportCell<T>(record, column.key)"
               :update="(value: string) => updateCell(record.rowNumber, column.key, value)"
             >
               <a-input
                 :value="record.data[column.key]"
-                :disabled="busy || uncertain || !canEditImportCell(record, column.key)"
+                :disabled="busy || uncertain || !canEditImportCell<T>(record, column.key)"
                 @update:value="updateCell(record.rowNumber, column.key, $event)"
               />
             </slot>
             <a-input
               v-else
               :value="record.data[column.key]"
-              :disabled="busy || uncertain || !canEditImportCell(record, column.key)"
+              :disabled="busy || uncertain || !canEditImportCell<T>(record, column.key)"
               @update:value="updateCell(record.rowNumber, column.key, $event)"
             />
           </template>
