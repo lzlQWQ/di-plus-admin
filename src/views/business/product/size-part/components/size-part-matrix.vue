@@ -1,0 +1,1522 @@
+<!--
+  * 尺寸部位动态尺码矩阵维护组件（选中具体分类后展示：基码/明细跳码、decimal.js 生成尺寸、行内贴图、标记待删与整分类原子保存）
+  *
+  * @author lzl
+  * @since 2026-12-24
+  -->
+<template>
+  <div class="size-part-matrix">
+    <!-- 分类尺码配置与正背面示意图参考条 -->
+    <a-card size="small" :bordered="false" class="matrix-config-card">
+      <div class="matrix-config-bar">
+        <div class="matrix-config-bar__fields">
+          <div class="matrix-config-item">
+            <span class="matrix-config-item__label">当前分类：</span>
+            <span class="matrix-config-item__value">{{ categoryDisplayTitle }}</span>
+          </div>
+
+          <div v-if="canViewCat('sizeGroupId')" class="matrix-config-item">
+            <span class="matrix-config-item__label">尺码组：</span>
+            <span class="matrix-config-item__value">
+              {{ canViewSizeGroupName ? matrixCategory?.sizeGroupName || '未绑定' : matrixCategory?.sizeGroupId ? '已绑定' : '未绑定' }}
+            </span>
+          </div>
+
+          <div v-if="hasSizeGroup && canViewCat('baseSizeId')" class="matrix-config-item">
+            <span class="matrix-config-item__label">基准尺码：</span>
+            <a-select
+              v-model:value="baseSizeIdDraft"
+              allow-clear
+              size="small"
+              style="width: 150px"
+              placeholder="请选择基准尺码"
+              :disabled="!canEditBaseSize || saving || loading"
+              :options="baseSizeOptions"
+            />
+            <span v-if="!canEditCat('baseSizeId')" class="field-readonly-inline">【无修改权限】</span>
+          </div>
+
+          <div v-if="hasSizeGroup && canViewCat('detailSkipFlag')" class="matrix-config-item">
+            <a-checkbox
+              :checked="detailSkipFlagDraft === 1"
+              :disabled="!canEditDetailSkip || saving || loading"
+              @change="detailSkipFlagDraft = $event.target.checked ? 1 : 0"
+            >
+              明细跳码
+            </a-checkbox>
+            <span v-if="!canEditCat('detailSkipFlag')" class="field-readonly-inline">【无修改权限】</span>
+          </div>
+        </div>
+
+        <div v-if="showCategorySketches" class="matrix-config-bar__sketches">
+          <div v-if="canViewCat('frontImageFileId') && matrixCategory?.frontImageFileId" class="matrix-sketch-thumb">
+            <button type="button" class="matrix-thumb-btn" title="正面测量示意图" @click="previewFile(matrixCategory.frontImageFileId, '正面测量示意图.png')">
+              <img v-if="blobUrls[matrixCategory.frontImageFileId]" :src="blobUrls[matrixCategory.frontImageFileId]" alt="正面测量示意图" />
+              <span v-else>正面</span>
+            </button>
+          </div>
+          <div v-if="canViewCat('backImageFileId') && matrixCategory?.backImageFileId" class="matrix-sketch-thumb">
+            <button type="button" class="matrix-thumb-btn" title="背面测量示意图" @click="previewFile(matrixCategory.backImageFileId, '背面测量示意图.png')">
+              <img v-if="blobUrls[matrixCategory.backImageFileId]" :src="blobUrls[matrixCategory.backImageFileId]" alt="背面测量示意图" />
+              <span v-else>背面</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </a-card>
+
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="canCreate" type="primary" :disabled="locked" @click="handleAddRow">
+            <template #icon><PlusOutlined /></template>
+            新增
+          </a-button>
+          <a-button v-if="canAnySave" type="primary" :loading="saving" :disabled="loading || operating || !isDirty" @click="handleSaveBatch">
+            <template #icon><SaveOutlined /></template>
+            保存
+          </a-button>
+          <a-button
+            v-if="hasSizeGroup && canEdit('sizeValues')"
+            :disabled="locked || !canGenerateSizes"
+            :title="generateSizesDisabledTip"
+            @click="handleGenerateSizes"
+          >
+            生成尺寸
+          </a-button>
+          <a-button v-if="canSort" :disabled="locked || !canMoveCurrent('UP')" :title="sortBlockedTip" @click="handleMoveOrder('UP')">
+            <template #icon><ArrowUpOutlined /></template>
+            上移
+          </a-button>
+          <a-button v-if="canSort" :disabled="locked || !canMoveCurrent('DOWN')" :title="sortBlockedTip" @click="handleMoveOrder('DOWN')">
+            <template #icon><ArrowDownOutlined /></template>
+            下移
+          </a-button>
+          <a-button v-if="canEnable" :disabled="locked || !canBatchEnable" @click="handleChangeStatus(1)">
+            启用
+          </a-button>
+          <a-button v-if="canDisable" :disabled="locked || !canBatchDisable" @click="handleChangeStatus(0)">
+            停用
+          </a-button>
+          <a-button v-if="canMove" :disabled="locked || !savedActionTargets.length" @click="emit('requestMove', savedActionTargets)">
+            移动分类
+          </a-button>
+          <a-button v-if="canDelete" danger :disabled="locked || !selectedOrCurrentRows.length" @click="handleToggleMarkDelete">
+            <template #icon><DeleteOutlined /></template>
+            {{ hasMarkedDeleteInTargets ? '撤销删除' : '删除' }}
+          </a-button>
+          <a-button v-if="canQueryLogs" :disabled="locked || !currentSavedRow" @click="handleOpenLogs">
+            变更记录
+          </a-button>
+          <a-button v-if="canImport" :disabled="locked" @click="emit('requestImport')">
+            <template #icon><ImportOutlined /></template>
+            导入
+          </a-button>
+          <a-button v-if="canExport" :loading="exporting" :disabled="locked" @click="emit('requestExport')">
+            <template #icon><ExportOutlined /></template>
+            导出
+          </a-button>
+        </div>
+
+        <div class="table-setting-block">
+          <a-button :disabled="locked" @click="handleReloadWithGuard">
+            <template #icon><ReloadOutlined /></template>
+            刷新
+          </a-button>
+        </div>
+      </div>
+
+      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
+      <a-alert v-if="failed" type="error" show-icon message="尺寸部位矩阵加载失败，请刷新重试" style="margin-bottom: 12px" />
+
+      <RecordTable
+        v-else
+        :columns="matrixColumns"
+        :data-source="draftRows"
+        :loading="loading"
+        :pagination="false"
+        :row-selection="rowSelection"
+        :row-class-name="getRowClassName"
+        :custom-row="customRow"
+        size="small"
+        bordered
+        row-key="rowKey"
+        :scroll="{ x: 'max-content' }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'rowIndex'">
+            <span :class="{ 'marked-delete-text': record.markedDelete }">{{ getRowNumber(record) }}</span>
+            <a-tag v-if="record.markedDelete" color="error" style="margin-inline-start: 4px">待删</a-tag>
+          </template>
+
+          <template v-else-if="column.key === 'code'">
+            <a-input
+              v-model:value="record.code"
+              size="small"
+              :maxlength="50"
+              :disabled="isRowFieldDisabled(record, 'code')"
+              :placeholder="record.id ? '编码' : '留空自动发 ZP 码'"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="column.key === 'name'">
+            <a-input
+              v-model:value="record.name"
+              size="small"
+              :maxlength="100"
+              :disabled="isRowFieldDisabled(record, 'name')"
+              placeholder="部位名称（必填）"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="column.key === 'unit'">
+            <a-auto-complete
+              v-model:value="record.unit"
+              size="small"
+              :options="unitAutoOptions"
+              :disabled="isRowFieldDisabled(record, 'unit')"
+              style="width: 100%"
+              placeholder="默认 cm"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="column.key === 'measureMethod'">
+            <a-auto-complete
+              v-model:value="record.measureMethod"
+              size="small"
+              :options="measureMethodAutoOptions"
+              :disabled="isRowFieldDisabled(record, 'measureMethod')"
+              style="width: 100%"
+              placeholder="可手填或选择"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="DECIMAL_FIELDS.has(String(column.key))">
+            <a-input-number
+              :value="getRowDecimalControlValue(record, String(column.key))"
+              :string-mode="true"
+              :precision="4"
+              :formatter="decimalInput"
+              size="small"
+              :disabled="isRowColumnDisabled(record, String(column.key))"
+              style="width: 100%"
+              @update:value="setRowDecimalByKey(record, String(column.key), $event)"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="column.key === 'errorText' || column.key === 'permissibleTolerance' || column.key === 'locationRemark'">
+            <a-input
+              v-model:value="record[column.key]"
+              size="small"
+              :maxlength="column.key === 'locationRemark' ? 500 : 100"
+              :disabled="isRowColumnDisabled(record, String(column.key))"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="column.key === 'measureImageFileId'">
+            <div
+              class="matrix-image-cell"
+              tabindex="0"
+              title="聚焦后支持 Ctrl+V 粘贴上传测量图"
+              @click.stop
+              @paste="handlePasteRowImage(record, $event)"
+            >
+              <button
+                v-if="record.measureImageFileId"
+                type="button"
+                class="matrix-thumb-btn"
+                title="点击放大预览"
+                @click.stop="previewFile(record.measureImageFileId, record.measureImageFileName || '测量图.png')"
+              >
+                <img v-if="blobUrls[record.measureImageFileId]" :src="blobUrls[record.measureImageFileId]" alt="测量图" />
+                <span v-else>图</span>
+              </button>
+              <a-space v-if="!isRowFieldDisabled(record, 'measureImageFileId')" :size="2">
+                <a-button size="small" type="link" :loading="uploadingRowKey === record.rowKey" @click.stop="triggerRowImageUpload(record)">
+                  上传
+                </a-button>
+                <a-button v-if="record.measureImageFileId" size="small" type="link" danger @click.stop="clearRowImage(record)">
+                  移除
+                </a-button>
+              </a-space>
+              <span v-else-if="!record.measureImageFileId" class="matrix-empty-dash">—</span>
+            </div>
+          </template>
+
+          <template v-else-if="column.key === 'status'">
+            <EnumTag enum-name="PRODUCT_SIZE_PART_STATUS_ENUM" :value="record.status" />
+          </template>
+
+          <template v-else-if="column.key === 'sortOrder'">
+            <a-input-number
+              v-model:value="record.sortOrder"
+              size="small"
+              :min="0"
+              :max="2147483647"
+              :precision="0"
+              :disabled="isRowFieldDisabled(record, 'sortOrder')"
+              style="width: 100%"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="isSizeValueColumnKey(String(column.key))">
+            <a-input-number
+              :value="decimalControlValue(getSizeCell(record, parseSizeColumnKey(String(column.key)).sizeId).sizeValue)"
+              :string-mode="true"
+              :min="'0'"
+              :precision="4"
+              :formatter="decimalInput"
+              size="small"
+              :disabled="isRowFieldDisabled(record, 'sizeValues')"
+              style="width: 100%"
+              @update:value="setSizeCellValue(record, parseSizeColumnKey(String(column.key)).sizeId, 'sizeValue', $event)"
+              @click.stop
+            />
+          </template>
+
+          <template v-else-if="isSkipValueColumnKey(String(column.key))">
+            <a-input-number
+              :value="decimalControlValue(getSizeCell(record, parseSizeColumnKey(String(column.key)).sizeId).skipValue)"
+              :string-mode="true"
+              :precision="4"
+              :formatter="decimalInput"
+              size="small"
+              :disabled="isRowFieldDisabled(record, 'sizeValues')"
+              style="width: 100%"
+              @update:value="setSizeCellValue(record, parseSizeColumnKey(String(column.key)).sizeId, 'skipValue', $event)"
+              @click.stop
+            />
+          </template>
+        </template>
+      </RecordTable>
+
+      <input
+        ref="hiddenFileInputRef"
+        type="file"
+        accept=".jpg,.jpeg,.png,.gif,.bmp,.webp"
+        style="display: none"
+        @change="handleHiddenFileInputChange"
+      />
+    </a-card>
+
+    <FilePreviewModal ref="previewModalRef" :content-reader="readSizePartFile" />
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import Decimal from 'decimal.js';
+  import { Modal, message } from 'ant-design-vue';
+  import {
+    ArrowDownOutlined,
+    ArrowUpOutlined,
+    DeleteOutlined,
+    ExportOutlined,
+    ImportOutlined,
+    PlusOutlined,
+    ReloadOutlined,
+    SaveOutlined,
+  } from '@ant-design/icons-vue';
+  import { productSizePartApi } from '/@/api/business/product/size-part/size-part-api';
+  import type { ProductArchiveOrderDirection } from '/@/api/business/product/craft/craft-model';
+  import type {
+    ProductSizePartBatchRowDTO,
+    ProductSizePartBatchSaveDTO,
+    ProductSizePartCategoryVO,
+    ProductSizePartMatrixSizeColumnVO,
+    ProductSizePartTargetDTO,
+    ProductSizePartVO,
+    ProductSizePartValueItemVO,
+  } from '/@/api/business/product/size-part/size-part-model';
+  import { fileApi } from '/@/api/support/file-api';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import FilePreviewModal from '/@/components/support/file-preview-modal/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { PRODUCT_SIZE_PART_STATUS_ENUM, PRODUCT_TECH_ARCHIVE_SUBFOLDER } from '/@/constants/business/product/archive-const';
+  import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
+  import { decimalControlValue, decimalInput, displayDecimal } from '/@/lib/decimal';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useDictStore } from '/@/store/modules/system/dict';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+
+  defineOptions({ name: 'ProductSizePartMatrix' });
+
+  const props = defineProps<{
+    categoryId: Id;
+    code?: string;
+    name?: string;
+    status?: number;
+    exporting?: boolean;
+  }>();
+
+  const emit = defineEmits<{
+    requestMove: [rows: ProductSizePartVO[]];
+    requestImport: [];
+    requestExport: [];
+    openLogs: [row: ProductSizePartVO];
+    saved: [];
+  }>();
+
+  export type SizePartDecimalKey = 'positiveError' | 'negativeError' | 'preSkipRule' | 'nextSkipRule';
+
+  export type SizePartRowEditableField =
+    | 'code'
+    | 'name'
+    | 'unit'
+    | 'measureMethod'
+    | 'positiveError'
+    | 'negativeError'
+    | 'errorText'
+    | 'permissibleTolerance'
+    | 'preSkipRule'
+    | 'nextSkipRule'
+    | 'locationRemark'
+    | 'measureImageFileId'
+    | 'status'
+    | 'sortOrder'
+    | 'sizeValues';
+
+  export interface SizeCellDraft {
+    sizeValue: string | null;
+    skipValue: string | null;
+  }
+
+  export interface MatrixDraftRow {
+    rowKey: string;
+    id?: Id;
+    version?: number;
+    autoCode?: number | null;
+    markedDelete: boolean;
+    code: string | null;
+    name: string | null;
+    unit: string | null;
+    measureMethod: string | null;
+    positiveError: string | null;
+    negativeError: string | null;
+    errorText: string | null;
+    permissibleTolerance: string | null;
+    preSkipRule: string | null;
+    nextSkipRule: string | null;
+    locationRemark: string | null;
+    measureImageFileId: Id | null;
+    measureImageFileName?: string;
+    status: number | null;
+    sortOrder: number | null;
+    sizeMap: Record<string, SizeCellDraft>;
+  }
+
+  const RESOURCE = 'productSizePart';
+  const CATEGORY_RESOURCE = 'productSizePartCategory';
+  const DECIMAL_FIELDS = new Set<string>(['positiveError', 'negativeError', 'preSkipRule', 'nextSkipRule']);
+  const SCALAR_ROW_FIELDS: Exclude<SizePartRowEditableField, 'sizeValues'>[] = [
+    'code',
+    'name',
+    'unit',
+    'measureMethod',
+    'positiveError',
+    'negativeError',
+    'errorText',
+    'permissibleTolerance',
+    'preSkipRule',
+    'nextSkipRule',
+    'locationRemark',
+    'measureImageFileId',
+    'status',
+    'sortOrder',
+  ];
+
+  const userStore = useUserStore();
+  const dictStore = useDictStore();
+
+  const canView = (field: string) => userStore.canViewField(RESOURCE, field);
+  const canEdit = (field: string) => userStore.canEditField(RESOURCE, field);
+  const canViewCat = (field: string) => userStore.canViewField(CATEGORY_RESOURCE, field);
+  const canEditCat = (field: string) => userStore.canEditField(CATEGORY_RESOURCE, field);
+  const canViewSizeGroupName = computed(() => userStore.canViewField('productSizeGroup', 'name'));
+
+  const canQuery = computed(() => userStore.hasPermission('product:sizePart:query'));
+  const canCreate = computed(() => userStore.hasPermission('product:sizePart:create'));
+  const canUpdate = computed(() => userStore.hasPermission('product:sizePart:update'));
+  const canDelete = computed(() => userStore.hasPermission('product:sizePart:delete'));
+  const canEnable = computed(() => userStore.hasPermission('product:sizePart:enable') && canEdit('status'));
+  const canDisable = computed(() => userStore.hasPermission('product:sizePart:disable') && canEdit('status'));
+  const canSort = computed(() => userStore.hasPermission('product:sizePart:sort') && canEdit('sortOrder'));
+  const canMove = computed(() => userStore.hasPermission('product:sizePart:move') && canEdit('categoryId'));
+  const canImport = computed(() => userStore.hasPermission('product:sizePart:import'));
+  const canExport = computed(() => userStore.hasPermission('product:sizePart:export'));
+  const canQueryLogs = computed(() => userStore.hasPermission('product:sizePart:logQuery'));
+  const canUpdateCategory = computed(() => userStore.hasPermission('product:sizePartCategory:update'));
+  const canUploadFile = computed(() => userStore.hasPermission('support:file:upload'));
+
+  const loading = ref(false);
+  const failed = ref(false);
+  const saving = ref(false);
+  const operating = ref(false);
+  const blocked = ref('');
+  const uploadingRowKey = ref('');
+
+  const matrixCategory = ref<ProductSizePartCategoryVO | null>(null);
+  const sizeColumns = shallowRef<ProductSizePartMatrixSizeColumnVO[]>([]);
+  const originRowsById = shallowRef<Map<Id, ProductSizePartVO>>(new Map());
+  const draftRows = ref<MatrixDraftRow[]>([]);
+  const baseSizeIdDraft = ref<Id | undefined>(undefined);
+  const detailSkipFlagDraft = ref<number>(0);
+
+  const selectedRowKeys = ref<string[]>([]);
+  const currentRowKey = ref<string>('');
+  const blobUrls = ref<Record<string, string>>({});
+
+  const previewModalRef = ref<InstanceType<typeof FilePreviewModal>>();
+  const hiddenFileInputRef = ref<HTMLInputElement>();
+  let pendingUploadRow: MatrixDraftRow | null = null;
+
+  let mounted = true;
+  let loadSeq = 0;
+  let blobSeq = 0;
+  let tempSeq = 0;
+
+  const hasSizeGroup = computed(() => Boolean(matrixCategory.value?.sizeGroupId && sizeColumns.value.length > 0));
+  const canEditBaseSize = computed(() => canUpdateCategory.value && canViewCat('baseSizeId') && canEditCat('baseSizeId'));
+  const canEditDetailSkip = computed(() => canUpdateCategory.value && canViewCat('detailSkipFlag') && canEditCat('detailSkipFlag'));
+  const canAnySave = computed(
+    () => canCreate.value || canUpdate.value || canDelete.value || canEditBaseSize.value || canEditDetailSkip.value
+  );
+  const locked = computed(() => loading.value || saving.value || operating.value || Boolean(props.exporting));
+
+  const categoryDisplayTitle = computed(() => {
+    const cat = matrixCategory.value;
+    if (!cat) return '—';
+    const parts: string[] = [];
+    if (canViewCat('code') && cat.code) parts.push(cat.code);
+    if (canViewCat('name') && cat.name) parts.push(cat.name);
+    return parts.length ? parts.join(' · ') : '已选分类';
+  });
+
+  const showCategorySketches = computed(() =>
+    Boolean(
+      (canViewCat('frontImageFileId') && matrixCategory.value?.frontImageFileId) ||
+        (canViewCat('backImageFileId') && matrixCategory.value?.backImageFileId)
+    )
+  );
+
+  const baseSizeOptions = computed(() =>
+    sizeColumns.value.map((col) => ({
+      value: col.sizeId,
+      label: formatSizeColumnLabel(col),
+    }))
+  );
+
+  const unitAutoOptions = computed(() => {
+    const dictItems = dictStore.getDictData(MATERIAL_UNIT) as Array<{ dataValue?: string; dataLabel?: string; disabledFlag?: boolean }>;
+    const seen = new Set<string>(['cm', 'inch', 'mm']);
+    const result = ['cm', 'inch', 'mm'].map((value) => ({ value }));
+    for (const item of dictItems || []) {
+      if (item.disabledFlag) continue;
+      const val = (item.dataLabel || item.dataValue || '').trim();
+      if (val && !seen.has(val)) {
+        seen.add(val);
+        result.push({ value: val });
+      }
+    }
+    return result;
+  });
+
+  const measureMethodAutoOptions = computed(() => {
+    const dictItems = dictStore.getDictData('size_measure_method') as Array<{
+      dataValue?: string;
+      dataLabel?: string;
+      disabledFlag?: boolean;
+    }>;
+    const seen = new Set<string>();
+    const result: Array<{ value: string }> = [];
+    for (const item of dictItems || []) {
+      if (item.disabledFlag) continue;
+      const val = (item.dataLabel || item.dataValue || '').trim();
+      if (val && !seen.has(val)) {
+        seen.add(val);
+        result.push({ value: val });
+      }
+    }
+    return result;
+  });
+
+  function formatSizeColumnLabel(col: ProductSizePartMatrixSizeColumnVO): string {
+    const parts = [col.name || '', col.code && col.code !== col.name ? col.code : ''].filter(Boolean);
+    return parts.length ? parts.join(' / ') : col.sizeId;
+  }
+
+  function isSizeValueColumnKey(key: string): boolean {
+    return key.startsWith('sizeVal:');
+  }
+
+  function isSkipValueColumnKey(key: string): boolean {
+    return key.startsWith('skipVal:');
+  }
+
+  function parseSizeColumnKey(key: string): { sizeId: Id } {
+    const idx = key.indexOf(':');
+    return { sizeId: (idx >= 0 ? key.slice(idx + 1) : '') as Id };
+  }
+
+  const matrixColumns = computed(() => {
+    if (!userStore.permissionsReady) return [];
+    const cols: Array<Record<string, unknown>> = [{ title: '#', key: 'rowIndex', width: 64, fixed: 'left', headerQuery: false }];
+    if (canView('code')) cols.push({ title: '编码', key: 'code', width: 140, headerQuery: 'resize' });
+    if (canView('name')) cols.push({ title: '名称', key: 'name', width: 150, headerQuery: 'resize' });
+    if (canView('unit')) cols.push({ title: '单位', key: 'unit', width: 96, headerQuery: 'resize' });
+    if (canView('measureMethod')) cols.push({ title: '测量方法', key: 'measureMethod', width: 150, headerQuery: 'resize' });
+    if (canView('positiveError')) cols.push({ title: '正误差', key: 'positiveError', width: 100, headerQuery: 'resize' });
+    if (canView('negativeError')) cols.push({ title: '负误差', key: 'negativeError', width: 100, headerQuery: 'resize' });
+    if (canView('errorText')) cols.push({ title: '误差文本', key: 'errorText', width: 120, headerQuery: 'resize' });
+    if (canView('permissibleTolerance')) cols.push({ title: '允许公差', key: 'permissibleTolerance', width: 120, headerQuery: 'resize' });
+    if (canView('preSkipRule')) cols.push({ title: '前跳规则', key: 'preSkipRule', width: 100, headerQuery: 'resize' });
+    if (canView('nextSkipRule')) cols.push({ title: '后跳规则', key: 'nextSkipRule', width: 100, headerQuery: 'resize' });
+    if (canView('locationRemark')) cols.push({ title: '位置备注', key: 'locationRemark', width: 160, headerQuery: 'resize' });
+    if (canView('measureImageFileId')) cols.push({ title: '测量图', key: 'measureImageFileId', width: 140, headerQuery: false });
+    if (canView('status')) cols.push({ title: '状态', key: 'status', width: 80, headerQuery: false });
+    if (canView('sortOrder')) cols.push({ title: '排序号', key: 'sortOrder', width: 90, headerQuery: 'resize' });
+
+    if (hasSizeGroup.value && canView('sizeValues')) {
+      const showSkip = detailSkipFlagDraft.value === 1;
+      for (const sizeCol of sizeColumns.value) {
+        const label = formatSizeColumnLabel(sizeCol);
+        const title = baseSizeIdDraft.value === sizeCol.sizeId ? `${label}（基准）` : label;
+        if (showSkip) {
+          cols.push({
+            title,
+            key: `sizeGroup:${sizeCol.sizeId}`,
+            width: 192,
+            headerQuery: false,
+            children: [
+              { title: '尺寸', key: `sizeVal:${sizeCol.sizeId}`, width: 96, headerQuery: false },
+              { title: '跳码', key: `skipVal:${sizeCol.sizeId}`, width: 96, headerQuery: false },
+            ],
+          });
+        } else {
+          cols.push({ title, key: `sizeVal:${sizeCol.sizeId}`, width: 100, headerQuery: 'resize' });
+        }
+      }
+    }
+    return cols;
+  });
+
+  function isRowFieldDisabled(row: MatrixDraftRow, field: SizePartRowEditableField): boolean {
+    if (saving.value || loading.value || row.markedDelete) return true;
+    if (row.id) {
+      if (!canUpdate.value) return true;
+      if (field === 'code' && row.autoCode === 1) return true;
+    } else {
+      if (!canCreate.value) return true;
+    }
+    return !canView(field) || !canEdit(field);
+  }
+
+  function isRowColumnDisabled(row: MatrixDraftRow, key: string): boolean {
+    return isRowFieldDisabled(row, key as SizePartRowEditableField);
+  }
+
+  function getRowDecimalControlValue(row: MatrixDraftRow, key: string) {
+    return decimalControlValue(row[key as SizePartDecimalKey]);
+  }
+
+  function setRowDecimalByKey(row: MatrixDraftRow, key: string, value: string | number | null | undefined) {
+    setRowDecimal(row, key as SizePartDecimalKey, value);
+  }
+
+  function getRowNumber(row: MatrixDraftRow): number {
+    return draftRows.value.findIndex((item) => item.rowKey === row.rowKey) + 1;
+  }
+
+  function getSizeCell(row: MatrixDraftRow, sizeId: Id): SizeCellDraft {
+    if (!row.sizeMap[sizeId]) {
+      row.sizeMap[sizeId] = { sizeValue: null, skipValue: null };
+    }
+    return row.sizeMap[sizeId];
+  }
+
+  function setRowDecimal(row: MatrixDraftRow, field: SizePartDecimalKey, value: string | number | null | undefined) {
+    if (value === null || value === undefined || value === '') {
+      row[field] = null;
+    } else {
+      row[field] = String(value);
+    }
+  }
+
+  function setSizeCellValue(
+    row: MatrixDraftRow,
+    sizeId: Id,
+    key: 'sizeValue' | 'skipValue',
+    value: string | number | null | undefined
+  ) {
+    const cell = getSizeCell(row, sizeId);
+    cell[key] = value === null || value === undefined || value === '' ? null : String(value);
+  }
+
+  const rowSelection = computed(() => ({
+    selectedRowKeys: selectedRowKeys.value,
+    onChange: (keys: Array<string | number>) => {
+      selectedRowKeys.value = keys.map((key) => String(key));
+    },
+  }));
+
+  function getRowClassName(record: MatrixDraftRow): string {
+    const classes: string[] = [];
+    if (record.rowKey === currentRowKey.value) classes.push('matrix-row-current');
+    if (record.markedDelete) classes.push('matrix-row-marked-delete');
+    return classes.join(' ');
+  }
+
+  function customRow(record: MatrixDraftRow) {
+    return {
+      onClick: () => {
+        currentRowKey.value = record.rowKey;
+      },
+    };
+  }
+
+  const selectedRows = computed(() => {
+    const set = new Set(selectedRowKeys.value);
+    return draftRows.value.filter((row) => set.has(row.rowKey));
+  });
+
+  const currentRow = computed(() => draftRows.value.find((row) => row.rowKey === currentRowKey.value) ?? null);
+
+  const selectedOrCurrentRows = computed(() => {
+    if (selectedRows.value.length) return selectedRows.value;
+    return currentRow.value ? [currentRow.value] : [];
+  });
+
+  const savedActionTargets = computed<ProductSizePartVO[]>(() => {
+    const out: ProductSizePartVO[] = [];
+    for (const row of selectedOrCurrentRows.value) {
+      if (!row.id || row.markedDelete) continue;
+      const origin = originRowsById.value.get(row.id);
+      if (origin) out.push(origin);
+    }
+    return out;
+  });
+
+  const currentSavedRow = computed<ProductSizePartVO | null>(() => {
+    if (!currentRow.value?.id) return null;
+    return originRowsById.value.get(currentRow.value.id) ?? null;
+  });
+
+  const hasMarkedDeleteInTargets = computed(
+    () => selectedOrCurrentRows.value.length > 0 && selectedOrCurrentRows.value.every((row) => row.markedDelete)
+  );
+
+  const canBatchEnable = computed(
+    () =>
+      savedActionTargets.value.length > 0 &&
+      savedActionTargets.value.every((row) => row.status === PRODUCT_SIZE_PART_STATUS_ENUM.DISABLED.value)
+  );
+
+  const canBatchDisable = computed(
+    () =>
+      savedActionTargets.value.length > 0 &&
+      savedActionTargets.value.every((row) => row.status === PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.value)
+  );
+
+  const isFiltered = computed(() => Boolean(props.code?.trim() || props.name?.trim() || props.status !== undefined));
+  const sortBlockedTip = computed(() => {
+    if (isFiltered.value) return '筛选态下不支持行上移/下移';
+    if (isDirty.value) return '请先保存未提交的修改后再调序';
+    return '';
+  });
+
+  function canMoveCurrent(direction: ProductArchiveOrderDirection): boolean {
+    if (isFiltered.value || isDirty.value || !currentRow.value?.id) return false;
+    const saved = draftRows.value.filter((row) => Boolean(row.id) && !row.markedDelete);
+    const index = saved.findIndex((row) => row.id === currentRow.value?.id);
+    if (index < 0) return false;
+    return direction === 'UP' ? index > 0 : index < saved.length - 1;
+  }
+
+  const activeCheckedRows = computed(() => selectedRows.value.filter((row) => !row.markedDelete));
+
+  const canGenerateSizes = computed(
+    () =>
+      hasSizeGroup.value &&
+      Boolean(baseSizeIdDraft.value) &&
+      activeCheckedRows.value.length > 0 &&
+      canView('sizeValues') &&
+      canEdit('sizeValues')
+  );
+
+  const generateSizesDisabledTip = computed(() => {
+    if (!hasSizeGroup.value) return '当前分类未绑定有效尺码组';
+    if (!baseSizeIdDraft.value) return '请先在顶部选择基准尺码';
+    if (!activeCheckedRows.value.length) return '请至少勾选 1 行需要生成尺寸的部位';
+    return '';
+  });
+
+  function normalizeText(raw: unknown): string | null {
+    if (raw === null || raw === undefined) return null;
+    const text = String(raw).trim();
+    return text === '' ? null : text;
+  }
+
+  function normalizeDecimalText(raw: unknown): string | null {
+    if (raw === null || raw === undefined) return null;
+    const text = String(raw).trim();
+    if (text === '') return null;
+    try {
+      const dec = new Decimal(text);
+      if (!dec.isFinite()) return text;
+      const formatted = displayDecimal(dec.toFixed());
+      return formatted === '—' ? null : formatted;
+    } catch {
+      return text;
+    }
+  }
+
+  function normalizeInt(raw: unknown): number | null {
+    if (raw === null || raw === undefined || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? Math.trunc(num) : null;
+  }
+
+  function normalizeRowScalar(field: Exclude<SizePartRowEditableField, 'sizeValues'>, raw: unknown): unknown {
+    if (DECIMAL_FIELDS.has(field)) return normalizeDecimalText(raw);
+    if (field === 'status' || field === 'sortOrder') return normalizeInt(raw);
+    if (field === 'measureImageFileId') return raw ? String(raw) : null;
+    return normalizeText(raw);
+  }
+
+  function isSizeValuesChanged(draftRow: MatrixDraftRow, originRow: ProductSizePartVO): boolean {
+    const originMap = new Map<Id, ProductSizePartValueItemVO>();
+    for (const item of originRow.sizeValues ?? []) {
+      originMap.set(item.sizeId, item);
+    }
+    const allSizeIds = new Set<Id>([
+      ...sizeColumns.value.map((col) => col.sizeId),
+      ...Array.from(originMap.keys()),
+      ...(Object.keys(draftRow.sizeMap) as Id[]),
+    ]);
+    for (const sizeId of allSizeIds) {
+      const originItem = originMap.get(sizeId);
+      const draftCell = draftRow.sizeMap[sizeId];
+      const leftSize = normalizeDecimalText(draftCell?.sizeValue);
+      const rightSize = normalizeDecimalText(originItem?.sizeValue);
+      const leftSkip = normalizeDecimalText(draftCell?.skipValue);
+      const rightSkip = normalizeDecimalText(originItem?.skipValue);
+      if (leftSize !== rightSize || leftSkip !== rightSkip) return true;
+    }
+    return false;
+  }
+
+  function buildRowSizeValuesPayload(row: MatrixDraftRow): ProductSizePartValueItemVO[] {
+    return sizeColumns.value.map((col) => {
+      const cell = row.sizeMap[col.sizeId];
+      return {
+        sizeId: col.sizeId,
+        sizeValue: normalizeDecimalText(cell?.sizeValue),
+        skipValue: normalizeDecimalText(cell?.skipValue),
+      };
+    });
+  }
+
+  function isBaseSizeChanged(): boolean {
+    if (!matrixCategory.value || !canEditBaseSize.value) return false;
+    const next = baseSizeIdDraft.value || null;
+    const prev = matrixCategory.value.baseSizeId || null;
+    return next !== prev;
+  }
+
+  function isDetailSkipChanged(): boolean {
+    if (!matrixCategory.value || !canEditDetailSkip.value) return false;
+    const prev = matrixCategory.value.detailSkipFlag === 1 ? 1 : 0;
+    const next = detailSkipFlagDraft.value === 1 ? 1 : 0;
+    return next !== prev;
+  }
+
+  function buildBatchSavePayload(): { payload: ProductSizePartBatchSaveDTO; hasChange: boolean; errors: string[] } {
+    const cat = matrixCategory.value!;
+    const payload: ProductSizePartBatchSaveDTO = {
+      categoryId: cat.id,
+      categoryVersion: cat.version,
+      rows: [],
+      deleteItems: [],
+    };
+    const errors: string[] = [];
+    let hasChange = false;
+
+    if (isBaseSizeChanged()) {
+      payload.baseSizeId = baseSizeIdDraft.value || null;
+      hasChange = true;
+    }
+    if (isDetailSkipChanged()) {
+      payload.detailSkipFlag = detailSkipFlagDraft.value === 1 ? 1 : 0;
+      hasChange = true;
+    }
+
+    draftRows.value.forEach((row, index) => {
+      const rowNo = index + 1;
+      if (row.markedDelete) {
+        if (row.id && row.version !== undefined) {
+          payload.deleteItems.push({ id: row.id, version: row.version });
+          hasChange = true;
+        }
+        return;
+      }
+
+      if (!row.id) {
+        if (!canCreate.value) return;
+        const nameVal = normalizeText(row.name);
+        if (canEdit('name') && !nameVal) {
+          errors.push(`第 ${rowNo} 行名称不能为空`);
+          return;
+        }
+        const rowDto: ProductSizePartBatchRowDTO = {};
+        for (const field of SCALAR_ROW_FIELDS) {
+          if (!canView(field) || !canEdit(field)) continue;
+          const val = normalizeRowScalar(field, row[field]);
+          if (val !== null && val !== undefined) {
+            (rowDto as Record<string, unknown>)[field] = val;
+          }
+        }
+        if (hasSizeGroup.value && canView('sizeValues') && canEdit('sizeValues')) {
+          const svList = buildRowSizeValuesPayload(row).filter((item) => item.sizeValue !== null || item.skipValue !== null);
+          if (svList.length) rowDto.sizeValues = svList;
+        }
+        payload.rows.push(rowDto);
+        hasChange = true;
+        return;
+      }
+
+      if (!canUpdate.value) return;
+      const origin = originRowsById.value.get(row.id);
+      if (!origin) return;
+      const rowDto: ProductSizePartBatchRowDTO = { id: origin.id, version: origin.version };
+      let rowChanged = false;
+      for (const field of SCALAR_ROW_FIELDS) {
+        if (!canView(field) || !canEdit(field)) continue;
+        if (field === 'code' && origin.autoCode === 1) continue;
+        const nextVal = normalizeRowScalar(field, row[field]);
+        const prevVal = normalizeRowScalar(field, (origin as unknown as Record<string, unknown>)[field]);
+        if (nextVal !== prevVal) {
+          if (field === 'name' && !nextVal) {
+            errors.push(`第 ${rowNo} 行名称不能为空`);
+            return;
+          }
+          if (field === 'code' && !nextVal) {
+            errors.push(`第 ${rowNo} 行编码不能为空`);
+            return;
+          }
+          (rowDto as Record<string, unknown>)[field] = nextVal;
+          rowChanged = true;
+        }
+      }
+      if (hasSizeGroup.value && canView('sizeValues') && canEdit('sizeValues') && isSizeValuesChanged(row, origin)) {
+        rowDto.sizeValues = buildRowSizeValuesPayload(row);
+        rowChanged = true;
+      }
+      if (rowChanged) {
+        payload.rows.push(rowDto);
+        hasChange = true;
+      }
+    });
+
+    return { payload, hasChange, errors };
+  }
+
+  const isDirty = computed(() => {
+    if (!matrixCategory.value || loading.value || failed.value) return false;
+    if (isBaseSizeChanged() || isDetailSkipChanged()) return true;
+    for (const row of draftRows.value) {
+      if (row.markedDelete && row.id) return true;
+      if (!row.id && !row.markedDelete) return true;
+      if (!row.id) continue;
+      const origin = originRowsById.value.get(row.id);
+      if (!origin) continue;
+      for (const field of SCALAR_ROW_FIELDS) {
+        if (!canView(field) || !canEdit(field)) continue;
+        if (field === 'code' && origin.autoCode === 1) continue;
+        const nextVal = normalizeRowScalar(field, row[field]);
+        const prevVal = normalizeRowScalar(field, (origin as unknown as Record<string, unknown>)[field]);
+        if (nextVal !== prevVal) return true;
+      }
+      if (hasSizeGroup.value && canView('sizeValues') && canEdit('sizeValues') && isSizeValuesChanged(row, origin)) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  function revokeAllBlobUrls() {
+    blobSeq += 1;
+    Object.values(blobUrls.value).forEach((url) => URL.revokeObjectURL(url));
+    blobUrls.value = {};
+  }
+
+  async function ensureBlobLoaded(fileId: Id | null | undefined, session = captureSession()) {
+    if (!fileId || blobUrls.value[fileId]) return;
+    const seq = blobSeq;
+    try {
+      const blob = await productSizePartApi.fetchFileContent(fileId);
+      if (!mounted || seq !== blobSeq || !isCurrentSession(session)) return;
+      if (blobUrls.value[fileId]) return;
+      blobUrls.value = { ...blobUrls.value, [fileId]: URL.createObjectURL(blob) };
+    } catch {
+      // 单图受权或缺失时保留占位
+    }
+  }
+
+  async function readSizePartFile(file: UploadPreviewFile): Promise<Blob> {
+    if (!file.id) throw new Error('缺少受保护文件标识');
+    return productSizePartApi.fetchFileContent(file.id);
+  }
+
+  async function previewFile(fileId: Id, fileName: string) {
+    await previewModalRef.value?.showPreview({ id: fileId, fileName, fileType: 'png' });
+  }
+
+  function hydrateMatrix(data: { category: ProductSizePartCategoryVO; sizes: ProductSizePartMatrixSizeColumnVO[]; rows: ProductSizePartVO[] }, session: ReturnType<typeof captureSession>) {
+    revokeAllBlobUrls();
+    matrixCategory.value = data.category;
+    sizeColumns.value = Array.isArray(data.sizes) ? data.sizes : [];
+    baseSizeIdDraft.value = data.category?.baseSizeId ?? undefined;
+    detailSkipFlagDraft.value = data.category?.detailSkipFlag === 1 ? 1 : 0;
+
+    const map = new Map<Id, ProductSizePartVO>();
+    const rowsList = Array.isArray(data.rows) ? data.rows : [];
+    draftRows.value = rowsList.map((row) => {
+      map.set(row.id, row);
+      const sizeMap: Record<string, SizeCellDraft> = {};
+      for (const col of sizeColumns.value) {
+        sizeMap[col.sizeId] = { sizeValue: null, skipValue: null };
+      }
+      for (const val of row.sizeValues ?? []) {
+        sizeMap[val.sizeId] = {
+          sizeValue: val.sizeValue ?? null,
+          skipValue: val.skipValue ?? null,
+        };
+      }
+      return {
+        rowKey: row.id,
+        id: row.id,
+        version: row.version,
+        autoCode: row.autoCode ?? 0,
+        markedDelete: false,
+        code: row.code ?? null,
+        name: row.name ?? null,
+        unit: row.unit ?? null,
+        measureMethod: row.measureMethod ?? null,
+        positiveError: row.positiveError ?? null,
+        negativeError: row.negativeError ?? null,
+        errorText: row.errorText ?? null,
+        permissibleTolerance: row.permissibleTolerance ?? null,
+        preSkipRule: row.preSkipRule ?? null,
+        nextSkipRule: row.nextSkipRule ?? null,
+        locationRemark: row.locationRemark ?? null,
+        measureImageFileId: row.measureImageFileId ?? null,
+        measureImageFileName: row.measureImageFile?.fileName || undefined,
+        status: row.status ?? null,
+        sortOrder: row.sortOrder ?? null,
+        sizeMap,
+      };
+    });
+    originRowsById.value = map;
+    selectedRowKeys.value = [];
+    currentRowKey.value = '';
+    blocked.value = '';
+
+    // 预加载当前矩阵可见受控图片（分类正背面图 + 行内测量图）
+    const idsToLoad = new Set<Id>();
+    if (canViewCat('frontImageFileId') && data.category?.frontImageFileId) idsToLoad.add(data.category.frontImageFileId);
+    if (canViewCat('backImageFileId') && data.category?.backImageFileId) idsToLoad.add(data.category.backImageFileId);
+    if (canView('measureImageFileId')) {
+      for (const row of rowsList) {
+        if (row.measureImageFileId) idsToLoad.add(row.measureImageFileId);
+      }
+    }
+    idsToLoad.forEach((id) => {
+      void ensureBlobLoaded(id, session);
+    });
+  }
+
+  async function loadMatrix() {
+    if (!canQuery.value || !props.categoryId) return;
+    const seq = ++loadSeq;
+    const session = captureSession();
+    loading.value = true;
+    failed.value = false;
+    try {
+      const res = await productSizePartApi.queryMatrix({
+        categoryId: props.categoryId,
+        code: props.code?.trim() || undefined,
+        name: props.name?.trim() || undefined,
+        status: props.status,
+      });
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      hydrateMatrix(res.data, session);
+    } catch (error) {
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      failed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted && seq === loadSeq) loading.value = false;
+    }
+  }
+
+  function confirmLeaveIfDirty(): Promise<boolean> {
+    if (!isDirty.value) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      Modal.confirm({
+        title: '存在未保存的尺码矩阵修改',
+        content: '离开或刷新将放弃当前尚未保存的新增、修改或待删除标记，是否继续？',
+        okText: '放弃修改',
+        okType: 'danger',
+        cancelText: '继续编辑',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+  }
+
+  async function handleReloadWithGuard() {
+    if (!(await confirmLeaveIfDirty())) return;
+    await loadMatrix();
+  }
+
+  function handleAddRow() {
+    if (!canCreate.value || locked.value) return;
+    if (!canView('name') || !canEdit('name')) {
+      message.warning('缺少必填字段「名称」的修改权限，无法新增尺寸部位');
+      return;
+    }
+    const sizeMap: Record<string, SizeCellDraft> = {};
+    for (const col of sizeColumns.value) {
+      sizeMap[col.sizeId] = { sizeValue: null, skipValue: null };
+    }
+    const newRow: MatrixDraftRow = {
+      rowKey: `draft-${++tempSeq}`,
+      markedDelete: false,
+      code: null,
+      name: null,
+      unit: canView('unit') && canEdit('unit') ? 'cm' : null,
+      measureMethod: null,
+      positiveError: null,
+      negativeError: null,
+      errorText: null,
+      permissibleTolerance: null,
+      preSkipRule: null,
+      nextSkipRule: null,
+      locationRemark: null,
+      measureImageFileId: null,
+      status: PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.value,
+      sortOrder: null,
+      sizeMap,
+    };
+    draftRows.value.push(newRow);
+    currentRowKey.value = newRow.rowKey;
+  }
+
+  function handleToggleMarkDelete() {
+    if (!canDelete.value || locked.value || !selectedOrCurrentRows.value.length) return;
+    const undo = hasMarkedDeleteInTargets.value;
+    const targetKeys = new Set(selectedOrCurrentRows.value.map((row) => row.rowKey));
+    if (undo) {
+      draftRows.value.forEach((row) => {
+        if (targetKeys.has(row.rowKey)) row.markedDelete = false;
+      });
+      message.info('已撤销待删除标记');
+      return;
+    }
+    // 未保存的新增草稿行直接移除；已保存行标记待删（保存前可撤销，随整分类保存原子提交）
+    draftRows.value = draftRows.value.filter((row) => {
+      if (!targetKeys.has(row.rowKey)) return true;
+      if (!row.id) return false;
+      row.markedDelete = true;
+      return true;
+    });
+    selectedRowKeys.value = selectedRowKeys.value.filter((key) => draftRows.value.some((row) => row.rowKey === key));
+    message.info('已标记待删除，点击「保存」生效，保存前可再次点击撤销');
+  }
+
+  /** 按业务规则第 4 节高精度推算勾选行各尺码尺寸值（任一缺基码或推算 < 0 整批中止，不写入负值） */
+  function computeAndApplyGeneratedSizes(): { ok: boolean; errorMessage?: string } {
+    if (!hasSizeGroup.value) return { ok: false, errorMessage: '当前分类未绑定有效尺码组' };
+    if (!baseSizeIdDraft.value) return { ok: false, errorMessage: '请先选择基准尺码' };
+    const sizes = sizeColumns.value;
+    const baseIndex = sizes.findIndex((col) => col.sizeId === baseSizeIdDraft.value);
+    if (baseIndex < 0) return { ok: false, errorMessage: '所选基准尺码不在当前尺码组启用尺码内' };
+    const targets = activeCheckedRows.value;
+    if (!targets.length) return { ok: false, errorMessage: '请至少勾选 1 行需要生成尺寸的部位' };
+
+    const missingRowNumbers: number[] = [];
+    for (const row of targets) {
+      const baseRaw = normalizeDecimalText(row.sizeMap[baseSizeIdDraft.value]?.sizeValue);
+      if (baseRaw === null) {
+        missingRowNumbers.push(getRowNumber(row));
+      }
+    }
+    if (missingRowNumbers.length) {
+      return {
+        ok: false,
+        errorMessage: `第 ${missingRowNumbers.join('、')} 行缺少基准尺码值，已中止生成尺寸`,
+      };
+    }
+
+    const toDecimalOrZero = (raw: string | null | undefined): Decimal => {
+      const normalized = normalizeDecimalText(raw);
+      return normalized === null ? new Decimal(0) : new Decimal(normalized);
+    };
+
+    const computedUpdates: Array<{ row: MatrixDraftRow; values: Record<string, string> }> = [];
+    const useDetailSkip = detailSkipFlagDraft.value === 1;
+
+    for (const row of targets) {
+      const rowNo = getRowNumber(row);
+      const baseValue = new Decimal(normalizeDecimalText(row.sizeMap[baseSizeIdDraft.value]?.sizeValue)!);
+      if (baseValue.isNegative()) {
+        return { ok: false, errorMessage: `第 ${rowNo} 行基准尺码值不能小于 0，已中止生成尺寸` };
+      }
+      const rowResult: Record<string, string> = {};
+      const valuesByIndex: Decimal[] = new Array(sizes.length);
+      valuesByIndex[baseIndex] = baseValue.toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+      rowResult[sizes[baseIndex].sizeId] = displayDecimal(valuesByIndex[baseIndex].toFixed());
+
+      // 向左递推：V_i = V_{i+1} - step
+      for (let i = baseIndex - 1; i >= 0; i--) {
+        const sizeId = sizes[i].sizeId;
+        const step = useDetailSkip ? toDecimalOrZero(row.sizeMap[sizeId]?.skipValue) : toDecimalOrZero(row.preSkipRule);
+        const nextVal = valuesByIndex[i + 1].minus(step).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+        if (nextVal.isNegative()) {
+          return {
+            ok: false,
+            errorMessage: `第 ${rowNo} 行尺码「${formatSizeColumnLabel(sizes[i])}」推算结果小于 0，已中止生成尺寸`,
+          };
+        }
+        valuesByIndex[i] = nextVal;
+        rowResult[sizeId] = displayDecimal(nextVal.toFixed());
+      }
+
+      // 向右递推：V_i = V_{i-1} + step
+      for (let i = baseIndex + 1; i < sizes.length; i++) {
+        const sizeId = sizes[i].sizeId;
+        const step = useDetailSkip ? toDecimalOrZero(row.sizeMap[sizeId]?.skipValue) : toDecimalOrZero(row.nextSkipRule);
+        const nextVal = valuesByIndex[i - 1].plus(step).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+        if (nextVal.isNegative()) {
+          return {
+            ok: false,
+            errorMessage: `第 ${rowNo} 行尺码「${formatSizeColumnLabel(sizes[i])}」推算结果小于 0，已中止生成尺寸`,
+          };
+        }
+        valuesByIndex[i] = nextVal;
+        rowResult[sizeId] = displayDecimal(nextVal.toFixed());
+      }
+
+      computedUpdates.push({ row, values: rowResult });
+    }
+
+    // 全批校验通过后再统一回填草稿标脏
+    for (const { row, values } of computedUpdates) {
+      for (const [sizeId, val] of Object.entries(values)) {
+        const cell = getSizeCell(row, sizeId as Id);
+        cell.sizeValue = val;
+      }
+    }
+    return { ok: true };
+  }
+
+  function handleGenerateSizes() {
+    if (!canGenerateSizes.value || locked.value) return;
+    const result = computeAndApplyGeneratedSizes();
+    if (!result.ok) {
+      message.warning(result.errorMessage || '生成尺寸失败');
+      return;
+    }
+    message.success('已按公式推算并回填草稿，请核对后点击「保存」落库');
+  }
+
+  async function handleSaveBatch(): Promise<boolean> {
+    if (!matrixCategory.value || saving.value || loading.value || operating.value) return false;
+    saving.value = true;
+    blocked.value = '';
+    const session = captureSession();
+    try {
+      const { payload, hasChange, errors } = buildBatchSavePayload();
+      if (errors.length) {
+        message.warning(errors[0]);
+        return false;
+      }
+      if (!hasChange) {
+        message.info('当前没有未保存的修改');
+        return true;
+      }
+      await productSizePartApi.saveBatch(payload);
+      if (!mounted || !isCurrentSession(session)) return false;
+      message.success('尺寸部位已整分类原子保存');
+      emit('saved');
+      await loadMatrix();
+      return true;
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      errorReporter.captureError(error);
+      const { code, msg } = readSaveFailure(error);
+      if (!code || code === 30004) {
+        blocked.value = '请求结果未知，请刷新核对后再操作';
+      } else if (code === 30038 || code === 30002 || code === 30005) {
+        blocked.value = msg || '数据版本或权限已发生变化，请刷新核对后再保存';
+      }
+      return false;
+    } finally {
+      if (mounted) saving.value = false;
+    }
+  }
+
+  async function handleMoveOrder(direction: ProductArchiveOrderDirection) {
+    if (!canSort.value || operating.value || !currentRow.value?.id || !canMoveCurrent(direction)) return;
+    const target = originRowsById.value.get(currentRow.value.id);
+    if (!target) return;
+    const session = captureSession();
+    operating.value = true;
+    try {
+      await productSizePartApi.sort({ id: target.id, version: target.version, direction });
+      if (!mounted || !isCurrentSession(session)) return;
+      message.success(direction === 'UP' ? '已上移' : '已下移');
+      await loadMatrix();
+      currentRowKey.value = target.id;
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted) operating.value = false;
+    }
+  }
+
+  async function handleChangeStatus(status: number) {
+    const allowed = status === 1 ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value;
+    if (!allowed || operating.value || !savedActionTargets.value.length) return;
+    if (!(await confirmLeaveIfDirty())) return;
+    const items: ProductSizePartTargetDTO[] = savedActionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const session = captureSession();
+    operating.value = true;
+    try {
+      await productSizePartApi.updateStatus({ items, status });
+      if (!mounted || !isCurrentSession(session)) return;
+      message.success(status === 1 ? `已启用 ${items.length} 条尺寸部位` : `已停用 ${items.length} 条尺寸部位`);
+      await loadMatrix();
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted) operating.value = false;
+    }
+  }
+
+  function handleOpenLogs() {
+    if (!currentSavedRow.value || !canQueryLogs.value) return;
+    emit('openLogs', currentSavedRow.value);
+  }
+
+  async function uploadRowImageFile(row: MatrixDraftRow, file: File) {
+    if (isRowFieldDisabled(row, 'measureImageFileId') || uploadingRowKey.value) return;
+    if (!canUploadFile.value) {
+      message.warning('缺少文件上传权限');
+      return;
+    }
+    const session = captureSession();
+    uploadingRowKey.value = row.rowKey;
+    try {
+      const formData = new FormData();
+      formData.append('file', file, file.name || 'measure-image.png');
+      const res = await fileApi.upload(
+        formData,
+        FILE_FOLDER_TYPE_ENUM.PRODUCT_TECH_ARCHIVE.value,
+        PRODUCT_TECH_ARCHIVE_SUBFOLDER.SIZE_PART,
+        row.id
+      );
+      if (!mounted || !isCurrentSession(session)) return;
+      const uploaded = res.data as UploadPreviewFile | undefined;
+      if (!uploaded?.id) throw new Error('文件上传缺少文件编号');
+      row.measureImageFileId = uploaded.id;
+      row.measureImageFileName = uploaded.fileName || file.name || '测量图.png';
+      void ensureBlobLoaded(uploaded.id, session);
+      message.success('已上传行内测量图，点击「保存」生效');
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted) uploadingRowKey.value = '';
+    }
+  }
+
+  function triggerRowImageUpload(row: MatrixDraftRow) {
+    if (isRowFieldDisabled(row, 'measureImageFileId')) return;
+    pendingUploadRow = row;
+    hiddenFileInputRef.value?.click();
+  }
+
+  function handleHiddenFileInputChange(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    const targetRow = pendingUploadRow;
+    input.value = '';
+    pendingUploadRow = null;
+    if (file && targetRow) {
+      void uploadRowImageFile(targetRow, file);
+    }
+  }
+
+  function handlePasteRowImage(row: MatrixDraftRow, event: ClipboardEvent) {
+    if (isRowFieldDisabled(row, 'measureImageFileId')) return;
+    const items = event.clipboardData?.items;
+    if (!items?.length) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile();
+        if (file) {
+          event.preventDefault();
+          void uploadRowImageFile(row, file);
+        }
+        break;
+      }
+    }
+  }
+
+  function clearRowImage(row: MatrixDraftRow) {
+    if (isRowFieldDisabled(row, 'measureImageFileId')) return;
+    row.measureImageFileId = null;
+    row.measureImageFileName = undefined;
+  }
+
+  watch(
+    () => [props.categoryId, props.code, props.name, props.status],
+    () => {
+      void loadMatrix();
+    },
+    { immediate: true }
+  );
+
+  onBeforeUnmount(() => {
+    mounted = false;
+    loadSeq += 1;
+    revokeAllBlobUrls();
+  });
+
+  defineExpose({
+    loadMatrix,
+    confirmLeaveIfDirty,
+    isDirty,
+    draftRows,
+    sizeColumns,
+    baseSizeIdDraft,
+    detailSkipFlagDraft,
+    selectedRowKeys,
+    currentRowKey,
+    blobUrls,
+    handleAddRow,
+    handleToggleMarkDelete,
+    computeAndApplyGeneratedSizes,
+    handleGenerateSizes,
+    buildBatchSavePayload,
+    handleSaveBatch,
+    handlePasteRowImage,
+    revokeAllBlobUrls,
+  });
+</script>
+
+<style scoped lang="less">
+  .size-part-matrix {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .matrix-config-card {
+    background: var(--di-surface, #fff);
+  }
+  .matrix-config-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .matrix-config-bar__fields {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .matrix-config-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .matrix-config-item__label {
+    color: var(--di-secondary);
+    font-size: 13px;
+  }
+  .matrix-config-item__value {
+    color: var(--di-text);
+    font-weight: 500;
+  }
+  .field-readonly-inline {
+    font-size: 12px;
+    color: var(--record-danger, #ff4d4f);
+  }
+  .matrix-config-bar__sketches {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .matrix-thumb-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid var(--di-line, #d9d9d9);
+    border-radius: 4px;
+    background: var(--di-canvas, #fafafa);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--di-secondary);
+    img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+  }
+  .matrix-image-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    outline: none;
+    &:focus {
+      box-shadow: 0 0 0 1px var(--di-link, #1677ff);
+    }
+  }
+  .matrix-empty-dash {
+    color: var(--di-secondary);
+  }
+  .marked-delete-text {
+    text-decoration: line-through;
+    color: var(--record-danger, #ff4d4f);
+  }
+  :deep(.matrix-row-marked-delete td) {
+    background: rgba(255, 77, 79, 0.06) !important;
+  }
+  :deep(.matrix-row-current td) {
+    background: rgba(22, 119, 255, 0.04);
+  }
+</style>

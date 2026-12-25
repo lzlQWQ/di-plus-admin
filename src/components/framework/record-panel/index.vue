@@ -127,6 +127,7 @@
       draft?: object;
       changeLabels?: Record<string, string>;
       saveChanges?: () => unknown;
+      beforeClose?: () => boolean | Promise<boolean>;
       saveLabel?: string;
       trackingReady?: boolean;
       showOk?: boolean;
@@ -196,6 +197,16 @@
     if (!visible.value) return true;
     if (root.value && stack[stack.length - 1] !== root.value) return false;
     if (locked.value) return false;
+    if (props.beforeClose) {
+      asking.value = true;
+      const node = root.value;
+      try {
+        const allow = await props.beforeClose();
+        if (!allow || node !== root.value || props.busy || props.confirmLoading) return false;
+      } finally {
+        asking.value = false;
+      }
+    }
     if (hasChanges.value) {
       asking.value = true;
       const node = root.value;

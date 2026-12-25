@@ -8,6 +8,8 @@ import { WAREHOUSE_TYPE_ENUM, WAREHOUSE_QUALITY_ENUM } from '/@/constants/busine
 import { LOCATION_ORDER_ENUM } from '/@/constants/business/basic/location/location-const';
 import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
 import { PRODUCT_PRODUCTION_ENUM } from '/@/constants/business/product/item/item-const';
+import productArchiveConst from '/@/constants/business/product/archive-const';
+import materialOverageControlConst from '/@/constants/business/material/overage-control/overage-control-const';
 import customerConst from '/@/constants/business/customer/customer-const';
 import processConst from '/@/constants/business/process/process-const';
 import partnerAccountConst from '/@/constants/business/partner/account/account-const';
@@ -36,6 +38,8 @@ export default {
   LOCATION_ORDER_ENUM,
   ORDER_REQUEST_TYPE_ENUM,
   PRODUCT_PRODUCTION_ENUM,
+  ...productArchiveConst,
+  ...materialOverageControlConst,
   ...customerConst,
   ...processConst,
   ...partnerAccountConst,

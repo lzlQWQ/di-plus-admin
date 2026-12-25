@@ -1,0 +1,738 @@
+<!--
+  * 尺寸部位档案列表主页面（左分类树 + 右侧双视图：未选分类汇总分页与独立删除 / 选中分类动态尺码矩阵 + 13列导入导出）
+  *
+  * @author lzl
+  * @since 2026-12-24
+  -->
+<template>
+  <div v-if="canQuery" class="product-size-part-page">
+    <div class="product-size-part-layout">
+      <a-card v-if="canQueryCategory" size="small" :bordered="false" class="product-size-part-sider" title="尺寸部位分类">
+        <ProductSizePartCategoryTree
+          ref="categoryTreeRef"
+          :selected-id="selectedCategoryId"
+          :disabled="locked"
+          @select="handleSelectCategory"
+          @tree-change="handleCategoryTreeChange"
+          @category-updated="handleCategoryUpdated"
+        />
+      </a-card>
+
+      <div class="product-size-part-main">
+        <a-form class="query-form" :model="query" :disabled="busy" @finish="handleSearch">
+          <a-row class="query-form-row">
+            <a-form-item v-if="canView('code')" label="编码" class="query-form-item">
+              <a-input v-model:value.trim="query.code" allow-clear style="width: 150px" placeholder="尺寸部位编码" />
+            </a-form-item>
+
+            <a-form-item v-if="canView('name')" label="名称" class="query-form-item">
+              <a-input v-model:value.trim="query.name" allow-clear style="width: 170px" placeholder="尺寸部位名称" />
+            </a-form-item>
+
+            <a-form-item v-if="canView('status')" label="启用状态" class="query-form-item">
+              <EnumSelect
+                v-model:value="query.status"
+                enum-name="PRODUCT_SIZE_PART_STATUS_ENUM"
+                :options="PRODUCT_SIZE_PART_STATUS_OPTIONS"
+                width="120px"
+                placeholder="全部状态"
+              />
+            </a-form-item>
+
+            <a-form-item class="query-form-item">
+              <a-space>
+                <a-button type="primary" html-type="submit">
+                  <template #icon><SearchOutlined /></template>
+                  查询
+                </a-button>
+                <a-button @click="handleReset">
+                  <template #icon><ReloadOutlined /></template>
+                  重置
+                </a-button>
+              </a-space>
+            </a-form-item>
+          </a-row>
+        </a-form>
+
+        <!-- 视图 B：选中具体分类 -> 动态尺码矩阵 -->
+        <ProductSizePartMatrix
+          v-if="selectedCategoryId"
+          ref="matrixRef"
+          :category-id="selectedCategoryId"
+          :code="appliedFilter.code"
+          :name="appliedFilter.name"
+          :status="appliedFilter.status"
+          :exporting="exporting"
+          @request-move="openMoveModal"
+          @request-import="openImport"
+          @request-export="handleExportExcel"
+          @open-logs="handleOpenRowLogs"
+        />
+
+        <!-- 视图 A：未选具体分类 -> 全部分类汇总分页列表与独立删除 -->
+        <a-card v-else size="small" :bordered="false">
+          <div class="table-btn-block">
+            <div class="table-operate-block">
+              <a-button :disabled="locked || !list.current" @click="handleOpenDetail">
+                <template #icon><EyeOutlined /></template>
+                详情
+              </a-button>
+              <a-button v-if="canEnable" :disabled="locked || !canBatchEnable" @click="handleSummaryStatus(1)">
+                启用
+              </a-button>
+              <a-button v-if="canDisable" :disabled="locked || !canBatchDisable" @click="handleSummaryStatus(0)">
+                停用
+              </a-button>
+              <a-button v-if="canMove" :disabled="locked || !actionTargets.length" @click="openMoveModal(actionTargets)">
+                移动分类
+              </a-button>
+              <a-button v-if="canDelete" danger :disabled="locked || !actionTargets.length" @click="handleSummaryDelete">
+                <template #icon><DeleteOutlined /></template>
+                删除
+              </a-button>
+              <a-button v-if="canImport" :disabled="locked" @click="openImport">
+                <template #icon><ImportOutlined /></template>
+                导入
+              </a-button>
+              <a-button v-if="canExport" :loading="exporting" :disabled="locked" @click="handleExportExcel">
+                <template #icon><ExportOutlined /></template>
+                导出
+              </a-button>
+            </div>
+
+            <div class="table-setting-block">
+              <TableOperator
+                v-if="userStore.permissionsReady"
+                :key="columnSignature"
+                :model-value="columns"
+                :table-id="tableId"
+                :refresh="queryPage"
+                @update:model-value="handleColumnsChange"
+              />
+            </div>
+          </div>
+
+          <a-alert v-if="failed" type="error" show-icon message="尺寸部位汇总列表加载失败，请刷新重试" style="margin-bottom: 12px" />
+          <RecordTable
+            v-else
+            :columns="columns"
+            :data-source="rows"
+            :pagination="false"
+            :loading="loading"
+            size="small"
+            bordered
+            row-key="id"
+            v-bind="list.table"
+            :query="query"
+            :scroll="{ x: 'max-content' }"
+            @query-change="handleSearch"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="DECIMAL_COLUMN_KEYS.has(String(column.dataIndex))">
+                {{ displayDecimal(record[column.dataIndex]) }}
+              </template>
+              <template v-else-if="column.dataIndex === 'status'">
+                <EnumTag enum-name="PRODUCT_SIZE_PART_STATUS_ENUM" :value="record.status" />
+              </template>
+            </template>
+          </RecordTable>
+
+          <div v-if="!failed" class="query-table-page">
+            <span class="record-count">已选 {{ list.selected.length }} 条</span>
+            <a-pagination
+              :current="query.pageNum"
+              :page-size="query.pageSize"
+              show-size-changer
+              show-quick-jumper
+              show-less-items
+              :page-size-options="PAGE_SIZE_OPTIONS"
+              :show-total="showTableTotal"
+              :total="total"
+              @change="handlePageChange"
+            />
+          </div>
+        </a-card>
+      </div>
+    </div>
+
+    <ProductSizePartForm ref="detailFormRef" :navigation="selectedCategoryId ? undefined : list.navigation" />
+
+    <ExcelImport
+      ref="importRef"
+      title="导入尺寸部位档案（13 列标准模板）"
+      :columns="SIZE_PART_IMPORT_COLUMNS"
+      :api="productSizePartImportApi"
+      @success="handleImportSuccess"
+    />
+
+    <a-modal
+      v-model:open="moveModalOpen"
+      title="批量移动尺寸部位分类"
+      :mask-closable="false"
+      :closable="!operating"
+      @cancel="moveModalOpen = false"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="目标尺寸部位分类">
+          <a-tree-select
+            v-model:value="moveTargetCategoryId"
+            :tree-data="moveCategoryTreeOptions"
+            tree-default-expand-all
+            show-search
+            tree-node-filter-prop="title"
+            placeholder="请选择目标尺寸部位分类"
+            style="width: 100%"
+          />
+        </a-form-item>
+      </a-form>
+      <template #footer>
+        <a-space style="display: flex; justify-content: flex-start">
+          <a-button :disabled="operating" @click="moveModalOpen = false">取消</a-button>
+          <a-button type="primary" :loading="operating" :disabled="!moveTargetCategoryId" @click="handleConfirmMove">确定</a-button>
+        </a-space>
+      </template>
+    </a-modal>
+  </div>
+  <a-result v-else status="403" title="没有查询权限" />
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+  import { Modal, message } from 'ant-design-vue';
+  import {
+    DeleteOutlined,
+    ExportOutlined,
+    EyeOutlined,
+    ImportOutlined,
+    ReloadOutlined,
+    SearchOutlined,
+  } from '@ant-design/icons-vue';
+  import { productSizePartApi, productSizePartImportApi } from '/@/api/business/product/size-part/size-part-api';
+  import type {
+    ProductSizePartCategoryVO,
+    ProductSizePartImportDTO,
+    ProductSizePartQueryDTO,
+    ProductSizePartTargetDTO,
+    ProductSizePartVO,
+  } from '/@/api/business/product/size-part/size-part-model';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
+  import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import {
+    PRODUCT_SIZE_PART_STATUS_ENUM,
+    PRODUCT_SIZE_PART_STATUS_OPTIONS,
+  } from '/@/constants/business/product/archive-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import ProductSizePartCategoryTree from './components/category-tree.vue';
+  import ProductSizePartMatrix from './components/size-part-matrix.vue';
+  import ProductSizePartForm from './form.vue';
+
+  defineOptions({ name: 'ProductSizePartList' });
+
+  interface SizePartColumnDef {
+    title: string;
+    dataIndex: string;
+    fieldCode: string;
+    extraCheck?: () => boolean;
+    width?: number;
+    ellipsis?: boolean;
+  }
+
+  const RESOURCE = 'productSizePart';
+  const CATEGORY_RESOURCE = 'productSizePartCategory';
+  const tableId = TABLE_ID_CONST.BUSINESS.PRODUCT_SIZE_PART;
+  const userStore = useUserStore();
+
+  const DECIMAL_COLUMN_KEYS = new Set(['positiveError', 'negativeError', 'preSkipRule', 'nextSkipRule']);
+
+  const SIZE_PART_IMPORT_COLUMNS: ExcelImportColumn<ProductSizePartImportDTO>[] = [
+    { field: 'categoryCode', title: '所属分类编码', width: 150 },
+    { field: 'code', title: '编码', width: 140 },
+    { field: 'name', title: '名称', width: 160 },
+    { field: 'unit', title: '单位', width: 100 },
+    { field: 'measureMethod', title: '测量方法', width: 180 },
+    { field: 'positiveError', title: '正误差', width: 110 },
+    { field: 'negativeError', title: '负误差', width: 110 },
+    { field: 'errorText', title: '误差文本', width: 140 },
+    { field: 'permissibleTolerance', title: '允许公差', width: 140 },
+    { field: 'preSkipRule', title: '前跳规则', width: 110 },
+    { field: 'nextSkipRule', title: '后跳规则', width: 110 },
+    { field: 'locationRemark', title: '位置备注', width: 200 },
+    { field: 'status', title: '启用状态', width: 100 },
+  ];
+
+  const canView = (field: string) => userStore.canViewField(RESOURCE, field);
+  const canEdit = (field: string) => userStore.canEditField(RESOURCE, field);
+
+  const canQueryCategory = computed(() => userStore.hasPermission('product:sizePartCategory:query'));
+  const canQuery = computed(() => userStore.hasPermission('product:sizePart:query'));
+  const canDelete = computed(() => userStore.hasPermission('product:sizePart:delete'));
+  const canEnable = computed(() => userStore.hasPermission('product:sizePart:enable') && canEdit('status'));
+  const canDisable = computed(() => userStore.hasPermission('product:sizePart:disable') && canEdit('status'));
+  const canMove = computed(() => userStore.hasPermission('product:sizePart:move') && canEdit('categoryId'));
+  const canImport = computed(() => userStore.hasPermission('product:sizePart:import'));
+  const canExport = computed(() => userStore.hasPermission('product:sizePart:export'));
+
+  const ALL_COLUMNS: SizePartColumnDef[] = [
+    {
+      title: '所属分类',
+      dataIndex: 'categoryName',
+      fieldCode: 'categoryId',
+      extraCheck: () => userStore.canViewField(CATEGORY_RESOURCE, 'name'),
+      width: 150,
+      ellipsis: true,
+    },
+    { title: '编码', dataIndex: 'code', fieldCode: 'code', width: 150 },
+    { title: '名称', dataIndex: 'name', fieldCode: 'name', width: 160, ellipsis: true },
+    { title: '单位', dataIndex: 'unit', fieldCode: 'unit', width: 85 },
+    { title: '测量方法', dataIndex: 'measureMethod', fieldCode: 'measureMethod', width: 160, ellipsis: true },
+    { title: '正误差', dataIndex: 'positiveError', fieldCode: 'positiveError', width: 95 },
+    { title: '负误差', dataIndex: 'negativeError', fieldCode: 'negativeError', width: 95 },
+    { title: '误差文本', dataIndex: 'errorText', fieldCode: 'errorText', width: 120, ellipsis: true },
+    { title: '允许公差', dataIndex: 'permissibleTolerance', fieldCode: 'permissibleTolerance', width: 120, ellipsis: true },
+    { title: '前跳规则', dataIndex: 'preSkipRule', fieldCode: 'preSkipRule', width: 95 },
+    { title: '后跳规则', dataIndex: 'nextSkipRule', fieldCode: 'nextSkipRule', width: 95 },
+    { title: '位置备注', dataIndex: 'locationRemark', fieldCode: 'locationRemark', width: 180, ellipsis: true },
+    { title: '状态', dataIndex: 'status', fieldCode: 'status', width: 85 },
+    { title: '排序号', dataIndex: 'sortOrder', fieldCode: 'sortOrder', width: 85 },
+    { title: '创建人', dataIndex: 'createByName', fieldCode: 'createBy', width: 110 },
+    { title: '创建时间', dataIndex: 'createTime', fieldCode: 'createTime', width: 165 },
+    { title: '更新人', dataIndex: 'updateByName', fieldCode: 'updateBy', width: 110 },
+    { title: '更新时间', dataIndex: 'updateTime', fieldCode: 'updateTime', width: 165 },
+  ];
+
+  const selectedCategoryId = ref<Id | undefined>(undefined);
+  const categoryTree = shallowRef<ProductSizePartCategoryVO[]>([]);
+
+  const query = reactive<ProductSizePartQueryDTO>({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    code: undefined,
+    name: undefined,
+    status: undefined,
+    headerFilters: undefined,
+    headerSort: undefined,
+  });
+
+  const appliedFilter = reactive<{ code?: string; name?: string; status?: number }>({
+    code: undefined,
+    name: undefined,
+    status: undefined,
+  });
+
+  const rows = shallowRef<ProductSizePartVO[]>([]);
+  const total = ref(0);
+  const loading = ref(false);
+  const failed = ref(false);
+  const operating = ref(false);
+  const exporting = ref(false);
+
+  const moveModalOpen = ref(false);
+  const moveTargetCategoryId = ref<Id | undefined>(undefined);
+  const moveSourceRows = shallowRef<ProductSizePartVO[]>([]);
+
+  const categoryTreeRef = ref<InstanceType<typeof ProductSizePartCategoryTree>>();
+  const matrixRef = ref<InstanceType<typeof ProductSizePartMatrix>>();
+  const detailFormRef = ref<InstanceType<typeof ProductSizePartForm>>();
+  const importRef = ref<{ open(): void }>();
+
+  const busy = computed(() => loading.value || operating.value);
+  const locked = computed(() => busy.value || exporting.value);
+
+  const allowedColumns = computed<SizePartColumnDef[]>(() => {
+    if (!userStore.permissionsReady) return [];
+    return ALL_COLUMNS.filter((col) => canView(col.fieldCode) && (!col.extraCheck || col.extraCheck()));
+  });
+
+  const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
+  const columns = ref<SizePartColumnDef[]>([]);
+
+  const list = useRecordList<ProductSizePartVO>(() => rows.value, {
+    key: (row) => row.id,
+    disabled: () => locked.value,
+    isOpen: () => Boolean(detailFormRef.value?.open),
+    beforeLeave: async () => (detailFormRef.value ? detailFormRef.value.requestClose() : true),
+    open: async (row) => {
+      if (!canQuery.value) return;
+      detailFormRef.value?.showDetail(row, 'basic');
+    },
+  });
+
+  watch(
+    columnSignature,
+    () => {
+      columns.value = allowedColumns.value.map((col) => ({ ...col }));
+      list.clear();
+    },
+    { immediate: true }
+  );
+
+  function handleColumnsChange(next: SizePartColumnDef[]) {
+    const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
+    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
+    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+  }
+
+  const actionTargets = computed<ProductSizePartVO[]>(() => {
+    if (list.selected.length) return list.selected;
+    return list.current ? [list.current] : [];
+  });
+
+  const canBatchEnable = computed(
+    () =>
+      actionTargets.value.length > 0 &&
+      actionTargets.value.every((row) => row.status === PRODUCT_SIZE_PART_STATUS_ENUM.DISABLED.value)
+  );
+
+  const canBatchDisable = computed(
+    () =>
+      actionTargets.value.length > 0 &&
+      actionTargets.value.every((row) => row.status === PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.value)
+  );
+
+  interface CategoryTreeOption {
+    value: Id;
+    title: string;
+    children?: CategoryTreeOption[];
+  }
+
+  const moveCategoryTreeOptions = computed<CategoryTreeOption[]>(() => {
+    const canViewCatCode = userStore.canViewField(CATEGORY_RESOURCE, 'code');
+    const canViewCatName = userStore.canViewField(CATEGORY_RESOURCE, 'name');
+    const convert = (nodes: ProductSizePartCategoryVO[]): CategoryTreeOption[] =>
+      nodes.map((node) => ({
+        value: node.id,
+        title: [canViewCatCode ? node.code : '', canViewCatName ? node.name : ''].filter(Boolean).join(' · ') || '未命名分类',
+        children: node.children?.length ? convert(node.children) : undefined,
+      }));
+    return convert(categoryTree.value);
+  });
+
+  function findCategoryById(nodes: ProductSizePartCategoryVO[], id?: Id | null): ProductSizePartCategoryVO | null {
+    if (!id) return null;
+    for (const node of nodes) {
+      if (node.id === id) return node;
+      if (node.children?.length) {
+        const found = findCategoryById(node.children, id);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  function buildQueryParams(): ProductSizePartQueryDTO {
+    return {
+      pageNum: query.pageNum,
+      pageSize: query.pageSize,
+      categoryId: selectedCategoryId.value,
+      code: query.code?.trim() || undefined,
+      name: query.name?.trim() || undefined,
+      status: query.status,
+      headerFilters: query.headerFilters,
+      headerSort: query.headerSort,
+    };
+  }
+
+  let mounted = true;
+  let querySeq = 0;
+
+  async function queryPage() {
+    if (!canQuery.value || selectedCategoryId.value) return;
+    const seq = ++querySeq;
+    const session = captureSession();
+    loading.value = true;
+    failed.value = false;
+    try {
+      const res = await productSizePartApi.queryPage(buildQueryParams());
+      if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
+      rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
+      total.value = Number(res.data?.total ?? 0);
+      list.clear();
+    } catch (error) {
+      if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      failed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted && seq === querySeq) loading.value = false;
+    }
+  }
+
+  async function guardBeforeSwitch(): Promise<boolean> {
+    if (selectedCategoryId.value && matrixRef.value) {
+      return matrixRef.value.confirmLeaveIfDirty();
+    }
+    if (detailFormRef.value?.open) {
+      return detailFormRef.value.requestClose();
+    }
+    return true;
+  }
+
+  function handleCategoryTreeChange(nodes: ProductSizePartCategoryVO[]) {
+    categoryTree.value = nodes;
+  }
+
+  async function handleCategoryUpdated() {
+    if (selectedCategoryId.value) {
+      await matrixRef.value?.loadMatrix();
+    } else {
+      await queryPage();
+    }
+  }
+
+  async function handleSelectCategory(categoryId?: Id) {
+    if (categoryId === selectedCategoryId.value) return;
+    if (!(await guardBeforeSwitch())) return;
+    selectedCategoryId.value = categoryId;
+    query.pageNum = 1;
+    if (!categoryId) {
+      await queryPage();
+    }
+  }
+
+  async function handleSearch() {
+    if (selectedCategoryId.value) {
+      if (!(await guardBeforeSwitch())) return;
+      appliedFilter.code = query.code?.trim() || undefined;
+      appliedFilter.name = query.name?.trim() || undefined;
+      appliedFilter.status = query.status;
+      return;
+    }
+    query.pageNum = 1;
+    await queryPage();
+  }
+
+  async function handleReset() {
+    if (!(await guardBeforeSwitch())) return;
+    const currentPageSize = query.pageSize;
+    query.code = undefined;
+    query.name = undefined;
+    query.status = undefined;
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
+    query.pageNum = 1;
+    query.pageSize = currentPageSize;
+    appliedFilter.code = undefined;
+    appliedFilter.name = undefined;
+    appliedFilter.status = undefined;
+    if (!selectedCategoryId.value) {
+      await queryPage();
+    }
+  }
+
+  async function handlePageChange(page: number, pageSize: number) {
+    query.pageNum = page;
+    query.pageSize = pageSize;
+    await queryPage();
+  }
+
+  function handleOpenDetail() {
+    if (!list.current || locked.value) return;
+    detailFormRef.value?.showDetail(list.current, 'basic');
+  }
+
+  function handleOpenRowLogs(row: ProductSizePartVO) {
+    detailFormRef.value?.showDetail(row, 'logs');
+  }
+
+  async function handleSummaryStatus(status: number) {
+    const allowed = status === 1 ? canEnable.value && canBatchEnable.value : canDisable.value && canBatchDisable.value;
+    if (!allowed || operating.value || !actionTargets.value.length) return;
+    const items: ProductSizePartTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const session = captureSession();
+    operating.value = true;
+    try {
+      await productSizePartApi.updateStatus({ items, status });
+      if (!mounted || !isCurrentSession(session)) return;
+      message.success(status === 1 ? `已启用 ${items.length} 条尺寸部位` : `已停用 ${items.length} 条尺寸部位`);
+      await queryPage();
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted) operating.value = false;
+    }
+  }
+
+  function handleSummaryDelete() {
+    if (!canDelete.value || operating.value || !actionTargets.value.length) return;
+    const targets: ProductSizePartTargetDTO[] = actionTargets.value.map((row) => ({ id: row.id, version: row.version }));
+    const labels = actionTargets.value
+      .slice(0, 5)
+      .map((row) => (canView('name') && row.name) || (canView('code') && row.code) || '所选记录')
+      .join('、');
+    Modal.confirm({
+      title: `确认删除选中的 ${targets.length} 条尺寸部位档案？`,
+      content: `${labels}${targets.length > 5 ? ' 等' : ''}，将同步级联逻辑删除对应尺码与跳码明细。`,
+      okText: '删除',
+      okType: 'danger',
+      cancelText: '取消',
+      onOk: async () => {
+        const session = captureSession();
+        operating.value = true;
+        try {
+          await productSizePartApi.remove({ items: targets });
+          if (!mounted || !isCurrentSession(session)) return;
+          message.success(`已删除 ${targets.length} 条尺寸部位档案`);
+          await queryPage();
+        } catch (error) {
+          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+          errorReporter.captureError(error);
+        } finally {
+          if (mounted) operating.value = false;
+        }
+      },
+    });
+  }
+
+  async function openMoveModal(targets: ProductSizePartVO[]) {
+    if (!canMove.value || operating.value || !targets.length) return;
+    if (selectedCategoryId.value && matrixRef.value && !(await matrixRef.value.confirmLeaveIfDirty())) return;
+    moveSourceRows.value = targets;
+    moveTargetCategoryId.value = undefined;
+    moveModalOpen.value = true;
+  }
+
+  function confirmDifferentSizeGroupMove(targets: ProductSizePartVO[], targetCategoryId: Id): Promise<boolean> {
+    const targetCat = findCategoryById(categoryTree.value, targetCategoryId);
+    const targetGroupId = targetCat?.sizeGroupId || null;
+    const hasDifferentGroup = targets.some((row) => {
+      const sourceCat = findCategoryById(categoryTree.value, row.categoryId || selectedCategoryId.value);
+      const sourceGroupId = sourceCat?.sizeGroupId || null;
+      return sourceGroupId !== targetGroupId;
+    });
+    if (!hasDifferentGroup) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      Modal.confirm({
+        title: '目标分类尺码组不同，确认移动？',
+        content: '所选尺寸部位的源分类与目标分类尺码组不一致，移动后将清空这些部位已有的尺码与跳码明细，是否继续？',
+        okText: '确认移动',
+        okType: 'danger',
+        cancelText: '取消',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+  }
+
+  async function handleConfirmMove() {
+    if (!moveTargetCategoryId.value || operating.value || !moveSourceRows.value.length) return;
+    const confirmed = await confirmDifferentSizeGroupMove(moveSourceRows.value, moveTargetCategoryId.value);
+    if (!confirmed) return;
+    const items: ProductSizePartTargetDTO[] = moveSourceRows.value.map((row) => ({ id: row.id, version: row.version }));
+    const session = captureSession();
+    operating.value = true;
+    try {
+      await productSizePartApi.move({ items, targetCategoryId: moveTargetCategoryId.value });
+      if (!mounted || !isCurrentSession(session)) return;
+      message.success(`已移动 ${items.length} 条尺寸部位`);
+      moveModalOpen.value = false;
+      if (selectedCategoryId.value) {
+        await matrixRef.value?.loadMatrix();
+      } else {
+        await queryPage();
+      }
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted) operating.value = false;
+    }
+  }
+
+  function openImport() {
+    if (!canImport.value || locked.value) return;
+    importRef.value?.open();
+  }
+
+  async function handleImportSuccess() {
+    if (selectedCategoryId.value) {
+      await matrixRef.value?.loadMatrix();
+    } else {
+      await queryPage();
+    }
+  }
+
+  async function handleExportExcel() {
+    if (!canExport.value || exporting.value) return;
+    const session = captureSession();
+    exporting.value = true;
+    try {
+      await productSizePartApi.exportExcel(buildQueryParams());
+      if (!mounted || !isCurrentSession(session)) return;
+    } catch (error) {
+      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+    } finally {
+      if (mounted) exporting.value = false;
+    }
+  }
+
+  onMounted(() => {
+    if (canQuery.value) {
+      void queryPage();
+    }
+  });
+
+  onBeforeUnmount(() => {
+    mounted = false;
+    querySeq += 1;
+  });
+
+  defineExpose({
+    selectedCategoryId,
+    queryPage,
+    handleSelectCategory,
+    handleSearch,
+    handleReset,
+    handleSummaryDelete,
+    handleExportExcel,
+    openMoveModal,
+    handleConfirmMove,
+    moveTargetCategoryId,
+    moveSourceRows,
+    categoryTree,
+    query,
+    columns,
+    rows,
+    matrixRef,
+  });
+</script>
+
+<style scoped lang="less">
+  .product-size-part-page {
+    min-width: 0;
+  }
+  .product-size-part-layout {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    min-width: 0;
+  }
+  .product-size-part-sider {
+    width: 280px;
+    flex: 0 0 280px;
+  }
+  .product-size-part-main {
+    flex: 1;
+    min-width: 0;
+  }
+  @media (max-width: 960px) {
+    .product-size-part-layout {
+      flex-direction: column;
+    }
+    .product-size-part-sider {
+      width: 100%;
+      flex: none;
+    }
+  }
+</style>

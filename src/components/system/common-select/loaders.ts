@@ -23,7 +23,11 @@ import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/
 import { basicCompanyApi } from '/@/api/business/basic/company/company-api';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productColorApi } from '/@/api/business/product/color/color-api';
+import { productCraftApi } from '/@/api/business/product/craft/craft-api';
 import { productSizeGroupApi } from '/@/api/business/product/size-group/size-group-api';
+import { productSizePartApi } from '/@/api/business/product/size-part/size-part-api';
+import type { ProductSizePartOptionQueryDTO } from '/@/api/business/product/size-part/size-part-model';
+import { productSuitPartApi } from '/@/api/business/product/suit-part/suit-part-api';
 import { departmentApi } from '/@/api/system/department-api';
 import { userApi } from '/@/api/system/user-api';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
@@ -39,6 +43,7 @@ export interface CommonSelectParams {
   excludeId?: Id;
   onlyEnabled?: boolean;
   groupId?: Id;
+  categoryId?: Id;
   partType?: number;
   outsourceType?: number;
 }
@@ -69,6 +74,13 @@ export const COMMON_SELECT_LOADER_MAP = {
   productBrand: async () => (await productBrandApi.queryOptions()).data,
   productColor: async () => (await productColorApi.queryOptions()).data,
   productSizeGroup: async () => (await productSizeGroupApi.queryOptions()).data,
+  productSuitPart: async () => (await productSuitPartApi.queryOptions()).data,
+  productCraft: async () => (await productCraftApi.queryOptions()).data,
+  productSizePart: async (params?: CommonSelectParams) => {
+    const query: ProductSizePartOptionQueryDTO = {};
+    if (params?.categoryId !== undefined) query.categoryId = params.categoryId;
+    return (await productSizePartApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
   department: async (params?: CommonSelectParams) =>
     (await departmentApi.queryOptions(params?.keyword ? { keywords: params.keyword } : undefined)).data,
   processGroup: async () => (await processGroupApi.queryOptions()).data,

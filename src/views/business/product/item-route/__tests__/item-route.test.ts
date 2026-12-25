@@ -1,0 +1,935 @@
+/*
+ * 款工艺路线与款号详情全路径嵌入单元测试
+ *
+ * @author lzl
+ * @since 2026-12-24
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import * as VueRuntime from 'vue';
+import { defineComponent, h, ref, ssrContextKey } from 'vue';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import {
+  buildRouteSavePayload,
+  calcOriginalFromPrice,
+  calcPriceFromOriginal,
+  findDuplicateRouteRows,
+  toRouteDraftRow,
+  type ProductItemRouteDetailVO,
+  type ProductItemRouteVO,
+} from '/@/api/business/product/item-route/item-route-model';
+
+const {
+  permState,
+  routeApiMock,
+  itemApiMock,
+  outsourceApiMock,
+  partApiMock,
+  currencyApiMock,
+  confirmChangesMock,
+  messageMock,
+  previewShowMock,
+} = vi.hoisted(() => ({
+  permState: {
+    permissions: new Set<string>([
+      'product:route:query',
+      'product:route:save',
+      'product:route:delete',
+      'product:route:copy',
+      'product:route:audit',
+      'product:route:unaudit',
+      'product:route:logQuery',
+      'product:item:query',
+      'product:item:update',
+      'product:item:add',
+      'process:outsource:query',
+      'process:part:query',
+      'basic:currency:query',
+      'partner:factory:query',
+      'support:file:upload',
+    ]),
+    hiddenFields: new Set<string>(),
+    readonlyFields: new Set<string>(),
+  },
+  routeApiMock: {
+    queryItemPage: vi.fn(),
+    queryDetail: vi.fn(),
+    save: vi.fn(),
+    copy: vi.fn(),
+    audit: vi.fn(),
+    unaudit: vi.fn(),
+    fetchFileBlob: vi.fn(),
+    downloadFile: vi.fn(),
+    queryLogs: vi.fn(),
+  },
+  itemApiMock: {
+    detail: vi.fn(),
+    update: vi.fn(),
+    create: vi.fn(),
+  },
+  outsourceApiMock: {
+    queryOptions: vi.fn(),
+  },
+  partApiMock: {
+    queryOptions: vi.fn(),
+  },
+  currencyApiMock: {
+    effectiveRates: vi.fn(),
+  },
+  confirmChangesMock: vi.fn(),
+  messageMock: {
+    info: vi.fn(),
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+  },
+  previewShowMock: vi.fn(),
+}));
+
+vi.mock('../../../../../store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    administratorFlag: false,
+    hasPermission: (code: string) => permState.permissions.has(code),
+    canViewField: (resource: string, field: string) => !permState.hiddenFields.has(`${resource}.${field}`),
+    canEditField: (resource: string, field: string) =>
+      !permState.hiddenFields.has(`${resource}.${field}`) && !permState.readonlyFields.has(`${resource}.${field}`),
+  }),
+}));
+
+vi.mock('ant-design-vue', () => ({
+  message: messageMock,
+  Modal: { confirm: vi.fn() },
+  theme: { useToken: () => ({ token: { value: {} } }) },
+}));
+
+vi.mock('@ant-design/icons-vue', () => ({
+  CheckCircleOutlined: 'icon-check',
+  CopyOutlined: 'icon-copy',
+  DeleteOutlined: 'icon-delete',
+  HistoryOutlined: 'icon-history',
+  PlusOutlined: 'icon-plus',
+  RollbackOutlined: 'icon-rollback',
+  SaveOutlined: 'icon-save',
+  SearchOutlined: 'icon-search',
+  ReloadOutlined: 'icon-reload',
+}));
+
+vi.mock('../../../../../api/business/product/item-route/item-route-api', () => ({
+  itemRouteApi: routeApiMock,
+}));
+
+vi.mock('../../../../../api/business/product/item/item-api', () => ({
+  itemApi: itemApiMock,
+}));
+
+vi.mock('../../../../../api/business/process/outsource/outsource-api', () => ({
+  processOutsourceApi: outsourceApiMock,
+}));
+
+vi.mock('../../../../../api/business/process/part/part-api', () => ({
+  processPartApi: partApiMock,
+}));
+
+vi.mock('../../../../../api/business/basic/currency/currency-api', () => ({
+  basicCurrencyApi: currencyApiMock,
+}));
+
+vi.mock('../../../../../components/framework/record-panel/changes', () => ({
+  confirmChanges: (...args: unknown[]) => confirmChangesMock(...args),
+  snapshot: (draft?: object) => ({ ...(draft || {}) }),
+  changedKeys: () => [],
+  markChanges: () => [],
+}));
+
+vi.mock('../../../../../components/support/file-preview-modal/index.vue', () => ({
+  default: defineComponent({
+    name: 'FilePreviewModalStub',
+    props: ['contentReader'],
+    setup(props, { expose }) {
+      const showPreview = async (file: unknown) => {
+        previewShowMock(file);
+        if (props.contentReader) {
+          await props.contentReader(file);
+        }
+      };
+      expose({ showPreview, close: vi.fn() });
+      return () => h('file-preview-modal');
+    },
+  }),
+}));
+
+vi.mock('../../../../../components/support/table-operator/index.vue', () => ({
+  default: defineComponent({
+    name: 'TableOperatorStub',
+    setup: () => () => h('table-operator'),
+  }),
+}));
+
+vi.mock('../../../../../components/framework/enum-tag/index.vue', () => ({
+  default: defineComponent({
+    name: 'EnumTagStub',
+    props: ['enumName', 'value'],
+    setup: (props) => () => h('enum-tag', { value: props.value }),
+  }),
+}));
+
+vi.mock('../../../../../components/support/file-upload/index.vue', () => ({
+  default: defineComponent({
+    name: 'FileUploadStub',
+    setup: () => () => h('file-upload'),
+  }),
+}));
+
+vi.mock('../../../../../components/support/data-change-log/index.vue', () => ({
+  default: defineComponent({
+    name: 'DataChangeLogStub',
+    setup: () => () => h('data-change-log'),
+  }),
+}));
+
+vi.mock('../../../../../components/business/partner/reference-select.vue', () => ({
+  default: defineComponent({
+    name: 'PartnerSelectStub',
+    setup: () => () => h('partner-select'),
+  }),
+}));
+
+vi.mock('../../../../../components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    name: 'RecordTableStub',
+    props: ['columns', 'dataSource', 'rowSelection'],
+    setup(props, { slots }) {
+      return () =>
+        h(
+          'record-table',
+          { columns: (props.columns || []).map((c: any) => c.dataIndex) },
+          (props.dataSource || []).map((record: any, idx: number) =>
+            h(
+              'table-row',
+              { key: record.rowKey || idx },
+              (props.columns || []).map((column: any) =>
+                h(
+                  'table-cell',
+                  { 'data-col': column.dataIndex },
+                  slots.bodyCell ? slots.bodyCell({ column, record, index: idx }) : String(record[column.dataIndex] ?? '')
+                )
+              )
+            )
+          )
+        );
+    },
+  }),
+}));
+
+// 为 product/item/form.vue 桩掉无关子页签组件，专注验证全路径路线草稿保护
+vi.mock('../../item/components/item-overview.vue', () => ({
+  default: defineComponent({ name: 'ItemOverviewStub', setup: () => () => h('item-overview') }),
+}));
+vi.mock('../../item/detail.vue', () => ({
+  default: defineComponent({ name: 'ItemSkusStub', setup: (_, { expose }) => { expose({ locked: false }); return () => h('item-skus'); } }),
+}));
+let nameEditCounter = 0;
+vi.mock('../../item/components/item-fields.vue', () => ({
+  default: defineComponent({
+    name: 'ItemFieldsStub',
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    setup(props, { slots, emit }) {
+      return () =>
+        h('item-fields', {}, [
+          h(
+            'button',
+            {
+              'data-action': 'edit-item-name',
+              onClick: () => emit('update:modelValue', { ...(props.modelValue || {}), name: `春秋外套-修改后-${++nameEditCounter}` }),
+            },
+            '改款名'
+          ),
+          ...(slots.adjacent?.() || []),
+        ]);
+    },
+  }),
+}));
+vi.mock('../../item/components/item-variants.vue', () => ({
+  default: defineComponent({ name: 'ItemVariantsStub', setup: () => () => h('item-variants') }),
+}));
+vi.mock('../../item/components/item-relations.vue', () => ({
+  default: defineComponent({ name: 'ItemRelationsStub', setup: () => () => h('item-relations') }),
+}));
+vi.mock('../../item/components/item-technical.vue', () => ({
+  default: defineComponent({ name: 'ItemTechnicalStub', setup: () => () => h('item-technical') }),
+}));
+vi.mock('../../item/components/style-materials.vue', () => ({
+  default: defineComponent({ name: 'StyleMaterialsStub', setup: () => () => h('style-materials') }),
+}));
+vi.mock('../../item/components/set-parts.vue', () => ({
+  default: defineComponent({ name: 'SetPartsStub', setup: () => () => h('set-parts') }),
+}));
+vi.mock('../../../../../components/business/archive-summary.vue', () => ({
+  default: defineComponent({ name: 'ArchiveSummaryStub', setup: () => () => h('archive-summary') }),
+}));
+
+// 精简可控 RecordPanel 桩，真实模拟 beforeClose -> 主档 dirty confirmChanges -> saveChanges / close 的顺序
+vi.mock('../../../../../components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    name: 'RecordPanelStub',
+    props: ['open', 'title', 'dirty', 'beforeClose', 'saveChanges'],
+    emits: ['close', 'update:open'],
+    setup(props, { slots, emit, expose }) {
+      const requestClose = async () => {
+        if (!props.open) return true;
+        if (props.beforeClose) {
+          const allow = await props.beforeClose();
+          if (!allow) return false;
+        }
+        if (props.dirty) {
+          const decision = await confirmChangesMock(['款号主档'], Boolean(props.saveChanges), '保存');
+          if (decision === 'stay') return false;
+          if (decision === 'save') {
+            if (!props.saveChanges) return false;
+            await props.saveChanges();
+            return !props.open;
+          }
+        }
+        emit('update:open', false);
+        emit('close');
+        return true;
+      };
+      expose({ requestClose, resetChanges: vi.fn() });
+      return () =>
+        props.open
+          ? h('record-panel', { title: props.title }, [
+              h('button', { 'data-action': 'x-close', onClick: requestClose }, '关闭X'),
+              ...(slots.default?.() || []),
+              ...(slots.footer?.({ close: requestClose }) || []),
+            ])
+          : null;
+    },
+  }),
+}));
+
+import ItemRoutePanel from '../components/item-route-panel.vue';
+import CopyRouteModal from '../components/copy-route-modal.vue';
+import ProductItemForm from '../../item/form.vue';
+import { PAGE_SIZE } from '/@/constants/common-const';
+
+const testDir = dirname(fileURLToPath(import.meta.url));
+function ensureClientRender(component: Record<string, any>, relativeVuePath: string) {
+  if (!component.render && component.ssrRender) {
+    const filename = resolve(testDir, relativeVuePath);
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: relativeVuePath });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: relativeVuePath,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', compiled.code)(VueRuntime);
+  }
+  return component;
+}
+
+ensureClientRender(ItemRoutePanel as Record<string, any>, '../components/item-route-panel.vue');
+ensureClientRender(CopyRouteModal as Record<string, any>, '../components/copy-route-modal.vue');
+ensureClientRender(ProductItemForm as Record<string, any>, '../../item/form.vue');
+
+function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
+  for (const name of ['a-spin', 'a-space', 'a-tag', 'a-card', 'a-form', 'a-form-item', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-empty', 'a-result', 'a-alert']) {
+    app.component(name, container(name));
+  }
+  app.component(
+    'a-modal',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['open'],
+      setup(props, { slots }) {
+        return () => (props.open ? h('a-modal', {}, [...(slots.default?.() || []), ...(slots.footer?.() || [])]) : null);
+      },
+    })
+  );
+  app.component(
+    'a-button',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['disabled', 'loading'],
+      setup(props, { attrs, slots }) {
+        return () => h('button', { ...attrs, disabled: props.disabled }, slots.default?.());
+      },
+    })
+  );
+  app.component(
+    'a-input',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['value', 'disabled', 'placeholder'],
+      emits: ['update:value'],
+      setup(props, { emit }) {
+        return () =>
+          h('input', {
+            value: props.value,
+            disabled: props.disabled,
+            placeholder: props.placeholder,
+            onInput: (val: string) => emit('update:value', val),
+          });
+      },
+    })
+  );
+  app.component(
+    'a-input-number',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['value', 'disabled', 'stringMode', 'placeholder'],
+      emits: ['update:value'],
+      setup(props, { emit }) {
+        return () =>
+          h('input-number', {
+            value: props.value,
+            disabled: props.disabled,
+            stringMode: props.stringMode,
+            placeholder: props.placeholder,
+            onUpdate: (val: string | number | null) => emit('update:value', val),
+          });
+      },
+    })
+  );
+  app.component(
+    'a-select',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['value', 'options', 'disabled', 'placeholder', 'mode'],
+      emits: ['update:value', 'change'],
+      setup(props, { emit }) {
+        return () =>
+          h('select-box', {
+            value: props.value,
+            options: props.options,
+            disabled: props.disabled,
+            placeholder: props.placeholder,
+            onSelect: (val: unknown) => {
+              emit('update:value', val);
+              emit('change', val);
+            },
+          });
+      },
+    })
+  );
+  app.component(
+    'a-tabs',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['activeKey'],
+      emits: ['change'],
+      setup(props, { emit, slots }) {
+        return () =>
+          h('tabs', { activeKey: props.activeKey, onSwitch: (key: string) => emit('change', key) }, slots.default?.());
+      },
+    })
+  );
+  app.component(
+    'a-tab-pane',
+    defineComponent({
+      inheritAttrs: false,
+      props: ['tab'],
+      setup(props, { slots }) {
+        return () => h('tab-pane', { tab: props.tab }, slots.default?.());
+      },
+    })
+  );
+  app.component('a-input-search', container('a-input-search'));
+}
+
+const sampleRoute: ProductItemRouteVO = {
+  id: '910001',
+  itemId: '880001',
+  version: 2,
+  sortOrder: 1,
+  outsourceId: '3001',
+  outsourceCode: 'OS01',
+  outsourceName: '印花',
+  currencyId: '501',
+  currencyCode: 'USD',
+  currencyName: '美元',
+  exchangeRate: '7.1234567895',
+  originalPrice: '10.0000',
+  price: '71.2346',
+  otherCost: '0.0000',
+  colorIds: ['7001'],
+  imageFileIds: ['6001'],
+  imageFiles: [{ id: '6001', fileName: 'craft-front.png', fileType: 'png' }],
+  colorImageFiles: [],
+  positionImageFiles: [],
+  attachmentFiles: [],
+};
+
+const sampleDetail: ProductItemRouteDetailVO = {
+  itemId: '880001',
+  itemCode: 'ST-2026-01',
+  itemName: '春秋外套',
+  setFlag: true,
+  header: { itemId: '880001', checkState: 0, version: 3 },
+  routes: [sampleRoute],
+  subItemOptions: [{ id: '880002', code: 'ST-2026-01-A', name: '内搭上衣' }],
+  colorOptions: [
+    { id: '7001', code: 'RED', name: '正红' },
+    { id: '7002', code: 'BLK', name: '炭黑' },
+  ],
+};
+
+describe('款工艺路线模型与高精度计算契约', () => {
+  it('10 位高精度字符串汇率与原币单价 <-> 工价双向建议（decimal.js 四舍五入 4 位小数）', () => {
+    expect(calcPriceFromOriginal('10.25', '7.1234567895')).toBe('73.0154');
+    expect(calcOriginalFromPrice('73.0154', '7.1234567895')).toBe('10.25');
+    expect(calcOriginalFromPrice('73.0154', '0')).toBeNull();
+    expect(calcPriceFromOriginal('0', '7.1234567895')).toBe('0');
+  });
+
+  it('整款保存仅提交差异字段、支持显式清空与 0、过滤无权字段、识别同款 5 元组冲突', () => {
+    const draft = toRouteDraftRow(sampleRoute);
+    draft.exchangeRate = '7.1234567895'; // 未变化
+    draft.price = '0'; // 有效 0
+    draft.patternCode = '   '; // 原来为空，仍视为空不变
+    draft.otherCost = null; // 原为 0.0000，显式清空为 null
+    draft.remark = '无改权文本';
+
+    const result = buildRouteSavePayload({
+      itemId: '880001',
+      headerVersion: 3,
+      draftRows: [draft],
+      originalRows: [sampleRoute],
+      deletedItems: [{ id: '910099', version: 1 }],
+      setFlag: true,
+      canEdit: (f) => f !== 'remark',
+      canEditSubItem: true,
+      canEditColors: true,
+      canDelete: true,
+    });
+
+    expect(result.hasChanges).toBe(true);
+    expect(result.payload.rows).toEqual([{ id: '910001', version: 2, price: '0', otherCost: null }]);
+    expect(result.payload.deleteItems).toEqual([{ id: '910099', version: 1 }]);
+    expect(JSON.stringify(result.payload)).not.toContain('remark');
+
+    // 无删除权时不夹带 deleteItems
+    const noDeleteResult = buildRouteSavePayload({
+      itemId: '880001',
+      headerVersion: 3,
+      draftRows: [toRouteDraftRow(sampleRoute)],
+      originalRows: [sampleRoute],
+      deletedItems: [{ id: '910099', version: 1 }],
+      setFlag: true,
+      canEdit: () => true,
+      canEditSubItem: true,
+      canEditColors: true,
+      canDelete: false,
+    });
+    expect(noDeleteResult.hasChanges).toBe(false);
+    expect(noDeleteResult.payload.deleteItems).toBeUndefined();
+
+    // 同款 5 元组重复检测
+    const r1 = toRouteDraftRow(sampleRoute);
+    const r2 = { ...toRouteDraftRow(sampleRoute), rowKey: 'new-2', id: undefined, patternCode: '  ' };
+    expect(findDuplicateRouteRows([r1, r2])).toEqual([2]);
+  });
+});
+
+describe('款工艺路线面板权限、汇率联动与受控预览', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    permState.permissions = new Set([
+      'product:route:query',
+      'product:route:save',
+      'product:route:delete',
+      'product:route:copy',
+      'product:route:audit',
+      'product:route:unaudit',
+      'product:route:logQuery',
+      'product:item:query',
+      'product:item:update',
+      'process:outsource:query',
+      'process:part:query',
+      'basic:currency:query',
+      'partner:factory:query',
+      'support:file:upload',
+    ]);
+    permState.hiddenFields = new Set();
+    permState.readonlyFields = new Set();
+    routeApiMock.queryDetail.mockResolvedValue({ data: structuredClone(sampleDetail) });
+    routeApiMock.save.mockResolvedValue({ data: undefined });
+    routeApiMock.fetchFileBlob.mockResolvedValue(new Blob(['img'], { type: 'image/png' }));
+    outsourceApiMock.queryOptions.mockResolvedValue({ data: [{ value: '3001', label: 'OS01 · 印花' }] });
+    partApiMock.queryOptions.mockResolvedValue({ data: [{ value: '4001', label: 'P01 · 前片' }] });
+    currencyApiMock.effectiveRates.mockResolvedValue({
+      data: [
+        { id: '501', version: 1, code: 'USD', name: '美元', exchangeRate: '7.1234567895' },
+        { id: '502', version: 1, code: 'EUR', name: '欧元', exchangeRate: '7.8901234567' },
+      ],
+    });
+  });
+
+  function mountPanel() {
+    const root = node('root');
+    const panelRef = ref<any>();
+    const app = renderer.createApp({
+      render: () => h(ItemRoutePanel, { ref: panelRef, itemId: '880001', embedded: true }),
+    });
+    app.provide(ssrContextKey, { modules: new Set() });
+    registerAntStubs(app);
+    app.mount(root);
+    return { root, panelRef, unmount: () => app.unmount() };
+  }
+
+  it('独立删除按钮严格受 product:route:delete 控制，成衣颜色按 productItem.colors 独立授权（不混用 productColor）', async () => {
+    // 撤销 productColor 查看权，但保留 productItem.colors -> 成衣颜色列仍可见
+    permState.hiddenFields.add('productColor.name');
+    permState.hiddenFields.add('productColor.code');
+    const m1 = mountPanel();
+    await settle();
+    const table1 = all(m1.root).find((n) => n.type === 'record-table');
+    expect(table1?.props.columns).toContain('colorIds');
+    expect(all(m1.root).some((n) => n.type === 'button' && content(n).trim() === '删除')).toBe(true);
+    m1.unmount();
+
+    // 撤销 product:route:delete 与 productItem.colors -> 删除按钮隐藏，成衣颜色列隐藏
+    permState.permissions.delete('product:route:delete');
+    permState.hiddenFields.add('productItem.colors');
+    const m2 = mountPanel();
+    await settle();
+    const table2 = all(m2.root).find((n) => n.type === 'record-table');
+    expect(table2?.props.columns).not.toContain('colorIds');
+    expect(all(m2.root).some((n) => n.type === 'button' && content(n).trim() === '删除')).toBe(false);
+    m2.unmount();
+  });
+
+  it('选币种仅当同时具备 basicCurrency.exchangeRate 查看权与 productItemRoute.exchangeRate 修改权才带出 10 位高精度汇率', async () => {
+    // 场景 1：同时具备查看与修改权 -> 自动带出 7.8901234567 并联动工价
+    const m1 = mountPanel();
+    await settle();
+    const currencySelect = all(m1.root)
+      .find((n) => n.type === 'table-cell' && n.props['data-col'] === 'currencyId')
+      ?.children.find((c) => c.type === 'select-box');
+    expect(currencySelect).toBeDefined();
+    currencySelect!.props.onSelect('502');
+    await settle();
+    const rateInput = all(m1.root)
+      .find((n) => n.type === 'table-cell' && n.props['data-col'] === 'exchangeRate')
+      ?.children.find((c) => c.type === 'input-number');
+    expect(rateInput?.props.value).toBe('7.8901234567');
+    const priceInput = all(m1.root)
+      .find((n) => n.type === 'table-cell' && n.props['data-col'] === 'price')
+      ?.children.find((c) => c.type === 'input-number');
+    expect(priceInput?.props.value).toBe('78.9012');
+    m1.unmount();
+
+    // 场景 2：缺少 basicCurrency.exchangeRate 查看权 -> 不覆盖原汇率
+    permState.hiddenFields.add('basicCurrency.exchangeRate');
+    const m2 = mountPanel();
+    await settle();
+    const currencySelect2 = all(m2.root)
+      .find((n) => n.type === 'table-cell' && n.props['data-col'] === 'currencyId')
+      ?.children.find((c) => c.type === 'select-box');
+    currencySelect2!.props.onSelect('502');
+    await settle();
+    const rateInput2 = all(m2.root)
+      .find((n) => n.type === 'table-cell' && n.props['data-col'] === 'exchangeRate')
+      ?.children.find((c) => c.type === 'input-number');
+    expect(rateInput2?.props.value).toBe('7.1234567895');
+    m2.unmount();
+  });
+
+  it('点击受保护工艺图经业务受控流式接口 fetchFileBlob 预览', async () => {
+    const m = mountPanel();
+    await settle();
+    await click(m.root, 'craft-front.png');
+    expect(previewShowMock).toHaveBeenCalledWith(expect.objectContaining({ id: '6001' }));
+    expect(routeApiMock.fetchFileBlob).toHaveBeenCalledWith('6001');
+    m.unmount();
+  });
+
+  it('R04：仅具备 remark 查看/修改权、无 outsourceId/subItemId/partId/patternCode 查看权时，编辑既有行 remark 不被误阻断且仅提交 remark 差异', async () => {
+    // 隐藏除 remark 外的所有唯一键和业务列，模拟后端按字段查看权省略返回
+    for (const hidden of ['subItemId', 'outsourceId', 'partId', 'patternCode', 'patternName', 'price']) {
+      permState.hiddenFields.add(`productItemRoute.${hidden}`);
+    }
+    routeApiMock.queryDetail.mockResolvedValueOnce({
+      data: {
+        itemId: '880001',
+        itemCode: 'ST-2026-01',
+        itemName: '春秋外套',
+        setFlag: true,
+        header: { itemId: '880001', checkState: 0, version: 3 },
+        routes: [
+          { id: '910001', itemId: '880001', version: 2, remark: '旧备注1' },
+          { id: '910002', itemId: '880001', version: 1, remark: '旧备注2' },
+        ],
+      },
+    });
+    const m = mountPanel();
+    await settle();
+
+    const remarkInputs = all(m.root)
+      .filter((n) => n.type === 'table-cell' && n.props['data-col'] === 'remark')
+      .map((cell) => cell.children.find((c) => c.type === 'input'))
+      .filter((input): input is NonNullable<typeof input> => Boolean(input));
+    expect(remarkInputs).toHaveLength(2);
+    remarkInputs[0].props.onInput('部分授权修改后的备注');
+    await settle();
+
+    await click(m.root, '保存');
+    expect(messageMock.warning).not.toHaveBeenCalled();
+    expect(routeApiMock.save).toHaveBeenCalledTimes(1);
+    expect(routeApiMock.save).toHaveBeenCalledWith({
+      itemId: '880001',
+      headerVersion: 3,
+      rows: [{ id: '910001', version: 2, remark: '部分授权修改后的备注' }],
+    });
+    m.unmount();
+  });
+});
+
+describe('款号档案详情全路径嵌入与路线草稿保护（R06）', () => {
+  const sampleItem = {
+    id: '880001',
+    version: 5,
+    code: 'ST-2026-01',
+    name: '春秋外套',
+    setFlag: true,
+    colors: [{ id: '7001', version: 1, code: 'RED', name: '正红', sortOrder: 1 }],
+    sizes: [{ id: '8001', version: 1, code: 'M', name: '中码', sortOrder: 1 }],
+    brands: [],
+    customers: [],
+    factories: [],
+    materials: [],
+    parts: [],
+    images: [],
+    skus: [],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    permState.permissions = new Set([
+      'product:route:query',
+      'product:route:save',
+      'product:route:delete',
+      'product:item:query',
+      'product:item:update',
+      'product:item:add',
+      'basic:currency:query',
+    ]);
+    permState.hiddenFields = new Set();
+    permState.readonlyFields = new Set();
+    itemApiMock.detail.mockResolvedValue({ data: structuredClone(sampleItem) });
+    itemApiMock.update.mockResolvedValue({ data: undefined });
+    routeApiMock.queryDetail.mockResolvedValue({ data: structuredClone(sampleDetail) });
+    routeApiMock.save.mockResolvedValue({ data: undefined });
+    currencyApiMock.effectiveRates.mockResolvedValue({ data: [] });
+  });
+
+  async function mountProductItemForm() {
+    const root = node('root');
+    const formRef = ref<any>();
+    const onReloadList = vi.fn();
+    const app = renderer.createApp({
+      render: () => h(ProductItemForm, { ref: formRef, onReloadList }),
+    });
+    app.provide(ssrContextKey, { modules: new Set() });
+    registerAntStubs(app);
+    app.mount(root);
+    await formRef.value.showModal({ id: '880001' });
+    await settle();
+    return { root, formRef, onReloadList, unmount: () => app.unmount() };
+  }
+
+  function modifyRoutePrice(root: ReturnType<typeof node>, nextPrice: string) {
+    const priceCell = all(root).find((n) => n.type === 'table-cell' && n.props['data-col'] === 'price');
+    const input = priceCell?.children.find((c) => c.type === 'input-number');
+    expect(input).toBeDefined();
+    input!.props.onUpdate(nextPrice);
+  }
+
+  it('已保存款号且有 product:route:query 时渲染款工艺路线页签；无权时隐藏', async () => {
+    const m1 = await mountProductItemForm();
+    expect(all(m1.root).some((n) => n.type === 'tab-pane' && n.props.tab === '款工艺路线')).toBe(true);
+    m1.unmount();
+
+    permState.permissions.delete('product:route:query');
+    const m2 = await mountProductItemForm();
+    expect(all(m2.root).some((n) => n.type === 'tab-pane' && n.props.tab === '款工艺路线')).toBe(false);
+    m2.unmount();
+  });
+
+  it('仅路线改：切页签、底部关闭、窗口 X 关闭均触发路线草稿保护，取消留在原地，路线保存失败不关闭', async () => {
+    const { root, formRef, unmount } = await mountProductItemForm();
+    const tabs = all(root).find((n) => n.type === 'tabs')!;
+    // 切换到款工艺路线页签并修改工价
+    await tabs.props.onSwitch('route');
+    await settle();
+    modifyRoutePrice(root, '99.5');
+    await settle();
+
+    // 1. 切页签取消 -> 停留在 route
+    confirmChangesMock.mockResolvedValueOnce('stay');
+    await tabs.props.onSwitch('base');
+    await settle();
+    expect(tabs.props.activeKey).toBe('route');
+
+    // 2. 底部关闭选择“保存并退出”但路线保存失败 -> 保留窗口不关闭
+    routeApiMock.save.mockRejectedValueOnce(new Error('save failed'));
+    confirmChangesMock.mockResolvedValueOnce('save');
+    await click(root, '关闭');
+    expect(formRef.value.open).toBe(true);
+
+    // 3. 上下条切换 beforeLeave 取消 -> 返回 false
+    confirmChangesMock.mockResolvedValueOnce('stay');
+    expect(await formRef.value.beforeLeave()).toBe(false);
+
+    // 4. 窗口 X 关闭选择放弃 -> 正常关闭窗口
+    confirmChangesMock.mockResolvedValueOnce('discard');
+    await click(root, '关闭X');
+    expect(formRef.value.open).toBe(false);
+    unmount();
+  });
+
+  it('两边同改：X 关闭优先处理路线草稿再处理主档草稿；主档保存成功且路线存在未保存草稿时刷新基线并保持窗口打开', async () => {
+    const { root, formRef, onReloadList, unmount } = await mountProductItemForm();
+    // 1. 修改款号主档名称使主档变脏
+    await click(root, '改款名');
+    expect(formRef.value.dirty).toBe(true);
+
+    // 2. 切到款工艺路线页签并修改工价，形成“两边同改”
+    const tabs = all(root).find((n) => n.type === 'tabs')!;
+    await tabs.props.onSwitch('route');
+    await settle();
+    modifyRoutePrice(root, '88.8');
+    await settle();
+
+    // 3. 窗口 X 关闭时优先弹出路线确认框；若取消则绝不弹出主档确认框
+    confirmChangesMock.mockResolvedValueOnce('stay');
+    await click(root, '关闭X');
+    expect(confirmChangesMock).toHaveBeenCalledTimes(1);
+    expect(confirmChangesMock.mock.calls[0][2]).toBe('保存工艺路线');
+    expect(formRef.value.open).toBe(true);
+
+    // 4. 直接点击款号底部「保存」（最后一个“保存”按钮，跳过路线面板自身的“保存”）：
+    // 主档保存成功，但路线仍有未保存草稿 -> 刷新主档基线与列表并保持窗口打开
+    itemApiMock.detail.mockResolvedValueOnce({ data: { ...sampleItem, version: 6, name: `春秋外套-修改后-${nameEditCounter}` } });
+    const saveButtons = all(root).filter((n) => n.props.onClick && content(n).trim() === '保存');
+    const itemSaveBtn = saveButtons[saveButtons.length - 1];
+    expect(itemSaveBtn).toBeDefined();
+    await itemSaveBtn.props.onClick();
+    await settle();
+    expect(itemApiMock.update).toHaveBeenCalledTimes(1);
+    expect(onReloadList).toHaveBeenCalledTimes(1);
+    expect(formRef.value.open).toBe(true);
+    expect(formRef.value.dirty).toBe(false);
+    expect(messageMock.success).toHaveBeenCalledWith(expect.stringContaining('款工艺路线尚有未保存修改'));
+
+    // 5. 再次改款名后，通过 X 关闭：先放弃路线草稿，再弹出主档确认框并放弃主档 -> 关闭窗口
+    await click(root, '改款名');
+    confirmChangesMock.mockResolvedValueOnce('discard').mockResolvedValueOnce('discard');
+    await click(root, '关闭X');
+    expect(confirmChangesMock).toHaveBeenCalledTimes(3);
+    expect(confirmChangesMock.mock.calls[1][2]).toBe('保存工艺路线');
+    expect(confirmChangesMock.mock.calls[2][2]).toBe('保存');
+    expect(formRef.value.open).toBe(false);
+    unmount();
+  });
+
+  it('上下条切换 beforeLeave 优先保存路线草稿，保存成功后允许离开', async () => {
+    const { root, formRef, unmount } = await mountProductItemForm();
+    const tabs = all(root).find((n) => n.type === 'tabs')!;
+    await tabs.props.onSwitch('route');
+    await settle();
+    modifyRoutePrice(root, '66.6');
+    await settle();
+
+    confirmChangesMock.mockResolvedValueOnce('save');
+    const canLeave = await formRef.value.beforeLeave();
+    expect(routeApiMock.save).toHaveBeenCalledTimes(1);
+    expect(canLeave).toBe(true);
+    unmount();
+  });
+});
+
+describe('复制工艺弹窗（CopyRouteModal）源款号独立查询契约', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    permState.hiddenFields = new Set();
+    permState.readonlyFields = new Set();
+    routeApiMock.queryItemPage.mockResolvedValue({
+      data: {
+        list: [
+          { id: '880001', code: 'ST-2026-01', name: '目标款', routeCount: 1 },
+          { id: '880009', code: 'ST-2026-09', name: '源外套', routeCount: 3 },
+        ],
+        total: 2,
+      },
+    });
+  });
+
+  function mountCopyModal() {
+    const root = node('root');
+    const modalRef = ref<any>();
+    const app = renderer.createApp({
+      render: () => h(CopyRouteModal, { ref: modalRef }),
+    });
+    app.provide(ssrContextKey, { modules: new Set() });
+    registerAntStubs(app);
+    app.mount(root);
+    return { root, modalRef, unmount: () => app.unmount() };
+  }
+
+  it('复用 PAGE_SIZE 且将源款号编码与源款号名称独立传入查询，并按字段查看权裁剪输入框', async () => {
+    const { root, modalRef, unmount } = mountCopyModal();
+    modalRef.value.openModal('880001', 2, true);
+    await settle();
+
+    expect(routeApiMock.queryItemPage).toHaveBeenCalledWith({
+      pageNum: 1,
+      pageSize: PAGE_SIZE,
+      code: undefined,
+      name: undefined,
+    });
+
+    // 仅输入源款号编码查询，不向 name 重复塞值（避免服务端 AND 过滤查空）
+    const codeInput = all(root).find((n) => n.type === 'input' && n.props.placeholder === '输入源款号编码');
+    const nameInput = all(root).find((n) => n.type === 'input' && n.props.placeholder === '输入源款号名称');
+    expect(codeInput).toBeDefined();
+    expect(nameInput).toBeDefined();
+
+    codeInput!.props.onInput('ST-2026-09');
+    await click(root, '查询');
+    expect(routeApiMock.queryItemPage).toHaveBeenLastCalledWith({
+      pageNum: 1,
+      pageSize: PAGE_SIZE,
+      code: 'ST-2026-09',
+      name: undefined,
+    });
+
+    // 清空编码、仅输入源款号名称查询，不向 code 传值
+    codeInput!.props.onInput('');
+    nameInput!.props.onInput('源外套');
+    await click(root, '查询');
+    expect(routeApiMock.queryItemPage).toHaveBeenLastCalledWith({
+      pageNum: 1,
+      pageSize: PAGE_SIZE,
+      code: undefined,
+      name: '源外套',
+    });
+    unmount();
+
+    // 撤销 productItem.name 查看权 -> 隐藏名称输入框且不传 name
+    permState.hiddenFields.add('productItem.name');
+    const m2 = mountCopyModal();
+    m2.modalRef.value.openModal('880001', 2, false);
+    await settle();
+    expect(all(m2.root).some((n) => n.type === 'input' && n.props.placeholder === '输入源款号编码')).toBe(true);
+    expect(all(m2.root).some((n) => n.type === 'input' && n.props.placeholder === '输入源款号名称')).toBe(false);
+    m2.unmount();
+  });
+});

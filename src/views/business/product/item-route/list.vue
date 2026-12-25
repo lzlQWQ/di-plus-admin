@@ -1,0 +1,304 @@
+<!--
+  * 款工艺路线独立主页面（左栏款号分页 + 右栏复用款工艺路线维护面板）
+  *
+  * @author lzl
+  * @since 2026-12-24
+  -->
+<template>
+  <div v-if="canQuery" class="item-route-page">
+    <div class="item-route-layout">
+      <!-- 左侧：款号分页列表（继承 PRODUCT_ITEM 数据范围） -->
+      <a-card size="small" :bordered="false" class="item-route-left" title="款号列表">
+        <a-form class="query-form" :model="query" @finish="handleSearch">
+          <a-row class="query-form-row">
+            <a-form-item v-if="canViewItemCode" label="款号" class="query-form-item">
+              <a-input v-model:value.trim="query.code" allow-clear style="width: 140px" placeholder="款号编码" />
+            </a-form-item>
+            <a-form-item v-if="canViewItemName" label="款名" class="query-form-item">
+              <a-input v-model:value.trim="query.name" allow-clear style="width: 140px" placeholder="款式名称" />
+            </a-form-item>
+            <a-form-item v-if="canViewItemCategory" label="款号分类" class="query-form-item">
+              <CommonSelect v-model:value="query.categoryId" type="productCategory" width="140px" placeholder="全部分类" />
+            </a-form-item>
+            <a-form-item class="query-form-item">
+              <a-checkbox v-model:checked="query.noPriceOnly">仅看未设工价</a-checkbox>
+            </a-form-item>
+            <a-form-item class="query-form-item">
+              <a-space>
+                <a-button type="primary" html-type="submit">
+                  <template #icon><SearchOutlined /></template>
+                  查询
+                </a-button>
+                <a-button @click="handleReset">
+                  <template #icon><ReloadOutlined /></template>
+                  重置
+                </a-button>
+              </a-space>
+            </a-form-item>
+          </a-row>
+        </a-form>
+
+        <div class="table-btn-block">
+          <div class="table-operate-block"></div>
+          <div class="table-setting-block">
+            <TableOperator
+              v-if="userStore.permissionsReady"
+              :key="itemColumnSignature"
+              :model-value="itemColumns"
+              :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM_ROUTE_ITEMS"
+              :refresh="loadItemPage"
+              :show-fullscreen="false"
+              @update:model-value="handleItemColumnsChange"
+            />
+          </div>
+        </div>
+
+        <a-alert v-if="itemFailed" type="error" show-icon message="款号列表加载失败，请刷新重试" style="margin-bottom: 12px" />
+
+        <RecordTable
+          v-else
+          :columns="itemColumns"
+          :data-source="itemRows"
+          :pagination="false"
+          :loading="itemLoading"
+          size="small"
+          bordered
+          row-key="id"
+          :query="query"
+          :custom-row="customItemRow"
+          :row-class-name="itemRowClassName"
+          :scroll="{ x: 'max-content' }"
+          @query-change="handleSearch"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.dataIndex === 'routeCheckState'">
+              <EnumTag enum-name="PRODUCT_ITEM_ROUTE_CHECK_STATE_ENUM" :value="record.routeCheckState ?? 0" />
+            </template>
+          </template>
+        </RecordTable>
+
+        <div class="query-table-page">
+          <span class="record-count">共 {{ itemTotal }} 款</span>
+          <a-pagination
+            show-size-changer
+            show-quick-jumper
+            show-less-items
+            :page-size-options="PAGE_SIZE_OPTIONS"
+            v-model:current="query.pageNum"
+            v-model:page-size="query.pageSize"
+            :total="itemTotal"
+            :show-total="showTableTotal"
+            @change="handlePageChange"
+          />
+        </div>
+      </a-card>
+
+      <!-- 右侧：款工艺路线多行维护区 -->
+      <a-card size="small" :bordered="false" class="item-route-right" title="款工艺路线">
+        <ItemRoutePanel
+          v-if="selectedItemId"
+          ref="routePanel"
+          :item-id="selectedItemId"
+          @saved="loadItemPage"
+          @audited="loadItemPage"
+        />
+        <a-empty v-else description="请在左侧选择一个款号以维护工艺路线" />
+      </a-card>
+    </div>
+  </div>
+  <a-result v-else status="403" title="无权访问" sub-title="当前账号未授予款工艺路线查询权限" />
+</template>
+
+<script setup lang="ts">
+  import { computed, onMounted, reactive, ref, watch } from 'vue';
+  import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
+  import type { Id } from '/@/types/id';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { itemRouteApi } from '/@/api/business/product/item-route/item-route-api';
+  import type {
+    ProductItemRouteItemQueryDTO,
+    ProductItemRouteItemSummaryVO,
+  } from '/@/api/business/product/item-route/item-route-model';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import ItemRoutePanel from './components/item-route-panel.vue';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+
+  const userStore = useUserStore();
+  const canQuery = computed(
+    () => userStore.hasPermission('product:route:query') && userStore.hasPermission('product:item:query')
+  );
+  const canViewItemCode = computed(() => userStore.canViewField('productItem', 'code'));
+  const canViewItemName = computed(() => userStore.canViewField('productItem', 'name'));
+  const canViewItemCategory = computed(() => userStore.canViewField('productItem', 'categoryId'));
+  const canViewCheckState = computed(() => userStore.canViewField('productItemRoute', 'checkState'));
+
+  const query = reactive<ProductItemRouteItemQueryDTO>({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    code: undefined,
+    name: undefined,
+    categoryId: undefined,
+    noPriceOnly: false,
+    headerFilters: undefined,
+    headerSort: undefined,
+  });
+
+  const itemLoading = ref(false);
+  const itemFailed = ref(false);
+  const itemRows = ref<ProductItemRouteItemSummaryVO[]>([]);
+  const itemTotal = ref(0);
+  const selectedItemId = ref<Id | undefined>();
+  const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
+  let itemSeq = 0;
+
+  interface LeftColumn {
+    title: string;
+    dataIndex: string;
+    key: string;
+    width?: number;
+    visible?: () => boolean;
+  }
+
+  const baseItemColumnDefs: LeftColumn[] = [
+    { title: '款号', dataIndex: 'code', key: 'code', width: 120, visible: () => canViewItemCode.value },
+    { title: '款名', dataIndex: 'name', key: 'name', width: 130, visible: () => canViewItemName.value },
+    { title: '分类', dataIndex: 'categoryName', key: 'categoryName', width: 100, visible: () => canViewItemCategory.value },
+    { title: '路线数', dataIndex: 'routeCount', key: 'routeCount', width: 72 },
+    { title: '审核', dataIndex: 'routeCheckState', key: 'routeCheckState', width: 82, visible: () => canViewCheckState.value },
+  ];
+
+  function buildItemColumns() {
+    return baseItemColumnDefs.filter((c) => (c.visible ? c.visible() : true)).map(({ visible: _v, ...rest }) => rest);
+  }
+
+  const itemColumns = ref(buildItemColumns());
+  const itemColumnSignature = computed(() =>
+    baseItemColumnDefs
+      .filter((c) => (c.visible ? c.visible() : true))
+      .map((c) => c.dataIndex)
+      .join(',')
+  );
+
+  watch(itemColumnSignature, () => {
+    itemColumns.value = buildItemColumns();
+  });
+
+  function handleItemColumnsChange(nextColumns: LeftColumn[]) {
+    const allowed = new Set(buildItemColumns().map((c) => c.dataIndex));
+    itemColumns.value = nextColumns.filter((c) => allowed.has(c.dataIndex));
+  }
+
+  async function ensureRightClean(): Promise<boolean> {
+    if (!routePanel.value?.hasUnsavedChanges()) return true;
+    return await routePanel.value.requestClose();
+  }
+
+  async function loadItemPage() {
+    if (!canQuery.value) return;
+    const seq = ++itemSeq;
+    const session = captureSession();
+    itemLoading.value = true;
+    itemFailed.value = false;
+    try {
+      const res = await itemRouteApi.queryItemPage({
+        ...query,
+        noPriceOnly: query.noPriceOnly ? true : undefined,
+      });
+      if (seq !== itemSeq || !isCurrentSession(session)) return;
+      itemRows.value = res.data?.list || [];
+      itemTotal.value = Number(res.data?.total || 0);
+      if (selectedItemId.value && !itemRows.value.some((r) => r.id === selectedItemId.value)) {
+        if (!routePanel.value?.hasUnsavedChanges()) {
+          selectedItemId.value = itemRows.value[0]?.id;
+        }
+      } else if (!selectedItemId.value && itemRows.value.length) {
+        selectedItemId.value = itemRows.value[0].id;
+      }
+    } catch (error) {
+      if (seq === itemSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
+        itemFailed.value = true;
+        errorReporter.captureError(error);
+      }
+    } finally {
+      if (seq === itemSeq) itemLoading.value = false;
+    }
+  }
+
+  async function handleSearch() {
+    if (!(await ensureRightClean())) return;
+    query.pageNum = 1;
+    await loadItemPage();
+  }
+
+  async function handleReset() {
+    if (!(await ensureRightClean())) return;
+    query.code = undefined;
+    query.name = undefined;
+    query.categoryId = undefined;
+    query.noPriceOnly = false;
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
+    query.pageNum = 1;
+    await loadItemPage();
+  }
+
+  async function handlePageChange(pageNum: number, pageSize: number) {
+    if (!(await ensureRightClean())) return;
+    query.pageNum = pageNum;
+    query.pageSize = pageSize;
+    await loadItemPage();
+  }
+
+  async function handleSelectItem(row: ProductItemRouteItemSummaryVO) {
+    if (selectedItemId.value === row.id) return;
+    if (!(await ensureRightClean())) return;
+    selectedItemId.value = row.id;
+  }
+
+  function customItemRow(record: ProductItemRouteItemSummaryVO) {
+    return {
+      onClick: () => {
+        void handleSelectItem(record);
+      },
+    };
+  }
+
+  function itemRowClassName(record: ProductItemRouteItemSummaryVO) {
+    return record.id === selectedItemId.value ? 'route-selected-item-row' : '';
+  }
+
+  onMounted(() => {
+    void loadItemPage();
+  });
+</script>
+
+<style scoped lang="less">
+  .item-route-page {
+    width: 100%;
+  }
+  .item-route-layout {
+    display: grid;
+    grid-template-columns: minmax(340px, 430px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .item-route-left,
+  .item-route-right {
+    min-width: 0;
+  }
+  :deep(.route-selected-item-row > td) {
+    background: var(--ant-control-item-bg-active) !important;
+    font-weight: 500;
+  }
+  @media (max-width: 1080px) {
+    .item-route-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

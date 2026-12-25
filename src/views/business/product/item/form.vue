@@ -10,6 +10,7 @@
     :draft="draft"
     :change-labels="labels"
     :tracking-ready="ready"
+    :before-close="beforeClosePanel"
     :save-changes="readonly || stale || !allowed() ? undefined : save"
     @locate-change="locate"
     @close="close"
@@ -102,6 +103,9 @@
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
             <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
+          <a-tab-pane v-if="original && user.hasPermission('product:route:query')" key="route" tab="款工艺路线">
+            <ItemRoutePanel ref="routePanel" :item-id="original.id" embedded />
+          </a-tab-pane>
         </a-tabs>
       </div>
       <a-result v-else-if="!loading" status="warning" title="款号资料已变更或无法加载，请重新打开核对" />
@@ -146,6 +150,7 @@
   import { canReference } from '/@/components/business/partner/reference';
   import StyleMaterials from '/@/views/business/product/item/components/style-materials.vue';
   import SetParts from './components/set-parts.vue';
+  import ItemRoutePanel from '/@/views/business/product/item-route/components/item-route-panel.vue';
 
   const emit = defineEmits<{ reloadList: [] }>();
   defineProps<{ navigation?: RecordNavigation }>();
@@ -165,6 +170,7 @@
   const busy = ref(false);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const specs = ref<InstanceType<typeof ItemSkus>>();
+  const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
   const uploads = ref(0);
   function pendingPhoto(start: boolean) {
     uploads.value += start ? 1 : -1;
@@ -187,13 +193,18 @@
     parts: '套装组成',
   };
   const readonly = computed(() => !allowed() || !Object.keys(labels).some((key) => writable(key)));
-  function changeTab(key: string | number) {
-    if (uploads.value && [tab.value, key].some(value => value === 'variants' || value === 'images')) {
+  async function changeTab(key: string | number) {
+    const nextTab = String(key);
+    if (uploads.value && [tab.value, nextTab].some((value) => value === 'variants' || value === 'images')) {
       message.info('请等待图片上传完成');
       return;
     }
-    tab.value = String(key);
-    const body = editor.value?.closest('.record-panel-body');
+    if (tab.value === 'route' && nextTab !== 'route' && routePanel.value?.hasUnsavedChanges()) {
+      const ok = await routePanel.value.requestClose();
+      if (!ok) return;
+    }
+    tab.value = nextTab;
+    const body = typeof editor.value?.closest === 'function' ? editor.value.closest('.record-panel-body') : null;
     if (body) body.scrollTop = 0;
   }
   const fieldSections = computed(() => extraSections.filter(section => itemGroups.some(group => group.section === section.key && group.fields.some(view))));
@@ -226,8 +237,18 @@
       ? 'parts'
       : 'base';
   }
+  async function beforeClosePanel() {
+    if (routePanel.value?.hasUnsavedChanges()) {
+      return await routePanel.value.requestClose();
+    }
+    return true;
+  }
   async function beforeLeave() {
     if (locked.value) return false;
+    if (routePanel.value?.hasUnsavedChanges()) {
+      const ok = await routePanel.value.requestClose();
+      if (!ok) return false;
+    }
     if (!dirty.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
@@ -339,10 +360,22 @@
       if (original.value) await itemApi.update(input);
       else await itemApi.create(input);
       if (!isCurrentSession(session)) return;
+      emit('reloadList');
+      if (original.value && routePanel.value?.hasUnsavedChanges()) {
+        // 款工艺路线仍有未保存草稿时，仅刷新款号主档基线并保留窗口打开
+        const refreshed = (await itemApi.detail(original.value.id, original.value.ownerSetId)).data;
+        if (!isCurrentSession(session)) return;
+        original.value = refreshed;
+        draft.value = draftOf(structuredClone(refreshed));
+        baseline.value = draftValue(draft.value);
+        await nextTick();
+        panel.value?.resetChanges();
+        message.success('款号已保存，款工艺路线尚有未保存修改，已为您保留当前窗口');
+        return;
+      }
       message.success('款号已保存');
       open.value = false;
       ready.value = false;
-      emit('reloadList');
     } catch (error) {
       if (!isCurrentSession(session) || isStaleSessionError(error)) return;
       const { code } = readSaveFailure(error);

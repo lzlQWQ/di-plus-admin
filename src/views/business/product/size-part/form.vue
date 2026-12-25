@@ -1,0 +1,292 @@
+<!--
+  * 尺寸部位档案只读详情与变更记录面板（供汇总列表浏览详情与矩阵行查看变更记录复用）
+  *
+  * @author lzl
+  * @since 2026-12-24
+  -->
+<template>
+  <RecordPanel
+    ref="panelRef"
+    :open="open"
+    :title="panelTitle"
+    :navigation="navigation"
+    :dirty="false"
+    @close="close"
+  >
+    <template #sections>
+      <ArchiveTabBar v-model="activeTab" :tabs="visibleTabs" />
+    </template>
+
+    <div v-if="activeTab === TAB_BASIC && record" class="size-part-detail-body">
+      <ArchiveSummary :fields="detailFields" />
+
+      <div v-if="canView('measureImageFileId') && record.measureImageFileId" class="measure-image-card">
+        <div class="measure-image-card__title">测量图</div>
+        <div class="measure-image-card__box">
+          <img
+            v-if="measureBlobUrl"
+            :src="measureBlobUrl"
+            alt="测量图"
+            class="measure-image-card__img"
+            @click="handlePreviewMeasure"
+          />
+          <span v-else class="measure-image-card__loading">加载中...</span>
+        </div>
+      </div>
+
+      <ArchiveSummary v-if="auditFields.length" :fields="auditFields" />
+    </div>
+
+    <div v-else-if="activeTab === TAB_LOGS && record?.id && canQueryLogs" class="size-part-log-body">
+      <DataChangeLog
+        :key="record.id"
+        :target-data-id="record.id"
+        :business-type="DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PRODUCT_SIZE_PART.value"
+        :query-page="handleQueryLogs"
+      />
+    </div>
+
+    <template #footer="{ close: closePanel }">
+      <div class="size-part-detail-footer">
+        <a-space>
+          <a-button @click="closePanel">关闭</a-button>
+        </a-space>
+      </div>
+    </template>
+  </RecordPanel>
+
+  <FilePreviewModal ref="previewModalRef" :content-reader="readSizePartFile" />
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import type { PageResultModel } from '/@/api/base-model/page-result-model';
+  import type { ResponseModel } from '/@/api/base-model/response-model';
+  import { productSizePartApi } from '/@/api/business/product/size-part/size-part-api';
+  import type { ProductSizePartLogVO, ProductSizePartVO } from '/@/api/business/product/size-part/size-part-model';
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import DataChangeLog from '/@/components/support/data-change-log/index.vue';
+  import FilePreviewModal from '/@/components/support/file-preview-modal/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { PRODUCT_SIZE_PART_STATUS_ENUM } from '/@/constants/business/product/archive-const';
+  import { PAGE_SIZE } from '/@/constants/common-const';
+  import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+
+  defineOptions({ name: 'ProductSizePartForm' });
+
+  defineProps<{ navigation?: RecordNavigation }>();
+
+  const RESOURCE = 'productSizePart';
+  const CATEGORY_RESOURCE = 'productSizePartCategory';
+  const TAB_BASIC = '基本信息';
+  const TAB_LOGS = '变更记录';
+  const userStore = useUserStore();
+
+  const panelRef = ref<InstanceType<typeof RecordPanel>>();
+  const previewModalRef = ref<InstanceType<typeof FilePreviewModal>>();
+  const open = ref(false);
+  const activeTab = ref(TAB_BASIC);
+  const record = ref<ProductSizePartVO | null>(null);
+  const measureBlobUrl = ref('');
+
+  let mounted = true;
+  let logSeq = 0;
+  let imageSeq = 0;
+
+  const canView = (field: string) => userStore.canViewField(RESOURCE, field);
+  const canQueryLogs = computed(() => userStore.hasPermission('product:sizePart:logQuery'));
+
+  const visibleTabs = computed(() => {
+    const tabs = [TAB_BASIC];
+    if (record.value?.id && canQueryLogs.value) tabs.push(TAB_LOGS);
+    return tabs;
+  });
+
+  watch(visibleTabs, (tabs) => {
+    if (!tabs.includes(activeTab.value)) activeTab.value = TAB_BASIC;
+  });
+
+  const panelTitle = computed(() => {
+    if (!record.value) return '尺寸部位详情';
+    const label = [canView('code') ? record.value.code : '', canView('name') ? record.value.name : ''].filter(Boolean).join(' · ');
+    return label ? `尺寸部位详情 - ${label}` : '尺寸部位详情';
+  });
+
+  const detailFields = computed(() => {
+    const rec = record.value;
+    if (!rec) return [];
+    const items: Array<{ key: string; title: string; text: string }> = [];
+    if (canView('categoryId') && userStore.canViewField(CATEGORY_RESOURCE, 'name')) {
+      items.push({ key: 'categoryName', title: '所属分类', text: rec.categoryName || '—' });
+    }
+    if (canView('code')) items.push({ key: 'code', title: '编码', text: rec.code || '—' });
+    if (canView('name')) items.push({ key: 'name', title: '名称', text: rec.name || '—' });
+    if (canView('unit')) items.push({ key: 'unit', title: '单位', text: rec.unit || '—' });
+    if (canView('measureMethod')) items.push({ key: 'measureMethod', title: '测量方法', text: rec.measureMethod || '—' });
+    if (canView('positiveError')) items.push({ key: 'positiveError', title: '正误差', text: displayDecimal(rec.positiveError) });
+    if (canView('negativeError')) items.push({ key: 'negativeError', title: '负误差', text: displayDecimal(rec.negativeError) });
+    if (canView('errorText')) items.push({ key: 'errorText', title: '误差文本', text: rec.errorText || '—' });
+    if (canView('permissibleTolerance')) items.push({ key: 'permissibleTolerance', title: '允许公差', text: rec.permissibleTolerance || '—' });
+    if (canView('preSkipRule')) items.push({ key: 'preSkipRule', title: '前跳规则', text: displayDecimal(rec.preSkipRule) });
+    if (canView('nextSkipRule')) items.push({ key: 'nextSkipRule', title: '后跳规则', text: displayDecimal(rec.nextSkipRule) });
+    if (canView('status')) {
+      const desc =
+        rec.status === PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.value
+          ? PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.desc
+          : rec.status === PRODUCT_SIZE_PART_STATUS_ENUM.DISABLED.value
+            ? PRODUCT_SIZE_PART_STATUS_ENUM.DISABLED.desc
+            : '—';
+      items.push({ key: 'status', title: '启用状态', text: desc });
+    }
+    if (canView('sortOrder')) items.push({ key: 'sortOrder', title: '排序号', text: rec.sortOrder != null ? String(rec.sortOrder) : '—' });
+    if (canView('locationRemark')) items.push({ key: 'locationRemark', title: '位置备注', text: rec.locationRemark || '—' });
+    return items;
+  });
+
+  const auditFields = computed(() => {
+    const rec = record.value;
+    if (!rec) return [];
+    const items: Array<{ key: string; title: string; text: string }> = [];
+    if (canView('createBy')) {
+      const idSuffix = userStore.administratorFlag && rec.createBy && rec.createBy !== '0' ? `（ID ${rec.createBy}）` : '';
+      items.push({ key: 'createBy', title: '创建人', text: `${rec.createByName || '—'}${idSuffix}` });
+    }
+    if (canView('createTime')) items.push({ key: 'createTime', title: '创建时间', text: rec.createTime || '—' });
+    if (canView('updateBy')) {
+      const idSuffix = userStore.administratorFlag && rec.updateBy && rec.updateBy !== '0' ? `（ID ${rec.updateBy}）` : '';
+      items.push({ key: 'updateBy', title: '更新人', text: `${rec.updateByName || '—'}${idSuffix}` });
+    }
+    if (canView('updateTime')) items.push({ key: 'updateTime', title: '更新时间', text: rec.updateTime || '—' });
+    return items;
+  });
+
+  function revokeMeasureBlob() {
+    imageSeq += 1;
+    if (measureBlobUrl.value) URL.revokeObjectURL(measureBlobUrl.value);
+    measureBlobUrl.value = '';
+  }
+
+  async function loadMeasureBlob(fileId?: string | null) {
+    revokeMeasureBlob();
+    if (!canView('measureImageFileId') || !fileId) return;
+    const seq = ++imageSeq;
+    const session = captureSession();
+    try {
+      const blob = await productSizePartApi.fetchFileContent(fileId);
+      if (!mounted || seq !== imageSeq || !isCurrentSession(session)) return;
+      measureBlobUrl.value = URL.createObjectURL(blob);
+    } catch {
+      // 忽略预览预加载失败
+    }
+  }
+
+  async function readSizePartFile(file: UploadPreviewFile): Promise<Blob> {
+    if (!file.id) throw new Error('缺少受保护文件标识');
+    return productSizePartApi.fetchFileContent(file.id);
+  }
+
+  async function handlePreviewMeasure() {
+    const fileId = record.value?.measureImageFileId;
+    if (!fileId) return;
+    await previewModalRef.value?.showPreview({
+      id: fileId,
+      fileName: record.value?.measureImageFile?.fileName || '测量图.png',
+      fileType: record.value?.measureImageFile?.fileType || 'png',
+    });
+  }
+
+  function showDetail(row: ProductSizePartVO, initialTab: 'basic' | 'logs' = 'basic') {
+    logSeq += 1;
+    record.value = row;
+    activeTab.value = initialTab === 'logs' && canQueryLogs.value ? TAB_LOGS : TAB_BASIC;
+    open.value = true;
+    void loadMeasureBlob(row.measureImageFileId);
+  }
+
+  async function handleQueryLogs(
+    param: Record<string, unknown>
+  ): Promise<ResponseModel<PageResultModel<Record<string, unknown>>> | undefined> {
+    const targetId = record.value?.id;
+    if (!targetId || !canQueryLogs.value) return undefined;
+    const seq = ++logSeq;
+    const session = captureSession();
+    const res: ResponseModel<PageResultModel<ProductSizePartLogVO>> = await productSizePartApi.queryLogs(targetId, {
+      pageNum: Number(param.pageNum || 1),
+      pageSize: Number(param.pageSize || PAGE_SIZE),
+      keywords: typeof param.keywords === 'string' && param.keywords ? param.keywords : undefined,
+    });
+    if (!mounted || seq !== logSeq || record.value?.id !== targetId || !isCurrentSession(session)) return undefined;
+    return res as unknown as ResponseModel<PageResultModel<Record<string, unknown>>>;
+  }
+
+  async function requestClose(): Promise<boolean> {
+    close();
+    return true;
+  }
+
+  function close() {
+    logSeq += 1;
+    revokeMeasureBlob();
+    open.value = false;
+    activeTab.value = TAB_BASIC;
+    record.value = null;
+  }
+
+  onBeforeUnmount(() => {
+    mounted = false;
+    revokeMeasureBlob();
+  });
+
+  defineExpose({ open, activeTab, record, showDetail, handleQueryLogs, requestClose, close });
+</script>
+
+<style scoped lang="less">
+  .size-part-detail-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--record-section-gap, 16px);
+  }
+  .size-part-log-body {
+    min-width: 0;
+  }
+  .measure-image-card {
+    background: var(--di-surface, #fff);
+    border: 1px solid var(--di-line, #f0f0f0);
+    border-radius: 8px;
+    padding: 12px 16px;
+  }
+  .measure-image-card__title {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: var(--di-text);
+  }
+  .measure-image-card__box {
+    display: flex;
+    justify-content: center;
+    padding: 8px;
+    background: var(--di-canvas, #fafafa);
+    border-radius: 6px;
+  }
+  .measure-image-card__img {
+    max-width: 100%;
+    max-height: 220px;
+    object-fit: contain;
+    cursor: pointer;
+  }
+  .measure-image-card__loading {
+    font-size: 12px;
+    color: var(--di-secondary);
+  }
+  .size-part-detail-footer {
+    width: 100%;
+    display: flex;
+    justify-content: flex-start;
+  }
+</style>

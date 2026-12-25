@@ -35,6 +35,8 @@ export const TABLE_ID_CONST = {
     MATERIAL_CONVERSION: 30103, // 单位换算
     MATERIAL_ITEM: 30104, // 面料档案
     MATERIAL_ACCESSORY: 30105, // 辅料档案
+    MATERIAL_OVERAGE_CONTROL_SUPPLIER: 30106, // 物料超数控制供应商列表
+    MATERIAL_OVERAGE_CONTROL: 30107, // 物料超数控制规则列表
     PRODUCT_CATEGORY: 30001, // 款号分类
     PRODUCT_STYLE: 30002, // 款式风格
     BASIC_CURRENCY: 30018, // 币种档案
@@ -79,5 +81,10 @@ export const TABLE_ID_CONST = {
     PROCESS_PART: 30303, // 部位档案
     PROCESS_PART_OPERATION: 30304, // 部位关联工序
     PROCESS_OUTSOURCE: 30305, // 外发工序
+    PRODUCT_SUIT_PART: 30401, // 套装部位档案
+    PRODUCT_CRAFT: 30402, // 工艺说明
+    PRODUCT_SIZE_PART: 30403, // 尺寸部位档案
+    PRODUCT_ITEM_ROUTE_ITEMS: 30404, // 款工艺路线款号列表
+    PRODUCT_ITEM_ROUTE: 30405, // 款工艺路线明细
   },
 };
