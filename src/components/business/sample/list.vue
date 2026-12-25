@@ -134,6 +134,15 @@
                 @click="changeLines()"
                 ><PlusOutlined />添加明细</a-button
               >
+              <QuoteMaterials
+                v-if="kind === 'quote' && parent && view('styleId') && ['lines', 'materialId', 'quantity', 'price'].every(write)"
+                :id="parent"
+                :disabled="busy"
+                :spec="write('spec')"
+                :note="write('lineRemark')"
+                :lines="lines"
+                @append="appendMaterials"
+              />
               <RowSettings group="lines" :disabled="busy || dirty" />
             </div>
             <RecordTable
@@ -243,6 +252,7 @@
   } from '/@/api/business/sample/sample-api';
   import SampleField from './field.vue';
 
+  import QuoteMaterials from './quote-materials.vue';
   import type { Item } from '/@/api/business/product/item/item-model';
   const props = defineProps<{ kind: Kind; item?: Item }>();
   const kind = props.kind;
@@ -407,6 +417,13 @@
     if (index === undefined) lines.value.push({});
     else lines.value.splice(index, 1);
     extra.design.queue(index === undefined ? '详情·添加明细' : '详情·移除明细');
+  }
+  function appendMaterials(items: Line[]) {
+    if (busy.value || kind !== 'quote' || !write('lines') || !open.value) return;
+    const existing = lines.value.filter((row) => Object.values(row).some((v) => v != null && v !== ''));
+    if (existing.length + items.length > 500) return message.warning('用料明细最多 500 行');
+    draft.value.lines = [...existing, ...items];
+    extra.design.queue('详情·带入款号用料');
   }
   function rowKey(r: Line) {
     if (!localKeys.has(r)) localKeys.set(r, ++serial);
