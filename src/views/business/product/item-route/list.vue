@@ -35,7 +35,8 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          </a-row>
+          <a-form-item class="query-form-item"><QuickFilter module="productItemRoute" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+        </a-row>
         </a-form>
 
         <div class="table-btn-block">
@@ -112,6 +113,10 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -213,6 +218,7 @@
     itemFailed.value = false;
     try {
       const res = await itemRouteApi.queryItemPage({
+        ...dynamicParams(),
         ...query,
         noPriceOnly: query.noPriceOnly ? true : undefined,
       });
@@ -243,6 +249,7 @@
   }
 
   async function handleReset() {
+    extensionFilter.value = undefined;
     if (!(await ensureRightClean())) return;
     query.code = undefined;
     query.name = undefined;

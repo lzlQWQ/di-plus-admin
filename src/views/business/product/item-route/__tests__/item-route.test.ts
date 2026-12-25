@@ -100,6 +100,7 @@ vi.mock('../../../../../store/modules/system/user', () => ({
   }),
 }));
 
+vi.mock('/@/lib/axios', async () => (await import('/@/test-utils/empty-page-fields')).emptyPageFields());
 vi.mock('ant-design-vue', () => ({
   message: messageMock,
   Modal: { confirm: vi.fn() },

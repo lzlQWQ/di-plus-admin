@@ -217,6 +217,7 @@
             </a-col>
           </a-row>
         </div>
+        <InlineFields :disabled="formReadonly || saving || !!blocked" />
       </a-form>
 
       <ArchiveSummary v-if="open && original && auditFields.length" :fields="auditFields" />
@@ -230,7 +231,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || uploadingSlot !== ''"
+            :disabled="!!blocked || uploadingSlot !== '' || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -244,7 +245,8 @@
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { Modal, message } from 'ant-design-vue';
@@ -326,6 +328,7 @@
   const saving = ref(false);
   const uploadingSlot = ref<'' | 'front' | 'back'>('');
   const blocked = ref('');
+  const extra = useInlineFields('productSizePartCategory');
   const original = ref<ProductSizePartCategoryVO | null>(null);
   const draft = ref<SizePartCategoryDraft>({});
 
@@ -361,7 +364,7 @@
     return true;
   }
 
-  const canSubmit = computed(() => EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: SizePartCategoryEditableField): boolean {
@@ -596,7 +599,8 @@
     return normalizeFieldValue(field, draft.value[field]) !== normalizeFieldValue(field, original.value[field]);
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value) return false;
     if (!original.value) {
       return Boolean(
@@ -677,6 +681,7 @@
       backImageFileId: null,
     };
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -702,6 +707,7 @@
     const session = captureSession();
     void loadSketchBlob('front', draft.value.frontImageFileId, session);
     void loadSketchBlob('back', draft.value.backImageFileId, session);
+    await extra.load(node.id, node.version);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -711,9 +717,11 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!original.value) {
-        await productSizePartCategoryApi.create(hasNewFields('productSizePartCategory') ? await withNewFields('productSizePartCategory', buildCreatePayload()) : buildCreatePayload());
+        await productSizePartCategoryApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('尺寸部位分类已创建');
         emit('reloadTree');
@@ -721,13 +729,14 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
       const confirmed = await confirmSizeGroupChangeIfNeeded();
       if (!confirmed || !mounted || !isCurrentSession(session)) return false;
-      await productSizePartCategoryApi.update(payload);
+      if (hasChange) await productSizePartCategoryApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('尺寸部位分类已保存');
       emit('reloadTree');

@@ -68,6 +68,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
+          <MatrixSettings :disabled="locked || isDirty" />
           <a-button v-if="canCreate" type="primary" :disabled="locked" @click="handleAddRow">
             <template #icon><PlusOutlined /></template>
             新增
@@ -131,7 +132,7 @@
 
       <RecordTable
         v-else
-        :columns="matrixColumns"
+        :columns="editableColumns"
         :data-source="draftRows"
         :loading="loading"
         :pagination="false"
@@ -144,7 +145,16 @@
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'rowIndex'">
+          <MatrixFieldCell
+            v-if="column.matrixFields"
+            :items="column.matrixFields"
+            :grouped="column.grouped"
+            :values="matrixFields.values(record)"
+            :creating="!record.id"
+            :disabled="locked || !matrixFields.editable(record)"
+            @change="(item, values) => matrixFields.change(record, item, values)"
+          />
+          <template v-else-if="column.key === 'rowIndex'">
             <span :class="{ 'marked-delete-text': record.markedDelete }">{{ getRowNumber(record) }}</span>
             <a-tag v-if="record.markedDelete" color="error" style="margin-inline-start: 4px">待删</a-tag>
           </template>
@@ -311,7 +321,9 @@
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, addRowFields } from '/@/components/business/design/creation';
+  import MatrixSettings from '/@/components/business/design/matrix-settings.vue';
+  import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
+  import { useMatrixFields } from '/@/components/business/design/matrix-fields';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import Decimal from 'decimal.js';
   import { Modal, message } from 'ant-design-vue';
@@ -358,6 +370,7 @@
     code?: string;
     name?: string;
     status?: number;
+    extensionFilter?: string;
     exporting?: boolean;
   }>();
 
@@ -570,11 +583,18 @@
     return { sizeId: (idx >= 0 ? key.slice(idx + 1) : '') as Id };
   }
 
+  const matrixFields = useMatrixFields<MatrixDraftRow>('productSizePart', (row) =>
+    !row.markedDelete && (row.id ? canUpdate.value : canCreate.value)
+  );
   const matrixColumns = computed(() => {
     if (!userStore.permissionsReady) return [];
     const cols: Array<Record<string, unknown>> = [{ title: '#', key: 'rowIndex', width: 64, fixed: 'left', headerQuery: false }];
     if (canView('code')) cols.push({ title: '编码', key: 'code', width: 140, headerQuery: 'resize' });
     if (canView('name')) cols.push({ title: '名称', key: 'name', width: 150, headerQuery: 'resize' });
+    const design = matrixFields.design;
+    for (const field of design.columns.value) {
+      if (!design.schema.value?.appearance.hidden.includes(field.dataIndex)) cols.push({ ...field, key: field.dataIndex });
+    }
     if (canView('unit')) cols.push({ title: '单位', key: 'unit', width: 96, headerQuery: 'resize' });
     if (canView('measureMethod')) cols.push({ title: '测量方法', key: 'measureMethod', width: 150, headerQuery: 'resize' });
     if (canView('positiveError')) cols.push({ title: '正误差', key: 'positiveError', width: 100, headerQuery: 'resize' });
@@ -612,6 +632,7 @@
     return cols;
   });
 
+  const editableColumns = computed(() => matrixFields.columns(matrixColumns.value));
   function isRowFieldDisabled(row: MatrixDraftRow, field: SizePartRowEditableField): boolean {
     if (saving.value || loading.value || row.markedDelete) return true;
     if (row.id) {
@@ -729,7 +750,7 @@
       savedActionTargets.value.every((row) => row.status === PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.value)
   );
 
-  const isFiltered = computed(() => Boolean(props.code?.trim() || props.name?.trim() || props.status !== undefined));
+  const isFiltered = computed(() => Boolean(props.code?.trim() || props.name?.trim() || props.status !== undefined || props.extensionFilter));
   const sortBlockedTip = computed(() => {
     if (isFiltered.value) return '筛选态下不支持行上移/下移';
     if (isDirty.value) return '请先保存未提交的修改后再调序';
@@ -872,6 +893,12 @@
         return;
       }
 
+      const missing = matrixFields.missing(row);
+      if (missing) {
+        errors.push(`第 ${rowNo} 行请填写${missing}`);
+        return;
+      }
+      const extensions = matrixFields.patch(row);
       if (!row.id) {
         if (!canCreate.value) return;
         const nameVal = normalizeText(row.name);
@@ -891,6 +918,7 @@
           const svList = buildRowSizeValuesPayload(row).filter((item) => item.sizeValue !== null || item.skipValue !== null);
           if (svList.length) rowDto.sizeValues = svList;
         }
+        if (extensions) rowDto.extensions = extensions;
         payload.rows.push(rowDto);
         hasChange = true;
         return;
@@ -923,7 +951,8 @@
         rowDto.sizeValues = buildRowSizeValuesPayload(row);
         rowChanged = true;
       }
-      if (rowChanged) {
+      if (extensions) rowDto.extensions = extensions;
+      if (rowChanged || extensions) {
         payload.rows.push(rowDto);
         hasChange = true;
       }
@@ -938,6 +967,7 @@
     for (const row of draftRows.value) {
       if (row.markedDelete && row.id) return true;
       if (!row.id && !row.markedDelete) return true;
+      if (matrixFields.patch(row)) return true;
       if (!row.id) continue;
       const origin = originRowsById.value.get(row.id);
       if (!origin) continue;
@@ -1061,7 +1091,11 @@
         status: props.status,
       });
       if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
-      hydrateMatrix(res.data, session);
+      const rows = res.data.rows ?? [];
+      const source = await matrixFields.read(rows, props.extensionFilter);
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      matrixFields.reset(source);
+      hydrateMatrix({ ...res.data, rows: rows.filter((row) => source.has(row.id)) }, session);
     } catch (error) {
       if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -1257,7 +1291,6 @@
         message.info('当前没有未保存的修改');
         return true;
       }
-      if (hasNewFields('productSizePart')) await addRowFields('productSizePart',payload.rows);
       await productSizePartApi.saveBatch(payload);
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('尺寸部位已整分类原子保存');
@@ -1396,7 +1429,7 @@
   }
 
   watch(
-    () => [props.categoryId, props.code, props.name, props.status],
+    () => [props.categoryId, props.code, props.name, props.status, props.extensionFilter],
     () => {
       void loadMatrix();
     },

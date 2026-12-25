@@ -94,6 +94,7 @@
             </a-form-item>
           </a-col>
         </a-row>
+        <InlineFields :disabled="formReadonly || saving || !!blocked" />
       </a-form>
 
       <ArchiveSummary v-if="open && original && auditFields.length" :fields="auditFields" />
@@ -103,7 +104,7 @@
       <div class="category-form-footer">
         <a-space>
           <a-button :disabled="saving" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="canSubmit" type="primary" :loading="saving" :disabled="!!blocked" @click="handleSave">
+          <a-button v-if="canSubmit" type="primary" :loading="saving" :disabled="!!blocked || !extra.ready.value" @click="handleSave">
             保存
           </a-button>
         </a-space>
@@ -113,7 +114,8 @@
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -163,6 +165,7 @@
   const open = ref(false);
   const saving = ref(false);
   const blocked = ref('');
+  const extra = useInlineFields('productCraftCategory');
   const original = ref<ProductCraftCategoryVO | null>(null);
   const draft = ref<CraftCategoryDraft>({});
 
@@ -186,7 +189,7 @@
     return true;
   }
 
-  const canSubmit = computed(() => EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: CraftCategoryEditableField): boolean {
@@ -294,7 +297,8 @@
     return normalizeFieldValue(field, draft.value[field]) !== normalizeFieldValue(field, original.value[field]);
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value) return false;
     if (!original.value) {
       return Boolean(draft.value.code?.trim() || draft.value.name?.trim() || draft.value.remark?.trim() || draft.value.sortOrder != null);
@@ -341,6 +345,7 @@
       parentId: canView('parentId') && canEdit('parentId') ? parentId : undefined,
     };
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -356,6 +361,7 @@
       remark: node.remark ?? null,
     };
     open.value = true;
+    await extra.load(node.id, node.version);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -365,9 +371,11 @@
     saving.value = true;
     const session = captureSession();
     try {
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!original.value) {
-        await productCraftCategoryApi.create(hasNewFields('productCraftCategory') ? await withNewFields('productCraftCategory', buildCreatePayload()) : buildCreatePayload());
+        await productCraftCategoryApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工艺说明分类已创建');
         emit('reloadTree');
@@ -375,11 +383,12 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await productCraftCategoryApi.update(payload);
+      if (hasChange) await productCraftCategoryApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('工艺说明分类已保存');
       emit('reloadTree');

@@ -165,6 +165,7 @@
               </a-col>
             </a-row>
           </div>
+          <InlineFields v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
         </a-form>
 
         <ArchiveSummary v-if="open && !loadFailed && original && auditFields.length" :fields="auditFields" />
@@ -188,7 +189,7 @@
             v-if="canSubmit"
             type="primary"
             :loading="saving"
-            :disabled="!!blocked || loadFailed || loadingDetail || uploadingCount > 0"
+            :disabled="!!blocked || loadFailed || loadingDetail || uploadingCount > 0 || !extra.ready.value"
             @click="handleSave"
           >
             保存
@@ -202,7 +203,8 @@
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import type { FormInstance, Rule } from 'ant-design-vue/es/form';
   import { message } from 'ant-design-vue';
@@ -283,6 +285,7 @@
   const saving = ref(false);
   const uploadingCount = ref(0);
   const blocked = ref('');
+  const extra = useInlineFields('productCraft');
   const original = ref<ProductCraftVO | null>(null);
   const draft = ref<CraftFormDraft>({});
   const activeTab = ref(TAB_BASIC);
@@ -328,7 +331,7 @@
     return true;
   }
 
-  const canSubmit = computed(() => EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: CraftEditableField): boolean {
@@ -637,7 +640,8 @@
     return { payload: payload as unknown as ProductCraftUpdateDTO, hasChange };
   }
 
-  const isPanelDirty = computed(() => {
+  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
     if (!original.value) {
       return Boolean(
@@ -681,6 +685,7 @@
       attachmentFileIds: [],
     };
     open.value = true;
+    await extra.load(undefined, undefined);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -700,6 +705,8 @@
       const res = await productCraftApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       hydrateFromDetail(res.data, session);
+      await extra.load(id, original.value?.version);
+      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();
     } catch (error) {
@@ -720,9 +727,11 @@
         activeTab.value = TAB_BASIC;
         await nextTick();
       }
-      await formRef.value?.validate();
+      if (!extra.validate()) return false;
+      const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
+      if (!onlyExtra) await formRef.value?.validate();
       if (!original.value) {
-        await productCraftApi.create(hasNewFields('productCraft') ? await withNewFields('productCraft', buildCreatePayload()) : buildCreatePayload());
+        await productCraftApi.create(extra.attach(buildCreatePayload()));
         if (!mounted || !isCurrentSession(session)) return false;
         message.success('工艺说明已创建');
         emit('reloadList');
@@ -730,11 +739,12 @@
         return true;
       }
       const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange) {
+      if (!hasChange && !extra.dirty.value) {
         message.info('当前没有未保存的修改');
         return true;
       }
-      await productCraftApi.update(payload);
+      if (hasChange) await productCraftApi.update(extra.attach(payload));
+      else await extra.saveOnly();
       if (!mounted || !isCurrentSession(session)) return false;
       message.success('工艺说明已保存');
       emit('reloadList');

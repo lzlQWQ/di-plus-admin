@@ -45,6 +45,7 @@
         style="margin-bottom: 12px"
       />
 
+      <InlineFields v-if="detail && !loading && !loadFailed" :disabled="busy || !canSave || isAudited" />
       <!-- 工具栏 -->
       <div class="table-btn-block">
         <div class="table-operate-block">
@@ -69,7 +70,7 @@
             v-if="canSave"
             type="primary"
             :loading="saving"
-            :disabled="busy || isAudited || !detail || !hasUnsavedChanges()"
+            :disabled="busy || isAudited || !detail || loadFailed || !extra.ready.value || !hasUnsavedChanges()"
             @click="handleSave"
           >
             <template #icon><SaveOutlined /></template>
@@ -497,7 +498,8 @@
 </template>
 
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import {
@@ -575,6 +577,7 @@
   // -------------------- 权限计算 --------------------
   const canQuery = computed(() => userStore.hasPermission('product:route:query'));
   const canSave = computed(() => userStore.hasPermission('product:route:save'));
+  const extra = useInlineFields('productItemRoute');
   const canDelete = computed(() => userStore.hasPermission('product:route:delete'));
   const canCopy = computed(() => userStore.hasPermission('product:route:copy'));
   const canAudit = computed(() => userStore.hasPermission('product:route:audit'));
@@ -1065,6 +1068,8 @@
       const res = await itemRouteApi.queryDetail(props.itemId);
       if (seq !== loadSeq || !isCurrentSession(session)) return;
       const data = res.data;
+      await extra.load(data.header?.version ? data.itemId : undefined, data.header?.version);
+      if (seq !== loadSeq || !isCurrentSession(session)) return;
       detail.value = data;
       originalRows.value = (data?.routes || []).map((r) => structuredClone(r));
       draftRows.value = (data?.routes || []).map(toRouteDraftRow);
@@ -1104,10 +1109,11 @@
 
   function hasUnsavedChanges(): boolean {
     if (!detail.value || isAudited.value) return false;
-    return computeDiff().hasChanges;
+    return extra.dirty.value || computeDiff().hasChanges;
   }
 
   function resetToBaseline() {
+    extra.reset();
     draftRows.value = originalRows.value.map(toRouteDraftRow);
     deletedItems.value = [];
     selectedRowKeys.value = [];
@@ -1122,13 +1128,14 @@
   }
 
   async function saveInternal(): Promise<boolean> {
-    if (!detail.value || busy.value || isAudited.value || !canSave.value) return false;
+    if (!detail.value || loadFailed.value || busy.value || isAudited.value || !canSave.value) return false;
     const { payload, hasChanges } = computeDiff();
-    if (!hasChanges) {
+    if (!extra.validate()) return false;
+    if (!hasChanges && !extra.dirty.value) {
       message.info('没有需要保存的变更');
       return true;
     }
-    const errorMsg = validateDraft();
+    const errorMsg = hasChanges || !detail.value.header?.version ? validateDraft() : null;
     if (errorMsg) {
       message.warning(errorMsg);
       return false;
@@ -1136,7 +1143,8 @@
     const session = captureSession();
     saving.value = true;
     try {
-      await itemRouteApi.save(!detail.value?.header?.version && hasNewFields('productItemRoute') ? await withNewFields('productItemRoute', payload) : payload);
+      if (hasChanges || !detail.value.header?.version) await itemRouteApi.save(extra.attach(payload));
+      else await extra.saveOnly();
       if (!isCurrentSession(session)) return false;
       message.success('款工艺路线已保存');
       await reload();
@@ -1253,6 +1261,7 @@
     if (busy.value) return false;
     if (!hasUnsavedChanges()) return true;
     const { changedFields } = computeDiff();
+    if (extra.dirty.value) changedFields.push('动态字段');
     const labels = changedFields.length ? changedFields.map((label) => `款工艺路线 · ${label}`) : ['款工艺路线'];
     const decision = await confirmChanges(labels, canSave.value && !isAudited.value, '保存工艺路线');
     if (decision === 'stay') return false;

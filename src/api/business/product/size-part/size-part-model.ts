@@ -161,6 +161,7 @@ export interface ProductSizePartOptionQueryDTO {
 
 /** 尺寸部位整分类原子保存明细行 DTO（仅提交有写权且发生变化的键） */
 export interface ProductSizePartBatchRowDTO {
+  extensions?: Record<string, string[]>;
   id?: Id;
   version?: number;
   code?: string | null;
