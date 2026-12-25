@@ -24,7 +24,8 @@
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="materialPlan" :value="extensionFilter" @apply="value => { extensionFilter = value; search(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <a-alert v-if="failed" type="error" message="物料计划加载失败，请重新查询" show-icon />
     <div v-else class="workspace">
@@ -86,6 +87,7 @@
             <small v-if="canDate && orders.current?.deliveryDate">交货 {{ orders.current.deliveryDate }}</small>
           </div>
         </div>
+        <SourceFields v-if="orders.current" module="materialPlan" :id="orders.current.id" />
         <PlanDemand
           v-if="orders.current && canLines"
           :key="orders.current.id"
@@ -105,6 +107,11 @@
   <a-result v-else status="403" title="请检查物料计划与生产订单查询权，以及单号和生产状态查看权" />
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import SourceFields from '/@/components/business/design/source-fields.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -236,6 +243,7 @@
     try {
       const { data } = await queryPlan({
         ...query,
+        ...dynamicParams(),
         headersOnly: true,
         keyword: canOrderNo.value ? query.keyword : undefined,
         po: canPO.value ? query.po : undefined,
@@ -277,6 +285,7 @@
     page(1, query.pageSize);
   }
   function reset() {
+    extensionFilter.value = undefined;
     Object.assign(query, { keyword: undefined, po: undefined, accessoryFlag: undefined, headerFilters: undefined, headerSort: undefined });
     search();
   }

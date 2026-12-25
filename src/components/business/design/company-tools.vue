@@ -119,7 +119,6 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { getRequest } from '/@/lib/axios';
-  import { registerFields } from './creation';
   import { modules, type Module } from './modules';
   import { provideDesign, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
@@ -148,9 +147,6 @@
   const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const design = provideDesign(resource, true);
   const { fields, schema } = design;
-  const unregister =
-    original || projection ? () => {} : registerFields(resource, () => fields.value.filter((f) => f.create && design.shown(f.field.code)));
-  onBeforeUnmount(unregister);
   const child = ref<Module>();
   const children = computed(() =>
     props.embedded || ['basicLocation', 'productSize'].includes(resource)

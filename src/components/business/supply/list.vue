@@ -8,6 +8,7 @@
         @press-enter="search"
       />
       <a-select v-if="!stock && view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
+      <QuickFilter :key="stock?1:0" :module="stock?'supplyInventory':resource as Module" :value="extensionFilter" @apply="value => { extensionFilter = value; search(); }" />
       <a-button type="primary" :loading="loading" @click="search">查询</a-button>
       <a-button @click="reset">重置</a-button>
     </header>
@@ -28,6 +29,7 @@
           :type="stock ? 'primary' : 'default'"
           @click="
             stock = !stock;
+            extensionFilter = undefined;
             reset();
           "
           >{{ stock ? '返回入库单' : '库存台账' }}</a-button
@@ -66,7 +68,7 @@
       :open="open"
       :initial-dock-width="920"
       :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (current?.number || (current ? '详情' : '新建'))"
-      :draft="draft"
+      :draft="draft" :dirty="dirty"
       :change-labels="names"
       :busy="busy"
       :tracking-ready="open"
@@ -106,6 +108,8 @@
             <a-input v-else v-model:value="draft[key]" :maxlength="200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
           </a-form-item>
         </a-form>
+        <InlineFields v-if="!stock" :disabled="busy || !editable" />
+        <SourceFields v-else-if="current" module="supplyInventory" :id="current.id" />
         <a-descriptions v-if="!stock && summary.length && !dirty" size="small" bordered :column="2">
           <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
         </a-descriptions>
@@ -135,7 +139,13 @@
   </section>
 </template>
 <script setup lang="ts">
-  import { hasNewFields, withNewFields } from '/@/components/business/design/creation';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import SourceFields from '/@/components/business/design/source-fields.vue';
+  import { useInlineFields } from '/@/components/business/design/inline';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -211,7 +221,9 @@
     panel = ref<InstanceType<typeof RecordPanel>>();
   const draft = ref<Record<string, string>>({}),
     initial = ref<Record<string, string>>({});
-  const dirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
+  const extra = useInlineFields(resource as Module);
+  const businessDirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
+  const dirty = computed(() => businessDirty.value || (!stock.value && extra.dirty.value));
   const editable = computed(
     () => !stock.value && transferable.value && (!current.value ? can('add') : current.value.status === 'DRAFT' && can('update'))
   );
@@ -326,6 +338,7 @@
   const select = (_: unknown, records: SupplyRow[]) => (selected.value = records[0]);
   const rowEvents = (r: SupplyRow) => ({ onClick: () => (selected.value = r), onDblclick: () => start(r) });
   function reset() {
+    extensionFilter.value = undefined;
     status.value = stock.value ? 'POSTED' : undefined;
     keyword.value = '';
     search();
@@ -349,6 +362,7 @@
         pageNum: page.value,
         pageSize: size.value,
         keyword: keyword.value.trim() || undefined,
+        ...dynamicParams(),
         status: stock.value ? 'POSTED' : status.value,
       });
       if (id === reading && isCurrentSession(session)) {
@@ -382,6 +396,8 @@
         return;
       }
       if (id !== generation || !isCurrentSession(session)) return;
+      if (!stock.value) await extra.load(r?.id,r?.version);
+      if (id !== generation || !isCurrentSession(session)) return;
       current.value = r;
       const form: Record<string, string> = {};
       for (const key of meta.write) {
@@ -408,9 +424,11 @@
   }
   async function save() {
     if (!editable.value || busy.value || !isCurrentSession(openingSession)) return;
+    if(!extra.validate()) return;
+    const onlyExtra = current.value && !businessDirty.value && extra.dirty.value;
     const values: Record<string, string | null> = {};
     for (const key of meta.write) {
-      if (!write(key)) continue;
+      if (onlyExtra || !write(key)) continue;
       const value = draft.value[key]?.trim() || null;
       if (meta.required.includes(key) && !value) {
         message.warning('请填写' + names[key]);
@@ -426,7 +444,8 @@
     busy.value = true;
     try {
       const command = { id: current.value?.id, version: current.value?.version, values };
-      await api.save(!current.value?.id && hasNewFields(resource) ? await withNewFields(resource, command) : command);
+      if(onlyExtra) await extra.saveOnly();
+      else await api.save(extra.attach(command));
       if (token !== generation || !isCurrentSession(openingSession)) return;
       message.success('已保存草稿');
       close();
