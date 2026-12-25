@@ -7,9 +7,9 @@
         size="small"
         type="dashed"
         :disabled="!ready || dirty"
-        @click="editor?.openEditor(visible.length ? undefined : 'record')"
+        @click="editor?.openEditor(visible.length || !design.rights.value.fields ? undefined : 'record')"
       >
-        {{ visible.length ? '字段设置' : '＋ 新增字段' }}
+        {{ visible.length || !design.rights.value.fields ? '字段设置' : '＋ 新增字段' }}
       </a-button>
       <a-pagination
         v-if="visible.length > perPage"
@@ -48,7 +48,6 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
-  import { useUserStore } from '/@/store/modules/system/user';
   import { useInlineRecord } from './inline';
   import { modules } from './modules';
   import type { Visible } from './page-design';
@@ -72,8 +71,7 @@
     if (idx >= 0) page.value = Math.floor(idx / perPage) + 1;
   });
   const projection = modules[resource].source !== resource;
-  const user = useUserStore();
-  const admin = computed(() => user.administratorFlag && !projection);
+  const admin = computed(() => !projection && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout));
   const editor = ref<InstanceType<typeof DesignTools>>();
   const editable = (f: Visible) => !props.disabled && writable.value && (creating.value ? f.create : f.edit);
 </script>

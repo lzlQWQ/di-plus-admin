@@ -1,9 +1,20 @@
-import { modules, type Module } from './modules';
+import { modules, designRights, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { useUserStore } from '/@/store/modules/system/user';
 import { message } from 'ant-design-vue';
+
+const detailTitles: Record<string,string> = {
+  routes:'款工艺路线',poRows:'PO 配码',productionBom:'订单 BOM',measurements:'尺寸',ratioPlans:'配比方案',milestones:'周期节点',
+  installments:'分期付款',expenses:'其他费用',colors:'款色',sizes:'款码',factories:'指定加工厂',materials:'面辅料',
+  brands:'品牌',parts:'套装组成',crafts:'工艺',operations:'工序',customers:'客户',specs:'规格',units:'辅助单位',
+  seasons:'年份季节',elements:'成分',attributes:'扩展属性',risks:'风险评估',
+};
+export function rowLabel(resource:string, group:string) {
+  return group==='lines' ? (resource==='productionOrder'?'分码明细':resource.endsWith('Purchase')?'采购明细':'申购明细')
+    : detailTitles[group] ?? group;
+}
 
 export const types = { SINGLE: '字典单选', MULTI: '字典多选', TEXT: '文本', NUMBER: '数值', DATE: '日期' };
 export type Field = {
@@ -30,8 +41,9 @@ export type Appearance = {
   clientOnlyFields?: string[];
 };
 export type Designer = {
+  usedFields?: string[];
   requiredCandidates?: { value: string; label: string }[];
-  page: { appearance: Appearance; revision: number; fields: Field[]; actions: { trigger: string; label: string; target: string }[] };
+  page: { removed?: string[]; appearance: Appearance; revision: number; fields: Field[]; actions: { trigger: string; label: string; target: string }[] };
   dictionaries: Option[];
   targets: string[];
   events: { eventNo: string; created: string; actionCode: string; targetKey: string; result: string }[];
@@ -71,6 +83,8 @@ export function provideDesign(resource: Resource, workspace = false) {
   const path = '/admin/system/pageDesign/' + resource;
   const fields = ref<Visible[]>([]);
   const schema = ref<Schema>();
+  // 从会话合并后的操作点计算。分类与主档可共用查询权限，设计权按资源隔离。
+  const rights = computed(() => designRights(resource, user));
   const designing = ref(false);
   const anchor = ref('');
   const creating = ref(false);
@@ -78,7 +92,10 @@ export function provideDesign(resource: Resource, workspace = false) {
   const initial = ref<Values>({});
   const filters = ref<Values>({});
   const busy = ref(false);
-  const searchable = computed(() => fields.value.filter((f) => f.field.searchable));
+  const rowFields = computed(() => (schema.value?.fields ?? []).filter(f => f.field.anchor?.startsWith('rows.')));
+  const searchable = computed(() => [...fields.value, ...rowFields.value.map(f => ({
+    ...f, field: { ...f.field, name: rowLabel(resource, f.field.anchor.slice(5)) + ' · ' + f.field.name },
+  }))].filter(f => f.field.searchable));
   const activeCount = computed(() => searchable.value.filter((f) => filters.value[f.field.code]?.length).length);
   const patch = computed(() => changedValues(fields.value, values.value, initial.value, creating.value));
   const writable = computed(() => fields.value.some((f) => (creating.value ? f.create : f.edit)));
@@ -99,7 +116,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     const result = (await getRequest(base + '/extensions')) as unknown as { data: Schema };
     if (seq !== version || !isCurrentSession(session)) return;
     schema.value = result.data;
-    fields.value = result.data.fields;
+    fields.value = result.data.fields.filter((f: Visible) => !f.field.anchor?.startsWith('rows.'));
     filters.value = Object.fromEntries(Object.entries(filters.value).filter(([key]) => searchable.value.some((f) => f.field.code === key)));
   }
   watch(
@@ -157,6 +174,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   }
   async function publish(page: Designer['page']) {
     const session = captureSession();
+    if (!rights.value.publish) throw new Error('没有发布页面权限');
     await putRequest(path, page);
     if (!isCurrentSession(session)) return;
     await refresh();
@@ -166,11 +184,13 @@ export function provideDesign(resource: Resource, workspace = false) {
     message.success('页面已发布，适用于全公司');
   }
   function configure() {
+    if (!rights.value.edit) throw new Error('没有编辑页面权限');
     return getRequest(path) as unknown as Promise<{ data: Designer }>;
   }
   const design = {
     resource,
     fields,
+    rowFields,
     searchable,
     activeCount,
     columns,
@@ -182,6 +202,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     patch,
     writable,
     filters,
+    rights,
     designing,
     anchor,
     schema,

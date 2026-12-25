@@ -140,3 +140,19 @@ export const modules = {
   },
 } as const;
 export type Module = keyof typeof modules;
+
+export function designRights(resource: Module, user: { permissionsReady: boolean; hasPermission: (code: string) => boolean }) {
+  const meta = modules[resource];
+  const can = (operation: string) => user.hasPermission(`design:${resource}:${operation}`);
+  const edit = user.permissionsReady && meta.source === resource && user.hasPermission(meta.permission + ':query') && can('edit');
+  return {
+    edit,
+    fields: edit && can('fields'),
+    layout: edit && can('layout'),
+    required: edit && can('required'),
+    buttons: edit && can('buttons'),
+    rows: edit && can('rows'),
+    remove: edit && can('remove'),
+    publish: edit && can('publish'),
+  };
+}

@@ -536,7 +536,7 @@
           @click="save"
           >保存</a-button
         >
-        <template v-if="user.administratorFlag">
+        <template v-if="design.rights.value.fields || design.rights.value.required || design.rights.value.layout">
           <a-button type="dashed" :disabled="busy || !design.schema.value" @click="fieldEditor?.openEditor()">字段管理</a-button>
           <DesignTools ref="fieldEditor" embedded :disabled="busy" :anchors="[{ value: 'record', label: '单头 · 动态字段' }]" />
         </template>

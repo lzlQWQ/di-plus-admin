@@ -9,7 +9,7 @@
       />
     </a-form-item>
   </a-col>
-  <a-col v-if="designing" :span="24">
+  <a-col v-if="designing && rights.fields" :span="24">
     <a-button block type="dashed" class="insert-field" @click="anchor = after"
       ><template #icon><PlusOutlined /></template>在此插入字段</a-button
     >
@@ -21,7 +21,7 @@
   import FieldInput from './field-input.vue';
   import { useDesign } from './page-design';
   const props = defineProps<{ after: string; disabled: boolean; full?: boolean }>();
-  const { fields, values, creating, designing, shown, anchor } = useDesign();
+  const { fields, values, creating, designing, rights, shown, anchor } = useDesign();
   const items = computed(() => fields.value.filter((f) => f.field.anchor === props.after && shown(f.field.code)));
 </script>
 <style scoped>
