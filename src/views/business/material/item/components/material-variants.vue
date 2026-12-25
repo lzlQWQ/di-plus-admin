@@ -26,9 +26,9 @@
   </ArchiveColumns>
   <a-card class="seasons" v-show="tab === '年份季节'" v-if="view('seasons')" data-section="年份季节" title="年份季节" size="small">
     <template #extra
-      ><a-button data-design-button="添加年份季节" size="small" v-if="writable('seasons')" :disabled="busy || seasons.length >= 100" @click="seasons = [...seasons, {}]"
+      ><a-space wrap :size="8"><RowSettings group="seasons" /><a-button data-design-button="添加年份季节" size="small" v-if="writable('seasons')" :disabled="busy || seasons.length >= 100" @click="seasons = [...seasons, {}]"
         >添加年份季节</a-button
-      ></template
+      ></a-space></template
     >
     <div v-if="!seasons.length" class="empty">未指定年份季节</div>
     <div v-for="(s, index) in seasons" :key="index" class="row season">
@@ -53,6 +53,7 @@
         @update:value="patch('seasons', index, 'seasonId', $event)"
       />
       <a-button data-design-button="年份季节·移除" v-if="writable('seasons')" size="small" :disabled="busy" danger @click="move('seasons', index)">移除</a-button>
+      <RowFields group="seasons" :row="s" :editable="!busy && writable('seasons')" />
     </div>
   </a-card>
   <a-card
@@ -67,9 +68,9 @@
     <template #title
       >规格明细 <span class="count">{{ specs.length }}</span></template
     >
-    <template #extra>
+    <template #extra><a-space wrap :size="8"><RowSettings group="specs" />
       <a-button data-design-button="添加规格" v-if="writable('specs')" size="small" :disabled="busy || specs.length >= 100" @click="addSpec">添加规格</a-button>
-    </template>
+    </a-space></template>
     <div v-if="!specs.length" class="empty blank">暂无规格</div>
     <section v-for="(s, index) in specs" :key="index" :data-spec-index="index" class="spec-row" :aria-label="'规格 ' + (index + 1)">
       <div class="spec-bar">
@@ -239,18 +240,19 @@
         </label>
       </div>
       <div v-else-if="summary(s)" class="summary">{{ summary(s) }}</div>
+      <RowFields group="specs" :row="s" :editable="!busy && writable('specs')" />
     </section>
   </a-card>
 
   <a-card v-if="view('units')" v-show="tab === '辅助单位'" title="辅助单位" data-section="工艺单位" class="unit-card" size="small">
     <template #extra
-      ><a-button data-design-button="添加辅助单位"
+      ><a-space wrap :size="8"><RowSettings group="units" /><a-button data-design-button="添加辅助单位"
         v-if="view('units') && writable('units')"
         size="small"
         :disabled="busy || units.length >= 100"
         @click="units = [...units, { purchaseQty: '1', unitQty: '1' }]"
         >添加辅助单位</a-button
-      ></template
+      ></a-space></template
     >
 
     <template v-if="view('units')">
@@ -338,6 +340,7 @@
             />
           </label>
         </div>
+      <RowFields group="units" :row="u" :editable="!busy && writable('units')" />
       </div>
     </template>
   </a-card>
@@ -360,6 +363,9 @@
   </a-card>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+
   import { RightOutlined } from '@ant-design/icons-vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';

@@ -37,9 +37,9 @@
   </a-card>
   <a-card v-if="view('composition')" size="small" v-show="tab === '成分明细'" data-section="成分明细" title="成分明细">
     <template #extra
-      ><a-button data-design-button="添加成分" v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
+      ><a-space wrap :size="8"><RowSettings group="elements" /><a-button data-design-button="添加成分" v-if="writable('composition')" size="small" :disabled="busy || (elements?.length ?? 0) >= 100" @click="add('elements')"
         >添加成分</a-button
-      ></template
+      ></a-space></template
     >
     <div v-if="!elements?.length" class="empty">暂无成分明细</div>
     <div v-for="(row, index) in elements" :key="index" class="detail-line">
@@ -94,6 +94,7 @@
         <a-button data-design-button="成分明细·下移" size="small" :disabled="busy || index + 1 === elements?.length" @click="move('elements', index, 1)">下移</a-button>
         <a-button data-design-button="成分明细·移除" size="small" danger :disabled="busy" @click="move('elements', index, 0)">移除</a-button>
       </a-space>
+      <RowFields group="elements" :row="row" :editable="!busy && writable('composition')" />
     </div>
     <a-space wrap
       ><a-tag v-for="[level, sum] in totals" :key="level" :color="sum === 10000 ? 'green' : 'orange'"
@@ -103,9 +104,9 @@
   >
   <a-card v-if="view('attributes')" size="small" v-show="tab === '扩展属性'" data-section="扩展属性" title="扩展属性">
     <template #extra
-      ><a-button data-design-button="添加属性" v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
+      ><a-space wrap :size="8"><RowSettings group="attributes" /><a-button data-design-button="添加属性" v-if="writable('attributes')" size="small" :disabled="busy || (attributes?.length ?? 0) >= 100" @click="add('attributes')"
         >添加属性</a-button
-      ></template
+      ></a-space></template
     >
     <div v-if="!attributes?.length" class="empty">暂无扩展属性</div>
     <div v-for="(row, index) in attributes" :key="index" class="detail-line">
@@ -133,13 +134,14 @@
         <a-button data-design-button="扩展属性·下移" size="small" :disabled="busy || index + 1 === attributes?.length" @click="move('attributes', index, 1)">下移</a-button>
         <a-button data-design-button="扩展属性·移除" size="small" danger :disabled="busy" @click="move('attributes', index, 0)">移除</a-button>
       </a-space>
+      <RowFields group="attributes" :row="row" :editable="!busy && writable('attributes')" />
     </div>
   </a-card>
   <a-card v-if="view('risks')" size="small" v-show="tab === '风险评估'" data-section="风险评估" title="风险评估">
     <template #extra
-      ><a-button data-design-button="添加风险" v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
+      ><a-space wrap :size="8"><RowSettings group="risks" /><a-button data-design-button="添加风险" v-if="writable('risks')" size="small" :disabled="busy || (risks?.length ?? 0) >= 100" @click="add('risks')"
         >添加风险</a-button
-      ></template
+      ></a-space></template
     >
     <div v-if="!risks?.length" class="empty">暂无风险评估</div>
     <div v-for="(row, index) in risks" :key="index" class="detail-line">
@@ -183,10 +185,14 @@
         <a-button data-design-button="风险评估·下移" size="small" :disabled="busy || index + 1 === risks?.length" @click="move('risks', index, 1)">下移</a-button>
         <a-button data-design-button="风险评估·移除" size="small" danger :disabled="busy" @click="move('risks', index, 0)">移除</a-button>
       </a-space>
+      <RowFields group="risks" :row="row" :editable="!busy && writable('risks')" />
     </div>
   </a-card>
 </template>
 <script setup lang="ts">
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { decimalInput } from '/@/lib/decimal';
   import { computed, ref, watch, onBeforeUnmount } from 'vue';

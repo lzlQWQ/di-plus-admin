@@ -1,3 +1,4 @@
+import { useRowColumns } from '/@/components/business/design/row-columns';
 import { useInlineFields } from '/@/components/business/design/inline';
 import type { provideDesign } from '/@/components/business/design/page-design';
 import { deliveryArchives } from '/@/components/business/delivery/fields';
@@ -551,6 +552,9 @@ export function writableMaterialRows(input: Values, existing: boolean, editable:
 }
 
 export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void, design?: ReturnType<typeof provideDesign>) {
+  const rowColumns=useRowColumns();
+  const rowGroups=['specs','units','seasons','elements','attributes','risks'];
+
   const { user, can, view, edit, api, title } = useCatalogAccess(resource);
   const extra = design ? undefined : useInlineFields(resource);
   const formRef = ref<FormInstance>();
@@ -701,7 +705,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         if (request !== epoch || !isCurrentSession(session)) return;
         original.value = data;
         design?.reset(data,false);
-        draft.value = { ...data };
+        draft.value = resource==='materialItem' || resource==='materialAccessory' ? JSON.parse(JSON.stringify(data)) : { ...data };
         initial.value = data;
         if (detail || !fields.some(canChange)) {
           const id = relation && view(relation.key) && original.value[relation.key];
@@ -721,6 +725,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           if ((field.key !== 'code' || resource === 'basicCurrency') && canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
         }
         if (resource === 'materialItem' || resource === 'materialAccessory') {
+          draft.value = JSON.parse(JSON.stringify(draft.value));
+          rowColumns.resetCopy(draft.value,rowGroups);
           if (canChange({ key: 'imageIds', title: '物料图片' })) draft.value.imageFiles = seed.imageFiles;
           if (canChange({ key: 'attachmentIds', title: '附件' })) draft.value.attachmentFiles = seed.attachmentFiles;
         }
@@ -765,6 +771,14 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           if (key === 'locationColorCode' && !view('colors')) return false;
           return user.canViewField(resource, key) && user.canEditField(resource, key);
         });
+        for (const key of rowGroups) {
+          const rows=Reflect.get(body,key);
+          if (Array.isArray(rows)) {
+            const clean=[...rows];
+            rowColumns.prepare(key,draft.value,original.value,clean);
+            Reflect.set(body,key,clean);
+          }
+        }
       }
       let savedId = id;
       if (id && version !== undefined) {

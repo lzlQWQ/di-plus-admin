@@ -526,6 +526,8 @@
   import { useCatalogEditor } from '/@/components/business/product/catalog';
   import { inject } from 'vue';
   import FieldSlot from '/@/components/business/design/field-slot.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  const rowColumns=useRowColumns();
   const design=useDesign();
   const showSection = (key: string) => view(key as Parameters<typeof view>[0]) || design.fields.value.some(f=>f.field.anchor===key);
   const anchors=['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors', 'purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate', 'supplierName', 'supplierCode', 'costPrice', 'purchasePrice', 'netPrice', 'minOrder', 'leadDays', 'safetyStock', 'imageIds', 'attachmentIds', 'remark'].map(key=>({value:key,label:(fields.find(f=>f.key===key)?.title ?? key)+' 后'}));
@@ -590,6 +592,11 @@
   const detailEditor = ref<InstanceType<typeof MaterialDetails>>();
   const companyRequired = (key: Parameters<typeof writable>[0]) => writable(key) && isRequired(design.schema.value?.appearance, key);
   async function save() {
+    const invalidRow=rowColumns.missing(draft.value,original.value,key=>writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));
+    if(invalidRow) {
+      revealField(invalidRow.group);
+      return message.warning(invalidRow.message);
+    }
     if (!onlyExtensions.value) {
       if ((await variants.value?.validate()) === false) return;
       if (detailEditor.value?.validate() === false) return;
@@ -642,6 +649,8 @@
   }
 
   defineExpose({ showModal, open, dirty, saving: busy, requestClose });
+  import { provideRowSheet } from '/@/components/business/design/row-columns';
+  provideRowSheet(()=>draft.value, key=>!busy.value && writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));
 </script>
 <style scoped lang="less">
   .supplier-choice {
