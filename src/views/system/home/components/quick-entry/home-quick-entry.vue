@@ -39,7 +39,8 @@
   onMounted(() => {
     initQuickEntry();
   });
-let quickEntry = ref([]);
+type QuickEntry = (typeof InitQuickEntryList)[number];
+  const quickEntry = ref<QuickEntry[]>([]);
 function initQuickEntry() {
     let quickEntryJson = localRead(localKey.HOME_QUICK_ENTRY);
     if (!quickEntryJson) {
@@ -56,7 +57,7 @@ let quickEntryList = JSON.parse(quickEntryJson);
 
   // 页面跳转
 
-  function turnToPage(path) {
+  function turnToPage(path: string) {
     if (editFlag.value) {
       return;
     }
@@ -69,7 +70,7 @@ let maxCount = ref(6);
 
   // 快捷入口删除
 
-  function deleteQuickEntry(index) {
+  function deleteQuickEntry(index: number) {
     quickEntry.value.splice(index, 1);
     localSave(localKey.HOME_QUICK_ENTRY, JSON.stringify(quickEntry.value));
   }
@@ -80,7 +81,7 @@ let maxCount = ref(6);
 function addHomeQuickEntry() {
     homeQuickEntryModal.value.showModal();
   }
-function addQuickEntry(row) {
+function addQuickEntry(row: QuickEntry) {
     quickEntry.value.push(row);
     localSave(localKey.HOME_QUICK_ENTRY, JSON.stringify(quickEntry.value));
   }

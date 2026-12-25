@@ -2,7 +2,7 @@ import { getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios
 import { toId, type IdInput } from '/@/types/id';
 export const messageApi = {
   // 通知消息-分页查询
-  queryPage: (param) => {
+  queryPage: (param: object) => {
     return getRequest('/admin/support/message/page', param);
   }, // 通知消息-查询未读消息数
   queryUnreadCount: () => {
@@ -12,11 +12,11 @@ export const messageApi = {
     return putRequest('/admin/support/message/status', { id: toId(id) });
   }, //通知消息-分页查询   @author lzl
 
-  queryAdminPage: (param) => {
+  queryAdminPage: (param: object) => {
     return getRequest('/admin/message/page', param);
   }, //通知消息-新建  @author lzl
 
-  send: (param) => {
+  send: (param: object) => {
     return postRequest('/admin/message', param);
   }, //通知消息-删除 @author lzl
 

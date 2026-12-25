@@ -3,7 +3,7 @@
   <DefaultHomeCard v-if="$privilege('support:changeLog:query')" extra="更多" icon="FlagOutlined" title="更新日志" @extraClick="onMore">
     <a-empty v-if="$lodash.isEmpty(data)" />
     <ul v-else>
-      <template v-for="(item, index) in data" :key="index">
+      <template v-for="item in data" :key="item.id">
         <li class="un-read">
           <a class="content" @click="goDetail(item)">
             <a-badge status="geekblue" /> {{ $enumPlugin.getDescByValue('CHANGE_LOG_TYPE_ENUM', item.type) }}：{{ item.updateVersion }} 版本
@@ -26,7 +26,8 @@
   import ChangeLogForm from '/@/views/support/change-log/view/form.vue';
   const router = useRouter();
 const queryForm = { pageNum: 1, pageSize: PAGE_SIZE, searchCount: false };
-  let data = ref([]);
+  type ChangeLog = { id: string; type: number; updateVersion: string; publicDate: string; content: string; link: string };
+  const data = ref<ChangeLog[]>([]);
 const loading = ref(false); // 查询列表
   async function queryChangeLog() {
     if (!useUserStore().hasPermission('support:changeLog:query')) return;
@@ -45,7 +46,7 @@ onMounted(queryChangeLog); // 查看更多
     router.push({ path: '/support/change-log/list' });
   } // 进入详情
   const modalRef = ref();
-function goDetail(data) {
+function goDetail(data: ChangeLog) {
     modalRef.value.show(data);
   }
 </script>

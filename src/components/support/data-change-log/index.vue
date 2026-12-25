@@ -177,13 +177,13 @@
   ); // --------------- diff 特效 ---------------
   // diff
   let prettyHtml = ref('');
-  const structuredDiff = ref([]);
+  const structuredDiff = ref<NonNullable<NonNullable<DataChangeLogRow['changeDetail']>['fields']>>([]);
   const structuredDiffColumns = [
     { title: '字段名称', dataIndex: 'label', width: 180 },
     { title: '变更前', dataIndex: 'before' },
     { title: '变更后', dataIndex: 'after' },
   ];
-  function showDetail(record) {
+  function showDetail(record: Pick<DataChangeLogRow, 'changeDetail' | 'beforeData' | 'afterData'>) {
     visibleDiff.value = true;
     structuredDiff.value = record.changeDetail?.fields || [];
     if (structuredDiff.value.length) {
@@ -192,7 +192,7 @@
     }
     const beforeData = (record.beforeData || '').replaceAll('<br/>', '\r\n');
     const afterData = (record.afterData || '').replaceAll('<br/>', '\r\n');
-    const args = ['', beforeData, afterData, '变更前', '变更后'];
+    const args = ['', beforeData, afterData, '变更前', '变更后'] as const;
     let diffPatch = Diff.createPatch(...args);
     let html = Diff2Html.html(diffPatch, { drawFileList: false, matching: 'words', diffMaxChanges: 1000, outputFormat: 'side-by-side' });
     prettyHtml.value = html;
@@ -201,12 +201,12 @@
       if (diffDiv.length > 0) {
         let left = diffDiv[0],
           right = diffDiv[1];
-        left.addEventListener('scroll', function (e) {
+        left.addEventListener('scroll', function () {
           if (left.scrollLeft !== right.scrollLeft) {
             right.scrollLeft = left.scrollLeft;
           }
         });
-        right.addEventListener('scroll', function (e) {
+        right.addEventListener('scroll', function () {
           if (left.scrollLeft !== right.scrollLeft) {
             left.scrollLeft = right.scrollLeft;
           }

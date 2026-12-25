@@ -90,7 +90,7 @@
         v-model:pageSize="queryForm.pageSize"
         :total="total"
         @change="queryData"
-        :show-total="(total) => `共${total}条`"
+        :show-total="(total: number) => `共${total}条`"
       />
     </div>
     <ChangeLogForm ref="formRef" :navigation="list.navigation" @reloadList="queryData" />
@@ -126,8 +126,8 @@
     type: undefined, //更新类型:[1:特大版本功能更新;2:功能更新;3:bug修复]
     keyword: undefined, //关键字
     publicDate: [], //发布日期
-    publicDateBegin: undefined, //发布日期 开始
-    publicDateEnd: undefined, //发布日期 结束
+    publicDateBegin: undefined as string | undefined, //发布日期 开始
+    publicDateEnd: undefined as string | undefined, //发布日期 结束
     createTime: undefined, //创建时间
     link: undefined, //跳转链接
     pageNum: 1,
@@ -135,7 +135,7 @@
   }; // 查询表单form
   const queryForm = reactive({ ...queryFormState }); // 表格加载loading
   const tableLoading = ref(false); // 表格数据
-  const tableData = ref<Record<string, any>[]>([]); // 总数
+  const tableData = ref<{ id: string; updateVersion: string }[]>([]); // 总数
   const total = ref(0); // 重置查询条件
   function resetQuery() {
     let pageSize = queryForm.pageSize;
@@ -164,7 +164,7 @@
       if (seq === requestSeq) tableLoading.value = false;
     }
   }
-  function onChangePublicDate(dates, dateStrings) {
+  function onChangePublicDate(_dates: import("dayjs").Dayjs[] | string[] | null, dateStrings: string[]) {
     queryForm.publicDateBegin = dateStrings[0];
     queryForm.publicDateEnd = dateStrings[1];
   }
@@ -174,7 +174,7 @@
     return formRef.value.show(data);
   } // ---------------------------- 单个删除 ----------------------------
   //确认删除
-  function onDelete(data) {
+  function onDelete(data: { id: string, updateVersion: string }) {
     Modal.confirm({
       title: '提示',
       content: '确定删除更新日志“' + data.updateVersion + '”？',
@@ -187,7 +187,7 @@
       onCancel() {},
     });
   } //请求删除
-  async function requestDelete(data) {
+  async function requestDelete(data: { id: string }) {
     if (!useUserStore().hasPermission('support:changeLog:delete')) return;
     Loading.show();
     try {

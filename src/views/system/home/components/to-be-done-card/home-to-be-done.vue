@@ -37,7 +37,8 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, ref, onMounted } from 'vue';
   import { Modal } from 'ant-design-vue';
-  let toBeDoneList = ref([]);
+  type Task = { title: string; starFlag: boolean; doneFlag: boolean };
+  const toBeDoneList = ref<Task[]>([]);
 onMounted(() => {
     initTaskList();
   });
@@ -53,11 +54,11 @@ let toDoList = computed(() => {
 let doneList = computed(() => {
     return toBeDoneList.value.filter((e) => e.doneFlag);
   });
-function handleCheckbox(e) {
+function handleCheckbox() {
     localSave(localKey.TO_BE_DONE, JSON.stringify(toBeDoneList.value));
     useUserStore().toBeDoneCount = toDoList.value.length;
   }
-function itemStar(data) {
+function itemStar(data: Task) {
     data.starFlag = !data.starFlag; // 将取消 star 的删除掉
     const index = toBeDoneList.value.findIndex((item) => item.title === data.title);
     toBeDoneList.value.splice(index, 1);
@@ -75,12 +76,12 @@ let toBeDoneModalRef = ref();
 function showAddToBeDone() {
     toBeDoneModalRef.value.showModal();
   } // 添加待办工作
-  function addToBeDone(data) {
+  function addToBeDone(data: Task) {
     toBeDoneList.value.push(data);
     localSave(localKey.TO_BE_DONE, JSON.stringify(toBeDoneList.value));
     useUserStore().toBeDoneCount = toDoList.value.length;
   }
-function toDelete(data) {
+function toDelete(data: Task) {
     if (!data.doneFlag) {
       Modal.confirm({
         title: '提示',
@@ -97,7 +98,7 @@ function toDelete(data) {
       deleteToBeDone(data);
     }
   } // 删除待办工作
-  function deleteToBeDone(data) {
+  function deleteToBeDone(data: Task) {
     const index = toBeDoneList.value.findIndex((item) => item.title === data.title);
     toBeDoneList.value.splice(index, 1);
     localSave(localKey.TO_BE_DONE, JSON.stringify(toBeDoneList.value));

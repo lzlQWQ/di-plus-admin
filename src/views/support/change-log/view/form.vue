@@ -20,7 +20,7 @@
   const visibleFlag = ref(false);
   const content = ref('');
   const link = ref('');
-  function show(changeLog) {
+  function show(changeLog: { content: string, link: string }) {
     content.value = changeLog.content;
     link.value = changeLog.link;
     visibleFlag.value = true;

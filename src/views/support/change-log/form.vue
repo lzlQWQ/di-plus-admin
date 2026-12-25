@@ -66,7 +66,7 @@
   const emits = defineEmits(['reloadList']); // ------------------------ 显示与隐藏 ------------------------
   // 是否显示
   const visibleFlag = ref(false);
-  async function show(rowData) {
+  async function show(rowData: Record<string, unknown> | undefined = undefined) {
     if (visibleFlag.value && !(await requestClose())) return;
     if (!user.hasPermission(rowData?.id ? 'support:changeLog:query' : 'support:changeLog:add')) return;
     Object.assign(form, formDefault);
