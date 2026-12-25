@@ -12,7 +12,8 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ssrContextKey } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { all, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import InlineFields from '/@/components/business/design/inline-fields.vue';
 import { advanceSession, unbindTabSession } from '/@/lib/session-response';
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
@@ -209,6 +210,18 @@ vi.mock('../../../../store/modules/system/dict', () => ({
   }),
 }));
 
+const extraMock = vi.hoisted(() => ({ enabled: false, save: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({
+  putRequest: extraMock.save,
+  getRequest: async (path: string) => ({
+    data: path.endsWith('/extensions')
+      ? { revision: 42, fields: extraMock.enabled ? [{ field: { name: '别名', code: 'ext_1', kind: 'TEXT', required: true }, edit: true }] : [], appearance: { formHidden: [], hidden: [] } }
+      : { rows: [{ id: '801', version: 1, editable: true, extensions: { ext_1: ['旧值'] } }, { id: '802', version: 2, editable: true }] },
+  }),
+}));
+vi.mock('/@/components/business/design/field-input.vue', () => ({
+  default: container('field-input'),
+}));
 vi.mock('../../../../lib/error-reporter', () => ({
   errorReporter: { captureError: vi.fn() },
 }));
@@ -399,6 +412,7 @@ ensureClientRender(ProductCraftList as unknown as Record<string, unknown>, '../c
 ensureClientRender(ProductCraftForm as unknown as Record<string, unknown>, '../craft/form.vue');
 ensureClientRender(ProductCraftCategoryTree as unknown as Record<string, unknown>, '../craft/components/category-tree.vue');
 ensureClientRender(ProductCraftCategoryForm as unknown as Record<string, unknown>, '../craft/components/category-form.vue');
+ensureClientRender(InlineFields as unknown as Record<string, unknown>, '../../../../components/business/design/inline-fields.vue');
 ensureClientRender(ProductSizePartList as unknown as Record<string, unknown>, '../size-part/list.vue');
 ensureClientRender(ProductSizePartForm as unknown as Record<string, unknown>, '../size-part/form.vue');
 ensureClientRender(ProductSizePartCategoryTree as unknown as Record<string, unknown>, '../size-part/components/category-tree.vue');
@@ -473,6 +487,7 @@ let blobUrlSeq = 0;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  extraMock.enabled = false;
   blobUrlSeq = 0;
   advanceSession();
   unbindTabSession();
@@ -879,6 +894,34 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     expect(okDetailSkip.ok).toBe(true);
     expect(rows[0].sizeMap['601'].sizeValue).toBe('69.0234');
     expect(rows[0].sizeMap['603'].sizeValue).toBe('69.8734');
+  });
+
+  it('汇总详情仅保存动态字段，按版本提交且变更记录入口始终只读', async () => {
+    extraMock.enabled = true;
+    const saved = vi.fn();
+    const { root, vm } = mountComponent(ProductSizePartForm, { onSaved: saved });
+    const show = vm.showDetail as (row: ProductSizePartVO, tab: 'basic' | 'logs') => void;
+    const row = { id: '801' as Id, version: 1, name: '肩宽' };
+    await settle();
+    show(row, 'basic');
+    await settle();
+    const input = findNodes(root, (item) => item.type === 'field-input')[0];
+    expect(input.props.value).toEqual(['旧值']);
+    expect(input.props.disabled).toBe(false);
+    input.props['onUpdate:value'](['新值']);
+    await settle();
+    await click(root, '保存动态字段');
+    expect(extraMock.save).toHaveBeenCalledWith('/admin/pageFields/productSizePart/values', {
+      id: '801', version: 1, revision: 42, values: { ext_1: ['新值'] },
+    });
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(vm.open).toBe(false);
+    show(row, 'logs');
+    await settle();
+    vm.activeTab = '基本信息';
+    await settle();
+    expect(content(root)).not.toContain('保存动态字段');
+    expect(findNodes(root, (item) => item.type === 'field-input')).toHaveLength(0);
   });
 
   it('矩阵整分类原子保存仅提交变化字段、保留 0/false、支持显式清空及标记删除/撤销删除', async () => {

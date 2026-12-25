@@ -139,8 +139,11 @@
             </a-form-item>
           </div>
         </a-card>
-        <ArchiveSummary v-if="original.id && audit.length" :fields="audit" />
       </a-form>
+      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
+      <template v-if="open && !loading">
+        <ArchiveSummary v-if="original.id && audit.length" :fields="audit" />
+      </template>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -159,6 +162,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
   import type { SelectOption } from '/@/types/select-option';

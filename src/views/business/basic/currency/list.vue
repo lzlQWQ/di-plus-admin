@@ -32,7 +32,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="basicCurrency" :value="query.extensionFilter" @apply="value => { query.extensionFilter = value; runSearch(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <section v-if="canGroup && query.standardId" class="currency-group">
       <div>
@@ -171,6 +172,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';

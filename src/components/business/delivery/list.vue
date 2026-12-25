@@ -44,7 +44,8 @@
             </a-button>
           </a-space>
         </a-form-item>
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter :module="props.resource" :value="query.extensionFilter" @apply="value => { query.extensionFilter = value; search(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -144,6 +145,7 @@
   <a-result v-else status="403" :title="resource === 'partnerSupplierAddress' ? '请检查档案查询权、供应商查询权及关联字段权限' : '请检查档案查询权限'" />
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';

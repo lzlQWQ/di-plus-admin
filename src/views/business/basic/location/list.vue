@@ -18,7 +18,8 @@
             <a-button @click="reset">重置</a-button>
           </a-space></a-form-item
         >
-      </a-row>
+      <a-form-item class="query-form-item"><QuickFilter module="basicLocation" :value="extensionFilter" @apply="value => { extensionFilter = value; search(); }" /></a-form-item>
+        </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <h3 class="warehouse-caption" v-if="warehouseId">{{ warehouseLabel }}<span v-if="enabled === false">（已停用）</span> · 直属库位</h3>
@@ -129,6 +130,10 @@
   </section>
 </template>
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -255,7 +260,7 @@
     list.clear();
     list.locate(undefined);
     try {
-      const { data } = await locationApi.queryPage({ ...filter, warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
+      const { data } = await locationApi.queryPage({ ...filter, ...dynamicParams(), warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
       if (!active() || sequence !== current) return;
       applied.value = { ...filter };
       total.value = data.total;
@@ -286,6 +291,7 @@
     void queryPage({ name: query.name, enabled: query.enabled, order: query.order ?? 'code' });
   }
   function reset() {
+    extensionFilter.value = undefined;
     Object.assign(query, { name: undefined, enabled: undefined, order: 'code' });
     search();
   }

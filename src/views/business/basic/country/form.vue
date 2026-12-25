@@ -139,8 +139,11 @@
             </a-form-item>
           </div>
         </a-card>
-        <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </a-form>
+      <InlineFields v-if="open && !loading && String(original.id)!=='1'" :disabled="saving || readOnly" />
+      <template v-if="open && !loading">
+        <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
+      </template>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -159,6 +162,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import { computed } from 'vue';

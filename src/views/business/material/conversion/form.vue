@@ -146,6 +146,7 @@
             /></strong>
           </a-space> </a-card
       ></a-form>
+      <InlineFields v-if="open && !loading" :disabled="saving || readOnly" />
       <ArchiveSummary v-if="open && !loading && original.id" :key="original.id" :fields="details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))" />
     </a-spin>
     <template #footer="{ close: closePanel }">
@@ -165,6 +166,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput, displayDecimal } from '/@/lib/decimal';

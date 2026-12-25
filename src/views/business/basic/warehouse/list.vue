@@ -23,7 +23,8 @@
                 <a-button @click="reset">重置</a-button>
               </a-space></a-form-item
             >
-          </a-row>
+          <a-form-item class="query-form-item"><QuickFilter module="basicWarehouse" :value="extensionFilter" @apply="value => { extensionFilter = value; queryTree(); }" /></a-form-item>
+        </a-row>
         </a-form>
         <a-card size="small" :bordered="false">
           <div class="table-btn-block">
@@ -134,6 +135,10 @@
 </template>
 
 <script setup lang="ts">
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import {ref as filterRef} from 'vue';
+  const extensionFilter = filterRef<string>();
+  import {filterTree} from '/@/components/business/design/tree-filter';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -252,7 +257,8 @@
     loading.value = true;
     failed.value = false;
     try {
-      const { data } = await warehouseApi.queryTree(input);
+      const response = await warehouseApi.queryTree(input);
+      const data=await filterTree('basicWarehouse',response.data,extensionFilter.value);
       if (!active() || sequence !== current) return;
       rows.value = data;
       applied.value = input;
@@ -273,6 +279,7 @@
     return queryTree(applied.value);
   }
   function reset() {
+    extensionFilter.value = undefined;
     filters.value = {};
     void queryTree();
   }
