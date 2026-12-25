@@ -75,6 +75,17 @@ export function changedValues(fields: Visible[], values: Values, initial: Values
   return changes;
 }
 
+// 查询条件按当前授权重新构造。只整理查询文本，保留编辑草稿和原始数值精度。
+export function filterValues(fields: Visible[], values: Values) {
+  const active: Values = {};
+  for (const { field } of fields) {
+    if (!field.active || !field.searchable) continue;
+    const selected = values[field.code]?.map(value => value.trim()).filter(Boolean);
+    if (selected?.length) active[field.code] = selected;
+  }
+  return active;
+}
+
 // 同一模块可能同时有列表、抽屉与嵌入编辑器。发布后同步最新授权布局。
 const published = ref<Partial<Record<Module,number>>>({});
 export function provideDesign(resource: Resource, workspace = false) {
@@ -96,7 +107,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   const searchable = computed(() => [...fields.value, ...rowFields.value.map(f => ({
     ...f, field: { ...f.field, name: rowLabel(resource, f.field.anchor.slice(5)) + ' · ' + f.field.name },
   }))].filter(f => f.field.searchable));
-  const activeCount = computed(() => searchable.value.filter((f) => filters.value[f.field.code]?.length).length);
+  const activeCount = computed(() => Object.keys(filterValues(searchable.value, filters.value)).length);
   const patch = computed(() => changedValues(fields.value, values.value, initial.value, creating.value));
   const writable = computed(() => fields.value.some((f) => (creating.value ? f.create : f.edit)));
   const columns = computed(() =>

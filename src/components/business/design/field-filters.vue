@@ -8,16 +8,14 @@
 
 <script setup lang="ts">
   import { watch } from 'vue';
-  import { useDesign } from './page-design';
+  import { filterValues, useDesign } from './page-design';
   import FieldInput from './field-input.vue';
   const { filters, searchable } = useDesign();
   const emit = defineEmits<{ change: [value?: string] }>();
   watch(
-    filters,
+    [filters, searchable],
     () => {
-      const active = Object.fromEntries(
-        Object.entries(filters.value).filter(([key, val]) => val.length && searchable.value.some((f) => f.field.code === key && f.field.searchable))
-      );
+      const active = filterValues(searchable.value, filters.value);
       emit('change', Object.keys(active).length ? JSON.stringify(active) : undefined);
     },
     { deep: true, flush: 'sync' }
