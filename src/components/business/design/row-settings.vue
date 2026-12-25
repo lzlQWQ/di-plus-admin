@@ -1,0 +1,103 @@
+<template>
+  <span v-if="(design && (design.rights.value.rows || design.rights.value.required && fields.length > 0)) || excel" class="detail-column-actions">
+  <template v-if="excel">
+    <a-dropdown :trigger="['click']">
+      <a-button :loading="busy" :disabled="disabled">明细 Excel</a-button>
+      <template #overlay>
+        <a-menu>
+          <a-menu-item v-if="canDownload" @click="download">导出已保存的动态列</a-menu-item>
+          <a-menu-item v-if="canUpload" @click="file?.click()">导入到当前草稿</a-menu-item>
+        </a-menu>
+      </template>
+    </a-dropdown>
+    <input hidden ref="file" type="file" accept=".xlsx" @change="upload" />
+  </template>
+  <template v-if="design && (design.rights.value.rows || design.rights.value.required && fields.length > 0)">
+    <a-button type="dashed" :disabled="disabled" @click="editor?.openEditor(fields.length ? undefined : anchor)">
+      <template #icon><TableOutlined /></template>{{ fields.length ? '列设置' : '新增列' }}
+    </a-button>
+    <DesignTools embedded :key="group" ref="editor" :disabled="!!disabled" :section="group"
+      :anchors="[{ value:anchor, label: rowLabel(design.resource, group) }]" />
+  </template>
+  </span>
+</template>
+<script setup lang="ts">
+  import { ref, computed, inject } from 'vue';
+  import { TableOutlined } from '@ant-design/icons-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { designKey, rowLabel } from './page-design';
+  import DesignTools from './design-tools.vue';
+  const props=defineProps<{group:string;disabled?:boolean;poGroups?: DetailRow[][]}>();
+  const design=inject(designKey,undefined);
+  const anchor=computed(()=> 'rows.' + props.group);
+  const fields=computed(()=>design?.schema.value?.fields.filter(f => f.field.anchor===anchor.value) ?? []);
+  const user=useUserStore();
+  const editor=ref<InstanceType<typeof DesignTools>>();
+  import { Modal, message } from 'ant-design-vue';
+  import { getDownload,postRequest } from '/@/lib/axios';
+  import { captureSession,isCurrentSession } from '/@/lib/session-response';
+  import { modules } from './modules';
+  import { sheetKey, type DetailRow } from './row-columns';
+  import type { Values } from './page-design';
+  const propsGroup=computed(()=>props.group==='poRows'?'lines':props.group);
+  const context=inject(sheetKey,undefined);
+  const id=computed(()=>context && Reflect.get(context.current(),'id'));
+  const meta=design && modules[design.resource];
+  const canDownload=computed(()=>meta && user.hasPermission(meta.permission+':export'));
+  const canUpload=computed(()=>meta && context?.writable(propsGroup.value) && user.hasPermission(meta.permission+':import') && fields.value.some(v=>v.edit));
+  const excel = computed(() => context && fields.value.length && id.value && (canDownload.value || canUpload.value));
+  const file=ref<HTMLInputElement>(), busy=ref(false);
+  const base=()=>meta!.path.replace('/business/','/admin/').replace(/\/list$/, '')+'/'+id.value+'/row-fields/';
+  function download() {
+    return getDownload(base()+'export',{section:props.group});
+  }
+  async function upload() {
+    const saved=context?.current(),session=captureSession(),section=props.group, group=propsGroup.value;
+    const selected=file.value?.files?.[0];
+    if (file.value) file.value.value='';
+    if(!selected || !saved || busy.value || !canUpload.value) return;
+    const form=new FormData();
+    form.append('file',selected);
+    busy.value=true;
+    try {
+      const {data}=await postRequest(base()+'import?section='+encodeURIComponent(section),form);
+      const valid=()=>isCurrentSession(session) && saved===context?.current() && section===props.group && canUpload.value;
+      if(!valid()) return;
+      const before=JSON.stringify(Reflect.get(saved,group));
+      const rows:DetailRow[]=Reflect.get(saved,group) ?? [];
+      const patches=Object.entries(data as Record<string, Values>).filter(([,v])=>Object.keys(v).length);
+      if (!patches.length) return message.info('没有可导入的值');
+      let entries=patches.map(([key,patch])=>({row:rows.find(r=>String(group==='factories'?r.factoryId:r.id)===key),patch}));
+      if(entries.some(x=>!x.row)) return message.warning('明细已变化，请重新打开后再导入');
+      if (section==='poRows' && props.poGroups) {
+        const next:typeof entries=[];
+        for (const lines of props.poGroups) {
+          const changes:Values={};
+          for (const {row,patch} of entries) {
+            if (!row || !lines.includes(row)) continue;
+            for (const [code,value] of Object.entries(patch)) {
+              if (JSON.stringify(value)===JSON.stringify(row.rowExtensions?.[code] ?? [])) continue;
+              if (changes[code] && JSON.stringify(changes[code])!==JSON.stringify(value))
+                return message.warning('同一 PO 配码行的多个尺码填写了不同值，请统一后重试');
+              changes[code]=value;
+            }
+          }
+          if (Object.keys(changes).length) lines.forEach(row=>next.push({row,patch:changes}));
+        }
+        if (!next.length) return message.info('没有变化');
+        entries=next;
+      }
+      Modal.confirm({title:'将 '+entries.length+' 条明细填入草稿？',content:'空白保留，#清空 会移除原值。请核对后保存单据。',okText:'填入草稿',
+        onOk:()=>{
+          if(!valid() || before!==JSON.stringify(Reflect.get(saved,group))) return message.warning('草稿已变化，请重新导入');
+          entries.forEach(({row,patch})=>{row!.rowExtensions={...row!.rowExtensions,...patch};});
+          message.success('已填入草稿，保存后生效');
+        },
+      });
+    } finally { busy.value=false; }
+  }
+</script>
+
+<style scoped>
+  .detail-column-actions { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; vertical-align:middle; }
+</style>
