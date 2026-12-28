@@ -336,6 +336,7 @@
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
   import CustomerForm from './form.vue';
@@ -656,8 +657,9 @@
 
   function handleColumnsChange(next: CustomerColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
+      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
+    });
   }
 
   /** 批量操作目标：优先勾选行，未勾选取当前行 */

@@ -4,6 +4,7 @@ import { routerKey } from 'vue-router';
 import { useAccess } from '/@/components/business/notice/access';
 import { access as trackAccess, trackPath } from '/@/api/business/track/track-model';
 import { costAccess } from '/@/api/business/cost/cost-model';
+import { finishedAccess, path as finishedPath } from '/@/api/business/quality/finished/finished-model';
 import type { Kind } from '/@/api/business/notice/notice-model';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
@@ -18,10 +19,17 @@ export const meta = {
   headers: ['productionId', 'date', 'dueDate', 'remark'],
   required: ['productionId', 'date', 'dueDate', 'lines', 'productionLineId', 'quantity'],
 } as const;
-export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', VOID: '已作废' };
-export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'success', VOID: 'default' };
-export const actions: Record<Action, string> = { approve: '审核', unapprove: '反审核', void: '作废', delete: '删除' };
-export const fromStatus: Record<Action, string> = { approve: 'DRAFT', unapprove: 'APPROVED', void: 'DRAFT', delete: 'DRAFT' };
+export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', CLOSED: '已结案', VOID: '已作废' };
+export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'success', CLOSED: 'blue', VOID: 'default' };
+export const actions: Record<Action, string> = { approve: '审核', unapprove: '反审核', close: '结案', reopen: '撤销结案', void: '作废', delete: '删除' };
+export const fromStatus: Record<Action, string> = {
+  approve: 'DRAFT',
+  unapprove: 'APPROVED',
+  close: 'APPROVED',
+  reopen: 'CLOSED',
+  void: 'DRAFT',
+  delete: 'DRAFT',
+};
 export const operations = Object.keys(actions) as Action[];
 export const titles: Record<string, string> = {
   packs: '包装',
@@ -227,21 +235,32 @@ export function useMpsAccess() {
     view('status') &&
     view('productionLineId');
   const missing = () => meta.required.filter((key) => !write(key, true));
+  const splitSuit = () =>
+    transfer() &&
+    can('suit') &&
+    !missing().length &&
+    ['itemId', 'itemCode', 'itemName', 'color', 'sizeName'].every(view) &&
+    order('deliveryDate') &&
+    order('brandId') &&
+    user.canViewField('productionOrderLine', 'colorCode') &&
+    ['parts', 'mappings', 'skus', 'setFlag'].every((k) => user.canViewField('productItem', k)) &&
+    user.canViewField('productSku', 'disabledFlag');
   const authorized = (op: Action) => can(op) && view('status') && hasSource() && (op !== 'approve' || (view('quantity') && view('productionLineId')));
   const allowed = (record: MpsOrder | undefined, op: Action) =>
     !!record?.id && record.version != null && record.status === fromStatus[op] && !!record.productionId && authorized(op);
   const canPickExecution = () => ['number', 'status', 'productionId', 'productionLineId', 'quantity'].every(view);
-  return { can, view, write, order, transfer, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
+  return { can, view, write, order, transfer, splitSuit, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
 }
 const Units = Decimal.clone({ precision: 48 });
 // 只带主键跳转。目标页面重新核验权限、来源范围与实时数据。
-type Destination = Kind | 'track' | 'cost';
+type Destination = Kind | 'track' | 'cost' | 'inspect' | 'inspections';
 export function useMpsLinks() {
   const router = inject(routerKey, null);
   const user = useUserStore();
   const track = trackAccess(user);
   const cost = costAccess(user);
-  const { view, snapshotView } = useMpsAccess();
+  const finished = finishedAccess(user);
+  const { view, snapshotView, canPickExecution } = useMpsAccess();
   const resources = { fabric: useAccess('fabric'), accessory: useAccess('accessory') };
   const options: { kind: Kind; label: string }[] = [
     { kind: 'fabric', label: '面料领料通知' },
@@ -258,16 +277,25 @@ export function useMpsLinks() {
         })
       );
     }
+    if (canPickExecution() && finished.sourceVisible()) {
+      if (finished.can('add') && finished.mayPreview() && !finished.missing('add').length) result.push({ kind: 'inspect', label: '新增成品检验' });
+      result.push({ kind: 'inspections', label: '成品检验记录' });
+    }
     if (track.view('orderNo')) result.push({ kind: 'track', label: '订单进度' });
     if (view('totalQuantity') && cost.view('number')) {
       result.push({ kind: 'cost', label: '制单成本' });
     }
     return result;
   });
-  const canFollow = (record?: MpsOrder) => !!record?.id && record.status === 'APPROVED' && !!record.productionId;
+  const canFollow = (record?: MpsOrder, kind?: Destination) =>
+    !!record?.id &&
+    !!record.productionId &&
+    (record.status === 'APPROVED' || (record.status === 'CLOSED' && (!kind || ['cost', 'track', 'inspections'].includes(kind))));
   function follow(kind: Destination, record?: MpsOrder) {
-    if (!record || !canFollow(record) || !links.value.some((option) => option.kind === kind)) return;
+    if (!record || !canFollow(record, kind) || !links.value.some((option) => option.kind === kind)) return;
     if (kind === 'track') void router?.push({ path: trackPath, query: { orderId: record.productionId } });
+    else if (kind === 'inspect' || kind === 'inspections')
+      void router?.push({ path: finishedPath, query: { mpsId: record.id, productionId: record.productionId, create: kind === 'inspect' ? '1' : undefined } });
     else if (kind === 'cost') void router?.push({ path: '/business/cost/list', query: { mpsId: record.id } });
     else void router?.push({ path: '/business/notice/' + kind + '/list', query: { mps: record.id, production: record.productionId } });
   }

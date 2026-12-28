@@ -38,6 +38,7 @@
   import { message } from 'ant-design-vue';
   import Decimal from 'decimal.js';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { mpsApi } from '/@/api/business/mps/order/order-api';
@@ -66,7 +67,7 @@
       title: titles[key],
       dataIndex: labelKey(key),
       width: ['itemCode', 'itemName', 'operationId'].includes(key) ? 176 : 114,
-      headerQuery: 'resize',
+      ...detailHeader(numeric.has(key), (row: object) => Reflect.get(row, labelKey(key))),
     })),
   ]);
   const available = computed(() => {

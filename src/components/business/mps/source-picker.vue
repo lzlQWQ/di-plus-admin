@@ -84,7 +84,7 @@
   import type { Id } from '/@/types/id';
   import { titles, useMpsAccess } from '/@/views/business/mps/order/access';
 
-  const props = defineProps<{ mode: 'order' | 'single' | 'multiple'; productionId?: Id; productionLineId?: Id; mpsId?: Id }>();
+  const props = defineProps<{ mode: 'order' | 'single' | 'multiple'; productionId?: Id; productionLineId?: Id; mpsId?: Id; fixedOrder?: boolean }>();
   const emit = defineEmits<{ cancel: []; pick: [order: Execution, lines: Line[]] }>();
   const user = useUserStore();
   const session = captureSession();
@@ -134,6 +134,7 @@
       const { data } = await mpsApi.executions({ productionId, productionLineId, keyword: keyword.value.trim() || undefined });
       if (token !== generation || !canPickExecution() || !isCurrentSession(session)) return;
       orders.value = data
+        .filter((order) => !props.fixedOrder || order.id === props.mpsId)
         .filter((order) => (!productionId || order.productionId === productionId) && order.lines?.length)
         .map((order) => (productionLineId ? { ...order, lines: order.lines.filter((line) => line.productionLineId === productionLineId) } : order))
         .filter((order) => order.lines.length);
@@ -156,6 +157,7 @@
       () => props.productionId,
       () => props.productionLineId,
       () => props.mpsId,
+      () => props.fixedOrder,
       () => props.mode,
       () => user.permissionVersion,
       () => user.fieldPermissionMap,

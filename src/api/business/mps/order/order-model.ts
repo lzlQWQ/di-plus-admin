@@ -2,7 +2,7 @@ import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
-export type Action = 'approve' | 'unapprove' | 'void' | 'delete';
+export type Action = 'approve' | 'unapprove' | 'close' | 'reopen' | 'void' | 'delete';
 export interface Line {
   id?: Id;
   productionLineId?: Id;
@@ -26,6 +26,21 @@ export interface Source {
   deliveryDate?: string;
   lines?: Line[];
 }
+export interface SuitOption {
+  partId: Id;
+  setItemCode: string;
+  itemCode: string;
+  itemName: string;
+  quantity: string;
+  occupied: boolean;
+}
+export interface SuitCommand {
+  productionId: Id;
+  productionVersion: number;
+  partIds: Id[];
+  billGenType: 1 | 2 | 3;
+  autoApprove: boolean;
+}
 export interface ExecutionQuery {
   productionId?: Id;
   productionLineId?: Id;
@@ -40,6 +55,7 @@ export interface Execution {
 }
 export interface Step {
   id?: Id;
+  rowExtensions?: Values;
   operationId?: Id;
   operationCode?: string;
   operationName?: string;
@@ -53,6 +69,7 @@ export interface Operation extends Step {
 export type Snapshot = 'materials' | 'measurements' | 'crafts' | 'routes' | 'packs';
 export interface MpsOrder extends Partial<Record<Snapshot, Record<string, string>[]>> {
   id: Id;
+  splitItemId?: Id;
   version: number;
   number?: string;
   status?: string;

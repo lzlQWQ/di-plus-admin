@@ -97,7 +97,7 @@
                 >
               </template>
               <a-button
-                v-if="write(tab)"
+                v-if="canRemove"
                 danger
                 :data-design-button="removeLabel"
                 data-design-trigger="saved"
@@ -105,13 +105,14 @@
                 @click="remove"
                 >{{ removeLabel }}</a-button
               >
-              <RowSettings v-if="tab === 'lines'" group="lines" :disabled="locked || dirty" />
+              <RowSettings v-if="view(tab)" :key="tab" :group="tab" :disabled="locked || dirty" />
             </div>
             <span class="hint"
-              >共 {{ dataRows.length }} 行<span v-if="checked.length">，已选 {{ checked.length }} 行</span></span
+              >共 {{ matched.length }} 行<span v-if="checked.length">，已选 {{ checked.length }} 行</span></span
             >
           </div>
-          <p class="hint" v-if="editable && tab === 'lines'">
+          <p class="hint" v-if="split && tab === 'lines'">按子款生成，生产行和本次下达数量已锁定。</p>
+          <p class="hint" v-else-if="editable && tab === 'lines'">
             {{ !draft.productionId ? '先选择生产订单，再勾选同款生产行。' : '保存草稿即占用下达数量。可分多次下达，作废或删除后释放。' }}
           </p>
           <p v-if="editable && tab === 'steps'" class="hint">
@@ -124,9 +125,13 @@
           :key="tab"
           :row-key="rowKey"
           :columns="columns"
-          :data-source="pageRows"
+          ref="detailTable"
+          :data-source="dataRows"
+          :local-page="localPage"
+          @local-rows="syncRows"
+          @query-change="queryChanged"
           :pagination="false"
-          :row-selection="write(tab) ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
+          :row-selection="canRemove ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
           :scroll="{ x: 'max-content', y: collapsed ? 'max(280px,calc(100dvh - 365px))' : 'max(250px,calc(100dvh - 490px))' }"
           size="small"
           bordered
@@ -134,7 +139,7 @@
         >
           <template #bodyCell="{ column, text, record, index }">
             <template v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</template>
-            <RowCell v-else-if="column.dynamic" group="lines" :item="column.dynamic" :rows="[record]" :editable="write('lines') && !locked" />
+            <RowCell v-else-if="column.dynamic" :group="tab" :item="column.dynamic" :rows="[record]" :editable="write(tab) && !locked" />
             <template v-else-if="canInput(column.dataIndex)">
               <DecimalNumber
                 v-if="numeric.has(column.dataIndex)"
@@ -157,16 +162,16 @@
               <span :class="{ decimal: numeric.has(column.dataIndex) }">{{
                 numeric.has(column.dataIndex) ? displayDecimal(text) : text ?? '—'
               }}</span>
-              <span v-if="editable && inputKeys.includes(column.dataIndex) && !write(column.dataIndex)" class="blocked">无修改权限</span>
+              <span v-if="editable && inputKeys.includes(column.dataIndex) && !fixed(column.dataIndex) && !write(column.dataIndex)" class="blocked">无修改权限</span>
             </template>
           </template>
-          <template #emptyText>{{ tab === 'lines' ? '尚未带入生产行' : tab === 'steps' ? '尚未添加工序' : '没有可见的快照数据' }}</template>
+          <template #emptyText>{{ dataRows.length ? '没有符合筛选条件的明细' : tab === 'lines' ? '尚未带入生产行' : tab === 'steps' ? '尚未添加工序' : '没有可见的快照数据' }}</template>
         </RecordTable>
-        <div v-if="dataRows.length > Math.min(size, PAGE_SIZE)" class="query-table-page">
+        <div v-if="hasPages && view(tab)" class="query-table-page">
           <a-pagination
             :current="page"
             :page-size="size"
-            :total="dataRows.length"
+            :total="matched.length"
             :disabled="locked"
             show-less-items
             show-size-changer
@@ -189,7 +194,7 @@
               v-for="entry in links"
               :key="entry.kind"
               :data-design-button="entry.label"
-              :disabled="locked || dirty"
+              :disabled="locked || dirty || !canFollow(original, entry.kind)"
               @click="follow(entry.kind, original)"
               >{{ entry.label }}</a-button
             >
@@ -233,7 +238,8 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, watch, onBeforeUnmount } from 'vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
   import { Modal, message, type FormInstance } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -326,7 +332,10 @@
       can('query') &&
       (original.value ? status.value === 'DRAFT' && can('update') && hasSource() && !!original.value.productionId : transfer() && !missing().length)
   );
-  const write = (key: string) => editable.value && canWrite(key, !original.value);
+  const split = computed(() => !!original.value?.splitItemId);
+  const fixed = (key: string) => split.value && (key === 'productionLineId' || key === 'quantity');
+  const write = (key: string) => editable.value && !fixed(key) && canWrite(key, !original.value);
+  const canRemove = computed(() => write(tab.value) && !(tab.value === 'lines' && split.value));
   const required = (key: string) => mandatory(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) => view(key) && (required(key) || extra.design.shown(key));
   const mainFields = computed(() => meta.headers.filter(shown));
@@ -386,9 +395,9 @@
           dataIndex: labelKey(key),
           title: titles[key] + (write(key) && required(key) ? ' *' : ''),
           width: widths[key] ?? 122,
-          headerQuery: 'resize',
+          ...detailHeader(numeric.has(key), (row: object) => Reflect.get(row, labelKey(key))),
         })),
-      ...(k === 'lines' ? rows.columns('lines') : []),
+      ...(k === 'lines' || k === 'steps' ? rows.columns(k) : []),
     ];
   });
   const inputKeys = ['quantity', 'lineRemark', 'price', 'stepRemark'];
@@ -400,43 +409,22 @@
     return keyMap.get(row)!;
   }
   function select(keys: Id[]) {
-    if (!locked.value && write(tab.value)) checked.value = keys;
+    if (!locked.value && canRemove.value) checked.value = keys;
   }
   provideRowSheet(
     () => draft.value,
     (key) => write(key) && !locked.value,
     () => original.value
   );
-  const page = ref(1),
-    size = ref(PAGE_SIZE);
-  const offset = computed(() => (page.value - 1) * size.value);
-  const pageRows = computed(() => dataRows.value.slice(offset.value, offset.value + size.value));
-  function switchPage(at: number, limit: number) {
-    page.value = limit === size.value ? at : 1;
-    size.value = limit;
-  }
-  function reveal(index: number) {
-    page.value = Math.floor(Math.max(0, index) / size.value) + 1;
-  }
-  watch(
-    () => PAGE_SIZE_OPTIONS.join(','),
-    () => {
-      if (!PAGE_SIZE_OPTIONS.includes(String(size.value))) switchPage(1, PAGE_SIZE);
-    }
-  );
-  watch(
-    () => dataRows.value.length,
-    (n) => {
-      if (n <= offset.value) reveal(n - 1);
-    }
-  );
+  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+    useDetailPage<object>(dataRows, checked, rowKey);
 
   const addLabel = computed(() => (tab.value === 'lines' ? '带入生产行' : '添加工序'));
   const removeLabel = computed(() => (tab.value === 'lines' ? '移除明细' : '移除工序'));
   const appendable = computed(() =>
     tab.value === 'lines' ? write('productionLineId') && write('quantity') && view('available') : tab.value === 'steps' && write('operationId')
   );
-  const moveAt = computed(() => (checked.value.length === 1 ? steps.value.findIndex((x) => checked.value.includes(rowKey(x))) : -1));
+  const moveAt = computed(() => (!detailTable.value?.hasQuery && checked.value.length === 1 ? steps.value.findIndex((x) => checked.value.includes(rowKey(x))) : -1));
   function ask(title: string, action: () => void | Promise<void>, danger = false) {
     if (confirm || locked.value) return;
     const token = epoch;
@@ -454,6 +442,7 @@
     });
   }
   function reset() {
+    detailTable.value?.reset?.();
     epoch++;
     confirm?.destroy();
     confirm = undefined;
@@ -604,7 +593,7 @@
   }
   function remove() {
     const group = tab.value;
-    if ((group !== 'lines' && group !== 'steps') || !write(group) || !checked.value.length || locked.value) return;
+    if ((group !== 'lines' && group !== 'steps') || !canRemove.value || !checked.value.length || locked.value) return;
     const target = new Set(checked.value);
     const keys = group === 'lines' ? ['productionLineId', 'quantity', 'lineRemark'] : ['operationId', 'price', 'stepRemark'];
     if (!keys.every(write) && draft.value[group]?.some((r) => r.id && target.has(rowKey(r))))
@@ -612,7 +601,7 @@
     ask(
       '确认移除所选 ' + target.size + ' 行' + titles[group] + '？',
       () => {
-        if (!write(group)) return;
+        if (tab.value !== group || !canRemove.value) return;
         if (group === 'lines') draft.value.lines = lines.value.filter((row) => !target.has(rowKey(row)));
         else draft.value.steps = steps.value.filter((row) => !target.has(rowKey(row)));
         checked.value = [];
@@ -639,7 +628,16 @@
     const issue = mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
     if (issue) return warn(issue.key, issue.message);
     const patch: Record<string, unknown> = changes(draft.value, old, meta.headers.filter(write));
+    const invalid = rows.missing(draft.value, old, write);
+    if (invalid) {
+      changeTab(invalid.group === 'steps' ? 'steps' : 'lines');
+      reveal(Number(/第 (\d+) 行/.exec(invalid.message)?.[1] ?? 1) - 1);
+      message.warning(invalid.message);
+      return;
+    }
     if (write('lines') && (!old || draftValue(lines.value) !== draftValue(old.lines))) {
+      if (split.value && (old?.lines?.length !== lines.value.length || lines.value.some((row, i) => row.id !== old?.lines?.[i]?.id)))
+        return warn('lines', '子款制单不能调整生产行', 'lines');
       if (!lines.value.length) return warn('lines', '请至少带入一个生产行', 'lines');
       const previous = new Map(old?.lines?.map((row) => [row.id, row]));
       const submitted: Record<string, unknown>[] = [];
@@ -653,8 +651,6 @@
         }
         submitted.push(changes(row, before, ['productionLineId', 'quantity', 'lineRemark'].filter(write)));
       }
-      const invalid = rows.missing(draft.value, old, write);
-      if (invalid) return warn('lines', invalid.message, 'lines', Number(/第 (\d+) 行/.exec(invalid.message)?.[1] ?? 1) - 1);
       rows.prepare('lines', draft.value, old, submitted);
       if (
         !old ||
@@ -674,8 +670,9 @@
           if (problem) return warn('price', problem, 'steps', i);
           if (before?.price != null && row.price == null) return warn('price', '已保存工价不能留空', 'steps', i);
         }
-        submitted.push({ ...(before ? { id: before.id } : {}), ...changes(row, before, ['operationId', 'price', 'stepRemark'].filter(write)) });
+        submitted.push(changes(row, before, ['operationId', 'price', 'stepRemark'].filter(write)));
       }
+      rows.prepare('steps', draft.value, old, submitted);
       if (
         !old ||
         submitted.length !== old.steps?.length ||
@@ -731,7 +728,14 @@
     const row = original.value;
     if (!row || !allowed(row, op) || dirty.value || locked.value) return;
     const token = epoch;
-    const hint = op === 'delete' || op === 'void' ? '当前制单的占用量将释放。' : '';
+    const hint =
+      op === 'delete' || op === 'void'
+        ? '当前制单的占用量将释放。'
+        : op === 'close'
+        ? '保留下达量并停止新增执行。如公司已开启结案归集，将同步保存未确认成本，已确认成本不变。'
+        : op === 'reopen'
+        ? '恢复已审核状态，原有成本记录将保留。'
+        : '';
     ask(
       '确认' + actions[op] + '「' + title.value + '」？' + hint,
       async () => {

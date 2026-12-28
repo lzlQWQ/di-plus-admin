@@ -48,7 +48,7 @@
           <a-button
             v-for="entry in links"
             :key="entry.kind"
-            :disabled="blocked || editing || !canFollow(list.single)"
+            :disabled="blocked || editing || !canFollow(list.single, entry.kind)"
             @click="follow(entry.kind, list.single)"
             >{{ entry.label }}</a-button
           >
@@ -150,6 +150,7 @@
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -303,14 +304,14 @@
         width: widths[key] ?? (key.endsWith('Id') ? 216 : key.endsWith('Time') ? 178 : 168),
         align: numeric.has(key) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: 'resize',
+        headerQuery: true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((column) => baseKeys.value.has(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
 
   const canHistory = computed(() => can('history') && view('status'));
@@ -357,6 +358,8 @@
       endDate: view('date') ? dates.value?.[1] : undefined,
       productionId: transfer() ? query.productionId : undefined,
       extensionFilter: query.extensionFilter,
+      headerFilters: query.headerFilters?.map(({ field, value }) => ({ field, value })),
+      headerSort: query.headerSort && { ...query.headerSort },
     };
   }
   let generation = 0;

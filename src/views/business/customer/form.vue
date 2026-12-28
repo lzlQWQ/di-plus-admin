@@ -1021,7 +1021,7 @@
               </a-col>
 
               <a-col v-if="canView('isSubGenMps')" :xs="12" :md="8">
-                <a-form-item label="按子款生成制单" name="isSubGenMps">
+                <a-form-item label="按子款生成制单" name="isSubGenMps" extra="公司启用「生产订单审核时下达制单」后，套装按组成和规格对照下达。">
                   <a-checkbox
                     :checked="draft.isSubGenMps === 1"
                     :disabled="isFieldReadonly('isSubGenMps') || saving"

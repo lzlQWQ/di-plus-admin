@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '../form.vue';
 import PickRows from '../components/pick.vue';
+import SuitIssue from '../components/suit-issue.vue';
 import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
 import { routerKey, type Router } from 'vue-router';
 import { total, numberIssue, useMpsAccess, checkSelection, changes } from '../access';
@@ -43,6 +44,7 @@ vi.mock('/@/store/modules/system/user', () => ({
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     design: {
+      resource: 'mpsOrder',
       schema: {},
       values: { value: {} },
       shown: () => true,
@@ -53,6 +55,8 @@ vi.mock('/@/components/business/design/inline', () => ({
         value: [
           { field: { code: 'mps_note', anchor: 'rows.lines', name: '配货说明', kind: 'TEXT', active: true }, edit: true, create: true },
           { field: { code: 'mps_private', anchor: 'rows.lines', name: '私有信息', kind: 'TEXT', active: true }, edit: false, create: false },
+          { field: { code: 'step_note', anchor: 'rows.steps', name: '工位', kind: 'TEXT', active: true, required: true }, edit: true, create: false },
+          { field: { code: 'step_new', anchor: 'rows.steps', name: '机型', kind: 'TEXT', active: true }, edit: false, create: true },
         ],
       },
     },
@@ -67,7 +71,7 @@ vi.mock('/@/components/business/design/inline', () => ({
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
-vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: container('row-settings') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
     setup:
@@ -126,6 +130,7 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(PickRows, '../components/pick.vue');
+renderVue(SuitIssue, '../components/suit-issue.vue');
 renderVue(MpsSourcePicker, '../../../../../components/business/mps/source-picker.vue');
 renderVue(Form, '../form.vue');
 
@@ -223,9 +228,15 @@ const record = {
 describe('已审核制单来源', () => {
   const first = { id, number: 'ZD-01', productionId: record.productionId, productionNo: record.productionNo, lines: [line] };
   const second = { ...first, id: '2', number: 'ZD-02', lines: [{ ...line, id: '5' }] };
-  async function picker(mode: 'single' | 'multiple' | 'order') {
+  async function picker(mode: 'single' | 'multiple' | 'order', fixedId?: string) {
     const picked = vi.fn();
-    const app = renderer.createApp(MpsSourcePicker, { mode, productionLineId: line.productionLineId, onPick: picked });
+    const app = renderer.createApp(MpsSourcePicker, {
+      mode,
+      productionLineId: line.productionLineId,
+      onPick: picked,
+      fixedOrder: !!fixedId,
+      mpsId: fixedId,
+    });
     app.provide(ssrContextKey, { modules: new Set() });
     for (const tag of ['a-button', 'a-space', 'a-modal', 'a-alert', 'a-spin', 'a-input-search', 'a-empty']) app.component(tag, container(tag));
     const root = node('root');
@@ -243,6 +254,14 @@ describe('已审核制单来源', () => {
     row.onDblclick({});
     await settle();
     expect(picked).toHaveBeenCalledWith(first, [line]);
+  });
+  it('成品检验从制单跳转时仅可选择指定制单，同一订单的其他制单不作为替补', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: [second, first] }).mockResolvedValueOnce({ data: [second] });
+    const { root } = await picker('single', id);
+    expect(content(root)).toContain('ZD-01');
+    expect(content(root)).not.toContain('ZD-02');
+    const empty = await picker('single', id);
+    expect(all(empty.root).some((item) => item.type === 'table')).toBe(false);
   });
   it('选择制单头不同时带入下达数量', async () => {
     api.getRequest.mockResolvedValueOnce({ data: [first] });
@@ -283,6 +302,104 @@ describe('已审核制单来源', () => {
     await settle();
     expect(content(root)).toContain(second.number);
     expect(content(root)).not.toContain(first.number);
+  });
+});
+
+describe('生产订单按子款下达', () => {
+  const partId = '9007199254740993127';
+  const second = '9007199254740993128';
+  const taken = '9007199254740993129';
+  const source = { id, orderNo: 'MO1', status: 'APPROVED', version: 0 };
+  const part = { partId, setItemCode: '组合一', itemCode: 'A', itemName: '外套', quantity: '10', occupied: false };
+  async function open() {
+    const reload = vi.fn();
+    const app = renderer.createApp(SuitIssue, { source, blocked: false, onReload: reload });
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const tag of ['a-modal', 'a-button', 'a-space', 'a-radio-group', 'a-radio', 'a-checkbox', 'a-alert', 'a-tag']) {
+      app.component(tag, container(tag));
+    }
+    const root = node('root');
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    api.getRequest.mockResolvedValueOnce({
+      data: [part, { ...part, partId: second, setItemCode: '组合二' }, { ...part, partId: taken, occupied: true }],
+    });
+    await click(root, '按子款下达');
+    const item = (type: string) => all(root).find((n) => n.type === type)?.props;
+    return { root, item, reload };
+  }
+  it('按组成主键选择并去除已占用和越权行，长整型不丢精度，自动审核需手动确认', async () => {
+    const { root, item, reload } = await open();
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/suit/candidates', { productionId: id });
+    const selection = item('table')!['row-selection'];
+    expect(selection.selectedRowKeys).toEqual([partId, second]);
+    expect(selection.getCheckboxProps({ occupied: true }).disabled).toBe(true);
+    item('table')!.onRowsChange([{ ...part, partId: second }]);
+    await settle();
+    expect(item('table')!['row-selection'].selectedRowKeys).toEqual([second]);
+    selection.onChange([second, second, taken, '404']);
+    item('a-radio-group')!['onUpdate:value'](3);
+    item('a-checkbox')!['onUpdate:checked'](true);
+    await settle();
+    api.postRequest.mockResolvedValueOnce({ data: ['321'] });
+    const submit = all(root).find((n) => content(n) === '生成并审核' && n.props.onClick)!.props.onClick;
+    await Promise.all([submit(), submit()]);
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/suit', {
+      productionId: id, productionVersion: 0, partIds: [second], billGenType: 3, autoApprove: true,
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+  it('无审核权限只能生成草稿，结果未明刷新并禁止重放', async () => {
+    api.denied.add('mps:order:approve');
+    const { root, item, reload } = await open();
+    expect(item('a-checkbox')).toBeUndefined();
+    api.postRequest.mockRejectedValueOnce(new Error('timeout'));
+    await click(root, '生成草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/suit', {
+      productionId: id, productionVersion: 0, partIds: [partId, second], billGenType: 1, autoApprove: false,
+    });
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('核对下达结果'));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(item('a-modal')).toBeUndefined();
+  });
+  it('提交时重新核验转单、来源、套装组成、配码和新增权限', async () => {
+    const rights = useMpsAccess();
+    const { root } = await open();
+    for (const key of ['mps:order:suit', 'order:productionorder:transfer', 'productionOrderLine.quantity', 'productItem.parts', 'productItem.mappings',
+      'productSku.disabledFlag', 'mpsOrder.itemName', 'mpsOrder.color', 'productionOrder.brandId', 'productionOrder.deliveryDate',
+      'productionOrderLine.colorCode', 'write:mpsOrderCreate.quantity']) {
+      api.denied.add(key);
+      expect(rights.splitSuit()).toBe(false);
+      await click(root, '生成草稿');
+      api.denied.clear();
+    }
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.denied.add('mps:order:autoGenerate');
+    expect(rights.splitSuit()).toBe(true);
+    api.denied.add('mps:order:suit');
+    expect(rights.transfer()).toBe(true);
+    expect(rights.splitSuit()).toBe(false);
+  });
+  it('已拆制单禁止改量、改来源或移除明细，允许修改明细备注及动态列', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, splitItemId: line.itemId } });
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).toContain('生产行和本次下达数量已锁定');
+    expect(content(root)).not.toContain('带入生产行');
+    expect(content(root)).not.toContain('移除明细');
+    const row = panel().draft.lines[0];
+    row.lineRemark = '套装';
+    row.productionLineId = second;
+    row.quantity = '99';
+    row.rowExtensions.mps_note = ['补发'];
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith(base, {
+      id, version: 0, productionVersion: 7, lines: [{ id: line.id, lineRemark: '套装', rowExtensions: { mps_note: ['补发'] } }],
+    }, undefined);
   });
 });
 
@@ -446,6 +563,48 @@ describe('生产制单', () => {
     await click(root, '制单成本');
     expect(push).toHaveBeenCalledWith({ path: '/business/cost/list', query: { mpsId: id } });
   });
+  it('结案与撤销结案独立授权，结案后保留成本查询并阻止新增检验', async () => {
+    const approved = { ...record, status: 'APPROVED' };
+    const closed = { ...record, status: 'CLOSED' };
+    expect(useMpsAccess().allowed(approved, 'close')).toBe(true);
+    expect(useMpsAccess().allowed(closed, 'close')).toBe(false);
+    expect(useMpsAccess().allowed(closed, 'reopen')).toBe(true);
+    api.denied.add('mps:order:close');
+    expect(useMpsAccess().allowed(approved, 'close')).toBe(false);
+    expect(useMpsAccess().allowed(closed, 'reopen')).toBe(true);
+    const { editor, root, push } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: closed });
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).toContain('撤销结案');
+    const inspect = all(root).find((el) => el.props.onClick && content(el).trim() === '新增成品检验')!;
+    expect(inspect.props.disabled).toBe(true);
+    await inspect.props.onClick();
+    expect(push).not.toHaveBeenCalled();
+    await click(root, '制单成本');
+    expect(push).toHaveBeenCalledWith({ path: '/business/cost/list', query: { mpsId: id } });
+  });
+  it('已审制单可转成品检验或仅查看相关记录', async () => {
+    const { editor, root, push } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED' } });
+    await editor.showModal(id);
+    await settle();
+    const path = '/business/quality/finished/list';
+    const query = { mpsId: id, productionId: record.productionId };
+    await click(root, '新增成品检验');
+    expect(push).toHaveBeenCalledWith({ path, query: { ...query, create: '1' } });
+    await click(root, '成品检验记录');
+    expect(push).toHaveBeenLastCalledWith({ path, query });
+  });
+  it('无实检件数新增权时仍可查看本制单的成品检验记录', async () => {
+    api.denied.add('write:finishedInspectionCreate.inspectionQty');
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED' } });
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).not.toContain('新增成品检验');
+    expect(content(root)).toContain('成品检验记录');
+  });
   it('来源授权不会隐含开通订单进度或成本', async () => {
     api.denied.add('order:track:query');
     api.denied.add('mpsCost.number');
@@ -481,6 +640,43 @@ describe('生产制单', () => {
     expect(useMpsAccess().view('steps')).toBe(false);
     api.denied.add('productionOrderBom.quantity');
     expect(useMpsAccess().snapshotView('materials', 'requiredQty')).toBe(false);
+  });
+  it('工序动态列随主键重排，区分新增修改，拒绝跨页签字段', async () => {
+    const { editor, root, panel } = mount();
+    const existing = { ...record.steps[0], rowExtensions: { step_note: ['机位一'], step_new: ['旧机型'] } };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, steps: [existing, { ...existing, id: '8' }] } });
+    await editor.showModal(id);
+    await settle();
+    const find = (type: string) => all(root).find((n) => n.type === type)!.props;
+    expect(find('row-settings').group).toBe('lines');
+    find('a-tabs').onChange('steps');
+    await settle();
+    expect(find('row-settings').group).toBe('steps');
+    const fields = find('table').columns.map((col: { dataIndex: string }) => col.dataIndex);
+    expect(fields).toContain('step_note');
+    expect(fields).not.toContain('mps_note');
+    const steps = panel().draft.steps;
+    steps.reverse();
+    steps[0].rowExtensions = { step_note: ['机位二'], step_new: ['越权'], mps_note: ['跨页签'] };
+    steps.push({ operationId: '99', rowExtensions: { step_new: ['新机型'], step_note: ['越权'] } });
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith(base, {
+      id, version: 0, productionVersion: 7,
+      steps: [{ id: '8', rowExtensions: { step_note: ['机位二'] } }, { id: '7' }, { operationId: '99', rowExtensions: { step_new: ['新机型'] } }],
+    }, undefined);
+  });
+  it('单独清空工序必填动态列时定位工序行并停止保存', async () => {
+    const { editor, root, panel } = mount();
+    const step = { ...record.steps[0], rowExtensions: { step_note: ['机位一'] } };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, steps: [step] } });
+    await editor.showModal(id);
+    panel().draft.steps[0].rowExtensions.step_note = [];
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('制单工序第 1 行 请填写「工位」'));
+    expect(all(root).find((n) => n.type === 'row-settings')!.props.group).toBe('steps');
+    expect(api.putRequest).not.toHaveBeenCalled();
   });
   it('选已审工序只提交工序主键；没有工价写权时不回传档案工价', async () => {
     const { editor, root } = mount();

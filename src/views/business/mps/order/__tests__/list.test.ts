@@ -145,6 +145,30 @@ describe('生产制单列表', () => {
       expect.objectContaining({ startDate: undefined, endDate: undefined, extensionFilter: undefined })
     );
   });
+  it('表头按生产单号和状态筛选、数量排序，翻页及导出沿用已执行的条件', async () => {
+    const { root, find } = await mount();
+    const table = find('table');
+    expect(table.columns.map((c: { dataIndex: string }) => c.dataIndex)).toContain('productionNo');
+    expect(table.columns.every((c: { headerQuery: boolean }) => c.headerQuery === true)).toBe(true);
+    const headers = {
+      headerFilters: [{ field: 'productionNo', value: 'SC-01' }, { field: 'status', value: '已审核' }],
+      headerSort: { field: 'totalQuantity', asc: false },
+    };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/mps/order/page', expect.objectContaining({ pageNum: 1, ...headers }));
+    find('pagination').onChange(2, table.query.pageSize);
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/mps/order/page', expect.objectContaining({ pageNum: 2, ...headers }));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/mps/order/exports', expect.objectContaining(headers));
+    await click(root, '重置');
+    expect(mocks.page).toHaveBeenLastCalledWith(
+      '/admin/mps/order/page',
+      expect.objectContaining({ pageNum: 1, headerFilters: undefined, headerSort: undefined })
+    );
+  });
   it('无状态或数量权时隐藏列、日志和审核操作', async () => {
     mocks.denied.add('mpsOrder.status');
     mocks.denied.add('mpsOrder.quantity');
