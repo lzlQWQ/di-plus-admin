@@ -1,4 +1,5 @@
 import { draftValue } from '/@/components/framework/record-panel/draft-value';
+import type { BarcodeDetails } from '/@/api/business/product/sku-model';
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -118,7 +119,8 @@ export interface Combination {
   itemBrandId?: Id;
   barcode?: string;
 }
-export interface Sku extends Combination, Identity {
+export interface Sku extends Combination, Identity, BarcodeDetails {
+  barcodeApprovedFlag?: boolean;
   tagPrice?: string;
   outPrice?: string;
   costPrice?: string;

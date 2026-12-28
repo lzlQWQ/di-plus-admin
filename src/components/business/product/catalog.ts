@@ -1,6 +1,7 @@
 import { useRowColumns } from '/@/components/business/design/row-columns';
 import { useInlineFields } from '/@/components/business/design/inline';
 import type { provideDesign } from '/@/components/business/design/page-design';
+import { canSelectArchive, visibleArchiveRows, type LinkField } from '/@/components/business/delivery/linked-archive';
 import { deliveryArchives } from '/@/components/business/delivery/fields';
 import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
 import type { BasicCovenantVO } from '/@/api/business/basic/covenant/covenant-model';
@@ -36,7 +37,8 @@ import type { MaterialCategoryVO } from '/@/api/business/material/category/categ
 import { materialConversionApi } from '/@/api/business/material/conversion/conversion-api';
 import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
+import type { MaterialItemVO, MaterialItemQueryDTO } from '/@/api/business/material/item/item-model';
+import { canReadMaterialLink, materialLinks } from '/@/constants/business/material/item/item-const';
 import { productBrandApi } from '/@/api/business/product/brand/brand-api';
 import { productCategoryApi } from '/@/api/business/product/category/category-api';
 import { productColorApi, productColorCategoryApi } from '/@/api/business/product/color/color-api';
@@ -112,8 +114,14 @@ export type CatalogRow = ProductCategoryVO &
   ProductSizeVO;
 type Field = keyof CatalogRow;
 type Values = Partial<CatalogRow>;
+function materialLink(resource: CatalogResource, key: Field) {
+  if (resource === 'materialItem' || resource === 'materialAccessory') {
+    return materialLinks.find((link) => link.key === key || link.label === key);
+  }
+}
 export interface FieldSpec {
   key: Field;
+  linkedId?: LinkField;
   title: string;
   required?: boolean;
   move?: boolean;
@@ -163,6 +171,8 @@ export function useCatalogAccess(resource: CatalogResource) {
       : {};
   const auditFields: Partial<Record<Field, Field>> = { createByName: 'createBy', updateByName: 'updateBy', approvedByName: 'approvedBy' };
   const view = (key: Field) => {
+    const link = materialLink(resource, key);
+    if (link) return canReadMaterialLink(user, resource, link);
     if (resource === 'basicWarehouseRule') {
       const field = relatedFields[key] ?? key;
       if (field === 'warehouseId' && !(user.hasPermission('basic:warehouse:query') && ['code', 'name'].every(k => user.canViewField('basicWarehouse', k)))) return false;
@@ -186,11 +196,10 @@ export function useCatalogAccess(resource: CatalogResource) {
 export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogColumn[], tree = false, design?: ReturnType<typeof provideDesign>) {
   const { user, can, view, edit, label, api } = useCatalogAccess(resource);
   const query = reactive<
-    HeaderQuery & {
+    HeaderQuery & MaterialItemQueryDTO & {
       pageNum: number;
       pageSize: number;
       keyword?: string;
-      locationName?: string;
       extensionFilter?: string;
       bankName?: string;
       covenantType?: string;
@@ -214,6 +223,8 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     headerFilters: [],
     headerSort: undefined,
     keyword: undefined,
+    ...((resource === 'materialItem' || resource === 'materialAccessory')
+      ? { customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined } : {}),
     categoryId: undefined,
     groupId: undefined,
     approvedFlag: undefined,
@@ -225,6 +236,14 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   let applied = { ...query };
   if (resource === 'materialItem' || resource === 'materialAccessory') {
     // 撤权后不再沿用不可见的条件导出或翻页。
+    for (const { key, filter } of materialLinks) {
+      watch(() => view(key), (visible) => {
+        if (!visible) {
+          query[filter] = undefined;
+          applied[filter] = undefined;
+        }
+      }, { flush: 'sync' });
+    }
     watch(() => view('locationNames'), (visible) => {
       if (!visible) {
         delete query.locationName;
@@ -252,6 +271,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       { title: '更新时间', dataIndex: 'updateTime', width: 180 },
     ];
     const visible = all.filter(({ dataIndex }) => view(dataIndex)).map((column) => {
+      if (materialLink(resource, column.dataIndex)) return { ...column, headerQuery: false };
       if (resource === 'basicWarehouseRule' && ['departmentName', 'categoryName', 'warehouseName', 'createByName', 'updateByName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
       if (['basicDeliveryCategory','basicDeliveryCompany','partnerSupplierAddress'].includes(resource) && ['supplierName','categoryName','countryName','parentName'].includes(column.dataIndex)) return {...column,headerQuery:false};
       if (column.dataIndex === 'defaultFlag' || column.dataIndex === 'standardName' || column.dataIndex === 'currencyName' || column.dataIndex === 'settleCurrencyName') return { ...column, headerQuery: false };
@@ -322,6 +342,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   }
   const headerActive = computed(() => !!query.headerSort || !!query.headerFilters?.length);
   const displayRows = computed(() => {
+    if (resource === 'partnerSupplierAddress' || resource === 'basicBankAccount') return visibleArchiveRows(user, rows.value);
     if (!tree) return rows.value;
     const nodes = buildTree(rows.value, label, view('parentId'));
     if (resource === 'basicCountry' && applied.keyword) {
@@ -391,7 +412,8 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       pageNum: 1,
       keyword: undefined,
       extensionFilter: undefined,
-      ...(resource === 'materialItem' || resource === 'materialAccessory' ? { locationName: undefined } : {}),
+      ...(resource === 'materialItem' || resource === 'materialAccessory'
+        ? { locationName: undefined, customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined } : {}),
       bankName: undefined,
       covenantType: undefined,
       ...(resource === 'basicWarehouseRule' ? { business: undefined, warehouseId: undefined, departmentId: undefined } : {}),
@@ -534,6 +556,18 @@ export function changes(fields: FieldSpec[], draft: Values, original: Values, wr
   for (const field of fields) {
     if (!writable(field)) continue;
     const value = normalize(draft[field.key]);
+    if (field.key === 'customerIds' && Array.isArray(value)
+      && JSON.stringify([...value].sort()) === JSON.stringify([...(original.customerIds ?? [])].sort())) continue;
+    // 兼容旧文字。关联由服务端按 ID 取名称，手填时显式解除旧关联，名称相同也要记录切换。
+    if (field.linkedId) {
+      const key = field.linkedId;
+      const linked = draft[key] ?? null;
+      if (linked !== (original[key] ?? null)) {
+        result[key] = linked;
+        if (!linked) Object.assign(result, { [field.key]: value });
+      }
+      if (linked) continue;
+    }
     if (Array.isArray(value) && JSON.stringify(value) === JSON.stringify(original[field.key] ?? [])) continue;
     if (value !== normalize(original[field.key])) Object.assign(result, { [field.key]: value });
   }
@@ -575,15 +609,25 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const rowColumns=useRowColumns();
   const rowGroups=['specs','units','seasons','elements','attributes','risks'];
 
-  const { user, can, view, edit, api, title } = useCatalogAccess(resource);
+  const { user, can, view: canView, edit, api, title } = useCatalogAccess(resource);
+  const original = shallowRef<Values>({});
+  // 关联为空时服务端返回空标签。缺少标签代表原来源不可见，不能当作空值重绑。
+  function view(key: Field) {
+    const link = materialLink(resource, key);
+    return canView(key) && (!link || !original.value.id || original.value[link.label] != null);
+  }
   const extra = design ? undefined : useInlineFields(resource);
   const formRef = ref<FormInstance>();
-  const { tab, tabs, resetTab, revealField } = useArchiveTabs(resource, (key,label) => view(key as Field) || (label !== '成分明细' && !!design?.fields.value.some(f => f.field.anchor===key)));
+  const { tab, tabs, resetTab, revealField } = useArchiveTabs(resource, (key,label) => {
+    const linked = !!materialLink(resource, key as Field);
+    const shown = !linked || !design || design.shown(key);
+    return (shown && view(key as Field))
+      || (label !== '成分明细' && !!design?.fields.value.some(f => f.field.anchor === key && (!linked || design.shown(f.field.code))));
+  });
   const open = ref(false);
   const saving = ref(false);
   const loading = ref(false);
   const draft = ref<Values>({});
-  const original = shallowRef<Values>({});
   // 仅标识已加载的原记录，不把未保存的名称、上条记录或无权查看的字段带到标题里。
   const panelTitle = computed(() => {
     const row = original.value;
@@ -597,7 +641,8 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const panel = shallowRef<{ requestClose: () => Promise<boolean> }>();
   const requestClose = async () => !open.value || (await panel.value?.requestClose()) === true;
   const blocked = ref('');
-  const changeLabels = Object.fromEntries(fields.map(({ key, title }) => [key, title]));
+  const changeLabels = Object.fromEntries(fields.flatMap(({ key, title, linkedId }) =>
+    linkedId ? [[key, title], [linkedId, title]] : [[key, title]]));
   const forceReadOnly = ref(false);
   const readOnly = computed(() => forceReadOnly.value || loading.value || (!fields.some(canChange) && !((design?.writable.value || extra?.writable.value) && can(original.value.id ? 'update' : 'add'))));
   const initial = shallowRef<Values>({});
@@ -622,7 +667,12 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       .map(({ key, title }) => {
         const value = record[key];
         let text = '—';
-        if (key === 'currencyId') text = record.currencyName || '—';
+        const link = materialLink(resource, key);
+        if (link) {
+          const label = record[link.label];
+          text = (Array.isArray(label) ? label.join('、') : label) || '—';
+        }
+        else if (key === 'currencyId') text = record.currencyName || '—';
         else if (key === 'settleCurrencyId') text = record.settleCurrencyName || '—';
         else if (key === 'multipleVouchers') text = value ? '多张' : '单张';
         else if (key === 'sealFileId') text = record.seal?.fileName || '—';
@@ -661,10 +711,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const delivery = Object.hasOwn(deliveryArchives, resource);
   const separateCreate = delivery || resource === 'basicWarehouseRule';
   function createField(key: Field) {
-    return separateCreate ? view(key) && user.canEditField(resource+'Create', key) : edit(key);
+    return separateCreate || materialLink(resource, key) ? view(key) && user.canEditField(resource+'Create', key) : edit(key);
   }
   function canChange(field: FieldSpec) {
     if (!can('query') || !can(original.value.id ? 'update' : 'add') || !(original.value.id ? edit(field.key) : createField(field.key))) return false;
+    if (materialLink(resource, field.key)) return view(field.key);
     if (resource === 'basicWarehouseRule') {
       // 可见的空条件由服务端明确标记为“不限”，无权查看的关联则不返回键和名称。
       if (original.value.id) {
@@ -678,6 +729,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     if (field.key === 'locations') return view('locations') && ['locationSpecName', 'locationColorCode', 'locationId'].some((key) => user.canEditField(resource, key));
     if (delivery) {
       if (!view(field.key)) return false;
+      if (field.linkedId && (original.value[field.linkedId] || draft.value[field.linkedId]) && !canSelectArchive(user, field.linkedId)) return false;
       if (field.key === 'categoryId' || field.key === 'parentId') return user.hasPermission('basic:deliverycategory:query') && user.canViewField('basicDeliveryCategory','name');
       if (field.key === 'exchangeRate') return user.hasPermission('basic:currency:query') && ['code','name','exchangeRate'].every(key => user.canViewField('basicCurrency',key));
       if (field.key === 'countryId') return user.hasPermission('basic:country:query') && user.canViewField('basicCountry','name');
@@ -702,12 +754,18 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     .map((f) => f.title);
   // 权限热更新后撤回失效草稿，防止稍后重新授权时把旧值写回。
   watch(
-    () => [can('query'), can('add'), can('update'), can('move'), ...fields.map(({ key }) => edit(key)), ...(separateCreate ? fields.map(canChange) : [])],
+    () => [can('query'), can('add'), can('update'), can('move'), ...fields.map(({ key }) => edit(key)),
+      ...(separateCreate || resource === 'materialItem' || resource === 'materialAccessory' ? fields.map(canChange) : [])],
     () => {
       if (!open.value) return;
       if (!can('query') || (!target && (!can('add') || missing().length))) return close();
       for (const field of fields) {
-        if (!canChange(field)) Object.assign(draft.value, { [field.key]: initial.value[field.key] });
+        if (!canChange(field)) {
+          Object.assign(draft.value, { [field.key]: initial.value[field.key] });
+          const link = materialLink(resource, field.key);
+          if (link) Object.assign(draft.value, { [link.label]: initial.value[link.label] });
+          if (field.linkedId) draft.value[field.linkedId] = initial.value[field.linkedId];
+        }
       }
     },
     { flush: 'sync' }
@@ -766,8 +824,21 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       } else {
         for (const field of fields) {
           if (field.key === 'locations') continue;
+          const link = materialLink(resource, field.key);
+          if (link) {
+            if (canChange(field) && seed[link.label] != null && seed[link.key] != null) {
+              Object.assign(draft.value, { [link.key]: seed[link.key], [link.label]: seed[link.label] });
+            }
+            continue;
+          }
           if (copyingRule && field.key === 'name') continue;
-          if ((field.key !== 'code' || resource === 'basicCurrency') && canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
+          if ((field.key !== 'code' || resource === 'basicCurrency') && canChange(field) && seed[field.key] !== undefined) {
+            if (field.linkedId && seed[field.linkedId]) {
+              if (!canSelectArchive(user, field.linkedId)) continue;
+              draft.value[field.linkedId] = seed[field.linkedId];
+            }
+            Object.assign(draft.value, { [field.key]: seed[field.key] });
+          }
         }
         if (resource === 'materialItem' || resource === 'materialAccessory') {
           draft.value = JSON.parse(JSON.stringify(draft.value));
@@ -895,6 +966,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     details,
     draft,
     original,
+    initial,
     writable,
     view,
     save,

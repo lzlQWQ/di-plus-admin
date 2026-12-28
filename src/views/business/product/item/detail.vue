@@ -43,13 +43,13 @@
               {{ entry.text }} <b>{{ entry.count }}</b>
             </button>
           </div>
-          <a-input-search v-model:value="keyword" allow-clear :placeholder="barcodeVisible ? '条码、色号或尺码' : '色号或尺码'" @change="page = 1" />
+          <a-input-search v-model:value="keyword" allow-clear :placeholder="searchHint" @change="page = 1" />
           <a-button type="link" @click="resetFilters">重置</a-button>
         </div>
       </div>
       <div class="table-btn-block sku-actions">
         <div class="table-operate-block">
-          <a-space wrap :size="6">
+          <a-space wrap :size="8">
             <EnableSwitch
               v-if="item.ownerSetId && typeof item.disabledFlag === 'boolean' && statusAllowed('productItem')"
               :value="statusValue(item.disabledFlag)"
@@ -58,14 +58,21 @@
               @change="act('itemStatus')"
             />
             <a-button data-design-button="生成规格" v-if="generateAllowed()" type="primary" :disabled="busy || blocked" @click="showGeneration">生成规格</a-button>
-            <a-popconfirm v-if="canPrice()" title="按款号及款码的当前价格更新所有未审核规格？" @confirm="act('price')">
+            <a-popconfirm v-if="canPrice()" title="按款号及款码价格更新原款未审核规格？子款价格保留。" @confirm="act('price')">
               <a-button data-design-button="更新未审核价格" :disabled="blocked || busy || !item.skus?.length">更新未审核价格</a-button>
             </a-popconfirm>
             <a-button data-design-button="规格详情" :disabled="!list.current || busy" @click="list.open()">规格详情</a-button>
+            <a-button v-if="newBarcode" data-design-button="新增条码" :disabled="blocked || locked" @click="openSku('add')">新增条码</a-button>
+            <a-button v-if="canOpenBarcode" data-design-button="条码详情" :disabled="blocked || locked || !list.single" @click="openSku('barcode')">条码详情</a-button>
+            <a-button v-if="canOpenPrice" data-design-button="规格价格" :disabled="blocked || locked || !list.single" @click="openSku('price')">规格价格</a-button>
             <template v-if="statusAllowed('productSku') && view('disabledFlag', 'productSku')">
               <a-button data-design-button="货品规格·启用" :disabled="blocked || !eligible('disabledFlag', false).length" @click="batch('disabledFlag', false)">启用</a-button>
               <a-button data-design-button="货品规格·停用" :disabled="blocked || !eligible('disabledFlag', true).length" @click="batch('disabledFlag', true)">停用</a-button>
             </template>
+            <a-button v-if="canReviewBarcode('approve')" data-design-button="审核条码"
+              :disabled="blocked || locked || !eligible('barcodeApprovedFlag', true).length" @click="batch('barcodeApprovedFlag', true)">审核条码</a-button>
+            <a-button v-if="canReviewBarcode('revoke')" data-design-button="撤审条码"
+              :disabled="blocked || locked || !eligible('barcodeApprovedFlag', false).length" @click="batch('barcodeApprovedFlag', false)">撤审条码</a-button>
             <template v-if="view('priceApprovedFlag', 'productSku')">
               <a-button v-if="canApprove(true)" data-design-button="审核价格" :disabled="blocked || !eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)"
                 >审核价格</a-button
@@ -112,7 +119,7 @@
           </template>
           <template v-else-if="column.dataIndex?.endsWith('Price')">{{ displayDecimal(text) }}</template>
           <template v-else-if="periods.includes(column.dataIndex)">{{ text || '—' }}</template>
-          <template v-else-if="column.dataIndex === 'priceApprovedFlag' && typeof text === 'boolean'">
+          <template v-else-if="(column.dataIndex === 'priceApprovedFlag' || column.dataIndex === 'barcodeApprovedFlag') && typeof text === 'boolean'">
             <a-tag :color="text ? 'green' : 'orange'">{{ text ? '已审核' : '未审核' }}</a-tag>
           </template>
         </template>
@@ -137,6 +144,8 @@
       </div>
     </div>
   </a-spin>
+  <SkuForm v-if="canOpenBarcode" ref="barcodeForm" module="productBarcode" :fixed-item-id="item.id" @reload-list="refresh" />
+  <SkuForm v-if="canOpenPrice" ref="priceForm" module="productPrice" :fixed-item-id="item.id" @reload-list="refresh" />
   <RecordPanel
     v-model:open="generating"
     :draft="{ manual }"
@@ -147,7 +156,7 @@
     :busy="busy"
   >
     <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
-    <a-alert type="info" show-icon message="只补齐启用款色、款码与可用品牌的新组合。新增规格默认停用，已有条码、价格和启停状态均保留。" />
+    <a-alert type="info" show-icon message="只补齐原款启用款色、款码与可用品牌的组合。新增规格默认停用，已有资料保留。子款请用「新增条码」单独维护。" />
     <p>未指定的条码由系统分配。仅复制可查看且有新增填写权限的价格。</p>
     <a-button data-design-button="指定外部条码" v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
     <a-button data-design-button="货品规格·移除所选" danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
@@ -231,7 +240,10 @@
   import { computed, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { amounts, periods } from '/@/api/business/product/sku-model';
+  import SkuForm from '/@/components/business/product/sku/form.vue';
+  import { skuAccess } from '/@/components/business/product/sku/access';
+  import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
+  import { amounts, barcodeDetails, labels, periods } from '/@/api/business/product/sku-model';
   import { identity, skuLabel, type Item, type Sku, type SetPart, type Combination } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
@@ -246,7 +258,28 @@
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
   const item = computed(() => props.item);
   const itemEnabled = computed(() => view('disabledFlag') && item.value.disabledFlag === false);
-  const barcodeVisible = computed(() => view('skus') && view('barcode', 'productBarcode'));
+  const barcodeAccess = skuAccess('productBarcode', user);
+  const barcodeVisible = computed(() => barcodeAccess.view('barcode'));
+  const priceAccess = skuAccess('productPrice', user);
+  const visibleDetails = computed(() => barcodeDetails.filter(barcodeAccess.view));
+  const searchHint = computed(() => [visibleDetails.value.includes('subItemCode') && '子款号', barcodeVisible.value && '条码', '色号或尺码'].filter(Boolean).join('、'));
+  const barcodeForm = shallowRef<InstanceType<typeof SkuForm>>();
+  const priceForm = shallowRef<InstanceType<typeof SkuForm>>();
+  const canOpenBarcode = computed(() => !item.value.ownerSetId && barcodeAccess.view('itemId'));
+  const canOpenPrice = computed(() => !item.value.ownerSetId && priceAccess.view('itemId'));
+  const canReviewBarcode = (action: 'approve' | 'revoke') => canOpenBarcode.value && itemEnabled.value && barcodeAccess.allowed(action);
+  const newBarcode = computed(() => canOpenBarcode.value && itemEnabled.value && barcodeAccess.can('add') && !barcodeAccess.missing().length);
+  async function openSku(action: 'barcode' | 'price' | 'add') {
+    if (props.blocked || locked.value) return;
+    if (action === 'add') {
+      if (newBarcode.value) await barcodeForm.value?.showModal();
+      return;
+    }
+    const row = list.single;
+    if (!row || !item.value.skus?.includes(row)) return;
+    if (action === 'barcode') await barcodeForm.value?.showModal(row);
+    else await priceForm.value?.showModal(row);
+  }
   const visibleLabel = (current: Item, sku: Sku) => skuLabel(current, barcodeVisible.value ? sku : { ...sku, barcode: undefined });
   const busy = ref(false);
   const keyword = ref('');
@@ -300,6 +333,7 @@
         !term ||
         [
           barcodeVisible.value && row.barcode,
+          ...visibleDetails.value.map((field) => row[field]),
           view('colors') && colorName(row.itemColorId),
           view('sizes') && sizeName(row.itemSizeId),
           view('brands') && row.itemBrandId && brandName(row.itemBrandId),
@@ -318,6 +352,7 @@
         { key: 'enabled', text: '启用', match: (row) => row.disabledFlag === false },
         { key: 'disabled', text: '停用', match: (row) => row.disabledFlag === true }
       );
+    if (barcodeAccess.view('barcodeApprovedFlag')) tests.push({ key: 'barcodePending', text: '条码待审', match: (row) => row.barcodeApprovedFlag === false });
     if (view('priceApprovedFlag', 'productSku')) tests.push({ key: 'pending', text: '价格待审', match: (row) => row.priceApprovedFlag === false });
     return tests.map((entry) => ({ ...entry, count: candidates.value.filter(entry.match).length }));
   });
@@ -352,7 +387,7 @@
     const prices = item.value;
     const bySize = new Map(prices.sizes?.map((size) => [size.id, size.outPrice]));
     return prices.skus?.every((sku) => {
-      if (sku.priceApprovedFlag || amounts.some((key) => sku[key] != null)) return true;
+      if (sku.subItemCode || sku.priceApprovedFlag || amounts.some((key) => sku[key] != null)) return true;
       return amounts.every((key) => {
         const value = key === 'outPrice' ? bySize.get(sku.itemSizeId) ?? prices.outPrice : prices[key];
         return value == null || edit(key, 'productPriceCreate');
@@ -367,11 +402,12 @@
     amounts.every((k) => view(k) && edit(k, 'productSku') && edit(k, 'productPrice')) && canInitialize.value;
   const canApprove = (approve: boolean) =>
     itemEnabled.value &&
+    priceAccess.view('itemColorId') && priceAccess.view('itemSizeId') && (!item.value.splitBrandFlag || priceAccess.view('itemBrandId')) &&
     user.hasPermission('product:item:approve') && user.hasPermission(approve ? 'product:price:approve' : 'product:price:revoke') &&
     edit('priceApprovedFlag', 'productSku') && edit('priceApprovedFlag', 'productPrice') &&
     amounts.every(priceVisible) && periods.every((key) => view(key, 'productPrice'));
   const statusAllowed = (resource: string) => user.hasPermission('product:item:status') && edit('disabledFlag', resource) &&
-    (resource !== 'productSku' || (itemEnabled.value && user.hasPermission('product:barcode:status') && edit('disabledFlag', 'productBarcode')));
+    (resource !== 'productSku' || (itemEnabled.value && barcodeAccess.allowed('enable') && (!item.value.splitBrandFlag || barcodeAccess.view('itemBrandId'))));
   const generateAllowed = () =>
     itemEnabled.value &&
     user.hasPermission('product:item:generate') && edit('skus') && view('colors') && view('sizes') && (!item.value?.splitBrandFlag || view('brands')) &&
@@ -388,6 +424,7 @@
     [
       { dataIndex: 'garmentFile', title: '款色图', width: 96, visible: showColorPhoto.value },
       { dataIndex: 'barcode', title: '条码', width: 168, visible: barcodeVisible.value },
+      { dataIndex: 'subItemCode', title: labels.subItemCode, width: 152, visible: barcodeAccess.view('subItemCode') },
       { dataIndex: 'itemColorId', title: '款色', width: 120, visible: view('colors') },
       { dataIndex: 'itemSizeId', title: '款码', width: 100, visible: view('sizes') },
       {
@@ -396,6 +433,7 @@
         width: 120,
         visible: view('brands') && view('name', 'productBrand') && !!item.value?.splitBrandFlag,
       },
+      { dataIndex: 'barcodeApprovedFlag', title: labels.barcodeApprovedFlag, width: 128, visible: barcodeAccess.view('barcodeApprovedFlag') },
       { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: view('priceApprovedFlag', 'productSku') },
       { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
       { dataIndex: 'tagPrice', title: '吊牌价', width: 115, visible: priceVisible('tagPrice') },
@@ -403,6 +441,7 @@
       { dataIndex: 'costPrice', title: '成本价', width: 115, visible: priceVisible('costPrice') },
       { dataIndex: 'effectiveFrom', title: '生效日期', width: 138, visible: view('effectiveFrom', 'productPrice') },
       { dataIndex: 'effectiveTo', title: '失效日期（含）', width: 154, visible: view('effectiveTo', 'productPrice') },
+      ...visibleDetails.value.filter((key) => key !== 'subItemCode').map((key) => ({ dataIndex: key, title: labels[key], width: 168, visible: true })),
     ].filter((c) => c.visible)
   );
   // 套装和普通款的列不同，列偏好只保留到本次打开结束。
@@ -499,6 +538,7 @@
       if (!isCurrentSession(session)) return;
       generating.value = mapping.value = false;
       message.success(notice);
+      busy.value = false;
       emit('refresh');
     } catch (e) {
       if (isCurrentSession(session) && !isStaleSessionError(e)) {
@@ -506,23 +546,29 @@
         if (action === 'generate' || action === 'mapping') {
           const { code } = readSaveFailure(e);
           needsReview.value = !code || code === 30038 || code === 30004;
-        } else emit('refresh');
+        } else {
+          busy.value = false;
+          emit('refresh');
+        }
       }
     } finally {
       busy.value = false;
     }
   }
-  type SkuFlag = 'disabledFlag' | 'priceApprovedFlag';
-  const eligible = (key: SkuFlag, next: boolean) => list.targets.filter((row) => row[key] === !next);
+  type SkuFlag = 'disabledFlag' | 'priceApprovedFlag' | 'barcodeApprovedFlag';
+  const eligible = (key: SkuFlag, next: boolean) => list.targets.filter((row) =>
+    row[key] === !next && (!row.subItemCode || (key === 'priceApprovedFlag' ? priceAccess : barcodeAccess).view('subItemCode')));
   async function batch(key: SkuFlag, next: boolean) {
     const current = item.value;
     if (!current || busy.value || props.blocked) return;
     const status = key === 'disabledFlag';
+    const barcode = key === 'barcodeApprovedFlag';
+    let reload = false;
     let version = current.version;
     await runRecordBatch({
       rows: eligible(key, next),
       busy,
-      action: status ? (next ? '停用' : '启用') : next ? '审核价格' : '撤审价格',
+      action: status ? (next ? '停用' : '启用') : (next ? '审核' : '撤审') + (barcode ? '条码' : '价格'),
       label: (row) => visibleLabel(current, row),
       async execute(row) {
         // 上一条写入会推进聚合版本。重读并校验下一行，遇到外部并发写立即停止。
@@ -533,27 +579,30 @@
           current !== item.value ||
           !user.hasPermission('product:item:query') ||
           !view('skus') ||
-          !view(key, 'productSku') ||
+          (barcode ? !barcodeAccess.view(key) : !view(key, 'productSku')) ||
           latest.version !== version ||
           !sku ||
           sku.version !== row.version ||
           sku[key] !== !next
         )
           throw new Error('规格已变化');
-        if (status && statusAllowed('productSku')) await itemApi.skuStatus(identity(latest), row.id, next);
+        if (barcode) {
+          const action = next ? 'approve' : 'revoke';
+          if (!canReviewBarcode(action)) throw new Error('审码权限已变化');
+          await productBarcodeApi[action]({ id: sku.id, itemId: current.id, version: sku.version });
+        } else if (status && statusAllowed('productSku')) await itemApi.skuStatus(identity(latest), row.id, next);
         else if (!status && canApprove(next)) await itemApi.approval(identity(latest), row.id, next);
         else throw new Error('操作权限已变化');
         version++;
       },
-      refresh() {
-        emit('refresh');
-      },
+      refresh() { reload = true; },
     });
+    if (reload && isCurrentSession(session) && current === item.value) refresh();
   }
   watch([generating, mapping], ([gen, map]) => {
     if (!gen && !map && needsReview.value) emit('refresh');
   });
-  const locked = computed(() => busy.value || generating.value || mapping.value || list.previewOpen);
+  const locked = computed(() => !!barcodeForm.value?.open || !!priceForm.value?.open || busy.value || generating.value || mapping.value || list.previewOpen);
   defineExpose({ locked });
 </script>
 <style scoped>

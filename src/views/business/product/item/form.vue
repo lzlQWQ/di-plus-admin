@@ -105,6 +105,12 @@
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
             <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
+          <a-tab-pane v-if="original && !original.ownerSetId && techVisible()" key="usageAndPack" tab="用料与包装">
+            <ItemTech ref="techPanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+          </a-tab-pane>
+          <a-tab-pane v-if="original && !original.ownerSetId && canReadUsage('productItem', user)" key="usage" tab="关联使用">
+            <ArchiveUsage v-if="tab === 'usage'" :key="original.id" source="productItem" :record-id="original.id" :blocked="dirty || locked || stale" />
+          </a-tab-pane>
           <a-tab-pane v-for="link in linkedSheets" :key="link" :tab="link === 'quote' ? '报价单' : '样品订单'">
             <SampleList ref="samplePanels" v-if="original && tab === link" :key="link + original.id" :kind="link" :item="original">
               <template #quote="{ selected, busy: sheetBusy }">
@@ -132,7 +138,7 @@
           @click="save"
           >保存</a-button
         >
-        <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked" />
+        <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || !!techPanel?.hasUnsavedChanges()" />
       </a-space>
     </template>
   </RecordPanel>
@@ -167,6 +173,9 @@
   import ItemRelations from './components/item-relations.vue';
   import { copyDraft } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
+  import ItemTech, { techVisible } from './components/item-tech.vue';
+  import ArchiveUsage from '/@/components/business/product/archive-usage.vue';
+  import { canReadUsage } from '/@/components/business/product/usage';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { canReference } from '/@/components/business/partner/reference';
   import StyleMaterials from '/@/views/business/product/item/components/style-materials.vue';
@@ -197,13 +206,14 @@
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const specs = ref<InstanceType<typeof ItemSkus>>();
   const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
+  const techPanel = ref<InstanceType<typeof ItemTech>>();
   const uploads = ref(0);
   function pendingPhoto(start: boolean) {
     uploads.value += start ? 1 : -1;
   }
   const samplePanels = ref<InstanceType<typeof SampleList>[]>([]);
   const sampleOpen = computed(() => samplePanels.value.some(sheet => sheet.locked));
-  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value);
+  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || !!techPanel.value?.saving);
   const stale = ref(false);
   const labels = {
     ...fieldNames,
@@ -254,6 +264,7 @@
       return;
     }
     const nextTab = String(key);
+    if (tab.value === 'usageAndPack' && nextTab !== 'usageAndPack' && !(await leaveTech())) return;
     if (uploads.value && [tab.value, nextTab].some((value) => value === 'variants' || value === 'images')) {
       message.info('请等待图片上传完成');
       return;
@@ -296,7 +307,13 @@
       ? 'parts'
       : 'base';
   }
+  async function leaveTech() {
+    const current = techPanel.value;
+    if (current?.saving) return false;
+    return !current?.hasUnsavedChanges() || (await current.requestClose());
+  }
   async function beforeClosePanel() {
+    if (!(await leaveTech())) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
       return await routePanel.value.requestClose();
     }
@@ -304,6 +321,7 @@
   }
   async function beforeLeave() {
     if (locked.value) return false;
+    if (!(await leaveTech())) return false;
     if (routePanel.value?.hasUnsavedChanges()) {
       const ok = await routePanel.value.requestClose();
       if (!ok) return false;
@@ -314,10 +332,13 @@
   async function navigate(id: string, ownerSetId?: string) {
     if (await beforeLeave()) await showModal({ id, ownerSetId });
   }
-  function refresh() {
+  async function refresh() {
     if (!original.value || dirty.value) return;
+    const current = original.value.id;
+    const active = tab.value;
     emit('reloadList');
-    return showModal(original.value);
+    await showModal(original.value);
+    if (ready.value && current === original.value?.id && active === 'skus' && view('skus')) tab.value = active;
   }
   const factoryEditable = computed(() => !readonly.value && !locked.value && !stale.value && edit('factories'));
   const tab = ref('base');
@@ -412,6 +433,10 @@
   }
   async function save() {
     if (stale.value || !ready.value || locked.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
+    if (techPanel.value?.hasUnsavedChanges()) {
+      message.info('请先保存或放弃「用料与包装」中的修改');
+      return false;
+    }
     busy.value = true;
     try {
       // 仅更新扩展字段时，旧资料里未维护的客户或款色不参与本次变更。

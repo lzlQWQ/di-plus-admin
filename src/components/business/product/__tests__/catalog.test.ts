@@ -43,6 +43,25 @@ const fields: FieldSpec[] = [
   { key: 'sortOrder', title: '排序号' },
   { key: 'customerColorCode', title: '客户色号' },
 ];
+
+describe('档案关联与历史文字共用一个授权字段', () => {
+  it.each([
+    ['voucherSubjectName', 'voucherSubjectId'],
+    ['covenantName', 'covenantId'],
+  ] as const)('%s 只提交有权修改的关联差异，同名也能绑定或解除', (key, linkedId) => {
+    const spec: FieldSpec[] = [{ key, linkedId, title: '关联档案' }];
+    const history = { [key]: '历史名称' };
+    const id = '9100000000000000001';
+    const linked = { ...history, [linkedId]: id };
+    expect(changes(spec, linked, history, () => true)).toEqual({ [linkedId]: id });
+    expect(changes(spec, history, linked, () => true)).toEqual({ [linkedId]: null, ...history });
+    expect(changes(spec, linked, {}, () => true)).toEqual({ [linkedId]: id });
+    expect(changes(spec, history, {}, () => true)).toEqual(history);
+    expect(changes(spec, linked, linked, () => true)).toEqual({});
+    expect(changes(spec, linked, history, () => false)).toEqual({});
+    expect(changes(spec, {}, linked, () => true)).toEqual({ [key]: null, [linkedId]: null });
+  });
+});
 const row: CatalogRow = {
   id: '90071992547409999',
   version: 0,

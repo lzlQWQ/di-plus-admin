@@ -441,6 +441,27 @@ describe('款号主客户与分客户款号（B22）', () => {
     mounted.unmount();
   });
 
+  it('概览按字段授权展示主面料采购价和单位，保留有效小数', async () => {
+    const modelValue = draftOf(structuredClone(item));
+    const snapshot = { purchasePrice: '0.0000001100', purchaseUnit: '米' };
+    modelValue.materials = [{ materialId: '501', primaryFlag: true, sourceVersion: 1, snapshot }];
+    async function overview() {
+      const panel = mountWithStubs(ItemOverview, { modelValue, readonly: true, existing: true });
+      await settle();
+      const value = content(panel.root);
+      panel.unmount();
+      return value;
+    }
+    expect(await overview()).toContain('含税采购价 0.00000011 / 米');
+    permState.hiddenFields.add('materialItem.purchaseUnitId');
+    snapshot.purchasePrice = '22.0000';
+    const priceOnly = await overview();
+    expect(priceOnly).toContain('含税采购价 22');
+    expect(priceOnly).not.toContain('/ 米');
+    permState.hiddenFields.add('materialItem.purchasePrice');
+    expect(await overview()).not.toContain('含税采购价');
+  });
+
   it('概览仅在具备客户查询权与字段查看权时回显主客户，且不泄露无权文本', async () => {
     const draftRef = ref<Draft>(draftOf(structuredClone(withCustomers)));
     const visible = mountWithStubs(ItemOverview, {

@@ -350,7 +350,7 @@
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
   const form = ref<InstanceType<typeof ItemForm>>();
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
-  const barcodeVisible = computed(() => view('skus') && user.canViewField('productBarcode', 'barcode'));
+  const barcodeVisible = computed(() => view('skus') && user.hasPermission('product:barcode:query') && user.canViewField('productBarcode', 'barcode'));
   watch(barcodeVisible, (visible) => {
     if (visible) return;
     query.value.barcode = undefined;
@@ -409,6 +409,13 @@
   });
   const locked = computed(() => batchOpen.value || loading.value || busy.value || !!form.value?.locked);
   const leave = () => form.value?.beforeLeave() ?? true;
+  import { useUsageLink } from '/@/components/business/product/usage-link';
+  useUsageLink('productItem', () => loading.value, async (id) => {
+    if (locked.value || form.value?.open || !form.value || !can('query')) return false;
+    list.clear();
+    list.locate(id);
+    await form.value.showModal({ id });
+  });
   const list = useRecordList(() => rows.value, {
     disabled: () => locked.value,
     beforeLeave: leave,

@@ -31,9 +31,7 @@
       </div>
       <div v-if="primary && view('materials')" class="facts" data-change-field="materials">
         <span v-if="primary.name && user.canViewField('materialItem', 'name')">主面料 {{ primary.name }}</span>
-        <span v-if="primary.purchasePrice != null && user.canViewField('materialItem', 'purchasePrice')"
-          >含税采购价 {{ displayDecimal(primary.purchasePrice) }}{{ primary.purchaseUnit ? ' / ' + primary.purchaseUnit : '' }}</span
-        >
+        <span v-if="purchaseLabel">含税采购价 {{ purchaseLabel }}</span>
       </div>
       <div v-if="prices.length" class="prices">
         <label v-for="field in prices" :key="field" :data-change-field="field">
@@ -72,6 +70,12 @@
   const user = useUserStore();
   const view = (key: string) => user.canViewField('productItem', key);
   const primary = computed(() => draft.value.materials?.find((row) => row.primaryFlag)?.snapshot);
+  const purchaseLabel = computed(() => {
+    const source = primary.value;
+    if (source?.purchasePrice == null || source.purchasePrice === '' || !user.canViewField('materialItem', 'purchasePrice')) return '';
+    const price = displayDecimal(source.purchasePrice);
+    return source.purchaseUnit && user.canViewField('materialItem', 'purchaseUnitId') ? price + ' / ' + source.purchaseUnit : price;
+  });
   const editable = computed(() => !props.readonly && view('images') && user.canEditField('productItem', 'images'));
   const slots = computed(() => {
     const images = draft.value.images;

@@ -22,9 +22,9 @@
   <a-tree-select
     v-else
     :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
-    :value="value ?? undefined"
+    :value="awaitingLabel ? undefined : value ?? undefined"
     :tree-data="nodes"
-    :placeholder="placeholder"
+    :placeholder="awaitingLabel ? historicalLabel || '—' : placeholder"
     :loading="loading"
     :disabled="disabled || !can('query') || loading || failed"
     allow-clear
@@ -55,6 +55,7 @@
       value?: Id | null;
       disabled?: boolean;
       placeholder?: string;
+      historicalLabel?: string;
       excludeId?: Id;
       delivery?: boolean;
       country?: boolean;
@@ -72,6 +73,10 @@
   const emit = defineEmits<{ 'update:value': [value: Id | undefined]; change: [value: Id | undefined] }>();
   const { api, label, view, can } = useCatalogAccess(props.delivery ? 'basicDeliveryCategory' : props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
   const rows = shallowRef<ProductCategoryVO[]>([]);
+  // 分类载入前仅展示已获授权的名称，避免树选择器短暂显示主键。
+  const awaitingLabel = computed(() =>
+    props.historicalLabel !== undefined && props.value && !rows.value.some((row) => row.id === props.value)
+  );
   const nodes = computed(() => {
     const types = dict.getDictData(MATERIAL_KIND) as { id: Id; dataValue: string }[];
     const scoped = props.archive
