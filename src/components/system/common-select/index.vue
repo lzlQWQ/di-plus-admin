@@ -83,6 +83,14 @@
   const options = ref<CommonSelectOption[]>([]);
   const visibleOptions = computed(() => {
     const visible = excludeOptions(options.value, props.excludeValues);
+    // 远程搜索结果只有当前一页，已选行不在本页时保留授权标签，不能将主键显示为名称。
+    if (['fabricQualitySource', 'fabricQualityInspector', 'accessoryQualitySource', 'accessoryQualityInspector', 'stockMonthWarehouse'].includes(props.type)) {
+      const entries = visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' }));
+      const value = selectValue.value;
+      if (typeof value !== 'string' || entries.some((entry) => entry.value === value)) return entries;
+      const label = props.historicalLabels?.[value] || selectedLabel.value || '—';
+      return [...entries, { value, label: label === value ? '—' : label, disabled: true }];
+    }
     if (props.historicalLabels) {
       const known = new Set(visible.filter((entry) => entry.label).map((entry) => entry.value));
       const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
@@ -115,6 +123,10 @@
     ];
   });
   const selectValue = ref<Id | Id[] | undefined>(normalizeValue(props.value));
+  const selectedLabel = ref<string>();
+  watch(selectValue, (value) => {
+    selectedLabel.value = options.value.find((item) => item.value === value)?.label;
+  }, { flush: 'sync' });
 
   watch([() => props.value, () => props.multiple], () => {
     selectValue.value = normalizeValue(props.value);

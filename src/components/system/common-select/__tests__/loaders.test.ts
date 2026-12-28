@@ -10,6 +10,15 @@ import { userApi } from '/@/api/system/user-api';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/common-select/loaders';
 
+const business = vi.hoisted(() => ({ inspection: vi.fn(), finance: vi.fn(), month: vi.fn() }));
+vi.mock('/@/api/business/supply/supply-api', () => ({
+  supplyApi: (kind: string) => ({ options: (field: string, params: unknown) => business.inspection(kind, field, params) }),
+}));
+vi.mock('/@/api/business/finance/finance-api', () => ({
+  financeApi: (kind: string) => ({ options: (...args: unknown[]) => business.finance(kind, ...args) }),
+}));
+vi.mock('/@/api/business/stock/month-api', () => ({ stockMonthApi: { warehouses: business.month } }));
+
 vi.mock('/@/api/business/customer/customer-api', () => ({ customerApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/business/process/group/group-api', () => ({ processGroupApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/business/process/operation/operation-api', () => ({ processOperationApi: { queryOptions: vi.fn() } }));
@@ -25,6 +34,31 @@ vi.mock('/@/api/system/user-group/user-group-api', () => ({ userGroupApi: { quer
 beforeEach(() => vi.clearAllMocks());
 
 describe('通用下拉加载与排除', () => {
+  it('两类检验单按模块和字段分别取候选，主键按字符串透传', async () => {
+    const params = { keyword: '检', selectedId: '9007199254740993002' };
+    const rows = [{ value: params.selectedId, label: '检验员甲' }];
+    business.inspection.mockResolvedValue({ data: rows });
+    for (const [loader, kind, field] of [
+      ['fabricQualityInspector', 'FabricQuality', 'inspectorId'],
+      ['fabricQualitySource', 'FabricQuality', 'sourceId'],
+      ['accessoryQualityInspector', 'AccessoryQuality', 'inspectorId'],
+      ['accessoryQualitySource', 'AccessoryQuality', 'sourceId'],
+    ] as const) {
+      expect(await COMMON_SELECT_LOADER_MAP[loader](params)).toBe(rows);
+      expect(business.inspection).toHaveBeenLastCalledWith(kind, field, params);
+    }
+  });
+  it('财务缺少字段时不请求，指定往来类型、选中键与月结仓库分别透传', async () => {
+    const selectedId = '9007199254740993002';
+    business.month.mockResolvedValue({ data: [] });
+    business.finance.mockResolvedValue({ data: [] });
+    expect(await COMMON_SELECT_LOADER_MAP.finance({ financeKind: 'advance' })).toEqual([]);
+    expect(business.finance).not.toHaveBeenCalled();
+    await COMMON_SELECT_LOADER_MAP.finance({ financeKind: 'advance', financeField: 'partnerId', partnerType: 'CUSTOMER', keyword: '客户', selectedId });
+    expect(business.finance).toHaveBeenCalledWith('advance', 'partnerId', 'CUSTOMER', '客户', selectedId);
+    await COMMON_SELECT_LOADER_MAP.stockMonthWarehouse({ keyword: '布料' });
+    expect(business.month).toHaveBeenCalledWith('布料');
+  });
   it('部门下拉复用部门 options 并保留服务端标签与长 ID', async () => {
     const rows = [{ value: '90071992547409993', label: '研发部' }];
     vi.mocked(departmentApi.queryOptions).mockResolvedValueOnce({ data: rows } as never);

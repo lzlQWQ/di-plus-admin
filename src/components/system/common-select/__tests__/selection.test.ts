@@ -6,6 +6,7 @@ import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 
 vi.mock('../loaders', () => ({
   COMMON_SELECT_LOADER_MAP: {
+    fabricQualityInspector: vi.fn().mockResolvedValue([]),
     customer: vi.fn().mockResolvedValue([]),
     department: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '研发部' }]),
     user: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '张三' }]),
@@ -23,7 +24,7 @@ afterEach(() => {
 async function mount(
   multiple = false,
   value: string | string[] = '90071992547409999',
-  type: 'department' | 'customer' | 'user' = 'department',
+  type: 'department' | 'customer' | 'user' | 'fabricQualityInspector' = 'department',
   remoteSearch = false,
   historicalLabels?: Record<string, string>
 ) {
@@ -39,6 +40,13 @@ async function mount(
 }
 
 describe('通用下拉单选和多选', () => {
+  it('检验员历史值仅显示当前关联的授权姓名，缺失时不回退主键', async () => {
+    const id = '90071992547409999';
+    const history = await mount(false, id, 'fabricQualityInspector', true, { [id]: '李华' });
+    expect(history.select().props.options).toEqual([{ value: id, label: '李华', disabled: true }]);
+    const hidden = await mount(false, id, 'fabricQualityInspector', true);
+    expect(hidden.select().props.options).toEqual([{ value: id, label: '—', disabled: true }]);
+  });
   it('单选沿用字符串值，清空发出undefined', async () => {
     const view = await mount();
     expect(COMMON_SELECT_LOADER_MAP.department).toHaveBeenCalledOnce();

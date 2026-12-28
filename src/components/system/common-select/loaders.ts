@@ -12,6 +12,8 @@ import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
 import { productStandardApi } from '/@/api/business/product/standard/standard-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { supplyApi } from '/@/api/business/supply/supply-api';
+import { financeApi, type Kind, type Reference } from '/@/api/business/finance/finance-api';
+import { stockMonthApi } from '/@/api/business/stock/month-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
 import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
@@ -38,6 +40,9 @@ import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams {
+  financeKind?: Kind;
+  financeField?: Reference;
+  partnerType?: string;
   filter?: boolean;
   business?: string;
   keyword?: string;
@@ -54,6 +59,15 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  finance: async (params?: CommonSelectParams) =>
+    params?.financeKind && params.financeField
+      ? (await financeApi(params.financeKind).options(params.financeField, params.partnerType, params.keyword, params.selectedId)).data
+      : [],
+  stockMonthWarehouse: async (params?: CommonSelectParams) => (await stockMonthApi.warehouses(params?.keyword)).data,
+  fabricQualitySource: async (params?: CommonSelectParams) => (await supplyApi('FabricQuality').options('sourceId', params)).data,
+  fabricQualityInspector: async (params?: CommonSelectParams) => (await supplyApi('FabricQuality').options('inspectorId', params)).data,
+  accessoryQualitySource: async (params?: CommonSelectParams) => (await supplyApi('AccessoryQuality').options('sourceId', params)).data,
+  accessoryQualityInspector: async (params?: CommonSelectParams) => (await supplyApi('AccessoryQuality').options('inspectorId', params)).data,
   ruleWarehouse: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('warehouseId', params)).data,
   ruleCategory: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('categoryId', params)).data,
   ruleDepartment: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('departmentId', params)).data,
