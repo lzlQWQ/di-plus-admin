@@ -108,7 +108,7 @@
                 :disabled="busy || !source"
                 @click="picking = true"
               >
-                <ImportOutlined />从{{ sourceTitle }}带入
+                <ImportOutlined />从{{ mpsNumber ? '生产制单' : sourceTitle }}带入
               </a-button>
               <a-button
                 v-if="!sourced && mayAppend"
@@ -233,10 +233,11 @@
     :kind="kind"
     :source="source"
     :field="reference"
-    :title="sourceTitle"
-    :source-label="text(draft[labelKey(sourceField)])"
+    :title="mpsNumber ? '生产制单' : sourceTitle"
+    :source-label="mpsNumber || text(draft[labelKey(sourceField)])"
+    :mps-id="text(draft.mpsId)"
     :process="text(draft.processId)"
-    :editing-id="kind === 'processin' ? original?.id : undefined"
+    :editing-id="kind === 'processin' || kind === 'process' ? original?.id : undefined"
     :lines="lines"
     :previous="previousLines"
     :fields="sourceFields"
@@ -351,6 +352,7 @@
     () => config.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
   );
   const source = computed(() => (view(sourceField) ? text(draft.value[sourceField]) : undefined));
+  const mpsNumber = computed(() => (kind === 'process' && view('mpsId') ? text(draft.value.mpsName) : undefined));
   const lines = computed(() => draft.value.lines ?? []);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
@@ -362,7 +364,7 @@
       (!(config.source || draft.value.productionId || original.value?.productionId) || can('transfer'))
   );
   const fieldRight = (key: string) => view(key) && user.canEditField(config.resource + (original.value ? '' : 'Create'), key);
-  const write = (key: string) => editable.value && fieldRight(key) && (key !== 'productionId' || can('transfer'));
+  const write = (key: string) => editable.value && fieldRight(key) && (!['productionId', 'mpsId'].includes(key) || can('transfer'));
   const required = (key: string) => config.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) =>
     view(key) &&
@@ -493,6 +495,7 @@
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
     if (tab.value === 'BOM') return '填写本单耗用的面辅料总量，作为领料依据。用料不计入产出合计。';
+    if (mpsNumber.value) return '仅显示当前制单的款色尺码。可用量按本工序的生产订单和制单剩余件数取较小值。';
     if (sourced.value && !source.value) return '请先选择' + sourceTitle + '，再按可用量带入明细。';
     if (kind === 'refund') return '退料与核销共用领料余额。过账后退回原仓库、原批次。';
     if (kind === 'consume') return '实耗与损耗合计冲减在外余额，不再扣减仓库库存。仅登记损耗时，实耗填 0。';
@@ -594,7 +597,11 @@
   function headerLocked(key: string) {
     if (returning && key === 'sourceId' && !write('warehouseId')) return true;
     if (returning && key === 'warehouseId') return true;
-    if (key === sourceField && outputs.value.length && (!write('lines') || !view(reference) || !removable(outputs.value))) return true;
+    if (key === 'productionId' && draft.value.mpsId && !write('mpsId')) return true;
+    if (key === 'mpsId' && (!write('lines') || !write(reference) || !user.canViewField('mpsOrder', 'quantity')
+        || !user.canViewField('mpsOrder', 'lines') || !user.canViewField('mpsOrder', 'productionLineId'))) return true;
+    if ((key === sourceField || key === 'mpsId') && outputs.value.length && (!write('lines') || !view(reference) || !removable(outputs.value)))
+      return true;
     if (key === 'warehouseId' && config.pick && lines.value.length && (!write('lines') || !write('stockId'))) return true;
     if (key === 'warehouseId' && config.inbound && lines.value.some((row) => row.id || row.binId) && (!write('lines') || !write('binId')))
       return true;
@@ -626,7 +633,7 @@
       message.warning('无法使用该领料单，请核对领料明细和库存批次权限');
       return;
     }
-    const discard = key === sourceField && outputs.value.length > 0;
+    const discard = (key === sourceField || key === 'mpsId') && outputs.value.length > 0;
     const dependent = config.pick ? 'stockId' : config.inbound ? 'binId' : undefined;
     const changeStock = key === 'warehouseId' && dependent && lines.value.some((r) => r[dependent]);
     const apply = () => {
@@ -640,12 +647,13 @@
         suggested.value = false;
       }
       if (changeStock) for (const row of lines.value) setValue(row, dependent);
+      if (key === 'productionId') setValue(draft.value, 'mpsId');
       setValue(draft.value, key, value, option);
       if (returning && key === 'sourceId' && write('warehouseId')) {
         draft.value.warehouseId = option?.warehouseId;
         draft.value.warehouseName = option?.warehouseName;
       }
-      if (key === sourceField) tab.value = 'OUTPUT';
+      if (key === sourceField || key === 'mpsId') tab.value = 'OUTPUT';
     };
     if (discard || changeStock)
       ask(
@@ -801,7 +809,7 @@
           if (write('lines')) {
             const linked = kind === 'process' && !!record.productionId;
             draft.value.lines = (record.lines ?? [])
-              .filter((row) => (row.lineType === 'BOM' ? write('materialId') : !linked || (!!draft.value.productionId && write(reference))))
+              .filter((row) => (row.lineType === 'BOM' ? write('materialId') : !linked || (!!draft.value.productionId && (!record.mpsId || !!draft.value.mpsId) && write(reference))))
               .map(copyLine);
           }
         }

@@ -11,6 +11,9 @@
         <a-form-item v-if="view('number')" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" placeholder="搜索单据编号" aria-label="单据编号" allow-clear :maxlength="100" />
         </a-form-item>
+        <a-form-item v-if="kind === 'process' && view('mpsId')" class="query-form-item">
+          <a-input v-model:value.trim="query.mpsNo" placeholder="搜索制单号" aria-label="制单号" allow-clear :maxlength="100" />
+        </a-form-item>
         <a-form-item v-for="field in references" :key="field" class="query-form-item">
           <EntryField
             :kind="kind"
@@ -184,7 +187,7 @@
   const expanded = ref(false);
   const statuses = Object.keys(states).filter((s) => meta.posting || s !== 'POSTED');
   const statusColors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', VOID: 'default' };
-  const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, status: '', keyword: '', extensionFilter: undefined as string | undefined });
+  const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, status: '', keyword: '', mpsNo: '', extensionFilter: undefined as string | undefined });
   const dates = ref<[string, string] | null>();
   const criteria = ref<Line>({});
   // 跟单员走公共人员筛选，支持“本人”和个人、公司默认条件。
@@ -214,6 +217,7 @@
     query.status = view('status') && statuses.includes(base.status) ? base.status : '';
     query.keyword = view('number') ? base.keyword || '' : '';
     dates.value = view('date') && base.beginDate && base.endDate ? [base.beginDate, base.endDate] : null;
+    query.mpsNo = '';
     criteria.value = {};
     search();
   }
@@ -236,7 +240,7 @@
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
   const editing = computed(() => !!editor.value?.visible || !!transferEditor.value?.visible);
   import { useUsageLink } from '/@/components/business/product/usage-link';
-  if (kind === 'process' || kind === 'material' || meta.pick) useUsageLink(meta.resource, () => loading.value, async (id) => {
+  if (['process', 'material', 'processin', 'processreturn', 'settle', 'consume', 'refund'].includes(kind) || meta.pick) useUsageLink(meta.resource, () => loading.value, async (id) => {
     if (blocked.value || editing.value || !editor.value) return false;
     list.clear();
     list.locate(id);
@@ -352,6 +356,7 @@
     'extraFee',
     'employeeId',
     'productionId',
+    'mpsId',
     'processId',
     'contractId',
     'remark',
@@ -395,6 +400,7 @@
     return {
       status: (view('status') && query.status) || undefined,
       keyword: (view('number') && query.keyword) || undefined,
+      mpsNo: (kind === 'process' && view('mpsId') && query.mpsNo) || undefined,
       startDate: view('date') ? dates.value?.[0] : undefined,
       endDate: view('date') ? dates.value?.[1] : undefined,
       extensionFilter: query.extensionFilter,

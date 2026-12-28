@@ -424,6 +424,33 @@ describe('外协单据明细', () => {
     await click(root, '保存草稿');
     expect(api.postRequest.mock.calls[0][1].lines[0]).not.toHaveProperty('lossQuantity');
   });
+  it('加工单按生产单限定制单，切换生产单时同步清除制单，带入时以制单限制分码', async () => {
+    const { editor, root, panel } = mount('process');
+    await editor.open();
+    await settle();
+    const input = (field: string) => all(root).find((el) => el.props.field === field)!.props;
+    input('productionId').onChange('80', { value: '80', label: 'MO-01' });
+    input('mpsId').onChange('91', { value: '91', label: 'MPS-01' });
+    await settle();
+    expect(panel().draft.mpsId).toBe('91');
+    await click(root, '从生产制单带入');
+    const picker = all(root).find((el) => el.type === 'picker')!.props;
+    expect(picker.source).toBe('80');
+    expect(picker['mps-id']).toBe('91');
+    picker.onClose();
+    input('productionId').onChange('82', { value: '82', label: 'MO-02' });
+    await settle();
+    expect(panel().draft.mpsId).toBeUndefined();
+    expect(panel().draft.mpsName).toBeUndefined();
+  });
+  it('无制单号查看权时仅保留原生产订单入口', async () => {
+    api.denied.add('mpsOrder.number');
+    const { editor, root } = mount('process');
+    await editor.open();
+    await settle();
+    expect(all(root).some((el) => el.props.field === 'mpsId')).toBe(false);
+    expect(all(root).some((el) => el.props.field === 'productionId')).toBe(true);
+  });
   it('分批带入扣除临时拆分量，已保存占用不重复扣，保留微小数量', () => {
     const pending = [
       { sourceLineId: item.value, quantity: '0.0000002' },

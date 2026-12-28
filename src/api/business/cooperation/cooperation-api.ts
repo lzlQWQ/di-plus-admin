@@ -36,7 +36,7 @@ const definitions = {
   process: [
     '外协加工单',
     '',
-    'date factoryId dueDate productionId processId employeeId contractId extraFee remark',
+    'date factoryId dueDate productionId mpsId processId employeeId contractId extraFee remark',
     'lineType productionLineId styleId po color size materialId spec quantity price lineRemark',
     'date factoryId dueDate lineType quantity',
     TABLE_ID_CONST.BUSINESS.COOP_PROCESS,
@@ -181,6 +181,7 @@ export const captions: Record<string, string> = {
   supplierId: '供应商',
   processId: '外发工序',
   productionId: '生产订单',
+  mpsId: '生产制单',
   employeeId: '跟单员',
   contractId: '合同条款',
   sourceId: '来源单据',
@@ -287,6 +288,8 @@ export function canView(kind: Kind, key: string): boolean {
         (meta.materialType !== 'accessory' && reference('material:item', 'materialItem', 'code', 'name')) ||
         (meta.materialType !== 'fabric' && reference('material:accessory', 'materialAccessory', 'code', 'name'))
       );
+    case 'mpsId':
+      return kind === 'process' && canView(kind, 'productionId') && reference('mps:order', 'mpsOrder', 'number', 'status', 'productionId');
     case 'productionId':
       return reference('order:productionorder', 'productionOrder', 'orderNo', 'status', 'adjustmentStatus');
     case 'productionLineId':
@@ -356,8 +359,8 @@ export function cooperationApi(kind: Kind) {
     page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/cooperation/${kind}/page`, params)),
     detail: (id: Id) => response<DocumentRow>(getRequest(`/admin/cooperation/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/cooperation/${kind}/${id}/history`)),
-    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, materialId?: Id, processId?: Id, editingId?: Id) =>
-      response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId, editingId })),
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, materialId?: Id, processId?: Id, editingId?: Id, mpsId?: Id) =>
+      response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId, editingId, mpsId })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/cooperation/${kind}`, body, config) : postRequest(`/admin/cooperation/${kind}`, body, config)),
     transition: (op: string, { id, version }: DocumentRow) =>

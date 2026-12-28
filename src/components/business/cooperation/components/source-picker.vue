@@ -80,6 +80,7 @@
     sourceLabel?: string;
     process?: string;
     editingId?: string;
+    mpsId?: string;
     lines: Line[];
     previous: Line[];
     fields: string[];
@@ -124,11 +125,12 @@
         undefined,
         undefined,
         props.process,
-        props.editingId
+        props.editingId,
+        props.mpsId
       );
       if (token !== epoch || !isCurrentSession(session)) return;
       const options = props.fields.includes('available') ? data : data.map((item) => ({ ...item, available: undefined }));
-      // 外协入库服务端已排除本草稿，再次加回旧明细会高估可用量。
+      // 外协加工及入库服务端已排除本草稿，再次加回旧明细会高估可用量。
       choices.value = sourceChoices(options, props.lines, props.field, props.editingId ? [] : props.previous);
     } catch {
       if (token === epoch) failed.value = true;
@@ -147,7 +149,7 @@
   function confirm() {
     if (!loading.value && chosen.value.length && !invalid.value) emit('append', chosen.value);
   }
-  watch(() => [props.kind, props.source, props.process, props.editingId], load, { immediate: true });
+  watch(() => [props.kind, props.source, props.process, props.editingId, props.mpsId], load, { immediate: true });
   onBeforeUnmount(() => ++epoch);
 </script>
 <style scoped>

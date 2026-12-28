@@ -67,6 +67,7 @@
   const value = computed(() => text(props.row[props.field]));
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
   const missingContext = computed(() => {
+    if (props.field === 'mpsId' && !props.row.productionId) return '请先选择生产订单';
     if (props.field === 'skuId' && !props.row.styleId) return '请先选择来源明细';
     if (props.field === 'stockId' && (!props.warehouse || !props.row.materialId)) return '请先选择仓库及物料';
     if (props.field === 'binId' && !props.warehouse) return '请先选择仓库';
@@ -119,7 +120,7 @@
   async function load(keyword = '') {
     if (props.readonly || missingContext.value) return;
     const variant = ['color', 'size', 'skuId'].includes(props.field);
-    const parent = variant ? text(props.row.styleId) : undefined;
+    const parent = variant ? text(props.row.styleId) : props.field === 'mpsId' ? text(props.row.productionId) : undefined;
     if (variant && !parent) return;
     const session = captureSession(),
       token = ++epoch;
@@ -144,7 +145,7 @@
       if (token === epoch) loading.value = false;
     }
   }
-  watch(() => [props.row, props.kind, props.field, props.warehouse, props.row.materialId, props.row.styleId, props.readonly], reset);
+  watch(() => [props.row, props.kind, props.field, props.warehouse, props.row.materialId, props.row.styleId, props.row.productionId, props.readonly], reset);
   onBeforeUnmount(reset);
 </script>
 <style scoped>
