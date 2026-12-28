@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { designRights, modules, type Module } from '../modules';
+import { canCreateRecord, designRights, modules, type Module } from '../modules';
 
 describe('公司设计操作', () => {
   const user = (...points: string[]) => ({ permissionsReady: true, hasPermission: (code: string) => points.includes(code) });
+  it('设置工作周、路线保存和普通新建走各自授权，不借用修改权或只读来源', () => {
+    expect(canCreateRecord('workday', user('basic:workday:generate'))).toBe(true);
+    expect(canCreateRecord('workday', user('basic:workday:add', 'basic:workday:update'))).toBe(false);
+    expect(canCreateRecord('productItemRoute', user(modules.productItemRoute.permission + ':save'))).toBe(true);
+    expect(canCreateRecord('mpsOrder', user('mps:order:add'))).toBe(true);
+    expect(canCreateRecord('noticeFabric', user('notice:accessory:add'))).toBe(false);
+    expect(canCreateRecord('materialPlan', user('order:materialplan:add'))).toBe(false);
+  });
   it('业务查询和编辑页面都是前提，发布不能代替操作权', () => {
     const query = 'order:productionorder:query';
     const edit = 'design:productionOrder:edit';

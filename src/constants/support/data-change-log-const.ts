@@ -41,6 +41,10 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   // 销售订单使用独立的变更记录。
   SALES_ORDER: { value: 719, desc: '销售订单' },
   STOCK_MONTH: { value: 718, desc: '成品月结' },
+  MPS_ORDER: { value: 720, desc: '生产制单' },
+  NOTICE: { value: 721, desc: '领料通知单' },
+  STOCK_MATERIAL_MONTH: { value: 722, desc: '物料月结' },
+  WORKDAY: { value: 723, desc: '年月周工作日历' },
   PROCESS_GROUP: { value: 406, desc: '工序组档案' },
   PROCESS_CATEGORY: { value: 402, desc: '工序分类' },
   PROCESS_OPERATION: { value: 403, desc: '工序档案' },

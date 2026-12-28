@@ -37,6 +37,7 @@ export const modules = {
   basicCurrency: { title: '币种档案', path: '/business/basic/currency/list', permission: 'basic:currency', source: 'basicCurrency' },
   basicCountry: { title: '国家地区档案', path: '/business/basic/country/list', permission: 'basic:country', source: 'basicCountry' },
   basicCompany: { title: '公司档案', path: '/business/basic/company/list', permission: 'basic:company', source: 'basicCompany' },
+  workday: { title: '年月周工作日历', path: '/business/workday/list', permission: 'basic:workday', source: 'workday' },
   basicTransport: { title: '运输方式档案', path: '/business/basic/transport/list', permission: 'basic:transport', source: 'basicTransport' },
   basicDeliveryAddress: {
     title: '送货地址档案',
@@ -80,6 +81,9 @@ export const modules = {
     source: 'productionOrder',
   },
   salesOrder: { title: '销售订单', path: '/business/sales/order/list', permission: 'sales:order', source: 'salesOrder' },
+  mpsOrder: { title: '生产制单', path: '/business/mps/order/list', permission: 'mps:order', source: 'mpsOrder' },
+  noticeFabric: { title: '面料领料通知单', path: '/business/notice/fabric/list', permission: 'notice:fabric', source: 'noticeFabric' },
+  noticeAccessory: { title: '辅料领料通知单', path: '/business/notice/accessory/list', permission: 'notice:accessory', source: 'noticeAccessory' },
   materialPlan: { title: '订单物料计划', path: '/business/order/material-plan/list', permission: 'order:materialplan', source: 'productionOrder' },
   fabricRequisition: {
     title: '面料申购单',
@@ -243,6 +247,7 @@ export const modules = {
   },
   financeReceipt: { title: '收款单', path: '/business/finance/receipt/list', permission: 'finance:receipt', source: 'financeReceipt' },
   financePayout: { title: '付款单', path: '/business/finance/payout/list', permission: 'finance:payout', source: 'financePayout' },
+  financePrepayment: { title: '预付款单', path: '/business/finance/prepayment/list', permission: 'finance:prepayment', source: 'financePrepayment' },
   materialControl: {
     title: '物料超数控制',
     path: '/business/material/overage-control/list',
@@ -254,23 +259,44 @@ export type Module = keyof typeof modules;
 export type SourceModule = { [K in Module]: (typeof modules)[K]['source'] extends K ? never : K }[Module];
 
 type UserAccess = { permissionsReady: boolean; hasPermission: (code: string) => boolean };
+type FieldAccess = UserAccess & { canViewField: (resource: string, field: string) => boolean };
 
 export const isDelivery = (resource: string) => resource === 'supplyFabricDelivery' || resource === 'supplyAccessoryDelivery';
 export const isStatement = (resource: string) => resource === 'financeReceivablestatement' || resource === 'financePayablestatement';
+export const isNotice = (resource: string) => resource === 'noticeFabric' || resource === 'noticeAccessory';
 
-export function workspaceRights(resource: Module, user: UserAccess & { canViewField: (resource: string, field: string) => boolean }) {
+export function canCreateRecord(resource: Module, user: UserAccess) {
+  if (!user.permissionsReady || modules[resource].source !== resource) return false;
+  const can = (action: string) => user.hasPermission(modules[resource].permission + ':' + action);
+  if (resource === 'workday') return can('generate');
+  if (resource === 'productItemRoute') return can('save');
+  return can('add') || can('create');
+}
+
+function sourceWritable(resource: Module, user: FieldAccess) {
+  if (isDelivery(resource)) return deliverySourceWritable(user, resource === 'supplyFabricDelivery' ? 'FabricDelivery' : 'AccessoryDelivery');
+  if (resource === 'mpsOrder') {
+    return user.canViewField(resource, 'productionId') && user.hasPermission('order:productionorder:query') &&
+      ['orderNo', 'status', 'adjustmentStatus', 'lines'].every((field) => user.canViewField('productionOrder', field)) &&
+      user.canViewField('productionOrderLine', 'itemId') && user.hasPermission('product:item:query') && user.canViewField('productItem', 'code');
+  }
+  return true;
+}
+
+export function workspaceRights(resource: Module, user: FieldAccess) {
   const meta = modules[resource];
   const source = modules[meta.source];
   const can = (op: string) => user.hasPermission(meta.permission + ':' + op);
   const query = user.permissionsReady && user.hasPermission(source.permission + ':query') &&
+    (resource !== 'workday' || user.canViewField(resource, 'day')) &&
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
     (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
-  const checkStatus = inspection || isDelivery(resource) || resource === 'salesOrder' || resource.startsWith('finance') || resource.startsWith('stock');
+  const checkStatus = inspection || isDelivery(resource) || isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
+    resource.startsWith('finance') || resource.startsWith('stock');
   const transfer = inspection || isDelivery(resource) || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
-  const financialSource = isStatement(resource) || resource === 'financeReceipt' || resource === 'financePayout';
-  const writableSource = !isDelivery(resource) || deliverySourceWritable(user, resource === 'supplyFabricDelivery' ? 'FabricDelivery' : 'AccessoryDelivery');
-  const update = query && writableSource && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
+  const financialSource = isStatement(resource) || resource === 'financeReceipt' || resource === 'financePayout' || resource === 'financePrepayment';
+  const update = query && sourceWritable(resource, user) && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
     (!checkStatus || user.canViewField(resource, 'status')) && (!transfer || can('transfer')) && (!financialSource || can('source'));
   return {
     query,

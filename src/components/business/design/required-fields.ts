@@ -1,5 +1,5 @@
 import type { Appearance } from './page-design';
-import { isDelivery } from './modules';
+import { isDelivery, isNotice } from './modules';
 
 // 采购与外协按往来类型分支，不能对所有异常费用单强制同一来源。
 export function companyRuleAvailable(resource: string, key: string) {
@@ -11,6 +11,8 @@ export function systemFields(resource: string) {
   switch (resource) {
     case 'basicWarehouseRule':
       return ['name', 'business', 'warehouseId'];
+    case 'workday':
+      return ['day', 'kind'];
     case 'productItem':
       return ['code', 'name'];
     case 'materialItem':
@@ -44,7 +46,13 @@ export function systemFields(resource: string) {
     case 'financeAdvance':
     case 'financeReceipt':
     case 'financePayout':
+    case 'financePrepayment':
       return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'accountId', 'lines'];
+    case 'mpsOrder':
+      return ['number', 'date', 'productionId', 'dueDate', 'lines'];
+    case 'noticeFabric':
+    case 'noticeAccessory':
+      return ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines'];
     case 'salesOrder':
       return ['number', 'date', 'customerId', 'dueDate', 'lines'];
     case 'supplyFabricDelivery':
@@ -104,12 +112,16 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
   const finance = resource.startsWith('finance');
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
   const delivery = isDelivery(resource);
+  const notice = isNotice(resource);
+  const payout = resource === 'financePayout' || resource === 'financePrepayment';
   const labels: Record<string, string> = {
-    name: '名称', business: '业务类型', warehouseId: resource === 'stockTransfer' ? '调出仓库' : '仓库',
-    number: inspection ? '检验单号' : delivery ? '送货单号' : '单据编号', date: finance || resource === 'salesOrder' ? '开单日期' : '业务日期',
+    day: '日期', kind: '日期类型', productionId: '生产订单', sourceType: '来源类型',
+    name: '名称', business: '业务类型', warehouseId: resource === 'stockTransfer' ? '调出仓库' : notice ? '发料仓' : '仓库',
+    number: inspection ? '检验单号' : delivery ? '送货单号' : '单据编号',
+    date: finance || notice || resource === 'mpsOrder' || resource === 'salesOrder' ? '开单日期' : '业务日期',
     targetWarehouseId: '调入仓库', reason: '原因', lines: finance ? '单据明细' : '明细',
     factoryId: '加工厂', customerId: '客户', supplierId: '供应商', sourceId: inspection ? '检验来源' : '来源单据', dueDate: '交期',
-    partnerType: '往来类型', partnerId: '往来对象', currencyId: '币种', exchangeRate: '汇率', accountId: resource === 'financePayout' ? '付款账户' : '收款账户',
+    partnerType: '往来类型', partnerId: '往来对象', currencyId: '币种', exchangeRate: '汇率', accountId: payout ? '付款账户' : '收款账户',
     bizDate: delivery ? '送货日期' : '检验日期', quantity: delivery ? '送货数量' : '本批数量', purchaseId: '采购明细', batch: '批号',
     rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',

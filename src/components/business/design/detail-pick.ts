@@ -52,6 +52,7 @@ const common: Record<string, string> = {
   审核: 'approve', 反审核: 'unapprove', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable', 过账: 'post', 冲销: 'reverse',
   关闭余量: 'close', 恢复余量: 'reopen', 结算: 'settle', 撤销结算: 'unsettle',
   批量送货: 'deliveryBatch',
+  配库: 'allocate', 取消配库: 'release', 转领料: 'transfer',
 };
 
 // 独立保存和审核要匹配完整分组名称。普通分组按钮仍沿用原动作别名。

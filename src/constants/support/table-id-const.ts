@@ -145,5 +145,14 @@ export const TABLE_ID_CONST = {
     PRODUCT_PRICE: 30772, // 价格管理
     SKU_CUSTOMER_PRICE: 30861, // 客户授权价
     SKU_LEVEL_PRICE: 30862, // 客户价格类型对应的等级价
+    MPS_ORDER: 30970, // 生产制单
+    NOTICE_FABRIC: 30971, // 面料领料通知单
+    NOTICE_ACCESSORY: 30972, // 辅料领料通知单
+    FINANCE_PREPAYMENT: 30973, // 预付款单
+    PURCHASE_PROGRESS: 30974, // 采购明细进度表
+    PURCHASE_PROGRESS_SOURCE: 30975, // 采购明细来源分摊
+    PURCHASE_PROGRESS_HISTORY: 30976, // 采购进度历史
+    STOCK_MATERIAL_MONTH: 30977, // 物料月结报表
+    WORKDAY: 30978, // 年月周工作日历
   },
 };

@@ -3,7 +3,7 @@ import { message } from 'ant-design-vue';
 import { getRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { useUserStore } from '/@/store/modules/system/user';
-import { modules, type Module } from './modules';
+import { canCreateRecord, modules, type Module } from './modules';
 import { fieldIssue, provideDesign, type Values } from './page-design';
 
 interface Entry {
@@ -32,11 +32,7 @@ export function useInlineFields(resource: Module) {
       ready.value &&
       !problem.value &&
       modules[resource].source === resource &&
-      (creating.value
-        ? resource === 'productItemRoute'
-          ? user.hasPermission(modules[resource].permission + ':save')
-          : ['add', 'create'].some((action) => user.hasPermission(modules[resource].permission + ':' + action))
-        : record.value?.editable === true) &&
+      (creating.value ? canCreateRecord(resource, user) : record.value?.editable === true) &&
       visible.value.some((f) => (creating.value ? f.create : f.edit))
   );
   const dirty = computed(() => (writable.value || !!problem.value) && Object.keys(patch.value).length > 0);

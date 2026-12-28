@@ -114,6 +114,7 @@
   import { dataChangeLogApi } from '/@/api/support/data-change-log-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import DataChangeLogDetailModal from './form.vue';
+  import { changeLogTarget } from './target';
 
   const userStore = useUserStore();
 
@@ -197,9 +198,9 @@
       const { businessType, targetDataId } = route.query;
       Object.assign(queryForm, createDefaultQueryForm(), { pageSize: queryForm.pageSize, headerFilters: [], headerSort: undefined });
       occurTimeRange.value = undefined;
-      if (businessType === '201' && typeof targetDataId === 'string' && /^[1-9]\d{0,18}$/.test(targetDataId)) {
-        queryForm.businessType = 201;
-        queryForm.targetDataId = targetDataId;
+      const target = changeLogTarget(businessType, targetDataId);
+      if (target) {
+        Object.assign(queryForm, target);
         // 从档案直达时展示近期历史，允许继续往前选择时间范围。
         const today = dayjs();
         const start = today.subtract(3, 'month').add(1, 'day');

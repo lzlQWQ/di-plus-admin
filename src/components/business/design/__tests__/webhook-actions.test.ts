@@ -82,6 +82,7 @@ describe('业务页面 Webhook', () => {
       ['financePayablestatement', 'finance/payablestatement', 'finance:payablestatement'],
       ['financeReceipt', 'finance/receipt', 'finance:receipt'],
       ['financePayout', 'finance/payout', 'finance:payout'],
+      ['financePrepayment', 'finance/prepayment', 'finance:prepayment'],
     ] as const;
     const rights = new Set(['sales:order:query', 'design:salesOrder:edit', 'design:salesOrder:fields']);
     for (const [resource, path, permission] of cases) {
@@ -93,7 +94,7 @@ describe('业务页面 Webhook', () => {
       expect(systemFields(resource)).toContain('number');
       if (resource.startsWith('finance')) {
         expect(systemFields(resource)).toEqual(expect.arrayContaining(['date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'lines']));
-        expect(systemFields(resource).includes('accountId')).toBe(['financePayout', 'financeReceipt'].includes(resource));
+        expect(systemFields(resource).includes('accountId')).toBe(['financePayout', 'financeReceipt', 'financePrepayment'].includes(resource));
       } else if (resource === 'salesOrder') {
         expect(systemFields(resource)).toEqual(['number', 'date', 'customerId', 'dueDate', 'lines']);
         expect(rowLabel(resource, 'lines')).toBe('销售明细');
@@ -101,6 +102,44 @@ describe('业务页面 Webhook', () => {
         expect(systemFields(resource)).toEqual(['number', 'bizDate', 'purchaseId', 'batch', 'quantity']);
       }
     }
+  });
+  it('制单、领料通知及日历共享布局但按资源独立发布，系统必填保持锁定', () => {
+    const cases = [
+      ['mpsOrder', 'mps/order', 'mps:order', ['number', 'date', 'productionId', 'dueDate', 'lines']],
+      ['noticeFabric', 'notice/fabric', 'notice:fabric', ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines']],
+      ['noticeAccessory', 'notice/accessory', 'notice:accessory', ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines']],
+      ['workday', 'workday', 'basic:workday', ['day', 'kind']],
+    ] as const;
+    const permissions = ['notice:fabric:query', 'notice:accessory:query', 'design:noticeFabric:edit', 'design:noticeFabric:publish'];
+    for (const [resource, path, permission, locked] of cases) {
+      expect(modules[resource]).toMatchObject({ path: '/business/' + path + '/list', source: resource, permission });
+      const access = designRights(resource, { permissionsReady: true, hasPermission: (code) => permissions.includes(code) });
+      expect(access.publish).toBe(resource === 'noticeFabric');
+      expect(systemFields(resource)).toEqual(locked);
+      expect(systemFieldOptions(resource, []).every(({ label }) => /[\u4e00-\u9fa5]/.test(label))).toBe(true);
+    }
+    expect(systemFieldOptions('financePrepayment', [])).toContainEqual({ value: 'accountId', label: '付款账户' });
+    expect(rowLabel('mpsOrder', 'lines')).toBe('制单明细');
+    expect(rowLabel('noticeAccessory', 'lines')).toBe('通知明细');
+  });
+  it('制单和通知不能过账或冲销，配库、取消配库及转领料仅在通知绑定', () => {
+    for (const resource of ['mpsOrder', 'noticeFabric', 'noticeAccessory'] as const) {
+      for (const key of ['过账', '冲销', '删除']) expect(listButtonTrigger(resource, key)).toBeUndefined();
+      for (const [key, action] of Object.entries({ 审核: 'approve', 反审核: 'unapprove', 作废: 'void' })) {
+        expect(listButtonTrigger(resource, key)).toBe(action);
+      }
+      for (const [key, action] of Object.entries({ 配库: 'allocate', 取消配库: 'release', 转领料: 'transfer' })) {
+        expect(listButtonTrigger(resource, key)).toBe(resource === 'mpsOrder' ? undefined : action);
+        expect(detailButtonTrigger(key, key)).toBe(action);
+      }
+    }
+    expect(listButtonTrigger('mpsOrder', '从生产订单下达')).toBe('create');
+    expect(listButtonTrigger('mpsOrder', '新建')).toBeUndefined();
+    expect(listButtonTrigger('workday', '新建')).toBeUndefined();
+    expect(listButtonTrigger('workday', '设置工作周')).toBeUndefined();
+    expect(listButtonTrigger('workday', '保存')).toBe('save');
+    expect(listButtonTrigger('financePrepayment', '过账')).toBe('post');
+    expect(listButtonTrigger('financePrepayment', '冲销')).toBe('reverse');
   });
   it('销售结案和对账结算按单据类型绑定，送货不可过账，转单不重复发送', () => {
     for (const [key, action] of Object.entries({ 反审核: 'unapprove', 关闭余量: 'close', 恢复余量: 'reopen', 作废: 'void' })) {
@@ -170,7 +209,7 @@ describe('业务页面 Webhook', () => {
       expect(workspaceRights(key, except(modules[key].permission + ':export')).export).toBe(false);
       expect(listButtonTrigger(key, '详情')).toBeUndefined();
     }
-    for (const key of ['financeReceivablestatement', 'financePayablestatement', 'financeReceipt', 'financePayout'] as const) {
+    for (const key of ['financeReceivablestatement', 'financePayablestatement', 'financeReceipt', 'financePayout', 'financePrepayment'] as const) {
       const prefix = modules[key].permission;
       expect(workspaceRights(key, except(prefix + ':source'))).toEqual({ query: true, export: true, update: false, import: false });
       expect(workspaceRights(key, except()).import).toBe(true);
@@ -180,6 +219,20 @@ describe('业务页面 Webhook', () => {
     expect(workspaceRights('financeAdvance', except('finance:advance:source')).import).toBe(true);
     expect(workspaceRights('salesOrder', except('sales:order:transfer')).import).toBe(true);
     expect(workspaceRights('salesOrder', except('salesOrder.status')).update).toBe(false);
+    for (const part of [
+      'mpsOrder.status', 'mpsOrder.productionId', 'order:productionorder:query', 'productionOrder.orderNo', 'productionOrder.status',
+      'productionOrder.adjustmentStatus', 'productionOrder.lines', 'productionOrderLine.itemId', 'product:item:query', 'productItem.code',
+    ]) {
+      expect(workspaceRights('mpsOrder', except(part))).toEqual({ query: true, export: true, update: false, import: false });
+    }
+    for (const key of ['mpsOrder', 'noticeFabric', 'noticeAccessory'] as const) {
+      const prefix = modules[key].permission;
+      expect(workspaceRights(key, except(prefix + ':transfer')).import).toBe(true);
+      expect(workspaceRights(key, except(prefix + ':import')).import).toBe(false);
+      expect(workspaceRights(key, except(key + '.status')).update).toBe(false);
+    }
+    expect(workspaceRights('workday', except('workday.day'))).toEqual({ query: false, export: false, update: false, import: false });
+    expect(workspaceRights('workday', except('basic:workday:generate')).import).toBe(true);
     for (const key of ['supplyFabricDelivery', 'supplyAccessoryDelivery'] as const) {
       const purchase = key === 'supplyFabricDelivery' ? 'fabricPurchase' : 'accessoryPurchase';
       for (const part of ['partner:supplier:query', 'partnerSupplier.name', purchase + '.partyId', purchase + 'Line.spec', purchase + 'Line.colorCode']) {

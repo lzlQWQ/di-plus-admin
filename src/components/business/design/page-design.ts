@@ -1,6 +1,6 @@
 import { violation, type FieldRule } from './value-rule';
 import { companyRuleAvailable } from './required-fields';
-import { modules, designRights, workspaceRights, isDelivery, isStatement, type Module } from './modules';
+import { modules, designRights, workspaceRights, isDelivery, isNotice, isStatement, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -20,6 +20,8 @@ const detailTitles: Record<string,string> = {
 export function rowLabel(resource:string, group:string) {
   if (resource==='customer' && group==='addresses') return '收货地址';
   if (resource==='salesOrder' && group==='lines') return '销售明细';
+  if (resource==='mpsOrder' && group==='lines') return '制单明细';
+  if (isNotice(resource) && group==='lines') return '通知明细';
   return group==='lines' ? (resource==='productionOrder'?'分码明细':resource.endsWith('Purchase')?'采购明细':resource.endsWith('Requisition')?'申购明细':'明细')
     : detailTitles[group] ?? group;
 }
@@ -109,10 +111,20 @@ const archiveActions: Record<string, string> = {
 // 依据业务原始按钮名选择触发时机。来源页和不支持的操作不提供绑定。
 export function listButtonTrigger(resource: Module, key: string) {
   if (modules[resource].source !== resource) return;
+  // 日历按月补缺、制单按来源下达，没有普通新建或复制入口。
+  if (resource === 'workday' && !['详情', '保存', '列表·独立发送'].includes(key)) return;
+  if (resource === 'mpsOrder' && ['新建', '复制新增'].includes(key)) return;
   if (Object.hasOwn(listActions, key)) return listActions[key];
   if (Object.hasOwn(paths, resource)) return Object.hasOwn(archiveActions, key) ? archiveActions[key] : undefined;
   const document = resource.startsWith('cooperation') || resource.startsWith('stock') || resource.startsWith('finance');
+  const reversibleApproval = document || resource === 'salesOrder' || resource === 'mpsOrder' || isNotice(resource);
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
+  if (resource === 'mpsOrder' && key === '从生产订单下达') return 'create';
+  if (isNotice(resource)) {
+    if (key === '配库') return 'allocate';
+    if (key === '取消配库') return 'release';
+    if (key === '转领料') return 'transfer';
+  }
   if (key === '批量检验' && inspection) return 'inspectionBatch';
   if (key === '批量送货' && isDelivery(resource)) return 'deliveryBatch';
   if (resource === 'stockAllocate' || resource === 'salesOrder') {
@@ -123,9 +135,9 @@ export function listButtonTrigger(resource: Module, key: string) {
     if (key === '结算') return 'settle';
     if (key === '撤销结算') return 'unsettle';
   }
-  if (key === '作废' && (document || inspection || isDelivery(resource) || resource === 'salesOrder' || resource.startsWith('sample'))) return 'void';
+  if (key === '作废' && (reversibleApproval || inspection || isDelivery(resource) || resource.startsWith('sample'))) return 'void';
   if (key === '冲销' && (document || inspection || isDelivery(resource))) return 'reverse';
-  if (key === '反审核' && (document || resource === 'salesOrder')) return 'unapprove';
+  if (key === '反审核' && reversibleApproval) return 'unapprove';
   if (key === '过账' && document) return 'post';
   if (key === '归还' && resource === 'sampleLoan') return 'return';
   if (key === '审核') return 'approve';
