@@ -37,7 +37,9 @@ const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark:
 describe('库存单据 API 与 Excel', () => {
   it('十二类单据、报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
     const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
-    expect(ids).toHaveLength(21);
+    expect(ids).toHaveLength(22);
+    expect(ids).toContainEqual(['STOCK_MONTH', 30741]);
+    expect(ids).toContainEqual(['STOCK_MATERIAL_MONTH', 30977]);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
     expect(kinds).toHaveLength(12);
     expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(12);

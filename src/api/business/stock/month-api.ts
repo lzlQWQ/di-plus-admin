@@ -4,7 +4,7 @@ import { getDownload, getRequest, postRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
 
-interface Period {
+export interface Period {
   warehouseId: Id;
   month: string;
 }
@@ -16,11 +16,11 @@ export type MonthRow = StockVariant & Pick<
   'id' | 'skuId' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
 >;
 
-export interface MonthPage extends StockPage<MonthRow> {
+export interface MonthPage<Row = MonthRow> extends StockPage<Row> {
   warehouseName: string;
   month: string;
   version: number;
-  /** 同时满足仓库操作范围和整仓款号范围，具体动作还要检查独立权限。 */
+  /** 同时满足仓库操作范围和整仓来源范围，具体动作还要检查独立权限。 */
   canOperate: boolean;
   closed?: boolean;
   closedTime?: string;
@@ -30,7 +30,7 @@ export interface MonthPage extends StockPage<MonthRow> {
 }
 
 // 封账和反月结针对整仓。请求不能携带分页、款号、批次或表格选择。
-interface MonthAction extends Period {
+export interface MonthAction extends Period {
   version: number;
 }
 

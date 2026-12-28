@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import dayjs from 'dayjs';
 import { stockMonthApi, type MonthPage } from '/@/api/business/stock/month-api';
+import { stockMaterialMonthApi } from '/@/api/business/stock/material-month-api';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import StockMonthList from '/@/views/business/stock/month/list.vue';
+import StockMaterialMonthList from '/@/views/business/stock/material-month/list.vue';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
@@ -43,9 +46,9 @@ const response = (props: Partial<MonthPage> = {}) => ({
   data: { warehouseName: '成品一仓', month, list: [lot], total: 42, version: 0, canOperate: true, closed: false, nextMonth: month, ...props },
 });
 let cleanup: (() => void) | undefined;
-async function mount() {
-  const app = renderer.createApp(StockMonthList);
-  for (const name of ['form', 'form-item', 'row', 'date-picker', 'input', 'button', 'checkbox', 'alert', 'empty', 'space', 'card', 'tag', 'pagination', 'descriptions', 'descriptions-item'])
+async function mount(kind: 'finished' | 'material' = 'finished') {
+  const app = renderer.createApp(kind === 'material' ? StockMaterialMonthList : StockMonthList);
+  for (const name of ['form', 'form-item', 'row', 'date-picker', 'select', 'input', 'button', 'checkbox', 'alert', 'empty', 'space', 'card', 'tag', 'pagination', 'descriptions', 'descriptions-item'])
     app.component('a-' + name, container(name));
   app.directive('privilege', {});
   app.component('a-popover', defineComponent({
@@ -74,6 +77,142 @@ beforeEach(() => {
   mocks.post.mockResolvedValue({});
 });
 afterEach(() => cleanup?.());
+
+describe('物料月结报表', () => {
+  const prefix = '/admin/stock/material-month';
+  const fabric = { ...lot, category: '面料', itemCode: 'M01', itemName: '斜纹布', color: '藏青', spec: '150cm', unit: '米' };
+  const accessory = { ...lot, id: '9007199254740993704', category: '辅料', itemCode: 'F01', color: '红色', spec: '12mm', unit: '粒' };
+  beforeEach(() => {
+    mocks.get.mockResolvedValue(response({ warehouseName: '材料一仓', list: [fabric, accessory] }));
+  });
+  it('仓库候选、批次、翻页与全量导出使用物料端点及同一已查询条件，预览不显示主键', async () => {
+    mocks.denied.add('stock:month:query').add('product:item:query').add('stock:finished:query');
+    const { root, find, query } = await mount('material');
+    expect(find('warehouse').type).toBe('stockMaterialMonthWarehouse');
+    expect(find('operator')['table-id']).toBe(TABLE_ID_CONST.BUSINESS.STOCK_MATERIAL_MONTH);
+    await stockMaterialMonthApi.warehouses('材料');
+    expect(mocks.get).toHaveBeenCalledWith(prefix + '/options/warehouseId', { keyword: '材料' });
+    expect(find('select').options.map((item: { value: string }) => item.value)).toEqual(['面料', '辅料']);
+    await click(root, '更多筛选');
+    find('select')['onUpdate:value']('面料');
+    find('input')['onUpdate:value'](' 00041 ');
+    find('input', 1)['onUpdate:value']('藏青');
+    find('input', 2)['onUpdate:value'](' 150cm ');
+    find('checkbox')['onUpdate:checked'](true);
+    await query();
+    const filters = { warehouseId, month, category: '面料', color: '藏青', spec: '150cm', keyword: '00041', hideZero: true, pageSize: 20 };
+    find('pagination').onChange(1, 20);
+    await settle();
+    find('input')['onUpdate:value']('新值');
+    find('pagination').onChange(2, 20);
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith(prefix + '/page', { ...filters, pageNum: 2 });
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(prefix + '/exports', { ...filters, pageNum: 1 });
+    find('table').customRow(find('table')['data-source'][0]).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await settle();
+    for (const value of ['藏青', '150cm', '斜纹布', '0.0000001']) expect(content(root)).toContain(value);
+    expect(content(root)).not.toContain(fabric.id);
+    await click(root, '重置');
+    expect(find('warehouse').value).toBeUndefined();
+    expect(find('select').value).toBeUndefined();
+    expect(find('table')['data-source']).toEqual([]);
+  });
+  it('来源档案逐行裁剪，切换到无权类别时清除不可用的条件', async () => {
+    mocks.denied.add('materialAccessory.colors').add('materialAccessory.specifications').add('materialItem.purchaseUnitId');
+    const { root, query, find } = await mount('material');
+    await query();
+    const [cloth, trim] = find('table')['data-source'];
+    expect(cloth.color).toBe('藏青');
+    expect(cloth.unit).toBeUndefined();
+    expect(trim.unit).toBe('粒');
+    expect(trim.spec).toBeUndefined();
+    expect(trim.color).toBeUndefined();
+    await click(root, '更多筛选');
+    find('input', 1)['onUpdate:value']('藏青');
+    find('input', 2)['onUpdate:value']('150cm');
+    find('select')['onUpdate:value']('辅料');
+    find('select').onChange();
+    await settle();
+    expect(find('input', 1)).toBeUndefined();
+    expect(mocks.get.mock.lastCall?.[1]).toEqual({ warehouseId, month, category: '辅料', pageSize: expect.any(Number), pageNum: 1 });
+    find('select')['onUpdate:value'](undefined);
+    find('select').onChange();
+    await settle();
+    expect(find('input', 1).value).toBeUndefined();
+  });
+  it('补结、反月结按整仓物料提交，不把成品、筛选或页码带入写请求', async () => {
+    const { root, query, find } = await mount('material');
+    mocks.get.mockResolvedValueOnce(response({ warehouseName: '材料一仓', nextMonth: '2023-10' }));
+    find('select')['onUpdate:value']('面料');
+    await query();
+    await click(root, '补结至所选月');
+    const confirm = mocks.confirm.mock.calls[0][0];
+    expect(confirm.content).toContain('材料一仓 · 2023-10 至 2023-12');
+    expect(confirm.content).toContain('整仓所有面料和辅料');
+    mocks.get.mockResolvedValueOnce(response({ closed: true, version: 9, nextMonth: '2024-01' }));
+    await Promise.all([confirm.onOk(), confirm.onOk()]);
+    await settle();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post).toHaveBeenLastCalledWith(prefix + '/closures', { warehouseId, month, version: 0, catchUp: true });
+    await click(root, '反月结');
+    await mocks.confirm.mock.calls[1][0].onOk();
+    expect(mocks.post).toHaveBeenLastCalledWith(prefix + '/reversals', { warehouseId, month, version: 9 });
+  });
+  it('仅异常保留期初为负、期末为零的批次，导出沿用，切回隐藏零时退出异常筛选', async () => {
+    const { root, query, find } = await mount('material');
+    await query();
+    const check = async (index: number) => {
+      find('checkbox', index)['onUpdate:checked'](true);
+      find('checkbox', index).onChange();
+      await settle();
+    };
+    await check(0);
+    expect(mocks.get.mock.lastCall?.[1].hideZero).toBe(true);
+    mocks.get.mockResolvedValueOnce(response({ list: [{ ...fabric, opening: '-0.0000001100', closing: '0.000' }] }));
+    await check(1);
+    expect(find('checkbox').checked).toBe(false);
+    const params = mocks.get.mock.lastCall?.[1];
+    expect(params).toMatchObject({ warehouseId, month, abnormalOnly: true });
+    expect(params.hideZero).toBeUndefined();
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(prefix + '/exports', params);
+    find('table').customRow(find('table')['data-source'][0]).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await settle();
+    expect(content(root)).toContain('-0.00000011');
+    await check(0);
+    expect(find('checkbox', 1).checked).toBe(false);
+    expect(mocks.get.mock.lastCall?.[1].abnormalOnly).toBeUndefined();
+  });
+  it('无期初权限时保留期末筛选且不提供异常筛选', async () => {
+    mocks.denied.add('stockMaterialMonth.opening');
+    const { root, find } = await mount('material');
+    expect(content(root)).toContain('隐藏期末为零');
+    expect(find('checkbox', 1)).toBeUndefined();
+  });
+  it('成品授权不能替代物料查询、导出、封账、反月结或字段权', async () => {
+    for (const key of ['stock:materialMonth:export', 'stock:materialMonth:close', 'stock:materialMonth:reopen',
+      'stockMaterialMonth.closed', 'stockMaterialMonth.closing', 'supplyInbound.binId', 'supplyInbound.color', 'material:accessory:query'])
+      mocks.denied.add(key);
+    const { root, query, find, button } = await mount('material');
+    await query();
+    expect(find('select').options).toHaveLength(1);
+    expect(find('table')['data-source']).toHaveLength(1);
+    for (const key of ['导出', '月结', '反月结']) expect(button(key)).toBeUndefined();
+    expect(content(root)).not.toMatch(/试算|下一结账月/);
+    expect(find('checkbox')).toBeUndefined();
+    const columns = find('table').columns;
+    for (const field of ['color', 'binName', 'closing', 'size', 'po', 'skuId'])
+      expect(columns).not.toContainEqual(expect.objectContaining({ dataIndex: field }));
+  });
+  it.each(['stock:materialMonth:query', 'supply:inbound:inventory', 'supplyInbound.quantity', 'stockMaterialMonth.month',
+    'basicWarehouse.name', 'stockMaterialMonth.warehouseName'])('缺少 %s 时不请求仓库和物料报表', async (key) => {
+    mocks.denied.add(key);
+    const { find } = await mount('material');
+    expect(find('warehouse')).toBeUndefined();
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+});
 
 describe('成品月结报表', () => {
   it('品牌和子款支持独立筛选、预览和导出，规格主键不展示', async () => {
@@ -113,6 +252,7 @@ describe('成品月结报表', () => {
     const { root, find, query } = await mount();
     expect(mocks.get).not.toHaveBeenCalled();
     expect(find('warehouse').type).toBe('stockMonthWarehouse');
+    expect(find('operator')['table-id']).toBe(TABLE_ID_CONST.BUSINESS.STOCK_MONTH);
     await stockMonthApi.warehouses('成品');
     expect(mocks.get).toHaveBeenCalledWith(api + '/options/warehouseId', { keyword: '成品' });
     await click(root, '更多筛选');
