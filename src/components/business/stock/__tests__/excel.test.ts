@@ -10,7 +10,7 @@ const requests = vi.hoisted(() => ({
 vi.mock('/@/lib/axios', () => requests);
 
 describe('库存整单 Excel', () => {
-  const kinds: Kind[] = ['transfer', 'count', 'adjust', 'otherin', 'otherout', 'sale', 'roll', 'safety', 'selfin'];
+  const kinds: Kind[] = ['transfer', 'count', 'adjust', 'otherin', 'otherout', 'sale', 'roll', 'safety', 'selfin', 'allocate', 'factoryreject', 'salereturn'];
   it.each(kinds)('%s 按入口下载模板和已执行筛选结果，保留原行号与价格原文', async (kind) => {
     const api = stockExcelApi(kind);
     const base = `/admin/stock/${kind}`;

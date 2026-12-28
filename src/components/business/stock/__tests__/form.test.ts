@@ -14,13 +14,14 @@ const api = vi.hoisted(() => ({
   postRequest: vi.fn(),
   putRequest: vi.fn(),
   warning: vi.fn(),
+  confirm: vi.fn(),
   recommend: vi.fn(),
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.recommend }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn(), info: vi.fn() }, Modal: { confirm: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn(), info: vi.fn() }, Modal: { confirm: api.confirm } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -184,6 +185,18 @@ const item = {
   unit: '米',
 };
 const kinds = Object.keys(configs) as Kind[];
+const sourceItem = {
+  value: '9007199254740992999',
+  sourceLineName: 'XS-01#2',
+  label: 'XS-01#2',
+  lotId: '9007199254740992998',
+  lotName: 'CP01',
+  styleId: '11',
+  styleName: '夹克',
+  price: '100.0000000001',
+  available: '2.0000000001',
+  unit: '件',
+};
 const field = (root: ReturnType<typeof node>, name: string) => all(root).find((el) => el.type === 'field' && el.props.field === name)!.props;
 async function create(kind: Kind) {
   const editor = mount(kind);
@@ -193,9 +206,9 @@ async function create(kind: Kind) {
   await settle();
   return editor;
 }
-async function pick(root: ReturnType<typeof node>, items: object[]) {
-  const selfin = all(root).some((el) => el.type === 'panel' && el.props.title.includes('自制成品入库单'));
-  await click(root, selfin ? '选择生产报工' : '选择库存批次');
+async function pick(root: ReturnType<typeof node>, items: object[], button?: string) {
+  const title = all(root).find((el) => el.type === 'panel')!.props.title;
+  await click(root, button ?? (title.includes('自制成品入库单') ? '选择生产报工' : title.includes('退厂') ? '选择原厂批次' : title.includes('客户退货') ? '选择销售出库单' : '选择库存批次'));
   await settle();
   all(root)
     .find((el) => el.type === 'picker')!
@@ -214,8 +227,9 @@ describe('库存单据', () => {
   });
   it.each(kinds)('%s 新增只提交授权的业务数据，批次快照只向盘点提交', async (kind) => {
     const { root, panel } = await create(kind);
-    const values: Record<string, string> = { reason: '复核', customerId: '2', targetWarehouseId: '34' };
+    const values: Record<string, string> = { reason: '复核', customerId: '2', factoryId: '75', targetWarehouseId: '34' };
     for (const key of configs[kind].headers) if (values[key]) field(root, key).onChange(values[key]);
+    await settle();
     const quantity = kind === 'count' || kind === 'safety' ? '0' : kind === 'adjust' ? '-2.0000000001' : '3.1';
     const patch: Record<string, string> = { quantity };
     if (kind === 'selfin') {
@@ -225,8 +239,13 @@ describe('库存单据', () => {
       patch.binId = '007';
       expect(panel().draft.lines[0]).toMatchObject({ progressName: 'JG-01', styleName: '风衣', color: '蓝' });
       expect(field(root, 'progressId').readonly).toBe(true);
+    } else if (kind === 'salereturn') {
+      await pick(root, [{ ...sourceItem, available: '4', take: quantity }]);
+      patch.sourceLineId = sourceItem.value;
+      expect(panel().draft.lines[0]).toMatchObject({ lotId: sourceItem.lotId, price: sourceItem.price, sourceLineName: sourceItem.sourceLineName });
+      for (const key of ['lotId', 'sourceLineId', 'price']) expect(field(root, key).readonly).toBe(true);
     } else if (configs[kind].pick) {
-      await pick(root, [{ ...item, take: quantity }]);
+      await pick(root, [{ ...(configs[kind].finishedOnly ? { ...sourceItem, value: item.value } : item), take: quantity }]);
       patch.lotId = item.value;
       if (kind === 'roll') {
         field(root, 'barcode').onChange('R1');
@@ -250,6 +269,94 @@ describe('库存单据', () => {
     await pick(root, [item, { ...item, value: '123', take: '0' }]);
     await click(root, '带入账面数');
     expect(panel().draft.lines.map((r: { quantity: string }) => r.quantity)).toEqual(['6.01', '0']);
+  });
+  it('配货承接和直接出库可以同单，承接只提交配货行、原批次和填写的数量', async () => {
+    const { root } = await create('sale');
+    field(root, 'customerId').onChange('12', { label: '样例客户' });
+    await settle();
+    await pick(root, [{ ...sourceItem, take: '1.01' }], '选择配货单');
+    for (const key of ['lotId', 'sourceLineId']) expect(field(root, key).readonly).toBe(true);
+    await pick(root, [{ value: sourceItem.lotId, label: 'CP01', take: '3', styleId: '11' }]);
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { sourceLineId: sourceItem.value, lotId: sourceItem.lotId, quantity: '1.01' },
+      { lotId: sourceItem.lotId, quantity: '3' },
+    ]);
+  });
+  it('撤销承接权限后保留原配货明细只读，仍可直接销售', async () => {
+    api.denied.add('stock:sale:transfer');
+    const { root, editor } = mount('sale');
+    api.getRequest.mockResolvedValueOnce({
+      data: { id: '22', version: 0, status: 'DRAFT', customerId: '1', warehouseId: '2', lines: [{ id: '3', sourceLineId: sourceItem.value, quantity: '2' }] },
+    });
+    await editor.open({ id: '22' });
+    await settle();
+    expect(field(root, 'quantity').readonly).toBe(true);
+    const other = await create('sale');
+    await pick(other.root, [{ value: sourceItem.lotId, label: 'CP01', take: '1', styleId: '11' }]);
+    expect(field(other.root, 'quantity').readonly).toBe(false);
+  });
+  it.each(['sale', 'salereturn'] as const)('%s 来源拆行带入后改量仍按同一单行汇总，超过十位小数的末位也拦截', async (kind) => {
+    const { root, panel } = await create(kind);
+    field(root, 'customerId').onChange('12');
+    await settle();
+    await pick(root, [{ ...sourceItem, take: '1', sourceLimit: '2.0000000001' }], kind === 'sale' ? '选择配货单' : '选择销售出库单');
+    const table = all(root).find((el) => el.type === 'table')!.props;
+    (table.rowSelection ?? table['row-selection']).onChange([(table.rowKey ?? table['row-key'])(panel().draft.lines[0])]);
+    await settle();
+    await click(root, '复制明细');
+    panel().draft.lines[1].quantity = '1.0000000002';
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('第 2 行'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+    panel().draft.lines[1].quantity = '1.0000000001';
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines[1]).toEqual({
+      sourceLineId: sourceItem.value, quantity: '1.0000000001', ...(kind === 'sale' ? { lotId: sourceItem.lotId } : {}),
+    });
+  });
+  it('更换客户前确认，保留销售直接选批次行并移除原客户配货行', async () => {
+    const { root, panel } = await create('sale');
+    field(root, 'customerId').onChange('12');
+    await settle();
+    await pick(root, [{ ...sourceItem, take: '1' }], '选择配货单');
+    await pick(root, [{ value: sourceItem.lotId, label: 'CP01', take: '2', styleId: '11' }]);
+    field(root, 'customerId').onChange('13');
+    expect(panel().draft.customerId).toBe('12');
+    expect(panel().draft.lines).toHaveLength(2);
+    api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    expect(panel().draft.customerId).toBe('13');
+    expect(panel().draft.lines).toMatchObject([{ quantity: '2' }]);
+  });
+  it.each([['factoryreject','factoryId'], ['salereturn','customerId']] as const)('%s 更换来源单位时清空原关联行，复制时也须重选', async (kind, key) => {
+    const { root, panel } = await create(kind);
+    field(root, key).onChange('123');
+    await settle();
+    await pick(root, [{ ...sourceItem, take: '1' }]);
+    field(root, key).onChange('456');
+    expect(panel().draft[key]).toBe('123');
+    expect(panel().draft.lines).toHaveLength(1);
+    const other = mount(kind);
+    api.getRequest.mockResolvedValueOnce({ data: { ...panel().draft, id: '55' } });
+    await other.editor.open({ id: '55', copy: true });
+    await settle();
+    expect(other.panel().draft.lines).toEqual([]);
+    api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    expect(panel().draft.lines).toEqual([]);
+  });
+  it('同一原批次的配货承接与直接出库分别计算，退货只扣同一销售行的本次拆行', () => {
+    const direct = { lotId: sourceItem.lotId, quantity: '3' };
+    const reserved = { lotId: sourceItem.lotId, sourceLineId: sourceItem.value, quantity: '1.0000000001' };
+    const draft = [direct, reserved];
+    const lot = { value: sourceItem.lotId, label: 'CP01', available: '8' };
+    expect(choices('sale', [lot], draft, [reserved], () => true)[0].available).toBe('5');
+    expect(choices('sale', [lot], [direct], [direct], (key) => key !== 'sourceLineId')[0].available).toBe('8');
+    expect(choices('sale', [sourceItem], draft, [reserved], () => true, true)[0].available).toBe('1');
+    expect(choices('salereturn', [sourceItem], draft, [reserved], () => true)[0]).toMatchObject({ available: '1', sourceLimit: '2.0000000001' });
+    expect(choices('salereturn', [sourceItem], draft, [reserved], () => false)[0].sourceLimit).toBeUndefined();
+    expect(choices('salereturn', [sourceItem], [reserved, reserved], [], () => true)).toEqual([]);
   });
   it('缺新增明细权不查复制来源', async () => {
     api.denied.add('stockCountCreate.quantity');
@@ -371,11 +478,11 @@ describe('库存单据', () => {
   });
 });
 describe('批次选择与权限', () => {
-  async function picker(kind: Kind, documentId?: string) {
+  async function picker(kind: Kind, documentId?: string, partyId?: string) {
     const { default: Picker } = await vi.importActual<typeof import('../components/lot-picker.vue')>('../components/lot-picker.vue');
     renderVue(Picker, '../components/lot-picker.vue');
     const onAppend = vi.fn();
-    const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, previous: [], lines: [], onAppend });
+    const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, partyId, sourceLine: kind === 'sale', previous: [], lines: [], onAppend });
     app.provide(ssrContextKey, { modules: new Set() });
     for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert']) app.component(tag, container(tag));
     const root = node('root');
@@ -384,6 +491,28 @@ describe('批次选择与权限', () => {
     const search = all(root).find((el) => el.type === 'a-input-search')!.props.onSearch;
     return { root, onAppend, search };
   }
+  it.each(['sale', 'salereturn'] as const)('%s 候选按客户和仓库读取，排除本单占量，超量不允许带入', async (kind) => {
+    api.getRequest.mockResolvedValueOnce({ data: [sourceItem] });
+    const { root, onAppend } = await picker(kind, item.value, '222');
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/options/sourceLineId',
+      expect.objectContaining({ warehouseId: '35', parent: '222', documentId: item.value }));
+    const input = all(root).find((el) => el.type === 'quantity')!.props;
+    input['onUpdate:value']('2.0000000002');
+    await settle();
+    expect(all(root).find((el) => el.type === 'quantity')!.props.status).toBe('error');
+    input['onUpdate:value']('2.0000000001');
+    await settle();
+    await click(root, '带入所选（1）');
+    expect(onAppend.mock.calls[0][0][0]).toMatchObject({ value: sourceItem.value, take: '2.0000000001' });
+  });
+  it('退厂仅查询指定加工厂的原仓批次', async () => {
+    await picker('factoryreject');
+    expect(api.getRequest).not.toHaveBeenCalled();
+    api.getRequest.mockResolvedValueOnce({ data: [] });
+    await picker('factoryreject', undefined, item.value);
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/factoryreject/options/lotId', expect.objectContaining({ warehouseId: '35', parent: item.value }));
+  });
   it('生产报工可按单号精确选择并带入授权余量', async () => {
     api.getRequest
       .mockResolvedValueOnce({ data: [] })

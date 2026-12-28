@@ -180,6 +180,7 @@
   const criteria = ref<Line>({});
   function fieldTitle(field: string) {
     if (kind === 'transfer' && field === 'warehouseId') return '调出仓库';
+    if (kind === 'salereturn' && field === 'warehouseId') return '原出库仓库';
     if (field === 'totalQuantity')
       return ({ safety: '下限合计', count: '实盘合计', adjust: '调整合计' } as Record<string, string>)[kind] ?? captions[field];
     return captions[field];
@@ -313,6 +314,7 @@
     'warehouseId',
     'targetWarehouseId',
     'customerId',
+    'factoryId',
     'totalQuantity',
     'totalAmount',
     'reason',
@@ -324,7 +326,7 @@
   ];
   const widths: Record<string, number> = { number: 225, status: 112, date: 135, remark: 240, reason: 200, createTime: 174, updateTime: 174 };
   function applicable(field: string) {
-    if (field === 'totalAmount') return meta.columns.includes('price');
+    if (field === 'totalAmount') return meta.derived.includes('amount');
     return !field.endsWith('Id') || meta.headers.includes(field);
   }
   const baseColumns = computed(() =>

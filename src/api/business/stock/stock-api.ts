@@ -51,7 +51,7 @@ const definitions = {
   sale: [
     '成品销售出库单',
     'date warehouseId customerId reason remark',
-    'lotId quantity price lineRemark',
+    'sourceLineId lotId quantity price lineRemark',
     'styleId binId po color size unit balance available amount',
     'date warehouseId customerId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SALE,
@@ -80,6 +80,30 @@ const definitions = {
     'date warehouseId progressId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SELFIN,
   ],
+  factoryreject: [
+    '成品次品退厂单',
+    'date warehouseId factoryId reason remark',
+    'lotId quantity lineRemark',
+    'styleId binId po color size unit balance available',
+    'date warehouseId factoryId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_FACTORYREJECT,
+  ],
+  allocate: [
+    '配货单',
+    'date warehouseId customerId reason remark',
+    'lotId quantity lineRemark',
+    'styleId binId po color size unit balance available',
+    'date warehouseId customerId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_ALLOCATE,
+  ],
+  salereturn: [
+    '客户退货单',
+    'date warehouseId customerId reason remark',
+    'sourceLineId quantity lineRemark',
+    'lotId styleId binId po color size unit balance available price amount',
+    'date warehouseId customerId sourceLineId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_SALERETURN,
+  ],
 } as const;
 export type Kind = keyof typeof definitions;
 const kinds = Object.keys(definitions) as Kind[];
@@ -98,7 +122,8 @@ function config(kind: Kind) {
     required: required.split(' '),
     posting: kind !== 'safety',
     pick: writableColumns.includes('lotId'),
-    sourceKey: writableColumns.find((key) => key === 'lotId' || key === 'progressId'),
+    sourceKey: ['lotId', 'progressId', 'sourceLineId'].find((key) => writableColumns.includes(key)),
+    finishedOnly: ['selfin', 'sale', 'allocate', 'factoryreject', 'salereturn'].includes(kind),
   };
 }
 export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind)])) as Record<Kind, ReturnType<typeof config>>;
@@ -114,6 +139,8 @@ export const captions: Record<string, string> = {
   warehouseId: '仓库',
   targetWarehouseId: '调入仓库',
   customerId: '客户',
+  factoryId: '加工厂',
+  sourceLineId: '来源单行',
   reason: '原因',
   totalQuantity: '总数量',
   totalAmount: '总金额（元）',
@@ -193,15 +220,34 @@ function canReadProgress() {
   );
 }
 
+function canReadFactorySource() {
+  return (
+    reference('cooperation:processin', 'cooperationProcessin', 'status', 'sourceId', 'warehouseId', 'lines', 'sourceLineId', 'styleId') &&
+    reference('cooperation:process', 'cooperationProcess', 'number', 'status', 'factoryId', 'lines', 'styleId', 'lineType', 'quantity')
+  );
+}
+
+function canReadSourceLine(kind: 'sale' | 'salereturn') {
+  const source = configs[kind === 'sale' ? 'allocate' : 'sale'];
+  return (
+    canView(kind, 'customerId') &&
+    canView(kind, 'warehouseId') &&
+    useUserStore().canViewField(configs[kind].resource, 'lotId') &&
+    hasSource(kind, true) &&
+    reference(source.permission.slice(0, -1), source.resource, 'number', 'status', 'warehouseId', 'customerId', 'lines', 'styleId', 'lotId', 'quantity')
+  );
+}
+
 // 混合商品列表按可授权的来源决定是否显示列。单元格再按当前商品校验，具体记录范围由服务端核准。
 function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
   const user = useUserStore();
   const meta = configs[kind];
-  if (finished ? kind === 'roll' || row?.materialId : kind === 'sale' || kind === 'selfin' || row?.styleId) return false;
+  if (finished ? kind === 'roll' || row?.materialId : meta.finishedOnly || row?.styleId) return false;
   if (!user.canViewField(meta.resource, finished ? 'styleId' : 'materialId')) return false;
-  if (meta.pick) {
+  if (meta.pick || kind === 'salereturn') {
     const ledgerField = key === 'bookQuantity' || key === 'difference' ? 'balance' : finished && key === 'binId' ? 'binName' : key;
-    if (ledgerField && !user.canViewField(finished ? 'stockFinished' : 'supplyInbound', ledgerField)) return false;
+    if (ledgerField && !(kind === 'salereturn' && key === 'available') && !user.canViewField(finished ? 'stockFinished' : 'supplyInbound', ledgerField))
+      return false;
     if (finished) {
       if (!reference('stock:finished', 'stockFinished', 'warehouseName', 'itemCode', 'itemName', 'batch')) return false;
     } else if (
@@ -226,7 +272,8 @@ function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
 }
 
 const dimensions = new Set(['po', 'size', 'color', 'spec', 'unit', 'binId', 'balance', 'available', 'bookQuantity', 'difference']);
-export function canView(kind: Kind, key: string, row?: Line): boolean {
+const sourceDimensions = new Set(['po', 'size', 'color', 'unit', 'binId']);
+export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?.sourceLineId): boolean {
   const user = useUserStore();
   const meta = configs[kind];
   if (!can(kind, 'query') || !user.canViewField(meta.resource, key)) return false;
@@ -234,6 +281,14 @@ export function canView(kind: Kind, key: string, row?: Line): boolean {
   if (line && !user.canViewField(meta.resource, 'lines')) return false;
   if (!line && key !== 'lines' && key !== 'totalAmount' && !meta.headers.includes(key) && !readonlyHeaders.includes(key)) return false;
   if (meta.pick && meta.derived.includes(key) && !canView(kind, 'lotId', row)) return false;
+  if (kind === 'salereturn' && meta.derived.includes(key)) {
+    if (!canView(kind, 'sourceLineId')) return false;
+    if (key === 'price' && !user.canViewField('stockSale', 'price')) return false;
+  }
+  // 销售中直接选批次和承接配货可以并存，只对有来源的行复核上游维度。
+  if (sourceDimensions.has(key) && (kind === 'salereturn' || (kind === 'sale' && sourceLine))) {
+    if (!canView(kind, 'sourceLineId') || !user.canViewField(kind === 'sale' ? 'stockAllocate' : 'stockSale', key)) return false;
+  }
   if (kind === 'selfin') {
     if (key === 'progressId') return user.canViewField(meta.resource, 'styleId') && canReadProgress();
     if (meta.derived.includes(key) && !canView(kind, 'progressId', row)) return false;
@@ -251,7 +306,7 @@ export function canView(kind: Kind, key: string, row?: Line): boolean {
     case 'amount':
       return canView(kind, 'quantity') && canView(kind, 'price');
     case 'totalAmount':
-      return meta.columns.includes('price') && canView(kind, 'amount');
+      return meta.derived.includes('amount') && canView(kind, 'amount');
     case 'warehouseId':
     case 'targetWarehouseId':
       return reference('basic:warehouse', 'basicWarehouse', 'code', 'name');
@@ -260,19 +315,37 @@ export function canView(kind: Kind, key: string, row?: Line): boolean {
       return canView(kind, key === 'binId' ? 'warehouseId' : 'targetWarehouseId') && reference('basic:location', 'basicLocation', 'code', 'name');
     case 'customerId':
       return reference('customer:archive', 'customer', 'name');
+    case 'factoryId':
+      return reference('cooperation:process', 'cooperationProcess', 'factoryId') && reference('partner:factory', 'partnerFactory', 'code', 'name');
+    case 'sourceLineId':
+      return (kind === 'salereturn' || kind === 'sale') && canReadSourceLine(kind);
     case 'styleId':
       return hasSource(kind, true);
     case 'materialId':
       return hasSource(kind, false);
     case 'lotId':
+      if (kind === 'factoryreject' && (!canView(kind, 'factoryId') || !canReadFactorySource())) return false;
       return canView(kind, 'warehouseId') && (hasSource(kind, true, row) || hasSource(kind, false, row));
     default:
       return true;
   }
 }
+
+// 可转量来自已过账来源行与后续占用，不依赖台账的实时可用库存。
+export function canViewRemainder(kind: Kind) {
+  return canView(kind, 'sourceLineId') && canView(kind, 'quantity') && useUserStore().canViewField(configs[kind].resource, 'available');
+}
+export function canUseSource(kind: Kind, document?: DocumentRow) {
+  if (kind === 'selfin') return can(kind, 'transfer') && canView(kind, 'progressId');
+  if (kind === 'factoryreject') return can(kind, 'transfer') && canView(kind, 'lotId');
+  if (kind === 'salereturn') return can(kind, 'transfer') && canView(kind, 'sourceLineId');
+  if (kind === 'sale' && document?.lines?.some((line) => line.sourceLineId)) return can(kind, 'transfer') && canView(kind, 'sourceLineId');
+  return true;
+}
 export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line) {
   const meta = configs[kind];
-  if (kind === 'selfin' && (!can(kind, 'transfer') || !canView(kind, 'progressId'))) return false;
+  if (!canUseSource(kind)) return false;
+  if (kind === 'sale' && key === 'sourceLineId' && !can(kind, 'transfer')) return false;
   if (!(key === 'lines' || meta.headers.includes(key) || meta.columns.includes(key))) return false;
   if (!can(kind, creating ? 'add' : 'update') || !canView(kind, key, row)) return false;
   const resource = meta.resource + (creating ? 'Create' : '');
@@ -306,8 +379,8 @@ export function stockApi(kind: Kind) {
     detail: (id: Id, print = false) =>
       response<DocumentRow>(print ? getRequest(`/admin/stock/${kind}/${id}`, { print: true }) : getRequest(`/admin/stock/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/stock/${kind}/${id}/history`)),
-    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id) =>
-      response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId })),
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id) =>
+      response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId, documentId })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/stock/${kind}`, body, config) : postRequest(`/admin/stock/${kind}`, body, config)),
     transition: (op: string, { id, version }: DocumentRow) =>

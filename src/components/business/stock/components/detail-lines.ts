@@ -41,6 +41,9 @@ export function quantityTitle(kind: Kind) {
     selfin: '本次入库量',
     otherout: '出库量',
     sale: '销售数量',
+    factoryreject: '退厂数量',
+    allocate: '配货数量',
+    salereturn: '退货数量',
   }[kind];
 }
 export function numberIssue(kind: Kind, key: string, value: unknown) {
@@ -56,21 +59,30 @@ export function reversedBounds(row: Line) {
     max = number(row.upperQuantity);
   return !!(min && max && max.lt(min));
 }
-export type LotChoice = Option & { take?: string };
-// 库存批次可用量已扣原草稿，先冲回原行。报工候选已由服务端排除了本单占用，只扣当前拆行。
-export function choices(kind: Kind, options: Option[], rows: Line[], before: Line[], visible: (key: string, row?: Line) => boolean): LotChoice[] {
+export type LotChoice = Option & { take?: string; sourceLimit?: string };
+// 库存批次已扣原草稿，先冲回原行。转单候选已排除本单，只扣当前拆行。
+export function choices(
+  kind: Kind,
+  options: Option[],
+  rows: Line[],
+  before: Line[],
+  visible: (key: string, row?: Line) => boolean,
+  sourceLine = kind === 'salereturn'
+): LotChoice[] {
   const pending = new Map<string, Decimal>();
   const count = kind === 'count',
     signed = kind === 'adjust';
   function reserve(lines: Line[], sign: number) {
     for (const row of lines) {
-      const lot = text(kind === 'selfin' ? row.progressId : row.lotId),
+      // 承接配货的出库行消耗配货单余量，不能再从直接出库的批次可用量扣除或回加。
+      if (!sourceLine && kind === 'sale' && row.sourceLineId) continue;
+      const lot = text(sourceLine ? row.sourceLineId : kind === 'selfin' ? row.progressId : row.lotId),
         q = number(row.quantity);
       if (lot && q) pending.set(lot, (pending.get(lot) ?? new Exact(0)).plus(q.times(sign)));
     }
   }
   if (!count && !signed && visible('available')) {
-    if (kind !== 'selfin') reserve(before, -1);
+    if (kind !== 'selfin' && !sourceLine) reserve(before, -1);
     reserve(rows, 1);
   }
   return options.flatMap((option) => {
@@ -78,7 +90,14 @@ export function choices(kind: Kind, options: Option[], rows: Line[], before: Lin
     const current = visible('available', option) ? number(option.available) : undefined;
     const available = current?.minus(pending.get(option.value) ?? 0);
     if (!count && !signed && available?.lte(0)) return [];
-    return [{ ...option, balance: visible('balance', option) ? option.balance : undefined, available: available?.toFixed() }];
+    return [
+      {
+        ...option,
+        balance: visible('balance', option) ? option.balance : undefined,
+        available: available?.toFixed(),
+        sourceLimit: sourceLine ? current?.toFixed() : undefined,
+      },
+    ];
   });
 }
 export function exceeds(row: LotChoice) {
@@ -86,11 +105,37 @@ export function exceeds(row: LotChoice) {
     limit = number(row.available);
   return !!(q && limit && q.gt(limit));
 }
-export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) => boolean) {
-  const row: Line =
-    kind === 'selfin'
-      ? { progressId: source.value, progressName: source.label, quantity: source.take }
-      : { lotId: source.value, lotName: source.lotName || source.label, quantity: source.take };
+
+// 选取后仍允许改量、复制拆行。按整单合计校验最近一次授权查询的上限，最终额度由服务端复核。
+export function overSourceLimit(lines: Line[], limits: ReadonlyMap<string, string>) {
+  const used = new Map<string, Decimal>();
+  for (const row of lines) {
+    const id = text(row.sourceLineId);
+    if (!id || !limits.has(id)) continue;
+    const quantity = number(row.quantity);
+    if (!quantity) continue;
+    const count = (used.get(id) ?? new Exact(0)).plus(quantity);
+    if (count.gt(limits.get(id)!)) return row;
+    used.set(id, count);
+  }
+}
+export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) => boolean, sourceLine = kind === 'salereturn') {
+  const row: Line = { quantity: source.take };
+  if (sourceLine) {
+    row.sourceLineId = source.value;
+    row.sourceLineName = source.sourceLineName || source.label;
+    if (visible('lotId')) {
+      row.lotId = source.lotId;
+      row.lotName = source.lotName;
+    }
+    if (kind === 'salereturn' && visible('price')) row.price = source.price;
+  } else if (kind === 'selfin') {
+    row.progressId = source.value;
+    row.progressName = source.label;
+  } else {
+    row.lotId = source.value;
+    row.lotName = source.lotName || source.label;
+  }
   if (kind === 'count') {
     row.eventMark = source.eventMark;
     if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;

@@ -115,6 +115,29 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 describe('库存列表交互', () => {
+  it.each([
+    ['factoryreject', 'factoryName', false],
+    ['allocate', 'customerName', false],
+    ['salereturn', 'customerName', true],
+  ] as const)('%s 列表展示授权往来单位与金额，过账保留原始版本', async (kind, party, priced) => {
+    const { root, find } = await mount(kind);
+    const keys = find('operator')['model-value'].map((column: { dataIndex: string }) => column.dataIndex);
+    expect(keys).toContain(party);
+    expect(keys.includes('totalAmount')).toBe(priced);
+    expect(mocks.page).toHaveBeenCalledWith('/admin/stock/' + kind + '/page', expect.objectContaining({ pageNum: 1 }));
+    await click(root, '新建');
+    expect(mocks.open).toHaveBeenCalledWith(kind, {});
+    find('table').rowSelection.onChange([approved.id]);
+    await settle();
+    await click(root, '过账');
+    expect(mocks.post).toHaveBeenCalledWith('/admin/stock/' + kind + '/transitions/post', { id: approved.id, version: 0 });
+  });
+  it.each(['factoryreject', 'salereturn'] as const)('%s 转单与审核分权，缺转单权保留查看和独立过账', async (kind) => {
+    mocks.denied.add('stock:' + kind + ':transfer');
+    const { root } = await mount(kind);
+    expect(content(root)).not.toMatch(/新建|复制新增/);
+    expect(content(root)).toContain('过账');
+  });
   it('自制入库转单授权与列表查看独立，报工来源撤权后禁止新建', async () => {
     expect(canCreateStock('selfin')).toBe(true);
     mocks.denied.add('supplyProgress.rejected');

@@ -108,9 +108,18 @@
                 type="primary"
                 data-design-button="来源带入"
                 data-design-trigger="saved"
-                :disabled="busy || !warehouse"
-                @click="picking = true"
+                :disabled="!canPick(config.sourceKey)"
+                @click="openPicker(config.sourceKey)"
                 ><ImportOutlined />{{ pickLabel }}</a-button
+              >
+              <a-button
+                v-if="mayAppend && kind === 'sale' && write('sourceLineId')"
+                data-design-button="选择配货单"
+                data-design-trigger="saved"
+                :disabled="!canPick('sourceLineId')"
+                :title="!warehouse || !draft.customerId ? '请先选择仓库和客户' : undefined"
+                @click="openPicker('sourceLineId')"
+                ><ImportOutlined />选择配货单</a-button
               >
               <a-button
                 v-if="mayAppend && !config.sourceKey"
@@ -128,7 +137,7 @@
                 v-if="mayAppend && !['count', 'adjust', 'safety'].includes(kind)"
                 data-design-button="复制明细"
                 data-design-trigger="saved"
-                :disabled="busy || !checkedRows.length"
+                :disabled="busy || !canDuplicate"
                 @click="duplicate"
               >
                 {{ kind === 'roll' ? '同批加卷' : kind === 'selfin' ? '同报工拆行' : '复制明细' }}</a-button
@@ -199,6 +208,9 @@
                   @rolls="pasteRolls(record, $event)"
                   v-on="{ change: setLine.bind(null, record, column.dataIndex) }"
                 />
+                <span v-if="column.dataIndex === 'quantity' && canShowLimit && sourceLimits.has(record.sourceLineId)" class="summary">
+                  本单{{ kind === 'sale' ? '可出库' : '可退' }} {{ displayDecimal(sourceLimits.get(record.sourceLineId)) }}
+                </span>
                 <span v-if="lockedReference(record, column.dataIndex)" class="blocked">关联字段不可修改</span>
                 <span v-else-if="editable && config.columns.includes(column.dataIndex) && !rowWrite(record, column.dataIndex)" class="blocked"
                   >无修改权限</span
@@ -250,6 +262,8 @@
         <a-space wrap class="summary">
           <span v-if="kind === 'safety'">审核后生效</span>
           <span v-if="kind === 'sale'">仅销售出库，不收款</span>
+          <span v-if="kind === 'allocate'">过账后可转销售出库</span>
+          <span v-if="kind === 'salereturn'">按原批次回仓，不退款</span>
           <span v-if="totals.quantity != null"
             >总数量 <strong>{{ displayDecimal(totals.quantity) }}</strong></span
           >
@@ -262,15 +276,19 @@
   </RecordPanel>
 
   <LotPicker
-    v-if="visible && picking && warehouse && mayAppend"
+    v-if="visible && picking && warehouse && canPick(picking)"
+    :key="picking"
     :kind="kind"
     :warehouse="warehouse"
     :warehouse-name="text(draft.warehouseName)"
-    :document-id="kind === 'selfin' ? original?.id : undefined"
+    :document-id="kind === 'selfin' || picking === 'sourceLineId' ? original?.id : undefined"
+    :source-line="picking === 'sourceLineId'"
+    :party-id="partyKey ? text(draft[partyKey]) : undefined"
+    :party-name="partyKey ? text(draft[labelKey(partyKey)]) : undefined"
     :lines="lines"
     :previous="original?.lines ?? []"
     @append="append"
-    @close="picking = false"
+    @close="picking = ''"
   />
 </template>
 <script setup lang="ts">
@@ -300,6 +318,8 @@
     captions,
     configs,
     canView,
+    canViewRemainder,
+    canUseSource,
     actions,
     allowed,
     canWrite,
@@ -314,24 +334,25 @@
   } from '/@/api/business/stock/stock-api';
   import EntryField from '/@/components/business/stock/components/entry-field.vue';
 
-  import LotPicker from './components/lot-picker.vue';
+  import LotPicker from '/@/components/business/stock/components/lot-picker.vue';
   import {
     amount,
     total,
     text,
     quantityTitle,
     numberIssue,
+    overSourceLimit,
     reversedBounds,
     difference,
     fromLot,
     parseRolls,
     type LotChoice,
-  } from './components/detail-lines';
+  } from '/@/components/business/stock/components/detail-lines';
   const props = defineProps<{ kind: Kind; ids?: string[] }>();
   const emit = defineEmits<{ saved: [] }>();
   const kind = props.kind;
   const config = configs[kind];
-  const pickLabel = kind === 'selfin' ? '选择生产报工' : '选择库存批次';
+  const pickLabel = kind === 'selfin' ? '选择生产报工' : kind === 'factoryreject' ? '选择原厂批次' : kind === 'salereturn' ? '选择销售出库单' : '选择库存批次';
   const api = stockApi(kind);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
@@ -340,6 +361,12 @@
   const names: Record<string, string> = { ...captions, extensions: '动态字段', lines: '明细' };
 
   names.quantity = quantityTitle(kind);
+  names.sourceLineId = kind === 'sale' ? '配货单行' : '销售出库单行';
+  if (kind === 'salereturn') {
+    names.warehouseId = '原出库仓库';
+    names.lotId = '原批次';
+    names.price = '原单价（元）';
+  }
   if (kind === 'transfer') {
     names.warehouseId = '调出仓库';
     names.binId = '调出货位';
@@ -349,7 +376,7 @@
   }
   const visible = ref(false),
     busy = ref(false),
-    picking = ref(false),
+    picking = ref(''),
     collapsed = ref(false);
   const draft = ref<DocumentRow>({}),
     original = ref<DocumentRow>();
@@ -376,6 +403,8 @@
 
   const warehouse = computed(() => (view('warehouseId') ? text(draft.value.warehouseId) : undefined));
   const lines = computed(() => draft.value.lines ?? []);
+  const sourceLimits = ref(new Map<string, string>());
+  const canShowLimit = computed(() => canViewRemainder(kind) && sourceLimits.value.size > 0);
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
   const page = ref(1),
     size = ref(PAGE_SIZE);
@@ -404,7 +433,7 @@
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
 
-  const canTransfer = () => kind !== 'selfin' || (can('transfer') && view('progressId'));
+  const canTransfer = () => canUseSource(kind, original.value);
   const editable = computed(() => can('query') && canTransfer() && (original.value ? status.value === 'DRAFT' && can('update') : can('add')));
   const write = (key: string) => editable.value && canWrite(kind, key, !original.value);
   const required = (key: string) => config.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
@@ -437,6 +466,9 @@
     adjust: '调整明细',
     transfer: '调拨明细',
     sale: '销售明细',
+    factoryreject: '退厂明细',
+    allocate: '配货明细',
+    salereturn: '退货明细',
     roll: '逐卷登记',
     safety: '库存上下限',
     otherin: '入库明细',
@@ -489,18 +521,37 @@
     () => write('lines') && config.columns.filter(required).every(write) && (!!config.sourceKey || write('styleId') || write('materialId'))
   );
   const rowWrite = (row: Line, key: string) => editable.value && canWrite(kind, key, !original.value, row);
-  const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== config.sourceKey;
+  const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== config.sourceKey && key !== 'sourceLineId';
+  const partyKey = computed(() => kind === 'factoryreject' ? 'factoryId' : picking.value === 'sourceLineId' ? 'customerId' : undefined);
+  const canDuplicate = computed(
+    () => checkedRows.value.length > 0 && checkedRows.value.every((row) => !row.sourceLineId || rowWrite(row, 'sourceLineId'))
+  );
+  function canPick(key: string) {
+    if (busy.value || !mayAppend.value || !warehouse.value || !write(key)) return false;
+    if (key === 'sourceLineId') return !!draft.value.customerId;
+    return key === config.sourceKey && (kind !== 'factoryreject' || !!draft.value.factoryId);
+  }
+  function openPicker(key: string) {
+    if (canPick(key)) picking.value = key;
+  }
   const hint = computed(() => {
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
     if (config.sourceKey && !warehouse.value) return '请先选择' + names.warehouseId + '，再' + pickLabel + '。';
+    if (kind === 'factoryreject' && !draft.value.factoryId) return '请先选择加工厂，再选择原厂入库批次。';
+    if (kind === 'salereturn' && !draft.value.customerId) return '请先选择客户，再选择已过账的销售出库单。';
     return {
       count: '实盘数可为零。带入账面数只填所选行中的空值，未勾选时填全部空值。盘点期间发生收发时请重新选批复盘。',
       adjust: '正数调增，负数调减。请在单头填写调整原因。',
       transfer: '调入与调出仓库须不同。新批号留空时自动生成，过账时同步出入库。',
       roll: '一行一卷。勾选一行可连续扫码，或在空卷号处粘贴 Excel 的卷号、数量两列。',
       safety: '每行选择面辅料或款号。下限可为零，上限可留空。同仓同商品仅允许一条生效。',
-      sale: '按成品批次出库，保存草稿即预占，过账后扣减实存。',
+      sale: write('sourceLineId')
+        ? '直接选批次时保存即预占。选择客户后可带入已过账配货行，沿用原预占，过账时扣减实存。'
+        : '按成品批次出库，保存草稿即预占，过账后扣减实存。',
+      factoryreject: '仅可退回所选加工厂的原入库批次。保存草稿即预占，过账时扣减实存。',
+      allocate: '保存即预占可用库存。配货过账不扣实存，由销售出库按配货行分批承接。',
+      salereturn: '只可退回同客户、同仓库的已过账销售明细。草稿占用可退量，过账后原批次增加实存。',
       otherin: '每行选择面辅料或款号。新批号留空时自动生成，物料按采购单位、成品按件入库。',
       selfin: '勾选已审核报工，按合格余量入库。不同货位可拆行填写，草稿占用余量，过账增加成品库存。',
       otherout: '按批次出库，保存草稿即预占，过账后扣减实存。',
@@ -523,6 +574,7 @@
       .join(' · ');
   }
   const fields = [
+    'sourceLineId',
     'lotId',
     'progressId',
     'product',
@@ -550,7 +602,7 @@
     if (key === 'unit') return 74;
     if (key === 'product') return 200;
     if (key === 'lotId') return 142;
-    if (key === 'progressId') return 180;
+    if (key === 'progressId' || key === 'sourceLineId') return 180;
     if (key === 'barcode') return editable.value ? 162 : 144;
     if (key.endsWith('Id') || key === 'batch' || key === 'lineRemark') return 198;
     return editable.value ? 130 : 114;
@@ -565,7 +617,7 @@
       })
       .map((key) => ({
         dataIndex: key,
-        title: key === 'product' ? (kind === 'selfin' ? '款号与配码' : '商品与规格') : names[key] + (editable.value && required(key) ? ' *' : ''),
+        title: key === 'product' ? (config.finishedOnly ? '款号与配码' : '商品与规格') : names[key] + (editable.value && required(key) ? ' *' : ''),
         headerQuery: 'resize',
         width: columnWidth(key),
       })),
@@ -580,7 +632,7 @@
     tab,
     () => {
       checked.value = [];
-      picking.value = false;
+      picking.value = '';
     },
     { flush: 'sync' }
   );
@@ -689,9 +741,17 @@
   }
   const binFor = (key: string) =>
     key === 'targetWarehouseId' ? 'targetBinId' : key === 'warehouseId' && config.columns.includes('binId') ? 'binId' : undefined;
+  function linkedRows(key: string) {
+    if (key === 'warehouseId' && (config.pick || kind === 'salereturn')) return lines.value;
+    if (key === 'factoryId' && kind === 'factoryreject') return lines.value;
+    if (key === 'customerId' && kind === 'salereturn') return lines.value;
+    if (key === 'customerId' && kind === 'sale') return lines.value.filter((row) => !!row.sourceLineId);
+    return [];
+  }
   function headerLocked(key: string) {
     if (!lines.value.length) return false;
-    if (config.pick && key === 'warehouseId') return !write('lines') || !write('lotId') || !removable(lines.value);
+    const linked = linkedRows(key);
+    if (linked.length) return !write('lines') || !write(config.sourceKey!) || !removable(linked);
     const bin = binFor(key);
     return !!bin && !write(bin) && lines.value.some((row) => !!row[bin] || !!row.id);
   }
@@ -723,7 +783,7 @@
       message.warning('调入与调出仓库不能相同');
       return;
     }
-    const discard = key === 'warehouseId' && config.pick && lines.value.length > 0;
+    const discard = new Set(linkedRows(key));
     const bin = binFor(key);
     const apply = () => {
       if (!write(key) || headerLocked(key)) return;
@@ -731,13 +791,14 @@
         manualWarehouses.add(key);
         delete recommendations.value[key];
       }
-      if (discard) {
-        draft.value.lines = [];
+      if (discard.size) {
+        draft.value.lines = lines.value.filter((row) => !discard.has(row));
+        sourceLimits.value.clear();
         checked.value = [];
       } else if (bin) for (const row of lines.value) setValue(row, bin);
       setValue(draft.value, key, value, option);
     };
-    if (discard) ask('更换仓库将清空现有批次明细，确认继续？', apply, true);
+    if (discard.size) ask('更换' + names[key] + '将移除关联的 ' + discard.size + ' 行明细，确认继续？', apply, true);
     else if (bin && lines.value.some((row) => row[bin])) ask('更换仓库将清空已选货位，确认继续？', apply, true);
     else apply();
   }
@@ -756,7 +817,7 @@
     delete result.batch;
     delete result.barcode;
     for (const key of config.derived)
-      if (canView(kind, key, row) && !numeric.has(key) && row[key] != null) {
+      if (canView(kind, key, row) && (!numeric.has(key) || (kind === 'salereturn' && key === 'price')) && row[key] != null) {
         result[key] = row[key];
         if (key.endsWith('Id')) result[labelKey(key)] = row[labelKey(key)];
       }
@@ -772,22 +833,33 @@
     }
     reveal(lines.value.length);
     (draft.value.lines ??= []).push(...rows);
-    picking.value = false;
+    picking.value = '';
     checked.value = [];
     extra.design.queue('详情·' + button);
   }
   function append(items: LotChoice[]) {
-    if (!warehouse.value || !picking.value || !mayAppend.value || busy.value) return;
+    if (!picking.value || !canPick(picking.value) || !items.length) return;
+    const sourceLine = picking.value === 'sourceLineId';
+    if (sourceLine && kind === 'sale' && items.some((item) => !text(item.lotId))) {
+      message.warning('配货行缺少原批次，请重新查询并核对批次权限');
+      return;
+    }
+    if (sourceLine && canViewRemainder(kind)) {
+      for (const item of items) {
+        if (item.sourceLimit) sourceLimits.value.set(item.value, item.sourceLimit);
+        else sourceLimits.value.delete(item.value);
+      }
+    }
     insert(
-      items.map((item) => fromLot(kind, item, (key) => canView(kind, key, item))),
-      '来源带入'
+      items.map((item) => fromLot(kind, item, (key) => canView(kind, key, item, sourceLine), sourceLine)),
+      sourceLine && kind === 'sale' ? '选择配货单' : '来源带入'
     );
   }
   function add() {
     if (mayAppend.value && !config.sourceKey && !busy.value) insert([{}], '添加明细');
   }
   function duplicate() {
-    if (!mayAppend.value || busy.value || !checkedRows.value.length) return;
+    if (!mayAppend.value || busy.value || !canDuplicate.value) return;
     const copies = checkedRows.value.map(copyLine);
     if (config.sourceKey)
       for (const row of copies) {
@@ -876,8 +948,9 @@
     confirm = undefined;
     busy.value = false;
     visible.value = false;
-    picking.value = false;
+    picking.value = '';
     original.value = undefined;
+    sourceLimits.value.clear();
     draft.value = {};
     checked.value = [];
     recordIds.value = [];
@@ -932,6 +1005,8 @@
           if (write('lines')) {
             if (kind === 'count') message.info('复制盘点只带入单头，请重新选批以获取最新账面数');
             else if (kind === 'selfin') message.info('已复制单头，请重新选择报工以核对可入库量');
+            else if (kind === 'salereturn' || kind === 'factoryreject' || (kind === 'sale' && record.lines?.some((row) => row.sourceLineId)))
+              message.info('已复制单头，请重新选择来源并核对余量');
             else
               draft.value.lines = (record.lines ?? [])
                 .filter((row) => (config.pick ? !!row.lotId : !!((row.materialId && write('materialId')) || (row.styleId && write('styleId')))))
@@ -942,7 +1017,7 @@
         draft.value.lines ??= [];
         if (!record) {
           await Promise.all([
-            suggestWarehouse('warehouseId', undefined, kind === 'sale' || kind === 'selfin'),
+            suggestWarehouse('warehouseId', undefined, config.finishedOnly),
             kind === 'transfer' ? suggestWarehouse('targetWarehouseId') : undefined,
           ]);
           if (token !== epoch || !isCurrentSession(session) || !can('query') || !canTransfer()) return;
@@ -1011,6 +1086,10 @@
       const seen = new Set<string>();
       for (const row of lines.value) {
         const prior = row.id ? before.get(row.id) : undefined;
+        if (!prior && row.sourceLineId && !rowWrite(row, 'sourceLineId')) {
+          lineIssue(row, '来源单行授权已变化，请重新选择来源');
+          return;
+        }
 
         const keys = config.columns;
         for (const key of keys) {
@@ -1091,6 +1170,11 @@
         }
         result.push(patch);
       }
+      const overflow = canShowLimit.value && write('quantity') && overSourceLimit(lines.value, sourceLimits.value);
+      if (overflow) {
+        lineIssue(overflow, '同一' + names.sourceLineId + '的合计超出' + (kind === 'sale' ? '可出库量' : '可退量') + '，请核对或重新选择来源');
+        return;
+      }
       const missing = rowFields.missing(draft.value, old, () => write('lines'));
       if (missing) {
         tab.value = 'lines';
@@ -1110,7 +1194,7 @@
   }
   function writeFailed(error: unknown) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
-    if ((e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30038) {
+    if ((e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30038 || e?.data?.code === 30004) {
       reset();
       emit('saved');
     }

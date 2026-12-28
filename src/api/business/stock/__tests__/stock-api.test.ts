@@ -3,7 +3,7 @@ import { getRequest, getDownload, postRequest, putRequest } from '/@/lib/axios';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { modules, designRights } from '/@/components/business/design/modules';
 import { systemFields } from '/@/components/business/design/required-fields';
-import { allowed, canView, canWrite, captions, changes, configs, labelKey, stockApi, type Kind } from '../stock-api';
+import { allowed, canView, canViewRemainder, canWrite, captions, changes, configs, labelKey, stockApi, type Kind } from '/@/api/business/stock/stock-api';
 import { stockExcelApi } from '../stock-excel-api';
 
 const user = vi.hoisted(() => ({
@@ -35,14 +35,15 @@ const kinds = Object.keys(configs) as Kind[];
 const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
 
 describe('库存单据 API 与 Excel', () => {
-  it('九类单据、四类报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
+  it('十二类单据、报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
     const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
-    expect(ids).toHaveLength(17);
+    expect(ids).toHaveLength(21);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
-    expect(kinds).toHaveLength(9);
-    expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(9);
+    expect(kinds).toHaveLength(12);
+    expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(12);
     for (const kind of kinds) {
       const { title, resource, permission, headers, columns, derived, required } = configs[kind];
+      expect(ids).toContainEqual(['STOCK_' + kind.toUpperCase(), configs[kind].tableId]);
       expect(modules[resource]).toEqual({ title, path: '/business/stock/' + kind + '/list', source: resource, permission: 'stock:' + kind });
       expect(permission).toBe(modules[resource].permission + ':');
       expect(systemFields(resource)).toEqual(expect.arrayContaining(['lines', 'number', ...headers.filter((key) => required.includes(key))]));
@@ -102,6 +103,49 @@ describe('库存单据 API 与 Excel', () => {
 });
 
 describe('库存单据业务授权', () => {
+  it('退厂限定原加工厂、外协加工单和入库来源，不允许物料批次混入', () => {
+    for (const key of ['partnerFactory.code', 'partner:factory:query', 'cooperation:processin:query', 'cooperationProcessin.sourceLineId', 'cooperationProcess.factoryId', 'stockFinished.batch']) {
+      user.denied.add(key);
+      expect(canView('factoryreject', 'lotId'), key).toBe(false);
+      expect(canWrite('factoryreject', 'quantity', true), key).toBe(false);
+      user.denied.delete(key);
+    }
+    user.denied.add('stock:factoryreject:transfer');
+    expect(canView('factoryreject', 'lotId')).toBe(true);
+    expect(canWrite('factoryreject', 'lines', false)).toBe(false);
+    for (const kind of ['allocate', 'factoryreject', 'salereturn'] as const) expect(canView(kind, 'lotId', { materialId: '4' })).toBe(false);
+  });
+  it('可转与可退量独立于台账余量，撤销配货权限不影响直接销售', () => {
+    user.denied.add('stockAllocate.color');
+    expect(canView('sale', 'color', { styleId: '33', sourceLineId: '4' })).toBe(false);
+    expect(canView('sale', 'color', { styleId: '33' })).toBe(true);
+    user.denied.add('stockSale.po');
+    expect(canView('salereturn', 'po')).toBe(false);
+    user.denied.add('stockFinished.available');
+    expect(canView('sale', 'available')).toBe(false);
+    expect(canViewRemainder('sale')).toBe(true);
+    expect(canViewRemainder('salereturn')).toBe(true);
+    user.denied.add('stock:sale:transfer');
+    expect(canView('sale', 'sourceLineId')).toBe(true);
+    expect(canWrite('sale', 'sourceLineId', true)).toBe(false);
+    expect(canWrite('sale', 'lotId', true)).toBe(true);
+    user.denied.add('stockAllocate.quantity');
+    expect(canView('sale', 'sourceLineId')).toBe(false);
+    expect(canViewRemainder('sale')).toBe(false);
+    expect(canWrite('sale', 'lotId', false)).toBe(true);
+  });
+  it('原价无权则退货单隐藏金额，销售来源无权禁止带入及新建', () => {
+    user.denied.add('stockSale.price');
+    for (const key of ['price', 'amount', 'totalAmount']) expect(canView('salereturn', key)).toBe(false);
+    expect(canWrite('salereturn', 'quantity', true)).toBe(true);
+    for (const key of ['stock:sale:query', 'stockSale.lines', 'stockSale.lotId', 'stockSale.customerId', 'stockSale.quantity', 'stockSale.status']) {
+      user.denied.add(key);
+      expect(canView('salereturn', 'sourceLineId'), key).toBe(false);
+      expect(canView('salereturn', 'lotId'), key).toBe(false);
+      expect(canWrite('salereturn', 'quantity', false), key).toBe(false);
+      user.denied.delete(key);
+    }
+  });
   it('自制入库复核排产、报工、生产订单和款号，转单权与查看权独立', () => {
     for (const key of ['supply:schedule:query', 'supplyProgress.quantity', 'productionOrderLine.itemId', 'productItem.code']) {
       user.denied.add(key);

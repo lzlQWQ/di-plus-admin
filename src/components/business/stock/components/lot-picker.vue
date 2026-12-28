@@ -1,7 +1,7 @@
 <template>
   <a-modal
     open
-    :title="selfin ? '选择已审核生产报工' : '选择库存批次'"
+    :title="title"
     width="min(1240px,96vw)"
     :mask-closable="false"
     :style="{ top: '4dvh' }"
@@ -14,21 +14,27 @@
           v-model:value="search"
           allow-clear
           autofocus
-          :placeholder="selfin ? '输入报工单号后回车' : '输入批号或扫码后回车'"
-          :aria-label="selfin ? '生产报工单号' : '批号或条码'"
+          :placeholder="sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : '输入批号或扫码后回车'"
+          :aria-label="sourceLine ? sourceName + '号' : selfin ? '生产报工单号' : '批号或条码'"
           enter-button="查询"
           style="width: min(368px, 70vw)"
           @search="queue"
         />
         <strong>{{ warehouseName }}</strong>
+        <strong v-if="partyName">{{ partyName }}</strong>
         <a-button v-if="count && view('bookQuantity') && view('balance')" :disabled="!rows.some((r) => r.balance != null)" @click="fill"
           >按账面带入实盘数</a-button
         >
         <a-button v-else-if="!count && !signed && view('available')" :disabled="!rows.some((r) => r.available != null)" @click="fill">{{
-          selfin ? '按可入库量带入' : '按可用量带入'
+          '按' + availableTitle + '带入'
         }}</a-button>
       </a-space>
       <span v-if="selfin" class="hint">可跨次查询勾选多张报工单。按合格余量分批入库，保存时会再次核对生产订单余量。</span>
+      <span v-else-if="sourceLine" class="hint">
+        仅列出同仓、同客户的已过账{{ sourceName }}明细。可按“单号#行号”精确查找，支持跨单勾选。
+        {{ kind === 'sale' ? '沿用配货预占，过账时扣减实存。' : '按原批次退回，保存时复核可退量。' }}
+      </span>
+      <span v-else-if="kind === 'factoryreject'" class="hint">仅列出所选加工厂的已入库成品批次。请核对原批号、款号和规格后填写退厂数量。</span>
       <span v-else class="hint"
         >批号唯一匹配时自动勾选，连续扫码保留已选。可先选批次，带入后再填{{ caption }}。{{ count ? '相同批次只能盘点一次。' : '' }}</span
       >
@@ -59,21 +65,23 @@
             <strong>{{ productName(record) }}</strong>
             <div class="hint">{{ variants(record) }}</div>
           </template>
-          <template v-else-if="['available', 'balance'].includes(column.dataIndex)">{{ displayDecimal(record[column.dataIndex]) }}</template>
-          <template v-else>{{ record[column.dataIndex] || '—' }}</template>
+          <template v-else-if="['available', 'balance', 'price'].includes(column.dataIndex)">{{ displayDecimal(record[column.dataIndex]) }}</template>
+          <span v-else class="choice-text">{{ record[column.dataIndex] || '—' }}</span>
         </template>
         <template #emptyText>{{
-          selfin ? '没有可带入的报工单，请核对审核状态、合格余量与授权范围' : '没有可带入的批次，请核对仓库、批号与授权范围'
+          sourceLine
+            ? '没有可带入的' + sourceName + '，请核对客户、仓库、过账状态、余量与授权范围'
+            : selfin ? '没有可带入的报工单，请核对审核状态、合格余量与授权范围' : '没有可带入的批次，请核对仓库、批号与授权范围'
         }}</template>
       </RecordTable>
       <a-alert v-if="invalid" type="warning" show-icon :message="invalid" />
     </div>
     <template #footer>
-      <div class="actions">
+      <a-space wrap class="actions">
         <a-button @click="emit('close')">取消</a-button>
-        <a-button type="primary" :disabled="loading || !selected.length || !!invalid" @click="confirm">带入所选（{{ selected.length }}）</a-button>
+        <a-button type="primary" :disabled="loading || failed || !selected.length || !!invalid" @click="confirm">带入所选（{{ selected.length }}）</a-button>
         <a-button v-if="selected.length" type="link" @click="select([])">清空勾选</a-button>
-      </div>
+      </a-space>
     </template>
   </a-modal>
 </template>
@@ -82,19 +90,38 @@
   import { message } from 'ant-design-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import { stockApi, captions, canView, configs, type Kind, type Line } from '/@/api/business/stock/stock-api';
+  import { stockApi, captions, can, canView, canViewRemainder, configs, type Kind, type Line } from '/@/api/business/stock/stock-api';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { choices, quantityTitle, exceeds, numberIssue, type LotChoice } from './detail-lines';
-  const props = defineProps<{ kind: Kind; warehouse: string; warehouseName?: string; documentId?: string; lines: Line[]; previous: Line[] }>();
+  import { choices, quantityTitle, exceeds, numberIssue, type LotChoice } from '/@/components/business/stock/components/detail-lines';
+  const props = defineProps<{
+    kind: Kind;
+    warehouse: string;
+    warehouseName?: string;
+    documentId?: string;
+    sourceLine?: boolean;
+    partyId?: string;
+    partyName?: string;
+    lines: Line[];
+    previous: Line[];
+  }>();
   const emit = defineEmits<{ append: [rows: LotChoice[]]; close: [] }>();
   const caption = quantityTitle(props.kind);
   const selfin = props.kind === 'selfin';
-  const sourceKey = selfin ? 'progressId' : 'lotId';
-  const sourceName = selfin ? '报工单' : '批次';
+  const sourceLine = props.kind === 'salereturn' || (props.kind === 'sale' && !!props.sourceLine);
+  const sourceKey = sourceLine ? 'sourceLineId' : selfin ? 'progressId' : 'lotId';
+  const sourceName = sourceLine ? (props.kind === 'sale' ? '配货单' : '销售出库单') : selfin ? '报工单' : '批次';
+  const title = sourceLine ? '选择已过账' + sourceName : selfin ? '选择已审核生产报工' : props.kind === 'factoryreject' ? '选择原厂入库批次' : '选择库存批次';
+  const availableTitle = sourceLine ? (props.kind === 'sale' ? '可出库量' : '可退量') : selfin ? '可入库量' : '可用量';
   const count = props.kind === 'count',
     signed = props.kind === 'adjust';
-  const view = (key: string, row?: Line) => canView(props.kind, key, row);
+  const view = (key: string, row?: Line) =>
+    sourceLine && key === 'available' ? canViewRemainder(props.kind) : canView(props.kind, key, row, sourceLine);
+  function canPick() {
+    if (!view(sourceKey) || !props.warehouse) return false;
+    if (sourceLine || props.kind === 'factoryreject') return !!props.partyId && can(props.kind, 'transfer');
+    return !selfin || can(props.kind, 'transfer');
+  }
   const search = ref(''),
     loading = ref(false),
     failed = ref(false);
@@ -107,18 +134,24 @@
     if (!row.take) return;
     return (
       numberIssue(props.kind, 'quantity', row.take) ||
-      (!count && !signed && exceeds(row) ? (selfin ? '本次数量不能超过可入库量' : '本次数量不能超过可用量') : undefined)
+      (!count && !signed && exceeds(row) ? '本次数量不能超过' + availableTitle : undefined)
     );
   }
   const invalid = computed(() => selected.value.map(issue).find(Boolean));
   const columns = computed(() => [
-    { dataIndex: selfin ? 'label' : 'lotName', title: captions[sourceKey], width: selfin ? 220 : 175, headerQuery: false },
-    { dataIndex: 'product', title: selfin ? '款号与配码' : '商品与规格', width: 268, headerQuery: false },
-    ...['binId', 'unit', 'balance', 'available']
+    {
+      dataIndex: sourceLine ? 'sourceLineName' : selfin ? 'label' : 'lotName',
+      title: sourceLine ? sourceName + '行' : captions[sourceKey],
+      width: selfin || sourceLine ? 220 : 175,
+      headerQuery: false,
+    },
+    { dataIndex: 'product', title: configs[props.kind].finishedOnly ? '款号与配码' : '商品与规格', width: 242, headerQuery: false },
+    ...(sourceLine && view('lotId') ? [{ dataIndex: 'lotName', title: '原批次', width: 160, headerQuery: false }] : []),
+    ...['binId', 'unit', sourceLine ? 'price' : 'balance', 'available']
       .filter((k) => configs[props.kind].derived.includes(k) && view(k))
       .map((k) => ({
         dataIndex: k.replace(/Id$/, 'Name'),
-        title: selfin && k === 'available' ? '可入库量' : captions[k],
+        title: k === 'available' ? availableTitle : captions[k],
         width: k.endsWith('Id') ? 180 : 108,
         headerQuery: false,
       })),
@@ -146,15 +179,16 @@
     const token = ++epoch,
       session = captureSession(),
       keyword = backlog.shift() ?? '';
-    if (!view(sourceKey) || !props.warehouse) return;
+    if (!canPick()) return;
     failed.value = false;
     loading.value = true;
     try {
-      const { data } = await stockApi(props.kind).options(sourceKey, keyword, selfin ? props.documentId : undefined, props.warehouse);
-      if (token !== epoch || !isCurrentSession(session)) return;
+      const parent = selfin ? props.documentId : props.partyId;
+      const { data } = await stockApi(props.kind).options(sourceKey, keyword, parent, props.warehouse, sourceLine ? props.documentId : undefined);
+      if (token !== epoch || !isCurrentSession(session) || !canPick()) return;
       const prior = new Map(selected.value.map((r) => [r.value, r]));
       // 重查命中的行只保留手填数量。字段、余量均采用本次授权投影，旧值不得填补已撤权字段。
-      result.value = choices(props.kind, data, props.lines, props.previous, view).map((r) => ({ ...r, take: prior.get(r.value)?.take }));
+      result.value = choices(props.kind, data, props.lines, props.previous, view, sourceLine).map((r) => ({ ...r, take: prior.get(r.value)?.take }));
       const refreshed = new Map(result.value.map((r) => [r.value, r]));
       const returned = new Set(data.map((r) => r.value));
       selected.value = selected.value.flatMap((row) => {
@@ -162,13 +196,13 @@
         return current ? [current] : returned.has(row.value) ? [] : [row];
       });
       // 同名批次即使只剩一条仍有可用量，也要由用户确认货位和规格。
-      const hits = data.filter((r) => keyword && (r.lotName || r.label) === keyword);
+      const hits = data.filter((r) => keyword && (sourceLine ? r.sourceLineName : r.lotName || r.label) === keyword);
       const exact = hits.length === 1 ? result.value.find((r) => r.value === hits[0].value) : undefined;
       if (exact) {
         if (prior.has(exact.value)) message.info('该' + sourceName + '已勾选');
         else selected.value.push(exact);
       } else if (keyword && !result.value.length) message.info('没有符合条件的新' + sourceName);
-      else if (hits.length > 1) message.info('有多个同名批次，请核对货位与规格后勾选');
+      else if (hits.length > 1) message.info('有多个同名' + sourceName + '，请核对货位与规格后勾选');
     } catch {
       if (token === epoch) {
         result.value = [];
@@ -195,10 +229,10 @@
     for (const row of lines) if (row[key] != null && !row.take) change(row, displayDecimal(row[key]));
   }
   function confirm() {
-    if (view(sourceKey) && !loading.value && selected.value.length && !invalid.value) emit('append', selected.value);
+    if (canPick() && !loading.value && !failed.value && selected.value.length && !invalid.value) emit('append', selected.value);
   }
   watch(
-    () => [props.kind, props.warehouse, props.documentId],
+    () => [props.kind, props.warehouse, props.documentId, props.partyId],
     () => {
       backlog.length = 0;
       selected.value = [];
@@ -218,10 +252,23 @@
   .hint {
     color: var(--di-secondary);
   }
+  .pick :deep(.ant-space-item) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .pick strong,
+  .choice-text,
+  .hint {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .choice-text {
+    display: block;
+    max-width: 220px;
+  }
   .actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    justify-content: flex-start;
     align-items: center;
   }
 </style>
