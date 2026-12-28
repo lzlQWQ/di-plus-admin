@@ -1,0 +1,91 @@
+import { computed } from 'vue';
+import { useUserStore } from '/@/store/modules/system/user';
+import type { Category, ReportKind } from '/@/api/business/stock/stock-report-api';
+import { reportConfig, reportFields, type ReportField } from './report-fields';
+
+const finishedFields = new Set([...reportFields('finished', 'main'), ...reportFields('finished', 'events'), 'category']);
+const balanceDerived = new Set([
+  'balance',
+  'reserved',
+  'opening',
+  'inbound',
+  'outbound',
+  'closing',
+  'delta',
+  'runningBalance',
+  'lastInboundTime',
+  'lastOutboundTime',
+  'ageDays',
+  'actionName',
+  'eventTime',
+]);
+
+/** 与 StockReportSources 一致，跨商品类别的列只显示有授权来源的维度。具体记录和单元格由服务端再次裁剪。 */
+export function useReportAccess(kind: ReportKind) {
+  const user = useUserStore();
+  const see = (resource: string, ...keys: string[]) => keys.every((key) => user.canViewField(resource, key));
+  const reference = (permission: string, resource: string, ...keys: string[]) => user.hasPermission(permission + ':query') && see(resource, ...keys);
+  const permitted = computed(() => user.permissionsReady && user.hasPermission('stock:' + kind + ':query'));
+  const categories = computed<Category[]>(() => {
+    const choices: Category[] = [];
+    if (
+      (kind !== 'warning' || see('stockSafety', 'styleId')) &&
+      reference('product:item', 'productItem', 'code', 'name') &&
+      (kind === 'finished' || reference('stock:finished', 'stockFinished', 'warehouseName', 'itemCode', 'itemName', 'batch'))
+    )
+      choices.push('成品');
+    if (
+      kind !== 'finished' &&
+      (kind !== 'warning' || see('stockSafety', 'materialId')) &&
+      user.hasPermission('supply:inbound:inventory') &&
+      see('supplyInbound', 'warehouseId', 'materialId', 'batch')
+    ) {
+      if (reference('material:item', 'materialItem', 'code', 'name')) choices.push('面料');
+      if (reference('material:accessory', 'materialAccessory', 'code', 'name')) choices.push('辅料');
+    }
+    return choices;
+  });
+  const blockedReason = computed(() => {
+    if (!reference('basic:warehouse', 'basicWarehouse', 'code', 'name')) return '请先申请仓库档案查询及编码、名称查看权限';
+    if (kind === 'warning' && !reference('stock:safety', 'stockSafety', 'warehouseId', 'lines'))
+      return '请先申请安全库存设置查询及仓库、明细查看权限';
+    if (!categories.value.length)
+      return kind === 'finished' ? '请先申请款号档案查询及编码、名称查看权限' : '没有可查看的商品来源，请核对商品档案与库存台账权限';
+    return '';
+  });
+  const allowed = computed(() => permitted.value && !blockedReason.value);
+  function sourceVisible(category: Category, key: ReportField) {
+    const style = category === '成品';
+    const source = style ? 'stockFinished' : 'supplyInbound';
+    if (!style || kind !== 'finished') {
+      if (balanceDerived.has(key) && !see(source, 'balance')) return false;
+      if (['available', 'reserved', 'warningStatus'].includes(key) && !see(source, 'available')) return false;
+    }
+    if (style) {
+      if (kind !== 'finished' && finishedFields.has(key) && !see(source, key)) return false;
+      if (key === 'color' || key === 'size') return see('productItem', key + 's');
+      if (key === 'ageDays') return see(source, 'lastInboundTime');
+      return true;
+    }
+    const resource = category === '面料' ? 'materialItem' : 'materialAccessory';
+    if (key === 'binName') return see(source, 'binId');
+    if (key === 'spec') return see(source, 'spec') && see(resource, 'specifications');
+    if (key === 'color') return see(source, 'color') && see(resource, 'colors');
+    if (key === 'unit') return see(source, 'unit') && see(resource, 'purchaseUnitId');
+    return true;
+  }
+  const view = (key: ReportField, category?: Category): boolean => {
+    if (!allowed.value || !see(reportConfig[kind].resource, key)) return false;
+    if (key === 'binName' && !reference('basic:location', 'basicLocation', 'code', 'name')) return false;
+    if (key === 'reserved' && !(view('balance', category) && view('available', category))) return false;
+    if (key === 'ageDays' && !view('lastInboundTime', category)) return false;
+    if (kind === 'warning') {
+      if (key === 'lowerQuantity' && !see('stockSafety', 'quantity')) return false;
+      if ((key === 'upperQuantity' || key === 'unit') && !see('stockSafety', key)) return false;
+      if (key === 'warningStatus' && !(view('available', category) && view('lowerQuantity', category) && view('upperQuantity', category)))
+        return false;
+    }
+    return categories.value.some((c) => (!category || category === c) && sourceVisible(c, key));
+  };
+  return { permitted, allowed, blockedReason, categories, view: (key: ReportField) => view(key), sourceView: view };
+}

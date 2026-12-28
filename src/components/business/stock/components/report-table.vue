@@ -1,0 +1,263 @@
+<template>
+  <div v-if="allowed" class="report-grid">
+    <div class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button v-if="canDrill" :disabled="loading || !list.single" @click="list.open(list.single)">
+          {{ nextLevel === 'lots' ? '批次明细' : '批次流水' }}
+        </a-button>
+        <a-button
+          v-if="canExport"
+          :disabled="loading || failed || !total || !baseColumns.length"
+          :loading="exporting"
+          title="按已查询的条件导出所有页"
+          @click="exportExcel"
+          ><DownloadOutlined />{{ level === 'events' ? '导出流水' : level === 'lots' ? '导出批次' : '导出' }}</a-button
+        >
+        <slot name="actions" />
+        <span v-if="note" class="grid-note">{{ note }}</span>
+      </div>
+      <div class="table-setting-block">
+        <TableOperator
+          v-if="baseColumns.length"
+          :key="columnKey"
+          :table-id="tableId"
+          :model-value="columns"
+          :show-fullscreen="level === 'main'"
+          :refresh="refresh"
+          @update:model-value="setColumns"
+        />
+      </div>
+    </div>
+    <a-alert v-if="failed" message="读取失败，请刷新重试" type="error" show-icon />
+    <a-empty v-else-if="!baseColumns.length" description="暂无可查看的字段" />
+    <a-empty v-else-if="!columns.length" description="所有列已隐藏，请在列设置中恢复" />
+    <RecordTable
+      v-else
+      v-bind="canDrill ? list.table : {}"
+      row-key="id"
+      :columns="columns"
+      :query="paging"
+      :data-source="rows"
+      :loading="loading"
+      :pagination="false"
+      size="small"
+      bordered
+      :scroll="{ x: 'max-content' }"
+      @query-change="refresh"
+    >
+      <template #bodyCell="{ column, text, record }">
+        <a v-if="column.dataIndex === link && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
+        <a-tag v-else-if="column.dataIndex === 'warningStatus' && text" :color="warningColor(text)">{{ text }}</a-tag>
+        <span
+          v-else-if="column.align === 'right'"
+          class="quantity"
+          :class="{ emphasis: ['available', 'closing', 'runningBalance'].includes(column.dataIndex) }"
+        >
+          <a-typography-text
+            v-if="column.dataIndex === 'delta' && text != null"
+            :type="displayDecimal(text).startsWith('-') ? 'danger' : displayDecimal(text) === '0' ? undefined : 'success'"
+            >{{ signed(text) }}</a-typography-text
+          >
+          <template v-else>{{ displayDecimal(text) }}</template>
+        </span>
+        <template v-else>{{ text || '—' }}</template>
+      </template>
+      <template #emptyText>
+        <a-empty v-if="!loading" :description="emptyText" />
+      </template>
+    </RecordTable>
+    <div v-if="baseColumns.length && !failed" class="query-table-page">
+      <span v-if="canDrill">已选 {{ list.selected.length }} 条</span>
+      <span v-else></span>
+      <a-pagination
+        :current="paging.pageNum"
+        :page-size="paging.pageSize"
+        :total="total"
+        :disabled="loading"
+        show-less-items
+        show-size-changer
+        show-quick-jumper
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
+        @change="page"
+      />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { DownloadOutlined } from '@ant-design/icons-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import { stockReportApi, type ReportKind, type ReportFilters, type StockRow, type StockEvent } from '/@/api/business/stock/stock-report-api';
+  import { reportConfig, columnsFor, filterConditions, reportFields, type ReportLevel } from '../report-fields';
+  import { useReportAccess } from '../report-permissions';
+
+  const props = defineProps<{
+    kind: ReportKind;
+    level: ReportLevel;
+    filters: ReportFilters;
+    parentId?: string;
+    category?: StockRow['category'];
+    note?: string;
+    expanded?: boolean;
+  }>();
+  const emit = defineEmits<{ open: [row: StockRow]; clear: [] }>();
+  const { kind, level } = props;
+  const config = reportConfig[kind];
+  const tables = TABLE_ID_CONST.BUSINESS;
+  const tableId =
+    level === 'events'
+      ? tables.STOCK_EVENTS
+      : level === 'main' || kind === 'finished'
+      ? config.tableId
+      : { warning: tables.STOCK_WARNING_LOTS, report: tables.STOCK_REPORT_LOTS, summary: tables.STOCK_SUMMARY_LOTS }[kind];
+  const user = useUserStore();
+  const api = stockReportApi(kind);
+  const { allowed, view, sourceView } = useReportAccess(kind);
+  const canExport = computed(() => allowed.value && user.hasPermission('stock:' + kind + ':export'));
+  const baseColumns = computed(() => columnsFor(kind, level, (key) => sourceView(key, props.category)));
+  const columnKey = computed(() => baseColumns.value.map((c) => c.dataIndex).join(','));
+  const columns = ref<TableColumn[]>([]);
+  function setColumns(next: TableColumn[]) {
+    columns.value = next.filter((c) => baseColumns.value.some((base) => base.dataIndex === c.dataIndex));
+  }
+  const nextLevel = level === 'main' && kind !== 'finished' ? 'lots' : 'events';
+  const canDrill = computed(
+    () => allowed.value && level !== 'events' && reportFields(kind, nextLevel).some((key) => sourceView(key, props.category))
+  );
+  const link = computed(() => canDrill.value && ['batch', 'itemCode', 'itemName'].find((key) => columns.value.some((c) => c.dataIndex === key)));
+  const emptyText = computed(() => {
+    if (level === 'events') return '该批次在所选期间暂无流水';
+    if (level === 'lots') return '当前条件下没有可见批次';
+    if (kind === 'warning' && !props.filters.warningStatus && view('warningStatus')) return '当前条件下没有库存预警';
+    return '当前条件下暂无记录';
+  });
+
+  function warningColor(value: string) {
+    return value === '低于下限' ? 'red' : value === '高于上限' ? 'orange' : 'green';
+  }
+  function signed(value: string) {
+    const number = displayDecimal(value);
+    return /^(?!0$)\d/.test(number) ? '+' + number : number;
+  }
+
+  const rows = ref<(StockRow & StockEvent)[]>([]);
+  const paging = reactive({ pageNum: 1, pageSize: PAGE_SIZE });
+  const loading = ref(false),
+    exporting = ref(false),
+    failed = ref(false),
+    total = ref(0);
+  const list = useRecordList(() => rows.value, {
+    disabled: () => loading.value || !canDrill.value,
+    open: (row) => emit('open', row),
+    isOpen: () => !!props.expanded,
+  });
+  const navigation = computed(() => list.navigation);
+  defineExpose({ navigation, loading });
+
+  function page(num: number, size: number) {
+    paging.pageNum = size === paging.pageSize ? num : 1;
+    paging.pageSize = size;
+    void refresh();
+  }
+  const query = () => ({
+    ...filterConditions(kind, props.filters, view),
+    ...paging,
+    ...(level === 'lots' ? { groupKey: props.parentId } : {}),
+  });
+  function eventQuery() {
+    const { dateStart, dateEnd } = query();
+    return { ...paging, lotId: props.parentId!, dateStart, dateEnd };
+  }
+  let generation = 0;
+  async function refresh() {
+    const token = ++generation;
+    const session = captureSession();
+    const current = () => token === generation && isCurrentSession(session) && allowed.value;
+    failed.value = false;
+    list.clear();
+    list.locate(undefined);
+    emit('clear');
+    if (!allowed.value || !baseColumns.value.length || (level !== 'main' && !props.parentId)) {
+      rows.value = [];
+      total.value = 0;
+      loading.value = false;
+      return;
+    }
+    loading.value = true;
+    try {
+      const { data } = level === 'events' ? await api.events(eventQuery()) : await api.page(query());
+      if (!current()) return;
+      total.value = Number(data.total);
+      const last = Math.max(1, Math.ceil(total.value / paging.pageSize));
+      if (paging.pageNum > last) {
+        paging.pageNum = last;
+        await refresh();
+        return;
+      }
+      rows.value = data.list;
+    } catch {
+      if (!current()) return;
+      failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      errorReporter.captureError(new Error(config.title + '加载失败'));
+    } finally {
+      if (generation === token) loading.value = false;
+    }
+  }
+
+  async function exportExcel() {
+    if (!canExport.value || loading.value || exporting.value || failed.value || !total.value || !baseColumns.value.length) return;
+    if (level !== 'main' && !props.parentId) return;
+    exporting.value = true;
+    try {
+      await api.exportExcel({ ...(level === 'events' ? eventQuery() : query()), pageNum: 1 });
+    } catch {
+      errorReporter.captureError(new Error(config.title + '导出失败'));
+    } finally {
+      exporting.value = false;
+    }
+  }
+
+  watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
+  watch(
+    [allowed, columnKey, () => props.filters, () => props.parentId],
+    () => {
+      rows.value = [];
+      total.value = 0;
+      paging.pageNum = 1;
+      void refresh();
+    },
+    { immediate: true }
+  );
+  onBeforeUnmount(() => generation++);
+</script>
+
+<style scoped>
+  .report-grid {
+    min-width: 0;
+  }
+  .quantity {
+    font-variant-numeric: tabular-nums;
+  }
+  .emphasis {
+    font-weight: 600;
+  }
+  .grid-note {
+    color: var(--di-secondary);
+    line-height: 1.6;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+</style>

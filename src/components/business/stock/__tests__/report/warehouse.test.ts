@@ -1,0 +1,262 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
+import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
+import StockReport from '../../report-list.vue';
+import { reportConfig, filterConditions, columnsFor, reportFields } from '../../report-fields';
+import { stockReportApi, type ReportKind, type ReportFilters } from '/@/api/business/stock/stock-report-api';
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), navigate: vi.fn(), denied: new Set<string>() }));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, getDownload: mocks.download }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.navigate }) }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => !mocks.denied.has(key),
+    canViewField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
+  }),
+}));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) } }));
+vi.mock('@ant-design/icons-vue', () => ({
+  DownOutlined: () => null,
+  UpOutlined: () => null,
+  SearchOutlined: () => null,
+  ReloadOutlined: () => null,
+  SettingOutlined: () => null,
+  DownloadOutlined: () => null,
+}));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('warehouse') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    setup: (_, ctx) => () =>
+      ctx.attrs.open ? h('panel', ctx.attrs, [ctx.slots.default?.(), ctx.slots.footer?.({ close: ctx.attrs.onClose })]) : null,
+  }),
+}));
+const lotId = '9007199254740993535';
+const groupKey = '9007199254740993628';
+const warehouseId = '9007199254740993701';
+const period = { dateStart: '2026-12-01', dateEnd: '2026-12-28' };
+const kinds = Object.keys(reportConfig) as ReportKind[];
+const enabled = () => true;
+const data = (id: string) => ({
+  data: { list: [{ id, itemCode: '0002', batch: '0200', opening: id === lotId ? '0.00000010' : '0.00000011', available: '10.00000000' }], total: 65 },
+});
+let cleanup: (() => void) | undefined;
+async function mount(kind: ReportKind) {
+  const app = renderer.createApp(StockReport, { kind });
+  for (const name of [
+    'form',
+    'form-item',
+    'alert',
+    'radio-group',
+    'radio-button',
+    'card',
+    'row',
+    'space',
+    'range-picker',
+    'input',
+    'button',
+    'select',
+    'checkbox',
+    'pagination',
+    'tab-pane',
+    'tabs',
+    'empty',
+    'tag',
+    'typography-text',
+  ]) {
+    app.component('a-' + name, container(name));
+  }
+  const root = node('root');
+  app.mount(root);
+  cleanup = () => app.unmount();
+  await settle();
+  const find = (name: string, index = 0) => all(root).filter((n) => n.type === name)[index]?.props;
+  async function detail(index: number) {
+    const table = find('table', index);
+    const row = table['data-source'][0];
+    table.customRow(row).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await settle();
+  }
+  return { root, find, detail };
+}
+beforeEach(() => {
+  mocks.denied.clear();
+  mocks.get
+    .mockReset()
+    .mockImplementation(async (url: string, params: { groupKey?: string }) => data(url.includes('finished') || params.groupKey ? lotId : groupKey));
+});
+afterEach(() => cleanup?.());
+describe('库存报表按仓库和字段授权', () => {
+  it.each(kinds)('%s 查询与导出命名空间一致，技术键不作展示', async (kind) => {
+    const api = stockReportApi(kind);
+    const params = { warehouseId, pageNum: 1, pageSize: 20 };
+    await api.warehouses('中心');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/options/warehouseId', { keyword: '中心' });
+    await api.page(params);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/page', params);
+    await api.exportExcel(params);
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/exports', params);
+    for (const level of ['main', 'lots', 'events'] as const) {
+      const keys = columnsFor(kind, level, (k) => k !== 'itemName').map((col) => col.dataIndex);
+      expect(keys).not.toContain('id');
+      expect(keys).not.toContain('itemName');
+      expect(new Set(keys).size).toBe(keys.length);
+    }
+  });
+  it('收发存按过账时间，预警不按颜色过滤商品，可见范围外的条件不发往后端', () => {
+    const input: ReportFilters = {
+      keyword: '  蓝 ',
+      warehouseId,
+      ...period,
+      po: 'PO1',
+      color: '蓝',
+      size: 'M',
+      spec: '60',
+      hideZero: true,
+      category: '成品',
+      warningStatus: '低于下限',
+    };
+    expect(filterConditions('warning', input, enabled)).toEqual({ keyword: '蓝', warehouseId, category: '成品', warningStatus: '低于下限' });
+    expect(filterConditions('report', input, (k) => ['warehouseName', 'eventTime', 'closing', 'batch'].includes(k))).toEqual({
+      ...period,
+      warehouseId,
+      keyword: '蓝',
+      hideZero: true,
+    });
+    expect(filterConditions('finished', input, (k) => ['color', 'size', 'category'].includes(k))).toEqual({ color: '蓝', size: 'M' });
+    expect(filterConditions('summary', input, () => false)).toEqual({});
+    expect(reportFields('summary', 'lots')).toEqual(expect.arrayContaining(['batch', 'lastInboundTime', 'lastOutboundTime', 'ageDays']));
+    expect(reportFields('report', 'main')).not.toContain('balance');
+    expect(reportFields('warning', 'lots')).not.toContain('upperQuantity');
+  });
+  it('仓库与期间条件沿用到分页、导出和批次，流水只能用批次主键', async () => {
+    const { find, root, detail } = await mount('report');
+    find('warehouse')['onUpdate:value'](warehouseId);
+    find('input')['onUpdate:value']('0002');
+    find('range-picker').onOpenChange(true);
+    find('range-picker').onChange(null, [period.dateStart, period.dateEnd]);
+    await settle();
+    expect(find('range-picker').presets[0].value).toHaveLength(2);
+    find('input')['onUpdate:value']('未查询');
+    find('pagination').onChange(1, 20);
+    await settle();
+    find('pagination').onChange(2, 20);
+    await settle();
+    const filter = { ...period, warehouseId, keyword: '0002', pageNum: 2, pageSize: 20 };
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/report/page', filter);
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/report/exports', { ...filter, pageNum: 1 });
+    await detail(0);
+    expect(mocks.get).toHaveBeenLastCalledWith(
+      '/admin/stock/report/page',
+      expect.objectContaining({ groupKey, warehouseId, ...period, keyword: '0002' })
+    );
+    expect(content(root)).toContain('0.00000011');
+    await click(root, '导出批次');
+    expect(mocks.download).toHaveBeenLastCalledWith(
+      '/admin/stock/report/exports',
+      expect.objectContaining({ groupKey, warehouseId, ...period, keyword: '0002' })
+    );
+    await detail(1);
+    expect(content(root)).toContain('本批次');
+    expect(content(root)).toContain('0.0000001');
+    expect(content(root)).not.toContain('0.00000011');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/report/events', expect.objectContaining({ lotId, ...period }));
+    await click(root, '导出流水');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/report/exports', { lotId, ...period, pageNum: 1, pageSize: expect.any(Number) });
+    await click(root, '返回批次明细');
+    expect(find('table', 2)).toBeUndefined();
+    await click(root, '重置');
+    expect(find('panel')).toBeUndefined();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/report/page', { pageNum: 1, pageSize: 20 });
+  });
+  it('成品按批次直接看流水、不经分组，受限角色看不到无权列、导出与仓库选择', async () => {
+    mocks.denied.add('stock:finished:export').add('stockFinished.warehouseName').add('stockFinished.available').add('stockFinished.delta');
+    const { find, root, detail } = await mount('finished');
+    expect(find('warehouse')).toBeUndefined();
+    expect(content(root)).not.toContain('导出');
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'available' }));
+    await detail(0);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/finished/events', expect.objectContaining({ lotId }));
+    expect(find('table', 1).columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'delta' }));
+    expect(content(root)).not.toContain('10.00000000');
+  });
+  it('预警状态筛选，授权后可跳转设置', async () => {
+    const { find, root } = await mount('warning');
+    expect(mocks.get.mock.calls[0][1]).not.toHaveProperty('warningStatus');
+    find('radio-group')['onUpdate:value']('全部');
+    find('radio-group').onChange();
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/warning/page', expect.objectContaining({ warningStatus: '全部' }));
+    await click(root, '安全库存设置');
+    expect(mocks.navigate).toHaveBeenCalledWith('/business/stock/safety/list');
+  });
+  it('不展示未授权的预警条件和设置菜单', async () => {
+    mocks.denied.add('stock:safety:query').add('stockWarning.warningStatus');
+    const { find, root } = await mount('warning');
+    expect(find('radio-group')).toBeUndefined();
+    expect(content(root)).not.toContain('安全库存设置');
+  });
+  it('无模块查询权限不发请求', async () => {
+    mocks.denied.add('stock:summary:query');
+    const { find } = await mount('summary');
+    expect(find('table')).toBeUndefined();
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+  it.each(['basic:warehouse:query', 'basicWarehouse.code', 'stockSafety.lines', 'stockSafety.warehouseId'])(
+    '预警来源缺少 %s 时不发请求并提示出处',
+    async (permission) => {
+      mocks.denied.add(permission);
+      const { find } = await mount('warning');
+      expect(find('alert').message).toContain('申请');
+      expect(mocks.get).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['stockSafety.upperQuantity', 'stockSafety.quantity', 'stockWarning.available', 'stockWarning.lowerQuantity'])(
+    '缺少 %s 关闭预警状态筛选和显示，不隐式限定仅预警',
+    async (permission) => {
+      mocks.denied.add(permission);
+      const { find } = await mount('warning');
+      expect(find('radio-group')).toBeUndefined();
+      expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/warning/page', expect.objectContaining({ warningStatus: '全部' }));
+      expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'warningStatus' }));
+    }
+  );
+  it('隐藏受限库位、库龄和占用衍生值，成品颜色跟随款号授权', async () => {
+    mocks.denied.add('basicLocation.name').add('stockFinished.lastInboundTime').add('stockFinished.balance').add('productItem.colors');
+    const { find } = await mount('finished');
+    for (const dataIndex of ['binName', 'ageDays', 'reserved', 'color'])
+      expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex }));
+  });
+  it('较早查询晚到不能覆盖最新结果，失败时清空列表，刷新恢复', async () => {
+    const { find } = await mount('summary');
+    let resolve!: (value: unknown) => void;
+    mocks.get
+      .mockReturnValueOnce(
+        new Promise((done) => {
+          resolve = done;
+        })
+      )
+      .mockResolvedValueOnce(data('new'));
+    find('form').onFinish();
+    await settle();
+    find('form').onFinish();
+    await settle();
+    resolve(data('old'));
+    await settle();
+    expect(find('table')['data-source'][0].id).toBe('new');
+    mocks.get.mockRejectedValueOnce(new Error());
+    find('form').onFinish();
+    await settle();
+    expect(find('alert')).toBeDefined();
+    expect(find('table')).toBeUndefined();
+    await find('operator').refresh();
+    await settle();
+    expect(find('table')['data-source'][0].id).toBe(groupKey);
+  });
+});

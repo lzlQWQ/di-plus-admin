@@ -33,6 +33,7 @@ import { userApi } from '/@/api/system/user-api';
 import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
+import { stockReportApi } from '/@/api/business/stock/stock-report-api';
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams {
@@ -50,6 +51,10 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  stockFinishedWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('finished').warehouses(params?.keyword)).data,
+  stockSummaryWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('summary').warehouses(params?.keyword)).data,
+  stockReportWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('report').warehouses(params?.keyword)).data,
+  stockWarningWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('warning').warehouses(params?.keyword)).data,
   customer: async (params?: CommonSelectParams) => {
     const query: CustomerOptionQueryDTO = {};
     if (params?.parentCompanyOnly !== undefined) query.parentCompanyOnly = params.parentCompanyOnly;
