@@ -176,6 +176,7 @@
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -315,7 +316,7 @@
   function handleColumnsChange(nextColumns: TableColumnSpec[]) {
     // 严格按当前可见列白名单过滤个人列设置，防止撤权后恢复受限列
     const allowedSet = new Set(allowedColumns.value.map((item) => item.dataIndex));
-    columns.value = nextColumns.filter((item) => allowedSet.has(item.dataIndex));
+    columns.value = permittedColumns(nextColumns, (item) => allowedSet.has(item.dataIndex));
   }
 
   function formatNodeLabel(row: PartnerCategoryVO): string {

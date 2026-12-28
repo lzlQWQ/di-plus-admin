@@ -267,6 +267,7 @@ export type PartnerSupplierExportDTO = PartnerExportRequestModel<PartnerSupplier
 
 /** 供应商付款方式明细视图模型 */
 export interface PartnerSupplierPayTypeVO {
+  rowExtensions?: Record<string, string[]>;
   id: Id;
   supplierId: Id;
   version: number;
@@ -280,6 +281,7 @@ export interface PartnerSupplierPayTypeVO {
 
 /** 付款方式明细单行写入载体 */
 export interface PartnerSupplierPayTypeRowDTO {
+  rowExtensions?: Record<string, string[]>;
   id?: Id;
   version?: number;
   sortOrder?: number | null;
@@ -306,6 +308,7 @@ export interface PartnerSupplierPayTypeDeleteDTO {
 
 /** 供应商附件列表视图模型（仅 fileType = 2） */
 export interface PartnerSupplierAttachmentVO {
+  rowExtensions?: Record<string, string[]>;
   id: Id;
   supplierId: Id;
   fileType: number;
@@ -327,6 +330,7 @@ export interface PartnerSupplierAttachmentVO {
 
 /** 供应商附件列表单行写入载体 */
 export interface PartnerSupplierAttachmentRowDTO {
+  rowExtensions?: Record<string, string[]>;
   id?: Id;
   version?: number;
   sortOrder?: number | null;

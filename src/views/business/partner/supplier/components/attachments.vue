@@ -77,6 +77,7 @@
           </a-button>
         </div>
         <div class="table-setting-block">
+          <RowSettings group="attachments" :disabled="locked || failed" />
           <TableOperator
             v-if="userStore.permissionsReady"
             :key="columnSignature"
@@ -106,7 +107,14 @@
           <span v-if="column.dataIndex === 'name' && canEditColumn('name')" class="required-col-mark" aria-hidden="true">*</span>{{ title ?? column.title }}
         </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'sortOrder'">
+          <RowCell
+            v-if="column.dynamic"
+            :item="column.dynamic"
+            :rows="[record]"
+            group="attachments"
+            :editable="!locked && canUpdate"
+          />
+          <template v-else-if="column.dataIndex === 'sortOrder'">
             <a-input-number
               v-if="canEditColumn('sortOrder')"
               v-model:value="record.sortOrder"
@@ -197,7 +205,7 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
-  import type { PartnerSupplierAttachmentRowDTO, PartnerSupplierAttachmentVO } from '/@/api/business/partner/supplier/supplier-model';
+  import type { PartnerSupplierAttachmentRowDTO } from '/@/api/business/partner/supplier/supplier-model';
   import { PARTNER_SUPPLIER_AUDIT_STATE_ENUM } from '/@/constants/business/partner/supplier/supplier-const';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -205,10 +213,13 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import { usePartnerRows } from '../../partner-rows';
 
   interface AttachmentColumn {
     title: string;
-    dataIndex: keyof PartnerSupplierAttachmentVO;
+    dataIndex: string;
     width: number;
     ellipsis?: boolean;
   }
@@ -221,6 +232,7 @@
   }
 
   interface EditableAttachmentRow {
+    rowExtensions?: Record<string, string[]>;
     localKey: string;
     id?: Id;
     version?: number;
@@ -300,7 +312,7 @@
   const locked = computed(() => !mounted || loading.value || saving.value || auditing.value);
 
   const persistedRowCount = computed(() => rows.value.filter((item) => !item.isNew && Boolean(item.id)).length);
-  const hasDirtyChanges = computed(() => rows.value.some((item) => item.isNew || item.dirtyFields.size > 0));
+  const hasDirtyChanges = computed(() => rows.value.some((item) => item.isNew || item.dirtyFields.size > 0 || extra.patch(item)));
 
   const BASE_COLUMNS: AttachmentColumn[] = [
     { title: '序号', dataIndex: 'sortOrder', width: 90 },
@@ -313,6 +325,7 @@
     { title: '更新时间', dataIndex: 'updateTime', width: 175 },
   ];
 
+  const extra = usePartnerRows('attachments', props, rows, () => canUpdate.value && !locked.value && !failed.value);
   const allowedColumns = computed<AttachmentColumn[]>(() => {
     const visible = BASE_COLUMNS.filter((col) => {
       if (col.dataIndex === 'uploadName') {
@@ -320,6 +333,7 @@
       }
       return userStore.canViewField(RESOURCE_CODE, col.dataIndex);
     });
+    visible.push(...extra.columns.value);
     if (!visible.length) {
       return [{ title: 'ID', dataIndex: 'id', width: 200 }];
     }
@@ -334,7 +348,7 @@
   });
 
   watch(
-    columnSignature,
+    allowedColumns,
     () => {
       columns.value = [...allowedColumns.value];
       list.clear();
@@ -357,7 +371,7 @@
   function localCellValue(row: EditableAttachmentRow, key: string) {
     if (key === 'isErect') return row.isErect === 1 ? '是' : '否';
     if (key === 'fileId') return row.fileName ?? '';
-    return (row as unknown as Record<string, unknown>)[key];
+    return extra.label(row, key) ?? (row as unknown as Record<string, unknown>)[key];
   }
 
   function markRowDirty(row: EditableAttachmentRow, field: string) {
@@ -450,7 +464,9 @@
         return;
       }
       const listData = res.data ?? [];
+      extra.reset(listData);
       rows.value = listData.map((item) => ({
+        rowExtensions: item.rowExtensions,
         localKey: String(item.id),
         id: item.id,
         version: item.version,
@@ -487,11 +503,13 @@
       message.warning('供应商版本信息缺失，请刷新后重试');
       return;
     }
-    const dirtyRows = rows.value.filter((item) => item.isNew || item.dirtyFields.size > 0);
+    const issue = extra.issue();
+    if (issue) return message.warning(issue);
+    const dirtyRows = rows.value.filter((item) => item.isNew || item.dirtyFields.size > 0 || extra.patch(item));
     if (!dirtyRows.length) return;
 
     for (const item of dirtyRows) {
-      if (!item.name.trim()) {
+      if ((item.isNew || item.dirtyFields.has('name')) && !item.name.trim()) {
         message.warning('请为每条待保存附件填写名称');
         return;
       }
@@ -512,6 +530,7 @@
         if (userStore.canEditField(RESOURCE_CODE, 'remark') && item.remark.trim()) {
           created.remark = item.remark.trim();
         }
+        extra.patch(item, created);
         return created;
       }
       const patch: PartnerSupplierAttachmentRowDTO = {
@@ -533,6 +552,7 @@
       if (item.dirtyFields.has('remark') && userStore.canEditField(RESOURCE_CODE, 'remark')) {
         patch.remark = item.remark.trim() || null;
       }
+      extra.patch(item, patch);
       return patch;
     });
 

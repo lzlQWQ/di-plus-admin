@@ -376,6 +376,7 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import FactoryType from './components/factory-type.vue';
   import CategoryTree from '/@/views/business/partner/category/components/category-tree.vue';
   import ArchiveImport from './components/archive-import.vue';
@@ -619,7 +620,7 @@
 
   function handleColumnsChange(next: FactoryColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    columns.value = next.filter((col) => allowedSet.has(col.dataIndex));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
   /** 当前页实际可见（未在列设置隐藏且具查看权）的导出列键，按界面列序排列 */

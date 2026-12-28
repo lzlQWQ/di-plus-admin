@@ -340,6 +340,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import CategoryTree from '/@/views/business/partner/category/components/category-tree.vue';
   import { helpDocApi } from '/@/api/support/help-doc-api';
@@ -694,8 +695,9 @@
   /** 列配置更新时强按当前已授权可见列过滤，杜绝撤权后从持久化列设置恢复受限列 */
   function handleColumnsChange(next: SupplierColumn[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : [...allowedColumns.value];
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
+      fallback: () => [...allowedColumns.value],
+    });
   }
 
   function toTargets(listRows: PartnerSupplierVO[]): PartnerSupplierTargetModel[] {

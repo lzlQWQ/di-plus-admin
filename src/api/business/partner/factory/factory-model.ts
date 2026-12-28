@@ -281,6 +281,7 @@ export interface PartnerFactoryImportDTO extends Record<string, string> {
 
 /** 加工厂生产线展示视图（四项工时/天数/出勤率/平均效率统一为两位小数字符串契约） */
 export interface PartnerFactoryLineVO {
+  rowExtensions?: Record<string, string[]>;
   id: Id;
   factoryId: Id;
   version: number;
@@ -303,6 +304,7 @@ export interface PartnerFactoryLineVO {
 
 /** 加工厂生产线新增行参数 */
 export interface PartnerFactoryLineAddRowDTO {
+  rowExtensions?: Record<string, string[]>;
   sortOrder?: number | null;
   factoryPremises?: string | null;
   groupName?: string | null;

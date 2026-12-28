@@ -32,6 +32,7 @@
           </a-button>
         </div>
         <div class="table-setting-block">
+          <RowSettings group="lines" :disabled="locked || failed" />
           <TableOperator
             v-if="userStore.permissionsReady"
             :key="columnSignature"
@@ -68,7 +69,14 @@
           <span v-if="isRequiredColumn(column.dataIndex)" class="required-col-mark" aria-hidden="true">*</span>{{ title ?? column.title }}
         </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'sortOrder'">
+          <RowCell
+            v-if="column.dynamic"
+            :item="column.dynamic"
+            :rows="[record]"
+            group="lines"
+            :editable="!locked && (record._isNew ? canCreate : canUpdate)"
+          />
+          <template v-else-if="column.dataIndex === 'sortOrder'">
             <a-input-number
               v-if="isRowFieldEditable(record, 'sortOrder')"
               v-model:value="record.sortOrder"
@@ -208,6 +216,9 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import { usePartnerRows } from '../../partner-rows';
 
   type EditableLineField =
     | 'sortOrder'
@@ -221,6 +232,7 @@
     | 'remark';
 
   interface EditableLineRow {
+    rowExtensions?: Record<string, string[]>;
     _rowKey: string;
     _isNew: boolean;
     id?: Id;
@@ -242,7 +254,7 @@
 
   interface LineColumnDef {
     title: string;
-    dataIndex: keyof PartnerFactoryLineVO;
+    dataIndex: string;
     width: number;
     ellipsis?: boolean;
   }
@@ -311,12 +323,13 @@
   const canCreate = computed(() => userStore.hasPermission('partner:factory:lineCreate'));
   const canUpdate = computed(() => userStore.hasPermission('partner:factory:lineUpdate'));
   const canDelete = computed(() => userStore.hasPermission('partner:factory:lineDelete'));
-  const canView = (field: keyof PartnerFactoryLineVO) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
+  const canView = (field: string) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
   const canEdit = (field: EditableLineField) => userStore.canEditField(RESOURCE_CODE, field);
   const canCreateLineFields = computed(() => canEdit('factoryPremises') && canEdit('groupName'));
   const locked = computed(() => loading.value || saving.value || deleting.value);
 
-  const allowedColumns = computed<LineColumnDef[]>(() => ALL_COLUMNS.filter((col) => canView(col.dataIndex)));
+  const extra = usePartnerRows('lines', props, rows, () => canUpdate.value && !locked.value && !failed.value);
+  const allowedColumns = computed<LineColumnDef[]>(() => [...ALL_COLUMNS.filter((col) => canView(col.dataIndex)), ...extra.columns.value]);
   const columns = ref<LineColumnDef[]>([]);
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
@@ -399,6 +412,7 @@
           assignRowField(payload, field, val);
         }
       }
+      extra.patch(row, payload);
       return payload;
     }
     if (!row.id || row.version === undefined) return null;
@@ -416,7 +430,7 @@
         changed = true;
       }
     }
-    return changed ? patch : null;
+    return extra.patch(row, patch) || changed ? patch : null;
   }
 
   function assignRowField(target: PartnerFactoryLineAddRowDTO, field: EditableLineField, raw: unknown) {
@@ -458,12 +472,13 @@
   });
 
   function localCellValue(row: EditableLineRow, key: string) {
-    return row[key as keyof EditableLineRow];
+    return extra.label(row, key) ?? row[key as keyof EditableLineRow];
   }
 
   function toEditableRow(vo: PartnerFactoryLineVO): EditableLineRow {
     return {
       _rowKey: vo.id,
+      rowExtensions: vo.rowExtensions,
       _isNew: false,
       id: vo.id,
       version: vo.version,
@@ -502,6 +517,7 @@
       const nextBaseline = new Map<Id, PartnerFactoryLineVO>();
       listData.forEach((item) => nextBaseline.set(item.id, item));
       baselineById.value = nextBaseline;
+      extra.reset(listData);
       rows.value = listData.map(toEditableRow);
       list.clear();
     } catch (error) {
@@ -591,7 +607,7 @@
         message.info('当前没有未保存的生产线修改');
         return;
       }
-      const validationMsg = validateDirtyRows(changed);
+      const validationMsg = validateDirtyRows(changed) || extra.issue();
       if (validationMsg) {
         message.warning(validationMsg);
         return;
@@ -610,6 +626,7 @@
               assignRowField(item, field, row[field]);
             }
           }
+          extra.patch(row, item);
           return item;
         });
         await factoryApi.createLines({

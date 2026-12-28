@@ -32,6 +32,7 @@
           </a-button>
         </div>
         <div class="table-setting-block">
+          <RowSettings group="payTypes" :disabled="locked || failed" />
           <TableOperator
             v-if="userStore.permissionsReady"
             :key="columnSignature"
@@ -61,7 +62,14 @@
           <span v-if="column.dataIndex === 'name' && canEditColumn('name')" class="required-col-mark" aria-hidden="true">*</span>{{ title ?? column.title }}
         </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'sortOrder'">
+          <RowCell
+            v-if="column.dynamic"
+            :item="column.dynamic"
+            :rows="[record]"
+            group="payTypes"
+            :editable="!locked && canUpdate"
+          />
+          <template v-else-if="column.dataIndex === 'sortOrder'">
             <a-input-number
               v-if="canEditColumn('sortOrder')"
               v-model:value="record.sortOrder"
@@ -130,7 +138,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
-  import type { PartnerSupplierPayTypeRowDTO, PartnerSupplierPayTypeVO } from '/@/api/business/partner/supplier/supplier-model';
+  import type { PartnerSupplierPayTypeRowDTO } from '/@/api/business/partner/supplier/supplier-model';
   import { PARTNER_SUPPLIER_DICT_CODE } from '/@/constants/business/partner/supplier/supplier-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -138,15 +146,19 @@
   import { useDictStore } from '/@/store/modules/system/dict';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import { usePartnerRows } from '../../partner-rows';
 
   interface PayTypeColumn {
     title: string;
-    dataIndex: keyof PartnerSupplierPayTypeVO;
+    dataIndex: string;
     width: number;
     ellipsis?: boolean;
   }
 
   interface EditablePayTypeRow {
+    rowExtensions?: Record<string, string[]>;
     localKey: string;
     id?: Id;
     version?: number;
@@ -217,8 +229,10 @@
     { title: '更新时间', dataIndex: 'updateTime', width: 175 },
   ];
 
+  const extra = usePartnerRows('payTypes', props, rows, () => canUpdate.value && !locked.value && !failed.value);
   const allowedColumns = computed<PayTypeColumn[]>(() => {
     const visible = BASE_COLUMNS.filter((col) => userStore.canViewField(RESOURCE_CODE, col.dataIndex));
+    visible.push(...extra.columns.value);
     if (!visible.length) {
       return [{ title: 'ID', dataIndex: 'id', width: 200 }];
     }
@@ -233,7 +247,7 @@
   });
 
   watch(
-    columnSignature,
+    allowedColumns,
     () => {
       columns.value = [...allowedColumns.value];
       list.clear();
@@ -241,7 +255,7 @@
     { immediate: true }
   );
 
-  const hasDirtyChanges = computed(() => rows.value.some((row) => row.isNew || row.dirtyFields.size > 0));
+  const hasDirtyChanges = computed(() => rows.value.some((row) => row.isNew || row.dirtyFields.size > 0 || extra.patch(row)));
   const deletableSelectedRows = computed(() => {
     const selected = list.selected.length ? list.selected : list.current ? [list.current] : [];
     return selected;
@@ -259,7 +273,7 @@
 
   function localCellValue(row: EditablePayTypeRow, key: string) {
     if (key === 'isDefault') return row.isDefault === 1 ? '是' : '否';
-    return (row as unknown as Record<string, unknown>)[key];
+    return extra.label(row, key) ?? (row as unknown as Record<string, unknown>)[key];
   }
 
   function markRowDirty(row: EditablePayTypeRow, field: string) {
@@ -323,7 +337,9 @@
         return;
       }
       const listData = res.data ?? [];
+      extra.reset(listData);
       rows.value = listData.map((item) => ({
+        rowExtensions: item.rowExtensions,
         localKey: String(item.id),
         id: item.id,
         version: item.version,
@@ -361,11 +377,13 @@
       message.warning('同一供应商最多只能设置一个默认付款方式');
       return;
     }
-    const dirtyRows = rows.value.filter((item) => item.isNew || item.dirtyFields.size > 0);
+    const issue = extra.issue();
+    if (issue) return message.warning(issue);
+    const dirtyRows = rows.value.filter((item) => item.isNew || item.dirtyFields.size > 0 || extra.patch(item));
     if (!dirtyRows.length) return;
 
     for (const item of dirtyRows) {
-      if (!(item.name ?? '').trim()) {
+      if ((item.isNew || item.dirtyFields.has('name')) && !(item.name ?? '').trim()) {
         message.warning('请为每条待保存的付款方式选择名称');
         return;
       }
@@ -383,6 +401,7 @@
         if (userStore.canEditField(RESOURCE_CODE, 'remark') && item.remark.trim()) {
           created.remark = item.remark.trim();
         }
+        extra.patch(item, created);
         return created;
       }
       const patch: PartnerSupplierPayTypeRowDTO = {
@@ -401,6 +420,7 @@
       if (item.dirtyFields.has('remark') && userStore.canEditField(RESOURCE_CODE, 'remark')) {
         patch.remark = item.remark.trim() || null;
       }
+      extra.patch(item, patch);
       return patch;
     });
 
