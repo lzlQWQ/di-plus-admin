@@ -7,6 +7,8 @@ export const modules = {
   productSizeGroup: { title: '尺码组档案', path: '/business/product/size-group/list', permission: 'product:sizeGroup', source: 'productSizeGroup' },
   productSize: { title: '尺码档案', path: '/business/product/size-group/list', permission: 'product:sizeGroup', source: 'productSize' },
   productItem: { title: '款号档案', path: '/business/product/item/list', permission: 'product:item', source: 'productItem' },
+  productBarcode: { title: '条码管理', path: '/business/product/barcode/list', permission: 'product:barcode', source: 'productItem' },
+  productPrice: { title: '价格管理', path: '/business/product/price/list', permission: 'product:price', source: 'productItem' },
   materialCategory: { title: '物料分类', path: '/business/material/category/list', permission: 'material:category', source: 'materialCategory' },
   materialConversion: {
     title: '单位换算',
@@ -96,6 +98,18 @@ export const modules = {
   supplySubject: { title: '凭证科目', path: '/business/supply/subject/list', permission: 'supply:subject', source: 'supplySubject' },
   supplyReceipt: { title: '采购收货', path: '/business/supply/receipt/list', permission: 'supply:receipt', source: 'supplyReceipt' },
   supplyQuality: { title: '来料质检', path: '/business/supply/quality/list', permission: 'supply:quality', source: 'supplyQuality' },
+  supplyFabricQuality: {
+    title: '面料检验单',
+    path: '/business/supply/fabric-quality/list',
+    permission: 'supply:fabricquality',
+    source: 'supplyFabricQuality',
+  },
+  supplyAccessoryQuality: {
+    title: '辅料检验单',
+    path: '/business/supply/accessory-quality/list',
+    permission: 'supply:accessoryquality',
+    source: 'supplyAccessoryQuality',
+  },
   supplyInbound: { title: '采购入库', path: '/business/supply/inbound/list', permission: 'supply:inbound', source: 'supplyInbound' },
   supplyReject: { title: '不良退货', path: '/business/supply/reject/list', permission: 'supply:reject', source: 'supplyReject' },
   supplyReturn: { title: '采购退货', path: '/business/supply/return/list', permission: 'supply:return', source: 'supplyReturn' },
@@ -163,9 +177,43 @@ export const modules = {
   stockOtherin: { title: '其他入库单', path: '/business/stock/otherin/list', permission: 'stock:otherin', source: 'stockOtherin' },
   stockOtherout: { title: '其他出库单', path: '/business/stock/otherout/list', permission: 'stock:otherout', source: 'stockOtherout' },
   stockSale: { title: '成品销售出库单', path: '/business/stock/sale/list', permission: 'stock:sale', source: 'stockSale' },
+  stockFactoryreject: { title: '成品次品退厂单', path: '/business/stock/factoryreject/list', permission: 'stock:factoryreject', source: 'stockFactoryreject' },
+  stockAllocate: { title: '配货单', path: '/business/stock/allocate/list', permission: 'stock:allocate', source: 'stockAllocate' },
+  stockSalereturn: { title: '客户退货单', path: '/business/stock/salereturn/list', permission: 'stock:salereturn', source: 'stockSalereturn' },
   stockRoll: { title: '面料卷匹登记', path: '/business/stock/roll/list', permission: 'stock:roll', source: 'stockRoll' },
   stockSafety: { title: '安全库存设置', path: '/business/stock/safety/list', permission: 'stock:safety', source: 'stockSafety' },
   stockSelfin: { title: '自制成品入库单', path: '/business/stock/selfin/list', permission: 'stock:selfin', source: 'stockSelfin' },
+  financePayableopening: {
+    title: '应付款期初',
+    path: '/business/finance/payableopening/list',
+    permission: 'finance:payableopening',
+    source: 'financePayableopening',
+  },
+  financePayableadjust: {
+    title: '应付调账单',
+    path: '/business/finance/payableadjust/list',
+    permission: 'finance:payableadjust',
+    source: 'financePayableadjust',
+  },
+  financePayableexpense: {
+    title: '应付异常费用单',
+    path: '/business/finance/payableexpense/list',
+    permission: 'finance:payableexpense',
+    source: 'financePayableexpense',
+  },
+  financeReceivableopening: {
+    title: '应收款期初',
+    path: '/business/finance/receivableopening/list',
+    permission: 'finance:receivableopening',
+    source: 'financeReceivableopening',
+  },
+  financeAdvance: { title: '预收款单', path: '/business/finance/advance/list', permission: 'finance:advance', source: 'financeAdvance' },
+  financeReceivableadjust: {
+    title: '应收调账单',
+    path: '/business/finance/receivableadjust/list',
+    permission: 'finance:receivableadjust',
+    source: 'financeReceivableadjust',
+  },
   materialControl: {
     title: '物料超数控制',
     path: '/business/material/overage-control/list',
@@ -174,8 +222,31 @@ export const modules = {
   },
 } as const;
 export type Module = keyof typeof modules;
+export type SourceModule = { [K in Module]: (typeof modules)[K]['source'] extends K ? never : K }[Module];
 
-export function designRights(resource: Module, user: { permissionsReady: boolean; hasPermission: (code: string) => boolean }) {
+type UserAccess = { permissionsReady: boolean; hasPermission: (code: string) => boolean };
+
+export function workspaceRights(resource: Module, user: UserAccess & { canViewField: (resource: string, field: string) => boolean }) {
+  const meta = modules[resource];
+  const source = modules[meta.source];
+  const can = (op: string) => user.hasPermission(meta.permission + ':' + op);
+  const query = user.permissionsReady && user.hasPermission(source.permission + ':query') &&
+    (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
+    (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
+  const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
+  const checkStatus = inspection || resource.startsWith('finance') || resource.startsWith('stock');
+  const transfer = inspection || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
+  const update = query && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
+    (!checkStatus || user.canViewField(resource, 'status')) && (!transfer || can('transfer'));
+  return {
+    query,
+    update,
+    import: update && can('import'),
+    export: query && can('export') && user.hasPermission(source.permission + ':export'),
+  };
+}
+
+export function designRights(resource: Module, user: UserAccess) {
   const meta = modules[resource];
   const can = (operation: string) => user.hasPermission(`design:${resource}:${operation}`);
   const edit = user.permissionsReady && meta.source === resource && user.hasPermission(meta.permission + ':query') && can('edit');

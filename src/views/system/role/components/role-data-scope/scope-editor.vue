@@ -149,7 +149,9 @@
     if (type >= 517 && type <= 521) return '生产';
     if (type === 522 || type === 523) return '结算';
     if (type >= 701 && type <= 716) return '外协管理';
-    if (type >= 721 && type <= 729) return '库存管理';
+    if (type >= 721 && type <= 732) return '库存管理';
+    if (type >= 741 && type <= 746) return '往来财务';
+    if (type === 751 || type === 752) return '面辅料检验';
     return '其他';
   }
   const moduleCounts = computed(() => {

@@ -137,20 +137,37 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
 
 describe('角色部门数据范围', () => {
   it('库存单据分开设置部门和本人范围，报表仓库授权另行维护', async () => {
-    const types = Array.from({ length: 9 }, (_, index) => 721 + index);
+    const types = Array.from({ length: 12 }, (_, index) => 721 + index);
     roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });
     warehouseMocks.queryTree.mockResolvedValue({ data: [] });
-    const view = await mount(ref('600'), [301, 714, 720, ...types, 730]);
+    const view = await mount(ref('600'), [301, 714, 720, ...types, 733]);
     const selector = all(view.root).find((item) => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
-    expect(selector.props.options).toContainEqual({ label: '库存管理 · 9', value: '库存管理' });
+    expect(selector.props.options).toContainEqual({ label: '库存管理 · 12', value: '库存管理' });
     selector.props['onUpdate:value'](['库存管理']);
     await settle();
     expect(content(view.root)).toContain('业务721');
     expect(content(view.root)).toContain('业务729');
-    expect(content(view.root)).not.toContain('业务730');
+    const pager = all(view.root).find((item) => item.type === 'a-pagination')!;
+    pager.props['onUpdate:current'](2);
+    await settle();
+    expect(content(view.root)).toContain('业务732');
+    expect(content(view.root)).not.toContain('业务733');
     expect(content(view.root)).not.toContain('业务714');
     expect(content(view.root)).not.toContain('业务301');
     expect(roleApi.updateScope).not.toHaveBeenCalled();
+  });
+
+  it('往来财务和面辅料检验可分别筛选，未混入月报或原来料质检', async () => {
+    const view = await mount(ref('600'), [506, 732, 740, 741, 742, 743, 744, 745, 746, 747, 751, 752, 753]);
+    const selector = all(view.root).find((item) => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
+    expect(selector.props.options).toContainEqual({ label: '往来财务 · 6', value: '往来财务' });
+    expect(selector.props.options).toContainEqual({ label: '面辅料检验 · 2', value: '面辅料检验' });
+    selector.props['onUpdate:value'](['面辅料检验']);
+    await settle();
+    expect(content(view.root)).toContain('业务751');
+    expect(content(view.root)).toContain('业务752');
+    expect(content(view.root)).not.toContain('业务506');
+    expect(content(view.root)).not.toContain('业务746');
   });
 
   it('单独筛选十六类外协单据，不包含生产外发、验收和相邻编号', async () => {
