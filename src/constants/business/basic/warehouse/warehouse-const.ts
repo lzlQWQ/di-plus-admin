@@ -85,7 +85,7 @@ export const warehouseColumns = [
   { dataIndex: 'createTime', title: '创建时间', width: 172 },
   { dataIndex: 'updateByName', title: '修改人', field: 'updateBy', width: 112 },
   { dataIndex: 'updateTime', title: '修改时间', width: 172 },
-].map((column) => ({ ...column, headerQuery: 'resize' as const, ellipsis: true }));
+].map((column) => ({ ...column, headerQuery: true, ellipsis: true }));
 export const warehouseImportColumns: ExcelImportColumn<WarehouseImportDTO>[] = [
   { field: 'parentCode', title: '上级编码' },
   { field: 'code', title: '编码' },

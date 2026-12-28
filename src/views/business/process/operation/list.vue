@@ -313,6 +313,7 @@
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import {
@@ -520,8 +521,9 @@
 
   function handleColumnsChange(next: OperationColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
+      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
+    });
   }
 
   const actionTargets = computed<ProcessOperationVO[]>(() => {

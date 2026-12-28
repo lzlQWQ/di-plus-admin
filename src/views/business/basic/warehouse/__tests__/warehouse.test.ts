@@ -50,7 +50,7 @@ vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: { value: {} } }) },
   Modal: {},
 }));
-vi.mock('@ant-design/icons-vue', () => ({ FilterFilled: {}, SortAscendingOutlined: {}, SortDescendingOutlined: {}, SwapOutlined: {} }));
+vi.mock('@ant-design/icons-vue', () => ({ FilterFilled: () => null, SortAscendingOutlined: () => null, SortDescendingOutlined: () => null, SwapOutlined: () => null }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: {
     render() {
@@ -180,6 +180,14 @@ function pending<T>() {
   return { promise, resolve };
 }
 describe('仓库与直属库位', () => {
+  it('仓库开关说明仅随有权查看的字段显示', async () => {
+    state.denied.add('basicWarehouse.isNegative');
+    const { instance, root } = await mount(WarehouseForm, { parents: stores });
+    await instance.value.showModal('3');
+    await settle();
+    expect(content(root)).toContain('订单结案限制物料业务');
+    expect(content(root)).not.toContain('批次库存不足仍禁止过账');
+  });
   it('切仓清选择，延迟响应不覆盖新仓，双击只打开当前库位', async () => {
     const { root, table } = await mount(WarehouseList);
     const old = pending<ReturnType<typeof page>>();
@@ -421,14 +429,43 @@ describe('表单写入', () => {
   });
 });
 describe('表头和导入', () => {
-  it('仓库与库位仅允许拖动和还原，不显示表头排序筛选', async () => {
+  it('仓库与库位使用统一查排表头，仍可双击还原列宽', async () => {
     const resize = vi.fn();
-    expect([...warehouseColumns, ...locationColumns].every((col) => col.headerQuery === 'resize')).toBe(true);
-    const { root } = await mount(RecordHeader, { field: 'name', title: '名称', resizeOnly: true, onResize: resize });
-    expect(elements(root, 'button')).toHaveLength(0);
+    expect([...warehouseColumns, ...locationColumns].every((col) => col.headerQuery)).toBe(true);
+    const { root } = await mount(RecordHeader, { field: 'name', title: '名称', onResize: resize });
+    expect(elements(root, 'button')).toHaveLength(2);
     const grip = all(root).find((item) => item.props.role === 'separator')!;
     grip.props.onDblclick({ stopPropagation: vi.fn() });
     expect(resize).toHaveBeenCalledWith(undefined);
+  });
+  it('仓库查排保留导航上级，阻止调序和移动，重置恢复原操作', async () => {
+    const { root, table } = await mount(WarehouseList);
+    const headers = { headerFilters: [{ field: 'identity', value: '仓' }], headerSort: { field: 'identity', asc: false } };
+    warehouse.queryTree.mockResolvedValueOnce({ data: [{ ...stores[0], matched: false }, stores[2], stores[1]] });
+    Object.assign(table().query, headers);
+    table().onQueryChange();
+    await settle();
+    expect(warehouse.queryTree).toHaveBeenLastCalledWith(expect.objectContaining(headers));
+    expect(table()['data-source'][0].children.map((item: { id: string }) => item.id)).toEqual(['3', '2']);
+    const disabled = (title: string) => elements(root, 'button').find((item) => content(item) === title)?.props.disabled;
+    for (const title of ['移动', '上移', '下移']) expect(disabled(title)).toBe(true);
+    await click(root, '重置');
+    expect(table().query.headerSort).toBeUndefined();
+    expect(table().query.headerFilters).toBeUndefined();
+    expect(disabled('下移')).toBe(false);
+  });
+  it('库位查排回第一页并始终限定当前业务仓，无客户来源时不恢复客户列', async () => {
+    state.denied.add('customer:archive:query');
+    const { table, root } = await mount(WarehouseList);
+    const headers = { headerFilters: [{ field: 'enabled', value: '启用' }], headerSort: { field: 'capacityQty', asc: true } };
+    Object.assign(table(1).query, headers, { pageNum: 4 });
+    table(1).onQueryChange();
+    await settle();
+    expect(location.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ ...headers, pageNum: 1, warehouseId: '2' }));
+    expect(table(1).columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'customers' }));
+    table(1).rowSelection.onChange(['20']);
+    await settle();
+    expect(elements(root, 'button').filter((item) => content(item) === '移动')[1]?.props.disabled).toBe(true);
   });
   it('两套导入列仅修正失败格，按原行号整批重传', () => {
     for (const columns of [warehouseImportColumns, locationImportColumns]) {

@@ -13,39 +13,51 @@
     @cancel="open = false"
   >
     <div v-if="canQueryFabric || canQueryAccessory" class="picker-body">
-      <div class="picker-toolbar">
-        <a-radio-group :value="activeTab" button-style="solid" @change="handleTabRadioChange">
-          <a-radio-button v-if="canQueryFabric" value="fabric">面料</a-radio-button>
-          <a-radio-button v-if="canQueryAccessory" value="accessory">辅料</a-radio-button>
-        </a-radio-group>
-        <a-input-search
-          v-model:value.trim="keyword"
-          placeholder="输入物料编码或名称搜索"
-          allow-clear
-          style="width: 260px"
-          @search="handleSearch"
-        />
+      <a-form class="query-form" @submit="handleSearch">
+        <a-row class="query-form-row">
+          <a-form-item class="query-form-item">
+            <a-radio-group :value="activeTab" button-style="solid" @change="handleTabRadioChange">
+              <a-radio-button v-if="canQueryFabric" value="fabric">面料</a-radio-button>
+              <a-radio-button v-if="canQueryAccessory" value="accessory">辅料</a-radio-button>
+            </a-radio-group>
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-input v-model:value.trim="keyword" placeholder="输入物料编码或名称搜索" allow-clear />
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-space>
+              <a-button type="primary" html-type="submit">查询</a-button>
+              <a-button @click="handleReset">重置</a-button>
+            </a-space>
+          </a-form-item>
+        </a-row>
+      </a-form>
+      <div class="table-btn-block">
+        <div class="table-setting-block">
+          <TableOperator
+            :key="columnSignature"
+            :model-value="columns"
+            :table-id="tableId"
+            :refresh="loadPage"
+            :show-fullscreen="false"
+            @update:model-value="handleColumnsChange"
+          />
+        </div>
       </div>
 
       <RecordTable
         :columns="columns"
         :data-source="rows"
+        :query="query"
+        @query-change="handleSearch"
         :pagination="false"
         :loading="loading"
         size="small"
         bordered
         row-key="id"
         :row-selection="rowSelection"
-        :scroll="{ y: 340 }"
-      >
-        <template #bodyCell="{ column }">
-          <template v-if="column.dataIndex === 'accessoryFlag'">
-            <a-tag :color="activeTab === 'fabric' ? 'blue' : 'cyan'">
-              {{ activeTab === 'fabric' ? '面料' : '辅料' }}
-            </a-tag>
-          </template>
-        </template>
-      </RecordTable>
+        :scroll="{ x: 'max-content', y: 340 }"
+      />
 
       <div class="query-table-page">
         <span class="record-count">已选 {{ pickedMap.size }} 项</span>
@@ -53,15 +65,16 @@
           show-size-changer
           show-less-items
           :page-size-options="PAGE_SIZE_OPTIONS"
-          v-model:current="pageNum"
-          v-model:page-size="pageSize"
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          show-quick-jumper
           :total="total"
           :show-total="showTableTotal"
           @change="handlePageChange"
         />
       </div>
     </div>
-    <a-result v-else status="403" title="缺少面料与辅料查询权限，无法选择物料" />
+    <a-result v-else status="403" title="需要面料或辅料查询权、启停状态查看权及编码或名称查看权" />
 
     <template #footer>
       <div class="modal-left-footer">
@@ -77,7 +90,10 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, reactive, ref, watch } from 'vue';
+  import type { PageParamModel } from '/@/api/base-model/page-param-model';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -97,14 +113,19 @@
   const emit = defineEmits<{ confirm: [items: PickedMaterialItem[]] }>();
   const userStore = useUserStore();
 
-  const canQueryFabric = computed(() => userStore.hasPermission('material:item:query'));
-  const canQueryAccessory = computed(() => userStore.hasPermission('material:accessory:query'));
+  function allowedFields(resource: string, permission: string) {
+    if (!userStore.hasPermission(permission) || !userStore.canViewField(resource, 'disabledFlag')) return [];
+    return ['code', 'name'].filter((field) => userStore.canViewField(resource, field));
+  }
+  const fabricFields = computed(() => allowedFields('materialItem', 'material:item:query'));
+  const accessoryFields = computed(() => allowedFields('materialAccessory', 'material:accessory:query'));
+  const canQueryFabric = computed(() => fabricFields.value.length > 0);
+  const canQueryAccessory = computed(() => accessoryFields.value.length > 0);
 
   const open = ref(false);
   const activeTab = ref<'fabric' | 'accessory'>('fabric');
   const keyword = ref('');
-  const pageNum = ref(1);
-  const pageSize = ref(PAGE_SIZE);
+  const query = reactive<PageParamModel>({ pageNum: 1, pageSize: PAGE_SIZE });
   const total = ref(0);
   const loading = ref(false);
   const rows = ref<MaterialItemVO[]>([]);
@@ -112,66 +133,67 @@
 
   let querySeq = 0;
 
-  const activeResource = computed(() => (activeTab.value === 'fabric' ? 'materialItem' : 'materialAccessory'));
+  const tableId = computed(() => activeTab.value === 'fabric'
+    ? TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_FABRIC_PICKER
+    : TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_ACCESSORY_PICKER);
+  const fields = computed(() => activeTab.value === 'fabric' ? fabricFields.value : accessoryFields.value);
+  const columnSignature = computed(() => [tableId.value, ...fields.value].join(','));
+  const columns = ref<Array<{ title: string; dataIndex: string; width: number }>>([]);
 
-  const columns = computed(() => {
-    const res: Array<{ title: string; dataIndex: string; key: string; width?: number }> = [
-      { title: '品类', dataIndex: 'accessoryFlag', key: 'accessoryFlag', width: 80 },
-    ];
-    if (userStore.canViewField(activeResource.value, 'code')) {
-      res.push({ title: '物料编码', dataIndex: 'code', key: 'code', width: 180 });
-    }
-    if (userStore.canViewField(activeResource.value, 'name')) {
-      res.push({ title: '物料名称', dataIndex: 'name', key: 'name' });
-    }
-    return res;
+  watch(columnSignature, () => {
+    columns.value = fields.value.map((dataIndex) => ({
+      title: dataIndex === 'code' ? '物料编码' : '物料名称',
+      dataIndex,
+      width: dataIndex === 'code' ? 180 : 230,
+    }));
+  }, { immediate: true });
+
+  function handleColumnsChange(next: typeof columns.value) {
+    columns.value = next.filter((column) => fields.value.includes(column.dataIndex));
+  }
+
+  watch(() => [fabricFields.value.join(','), accessoryFields.value.join(',')].join('|'), () => {
+    pickedMap.value.clear();
+    if (!open.value) return;
+    if (!fields.value.length) activeTab.value = canQueryFabric.value ? 'fabric' : 'accessory';
+    handleReset();
   });
+
+  function updatePicked(records: MaterialItemVO[], selected: boolean) {
+    for (const record of records) {
+      if (!selected) {
+        pickedMap.value.delete(record.id);
+      } else if (rows.value.some((row) => row.id === record.id)) {
+        pickedMap.value.set(record.id, {
+          id: record.id,
+          code: fields.value.includes('code') ? record.code : undefined,
+          name: fields.value.includes('name') ? record.name : undefined,
+          accessoryFlag: activeTab.value === 'fabric' ? 0 : 1,
+        });
+      }
+    }
+  }
 
   const rowSelection = computed(() => ({
     selectedRowKeys: Array.from(pickedMap.value.keys()),
-    onSelect: (record: MaterialItemVO, selected: boolean) => {
-      const next = new Map(pickedMap.value);
-      if (selected) {
-        next.set(record.id, {
-          id: record.id,
-          code: record.code ?? null,
-          name: record.name ?? null,
-          accessoryFlag: activeTab.value === 'fabric' ? 0 : 1,
-        });
-      } else {
-        next.delete(record.id);
-      }
-      pickedMap.value = next;
-    },
-    onSelectAll: (selected: boolean, _selectedRows: MaterialItemVO[], changeRows: MaterialItemVO[]) => {
-      const next = new Map(pickedMap.value);
-      for (const record of changeRows) {
-        if (selected) {
-          next.set(record.id, {
-            id: record.id,
-            code: record.code ?? null,
-            name: record.name ?? null,
-            accessoryFlag: activeTab.value === 'fabric' ? 0 : 1,
-          });
-        } else {
-          next.delete(record.id);
-        }
-      }
-      pickedMap.value = next;
-    },
+    onSelect: (record: MaterialItemVO, selected: boolean) => updatePicked([record], selected),
+    onSelectAll: (selected: boolean, _selectedRows: MaterialItemVO[], changeRows: MaterialItemVO[]) => updatePicked(changeRows, selected),
   }));
 
   async function loadPage() {
-    if (activeTab.value === 'fabric' && !canQueryFabric.value) return;
-    if (activeTab.value === 'accessory' && !canQueryAccessory.value) return;
     const seq = ++querySeq;
+    rows.value = [];
+    if (!fields.value.length) {
+      total.value = 0;
+      loading.value = false;
+      return;
+    }
     const session = captureSession();
     loading.value = true;
     try {
       const api = activeTab.value === 'fabric' ? materialItemApi : materialAccessoryApi;
       const res = await api.queryPage({
-        pageNum: pageNum.value,
-        pageSize: pageSize.value,
+        ...query,
         keyword: keyword.value || undefined,
         disabledFlag: false,
       });
@@ -189,11 +211,9 @@
 
   function openModal() {
     pickedMap.value = new Map();
-    keyword.value = '';
-    pageNum.value = 1;
     activeTab.value = canQueryFabric.value ? 'fabric' : 'accessory';
     open.value = true;
-    void loadPage();
+    handleReset();
   }
 
   function handleTabRadioChange(e: { target?: { value?: unknown } }) {
@@ -205,18 +225,24 @@
 
   function handleTabChange(nextTab: 'fabric' | 'accessory') {
     activeTab.value = nextTab;
-    pageNum.value = 1;
-    void loadPage();
+    handleReset();
+  }
+
+  function handleReset() {
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
+    keyword.value = '';
+    handleSearch();
   }
 
   function handleSearch() {
-    pageNum.value = 1;
+    query.pageNum = 1;
     void loadPage();
   }
 
   function handlePageChange(nextPage: number, nextSize: number) {
-    pageNum.value = nextPage;
-    pageSize.value = nextSize;
+    query.pageNum = nextPage;
+    query.pageSize = nextSize;
     void loadPage();
   }
 
@@ -235,13 +261,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-  .picker-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
   }
   .modal-left-footer {
     display: flex;

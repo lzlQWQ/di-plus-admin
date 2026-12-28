@@ -3,9 +3,11 @@
  * @author lzl
  */
 import type { Id } from '/@/types/id';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 
-export interface LocationFilter {
+export interface LocationFilter extends HeaderQuery {
+  extensionFilter?: string;
   warehouseId: Id;
   name?: string;
   enabled?: boolean;

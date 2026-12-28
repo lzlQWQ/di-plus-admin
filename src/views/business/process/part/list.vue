@@ -166,6 +166,7 @@
         <div class="table-btn-block">
           <div class="table-operate-block">
             <span class="relation-hint">只读展示关联到当前部位的工序档案</span>
+            <a-button v-if="list.current" :disabled="opLoading" @click="handleOpReset">重置</a-button>
           </div>
           <div class="table-setting-block">
             <TableOperator
@@ -187,6 +188,8 @@
             v-else
             :columns="opColumns"
             :data-source="opRows"
+            :query="opQuery"
+            @query-change="handleOpSearch"
             :pagination="false"
             :loading="opLoading"
             size="small"
@@ -208,13 +211,14 @@
           </RecordTable>
 
           <div v-if="!opFailed" class="query-table-page">
-            <span class="record-count">共 {{ opTotal }} 条</span>
             <a-pagination
               size="small"
               :current="opQuery.pageNum"
               :page-size="opQuery.pageSize"
               show-size-changer
               show-less-items
+              show-quick-jumper
+              :show-total="showTableTotal"
               :page-size-options="PAGE_SIZE_OPTIONS"
               :total="opTotal"
               @change="handleOpPageChange"
@@ -291,7 +295,7 @@
   } from '@ant-design/icons-vue';
   import type { ProcessOrderDirection } from '/@/api/business/process/group/group-model';
   import { processOperationApi } from '/@/api/business/process/operation/operation-api';
-  import type { ProcessOperationVO } from '/@/api/business/process/operation/operation-model';
+  import type { ProcessOperationQueryDTO, ProcessOperationVO } from '/@/api/business/process/operation/operation-model';
   import { processPartApi, processPartImportApi } from '/@/api/business/process/part/part-api';
   import type {
     ProcessPartImportDTO,
@@ -306,7 +310,8 @@
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import {
     PROCESS_ENABLE_STATUS_ENUM,
     PROCESS_ENABLE_STATUS_OPTIONS,
@@ -367,7 +372,7 @@
   const canMove = computed(() => userStore.hasPermission('process:part:move') && canEdit('parentId'));
   const canImport = computed(() => userStore.hasPermission('process:part:import'));
   const canExport = computed(() => userStore.hasPermission('process:part:export'));
-  const canQueryOperation = computed(() => userStore.hasPermission('process:operation:query'));
+  const canQueryOperation = computed(() => canQuery.value && userStore.hasPermission('process:operation:query') && canViewOp('partIds'));
 
   const ALL_PART_COLUMNS: ColumnDef[] = [
     { title: '名称', dataIndex: 'name', visibleCheck: () => canView('name'), width: 170, ellipsis: true },
@@ -434,7 +439,7 @@
   const moveTargetParentId = ref<Id | undefined>(undefined);
 
   // 右侧关联工序分页状态
-  const opQuery = reactive({ pageNum: 1, pageSize: PAGE_SIZE });
+  const opQuery = reactive<ProcessOperationQueryDTO>({ pageNum: 1, pageSize: PAGE_SIZE });
   const opRows = shallowRef<ProcessOperationVO[]>([]);
   const opTotal = ref(0);
   const opLoading = ref(false);
@@ -496,8 +501,9 @@
 
   function handleColumnsChange(next: ColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
+      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
+    });
   }
 
   function handleOpColumnsChange(next: ColumnDef[]) {
@@ -641,9 +647,8 @@
     opFailed.value = false;
     try {
       const res = await processOperationApi.queryPage({
+        ...opQuery,
         partId,
-        pageNum: opQuery.pageNum,
-        pageSize: opQuery.pageSize,
       });
       if (!mounted || seq !== opSeq || list.current?.id !== partId || !isCurrentSession(session)) return;
       opRows.value = Array.isArray(res.data?.list) ? res.data.list : [];
@@ -657,13 +662,22 @@
     }
   }
 
-  watch(
-    () => list.current?.id,
-    () => {
-      opQuery.pageNum = 1;
-      void queryRelatedOperations();
-    }
-  );
+  function handleOpSearch() {
+    opQuery.pageNum = 1;
+    return queryRelatedOperations();
+  }
+
+  function handleOpReset() {
+    opQuery.headerFilters = undefined;
+    opQuery.headerSort = undefined;
+    return handleOpSearch();
+  }
+
+  watch([() => list.current?.id, canQueryOperation, opColumnSignature], () => {
+    opRows.value = [];
+    opTotal.value = 0;
+    void handleOpReset();
+  });
 
   async function leaveEditor(): Promise<boolean> {
     if (!formRef.value?.open) return true;

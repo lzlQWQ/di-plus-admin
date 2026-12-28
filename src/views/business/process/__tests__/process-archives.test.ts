@@ -274,8 +274,10 @@ vi.mock('../../../../components/framework/record-list/record-table.vue', () => (
     name: 'RecordTable',
     props: ['columns', 'dataSource', 'loading', 'query'],
     emits: ['queryChange', 'expandedRowsChange'],
-    setup(props, { slots }) {
-      return () => h('record-table', { columns: props.columns, dataSource: props.dataSource }, slots.default?.());
+    setup(props, { slots, emit }) {
+      return () => h('record-table', {
+        columns: props.columns, dataSource: props.dataSource, query: props.query, onHeader: () => emit('queryChange'),
+      }, slots.default?.());
     },
   }),
 }));
@@ -888,6 +890,38 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     await settle();
     expect(formExposed!.isAuditedLocked).toBe(true);
     expect(await formExposed!.handleSave()).toBe(false);
+  });
+
+  it('部位反查按关联字段授权，表头和翻页复用部位条件，重置只清工序筛选', async () => {
+    const root = node('root');
+    const app = createTestApp(ProcessPartList);
+    app.mount(root);
+    await settle();
+    const tree = findNode(root, (n) => n.type === 'record-table')!;
+    tree.props.customRow(tree.props.dataSource[0]).onClick({ detail: 1 });
+    await settle();
+    const related = findNode(root, (n) => n.type === 'record-table' && !!n.props.query)!;
+    const header = { headerFilters: [{ field: 'code', value: 'GX' }], headerSort: { field: 'groupName', asc: true } };
+    Object.assign(related.props.query, header, { pageNum: 3 });
+    related.props.onHeader();
+    await settle();
+    expect(operationApiMock.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ ...header, partId: SAMPLE_PART_1.id, pageNum: 1 }));
+    findNode(root, (n) => n.type === 'a-pagination')!.props.onChange(2, 20);
+    await settle();
+    expect(operationApiMock.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ ...header, partId: SAMPLE_PART_1.id, pageNum: 2, pageSize: 20 }));
+    findNodes(root, (n) => n.type === 'a-button' && content(n).trim() === '重置').at(-1)!.props.onClick();
+    await settle();
+    expect(operationApiMock.queryPage).toHaveBeenLastCalledWith({
+      partId: SAMPLE_PART_1.id, pageNum: 1, pageSize: 20, headerSort: undefined, headerFilters: undefined,
+    });
+    app.unmount();
+    permState.hiddenFields.add('processOperation.partIds');
+    const restricted = node('root');
+    const restrictedApp = createTestApp(ProcessPartList);
+    restrictedApp.mount(restricted);
+    await settle();
+    expect(findNodes(restricted, (n) => n.type === 'table-operator').map((n) => n.props.tableId)).toEqual([TABLE_ID_CONST.BUSINESS.PROCESS_PART]);
+    restrictedApp.unmount();
   });
 
   it('部位档案：11 列导入、右侧只读关联工序按 processOperation 权限裁剪、编辑锁定 partType 且不误清未触碰默认工序', async () => {

@@ -40,7 +40,7 @@ export const locationColumns = [
   { dataIndex: 'createTime', title: '创建时间', width: 172 },
   { dataIndex: 'updateByName', title: '修改人', field: 'updateBy', width: 112 },
   { dataIndex: 'updateTime', title: '修改时间', width: 172 },
-].map((column) => ({ ...column, headerQuery: 'resize' as const, ellipsis: true }));
+].map((column) => ({ ...column, headerQuery: true, ellipsis: true }));
 export const locationImportColumns: ExcelImportColumn<LocationImportDTO>[] = [
   { field: 'warehouseCode', title: '仓库编码' },
   { field: 'warehouseName', title: '仓库名称' },

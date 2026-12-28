@@ -49,8 +49,9 @@
                 v-else-if="field in warehouseFlags"
                 v-model:checked="draft[field as keyof typeof warehouseFlags]"
                 :disabled="saving || !editable(field)"
-                >{{ warehouseLabels[field] }}<span v-if="!hasEdit(field)" class="no-edit">【无修改权限】</span></a-checkbox
               >
+                {{ warehouseLabels[field] }}<span v-if="!hasEdit(field)" class="no-edit">【无修改权限】</span>
+              </a-checkbox>
               <CommonSelect
                 v-else-if="field === 'customerId' || field === 'companyId' || field === 'departmentId'"
                 v-model:value="draft[field]"
@@ -103,6 +104,8 @@
                 :maxlength="field === 'floor' ? 5 : field === 'jstWarehouseMainCode' ? 20 : 50"
                 :disabled="saving || !editable(field)"
               />
+              <small v-if="field === 'isNegative'">仅作档案记录，批次库存不足仍禁止过账。</small>
+              <small v-else-if="field === 'orderMateClose'">公司启用「订单结案限制物料业务」后生效。</small>
             </a-form-item>
           </a-card>
         </ArchiveColumns>

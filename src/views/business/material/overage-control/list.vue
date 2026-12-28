@@ -60,7 +60,7 @@
     <div class="overage-layout" :class="{ 'is-supplier-mode': isSupplierMode }">
       <!-- 左侧：供应商分页列表（仅「供应商」模式展示） -->
       <a-card v-if="isSupplierMode" size="small" :bordered="false" class="overage-left" title="供应商列表">
-        <template v-if="canQuerySupplier">
+        <template v-if="canLocateSupplier">
           <a-form class="query-form" :model="supplierQuery" @finish="handleSupplierSearch">
             <a-row class="query-form-row">
               <a-form-item class="query-form-item">
@@ -94,7 +94,7 @@
                 :key="supplierColumnSignature"
                 :model-value="supplierColumns"
                 :table-id="TABLE_ID_CONST.BUSINESS.MATERIAL_OVERAGE_CONTROL_SUPPLIER"
-                :refresh="loadSupplierPage"
+                :refresh="handleSupplierRefresh"
                 :show-fullscreen="false"
                 @update:model-value="handleSupplierColumnsChange"
               />
@@ -112,6 +112,8 @@
             v-else
             :columns="supplierColumns"
             :data-source="supplierRows"
+            :query="supplierQuery"
+            @query-change="handleSupplierSearch"
             :pagination="false"
             :loading="supplierLoading"
             size="small"
@@ -123,20 +125,21 @@
           />
 
           <div class="query-table-page">
-            <span class="record-count">共 {{ supplierTotal }} 家</span>
             <a-pagination
               show-size-changer
               show-less-items
+              show-quick-jumper
+              :disabled="busy"
               :page-size-options="PAGE_SIZE_OPTIONS"
-              v-model:current="supplierQuery.pageNum"
-              v-model:page-size="supplierQuery.pageSize"
+              :current="supplierQuery.pageNum"
+              :page-size="supplierQuery.pageSize"
               :total="supplierTotal"
               :show-total="showTableTotal"
               @change="handleSupplierPageChange"
             />
           </div>
         </template>
-        <a-result v-else status="403" title="缺少供应商查询权限" />
+        <a-result v-else status="403" title="需要供应商查询权限及编码或名称查看权" />
       </a-card>
 
       <!-- 右侧：超数控制规则列表与行内维护 -->
@@ -176,12 +179,12 @@
           <template v-else>
             <div class="table-btn-block">
               <div class="table-operate-block">
-                <a-button v-if="canCreate" type="primary" :disabled="busy" @click="handleOpenPicker">
+                <a-button v-if="canPickSource" type="primary" :disabled="busy" @click="handleOpenPicker">
                   <template #icon><PlusOutlined /></template>
                   新增
                 </a-button>
                 <a-button
-                  v-if="canCreate && isByMaterialMode"
+                  v-if="canAddRule && isByMaterialMode"
                   :disabled="busy"
                   @click="handleAddGlobalFallbackRow"
                 >
@@ -599,6 +602,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import DataChangeLog from '/@/components/support/data-change-log/index.vue';
@@ -627,6 +631,7 @@
   const canEdit = (field: string) => userStore.canEditField('materialControl', field);
   const canViewSupplierCode = computed(() => userStore.canViewField('partnerSupplier', 'code'));
   const canViewSupplierName = computed(() => userStore.canViewField('partnerSupplier', 'name'));
+  const canLocateSupplier = computed(() => canQuery.value && canQuerySupplier.value && (canViewSupplierCode.value || canViewSupplierName.value));
 
   // -------------------- 顶部控制维度 --------------------
   const billType = ref<number>(MATERIAL_OVERAGE_BILL_TYPE_ENUM.SUPPLIER.value);
@@ -635,6 +640,11 @@
 
   const isSupplierMode = computed(() => billType.value === MATERIAL_OVERAGE_BILL_TYPE_ENUM.SUPPLIER.value);
   const isByMaterialMode = computed(() => mateType.value === MATERIAL_OVERAGE_MATE_TYPE_ENUM.BY_MATERIAL.value);
+  const canAddRule = computed(() =>
+    canCreate.value && ['billType', 'mateType', 'dataType', 'controlType'].every(canEdit)
+    && (!isSupplierMode.value || (canLocateSupplier.value && canEdit('providerId')))
+  );
+  const canPickSource = computed(() => canAddRule.value && canEdit(isByMaterialMode.value ? 'materialId' : 'categoryId'));
 
   // -------------------- 左侧供应商列表 --------------------
   const supplierQuery = reactive<MaterialOverageSupplierQueryDTO>({
@@ -663,10 +673,9 @@
   ];
 
   function buildSupplierColumns() {
-    const cols = baseSupplierColumnDefs
+    return baseSupplierColumnDefs
       .filter((c) => (c.visible ? c.visible() : true))
       .map(({ visible: _v, ...rest }) => rest);
-    return cols.length ? cols : [{ title: '供应商', dataIndex: 'id', key: 'id' }];
   }
 
   const supplierColumns = ref(buildSupplierColumns());
@@ -698,7 +707,7 @@
   const saving = ref(false);
   const acting = ref(false);
   const exporting = ref(false);
-  const busy = computed(() => ruleLoading.value || saving.value || acting.value || exporting.value);
+  const busy = computed(() => supplierLoading.value || ruleLoading.value || saving.value || acting.value || exporting.value);
 
   const originalRows = ref<MaterialOverageControlVO[]>([]);
   const draftRows = ref<MaterialOverageDraftRow[]>([]);
@@ -774,7 +783,7 @@
 
   function handleRuleColumnsChange(next: SimpleColumn[]) {
     const allowed = new Set(buildRuleColumns().map((c) => c.dataIndex));
-    ruleColumns.value = next.filter((c) => allowed.has(c.dataIndex));
+    ruleColumns.value = permittedColumns(next, (c) => allowed.has(c.dataIndex));
   }
 
   const ruleRowSelection = computed(() => ({
@@ -876,8 +885,23 @@
   }
 
   // -------------------- 左侧供应商加载与切换 --------------------
+  let appliedSupplierQuery = { ...supplierQuery };
+
+  watch([canLocateSupplier, supplierColumnSignature], () => {
+    supplierSeq += 1;
+    supplierLoading.value = false;
+    supplierRows.value = [];
+    supplierTotal.value = 0;
+    selectedSupplierId.value = undefined;
+    clearSupplierSearch();
+    if (isSupplierMode.value) {
+      void loadRulePage();
+      void loadSupplierPage();
+    }
+  });
+
   async function loadSupplierPage() {
-    if (!canQuery.value || !canQuerySupplier.value || !isSupplierMode.value) return;
+    if (!canLocateSupplier.value || !isSupplierMode.value) return;
     const seq = ++supplierSeq;
     const session = captureSession();
     supplierLoading.value = true;
@@ -885,21 +909,13 @@
     try {
       const res = await materialOverageControlApi.querySupplierPage({ ...supplierQuery });
       if (seq !== supplierSeq || !isCurrentSession(session)) return;
+      appliedSupplierQuery = { ...supplierQuery };
       supplierRows.value = res.data?.list || [];
       supplierTotal.value = Number(res.data?.total || 0);
-      if (selectedSupplierId.value && !supplierRows.value.some((s) => s.id === selectedSupplierId.value)) {
-        if (!hasUnsavedChanges()) {
-          selectedSupplierId.value = supplierRows.value[0]?.id;
-          void loadRulePage();
-        }
-      } else if (!selectedSupplierId.value && supplierRows.value.length) {
-        selectedSupplierId.value = supplierRows.value[0].id;
+      if (!supplierRows.value.some((s) => s.id === selectedSupplierId.value)) {
+        selectedSupplierId.value = supplierRows.value[0]?.id;
+        ruleQuery.pageNum = 1;
         void loadRulePage();
-      } else if (!supplierRows.value.length) {
-        selectedSupplierId.value = undefined;
-        originalRows.value = [];
-        draftRows.value = [];
-        ruleTotal.value = 0;
       }
     } catch (error) {
       if (seq === supplierSeq && isCurrentSession(session) && !isStaleSessionError(error)) {
@@ -912,15 +928,30 @@
   }
 
   async function handleSupplierSearch() {
-    if (!(await confirmLeaveDraft())) return;
+    // RecordTable 在触发事件前已替换表头条件。留在原草稿时恢复已加载的条件。
+    if (!(await confirmLeaveDraft())) {
+      supplierQuery.headerFilters = appliedSupplierQuery.headerFilters;
+      supplierQuery.headerSort = appliedSupplierQuery.headerSort;
+      return;
+    }
     supplierQuery.pageNum = 1;
     await loadSupplierPage();
   }
 
+  function clearSupplierSearch() {
+    supplierQuery.keyword = undefined;
+    supplierQuery.headerFilters = undefined;
+    supplierQuery.headerSort = undefined;
+    supplierQuery.pageNum = 1;
+  }
+
+  async function handleSupplierRefresh() {
+    if (await confirmLeaveDraft()) await loadSupplierPage();
+  }
+
   async function handleSupplierReset() {
     if (!(await confirmLeaveDraft())) return;
-    supplierQuery.keyword = undefined;
-    supplierQuery.pageNum = 1;
+    clearSupplierSearch();
     await loadSupplierPage();
   }
 
@@ -973,6 +1004,8 @@
     billType.value = nextBillType;
     ruleQuery.pageNum = 1;
     if (nextBillType === MATERIAL_OVERAGE_BILL_TYPE_ENUM.SUPPLIER.value) {
+      selectedSupplierId.value = undefined;
+      await loadRulePage();
       await loadSupplierPage();
     } else {
       await loadRulePage();
@@ -1009,14 +1042,16 @@
 
   async function loadRulePage() {
     if (!canQuery.value) return;
+    const seq = ++ruleSeq;
     if (isSupplierMode.value && !selectedSupplierId.value) {
+      ruleLoading.value = false;
+      matrixFields.reset();
       originalRows.value = [];
       draftRows.value = [];
       ruleTotal.value = 0;
       selectedRowKeys.value = [];
       return;
     }
-    const seq = ++ruleSeq;
     const session = captureSession();
     ruleLoading.value = true;
     ruleFailed.value = false;
@@ -1081,7 +1116,7 @@
   }
 
   function handleOpenPicker() {
-    if (!canCreate.value || busy.value) return;
+    if (!canPickSource.value || busy.value) return;
     if (isByMaterialMode.value) {
       materialPicker.value?.openModal();
     } else {
@@ -1090,6 +1125,7 @@
   }
 
   function handleAddPickedMaterials(items: PickedMaterialItem[]) {
+    if (!canPickSource.value || !isByMaterialMode.value || busy.value) return;
     const pid = isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID;
     let sort = nextSortOrder();
     for (const item of items) {
@@ -1121,6 +1157,7 @@
   }
 
   function handleAddPickedCategories(items: PickedMaterialCategory[]) {
+    if (!canPickSource.value || isByMaterialMode.value || busy.value) return;
     const pid = isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID;
     let sort = nextSortOrder();
     for (const item of items) {
@@ -1151,7 +1188,7 @@
 
   /** 「新增行」仅在按物料维度插入全物料兜底空白行 */
   function handleAddGlobalFallbackRow() {
-    if (!canCreate.value || !isByMaterialMode.value || busy.value) return;
+    if (!canAddRule.value || !isByMaterialMode.value || busy.value) return;
     const pid = isSupplierMode.value ? selectedSupplierId.value || OVERAGE_NONE_ID : OVERAGE_NONE_ID;
     draftRows.value.unshift({
       rowKey: `new-${++tempRowSeq}`,
@@ -1402,6 +1439,8 @@
   });
 
   onBeforeUnmount(() => {
+    supplierSeq += 1;
+    ruleSeq += 1;
     if (typeof window !== 'undefined') {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     }

@@ -150,14 +150,9 @@ vi.mock('../../../../../components/framework/record-panel/index.vue', () => ({
   default: defineComponent({ name: 'RecordPanelStub', props: ['open'], setup: (p, { slots }) => () => (p.open ? h('record-panel', {}, slots.default?.()) : null) }),
 }));
 
-vi.mock('../components/material-picker-modal.vue', () => ({
-  default: defineComponent({
-    name: 'MaterialPickerStub',
-    setup: (_, { expose }) => {
-      expose({ openModal: vi.fn() });
-      return () => h('material-picker');
-    },
-  }),
+vi.mock('/@/api/business/material/item/item-api', () => ({
+  materialItemApi: { queryPage: vi.fn() },
+  materialAccessoryApi: { queryPage: vi.fn() },
 }));
 
 vi.mock('../components/category-picker-modal.vue', () => ({
@@ -178,7 +173,7 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
       return () =>
         h(
           'record-table',
-          { columns: (props.columns || []).map((c: any) => c.dataIndex) },
+          { columns: (props.columns || []).map((c: any) => c.dataIndex), selection: props.rowSelection, rows: props.dataSource },
           (props.dataSource || []).map((record: any, idx: number) =>
             h(
               'table-row',
@@ -198,6 +193,8 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', () =
 }));
 
 import OverageControlList from '../list.vue';
+import MaterialPicker from '../components/material-picker-modal.vue';
+import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 function ensureClientRender(component: Record<string, any>, relativeVuePath: string) {
@@ -218,8 +215,13 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
 }
 
 ensureClientRender(OverageControlList as Record<string, any>, '../list.vue');
+ensureClientRender(MaterialPicker as Record<string, any>, '../components/material-picker-modal.vue');
 
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
+  app.component('a-modal', defineComponent({
+    props: ['open'],
+    setup: (props, { slots }) => () => props.open ? h('modal', {}, [...slots.default!(), ...slots.footer!()]) : null,
+  }));
   for (const name of ['a-card', 'a-form', 'a-row', 'a-form-item', 'a-space', 'a-tag', 'a-empty', 'a-result', 'a-alert', 'a-pagination']) {
     app.component(name, container(name));
   }
@@ -518,6 +520,74 @@ describe('物料超数控制页面维度切换、受限物料行保护与按钮�
     app.mount(root);
     return { root, unmount: () => app.unmount() };
   }
+
+  it('供应商表头跨页查询，切换供应商重载规则，重置保留每页条数', async () => {
+    const { root, unmount } = mountPage();
+    await settle();
+    const supplier = all(root).find((n) => n.type === 'record-table')!;
+    const header = { headerFilters: [{ field: 'name', value: '华' }], headerSort: { field: 'code', asc: false } };
+    Object.assign(supplier.props.query, header, { pageNum: 2 });
+    await supplier.props.onQueryChange();
+    await settle();
+    expect(controlApiMock.querySupplierPage).toHaveBeenLastCalledWith(expect.objectContaining({ ...header, pageNum: 1 }));
+    controlApiMock.querySupplierPage.mockResolvedValueOnce({ data: { list: [{ id: '9002', name: '华兴' }], total: 21 } });
+    await all(root).find((n) => n.type === 'a-pagination')!.props.onChange(2, 20);
+    await settle();
+    expect(controlApiMock.querySupplierPage).toHaveBeenLastCalledWith(expect.objectContaining({ ...header, pageNum: 2, pageSize: 20 }));
+    expect(controlApiMock.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ providerId: '9002', pageNum: 1 }));
+    await click(root, '重置');
+    await settle();
+    expect(controlApiMock.querySupplierPage).toHaveBeenLastCalledWith(expect.objectContaining({
+      pageNum: 1, pageSize: 20, headerSort: undefined, headerFilters: undefined,
+    }));
+    unmount();
+  });
+
+  it('没有物料填写权时禁止打开选择器，但允许新增无物料的默认行', async () => {
+    permState.readonlyFields.add('materialControl.materialId');
+    const { root, unmount } = mountPage();
+    try {
+      await settle();
+      expect(all(root).some((n) => n.type === 'button' && content(n).trim() === '新增')).toBe(false);
+      expect(all(root).some((n) => n.type === 'button' && content(n).trim() === '新增行')).toBe(true);
+      expect(materialItemApi.queryPage).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      permState.readonlyFields.clear();
+    }
+  });
+
+  it('面辅料选择切换时各自裁列并清理筛选，跨页保留勾选', async () => {
+    permState.hiddenFields.add('materialAccessory.name');
+    vi.mocked(materialItemApi.queryPage).mockResolvedValue({ data: { list: [{ id: '5002', code: 'M' }], total: 21 } } as any);
+    vi.mocked(materialAccessoryApi.queryPage).mockResolvedValue({ data: { list: [{ id: '5003', code: 'F', name: '秘密' }], total: 1 } } as any);
+    const { root, unmount } = mountPage();
+    try {
+      await settle();
+      await click(root, '新增');
+      await settle();
+      const modal = all(root).find((n) => n.type === 'modal')!;
+      const table = all(modal).find((n) => n.type === 'record-table')!;
+      table.props.selection.onSelect(table.props.rows[0], true);
+      const headerSort = { field: 'name', asc: false };
+      Object.assign(table.props.query, { pageNum: 2, headerSort });
+      table.props.onQueryChange();
+      await settle();
+      expect(materialItemApi.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ headerSort, pageNum: 1, disabledFlag: false }));
+      all(modal).find((n) => n.type === 'a-pagination')!.props.onChange(2, 20);
+      await settle();
+      expect(materialItemApi.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ headerSort, pageNum: 2, pageSize: 20 }));
+      all(modal).find((n) => n.type === 'radio-group')!.props.onPick('accessory');
+      await settle();
+      expect(materialAccessoryApi.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ headerSort: undefined, pageNum: 1, pageSize: 20 }));
+      expect(table.props.columns).toEqual(['code']);
+      expect(table.props.selection.selectedRowKeys).toEqual(['5002']);
+      expect(content(modal)).not.toContain('秘密');
+    } finally {
+      unmount();
+      permState.hiddenFields.clear();
+    }
+  });
 
   it('受限物料行（materialReadonly=true）隐藏码名展示保护标签；切至按物料分类维度时隐藏「新增行」并展开超数类型列', async () => {
     const { root, unmount } = mountPage();

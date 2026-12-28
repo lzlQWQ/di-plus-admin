@@ -3,8 +3,10 @@
  * @author lzl
  */
 import type { Id } from '/@/types/id';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
-export interface WarehouseFilter {
+export interface WarehouseFilter extends HeaderQuery {
+  extensionFilter?: string;
   warehouse?: string;
   produceUnit?: string;
 }

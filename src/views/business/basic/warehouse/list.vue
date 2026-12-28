@@ -11,10 +11,10 @@
       <section class="warehouse-list">
         <a-form :model="filters" class="query-form" :disabled="locked" @finish="queryTree()">
           <a-row class="query-form-row">
-            <a-form-item class="query-form-item" label="仓库">
+            <a-form-item v-if="view('code') || view('name')" class="query-form-item" label="仓库">
               <a-input v-model:value.trim="filters.warehouse" placeholder="编码 / 名称" allow-clear />
             </a-form-item>
-            <a-form-item class="query-form-item" label="生产单位">
+            <a-form-item v-if="view('produceUnit')" class="query-form-item" label="生产单位">
               <a-input v-model:value.trim="filters.produceUnit" allow-clear />
             </a-form-item>
             <a-form-item class="query-form-item"
@@ -31,7 +31,7 @@
             <div class="table-operate-block">
               <a-button v-if="can('add')" type="primary" :disabled="locked || !selected || selected.enabled === false" @click="create">新建</a-button>
               <a-button :disabled="locked || !editableNode" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
-              <a-button v-if="can('move') && edit('parentId')" :disabled="locked || !editableNode || !!blocked" @click="move">移动</a-button>
+              <a-button v-if="can('move') && edit('parentId')" :disabled="locked || !editableNode || !!blocked || partial" @click="move">移动</a-button>
               <a-button v-if="can('up') && edit('sortOrder')" :disabled="locked || !neighbor(-1)" @click="order(-1)">上移</a-button>
               <a-button v-if="can('down') && edit('sortOrder')" :disabled="locked || !neighbor(1)" @click="order(1)">下移</a-button>
               <a-button v-if="can('import')" :disabled="locked" @click="openImport">导入</a-button>
@@ -52,7 +52,9 @@
           </div>
           <a-alert v-if="blocked || failed" type="warning" show-icon :message="blocked || '仓库加载失败，请刷新重试'" />
           <RecordTable
-            :columns="companyTools?.arranged ?? columns"
+            :columns="displayColumns"
+            :query="filters"
+            @query-change="queryTree()"
             :data-source="tree"
             :custom-row="list.customRow"
             :row-selection="{ ...list.table.rowSelection, getCheckboxProps: (record: Node) => ({ disabled: !!record.root || locked }) }"
@@ -139,7 +141,6 @@
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
-  import {filterTree} from '/@/components/business/design/tree-filter';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -162,6 +163,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import WarehouseForm from '/@/views/business/basic/warehouse/form.vue';
   import LocationList from '/@/views/business/basic/location/list.vue';
@@ -199,16 +201,21 @@
   });
 
   const permitted = computed(() => warehouseColumns.filter((col) => col.dataIndex === 'identity' || view(col.field ?? col.dataIndex)));
-  const signature = computed(() => permitted.value.map((col) => col.dataIndex).join(','));
+  const signature = computed(() => [view('code'), view('name'), view('parentId'), ...permitted.value.map((col) => col.dataIndex)].join(','));
   const columns = ref([...permitted.value]);
+  const displayColumns = computed(() => {
+    const arranged = companyTools.value?.arranged ?? columns.value;
+    return view('code') || view('name') ? arranged : arranged.map((col) => (col.dataIndex === 'identity' ? { ...col, headerQuery: 'resize' as const } : col));
+  });
+  // 表头筛选与排序只影响显示，不能拿筛选后的相邻行改写真实位置。
+  const partial = computed(() => {
+    const value = applied.value;
+    return !!(value.warehouse || value.produceUnit || value.extensionFilter || value.headerFilters?.length || value.headerSort);
+  });
   function changeColumns(next: typeof warehouseColumns) {
     if (!active()) return;
     const allowed = new Set(permitted.value.map((col) => col.dataIndex));
-    const visible = next.filter((col) => allowed.has(col.dataIndex));
-    columns.value = [
-      visible.find((col) => col.dataIndex === 'identity') ?? warehouseColumns[0],
-      ...visible.filter((col) => col.dataIndex !== 'identity'),
-    ];
+    columns.value = permittedColumns(next, (col) => allowed.has(col.dataIndex), { first: warehouseColumns[0] });
   }
   function label(row: WarehouseVO) {
     const name = (view('name') && row.name) || '';
@@ -254,17 +261,17 @@
   async function queryTree(query = filters.value, locate = selected.value?.id) {
     if (!active() || saving.value || action.value || form.value?.open) return;
     const current = ++sequence;
-    const input = { ...query };
+    const input = { ...query, extensionFilter: extensionFilter.value };
     loading.value = true;
     failed.value = false;
     try {
-      const response = await warehouseApi.queryTree(input);
-      const data=await filterTree('basicWarehouse',response.data,extensionFilter.value);
+      const { data } = await warehouseApi.queryTree(input);
       if (!active() || sequence !== current) return;
       rows.value = data;
       applied.value = input;
       expanded.value = data.map((row) => row.id);
-      selectWarehouse(data.find((row) => row.id === locate)?.id ?? data.find((row) => !row.root && row.matched !== false)?.id ?? data[0]?.id);
+      list.clear();
+      selectWarehouse(data.find((row) => row.id === locate && row.matched !== false)?.id ?? data.find((row) => !row.root && row.matched !== false)?.id ?? data[0]?.id);
       blocked.value = '';
     } catch (error) {
       if (active() && sequence === current) {
@@ -292,6 +299,9 @@
     () => {
       sequence++;
       rows.value = [];
+      filters.value = {};
+      applied.value = {};
+      extensionFilter.value = undefined;
       columns.value = [...permitted.value];
       action.value = undefined;
       selectWarehouse();
@@ -301,7 +311,7 @@
   );
   function neighbor(step: -1 | 1) {
     const row = editableNode.value;
-    if (!row?.parentId || !view('parentId') || applied.value.warehouse || applied.value.produceUnit || blocked.value) return;
+    if (!row?.parentId || !view('parentId') || partial.value || blocked.value) return;
     const siblings = rows.value.filter((r) => r.parentId === row.parentId);
     return siblings[siblings.findIndex((r) => r.id === row.id) + step];
   }
@@ -331,7 +341,7 @@
   }
   async function move() {
     const row = editableNode.value;
-    if (!active() || !row || locked.value || !can('move') || !edit('parentId') || blocked.value) return;
+    if (!active() || !row || locked.value || partial.value || !can('move') || !edit('parentId') || blocked.value) return;
     loading.value = true;
     try {
       const { data } = await warehouseApi.queryTree({ purpose: 'parent' });
@@ -361,7 +371,7 @@
     if (!active() || !action.value || !can(action.value) || !row || row.version == null || row.id !== selected.value?.id) return;
     const input = { id: row.id, version: row.version };
     if (action.value === 'delete') void execute(() => warehouseApi.delete(input));
-    else if (targetParentId.value && edit('parentId')) void execute(() => warehouseApi.move({ ...input, targetParentId: targetParentId.value! }));
+    else if (!partial.value && targetParentId.value && edit('parentId')) void execute(() => warehouseApi.move({ ...input, targetParentId: targetParentId.value! }));
   }
   async function execute(send: () => Promise<unknown>) {
     if (saving.value || blocked.value) return;

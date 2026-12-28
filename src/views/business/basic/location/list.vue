@@ -3,13 +3,13 @@
   <section v-if="available">
     <a-form class="query-form" :model="query" :disabled="locked || !warehouseId" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item class="query-form-item" label="库位名称"
+        <a-form-item v-if="view('name')" class="query-form-item" label="库位名称"
           ><a-input v-model:value.trim="query.name" allow-clear style="width: 150px"
         /></a-form-item>
-        <a-form-item class="query-form-item" label="状态"
+        <a-form-item v-if="view('enabled')" class="query-form-item" label="状态"
           ><BooleanSelect v-model:value="query.enabled" true-label="启用" false-label="停用" placeholder="全部"
         /></a-form-item>
-        <a-form-item class="query-form-item" label="排序"
+        <a-form-item v-if="view('code')" class="query-form-item" label="排序"
           ><EnumSelect v-model:value="query.order" enum-name="LOCATION_ORDER_ENUM" placeholder="编码" width="115px"
         /></a-form-item>
         <a-form-item class="query-form-item"
@@ -27,7 +27,7 @@
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" :disabled="locked || !warehouseId || enabled === false" @click="create">新建</a-button>
           <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
-          <a-button v-if="allowed('move')" :disabled="batchDisabled" @click="move">移动</a-button>
+          <a-button v-if="allowed('move')" :disabled="batchDisabled || partial" @click="move">移动</a-button>
           <a-button v-if="allowed('enable')" :disabled="batchDisabled" @click="changeStatus(true)">批量启用</a-button>
           <a-button v-if="allowed('disable')" :disabled="batchDisabled" @click="changeStatus(false)">批量停用</a-button>
           <a-button v-if="allowed('emptyBox')" :disabled="batchDisabled" @click="changeEmptyBox">批量是否空箱</a-button>
@@ -155,6 +155,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
@@ -173,8 +174,9 @@
   const form = ref<InstanceType<typeof LocationForm>>();
   const importer = ref<{ open(): void }>();
   type Search = Omit<LocationFilter, 'warehouseId'>;
-  const query = reactive<Search & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: PAGE_SIZE, order: 'code' });
-  const applied = ref<Search>({ order: 'code' });
+  const defaultOrder = () => (view('code') ? 'code' : 'id') as Search['order'];
+  const query = reactive<Search & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: PAGE_SIZE, order: defaultOrder() });
+  const applied = ref<Search>({ order: defaultOrder() });
   const rows = ref<LocationVO[]>([]);
   const total = ref(0);
   const loading = ref(false);
@@ -203,6 +205,10 @@
     beforeLeave: async () => !form.value?.open || !!(await form.value.requestClose()),
   });
   const batchDisabled = computed(() => locked.value || !list.selected.length || !!blocked.value);
+  const partial = computed(() => {
+    const value = applied.value;
+    return !!(value.name || value.enabled != null || value.extensionFilter || value.headerFilters?.length || value.headerSort);
+  });
   const hasLabel = (resource: string) => user.canViewField(resource, 'name') || user.canViewField(resource, 'code');
   const permitted = computed(() =>
     locationColumns.filter((col) => {
@@ -216,7 +222,7 @@
   function changeColumns(next: typeof locationColumns) {
     if (!active()) return;
     const allowedFields = new Set(permitted.value.map((col) => col.dataIndex));
-    columns.value = next.filter((col) => allowedFields.has(col.dataIndex));
+    columns.value = permittedColumns(next, (col) => allowedFields.has(col.dataIndex));
   }
   function names(items: LocationReference[] | undefined, resource: string) {
     return (
@@ -235,9 +241,12 @@
   }
   watch([available, signature], () => {
     columns.value = [...permitted.value];
+    Object.assign(query, { name: undefined, enabled: undefined, order: defaultOrder(), headerFilters: undefined, headerSort: undefined });
+    applied.value = { order: defaultOrder() };
+    extensionFilter.value = undefined;
   });
   watch(
-    [() => props.warehouseId, available],
+    [() => props.warehouseId, available, signature],
     () => {
       sequence++;
       rows.value = [];
@@ -260,7 +269,7 @@
     list.clear();
     list.locate(undefined);
     try {
-      const { data } = await locationApi.queryPage({ ...filter, ...dynamicParams(), warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
+      const { data } = await locationApi.queryPage({ ...filter, warehouseId: props.warehouseId, pageNum: query.pageNum, pageSize: query.pageSize });
       if (!active() || sequence !== current) return;
       applied.value = { ...filter };
       total.value = data.total;
@@ -288,11 +297,12 @@
   }
   function search() {
     query.pageNum = 1;
-    void queryPage({ name: query.name, enabled: query.enabled, order: query.order ?? 'code' });
+    const { name, enabled, headerFilters, headerSort } = query;
+    void queryPage({ name, enabled, order: query.order ?? defaultOrder(), headerFilters, headerSort, ...dynamicParams() });
   }
   function reset() {
     extensionFilter.value = undefined;
-    Object.assign(query, { name: undefined, enabled: undefined, order: 'code' });
+    Object.assign(query, { name: undefined, enabled: undefined, order: defaultOrder(), headerFilters: undefined, headerSort: undefined });
     search();
   }
   function pageChange(page: number, size: number) {
@@ -314,7 +324,7 @@
     return user.canEditField('basicLocation', field);
   }
   function begin(key: Action) {
-    if (!active() || batchDisabled.value || !allowed(key)) return;
+    if (!active() || batchDisabled.value || !allowed(key) || (key === 'move' && partial.value)) return;
     targets.value = [...list.selected];
     action.value = key;
   }
@@ -329,7 +339,7 @@
     begin('delete');
   }
   async function move() {
-    if (!active() || batchDisabled.value || !allowed('move')) return;
+    if (!active() || batchDisabled.value || partial.value || !allowed('move')) return;
     const current = sequence;
     loading.value = true;
     try {
@@ -376,7 +386,7 @@
           await locationApi.updateEmptyBox({ ...input, emptyBox: emptyBox.value });
           break;
         case 'move':
-          if (!destination.value) return;
+          if (!destination.value || partial.value) return;
           await locationApi.move({ ...input, targetWarehouseId: destination.value });
       }
       if (!active() || current !== sequence) return;
