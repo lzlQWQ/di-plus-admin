@@ -145,14 +145,14 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { getRequest } from '/@/lib/axios';
   import { modules, type Module } from './modules';
-  import { provideDesign, openBusinessDetail, designKey, type Values, type Designer, type Appearance } from './page-design';
+  import { provideDesign, openBusinessDetail, listButtonTrigger, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
   import Binding from '/@/views/system/webhook/binding.vue';
   import {paintLabel} from './detail-pick';
   const buttonOpen=ref(false);
   import CompanyRequired from './company-required.vue';
-  import { isRequired, systemFields } from './required-fields';
+  import { isRequired, systemFields, systemFieldOptions } from './required-fields';
   import Workspace from './workspace.vue';
   import { itemGroups } from '/@/views/business/product/item/components/item-sections';
   import { fieldNames } from '/@/api/business/product/item/item-model';
@@ -209,12 +209,6 @@
   let initialLayout = '';
   const candidateKeys = computed(() => new Set(candidates.value.map((c) => c.value)));
   const fieldKeyword = ref('');
-  const orderSystemLabels: Record<string, string> = {
-    requestType: '申购类型',
-    partyId: resource === 'productionOrder' ? '客户' : '供应商',
-    orderDate: '开单日期',
-    deliveryDate: '交货日期',
-  };
   const anchors =
     resource === 'productItem'
       ? itemGroups.flatMap((g) => g.fields.map((k) => ({ value: k, label: g.title + ' · ' + fieldNames[k] + ' 后' })))
@@ -248,7 +242,7 @@
   const formOptions = computed(() => {
     const fixed = original
       ? anchors.map((a) => ({ value: a.value, label: a.label.replace(/ 后$/, '') }))
-      : [...required.map((value) => ({ value, label: orderSystemLabels[value] })), ...candidates.value];
+      : [...systemFieldOptions(resource, anchors), ...candidates.value];
     return [
       ...fixed.map((a) => ({ ...a, dynamic: undefined })),
       ...fields.value.map(({ field }) => ({
@@ -263,34 +257,7 @@
     return required.includes(key) || isRequired(appearance.value, key) ||
       draft.value?.fields.some((f) => f.code === key && f.required);
   }
-  const actions: Record<string, string> = {
-    新建: 'create',
-    详情:'click',
-    复制新增:'copy',
-    '列表·独立发送':'manual',
-    启用: 'enable',
-    停用: 'disable',
-    批量移动分类: 'updateCategory',
-    同步款号: 'updateReferences',
-
-    批量导图: 'updatePictures',
-  };
-  const action = computed(() => {
-    if (!selected.value?.button) return;
-    const key = selected.value.key;
-    if (original) return actions[key];
-    if (resource.startsWith('cooperation') || resource.startsWith('stock')) {
-      if (key === '作废') return 'void';
-      if (key === '反审核') return 'unapprove';
-      if (key === '过账') return 'post';
-      if (key === '冲销') return 'reverse';
-    }
-    if (key === '作废' && resource.startsWith('sample')) return 'void';
-    if (key === '归还' && resource === 'sampleLoan') return 'return';
-    if (key === '审核') return 'approve';
-    if (key === '保存') return 'save';
-    return ['新建', '启用', '停用', '详情', '复制新增', '列表·独立发送'].includes(key) ? actions[key] : undefined;
-  });
+  const action = computed(() => selected.value?.button ? listButtonTrigger(resource, selected.value.key) : undefined);
   const blank = (): Appearance => ({ order: [], hidden: [], formHidden: [], buttons: [] });
   const appearance = computed(() => draft.value?.appearance ?? schema.value?.appearance ?? blank());
   const keyOf = (c: Column) => String(c.dataIndex ?? c.key ?? '');
@@ -506,7 +473,7 @@
     selected.value = { key: label(b), label: label(b), button: true };
   }
   onMounted(() => {
-    if (props.embedded || typeof MutationObserver === 'undefined' || typeof root.value?.closest !== 'function') return;
+    if (projection || props.embedded || typeof MutationObserver === 'undefined' || typeof root.value?.closest !== 'function') return;
     host = root.value?.closest<HTMLElement>('[data-button-area]') ?? root.value?.parentElement ?? undefined;
     host?.addEventListener('click', pick, true);
     observer = new MutationObserver(repaint);

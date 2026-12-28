@@ -20,7 +20,7 @@
       </div>
     </template>
   </a-popover>
-  <FilterSettings @apply="selectFilters" />
+  <FilterSettings :base="base" @apply="applyDefaults" />
 </template>
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
@@ -30,8 +30,8 @@
   import FilterPins from './filter-pins.vue';
   import FilterSettings from './filter-settings.vue';
   import FieldInput from './field-input.vue';
-  const props = defineProps<{ module: Module; value?: string }>();
-  const emit = defineEmits<{ apply: [value?: string] }>();
+  const props = defineProps<{ module: Module; value?: string; base?: Record<string, string> }>();
+  const emit = defineEmits<{ apply: [value?: string]; applyDefaults: [base: Record<string, string>, value?: string] }>();
   const { searchable, schema, filters } = provideDesign(props.module, true);
   const projection = modules[props.module].source !== props.module;
   const open = ref(false);
@@ -41,9 +41,17 @@
   watch(open, (visible) => {
     if (visible) draft.value = current();
   });
-  function selectFilters(){
+  function selectedFilters() {
     const selected = filterValues(searchable.value, filters.value);
-    emit('apply', Object.keys(selected).length ? JSON.stringify(selected) : undefined);
+    return Object.keys(selected).length ? JSON.stringify(selected) : undefined;
+  }
+  function selectFilters() {
+    emit('apply', selectedFilters());
+  }
+  function applyDefaults(base: Record<string, string>) {
+    // 单据条件与扩展条件一次应用，避免先发出不完整的查询。
+    if (props.base) emit('applyDefaults', base, selectedFilters());
+    else selectFilters();
   }
   watch(() => props.value, () => { filters.value = current(); });
   watch(schema, () => {

@@ -11,7 +11,7 @@
       <input ref="file" type="file" accept=".xlsx" hidden @change="upload" />
     </div>
     <a-form layout="vertical"><FieldFilters @change="filter = $event" /></a-form>
-    <p v-if="readonly">仅展示有权限的{{ modules[meta.source].title }}来源记录，不会修改台账。</p>
+    <p v-if="readonly">仅展示有权限的{{ modules[meta.source].title }}来源字段，不能在此修改。</p>
     <p v-else-if="canUpdate">仅更新已有记录。空白保留，输入 #清空 删除原值，多选项用换行分隔。一次最多 1000 行，任意一行失败会撤销整批。</p>
     <RecordTable
       style="height: clamp(240px, 55vh, 680px)"
@@ -44,11 +44,11 @@
     <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" @close="close">
       <a-form v-if="current" layout="vertical">
         <a-form-item v-for="f in design.fields.value.filter((item) => design.shown(item.field.code))" :key="f.field.code" :label="f.field.name"
-          :required="current.editable && f.edit && f.field.required">
+          :required="editable(current) && f.edit && f.field.required">
           <FieldInput
             v-model:value="design.values.value[f.field.code]"
             :item="f"
-            :disabled="!current.editable || !f.edit || saving"
+            :disabled="!editable(current) || !f.edit || saving"
             style="width: 100%"
           />
         </a-form-item>
@@ -67,7 +67,6 @@
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { computed, ref, onMounted, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
-  import { useUserStore } from '/@/store/modules/system/user';
   import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { fieldIssue, useDesign, type Values } from './page-design';
@@ -76,7 +75,6 @@
   import FieldFilters from './field-filters.vue';
   const emit = defineEmits(['close', 'saved']);
   const design = useDesign();
-  const user = useUserStore();
   const meta = modules[design.resource];
   const readonly = meta.source !== design.resource;
   const base = '/admin/pageFields/' + design.resource;
@@ -91,19 +89,11 @@
     loading = ref(false),
     saving = ref(false),
     file = ref<HTMLInputElement>();
-  const canExport = computed(
-    () => user.hasPermission(meta.permission + ':export') && user.hasPermission(modules[meta.source].permission + ':export')
-  );
-  const canUpdate = computed(
-    () =>
-      !readonly &&
-      user.hasPermission(meta.permission + ':import') &&
-      user.hasPermission(meta.permission + (design.resource === 'productItemRoute' ? ':save' : ':update')) &&
-      design.writable.value
-  );
+  const canExport = computed(() => design.access.value.export);
+  const canUpdate = computed(() => design.access.value.import && design.writable.value);
   const dirty = computed(() => Object.keys(design.patch.value).length > 0);
   const title = (r: Entry) => [r.code, r.label].filter(Boolean).join(' · ') || '记录 ' + r.id;
-  const editable = (r: Entry) => r.editable && design.writable.value;
+  const editable = (r: Entry) => design.access.value.update && r.editable && design.writable.value;
   const columns = computed(() => [
     { key: 'record', title: '业务记录', fixed: 'left', width: 210 },
     ...design.columns.value.filter((c) => !design.schema.value?.appearance.hidden.includes(c.dataIndex)).map((c) => ({ ...c, key: c.dataIndex })),
@@ -112,6 +102,7 @@
   let seq = 0;
   const params = () => ({ keyword: keyword.value || undefined, extensionFilter: filter.value });
   async function load(n = 1) {
+    if (!design.access.value.query) return;
     const session = captureSession(),
       token = ++seq;
     loading.value = true;
@@ -158,7 +149,7 @@
     else current.value = undefined;
   }
   async function save() {
-    if (!current.value || saving.value) return;
+    if (!current.value || !editable(current.value) || !dirty.value || saving.value) return;
     const missing = fieldIssue(design.fields.value, design.values.value, design.initial.value, false);
     if (missing) return message.warning(missing.message);
     const session = captureSession();
@@ -176,12 +167,13 @@
     }
   }
   function download(template: boolean) {
+    if (!canExport.value || (template && !canUpdate.value)) return;
     return getDownload(base + '/export', { ...params(), template });
   }
   function upload() {
     const input = file.value,
       selected = input?.files?.[0];
-    if (!input || !selected) return;
+    if (!input || !selected || !canUpdate.value || uploading.value) return;
     input.value = '';
     const session = captureSession();
     Modal.confirm({
@@ -189,7 +181,7 @@
       content: selected.name + '，仅更新文件中填写的字段。',
       okText: '确认导入',
       onOk: async () => {
-        if (!isCurrentSession(session)) return;
+        if (!isCurrentSession(session) || !canUpdate.value || uploading.value) return;
         uploading.value = true;
         try {
           const form = new FormData();

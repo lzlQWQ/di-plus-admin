@@ -14,6 +14,10 @@ export function systemFields(resource: string) {
       return ['number', 'date', 'warehouseId', 'targetWarehouseId', 'lines'];
     case 'stockAdjust':
       return ['number', 'date', 'warehouseId', 'reason', 'lines'];
+    case 'stockFactoryreject':
+      return ['number', 'date', 'warehouseId', 'factoryId', 'lines'];
+    case 'stockAllocate':
+    case 'stockSalereturn':
     case 'stockSale':
       return ['number', 'date', 'warehouseId', 'customerId', 'lines'];
     case 'stockCount':
@@ -23,6 +27,16 @@ export function systemFields(resource: string) {
     case 'stockSafety':
     case 'stockSelfin':
       return ['number', 'date', 'warehouseId', 'lines'];
+    case 'financePayableopening':
+    case 'financePayableadjust':
+    case 'financePayableexpense':
+    case 'financeReceivableopening':
+    case 'financeReceivableadjust':
+    case 'financeAdvance':
+      return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', ...(resource === 'financeAdvance' ? ['accountId'] : []), 'lines'];
+    case 'supplyFabricQuality':
+    case 'supplyAccessoryQuality':
+      return ['number', 'bizDate', 'sourceId', 'quantity', 'rejected', 'inspectorId', 'inspectionType'];
     case 'cooperationBuy':
       return ['number', 'date', 'supplierId', 'dueDate', 'lines'];
     case 'cooperationProcess':
@@ -67,6 +81,26 @@ export function systemFields(resource: string) {
     default:
       return [];
   }
+}
+
+// 列表和详情的必填设置共用相同文案，优先使用业务页给出的字段名。
+export function systemFieldOptions(resource: string, anchors: { value: string; label: string }[]) {
+  const finance = resource.startsWith('finance');
+  const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
+  const labels: Record<string, string> = {
+    name: '名称', business: '业务类型', warehouseId: resource === 'stockTransfer' ? '调出仓库' : '仓库',
+    number: inspection ? '检验单号' : '单据编号', date: finance ? '开单日期' : '业务日期',
+    targetWarehouseId: '调入仓库', reason: '原因', lines: finance ? '单据明细' : '明细',
+    factoryId: '加工厂', customerId: '客户', supplierId: '供应商', sourceId: inspection ? '收货单' : '来源单据', dueDate: '交期',
+    partnerType: '往来类型', partnerId: '往来对象', currencyId: '币种', exchangeRate: '汇率', accountId: '收款账户',
+    bizDate: '检验日期', quantity: '本批数量', rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
+    styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',
+    partyId: resource === 'productionOrder' ? '客户' : '供应商', orderDate: '开单日期', deliveryDate: '交货日期',
+  };
+  return systemFields(resource).map((value) => ({
+    value,
+    label: anchors.find((a) => a.value === value)?.label.replace(/ 后$/, '') ?? labels[value] ?? value,
+  }));
 }
 
 export function systemRequired(resource: string, key: string) {

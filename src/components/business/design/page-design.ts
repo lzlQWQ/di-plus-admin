@@ -1,5 +1,5 @@
 import { violation, type FieldRule } from './value-rule';
-import { modules, designRights, type Module } from './modules';
+import { modules, designRights, workspaceRights, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -48,7 +48,9 @@ export function activePreset(input: FilterPreset | undefined | null, fields: Vis
     if ((field.dictionary || personField(field)) && !list.every(v => (personField(field) && v === '@me') || options.some(o => o.id === v))) continue;
     values[field.code] = [...list];
   }
-  const pins = Array.isArray(input?.pins) ? input.pins.filter(key => fields.some(item => item.field.code === key)) : [];
+  const pins = Array.isArray(input?.pins)
+    ? input.pins.filter(key => fields.some(({ field }) => field.active && field.searchable && field.code === key))
+    : [];
   return { pins, values, base: input?.base ?? {} };
 }
 export const personField = (field: Field) => field.kind === 'USER' || field.kind === 'USERS';
@@ -90,6 +92,29 @@ export function webhookPath(resource: Module) {
 }
 export function webhookPermission(resource: Module) {
   return (Object.hasOwn(paths, resource) ? modules[resource].permission : 'design:' + resource) + ':webhook';
+}
+
+const listActions: Record<string, string> = {
+  新建: 'create', 详情: 'click', 复制新增: 'copy', '列表·独立发送': 'manual', 启用: 'enable', 停用: 'disable',
+};
+const archiveActions: Record<string, string> = {
+  批量移动分类: 'updateCategory', 同步款号: 'updateReferences', 批量导图: 'updatePictures',
+};
+
+// 依据业务原始按钮名选择触发时机。来源页和不支持的操作不提供绑定。
+export function listButtonTrigger(resource: Module, key: string) {
+  if (modules[resource].source !== resource) return;
+  if (Object.hasOwn(listActions, key)) return listActions[key];
+  if (Object.hasOwn(paths, resource)) return Object.hasOwn(archiveActions, key) ? archiveActions[key] : undefined;
+  const document = resource.startsWith('cooperation') || resource.startsWith('stock') || resource.startsWith('finance');
+  const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
+  if (key === '作废' && (document || inspection || resource.startsWith('sample'))) return 'void';
+  if (key === '冲销' && (document || inspection)) return 'reverse';
+  if (key === '反审核' && document) return 'unapprove';
+  if (key === '过账' && document) return 'post';
+  if (key === '归还' && resource === 'sampleLoan') return 'return';
+  if (key === '审核') return 'approve';
+  if (key === '保存') return 'save';
 }
 
 export const designKey: InjectionKey<ReturnType<typeof provideDesign>> = Symbol('archive-design');
@@ -165,6 +190,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   const schema = ref<Schema>();
   // 从会话合并后的操作点计算。分类与主档可共用查询权限，设计权按资源隔离。
   const rights = computed(() => designRights(resource, user));
+  const access = computed(() => workspaceRights(resource, user));
   const designing = ref(false);
   const anchor = ref('');
   const creating = ref(false);
@@ -206,6 +232,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   );
   let version = 0;
   async function refresh() {
+    if (workspace && !access.value.query) return;
     const seq = ++version;
     const session = captureSession();
     const result = (await getRequest(base + '/extensions')) as unknown as { data: Schema };
@@ -229,9 +256,7 @@ export function provideDesign(resource: Resource, workspace = false) {
       designing.value = false;
       if (
         user.permissionsReady &&
-        (resource === 'supplyInventory'
-          ? user.hasPermission('supply:inbound:inventory') && user.hasPermission('supply:inbound:query')
-          : (workspace ? ['query'] : ['query', 'add']).some((op) => user.hasPermission(modules[resource].permission + ':' + op)))
+        (workspace ? access.value.query : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)))
       )
         void refresh().catch(() => {
           if (user.permissionsReady && !schema.value) message.warning('扩展字段加载失败，请刷新页面重试');
@@ -349,6 +374,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     writable,
     filters,
     rights,
+    access,
     designing,
     anchor,
     schema,

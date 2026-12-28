@@ -215,7 +215,7 @@
   const user=useUserStore();
   import ValueRule from './value-rule.vue';
   import CompanyRequired from './company-required.vue';
-  import { isRequired, systemRequired, systemFields } from './required-fields';
+  import { isRequired, systemRequired, systemFieldOptions } from './required-fields';
   const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; snapshot?:()=>string; anchors: { label: string; value: string }[] }>();
   const { rights, designing, anchor, resource, schema, busy, notify, callable,runHook,queue,configure, publish } = useDesign();
   const original = !props.section && ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
@@ -239,13 +239,7 @@
   const draft = ref<Designer>();
   const requiredSearch = ref('');
   const requiredOptions = computed(() => {
-    const labels: Record<string, string> = {
-      requestType: '申购类型', partyId: resource === 'productionOrder' ? '客户' : '供应商',
-      orderDate: '开单日期', deliveryDate: '交货日期',
-    };
-    const fixed = systemFields(resource).map(value => ({
-      value, label: labels[value] ?? props.anchors.find(a => a.value === value)?.label.replace(/ 后$/, '') ?? value,
-    }));
+    const fixed = systemFieldOptions(resource, props.anchors);
     return [...fixed, ...(draft.value?.requiredCandidates ?? [])].filter(c =>
       c.label.toLowerCase().includes(requiredSearch.value.trim().toLowerCase()));
   });

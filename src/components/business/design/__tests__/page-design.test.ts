@@ -35,6 +35,7 @@ describe('动态字段增量提交', () => {
       ...rest, field: { ...field, active: index === 0, searchable: index === 1 },
     }));
     expect(filterValues(disabled, values)).toEqual({});
+    expect(activePreset({ pins: Object.keys(values), values }, disabled)).toEqual({ pins: [], values: {}, base: {} });
   });
   it('空格不形成筛选条件，保留零、小数和原始草稿', () => {
     const draft = { ext_1: [], ext_2: [' 　'] };

@@ -3,7 +3,8 @@
   import { watch } from 'vue';
   import InlineFields from './inline-fields.vue';
   import { useInlineFields } from './inline';
-  const props = defineProps<{ module: 'materialPlan' | 'supplyInventory'; id: unknown }>();
+  import type { SourceModule } from '/@/components/business/design/modules';
+  const props = defineProps<{ module: SourceModule; id: unknown }>();
   const extra = useInlineFields(props.module);
   watch(
     () => props.id,

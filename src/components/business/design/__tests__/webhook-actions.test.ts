@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission } from '../page-design';
-import { designRights, modules, type Module } from '../modules';
-import { systemFields } from '../required-fields';
+import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission, listButtonTrigger } from '../page-design';
+import { designRights, modules, workspaceRights, type Module } from '../modules';
+import { systemFields, systemFieldOptions } from '../required-fields';
 import { archives, template } from '/@/views/system/webhook/hooks';
 
 const { user, sendRequest } = vi.hoisted(() => ({
@@ -45,11 +45,69 @@ describe('业务页面 Webhook', () => {
     const account = { permissionsReady: true, hasPermission: (key: string) => ['basic:warehouse:query', 'design:basicWarehouseRule:edit'].includes(key) };
     expect(designRights('basicWarehouseRule', account).edit).toBe(false);
   });
-  it('每个可设计的主记录自动进入配置目录，两个来源视图没有独立授权', () => {
+  it('财务、库存和检验单独立登记操作和系统必填项，字段名可以直接搜索', () => {
+    const finance = [
+      'financePayableopening', 'financePayableadjust', 'financePayableexpense', 'financeAdvance', 'financeReceivableopening', 'financeReceivableadjust',
+    ] as const;
+    const stock = ['stockFactoryreject', 'stockAllocate', 'stockSalereturn'] as const;
+    const inspections = ['supplyFabricQuality', 'supplyAccessoryQuality'] as const;
+    for (const resource of [...finance, ...stock, ...inspections]) {
+      const meta = modules[resource];
+      const [group, kind] = meta.permission.split(':');
+      expect(group + kind[0].toUpperCase() + kind.slice(1)).toBe(resource.replace('Quality', 'quality'));
+      expect(meta.path).toBe('/business/' + group + '/' + kind.replace('quality', '-quality') + '/list');
+      expect(meta.source).toBe(resource);
+      expect(systemFieldOptions(resource, []).every((option) => /[\u4e00-\u9fa5]/.test(option.label))).toBe(true);
+      for (const [key, trigger] of Object.entries({ 新建: 'create', 详情: 'click', 保存: 'save', 审核: 'approve', 作废: 'void', 冲销: 'reverse' })) {
+        expect(listButtonTrigger(resource, key)).toBe(trigger);
+      }
+      expect(listButtonTrigger(resource, '删除')).toBeUndefined();
+      expect(listButtonTrigger(resource, '过账')).toBe(group === 'supply' ? undefined : 'post');
+      expect(listButtonTrigger(resource, '反审核')).toBe(group === 'supply' ? undefined : 'unapprove');
+    }
+    for (const resource of finance) {
+      expect(systemFields(resource)).toContain('partnerType');
+      expect(systemFields(resource).includes('accountId')).toBe(resource === 'financeAdvance');
+    }
+    for (const resource of stock) {
+      expect(systemFields(resource)).toEqual(['number', 'date', 'warehouseId', resource === 'stockFactoryreject' ? 'factoryId' : 'customerId', 'lines']);
+    }
+    for (const resource of inspections) {
+      expect(systemFields(resource)).toEqual(['number', 'bizDate', 'sourceId', 'quantity', 'rejected', 'inspectorId', 'inspectionType']);
+    }
+  });
+  it('动态工作簿分别检查查询、修改、导入、转单、状态和来源导出', () => {
+    const except = (...denied: string[]) => ({
+      permissionsReady: true,
+      hasPermission: (point: string) => !denied.includes(point),
+      canViewField: (res: string, field: string) => !denied.includes(res + '.' + field),
+    });
+    for (const key of ['productBarcode', 'productPrice'] as const) {
+      expect(modules[key].source).toBe('productItem');
+      expect(workspaceRights(key, except())).toEqual({ query: true, export: true, update: false, import: false });
+      expect(workspaceRights(key, except('product:item:query')).query).toBe(false);
+      expect(workspaceRights(key, except('productItem.skus')).query).toBe(false);
+      expect(workspaceRights(key, except('product:item:export')).export).toBe(false);
+      expect(workspaceRights(key, except(modules[key].permission + ':export')).export).toBe(false);
+      expect(listButtonTrigger(key, '详情')).toBeUndefined();
+    }
+    for (const key of ['financeAdvance', 'stockFactoryreject', 'stockSalereturn', 'stockAllocate', 'supplyFabricQuality', 'supplyAccessoryQuality'] as const) {
+      const prefix = modules[key].permission;
+      expect(workspaceRights(key, except()).import).toBe(true);
+      expect(workspaceRights(key, except(prefix + ':update')).import).toBe(false);
+      expect(workspaceRights(key, except(prefix + ':import')).update).toBe(true);
+      expect(workspaceRights(key, except(prefix + ':import')).import).toBe(false);
+      expect(workspaceRights(key, except(key + '.status')).update).toBe(false);
+      expect(workspaceRights(key, except(prefix + ':transfer')).import).toBe(['financeAdvance', 'stockAllocate'].includes(key));
+    }
+  });
+  it('每个可设计的主记录自动进入配置目录，来源视图没有独立授权', () => {
     const resources = (Object.keys(modules) as Module[]).filter((resource) => modules[resource].source === resource);
     expect(archives.map((entry) => entry.value)).toEqual(resources);
     expect(resources).not.toContain('materialPlan');
     expect(resources).not.toContain('supplyInventory');
+    expect(resources).not.toContain('productBarcode');
+    expect(resources).not.toContain('productPrice');
     for (const key of resources) {
       if (['productItem', 'materialItem', 'materialAccessory'].includes(key)) {
         expect(webhookPermission(key)).toBe(modules[key].permission + ':webhook');

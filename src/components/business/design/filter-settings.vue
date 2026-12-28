@@ -52,7 +52,7 @@
   const keyword=ref(''),open=ref(false),busy=ref(false),company=ref(false);
   const matches=computed(()=>searchable.value.filter(f=>f.field.name.includes(keyword.value.trim())));
   const draft=ref<FilterPreset>({pins:[],values:{}});
-  const names: Record<string,string> = {status:'状态',requestType:'申购类型',keyword:'单号关键词',po:'PO',beginDate:'开单起始日',endDate:'开单截止日'};
+  const names: Record<string,string> = {status:'状态',requestType:'申购类型',keyword:'单号关键词',po:'PO',beginDate:'开单起始日',startDate:'开单起始日',endDate:'开单截止日'};
   const baseLabels=computed(()=>Object.keys(draft.value.base??{}).map(k=>names[k]).join('、'));
   let revision: number | undefined;
   function capture() {
