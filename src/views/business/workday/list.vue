@@ -186,6 +186,7 @@
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
@@ -230,7 +231,7 @@
     { immediate: true }
   );
   function changeColumns(order: TableColumn[]) {
-    columns.value = order.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(order, (c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
   }
   const locked = computed(() => loading.value || !!form.value?.saving);
   const types = [...Object.values(WORKDAY_KIND_ENUM), { value: 'MISSING', desc: '未生成' }];

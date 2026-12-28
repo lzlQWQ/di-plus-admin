@@ -30,6 +30,7 @@
   import FilterPins from './filter-pins.vue';
   import FilterSettings from './filter-settings.vue';
   import FieldInput from './field-input.vue';
+  import { useExtensionFilter } from './extension-filter';
   const props = defineProps<{ module: Module; value?: string; base?: Record<string, string> }>();
   const emit = defineEmits<{ apply: [value?: string]; applyDefaults: [base: Record<string, string>, value?: string] }>();
   const { searchable, schema, filters } = provideDesign(props.module, true);
@@ -37,6 +38,11 @@
   const open = ref(false);
   const draft = ref<Values>({});
   const current = () => JSON.parse(props.value || '{}') as Values;
+  useExtensionFilter(props.module, searchable, current, (next) => {
+    open.value = false;
+    filters.value = next;
+    selectFilters();
+  });
   const count = computed(() => Object.keys(current()).length);
   watch(open, (visible) => {
     if (visible) draft.value = current();

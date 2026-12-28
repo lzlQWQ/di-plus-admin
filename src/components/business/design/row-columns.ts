@@ -1,5 +1,6 @@
 import { inject, provide, type InjectionKey } from 'vue';
-import { designKey, changedValues, fieldIssue, rowLabel, type Values, type Visible } from './page-design';
+import Decimal from 'decimal.js';
+import { designKey, changedValues, extensionLabel, fieldIssue, rowLabel, type Values, type Visible } from './page-design';
 
 export type DetailRow = { id?: string; factoryId?: string; rowExtensions?: Values };
 const identity = (group:string,r:DetailRow) => group === 'factories' ? r.factoryId : r.id;
@@ -10,7 +11,12 @@ export function provideRowSheet(current:()=>object, writable:(group:string)=>boo
 }
 
 export function groupFields(fields: Visible[], group: string) {
-  return fields.filter(f => f.field.anchor === 'rows.' + group);
+  return fields.filter(f => f.field.active && f.field.anchor === 'rows.' + group);
+}
+
+export function compareNumber(left: unknown, right: unknown) {
+  const numeric = (v: unknown): v is string => typeof v === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(v);
+  return numeric(left) && numeric(right) ? new Decimal(left).cmp(right) : undefined;
 }
 
 export function mayEditCell(row:DetailRow, field:Visible, group:string, original?:object) {
@@ -34,7 +40,9 @@ export function useRowColumns(own?: ReturnType<typeof import("./page-design").pr
   function columns(group:string) {
     return fields(group).map(item => ({
       key: item.field.code, dataIndex: item.field.code, title: item.field.name + (item.field.required ? ' *' : ''),
-      width: ['MULTI','USERS'].includes(item.field.kind) ? 228 : 168, dynamic: item, headerQuery: false,
+      width: ['MULTI','USERS'].includes(item.field.kind) ? 228 : 168, dynamic: item, headerQuery: 'resize' as const,
+      headerValue: item.field.searchable ? (row: DetailRow) => extensionLabel(item, row.rowExtensions) : undefined,
+      headerCompare: item.field.searchable && item.field.kind === 'NUMBER' ? compareNumber : undefined,
     }));
   }
   function copy(group:string, source:object, target:object) {

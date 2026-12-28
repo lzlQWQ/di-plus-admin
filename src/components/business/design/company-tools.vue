@@ -1,6 +1,6 @@
 <template>
   <div ref="root" class="company-tools">
-    <a-button v-if="fields.length && !draft" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
+    <a-button v-if="showWorkspace && !draft" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
     <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
       ><template #icon><EditOutlined /></template>{{ designName }}</a-button
     >
@@ -99,7 +99,7 @@
               <CompanyRequired
                 v-if="rights.required && (c.dynamic || required.includes(c.value) || candidateKeys.has(c.value))"
                 :appearance="appearance"
-                :rule-kind="candidates.find(option => option.value === c.value)?.ruleKind"
+                :rule-kind="candidateRule(c.value)"
                 :locked="required.includes(c.value)"
                 :field="c.value"
                 :label="c.label"
@@ -120,7 +120,7 @@
       </a-drawer>
     </template>
     <DesignTools v-if="!projection" ref="editor" embedded :disabled="saving" :anchors="anchors" />
-    <Workspace v-if="workspace" @close="workspace = false" @saved="saved" />
+    <Workspace v-if="workspace && showWorkspace" @close="workspace = false" @saved="saved" />
     <a-button v-for="key in children" :key="key" @click="child = key">{{ modules[key].title }}字段</a-button>
     <a-drawer v-if="child" :open="true" :width="'min(800px,100vw)'" :title="modules[child].title" @close="child = undefined">
       <CompanyTools :key="child" :module="child" :columns="[]" :rows="[]" embedded />
@@ -144,7 +144,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { getRequest } from '/@/lib/axios';
-  import { modules, type Module } from './modules';
+  import { canReadFieldHistory, modules, type Module } from './modules';
   import { provideDesign, openBusinessDetail, listButtonTrigger, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
@@ -158,7 +158,7 @@
   import { fieldNames } from '/@/api/business/product/item/item-model';
   import { fields as materialFields, materialLinks } from '/@/constants/business/material/item/item-const';
 
-  import { companyOrder, designColumns, moveColumn } from './company-order';
+  import { bindExtraColumns, companyOrder, designColumns, moveColumn, personalColumns } from './company-order';
   type Column = { key?: string; dataIndex?: string; title?: unknown; personalOrder?: boolean };
   type Row = { id?: string; itemId?: string; children?: Row[]; extensions?: Values };
   const props = defineProps<{ module: Module; columns: readonly object[]; rows: readonly object[]; targets?:readonly Row[]; unsaved?: boolean; compact?: boolean; embedded?: boolean; inlineValues?: boolean }>();
@@ -175,6 +175,9 @@
   const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const design = provideDesign(resource, true);
   const { fields, schema, rights } = design;
+  // 只有明细动态列的原单也可以逐条查看历史，不为来源投影打开审计入口。
+  const showWorkspace = computed(() => design.access.value.query &&
+    (fields.value.length > 0 || (design.rowFields.value.length > 0 && canReadFieldHistory(resource, user))));
   const child = ref<Module>();
   const children = computed(() =>
     props.embedded || props.compact || ['basicLocation', 'productSize'].includes(resource)
@@ -207,6 +210,7 @@
   const required = systemFields(resource);
   const candidates = ref<NonNullable<Designer['requiredCandidates']>>([]);
   let initialLayout = '';
+  const candidateRule = (key: string) => candidates.value.find((option) => option.value === key)?.ruleKind;
   const candidateKeys = computed(() => new Set(candidates.value.map((c) => c.value)));
   const fieldKeyword = ref('');
   const anchors =
@@ -294,6 +298,11 @@
       if ((original || props.inlineValues) && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
     }
   );
+  if (!original && !props.compact) {
+    bindExtraColumns(() => props.columns, () => design.columns.value
+      .filter(c => !schema.value?.appearance.hidden.includes(c.dataIndex))
+      .map(({ title, dataIndex, width }) => ({ title, dataIndex, width })));
+  }
   const available = computed(() => {
     const list: Column[] = [...(draft.value ? designColumns(props.columns) : props.columns)];
     const snapshots = extras.value;
@@ -310,11 +319,11 @@
     for (const field of headerFields.value) {
       if (list.some(c => keyOf(c) === field.code)) continue;
       const render = (row: Row) => design.display(field.code, original || props.inlineValues ? row : snapshots[rowId(row)] ?? {});
-      const column = { title: field.name, dataIndex: field.code, width: 156, headerQuery: false,
+      const column = { title: field.name, dataIndex: field.code, width: 156, headerQuery: 'resize' as const,
         companyDisplay: render, customRender: ({record}: {record: Row}) => render(record) };
       list.push(column);
     }
-    return list;
+    return draft.value || original ? list : personalColumns(props.columns, list, new Set(design.columns.value.map(c => c.dataIndex)));
   });
   function ordered() {
     return companyOrder(available.value, appearance.value.order, keyOf, !!draft.value);

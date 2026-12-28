@@ -3,6 +3,9 @@ import { isDelivery, isNotice } from './modules';
 
 // 采购与外协按往来类型分支，不能对所有异常费用单强制同一来源。
 export function companyRuleAvailable(resource: string, key: string) {
+  if (resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality') {
+    return !['sampleQuantity', 'samplingLevel', 'qualityLevel', 'rolls', 'flaws', 'tests'].includes(key);
+  }
   return resource !== 'financePayableexpense' || !['fabricPurchaseId', 'accessoryPurchaseId', 'processId', 'processInId'].includes(key);
 }
 
@@ -48,6 +51,14 @@ export function systemFields(resource: string) {
     case 'financePayout':
     case 'financePrepayment':
       return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'accountId', 'lines'];
+    case 'orderTask':
+      return ['number', 'productionId', 'title', 'assigneeId', 'dueDate'];
+    case 'finishedInspection':
+      return ['number', 'date', 'mpsId', 'mpsLineId', 'batchQty', 'inspectionQty', 'badQty', 'lines'];
+    case 'materialPricing':
+      return ['materialId', 'unitName', 'minQty', 'validFrom'];
+    case 'qualityPlan':
+      return ['name', 'kind', 'effectiveDate'];
     case 'mpsOrder':
       return ['number', 'date', 'productionId', 'dueDate', 'lines'];
     case 'noticeFabric':
@@ -128,6 +139,10 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',
     partyId: resource === 'productionOrder' ? '客户' : '供应商', orderDate: '开单日期', deliveryDate: '交货日期',
+    ...(resource === 'orderTask' ? { number: '任务单号', title: '任务名称', assigneeId: '责任人', dueDate: '截止日期' } : {}),
+    ...(resource === 'finishedInspection' ? { number: '检验单号', date: '送检日期', mpsId: '生产制单', mpsLineId: '制单明细', batchQty: '送检件数', inspectionQty: '实检件数', badQty: '不良件数', lines: '检验项目' } : {}),
+    ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),
+    ...(resource === 'qualityPlan' ? { kind: '方案类型', effectiveDate: '生效日期' } : {}),
     ...(resource === 'supplySchedule' ? { bizDate: '排产日期', productionId: '生产明细', lineId: '生产线', capacity: '日产能', quantity: '排产数量' } : {}),
   };
   return systemFields(resource).map((value) => ({

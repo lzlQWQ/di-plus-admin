@@ -81,6 +81,10 @@ export const modules = {
     source: 'productionOrder',
   },
   salesOrder: { title: '销售订单', path: '/business/sales/order/list', permission: 'sales:order', source: 'salesOrder' },
+  orderTask: { title: '订单任务与审批待办', path: '/business/tasks/list', permission: 'order:task', source: 'orderTask' },
+  finishedInspection: { title: '成品检验单', path: '/business/quality/finished/list', permission: 'quality:finished', source: 'finishedInspection' },
+  materialPricing: { title: '阶梯损耗与采购价', path: '/business/material/pricing/list', permission: 'material:pricing', source: 'materialPricing' },
+  qualityPlan: { title: '品质参数与抽检方案', path: '/business/quality/plan/list', permission: 'quality:plan', source: 'qualityPlan' },
   mpsOrder: { title: '生产制单', path: '/business/mps/order/list', permission: 'mps:order', source: 'mpsOrder' },
   noticeFabric: { title: '面料领料通知单', path: '/business/notice/fabric/list', permission: 'notice:fabric', source: 'noticeFabric' },
   noticeAccessory: { title: '辅料领料通知单', path: '/business/notice/accessory/list', permission: 'notice:accessory', source: 'noticeAccessory' },
@@ -268,6 +272,8 @@ export const isNotice = (resource: string) => resource === 'noticeFabric' || res
 export function canCreateRecord(resource: Module, user: UserAccess) {
   if (!user.permissionsReady || modules[resource].source !== resource) return false;
   const can = (action: string) => user.hasPermission(modules[resource].permission + ':' + action);
+  if (resource === 'finishedInspection') return can('add') || can('recheck');
+  if (resource === 'orderTask') return can('add') && can('assign');
   if (resource === 'workday') return can('generate');
   if (resource === 'productItemRoute') return can('save');
   return can('add') || can('create');
@@ -288,17 +294,25 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
   const source = modules[meta.source];
   const can = (op: string) => user.hasPermission(meta.permission + ':' + op);
   const query = user.permissionsReady && user.hasPermission(source.permission + ':query') &&
+    (resource !== 'orderTask' || user.canViewField(resource, 'productionId') && user.hasPermission('order:productionorder:query') &&
+      ['orderNo', 'status', 'adjustmentStatus'].every((field) => user.canViewField('productionOrder', field))) &&
+    (resource !== 'finishedInspection' || user.hasPermission('mps:order:query') &&
+      ['mpsId', 'mpsLineId'].every((field) => user.canViewField(resource, field)) &&
+      ['number', 'lines', 'productionLineId'].every((field) => user.canViewField('mpsOrder', field)) &&
+      user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', 'itemId') &&
+      user.hasPermission('product:item:query') && user.canViewField('productItem', 'code')) &&
     (resource !== 'workday' || user.canViewField(resource, 'day')) &&
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
     (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
   // 工作簿批改与原单共用制单来源及状态保护。各行是否已锁排由原单服务判定。
   const execution = ['supplySchedule', 'supplyProgress', 'supplyOutsource', 'supplyAccept', 'supplyIssue', 'supplyExtra', 'supplyRefund'].includes(resource);
-  const checkStatus = execution || inspection || isDelivery(resource) || isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
+  const checkStatus = ['orderTask', 'materialPricing', 'finishedInspection'].includes(resource) || execution || inspection || isDelivery(resource) || isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
     resource.startsWith('finance') || resource.startsWith('stock');
   const transfer = execution || inspection || isDelivery(resource) || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
   const financialSource = isStatement(resource) || resource === 'financeReceipt' || resource === 'financePayout' || resource === 'financePrepayment';
   const update = query && sourceWritable(resource, user) && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
+    (resource !== 'qualityPlan' || user.canViewField(resource, 'published')) &&
     (!checkStatus || user.canViewField(resource, 'status')) && (!transfer || can('transfer')) && (!financialSource || can('source'));
   return {
     query,
@@ -306,6 +320,11 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
     import: update && can('import'),
     export: query && can('export') && user.hasPermission(source.permission + ':export'),
   };
+}
+
+export function canReadFieldHistory(resource: Module, user: FieldAccess) {
+  return modules[resource].source === resource && workspaceRights(resource, user).query &&
+    user.hasPermission('support:dataChangeLog:query') && user.hasPermission('support:dataChangeLog:detail');
 }
 
 export function designRights(resource: Module, user: UserAccess) {

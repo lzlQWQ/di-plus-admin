@@ -12,6 +12,7 @@
     </div>
     <a-form layout="vertical"><FieldFilters @change="filter = $event" /></a-form>
     <p v-if="readonly">仅展示有权限的{{ modules[meta.source].title }}来源字段，不能在此修改。</p>
+    <p v-else-if="!design.fields.value.length">请选择一条业务记录查看明细动态字段的变更历史。</p>
     <p v-else-if="canUpdate">仅更新已有记录。空白保留，输入 #清空 删除原值，多选项用换行分隔。一次最多 1000 行，任意一行失败会撤销整批。</p>
     <RecordTable
       style="height: clamp(240px, 55vh, 680px)"
@@ -20,6 +21,8 @@
       :loading="loading"
       :data-source="rows"
       :columns="columns"
+      :query="headerQuery"
+      @query-change="load(1)"
       row-key="id"
       :scroll="{ x: 'max-content' }"
       :pagination="false"
@@ -42,8 +45,9 @@
       @change="load"
     />
     <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" @close="close">
+      <FieldHistory v-if="current && !readonly && design.access.value.query" :resource="design.resource" :record-id="current.id" />
       <a-form v-if="current" layout="vertical">
-        <a-form-item v-for="f in design.fields.value.filter((item) => design.shown(item.field.code))" :key="f.field.code" :label="f.field.name"
+        <a-form-item v-for="f in shownFields" :key="f.field.code" :label="f.field.name"
           :required="editable(current) && f.edit && f.field.required">
           <FieldInput
             v-model:value="design.values.value[f.field.code]"
@@ -64,6 +68,8 @@
 </template>
 <script setup lang="ts">
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { computed, ref, onMounted, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
@@ -72,8 +78,11 @@
   import { fieldIssue, useDesign, type Values } from './page-design';
   import { modules } from './modules';
   import FieldInput from './field-input.vue';
+  import FieldHistory from './field-history.vue';
   import FieldFilters from './field-filters.vue';
   const emit = defineEmits(['close', 'saved']);
+  // 工作簿与外层业务列表可同时打开，不能互相替换动态筛选入口。
+  provideHeaderFilters();
   const design = useDesign();
   const meta = modules[design.resource];
   const readonly = meta.source !== design.resource;
@@ -89,15 +98,24 @@
     loading = ref(false),
     saving = ref(false),
     file = ref<HTMLInputElement>();
-  const canExport = computed(() => design.access.value.export);
-  const canUpdate = computed(() => design.access.value.import && design.writable.value);
+  const shownFields = computed(() => design.fields.value.filter((item) => design.shown(item.field.code)));
+  const canExport = computed(() => !!design.fields.value.length && design.access.value.export);
+  const canUpdate = computed(() => !!design.fields.value.length && design.access.value.import && design.writable.value);
   const dirty = computed(() => Object.keys(design.patch.value).length > 0);
   const title = (r: Entry) => [r.code, r.label].filter(Boolean).join(' · ') || '记录 ' + r.id;
   const editable = (r: Entry) => design.access.value.update && r.editable && design.writable.value;
+  const headerQuery: HeaderQuery = {
+    get headerFilters() {
+      return keyword.value ? [{ field: 'record', value: keyword.value }] : [];
+    },
+    set headerFilters(next) {
+      keyword.value = next?.find(c => c.field === 'record')?.value ?? '';
+    },
+  };
   const columns = computed(() => [
-    { key: 'record', title: '业务记录', fixed: 'left', width: 210 },
+    { key: 'record', title: '业务记录', fixed: 'left', width: 210, headerQuery: 'filter' },
     ...design.columns.value.filter((c) => !design.schema.value?.appearance.hidden.includes(c.dataIndex)).map((c) => ({ ...c, key: c.dataIndex })),
-    { key: 'action', title: '操作', width: 84, fixed: 'right' },
+    { key: 'action', title: '操作', width: 84, fixed: 'right', headerQuery: 'resize' },
   ]);
   let seq = 0;
   const params = () => ({ keyword: keyword.value || undefined, extensionFilter: filter.value });

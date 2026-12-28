@@ -7,6 +7,10 @@ describe('公司设计操作', () => {
     expect(canCreateRecord('workday', user('basic:workday:generate'))).toBe(true);
     expect(canCreateRecord('workday', user('basic:workday:add', 'basic:workday:update'))).toBe(false);
     expect(canCreateRecord('productItemRoute', user(modules.productItemRoute.permission + ':save'))).toBe(true);
+    expect(canCreateRecord('orderTask', user('order:task:add'))).toBe(false);
+    expect(canCreateRecord('orderTask', user('order:task:add', 'order:task:assign'))).toBe(true);
+    expect(canCreateRecord('finishedInspection', user('quality:finished:recheck'))).toBe(true);
+    expect(canCreateRecord('finishedInspection', user('quality:finished:approve'))).toBe(false);
     expect(canCreateRecord('mpsOrder', user('mps:order:add'))).toBe(true);
     expect(canCreateRecord('noticeFabric', user('notice:accessory:add'))).toBe(false);
     expect(canCreateRecord('materialPlan', user('order:materialplan:add'))).toBe(false);

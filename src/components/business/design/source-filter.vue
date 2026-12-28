@@ -21,6 +21,8 @@
   import { FilterOutlined } from '@ant-design/icons-vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
+  import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
+  import { useExtensionFilter } from './extension-filter';
   import { modules, type Module } from '/@/components/business/design/modules';
   const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
@@ -28,6 +30,12 @@
   const open = ref(false);
   const pending = ref<string>();
   const current = () => JSON.parse(props.value || '{}');
+  // 表头查询直接走已应用的来源条件。浮层未确认的草稿只属于浮层自身。
+  useExtensionFilter(props.module, searchable, current, (next) => {
+    filters.value = next;
+    apply(Object.keys(next).length ? JSON.stringify(next) : undefined);
+  });
+  provideHeaderFilters();
   const count = computed(() => Object.keys(current()).length);
   watch(open, (visible) => {
     if (visible) filters.value = current();

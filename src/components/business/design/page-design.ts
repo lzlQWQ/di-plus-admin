@@ -8,9 +8,10 @@ import { useUserStore } from '/@/store/modules/system/user';
 import { message } from 'ant-design-vue';
 
 const detailTitles: Record<string,string> = {
-  revision:'版本用料',movements:'库存流水',history:'处理记录',contacts:'联系人',locations:'货位',rates:'汇率',addresses:'地址',
+  tests:'理化明细',rolls:'逐卷检验',flaws:'疵点明细',revision:'版本用料',movements:'库存流水',history:'处理记录',contacts:'联系人',locations:'货位',rates:'汇率',addresses:'地址',
   files:'文件',attachments:'附件',items:'明细',products:'产品',details:'明细',lines:'明细',
   routes:'款工艺路线',poRows:'PO 配码',productionBom:'订单 BOM',measurements:'尺寸',ratioPlans:'配比方案',milestones:'周期节点',
+  adjustmentCrafts:'工序计价',adjustmentTerms:'付款分期',
   installments:'分期付款',expenses:'其他费用',colors:'款色',sizes:'款码',factories:'指定加工厂',materials:'面辅料',
   brands:'品牌',parts:'套装组成',crafts:'工艺',operations:'工序',customers:'客户',specs:'规格',units:'辅助单位',
   seasons:'年份季节',elements:'成分',attributes:'扩展属性',risks:'风险评估',
@@ -18,9 +19,17 @@ const detailTitles: Record<string,string> = {
   techGrade:'尺寸推码',techFitting:'定制量体',techFill:'充绒',techBox:'箱规',
 };
 export function rowLabel(resource:string, group:string) {
+  if (resource==='sampleLoan' && group==='returns') return '归还记录';
+  if (resource==='productItem' && group==='skus') return '货品规格';
+  if (resource==='productItem' && group==='mappings') return '套装规格对照';
+  if (resource==='partnerFactory' && group==='lines') return '生产线';
+  if (resource==='partnerSupplier' && group==='payTypes') return '付款方式';
+  if (resource==='partnerSupplier' && group==='attachments') return '附件列表';
   if (resource==='customer' && group==='addresses') return '收货地址';
   if (resource==='salesOrder' && group==='lines') return '销售明细';
+  if (resource==='finishedInspection' && group==='lines') return '检验项目';
   if (resource==='mpsOrder' && group==='lines') return '制单明细';
+  if (resource==='mpsOrder' && group==='steps') return '制单工序';
   if (isNotice(resource) && group==='lines') return '通知明细';
   return group==='lines' ? (resource==='productionOrder'?'分码明细':resource.endsWith('Purchase')?'采购明细':resource.endsWith('Requisition')?'申购明细':'明细')
     : detailTitles[group] ?? group;
@@ -61,6 +70,12 @@ export function activePreset(input: FilterPreset | undefined | null, fields: Vis
   return { pins, values, base: input?.base ?? {} };
 }
 export const personField = (field: Field) => field.kind === 'USER' || field.kind === 'USERS';
+export function extensionLabel(entry: Visible, values?: Values) {
+  const selected = values?.[entry.field.code];
+  if (!selected?.length) return '';
+  if (!entry.field.dictionary && !personField(entry.field)) return selected.join('、');
+  return selected.map(v => entry.options.find(o => o.id === v)?.label ?? '已失效').join('、');
+}
 export type Appearance = {
   preset?: FilterPreset | null;
   aliases?:Record<string,string>;
@@ -108,14 +123,28 @@ const archiveActions: Record<string, string> = {
   批量移动分类: 'updateCategory', 同步款号: 'updateReferences', 批量导图: 'updatePictures',
 };
 
+const documentActions: Partial<Record<Module, Record<string, string>>> = {
+  orderTask: { 改派: 'assign', 接收: 'receive', 完成: 'complete', 撤销: 'cancel', 催办: 'remind' },
+  finishedInspection: { 复检: 'recheck', 审核: 'approve', 反审核: 'unapprove', 作废: 'void' },
+  materialPricing: { 审核: 'approve', 停用: 'disable' },
+  qualityPlan: { 发布: 'publish', 复制换版: 'copy' },
+};
+
 // 依据业务原始按钮名选择触发时机。来源页和不支持的操作不提供绑定。
 export function listButtonTrigger(resource: Module, key: string) {
   if (modules[resource].source !== resource) return;
   // 日历按月补缺、制单按来源下达，没有普通新建或复制入口。
   if (resource === 'workday' && !['详情', '保存', '列表·独立发送'].includes(key)) return;
   if (resource === 'mpsOrder' && ['新建', '复制新增'].includes(key)) return;
+  const actions = documentActions[resource];
+  if (actions && !['新建', '详情', '列表·独立发送'].includes(key)) return Object.hasOwn(actions, key) ? actions[key] : undefined;
   if (Object.hasOwn(listActions, key)) return listActions[key];
   if (Object.hasOwn(paths, resource)) return Object.hasOwn(archiveActions, key) ? archiveActions[key] : undefined;
+  if (resource === 'cooperationProcess' || resource === 'cooperationMaterial') {
+    if (key === '提交调整') return 'adjust';
+    if (key === '审核通过') return 'approveAdjustment';
+    if (key === '驳回') return 'rejectAdjustment';
+  }
   const document = resource.startsWith('cooperation') || resource.startsWith('stock') || resource.startsWith('finance');
   const reversibleApproval = document || resource === 'salesOrder' || resource === 'mpsOrder' || isNotice(resource);
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
@@ -226,6 +255,9 @@ export function provideDesign(resource: Resource, workspace = false) {
   // 从会话合并后的操作点计算。分类与主档可共用查询权限，设计权按资源隔离。
   const rights = computed(() => designRights(resource, user));
   const access = computed(() => workspaceRights(resource, user));
+  // 跨部门责任人可在本人任务中读取授权扩展值，工作簿仍需来源权限。
+  const mayLoadSchema = computed(() => access.value.query ||
+    (resource === 'orderTask' && user.permissionsReady && user.hasPermission(modules.orderTask.permission + ':query')));
   const designing = ref(false);
   const anchor = ref('');
   const creating = ref(false);
@@ -257,17 +289,18 @@ export function provideDesign(resource: Resource, workspace = false) {
   const writable = computed(() => fields.value.some((f) => (creating.value ? f.create : f.edit)));
   const columns = computed(() =>
     fields.value
-      .filter((f) => f.field.inList)
+      .filter((f) => f.field.active && f.field.inList)
       .map(({ field }) => ({
         title: field.name,
         dataIndex: field.code,
         width: 156,
-        headerQuery: false,
+        headerQuery: 'resize' as const,
+        headerFilterGroup: field.searchable ? resource : undefined,
       }))
   );
   let version = 0;
   async function refresh() {
-    if (workspace && !access.value.query) return;
+    if (workspace && !mayLoadSchema.value) return;
     const seq = ++version;
     const session = captureSession();
     const result = (await getRequest(base + '/extensions')) as unknown as { data: Schema };
@@ -291,7 +324,7 @@ export function provideDesign(resource: Resource, workspace = false) {
       designing.value = false;
       if (
         user.permissionsReady &&
-        (workspace ? access.value.query : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)))
+        (workspace ? mayLoadSchema.value : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)))
       )
         void refresh().catch(() => {
           if (user.permissionsReady && !schema.value) message.warning('扩展字段加载失败，请刷新页面重试');
@@ -358,9 +391,7 @@ export function provideDesign(resource: Resource, workspace = false) {
   function display(key: string, row: { extensions?: Values }) {
     const entry = fields.value.find((f) => f.field.code === key);
     if (!entry) return '';
-    return (
-      row.extensions?.[key]?.map((v) => (entry.field.dictionary || personField(entry.field) ? entry.options.find((o) => o.id === v)?.label ?? '已失效' : v)).join('、') || '—'
-    );
+    return extensionLabel(entry, row.extensions) || '—';
   }
   async function notify(id: string) {
     if (!id || busy.value || !schema.value?.buttons.length) return;

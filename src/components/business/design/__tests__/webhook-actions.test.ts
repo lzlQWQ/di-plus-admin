@@ -124,6 +124,10 @@ describe('业务页面 Webhook', () => {
   });
   it('制单、领料通知及日历共享布局但按资源独立发布，系统必填保持锁定', () => {
     const cases = [
+      ['orderTask', 'tasks', 'order:task', ['number', 'productionId', 'title', 'assigneeId', 'dueDate']],
+      ['finishedInspection', 'quality/finished', 'quality:finished', ['number', 'date', 'mpsId', 'mpsLineId', 'batchQty', 'inspectionQty', 'badQty', 'lines']],
+      ['materialPricing', 'material/pricing', 'material:pricing', ['materialId', 'unitName', 'minQty', 'validFrom']],
+      ['qualityPlan', 'quality/plan', 'quality:plan', ['name', 'kind', 'effectiveDate']],
       ['mpsOrder', 'mps/order', 'mps:order', ['number', 'date', 'productionId', 'dueDate', 'lines']],
       ['noticeFabric', 'notice/fabric', 'notice:fabric', ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines']],
       ['noticeAccessory', 'notice/accessory', 'notice:accessory', ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines']],
@@ -140,6 +144,26 @@ describe('业务页面 Webhook', () => {
     expect(systemFieldOptions('financePrepayment', [])).toContainEqual({ value: 'accountId', label: '付款账户' });
     expect(rowLabel('mpsOrder', 'lines')).toBe('制单明细');
     expect(rowLabel('noticeAccessory', 'lines')).toBe('通知明细');
+  });
+  it('独立操作按任务、成品检验、定价和品质方案区分，不能借用其他资源动作', () => {
+    for (const [key, trigger] of [['提交调整', 'adjust'], ['审核通过', 'approveAdjustment'], ['驳回', 'rejectAdjustment']]) {
+      expect(listButtonTrigger('cooperationProcess', key)).toBe(trigger);
+      expect(listButtonTrigger('cooperationMaterial', key)).toBe(trigger);
+      expect(detailButtonTrigger(key, key)).toBe(trigger);
+      expect(listButtonTrigger('cooperationBuy', key)).toBeUndefined();
+    }
+    expect(rowLabel('finishedInspection', 'lines')).toBe('检验项目');
+    expect(rowLabel('supplyFabricQuality', 'tests')).toBe('理化明细');
+    expect(rowLabel('supplyAccessoryQuality', 'tests')).toBe('理化明细');
+    for (const [resource, key, trigger] of [
+      ['orderTask', '改派', 'assign'], ['orderTask', '接收', 'receive'], ['orderTask', '完成', 'complete'],
+      ['orderTask', '撤销', 'cancel'], ['orderTask', '催办', 'remind'], ['qualityPlan', '复制换版', 'copy'],
+      ['finishedInspection', '复检', 'recheck'], ['finishedInspection', '审核', 'approve'], ['finishedInspection', '反审核', 'unapprove'],
+      ['finishedInspection', '作废', 'void'], ['materialPricing', '停用', 'disable'], ['qualityPlan', '发布', 'publish'],
+    ] as const) {
+      expect(listButtonTrigger(resource, key)).toBe(trigger);
+      expect(listButtonTrigger(resource === 'orderTask' ? 'qualityPlan' : 'orderTask', key)).toBeUndefined();
+    }
   });
   it('制单和通知不能过账或冲销，配库、取消配库及转领料仅在通知绑定', () => {
     for (const resource of ['mpsOrder', 'noticeFabric', 'noticeAccessory'] as const) {
@@ -254,6 +278,19 @@ describe('业务页面 Webhook', () => {
       expect(workspaceRights(key, except(prefix + ':transfer')).import).toBe(true);
       expect(workspaceRights(key, except(prefix + ':import')).import).toBe(false);
       expect(workspaceRights(key, except(key + '.status')).update).toBe(false);
+    }
+    for (const key of ['orderTask', 'finishedInspection', 'materialPricing', 'qualityPlan'] as const) {
+      const state = key === 'qualityPlan' ? 'published' : 'status';
+      expect(workspaceRights(key, except()).import).toBe(true);
+      expect(workspaceRights(key, except(key + '.' + state))).toEqual({ query: true, export: true, update: false, import: false });
+      expect(workspaceRights(key, except(modules[key].permission + ':import')).import).toBe(false);
+      expect(workspaceRights(key, except(modules[key].permission + ':export')).export).toBe(false);
+    }
+    for (const part of ['orderTask.productionId', 'order:productionorder:query', 'productionOrder.adjustmentStatus']) {
+      expect(workspaceRights('orderTask', except(part)).export).toBe(false);
+    }
+    for (const part of ['finishedInspection.mpsLineId', 'mps:order:query', 'mpsOrder.number', 'productItem.code']) {
+      expect(workspaceRights('finishedInspection', except(part)).query).toBe(false);
     }
     expect(workspaceRights('workday', except('workday.day'))).toEqual({ query: false, export: false, update: false, import: false });
     expect(workspaceRights('workday', except('basic:workday:generate')).import).toBe(true);

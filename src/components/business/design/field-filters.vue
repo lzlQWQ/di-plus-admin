@@ -10,8 +10,13 @@
   import { computed, watch } from 'vue';
   import { filterValues, useDesign } from './page-design';
   import FieldInput from './field-input.vue';
+  import { useExtensionFilter } from './extension-filter';
   const props = defineProps<{ inlinePins?: boolean }>();
-  const { filters, searchable, pinned } = useDesign();
+  const { filters, searchable, pinned, resource } = useDesign();
+  useExtensionFilter(resource, searchable, () => filters.value, (next, search) => {
+    filters.value = next;
+    search();
+  });
   const unPinned = computed(() => searchable.value.filter(f => !props.inlinePins || !pinned.value.includes(f)));
   const emit = defineEmits<{ change: [value?: string] }>();
   watch(

@@ -14,6 +14,14 @@ describe('公司主字段必填', () => {
       expect(companyRuleAvailable('financePayableexpense', field)).toBe(true);
     }
   });
+  it('来料检验的抽检与条件明细不得设为全公司的强制项', () => {
+    for (const resource of ['supplyFabricQuality', 'supplyAccessoryQuality']) {
+      expect(companyRuleAvailable(resource, 'qualityCustomerId')).toBe(true);
+      for (const key of ['samplingLevel', 'qualityLevel', 'sampleQuantity', 'rolls', 'flaws', 'tests']) {
+        expect(companyRuleAvailable(resource, key)).toBe(false);
+      }
+    }
+  });
   it('区分系统强制和可选主字段，不把分类或供应商跨模块锁死', () => {
     expect(systemRequired('productItem', 'name')).toBe(true);
     expect(systemRequired('productItem', 'categoryId')).toBe(false);

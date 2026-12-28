@@ -52,6 +52,9 @@ const common: Record<string, string> = {
   审核: 'approve', 反审核: 'unapprove', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable', 过账: 'post', 冲销: 'reverse',
   关闭余量: 'close', 恢复余量: 'reopen', 结算: 'settle', 撤销结算: 'unsettle',
   批量送货: 'deliveryBatch',
+  提交调整: 'adjust', 审核通过: 'approveAdjustment', 驳回: 'rejectAdjustment',
+  改派: 'assign', 接收: 'receive', 完成: 'complete', 撤销: 'cancel', 催办: 'remind',
+  复检: 'recheck', 发布: 'publish',
   配库: 'allocate', 取消配库: 'release', 转领料: 'transfer',
   拆分排期: 'split', 锁排: 'lock', 解锁: 'unlock', 顺延: 'shift',
 };

@@ -47,9 +47,25 @@
   const canUpload=computed(()=>meta && context?.writable(propsGroup.value) && user.hasPermission(meta.permission+':import') && fields.value.some(v=>v.edit));
   const excel = computed(() => context && fields.value.length && id.value && (canDownload.value || canUpload.value));
   const file=ref<HTMLInputElement>(), busy=ref(false);
-  const base=()=>meta!.path.replace('/business/','/admin/').replace(/\/list$/, '')+'/'+id.value+'/row-fields/';
+  const base=()=>{
+    // 供应链接口以枚举名区分单据，页面路由使用短横线。
+    const path = design?.resource === 'supplyFabricQuality' ? '/admin/supply/FabricQuality'
+      : design?.resource === 'supplyAccessoryQuality' ? '/admin/supply/AccessoryQuality'
+      : meta!.path.replace('/business/', '/admin/').replace(/\/list$/, '');
+    return path + '/' + id.value + '/row-fields/';
+  };
+  function sheetParams() {
+    const query: Record<string, string> = { section: props.group };
+    const current = context?.current();
+    if (design?.resource === 'productItem' && current) {
+      const owner = Reflect.get(current, 'ownerSetId');
+      if (owner) query.ownerSetId = owner;
+      if (props.group === 'mappings') query.skuId = Reflect.get(current, 'skuId');
+    }
+    return query;
+  }
   function download() {
-    return getDownload(base()+'export',{section:props.group});
+    return getDownload(base()+'export',sheetParams());
   }
   async function upload() {
     const saved=context?.current(),session=captureSession(),section=props.group, group=propsGroup.value;
@@ -60,7 +76,7 @@
     form.append('file',selected);
     busy.value=true;
     try {
-      const {data}=await postRequest(base()+'import?section='+encodeURIComponent(section),form);
+      const {data}=await postRequest(base()+'import?'+new URLSearchParams(sheetParams()),form);
       const valid=()=>isCurrentSession(session) && saved===context?.current() && section===props.group && canUpload.value;
       if(!valid()) return;
       const before=JSON.stringify(Reflect.get(saved,group));

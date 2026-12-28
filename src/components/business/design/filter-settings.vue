@@ -55,6 +55,9 @@
   const names: Record<string,string> = {
     status: '状态', requestType: '申购类型', sourceType: '来源类型', inspectionType: '检验方式',
     keyword: '单号关键词', shop: '店铺', po: 'PO', beginDate: '开单起始日', startDate: '开单起始日', endDate: '开单截止日',
+    ...(resource === 'orderTask' ? { number: '任务单号', dueStart: '截止日期起', dueEnd: '截止日期止' } : {}),
+    ...(resource === 'finishedInspection' ? { startDate: '送检起始日', endDate: '送检截止日' } : {}),
+    ...(resource === 'qualityPlan' ? { keyword: '方案名称', kind: '方案类型', published: '发布状态' } : {}),
     ...(resource === 'supplySchedule' ? { scheduleLocked: '锁排', startDate: '排产起始日', endDate: '排产截止日' } : {}),
   };
   const baseLabels=computed(()=>Object.keys(draft.value.base??{}).map(k=>names[k]).join('、'));

@@ -52,9 +52,9 @@
                   <small v-else-if="!canHide">保存入口与必填项保持显示</small>
                 </div>
                 <CompanyRequired
-                  v-if="rights.required && picked.field && (pickedDynamic || systemRequired(resource, picked.field) || draft.requiredCandidates?.some(c => c.value === picked?.field))"
+                  v-if="rights.required && picked.field && (pickedDynamic || systemRequired(resource, picked.field) || pickedCandidate)"
                   :dynamic="pickedDynamic"
-                  :rule-kind="draft.requiredCandidates?.find(option => option.value === picked?.field)?.ruleKind"
+                  :rule-kind="pickedCandidate?.ruleKind"
                   :locked="systemRequired(resource, picked.field)"
                   :appearance="draft.page.appearance" :field="picked.field" :label="picked.label"
                 />
@@ -109,7 +109,8 @@
                   <div class="design-bar">
                     <a-checkbox v-if="!section && arrange" :checked="selected.inList && (!selected.code || !draft.page.appearance.hidden.includes(selected.code))"
                       @change="setListed($event.target.checked)">列表显示</a-checkbox>
-                    <a-checkbox v-if="manage" v-model:checked="selected.searchable">允许筛选</a-checkbox>
+                    <span v-if="resource === 'sampleLoan' && selected.anchor === 'rows.returns'">仅在归还记录内查看，不参与借单筛选</span>
+                    <a-checkbox v-else-if="manage" v-model:checked="selected.searchable">允许筛选</a-checkbox>
                     <a-checkbox v-if="rights.required" v-model:checked="selected.required" :disabled="!!selected.code && draft.page.appearance.formHidden.includes(selected.code)"
                       @change="selected.serverValidate = true">必填</a-checkbox>
                     <a-checkbox v-if="rights.required" :checked="!!selected.required && selected.serverValidate !== false" :disabled="!selected.required"
@@ -143,7 +144,7 @@
                 <a-input v-model:value="requiredSearch" allow-clear placeholder="查找主字段" />
                 <div v-for="c in requiredOptions" :key="c.value" class="rule-row">
                   <span>{{ c.label }}</span>
-                  <CompanyRequired :appearance="draft.page.appearance" :label="c.label" :field="c.value" :rule-kind="draft.requiredCandidates?.find(option => option.value === c.value)?.ruleKind" :locked="systemRequired(resource, c.value)" />
+                  <CompanyRequired :appearance="draft.page.appearance" :label="c.label" :field="c.value" :rule-kind="requiredCandidate(c.value)?.ruleKind" :locked="systemRequired(resource, c.value)" />
                 </div>
                 <a-empty v-if="!requiredOptions.length" description="未找到匹配字段" />
               </a-tab-pane>
@@ -177,7 +178,7 @@
                   <template #renderItem="{ item }">
                     <a-list-item>
                       <div>
-                        {{ actions.find((a) => a.value === item.actionCode)?.label }} → {{ item.targetKey }}<br /><small
+                        {{ actionLabel(item.actionCode) }} → {{ item.targetKey }}<br /><small
                           >{{ item.created }} · {{ item.eventNo }}</small
                         >
                       </div>
@@ -269,7 +270,10 @@
         }
       : { updateReferences: '同步款号' }),
   }).map(([value, label]) => ({ value, label }));
+  const actionLabel = (code: string) => actions.find((action) => action.value === code)?.label;
   const picked = ref<DetailTarget>();
+  const requiredCandidate = (key?: string) => draft.value?.requiredCandidates?.find((option) => option.value === key);
+  const pickedCandidate = computed(() => requiredCandidate(picked.value?.field));
   const position=ref(props.embedded?'列表·独立发送':'详情·独立发送');
   const sections = ref<HookSection[]>([]);
   const positions = computed(() => [

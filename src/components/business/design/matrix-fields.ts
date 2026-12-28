@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue';
+import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
 import { getRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { changedValues, fieldIssue, provideDesign, type Visible, type Values } from './page-design';
@@ -9,6 +10,7 @@ type Column = { dataIndex?: string; title?: unknown };
 
 // 两种批量编辑页共享行值和权限，始终按行键缓存草稿，不按排序后的行号绑定。
 export function useMatrixFields<R extends Row>(module: 'materialControl' | 'productSizePart', writable: (row: R) => boolean) {
+  provideHeaderFilters();
   const design = provideDesign(module, true);
   const original = shallowRef(new Map<string, Source>());
   const drafts = ref<Record<string, Values>>({});
