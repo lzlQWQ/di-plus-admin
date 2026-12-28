@@ -115,6 +115,16 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 describe('库存列表交互', () => {
+  it('自制入库转单授权与列表查看独立，报工来源撤权后禁止新建', async () => {
+    expect(canCreateStock('selfin')).toBe(true);
+    mocks.denied.add('supplyProgress.rejected');
+    expect(canCreateStock('selfin')).toBe(false);
+    mocks.denied.clear();
+    mocks.denied.add('stock:selfin:transfer');
+    const { root } = await mount('selfin');
+    expect(content(root)).not.toMatch(/新建|复制新增/);
+    expect(content(root)).toContain('详情');
+  });
   it('默认条件、动态筛选、翻页与导出使用相同查询快照，重置保留每页条数', async () => {
     const { find, root } = await mount();
     find('filters').onChange('{"quantity":["0"]}');

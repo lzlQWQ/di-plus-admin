@@ -35,12 +35,12 @@ const kinds = Object.keys(configs) as Kind[];
 const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
 
 describe('库存单据 API 与 Excel', () => {
-  it('八类单据、四类报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
+  it('九类单据、四类报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
     const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
-    expect(ids).toHaveLength(16);
+    expect(ids).toHaveLength(17);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
-    expect(kinds).toHaveLength(8);
-    expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(8);
+    expect(kinds).toHaveLength(9);
+    expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(9);
     for (const kind of kinds) {
       const { title, resource, permission, headers, columns, derived, required } = configs[kind];
       expect(modules[resource]).toEqual({ title, path: '/business/stock/' + kind + '/list', source: resource, permission: 'stock:' + kind });
@@ -102,6 +102,24 @@ describe('库存单据 API 与 Excel', () => {
 });
 
 describe('库存单据业务授权', () => {
+  it('自制入库复核排产、报工、生产订单和款号，转单权与查看权独立', () => {
+    for (const key of ['supply:schedule:query', 'supplyProgress.quantity', 'productionOrderLine.itemId', 'productItem.code']) {
+      user.denied.add(key);
+      expect(canView('selfin', 'progressId')).toBe(false);
+      expect(canView('selfin', 'styleId')).toBe(false);
+      expect(canView('selfin', 'available')).toBe(false);
+      expect(canWrite('selfin', 'lines', true)).toBe(false);
+      user.denied.delete(key);
+    }
+    user.denied.add('productionOrderLine.color');
+    expect(canView('selfin', 'color')).toBe(false);
+    expect(canView('selfin', 'size')).toBe(true);
+    user.denied.add('stock:selfin:transfer');
+    expect(canView('selfin', 'progressId')).toBe(true);
+    expect(canWrite('selfin', 'progressId', true)).toBe(false);
+    expect(canWrite('selfin', 'quantity', false)).toBe(false);
+    expect(canWrite('otherin', 'quantity', true)).toBe(true);
+  });
   it.each(kinds)('%s 独立授权查看、新建、修改、明细及计算字段', (kind) => {
     const { resource, permission, headers, columns, derived } = configs[kind];
     for (const key of [...headers, ...columns, 'lines']) {

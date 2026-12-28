@@ -72,6 +72,14 @@ const definitions = {
     'date warehouseId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SAFETY,
   ],
+  selfin: [
+    '自制成品入库单',
+    'date warehouseId remark',
+    'progressId binId batch quantity lineRemark',
+    'styleId po color size unit available',
+    'date warehouseId progressId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_SELFIN,
+  ],
 } as const;
 export type Kind = keyof typeof definitions;
 const kinds = Object.keys(definitions) as Kind[];
@@ -90,6 +98,7 @@ function config(kind: Kind) {
     required: required.split(' '),
     posting: kind !== 'safety',
     pick: writableColumns.includes('lotId'),
+    sourceKey: writableColumns.find((key) => key === 'lotId' || key === 'progressId'),
   };
 }
 export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind)])) as Record<Kind, ReturnType<typeof config>>;
@@ -111,6 +120,7 @@ export const captions: Record<string, string> = {
   remark: '备注',
   lines: '明细',
   lotId: '库存批次',
+  progressId: '生产报工单号',
   binId: '货位',
   targetBinId: '调入货位',
   styleId: '款号',
@@ -171,11 +181,23 @@ function reference(permission: string, resource: string, ...keys: string[]) {
   return user.hasPermission(permission + ':query') && keys.every((key) => user.canViewField(resource, key));
 }
 
+// 报工入库只引用已有的生产行，不能用库存单本身的查看权补齐报工、排产和订单信息。
+function canReadProgress() {
+  const user = useUserStore();
+  return (
+    reference('supply:progress', 'supplyProgress', 'number', 'status', 'sourceId', 'quantity', 'rejected') &&
+    reference('supply:schedule', 'supplySchedule', 'productionId', 'status', 'number') &&
+    reference('order:productionorder', 'productionOrder', 'orderNo', 'lines', 'status') &&
+    ['itemId', 'quantity'].every((field) => user.canViewField('productionOrderLine', field)) &&
+    reference('product:item', 'productItem', 'code', 'name')
+  );
+}
+
 // 混合商品列表按可授权的来源决定是否显示列。单元格再按当前商品校验，具体记录范围由服务端核准。
 function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
   const user = useUserStore();
   const meta = configs[kind];
-  if (finished ? kind === 'roll' || row?.materialId : kind === 'sale' || row?.styleId) return false;
+  if (finished ? kind === 'roll' || row?.materialId : kind === 'sale' || kind === 'selfin' || row?.styleId) return false;
   if (!user.canViewField(meta.resource, finished ? 'styleId' : 'materialId')) return false;
   if (meta.pick) {
     const ledgerField = key === 'bookQuantity' || key === 'difference' ? 'balance' : finished && key === 'binId' ? 'binName' : key;
@@ -212,6 +234,11 @@ export function canView(kind: Kind, key: string, row?: Line): boolean {
   if (line && !user.canViewField(meta.resource, 'lines')) return false;
   if (!line && key !== 'lines' && key !== 'totalAmount' && !meta.headers.includes(key) && !readonlyHeaders.includes(key)) return false;
   if (meta.pick && meta.derived.includes(key) && !canView(kind, 'lotId', row)) return false;
+  if (kind === 'selfin') {
+    if (key === 'progressId') return user.canViewField(meta.resource, 'styleId') && canReadProgress();
+    if (meta.derived.includes(key) && !canView(kind, 'progressId', row)) return false;
+    if (['po', 'color', 'size'].includes(key) && !user.canViewField('productionOrderLine', key === 'size' ? 'sizeName' : key)) return false;
+  }
   if (dimensions.has(key) && !hasSource(kind, true, row, key) && !hasSource(kind, false, row, key)) return false;
   switch (key) {
     case 'totalQuantity':
@@ -245,6 +272,7 @@ export function canView(kind: Kind, key: string, row?: Line): boolean {
 }
 export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line) {
   const meta = configs[kind];
+  if (kind === 'selfin' && (!can(kind, 'transfer') || !canView(kind, 'progressId'))) return false;
   if (!(key === 'lines' || meta.headers.includes(key) || meta.columns.includes(key))) return false;
   if (!can(kind, creating ? 'add' : 'update') || !canView(kind, key, row)) return false;
   const resource = meta.resource + (creating ? 'Create' : '');

@@ -4,7 +4,7 @@ import { can, canView, canWrite, configs, type Kind } from '/@/api/business/stoc
 export function canCreateStock(kind: Kind) {
   const writable = (field: string) => canWrite(kind, field, true);
   if (!can(kind, 'add') || !canView(kind, 'status') || !['lines', ...configs[kind].required].every(writable)) return false;
-  return configs[kind].pick || writable('materialId') || writable('styleId');
+  return !!configs[kind].sourceKey || writable('materialId') || writable('styleId');
 }
 
 export function canPrintRoll() {

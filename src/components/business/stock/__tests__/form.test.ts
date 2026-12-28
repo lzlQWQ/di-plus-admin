@@ -14,9 +14,11 @@ const api = vi.hoisted(() => ({
   postRequest: vi.fn(),
   putRequest: vi.fn(),
   warning: vi.fn(),
+  recommend: vi.fn(),
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.recommend }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn(), info: vi.fn() }, Modal: { confirm: vi.fn() } }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -164,6 +166,7 @@ function mount(kind: Kind) {
 }
 beforeEach(() => {
   api.denied.clear();
+  api.recommend.mockReset();
   vi.clearAllMocks();
 });
 afterEach(() => {
@@ -191,7 +194,8 @@ async function create(kind: Kind) {
   return editor;
 }
 async function pick(root: ReturnType<typeof node>, items: object[]) {
-  await click(root, '选择库存批次');
+  const selfin = all(root).some((el) => el.type === 'panel' && el.props.title.includes('自制成品入库单'));
+  await click(root, selfin ? '选择生产报工' : '选择库存批次');
   await settle();
   all(root)
     .find((el) => el.type === 'picker')!
@@ -214,7 +218,14 @@ describe('库存单据', () => {
     for (const key of configs[kind].headers) if (values[key]) field(root, key).onChange(values[key]);
     const quantity = kind === 'count' || kind === 'safety' ? '0' : kind === 'adjust' ? '-2.0000000001' : '3.1';
     const patch: Record<string, string> = { quantity };
-    if (configs[kind].pick) {
+    if (kind === 'selfin') {
+      await pick(root, [{ value: item.value, label: 'JG-01', styleId: '100', styleName: '风衣', color: '蓝', unit: '件', take: quantity }]);
+      field(root, 'binId').onChange('007', { label: '成品货位', value: '007' });
+      patch.progressId = item.value;
+      patch.binId = '007';
+      expect(panel().draft.lines[0]).toMatchObject({ progressName: 'JG-01', styleName: '风衣', color: '蓝' });
+      expect(field(root, 'progressId').readonly).toBe(true);
+    } else if (configs[kind].pick) {
       await pick(root, [{ ...item, take: quantity }]);
       patch.lotId = item.value;
       if (kind === 'roll') {
@@ -301,6 +312,47 @@ describe('库存单据', () => {
     expect(choices('count', [item], [row], [], () => true)).toEqual([]);
     expect(choices('otherout', [item], [row], [], () => false)[0].available).toBeUndefined();
   });
+  it('报工候选已排除原草稿，只扣当前拆行，不混用库存批次主键', () => {
+    const row = { progressId: item.value, quantity: '3.01' };
+    const current = choices('selfin', [item], [row, { lotId: item.value, quantity: '10' }], [row], () => true)[0];
+    expect(current.available).toBe('0.99');
+    expect(choices('selfin', [item], [row, row], [], () => true)).toEqual([]);
+  });
+  it('同一报工可分货位拆行，不复制数量、货位和批号，也不提交已授权只读维度', async () => {
+    const { root, panel } = await create('selfin');
+    await pick(root, [{ value: item.value, label: 'JG-021', styleId: '30', styleName: '工作服', color: '红', unit: '件', take: '4' }]);
+    field(root, 'binId').onChange('11', { label: 'A01' });
+    field(root, 'batch').onChange('B-001');
+    await settle();
+    const table = all(root).find((el) => el.type === 'table')!.props;
+    (table.rowSelection ?? table['row-selection']).onChange([(table.rowKey ?? table['row-key'])(panel().draft.lines[0])]);
+    await settle();
+    await click(root, '同报工拆行');
+    await settle();
+    const second = panel().draft.lines[1];
+    expect(second).toMatchObject({ progressId: item.value, styleName: '工作服' });
+    for (const k of ['quantity', 'binId', 'binName', 'batch']) expect(second[k]).toBeUndefined();
+    second.binId = '12';
+    second.quantity = '1';
+    second.batch = 'B-002';
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { progressId: item.value, quantity: '4', binId: '11', batch: 'B-001' },
+      { progressId: item.value, quantity: '1', binId: '12', batch: 'B-002' },
+    ]);
+  });
+  it('复制自制入库单时重选报工，撤销转单权后禁止再建单', async () => {
+    const { editor, panel } = mount('selfin');
+    api.getRequest.mockResolvedValueOnce({ data: { id: '22', status: 'POSTED', warehouseId: '33', lines: [{ progressId: '45', quantity: '2' }] } });
+    await editor.open({ id: '22', copy: true });
+    await settle();
+    expect(panel().draft.lines).toEqual([]);
+    expect(api.recommend).not.toHaveBeenCalled();
+    api.denied.add('stock:selfin:transfer');
+    const second = mount('selfin');
+    await second.editor.open();
+    expect(second.editor.visible).toBe(false);
+  });
   it('数量符号、精度、金额和差异不走浮点', () => {
     expect(numberIssue('adjust', 'quantity', '0')).toBeTruthy();
     expect(numberIssue('adjust', 'quantity', '-1')).toBeUndefined();
@@ -319,11 +371,11 @@ describe('库存单据', () => {
   });
 });
 describe('批次选择与权限', () => {
-  async function picker(kind: Kind) {
+  async function picker(kind: Kind, documentId?: string) {
     const { default: Picker } = await vi.importActual<typeof import('../components/lot-picker.vue')>('../components/lot-picker.vue');
     renderVue(Picker, '../components/lot-picker.vue');
     const onAppend = vi.fn();
-    const app = renderer.createApp(Picker, { kind, warehouse: '35', previous: [], lines: [], onAppend });
+    const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, previous: [], lines: [], onAppend });
     app.provide(ssrContextKey, { modules: new Set() });
     for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert']) app.component(tag, container(tag));
     const root = node('root');
@@ -332,6 +384,21 @@ describe('批次选择与权限', () => {
     const search = all(root).find((el) => el.type === 'a-input-search')!.props.onSearch;
     return { root, onAppend, search };
   }
+  it('生产报工可按单号精确选择并带入授权余量', async () => {
+    api.getRequest
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({ data: [{ value: item.value, label: 'JG-01', available: '2', styleId: '10', styleName: '风衣' }] });
+    const { root, onAppend, search } = await picker('selfin', '999999999999999999');
+    search('JG-01');
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith(
+      '/admin/stock/selfin/options/progressId',
+      expect.objectContaining({ keyword: 'JG-01', warehouseId: '35', parent: '999999999999999999' })
+    );
+    await click(root, '按可入库量带入');
+    await click(root, '带入所选（1）');
+    expect(onAppend.mock.calls[0][0][0]).toMatchObject({ value: item.value, take: '2' });
+  });
   it('连续扫码排队处理，跨搜索保留选择，重复扫描不多带入', async () => {
     let unblock!: () => void;
     api.getRequest.mockReturnValueOnce(
@@ -461,6 +528,59 @@ describe('逐卷快速录入', () => {
   });
 });
 describe('仓库候选', () => {
+  it('新单按规则带入仓库，手动改选优先，推荐不产生未保存提示', async () => {
+    api.recommend.mockResolvedValueOnce({ id: '9007199254740993555', label: '成品仓' });
+    const { editor, root, panel } = mount('selfin');
+    await editor.open();
+    await settle();
+    expect(api.recommend).toHaveBeenCalledWith('stock', 'selfin', { field: 'warehouseId', goods: 'finished' });
+    expect(panel().draft).toMatchObject({ warehouseId: '9007199254740993555', warehouseName: '成品仓' });
+    expect(panel().dirty).toBe(false);
+    field(root, 'warehouseId').onChange('22', { label: '二仓' });
+    await settle();
+    expect(panel().draft.warehouseName).toBe('二仓');
+    expect(panel().dirty).toBe(true);
+  });
+  it('默认仓查询失败时仍可手动选仓，不采用未授权的第一项', async () => {
+    api.recommend.mockRejectedValueOnce(new Error('不可用'));
+    const { editor, root, panel } = mount('selfin');
+    await editor.open();
+    await settle();
+    expect(panel().draft.warehouseId).toBeUndefined();
+    field(root, 'warehouseId').onChange('22', { label: '手选仓' });
+    await settle();
+    expect(panel().draft.warehouseId).toBe('22');
+  });
+  it('按物料推荐返回较晚时，已选择的仓库不得被自动更换', async () => {
+    let release!: () => void;
+    api.recommend.mockResolvedValueOnce(undefined).mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = () => resolve({ id: '77', label: '物料仓' });
+      })
+    );
+    const { editor, root, panel } = mount('otherin');
+    await editor.open();
+    await settle();
+    await click(root, '添加明细');
+    field(root, 'materialId').onChange('5', { label: '扣子', materialType: 'accessory' });
+    await settle();
+    expect(api.recommend).toHaveBeenLastCalledWith('stock', 'otherin', { field: 'warehouseId', materialId: '5' });
+    field(root, 'warehouseId').onChange('88', { label: '手选仓库' });
+    release();
+    await settle();
+    expect(panel().draft.warehouseId).toBe('88');
+  });
+  it('调拨两个方向不能自动推荐同仓，匹配失败时仍可手选', async () => {
+    api.recommend.mockResolvedValue({ id: '78', label: 'A仓' });
+    const { editor, root, panel } = mount('transfer');
+    await editor.open();
+    await settle();
+    expect(panel().draft.warehouseId).toBe('78');
+    expect(panel().draft.targetWarehouseId).toBeUndefined();
+    field(root, 'targetWarehouseId').onChange('79', { label: 'B仓' });
+    await settle();
+    expect(panel().draft.targetWarehouseId).toBe('79');
+  });
   it.each([
     ['warehouseId', true, 'warehouseFilter'],
     ['warehouseId', false, 'warehouseId'],

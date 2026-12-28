@@ -44,6 +44,18 @@
                 :readonly="!write(key) || busy || headerLocked(key)"
                 v-on="{ change: setHeader.bind(null, key) }"
               />
+              <template v-if="recommendations[key] && write(key)">
+                <span v-if="recommendations[key].value === draft[key]" class="summary">已按规则带入，可手动更换</span>
+                <a-button
+                  v-else
+                  class="suggestion"
+                  type="link"
+                  size="small"
+                  :disabled="busy || headerLocked(key)"
+                  @click="setHeader(key, recommendations[key].value, recommendations[key])"
+                  >改用推荐仓 · {{ recommendations[key].label }}</a-button
+                >
+              </template>
               <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
             </a-form-item>
           </a-form>
@@ -92,16 +104,16 @@
           <div class="table-btn-block">
             <div class="table-operate-block">
               <a-button
-                v-if="mayAppend && config.pick"
+                v-if="mayAppend && config.sourceKey"
                 type="primary"
                 data-design-button="来源带入"
                 data-design-trigger="saved"
                 :disabled="busy || !warehouse"
                 @click="picking = true"
-                ><ImportOutlined />选择库存批次</a-button
+                ><ImportOutlined />{{ pickLabel }}</a-button
               >
               <a-button
-                v-if="mayAppend && !config.pick"
+                v-if="mayAppend && !config.sourceKey"
                 type="primary"
                 data-design-button="添加明细"
                 data-design-trigger="saved"
@@ -119,7 +131,7 @@
                 :disabled="busy || !checkedRows.length"
                 @click="duplicate"
               >
-                {{ kind === 'roll' ? '同批加卷' : '复制明细' }}</a-button
+                {{ kind === 'roll' ? '同批加卷' : kind === 'selfin' ? '同报工拆行' : '复制明细' }}</a-button
               >
               <a-button
                 v-if="write('lines')"
@@ -254,6 +266,7 @@
     :kind="kind"
     :warehouse="warehouse"
     :warehouse-name="text(draft.warehouseName)"
+    :document-id="kind === 'selfin' ? original?.id : undefined"
     :lines="lines"
     :previous="original?.lines ?? []"
     @append="append"
@@ -281,6 +294,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
   import {
     stockApi,
     captions,
@@ -317,6 +331,7 @@
   const emit = defineEmits<{ saved: [] }>();
   const kind = props.kind;
   const config = configs[kind];
+  const pickLabel = kind === 'selfin' ? '选择生产报工' : '选择库存批次';
   const api = stockApi(kind);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
@@ -328,6 +343,9 @@
   if (kind === 'transfer') {
     names.warehouseId = '调出仓库';
     names.binId = '调出货位';
+  } else if (kind === 'selfin') {
+    names.warehouseId = '入库仓库';
+    names.binId = '入库货位';
   }
   const visible = ref(false),
     busy = ref(false),
@@ -386,7 +404,8 @@
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
 
-  const editable = computed(() => can('query') && (original.value ? status.value === 'DRAFT' && can('update') : can('add')));
+  const canTransfer = () => kind !== 'selfin' || (can('transfer') && view('progressId'));
+  const editable = computed(() => can('query') && canTransfer() && (original.value ? status.value === 'DRAFT' && can('update') : can('add')));
   const write = (key: string) => editable.value && canWrite(kind, key, !original.value);
   const required = (key: string) => config.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) =>
@@ -421,6 +440,7 @@
     roll: '逐卷登记',
     safety: '库存上下限',
     otherin: '入库明细',
+    selfin: '报工入库明细',
     otherout: '出库明细',
   }[kind];
   const tabs = computed(() => {
@@ -466,14 +486,14 @@
     };
   });
   const mayAppend = computed(
-    () => write('lines') && config.columns.filter(required).every(write) && (config.pick || write('styleId') || write('materialId'))
+    () => write('lines') && config.columns.filter(required).every(write) && (!!config.sourceKey || write('styleId') || write('materialId'))
   );
   const rowWrite = (row: Line, key: string) => editable.value && canWrite(kind, key, !original.value, row);
-  const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== 'lotId';
+  const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== config.sourceKey;
   const hint = computed(() => {
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
-    if (config.pick && !warehouse.value) return '请先选择' + names.warehouseId + '，再按批次带入。';
+    if (config.sourceKey && !warehouse.value) return '请先选择' + names.warehouseId + '，再' + pickLabel + '。';
     return {
       count: '实盘数可为零。带入账面数只填所选行中的空值，未勾选时填全部空值。盘点期间发生收发时请重新选批复盘。',
       adjust: '正数调增，负数调减。请在单头填写调整原因。',
@@ -482,10 +502,13 @@
       safety: '每行选择面辅料或款号。下限可为零，上限可留空。同仓同商品仅允许一条生效。',
       sale: '按成品批次出库，保存草稿即预占，过账后扣减实存。',
       otherin: '每行选择面辅料或款号。新批号留空时自动生成，物料按采购单位、成品按件入库。',
+      selfin: '勾选已审核报工，按合格余量入库。不同货位可拆行填写，草稿占用余量，过账增加成品库存。',
       otherout: '按批次出库，保存草稿即预占，过账后扣减实存。',
     }[kind];
   });
-  const emptyMessage = computed(() => (mayAppend.value ? (config.pick ? '点击「选择库存批次」带入明细' : '点击「添加明细」开始录入') : '暂无明细'));
+  const emptyMessage = computed(() =>
+    mayAppend.value ? (config.sourceKey ? '点击「' + pickLabel + '」带入明细' : '点击「添加明细」开始录入') : '暂无明细'
+  );
   // 批次已确定商品。把同一行的名称、PO 和规格合在一起，让数量和差异保持在首屏。
   const dimensions = ['materialId', 'styleId', 'po', 'color', 'size', 'spec'];
   function productName(row: Line) {
@@ -501,6 +524,7 @@
   }
   const fields = [
     'lotId',
+    'progressId',
     'product',
     'materialId',
     'styleId',
@@ -526,6 +550,7 @@
     if (key === 'unit') return 74;
     if (key === 'product') return 200;
     if (key === 'lotId') return 142;
+    if (key === 'progressId') return 180;
     if (key === 'barcode') return editable.value ? 162 : 144;
     if (key.endsWith('Id') || key === 'batch' || key === 'lineRemark') return 198;
     return editable.value ? 130 : 114;
@@ -534,13 +559,13 @@
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
     ...fields
       .filter((key) => {
-        if (key === 'product') return config.pick && dimensions.some(view);
-        if (config.pick && dimensions.includes(key)) return false;
+        if (key === 'product') return !!config.sourceKey && dimensions.some(view);
+        if (config.sourceKey && dimensions.includes(key)) return false;
         return view(key) && (editable.value || lines.value.some((r) => r[key] != null));
       })
       .map((key) => ({
         dataIndex: key,
-        title: key === 'product' ? '商品与规格' : names[key] + (editable.value && required(key) ? ' *' : ''),
+        title: key === 'product' ? (kind === 'selfin' ? '款号与配码' : '商品与规格') : names[key] + (editable.value && required(key) ? ' *' : ''),
         headerQuery: 'resize',
         width: columnWidth(key),
       })),
@@ -584,6 +609,62 @@
     if (key.endsWith('Id')) row[labelKey(key)] = option?.label;
   }
 
+  const recommendations = ref<Record<string, Option>>({});
+  const manualWarehouses = new Set<string>();
+  const recommendationVersions = new Map<string, number>();
+  type WarehouseKey = 'warehouseId' | 'targetWarehouseId';
+  // 只给新单空字段带入。已有仓库、批次或库位时必须主动选择，沿用换仓确认流程。
+  async function suggestWarehouse(key: WarehouseKey, materialId?: string, finished = false) {
+    if (original.value || !write(key) || manualWarehouses.has(key)) return;
+    const token = epoch,
+      version = (recommendationVersions.get(key) ?? 0) + 1;
+    recommendationVersions.set(key, version);
+    delete recommendations.value[key];
+    try {
+      const result = await recommendWarehouse('stock', kind, {
+        field: key,
+        ...(materialId ? { materialId } : finished ? { goods: 'finished' } : {}),
+      });
+      if (
+        !result ||
+        token !== epoch ||
+        recommendationVersions.get(key) !== version ||
+        !isCurrentSession(session) ||
+        !write(key) ||
+        (visible.value && busy.value) ||
+        original.value ||
+        manualWarehouses.has(key) ||
+        headerLocked(key)
+      )
+        return;
+      const opposite = key === 'targetWarehouseId' ? 'warehouseId' : 'targetWarehouseId';
+      if (kind === 'transfer' && draft.value[opposite] === result.id) return;
+      const option = { value: result.id, label: result.label };
+      recommendations.value[key] = option;
+      if (!draft.value[key]) setValue(draft.value, key, option.value, option);
+    } catch {
+      // 可选推荐加载失败时保留原有候选，仍可手工选仓。
+    }
+  }
+  // 同单多种物料不以第一行覆盖其余行。仅单一物料或全为成品时追加精确推荐。
+  watch(
+    () => {
+      if (!visible.value || original.value || !['otherin', 'safety', 'transfer'].includes(kind)) return;
+      const products = new Set(
+        lines.value.map((row) =>
+          row.styleId && canView(kind, 'styleId', row) ? 'finished' : canView(kind, 'materialId', row) ? text(row.materialId) : undefined
+        )
+      );
+      products.delete(undefined);
+      return products.size === 1 ? [...products][0] : undefined;
+    },
+    (product, previous) => {
+      if (!visible.value || busy.value || (!product && !previous)) return;
+      const key = kind === 'transfer' ? 'targetWarehouseId' : 'warehouseId';
+      void suggestWarehouse(key, product === 'finished' ? undefined : product, product === 'finished');
+    }
+  );
+
   function unused(row: Line, key: string) {
     if (!row.styleId && !row.materialId && ['po', 'size', 'color', 'spec'].includes(key)) return true;
     if (row.materialId && ['styleId', 'size', 'po'].includes(key)) return true;
@@ -606,7 +687,8 @@
     setValue(row, key, value, option);
     if (['styleId', 'materialId'].includes(key)) row.unit = canView(kind, 'unit', row) ? option?.unit : undefined;
   }
-  const binFor = (key: string) => (key === 'targetWarehouseId' ? 'targetBinId' : key === 'warehouseId' && kind === 'otherin' ? 'binId' : undefined);
+  const binFor = (key: string) =>
+    key === 'targetWarehouseId' ? 'targetBinId' : key === 'warehouseId' && config.columns.includes('binId') ? 'binId' : undefined;
   function headerLocked(key: string) {
     if (!lines.value.length) return false;
     if (config.pick && key === 'warehouseId') return !write('lines') || !write('lotId') || !removable(lines.value);
@@ -645,6 +727,10 @@
     const bin = binFor(key);
     const apply = () => {
       if (!write(key) || headerLocked(key)) return;
+      if (key === 'warehouseId' || key === 'targetWarehouseId') {
+        manualWarehouses.add(key);
+        delete recommendations.value[key];
+      }
       if (discard) {
         draft.value.lines = [];
         checked.value = [];
@@ -698,12 +784,19 @@
     );
   }
   function add() {
-    if (mayAppend.value && !config.pick && !busy.value) insert([{}], '添加明细');
+    if (mayAppend.value && !config.sourceKey && !busy.value) insert([{}], '添加明细');
   }
   function duplicate() {
     if (!mayAppend.value || busy.value || !checkedRows.value.length) return;
     const copies = checkedRows.value.map(copyLine);
-    if (config.pick) for (const row of copies) delete row.quantity;
+    if (config.sourceKey)
+      for (const row of copies) {
+        delete row.quantity;
+        if (kind === 'selfin') {
+          delete row.binId;
+          delete row.binName;
+        }
+      }
     insert(copies, '复制明细');
   }
 
@@ -789,6 +882,9 @@
     checked.value = [];
     recordIds.value = [];
     collapsed.value = false;
+    recommendations.value = {};
+    manualWarehouses.clear();
+    recommendationVersions.clear();
   }
   async function requestClose() {
     if (busy.value || picking.value || confirm) return false;
@@ -802,9 +898,9 @@
     if (busy.value || visible.value || !can('query')) return;
     const creating = !input.id || input.copy;
     if (creating) {
-      if (!can('add')) return;
+      if (!can('add') || !canTransfer()) return;
       const denied = ['lines', ...config.required].filter((key) => !canWrite(kind, key, true));
-      if (!config.pick && !canWrite(kind, 'materialId', true) && !canWrite(kind, 'styleId', true)) denied.push('materialId', 'styleId');
+      if (!config.sourceKey && !canWrite(kind, 'materialId', true) && !canWrite(kind, 'styleId', true)) denied.push('materialId', 'styleId');
       if (!view('status')) denied.push('status');
       if (denied.length) {
         message.warning('新建缺少字段权限：' + denied.map((key) => names[key]).join('、'));
@@ -835,6 +931,7 @@
 
           if (write('lines')) {
             if (kind === 'count') message.info('复制盘点只带入单头，请重新选批以获取最新账面数');
+            else if (kind === 'selfin') message.info('已复制单头，请重新选择报工以核对可入库量');
             else
               draft.value.lines = (record.lines ?? [])
                 .filter((row) => (config.pick ? !!row.lotId : !!((row.materialId && write('materialId')) || (row.styleId && write('styleId')))))
@@ -843,6 +940,13 @@
         }
         if (write('date')) draft.value.date = dayjs().format('YYYY-MM-DD');
         draft.value.lines ??= [];
+        if (!record) {
+          await Promise.all([
+            suggestWarehouse('warehouseId', undefined, kind === 'sale' || kind === 'selfin'),
+            kind === 'transfer' ? suggestWarehouse('targetWarehouseId') : undefined,
+          ]);
+          if (token !== epoch || !isCurrentSession(session) || !can('query') || !canTransfer()) return;
+        }
       }
       tab.value = tabs.value[0]?.key ?? '';
       page.value = 1;
@@ -937,7 +1041,7 @@
             return;
           }
         }
-        if (!config.pick && (!prior || prior.styleId || prior.materialId) && !!row.styleId === !!row.materialId) {
+        if (!config.sourceKey && (!prior || prior.styleId || prior.materialId) && !!row.styleId === !!row.materialId) {
           lineIssue(row, '请选择面辅料或款号');
           return;
         }
@@ -1112,6 +1216,14 @@
     font-size: 13px;
     color: var(--di-secondary);
     overflow-wrap: anywhere;
+  }
+  .suggestion {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+    padding-inline: 0;
   }
   .scanner {
     margin-bottom: 10px;

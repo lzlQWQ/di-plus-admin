@@ -38,6 +38,7 @@ export function quantityTitle(kind: Kind) {
     roll: '本卷数量',
     transfer: '调拨量',
     otherin: '入库量',
+    selfin: '本次入库量',
     otherout: '出库量',
     sale: '销售数量',
   }[kind];
@@ -56,20 +57,20 @@ export function reversedBounds(row: Line) {
   return !!(min && max && max.lt(min));
 }
 export type LotChoice = Option & { take?: string };
-// 选择器可用量已扣原草稿。冲回原行再减当前草稿，避免同一批次拆卷、改量时重复占用。
+// 库存批次可用量已扣原草稿，先冲回原行。报工候选已由服务端排除了本单占用，只扣当前拆行。
 export function choices(kind: Kind, options: Option[], rows: Line[], before: Line[], visible: (key: string, row?: Line) => boolean): LotChoice[] {
   const pending = new Map<string, Decimal>();
   const count = kind === 'count',
     signed = kind === 'adjust';
   function reserve(lines: Line[], sign: number) {
     for (const row of lines) {
-      const lot = text(row.lotId),
+      const lot = text(kind === 'selfin' ? row.progressId : row.lotId),
         q = number(row.quantity);
       if (lot && q) pending.set(lot, (pending.get(lot) ?? new Exact(0)).plus(q.times(sign)));
     }
   }
   if (!count && !signed && visible('available')) {
-    reserve(before, -1);
+    if (kind !== 'selfin') reserve(before, -1);
     reserve(rows, 1);
   }
   return options.flatMap((option) => {
@@ -86,12 +87,16 @@ export function exceeds(row: LotChoice) {
   return !!(q && limit && q.gt(limit));
 }
 export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) => boolean) {
-  const row: Line = { lotId: source.value, lotName: source.lotName || source.label, quantity: source.take };
+  const row: Line =
+    kind === 'selfin'
+      ? { progressId: source.value, progressName: source.label, quantity: source.take }
+      : { lotId: source.value, lotName: source.lotName || source.label, quantity: source.take };
   if (kind === 'count') {
     row.eventMark = source.eventMark;
     if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;
   }
   for (const key of ['styleId', 'materialId', 'binId', 'po', 'color', 'size', 'spec', 'unit']) {
+    if (kind === 'selfin' && ['materialId', 'binId', 'spec'].includes(key)) continue;
     if (!visible(key) || source[key] == null) continue;
     row[key] = source[key];
     if (key.endsWith('Id')) {
