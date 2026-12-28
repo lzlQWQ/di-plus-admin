@@ -1,0 +1,169 @@
+import { describe, it, expect, vi } from 'vitest';
+import { effectScope, reactive } from 'vue';
+import type { Line, Order } from '/@/api/business/order/order-api';
+import { pricingAccess, pricingPatch, ruleMatch, lossMatch, purchaseMatch, canChangePrice, colorNumber } from '../rules';
+import { usePriceDefaults } from '../defaults';
+
+const permission = (denied: string[] = []) =>
+  pricingAccess({
+    permissionsReady: true,
+    hasPermission: (key) => !denied.includes(key),
+    canViewField: (resource, key) => !denied.includes(resource + '.' + key),
+    canEditField: (resource, key) => !denied.includes(resource + '.' + key + '.edit'),
+  });
+const id = '900719925474099312';
+describe('阶梯损耗与采购价权限', () => {
+  it('保留长主键和 8 位小数，只上送授权且变化的字段', () => {
+    const patch = pricingPatch(
+      { materialId: id, unitName: ' 米 ', lossRate: '0.00000001', price: '100', minQty: '0', validTo: '' },
+      { price: '99', minQty: '0.00000000', validTo: '2027-01-01' },
+      (key) => key !== 'price'
+    );
+    expect(patch).toEqual({ materialId: id, unitName: '米', lossRate: '0.00000001', validTo: null });
+  });
+  it('新增权限与草稿调价分离，已审禁改', () => {
+    const draft = { id, status: 'DRAFT' as const };
+    const api = permission(['material:pricing:adjust']);
+    expect(api.write('price', {})).toBe(true);
+    expect(api.write('price', draft)).toBe(false);
+    expect(api.write('lossRate', draft)).toBe(true);
+    expect(permission(['materialPricingCreate.price.edit']).write('price', {})).toBe(false);
+    expect(permission().write('price', { id, status: 'APPROVED' })).toBe(false);
+    expect(canChangePrice({ id }, false)).toBe(false);
+    expect(canChangePrice({ id, price: '0' }, false)).toBe(false);
+    expect(canChangePrice({ id }, true)).toBe(true);
+    expect(canChangePrice({}, false)).toBe(true);
+  });
+  it('不以编码、标签、试算或采购历史泄露不可见字段', () => {
+    expect(permission(['materialPricing.materialId']).view('materialCode')).toBe(false);
+    expect(permission(['partnerSupplier.name']).view('supplierName')).toBe(false);
+    expect(permission(['materialPricing.currencyId']).match(true, true)).toBe(false);
+    expect(permission(['materialPricing.status']).match(false, true)).toBe(false);
+    expect(permission(['materialPricing.orderNo']).history(true)).toBe(false);
+    expect(permission(['fabricPurchaseLine.price']).history(false)).toBe(false);
+    expect(permission(['material:item:query']).history(false)).toBe(false);
+    expect(permission(['material:item:query']).history(true)).toBe(true);
+  });
+});
+describe('阶梯适用条件', () => {
+  it('最小量边界原样试算，通用档零起点默认试算 1', () => {
+    expect(ruleMatch({ id, version: 0, minQty: '20' }, '2026-12-28').quantity).toBe('20');
+    expect(ruleMatch({ id, version: 0, minQty: '0' }, '2026-12-28').quantity).toBe('1');
+  });
+  it('只合并同款、同 PO 和适用款色码，名称与编码按档案映射', () => {
+    const order: Order = {
+      orderDate: '2026-12-28',
+      lines: [
+        { itemId: '1', po: 'A', color: '蓝', colorCode: '旧色号', sizeName: '小', quantity: '20' },
+        { itemId: '1', po: 'A', colorCode: 'B', sizeName: 'S', quantity: '30' },
+        { itemId: '1', po: 'A', color: '红', colorCode: 'B', sizeName: 'S', quantity: '900' },
+        { itemId: '1', po: 'B', color: '蓝', sizeName: 'S', quantity: '100' },
+        { itemId: '2', po: 'A', color: '蓝', sizeName: 'S', quantity: '100' },
+      ],
+    };
+    const bom = { itemId: '1', materialId: id, po: 'A', styleColor: 'B', styleSize: 'S', colorNumber: '藏青 （C01）', unitName: '米' };
+    const style = { colors: [{ code: 'B', name: '蓝' }], sizes: [{ code: 'S', name: '小' }] };
+    expect(lossMatch(order, bom, style)).toMatchObject({ quantity: '50', date: order.orderDate, materialId: id, colorCode: 'C01' });
+    expect(lossMatch(order, { ...bom, po: '未指定' }, style).quantity).toBeUndefined();
+    expect(() => lossMatch(order, bom, { ...style, colors: [...style.colors, { code: 'B2', name: '蓝' }] })).toThrow('重名');
+    expect(colorNumber('藏青 (C01)')).toEqual('C01');
+    expect(colorNumber('藏青 (C01）')).toEqual('藏青 (C01）');
+  });
+  it('采购使用开单日期和采购量，供应商换算量不参与规则，空币种保持为空', () => {
+    expect(purchaseMatch({ partyId: id, orderDate: '2026-12-28' }, { itemId: '2', quantity: '30', supplierQty: '5', unitName: '米' })).toMatchObject({
+      supplierId: id,
+      materialId: '2',
+      quantity: '30',
+      unitName: '米',
+      date: '2026-12-28',
+      currencyId: undefined,
+    });
+  });
+});
+describe('手工选料新行取价', () => {
+  function setup(lookup: (query: unknown) => Promise<string | undefined>) {
+    const scope = effectScope();
+    const order = reactive<Order>({
+      orderDate: '2026-12-28',
+      partyId: id,
+      lines: [
+        { itemId: '2', unitName: '米', quantity: '30' },
+        { id: '9', price: '25' },
+      ],
+    });
+    const defaults = scope.run(() =>
+      usePriceDefaults(
+        () => order,
+        () => true,
+        lookup
+      )
+    )!;
+    const [line, old] = order.lines as Line[];
+    defaults.remember(line, () => (line.spec === '150cm' ? '28' : '24'));
+    defaults.remember(old, () => '100');
+    return { scope, defaults, line, old, order };
+  }
+  it('无匹配时保留档案价，切换数量后取匹配价，旧行不回刷', async () => {
+    const api = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce('20.00000000');
+    const { scope, defaults, line, old } = setup(api);
+    await defaults.settle();
+    expect(line.price).toBe('24');
+    line.quantity = '50';
+    await defaults.settle();
+    expect(line.price).toBe('20');
+    expect(old.price).toBe('25');
+    expect(api).toHaveBeenCalledTimes(2);
+    scope.stop();
+  });
+  it('迟到的匹配响应不得覆盖人为修改或清空', async () => {
+    let resolve!: (s: string) => void;
+    const { scope, defaults, line } = setup(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        })
+    );
+    const pending = defaults.settle();
+    defaults.forget(line);
+    line.price = '21.5';
+    resolve('22');
+    await pending;
+    expect(line.price).toBe('21.5');
+    scope.stop();
+  });
+  it('无规则时回落规格价，换单位或币种不套用档案值', async () => {
+    const { scope, defaults, line, order } = setup(async () => undefined);
+    line.spec = '150cm';
+    await defaults.settle();
+    expect(line.price).toBe('28');
+    line.unitName = '码';
+    await defaults.settle();
+    expect(line.price).toBeUndefined();
+    line.unitName = '米';
+    order.currencyId = '3';
+    await defaults.settle();
+    expect(line.price).toBeUndefined();
+    scope.stop();
+  });
+  it('同一条件重新试算时，旧响应不能覆盖新报价', async () => {
+    const pending: ((s: string) => void)[] = [];
+    const { scope, defaults, line } = setup(() => new Promise<string>((resolve) => pending.push(resolve)));
+    const a = defaults.settle();
+    line.quantity = '60';
+    const b = defaults.settle();
+    line.quantity = '30';
+    const latest = defaults.settle();
+    pending[2]('21');
+    pending[0]('22');
+    pending[1]('20');
+    await Promise.all([a, b, latest]);
+    expect(line.price).toBe('21');
+    scope.stop();
+  });
+  it('供应商价零价有效', async () => {
+    const { scope, defaults, line } = setup(async () => '0');
+    await defaults.settle();
+    expect(line.price).toBe('0');
+    scope.stop();
+  });
+});

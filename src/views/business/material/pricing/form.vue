@@ -1,0 +1,385 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    :open="isOpen"
+    :dialog-width="890"
+    :title="title"
+    :draft="tracked"
+    :dirty="dirty"
+    :change-labels="changeLabels"
+    :tracking-ready="!loading"
+    :navigation="initial.id ? navigation : undefined"
+    :busy="busy"
+    :save-changes="!busy && editable ? save : undefined"
+    @close="close"
+  >
+    <a-spin :spinning="loading">
+      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+      <a-form v-if="isOpen && !loading" layout="vertical" :model="draft" :disabled="busy" class="pricing-form">
+        <a-space wrap>
+          <a-tag v-if="view('status') && draft.status">{{ pricingStates[draft.status] }}</a-tag>
+          <a-radio-group v-if="!draft.id" :value="price" :disabled="busy" button-style="solid" @change="changeType">
+            <a-radio-button :value="false" :disabled="!canLoss">阶梯损耗</a-radio-button>
+            <a-radio-button :value="true" :disabled="!canPrice">供应商采购价</a-radio-button>
+          </a-radio-group>
+        </a-space>
+        <a-alert
+          type="info"
+          show-icon
+          :message="
+            price
+              ? '最小适用量含下限，按采购单位计价。币种留空只匹配未填币种的采购单。'
+              : '最小适用量含下限，按适用的生产订单件数计算。损耗率填 5 表示 5%。'
+          "
+        />
+        <a-row :gutter="16">
+          <a-col v-for="key in fields" :key="key" :xs="24" :md="key === 'remark' ? 24 : key === 'materialId' ? 16 : 8">
+            <a-form-item :name="key" :label="pricingLabels[key]" :required="writable(key) && required(key)" :data-change-field="key">
+              <template v-if="!writable(key)">
+                <div class="readonly">{{ display(key) }}</div>
+                <span v-if="editable" class="denied">【无{{ draft.id ? '修改' : '新增' }}权限】</span>
+              </template>
+              <div v-else-if="key === 'materialId'" class="material-choice">
+                <a-select :value="accessory ? 'accessory' : 'fabric'" :options="kinds" :disabled="busy" aria-label="物料类别" @change="changeKind" />
+                <ItemPicker
+                  :key="accessory ? 'accessory' : 'fabric'"
+                  :kind="accessory ? 'accessoryPurchase' : 'fabricPurchase'"
+                  :value="draft.materialId"
+                  :label="materialLabel"
+                  show-code
+                  show-name
+                  :disabled="busy || !material(accessory)"
+                  @pick="pick"
+                />
+              </div>
+              <PartnerSelect
+                v-else-if="key === 'supplierId'"
+                kind="supplier"
+                :disabled="busy"
+                :value="draft.supplierId"
+                :label="draft.supplierName"
+                placeholder="选择供应商"
+                @pick="pickSupplier"
+              />
+              <CommonSelect
+                v-else-if="key === 'currencyId'"
+                type="basicCurrency"
+                :value="draft.currencyId"
+                :historical-label="draft.currencyName"
+                :disabled="busy"
+                placeholder="未指定币种"
+                @option-change="currency"
+              />
+              <DecimalNumber
+                v-else-if="decimalKeys.includes(key)"
+                v-model:value="draft[key]"
+                :precision="8"
+                :min="0"
+                :controls="false"
+                :aria-label="pricingLabels[key]"
+                style="width: 100%"
+              />
+              <a-date-picker
+                v-else-if="key === 'validFrom' || key === 'validTo'"
+                v-model:value="draft[key]"
+                value-format="YYYY-MM-DD"
+                :placeholder="key === 'validFrom' ? '选择生效日' : '长期有效'"
+                style="width: 100%"
+              />
+              <a-textarea v-else-if="key === 'remark'" v-model:value="draft.remark" :rows="2" :maxlength="300" show-count />
+              <a-auto-complete
+                v-else
+                v-model:value="draft[key]"
+                :options="options(key)"
+                allow-clear
+                :placeholder="key === 'unitName' ? '选择或填写单位' : '留空通用'"
+                :maxlength="key === 'unitName' ? 32 : key === 'spec' ? 128 : 64"
+              />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
+        <a-descriptions v-if="audit.length" size="small" :column="2">
+          <a-descriptions-item v-for="entry in audit" :key="entry.key" :label="entry.label">{{ entry.value }}</a-descriptions-item>
+        </a-descriptions>
+      </a-form>
+    </a-spin>
+    <template #footer="{ close: requestClose }">
+      <a-space>
+        <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button
+          v-if="editable"
+          type="primary"
+          data-design-button="保存"
+          data-design-trigger="saved"
+          :loading="saving"
+          :disabled="busy || !dirty"
+          @click="save"
+          >保存</a-button
+        >
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+<script setup lang="ts">
+  import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
+  import { message } from 'ant-design-vue';
+  import dayjs from 'dayjs';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import ItemPicker from '/@/components/business/order/item-picker.vue';
+  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import { isRequired, missingRequired } from '/@/components/business/design/required-fields';
+  import { mainViolation } from '/@/components/business/design/value-rule';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { useDictStore } from '/@/store/modules/system/dict';
+  import { MATERIAL_COLOR, MATERIAL_UNIT } from '/@/constants/support/dict-const';
+  import { materialVariants } from '/@/components/business/order/components/po-grid';
+  import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { inputKeys, pricingAccess, pricingPatch, resource } from '/@/components/business/material/pricing/rules';
+  import { auditLabels, pricingLabels, pricingStates, decimalKeys } from '/@/constants/business/material/pricing/pricing-const';
+  import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
+  import type { PricingInput, MaterialPricingVO } from '/@/api/business/material/pricing/pricing-model';
+  import type { Id } from '/@/types/id';
+
+  defineProps<{ navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ saved: [] }>();
+  type Key = keyof PricingInput;
+  const user = useUserStore(),
+    dict = useDictStore();
+  const { can, view, material, write } = pricingAccess(user);
+  const extra = useInlineFields(resource);
+  const appearance = computed(() => extra.design.schema.value?.appearance);
+  const panel = shallowRef<InstanceType<typeof RecordPanel>>();
+  const draft = ref<Partial<MaterialPricingVO>>({}),
+    initial = shallowRef<Partial<MaterialPricingVO>>({});
+  const isOpen = ref(false),
+    loading = ref(false),
+    saving = ref(false),
+    blocked = ref(''),
+    price = ref(false),
+    accessory = ref(false);
+  const busy = computed(() => loading.value || saving.value);
+  const canLoss = computed(() => write('lossRate', {}));
+  const canPrice = computed(() => write('supplierId', {}) && write('price', {}));
+  const editable = computed(
+    () =>
+      isOpen.value &&
+      !loading.value &&
+      !blocked.value &&
+      (draft.value.id ? can('update') && view('status') && draft.value.status === 'DRAFT' : can('add'))
+  );
+  const title = computed(() => (draft.value.id ? (editable.value ? '编辑' : '查看') : '新建') + (price.value ? '供应商采购价' : '阶梯损耗'));
+  const kinds = computed(() => [
+    { value: 'fabric', label: '面料', disabled: !material() },
+    { value: 'accessory', label: '辅料', disabled: !material(true) },
+  ]);
+  const materialLabel = computed(() => [draft.value.materialCode, draft.value.materialName].filter(Boolean).join(' · '));
+  const audit = computed(() =>
+    (Object.keys(auditLabels) as (keyof typeof auditLabels)[])
+      .filter((key) => view(key) && draft.value[key])
+      .map((key) => ({ key, label: auditLabels[key], value: draft.value[key] }))
+  );
+  const inScope = (key: Key) => (price.value ? key !== 'lossRate' : !['price', 'supplierId', 'currencyId'].includes(key));
+  const fields = computed(() => inputKeys.filter((k) => inScope(k) && view(k) && extra.design.shown(k)));
+  const writable = (key: Key) => editable.value && fields.value.includes(key) && write(key, initial.value);
+  const required = (k: Key) =>
+    ['materialId', 'unitName', 'minQty', 'validFrom', 'supplierId', 'price', 'lossRate'].includes(k) || isRequired(appearance.value, k);
+  const patch = computed(() => pricingPatch(draft.value, initial.value, writable));
+  const dirty = computed(() => editable.value && (!!Object.keys(patch.value).length || extra.dirty.value));
+  const changeLabels = { ...pricingLabels, extensions: '动态字段' };
+  const tracked = computed(() => ({ ...draft.value, extensions: extra.patch.value }));
+  function display(key: Key) {
+    if (key === 'materialId') return materialLabel.value || '—';
+    if (key === 'supplierId') return draft.value.supplierName || '—';
+    if (key === 'currencyId') return draft.value.currencyName || '—';
+    return decimalKeys.includes(key) ? displayDecimal(draft.value[key]) : draft.value[key] || '—';
+  }
+  function changeType(e: { target: { value: boolean } }) {
+    const next = e.target.value;
+    if (draft.value.id || busy.value || !(next ? canPrice.value : canLoss.value)) return;
+    price.value = next;
+    const row = draft.value;
+    row.price = row.supplierName = row.supplierId = row.currencyName = row.currencyId = row.lossRate = undefined;
+  }
+  function changeKind(kind: string) {
+    const next = kind === 'accessory';
+    if (busy.value || !writable('materialId') || !material(next)) return;
+    accessory.value = next;
+    draft.value.materialId = draft.value.materialName = draft.value.materialCode = undefined;
+    resetVariants();
+  }
+  function pickSupplier(row?: { id: Id; name: string }) {
+    if (!writable('supplierId') || busy.value) return;
+    draft.value.supplierId = row?.id;
+    draft.value.supplierName = row?.name;
+  }
+  function currency(id?: Id, label?: string) {
+    if (!writable('currencyId') || busy.value) return;
+    draft.value.currencyId = id;
+    draft.value.currencyName = label;
+  }
+  const specs = ref<string[]>([]),
+    colors = ref<string[]>([]);
+  const units = computed(() =>
+    (dict.getDictData(MATERIAL_UNIT) as { id: Id; dataLabel: string; disabledFlag?: boolean; dictDisabledFlag?: boolean }[]).filter(
+      (u) => !u.disabledFlag && !u.dictDisabledFlag
+    )
+  );
+  function options(key: Key) {
+    return (key === 'unitName' ? units.value.map((u) => u.dataLabel) : key === 'spec' ? specs.value : colors.value).map((value) => ({ value }));
+  }
+  function resetVariants() {
+    specs.value = [];
+    colors.value = [];
+    for (const k of ['unitName', 'spec', 'colorCode'] as const) if (writable(k)) draft.value[k] = undefined;
+  }
+  function pick(id: Id, code: string, name: string) {
+    if (!writable('materialId') || !material(accessory.value) || busy.value || id === draft.value.materialId) return;
+    Object.assign(draft.value, { materialId: id, materialCode: code, materialName: name });
+    resetVariants();
+    void loadOptions(id, true);
+  }
+  async function loadOptions(id: Id, fill: boolean) {
+    const row = draft.value,
+      session = captureSession(),
+      flag = accessory.value;
+    const source = (key: string) => user.canViewField(flag ? 'materialAccessory' : 'materialItem', key);
+    const valid = () =>
+      isOpen.value &&
+      row === draft.value &&
+      id === row.materialId &&
+      flag === accessory.value &&
+      material(flag) &&
+      view('materialId') &&
+      isCurrentSession(session);
+    if (!valid() || !editable.value) return;
+    try {
+      const { data } = await (flag ? materialAccessoryApi : materialItemApi).queryDetail(id);
+      if (!valid() || data?.id !== id || data.disabledFlag) return;
+      const variants = materialVariants(data, dict.getDictData(MATERIAL_COLOR), source, (k) =>
+        k === 'spec' ? writable('spec') : ['color', 'colorCode'].includes(k) && writable('colorCode')
+      );
+      specs.value = variants.spec;
+      colors.value = variants.colors.flatMap((r) => (r.code ? [r.code] : []));
+      if (fill && !busy.value && !row.unitName && writable('unitName') && source('purchaseUnitId'))
+        row.unitName = units.value.find((u) => u.id === data.purchaseUnitId)?.dataLabel;
+    } catch {
+      if (valid()) message.warning('物料候选暂不可用，可手动填写');
+    }
+  }
+  let generation = 0;
+  function close() {
+    ++generation;
+    isOpen.value = false;
+    initial.value = {};
+    draft.value = {};
+    colors.value = [];
+    specs.value = [];
+  }
+  async function open(id?: Id) {
+    if (busy.value || !can('query') || (!id && !can('add'))) return;
+    const token = ++generation,
+      session = captureSession();
+    isOpen.value = loading.value = true;
+    blocked.value = '';
+    try {
+      const row: Partial<MaterialPricingVO> = id ? (await api.queryDetail(id)).data : {};
+      if (token !== generation || !isCurrentSession(session)) return;
+      if (id && (row.id !== id || row.version == null)) throw new Error('规则已变化');
+      initial.value = row;
+      draft.value = { ...row };
+      price.value = id ? !!row.supplierId || row.price != null : !canLoss.value && canPrice.value;
+      accessory.value = row.accessoryFlag ?? !material();
+      if (!id) {
+        const missing = (['materialId', 'unitName', 'minQty', 'validFrom'] as const).filter((k) => !write(k, {}));
+        if (missing.length || (!canPrice.value && !canLoss.value))
+          blocked.value = '缺少新增权限，请检查' + (missing.map((k) => pricingLabels[k]).join('、') || '损耗率或供应商与采购单价');
+        if (write('minQty', {})) draft.value.minQty = '0';
+        if (write('validFrom', {})) draft.value.validFrom = dayjs().format('YYYY-MM-DD');
+      }
+      await extra.load(id, row.version);
+      if (token !== generation || !isCurrentSession(session)) return;
+      loading.value = false;
+      if (row.materialId) void loadOptions(row.materialId, false);
+    } catch (error) {
+      if (token !== generation || !isCurrentSession(session)) return;
+      close();
+      errorReporter.captureError(error);
+    } finally {
+      if (token === generation || !isOpen.value) loading.value = false;
+    }
+  }
+  async function save() {
+    if (busy.value || !editable.value || !dirty.value) return;
+    saving.value = true;
+    const token = generation,
+      session = captureSession(),
+      row = draft.value,
+      old = initial.value;
+    try {
+      const key = fields.value.find((k) => writable(k) && required(k) && !String(row[k] ?? '').trim() && (!row.id || !!old[k]));
+      const allowed = (k: string) => inputKeys.includes(k as Key) && writable(k as Key);
+      const issue = mainViolation(appearance.value, row, old.id ? old : undefined, allowed);
+      const missing = key || missingRequired(appearance.value, row, old.id ? old : undefined, allowed);
+      if (issue || missing) {
+        message.warning(issue?.message || '请填写' + pricingLabels[missing as Key]);
+        return;
+      }
+      if (row.validFrom && row.validTo && row.validTo < row.validFrom) {
+        message.warning('失效日不能早于生效日');
+        return;
+      }
+      if (!extra.validate()) return;
+      const body = extra.attach(patch.value);
+      if (old.id && old.version != null) {
+        if (!Object.keys(patch.value).length) await extra.saveOnly();
+        else if ((await api.update({ ...body, id: old.id, version: old.version })).data == null) {
+          if (token === generation && isCurrentSession(session)) message.info('没有可保存的修改');
+          return;
+        }
+      } else if (!old.id) await api.create(body);
+      else return;
+      if (token !== generation || !isCurrentSession(session)) return;
+      message.success('规则已保存');
+      close();
+      emit('saved');
+    } catch (error) {
+      if (token !== generation || !isCurrentSession(session)) return;
+      errorReporter.captureError(error);
+      const { code } = readSaveFailure(error);
+      if (!code || code === 30004) blocked.value = '请求结果未知，请关闭窗口并刷新核对后再操作';
+      else if ([30002, 30005, 30038].includes(code)) blocked.value = '数据或权限已变化，请重新查询';
+    } finally {
+      if (token === generation || !isOpen.value) saving.value = false;
+    }
+  }
+  onBeforeUnmount(close);
+  defineExpose({ open, isOpen, busy, dirty, requestClose: () => panel.value?.requestClose() ?? true });
+</script>
+<style scoped>
+  .pricing-form {
+    display: grid;
+    gap: 16px;
+  }
+  .material-choice {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .readonly {
+    min-height: 32px;
+    line-height: 32px;
+    overflow-wrap: anywhere;
+  }
+  .denied {
+    color: var(--ant-color-error, #cf1322);
+  }
+</style>
