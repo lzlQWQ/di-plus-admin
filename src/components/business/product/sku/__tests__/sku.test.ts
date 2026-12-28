@@ -1,16 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import { ScriptTarget, transpileModule } from 'typescript';
 import * as runtime from 'vue';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { canChoose, changes, invalidPrice, skuAccess } from '/@/components/business/product/sku/access';
 import type { SkuModule } from '/@/api/business/product/sku-model';
 import SkuForm from '/@/components/business/product/sku/form.vue';
+import ItemSkus from '/@/views/business/product/item/detail.vue';
+import PricePage from '/@/views/business/product/price/list.vue';
 import SkuList from '/@/components/business/product/sku/list.vue';
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
-const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
+const loadItem = vi.hoisted(() => vi.fn());
+vi.mock('/@/api/business/product/item/item-api', () => ({ itemApi: { detail: loadItem } }));
+vi.mock('/@/components/framework/record-list/record-preview.vue', () => ({ default: 'record-preview' }));
+vi.mock('/@/components/framework/enable-switch/index.vue', () => ({ default: 'enable-switch' }));
+vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'product-photo' }));
+const closePrice = vi.hoisted(() => vi.fn());
+vi.mock('/@/components/business/product/sku/customer-price.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return { default: defineComponent({
+    setup(_props, { attrs, expose }) {
+      expose({ requestClose: closePrice });
+      return () => h('customer-price', attrs);
+    },
+  }) };
+});
+const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }));
 const hidden = new Set<string>();
 const blocked = new Set<string>();
 const user = {
@@ -48,7 +66,7 @@ vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: 'decimal
 
 const row = {
   id: '9223372036854775805', itemId: '9223372036854775804', version: 0, itemVersion: 8, itemCode: 'AA001',
-  itemColorId: '21', itemSizeId: '32', barcode: '000040.00', disabledFlag: true, priceApprovedFlag: false,
+  itemColorId: '21', itemSizeId: '32', barcode: '000040.00', disabledFlag: true, priceApprovedFlag: false, barcodeApprovedFlag: false,
 };
 const allow = () => true;
 const cleanup: (() => void)[] = [];
@@ -119,6 +137,40 @@ describe('条码及价格授权', () => {
     hidden.add('productPrice.effectiveTo');
     expect(price.allowed('revoke')).toBe(false);
   });
+  it('条码审批单独授权且锁定条码字段，价格审核和启停独立', () => {
+    const barcode = skuAccess('productBarcode', user);
+    const approved = { ...row, barcodeApprovedFlag: true };
+    expect(barcode.eligible(row, 'approve')).toBe(true);
+    expect(barcode.eligible(approved, 'approve')).toBe(false);
+    expect(barcode.eligible(approved, 'revoke')).toBe(true);
+    expect(barcode.eligible(approved, 'enable')).toBe(true);
+    expect(barcode.locked(approved)).toContain('条码已审核');
+    expect(barcode.locked({ ...row, barcodeApprovedFlag: undefined })).toContain('无法核对');
+    expect(skuAccess('productPrice', user).locked(approved)).toBe('');
+    blocked.add('product:barcode:approve');
+    expect(barcode.eligible(row, 'approve')).toBe(false);
+    expect(barcode.eligible(approved, 'revoke')).toBe(true);
+    blocked.add('productBarcode.barcodeApprovedFlag');
+    expect(barcode.eligible(approved, 'revoke')).toBe(false);
+  });
+  it('附加条码在价格页复核双方可见权限和条码查询权，在条码页分开授权新增与修改', () => {
+    const price = skuAccess('productPrice', user);
+    const barcode = skuAccess('productBarcode', user);
+    hidden.add('productPrice.oldBarcode');
+    hidden.add('productBarcode.externalBarcode');
+    expect(price.view('oldBarcode')).toBe(false);
+    expect(price.view('externalBarcode')).toBe(false);
+    expect(price.view('subItemCode')).toBe(true);
+    blocked.add('productBarcodeCreate.subItemCode');
+    expect(barcode.write('subItemCode', true)).toBe(false);
+    expect(barcode.write('subItemCode', false)).toBe(true);
+    blocked.add('product:barcode:query');
+    expect(price.view('barcode')).toBe(false);
+    expect(price.view('subItemCode')).toBe(false);
+    expect(price.eligible({ ...row, subItemCode: '001' }, 'approve')).toBe(false);
+    expect(price.locked({ ...row, subItemCode: '001' })).toContain('子款号');
+    expect(price.view('barcodeApprovedFlag')).toBe(false);
+  });
   it('不展开原记录，保留前导零，空值和未改的价格不会混淆', () => {
     expect(changes(false, row, undefined, allow)).toEqual({ itemSizeId: '32', itemColorId: '21', barcode: '000040.00' });
     expect(changes(true, { tagPrice: '5', costPrice: '0', effectiveTo: null, outPrice: '15' },
@@ -142,16 +194,18 @@ function prepare(component: Record<string, unknown>, file: string) {
     const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
     const { bindings } = compileScript(descriptor, { id: 'sku-form' });
     const compiled = compileTemplate({
-      source: descriptor.template!.content, filename, id: 'sku-form', ssr: false, compilerOptions: { mode: 'function', bindingMetadata: bindings },
+      source: descriptor.template!.content, filename, id: 'sku-form', ssr: false, compilerOptions: { mode: 'function', bindingMetadata: bindings, expressionPlugins: ['typescript'] },
     });
-    component.render = new Function('Vue', compiled.code)(runtime);
+    // 货品规格的预览插槽含 TS 类型断言，先按 Vue 构建流程移除类型再执行。
+    const { outputText } = transpileModule(compiled.code, { compilerOptions: { target: ScriptTarget.ESNext } });
+    component.render = new Function('Vue', outputText)(runtime);
   }
 }
-async function mount(module: SkuModule, create = false) {
+async function mount(module: SkuModule, create = false, fixedItemId?: string) {
   prepare(SkuForm, '../form.vue');
   const root = node('root');
   const reload = vi.fn();
-  const app = renderer.createApp(SkuForm, { module, onReloadList: reload });
+  const app = renderer.createApp(SkuForm, { module, fixedItemId, onReloadList: reload });
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input']) app.component(name, container(name));
   const form = app.mount(root) as InstanceType<typeof SkuForm>;
@@ -162,15 +216,16 @@ async function mount(module: SkuModule, create = false) {
   return { root, controls, reload, form };
 }
 
-async function mountList(module: SkuModule) {
+async function mountList(module: SkuModule, pricePage = false) {
   prepare(SkuForm, '../form.vue');
   prepare(SkuList, '../list.vue');
   api.getRequest.mockResolvedValue({ data: { list: [row], total: 100 } });
   const root = node('root');
-  const app = renderer.createApp(SkuList, { module });
+  if (pricePage) prepare(PricePage, '../../../../../views/business/product/price/list.vue');
+  const app = pricePage ? renderer.createApp(PricePage) : renderer.createApp(SkuList, { module });
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   app.directive('privilege', {});
-  const names = ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-card', 'a-row', 'a-pagination', 'a-result', 'a-tag'];
+  const names = ['a-tabs', 'a-tab-pane', 'a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-card', 'a-row', 'a-pagination', 'a-result', 'a-tag'];
   for (const name of names) app.component(name, container(name));
   app.mount(root);
   cleanup.push(() => app.unmount());
@@ -179,6 +234,27 @@ async function mountList(module: SkuModule) {
 }
 
 describe('条码与价格列表', () => {
+  it('客户价页签独立授权，缺客户权限只保留原价格', async () => {
+    blocked.add('customer:archive:query');
+    const { root } = await mountList('productPrice', true);
+    expect(all(root).filter((el) => el.type === 'a-tab-pane').map((el) => el.props.tab)).toEqual(['规格价格']);
+  });
+  it('按授权分别显示客户价和等级价，不借用另一页字段权限', async () => {
+    hidden.add('productCustomerPrice.priceType');
+    const { root } = await mountList('productPrice', true);
+    expect(all(root).filter((el) => el.type === 'a-tab-pane').map((el) => el.props.tab)).toEqual(['规格价格', '客户授权价']);
+  });
+  it('价格页签切换保留客户价未保存的录入，确认关闭后可切换等级价', async () => {
+    const { root, control } = await mountList('productPrice', true);
+    expect(all(root).filter((el) => el.type === 'a-tab-pane').map((el) => el.props.tab)).toEqual(['规格价格', '客户授权价', '客户等级价']);
+    await control('a-tabs').onChange('customer');
+    expect(control('a-tabs')['active-key']).toBe('customer');
+    closePrice.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await control('a-tabs').onChange('tier');
+    expect(control('a-tabs')['active-key']).toBe('customer');
+    await control('a-tabs').onChange('tier');
+    expect(control('a-tabs')['active-key']).toBe('tier');
+  });
   it('来源查询权缺失时不取列表或候选', async () => {
     blocked.add('product:item:query');
     await mountList('productBarcode');
@@ -200,6 +276,20 @@ describe('条码与价格列表', () => {
     await click(root, '重置');
     expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/page', { pageNum: 1, pageSize: 20 });
   });
+  it('审码与价格使用不同审核地址，子款筛选跟随导出', async () => {
+    const { root, control } = await mountList('productBarcode');
+    await click(root, '更多筛选');
+    await settle();
+    all(root).find((el) => el.props.placeholder === '输入子款号')!.props['onUpdate:value']('A02');
+    await control('a-form').onFinish();
+    await settle();
+    await click(root, '导出');
+    expect(api.getDownload).toHaveBeenCalledWith('/admin/product/barcode/exports', expect.objectContaining({ subItemCode: 'A02' }));
+    control('record-table').rowSelection.onChange([row.id]);
+    await settle();
+    await click(root, '审核');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode/approval', { id: row.id, itemId: row.itemId, version: 0 });
+  });
   it('勾选启用只提交规格、款号、版本和目标状态', async () => {
     const { root, control } = await mountList('productBarcode');
     control('record-table').rowSelection.onChange([row.id]);
@@ -209,12 +299,89 @@ describe('条码与价格列表', () => {
   });
 });
 
+describe('款号内嵌货品规格', () => {
+  async function mountVariants() {
+    prepare(ItemSkus, '../../../../../views/business/product/item/detail.vue');
+    prepare(SkuForm, '../form.vue');
+    const skus = [row, { ...row, id: '11', version: 3, subItemCode: '001' }];
+    const item = { id: row.itemId, version: 8, code: row.itemCode, disabledFlag: false, skus };
+    const root = node('root');
+    const refresh = vi.fn();
+    const app = renderer.createApp(ItemSkus, { item, colors: [], blocked: false, onRefresh: refresh });
+    app.provide(runtime.ssrContextKey, { modules: new Set() });
+    for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-input-search',
+      'a-row', 'a-col', 'a-pagination', 'a-tag', 'a-popconfirm', 'a-select', 'a-select-option', 'a-checkbox']) app.component(name, container(name));
+    app.mount(root);
+    cleanup.push(() => app.unmount());
+    await settle();
+    const table = () => all(root).find((el) => el.type === 'record-table')!.props;
+    table().onRowsChange(skus);
+    await settle();
+    table().rowSelection.onChange(skus.map((r) => r.id));
+    await settle();
+    return { root, refresh, item, skus, table };
+  }
+  it('选多行审码沿用单独审核权，逐行确认款号和规格版本，最后刷新一次', async () => {
+    const { root, refresh, item } = await mountVariants();
+    loadItem.mockResolvedValueOnce({ data: { ...item, version: 9 } });
+    await click(root, '审核条码');
+    expect(api.putRequest).toHaveBeenCalledTimes(2);
+    expect(api.putRequest).toHaveBeenLastCalledWith('/admin/product/barcode/approval', { itemId: row.itemId, id: '11', version: 3 });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+  it('其他人改动款号时中断后续审码', async () => {
+    const { root, refresh, item } = await mountVariants();
+    loadItem.mockResolvedValueOnce({ data: { ...item, version: 10 } });
+    await click(root, '审核条码');
+    expect(api.putRequest).toHaveBeenCalledTimes(1);
+    expect(notices.error).toHaveBeenCalledWith(expect.stringContaining('中止'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+  it('缺来源查询权限时子款号、审码按钮及详情入口均不显示', async () => {
+    blocked.add('product:barcode:query');
+    const { root, table } = await mountVariants();
+    expect(content(root)).not.toMatch(/审核条码|条码详情|新增条码/);
+    expect(table().columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'subItemCode' }));
+    expect(table().columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'barcode' }));
+  });
+});
+
 describe('规格表单实际提交', () => {
   it('已锁定组合不允许重新选择，码值仍可按授权修改', async () => {
     api.getRequest.mockResolvedValueOnce({ data: { ...row, combinationEditable: false } });
     const { controls } = await mount('productBarcode');
     expect(controls('picker')).toHaveLength(0);
     expect(controls('a-input')[0].props.disabled).toBe(false);
+  });
+  it('有权清空原条码，锁定组合不提交子款号，隐藏外部条码', async () => {
+    hidden.add('productBarcode.externalBarcode');
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, oldBarcode: '0000', combinationEditable: false } });
+    const { controls, root } = await mount('productBarcode');
+    const field = (key: string) => controls('a-input').find((el) => el.props.placeholder === '输入' + key);
+    expect(field('外部条码')).toBeUndefined();
+    expect(field('子款号')?.props.disabled).toBe(true);
+    field('原条码')!.props['onUpdate:value']('');
+    field('品牌款号')!.props['onUpdate:value']('  0001 ');
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode', { id: row.id, itemId: row.itemId, version: 0, oldBarcode: null, brandItemCode: '0001' });
+  });
+  it('子款名需配子款号，新增后保留原文，已选组合之外不带入旧资料', async () => {
+    const { root, controls } = await mount('productBarcode', true);
+    const field = (key: string) => controls('a-input').find((el) => el.props.placeholder === '输入' + key)!;
+    controls('picker')[0].props.onChoose({ ...row, oldBarcode: 'OLD' });
+    controls('a-input')[0].props['onUpdate:value']('0010');
+    field('子款名').props['onUpdate:value']('绣花');
+    await settle();
+    await click(root, '保存');
+    expect(notices.warning).toHaveBeenCalledWith('填写子款名时必须填写子款号');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    field('子款号').props['onUpdate:value']('01');
+    await settle();
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/product/barcode', {
+      itemId: row.itemId, itemVersion: 8, itemColorId: '21', itemSizeId: '32', barcode: '0010', subItemCode: '01', subItemName: '绣花',
+    });
   });
   it('允许换色时仅提交变化的款色，不改写款码、品牌和条码', async () => {
     blocked.add('productBarcode.itemSizeId');
@@ -236,6 +403,16 @@ describe('规格表单实际提交', () => {
       itemId: row.itemId, itemVersion: 8, itemColorId: '21', itemSizeId: '32', barcode: '000040.00',
     });
     expect(reload).toHaveBeenCalledWith(row.id);
+  });
+  it('款号入口按本款和规格精确判断首次定价，保存走新增权限', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
+    const { root, controls } = await mount('productPrice', false, row.itemId);
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/product/price/candidates', expect.objectContaining({ id: row.id, itemId: row.itemId }));
+    controls('decimal')[0].props['onUpdate:value']('1.25');
+    await settle();
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/product/price', { id: row.id, itemId: row.itemId, version: 0, tagPrice: '1.25' });
+    expect(api.putRequest).not.toHaveBeenCalled();
   });
   it('新增价格用已有规格键，金额为零也可提交', async () => {
     const { root, controls } = await mount('productPrice', true);
@@ -276,11 +453,12 @@ describe('规格候选', () => {
       const onChoose = vi.fn();
       const app = renderer.createApp(Picker, {
         module: price ? 'productPrice' : 'productBarcode',
+        subItemCode: price ? undefined : 'X1',
         original: price ? undefined : { ...row, combinationEditable: true },
         onChoose,
       });
       app.provide(runtime.ssrContextKey, { modules: new Set() });
-      for (const name of ['a-alert', 'a-form', 'a-form-item', 'a-input', 'a-space', 'a-row', 'a-pagination', 'a-button']) app.component(name, container(name));
+      for (const name of ['a-alert', 'a-tag', 'a-form', 'a-form-item', 'a-input', 'a-space', 'a-row', 'a-pagination', 'a-button']) app.component(name, container(name));
       api.getRequest.mockResolvedValue({ data: { list: [{ ...row, itemColorId: '22' }], total: 1 } });
       const picker = app.mount(root) as InstanceType<typeof Picker>;
       cleanup.push(() => app.unmount());
@@ -291,7 +469,7 @@ describe('规格候选', () => {
         all(root).find((el) => el.type === 'a-form')!.props.onFinish();
         await settle();
         expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/candidates', expect.objectContaining({ barcode: row.barcode }));
-      } else expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/barcode/candidates', expect.objectContaining({ itemId: row.itemId }));
+      } else expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/barcode/candidates', expect.objectContaining({ itemId: row.itemId, subItemCode: 'X1' }));
       const table = all(root).find((el) => el.type === 'record-table')!.props;
       table['custom-row'](table['data-source'][0]).onDblclick({ target: {} });
       await settle();

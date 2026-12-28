@@ -2,8 +2,11 @@
   <RecordPanel v-model:open="open" :dirty="false" :dialog-width="960" :title="price ? '选择未定价规格' : '选择未占用组合'" @close="cancel">
     <a-form class="query-form" :model="query" :disabled="loading" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item v-if="!original" label="款号" class="query-form-item">
+        <a-form-item v-if="!original && !fixedItemId" label="款号" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" placeholder="输入款号" allow-clear :maxlength="160" />
+        </a-form-item>
+        <a-form-item v-if="price && view('subItemCode')" label="子款号" class="query-form-item">
+          <a-input v-model:value.trim="query.subItemCode" placeholder="输入子款号" :maxlength="64" allow-clear />
         </a-form-item>
         <a-form-item v-if="price && view('barcode')" label="条码" class="query-form-item">
           <a-input v-model:value.trim="query.barcode" placeholder="扫描或输入条码" allow-clear :maxlength="64" />
@@ -20,7 +23,10 @@
       </a-row>
     </a-form>
     <div class="table-btn-block">
-      <div class="table-operate-block">{{ original ? '仅可更换同款中有修改权限的维度' : price ? '仅显示尚未填写价格的规格' : '仅显示尚未分配条码的组合' }}</div>
+      <div class="table-operate-block">
+          <a-tag v-if="!price && subItemCode && view('subItemCode')" color="processing">子款号 {{ subItemCode }}</a-tag>
+          {{ original ? '仅可更换同款中有修改权限的维度' : price ? '仅显示尚未填写价格的规格' : '仅显示尚未分配条码的组合' }}
+        </div>
       <div class="table-setting-block">
         <TableOperator v-model="columns" :show-fullscreen="false" :table-id="null" :refresh="refresh" />
       </div>
@@ -57,7 +63,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
 
-  const props = defineProps<{ module: SkuModule; original?: SkuOption }>();
+  const props = defineProps<{ module: SkuModule; original?: SkuOption; subItemCode?: string | null; fixedItemId?: SkuOption['itemId'] }>();
   const emit = defineEmits<{ choose: [option: SkuOption] }>();
   const { can, price, view, write, missing, locked } = skuAccess(props.module, useUserStore());
   const open = ref(false);
@@ -68,7 +74,7 @@
   const available = () => can('query') && (props.original ? !price && props.original.combinationEditable === true && can('update') && !locked(props.original) : can('add') && !missing().length);
   const list = useRecordList(() => rows.value, { key: (row) => row.key, disabled: () => loading.value, open: choose });
   const conditions = computed(() => (['colorName', 'sizeName', 'brandName'] as const).filter(view));
-  const columns = ref(filters.filter((key) => view(key) && (price || key !== 'barcode')).map((key) => ({
+  const columns = ref([...filters, ...(price ? ['subItemCode', 'subItemName'] as const : [])].filter((key) => view(key) && (price || key !== 'barcode')).map((key) => ({
     dataIndex: key, title: labels[key], width: key === 'barcode' || key.startsWith('item') ? 172 : 122, ellipsis: true,
   })));
   const query = ref<CandidateQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
@@ -95,7 +101,8 @@
     reset();
   }
   function reset() {
-    query.value = { pageNum: 1, pageSize: query.value.pageSize, itemId: props.original?.itemId };
+    query.value = { pageNum: 1, pageSize: query.value.pageSize, itemId: props.original?.itemId ?? props.fixedItemId,
+      ...(!price && view('subItemCode') && props.subItemCode?.trim() ? { subItemCode: props.subItemCode.trim() } : {}) };
     search();
   }
   function search() {

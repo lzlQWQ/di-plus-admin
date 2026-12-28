@@ -15,12 +15,23 @@
         <a-form-item v-if="price && periods.every(view)" label="有效日期" class="query-form-item">
           <a-date-picker v-model:value="query.effectiveDate" value-format="YYYY-MM-DD" placeholder="当日有效" />
         </a-form-item>
+        <a-form-item v-if="view('barcodeApprovedFlag')" label="条码审核" class="query-form-item">
+          <BooleanSelect v-model:value="query.barcodeApprovedFlag" true-label="已审核" false-label="未审核" placeholder="全部" :disabled="locked" />
+        </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit"><template #icon><SearchOutlined /></template>查询</a-button>
             <a-button @click="reset"><template #icon><ReloadOutlined /></template>重置</a-button>
+            <a-button v-if="moreKeys.length" type="link" :aria-expanded="expanded" @click="expanded = !expanded">
+              {{ expanded ? '收起' : '更多筛选' }}{{ extraCount ? ' (' + extraCount + ')' : '' }}
+            </a-button>
             <QuickFilter :module="module" :value="query.extensionFilter" @apply="applyFilter" />
           </a-space>
+        </a-form-item>
+      </a-row>
+      <a-row v-if="expanded && moreKeys.length" class="query-form-row">
+        <a-form-item v-for="key in moreKeys" :key="key" :label="labels[key]" class="query-form-item">
+          <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="key === 'subItemName' ? 128 : 64" style="width: 164px" />
         </a-form-item>
       </a-row>
     </a-form>
@@ -48,7 +59,7 @@
           <template v-if="column.dataIndex === 'disabledFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag><span v-else>—</span>
           </template>
-          <template v-else-if="column.dataIndex === 'priceApprovedFlag'">
+          <template v-else-if="column.dataIndex === 'priceApprovedFlag' || column.dataIndex === 'barcodeApprovedFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'success' : 'warning'">{{ text ? '已审核' : '未审核' }}</a-tag><span v-else>—</span>
           </template>
           <template v-else-if="amounts.includes(column.dataIndex)">{{ displayDecimal(text) }}</template>
@@ -71,9 +82,10 @@
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
-  import { amounts, filters, labels, periods, type SkuAction, type SkuModule, type SkuQuery, type SkuRecord } from '/@/api/business/product/sku-model';
+  import { amounts, barcodeDetails, filters, labels, periods, type SkuAction, type SkuModule, type SkuQuery, type SkuRecord } from '/@/api/business/product/sku-model';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { actions, skuAccess } from '/@/components/business/product/sku/access';
+  import { useUsageLink } from '/@/components/business/product/usage-link';
   import SkuForm from '/@/components/business/product/sku/form.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
@@ -91,18 +103,24 @@
 
   const CompanyTools = defineAsyncComponent(() => import('/@/components/business/design/company-tools.vue'));
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
-  const { module } = defineProps<{ module: SkuModule }>();
+  const { module, activate } = defineProps<{ module: SkuModule; activate?: () => Promise<boolean> }>();
   const user = useUserStore();
   const { can, view, label, price, prefix, missing, eligible, allowed } = skuAccess(module, user);
   const api = price ? productPriceApi : productBarcodeApi;
   const tableId = price ? TABLE_ID_CONST.BUSINESS.PRODUCT_PRICE : TABLE_ID_CONST.BUSINESS.PRODUCT_BARCODE;
   const searchKeys = computed(() => filters.filter(view));
+  const expanded = ref(false);
+  const moreKeys = computed(() => barcodeDetails.filter(view));
+  const extraCount = computed(() => moreKeys.value.filter((key) => !!query.value[key]).length);
   const visibleActions = computed(() => (Object.keys(actions) as SkuAction[]).filter(allowed));
   const base = computed(() => {
-    const keys = ['itemCode', 'barcode', 'itemName', 'colorName', 'sizeName', 'brandName', 'disabledFlag', 'priceApprovedFlag',
-      ...(price ? [...amounts, ...periods] : []), 'createTime', 'updateTime'] as const;
+    const keys = ['itemCode', 'barcode', 'subItemCode', 'itemName', 'colorName', 'sizeName', 'brandName', 'disabledFlag',
+      'barcodeApprovedFlag', 'priceApprovedFlag', ...(price ? [...amounts, ...periods] : []),
+      'subItemName', 'brandItemCode', 'oldBarcode', 'externalBarcode',
+      ...(!price ? ['barcodeApproverName', 'barcodeApproveTime'] as const : []), 'createTime', 'updateTime'] as const;
     return keys.filter(view).map((key) => ({
       title: labels[key], dataIndex: key, width: key === 'barcode' ? 200 : key.endsWith('Time') || key.startsWith('item') ? 174 : 138,
+      headerQuery: key !== 'barcodeApproverName' && key !== 'barcodeApproveTime',
       ellipsis: true, align: key.endsWith('Price') ? 'right' : 'left',
     }));
   });
@@ -234,7 +252,7 @@
       execute: async (row) => {
         if (!can('query') || !row.itemId || !eligible(row, action) || !rows.value.includes(row)) throw new Error('记录或权限已变化');
         const { id, itemId, version } = row;
-        if (action === 'approve' || action === 'revoke') return productPriceApi[action]({ id, itemId, version });
+        if (action === 'approve' || action === 'revoke') return api[action]({ id, itemId, version });
         return productBarcodeApi.status({ id, itemId, version, disabledFlag: action === 'disable' });
       },
     });
@@ -259,5 +277,13 @@
     query.value = { pageNum: 1, pageSize: PAGE_SIZE };
     void firstPage();
   }, { immediate: true });
+  useUsageLink(module, () => loading.value, async (id) => {
+    if (locked.value || form.value?.open || (activate && !(await activate()))) return false;
+    if (locked.value || !form.value || form.value.open) return false;
+    list.clear();
+    list.locate(id);
+    await form.value.showModal({ id, version: 0 });
+  });
+  defineExpose({ requestClose: leave });
   onBeforeUnmount(() => { sequence++; });
 </script>

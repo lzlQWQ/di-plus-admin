@@ -10,9 +10,10 @@
           </a-button>
           <span v-if="!original">{{ price ? '请选择未定价的规格' : '保存后规格默认为停用' }}</span>
           <span v-else>仅可选择同款未占用组合</span>
+          <span v-if="!price && write('subItemCode')">同色同码另建子款时，先填子款号再选组合。</span>
         </div>
         <ArchiveSummary v-if="context.length" :fields="context" />
-        <a-form v-if="price || view('barcode')" class="basic-grid" layout="vertical" :model="draft" :disabled="saving || !!blocked">
+        <a-form v-if="price || barcodeKeys.length" class="basic-grid" layout="vertical" :model="draft" :disabled="saving || !!blocked">
           <template v-if="price">
             <a-form-item v-for="key in priceKeys" :key="key" :label="labels[key]" :name="key">
               <DecimalNumber v-model:value="draft[key]" :disabled="!write(key)" :controls="false" placeholder="非负数，最多 4 位小数" />
@@ -24,15 +25,20 @@
               <div v-if="!right(key)" class="denied">{{ denied }}</div>
             </a-form-item>
           </template>
-          <a-form-item v-else label="条码" name="barcode" :required="write('barcode')">
-            <a-input v-model:value="draft.barcode" :disabled="!write('barcode')" placeholder="扫描或输入条码" :maxlength="64" allow-clear />
-            <div v-if="!right('barcode')" class="denied">{{ denied }}</div>
-          </a-form-item>
+          <template v-else>
+            <a-form-item v-for="key in barcodeKeys" :key="key" :label="labels[key]" :name="key"
+              :required="write(key) && (key === 'barcode' || (key === 'subItemCode' && !!draft.subItemName?.trim()))">
+              <a-input v-model:value="draft[key]" :disabled="!write(key)" :maxlength="key === 'subItemName' ? 128 : 64" allow-clear
+                :placeholder="key === 'barcode' ? '扫描或输入条码' : '输入' + labels[key]" />
+              <div v-if="!right(key)" class="denied">{{ denied }}</div>
+              <div v-else-if="key === 'subItemCode' && !write(key) && !lockReason" class="period-hint">已有价格或引用，组合不可调整</div>
+            </a-form-item>
+          </template>
         </a-form>
         <div v-if="price && editable" class="period-hint">至少填写一项价格。生效和失效日期均包含当日。</div>
         <SourceFields v-if="original" :module="module" :id="original.id" />
         <ArchiveSummary :fields="summary" />
-        <VariantPicker v-if="canPick" ref="picker" :module="module" :original="original" @choose="choose" />
+        <VariantPicker v-if="canPick" ref="picker" :module="module" :original="original" :sub-item-code="draft.subItemCode" :fixed-item-id="fixedItemId" @choose="choose" />
       </div>
     </a-spin>
     <template #footer="{ close: requestClose }">
@@ -44,11 +50,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import '/@/components/business/product/catalog.less';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { productPriceApi } from '/@/api/business/product/price/price-api';
-  import { amounts, dimensions, filters, labels, periods, type SkuField, type SkuModule, type SkuOption, type SkuRecord } from '/@/api/business/product/sku-model';
+  import { amounts, barcodeDetails, barcodeFields, dimensions, filters, labels, periods, type SkuField, type SkuModule, type SkuOption, type SkuRecord } from '/@/api/business/product/sku-model';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import SourceFields from '/@/components/business/design/source-fields.vue';
@@ -57,12 +64,13 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ module: SkuModule; navigation?: RecordNavigation }>();
+  const props = defineProps<{ module: SkuModule; fixedItemId?: Id; navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id: Id] }>();
   const user = useUserStore();
   const { can, price, view, write: writable, missing, locked } = skuAccess(props.module, user);
@@ -81,32 +89,38 @@
     const item = view('itemCode') && original.value.itemCode;
     return name + '详情' + (item ? ' · ' + item : '');
   });
+  const barcodeKeys = computed(() => barcodeFields.filter(view));
   const priceKeys = computed(() => amounts.filter(view));
   const dateKeys = computed(() => periods.filter(view));
   const lockReason = computed(() => original.value && can('update') ? locked(original.value) : '');
   const denied = computed(() => original.value ? '【无修改权限】' : '【无新增填写权限】');
   const right = (key: SkuField) => writable(key, !original.value);
   const write = (key: SkuField) => !lockReason.value && right(key) &&
-    (!original.value || !dimensions.some((field) => field === key) || original.value.combinationEditable === true);
+    (!original.value || (key !== 'subItemCode' && !dimensions.some((field) => field === key)) || original.value.combinationEditable === true);
   const canPick = computed(() => !original.value ? can('add') && !missing().length : !price && dimensions.some(write));
   const editable = computed(() => open.value && !loading.value && can('query') &&
-    (price ? [...amounts, ...periods].some(write) : write('barcode') || canPick.value));
+    (price ? [...amounts, ...periods].some(write) : barcodeFields.some(write) || canPick.value));
   const patch = computed(() => changes(price, draft.value, original.value, write));
   const dirty = computed(() => editable.value && (Object.keys(patch.value).length > 0 || (!original.value && !!draft.value.itemId)));
   const changeLabels = { ...labels, selection: price ? '规格' : '款色码组合' };
   const tracked = computed(() => ({
-    ...Object.fromEntries((price ? [...amounts, ...periods] : ['barcode', ...dimensions] as const)
+    ...Object.fromEntries((price ? [...amounts, ...periods] : [...barcodeFields, ...dimensions] as const)
       .filter(write).map((key) => [key, draft.value[key]])),
     selection: !original.value ? draft.value.id || draft.value.itemId : undefined,
   }));
   const context = computed(() => !draft.value.itemId && !original.value ? [] :
-    filters.filter((key) => view(key) && (price || key !== 'barcode')).map((key) => ({ key, title: labels[key], text: draft.value[key] || '—' })));
+    [...filters, ...(price ? barcodeDetails : [])].filter((key) => view(key) && (price || key !== 'barcode')).map((key) => ({ key, title: labels[key], text: draft.value[key] || '—' })));
   const summary = computed(() => {
     const row = original.value;
     if (!row) return [];
-    const { disabledFlag, priceApprovedFlag: approvedFlag, createTime, updateTime } = row;
-    return archiveSummaryFields({ disabledFlag, approvedFlag, createTime, updateTime },
-      (key) => key === 'approvedFlag' ? view('priceApprovedFlag') : (key === 'disabledFlag' || key === 'createTime' || key === 'updateTime') && view(key), false);
+    const state = (['barcodeApprovedFlag', 'priceApprovedFlag'] as const).filter(view).map((key) => ({
+      key, title: labels[key], text: typeof row[key] !== 'boolean' ? '—' : row[key] ? '已审核' : '未审核',
+    }));
+    const audit = price ? [] : (['barcodeApproverName', 'barcodeApproveTime'] as const)
+      .filter(view).map((key) => ({ key, title: labels[key], text: row[key] || '—' }));
+    const { disabledFlag, createTime, updateTime } = row;
+    return [...state, ...audit, ...archiveSummaryFields({ disabledFlag, createTime, updateTime },
+      (key) => (key === 'disabledFlag' || key === 'createTime' || key === 'updateTime') && view(key), false)];
   });
 
   let session = captureSession();
@@ -132,9 +146,19 @@
     if (!row) return;
     loading.value = true;
     try {
+      // 由款号中的规格进入时先按精确主键确认是否尚未定价，避免把首次定价当作修改。
+      if (price && props.fixedItemId && can('add') && !missing().length) {
+        const result = await productPriceApi.candidates({ id: row.id, itemId: props.fixedItemId, pageNum: 1, pageSize: PAGE_SIZE });
+        if (!current(token)) return;
+        const candidate = result.data.list.find((option) => option.id === row.id && option.itemId === props.fixedItemId);
+        if (candidate) {
+          choose(candidate);
+          return;
+        }
+      }
       const { data } = await api.detail(row.id);
       if (!current(token)) return;
-      if (!data || data.id !== row.id || data.version == null) throw new Error('规格已变化，请刷新后重试');
+      if (!data || data.id !== row.id || data.version == null || (props.fixedItemId && props.fixedItemId !== data.itemId)) throw new Error('规格已变化，请刷新后重试');
       original.value = data;
       draft.value = { ...data };
     } catch (error) {
@@ -147,10 +171,14 @@
   }
   function choose(row: SkuOption) {
     if (!current(epoch) || !canPick.value || saving.value || blocked.value) return;
+    if (props.fixedItemId && props.fixedItemId !== row.itemId) return;
     if (!price && !canChoose(row, original.value, write)) return;
     const { itemId, itemVersion, itemCode, itemName, itemColorId, colorName, itemSizeId, sizeName, itemBrandId, brandName } = row;
     Object.assign(draft.value, { itemId, itemVersion, itemCode, itemName, itemColorId, colorName, itemSizeId, sizeName, itemBrandId, brandName });
-    if (price) Object.assign(draft.value, { id: row.id, version: row.version, barcode: row.barcode });
+    if (price) {
+      Object.assign(draft.value, { id: row.id, version: row.version, barcode: row.barcode });
+      for (const key of barcodeDetails) if (view(key)) draft.value[key] = row[key];
+    }
   }
   async function save() {
     const token = epoch;
@@ -166,6 +194,8 @@
         if (issue) return message.warning(issue);
       } else {
         if (write('barcode') && !row.barcode?.trim()) return message.warning('请填写条码');
+        if (view('subItemCode') && row.subItemName?.trim() && !row.subItemCode?.trim() &&
+          ('subItemCode' in patch.value || 'subItemName' in patch.value)) return message.warning('填写子款名时必须填写子款号');
         if (!old && (row.itemVersion == null || !canChoose(row, undefined, write))) return message.warning('请先选择款色码组合');
       }
       let savedId: Id;

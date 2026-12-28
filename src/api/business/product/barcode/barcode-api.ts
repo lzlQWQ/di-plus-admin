@@ -13,5 +13,7 @@ export const productBarcodeApi = {
   candidates: (query: CandidateQuery) => getRequest('/admin/product/barcode/candidates', query) as unknown as Result<PageResultModel<SkuOption>>,
   create: (body: SkuInput) => postRequest('/admin/product/barcode', body) as unknown as Result<Id>,
   update: (body: SkuInput & SkuIdentity) => putRequest('/admin/product/barcode', body) as unknown as Result,
+  approve: (body: SkuIdentity) => putRequest('/admin/product/barcode/approval', body),
+  revoke: (body: SkuIdentity) => putRequest('/admin/product/barcode/revocation', body),
   status: (body: SkuIdentity & { disabledFlag: boolean }) => putRequest('/admin/product/barcode/status', body),
 };

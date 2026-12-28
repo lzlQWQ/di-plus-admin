@@ -7,6 +7,9 @@ export type SkuAction = 'enable' | 'disable' | 'approve' | 'revoke';
 export const amounts = ['tagPrice', 'outPrice', 'costPrice'] as const;
 export const periods = ['effectiveFrom', 'effectiveTo'] as const;
 export const dimensions = ['itemColorId', 'itemSizeId', 'itemBrandId'] as const;
+export const barcodeDetails = ['subItemCode', 'subItemName', 'brandItemCode', 'oldBarcode', 'externalBarcode'] as const;
+export const barcodeFields = ['barcode', ...barcodeDetails] as const;
+export type BarcodeDetails = Partial<Record<typeof barcodeDetails[number], string | null>>;
 export const filters = ['itemCode', 'itemName', 'colorName', 'sizeName', 'brandName', 'barcode'] as const;
 
 export const labels = {
@@ -20,6 +23,14 @@ export const labels = {
   itemBrandId: '品牌',
   brandName: '品牌',
   barcode: '条码',
+  subItemCode: '子款号',
+  subItemName: '子款名',
+  brandItemCode: '品牌款号',
+  oldBarcode: '原条码',
+  externalBarcode: '外部条码',
+  barcodeApprovedFlag: '条码审核',
+  barcodeApproverName: '条码审核人',
+  barcodeApproveTime: '条码审核时间',
   disabledFlag: '规格状态',
   priceApprovedFlag: '价格审核',
   tagPrice: '吊牌价',
@@ -32,7 +43,8 @@ export const labels = {
 };
 export type SkuField = keyof typeof labels;
 
-export interface SkuQuery extends PageParamModel, Partial<Record<typeof filters[number], string>> {
+export interface SkuQuery extends PageParamModel, Partial<Record<typeof filters[number] | typeof barcodeDetails[number], string>> {
+  barcodeApprovedFlag?: boolean;
   disabledFlag?: boolean;
   priceApprovedFlag?: boolean;
   effectiveDate?: string | null;
@@ -40,7 +52,9 @@ export interface SkuQuery extends PageParamModel, Partial<Record<typeof filters[
 }
 
 export interface CandidateQuery extends PageParamModel {
+  id?: Id;
   keyword?: string;
+  subItemCode?: string;
   barcode?: string;
   itemId?: Id;
   colorName?: string;
@@ -54,7 +68,7 @@ export interface SkuIdentity {
   version: number;
 }
 
-export interface SkuInput {
+export interface SkuInput extends BarcodeDetails {
   itemId?: Id;
   itemVersion?: number;
   itemColorId?: Id;
@@ -78,6 +92,9 @@ export interface SkuOption extends SkuInput, Partial<SkuIdentity> {
   brandName?: string;
   disabledFlag?: boolean;
   priceApprovedFlag?: boolean;
+  barcodeApprovedFlag?: boolean;
+  barcodeApproverName?: string;
+  barcodeApproveTime?: string;
   createTime?: string;
   updateTime?: string;
 }
