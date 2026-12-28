@@ -1,0 +1,192 @@
+<template>
+  <div v-if="canQuery" class="links">
+    <a-space wrap :size="8">
+      <a-button v-for="target in targets" :key="target.kind" :disabled="busy || loading" @click="open(target)">
+        {{ target.title }}
+      </a-button>
+      <a-button :loading="loading" :disabled="busy" @click="refresh">刷新关联</a-button>
+    </a-space>
+    <a-alert v-if="failed" type="error" show-icon message="关联记录加载失败，请刷新重试" />
+    <RecordTable
+      v-else
+      :columns="columns"
+      :data-source="rows"
+      :loading="loading"
+      size="small"
+      bordered
+      :pagination="false"
+      row-key="id"
+      :scroll="{ x: 'max-content' }"
+    >
+      <template #bodyCell="{ column, record }">
+        <template v-if="column.key === 'kind'"> {{ configs[record.kind]?.title }} <a-tag v-if="isSelf(record)">本单</a-tag> </template>
+        <template v-else-if="column.key === 'number'">
+          <a-button v-if="!readonly && !isSelf(record)" type="link" size="small" :disabled="busy" @click="open({ kind: record.kind, id: record.id })">
+            {{ record.number || '查看详情' }}
+          </a-button>
+          <template v-else>{{ record.number || '—' }}</template>
+        </template>
+        <template v-else-if="column.key === 'status'">{{ states[record.status] || '—' }}</template>
+        <template v-else>{{ record[column.key] == null ? '—' : displayDecimal(record[column.key]) }}</template>
+      </template>
+    </RecordTable>
+    <component v-if="child" :is="child" ref="panel" :kind="activeKind" embedded @saved="refresh" @reload-list="refresh" @close="resetChild" />
+  </div>
+</template>
+<script setup lang="ts">
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Component } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { supplyApi, type InspectionLink, type SupplyOrigin } from '/@/api/business/supply/supply-api';
+  import { configs, states } from '/@/api/business/supply/supply-meta';
+  import { inspectionAccess } from '/@/api/business/supply/quality-model';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+
+  type Target = { kind: string; id?: string; title?: string; quantity?: string };
+  type Embedded = {
+    open: (origin: SupplyOrigin) => Promise<void>;
+    detail: (id: string) => Promise<void>;
+    showModal: (row?: { id: string }, source?: { type: string; id: string }) => Promise<void>;
+  };
+  const props = defineProps<{ kind: string; id?: string; purchaseId?: string; materialId?: string; readonly?: boolean }>();
+  const user = useUserStore();
+  const rows = ref<InspectionLink[]>([]);
+  const loading = ref(false);
+  const failed = ref(false);
+  const busy = ref(false);
+  const activeKind = ref('');
+  const child = shallowRef<Component>();
+  const panel = shallowRef<Embedded>();
+  const access = (kind: string, action: string) => user.permissionsReady && user.hasPermission('supply:' + kind.toLowerCase() + ':' + action);
+  const canQuery = computed(
+    () =>
+      access(props.kind, 'query') &&
+      !!(props.id || props.materialId || props.purchaseId) &&
+      ['number', 'status', ...(props.materialId ? ['materialId'] : []), ...(props.purchaseId ? ['purchaseId'] : [])].every((key) =>
+        user.canViewField('supply' + props.kind, key)
+      )
+  );
+  const isSelf = (row: InspectionLink) => row.kind === props.kind && row.id === props.id;
+  const current = computed(() => rows.value.find(isSelf));
+  const columns = computed(() =>
+    [
+      { key: 'kind', title: '业务单据', width: 164 },
+      { key: 'number', title: '单号', width: 205 },
+      { key: 'status', title: '状态', width: 96 },
+      ...Object.entries({ quantity: '数量', rejected: '不合格数', available: '可检 / 可入库', returnable: '可退货' })
+        .filter(([key]) => rows.value.some((row) => row[key as keyof InspectionLink] != null))
+        .map(([key, title]) => ({ key, title, width: 134 })),
+    ].map((column) => ({ ...column, dataIndex: column.key, headerQuery: 'resize' }))
+  );
+  const targets = computed<Target[]>(() => {
+    const row = current.value;
+    if (!row || props.readonly) return [];
+    if (
+      row.inspectionKind &&
+      ((row.kind === 'Receipt' && row.status === 'APPROVED' && positive(row.available)) || (row.kind === 'Inbound' && row.status === 'POSTED'))
+    ) {
+      const kind = row.inspectionKind;
+      const { can, write, meta } = inspectionAccess(kind);
+      const type = row.kind === 'Receipt' ? 'RECEIPT' : 'INBOUND';
+      if (
+        !can('add') ||
+        !can('transfer') ||
+        (type === 'INBOUND' && !write('sourceType')) ||
+        !meta.required.every((key) => write(key, undefined, type))
+      )
+        return [];
+      return [{ kind, title: type === 'INBOUND' ? '登记复检' : '转' + configs[kind].title }];
+    }
+    if (row.status !== 'APPROVED' || !['Quality', 'FabricQuality', 'AccessoryQuality'].includes(row.kind)) return [];
+    return [
+      { kind: 'Inbound', title: '转采购入库', quantity: row.available },
+      { kind: 'Reject', title: '转不良退货', quantity: row.returnable },
+    ].filter(
+      ({ kind, quantity }) =>
+        positive(quantity) &&
+        ['query', 'transfer', 'add'].every((op) => access(kind, op)) &&
+        configs[kind].required.every((key) => user.canViewField('supply' + kind, key) && user.canEditField('supply' + kind + 'Create', key))
+    );
+  });
+  function positive(value?: string) {
+    return !!value && /^\d+(\.\d+)?$/.test(value) && /[1-9]/.test(value);
+  }
+  let ticket = 0;
+  async function refresh() {
+    const token = ++ticket;
+    rows.value = [];
+    failed.value = false;
+    loading.value = false;
+    if (!canQuery.value) return;
+    const session = captureSession();
+    loading.value = true;
+    try {
+      const api = supplyApi(props.kind);
+      const { data } = props.id ? await api.links(props.id) : await api.inspections({ purchaseId: props.purchaseId, materialId: props.materialId });
+      if (token !== ticket || !isCurrentSession(session)) return;
+      rows.value = data.filter(
+        (row) => ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'Inbound', 'Reject'].includes(row.kind) && access(row.kind, 'query')
+      );
+    } catch (error) {
+      if (token !== ticket || !isCurrentSession(session)) return;
+      failed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (token === ticket) loading.value = false;
+    }
+  }
+  function resetChild() {
+    child.value = undefined;
+    busy.value = false;
+    activeKind.value = '';
+  }
+  async function open(target: Target) {
+    if (busy.value || props.readonly || !canQuery.value || !access(target.kind, 'query')) return;
+    if (!target.id && !targets.value.some((item) => item.kind === target.kind)) return;
+    const token = ticket;
+    const session = captureSession();
+    const row = current.value;
+    busy.value = true;
+    try {
+      const inspection = ['FabricQuality', 'AccessoryQuality'].includes(target.kind);
+      const component = inspection ? await import('./form.vue') : await import('../list.vue');
+      if (token !== ticket || !isCurrentSession(session)) return;
+      activeKind.value = target.kind;
+      child.value = component.default;
+      await nextTick();
+      if (!panel.value || token !== ticket || !isCurrentSession(session)) return;
+      if (target.id) {
+        if (inspection) await panel.value.showModal({ id: target.id });
+        else await panel.value.detail(target.id);
+      } else if (row && inspection) {
+        await panel.value.showModal(undefined, { id: row.id, type: row.kind === 'Receipt' ? 'RECEIPT' : 'INBOUND' });
+      } else if (row) {
+        await panel.value.open({ field: 'sourceId', keyword: row.number || '', value: row.id, quantity: target.quantity });
+      }
+    } catch (error) {
+      if (token === ticket && isCurrentSession(session)) errorReporter.captureError(error);
+      resetChild();
+    } finally {
+      if (!child.value || !panel.value) resetChild();
+    }
+  }
+  watch(
+    () => [props.kind, props.id, props.materialId, props.purchaseId, canQuery.value, user.permissionVersion, user.fieldPermissionMap],
+    () => {
+      resetChild();
+      void refresh();
+    },
+    { immediate: true }
+  );
+  onBeforeUnmount(() => ++ticket);
+</script>
+<style scoped>
+  .links {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+</style>

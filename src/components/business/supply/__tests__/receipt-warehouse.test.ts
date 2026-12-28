@@ -61,11 +61,13 @@ if (!component.render && component.ssrRender) {
 }
 
 let unmount: () => void;
-async function mount() {
-  const app = renderer.createApp(List, { kind: 'Receipt' });
+async function mount(embedded = false, kind = 'Receipt') {
+  const close = vi.fn();
+  const app = renderer.createApp(List, { kind, embedded, onClose: close });
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-alert',
     'a-tag',
     'a-tabs',
     'a-tab-pane',
@@ -81,10 +83,10 @@ async function mount() {
   ])
     app.component(tag, container(tag));
   const root = node('root');
-  app.mount(root);
+  const vm = app.mount(root) as unknown as InstanceType<typeof List>;
   unmount = () => app.unmount();
   await settle();
-  await click(root, '新建');
+  if (!embedded) await click(root, '新建');
   function select(name: string) {
     return all(root).find((el) => el.type === 'a-select' && el.props.placeholder === '选择' + name)?.props;
   }
@@ -94,7 +96,7 @@ async function mount() {
     input.onChange(id);
     await settle();
   }
-  return { select, change };
+  return { select, change, vm, close };
 }
 
 beforeEach(() => {
@@ -105,6 +107,40 @@ beforeEach(() => {
 });
 afterEach(() => unmount?.());
 describe('采购收货仓库联动', () => {
+  it.each(['Issue', 'Hold', 'Transit'])('%s 按生产单主键收敛候选并匹配完整的物料计划需求键', async (kind) => {
+    const value = '9007199254740995/2/3';
+    api.options.mockResolvedValue({ data: [{ value, label: '订单物料需求' }] });
+    const { vm, select } = await mount(true, kind);
+    await vm.open({ field:'demand', keyword:'MO01', value });
+    await settle();
+    expect(api.options).toHaveBeenCalledWith('demand', { parent:'9007199254740995' });
+    expect(select('订单物料需求')?.value).toBe(value);
+  });
+  it('缺少物料计划转单权时不允许从嵌入入口新建抵扣', async () => {
+    api.denied.add('order:materialplan:transfer');
+    const { vm, close } = await mount(true, 'Hold');
+    await vm.open({ field:'demand', keyword:'MO01', value:'12/45/67' });
+    expect(close).toHaveBeenCalledOnce();
+    expect(api.options).not.toHaveBeenCalled();
+  });
+  it('从采购行开单先在候选中精确匹配主键，按来源推荐且不加载独立列表', async () => {
+    api.options.mockResolvedValue({ data: [{ value: '9007199254740993', label: '采购行' }] });
+    const { vm, select } = await mount(true);
+    await vm.open({ field: 'purchaseId', value: '9007199254740993', keyword: 'PO001' });
+    await settle();
+    expect(select('采购明细')?.value).toBe('9007199254740993');
+    expect(api.options).toHaveBeenCalledWith('purchaseId', { parent: '9007199254740993' });
+    expect(api.recommend).toHaveBeenCalledWith('supply', 'Receipt', { field: 'warehouseId', purchaseId: '9007199254740993' });
+    expect(api.page).not.toHaveBeenCalled();
+  });
+  it('采购行在目标查询范围外时关闭嵌入面板，不回退到搜索结果首行', async () => {
+    api.options.mockResolvedValue({ data: [{ value: 'other', label: '其他采购行' }] });
+    const { vm, select, close } = await mount(true);
+    await vm.open({ field: 'purchaseId', value: 'denied', keyword: 'PO001' });
+    expect(close).toHaveBeenCalledOnce();
+    expect(select('采购明细')).toBeUndefined();
+    expect(api.recommend).not.toHaveBeenCalled();
+  });
   it('先选采购行，仓库候选与推荐按同一来源校验，未手选时更换来源撤回旧推荐', async () => {
     const { select, change } = await mount();
     expect(select('仓库')?.disabled).toBe(true);

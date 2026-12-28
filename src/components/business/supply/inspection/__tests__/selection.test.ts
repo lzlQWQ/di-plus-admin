@@ -4,6 +4,7 @@ import { all, click, container, content, node, renderer, settle } from '/@/test-
 import { inspectionAccess, inspectionChanges, inspectionDisplay, inspectionIssue, type InspectionKind } from '/@/api/business/supply/quality-model';
 import InspectionForm from '/@/components/business/supply/inspection/form.vue';
 import InspectionList from '/@/components/business/supply/inspection/list.vue';
+import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), warning: vi.fn(), confirm: vi.fn(),
@@ -36,8 +37,11 @@ vi.mock('/@/components/business/design/inline-fields.vue', () => ({default: () =
 vi.mock('/@/components/business/design/company-tools.vue', () => ({default: () => null}));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({default: container('filters')}));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({default: () => null}));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({default: container('files')}));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({default: container('table')}));
-vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({default: container('section')}));
+vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({default: defineComponent({
+  setup: (_, { slots }) => () => h('section', [...slots.meta?.() || [], ...slots.default?.() || []]),
+})}));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup: (_, {slots, attrs}) => () => h('panel', attrs, attrs.open ? [...slots.default!(), ...slots.footer!({close:vi.fn()})] : []),
@@ -57,7 +61,7 @@ async function mount(kind: InspectionKind, list = false) {
   const reload = vi.fn();
   const app = renderer.createApp(list ? InspectionList : InspectionForm, {kind, navigation:{}, onReloadList:reload});
   for (const name of ['a-button','a-form','a-form-item','a-input','a-date-picker','a-tag','a-space','a-textarea','a-descriptions',
-    'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-pagination','a-result']) app.component(name, container(name));
+    'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-pagination','a-result','a-tabs','a-tab-pane']) app.component(name, container(name));
   const vm = app.mount(root) as unknown as InstanceType<typeof InspectionForm>;
   unmount = () => app.unmount();
   await settle();
@@ -78,6 +82,100 @@ afterEach(() => unmount?.());
 describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检验单', (kind) => {
   const resource = 'supply' + kind;
   const path = '/admin/supply/' + kind;
+  it('无收货权限时仍可登记物料前置检验，来源和图片都使用完整字符串主键', async () => {
+    api.denied.add('supply:receipt:query');
+    api.denied.add('basic:warehouse:query');
+    api.getRequest.mockResolvedValue({data:[{value: row.sourceId, label:'示例物料'}]});
+    const { vm, draft, root, props } = await mount(kind);
+    await vm.showModal(undefined, { type:'MATERIAL', id:row.sourceId });
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith(path+'/inspection-sources', { sourceType:'MATERIAL',sourceId:row.sourceId });
+    expect(props('choice').params).toEqual({ inspectionSource:'MATERIAL' });
+    Object.assign(draft(), { inspectorId:row.inspectorId, quantity:'9' });
+    props('files').onChange([{ id:'9007199254740993005' }, { id:'9007199254740993006' }]);
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledWith(path, expect.objectContaining({values:expect.objectContaining({
+      sourceType:'MATERIAL', sourceId:row.sourceId, quantity:'9', defectImages:'9007199254740993005,9007199254740993006',
+    })}),undefined);
+  });
+  it('收货批量选取在两次搜索间保留已选，明细与动态字段逐单提交', async () => {
+    api.dynamic = true;
+    const { vm, root, draft } = await mount(kind);
+    await vm.showModal(undefined, undefined, true);
+    await settle();
+    draft().inspectorId = row.inspectorId;
+    api.getRequest.mockResolvedValueOnce({data:[{value:'9007199254740993004',label:'收货A',remaining:'12.5000'}]})
+      .mockResolvedValueOnce({data:[{value:'9007199254740993005',label:'收货B',remaining:'3'}]});
+    const select = () => all(root).find(item => item.type === 'table' && item.props['row-selection'])!.props['row-selection'];
+    await click(root,'选择收货单');
+    select().onChange(['9007199254740993004']);
+    await click(root,'查询');
+    select().onChange(['9007199254740993005']);
+    await settle();
+    await click(root,'带入所选');
+    await click(root,'批量保存（2）');
+    expect(api.postRequest).toHaveBeenCalledWith(path + '/batches',{rows:[
+      { extensions:{weight:['0']},values:expect.objectContaining({sourceId:'9007199254740993004',quantity:'12.5',inspectorId:row.inspectorId}) },
+      { extensions:{weight:['0']},values:expect.objectContaining({sourceId:'9007199254740993005',quantity:'3',inspectorId:row.inspectorId}) },
+    ]},undefined);
+  });
+  it('撤销批量权限不能直接调用批量入口，缺陷图片撤权后不渲染文件', async () => {
+    api.denied.add('supply:' + kind.toLowerCase() + ':batch');
+    api.denied.add(resource + '.defectImages');
+    const { vm, root } = await mount(kind);
+    await vm.showModal(undefined, undefined, true);
+    expect(vm.open).toBe(false);
+    await vm.showModal();
+    await settle();
+    expect(all(root).some(item => item.type === 'files')).toBe(false);
+  });
+  it('已过账入库单复检不得选择免检', async () => {
+    api.getRequest.mockResolvedValue({data:[{value: row.sourceId,label:'采购入库A',remaining:'7'}]});
+    const { vm, root, draft } = await mount(kind);
+    await vm.showModal(undefined, {type:'INBOUND',id:row.sourceId});
+    await settle();
+    expect(draft().quantity).toBe('7');
+    expect(all(root).find(item => item.type === 'enum' && item.props['enum-name'])?.props['disabled-option']).toContain('EXEMPT');
+    Object.assign(draft(), {inspectorId:row.inspectorId,inspectionType:'EXEMPT'});
+    await click(root,'保存');
+    expect(api.warning).toHaveBeenCalledWith('仅收货检验可选免检');
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it('原收货草稿已占满额度时可按详情免检资格切换，抽检数不回传', async () => {
+    api.getRequest.mockResolvedValue({ data: { ...row, sourceType:'RECEIPT', exempt:true } });
+    const { vm, root } = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    const method = all(root).find(item => item.type === 'enum' && item.props['enum-name'])!.props;
+    expect(method['disabled-option']).not.toContain('EXEMPT');
+    method['onUpdate:value']('EXEMPT');
+    method.onChange('EXEMPT');
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith(path, { id:row.id, version:row.version, values:{inspectionType:'EXEMPT'} }, undefined);
+  });
+  it('分类免检字段撤权后锁定原免检来源及方式，不允许审核', async () => {
+    api.denied.add('materialCategory.inspectionFree');
+    api.getRequest.mockResolvedValue({ data:{ ...row, sourceType:'RECEIPT', inspectionType:'EXEMPT' } });
+    const { vm, root } = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    expect(content(root)).not.toContain('审核');
+    expect(all(root).some(item => item.type === 'enum')).toBe(false);
+    expect(all(root).filter(item => item.type === 'choice')).toHaveLength(1);
+  });
+  it('追溯操作独立校验采购入库和不良退货的转单权', async () => {
+    api.denied.add('supply:reject:transfer');
+    api.getRequest.mockResolvedValue({data:[{kind,id:row.id,number:row.number,status:'APPROVED',available:'0.00000001',returnable:'2'}]});
+    const root = node('root');
+    const app = renderer.createApp(InspectionLinks, {kind,id:row.id});
+    for (const name of ['a-space','a-button','a-alert','a-tag']) app.component(name, container(name));
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    expect(content(root)).toContain('转采购入库');
+    expect(content(root)).not.toContain('转不良退货');
+  });
   it('按实际入口选来源及检验员，全检不回传抽检量，保留大主键、零和动态字段', async () => {
     api.dynamic = true;
     const {vm, root, draft, reload} = await mount(kind);
@@ -128,6 +226,9 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     props('filters').onApplyDefaults({keyword:'JY',status:'POSTED'},'{"weight":["0"]}');
     await settle();
     expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',{pageNum:1,pageSize:20,status:undefined,keyword:'JY',extensionFilter:'{"weight":["0"]}'});
+      props('filters').onApplyDefaults({sourceType:'MATERIAL',inspectionType:'FULL'});
+      await settle();
+      expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',expect.objectContaining({sourceType:'MATERIAL',inspectionType:'FULL'}));
     await click(root,'重置');
     expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',{pageNum:1,pageSize:20,status:undefined,keyword:undefined,extensionFilter:undefined});
   });

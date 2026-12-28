@@ -1,6 +1,6 @@
 <template>
-  <section class="supply-page">
-    <header class="filters">
+  <section :class="{ 'supply-page': !embedded }">
+    <header v-if="!embedded" class="filters">
       <a-input
         v-model:value="keyword"
         allow-clear
@@ -8,13 +8,13 @@
         @press-enter="search"
       />
       <a-select v-if="!stock && view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
-      <QuickFilter :key="stock?1:0" :module="stock?'supplyInventory':resource as Module" :value="extensionFilter" @apply="value => { extensionFilter = value; search(); }" />
+      <QuickFilter :key="stock?1:0" :module="stock?'supplyInventory':resource as Module" :value="extensionFilter" @apply="extensionFilter = $event; search()" />
       <a-button type="primary" :loading="loading" @click="search">查询</a-button>
       <a-button @click="reset">重置</a-button>
     </header>
-    <main>
+    <main v-if="!embedded">
       <div class="tools">
-        <a-button v-if="!stock && can('add') && transferable" type="primary" @click="start()"
+        <a-button v-if="!stock && can('add') && transferable && canAssignDemand" type="primary" @click="start()"
           ><template #icon><PlusOutlined /></template>新建</a-button
         >
         <a-button :disabled="!selected" @click="companyTools ? companyTools.detail(selected?.id, () => start(selected)) : start(selected)">详情</a-button>
@@ -45,7 +45,7 @@
         size="small"
         :scroll="{ x: 'max-content', y: 'max(230px, calc(100dvh - 350px))' }"
         :custom-row="rowEvents"
-        :row-selection="{ type: stock ? 'radio' : 'checkbox', selectedRowKeys: checked.map(r => r.id), onChange: select }"
+        :row-selection="{ type: stock ? 'radio' : 'checkbox', selectedRowKeys: checkedIds, onChange: select }"
       >
         <template #bodyCell="{ column, record }">
           <a-button v-if="column.key === columns[0]?.key" type="link" class="open" @click="start(record)">{{ display(record, column.key) }}</a-button>
@@ -109,6 +109,9 @@
             <template v-if="key === 'warehouseId' && autoWarehouse && draft.warehouseId === autoWarehouse" #extra>
               已按采购明细推荐仓库，可手动改选
             </template>
+            <template v-else-if="key === 'quantity' && write(key) && !canAssignDemand" #extra>
+              未获订单物料计划转单权限，只可减少占用数量。
+            </template>
           </a-form-item>
         </a-form>
         <InlineFields :unsaved="dirty" v-if="!stock" :disabled="busy || !editable" />
@@ -116,7 +119,11 @@
         <a-descriptions v-if="!stock && summary.length && !dirty" size="small" bordered :column="2">
           <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
         </a-descriptions>
-        <a-tabs v-if="current && tabs.length" v-model:active-key="tab">
+        <a-tabs v-if="current && (tabs.length || traceable)" v-model:active-key="tab">
+          <a-tab-pane v-if="traceable" key="inspection" tab="检验追溯">
+            <InspectionLinks v-if="!dirty" :key="current.id" :kind="kind" :id="current.id" :readonly="embedded" />
+            <a-alert v-else message="保存修改后查看关联记录" type="info" show-icon />
+          </a-tab-pane>
           <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title">
             <RecordTable
               :columns="item.columns"
@@ -159,16 +166,19 @@
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
+  import Decimal from 'decimal.js';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
-  import { supplyApi, type SupplyRow, type SupplyOption } from '/@/api/business/supply/supply-api';
+  import { supplyApi, type SupplyRow, type SupplyOption, type SupplyOrigin } from '/@/api/business/supply/supply-api';
+  import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
   import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
   import { configs, states, actions, labels, nextActions } from '/@/api/business/supply/supply-meta';
-  const props = defineProps<{ kind: string; inventory?: boolean }>();
+  const props = defineProps<{ kind: string; inventory?: boolean; embedded?: boolean }>();
+  const emit = defineEmits<{ saved: []; close: [] }>();
   const kind = props.kind,
     meta = configs[kind],
     api = supplyApi(kind),
@@ -221,6 +231,8 @@
   }
   const can = (op: string) => user.hasPermission('supply:' + kind.toLowerCase() + ':' + op);
   const transferable = computed(() => !(meta.sources.length || ['Receipt', 'Transit', 'Schedule'].includes(kind)) || can('transfer'));
+  const canAssignDemand = computed(() => !meta.write.includes('demand') ||
+    (user.hasPermission('order:materialplan:query') && user.hasPermission('order:materialplan:transfer')));
   const page = ref(1),
     size = ref<number>(PAGE_SIZE),
     total = ref(0),
@@ -238,13 +250,21 @@
   const draft = ref<Record<string, string>>({}),
     initial = ref<Record<string, string>>({});
   const extra = useInlineFields(resource as Module);
+  import { useUsageLink } from '/@/components/business/product/usage-link';
+  if (kind === 'Bom') useUsageLink(resource, () => loading.value, async (id) => {
+    if (busy.value || open.value || stock.value || !can('query')) return false;
+    select(undefined, rows.value.filter(row => row.id === id));
+    await start({ id });
+  });
+  const traceable = computed(() => !stock.value && ['Receipt', 'Inbound', 'Reject'].includes(kind) && can('query') && view('number') && view('status'));
   const businessDirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
   const dirty = computed(() => businessDirty.value || (!stock.value && extra.dirty.value));
   const editable = computed(
-    () => !stock.value && transferable.value && (!current.value ? can('add') : current.value.status === 'DRAFT' && can('update'))
+    () => !stock.value && transferable.value && (!current.value ? can('add') && canAssignDemand.value : current.value.status === 'DRAFT' && can('update'))
   );
   const write = (k: string) =>
     editable.value && view(k) && user.canEditField(resource + (current.value ? '' : 'Create'), k) &&
+    (canAssignDemand.value || !['sourceId','demand','purchaseId','reservationId'].includes(k)) &&
     (k !== 'binId' || ['Quality', 'FabricQuality', 'AccessoryQuality'].some((source) =>
       user.hasPermission('supply:' + source.toLowerCase() + ':query') && user.canViewField('supply' + source, 'warehouseId') &&
       (source === 'Quality' || user.canViewField('supplyReceipt', 'warehouseId'))
@@ -392,6 +412,7 @@
     }
   }
   const checked = ref<SupplyRow[]>([]);
+  const checkedIds = computed(() => checked.value.map(row => row.id));
   function select(_: unknown, records: SupplyRow[]) {
     checked.value = records;
     selected.value = records.length === 1 ? records[0] : undefined;
@@ -415,6 +436,7 @@
     load();
   }
   async function load() {
+    if (props.embedded) return;
     const session = captureSession(),
       id = ++reading;
     selected.value = undefined;
@@ -442,6 +464,7 @@
     }
   }
   function close() {
+    const notify = props.embedded && (open.value || busy.value);
     warehouseRequest++;
     autoWarehouse.value = undefined;
     generation++;
@@ -449,13 +472,18 @@
     current.value = undefined;
     draft.value = {};
     busy.value = false;
+    if (notify) emit('close');
   }
-  async function start(row?: SupplyRow) {
+  async function start(row?: Pick<SupplyRow, 'id'>, origin?: SupplyOrigin) {
     if (busy.value || open.value) return;
     const session = (openingSession = captureSession()),
       id = ++generation;
     busy.value = true;
     try {
+      if (!user.permissionsReady || !can(stock.value ? 'inventory' : 'query') || (!row && !editable.value)) {
+        message.warning('缺少查询、新增或转单权限');
+        return;
+      }
       const r = row
         ? stock.value
           ? (await api.inventory({ id: row.id, pageNum: 1, pageSize: size.value })).data.list[0]
@@ -483,15 +511,39 @@
         }
         form.bizDate = dayjs().format('YYYY-MM-DD');
         if (write('rejected') && meta.write.includes('rejected')) form.rejected = '0';
+        if (origin) {
+          const { field, keyword: searchText, value, quantity } = origin;
+          if (!meta.write.includes(field) || !write(field) || !value) {
+            message.warning('当前单据不支持此来源或缺少来源字段权限');
+            return;
+          }
+          // 复用目标单据的候选校验，不接受外部传入的展示名或整份快照。
+          const result = await api.options(field, field === 'sourceId' ? { keyword: searchText.trim().slice(0, 100) || undefined }
+            : { parent: field === 'demand' ? value.split('/')[0] : value });
+          if (id !== generation || !isCurrentSession(session) || !write(field)) return;
+          const match = result.data.find((item) => item.value === value);
+          if (!match) {
+            message.warning('来源已不可选，请核对状态、剩余额度和数据范围后重试');
+            return;
+          }
+          form[field] = value;
+          options[field] = [match];
+          if (quantity && meta.write.includes('quantity') && write('quantity')) form.quantity = quantity;
+        }
       }
       draft.value = form;
       initial.value = { ...form };
-      tab.value = tabs.value[0]?.key || '';
+      tab.value = traceable.value ? 'inspection' : tabs.value[0]?.key || '';
       open.value = true;
+      if (origin) changed(origin.field);
     } finally {
-      if (id === generation) busy.value = false;
+      if (id === generation) {
+        busy.value = false;
+        if (props.embedded && !open.value) emit('close');
+      }
     }
   }
+  defineExpose({ open: (origin: SupplyOrigin) => start(undefined, origin), detail: (id: string) => start({ id }) });
   async function save() {
     if (!editable.value || busy.value || !isCurrentSession(openingSession)) return;
     if(!extra.validate()) return;
@@ -508,6 +560,10 @@
         message.warning(names[key] + '最多支持14位整数、10位小数');
         return;
       }
+      if (key === 'quantity' && !canAssignDemand.value && value && new Decimal(value).gt(initial.value.quantity || '0')) {
+        message.warning('增加占用数量需要订单物料计划转单权限');
+        return;
+      }
       if (value !== (initial.value[key] || null) || (!current.value && value)) values[key] = value;
     }
     const token = generation;
@@ -518,8 +574,9 @@
       else await api.save(extra.attach(command));
       if (token !== generation || !isCurrentSession(openingSession)) return;
       message.success('已保存草稿');
+      if (props.embedded) emit('saved');
       close();
-      search();
+      if (!props.embedded) search();
     } finally {
       if (token === generation) busy.value = false;
     }
@@ -540,6 +597,7 @@
           await api.transition(op, { id: row.id, version: row.version });
           if (id !== generation || !isCurrentSession(session)) return;
           message.success(actions[op] + '成功');
+          if (props.embedded) emit('saved');
           close();
           await load();
         } finally {
@@ -553,7 +611,7 @@
     search();
   });
   watch(
-    () => [user.permissionsReady, can('inventory'), can('query'), ...meta.read.map(view)],
+    () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('inventory'), can('query'), ...meta.read.map(view)],
     () => {
       close();
       load();

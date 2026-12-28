@@ -1,48 +1,144 @@
 <template>
-  <RecordPanel ref="panel" :open="open" :title="title" :navigation="current ? navigation : undefined"
-    :draft="draft" :dirty="dirty" :change-labels="names" :busy="busy" :tracking-ready="open && extra.ready.value"
-    :save-changes="canSave ? save : undefined" @close="close">
+  <RecordPanel
+    ref="panel"
+    :open="open"
+    :title="title"
+    :navigation="current ? navigation : undefined"
+    :draft="draft"
+    :dirty="dirty"
+    :change-labels="names"
+    :busy="busy || uploading"
+    :tracking-ready="open && extra.ready.value"
+    :save-changes="canSave ? save : undefined"
+    @close="close"
+  >
     <div v-if="open" class="inspection-sheet">
-      <RecordSection title="检验信息" hint="合格部分可入库，不合格部分单独退货。">
-        <template #meta>
-          <a-tag v-if="current && view('status')">{{ inspectionDisplay(current, 'status') }}</a-tag>
-          <a-tag v-if="current && !dirty && view('result') && current.result" :color="current.result === '合格' ? 'success' : 'error'">{{ current.result }}</a-tag>
-        </template>
-        <a-form ref="form" :model="draft" layout="vertical" class="inspection-fields" :disabled="busy">
-          <a-form-item v-for="key in fields" :key="key" :name="key" :label="names[key]" :required="write(key) && required(key)"
-            :class="{ wide: key === 'sourceId' || limit[key] }">
-            <template v-if="!write(key)">
-              <div class="value">{{ current ? inspectionDisplay(current, key) : '—' }}</div>
-              <a-typography-text v-if="editable" type="danger">【无修改权限】</a-typography-text>
+      <a-tabs v-model:active-key="tab">
+        <a-tab-pane key="base" :tab="batch ? '批量收货检验' : '检验信息'">
+          <RecordSection :title="batch ? '共同信息' : '检验信息'" :hint="hint">
+            <template #meta>
+              <a-tag v-if="current && view('status')">{{ inspectionDisplay(current, 'status') }}</a-tag>
+              <a-tag v-if="current && !dirty && view('result') && current.result" :color="inspectionResultColor(current.result)">{{
+                current.result
+              }}</a-tag>
             </template>
-            <CommonSelect v-else-if="key === 'sourceId' || key === 'inspectorId'" v-model:value="draft[key]"
-              :type="selects[key]" :historical-labels="originalLabel(key)" remote-search :disabled="busy"
-              :placeholder="key === 'sourceId' ? '选择已审核的采购收货单' : '按姓名搜索检验员'" />
-            <a-date-picker v-else-if="key === 'bizDate'" v-model:value="draft.bizDate" value-format="YYYY-MM-DD" />
-            <EnumSelect v-else-if="key === 'inspectionType'" v-model:value="draft.inspectionType"
-              enum-name="SUPPLY_INSPECTION_TYPE_ENUM" :disabled-option="access.write('sampleQuantity', current) ? [] : ['SAMPLE']"
-              :disabled="busy" placeholder="请选择检验方式" />
-            <DecimalNumber v-else-if="inspectionNumbers.includes(key)" v-model:value="draft[key]" :aria-label="names[key]" :controls="false" />
-            <a-textarea v-else v-model:value="draft[key]" :maxlength="limit[key]" :auto-size="{ minRows: 2, maxRows: 6 }"
-              :placeholder="key === 'inspectionItems' ? '每行填写一个检验项目及实测结果' : key === 'defect' ? '有不合格时请说明缺陷' : '请输入备注'" />
-          </a-form-item>
-        </a-form>
-      </RecordSection>
-      <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
-      <a-descriptions v-if="current && summary.length" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
-        <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ inspectionDisplay(current, key) }}</a-descriptions-item>
-      </a-descriptions>
-      <RecordSection v-if="history.length" title="处理记录">
-        <RecordTable :columns="historyColumns" :data-source="history" row-key="key" bordered size="small" :pagination="false" />
-      </RecordSection>
+            <a-form ref="form" :model="draft" layout="vertical" class="inspection-fields" :disabled="busy">
+              <a-form-item
+                v-for="key in fields"
+                :key="key"
+                :name="key"
+                :label="names[key]"
+                :required="write(key) && required(key)"
+                :class="{ wide: key === 'sourceId' || key === 'defectImages' || limit[key] }"
+              >
+                <FileUpload
+                  v-if="key === 'defectImages'"
+                  :default-file-list="files"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp"
+                  :max-upload-size="9"
+                  button-text="添加图片"
+                  :disabled="busy || !write(key) || !imagesComplete"
+                  @pending="uploading = $event"
+                  @change="changeFiles"
+                />
+                <template v-else-if="!write(key)">
+                  <div class="value">{{ current ? inspectionDisplay(current, key) : key === 'sourceType' ? '收货检验' : '—' }}</div>
+                  <a-typography-text v-if="editable" type="danger">【无修改权限】</a-typography-text>
+                </template>
+                <EnumSelect
+                  v-else-if="key === 'sourceType'"
+                  :value="sourceType"
+                  :options="sourceOptions"
+                  :disabled="busy"
+                  placeholder="请选择检验来源"
+                  @change="changeType"
+                />
+                <CommonSelect
+                  v-else-if="key === 'sourceId' || key === 'inspectorId'"
+                  v-model:value="draft[key]"
+                  :key="key === 'sourceId' ? sourceType : key"
+                  :params="key === 'sourceId' ? sourceParams : undefined"
+                  :type="selects[key]"
+                  :historical-labels="originalLabel(key)"
+                  remote-search
+                  :disabled="busy"
+                  :placeholder="key === 'sourceId' ? sourcePlaceholder : '按姓名搜索检验员'"
+                  @change="key === 'sourceId' && selectSource()"
+                />
+                <a-date-picker v-else-if="key === 'bizDate'" v-model:value="draft.bizDate" value-format="YYYY-MM-DD" />
+                <EnumSelect
+                  v-else-if="key === 'inspectionType'"
+                  v-model:value="draft.inspectionType"
+                  enum-name="SUPPLY_INSPECTION_TYPE_ENUM"
+                  :disabled-option="disabledTypes"
+                  :disabled="busy"
+                  placeholder="请选择检验方式"
+                  @change="changeMethod"
+                />
+                <DecimalNumber
+                  v-else-if="inspectionNumbers.includes(key)"
+                  v-model:value="draft[key]"
+                  :aria-label="names[key]"
+                  :controls="false"
+                  :disabled="key === 'rejected' && draft.inspectionType === 'EXEMPT'"
+                />
+                <a-textarea
+                  v-else
+                  v-model:value="draft[key]"
+                  :maxlength="limit[key]"
+                  :auto-size="{ minRows: 2, maxRows: 6 }"
+                  :placeholder="
+                    key === 'inspectionItems' ? '每行填写一个检验项目及实测结果' : key === 'defect' ? '有不合格时请说明缺陷' : '请输入备注'
+                  "
+                />
+                <template v-if="key === 'sourceId' && source?.remaining != null" #extra>
+                  {{ sourceType === 'RECEIPT' ? '剩余可检' : '来源数量' }} {{ displayDecimal(source.remaining) }}
+                  <a-button v-if="write('quantity')" type="link" size="small" @click="draft.quantity = source.remaining">带入数量</a-button>
+                  <a-tag v-if="source.exempt && canExempt()" color="green">支持免检</a-tag>
+                </template>
+                <template v-else-if="key === 'defectImages' && !imagesComplete" #extra>部分原图不可访问，已保留原关联。</template>
+              </a-form-item>
+            </a-form>
+          </RecordSection>
+          <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
+          <BatchRows v-if="batch" v-model:rows="batchRows" :kind="kind" :disabled="busy" :write="write" />
+          <a-descriptions v-if="current && summary.length" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
+            <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ inspectionDisplay(current, key) }}</a-descriptions-item>
+          </a-descriptions>
+        </a-tab-pane>
+        <a-tab-pane v-if="current && view('number') && view('status')" key="links" tab="检验追溯">
+          <InspectionLinks v-if="tab === 'links' && !dirty" :kind="kind" :id="current.id" :readonly="embedded" />
+          <a-alert v-else-if="dirty" message="保存修改后查看关联记录" type="info" show-icon />
+        </a-tab-pane>
+        <a-tab-pane v-if="history.length" key="history" tab="处理记录">
+          <RecordTable :columns="historyColumns" :data-source="history" row-key="key" bordered size="small" :pagination="false" />
+        </a-tab-pane>
+      </a-tabs>
     </div>
     <template #footer="{ close: leave }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="leave">{{ canSave ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="canSave" type="primary" :loading="busy" :disabled="!!current && !dirty" data-design-button="保存" @click="save">保存</a-button>
-        <a-button v-for="op in operations(current)" :key="op" :danger="op !== 'approve'" :disabled="dirty || busy"
-          :title="dirty ? '请先保存修改' : undefined" :data-design-button="actions[op]" :data-design-key="actions[op]"
-          @click="current && transition(current, op)">{{ actions[op] }}</a-button>
+        <a-button :disabled="busy || uploading" @click="leave">{{ canSave ? '取消' : '关闭' }}</a-button>
+        <a-button
+          v-if="canSave"
+          type="primary"
+          :loading="busy"
+          :disabled="uploading || resolving || (!!current && !dirty)"
+          data-design-button="保存"
+          @click="save"
+          >{{ batch ? '批量保存（' + batchRows.length + '）' : '保存' }}</a-button
+        >
+        <a-button
+          v-for="op in operations(current)"
+          :key="op"
+          :danger="op !== 'approve'"
+          :disabled="dirty || busy || uploading"
+          :title="dirty ? '请先保存修改' : undefined"
+          :data-design-button="actions[op]"
+          :data-design-key="actions[op]"
+          @click="current && transition(current, op)"
+          >{{ actions[op] }}</a-button
+        >
       </a-space>
     </template>
   </RecordPanel>
@@ -51,11 +147,26 @@
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import dayjs from 'dayjs';
   import { Modal, message, type FormInstance } from 'ant-design-vue';
-  import { supplyApi, type SupplyRow } from '/@/api/business/supply/supply-api';
+  import { supplyApi, type SupplyRow, type InspectionSource } from '/@/api/business/supply/supply-api';
+  import { displayDecimal } from '/@/lib/decimal';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import InspectionLinks from './links.vue';
+  import BatchRows from './batch-rows.vue';
   import { actions } from '/@/api/business/supply/supply-meta';
   import {
-    inspectionAccess, inspectionChanges, inspectionDisplay, inspectionIssue, inspectionLabels as names, inspectionNumbers, limit,
-    type InspectionDraft, type InspectionKind,
+    inspectionAccess,
+    inspectionChanges,
+    inspectionDisplay,
+    inspectionIssue,
+    inspectionLabels as names,
+    inspectionNumbers,
+    inspectionResultColor,
+    limit,
+    type InspectionDraft,
+    type InspectionKind,
+    type BatchInspection,
+    inspectionSources,
   } from '/@/api/business/supply/quality-model';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -70,15 +181,16 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
-  const props = defineProps<{ kind: InspectionKind; navigation: RecordNavigation }>();
+  const props = defineProps<{ kind: InspectionKind; navigation?: RecordNavigation; embedded?: boolean }>();
   const kind = props.kind;
-  const emit = defineEmits(['reloadList']);
+  const emit = defineEmits(['reloadList', 'close']);
   const api = supplyApi(kind);
   const access = inspectionAccess(kind);
-  const { user, meta, resource, operations, can, view } = access;
-  const selects = kind === 'FabricQuality'
-    ? { sourceId: 'fabricQualitySource', inspectorId: 'fabricQualityInspector' } as const
-    : { sourceId: 'accessoryQualitySource', inspectorId: 'accessoryQualityInspector' } as const;
+  const { user, meta, resource, operations, can, canExempt } = access;
+  const selects =
+    kind === 'FabricQuality'
+      ? ({ sourceId: 'fabricQualitySource', inspectorId: 'fabricQualityInspector' } as const)
+      : ({ sourceId: 'accessoryQualitySource', inspectorId: 'accessoryQualityInspector' } as const);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const form = ref<FormInstance>();
   const open = ref(false);
@@ -86,9 +198,85 @@
   const current = ref<SupplyRow>();
   const draft = ref<InspectionDraft>({});
   const initial = ref<InspectionDraft>({});
+  const batch = ref(false);
+  const batchRows = ref<BatchInspection[]>([]);
+  const tab = ref('base');
+  const source = ref<InspectionSource>();
+  const sourceType = computed(() => draft.value.sourceType || 'RECEIPT');
+  const sourceParams = computed(() => ({ inspectionSource: sourceType.value }));
+  const sourceOptions = computed(() => inspectionSources.filter((item) => access.write('sourceId', current.value, item.value)));
+  const sourcePlaceholder = computed(() => inspectionSources.find((item) => item.value === sourceType.value)?.placeholder);
+  const view = (key: string) => access.viewForSource(key, sourceType.value);
+  const hint = computed(() =>
+    batch.value
+      ? '每条收货生成一张检验草稿，检验员、日期和扩展信息应用到本批所有单据。'
+      : !view('sourceType')
+      ? '仅收货检验可办理入库和不良退货。'
+      : sourceType.value === 'RECEIPT'
+      ? '合格部分可入库，不合格部分单独退货。'
+      : '仅登记检验结果，不产生入库或退货额度。'
+  );
+  const files = ref<UploadPreviewFile[]>([]);
+  const uploading = ref(false);
+  const resolving = ref(false);
+  const imagesComplete = computed(() =>
+    (draft.value.defectImages || '')
+      .split(',')
+      .filter(Boolean)
+      .every((id) => files.value.some((file) => file.id === id))
+  );
+  function changeFiles(list: UploadPreviewFile[]) {
+    if (!write('defectImages') || busy.value || !imagesComplete.value || !list.every((file) => file.id) || list.length > 9) return;
+    files.value = [...list];
+    draft.value.defectImages = list.map((file) => file.id).join(',');
+  }
+  const disabledTypes = computed(() => [
+    ...(!access.write('sampleQuantity', current.value) || !extra.design.shown('sampleQuantity') && initial.value.inspectionType !== 'SAMPLE' ? ['SAMPLE'] : []),
+    ...(draft.value.inspectionType !== 'EXEMPT' && (sourceType.value !== 'RECEIPT' || !eligible.value || !canExempt() || !write('rejected'))
+      ? ['EXEMPT']
+      : []),
+  ]);
+  const eligible = computed(() => source.value?.exempt ??
+    (!!initial.value.sourceId && draft.value.sourceId === initial.value.sourceId && current.value?.exempt === true));
+  function changeMethod(method?: string | number) {
+    if (method === 'EXEMPT' && write('rejected')) draft.value.rejected = '0';
+    if (method !== 'SAMPLE') delete draft.value.sampleQuantity;
+  }
+  function changeType(type?: string | number) {
+    const value = typeof type === 'string' && type ? type : 'RECEIPT';
+    if (value === sourceType.value || !sourceOptions.value.some((item) => item.value === value)) return;
+    draft.value.sourceType = value;
+    delete draft.value.sourceId;
+    void selectSource();
+  }
+  let sourceTicket = 0;
+  async function selectSource() {
+    const ticket = ++sourceTicket;
+    const token = epoch;
+    if (!current.value && source.value?.remaining && draft.value.quantity === displayDecimal(source.value.remaining)) delete draft.value.quantity;
+    source.value = undefined;
+    resolving.value = false;
+    if (draft.value.inspectionType === 'EXEMPT') draft.value.inspectionType = 'FULL';
+    const id = draft.value.sourceId;
+    if (!id || !write('sourceId')) return;
+    resolving.value = true;
+    const before = draft.value.quantity;
+    try {
+      const { data } = await api.inspectionSources({ sourceType: sourceType.value, sourceId: id });
+      if (ticket !== sourceTicket || !valid(token) || draft.value.sourceId !== id) return;
+      const match = data.find((option) => option.value === id);
+      source.value = match;
+      if (!current.value && !before && !draft.value.quantity && match?.remaining && write('quantity'))
+        draft.value.quantity = displayDecimal(match.remaining);
+    } catch (error) {
+      if (ticket === sourceTicket && valid(token)) errorReporter.captureError(error);
+    } finally {
+      if (ticket === sourceTicket) resolving.value = false;
+    }
+  }
   const extra = useInlineFields(resource);
   const editable = computed(() => access.editable(current.value));
-  const canSave = computed(() => editable.value && (meta.write.some(write) || extra.writable.value));
+  const canSave = computed(() => editable.value && (!batch.value || can('batch')) && (meta.write.some(write) || extra.writable.value));
   const title = computed(() => meta.title + ' · ' + (current.value ? (view('number') && current.value.number) || '详情' : '新建'));
   function required(key: string) {
     if (key === 'sampleQuantity') return draft.value.inspectionType === 'SAMPLE';
@@ -96,28 +284,51 @@
     return meta.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   }
   function shown(key: string) {
-    if (key === 'sampleQuantity' && draft.value.inspectionType === 'FULL') return false;
+    if (key === 'sampleQuantity' && !batch.value && draft.value.inspectionType !== 'SAMPLE') return false;
     return view(key) && (required(key) || extra.design.shown(key));
   }
   function write(key: string) {
-    if (key === 'sourceId' && current.value && !['quantity', 'rejected'].every((field) => access.write(field, current.value))) return false;
+    if (key === 'sourceType' && !access.write('sourceId', current.value, sourceType.value)) return false;
+    if (['sourceType', 'sourceId'].includes(key) && initial.value.inspectionType === 'EXEMPT' && (!canExempt() || !access.write('inspectionType', current.value)))
+      return false;
+    if (
+      ['sourceType', 'sourceId'].includes(key) &&
+      current.value &&
+      ((!current.value.sourceType && key === 'sourceType') || !['quantity', 'rejected'].every((field) => access.write(field, current.value)))
+    )
+      return false;
+    if (key === 'inspectionType' && initial.value.inspectionType === 'EXEMPT' && !canExempt()) return false;
     if (key === 'inspectionType' && initial.value.inspectionType === 'SAMPLE' && !access.write('sampleQuantity', current.value)) return false;
-    return shown(key) && access.write(key, current.value);
+    return shown(key) && access.write(key, current.value, sourceType.value);
   }
-  const fields = computed(() => meta.write.filter(shown));
+  const fields = computed(() =>
+    meta.write.filter((key) => shown(key) && (!batch.value || ['bizDate', 'inspectorId', 'inspectionItems', 'remark'].includes(key)))
+  );
   const changes = computed(() => inspectionChanges(kind, draft.value, initial.value, write));
-  const dirty = computed(() => open.value && (Object.keys(changes.value).length > 0 || extra.dirty.value));
-  const summary = computed(() => meta.read.filter((key) => {
-    if (meta.write.includes(key) || ['number', 'status', 'result'].includes(key) || !shown(key)) return false;
-    if (key === 'accepted' && dirty.value) return false;
-    if ('sourceId' in changes.value && !key.endsWith('Time')) return false;
-    return current.value?.[key] != null;
-  }));
-  const historyColumns = [{dataIndex: 'time', title: '操作时间', width: 204}, {dataIndex: 'eventName', title: '处理动作', width: 140}];
-  const history = computed(() => view('status') ? current.value?.history?.map(({time,action}, index) => ({
-    key: index, time: time.replace('T', ' '), eventName: action === 'add' ? '新建' : action === 'update' ? '修改' : actions[action] || action,
-  })) ?? [] : []);
+  const dirty = computed(() => open.value && (Object.keys(changes.value).length > 0 || batchRows.value.length > 0 || extra.dirty.value));
+  const summary = computed(() =>
+    meta.read.filter((key) => {
+      if (meta.write.includes(key) || ['number', 'status', 'result'].includes(key) || !shown(key)) return false;
+      if (key === 'accepted' && dirty.value) return false;
+      if (('sourceId' in changes.value || 'sourceType' in changes.value) && !key.endsWith('Time')) return false;
+      return current.value?.[key] != null;
+    })
+  );
+  const historyColumns = [
+    { dataIndex: 'time', title: '操作时间', width: 204 },
+    { dataIndex: 'eventName', title: '处理动作', width: 140 },
+  ];
+  const history = computed(() =>
+    view('status')
+      ? current.value?.history?.map(({ time, action }, index) => ({
+          key: index,
+          time: time.replace('T', ' '),
+          eventName: action === 'add' ? '新建' : action === 'update' ? '修改' : actions[action] || action,
+        })) ?? []
+      : []
+  );
   function originalLabel(key: string) {
+    if (key === 'sourceId' && source.value) return { [source.value.value]: source.value.label };
     const value = initial.value[key];
     return current.value && value ? { [value]: inspectionDisplay(current.value, key) } : undefined;
   }
@@ -127,7 +338,9 @@
   let confirm: ReturnType<typeof Modal.confirm> | undefined;
   const valid = (token: number) => token === epoch && isCurrentSession(session) && can('query');
   function close() {
+    const notify = props.embedded && (open.value || busy.value);
     ++epoch;
+    ++sourceTicket;
     confirm?.destroy();
     confirm = undefined;
     open.value = false;
@@ -135,25 +348,43 @@
     current.value = undefined;
     initial.value = {};
     draft.value = {};
+    files.value = [];
+    batchRows.value = [];
+    source.value = undefined;
+    uploading.value = resolving.value = batch.value = false;
+    if (notify) emit('close');
   }
   function requestClose() {
-    if (busy.value || confirm) return false;
+    if (busy.value || uploading.value || confirm) return false;
     return panel.value?.requestClose() ?? !open.value;
   }
-  async function showModal(row?: SupplyRow) {
+  async function showModal(row?: Pick<SupplyRow, 'id'>, origin?: { type: string; id: string }, multiple = false) {
     if (open.value || busy.value || confirm || !can('query')) return;
-    if (!row) {
-      if (!access.editable()) return;
-      const missing = meta.required.filter((key) => !access.write(key));
-      if (missing.length) {
-        message.warning('缺少必填项或来源权限，请核对' + missing.map((key) => names[key]).join('、'));
-        return;
-      }
-    }
     session = captureSession();
     const token = ++epoch;
     busy.value = true;
     try {
+      batch.value = multiple;
+      tab.value = 'base';
+      const type = origin?.type ?? (multiple || !access.write('sourceType') ? 'RECEIPT' : sourceOptions.value[0]?.value || 'RECEIPT');
+      if (!row) {
+        if (!access.editable() || (multiple && !can('batch'))) return;
+        const missing = meta.required.filter((key) => !access.write(key, undefined, type));
+        if (type !== 'RECEIPT' && !access.write('sourceType')) missing.push('sourceType');
+        if (missing.length) {
+          message.warning('缺少必填项或来源权限，请核对' + missing.map((key) => names[key]).join('、'));
+          return;
+        }
+      }
+      if (origin) {
+        const { data } = await api.inspectionSources({ sourceType: type, sourceId: origin.id });
+        if (!valid(token)) return;
+        source.value = data.find((item) => item.value === origin.id);
+        if (!source.value) {
+          message.warning('来源不可用，请核对剩余额度、状态及权限');
+          return;
+        }
+      }
       const detail = row ? (await api.detail(row.id)).data : undefined;
       if (!valid(token) || row?.id !== detail?.id) return;
       await extra.load(detail?.id, detail?.version);
@@ -162,9 +393,15 @@
       const values: InspectionDraft = {};
       for (const key of meta.write) {
         const value = detail?.[key];
-        if (view(key) && typeof value === 'string') values[key] = value;
+        if (access.viewForSource(key, values.sourceType || 'RECEIPT') && typeof value === 'string') values[key] = value;
       }
+      if (detail && view('defectImages') && Array.isArray(detail.defectFiles)) files.value = detail.defectFiles;
       if (!detail) {
+        if (view('sourceType')) values.sourceType = type;
+        if (source.value) {
+          values.sourceId = source.value.value;
+          values.quantity = source.value.remaining;
+        }
         values.bizDate = dayjs().format('YYYY-MM-DD');
         values.inspectionType = 'FULL';
         values.rejected = '0';
@@ -175,7 +412,10 @@
     } catch (error) {
       if (valid(token)) errorReporter.captureError(error);
     } finally {
-      if (token === epoch) busy.value = false;
+      if (token === epoch) {
+        busy.value = false;
+        if (props.embedded && !open.value) emit('close');
+      }
     }
   }
   function reload() {
@@ -183,21 +423,57 @@
     emit('reloadList');
   }
   function failed(error: unknown) {
-    const response = error as {data?: {code?: number}; response?: {status?: number}};
+    const response = error as { data?: { code?: number }; response?: { status?: number } };
     const code = response?.data?.code;
-    if (code === 30004 || code === 30038 || code == null && response?.response?.status !== 403) reload();
+    if (code === 30004 || code === 30038 || (code == null && response?.response?.status !== 403)) reload();
   }
   async function save() {
-    if (!open.value || busy.value || !canSave.value || !valid(epoch) || current.value && !dirty.value) return;
+    if (!open.value || busy.value || uploading.value || resolving.value || !canSave.value || !valid(epoch) || (current.value && !dirty.value)) return;
     const token = epoch;
     busy.value = true;
     try {
+      tab.value = 'base';
+      if (batch.value) {
+        if (!batchRows.value.length || batchRows.value.length > 50) {
+          message.warning('请选择 1 至 50 张收货单');
+          return;
+        }
+        const commands = [];
+        for (const [index, row] of batchRows.value.entries()) {
+          const values: InspectionDraft = { ...draft.value, ...row.values, sourceId: row.source.value };
+          if (values.inspectionType === 'EXEMPT' && (!canExempt() || !row.source.exempt)) {
+            message.warning('第 ' + (index + 1) + ' 行不符合免检条件，请重新选择检验方式');
+            return;
+          }
+          const needed = (key: string) =>
+            key === 'sampleQuantity'
+              ? values.inspectionType === 'SAMPLE'
+              : (key === 'defect' && /[1-9]/.test(values.rejected || '')) || required(key);
+          const issue =
+            inspectionIssue(kind, values, undefined, write, needed) ?? mainViolation(extra.design.schema.value?.appearance, values, undefined, write);
+          if (issue) {
+            message.warning('第 ' + (index + 1) + ' 行：' + issue.message);
+            return;
+          }
+          commands.push(extra.attach({ values: inspectionChanges(kind, values, undefined, write) }));
+        }
+        if (!extra.validate() || !valid(token) || !canSave.value) return;
+        await api.batches(commands, extra.design.actionConfig());
+        if (!valid(token)) return;
+        message.success('已保存 ' + commands.length + ' 张检验草稿');
+        reload();
+        return;
+      }
       const old = current.value ? initial.value : undefined;
-      const issue = inspectionIssue(kind, draft.value, old, write, required)
-        ?? mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
+      if (draft.value.inspectionType === 'EXEMPT' && sourceType.value === 'RECEIPT' && (!canExempt() || !eligible.value)) {
+        message.warning('请核对免检权限及物料分类的免检标记');
+        return;
+      }
+      const issue =
+        inspectionIssue(kind, draft.value, old, write, required) ?? mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
       if (issue) {
         message.warning(issue.message);
-        form.value?.scrollToField?.(issue.key, {block:'center'});
+        form.value?.scrollToField?.(issue.key, { block: 'center' });
         return;
       }
       if (!extra.validate() || !valid(token) || !canSave.value) return;
@@ -206,7 +482,7 @@
         if (!extra.dirty.value) return;
         await extra.saveOnly();
       } else {
-        await api.save(extra.attach({id: current.value?.id, version: current.value?.version, values}), extra.design.actionConfig());
+        await api.save(extra.attach({ id: current.value?.id, version: current.value?.version, values }), extra.design.actionConfig());
       }
       if (!valid(token)) return;
       message.success('已保存检验单草稿');
@@ -218,19 +494,27 @@
     }
   }
   function transition(row: SupplyRow, op: string) {
-    if (busy.value || confirm || dirty.value || !operations(row).includes(op) || open.value && current.value?.id !== row.id) return;
+    if (busy.value || uploading.value || confirm || dirty.value || !operations(row).includes(op) || (open.value && current.value?.id !== row.id))
+      return;
     if (!open.value) session = captureSession();
     const token = epoch;
     if (!valid(token)) return;
     confirm = Modal.confirm({
-      title: '确认' + actions[op] + '「' + (view('number') && row.number || meta.title) + '」？',
-      content: op === 'approve' ? '审核后锁定检验数据，可办理入库和不良退货。' : op === 'reverse' ? '请先撤销关联的入库单和退货单。' : '作废后释放占用的收货数量。',
-      okText: actions[op], cancelText: '取消', okType: op === 'approve' ? 'primary' : 'danger',
+      title: '确认' + actions[op] + '「' + ((view('number') && row.number) || meta.title) + '」？',
+      content:
+        op === 'approve'
+          ? '审核后锁定检验数据，仅收货检验可办理入库和不良退货。'
+          : op === 'reverse'
+          ? '请先撤销关联的入库单和退货单。'
+          : '作废后释放已占用的收货数量。',
+      okText: actions[op],
+      cancelText: '取消',
+      okType: op === 'approve' ? 'primary' : 'danger',
       async onOk() {
         if (!valid(token) || busy.value || dirty.value || !operations(row).includes(op)) return;
         busy.value = true;
         try {
-          await api.transition(op, {id: row.id, version: row.version});
+          await api.transition(op, { id: row.id, version: row.version });
           if (!valid(token)) return;
           message.success(actions[op] + '成功');
           reload();
@@ -240,19 +524,49 @@
           if (token === epoch) busy.value = false;
         }
       },
-      afterClose() { if (token === epoch) confirm = undefined; },
+      afterClose() {
+        if (token === epoch) confirm = undefined;
+      },
     });
   }
-  watch(() => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('query'), ...meta.read.map(view)], close);
+  watch(() => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('query'), ...meta.read.map(access.view)], close);
   onBeforeUnmount(close);
-  defineExpose({open, busy, dirty, showModal, requestClose, transition});
+  defineExpose({ open, busy, dirty, showModal, requestClose, transition });
 </script>
 <style scoped>
-  .inspection-sheet { display: grid; gap: var(--record-section-gap); grid-template-columns: minmax(0, 1fr); }
-  .inspection-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
-  .inspection-fields .ant-form-item { min-width: 0; margin: 0; }
-  .inspection-fields .ant-input-number, .inspection-fields .ant-picker { width: 100%; }
-  .wide { grid-column: 1 / -1; }
-  .value { overflow-wrap: anywhere; white-space: pre-wrap; }
-  @container (max-width: 540px) { .inspection-fields { grid-template-columns: minmax(0, 1fr); } }
+  .inspection-sheet {
+    display: grid;
+    gap: var(--record-section-gap);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .inspection-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+  }
+  .inspection-fields .ant-form-item {
+    min-width: 0;
+    margin: 0;
+  }
+  .inspection-fields .ant-input-number,
+  .inspection-fields .ant-picker {
+    width: 100%;
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  .value {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .inspection-sheet :deep(.ant-tabs-tabpane-active) {
+    display: grid;
+    gap: var(--record-section-gap);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @container (max-width: 540px) {
+    .inspection-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
 </style>

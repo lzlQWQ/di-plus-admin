@@ -10,11 +10,11 @@ export type Definition = {
 function inspection(title: string): Definition {
   return {
     title,
-    write: ['sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', 'inspectionItems', 'defect', 'remark'],
+    write: ['sourceType', 'sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', 'inspectionItems', 'defect', 'defectImages', 'remark'],
     required: ['sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'rejected'],
     read: [
-      'number', 'status', 'bizDate', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
-      'quantity', 'sampleQuantity', 'rejected', 'accepted', 'result', 'inspectionItems', 'defect', 'warehouseId', 'purchaseId',
+      'number', 'status', 'bizDate', 'sourceType', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
+      'quantity', 'sampleQuantity', 'rejected', 'accepted', 'result', 'inspectionItems', 'defect', 'defectImages', 'warehouseId', 'purchaseId',
       'party', 'remark', 'createTime', 'updateTime',
     ],
     sources: ['receipt'],
@@ -447,6 +447,8 @@ export const labels: Record<string, string> = {
   sourceId: '来源单据',
   rejected: '不合格数',
   inspectorId: '检验员',
+  sourceType: '检验来源',
+  defectImages: '缺陷图片',
   inspectionType: '检验方式',
   inspectionItems: '检验项目',
   sampleQuantity: '抽检数量',

@@ -8,6 +8,12 @@
         <a-form-item v-if="view('status')" class="query-form-item" label="状态">
           <EnumSelect v-model:value="query.status" :options="statuses" width="132px" placeholder="全部状态" @change="search" />
         </a-form-item>
+        <a-form-item v-if="view('sourceType')" class="query-form-item" label="检验来源">
+          <EnumSelect v-model:value="query.sourceType" :options="inspectionSources" width="154px" placeholder="全部来源" @change="search" />
+        </a-form-item>
+        <a-form-item v-if="view('inspectionType')" class="query-form-item" label="检验方式">
+          <EnumSelect v-model:value="query.inspectionType" enum-name="SUPPLY_INSPECTION_TYPE_ENUM" width="122px" placeholder="全部方式" @change="search" />
+        </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
@@ -21,6 +27,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="editable()" type="primary" :disabled="locked || form?.open" @click="form?.showModal()"><PlusOutlined />新建</a-button>
+          <a-button v-if="editable() && can('batch') && access.write('sourceId')" :disabled="locked || form?.open" @click="form?.showModal(undefined, undefined, true)">批量检验</a-button>
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-for="op in available" :key="op" :danger="op !== 'approve'" :disabled="locked || form?.open || !operations(list.single).includes(op)"
             :title="reason(op)" @click="list.single && form?.transition(list.single, op)">{{ actions[op] }}</a-button>
@@ -36,8 +43,8 @@
         <template #bodyCell="{ column, record }">
           <a v-if="column.dataIndex === 'number' && record.number" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
           <a-tag v-else-if="column.dataIndex === 'status' && record.status" :color="colors[record.status]">{{ states[record.status] }}</a-tag>
-          <a-tag v-else-if="column.dataIndex === 'result' && record.result" :color="record.result === '合格' ? 'success' : 'error'">{{ record.result }}</a-tag>
-          <template v-else>{{ inspectionDisplay(record, column.dataIndex) }}</template>
+          <a-tag v-else-if="column.dataIndex === 'result' && record.result" :color="inspectionResultColor(record.result)">{{ record.result }}</a-tag>
+          <template v-else>{{ access.viewForSource(column.dataIndex, record.sourceType || 'RECEIPT') ? inspectionDisplay(record, column.dataIndex) : '—' }}</template>
         </template>
       </RecordTable>
       <div v-if="!failed" class="query-table-page">
@@ -55,7 +62,7 @@
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { supplyApi, type SupplyRow } from '/@/api/business/supply/supply-api';
   import { actions, states } from '/@/api/business/supply/supply-meta';
-  import { inspectionAccess, inspectionDisplay, inspectionLabels, type InspectionKind } from '/@/api/business/supply/quality-model';
+  import { inspectionAccess, inspectionDisplay, inspectionLabels, inspectionResultColor, inspectionSources, type InspectionKind } from '/@/api/business/supply/quality-model';
   import InspectionForm from '/@/components/business/supply/inspection/form.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
@@ -66,12 +73,15 @@
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { SUPPLY_INSPECTION_TYPE_ENUM } from '/@/constants/business/supply/quality/quality-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
   const props = defineProps<{ kind: InspectionKind }>();
   const kind = props.kind;
-  const { user, can, view, editable, operations, meta, resource } = inspectionAccess(kind);
+  const access = inspectionAccess(kind);
+  const { user, can, editable, operations, meta, resource } = access;
+  const view = (key: string) => inspectionSources.some(item => access.viewForSource(key, item.value));
   const api = supplyApi(kind);
   const tableId = kind === 'FabricQuality' ? TABLE_ID_CONST.BUSINESS.SUPPLY_FABRIC_QUALITY : TABLE_ID_CONST.BUSINESS.SUPPLY_ACCESSORY_QUALITY;
   const form = shallowRef<InstanceType<typeof InspectionForm>>();
@@ -81,6 +91,13 @@
   const failed = ref(false);
   const loading = ref(false);
   const locked = computed(() => loading.value || !!form.value?.busy);
+  import { useUsageLink } from '/@/components/business/product/usage-link';
+  useUsageLink(resource, () => loading.value, async (id) => {
+    if (locked.value || form.value?.open || !form.value || !can('query')) return false;
+    list.clear();
+    list.locate(id);
+    await form.value.showModal({ id });
+  });
   const statuses = ['DRAFT', 'APPROVED', 'VOID', 'REVERSED'].map((value) => ({value, desc: states[value]}));
   const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'blue' };
   const available = computed(() => view('status') ? ['approve', 'void', 'reverse'].filter(can) : []);
@@ -104,16 +121,23 @@
   function changeColumns(next: TableColumn[]) {
     columns.value = next.filter((item) => view(item.dataIndex));
   }
-  const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, keyword: '', status: undefined as string | undefined, extensionFilter: undefined as string | undefined });
+  const query = reactive({
+    pageNum: 1, pageSize: PAGE_SIZE, keyword: '', status: undefined as string | undefined, extensionFilter: undefined as string | undefined,
+    sourceType: undefined as string | undefined, inspectionType: undefined as string | undefined,
+  });
   const baseFilters = computed(() => {
     const base: Record<string, string> = {};
     if (view('number') && query.keyword) base.keyword = query.keyword;
     if (view('status') && query.status) base.status = query.status;
+    if (view('sourceType') && query.sourceType) base.sourceType = query.sourceType;
+    if (view('inspectionType') && query.inspectionType) base.inspectionType = query.inspectionType;
     return base;
   });
   function applyDefaults(base: Record<string, string>, extensionFilter?: string) {
     query.keyword = view('number') ? base.keyword?.slice(0, 100) || '' : '';
     query.status = view('status') && statuses.some((entry) => entry.value === base.status) ? base.status : undefined;
+    query.sourceType = view('sourceType') && inspectionSources.some(item => item.value === base.sourceType) ? base.sourceType : undefined;
+    query.inspectionType = view('inspectionType') && Object.hasOwn(SUPPLY_INSPECTION_TYPE_ENUM, base.inspectionType) ? base.inspectionType : undefined;
     filter(extensionFilter);
   }
   let request = 0;
@@ -126,7 +150,8 @@
     list.clear();
     list.locate(undefined);
     try {
-      const { data } = await api.page({ ...query, keyword: view('number') && query.keyword || undefined, status: view('status') && query.status || undefined });
+      const { data } = await api.page({ pageNum: query.pageNum, pageSize: query.pageSize, extensionFilter: query.extensionFilter,
+        keyword: view('number') && query.keyword || undefined, status: view('status') && query.status || undefined, ...baseFilters.value });
       if (request !== ticket || !isCurrentSession(session)) return;
       rows.value = data.list;
       total.value = Number(data.total);
@@ -156,6 +181,8 @@
   function reset() {
     query.keyword = '';
     query.status = undefined;
+    query.sourceType = undefined;
+    query.inspectionType = undefined;
     filter();
   }
   watch(() => [user.permissionVersion, user.fieldPermissionMap, can('query'), signature.value], () => {

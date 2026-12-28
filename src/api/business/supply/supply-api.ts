@@ -2,6 +2,24 @@ import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
 export type SupplyOption = { value: string; label: string };
+export type InspectionSource = SupplyOption & { remaining?: string; exempt?: boolean };
+export type InspectionLink = {
+  kind: string;
+  id: Id;
+  number?: string;
+  status?: string;
+  quantity?: string;
+  rejected?: string;
+  available?: string;
+  returnable?: string;
+  inspectionKind?: 'FabricQuality' | 'AccessoryQuality';
+};
+export type SupplyOrigin = {
+  field: 'demand' | 'purchaseId' | 'productionId' | 'sourceId';
+  value: Id;
+  keyword: string;
+  quantity?: string;
+};
 export type SupplyRow = {
   id: Id;
   version: number;
@@ -23,6 +41,13 @@ export function supplyApi(kind: string) {
     inventory: (params: object) => response<{ list: SupplyRow[]; total: number }>(getRequest(`/admin/supply/${kind}/inventory`, params)),
     page: (params: object) => response<{ list: SupplyRow[]; total: number }>(getRequest(`/admin/supply/${kind}/page`, params)),
     detail: (id: string) => response<SupplyRow>(getRequest(`/admin/supply/${kind}/${id}`)),
+    inspectionSources: (params: { sourceType: string; keyword?: string; sourceId?: Id; materialId?: Id; purchaseId?: Id }) =>
+      response<InspectionSource[]>(getRequest(`/admin/supply/${kind}/inspection-sources`, params)),
+    batches: (rows: Command[], config?: Parameters<typeof postRequest>[2]) =>
+      response<Id[]>(postRequest(`/admin/supply/${kind}/batches`, { rows }, config)),
+    links: (id: Id) => response<InspectionLink[]>(getRequest(`/admin/supply/${kind}/${id}/links`)),
+    inspections: (params: { materialId?: Id; purchaseId?: Id }) =>
+      response<InspectionLink[]>(getRequest(`/admin/supply/${kind}/inspections`, params)),
     options: (field: string, params: object = {}) => response<SupplyOption[]>(getRequest(`/admin/supply/${kind}/options/${field}`, params)),
     save: (body: Command, config?: Parameters<typeof postRequest>[2]) =>
       response<Id>(body.id ? putRequest(`/admin/supply/${kind}`, body, config) : postRequest(`/admin/supply/${kind}`, body, config)),
