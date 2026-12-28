@@ -4,7 +4,7 @@ import type { HeaderQuery } from '/@/components/framework/record-list/header-que
 
 export type Kind = 'fabric' | 'accessory';
 export type Source = 'plan' | 'process' | 'material';
-export type Action = 'approve' | 'unapprove' | 'allocate' | 'release' | 'transfer' | 'void' | 'delete';
+export type Action = 'autoAllot' | 'approve' | 'unapprove' | 'allocate' | 'release' | 'transfer' | 'void' | 'delete';
 export type Reference = 'sourceId' | 'mpsId' | 'warehouseId' | 'demand' | 'lotId';
 export type NoticeImport = Record<string, string>;
 
@@ -52,6 +52,8 @@ export interface Notice extends References {
   id: Id;
   version: number;
   number?: string;
+  /** 仅详情返回授权可见的有效调拨单号。 */
+  allotNumbers?: string[];
   status?: string;
   date?: string | null;
   dueDate?: string | null;

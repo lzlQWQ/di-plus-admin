@@ -24,6 +24,9 @@
           </a-button>
         </template>
         <div v-show="!collapsed">
+          <p v-if="view('targetId') && original?.allotNumbers?.length">
+            关联调拨单 {{ original.allotNumbers.join('、') }}，请在库存调拨单中核对过账状态。
+          </p>
           <a-form :model="draft" class="header-grid" layout="vertical">
             <a-form-item
               v-for="key in mainFields"
@@ -63,7 +66,7 @@
                 :placeholder="'搜索' + titles[key]"
                 :historical-labels="labels(draft[key], label(key))"
                 :disabled="locked || referenceLocked(key)"
-                @option-change="(id, text) => setOption(key, id, text)"
+                @option-change="(id?: Id, text?: string) => setOption(key, id, text)"
               />
               <a-date-picker
                 v-else-if="key === 'date' || key === 'dueDate'"
@@ -126,7 +129,11 @@
           <RecordTable
             :row-key="rowKey"
             :columns="columns"
-            :data-source="pageRows"
+            ref="detailTable"
+            :data-source="lines"
+            :local-page="localPage"
+            @local-rows="syncRows"
+            @query-change="queryChanged"
             :pagination="false"
             :row-selection="write('lines') ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
             :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(240px,calc(100dvh - 500px))' }"
@@ -164,14 +171,14 @@
                 >
               </template>
             </template>
-            <template #emptyText>{{ mayAppend ? '点击「选择来源明细」带入需要领用的物料' : '暂无明细' }}</template>
+            <template #emptyText>{{ lines.length ? '没有符合筛选条件的明细' : mayAppend ? '点击「选择来源明细」带入需要领用的物料' : '暂无明细' }}</template>
           </RecordTable>
           <div v-if="hasPages" class="query-table-page">
             <span class="record-count">已选 {{ selected.length }} 行</span>
             <a-pagination
               :current="page"
               :page-size="size"
-              :total="lines.length"
+              :total="matched.length"
               :disabled="busy"
               show-less-items
               show-size-changer
@@ -232,7 +239,8 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, watch, onBeforeUnmount } from 'vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -325,7 +333,11 @@
   const status = computed(() => (view('status') ? original.value?.status : undefined));
   const available = computed(() => operations.filter((op) => allowed(original.value, op)));
   const editable = computed(
-    () => can('query') && (original.value ? status.value === 'DRAFT' && can('update') && hasSources(original.value) : can('add'))
+    () =>
+      can('query') &&
+      (original.value
+        ? status.value === 'DRAFT' && !original.value.allotNumbers?.length && can('update') && hasSources(original.value)
+        : can('add'))
   );
   const write = (key: string) => editable.value && canWrite(key, !original.value);
   const required = (key: string) => mandatory(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
@@ -420,7 +432,12 @@
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
     ...lineColumns
       .filter(shown)
-      .map((key) => ({ dataIndex: key, title: titles[key] + (write(key) && required(key) ? ' *' : ''), width: widths[key], headerQuery: 'resize' })),
+      .map((key) => ({
+        dataIndex: key,
+        title: titles[key] + (write(key) && required(key) ? ' *' : ''),
+        width: widths[key],
+        ...detailHeader(numeric.has(key), (row: Line) => Reflect.get(row, labelKey(key))),
+      })),
     ...rows.columns('lines'),
   ]);
   provideRowSheet(
@@ -429,30 +446,8 @@
     () => original.value
   );
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const page = ref(1),
-    size = ref(PAGE_SIZE);
-  const hasPages = computed(() => lines.value.length > Math.min(size.value, PAGE_SIZE));
-  const offset = computed(() => (page.value - 1) * size.value);
-  const pageRows = computed(() => lines.value.slice(offset.value, offset.value + size.value));
-  function switchPage(at: number, limit: number) {
-    page.value = limit === size.value ? at : 1;
-    size.value = limit;
-  }
-  function reveal(index: number) {
-    page.value = Math.floor(Math.max(0, index) / size.value) + 1;
-  }
-  watch(
-    () => PAGE_SIZE_OPTIONS.join(','),
-    () => {
-      if (!PAGE_SIZE_OPTIONS.includes(String(size.value))) switchPage(1, PAGE_SIZE);
-    }
-  );
-  watch(
-    () => lines.value.length,
-    (n) => {
-      if (n <= offset.value) reveal(n - 1);
-    }
-  );
+  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+    useDetailPage(lines, checked, rowKey);
   function ask(title: string, action: () => void | Promise<void>, danger = false) {
     if (confirm || busy.value) return;
     const token = epoch;
@@ -502,6 +497,7 @@
     );
   }
   function reset() {
+    detailTable.value?.reset?.();
     epoch++;
     confirm?.destroy();
     confirm = undefined;
@@ -708,10 +704,11 @@
         try {
           await api.transition(op, row, inputs);
           if (token !== epoch || !isCurrentSession(session)) return;
-          message.success(op === 'transfer' ? '已生成领料草稿，请在对应领料单中审核、过账' : '已' + name);
+            if (op === 'autoAllot') message.success('已生成调拨单，请核对调拨过账状态后再审核领料通知');
+            else message.success(op === 'transfer' ? '已生成领料草稿，请在对应领料单中审核、过账' : '已' + name);
           reset();
           emit('reloadList');
-          if (op === 'allocate' || op === 'transfer') await showModal(row.id, false, true);
+            if (op === 'allocate' || op === 'transfer' || op === 'autoAllot') await showModal(row.id, false, true);
         } catch (error) {
           if (token === epoch && isCurrentSession(session)) writeFailed(error);
         } finally {

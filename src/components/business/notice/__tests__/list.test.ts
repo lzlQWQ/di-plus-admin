@@ -159,6 +159,42 @@ describe('领料通知列表', () => {
     await settle();
     expect(mocks.page).toHaveBeenLastCalledWith('/admin/notice/fabric/page', expect.objectContaining({ sourceType: undefined }));
   });
+  it.each(['fabric', 'accessory'] as const)('%s 表头按展示列查排，翻页导出复用条件，重置清空', async (kind) => {
+    const { root, find } = await mount(kind);
+    const table = find('table');
+    expect(table.columns).toContainEqual(expect.objectContaining({ dataIndex: 'sourceIdLabel', headerQuery: true }));
+    expect(table.columns).toContainEqual(expect.objectContaining({ dataIndex: 'totalQuantity', headerQuery: true }));
+    const filters = [{ field: 'sourceIdLabel', value: 'MO-11' }, { field: 'status', value: '已审核' }];
+    const sort = { field: 'totalQuantity', asc: false };
+    table.query.headerFilters = filters.map(item => ({ ...item }));
+    table.query.headerSort = { ...sort };
+    table.onQueryChange();
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/notice/' + kind + '/page',
+      expect.objectContaining({ headerFilters: filters, headerSort: sort, pageNum: 1 }));
+    table.query.headerFilters[0].value = '尚未查询';
+    table.query.headerSort.asc = true;
+    find('pagination').onChange(2, 20);
+    await settle();
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/notice/' + kind + '/exports',
+      expect.objectContaining({ headerFilters: filters, headerSort: sort, pageNum: 1 }));
+    await click(root, '重置');
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/notice/' + kind + '/page',
+      expect.objectContaining({ headerFilters: undefined, headerSort: undefined, pageNum: 1 }));
+  });
+  it('撤权后不再提交原仓库、数量和非白名单表头条件', async () => {
+    const { find } = await mount('accessory');
+    const table = find('table');
+    mocks.denied.add('basicWarehouse.code');
+    mocks.denied.add('noticeAccessory.quantity');
+    table.query.headerFilters = [{ field: 'warehouseIdLabel', value: '仓' }, { field: 'id', value: '7' }];
+    table.query.headerSort = { field: 'totalQuantity', asc: false };
+    table.onQueryChange();
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/notice/accessory/page',
+      expect.objectContaining({ headerFilters: undefined, headerSort: undefined }));
+  });
   it('导出使用已执行的筛选，重置保留每页条数', async () => {
     const { root, find } = await mount();
     const base = { status: 'APPROVED', sourceType: 'process', keyword: 'X-', startDate: '2026-12-25', endDate: '2026-12-28' };

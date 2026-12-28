@@ -6,6 +6,7 @@ export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已�
 export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', ALLOCATED: 'cyan', TRANSFERRED: 'success', VOID: 'default' };
 export const sources: Record<Source, string> = { plan: '生产订单', process: '外协加工', material: '物料加工' };
 export const actions: Record<Action, string> = {
+  autoAllot: '智能调拨',
   approve: '审核',
   unapprove: '反审核',
   allocate: '配库',
@@ -15,6 +16,7 @@ export const actions: Record<Action, string> = {
   delete: '删除',
 };
 export const effects: Record<Action, string> = {
+  autoAllot: '先扣发料仓可用量，再按缺口分仓生成调拨单。审核、过账按公司设置执行，缺货整单撤回。请在通知详情查看调拨单号。',
   approve: '审核后可按发料仓配库，通知数量暂不扣减库存。',
   unapprove: '返回草稿，仍占用来源需求。',
   allocate: '按批次预占可用库存，不产生出库流水。',
@@ -25,6 +27,7 @@ export const effects: Record<Action, string> = {
 };
 export const operations = Object.keys(actions) as Action[];
 export const fromStatus: Record<Action, string[]> = {
+  autoAllot: ['DRAFT'],
   approve: ['DRAFT'],
   unapprove: ['APPROVED'],
   allocate: ['APPROVED'],
@@ -179,6 +182,19 @@ export function useAccess(kind: Kind) {
     // 已失效的用量不能继续领用，但不能因此让仓库被永久预占。
     if (releasing(op)) return true;
     if (!view('demand') || !view('quantity')) return false;
+    if (op === 'autoAllot') {
+      // 无需授予配置页权限。公司开关、仓库和记录范围在服务端实时复核。
+      const create = ['date', 'warehouseId', 'targetWarehouseId', 'lines', 'lotId', 'quantity'];
+      if (
+        !canChoose('plan') ||
+        !['date', 'spec', 'color', 'unit'].every(view) ||
+        !hasFields('basicWarehouse', 'isAutoAllot') ||
+        !hasFields('supplyInbound', 'available') ||
+        !user.hasPermission('stock:transfer:add') ||
+        !reference('stock:transfer', 'stockTransfer', 'status', 'available', ...create) ||
+        !create.every((key) => user.canEditField('stockTransferCreate', key))
+      ) return false;
+    }
     return (
       op === 'approve' ||
       (['lotId', 'allocatedQuantity'].every(view) &&
@@ -194,6 +210,7 @@ export function useAccess(kind: Kind) {
       row.version != null &&
       !!row.status &&
       fromStatus[op].includes(row.status) &&
+      (op !== 'autoAllot' || (row.sourceType === 'plan' && (!row.mpsId || view('mpsId')) && !row.allotNumbers?.length)) &&
       authorized(op) &&
       (releasing(op) ? !!row.warehouseId && !!row.sourceId && source(row.sourceType) : hasSources(row) && canChoose(row.sourceType)) &&
       (op !== 'transfer' || !row.mpsId ||

@@ -191,6 +191,7 @@
   import { useUsageLink } from '/@/components/business/product/usage-link';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -334,7 +335,7 @@
     return (
       !blocked.value &&
       !editing.value &&
-      (op !== 'allocate' || !!list.single) &&
+      (!['allocate', 'autoAllot'].includes(op) || !!list.single) &&
       list.targets.length > 0 &&
       list.targets.every((row) => allowed(row, op))
     );
@@ -342,6 +343,7 @@
   function hint(op: Action) {
     if (editing.value) return '请先关闭详情';
     if (op === 'allocate' && !list.single) return '请单选一张已审核通知';
+    if (op === 'autoAllot' && !canExecute(op)) return '请单选生产订单来源的领料通知草稿，并检查仓库和调拨权限';
     if (!canExecute(op)) return '请选择' + fromStatus[op].map((state) => states[state]).join('或') + '通知，并检查来源和目标权限';
     return effects[op];
   }
@@ -382,14 +384,14 @@
         width: widths[key] ?? (key.endsWith('Id') ? 216 : key.endsWith('Time') ? 178 : 168),
         align: numeric.has(key) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: 'resize',
+        headerQuery: true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((column) => baseKeys.value.has(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
 
   const importRef = ref<{ open(): void }>();
@@ -453,7 +455,12 @@
   }
   // 翻页和导出始终使用已执行的条件，不提交尚未查询的输入。
   function conditions() {
+    // 只提交当前身份可见的展示列。复制表头条件，翻页和导出均沿用已执行的快照。
+    const allowed = new Set(order.filter(view).map(labelKey));
+    const filters = query.headerFilters?.filter(item => allowed.has(item.field)).map(item => ({ ...item }));
     return {
+      headerFilters: filters?.length ? filters : undefined,
+      headerSort: query.headerSort && allowed.has(query.headerSort.field) ? { ...query.headerSort } : undefined,
       status: view('status') ? query.status || undefined : undefined,
       keyword: view('number') ? query.keyword || undefined : undefined,
       startDate: view('date') ? dates.value?.[0] : undefined,

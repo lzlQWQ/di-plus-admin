@@ -28,6 +28,21 @@ beforeEach(() => {
   mocks.post.mockReset();
 });
 describe('领料通知权限与单据状态', () => {
+  it('智能调拨仅接受生产订单草稿，按入口、调拨新增权限和仓库开关逐项检查', () => {
+    const plan: Notice = { ...row, sourceType: 'plan', status: 'DRAFT' };
+    for (const kind of ['fabric', 'accessory'] as const) {
+      const { allowed } = useAccess(kind);
+      expect(allowed(plan, 'autoAllot')).toBe(true);
+      expect(allowed({ ...plan, status: 'APPROVED' }, 'autoAllot')).toBe(false);
+      expect(allowed({ ...plan, sourceType: 'process' }, 'autoAllot')).toBe(false);
+      expect(allowed({ ...plan, allotNumbers: ['DB-01'] }, 'autoAllot')).toBe(false);
+      for (const denied of ['notice:' + kind + ':autoAllot', 'stock:transfer:add', 'basicWarehouse.isAutoAllot', 'stockTransferCreate.write.lotId']) {
+        mocks.denied.add(denied);
+        expect(allowed(plan, 'autoAllot')).toBe(false);
+        mocks.denied.clear();
+      }
+    }
+  });
   it('来源用量失效仍可释放整单占用，但撤销仓库或来源权后禁止操作', () => {
     const { allowed } = useAccess('fabric');
     const expired = { ...row, status: 'ALLOCATED', lines: [{ id: '88' }] };
