@@ -17,7 +17,7 @@ vi.mock('vue', async (load) => ({ ...await load<typeof import('vue')>(), provide
 describe('业务页面 Webhook', () => {
   it('外协按资源分别授权，来源、仓库和业务必填列不可隐藏', () => {
     const resources = (Object.keys(modules) as Module[]).filter((key) => key.startsWith('cooperation'));
-    expect(resources).toHaveLength(14);
+    expect(resources).toHaveLength(16);
     const permissions = new Set(['cooperation:buy:query', 'design:cooperationBuy:edit', 'design:cooperationBuy:rows']);
     for (const resource of resources) {
       const kind = resource.slice('cooperation'.length).toLowerCase();
@@ -36,6 +36,14 @@ describe('业务页面 Webhook', () => {
       expect(required.includes('warehouseId')).toBe(sourced && kind !== 'settle');
       expect(required.includes('dueDate')).toBe(!sourced);
     }
+  });
+  it('默认仓库规则与自制入库独立设计，仓库和业务必填项不可隐藏', () => {
+    expect(modules.basicWarehouseRule.permission).toBe('basic:warehouseRule');
+    expect(modules.stockSelfin.permission).toBe('stock:selfin');
+    expect(systemFields('basicWarehouseRule')).toEqual(['name', 'business', 'warehouseId']);
+    expect(systemFields('stockSelfin')).toEqual(['number', 'date', 'warehouseId', 'lines']);
+    const account = { permissionsReady: true, hasPermission: (key: string) => ['basic:warehouse:query', 'design:basicWarehouseRule:edit'].includes(key) };
+    expect(designRights('basicWarehouseRule', account).edit).toBe(false);
   });
   it('每个可设计的主记录自动进入配置目录，两个来源视图没有独立授权', () => {
     const resources = (Object.keys(modules) as Module[]).filter((resource) => modules[resource].source === resource);

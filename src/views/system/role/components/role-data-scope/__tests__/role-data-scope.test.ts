@@ -137,28 +137,36 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
 
 describe('角色部门数据范围', () => {
   it('库存单据分开设置部门和本人范围，报表仓库授权另行维护', async () => {
-    const types = Array.from({ length: 8 }, (_, index) => 721 + index);
+    const types = Array.from({ length: 9 }, (_, index) => 721 + index);
     roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });
     warehouseMocks.queryTree.mockResolvedValue({ data: [] });
-    const view = await mount(ref('600'), [301, 714, 720, ...types, 729]);
+    const view = await mount(ref('600'), [301, 714, 720, ...types, 730]);
     const selector = all(view.root).find((item) => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
-    expect(selector.props.options).toContainEqual({ label: '库存管理 · 8', value: '库存管理' });
+    expect(selector.props.options).toContainEqual({ label: '库存管理 · 9', value: '库存管理' });
     selector.props['onUpdate:value'](['库存管理']);
     await settle();
     expect(content(view.root)).toContain('业务721');
+    expect(content(view.root)).toContain('业务729');
+    expect(content(view.root)).not.toContain('业务730');
     expect(content(view.root)).not.toContain('业务714');
     expect(content(view.root)).not.toContain('业务301');
     expect(roleApi.updateScope).not.toHaveBeenCalled();
   });
 
-  it('单独筛选十四类外协单据，不包含生产外发、验收和相邻编号', async () => {
-    const types = Array.from({ length: 14 }, (_, index) => 701 + index);
-    const view = await mount(ref('600'), [520, 521, 700, ...types, 715]);
+  it('单独筛选十六类外协单据，不包含生产外发、验收和相邻编号', async () => {
+    const types = Array.from({ length: 16 }, (_, index) => 701 + index);
+    const view = await mount(ref('600'), [520, 521, 700, ...types, 717]);
     const selector = all(view.root).find((item) => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
-    expect(selector.props.options).toContainEqual({ label: '外协管理 · 14', value: '外协管理' });
+    expect(selector.props.options).toContainEqual({ label: '外协管理 · 16', value: '外协管理' });
     selector.props['onUpdate:value'](['外协管理']);
     await settle();
     expect(content(view.root)).toContain('业务701');
+    const pager = all(view.root).find((item) => item.type === 'a-pagination')!;
+    pager.props['onUpdate:current'](2);
+    await settle();
+    expect(content(view.root)).toContain('业务715');
+    expect(content(view.root)).toContain('业务716');
+    expect(content(view.root)).not.toContain('业务717');
     expect(content(view.root)).not.toContain('业务520');
     expect(content(view.root)).not.toContain('业务700');
     expect(roleApi.updateScope).not.toHaveBeenCalled();

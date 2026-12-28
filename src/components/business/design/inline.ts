@@ -41,19 +41,19 @@ export function useInlineFields(resource: Module) {
   );
   const dirty = computed(() => (writable.value || !!problem.value) && Object.keys(patch.value).length > 0);
   let seq = 0;
-  let active: { id?: string; version?: number } | undefined;
+  let active: { id?: string; version?: number; copy: boolean } | undefined;
 
-  async function load(id?: unknown, version?: unknown) {
+  async function load(id?: unknown, version?: unknown, copy = false) {
     const token = ++seq;
     const session = captureSession();
     const key = id == null ? undefined : String(id);
-    active = { id: key, version: version == null ? undefined : Number(version) };
+    active = { id: key, version: version == null ? undefined : Number(version), copy };
     ready.value = false;
     problem.value = '';
     invalid.value = '';
     record.value = undefined;
     recordId.value = undefined;
-    design.reset({}, !key);
+    design.reset({}, copy || !key);
     try {
       if (!schema.value && user.permissionsReady && user.hasPermission(modules[resource].permission + ':query')) await design.refresh();
       if (token !== seq || !isCurrentSession(session)) return;
@@ -65,12 +65,20 @@ export function useInlineFields(resource: Module) {
           problem.value = '扩展资料已变化或不可访问，请重新打开详情';
           return;
         }
-        record.value = row;
-        design.reset(row, false);
+        if (copy) {
+          // 仅复制可见且有新增权限的字段，不把来源记录作为编辑目标。
+          const extensions = Object.fromEntries(visible.value.filter((f) => f.create)
+            .map(({ field }) => [field.code, row.extensions?.[field.code] ?? []]));
+          design.reset({ id: key, extensions }, true);
+        } else {
+          record.value = row;
+          design.reset(row, false);
+        }
       }
-      recordId.value = key;
+      if (copy) design.markCopy();
+      else recordId.value = key;
       ready.value = true;
-      if (key) design.opened(key);
+      if (key && !copy) design.opened(key);
     } catch {
       if (token === seq && isCurrentSession(session)) problem.value = '动态字段加载失败，请重新打开详情';
     }
@@ -83,7 +91,7 @@ export function useInlineFields(resource: Module) {
     } else if (active && (old || (!ready.value && seq > 1)) && now.revision !== old?.revision) {
       if (ready.value && Object.keys(patch.value).length) {
         problem.value = '页面设置已变化，请重新打开详情后再编辑';
-      } else void load(active.id, active.version);
+      } else void load(active.id, active.version, active.copy);
     }
   });
   function validate() {

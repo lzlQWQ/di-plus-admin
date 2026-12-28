@@ -3,6 +3,8 @@ import type { Appearance } from './page-design';
 // 系统必填及编码生成规则由原业务维护，不纳入管理员可取消的配置。
 export function systemFields(resource: string) {
   switch (resource) {
+    case 'basicWarehouseRule':
+      return ['name', 'business', 'warehouseId'];
     case 'productItem':
       return ['code', 'name'];
     case 'materialItem':
@@ -19,6 +21,7 @@ export function systemFields(resource: string) {
     case 'stockOtherout':
     case 'stockRoll':
     case 'stockSafety':
+    case 'stockSelfin':
       return ['number', 'date', 'warehouseId', 'lines'];
     case 'cooperationBuy':
       return ['number', 'date', 'supplierId', 'dueDate', 'lines'];
@@ -37,6 +40,8 @@ export function systemFields(resource: string) {
     case 'cooperationAccessoryissue':
     case 'cooperationFabricin':
     case 'cooperationAccessoryin':
+    case 'cooperationRefund':
+    case 'cooperationConsume':
       return ['number', 'date', 'sourceId', 'warehouseId', 'lines'];
     case 'sampleQuote':
       return ['number','date','styleId','lines'];

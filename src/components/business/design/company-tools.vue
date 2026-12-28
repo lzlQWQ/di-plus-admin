@@ -376,7 +376,8 @@
     });
   }
   const selectionEnabled = computed(() => !projection && !props.embedded && design.callable('列表·独立发送'));
-  defineExpose({ arranged, detail, selectionEnabled });
+  const hasCreateFields = computed(() => fields.value.some((f) => f.create));
+  defineExpose({ arranged, detail, selectionEnabled, hasCreateFields });
   const columnList = ref<HTMLElement>();
   const previousOrder = ref<string[]>([]);
   const orderChanged = computed(() => JSON.stringify(previousOrder.value) !== JSON.stringify(appearance.value.order));
