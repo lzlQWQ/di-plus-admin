@@ -208,6 +208,16 @@
                   @rolls="pasteRolls(record, $event)"
                   v-on="{ change: setLine.bind(null, record, column.dataIndex) }"
                 />
+                <a-button
+                  v-if="column.dataIndex === 'price' && quoteVisible(record)"
+                  class="choose-price"
+                  type="link"
+                  size="small"
+                  :disabled="busy || !!quoteIssue(record)"
+                  :title="quoteIssue(record) || '按客户与业务日期查询已审核的有效价格'"
+                  @click="showQuote(record)"
+                  >选用价格</a-button
+                >
                 <span v-if="column.dataIndex === 'quantity' && canShowLimit && sourceLimits.has(record.sourceLineId)" class="summary">
                   本单{{ kind === 'sale' ? '可出库' : '可退' }} {{ displayDecimal(sourceLimits.get(record.sourceLineId)) }}
                 </span>
@@ -249,9 +259,16 @@
             >保存草稿</a-button
           >
           <a-button
+            v-if="target && original && status === 'POSTED'"
+            :disabled="busy || dirty || !!transferIssue([original])"
+            :title="transferIssue([original])"
+            @click="emit('transfer', original)"
+            >{{ target.label }}</a-button
+          >
+          <a-button
             v-for="key in operations"
             :key="key"
-            :danger="['delete', 'void', 'reverse'].includes(key)"
+            :danger="['delete', 'void', 'reverse', 'close'].includes(key)"
             :data-design-button="actions[key]"
             :data-design-key="actions[key]"
             :disabled="busy || dirty"
@@ -262,7 +279,7 @@
         <a-space wrap class="summary">
           <span v-if="kind === 'safety'">审核后生效</span>
           <span v-if="kind === 'sale'">仅销售出库，不收款</span>
-          <span v-if="kind === 'allocate'">过账后可转销售出库</span>
+          <span v-if="kind === 'allocate'">{{ status === 'CLOSED' ? '未转余量已释放，恢复时重新预占' : '过账后可转销售出库' }}</span>
           <span v-if="kind === 'salereturn'">按原批次回仓，不退款</span>
           <span v-if="totals.quantity != null"
             >总数量 <strong>{{ displayDecimal(totals.quantity) }}</strong></span
@@ -275,6 +292,18 @@
     </template>
   </RecordPanel>
 
+  <SaleQuote
+    v-if="quote && visible && quoteVisible(quote.row)"
+    :item-id="quote.styleId"
+    :customer-id="quote.customerId"
+    :customer-name="text(draft.customerName)"
+    :effective-date="quote.date"
+    :color-name="quote.color"
+    :size-name="quote.size"
+    :current="quote.price"
+    @close="quote = undefined"
+    @apply="applyQuote"
+  />
   <LotPicker
     v-if="visible && picking && warehouse && canPick(picking)"
     :key="picking"
@@ -335,6 +364,8 @@
   import EntryField from '/@/components/business/stock/components/entry-field.vue';
 
   import LotPicker from '/@/components/business/stock/components/lot-picker.vue';
+  import SaleQuote from '/@/components/business/stock/components/sale-quote.vue';
+  import { canQuoteSale, transferIssue, transferTarget } from '/@/components/business/stock/document-permissions';
   import {
     amount,
     total,
@@ -349,9 +380,10 @@
     type LotChoice,
   } from '/@/components/business/stock/components/detail-lines';
   const props = defineProps<{ kind: Kind; ids?: string[] }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: []; transfer: [row: DocumentRow] }>();
   const kind = props.kind;
   const config = configs[kind];
+  const target = computed(() => transferTarget(kind));
   const pickLabel = kind === 'selfin' ? '选择生产报工' : kind === 'factoryreject' ? '选择原厂批次' : kind === 'salereturn' ? '选择销售出库单' : '选择库存批次';
   const api = stockApi(kind);
   const panel = ref<InstanceType<typeof RecordPanel>>();
@@ -522,6 +554,35 @@
   );
   const rowWrite = (row: Line, key: string) => editable.value && canWrite(kind, key, !original.value, row);
   const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== config.sourceKey && key !== 'sourceLineId';
+  const quote = ref<{ row: Line; customerId: string; date: string; styleId: string; color: string; size: string; price?: string }>();
+  const salePricing = computed(() => kind === 'sale' && canQuoteSale());
+  function quoteVisible(row: Line) {
+    return salePricing.value && cellWrite(row, 'price') &&
+      ['date', 'customerId', 'styleId', 'color', 'size', 'lotId'].every((key) => canView(kind, key, row));
+  }
+  function quoteIssue(row: Line) {
+    if (!text(draft.value.customerId) || !text(draft.value.date)) return '请先填写客户和业务日期';
+    if (!text(row.styleId) || !text(row.color) || !text(row.size)) return '需有完整的款号、颜色和尺码';
+  }
+  function showQuote(row: Line) {
+    if (busy.value || !quoteVisible(row) || quoteIssue(row)) return;
+    quote.value = {
+      row, customerId: text(draft.value.customerId)!, date: text(draft.value.date)!,
+      styleId: text(row.styleId)!, color: text(row.color)!, size: text(row.size)!, price: text(row.price),
+    };
+  }
+  function applyQuote(price: string) {
+    const snapshot = quote.value;
+    quote.value = undefined;
+    if (!snapshot || !isCurrentSession(session) || busy.value || !quoteVisible(snapshot.row)) return;
+    const { row } = snapshot;
+    if (!lines.value.includes(row) || snapshot.date !== draft.value.date || snapshot.customerId !== draft.value.customerId ||
+        snapshot.styleId !== row.styleId || snapshot.color !== row.color || snapshot.size !== row.size || snapshot.price !== text(row.price)) {
+      message.warning('单据或价格已变化，请重新选用');
+      return;
+    }
+    if (!numberIssue(kind, 'price', price)) setLine(row, 'price', price);
+  }
   const partyKey = computed(() => kind === 'factoryreject' ? 'factoryId' : picking.value === 'sourceLineId' ? 'customerId' : undefined);
   const canDuplicate = computed(
     () => checkedRows.value.length > 0 && checkedRows.value.every((row) => !row.sourceLineId || rowWrite(row, 'sourceLineId'))
@@ -549,7 +610,7 @@
       sale: write('sourceLineId')
         ? '直接选批次时保存即预占。选择客户后可带入已过账配货行，沿用原预占，过账时扣减实存。'
         : '按成品批次出库，保存草稿即预占，过账后扣减实存。',
-      factoryreject: '仅可退回所选加工厂的原入库批次。保存草稿即预占，过账时扣减实存。',
+      factoryreject: '可选原厂入库批次及可追溯至该厂的调拨批次。保存草稿即预占，过账时扣减实存。',
       allocate: '保存即预占可用库存。配货过账不扣实存，由销售出库按配货行分批承接。',
       salereturn: '只可退回同客户、同仓库的已过账销售明细。草稿占用可退量，过账后原批次增加实存。',
       otherin: '每行选择面辅料或款号。新批号留空时自动生成，物料按采购单位、成品按件入库。',
@@ -948,6 +1009,7 @@
     confirm = undefined;
     busy.value = false;
     visible.value = false;
+    quote.value = undefined;
     picking.value = '';
     original.value = undefined;
     sourceLimits.value.clear();
@@ -960,11 +1022,37 @@
     recommendationVersions.clear();
   }
   async function requestClose() {
-    if (busy.value || picking.value || confirm) return false;
+    if (busy.value || picking.value || confirm || quote.value) return false;
     if (!visible.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
-  type Opening = { id?: string; copy?: boolean; ids?: string[] };
+  async function fromSources(rows: DocumentRow[], token: number) {
+    const source = kind === 'sale' ? 'allocate' : 'sale';
+    const authorized = () => transferTarget(source)?.kind === kind && !transferIssue(rows);
+    if (!authorized()) return false;
+    const { customerId, customerName, warehouseId, warehouseName } = rows[0];
+    if (!text(customerId) || !text(warehouseId)) return false;
+    const { data } = await api.options('sourceLineId', undefined, text(customerId), text(warehouseId), undefined, {
+      sourceDocumentIds: rows.map((r) => r.id).join(','),
+    });
+    if (token !== epoch || !isCurrentSession(session) || !authorized()) return false;
+    // 整批带入，不能漏掉一张单或用库存可用量替代配货 / 可退余量。
+    if (!data.length || data.length > 500 || data.some((r) => !r.value || !text(r.lotId) || !text(r.available) || numberIssue(kind, 'quantity', r.available))) {
+      message.warning('来源批次或可转余量已变化，请刷新后重新选择');
+      return false;
+    }
+    const copied = data.map((item) => {
+      const take = text(item.available)!;
+      sourceLimits.value.set(item.value, take);
+      return fromLot(kind, { ...item, take }, (key) => canView(kind, key, item, true), true);
+    });
+    Object.assign(draft.value, { customerId, customerName, warehouseId, warehouseName, lines: copied });
+    manualWarehouses.add('warehouseId');
+    extra.design.queue('详情·' + (kind === 'sale' ? '选择配货单' : '来源带入'));
+    message.info(`已带入 ${rows.length} 张单据的 ${copied.length} 行余量，请核对数量后保存草稿`);
+    return true;
+  }
+  type Opening = { id?: string; copy?: boolean; ids?: string[]; sources?: DocumentRow[] };
   async function open(input: Opening = {}) {
     if (busy.value || !can('query')) return;
     if (visible.value && !(await requestClose())) return;
@@ -1015,7 +1103,9 @@
         }
         if (write('date')) draft.value.date = dayjs().format('YYYY-MM-DD');
         draft.value.lines ??= [];
-        if (!record) {
+        if (input.sources) {
+          if (!(await fromSources(input.sources, token)) || token !== epoch || !isCurrentSession(session)) return;
+        } else if (!record) {
           await Promise.all([
             suggestWarehouse('warehouseId', undefined, config.finishedOnly),
             kind === 'transfer' ? suggestWarehouse('targetWarehouseId') : undefined,
@@ -1025,7 +1115,7 @@
       }
       tab.value = tabs.value[0]?.key ?? '';
       page.value = 1;
-      initial.value = draftValue(draft.value);
+      initial.value = input.sources ? draftValue({}) : draftValue(draft.value);
       visible.value = true;
     } catch {
       if (token === epoch) reset();
@@ -1228,7 +1318,8 @@
     if (!row || !allowed(kind, row, key) || dirty.value || busy.value) return;
     const token = epoch;
     ask(
-      '确认' + actions[key] + '「' + title.value + '」？',
+      '确认' + actions[key] + '「' + title.value + '」？' +
+        (key === 'close' ? '将释放未转销售的预占量。' : key === 'reopen' ? '将重新校验库存并预占未转数量。' : ''),
       async () => {
         if (!allowed(kind, row, key) || dirty.value) return;
         busy.value = true;
@@ -1244,7 +1335,7 @@
           if (token === epoch) busy.value = false;
         }
       },
-      ['void', 'delete', 'reverse'].includes(key)
+      ['void', 'delete', 'reverse', 'close'].includes(key)
     );
   }
   watch(
@@ -1311,6 +1402,11 @@
   }
   .scanner {
     margin-bottom: 10px;
+  }
+  .choose-price {
+    display: block;
+    margin-top: 6px;
+    padding-inline: 0;
   }
   .hint {
     margin: 0 0 12px;

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import List from '/@/components/business/stock/list.vue';
 
-import { canCreateStock } from '../document-permissions';
+import { canCreateStock, canQuoteSale, canScanStock, transferIssue, transferTarget } from '../document-permissions';
 import { rollLabels } from '../roll-label';
 import { stockApi, type Kind } from '/@/api/business/stock/stock-api';
 
@@ -115,6 +115,53 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 describe('库存列表交互', () => {
+  it.each([
+    ['allocate', 'sale', '转销售出库'],
+    ['sale', 'salereturn', '转客户退货'],
+  ] as const)('%s 多选同仓同客户过账单，按目标模块授权打开新单草稿', async (kind, target, label) => {
+    const row = { ...approved, status: 'POSTED', warehouseId: '23', customerId: '12' };
+    const list = [row, { ...row, id: '9007199254740993124' }];
+    mocks.page.mockResolvedValueOnce({ data: { list, total: 2 } });
+    const { root, find } = await mount(kind);
+    find('table').rowSelection.onChange(list.map((r) => r.id));
+    await settle();
+    await click(root, label);
+    expect(mocks.open).toHaveBeenCalledWith(target, { sources: list });
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(transferIssue([row, { ...row, customerId: '13' }])).toContain('同一客户');
+    expect(transferIssue([row, { ...row, warehouseId: '24' }])).toContain('同一仓库');
+    expect(transferIssue([approved])).toContain('已过账');
+    expect(transferIssue(Array(51).fill(row))).toContain('50');
+    for (const key of ['stock:' + target + ':transfer', 'stock:' + kind + ':query', 'stock:' + target + ':add',
+      'stock' + target[0].toUpperCase() + target.slice(1) + '.available']) {
+      mocks.denied.add(key);
+      expect(transferTarget(kind)).toBeUndefined();
+      mocks.denied.delete(key);
+    }
+  });
+  it.each([['POSTED', 'close', '关闭余量'], ['CLOSED', 'reopen', '恢复余量']])('配货 %s 独立操作，带原版本号', async (status, operation, label) => {
+    mocks.page.mockResolvedValueOnce({ data: { list: [{ ...approved, status }], total: 1 } });
+    const { root, find } = await mount('allocate');
+    find('table').rowSelection.onChange([approved.id]);
+    await settle();
+    await click(root, label);
+    expect(mocks.post).toHaveBeenCalledWith('/admin/stock/allocate/transitions/' + operation, { id: approved.id, version: 0 });
+  });
+  it('条码选批和选用价格分别复核档案来源权限', () => {
+    expect(canScanStock('sale')).toBe(true);
+    expect(canScanStock('roll')).toBe(false);
+    expect(canQuoteSale()).toBe(true);
+    for (const key of ['stockSale.color', 'product:barcode:query', 'productBarcode.barcode', 'productBarcode.disabledFlag', 'productItem.skus']) {
+      mocks.denied.add(key);
+      expect(canScanStock('sale')).toBe(false);
+      mocks.denied.delete(key);
+    }
+    for (const key of ['product:customerPrice:quote', 'productCustomerPrice.source', 'productCustomerPrice.price', 'customer.priceType', 'productItem.colors']) {
+      mocks.denied.add(key);
+      expect(canQuoteSale()).toBe(false);
+      mocks.denied.delete(key);
+    }
+  });
   it.each([
     ['factoryreject', 'factoryName', false],
     ['allocate', 'customerName', false],

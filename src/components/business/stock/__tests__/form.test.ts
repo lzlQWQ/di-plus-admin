@@ -4,9 +4,10 @@ import * as VueRuntime from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { all, node, renderer, settle, click, container } from '/@/test-utils/renderer';
+import { all, node, renderer, settle, click, container, content } from '/@/test-utils/renderer';
 import { choices, difference, numberIssue, total, amount, exceeds } from '../components/detail-lines';
 import Form from '/@/components/business/stock/form.vue';
+import SaleQuote from '../components/sale-quote.vue';
 import { configs, type Kind } from '/@/api/business/stock/stock-api';
 
 const api = vi.hoisted(() => ({
@@ -126,11 +127,14 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(Form, '../form.vue');
+renderVue(SaleQuote, '../components/sale-quote.vue');
 
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
   const app = renderer.createApp(Form, { kind });
   app.provide(ssrContextKey, { modules: new Set() });
+  app.component('a-modal', container('modal'));
+  app.component('a-alert', container('alert'));
   for (const tag of [
     'a-button',
     'a-space',
@@ -216,6 +220,52 @@ async function pick(root: ReturnType<typeof node>, items: object[], button?: str
   await settle();
 }
 describe('库存单据', () => {
+  it.each(['sale', 'salereturn'] as const)('%s 批转时取实时余量，待人工确认保存，保留十位小数与长主键', async (kind) => {
+    const { root, editor, panel } = mount(kind);
+    const source = { status: 'POSTED', customerId: '12', warehouseId: '33', customerName: '客户甲', warehouseName: '成品仓' };
+    const next = { ...sourceItem, value: '9007199254740993101', available: '3' };
+    api.getRequest.mockResolvedValueOnce({ data: [sourceItem, next] });
+    await editor.open({ sources: [{ ...source, id: item.value }, { ...source, id: '9' }] });
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/stock/' + kind + '/options/sourceLineId',
+      expect.objectContaining({ sourceDocumentIds: item.value + ',9', parent: '12', warehouseId: '33' }));
+    expect(api.recommend).not.toHaveBeenCalled();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(panel().draft.lines[0]).toMatchObject({ sourceLineId: sourceItem.value, lotId: sourceItem.lotId, quantity: sourceItem.available });
+    expect(panel().draft.lines[0].price).toBe(kind === 'sale' ? undefined : sourceItem.price);
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([sourceItem, next].map((r) => ({
+      sourceLineId: r.value, quantity: r.available, ...(kind === 'sale' ? { lotId: r.lotId } : {}),
+    })));
+  });
+  it('多品牌同色码不默认取首条，手动选中并确认后才能替换原销售单价零', async () => {
+    const { root, panel } = await create('sale');
+    field(root, 'customerId').onChange('12', { label: '样例客户' });
+    await pick(root, [{ ...sourceItem, color: '藏蓝', size: 'M', take: '1' }]);
+    field(root, 'price').onChange('0');
+    const sku = { itemId: sourceItem.styleId, colorName: '藏蓝', sizeName: 'M', skuId: '99999999999900011', skuVersion: 0 };
+    const other = { ...sku, skuId: '99999999999900012' };
+    api.getRequest.mockResolvedValueOnce({ data: { list: [sku, other, { ...sku, colorName: '粉色' }], total: 3 } })
+      .mockResolvedValueOnce({ data: { skuId: sku.skuId, skuVersion: 1, price: '188.00', source: 'tier' } })
+      .mockResolvedValueOnce({ data: { skuId: other.skuId, skuVersion: 0, price: '199.01', source: 'customer' } });
+    await click(root, '选用价格');
+    expect(api.getRequest).toHaveBeenCalledTimes(1);
+    const table = () => all(root).find((n) => n.type === 'table' && (n.props['row-key'] ?? n.props.rowKey) === 'skuId')!.props;
+    expect(table()['data-source'] ?? table().dataSource).toHaveLength(2);
+    await (table()['custom-row'] ?? table().customRow)(sku).onClick();
+    await settle();
+    expect(content(root)).toContain('刷新规格');
+    expect(content(root)).not.toContain('确认替换单价');
+    expect(panel().draft.lines[0].price).toBe('0');
+    await (table()['row-selection'] ?? table().rowSelection).onSelect(other);
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/customer-price/quote',
+      { skuId: other.skuId, skuVersion: 0, customerId: '12', effectiveDate: panel().draft.date });
+    expect(panel().draft.lines[0].price).toBe('0');
+    await click(root, '确认替换单价');
+    expect(panel().draft.lines[0].price).toBe('199.01');
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
   it.each(kinds)('%s 空列表可新建，未填仓库时拒绝提交', async (kind) => {
     const { editor, root } = mount(kind);
     await editor.open();
@@ -484,7 +534,7 @@ describe('批次选择与权限', () => {
     const onAppend = vi.fn();
     const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, partyId, sourceLine: kind === 'sale', previous: [], lines: [], onAppend });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert']) app.component(tag, container(tag));
+    for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert', 'a-radio-group', 'a-radio-button']) app.component(tag, container(tag));
     const root = node('root');
     app.mount(root);
     cleanups.push(() => app.unmount());
@@ -506,12 +556,29 @@ describe('批次选择与权限', () => {
     await click(root, '带入所选（1）');
     expect(onAppend.mock.calls[0][0][0]).toMatchObject({ value: sourceItem.value, take: '2.0000000001' });
   });
-  it('退厂仅查询指定加工厂的原仓批次', async () => {
+  it('退厂仅查询指定仓库及加工厂的可追溯批次', async () => {
     await picker('factoryreject');
     expect(api.getRequest).not.toHaveBeenCalled();
     api.getRequest.mockResolvedValueOnce({ data: [] });
     await picker('factoryreject', undefined, item.value);
     expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/factoryreject/options/lotId', expect.objectContaining({ warehouseId: '35', parent: item.value }));
+  });
+  it('条码保留前导零，跨批次不擅自勾选，唯一匹配可连续扫码', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: [] })
+      .mockResolvedValueOnce({ data: [sourceItem, { ...sourceItem, value: '123' }] })
+      .mockResolvedValueOnce({ data: [sourceItem] });
+    const { root, search, onAppend } = await picker('allocate');
+    await settle();
+    all(root).find((el) => el.type === 'a-radio-group')!.props['onUpdate:value']('sku');
+    await settle();
+    search('00120');
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/allocate/options/lotId', expect.objectContaining({ barcode: '00120', keyword: undefined }));
+    expect(content(root)).toContain('带入所选（0）');
+    search('00121');
+    await settle();
+    await click(root, '带入所选（1）');
+    expect(onAppend.mock.calls[0][0][0].value).toBe(sourceItem.value);
   });
   it('生产报工可按单号精确选择并带入授权余量', async () => {
     api.getRequest

@@ -5,7 +5,7 @@
     v-if="canImport"
     :key="user.permissionVersion"
     ref="importRef"
-    :title="meta.title + '导入'"
+    :title="meta.title + '导入' + (canScanStock(kind) ? ' · 库存批次可填「条码:完整码值」，需唯一匹配' : '')"
     :columns="columns"
     :api="api.importer"
     @success="emit('success')"
@@ -26,7 +26,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
 
-  import { canCreateStock } from '/@/components/business/stock/document-permissions';
+  import { canCreateStock, canScanStock } from '/@/components/business/stock/document-permissions';
 
   const props = defineProps<{ kind: Kind; query: object; disabled: boolean }>();
   const emit = defineEmits<{ success: [] }>();

@@ -130,8 +130,17 @@ export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
 export type DocumentRow = Line & { version?: number; number?: string; status?: string; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
-export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', VOID: '已作废' };
-export const actions: Record<string, string> = { approve: '审核', unapprove: '反审核', post: '过账', reverse: '冲销', void: '作废', delete: '删除' };
+export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', CLOSED: '已关闭', VOID: '已作废' };
+export const actions: Record<string, string> = {
+  approve: '审核',
+  unapprove: '反审核',
+  post: '过账',
+  close: '关闭余量',
+  reopen: '恢复余量',
+  reverse: '冲销',
+  void: '作废',
+  delete: '删除',
+};
 export const captions: Record<string, string> = {
   number: '单据编号',
   status: '状态',
@@ -365,6 +374,10 @@ export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
       return row.status === 'DRAFT' || row.status === 'VOID';
     case 'post':
       return configs[kind].posting && row.status === 'APPROVED';
+    case 'close':
+      return kind === 'allocate' && row.status === 'POSTED';
+    case 'reopen':
+      return kind === 'allocate' && row.status === 'CLOSED';
     case 'reverse':
       return configs[kind].posting && row.status === 'POSTED';
     default:
@@ -379,8 +392,8 @@ export function stockApi(kind: Kind) {
     detail: (id: Id, print = false) =>
       response<DocumentRow>(print ? getRequest(`/admin/stock/${kind}/${id}`, { print: true }) : getRequest(`/admin/stock/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/stock/${kind}/${id}/history`)),
-    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id) =>
-      response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId, documentId })),
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id, filter?: { barcode: string } | { sourceDocumentIds: string }) =>
+      response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId, documentId, ...filter })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/stock/${kind}`, body, config) : postRequest(`/admin/stock/${kind}`, body, config)),
     transition: (op: string, { id, version }: DocumentRow) =>

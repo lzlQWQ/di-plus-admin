@@ -10,12 +10,23 @@
   >
     <div class="pick">
       <a-space wrap>
+        <a-radio-group
+          v-if="canScanSku"
+          v-model:value="mode"
+          button-style="solid"
+          aria-label="查找方式"
+          @change="switchMode"
+        >
+          <a-radio-button value="lot">批号</a-radio-button>
+          <a-radio-button value="sku">成品条码</a-radio-button>
+        </a-radio-group>
         <a-input-search
+          ref="input"
           v-model:value="search"
           allow-clear
           autofocus
-          :placeholder="sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : '输入批号或扫码后回车'"
-          :aria-label="sourceLine ? sourceName + '号' : selfin ? '生产报工单号' : '批号或条码'"
+          :placeholder="byBarcode ? '扫描或输入完整成品条码后回车' : sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : '输入批号或扫码后回车'"
+          :aria-label="byBarcode ? '成品条码' : sourceLine ? sourceName + '号' : selfin ? '生产报工单号' : '批号或条码'"
           enter-button="查询"
           style="width: min(368px, 70vw)"
           @search="queue"
@@ -34,7 +45,8 @@
         仅列出同仓、同客户的已过账{{ sourceName }}明细。可按“单号#行号”精确查找，支持跨单勾选。
         {{ kind === 'sale' ? '沿用配货预占，过账时扣减实存。' : '按原批次退回，保存时复核可退量。' }}
       </span>
-      <span v-else-if="kind === 'factoryreject'" class="hint">仅列出所选加工厂的已入库成品批次。请核对原批号、款号和规格后填写退厂数量。</span>
+      <span v-else-if="byBarcode" class="hint">按已审核条码对应的款色码查找。唯一批次自动勾选，同款多批请核对货位后勾选。连续扫码保留已选。</span>
+      <span v-else-if="kind === 'factoryreject'" class="hint">仅列出所选加工厂的原批次及可追溯至该厂的调拨批次，请核对批号和规格后填写退厂数量。</span>
       <span v-else class="hint"
         >批号唯一匹配时自动勾选，连续扫码保留已选。可先选批次，带入后再填{{ caption }}。{{ count ? '相同批次只能盘点一次。' : '' }}</span
       >
@@ -86,7 +98,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onBeforeUnmount, watch } from 'vue';
+  import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
+  import { canScanStock } from '../document-permissions';
   import { message } from 'ant-design-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -117,6 +130,14 @@
     signed = props.kind === 'adjust';
   const view = (key: string, row?: Line) =>
     sourceLine && key === 'available' ? canViewRemainder(props.kind) : canView(props.kind, key, row, sourceLine);
+  const canScanSku = computed(() => sourceKey === 'lotId' && canScanStock(props.kind));
+  const mode = ref<'sku' | 'lot'>('lot');
+  const byBarcode = computed(() => mode.value === 'sku' && canScanSku.value);
+  const input = ref<{ focus: () => void }>();
+  function switchMode() {
+    search.value = '';
+    void nextTick(() => input.value?.focus());
+  }
   function canPick() {
     if (!view(sourceKey) || !props.warehouse) return false;
     if (sourceLine || props.kind === 'factoryreject') return !!props.partyId && can(props.kind, 'transfer');
@@ -169,23 +190,30 @@
   }
   let epoch = 0;
   // 扫码枪连续回车时必须按输入次序处理，不能因上一批尚未响应就丢失勾选。
-  const backlog: string[] = [];
+  const backlog: { keyword: string; barcode: boolean }[] = [];
   function queue(keyword: string) {
-    backlog.push(keyword.trim());
+    if (byBarcode.value && keyword.trim().length > 160) {
+      message.warning('成品条码最多 160 字，请核对输入');
+      return;
+    }
+    backlog.push({ keyword: keyword.trim(), barcode: byBarcode.value && !!keyword.trim() });
     search.value = '';
     if (!loading.value) void load();
   }
   async function load() {
     const token = ++epoch,
       session = captureSession(),
-      keyword = backlog.shift() ?? '';
+      { keyword, barcode } = backlog.shift() ?? { keyword: '', barcode: false };
     if (!canPick()) return;
     failed.value = false;
     loading.value = true;
     try {
       const parent = selfin ? props.documentId : props.partyId;
-      const { data } = await stockApi(props.kind).options(sourceKey, keyword, parent, props.warehouse, sourceLine ? props.documentId : undefined);
-      if (token !== epoch || !isCurrentSession(session) || !canPick()) return;
+      if (barcode && !canScanSku.value) return;
+      const { data } = await stockApi(props.kind).options(
+        sourceKey, barcode ? undefined : keyword, parent, props.warehouse, sourceLine ? props.documentId : undefined, barcode ? { barcode: keyword } : undefined
+      );
+      if (token !== epoch || !isCurrentSession(session) || !canPick() || (barcode && !canScanSku.value)) return;
       const prior = new Map(selected.value.map((r) => [r.value, r]));
       // 重查命中的行只保留手填数量。字段、余量均采用本次授权投影，旧值不得填补已撤权字段。
       result.value = choices(props.kind, data, props.lines, props.previous, view, sourceLine).map((r) => ({ ...r, take: prior.get(r.value)?.take }));
@@ -196,13 +224,13 @@
         return current ? [current] : returned.has(row.value) ? [] : [row];
       });
       // 同名批次即使只剩一条仍有可用量，也要由用户确认货位和规格。
-      const hits = data.filter((r) => keyword && (sourceLine ? r.sourceLineName : r.lotName || r.label) === keyword);
+      const hits = barcode ? data : data.filter((r) => keyword && (sourceLine ? r.sourceLineName : r.lotName || r.label) === keyword);
       const exact = hits.length === 1 ? result.value.find((r) => r.value === hits[0].value) : undefined;
       if (exact) {
         if (prior.has(exact.value)) message.info('该' + sourceName + '已勾选');
         else selected.value.push(exact);
       } else if (keyword && !result.value.length) message.info('没有符合条件的新' + sourceName);
-      else if (hits.length > 1) message.info('有多个同名' + sourceName + '，请核对货位与规格后勾选');
+      else if (hits.length > 1) message.info(barcode ? '该条码匹配多个批次，请核对批号与货位后勾选' : '有多个同名' + sourceName + '，请核对货位与规格后勾选');
     } catch {
       if (token === epoch) {
         result.value = [];

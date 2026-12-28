@@ -45,11 +45,18 @@
           <a-button v-if="canCreate" type="primary" :disabled="blocked" @click="create()"><PlusOutlined />新建</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-if="canCreate" :disabled="blocked || !list.single" @click="create(list.single)">复制新增</a-button>
+          <a-button
+            v-if="target"
+            :disabled="blocked || editing || !!transferIssue(list.targets)"
+            :title="transferIssue(list.targets) || '按可用余量生成草稿，核对后再保存'"
+            @click="transfer(list.targets)"
+            >{{ target.label }}</a-button
+          >
           <RollLabels v-if="kind === 'roll' && canPrintRoll()" :document-row="list.single" :disabled="blocked || editing" />
           <a-button
             v-for="op in operations"
             :key="op"
-            :danger="['void', 'reverse', 'delete'].includes(op)"
+            :danger="['void', 'reverse', 'delete', 'close'].includes(op)"
             :disabled="!canExecute(op)"
             :title="hint(op)"
             @click="execute(op)"
@@ -112,7 +119,8 @@
         />
       </div>
     </a-card>
-    <StockForm ref="editor" :kind="kind" :ids="ids" @saved="refresh" />
+    <StockForm ref="editor" :kind="kind" :ids="ids" @saved="refresh" @transfer="transfer([$event])" />
+    <StockForm v-if="target && transferring" ref="destination" :kind="target.kind" @saved="refresh" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
       <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }"
@@ -126,7 +134,7 @@
   </section>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -161,7 +169,7 @@
   import EntryField from '/@/components/business/stock/components/entry-field.vue';
 
   import RollLabels from '/@/components/business/stock/components/roll-labels.vue';
-  import { canCreateStock, canPrintRoll } from '/@/components/business/stock/document-permissions';
+  import { canCreateStock, canPrintRoll, transferTarget, transferIssue } from '/@/components/business/stock/document-permissions';
 
   const props = defineProps<{ kind: Kind }>();
   const kind = props.kind,
@@ -173,7 +181,7 @@
   const canCreate = computed(() => canCreateStock(kind));
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
-  const statuses = Object.keys(states).filter((s) => meta.posting || s !== 'POSTED');
+  const statuses = Object.keys(states).filter((s) => (meta.posting || s !== 'POSTED') && (kind === 'allocate' || s !== 'CLOSED'));
   const statusColors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', VOID: 'default' };
   const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, status: '', keyword: '', extensionFilter: undefined as string | undefined });
   const dates = ref<[string, string] | null>();
@@ -221,16 +229,26 @@
     busy = ref(false);
   const company = ref<InstanceType<typeof CompanyTools>>();
   const editor = ref<InstanceType<typeof StockForm>>();
+  const target = computed(() => transferTarget(kind));
+  const transferring = ref(false);
+  const destination = ref<InstanceType<typeof StockForm>>();
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
-  const editing = computed(() => !!editor.value?.visible);
-  const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || !permitted('query')));
+  const editing = computed(() => !!(editor.value?.visible || destination.value?.visible));
+  import { useUsageLink } from '/@/components/business/product/usage-link';
+  if (['allocate', 'sale', 'salereturn'].includes(kind)) useUsageLink(meta.resource, () => loading.value, async (id) => {
+    if (blocked.value || editing.value || !editor.value) return false;
+    list.clear();
+    list.locate(id);
+    await editor.value.open({ id });
+  });
+  const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || destination.value?.busy || !permitted('query')));
   const list = useRecordList<DocumentRow>(() => rows.value, {
     disabled: () => blocked.value,
     open: (row) =>
       company.value
         ? company.value.detail(row.id, () => editor.value?.open({ id: row.id, ids: ids.value }))
         : editor.value?.open({ id: row.id, ids: ids.value }),
-    isOpen: () => !!editor.value?.visible,
+    isOpen: () => editing.value,
     beforeLeave: () => leave(),
   });
   const statusSummary = computed(() =>
@@ -244,7 +262,22 @@
       : ''
   );
   async function leave() {
+    if (destination.value?.visible) return !!(await destination.value.requestClose());
     return !editor.value?.visible || !!(await editor.value.requestClose());
+  }
+  async function transfer(rows: DocumentRow[]) {
+    if (blocked.value || !target.value || transferIssue(rows)) return;
+    const session = captureSession();
+    const sources = rows.slice();
+    busy.value = true;
+    try {
+      if (!(await leave()) || !isCurrentSession(session)) return;
+      transferring.value = true;
+      await nextTick();
+      if (isCurrentSession(session) && target.value) await destination.value?.open({ sources });
+    } finally {
+      busy.value = false;
+    }
   }
   async function create(row?: DocumentRow) {
     const session = captureSession();
@@ -252,7 +285,11 @@
     await editor.value?.open(row ? { id: row.id, copy: true } : {});
   }
   const operations = computed(() =>
-    view('status') ? Object.keys(actions).filter((op) => permitted(op) && (meta.posting || !['post', 'reverse'].includes(op))) : []
+    view('status')
+      ? Object.keys(actions).filter(
+          (op) => permitted(op) && (meta.posting || !['post', 'reverse'].includes(op)) && (kind === 'allocate' || !['close', 'reopen'].includes(op))
+        )
+      : []
   );
   function canExecute(op: string) {
     return !blocked.value && !editing.value && list.targets.length > 0 && list.targets.every((row) => allowed(kind, row, op));
@@ -262,10 +299,13 @@
     unapprove: '已审核单据',
     post: '已审核单据',
     reverse: '已过账单据',
+    close: '已过账配货单，关闭后释放未转余量',
+    reopen: '已关闭配货单，恢复时重新校验可用库存',
     void: '草稿或已审核单据',
     delete: '草稿或已作废单据',
   };
   function hint(op: string) {
+    if (op === 'close' || op === 'reopen') return reasons[op];
     return canExecute(op) ? undefined : '请仅选择' + reasons[op];
   }
   async function execute(op: string) {
