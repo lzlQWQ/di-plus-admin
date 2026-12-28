@@ -16,7 +16,7 @@
   import { useRouter } from 'vue-router';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
-  import { useMenuEntries } from './use-menu-entries';
+  import { searchMenuEntries, useMenuEntries } from './use-menu-entries';
   const props = defineProps<{ collapsed?: boolean }>();
   const router = useRouter(),
     user = useUserStore(),
@@ -36,12 +36,7 @@
     else keyword.value = '';
   }
   const entries = useMenuEntries();
-  const hits = computed(() => {
-    const words = keyword.value.trim().toLowerCase().split(/\s+/);
-    return entries.value
-      .filter((item) => words.every((word) => item.title.toLowerCase().includes(word)))
-      .sort((a, b) => Number(b.label.includes(words[0])) - Number(a.label.includes(words[0])));
-  });
+  const hits = computed(() => searchMenuEntries(entries.value, keyword.value));
   function select(id: string) {
     const item = entries.value.find((m) => m.value === id);
     if (!item) return;
