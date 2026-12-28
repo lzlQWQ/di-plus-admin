@@ -1,0 +1,204 @@
+<template>
+  <RecordPanel v-if="visible" :open="visible" :dirty="false" :dialog-width="840" title="选择来源单据" @close="close">
+    <div class="origins">
+      <div class="summary">
+        <strong v-if="partnerName">{{ partnerName }}</strong>
+        <span v-if="currencyName">{{ currencyName }}</span>
+        <span>仅显示相同往来对象和币种的可用单据，已带入的来源自动排除。</span>
+      </div>
+      <a-radio-group
+        :value="type"
+        :options="options"
+        option-type="button"
+        button-style="solid"
+        aria-label="来源类型"
+        class="source-types"
+        @update:value="switchType"
+      />
+      <form class="search" @submit.prevent="query">
+        <a-input v-model:value="keyword" allow-clear :maxlength="100" aria-label="来源单号" placeholder="输入来源单号" />
+        <a-button html-type="submit" type="primary" :loading="loading">查询</a-button>
+        <a-button @click="reset">重置</a-button>
+      </form>
+      <a-alert v-if="failed" type="error" show-icon message="来源单据加载失败，请重新查询" />
+      <div v-if="limited" class="summary">仅返回前 100 条，请输入更完整的单号查询。</div>
+      <RecordTable
+        v-if="!failed"
+        :row-key="key"
+        size="small"
+        bordered
+        :columns="columns"
+        :data-source="rows"
+        :loading="loading"
+        :pagination="false"
+        :scroll="{ x: 'max-content', y: 'max(165px, calc(100dvh - 390px))' }"
+        v-bind="list.table"
+      >
+        <template #bodyCell="{ record, column }">
+          <span v-if="column.dataIndex === 'sourceLabel'">{{ record.sourceLabel }}</span>
+          <span v-else>{{ displayDecimal(record[column.dataIndex]) }}</span>
+        </template>
+        <template #emptyText>{{ loading ? '正在查询来源单据' : '没有可带入的单据，请核对单号、权限及可用额度' }}</template>
+      </RecordTable>
+    </div>
+    <template #footer>
+      <a-space wrap>
+        <a-button @click="close">取消</a-button>
+        <a-button type="primary" :disabled="loading || !list.targets.length" @click="pick">
+          {{ list.selected.length ? '带入 ' + list.selected.length + ' 条' : '带入当前行' }}
+        </a-button>
+        <span class="summary">勾选可批量带入，切换来源或查询会清空选择。</span>
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { financeApi, type Kind, type Origin } from '/@/api/business/finance/finance-api';
+  import { originNames, useFinanceAccess } from '/@/api/business/finance/finance-model';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import type { Id } from '/@/types/id';
+
+  const props = defineProps<{
+    kind: Kind;
+    partnerType: string;
+    partnerId: Id;
+    partnerName?: string;
+    currencyId: Id;
+    currencyName?: string;
+    creating: boolean;
+    types: string[];
+    excluded: string[];
+  }>();
+  const emit = defineEmits<{ picked: [rows: Origin[]] }>();
+  const { canPick, view } = useFinanceAccess(props.kind);
+  const api = financeApi(props.kind);
+  const visible = ref(false);
+  const loading = ref(false);
+  const failed = ref(false);
+  const limited = ref(false);
+  const type = ref('');
+  const keyword = ref('');
+  const rows = ref<Origin[]>([]);
+  const key = (row: Origin) => row.sourceType + ':' + row.sourceId;
+  const list = useRecordList(() => rows.value, { key, disabled: () => loading.value, open: () => pick() });
+  const allowed = (value: string) => props.types.includes(value) && canPick(value, props.partnerType, props.creating);
+  const options = computed(() => props.types.filter(allowed).map((value) => ({ value, label: originNames[value] })));
+  const columns = computed(() =>
+    [
+      { title: '来源单号', dataIndex: 'sourceLabel', width: 235 },
+      ...(view('sourceAmount') ? [{ title: '原单金额（原币）', dataIndex: 'sourceAmount', width: 180, align: 'right' }] : []),
+      ...(view('sourceRemaining') ? [{ title: '可用金额（原币）', dataIndex: 'sourceRemaining', width: 180, align: 'right' }] : []),
+    ].map((column) => ({ ...column, headerQuery: 'resize' }))
+  );
+  let epoch = 0;
+  let session: ReturnType<typeof captureSession>;
+  function open() {
+    if (!props.partnerId || !props.currencyId || !options.value.length) return;
+    session = captureSession();
+    visible.value = true;
+    type.value = options.value[0].value;
+    reset();
+  }
+  function close() {
+    epoch++;
+    visible.value = false;
+    loading.value = false;
+    rows.value = [];
+    list.clear();
+    list.locate(undefined);
+  }
+  onBeforeUnmount(close);
+  watch(
+    () =>
+      [props.kind, props.partnerType, props.partnerId, props.currencyId, props.creating, props.types.join(','), props.excluded.join(',')].join('|'),
+    close
+  );
+  watch(
+    () => visible.value && !active(),
+    (blocked) => {
+      if (blocked) close();
+    }
+  );
+  function switchType(next: string) {
+    if (next === type.value || !allowed(next)) return;
+    type.value = next;
+    reset();
+  }
+  function reset() {
+    keyword.value = '';
+    void query();
+  }
+  function active() {
+    return visible.value && isCurrentSession(session) && allowed(type.value);
+  }
+  async function query() {
+    if (!active()) return;
+    const ticket = ++epoch;
+    const { partnerType, partnerId, currencyId } = props;
+    loading.value = true;
+    failed.value = limited.value = false;
+    list.clear();
+    list.locate(undefined);
+    rows.value = [];
+    try {
+      const { data } = await api.origins({ partnerType, partnerId, currencyId, sourceType: type.value, keyword: keyword.value.trim() });
+      if (ticket !== epoch || !active()) return;
+      limited.value = data.length >= 100;
+      const seen = new Set(props.excluded);
+      rows.value = data.filter((row) => {
+        if (row.sourceType !== type.value || !row.sourceId || !row.sourceLabel || row.sourceVersion == null || seen.has(key(row))) return false;
+        seen.add(key(row));
+        return true;
+      });
+    } catch {
+      if (ticket === epoch && active()) failed.value = true;
+    } finally {
+      if (ticket === epoch) loading.value = false;
+    }
+  }
+  function pick() {
+    if (!active() || loading.value || !list.targets.length) return;
+    const selected = list.targets;
+    if (selected.some((row) => row.sourceType !== type.value || props.excluded.includes(key(row)))) return;
+    close();
+    emit('picked', selected);
+  }
+  defineExpose({ open });
+</script>
+
+<style scoped>
+  .origins {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .summary,
+  .source-types,
+  .search {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .source-types {
+    column-gap: 0;
+  }
+  .summary {
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+  }
+  .summary strong {
+    color: var(--di-text);
+  }
+  .search > :first-child {
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: 360px;
+  }
+</style>

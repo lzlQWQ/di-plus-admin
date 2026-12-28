@@ -8,6 +8,12 @@
             <a-radio-button v-for="status in statuses" :key="status" :value="status">{{ states[status] }}</a-radio-button>
           </a-radio-group>
         </a-form-item>
+        <a-form-item v-if="view('settled')" class="query-form-item">
+          <a-select v-model:value="settlementFilter" class="type-filter" aria-label="结算状态" placeholder="结算状态" allow-clear @change="search">
+            <a-select-option value="0">未结算</a-select-option>
+            <a-select-option value="1">已结算</a-select-option>
+          </a-select>
+        </a-form-item>
         <a-form-item v-if="view('number')" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" placeholder="搜索单据编号" aria-label="单据编号" allow-clear :maxlength="100" />
         </a-form-item>
@@ -61,8 +67,8 @@
             :params="accountParams"
             remote-search
             class="reference"
-            placeholder="收款账户"
-            aria-label="收款账户"
+            :placeholder="titles.accountId"
+            :aria-label="titles.accountId"
             :historical-labels="{}"
             @change="search"
           />
@@ -93,7 +99,7 @@
           <a-button
             v-for="op in operations"
             :key="op"
-            :danger="['void', 'reverse'].includes(op)"
+            :danger="['void', 'reverse', 'unsettle'].includes(op)"
             :disabled="!canExecute(op)"
             :title="hint(op)"
             @click="execute(op)"
@@ -151,6 +157,10 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="colors[text]">{{ states[text] }}</a-tag>
+          <template v-else-if="column.dataIndex === 'settled'">
+            <a-tag v-if="text === 'true'" color="success">{{ settlementLabel(text) }}</a-tag>
+            <span v-else>{{ settlementLabel(text) }}</span>
+          </template>
           <template v-else-if="column.dataIndex === 'partnerType'">{{ partnerNames[text] || '—' }}</template>
           <template v-else-if="column.dataIndex === 'partnerName'">{{ view('partnerId', record.partnerType) ? text || '—' : '—' }}</template>
           <template v-else-if="expenseColumns.has(column.dataIndex)">{{
@@ -294,7 +304,8 @@
     partnerNames,
     numeric,
     labelKey,
-    titles,
+    settlementLabel,
+    originNames,
     auditKeys,
     auditTime,
     useFinanceAccess,
@@ -313,12 +324,14 @@
   const user = useUserStore();
   const api = financeApi(kind);
   const { meta, view, can, partners, missing, allowed, authorized, write } = useFinanceAccess(kind);
+  const titles = meta.fieldTitles;
   const canCreate = computed(() => can('add'));
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
   const epoch = ref(0);
   const statuses = Object.keys(states);
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE, status: '' });
+  const settlementFilter = ref<'0' | '1'>();
   const dates = ref<[string, string] | null>();
   const partnerTypes = computed(() => (view('partnerId') ? partners() : ['SUPPLIER', 'FACTORY']));
   const partnerType = computed(() => (meta.payable ? query.partnerType : 'CUSTOMER'));
@@ -341,6 +354,7 @@
     return values;
   });
   function applyDefaults(base: Record<string, string>) {
+    settlementFilter.value = undefined;
     query.status = view('status') && statuses.includes(base.status) ? base.status : '';
     query.keyword = view('number') ? base.keyword || '' : '';
     dates.value = view('date') && base.startDate && base.endDate ? [base.startDate, base.endDate] : null;
@@ -401,8 +415,15 @@
   }
   function hint(op: Action) {
     if (editing.value) return '请先关闭详情';
+    if (meta.statement && list.targets.some((row) => row.status === 'POSTED' && row.settled === 'true') && (op === 'settle' || op === 'reverse')) {
+      return op === 'reverse' ? '请先撤销结算，再冲销' : '已结算单据不能重复结算';
+    }
+    if (op === 'unsettle' && list.targets.some((row) => row.settled !== 'true')) return '请选择已结算的对账单';
     if (list.targets.some((row) => row.status === fromStatus[op] && !allowed(row, op))) return '请检查来源档案及其查看权限';
     if (!canExecute(op)) return '请选择' + states[fromStatus[op]] + '单据';
+    if (op === 'post' && meta.payment) return '过账即核销来源单据，仅记内部往来，不发起收付款';
+    if (op === 'settle') return '结算后可用于核销';
+    if (op === 'unsettle') return '如已被占用，请先解除核销或草稿占用';
     if (op === 'post' || op === 'reverse') return '仅变更内部往来余额，不发起收付款';
   }
   async function execute(op: Action) {
@@ -457,6 +478,7 @@
   const order = [
     'number',
     'status',
+    ...(meta.statement ? ['settled'] : []),
     'date',
     'partnerType',
     'partnerId',
@@ -470,7 +492,16 @@
     'remark',
     ...auditKeys,
   ];
-  const widths: Record<string, number> = { number: 222, status: 104, date: 132, partnerType: 120, currencyId: 136, remark: 220, receiptNo: 192 };
+  const widths: Record<string, number> = {
+    number: 222,
+    status: 104,
+    settled: 112,
+    date: 132,
+    partnerType: 120,
+    currencyId: 136,
+    remark: 220,
+    receiptNo: 192,
+  };
   const baseColumns = computed(() =>
     order
       .filter((key) => view(key))
@@ -480,7 +511,7 @@
         width: widths[key] ?? (key.endsWith('Id') ? 216 : key.endsWith('Time') ? 178 : 168),
         align: numeric.has(key) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: key.endsWith('Id') || key === 'balance' || expenseKeys.includes(key) ? 'resize' : true,
+        headerQuery: key.endsWith('Id') || key === 'balance' || key === 'settled' || expenseKeys.includes(key) ? 'resize' : true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
@@ -493,6 +524,10 @@
   const importRef = ref<{ open(): void }>();
   const importColumns = ref<ExcelImportColumn<FinanceImport>[]>([]);
   const importHint = computed(() => {
+    if (meta.linked) {
+      const types = meta.originTypes.map((code) => originNames[code] + '（' + code + '）').join('、');
+      return '来源类型填写代码，来源编号按选单结果填单号或单号#行序。可选来源为' + types + '。' + meta.hint;
+    }
     if (kind !== 'payableexpense') return;
     const has = (field: string) => importColumns.value.some((col) => col.field === field);
     return [
@@ -572,6 +607,9 @@
   // 翻页和导出始终使用已执行的条件，不提交尚未查询的输入。
   function conditions() {
     const type = view('partnerType') ? partnerType.value : undefined;
+    const headerFilters =
+      query.headerFilters?.filter((item) => item.field !== 'settled' && baseKeys.value.has(item.field)).map((item) => ({ ...item })) ?? [];
+    if (view('settled') && settlementFilter.value) headerFilters.push({ field: 'settled', value: settlementFilter.value });
     return {
       status: view('status') ? query.status || undefined : undefined,
       keyword: view('number') ? query.keyword || undefined : undefined,
@@ -582,7 +620,7 @@
       currencyId: view('currencyId') ? query.currencyId : undefined,
       accountId: view('accountId') ? query.accountId : undefined,
       extensionFilter: query.extensionFilter,
-      headerFilters: query.headerFilters?.filter((item) => baseKeys.value.has(item.field)).map((item) => ({ ...item })),
+      headerFilters: headerFilters.length ? headerFilters : undefined,
       headerSort: query.headerSort && baseKeys.value.has(query.headerSort.field) ? { ...query.headerSort } : undefined,
     };
   }

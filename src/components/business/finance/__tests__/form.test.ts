@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '/@/components/business/finance/form.vue';
+import OriginPicker from '/@/components/business/finance/origin-picker.vue';
 import MatchPanel from '/@/components/business/finance/match-panel.vue';
 import type { Kind } from '/@/api/business/finance/finance-api';
 import { config } from '/@/api/business/finance/finance-model';
@@ -123,6 +124,7 @@ function renderVue(sfc: unknown, path: string) {
     component.render = new Function('Vue', rendered.code)({ ...VueRuntime, vShow: {} });
   }
 }
+renderVue(OriginPicker, '../origin-picker.vue');
 renderVue(Form, '../form.vue');
 renderVue(MatchPanel, '../match-panel.vue');
 
@@ -136,6 +138,7 @@ function mount(kind: Kind) {
     'a-space',
     'a-tag',
     'a-radio',
+    'a-radio-group',
     'a-alert',
     'a-tabs',
     'a-tab-pane',
@@ -642,5 +645,92 @@ describe('财务单据草稿', () => {
     expect(api.putRequest).toHaveBeenCalledTimes(1);
     expect(editor.visible).toBe(false);
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('请求结果未知'));
+  });
+});
+
+describe('对账与收付核销明细', () => {
+  const origin = {
+    sourceType: 'receivablestatement',
+    sourceId: '9007199254740993195',
+    sourceVersion: 0,
+    sourceLabel: 'SO-西湖',
+    sourceAmount: '199.83',
+    sourceRemaining: '187.52',
+  };
+  it.each(['receivablestatement', 'payablestatement', 'receipt', 'payout'] as const)(
+    '%s 从实际选择器带入，保留金额与来源版本，禁止回传只读列',
+    async (kind) => {
+      const meta = config(kind);
+      const sourceType = meta.originTypes[0];
+      const { editor, root, panel } = mount(kind);
+      await editor.showModal();
+      await settle();
+      expect(panel().draft.lines).toEqual([]);
+      expect(content(root)).not.toContain('添加明细');
+      const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+      field('往来对象')['onUpdate:value'](id);
+      field('币种')['onUpdate:value']('31');
+      field('汇率')['onUpdate:value']('1');
+      if (meta.payment) field(meta.fieldTitles.accountId)['onUpdate:value']('38');
+      await settle();
+      api.getRequest.mockResolvedValueOnce({ data: [{ ...origin, sourceType }] });
+      await click(root, '选择来源');
+      await settle();
+      expect(api.getRequest).toHaveBeenCalledWith(
+        '/admin/finance/' + kind + '/origins',
+        expect.objectContaining({ partnerId: id, currencyId: '31', sourceType })
+      );
+      const pickerTable = all(root)
+        .filter((el) => el.type === 'table')
+        .at(-1)!.props;
+      pickerTable.rowSelection.onChange([sourceType + ':' + origin.sourceId]);
+      await settle();
+      await click(root, '带入 1 条');
+      await settle();
+      expect(content(root)).toContain('SO-西湖');
+      expect(content(root)).not.toContain(origin.sourceId);
+      expect(field('往来对象').disabled).toBe(true);
+      expect(field('币种').disabled).toBe(true);
+      expect(panel().draft.lines).toHaveLength(1);
+      const first = panel().draft.lines[0];
+      expect(first.amount).toBe(meta.statement ? origin.sourceAmount : origin.sourceRemaining);
+      first.subjectId = '201';
+      if (meta.payment) {
+        first.amount = '187.53';
+        await click(root, '保存草稿');
+        expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('超过可用金额'));
+        expect(api.postRequest).not.toHaveBeenCalled();
+        first.amount = '88.02';
+      }
+      await click(root, '保存草稿');
+      expect(api.postRequest).toHaveBeenCalledWith(
+        '/admin/finance/' + kind,
+        expect.objectContaining({
+          partnerId: id,
+          currencyId: '31',
+          lines: [{ sourceId: origin.sourceId, sourceType, sourceVersion: 0, amount: meta.statement ? '199.83' : '88.02', subjectId: '201' }],
+        }),
+        undefined
+      );
+    }
+  );
+  it('复制新增不带原单占用、参考号和来源明细', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, lines: [{ ...record.lines[0], ...origin }] } });
+    const { editor, panel } = mount('receipt');
+    await editor.showModal(id, true);
+    await settle();
+    expect(panel().draft.lines).toEqual([]);
+    expect(panel().draft.receiptNo).toBeUndefined();
+    expect(panel().draft.partnerId).toBe(record.partnerId);
+  });
+  it('撤销选源授权后只读查看，不能保存原草稿', async () => {
+    api.denied.add('finance:receipt:source');
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, lines: [{ ...record.lines[0], ...origin }] } });
+    const { editor, root } = mount('receipt');
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).toContain('SO-西湖');
+    expect(content(root)).not.toContain('保存草稿');
+    expect(content(root)).not.toContain('选择来源');
   });
 });

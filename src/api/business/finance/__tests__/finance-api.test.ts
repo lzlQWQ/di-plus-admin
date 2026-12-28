@@ -15,6 +15,7 @@ import {
   operations,
   matchIssue,
   matchLimit,
+  originIssue,
 } from '/@/api/business/finance/finance-model';
 
 const user = vi.hoisted(() => ({
@@ -44,6 +45,7 @@ beforeEach(() => {
 });
 
 const kinds: Kind[] = ['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'];
+const linked: Kind[] = ['receivablestatement', 'payablestatement', 'receipt', 'payout'];
 const id = '9007199254740993123';
 describe('财务页面、授权与接口', () => {
   it('精确比较双方剩余额度，编辑只加回当前行原占用', () => {
@@ -80,9 +82,76 @@ describe('财务页面、授权与接口', () => {
     user.denied.add((access.meta.payable ? 'partnerSupplier' : 'customer') + '.voucherSubjectId');
     expect(access.canBringSubject(doc.partnerType)).toBe(false);
   });
-  it('六个页面的个人表格、字段设计和必填登记均独立', () => {
+  it.each(linked)('%s 来源查询权限、写权限及联动字段分离', async (kind) => {
+    const access = useFinanceAccess(kind);
+    const { meta, view, write, canPick, missing } = access;
+    const partnerType = meta.payable ? 'SUPPLIER' : 'CUSTOMER';
+    const sourceType = meta.originTypes[0];
+    expect(missing()).toEqual([]);
+    for (const key of ['sourceAmount', 'sourceRemaining', 'settled']) {
+      expect(write(key, true)).toBe(false);
+      expect(write(key, false)).toBe(false);
+    }
+    expect(view('settled')).toBe(meta.statement);
+    expect(meta.required.includes('accountId')).toBe(meta.payment);
+    expect(canPick('UNKNOWN', partnerType, true)).toBe(false);
+    expect(canPick(sourceType, partnerType, true)).toBe(true);
+    const query = { partnerId: id, partnerType, currencyId: '31', sourceType, keyword: '单据' };
+    await financeApi(kind).origins(query);
+    expect(getRequest).toHaveBeenCalledWith('/admin/finance/' + kind + '/origins', query);
+    user.denied.add('write:' + meta.resource + 'Create.sourceId');
+    expect(canPick(sourceType, partnerType, true)).toBe(false);
+    expect(canPick(sourceType, partnerType, false)).toBe(true);
+    user.denied.clear();
+    for (const key of ['lines', 'sourceId', 'sourceType', 'sourceAmount', 'sourceRemaining', 'amount', 'partnerType', 'partnerId', 'currencyId']) {
+      user.denied.add(meta.resource + '.' + key);
+      expect(canPick(sourceType, partnerType, false)).toBe(false);
+      expect(missing().length).toBeGreaterThan(0);
+      user.denied.clear();
+    }
+    user.denied.add(meta.permission + 'source');
+    expect(canPick(sourceType, partnerType, true)).toBe(false);
+    expect(write('remark', false)).toBe(false);
+    expect(view('sourceId')).toBe(true);
+  });
+  it.each(['receivablestatement', 'payablestatement'] as const)('%s 结算和撤销结算独立授权，已结算不能直接冲销', (kind) => {
+    const { meta, allowed } = useFinanceAccess(kind);
+    const row = {
+      id,
+      version: 0,
+      partnerType: meta.payable ? 'SUPPLIER' : 'CUSTOMER',
+      partnerId: '11',
+      currencyId: '22',
+      status: 'POSTED',
+      settled: 'false',
+    };
+    const active = (settled?: string) => operations.filter((op) => allowed({ ...row, settled }, op));
+    expect(active('false')).toEqual(['reverse', 'settle']);
+    expect(active('true')).toEqual(['unsettle']);
+    expect(active()).toEqual([]);
+    user.denied.add(meta.permission + 'unsettle');
+    expect(active('true')).toEqual([]);
+    expect(allowed(row, 'settle')).toBe(true);
+    user.denied.add(meta.resource + '.settled');
+    expect(active('false')).toEqual([]);
+  });
+  it('收款复核目标结算状态和查询权，来源金额、版本逐行复核', () => {
+    const access = useFinanceAccess('receipt');
+    user.denied.add('financeReceivablestatement.settled');
+    expect(access.canPick('receivablestatement', 'CUSTOMER', true)).toBe(false);
+    expect(access.canPick('receivableopening', 'CUSTOMER', true)).toBe(true);
+    user.denied.add('finance:receivableopening:query');
+    expect(access.canPick('receivableopening', 'CUSTOMER', true)).toBe(false);
+    const row = { sourceId: id, sourceType: 'receivableopening', sourceVersion: 0, amount: '7.50', sourceAmount: '18.02', sourceRemaining: '7.50' };
+    expect(originIssue(row, false)).toBeUndefined();
+    expect(originIssue({ ...row, amount: '7.51' }, false)).toContain('超过');
+    expect(originIssue({ ...row, sourceVersion: undefined }, false)).toContain('重新选择');
+    expect(originIssue(row, true)).toContain('原单金额');
+    expect(originIssue({ ...row, sourceType: 'SALE_RETURN', amount: '-18.02', sourceAmount: '-18.02' }, true)).toBeUndefined();
+  });
+  it('十个页面的个人表格、字段设计和必填登记均独立', () => {
     const ids = Object.values(TABLE_ID_CONST.BUSINESS);
-    for (const kind of kinds) {
+    for (const kind of [...kinds, ...linked]) {
       const { tableId, resource, title, permission, headers, required } = config(kind);
       expect(ids.filter((value) => value === tableId)).toHaveLength(1);
       expect(modules[resource]).toEqual({ source: resource, title, path: '/business/finance/' + kind + '/list', permission: 'finance:' + kind });
@@ -93,7 +162,7 @@ describe('财务页面、授权与接口', () => {
       expect(designRights(resource, user).fields).toBe(true);
     }
   });
-  it.each(kinds)('%s 选项、变更记录、模板、纠错和状态动作保留长主键', async (kind) => {
+  it.each([...kinds, ...linked])('%s 选项、变更记录、模板、纠错和状态动作保留长主键', async (kind) => {
     const path = '/admin/finance/' + kind;
     const api = financeApi(kind);
     api.options('partnerId', 'CUSTOMER', '甲', id);

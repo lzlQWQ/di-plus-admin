@@ -15,6 +15,10 @@ import {
 
 const tables = TABLE_ID_CONST.BUSINESS;
 const definitions = {
+  receivablestatement: ['应收对账单', 'financeReceivablestatement', tables.FINANCE_RECEIVABLESTATEMENT],
+  payablestatement: ['应付对账单', 'financePayablestatement', tables.FINANCE_PAYABLESTATEMENT],
+  receipt: ['收款单', 'financeReceipt', tables.FINANCE_RECEIPT],
+  payout: ['付款单', 'financePayout', tables.FINANCE_PAYOUT],
   payableopening: ['应付款期初', 'financePayableopening', tables.FINANCE_PAYABLEOPENING],
   payableadjust: ['应付调账单', 'financePayableadjust', tables.FINANCE_PAYABLEADJUST],
   payableexpense: ['应付异常费用单', 'financePayableexpense', tables.FINANCE_PAYABLEEXPENSE],
@@ -25,13 +29,54 @@ const definitions = {
 
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', REVERSED: '已冲销', VOID: '已作废' };
 export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', REVERSED: 'orange', VOID: 'default' };
-export const actions: Record<Action, string> = { approve: '审核', unapprove: '反审核', post: '过账', reverse: '冲销', void: '作废' };
-export const fromStatus: Record<Action, string> = { approve: 'DRAFT', unapprove: 'APPROVED', post: 'APPROVED', reverse: 'POSTED', void: 'DRAFT' };
+export const actions: Record<Action, string> = {
+  approve: '审核',
+  unapprove: '反审核',
+  post: '过账',
+  reverse: '冲销',
+  void: '作废',
+  settle: '结算',
+  unsettle: '撤销结算',
+};
+export const fromStatus: Record<Action, string> = {
+  approve: 'DRAFT',
+  unapprove: 'APPROVED',
+  post: 'APPROVED',
+  reverse: 'POSTED',
+  void: 'DRAFT',
+  settle: 'POSTED',
+  unsettle: 'POSTED',
+};
 export const operations = Object.keys(actions) as Action[];
 export const partnerNames: Record<string, string> = { SUPPLIER: '供应商', FACTORY: '加工厂', CUSTOMER: '客户' };
+const sources = {
+  receivablestatement: ['SALE', 'SALE_RETURN'],
+  payablestatement: ['SUPPLY', 'COOP'],
+  receipt: ['receivablestatement', 'receivableopening', 'receivableadjust'],
+  payout: ['payablestatement', 'payableopening', 'payableadjust'],
+} as const;
+export const originNames: Record<string, string> = {
+  SALE: '销售出库',
+  SALE_RETURN: '客户退货',
+  SUPPLY: '应付结算',
+  COOP: '外协结算',
+  receivablestatement: definitions.receivablestatement[0],
+  receivableopening: definitions.receivableopening[0],
+  receivableadjust: definitions.receivableadjust[0],
+  payablestatement: definitions.payablestatement[0],
+  payableopening: definitions.payableopening[0],
+  payableadjust: definitions.payableadjust[0],
+};
+export const settlementLabel = (value?: string) => (value === 'true' ? '已结算' : value === 'false' ? '未结算' : '—');
 export const titles: Record<string, string> = {
   number: '单据编号',
   status: '状态',
+  settled: '结算状态',
+  sourceType: '来源类型',
+  sourceId: '来源单号',
+  sourceAmount: '原单金额',
+  sourceRemaining: '可用金额',
+  source: '选择来源',
   date: '开单日期',
   partnerType: '往来类型',
   partnerId: '往来对象',
@@ -68,7 +113,9 @@ export function auditTime(value?: string | null) {
 }
 
 export const lineKeys = ['subjectId', 'amount', 'reason'] as const;
-export const numeric = new Set(['exchangeRate', 'amount', 'totalAmount', 'baseAmount', 'balance']);
+const originKeys = ['sourceType', 'sourceId'] as const;
+const originAmounts = ['sourceAmount', 'sourceRemaining'] as const;
+export const numeric = new Set([...originAmounts, 'exchangeRate', 'amount', 'totalAmount', 'baseAmount', 'balance']);
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name').replace(/^imageFileId/, 'imageFileName');
 export const expenseKeys = [...expenseLinks, ...expenseImages] as string[];
 export function evidenceIssue(file: File) {
@@ -84,13 +131,21 @@ export const linkType = (field: ExpenseLink) => (field.startsWith('process') ? '
 
 export function config(kind: Kind) {
   const [title, resource, tableId] = definitions[kind];
-  const payable = kind.startsWith('payable');
-  const account = kind === 'advance';
+  const statement = kind === 'receivablestatement' || kind === 'payablestatement';
+  const payment = kind === 'receipt' || kind === 'payout';
+  const linked = statement || payment;
+  const originTypes: readonly string[] = linked ? sources[kind] : [];
+  const payable = kind.startsWith('payable') || kind === 'payout';
+  const account = kind === 'advance' || payment;
+  const fieldTitles: Record<string, string> = kind === 'payout' ? { ...titles, accountId: '付款账户', receiptNo: '付款参考号' } : titles;
+  const editableLine = linked ? [...originKeys, ...lineKeys] : [...lineKeys];
+  const detailKeys = linked ? [...originKeys, ...originAmounts, ...lineKeys] : [...lineKeys];
   const opening = kind.endsWith('opening');
-  const signed = opening || kind.endsWith('adjust') || kind === 'payableexpense';
+  const signed = statement || opening || kind.endsWith('adjust') || kind === 'payableexpense';
   const required = ['date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'lines', 'subjectId', 'amount'];
   if (account) required.push('accountId');
-  if (!opening && !account) required.push('reason');
+  if (linked) required.push(...originKeys);
+  if (!opening && !account && !linked) required.push('reason');
   const headers = [
     'date',
     'partnerType',
@@ -101,14 +156,37 @@ export function config(kind: Kind) {
     ...(kind === 'payableexpense' ? expenseKeys : []),
     'remark',
   ];
-  const hint = opening
+  const hint = statement
+    ? '按来源逐行全额对账，草稿即占用。' + (payable ? '' : '客户退货按负数抵减。') + '过账后请结算，结算后可核销。'
+    : payment
+    ? '同一对象和币种可合并核销。金额默认带入可用余额，可分次填写。草稿预占，过账核销。'
+    : opening
     ? '同一对象和币种只允许一笔已过账期初。可录入负数。'
     : account
     ? '填正数，过账后冲减应收余额。'
     : kind === 'payableexpense'
     ? '正数增加应付，负数减少应付。每行金额不能为零，请逐行填写费用原因。'
     : '正数调增，负数调减。请逐行填写原因。';
-  return { kind, title, resource, tableId, payable, account, required, signed, headers, hint, permission: 'finance:' + kind + ':' };
+  return {
+    kind,
+    title,
+    resource,
+    tableId,
+    fieldTitles,
+    statement,
+    payment,
+    linked,
+    originTypes,
+    editableLine,
+    detailKeys,
+    payable,
+    account,
+    required,
+    signed,
+    headers,
+    hint,
+    permission: 'finance:' + kind + ':',
+  };
 }
 
 export function useFinanceAccess(kind: Kind) {
@@ -128,8 +206,16 @@ export function useFinanceAccess(kind: Kind) {
   }
   function view(field: string, partnerType?: string): boolean {
     if (!can('query') || !user.canViewField(meta.resource, field)) return false;
-    if (lineKeys.some((k) => k === field) && !view('lines')) return false;
+    if (meta.detailKeys.some((k) => k === field) && !view('lines')) return false;
     switch (field) {
+      case 'settled':
+        return meta.statement;
+      case 'sourceAmount':
+      case 'sourceRemaining':
+        return meta.linked && view('sourceType') && view('sourceId') && view('amount');
+      case 'sourceType':
+      case 'sourceId':
+        return meta.linked;
       case 'partnerId':
         return partnerType ? partners().includes(partnerType) : partners().length > 0;
       case 'currencyId':
@@ -175,15 +261,82 @@ export function useFinanceAccess(kind: Kind) {
     }
   }
   function write(field: string, creating: boolean, partnerType?: string) {
-    const line = lineKeys.some((k) => k === field);
+    const line = meta.editableLine.some((k) => k === field);
     if (!(field === 'lines' || meta.headers.includes(field) || line) || !can(creating ? 'add' : 'update') || !view(field, partnerType)) return false;
+    if (meta.linked && !can('source')) return false;
     // 原明细更换科目需能核实对应金额，原因等其他字段仍独立授权。
     if (!creating && field === 'subjectId' && !view('amount')) return false;
     const key = meta.resource + (creating ? 'Create' : '');
     return user.canEditField(key, field) && (!line || user.canEditField(key, 'lines'));
   }
+  function originReadable(type: string, partnerType?: string) {
+    if (!meta.originTypes.includes(type)) return false;
+    if (meta.payment) {
+      const target = config(type as Kind);
+      return source(
+        'finance:' + type,
+        target.resource,
+        'number',
+        'status',
+        'partnerId',
+        'partnerType',
+        'currencyId',
+        'lines',
+        'amount',
+        'totalAmount',
+        ...(target.statement ? ['settled'] : [])
+      );
+    }
+    // 只提前排除缺少基础权限的类型。每张来源的上游链、仓库和记录范围由候选接口再次核对。
+    if (type === 'SUPPLY')
+      return (
+        (partnerType === 'SUPPLIER' || partnerType === 'FACTORY') &&
+        source('supply:settlement', 'supplySettlement', 'number', 'status', 'party', 'currency', 'sourceId', 'price', 'quantity', 'amount')
+      );
+    if (!user.canViewField('basicCurrency', 'baseFlag')) return false;
+    if (type === 'COOP')
+      return (
+        partnerType === 'FACTORY' &&
+        source('cooperation:settle', 'cooperationSettle', 'number', 'status', 'sourceId', 'sourceLineId', 'amount') &&
+        source('cooperation:processin', 'cooperationProcessin', 'warehouseId', 'sourceId') &&
+        source('cooperation:process', 'cooperationProcess', 'factoryId')
+      );
+    const canReadSale =
+      partnerType === 'CUSTOMER' &&
+      source('stock:sale', 'stockSale', 'number', 'status', 'customerId', 'warehouseId', 'lines', 'lotId', 'quantity', 'price', 'amount');
+    return (
+      canReadSale &&
+      (type === 'SALE' ||
+        source(
+          'stock:salereturn',
+          'stockSalereturn',
+          'number',
+          'status',
+          'customerId',
+          'warehouseId',
+          'lines',
+          'lotId',
+          'quantity',
+          'price',
+          'amount'
+        ))
+    );
+  }
+  function canPick(type: string, partnerType: string, creating: boolean) {
+    return (
+      originReadable(type, partnerType) &&
+      ['partnerId', 'partnerType', 'currencyId', ...originAmounts].every((key) => view(key, partnerType)) &&
+      [...originKeys, 'amount'].every((key) => write(key, creating, partnerType))
+    );
+  }
   function sourcesVisible(partnerType?: string) {
-    return view('partnerId', partnerType) && view('currencyId') && view('subjectId') && (!meta.account || view('accountId'));
+    return (
+      view('partnerId', partnerType) &&
+      view('currencyId') &&
+      view('subjectId') &&
+      (!meta.account || view('accountId')) &&
+      (!meta.linked || originAmounts.every((key) => view(key, partnerType)))
+    );
   }
   function canBringSubject(partnerType?: string) {
     if (!partnerType || !view('partnerId', partnerType) || !view('subjectId')) return false;
@@ -192,6 +345,7 @@ export function useFinanceAccess(kind: Kind) {
   }
   function canMatch(doc?: FinanceDocument) {
     return (
+      !meta.payment &&
       !!doc?.id &&
       doc.version != null &&
       !!doc.partnerId &&
@@ -235,20 +389,33 @@ export function useFinanceAccess(kind: Kind) {
   }
   function authorized(op: Action, partnerType?: string) {
     if (!can(op) || !view('status') || !sourcesVisible(partnerType)) return false;
+    if ((op === 'settle' || op === 'unsettle' || (meta.statement && op === 'reverse')) && !view('settled')) return false;
     return op === 'void' || op === 'unapprove' || (view('date') && view('totalAmount') && view('baseAmount'));
   }
   function allowed(row: FinanceDocument | undefined, op: Action) {
     if (!row?.id || row.version == null || row.status !== fromStatus[op] || !authorized(op, row.partnerType)) return false;
+    if (meta.statement && row.status === 'POSTED' && row.settled !== (op === 'unsettle' ? 'true' : 'false')) return false;
     // 列表不包含明细。详情已返回明细时，还需核对科目未被来源范围裁剪。
     return (
       !!row.partnerType &&
       !!row.partnerId &&
       !!row.currencyId &&
       (!meta.account || !!row.accountId) &&
-      (!row.lines || (row.lines.length > 0 && row.lines.every((line) => !!line.subjectId)))
+      (!row.lines ||
+        (row.lines.length > 0 &&
+          row.lines.every(
+            (line) => !!line.subjectId && (!meta.linked || (!!line.sourceId && !!line.sourceType && originReadable(line.sourceType, row.partnerType)))
+          )))
     );
   }
-  const missing = () => [...meta.required.filter((key) => !write(key, true)), ...(view('status') ? [] : ['status'])];
+  const missing = () =>
+    meta.linked && !can('source')
+      ? ['source']
+      : [
+          ...meta.required.filter((key) => !write(key, true)),
+          ...(view('status') ? [] : ['status']),
+          ...(meta.linked && !partners().some((partner) => meta.originTypes.some((type) => canPick(type, partner, true))) ? ['source'] : []),
+        ];
   return {
     meta,
     can,
@@ -260,6 +427,8 @@ export function useFinanceAccess(kind: Kind) {
     missing,
     partners,
     canBringSubject,
+    canPick,
+    originReadable,
     canMatch,
     writeMatch,
     canReadMatchRemark,
@@ -291,6 +460,13 @@ export function numberIssue(value: string, field: 'amount' | 'exchangeRate', sig
 
 // 500 行上限下，合计与汇率相乘仍可保留所有有效位，按整单四舍五入。
 const Money = Decimal.clone({ precision: 40 });
+
+export function originIssue(line: Line, statement: boolean) {
+  if (!line.sourceId || !line.sourceType || !Number.isSafeInteger(line.sourceVersion)) return '请重新选择有效来源';
+  if (!line.amount || !line.sourceAmount || !line.sourceRemaining) return '缺少来源金额，请刷新后重试';
+  if (statement && !new Money(line.amount).eq(line.sourceAmount)) return '须等于来源原单金额';
+  if (!statement && new Money(line.amount).gt(line.sourceRemaining)) return '超过可用金额 ' + displayDecimal(line.sourceRemaining);
+}
 
 // 服务端双方余额均已扣除当前草稿的占用。只在修改该行时加回一次，不计入其他行。
 export function matchLimit(source?: string, target?: string, reserved = '0') {

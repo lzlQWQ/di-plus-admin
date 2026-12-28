@@ -6,13 +6,23 @@ import type { HeaderQuery } from '/@/components/framework/record-list/header-que
 import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 
-export type Kind = 'payableopening' | 'payableadjust' | 'payableexpense' | 'receivableopening' | 'advance' | 'receivableadjust';
+export type Kind =
+  | 'payableopening'
+  | 'payableadjust'
+  | 'payableexpense'
+  | 'receivableopening'
+  | 'advance'
+  | 'receivableadjust'
+  | 'receivablestatement'
+  | 'payablestatement'
+  | 'receipt'
+  | 'payout';
 export const expenseLinks = ['fabricPurchaseId', 'accessoryPurchaseId', 'processId', 'processInId'] as const;
 export const expenseImages = ['imageFileId1', 'imageFileId2'] as const;
 export type ExpenseLink = (typeof expenseLinks)[number];
 export type ExpenseImage = (typeof expenseImages)[number];
 export type Reference = 'partnerId' | 'currencyId' | 'accountId' | 'subjectId' | ExpenseLink;
-export type Action = 'approve' | 'unapprove' | 'post' | 'reverse' | 'void';
+export type Action = 'approve' | 'unapprove' | 'post' | 'reverse' | 'void' | 'settle' | 'unsettle';
 export type MatchAction = 'confirm' | 'withdraw' | 'void';
 export interface MatchTarget {
   sourceVersion: number;
@@ -43,7 +53,15 @@ export interface MatchPage {
 export type MatchSave = Pick<FinanceMatch, 'sourceId' | 'sourceVersion' | 'targetId' | 'targetVersion' | 'amount' | 'remark'> &
   Partial<Pick<FinanceMatch, 'id' | 'version'>>;
 export type FinanceImport = Record<string, string>;
-export interface Line {
+export interface Origin {
+  sourceType: string;
+  sourceId: Id;
+  sourceLabel: string;
+  sourceVersion: number;
+  sourceAmount?: string;
+  sourceRemaining?: string;
+}
+export interface Line extends Partial<Origin> {
   id?: Id;
   subjectId?: Id;
   subjectName?: string;
@@ -64,6 +82,7 @@ export interface FinanceDocument extends Partial<Record<ExpenseLink | ExpenseIma
   version?: number;
   number?: string;
   status?: string;
+  settled?: string;
   date?: string | null;
   partnerType?: string;
   partnerId?: Id;
@@ -128,6 +147,8 @@ export function financeApi(kind: Kind) {
       getDownload(`/admin/finance/payableexpense/${field}/files/${fileId}`, { documentId, download: true }),
     partnerSubject: (id: Id, partnerType: string) =>
       response<Pick<Line, 'subjectId' | 'subjectName'> | null>(getRequest(`/admin/finance/${kind}/partners/${id}/subject`, { partnerType })),
+    origins: (params: { partnerType: string; partnerId: Id; currencyId: Id; sourceType: string; keyword?: string }) =>
+      response<Origin[]>(getRequest(`/admin/finance/${kind}/origins`, params)),
     matches: (id: Id) => response<MatchPage>(getRequest(`/admin/finance/${kind}/${id}/matches`)),
     exportMatches: (id: Id) => getDownload(`/admin/finance/${kind}/${id}/matches/exports`),
     candidates: (id: Id, keyword: string) => response<MatchTarget[]>(getRequest(`/admin/finance/${kind}/${id}/matches/candidates`, { keyword })),

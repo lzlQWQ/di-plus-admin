@@ -18,6 +18,9 @@
       <RecordSection class="sheet-card" title="单据信息">
         <template #meta>
           <a-tag v-if="status" :color="colors[status]">{{ states[status] }}</a-tag>
+          <a-tag v-if="view('settled') && status === 'POSTED'" :color="original?.settled === 'true' ? 'success' : 'gold'">{{
+            settlementLabel(original?.settled)
+          }}</a-tag>
           <span v-if="collapsed" class="summary">{{ summary }}</span>
           <a-button type="link" class="collapse" :aria-expanded="!collapsed" @click="collapsed = !collapsed">
             {{ collapsed ? '展开单头' : '收起单头' }} <DownOutlined v-if="collapsed" /><UpOutlined v-else />
@@ -38,7 +41,7 @@
               <a-select
                 v-else-if="key === 'partnerType'"
                 :value="draft.partnerType"
-                :disabled="locked || !write('partnerId')"
+                :disabled="locked || contextLocked || !write('partnerId')"
                 aria-label="往来类型"
                 placeholder="选择往来类型"
                 @change="changeType"
@@ -51,10 +54,11 @@
                 :key="draft.partnerType + ':' + selectionEpoch"
                 :value="draft.partnerId"
                 @update:value="changePartner"
+                @option-change="rememberPartner"
                 type="finance"
                 remote-search
                 :params="partnerParams"
-                :disabled="locked"
+                :disabled="locked || contextLocked"
                 aria-label="往来对象"
                 placeholder="搜索往来对象"
                 :historical-labels="labels(original?.partnerType === draft.partnerType ? original?.partnerId : undefined, original?.partnerName)"
@@ -62,10 +66,11 @@
               <CommonSelect
                 v-else-if="key === 'currencyId'"
                 v-model:value="draft.currencyId"
+                @option-change="rememberCurrency"
                 type="finance"
                 remote-search
                 :params="currencyParams"
-                :disabled="busy"
+                :disabled="locked || contextLocked"
                 aria-label="币种"
                 placeholder="搜索币种"
                 :historical-labels="labels(original?.currencyId, original?.currencyName)"
@@ -85,8 +90,8 @@
                 remote-search
                 :params="accountParams"
                 :disabled="busy"
-                aria-label="收款账户"
-                placeholder="搜索收款账户"
+                :aria-label="titles.accountId"
+                :placeholder="'搜索' + titles.accountId"
                 :historical-labels="labels(original?.accountId, original?.accountName)"
               />
               <a-input
@@ -94,7 +99,7 @@
                 v-model:value="draft.receiptNo"
                 :maxlength="80"
                 :disabled="busy"
-                aria-label="收款参考号"
+                :aria-label="titles.receiptNo"
                 allow-clear
               />
               <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
@@ -103,6 +108,7 @@
               >
             </a-form-item>
           </a-form>
+          <span v-if="contextLocked && editable" class="hint">如需更换往来对象或币种，请先移除已选来源。</span>
           <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
         </div>
       </RecordSection>
@@ -114,7 +120,16 @@
           <div class="table-btn-block">
             <div class="table-operate-block">
               <a-button
-                v-if="mayAppend"
+                v-if="meta.linked && mayAppend"
+                type="primary"
+                :disabled="locked || !draft.partnerId || !draft.currencyId"
+                data-design-button="选择来源"
+                data-design-trigger="saved"
+                @click="picker?.open()"
+                ><PlusOutlined />选择来源</a-button
+              >
+              <a-button
+                v-if="mayAppend && !meta.linked"
                 type="primary"
                 :disabled="busy"
                 data-design-button="添加明细"
@@ -123,7 +138,7 @@
                 ><PlusOutlined />添加明细</a-button
               >
               <a-button
-                v-if="mayAppend"
+                v-if="mayAppend && !meta.linked"
                 :disabled="busy || !selected.length"
                 data-design-button="复制明细"
                 data-design-trigger="saved"
@@ -154,7 +169,8 @@
               <span>已选 {{ selected.length }} 行</span>
             </div>
           </div>
-          <p v-if="editable" class="hint">{{ mayAppend ? meta.hint : '缺少新增明细所需的字段权限' }}</p>
+          <p v-if="editable" class="hint">{{ lineHint }}</p>
+          <p v-else-if="blockedSource && status === 'DRAFT'" class="hint">部分来源不可见或已失效，请核对来源单据和权限后再修改。</p>
           <RecordTable
             :row-key="rowKey"
             :columns="columns"
@@ -170,7 +186,13 @@
               <span v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</span>
               <RowCell v-else-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
               <template v-else-if="view(column.dataIndex)">
-                <template v-if="!write(column.dataIndex)">
+                <span v-if="column.dataIndex === 'sourceType'">{{ originNames[record.sourceType] || '—' }}</span>
+                <span v-else-if="column.dataIndex === 'sourceId'">{{ canShowOrigin(record) ? record.sourceLabel || '—' : '—' }}</span>
+                <span v-else-if="column.dataIndex === 'sourceAmount' || column.dataIndex === 'sourceRemaining'" class="readonly">{{
+                  canShowOrigin(record) ? displayDecimal(record[column.dataIndex]) : '—'
+                }}</span>
+                <span v-else-if="column.dataIndex === 'amount' && meta.statement" class="readonly">{{ displayDecimal(record.amount) }}</span>
+                <template v-else-if="!write(column.dataIndex)">
                   <span class="readonly">{{
                     column.dataIndex === 'amount' ? displayDecimal(record.amount) : record[labelKey(column.dataIndex)] || '—'
                   }}</span>
@@ -207,7 +229,7 @@
                 />
               </template>
             </template>
-            <template #emptyText>{{ mayAppend ? '点击「添加明细」录入单据' : '暂无明细' }}</template>
+            <template #emptyText>{{ mayAppend ? (meta.linked ? '点击「选择来源」带入明细' : '点击「添加明细」录入单据') : '暂无明细' }}</template>
           </RecordTable>
           <div v-if="hasPages" class="query-table-page">
             <span class="record-count">已选 {{ selected.length }} 行</span>
@@ -312,6 +334,24 @@
           </a-form-item>
         </a-form>
       </section>
+      <OriginPicker
+        v-if="visible && meta.linked && mayAppend && draft.partnerType && draft.partnerId && draft.currencyId"
+        ref="picker"
+        :key="kind"
+        :kind="kind"
+        :partner-type="draft.partnerType"
+        :partner-id="draft.partnerId"
+        :currency-id="draft.currencyId"
+        :partner-name="
+          pickedPartner ||
+          (original?.partnerType === draft.partnerType && original?.partnerId === draft.partnerId ? original?.partnerName : undefined)
+        "
+        :currency-name="pickedCurrency || (original?.currencyId === draft.currencyId ? original?.currencyName : undefined)"
+        :creating="!original"
+        :types="originTypes"
+        :excluded="excluded"
+        @picked="addOrigins"
+      />
       <ArchiveSummary :fields="audit" />
     </div>
     <template #footer="{ close }">
@@ -330,7 +370,7 @@
           <a-button
             v-for="op in available"
             :key="op"
-            :danger="op === 'void' || op === 'reverse'"
+            :danger="op === 'void' || op === 'reverse' || op === 'unsettle'"
             :data-design-button="actions[op]"
             :data-design-key="actions[op]"
             :disabled="locked || dirty"
@@ -370,6 +410,7 @@
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { errorReporter } from '/@/lib/error-reporter';
+  import OriginPicker from '/@/components/business/finance/origin-picker.vue';
   import MatchPanel from '/@/components/business/finance/match-panel.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -396,6 +437,7 @@
     type Action,
     type FinanceDocument,
     type Line,
+    type Origin,
   } from '/@/api/business/finance/finance-api';
   import {
     states,
@@ -405,7 +447,9 @@
     lineKeys,
     auditKeys,
     auditTime,
-    titles,
+    originNames,
+    originIssue,
+    settlementLabel,
     actions,
     operations,
     amounts,
@@ -424,7 +468,22 @@
   const kind = props.kind;
   const user = useUserStore();
   const api = financeApi(kind);
-  const { can, meta, view, write: canWrite, allowed, sourcesVisible, missing, partners, canMatch, canBringSubject } = useFinanceAccess(kind);
+  const {
+    can,
+    meta,
+    view,
+    write: canWrite,
+    allowed,
+    sourcesVisible,
+    missing,
+    partners,
+    canMatch,
+    canBringSubject,
+    canPick,
+    originReadable,
+  } = useFinanceAccess(kind);
+  const titles = meta.fieldTitles;
+  const picker = ref<InstanceType<typeof OriginPicker>>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(meta.resource);
   const rows = useRowColumns(extra.design);
@@ -438,6 +497,7 @@
   const locked = computed(() => busy.value || !!uploading.value);
   const selectionEpoch = ref(0);
   const lines = computed(() => draft.value.lines ?? []);
+  const contextLocked = computed(() => meta.linked && (lines.value.length > 0 || !view('lines')));
   const prior = computed(() => new Map(original.value?.lines?.map((row) => [row.id, row])));
   const checked = ref<Id[]>([]);
   const initial = ref('');
@@ -462,8 +522,12 @@
   );
   const status = computed(() => (view('status') ? original.value?.status : undefined));
   const available = computed(() => operations.filter((op) => allowed(original.value, op)));
+  const blockedSource = computed(() => meta.linked && !!original.value?.lines?.some((line) => !line.sourceId || !canShowOrigin(line)));
   const editable = computed(
-    () => can('query') && (original.value ? status.value === 'DRAFT' && can('update') && sourcesVisible(original.value.partnerType) : can('add'))
+    () =>
+      can('query') &&
+      (!meta.linked || (can('source') && !blockedSource.value)) &&
+      (original.value ? status.value === 'DRAFT' && can('update') && sourcesVisible(original.value.partnerType) : can('add'))
   );
   const write = (key: string) =>
     editable.value && canWrite(key, !original.value, draft.value.partnerType) && (key !== 'partnerId' || view('partnerType'));
@@ -567,9 +631,18 @@
     if (replace.length) ask('另有 ' + replace.length + ' 行已填其他科目，确认替换为「' + subjectName + '」？', () => apply(replace));
     else if (!blank.length) message.info('明细已使用该往来科目');
   }
+  const pickedPartner = ref<string>();
+  const pickedCurrency = ref<string>();
+  function rememberPartner(id?: Id, label?: string) {
+    if (meta.linked && draft.value.partnerId === id) pickedPartner.value = label;
+  }
+  function rememberCurrency(id?: Id, label?: string) {
+    if (meta.linked && draft.value.currencyId === id) pickedCurrency.value = label;
+  }
   function changeType(type: string) {
     if (
       locked.value ||
+      contextLocked.value ||
       !write('partnerType') ||
       !write('partnerId') ||
       !meta.payable ||
@@ -578,13 +651,14 @@
     )
       return;
     changeContext(expenseLinks, () => {
+      pickedPartner.value = undefined;
       draft.value.partnerType = type;
       draft.value.partnerId = undefined;
       draft.value.partnerName = undefined;
     });
   }
   function changePartner(value?: Id | Id[]) {
-    if (locked.value || !write('partnerId') || Array.isArray(value) || value === draft.value.partnerId) return;
+    if (locked.value || contextLocked.value || !write('partnerId') || Array.isArray(value) || value === draft.value.partnerId) return;
     changeContext(expenseLinks, () => {
       draft.value.partnerId = value;
       draft.value.partnerName = undefined;
@@ -698,11 +772,33 @@
     const value = Reflect.get(draft.value, labelKey(key));
     return numeric.has(key) ? displayDecimal(value) : value || '—';
   }
-  const mayAppend = computed(() => write('lines') && lineKeys.filter(required).every(write));
-  const widths: Record<string, number> = { subjectId: 218, amount: 168, reason: 228 };
+  function canShowOrigin(row: Line) {
+    return !!row.sourceType && originReadable(row.sourceType, draft.value.partnerType);
+  }
+  const originTypes = computed(() => meta.originTypes.filter((type) => canPick(type, draft.value.partnerType ?? '', !original.value)));
+  const excluded = computed(() => lines.value.map((row) => row.sourceType + ':' + row.sourceId));
+  const mayAppend = computed(
+    () => write('lines') && meta.editableLine.filter(required).every(write) && (!meta.linked || originTypes.value.length > 0)
+  );
+  const lineHint = computed(() => {
+    if (!mayAppend.value) return meta.linked ? '暂无可选来源，请检查往来类型、来源及明细字段权限。' : '缺少新增明细所需的字段权限';
+    if (meta.linked && (!draft.value.partnerId || !draft.value.currencyId)) return '请先选择往来对象和币种，再选择来源单据。';
+    if (kind === 'receivablestatement') return '销售出库和客户退货只按本位币对账。' + meta.hint;
+    if (kind === 'payablestatement') return '外协结算和未标币种的应付结算只按本位币对账。' + meta.hint;
+    return meta.hint;
+  });
+  const widths: Record<string, number> = {
+    sourceType: 132,
+    sourceId: 218,
+    sourceAmount: 130,
+    sourceRemaining: 130,
+    subjectId: 218,
+    amount: 168,
+    reason: 228,
+  };
   const columns = computed(() => [
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
-    ...lineKeys
+    ...meta.detailKeys
       .filter(shown)
       .map((key) => ({ dataIndex: key, title: titles[key] + (write(key) && required(key) ? ' *' : ''), width: widths[key], headerQuery: 'resize' })),
     ...rows.columns('lines'),
@@ -761,8 +857,39 @@
     rows.copy('lines', row, result);
     return result;
   }
+  function addOrigins(items: Origin[]) {
+    if (
+      !visible.value ||
+      !isCurrentSession(session) ||
+      locked.value ||
+      !mayAppend.value ||
+      !draft.value.partnerId ||
+      !draft.value.currencyId ||
+      !items.length
+    )
+      return;
+    if (lines.value.length + items.length > 500) return message.warning('每单最多 500 行明细，请分单录入');
+    const seen = new Set(excluded.value);
+    const additions: Line[] = [];
+    for (const item of items) {
+      const key = item.sourceType + ':' + item.sourceId;
+      if (!originTypes.value.includes(item.sourceType) || seen.has(key)) return message.warning('来源不可用或已选，请重新选择');
+      seen.add(key);
+      const { sourceId, sourceType, sourceLabel, sourceVersion, sourceAmount, sourceRemaining } = item;
+      const amount = meta.statement ? sourceAmount : sourceRemaining;
+      const line: Line = { sourceId, sourceType, sourceLabel, sourceVersion, sourceAmount, sourceRemaining, amount };
+      if (numberIssue(amount ?? '', 'amount', meta.signed) || originIssue(line, meta.statement)) {
+        return message.warning('来源版本或金额不可用，请重新查询');
+      }
+      additions.push(line);
+    }
+    reveal(lines.value.length);
+    (draft.value.lines ??= []).push(...additions);
+    checked.value = [];
+    extra.design.queue('详情·选择来源');
+  }
   function append(copy: boolean) {
-    if (!mayAppend.value || busy.value || (copy && !selected.value.length)) return;
+    if (meta.linked || !mayAppend.value || busy.value || (copy && !selected.value.length)) return;
     const items = copy ? selected.value.map(copyLine) : [{}];
     if (lines.value.length + items.length > 500) return message.warning('每单最多 500 行明细，请分单录入');
     reveal(lines.value.length);
@@ -773,7 +900,7 @@
   function remove() {
     if (!write('lines') || busy.value || !selected.value.length) return;
     const targets = new Set(selected.value);
-    if (selected.value.some((row) => row.id) && !lineKeys.every(write)) return message.warning('移除已保存明细需要所有明细列的修改权限');
+    if (selected.value.some((row) => row.id) && !meta.editableLine.every(write)) return message.warning('移除已保存明细需要所有明细列的修改权限');
     ask(
       '确认移除选中的 ' + targets.size + ' 行明细？',
       () => {
@@ -793,6 +920,8 @@
     busy.value = false;
     original.value = undefined;
     subjectLabels.value = {};
+    pickedPartner.value = undefined;
+    pickedCurrency.value = undefined;
     uploading.value = undefined;
     downloading.value = undefined;
     draft.value = {};
@@ -833,7 +962,8 @@
       original.value = creating ? undefined : record;
       if (record && !creating) draft.value = JSON.parse(JSON.stringify(record));
       else {
-        draft.value = { date: dayjs().format('YYYY-MM-DD'), partnerType: meta.payable ? partners()[0] : 'CUSTOMER', lines: [] };
+        const partnerType = meta.linked ? partners().find((partner) => meta.originTypes.some((type) => canPick(type, partner, true))) : partners()[0];
+        draft.value = { date: dayjs().format('YYYY-MM-DD'), partnerType: meta.payable ? partnerType : 'CUSTOMER', lines: [] };
         if (record) {
           if (kind === 'payableexpense') message.info('复制新增不带入原单来源和图片，请按需重新选择');
           if (record.partnerType && partners().includes(record.partnerType)) draft.value.partnerType = record.partnerType;
@@ -847,9 +977,10 @@
               continue;
             if (Reflect.get(record, key) != null) Reflect.set(draft.value, key, Reflect.get(record, key));
           }
-          draft.value.lines = (record.lines ?? []).map(copyLine);
+          if (meta.linked) message.info('仅复制单头，请重新选择来源单据');
+          else draft.value.lines = (record.lines ?? []).map(copyLine);
         }
-        if (!lines.value.length) draft.value.lines = [{}];
+        if (!meta.linked && !lines.value.length) draft.value.lines = [{}];
       }
       tab.value = tabs.value[0]?.key ?? '';
       initial.value = draftValue(draft.value);
@@ -900,7 +1031,7 @@
       const submitted: Record<string, unknown>[] = [];
       for (const [i, row] of lines.value.entries()) {
         const before = row.id ? prior.value.get(row.id) : undefined;
-        for (const key of lineKeys) {
+        for (const key of meta.editableLine) {
           if (!write(key)) {
             if (!before && required(key)) return warn(key, '缺少填写权限', i);
             continue;
@@ -913,7 +1044,16 @@
           }
           if (value && value.length > 500) return warn(key, '最多 500 字', i);
         }
-        submitted.push(valuesChanged(row, before, lineKeys.filter(write)));
+        const change: Record<string, unknown> = valuesChanged(row, before, meta.editableLine.filter(write));
+        if (meta.linked) {
+          if (!before || 'amount' in change || 'sourceType' in change || 'sourceId' in change) {
+            if (!canShowOrigin(row) || !view('sourceAmount') || !view('sourceRemaining')) return warn('sourceId', '请检查来源权限', i);
+            const invalidOrigin = originIssue(row, meta.statement);
+            if (invalidOrigin) return warn('amount', invalidOrigin, i);
+          }
+          if (!before || 'sourceId' in change || 'sourceType' in change) change.sourceVersion = row.sourceVersion;
+        }
+        submitted.push(change);
       }
       const invalid = rows.missing(draft.value, old, () => write('lines'));
       if (invalid) {
@@ -1008,7 +1148,16 @@
     const row = original.value;
     if (!row || !allowed(row, op) || dirty.value || locked.value) return;
     const token = epoch;
-    const hint = op === 'post' || op === 'reverse' ? '此操作将变更内部往来余额，不发起收付款。' : '';
+    const hint =
+      op === 'settle'
+        ? '结算后可用于核销。'
+        : op === 'unsettle'
+        ? '已被占用的对账单需先解除核销或草稿占用。'
+        : op === 'post' && meta.payment
+        ? '过账即核销所选单据，仅记录内部往来，不发起收付款。'
+        : op === 'post' || op === 'reverse'
+        ? '此操作将变更内部往来余额，不发起收付款。'
+        : '';
     ask(
       '确认' + actions[op] + '「' + title.value + '」？' + hint,
       async () => {
@@ -1026,7 +1175,7 @@
           if (token === epoch) busy.value = false;
         }
       },
-      op === 'reverse' || op === 'void'
+      op === 'reverse' || op === 'void' || op === 'unsettle'
     );
   }
   watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);

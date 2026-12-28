@@ -153,25 +153,72 @@ describe('往来列表', () => {
     for (const key of ['processInName', 'imageFileName2', 'accessoryPurchaseName', 'fabricPurchaseId', 'imageFileId1'])
       expect(labels).not.toContain(key);
   });
-  it.each(['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'] as Kind[])(
-    '%s 查询、新建、复制和批量过账',
-    async (kind) => {
-      mocks.page.mockResolvedValue({
-        data: { list: [{ ...approved, partnerType: kind.startsWith('payable') ? 'SUPPLIER' : 'CUSTOMER' }], total: 1 },
-      });
-      const { root, find } = await mount(kind);
-      const path = '/admin/finance/' + kind;
-      expect(mocks.page).toHaveBeenCalledWith(path + '/page', expect.objectContaining({ pageNum: 1 }));
-      await click(root, '新建');
-      expect(mocks.open).toHaveBeenCalledWith(kind, undefined, false);
-      find('table').rowSelection.onChange([approved.id]);
-      await settle();
-      await click(root, '复制新增');
-      expect(mocks.open).toHaveBeenCalledWith(kind, approved.id, true);
-      await click(root, '过账');
-      expect(mocks.post).toHaveBeenCalledWith(path + '/transitions/post', { id: approved.id, version: 0 });
-    }
-  );
+  it.each([
+    'payableopening',
+    'payableadjust',
+    'payableexpense',
+    'receivableopening',
+    'advance',
+    'receivableadjust',
+    'receivablestatement',
+    'payablestatement',
+    'receipt',
+    'payout',
+  ] as Kind[])('%s 查询、新建、复制和批量过账', async (kind) => {
+    mocks.page.mockResolvedValue({
+      data: { list: [{ ...approved, partnerType: kind.startsWith('payable') || kind === 'payout' ? 'SUPPLIER' : 'CUSTOMER' }], total: 1 },
+    });
+    const { root, find } = await mount(kind);
+    const path = '/admin/finance/' + kind;
+    expect(mocks.page).toHaveBeenCalledWith(path + '/page', expect.objectContaining({ pageNum: 1 }));
+    await click(root, '新建');
+    expect(mocks.open).toHaveBeenCalledWith(kind, undefined, false);
+    find('table').rowSelection.onChange([approved.id]);
+    await settle();
+    await click(root, '复制新增');
+    expect(mocks.open).toHaveBeenCalledWith(kind, approved.id, true);
+    await click(root, '过账');
+    expect(mocks.post).toHaveBeenCalledWith(path + '/transitions/post', { id: approved.id, version: 0 });
+  });
+  it.each([
+    ['false', '结算', 'settle'],
+    ['true', '撤销结算', 'unsettle'],
+  ])('已过账对账单按状态办理%s/%s', async (settled, label, action) => {
+    mocks.page.mockResolvedValue({ data: { list: [{ ...approved, status: 'POSTED', settled }], total: 1 } });
+    const { root, find } = await mount('payablestatement');
+    expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: 'settled', title: '结算状态' }));
+    find('table').rowSelection.onChange([approved.id]);
+    await settle();
+    await click(root, label);
+    expect(mocks.post).toHaveBeenCalledWith('/admin/finance/payablestatement/transitions/' + action, { id: approved.id, version: 0 });
+  });
+  it('结算状态与表头过滤合并，重置后不残留', async () => {
+    const { root, find } = await mount('receivablestatement');
+    const filter = all(root).find((el) => el.props['aria-label'] === '结算状态')!.props;
+    filter['onUpdate:value']('0');
+    find('table').query.headerFilters = [{ field: 'number', value: 'D-' }];
+    filter.onChange();
+    await settle();
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith(
+      '/admin/finance/receivablestatement/exports',
+      expect.objectContaining({
+        headerFilters: [
+          { field: 'number', value: 'D-' },
+          { field: 'settled', value: '0' },
+        ],
+      })
+    );
+    await click(root, '重置');
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/finance/receivablestatement/page', expect.objectContaining({ headerFilters: undefined }));
+  });
+  it('付款账户与来源授权分离，未授权来源时禁止导入', async () => {
+    mocks.denied.add('finance:payout:source');
+    const { root, find } = await mount('payout');
+    expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: 'accountName', title: '付款账户' }));
+    expect(content(root)).not.toContain('导入');
+    expect(content(root)).not.toContain('撤销结算');
+  });
   it('导出使用已执行的筛选，重置保留每页条数', async () => {
     const { root, find } = await mount();
     const base = { status: 'APPROVED', keyword: 'X-', startDate: '2026-12-25', endDate: '2026-12-28' };
