@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import { inspectionAccess, inspectionChanges, inspectionDisplay, inspectionIssue, type InspectionKind } from '/@/api/business/supply/quality-model';
+import InspectionForm from '/@/components/business/supply/inspection/form.vue';
+import InspectionList from '/@/components/business/supply/inspection/list.vue';
+
+const api = vi.hoisted(() => ({
+  getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), warning: vi.fn(), confirm: vi.fn(),
+  denied: new Set<string>(), readonly: new Set<string>(), current: true, saveOnly: vi.fn(), dynamic: false,
+}));
+vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/lib/session-response', () => ({captureSession: () => ({}), isCurrentSession: () => api.current}));
+vi.mock('/@/lib/error-reporter', () => ({errorReporter: {captureError: vi.fn()}}));
+vi.mock('ant-design-vue', () => ({
+  message: {warning: api.warning, success: vi.fn()}, Modal: {confirm: api.confirm},
+  theme: {useToken: () => ({token: ref({})})},
+}));
+vi.mock('@ant-design/icons-vue', () => ({PlusOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null}));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => !api.denied.has(key),
+    canViewField: (name: string, key: string) => !api.denied.has(name + '.' + key),
+    canEditField: (name: string, key: string) => !api.readonly.has(name + '.' + key),
+  }),
+}));
+vi.mock('/@/components/business/design/inline', () => ({
+  useInlineFields: () => ({
+    ready: ref(true), writable: ref(true), dirty: ref(api.dynamic), load: vi.fn(), validate: () => true, saveOnly: api.saveOnly,
+    attach: (body: object) => api.dynamic ? {...body, extensions:{weight:['0']}} : body,
+    design: {shown: () => true, schema: ref(), actionConfig: () => undefined},
+  }),
+}));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({default: () => null}));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({default: () => null}));
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({default: container('filters')}));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({default: () => null}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({default: container('table')}));
+vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({default: container('section')}));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup: (_, {slots, attrs}) => () => h('panel', attrs, attrs.open ? [...slots.default!(), ...slots.footer!({close:vi.fn()})] : []),
+  }),
+}));
+vi.mock('/@/components/system/common-select/index.vue', () => ({default: container('choice')}));
+vi.mock('/@/components/framework/enum-select/index.vue', () => ({default: container('enum')}));
+vi.mock('/@/components/framework/decimal-number.vue', () => ({default: container('decimal')}));
+const row = {
+  id:'9007199254740993000', number:'JY001', status:'DRAFT', version:5, bizDate:'2026-12-28',
+  inspectorId:'9007199254740993001', inspectorIdLabel:'李华', sourceId:'9007199254740993002', sourceIdLabel:'SH001',
+  inspectionType:'SAMPLE', quantity:'100.0000000000', sampleQuantity:'5', rejected:'0', accepted:'100', result:'合格', remark:'原始备注',
+};
+let unmount: () => void;
+async function mount(kind: InspectionKind, list = false) {
+  const root = node('root');
+  const reload = vi.fn();
+  const app = renderer.createApp(list ? InspectionList : InspectionForm, {kind, navigation:{}, onReloadList:reload});
+  for (const name of ['a-button','a-form','a-form-item','a-input','a-date-picker','a-tag','a-space','a-textarea','a-descriptions',
+    'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-pagination','a-result']) app.component(name, container(name));
+  const vm = app.mount(root) as unknown as InstanceType<typeof InspectionForm>;
+  unmount = () => app.unmount();
+  await settle();
+  const props = (type: string) => all(root).find((item) => item.type === type)!.props;
+  return { vm, root, reload, props, draft: () => props('panel').draft };
+}
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.denied.clear();
+  api.readonly.clear();
+  api.dynamic = false;
+  api.current = true;
+  api.confirm.mockReturnValue({destroy:vi.fn()});
+  api.getRequest.mockResolvedValue({data:row});
+});
+afterEach(() => unmount?.());
+
+describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检验单', (kind) => {
+  const resource = 'supply' + kind;
+  const path = '/admin/supply/' + kind;
+  it('按实际入口选来源及检验员，全检不回传抽检量，保留大主键、零和动态字段', async () => {
+    api.dynamic = true;
+    const {vm, root, draft, reload} = await mount(kind);
+    await vm.showModal();
+    await settle();
+    expect(all(root).filter((item) => item.type === 'choice').map((item) => item.props.type)).toEqual(
+      kind === 'FabricQuality' ? ['fabricQualitySource','fabricQualityInspector'] : ['accessoryQualitySource','accessoryQualityInspector']);
+    const values = draft();
+    Object.assign(values, {sourceId:row.sourceId, inspectorId:row.inspectorId, quantity:'99999999999999.1234567891', sampleQuantity:'1', result:'合格'});
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledWith(path, {id:undefined, version:undefined, extensions:{weight:['0']}, values:{
+      bizDate:values.bizDate, sourceId:row.sourceId, inspectorId:row.inspectorId, quantity:'99999999999999.1234567891', rejected:'0', inspectionType:'FULL',
+    }}, undefined);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+  it('新增缺权统一阻止打开，修改与新增授权互不代替',async () => {
+    api.readonly.add(resource + 'Create.inspectorId');
+    api.readonly.add(resource + 'Create.quantity');
+    const {vm,root,draft} = await mount(kind);
+    await vm.showModal();
+    expect(vm.open).toBe(false);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringMatching(/检验员.*本批数量/));
+    await vm.showModal(row);
+    await settle();
+    draft().remark = '';
+    draft().quantity = '100';
+    await settle();
+    await click(root,'保存');
+    expect(api.putRequest).toHaveBeenCalledWith(path,{id:row.id, version:5, values:{remark:null}},undefined);
+  });
+  it('仅动态值修改走独立保存，未修改的受控字段不回传', async () => {
+    api.dynamic = true;
+    api.readonly.add(resource + '.quantity');
+    const {vm,root} = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    expect(content(root)).toContain('无修改权限');
+    await click(root,'保存');
+    expect(api.saveOnly).toHaveBeenCalledOnce();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('筛选复用分页，重置保留每页条数，默认条件过滤非法状态', async () => {
+    api.getRequest.mockResolvedValue({data:{list:[row], total:1}});
+    const {props,root} = await mount(kind,true);
+    props('a-pagination').onChange(3, 20);
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',expect.objectContaining({pageNum:3,pageSize:20}));
+    props('filters').onApplyDefaults({keyword:'JY',status:'POSTED'},'{"weight":["0"]}');
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',{pageNum:1,pageSize:20,status:undefined,keyword:'JY',extensionFilter:'{"weight":["0"]}'});
+    await click(root,'重置');
+    expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',{pageNum:1,pageSize:20,status:undefined,keyword:undefined,extensionFilter:undefined});
+  });
+  it('审核独立授权，撤权后确认不执行，已审核不提供写入口',async () => {
+    const {vm,root} = await mount(kind);
+    vm.transition(row, 'approve');
+    api.denied.add('supply:' + kind.toLowerCase() + ':approve');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.confirm.mock.calls[0][0].afterClose();
+    api.getRequest.mockResolvedValue({data:{...row,status:'APPROVED'}});
+    await vm.showModal(row);
+    await settle();
+    expect(content(root)).not.toContain('保存');
+    expect(content(root)).toContain('冲销');
+    expect(content(root)).toContain('李华');
+    expect(content(root)).not.toContain(row.inspectorId);
+  });
+  it('会话变化后丢弃迟到的详情，不允许提交旧记录', async () => {
+    const {vm} = await mount(kind);
+    const pending = vm.showModal(row);
+    api.current = false;
+    await pending;
+    expect(vm.open).toBe(false);
+    expect(vm.busy).toBe(false);
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('业务错误保留草稿，未知结果关闭并刷新，禁止重发', async () => {
+    const {vm, root, draft, reload} = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    draft().remark = '核对缺陷';
+    await settle();
+    api.putRequest.mockRejectedValueOnce({data:{code:400}}).mockRejectedValueOnce({data:{code:30004}});
+    await click(root,'保存');
+    expect(vm.open).toBe(true);
+    expect(draft().remark).toBe('核对缺陷');
+    await click(root,'保存');
+    expect(vm.open).toBe(false);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(api.putRequest).toHaveBeenCalledTimes(2);
+  });
+  it('来源或员工姓名撤权时不可新增并隐藏原选项', () => {
+    const access = inspectionAccess(kind);
+    api.denied.add('systemUser.realName');
+    api.denied.add('supplyReceipt.quantity');
+    expect(access.write('sourceId')).toBe(false);
+    expect(access.view('inspectorId')).toBe(false);
+    expect(inspectionDisplay({...row,inspectorIdLabel:undefined},'inspectorId')).toBe('—');
+  });
+  it('收货快照字段分别追加来源权限，当前单据的独立字段不跟随隐藏', () => {
+    const access = inspectionAccess(kind);
+    for (const field of ['unit','spec','color','purchaseId','batch','warehouseId','party']) {
+      expect(access.view(field)).toBe(true);
+      api.denied.add('supplyReceipt.' + field);
+      expect(access.view(field)).toBe(false);
+    }
+    expect(access.view('quantity')).toBe(true);
+    expect(access.view('result')).toBe(true);
+  });
+});
+it('精确判断抽检与本批上限、不合格量和非空缺陷，切回全检不得回传抽检量', () => {
+  const issue = (patch: Record<string,string>) => inspectionIssue('FabricQuality',
+    {inspectionType:'SAMPLE',quantity:'99999999999999.0000000001',sampleQuantity:'5',rejected:'0',...patch},undefined,() => true,(key) => key==='defect' && !!patch.rejected);
+  expect(issue({sampleQuantity:'99999999999999.0000000002'})?.key).toBe('sampleQuantity');
+  expect(issue({rejected:'5.0000000001',defect:'破损'})?.key).toBe('rejected');
+  expect(issue({rejected:'5'})?.key).toBe('defect');
+  expect(issue({rejected:'0.0000000001',defect:'破损'})).toBeUndefined();
+  expect(inspectionChanges('FabricQuality',{inspectionType:'FULL',sampleQuantity:'5'},{inspectionType:'SAMPLE',sampleQuantity:'5'},() => true))
+    .toEqual({inspectionType:'FULL'});
+});

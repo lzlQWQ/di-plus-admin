@@ -245,7 +245,10 @@
   );
   const write = (k: string) =>
     editable.value && view(k) && user.canEditField(resource + (current.value ? '' : 'Create'), k) &&
-    (k !== 'binId' || user.canViewField('supplyQuality', 'warehouseId'));
+    (k !== 'binId' || ['Quality', 'FabricQuality', 'AccessoryQuality'].some((source) =>
+      user.hasPermission('supply:' + source.toLowerCase() + ':query') && user.canViewField('supply' + source, 'warehouseId') &&
+      (source === 'Quality' || user.canViewField('supplyReceipt', 'warehouseId'))
+    ));
   const operations = (r?: SupplyRow) => (r && !stock.value ? nextActions(meta, r.status).filter(can) : []);
   const statusKeys = meta.archive
     ? ['DRAFT', 'APPROVED', 'DISABLED', 'VOID']

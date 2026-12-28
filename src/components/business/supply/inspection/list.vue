@@ -1,0 +1,182 @@
+<template>
+  <section v-if="can('query')" class="inspection-list">
+    <a-form class="query-form" :model="query" :disabled="locked" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-if="view('number')" class="query-form-item" label="检验单号">
+          <a-input v-model:value.trim="query.keyword" allow-clear placeholder="输入检验单号" :maxlength="100" />
+        </a-form-item>
+        <a-form-item v-if="view('status')" class="query-form-item" label="状态">
+          <EnumSelect v-model:value="query.status" :options="statuses" width="132px" placeholder="全部状态" @change="search" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
+            <a-button @click="reset"><ReloadOutlined />重置</a-button>
+            <QuickFilter :module="resource" :value="query.extensionFilter" :base="baseFilters" @apply="filter" @apply-defaults="applyDefaults" />
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="editable()" type="primary" :disabled="locked || form?.open" @click="form?.showModal()"><PlusOutlined />新建</a-button>
+          <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button v-for="op in available" :key="op" :danger="op !== 'approve'" :disabled="locked || form?.open || !operations(list.single).includes(op)"
+            :title="reason(op)" @click="list.single && form?.transition(list.single, op)">{{ actions[op] }}</a-button>
+          <CompanyTools ref="company" :module="resource" :columns="columns" :rows="rows" :targets="list.targets" :unsaved="form?.dirty" @changed="refresh" />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator :key="signature" :model-value="columns" :table-id="tableId" :refresh="refresh" @update:model-value="changeColumns" />
+        </div>
+      </div>
+      <a-alert v-if="failed" type="error" show-icon message="检验单加载失败，请刷新重试" />
+      <RecordTable v-else v-bind="list.table" :columns="company?.arranged ?? columns" :query="query" :data-source="rows"
+        :loading="loading" :pagination="false" size="small" row-key="id" bordered :scroll="{ x: 'max-content' }">
+        <template #bodyCell="{ column, record }">
+          <a v-if="column.dataIndex === 'number' && record.number" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
+          <a-tag v-else-if="column.dataIndex === 'status' && record.status" :color="colors[record.status]">{{ states[record.status] }}</a-tag>
+          <a-tag v-else-if="column.dataIndex === 'result' && record.result" :color="record.result === '合格' ? 'success' : 'error'">{{ record.result }}</a-tag>
+          <template v-else>{{ inspectionDisplay(record, column.dataIndex) }}</template>
+        </template>
+      </RecordTable>
+      <div v-if="!failed" class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal" :disabled="locked" show-size-changer show-quick-jumper show-less-items @change="page" />
+      </div>
+    </a-card>
+    <InspectionForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="refresh" />
+  </section>
+  <a-result v-else status="403" :title="'请检查' + meta.title + '查询权限'" />
+</template>
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
+  import { supplyApi, type SupplyRow } from '/@/api/business/supply/supply-api';
+  import { actions, states } from '/@/api/business/supply/supply-meta';
+  import { inspectionAccess, inspectionDisplay, inspectionLabels, type InspectionKind } from '/@/api/business/supply/quality-model';
+  import InspectionForm from '/@/components/business/supply/inspection/form.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+
+  const props = defineProps<{ kind: InspectionKind }>();
+  const kind = props.kind;
+  const { user, can, view, editable, operations, meta, resource } = inspectionAccess(kind);
+  const api = supplyApi(kind);
+  const tableId = kind === 'FabricQuality' ? TABLE_ID_CONST.BUSINESS.SUPPLY_FABRIC_QUALITY : TABLE_ID_CONST.BUSINESS.SUPPLY_ACCESSORY_QUALITY;
+  const form = shallowRef<InstanceType<typeof InspectionForm>>();
+  const company = shallowRef<InstanceType<typeof CompanyTools>>();
+  const rows = ref<SupplyRow[]>([]);
+  const total = ref(0);
+  const failed = ref(false);
+  const loading = ref(false);
+  const locked = computed(() => loading.value || !!form.value?.busy);
+  const statuses = ['DRAFT', 'APPROVED', 'VOID', 'REVERSED'].map((value) => ({value, desc: states[value]}));
+  const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'blue' };
+  const available = computed(() => view('status') ? ['approve', 'void', 'reverse'].filter(can) : []);
+  const list = useRecordList<SupplyRow>(() => rows.value, {
+    disabled: () => locked.value,
+    isOpen: () => !!form.value?.open,
+    beforeLeave: () => form.value?.requestClose() ?? true,
+    open: (row) => {
+      const show = () => form.value?.showModal(row);
+      return company.value ? company.value.detail(row.id, show) : show();
+    },
+  });
+  function reason(op: string) {
+    if (form.value?.open) return '请在详情中操作';
+    if (!list.single) return '请选择一张检验单';
+    return operations(list.single).includes(op) ? '' : op === 'reverse' ? '仅已审核单据可冲销' : '仅草稿可' + actions[op];
+  }
+
+  const signature = computed(() => meta.read.filter(view).join(','));
+  const columns = ref<TableColumn[]>([]);
+  function changeColumns(next: TableColumn[]) {
+    columns.value = next.filter((item) => view(item.dataIndex));
+  }
+  const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, keyword: '', status: undefined as string | undefined, extensionFilter: undefined as string | undefined });
+  const baseFilters = computed(() => {
+    const base: Record<string, string> = {};
+    if (view('number') && query.keyword) base.keyword = query.keyword;
+    if (view('status') && query.status) base.status = query.status;
+    return base;
+  });
+  function applyDefaults(base: Record<string, string>, extensionFilter?: string) {
+    query.keyword = view('number') ? base.keyword?.slice(0, 100) || '' : '';
+    query.status = view('status') && statuses.some((entry) => entry.value === base.status) ? base.status : undefined;
+    filter(extensionFilter);
+  }
+  let request = 0;
+  async function refresh() {
+    if (!can('query') || form.value?.busy) return;
+    const session = captureSession();
+    const ticket = ++request;
+    loading.value = true;
+    failed.value = false;
+    list.clear();
+    list.locate(undefined);
+    try {
+      const { data } = await api.page({ ...query, keyword: view('number') && query.keyword || undefined, status: view('status') && query.status || undefined });
+      if (request !== ticket || !isCurrentSession(session)) return;
+      rows.value = data.list;
+      total.value = Number(data.total);
+    } catch (error) {
+      if (request !== ticket || !isCurrentSession(session)) return;
+      failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      errorReporter.captureError(error);
+    } finally {
+      if (request === ticket) loading.value = false;
+    }
+  }
+  function page(pageNum: number, pageSize: number) {
+    if (locked.value) return;
+    Object.assign(query, { pageNum, pageSize });
+    void refresh();
+  }
+  function search() {
+    query.pageNum = 1;
+    void refresh();
+  }
+  function filter(value?: string) {
+    query.extensionFilter = value;
+    search();
+  }
+  function reset() {
+    query.keyword = '';
+    query.status = undefined;
+    filter();
+  }
+  watch(() => [user.permissionVersion, user.fieldPermissionMap, can('query'), signature.value], () => {
+    ++request;
+    loading.value = false;
+    rows.value = [];
+    total.value = 0;
+    // 供应执行分页接口仅支持顶部查询，表头保留调宽，避免在当前页伪造全量筛选结果。
+    columns.value = meta.read.filter(view).map((dataIndex) => ({
+      title: inspectionLabels[dataIndex], dataIndex, key: dataIndex, headerQuery: 'resize', ellipsis: true,
+      width: dataIndex.endsWith('Time') ? 186 : ['number','sourceId','materialId','purchaseId','inspectionItems','defect','remark'].includes(dataIndex) ? 212 : 126,
+    }));
+    reset();
+  }, {immediate: true});
+  watch(() => PAGE_SIZE_OPTIONS.join(','), () => {
+    if (PAGE_SIZE_OPTIONS.includes(String(query.pageSize))) return;
+    query.pageSize = PAGE_SIZE;
+    search();
+  });
+  onBeforeUnmount(() => ++request);
+</script>
+<style scoped>
+  .inspection-list { min-width: 0; container-type: inline-size; }
+</style>
