@@ -75,7 +75,8 @@
       { key: 'kind', title: '业务单据', width: 164 },
       { key: 'number', title: '单号', width: 205 },
       { key: 'status', title: '状态', width: 96 },
-      ...Object.entries({ quantity: '数量', rejected: '不合格数', available: '可检 / 可入库', returnable: '可退货' })
+      ...Object.entries({ quantity: '数量', rejected: '不合格数',
+        available: ['FabricDelivery', 'AccessoryDelivery'].includes(props.kind) ? '可收 / 可检' : '可检 / 可入库', returnable: '可退货' })
         .filter(([key]) => rows.value.some((row) => row[key as keyof InspectionLink] != null))
         .map(([key, title]) => ({ key, title, width: 134 })),
     ].map((column) => ({ ...column, dataIndex: column.key, headerQuery: 'resize' }))
@@ -127,7 +128,7 @@
       const { data } = props.id ? await api.links(props.id) : await api.inspections({ purchaseId: props.purchaseId, materialId: props.materialId });
       if (token !== ticket || !isCurrentSession(session)) return;
       rows.value = data.filter(
-        (row) => ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'Inbound', 'Reject'].includes(row.kind) && access(row.kind, 'query')
+        (row) => ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'FabricDelivery', 'AccessoryDelivery', 'Inbound', 'Reject'].includes(row.kind) && access(row.kind, 'query')
       );
     } catch (error) {
       if (token !== ticket || !isCurrentSession(session)) return;

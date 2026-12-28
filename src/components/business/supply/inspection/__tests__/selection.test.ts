@@ -60,7 +60,7 @@ async function mount(kind: InspectionKind, list = false) {
   const root = node('root');
   const reload = vi.fn();
   const app = renderer.createApp(list ? InspectionList : InspectionForm, {kind, navigation:{}, onReloadList:reload});
-  for (const name of ['a-button','a-form','a-form-item','a-input','a-date-picker','a-tag','a-space','a-textarea','a-descriptions',
+  for (const name of ['a-button','a-checkbox-group','a-form','a-form-item','a-input','a-date-picker','a-tag','a-space','a-textarea','a-descriptions',
     'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-pagination','a-result','a-tabs','a-tab-pane']) app.component(name, container(name));
   const vm = app.mount(root) as unknown as InstanceType<typeof InspectionForm>;
   unmount = () => app.unmount();
@@ -78,6 +78,134 @@ beforeEach(() => {
   api.getRequest.mockResolvedValue({data:row});
 });
 afterEach(() => unmount?.());
+
+describe('送货前检与分项质检', () => {
+  it('采购收货转检验带入送货卷号，改成其他卷时拒绝保存', async () => {
+    api.getRequest.mockResolvedValue({ data: [{ value: row.sourceId, label: '采购收货', remaining: '6', rollNumber: 'R-6' }] });
+    const { vm, root, draft } = await mount('FabricQuality');
+    await vm.showModal(undefined, { type: 'RECEIPT', id: row.sourceId });
+    await settle();
+    await click(root, '新增卷匹');
+    expect(JSON.parse(draft().rolls)).toEqual([{ rollNo: 'R-6', rollRejected: '0' }]);
+    Object.assign(draft(), { inspectorId: row.inspectorId, rolls: '[{"rollNo":"R-7","rollQuantity":"6","rollRejected":"0"}]' });
+    await settle();
+    await click(root, '保存');
+    expect(api.warning).toHaveBeenCalledWith('请核对来源，仅可登记送货卷号 R-6');
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+  it.each([true, false])('手选采购收货仅带入有权查看的送货卷号，卷号查看权 %s', async (readable) => {
+    if (!readable) api.denied.add('supplyFabricDelivery.rollNumber');
+    api.getRequest.mockResolvedValue({ data: [{ value: row.sourceId, label: '采购收货', remaining: '7', rollNumber: 'R-7' }] });
+    const { vm, root, draft, props } = await mount('FabricQuality');
+    await vm.showModal();
+    await settle();
+    draft().sourceId = row.sourceId;
+    await props('choice').onChange();
+    await settle();
+    await click(root, '新增卷匹');
+    expect(JSON.parse(draft().rolls)[0].rollNo).toBe(readable ? 'R-7' : undefined);
+  });
+  it('送货前检不要求仓库，有权选择送货行并带入卷号，无权后关闭来源', async () => {
+    api.denied.add('basic:warehouse:query');
+    const access = inspectionAccess('FabricQuality');
+    expect(access.write('sourceId', undefined, 'DELIVERY')).toBe(true);
+    api.getRequest.mockResolvedValue({ data: [{ value: row.sourceId, label: '送货单', remaining: '45', rollNumber: 'R-4' }] });
+    const { vm, root, draft } = await mount('FabricQuality');
+    await vm.showModal(undefined, { type: 'DELIVERY', id: row.sourceId });
+    await settle();
+    await click(root, '新增卷匹');
+    expect(JSON.parse(draft().rolls)).toEqual([{ rollNo: 'R-4', rollRejected: '0' }]);
+    await click(root, '新增疵点');
+    expect(JSON.parse(draft().flaws)).toEqual([{ flawRollNo: 'R-4', flawQuantity: '1' }]);
+    Object.assign(draft(), { inspectorId: row.inspectorId, rolls: '[{"rollNo":"R-4","rollQuantity":"45","rollRejected":"0"}]',
+      flaws: '[{"flawRollNo":"R-4","flawName":"色斑","flawPoints":"1","flawQuantity":"1"}]' });
+    await click(root, '保存');
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/supply/FabricQuality', expect.objectContaining({
+      values: expect.objectContaining({ sourceType: 'DELIVERY', sourceId: row.sourceId, quantity: '45' }),
+    }), undefined);
+    api.denied.add('supplyFabricDelivery.quantity');
+    expect(access.write('sourceId', undefined, 'DELIVERY')).toBe(false);
+  });
+  it('已有疵点缺少子列查看权限，保留整组且仅提交可改内容', async () => {
+    api.denied.add('supplyFabricQuality.flawPosition');
+    api.getRequest.mockResolvedValue({ data: { ...row, flaws: '[{"flawName":"色斑","flawQuantity":"1","flawPoints":"2"}]' } });
+    const { vm, root, draft } = await mount('FabricQuality');
+    await vm.showModal(row);
+    await settle();
+    expect(content(root)).not.toContain('新增疵点');
+    draft().flaws = '[]';
+    draft().remark = '核对完成';
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/FabricQuality', {
+      id: row.id, version: row.version, values: { remark: '核对完成' },
+    }, undefined);
+  });
+  it('新增权不沿用修改权，卷量子列只读时不能增加卷匹', async () => {
+    api.readonly.add('supplyFabricQualityCreate.rollQuantity');
+    const { vm, root } = await mount('FabricQuality');
+    await vm.showModal();
+    await settle();
+    expect(content(root)).not.toContain('新增卷匹');
+    expect(content(root)).toContain('新增疵点');
+    expect(inspectionAccess('FabricQuality').lineWrite('rolls', 'rollQuantity', row)).toBe(true);
+  });
+  it('AQL 规则按本批数量查询并手工带入，不将服务端计算字段作为输入', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      api.getRequest.mockResolvedValueOnce({ data: { aqlSample: 20, aqlAc: 1, aqlRe: 2 } });
+      Object.assign(draft(), { samplingLevel: 'II', qualityLevel: '2.5' });
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality/aql', {
+        quantity: '100', samplingLevel: 'II', qualityLevel: '2.5',
+      });
+      expect(draft().sampleQuantity).toBe('5');
+      await click(root, '带入抽检数量');
+      await click(root, '保存');
+      expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality', {
+        id: row.id, version: row.version, values: { samplingLevel: 'II', qualityLevel: '2.5', sampleQuantity: '20' },
+      }, undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('AQL 沿用既有档位，未授权拒收数时不发预览请求', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      api.denied.add('supplyAccessoryQuality.aqlRe');
+      api.getRequest.mockResolvedValue({ data: { ...row, samplingLevel: 'II', qualityLevel: '2.5', aqlSample: '5', aqlAc: '0' } });
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenCalledTimes(1);
+      draft().qualityLevel = '1.5';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenCalledTimes(1);
+      expect(content(root)).not.toContain('拒收数 Re');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('AQL 关闭后只清空抽样配置，历史计算值不回传', async () => {
+    api.getRequest.mockResolvedValue({ data: { ...row, samplingLevel: 'II', qualityLevel: '2.5', aqlAc: 1, aqlRe: 2 } });
+    const { vm, root } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    const method = all(root).find(item => item.type === 'enum' && item.props['enum-name'])!.props;
+    method['onUpdate:value']('FULL');
+    method.onChange('FULL');
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality', {
+      id: row.id, version: row.version, values: { inspectionType: 'FULL', samplingLevel: null, qualityLevel: null },
+    }, undefined);
+  });
+});
 
 describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检验单', (kind) => {
   const resource = 'supply' + kind;

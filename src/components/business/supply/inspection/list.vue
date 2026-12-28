@@ -191,7 +191,7 @@
     rows.value = [];
     total.value = 0;
     // 供应执行分页接口仅支持顶部查询，表头保留调宽，避免在当前页伪造全量筛选结果。
-    columns.value = meta.read.filter(view).map((dataIndex) => ({
+    columns.value = meta.read.filter(key => view(key) && key !== 'rolls' && key !== 'flaws').map((dataIndex) => ({
       title: inspectionLabels[dataIndex], dataIndex, key: dataIndex, headerQuery: 'resize', ellipsis: true,
       width: dataIndex.endsWith('Time') ? 186 : ['number','sourceId','materialId','purchaseId','inspectionItems','defect','remark'].includes(dataIndex) ? 212 : 126,
     }));

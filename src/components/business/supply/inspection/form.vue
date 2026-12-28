@@ -83,6 +83,8 @@
                   :controls="false"
                   :disabled="key === 'rejected' && draft.inspectionType === 'EXEMPT'"
                 />
+                <EnumSelect v-else-if="key === 'samplingLevel' || key === 'qualityLevel'" :value="draft[key] ?? undefined"
+                  :options="levels[key]" :disabled="busy" placeholder="留空不启用 AQL" @change="draft[key] = $event == null ? null : String($event)" />
                 <a-textarea
                   v-else
                   v-model:value="draft[key]"
@@ -92,20 +94,41 @@
                     key === 'inspectionItems' ? '每行填写一个检验项目及实测结果' : key === 'defect' ? '有不合格时请说明缺陷' : '请输入备注'
                   "
                 />
-                <template v-if="key === 'sourceId' && source?.remaining != null" #extra>
-                  {{ sourceType === 'RECEIPT' ? '剩余可检' : '来源数量' }} {{ displayDecimal(source.remaining) }}
-                  <a-button v-if="write('quantity')" type="link" size="small" @click="draft.quantity = source.remaining">带入数量</a-button>
-                  <a-tag v-if="source.exempt && canExempt()" color="green">支持免检</a-tag>
+                <template v-if="key === 'sourceId' && source && (source.remaining != null || sourceRoll)" #extra>
+                  <a-space wrap :size="8">
+                    <span v-if="source.remaining != null">{{ sourceType === 'RECEIPT' ? '剩余可检' : '来源数量' }} {{ displayDecimal(source.remaining) }}</span>
+                    <a-button v-if="source.remaining != null && write('quantity')" type="link" size="small" @click="draft.quantity = source.remaining">带入数量</a-button>
+                    <a-tag v-if="source.exempt && canExempt()" color="green">支持免检</a-tag>
+                    <span v-if="sourceRoll && draft.inspectionType !== 'EXEMPT'">逐卷检验请使用送货卷号 <strong>{{ sourceRoll }}</strong></span>
+                  </a-space>
                 </template>
                 <template v-else-if="key === 'defectImages' && !imagesComplete" #extra>部分原图不可访问，已保留原关联。</template>
               </a-form-item>
             </a-form>
+            <a-space v-if="canPreview && draft.samplingLevel && draft.qualityLevel" wrap :size="12" class="aql-rule">
+              <template v-if="rule">
+                <strong>应抽 {{ rule.aqlSample }}</strong>
+                <span>接收数 Ac ≤ {{ rule.aqlAc }}</span>
+                <span>拒收数 Re ≥ {{ rule.aqlRe }}</span>
+                <a-button v-if="write('sampleQuantity') && displayDecimal(draft.sampleQuantity) !== String(rule.aqlSample)"
+                  :disabled="busy" size="small" @click="draft.sampleQuantity = String(rule.aqlSample)">带入抽检数量</a-button>
+              </template>
+              <template v-else-if="previewFailed">
+                <a-typography-text type="warning">未匹配到抽样规则，请核对批量与级别。</a-typography-text>
+                <a-button size="small" :disabled="busy" @click="retry++">重试</a-button>
+              </template>
+              <template v-else>{{ previewArgs ? '正在匹配抽样规则…' : '请填写 2 至 99999999 的整数批量。' }}</template>
+            </a-space>
           </RecordSection>
           <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
           <BatchRows v-if="batch" v-model:rows="batchRows" :kind="kind" :disabled="busy" :write="write" />
           <a-descriptions v-if="current && summary.length" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
             <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ inspectionDisplay(current, key) }}</a-descriptions-item>
           </a-descriptions>
+        </a-tab-pane>
+        <a-tab-pane v-for="group in groups" :key="group" :tab="names[group] + ' · ' + (inspectionLines(draft[group])?.length ?? '—')">
+          <InspectionLines :kind="kind" :group="group" :draft="draft" :current="current" :files="files" :busy="busy || uploading"
+            :editable="editable" :write="write" :roll-number="sourceRoll" @change="draft[group] = $event" />
         </a-tab-pane>
         <a-tab-pane v-if="current && view('number') && view('status')" key="links" tab="检验追溯">
           <InspectionLinks v-if="tab === 'links' && !dirty" :kind="kind" :id="current.id" :readonly="embedded" />
@@ -147,7 +170,9 @@
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import dayjs from 'dayjs';
   import { Modal, message, type FormInstance } from 'ant-design-vue';
-  import { supplyApi, type SupplyRow, type InspectionSource } from '/@/api/business/supply/supply-api';
+  import { supplyApi, type SupplyRow, type InspectionSource, type AqlRule } from '/@/api/business/supply/supply-api';
+  import { inspectionLines, replaceable, type InspectionGroup } from '/@/api/business/supply/quality-lines';
+  import InspectionLines from '/@/components/business/supply/inspection/components/line-table.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import FileUpload from '/@/components/support/file-upload/index.vue';
@@ -203,13 +228,20 @@
   const tab = ref('base');
   const source = ref<InspectionSource>();
   const sourceType = computed(() => draft.value.sourceType || 'RECEIPT');
+  const sourceRoll = computed(() => {
+    if (kind !== 'FabricQuality' || !source.value?.rollNumber || !shown('rolls') || !access.lineView('rolls', 'rollNo')) return undefined;
+    if (!user.hasPermission('supply:fabricdelivery:query') || !user.canViewField('supplyFabricDelivery', 'rollNumber')) return undefined;
+    if (sourceType.value === 'DELIVERY' || (sourceType.value === 'RECEIPT' && user.canViewField('supplyReceipt', 'sourceId')))
+      return source.value.rollNumber.trim();
+    return undefined;
+  });
   const sourceParams = computed(() => ({ inspectionSource: sourceType.value }));
   const sourceOptions = computed(() => inspectionSources.filter((item) => access.write('sourceId', current.value, item.value)));
   const sourcePlaceholder = computed(() => inspectionSources.find((item) => item.value === sourceType.value)?.placeholder);
   const view = (key: string) => access.viewForSource(key, sourceType.value);
   const hint = computed(() =>
     batch.value
-      ? '每条收货生成一张检验草稿，检验员、日期和扩展信息应用到本批所有单据。'
+      ? '每条收货生成一张草稿。审核前可分别打开草稿补充分项检验记录。'
       : !view('sourceType')
       ? '仅收货检验可办理入库和不良退货。'
       : sourceType.value === 'RECEIPT'
@@ -217,6 +249,45 @@
       : '仅登记检验结果，不产生入库或退货额度。'
   );
   const files = ref<UploadPreviewFile[]>([]);
+  const groupKeys: InspectionGroup[] = ['rolls', 'flaws'];
+  const groups = computed(() => batch.value ? [] : groupKeys.filter(shown));
+  const levels = {
+    samplingLevel: ['I', 'II', 'III'].map(value => ({ value, desc: '一般检验水平 ' + value })),
+    qualityLevel: ['1.0', '1.5', '2.5', '4.0', '6.5', '10'].map(value => ({ value, desc: value })),
+  };
+  const rule = ref<AqlRule>();
+  const previewFailed = ref(false);
+  const retry = ref(0);
+  const canPreview = computed(() => open.value && !batch.value && editable.value && draft.value.inspectionType === 'SAMPLE' &&
+    ['samplingLevel', 'qualityLevel', 'quantity', 'sampleQuantity', 'aqlSample', 'aqlAc', 'aqlRe'].every(shown) &&
+    (current.value?.aqlSample == null || draft.value.samplingLevel !== initial.value.samplingLevel ||
+      draft.value.qualityLevel !== initial.value.qualityLevel || displayDecimal(initial.value.quantity) !== displayDecimal(draft.value.quantity)));
+  const previewArgs = computed(() => {
+    const { samplingLevel, qualityLevel, quantity } = draft.value;
+    if (!canPreview.value || !samplingLevel || !qualityLevel || !quantity || !/^(?:[2-9]|[1-9]\d{1,7})$/.test(displayDecimal(quantity))) return;
+    return { samplingLevel, qualityLevel, quantity: displayDecimal(quantity) };
+  });
+  watch([previewArgs, retry], ([args], _, cleanup) => {
+    rule.value = undefined;
+    previewFailed.value = false;
+    if (!args) return;
+    const token = epoch;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await api.aql(args);
+        if (active && valid(token)) rule.value = data;
+      } catch (error) {
+        if (!active || !valid(token)) return;
+        previewFailed.value = true;
+        errorReporter.captureError(error);
+      }
+    }, 250);
+    cleanup(() => {
+      active = false;
+      clearTimeout(timer);
+    });
+  });
   const uploading = ref(false);
   const resolving = ref(false);
   const imagesComplete = computed(() =>
@@ -232,7 +303,8 @@
   }
   const disabledTypes = computed(() => [
     ...(!access.write('sampleQuantity', current.value) || !extra.design.shown('sampleQuantity') && initial.value.inspectionType !== 'SAMPLE' ? ['SAMPLE'] : []),
-    ...(draft.value.inspectionType !== 'EXEMPT' && (sourceType.value !== 'RECEIPT' || !eligible.value || !canExempt() || !write('rejected'))
+    ...(draft.value.inspectionType !== 'EXEMPT' && (sourceType.value !== 'RECEIPT' || !eligible.value || !canExempt() || !write('rejected') ||
+      groupKeys.some(group => inspectionLines(draft.value[group])?.length))
       ? ['EXEMPT']
       : []),
   ]);
@@ -240,7 +312,10 @@
     (!!initial.value.sourceId && draft.value.sourceId === initial.value.sourceId && current.value?.exempt === true));
   function changeMethod(method?: string | number) {
     if (method === 'EXEMPT' && write('rejected')) draft.value.rejected = '0';
-    if (method !== 'SAMPLE') delete draft.value.sampleQuantity;
+    if (method !== 'SAMPLE') {
+      delete draft.value.sampleQuantity;
+      for (const key of Object.keys(levels)) if (write(key)) draft.value[key] = null;
+    }
   }
   function changeType(type?: string | number) {
     const value = typeof type === 'string' && type ? type : 'RECEIPT';
@@ -288,6 +363,11 @@
     return view(key) && (required(key) || extra.design.shown(key));
   }
   function write(key: string) {
+    if (key === 'rolls' || key === 'flaws') {
+      const group = key;
+      return shown(group) && access.write(group, current.value) && replaceable(kind, group, initial.value[group],
+        column => access.lineView(group, column), column => access.lineWrite(group, column, current.value));
+    }
     if (key === 'sourceType' && !access.write('sourceId', current.value, sourceType.value)) return false;
     if (['sourceType', 'sourceId'].includes(key) && initial.value.inspectionType === 'EXEMPT' && (!canExempt() || !access.write('inspectionType', current.value)))
       return false;
@@ -299,10 +379,12 @@
       return false;
     if (key === 'inspectionType' && initial.value.inspectionType === 'EXEMPT' && !canExempt()) return false;
     if (key === 'inspectionType' && initial.value.inspectionType === 'SAMPLE' && !access.write('sampleQuantity', current.value)) return false;
+    if (key === 'inspectionType' && Object.keys(levels).some(field => initial.value[field] && !write(field))) return false;
     return shown(key) && access.write(key, current.value, sourceType.value);
   }
   const fields = computed(() =>
-    meta.write.filter((key) => shown(key) && (!batch.value || ['bizDate', 'inspectorId', 'inspectionItems', 'remark'].includes(key)))
+    meta.write.filter((key) => key !== 'rolls' && key !== 'flaws' && (!(key in levels) || draft.value.inspectionType === 'SAMPLE') &&
+      shown(key) && (!batch.value || ['bizDate', 'inspectorId', 'inspectionItems', 'remark'].includes(key)))
   );
   const changes = computed(() => inspectionChanges(kind, draft.value, initial.value, write));
   const dirty = computed(() => open.value && (Object.keys(changes.value).length > 0 || batchRows.value.length > 0 || extra.dirty.value));
@@ -310,6 +392,9 @@
     meta.read.filter((key) => {
       if (meta.write.includes(key) || ['number', 'status', 'result'].includes(key) || !shown(key)) return false;
       if (key === 'accepted' && dirty.value) return false;
+      if (key.startsWith('aql') && (canPreview.value || draft.value.inspectionType !== 'SAMPLE' ||
+        ['qualityLevel', 'samplingLevel', 'quantity'].some(field => field in changes.value) ||
+        (key === 'aqlResult' && 'rejected' in changes.value))) return false;
       if (('sourceId' in changes.value || 'sourceType' in changes.value) && !key.endsWith('Time')) return false;
       return current.value?.[key] != null;
     })
@@ -473,8 +558,24 @@
         inspectionIssue(kind, draft.value, old, write, required) ?? mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
       if (issue) {
         message.warning(issue.message);
+        if (groups.value.some(group => group === issue.key)) {
+          tab.value = issue.key;
+          return;
+        }
         form.value?.scrollToField?.(issue.key, { block: 'center' });
         return;
+      }
+      if (rule.value && displayDecimal(draft.value.sampleQuantity) !== String(rule.value.aqlSample) && write('sampleQuantity')) {
+        message.warning('请按 AQL 规则抽检 ' + rule.value.aqlSample + ' 件');
+        return;
+      }
+      if (sourceRoll.value && write('rolls')) {
+        const rolls = inspectionLines(draft.value.rolls);
+        if (rolls?.length && (rolls.length > 1 || rolls[0].rollNo.trim() !== sourceRoll.value)) {
+          tab.value = 'rolls';
+          message.warning('请核对来源，仅可登记送货卷号 ' + sourceRoll.value);
+          return;
+        }
       }
       if (!extra.validate() || !valid(token) || !canSave.value) return;
       const values = inspectionChanges(kind, draft.value, old, write);
@@ -543,6 +644,11 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px 16px;
+  }
+  .aql-rule {
+    margin-top: 12px;
+    border-top: 1px solid var(--di-border);
+    padding-top: 12px;
   }
   .inspection-fields .ant-form-item {
     min-width: 0;
