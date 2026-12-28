@@ -2,7 +2,7 @@ import { computed } from 'vue';
 import type { MenuVo } from '/@/types/user';
 import { useUserStore } from '/@/store/modules/system/user';
 
-// 衣智旧称只参与匹配。调拨、盘点共用库存页面，结果仍显示当前菜单名称和完整层级。
+// 衣智旧称和同页功能只参与匹配，结果仍显示当前菜单名称和完整层级。
 const legacyNames = new Map([
   ['/business/stock/finished/list', '成品库存查询'],
   ['/business/stock/month/list', '成品库存月结'],
@@ -13,13 +13,17 @@ const legacyNames = new Map([
   ['/business/stock/count/list', '成品盘点单'],
   ['/business/supply/inventory/list', '物料库存查询'],
   ['/business/stock/report/list', '物料进销存报表'],
+  ['/business/supply/schedule/list', '订单排期 拆分排期 产线产能 锁排 顺延'],
+  ['/business/track/list', '订单进度(分色分码) 订单进度(汇总) 订单完工进度 齐料'],
+  ['/business/finance/ledger/list', '应付发生额及余额表 应收发生额及余额表 应付汇总表 应收汇总表 应付款台账 应收款台账 应付季度对账表 应收季度对账表'],
+  ['/business/cost/list', '制单成本试算'],
 ]);
 
 export function searchMenuEntries<T extends { path: string; title: string; label: string }>(entries: readonly T[], keyword: string) {
-  const words = keyword.trim().toLowerCase().split(/\s+/);
+  const words = keyword.trim().normalize('NFKC').toLowerCase().split(/\s+/);
   return entries
     .filter((item) => {
-      const title = item.title.toLowerCase();
+      const title = item.title.normalize('NFKC').toLowerCase();
       const legacyName = legacyNames.get(item.path);
       return words.every((word) => title.includes(word) || legacyName?.includes(word));
     })

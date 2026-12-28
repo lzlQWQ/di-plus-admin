@@ -53,3 +53,29 @@ it('可组合现目录与旧称搜索，仍按当前名称优先且同优先级�
   expect(searchMenuEntries(entries, '库存')).toEqual([entries[0], entries[5], entries[6], entries[7], entries[1], entries[2], entries[3], entries[4], entries[8]]);
   expect(searchMenuEntries(entries, '')).toEqual(original);
 });
+
+const reports = [
+  { label: '生产排产', title: '生产管理 / 生产排产', path: '/business/supply/schedule/list' },
+  { label: '生产订单进度', title: '数据中心 / 订单报表 / 生产订单进度', path: '/business/track/list' },
+  { label: '往来台账与季度对账', title: '数据中心 / 财务报表 / 往来台账与季度对账', path: '/business/finance/ledger/list' },
+  { label: '制单成本核算', title: '财务管理 / 制单成本核算', path: '/business/cost/list' },
+];
+
+it.each([
+  ['订单排期', 0],
+  ['产线产能', 0],
+  ['订单进度（分色分码）', 1],
+  ['订单进度(汇总)', 1],
+  ['订单报表 订单完工进度', 1],
+  ['齐料', 1],
+  ['应收发生额及余额表', 2],
+  ['应付发生额及余额表', 2],
+  ['应付汇总表', 2],
+  ['应收汇总表', 2],
+  ['应付款台账', 2],
+  ['财务报表 应付季度对账表', 2],
+  ['制单成本试算', 3],
+] as const)('旧称或页签 %s 只命中可见入口，撤权后不返回', (keyword, index) => {
+  expect(searchMenuEntries(reports, keyword)).toEqual([reports[index]]);
+  expect(searchMenuEntries(reports.filter((_, i) => i !== index), keyword)).toEqual([]);
+});
