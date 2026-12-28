@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { taskApi } from '../tasks-api';
+import { commands, taskAccess, taskPatch, actionPatch, activeSource, taskId, messageLink, type Task } from '../tasks-model';
+import { COMMON_SELECT_LOADER_MAP } from '/@/components/system/common-select/loaders';
+
+const http = vi.hoisted(() => ({ getRequest: vi.fn(), getDownload: vi.fn(), putRequest: vi.fn(), postRequest: vi.fn(), deleteRequest: vi.fn() }));
+vi.mock('/@/lib/axios', () => http);
+const id = '9007199254740993123',
+  productionId = '9007199254740993124',
+  assigneeId = '9007199254740993125';
+const row: Task = {
+  id,
+  version: 2,
+  status: 'PENDING',
+  number: 'RW001',
+  productionId,
+  title: '首件',
+  assigneeId,
+  dueDate: '2026-12-30',
+  remark: '原说明',
+  mine: true,
+  manageable: true,
+};
+const identity = { id, version: 2 };
+const access = (...denied: string[]) =>
+  taskAccess({
+    id: assigneeId,
+    permissionsReady: true,
+    hasPermission: (key) => !denied.includes(key),
+    canViewField: (resource, key) => !denied.includes(resource + '.' + key),
+    canEditField: (resource, key) => !denied.includes(resource + '.' + key + '.edit'),
+  });
+beforeEach(() => vi.clearAllMocks());
+describe('订单任务与原单', () => {
+  it('消息只能打开与任务类型匹配的长整型记录', () => {
+    expect(messageLink(1, id)).toEqual({ path: '/business/tasks/list', query: { taskId: id } });
+    expect(messageLink(0, id)).toBeUndefined();
+    for (const bad of ['0', '1e5', '1/../../', 'a', id + '0', [id], 13, null, undefined]) expect(taskId(bad)).toBeUndefined();
+  });
+  it('原单待办只面向有权审核并查看生产订单的用户', () => {
+    expect(access().approval()).toBe(true);
+    for (const denied of [
+      'order:task:query',
+      'order:productionorder:query',
+      'order:productionorder:approve',
+      'productionOrder.status',
+      'productionOrder.orderNo',
+    ])
+      expect(access(denied).approval()).toBe(false);
+  });
+  it('仅已审生产订单可派发，调整中不可选，节点另控明细授权', () => {
+    for (const status of ['APPROVED', 'FINANCED']) expect(activeSource({ id, status })).toBe(true);
+    expect(activeSource({ id, status: 'APPROVED', adjustmentStatus: 'PENDING' })).toBe(false);
+    expect(activeSource({ id, status: 'DRAFT' })).toBe(false);
+    for (const denied of ['productionOrder.milestones', 'productionOrderMilestone.nodeName', 'orderTask.milestoneId'])
+      expect(access(denied).view('milestoneId')).toBe(false);
+  });
+  it('新增、指派、责任人和来源字段缺一不可；清除不具备新增权的字段', () => {
+    for (const denied of [
+      'order:task:assign',
+      'order:task:add',
+      'orderTaskCreate.assigneeId.edit',
+      'orderTask.productionId',
+      'orderTask.status',
+      'system:user:query',
+      'systemUser.realName',
+      'productionOrder.adjustmentStatus',
+    ])
+      expect(access(denied).create()).toBe(false);
+    expect(taskPatch({ ...row, milestoneId: '33' }, undefined, access('orderTaskCreate.remark.edit', 'orderTaskCreate.milestoneId.edit'))).toEqual({
+      productionId,
+      title: row.title,
+      assigneeId,
+      dueDate: row.dueDate,
+    });
+  });
+  it('普通编辑只保留授权且已变更的业务字段，不夹带改派、只读或撤销字段', () => {
+    expect(taskPatch({ ...row, title: ' 首件 ' }, row, access())).toEqual(identity);
+    expect(
+      taskPatch({ ...row, assigneeId: '1', remark: '', number: 'XX', cancelReason: 'a', title: '改名' }, row, access('orderTask.title.edit'))
+    ).toEqual({ ...identity, remark: '' });
+    expect(taskPatch({ ...row, title: '改名' }, row, access('order:task:update'))).toBeUndefined();
+  });
+  it('责任人看不到来源和人员时仍可接收、完成，无法执行管理操作', () => {
+    const rights = access('system:user:query', 'order:productionorder:query', 'orderTask.result.edit');
+    const mine = { ...row, assigneeId: undefined, productionId: undefined };
+    expect(commands.filter((op) => rights.allowed(mine, op))).toEqual(['receive']);
+    expect(actionPatch({ ...mine, status: 'ACCEPTED' }, 'complete', { result: '越权' }, rights)).toEqual(identity);
+    expect(rights.allowed({ ...mine, mine: false }, 'receive')).toBe(false);
+    expect(rights.allowed({ ...mine, status: 'ACCEPTED', mine: false }, 'complete')).toBe(false);
+    const cross = { ...row, manageable: false };
+    expect(access().edit(cross)).toBe(false);
+    expect(commands.filter((op) => access().allowed(cross, op))).toEqual(['receive']);
+  });
+  it('动作仅发送各自字段和版本，终态不再允许任何操作', () => {
+    expect(actionPatch(row, 'assign', { assigneeId }, access())).toBeUndefined();
+    expect(actionPatch(row, 'assign', { assigneeId: '2', cancelReason: 'a' }, access())).toEqual({ ...identity, assigneeId: '2' });
+    expect(actionPatch(row, 'cancel', { cancelReason: '  ' }, access())).toBeUndefined();
+    expect(actionPatch(row, 'cancel', { cancelReason: ' 原单变化 ' }, access())).toEqual({ ...identity, cancelReason: '原单变化' });
+    expect(actionPatch(row, 'remind', { result: 'a' }, access())).toEqual(identity);
+    for (const op of commands) {
+      expect(access('order:task:' + op).allowed({ ...row, status: op === 'complete' ? 'ACCEPTED' : 'PENDING' }, op)).toBe(false);
+      expect(access().allowed({ ...row, status: 'COMPLETED' }, op)).toBe(false);
+      expect(access().allowed({ ...row, status: 'CANCELLED' }, op)).toBe(false);
+    }
+  });
+  it('来源选择用关键字检索，已选项不在首屏时按主键复核', async () => {
+    http.getRequest.mockResolvedValueOnce({ data: [{ id: '2', orderNo: 'MO2' }] }).mockResolvedValueOnce({ data: [{ id, orderNo: 'MO1' }] });
+    expect(await COMMON_SELECT_LOADER_MAP.taskProduction({ keyword: 'MO2', selectedId: id })).toEqual([
+      { label: 'MO2', value: '2' },
+      { label: 'MO1', value: id },
+    ]);
+    expect(http.getRequest).toHaveBeenLastCalledWith('/admin/order/task/options', { id, keyword: undefined });
+  });
+  it('分页与导出使用相同条件，变更请求分别使用独立方法和路径', () => {
+    const query = { pageNum: 1, pageSize: 20, mine: true, overdue: true, productionId };
+    taskApi.page(query);
+    taskApi.exportExcel(query);
+    expect(http.getRequest).toHaveBeenCalledWith('/admin/order/task/page', query);
+    expect(http.getDownload).toHaveBeenCalledWith('/admin/order/task/exports', query);
+    taskApi.detail(id);
+    taskApi.history(id);
+    expect(http.getRequest).toHaveBeenCalledWith('/admin/order/task/' + id);
+    expect(http.getRequest).toHaveBeenCalledWith('/admin/order/task/' + id + '/history');
+    taskApi.save({ productionId });
+    taskApi.save(identity);
+    expect(http.postRequest).toHaveBeenCalledWith('/admin/order/task', { productionId }, undefined);
+    expect(http.putRequest).toHaveBeenCalledWith('/admin/order/task', identity, undefined);
+    for (const op of commands) taskApi.action(op, identity);
+    for (const path of ['assignments', 'receipts', 'completions', 'cancellations', 'reminders'])
+      expect(http.putRequest).toHaveBeenCalledWith('/admin/order/task/' + path, identity);
+  });
+});

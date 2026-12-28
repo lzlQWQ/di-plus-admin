@@ -17,6 +17,7 @@ import { expenseLinks, financeApi, type Kind, type Reference } from '/@/api/busi
 import { stockMonthApi } from '/@/api/business/stock/month-api';
 import { stockMaterialMonthApi } from '/@/api/business/stock/material-month-api';
 import { mpsApi } from '/@/api/business/mps/order/order-api';
+import { taskApi } from '/@/api/business/tasks/tasks-api';
 import { noticeApi } from '/@/api/business/notice/notice-api';
 import type { Kind as NoticeKind, OptionQuery as NoticeOptionQuery } from '/@/api/business/notice/notice-model';
 import { salesApi } from '/@/api/business/sales/order/order-api';
@@ -86,6 +87,16 @@ export const COMMON_SELECT_LOADER_MAP = {
       return data.concat(selected.data.filter((row) => row.value === selectedId));
     }
     return data;
+  },
+  taskProduction: async ({ keyword, selectedId }: CommonSelectParams = {}) => {
+    const { data } = await taskApi.options(keyword);
+    const options = data.map(({ id, orderNo }) => ({ value: id, label: orderNo }));
+    if (selectedId && !options.some((entry) => entry.value === selectedId)) {
+      const { data: selected } = await taskApi.options(undefined, selectedId);
+      const match = selected.find(({ id }) => id === selectedId);
+      if (match) options.push({ value: match.id, label: match.orderNo });
+    }
+    return options;
   },
   mpsProduction: async (params?: CommonSelectParams) => {
     const { keyword, selectedId } = params ?? {};
