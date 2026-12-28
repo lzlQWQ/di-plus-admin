@@ -38,6 +38,8 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   COOPERATION: { value: 715, desc: '外协单据' },
   STOCK: { value: 716, desc: '库存单据' },
   FINANCE: { value: 717, desc: '往来财务单据' },
+  // 销售订单使用独立的变更记录。
+  SALES_ORDER: { value: 719, desc: '销售订单' },
   STOCK_MONTH: { value: 718, desc: '成品月结' },
   PROCESS_GROUP: { value: 406, desc: '工序组档案' },
   PROCESS_CATEGORY: { value: 402, desc: '工序分类' },
