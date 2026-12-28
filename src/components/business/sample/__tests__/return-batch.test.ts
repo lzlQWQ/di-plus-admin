@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { returnBatch, visibleLoanLines } from '../return-batch';
+import { addPieces, hasPendingPieces, matchReturn, returnBatch, visibleLoanLines } from '../return-batch';
 
 describe('归还来源复核', () => {
   const line = { id: '1', color: '蓝', size: 'S', quantity: '2' };
@@ -12,6 +12,73 @@ describe('归还来源复核', () => {
 
   it.each(['color', 'size', 'quantity'])('任一行被裁去 %s 时禁用归还', (key) => {
     expect(visibleLoanLines({ sourceId: '9', lines: [line, { ...line, id: '2', [key]: undefined }] })).toBe(false);
+  });
+});
+
+describe('样衣逐件借还', () => {
+  const piece = { pieceCode: '0001-a', color: '藏青', size: 'S' };
+  const id = '990000000000000009';
+  const loan = { ...piece, id, remainingQuantity: '1' };
+  const returned = { ...loan, remainingQuantity: '0' };
+  const prior = { id: '2', quantity: '9', remainingQuantity: '2', lineRemark: '旧行' };
+  const scans = new Map([[id, piece.pieceCode]]);
+
+  it('保留历史明细与扩展列，移除新建空白行，每件一行，禁止带入接口多余属性', () => {
+    const extra = { rowExtensions: { remark: ['自定义'] } };
+    const source = { ...piece, id: '9', quantity: '3', internal: true };
+    const lines = addPieces([{}, prior, extra], [source]).lines;
+    expect(lines).toEqual([prior, extra, { ...piece, quantity: '1' }]);
+    expect(lines?.[0]).toBe(prior);
+  });
+  it('拒绝同一批和跨批的重码，单次失败不写入此前的行', () => {
+    expect(addPieces([], [piece, piece]).error).toBeTruthy();
+    const rows = [{ ...piece, quantity: '1' }];
+    expect(addPieces(rows, [{ ...piece, pieceCode: '0001-b' }, piece]).error).toBeTruthy();
+    expect(rows).toHaveLength(1);
+  });
+  it('借用上限按新旧行合计，未选和来源信息不完整不能带入', () => {
+    expect(addPieces([], []).error).toBeTruthy();
+    expect(addPieces([], [{ ...piece, color: '' }]).error).toBeTruthy();
+    expect(addPieces(Array(499).fill(prior), [piece]).lines).toHaveLength(500);
+    expect(addPieces(Array(500).fill(prior), [piece]).error).toBeTruthy();
+  });
+  it('仅待还逐件借单限制整单归还，数量行及还清的逐件行不受限', () => {
+    expect(hasPendingPieces([prior, loan])).toBe(true);
+    expect(hasPendingPieces([prior, returned])).toBe(false);
+  });
+  it('混合借单剩余数量不可见时不在前端拦截整单归还，仍禁止盲扫和按数量代还逐件行', () => {
+    const hidden = [piece, { ...prior, remainingQuantity: undefined }];
+    expect(hasPendingPieces(hidden)).toBe(false);
+    expect(hasPendingPieces([{ ...loan, remainingQuantity: null }, prior])).toBe(false);
+    expect(hasPendingPieces([{ ...loan, remainingQuantity: undefined }, prior, loan])).toBe(true);
+    expect(matchReturn([{ ...piece, id }], new Map(), piece.pieceCode).error).toBeTruthy();
+    expect(returnBatch([{ ...piece, id }], { [id]: '1' }).error).toBeTruthy();
+  });
+  it('匹配原行，逐件和按数量借用可混合归还，保留字符串主键、扫码值与顺序', () => {
+    expect(matchReturn([loan, prior], new Map(), ' 0001-a ')).toEqual({ lineId: id, code: piece.pieceCode });
+    expect(returnBatch([loan, prior], { '2': '2' }, scans)).toEqual({
+      total: '3',
+      lines: [
+        { lineId: id, pieceCode: piece.pieceCode, quantity: '1' },
+        { lineId: '2', quantity: '2' },
+      ],
+    });
+    expect(returnBatch([loan, prior], { '2': '2' }).lines).toEqual([{ lineId: '2', quantity: '2' }]);
+  });
+  it.each(['', '0001-A', '1-a', '1b'])('拒绝空码、大小写不同、前导零缺失与其他借单错误码 %s', (code) => {
+    expect(matchReturn([loan], new Map(), code).error).toBeTruthy();
+  });
+  it('拒绝已归还、重复扫描、来源不唯一及缺少主键', () => {
+    expect(matchReturn([returned], new Map(), piece.pieceCode).error).toBeTruthy();
+    expect(matchReturn([loan], scans, piece.pieceCode).error).toBeTruthy();
+    expect(matchReturn([loan, loan], new Map(), piece.pieceCode).error).toBeTruthy();
+    expect(matchReturn([piece], new Map(), piece.pieceCode).error).toBeTruthy();
+  });
+  it('不允许以数量跳过扫码。原行被移除、码变更、余额变更时拦截旧扫描结果', () => {
+    expect(returnBatch([loan], { [id]: '1' }).error).toBeTruthy();
+    expect(returnBatch([], {}, scans).error).toBeTruthy();
+    expect(returnBatch([{ ...loan, pieceCode: '0001-b' }], {}, scans).error).toBeTruthy();
+    expect(returnBatch([returned], {}, scans).error).toBeTruthy();
   });
 });
 

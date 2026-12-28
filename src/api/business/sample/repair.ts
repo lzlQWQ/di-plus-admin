@@ -1,0 +1,66 @@
+import { postRequest } from '/@/lib/axios';
+import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { DocumentRow } from './sample-api';
+
+export const evidenceKeys = ['reviewImageId', 'pointX', 'pointY', 'annotation'];
+export type PlanDates = { startDate: string; endDate: string };
+type Task = { nodeId: string; employeeId: string; days: number; repairLineId?: string };
+interface Request {
+  scheduleId?: string;
+  sourceId: string;
+  repairReviewId?: string;
+  startDate: string;
+  tasks: Task[];
+}
+export function previewPlan(params: Request) {
+  return postRequest('/admin/sample/schedule/plans', params) as unknown as Promise<ResponseModel<PlanDates[]>>;
+}
+
+/** 只带入重新复核过的来源与问题，目标排期不复制评审的主键、人员、敏感字段或附件。 */
+export function repairSeed(fresh: DocumentRow, selected: DocumentRow): DocumentRow | undefined {
+  if (
+    !fresh.id ||
+    fresh.id !== selected.id ||
+    fresh.version !== selected.version ||
+    fresh.status !== 'APPROVED' ||
+    fresh.result !== '返修' ||
+    !fresh.number ||
+    !fresh.sourceId ||
+    !fresh.lines?.length ||
+    fresh.lines.some((line) => !line.id || !line.part || !line.issue)
+  )
+    return;
+  return {
+    sourceId: fresh.sourceId,
+    sourceName: fresh.sourceName,
+    repairReviewId: fresh.id,
+    repairReviewName: fresh.number,
+    lines: fresh.lines.map(({ id, part, issue }) => ({ repairLineId: id, repairLineName: [part, issue].join(' · ') })),
+  };
+}
+
+export function planRequest(draft: DocumentRow, startDate: string, days: (number | null)[]): Request | string {
+  if (typeof draft.sourceId !== 'string' || !draft.sourceId) return '请先选择样品订单';
+  if (!startDate) return '请选择起排日期';
+  if (!draft.lines?.length || days.length !== draft.lines.length || days.length > 500) return '排期明细须为 1 至 500 行';
+  const tasks: Task[] = [];
+  for (const [index, line] of draft.lines.entries()) {
+    const duration = days[index];
+    if (typeof line.employeeId !== 'string' || !line.employeeId || typeof line.nodeId !== 'string' || !line.nodeId) {
+      return '请先在第 ' + (index + 1) + ' 行选择人员和节点';
+    }
+    if (!duration || !Number.isInteger(duration) || duration < 1 || duration > 365) return '第 ' + (index + 1) + ' 行的工期应为 1 至 365 天的整数';
+    if (line.repairLineId && !draft.repairReviewId) return '返修意见缺少评审来源，请重新选择';
+    tasks.push({ employeeId: line.employeeId, nodeId: line.nodeId, days: duration, repairLineId: line.repairLineId as string | undefined });
+  }
+  return { scheduleId: draft.id, sourceId: draft.sourceId, repairReviewId: draft.repairReviewId as string | undefined, startDate, tasks };
+}
+
+export const validCoordinate = (value: string) => /^\d{1,3}(?:\.\d{1,2})?$/.test(value) && Number(value) <= 100;
+export const percent = (offset: number, size: number) => String(Math.min(100, Math.max(0, Math.round((offset * 10000) / size) / 100)));
+export function evidenceError(hasImage: boolean, x: string, y: string, note: string) {
+  if (!hasImage && (x || y || note.trim())) return '请先上传评审图片';
+  if ((x || y) && (!validCoordinate(x) || !validCoordinate(y))) return '请在图片上点选问题位置，或填写 0 至 100 的横纵百分比，最多两位小数';
+  if ((x || y) && !note.trim()) return '请为标记点填写批注';
+  if (note.trim().length > 300) return '批注不能超过 300 字';
+}

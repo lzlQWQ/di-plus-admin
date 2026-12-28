@@ -1,5 +1,18 @@
 <template>
   <span v-if="readonly" class="value">{{ shown }}</span>
+  <CommonSelect
+    v-else-if="repairParams"
+    :key="parent"
+    type="sampleRepair"
+    :value="value"
+    :aria-label="label"
+    :historical-labels="value && shown !== '—' ? { [value]: shown } : undefined"
+    :params="repairParams"
+    :placeholder="parent ? '选择或搜索' : field === 'repairReviewId' ? '先选样品订单' : '先选返修评审'"
+    :disabled="!parent"
+    remote-search
+    @option-change="(id, text) => emit('change', id, text)"
+  />
   <a-select
     v-else-if="isOption(field)"
     :value="value"
@@ -28,6 +41,8 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import type { CommonSelectParams } from '/@/components/system/common-select/loaders';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sampleApi, isOption, labelKey, numeric, type Line, type Kind } from '/@/api/business/sample/sample-api';
@@ -36,6 +51,9 @@
   const value = computed(() => (props.row[props.field] == null ? undefined : String(props.row[props.field])));
   const shown = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : String(props.row[labelKey(props.field)] ?? '—')));
   const needsParent = computed(() => ['color', 'size'].includes(props.field));
+  const repairParams = computed<CommonSelectParams | undefined>(() =>
+    props.field === 'repairReviewId' || props.field === 'repairLineId' ? { repairField: props.field, repairParent: props.parent } : undefined
+  );
   const items = ref<{ label: string; value: string }[]>([]),
     loading = ref(false);
   const choices = computed(() =>

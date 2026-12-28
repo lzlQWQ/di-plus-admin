@@ -1,0 +1,96 @@
+import { describe, it, expect, vi } from 'vitest';
+import { evidenceError, percent, planRequest, previewPlan, repairSeed } from '/@/api/business/sample/repair';
+import { configs, changes, isOption } from '/@/api/business/sample/sample-api';
+import { postRequest } from '/@/lib/axios';
+vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn() }));
+
+describe('评审问题转返修派工', () => {
+  const reviewed = {
+    id: '9012381238123812351',
+    sourceId: '9012381238123812352',
+    sourceName: 'YP01',
+    status: 'APPROVED',
+    number: 'PS01',
+    version: 3,
+    result: '返修',
+    employeeId: '123',
+    lines: [{ id: '9012381238123812354', part: '左袖', issue: '偏短', annotation: '内部意见', reviewImageId: '987' }],
+  };
+  it('只带入刚复核的关联键和授权名称，明细不复制图片、内部意见和原主键', () => {
+    expect(repairSeed(reviewed, reviewed)).toEqual({
+      sourceId: reviewed.sourceId,
+      sourceName: 'YP01',
+      repairReviewId: reviewed.id,
+      repairReviewName: 'PS01',
+      lines: [{ repairLineId: reviewed.lines[0].id, repairLineName: '左袖 · 偏短' }],
+    });
+  });
+  it.each([
+    { status: 'VOID' },
+    { result: '通过' },
+    { id: '1' },
+    { version: 4 },
+    { sourceId: '' },
+    { lines: [] },
+    { lines: [{ id: '1', part: '左袖' }] },
+  ])('拒绝状态变化、来源失效和字段裁剪 %o', (override) => {
+    expect(repairSeed({ ...reviewed, ...override }, reviewed)).toBeUndefined();
+  });
+});
+
+describe('样板试排', () => {
+  const line = { employeeId: '9012381238123812351', nodeId: '100', repairLineId: '9012381238123812354', quantity: '3', lineRemark: '内部备注' };
+  const doc = { id: '1', sourceId: '2', repairReviewId: '3', lines: [line, { ...line, nodeId: '101' }] };
+  const start = '2026-12-30';
+  it('依次保留各任务和工期，仅调用计划试算接口', () => {
+    const params = planRequest(doc, start, [1, 365]);
+    expect(params).toEqual({
+      sourceId: '2',
+      scheduleId: '1',
+      repairReviewId: '3',
+      startDate: start,
+      tasks: [
+        { employeeId: line.employeeId, nodeId: '100', repairLineId: line.repairLineId, days: 1 },
+        { employeeId: line.employeeId, nodeId: '101', repairLineId: line.repairLineId, days: 365 },
+      ],
+    });
+    if (typeof params === 'string') throw Error(params);
+    void previewPlan(params);
+    expect(postRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/schedule/plans', params);
+    expect(doc.lines[0]).not.toHaveProperty('startDate');
+  });
+  it.each([0, 366, 1.5, null, NaN])('第 2 行工期不正确 %s', (value) => {
+    expect(planRequest(doc, start, [1, value])).toContain('第 2 行');
+  });
+  it('来源缺失、未选员工、节点缺失、明细不完整时不试排', () => {
+    expect(planRequest({}, start, [])).toContain('样品订单');
+    expect(planRequest({ ...doc, lines: [] }, start, [])).toContain('明细');
+    expect(planRequest({ ...doc, lines: [{ employeeId: '1' }] }, start, [1])).toContain('节点');
+    expect(planRequest({ ...doc, lines: [{ nodeId: '1' }] }, start, [1])).toContain('人员');
+    expect(planRequest({ ...doc, repairReviewId: undefined }, start, [1, 1])).toContain('评审来源');
+  });
+});
+
+describe('图片与批注', () => {
+  it('比例随图片实际尺寸计算，边界和原点都可标注', () => {
+    expect([percent(-1, 200), percent(45, 300), percent(2, 3), percent(200, 180)]).toEqual(['0', '15', '66.67', '100']);
+    expect(evidenceError(true, '0', '100.00', '领口')).toBeUndefined();
+  });
+  it('允许只传图片和图文，禁止孤立批注、超长、半个标记和空批注', () => {
+    expect(evidenceError(true, '', '', '')).toBeUndefined();
+    expect(evidenceError(true, '', '', '袖口')).toBeUndefined();
+    expect(evidenceError(false, '', '', '袖口')).toContain('上传');
+    expect(evidenceError(true, '', '', '甲'.repeat(301))).toContain('300');
+    expect(evidenceError(true, '0', '', '袖口')).toContain('百分比');
+    expect(evidenceError(true, '0', '0', ' ')).toContain('填写批注');
+  });
+  it.each(['100.01', '1.000', '-1', 'x', '1e1'])('非法坐标 %s', (x) => expect(evidenceError(true, x, '1', '领口')).toContain('百分比'));
+  it('按可写列构造提交，图片传文件 ID，清除批注不上传 URL 或文件对象', () => {
+    const fields = configs.review[2].split(' ').filter((key) => key !== 'issue');
+    expect(isOption('reviewImageId')).toBe(false);
+    expect(changes({ reviewImageId: '2', reviewImage: { fileUrl: '不可转发' }, issue: '无写权' }, { annotation: '删除' }, fields)).toEqual({
+      reviewImageId: '2',
+      annotation: null,
+    });
+  });
+});

@@ -58,6 +58,7 @@
         >
         <a-button :disabled="busy || !selected" @click="openSelected">详情</a-button>
         <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
+        <QuoteTransfer v-if="kind === 'quote'" :quote="checked[0] ?? selected" :disabled="busy || loading || checked.length > 1" />
         <a-button
           v-for="op in operations"
           :key="op"
@@ -119,7 +120,8 @@
         <div class="sheet-summary">
           <a-tag v-if="original?.status" :color="tint(original.status)">{{ states[original.status] }}</a-tag>
           <span v-if="kind === 'wage'">仅登记内部计件工资，不发起付款</span>
-          <span v-if="kind === 'loan'">按样品单的颜色和尺码借出，审核后可分次归还或一次还清</span>
+          <span v-if="kind === 'loan'">按颜色尺码或逐件码借出，逐件借出的样衣在「分次归还」扫码还样。</span>
+          <span v-if="kind === 'schedule' && repairParent">返修派工按评审意见关联。保存为草稿，核对人员与日期后再审核。</span>
           <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
           <span v-if="original?.returnDate">归还日期 {{ original.returnDate }}</span>
           <strong v-if="view('amount') && original?.amount != null">已保存金额 ¥ {{ displayDecimal(original.amount) }}</strong>
@@ -130,8 +132,9 @@
               :kind="kind"
               :row="draft"
               :field="key"
+              :parent="['color', 'size', 'repairReviewId'].includes(key) ? parent : undefined"
               :label="names[key]"
-              :readonly="!write(key) || busy || ((!!item || embedded) && key === 'styleId') || (key === 'employeeId' && hasWork)"
+              :readonly="!write(key) || busy || lockedOrigin(key) || ((!!item || embedded) && key === 'styleId') || (key === 'employeeId' && hasWork)"
               @change="(v, label) => change(draft, key, v, label)"
             />
           </a-form-item>
@@ -152,6 +155,8 @@
               <QuoteMaterials
                 v-if="kind === 'quote' && parent && view('styleId') && ['lines', 'materialId', 'quantity', 'price'].every(write)"
                 :id="parent"
+                :color-name="String(draft.color || '')"
+                :size-name="String(draft.size || '')"
                 :disabled="busy"
                 :spec="write('spec')"
                 :note="write('lineRemark')"
@@ -159,6 +164,25 @@
                 @append="appendMaterials"
               />
               <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" @apply="applySource" />
+              <LoanPieces
+                v-if="kind === 'loan' && parent && can('scan') && ['lines', 'pieceCode', 'color', 'size', 'quantity'].every(write)"
+                :source-id="parent"
+                :lines="lines"
+                :disabled="busy"
+                @append="applyPieces"
+              />
+              <slot
+                v-if="kind === 'review' && original?.status === 'APPROVED' && original.result === '返修' && can('dispatch')"
+                name="dispatch"
+                :review="original"
+                :disabled="busy || dirty"
+              />
+              <SchedulePlan
+                v-if="kind === 'schedule' && can('plan') && ['lines', 'startDate', 'endDate'].every(write) && ['sourceId', 'nodeId', 'employeeId'].every(view)"
+                :draft="draft"
+                :disabled="busy"
+                @apply="applyPlan"
+              />
               <LoanReturns
                 v-if="original && (canPartialReturn || canReturnHistory)"
                 :record="original"
@@ -183,11 +207,19 @@
               <template #bodyCell="{ column, record, index }">
                 <span v-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
                 <RowCell v-else-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
+                <ReviewEvidence
+                  v-else-if="column.dataIndex === 'evidence'"
+                  :row="record"
+                  :view="view"
+                  :write="write"
+                  :disabled="busy || !write('lines')"
+                  @apply="Object.assign(record, $event)"
+                />
                 <a-button
                   v-else-if="column.dataIndex === 'actions'"
                   danger
                   type="link"
-                  :disabled="busy"
+                  :disabled="busy || !canRemove(record)"
                   data-design-button="移除明细"
                   data-design-trigger="saved"
                   @click="changeLines(index)"
@@ -197,7 +229,7 @@
                   v-else
                   :kind="kind"
                   :field="column.dataIndex"
-                  :parent="parent"
+                  :parent="column.dataIndex === 'repairLineId' ? repairParent : parent"
                   :row="record"
                   :label="names[column.dataIndex]"
                   :readonly="
@@ -205,6 +237,8 @@
                     !write(column.dataIndex) ||
                     busy ||
                     column.dataIndex === 'workLineId' ||
+                    column.dataIndex === 'pieceCode' ||
+                    (!!record.pieceCode && ['color', 'size', 'quantity'].includes(column.dataIndex)) ||
                     (!!record.workLineId && ['sourceId', 'workName', 'quantity'].includes(column.dataIndex))
                   "
                   @change="(v, label) => change(record, column.dataIndex, v, label)"
@@ -284,9 +318,14 @@
   } from '/@/api/business/sample/sample-api';
   import SampleField from './field.vue';
   import LoanReturns from './loan-returns.vue';
-  import { visibleLoanLines } from './return-batch';
+  import LoanPieces from './loan-pieces.vue';
+  import { hasPendingPieces, visibleLoanLines } from './return-batch';
+  import ReviewEvidence from './review-evidence.vue';
+  import SchedulePlan from './schedule-plan.vue';
+  import { evidenceKeys, repairSeed, type PlanDates } from '/@/api/business/sample/repair';
 
   import QuoteMaterials from './quote-materials.vue';
+  import QuoteTransfer from './quote-transfer.vue';
   import SourcePicker from './source-picker.vue';
   import { sampleVariants, type ProductionSeed } from '/@/api/business/sample/sample-drafts';
   import type { Item } from '/@/api/business/product/item/item-model';
@@ -320,6 +359,16 @@
         return user.hasPermission('product:item:query') && field('productItem', 'code') && field('productItem', 'name');
       case 'sourceId':
         return user.hasPermission('sample:order:query') && field('sampleOrder', 'number') && field('sampleOrder', 'status');
+      case 'pointX':
+      case 'pointY':
+      case 'annotation':
+        return view('reviewImageId');
+      case 'pieceCode':
+        return view('sourceId') && view('color') && view('size') && view('quantity') && field('sampleOrder', 'pieceCode') && field('sampleOrder', 'quantity');
+      case 'repairReviewId':
+        return view('sourceId') && user.hasPermission('sample:review:query') && ['number', 'status', 'sourceId', 'result'].every((key) => field('sampleReview', key));
+      case 'repairLineId':
+        return view('repairReviewId') && ['lines', 'part', 'issue'].every((key) => field('sampleReview', key));
       case 'materialId':
         return [
           ['material:item:query', 'materialItem'],
@@ -362,7 +411,7 @@
     busy = ref(false),
     tab = ref('lines'),
     open = ref(false);
-  defineExpose({ locked: computed(() => open.value || busy.value), openFromProduction });
+  defineExpose({ locked: computed(() => open.value || busy.value), openFromProduction, openFromReview, canDispatch: computed(() => dispatchReady()) });
   const company = ref<InstanceType<typeof CompanyTools>>();
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
@@ -383,7 +432,11 @@
     original.value ? view('status') && canSaveSource.value && original.value.status === 'DRAFT' && can('update') : canCreate.value
   );
   const required = (key: string) => mandatory.split(' ').includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
-  const write = (k: string) => editable.value && view(k) && user.canEditField(resource + (original.value ? '' : 'Create'), k);
+  const write = (k: string) =>
+    editable.value &&
+    view(k) &&
+    user.canEditField(resource + (original.value ? '' : 'Create'), k) &&
+    (!['repairReviewId', 'repairLineId'].includes(k) || user.hasPermission('sample:review:dispatch'));
   const lines = computed(() => draft.value.lines ?? []);
   const dynamic = computed(() => cols.fields('lines'));
   provideRowSheet(
@@ -391,7 +444,22 @@
     () => write('lines'),
     () => original.value
   );
-  const parent = computed(() => String(draft.value[kind === 'loan' ? 'sourceId' : 'styleId'] ?? ''));
+  const parent = computed(() => draft.value[kind === 'loan' || kind === 'schedule' ? 'sourceId' : 'styleId'] as string | undefined);
+  const repairParent = computed(() => draft.value.repairReviewId as string | undefined);
+  function lockedOrigin(key: string) {
+    if (key === 'sourceId') return !!repairParent.value || lines.value.some((row) => !!row.pieceCode);
+    return key === 'repairReviewId' && lines.value.some((row) => !!row.repairLineId);
+  }
+  function applyPlan(dates: PlanDates[]) {
+    if (busy.value || !isCurrentSession(session) || !can('plan') || dates.length !== lines.value.length || !['lines', 'startDate', 'endDate'].every(write)) return;
+    dates.forEach(({ startDate, endDate }, index) => Object.assign(lines.value[index], { startDate, endDate }));
+    extra.design.queue('详情·自动排程');
+  }
+  function applyPieces(items: Line[]) {
+    if (busy.value || !isCurrentSession(session) || !can('scan') || !['lines', 'pieceCode', 'color', 'size', 'quantity'].every(write)) return;
+    draft.value.lines = items;
+    extra.design.queue('详情·逐件借样');
+  }
   const money = kind === 'quote' || kind === 'wage';
   const fields = header.split(' '),
     details = detail.split(' ');
@@ -439,12 +507,13 @@
   );
   const lineColumns = computed(() => [
     { title: '行', dataIndex: 'idx', width: 52, headerQuery: false },
-    ...lineFields.value.map((k) => ({
+    ...lineFields.value.filter((k) => !evidenceKeys.includes(k) && (k !== 'repairLineId' || repairParent.value)).map((k) => ({
       dataIndex: k,
       title: names[k] + (required(k) ? ' *' : ''),
-      width: isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
+      width: k === 'pieceCode' || k === 'repairLineId' ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
       headerQuery: false,
     })),
+    ...(kind === 'review' && evidenceKeys.some(view) ? [{ title: '图片与批注', dataIndex: 'evidence', width: 205, headerQuery: false }] : []),
     ...dynamic.value.map((entry) => ({
       dataIndex: entry.field.code,
       title: entry.field.name + (entry.field.required ? ' *' : ''),
@@ -484,7 +553,7 @@
   const allowed = (r: DocumentRow | undefined, k: string) =>
     !!r &&
     (k === 'return'
-      ? r.status === 'APPROVED' && returnSource.value && !!r.sourceId && (!open.value || visibleLoanLines(r))
+      ? r.status === 'APPROVED' && returnSource.value && !!r.sourceId && !hasPendingPieces(r.lines ?? []) && (!open.value || visibleLoanLines(r))
       : r.status === 'DRAFT' || (k === 'void' && r.status === 'APPROVED' && kind !== 'loan'));
   const tint = (v: string) => (({ APPROVED: 'green', RETURNED: 'blue', DRAFT: 'gold' }) as Record<string, string>)[v];
   const display = (r: Line, key: string) =>
@@ -494,10 +563,16 @@
     seq = 0,
     epoch = 0,
     session = captureSession();
+  function canRemove(row: Line) {
+    if (row.pieceCode) return can('scan') && write('pieceCode');
+    if (row.repairLineId) return write('repairLineId');
+    return kind !== 'review' || evidenceKeys.every((key) => row[key] == null || write(key));
+  }
   function changeLines(index?: number) {
     if (!write('lines') || busy.value) return;
     if (index === undefined) lines.value.push({});
-    else lines.value.splice(index, 1);
+    else if (canRemove(lines.value[index])) lines.value.splice(index, 1);
+    else return;
     extra.design.queue(index === undefined ? '详情·添加明细' : '详情·移除明细');
   }
   function appendMaterials(items: Line[]) {
@@ -524,6 +599,11 @@
   });
   function change(row: Line, key: string, value?: string, label?: string) {
     if (row[key] === value) return;
+    if (row === draft.value && lockedOrigin(key)) return;
+    if (row === draft.value && kind === 'quote' && key === 'styleId') {
+      if (['color', 'size'].some((k) => row[k] && !write(k))) return message.warning('当前款色或款码不可修改，无法更换款号');
+      row.color = row.size = undefined;
+    }
     row[key] = value;
     if (key.endsWith('Id')) row[labelKey(key)] = label;
     if (row === draft.value && (key === 'styleId' || key === 'sourceId') && (kind === 'order' || kind === 'loan')) {
@@ -585,6 +665,24 @@
   function openRecord(r: DocumentRow) {
     if (busy.value || open.value || !can('query')) return;
     return company.value ? company.value.detail(r.id, () => start(r)) : start(r);
+  }
+  function dispatchReady() {
+    return props.embedded && kind === 'schedule' && canCreate.value && can('query') && ['sourceId', 'repairReviewId', 'lines', 'repairLineId'].every(write);
+  }
+  async function openFromReview(review: DocumentRow) {
+    if (!dispatchReady() || !review.id || busy.value || open.value) return;
+    const token = ++epoch, s = captureSession();
+    busy.value = true;
+    try {
+      const { data } = await sampleApi('review').detail(review.id, true);
+      if (token !== epoch || !isCurrentSession(s) || !dispatchReady()) return;
+      const defaults = repairSeed(data, review);
+      if (!defaults) return message.warning('评审已变更或意见不完整，请刷新后再派工');
+      busy.value = false;
+      await start(undefined, defaults);
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
   }
   async function openFromProduction(seed: ProductionSeed): Promise<boolean> {
     if (
@@ -737,6 +835,10 @@
       try {
         const { data } = await api.detail(r.id);
         if (token !== epoch || !isCurrentSession(s)) return;
+        if (hasPendingPieces(data.lines ?? [])) {
+          message.warning('有逐件借出的样衣，请进入详情，通过「分次归还」扫码还样');
+          return;
+        }
         if (!visibleLoanLines(data) || !allowed(data, op) || data.version !== r.version) {
           message.warning('借单已变更或来源不可见，请刷新并核对权限');
           return;

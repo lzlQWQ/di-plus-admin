@@ -5,7 +5,7 @@ import type { Values } from '/@/components/business/design/page-design';
 export const configs = {
   quote: [
     '报价单',
-    'date styleId customerId laborCost otherCost profitRate',
+    'date styleId customerId color size laborCost otherCost profitRate',
     'materialId spec quantity price',
     'date styleId materialId quantity price',
     '用料明细',
@@ -19,13 +19,19 @@ export const configs = {
   ],
   schedule: [
     '样板排期',
-    'date sourceId',
-    'employeeId nodeId startDate endDate quantity',
+    'date sourceId repairReviewId',
+    'repairLineId employeeId nodeId startDate endDate quantity',
     'date sourceId employeeId nodeId startDate endDate quantity',
     '排期明细',
   ],
-  review: ['样衣评审', 'date sourceId employeeId result', 'part issue suggestion', 'date sourceId employeeId result part issue', '评审意见'],
-  loan: ['样衣借还', 'date sourceId employeeId dueDate', 'color size quantity', 'date sourceId employeeId dueDate color size quantity', '借用明细'],
+  review: [
+    '样衣评审',
+    'date sourceId employeeId result',
+    'part issue suggestion reviewImageId pointX pointY annotation',
+    'date sourceId employeeId result part issue',
+    '评审意见',
+  ],
+  loan: ['样衣借还', 'date sourceId employeeId dueDate', 'pieceCode color size quantity', 'date sourceId employeeId dueDate color size quantity', '借用明细'],
   progress: ['样板生产进度', 'date sourceId', 'nodeId employeeId quantity progress', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
   capacity: ['样衣产能登记', 'date sourceId', 'employeeId hours quantity', 'date sourceId employeeId hours quantity', '工时与产量'],
   wage: ['样衣工工资', 'date employeeId', 'sourceId workLineId workName quantity price', 'date employeeId workName quantity price', '计件明细'],
@@ -60,6 +66,13 @@ export const captions: Record<string, string> = {
   part: '部位',
   issue: '评审问题',
   suggestion: '改进建议',
+  reviewImageId: '评审图片',
+  pointX: '横向位置（%）',
+  pointY: '纵向位置（%）',
+  annotation: '批注',
+  repairReviewId: '返修评审',
+  repairLineId: '返修明细',
+  pieceCode: '逐件码',
   hours: '工时',
   workName: '工作内容',
   workLineId: '计件来源行',
@@ -75,7 +88,7 @@ export const captions: Record<string, string> = {
   lines: '明细',
 };
 export const numeric = new Set(['quantity', 'price', 'laborCost', 'otherCost', 'profitRate', 'hours', 'progress', 'lineAmount', 'amount']);
-export const isOption = (key: string) => key.endsWith('Id') || key === 'color' || key === 'size';
+export const isOption = (key: string) => (key.endsWith('Id') && key !== 'reviewImageId') || key === 'color' || key === 'size';
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
 export function changes(row: Line, old: Line | undefined, keys: string[]) {
   const body: Line = {};
@@ -89,8 +102,10 @@ const response = <T>(req: unknown) => req as Promise<ResponseModel<T>>;
 export function sampleApi(kind: Kind) {
   return {
     page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/sample/${kind}/page`, params)),
-    detail: (id: string, forTransfer = false) =>
-      response<DocumentRow>(getRequest(`/admin/sample/${kind}/${id}`, forTransfer ? { forTransfer } : undefined)),
+    detail: (id: string, forTransfer: boolean | 'price' = false) =>
+      response<DocumentRow>(
+        getRequest(`/admin/sample/${kind}/${id}`, forTransfer === 'price' ? { forPriceTransfer: true } : forTransfer ? { forTransfer } : undefined)
+      ),
     options: (field: string, keyword?: string, parent?: string) =>
       response<Option[]>(getRequest(`/admin/sample/${kind}/options/${field}`, { keyword, parent })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>

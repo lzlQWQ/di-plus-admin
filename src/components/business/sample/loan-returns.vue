@@ -7,13 +7,32 @@
     :width="820"
     :closable="!saving"
     :keyboard="!saving"
-    :mask-closable="!saving"
+    :mask-closable="!saving && !editing"
     @cancel="close"
   >
     <div class="return-sheet">
       <div v-if="editing" class="return-tools">
-        <span>只填写本次归还的行，留空不处理。还清后借单自动完成。</span>
-        <a-button size="small" :disabled="saving" @click="values = {}">清空填写</a-button>
+        <span>{{ pendingPieces ? '逐件借样须扫码归还。按数量借出的行可直接填写件数。' : '只填写本次归还的行，留空不处理。还清后借单自动完成。' }}</span>
+        <a-button :disabled="saving" @click="clear">清空填写</a-button>
+      </div>
+      <span v-if="editing && !showCode">当前无逐件码查看权限。请只填按数量借出的行，逐件借出的样衣需由有权限的同事扫码归还。</span>
+      <div v-if="editing && pendingPieces" class="return-tools">
+        <template v-if="canScan">
+          <a-input
+            ref="reader"
+            v-model:value="code"
+            :disabled="saving"
+            :maxlength="64"
+            autocomplete="off"
+            allow-clear
+            aria-label="归还逐件码"
+            placeholder="扫描逐件码或输入完整码后按回车"
+            @press-enter.prevent="scan"
+          />
+          <a-button :disabled="saving || !code.trim()" @click="scan()">扫码核对</a-button>
+          <span role="status">已扫 {{ scans.size }} 件</span>
+        </template>
+        <span v-else class="error">逐件归还需扫码权限</span>
       </div>
       <RecordTable
         :columns="columns"
@@ -28,8 +47,17 @@
         <template #bodyCell="{ column, record: row }">
           <span v-if="column.dataIndex === 'date'">{{ row.returnDate?.replace('T', ' ') }}</span>
           <span v-else-if="column.dataIndex === 'variant'">{{ variant(editing ? row.id : row.lineId) }}</span>
+          <span v-else-if="column.dataIndex === 'pieceCode'">{{ pieces.get(editing ? row.id : row.lineId) || '—' }}</span>
           <template v-else-if="editing && column.dataIndex === 'returnQuantity'">
-            <div v-if="row.remainingQuantity !== '0'" class="return-tools">
+            <a-tag v-if="row.remainingQuantity === '0'" color="green">已还清</a-tag>
+            <div v-else-if="row.pieceCode" class="return-tools">
+              <template v-if="scans.has(row.id)">
+                <a-tag color="blue">已扫 1 件</a-tag>
+                <a-button type="link" size="small" :disabled="saving" @click="scans.delete(row.id)">撤销</a-button>
+              </template>
+              <span v-else>等待扫码</span>
+            </div>
+            <div v-else class="return-tools">
               <a-input
                 v-model:value="values[row.id]"
                 :aria-label="variant(row.id) + ' 本次归还'"
@@ -39,7 +67,6 @@
               />
               <a-button type="link" size="small" :disabled="saving" @click="values[row.id] = row.remainingQuantity">还清此行</a-button>
             </div>
-            <a-tag v-else color="green">已还清</a-tag>
           </template>
           <span v-else>{{ row[column.dataIndex] ?? '—' }}</span>
         </template>
@@ -48,36 +75,42 @@
         </template>
       </RecordTable>
       <a-pagination
-        v-if="!editing && total > pageSize"
+        v-if="!editing && total > 0"
         :current="page"
         :page-size="pageSize"
-        :show-size-changer="false"
+        show-size-changer
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
         :total="total"
         :disabled="loading"
         @change="load"
       />
     </div>
     <template #footer>
-      <div class="return-tools">
+      <a-space wrap>
+        <a-button :disabled="saving" @click="close">{{ editing ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="editing" type="primary" :loading="saving" :disabled="!batch.lines?.length || disabled || !!code.trim()" @click="submit">
+          确认归还
+        </a-button>
         <template v-if="editing">
           <span v-if="batch.error" role="alert" class="error">{{ batch.error }}</span>
           <span v-else>本次归还 {{ batch.lines?.length }} 行，共 {{ batch.total }} 件</span>
         </template>
-        <a-button :disabled="saving" @click="close">{{ editing ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editing" type="primary" :loading="saving" :disabled="!batch.lines?.length || disabled" @click="submit">确认归还</a-button>
-      </div>
+      </a-space>
     </template>
   </a-modal>
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { DocumentRow } from '/@/api/business/sample/sample-api';
   import { recordReturn, returnHistory, type ReturnEntry } from '/@/api/business/sample/loan-returns';
-  import { returnBatch } from './return-batch';
+  import { hasPendingPieces, matchReturn, returnBatch } from './return-batch';
 
   const props = defineProps<{ record: DocumentRow; partial: boolean; history: boolean; disabled: boolean; showReturned: boolean }>();
   const emit = defineEmits<{ saved: [] }>();
@@ -89,14 +122,23 @@
   const events = ref<ReturnEntry[]>([]);
   const page = ref(1);
   const total = ref(0);
-  const pageSize = 20;
+  const pageSize = ref(PAGE_SIZE);
+  const user = useUserStore();
+  const showCode = computed(() => user.canViewField('sampleLoan', 'pieceCode') && user.canViewField('sampleOrder', 'pieceCode'));
+  const canScan = computed(() => showCode.value && user.hasPermission('sample:loan:scan'));
+  const reader = ref<{ focus: () => void }>();
+  const code = ref('');
+  const scans = ref(new Map<string, string>());
   const rows = computed(() => props.record.lines ?? []);
+  const pieces = computed(() => new Map(rows.value.map((row) => [row.id, row.pieceCode])));
+  const pendingPieces = computed(() => hasPendingPieces(rows.value));
   const variants = computed(() => new Map(rows.value.map((row, i) => [row.id, `${i + 1} · ${row.color} / ${row.size}`])));
   const variant = (id: string) => variants.value.get(id) ?? '—';
-  const batch = computed(() => returnBatch(rows.value, values.value));
+  const batch = computed(() => returnBatch(rows.value, values.value, scans.value));
   const columns = computed(() =>
     [
       { dataIndex: 'variant', title: '原行 · 颜色 / 尺码', width: 178 },
+      ...(showCode.value && rows.value.some((row) => !!row.pieceCode) ? [{ dataIndex: 'pieceCode', title: '逐件码', width: 240 }] : []),
       ...(editing.value
         ? [
             { dataIndex: 'quantity', title: '借出', width: 102 },
@@ -110,31 +152,47 @@
   let epoch = 0;
   let session = captureSession();
 
+  function clear() {
+    scans.value.clear();
+    values.value = {};
+    code.value = '';
+  }
   function close() {
     ++epoch;
     visible.value = loading.value = saving.value = false;
     events.value = [];
     total.value = 0;
-    values.value = {};
+    clear();
   }
   function begin() {
     if (props.disabled || !props.partial) return;
     close();
     session = captureSession();
     editing.value = visible.value = true;
+    void nextTick(() => reader.value?.focus());
   }
-  async function load(next: number) {
+  function scan(event?: KeyboardEvent) {
+    if (event?.isComposing || !editing.value || !canScan.value || !props.partial || saving.value || props.disabled || !isCurrentSession(session)) return;
+    const result = matchReturn(rows.value, scans.value, code.value);
+    code.value = '';
+    reader.value?.focus();
+    if (!result.lineId) return message.warning(result.error);
+    scans.value.set(result.lineId, result.code);
+  }
+  async function load(next: number, size = pageSize.value) {
     if (props.disabled || !props.history || !props.record.id || saving.value) return;
     const token = ++epoch;
     session = captureSession();
     editing.value = false;
     loading.value = true;
     try {
-      const { data } = await returnHistory(props.record.id, next, pageSize);
+      const target = pageSize.value === size ? next : 1;
+      const { data } = await returnHistory(props.record.id, target, size);
       if (token !== epoch || !isCurrentSession(session)) return;
       events.value = data.list;
       total.value = data.total;
-      page.value = next;
+      page.value = target;
+      pageSize.value = size;
       visible.value = true;
     } finally {
       if (token === epoch) loading.value = false;
@@ -142,6 +200,7 @@
   }
   async function submit() {
     const { id, version } = props.record;
+    if (code.value.trim() || (scans.value.size && !canScan.value)) return;
     const lines = batch.value.lines;
     if (!id || version == null || !lines?.length || !props.partial || !editing.value || props.disabled || saving.value || !isCurrentSession(session))
       return;
@@ -153,11 +212,27 @@
       message.success('已登记归还');
       close();
       emit('saved');
+    } catch (error) {
+      if (token !== epoch || !isCurrentSession(session)) return;
+      const { code: reason } = readSaveFailure(error);
+      if (reason == null || reason === 30004 || reason === 30038) {
+        close();
+        emit('saved');
+      }
     } finally {
       if (token === epoch) saving.value = false;
     }
   }
-  watch(() => [props.record.id, props.record.version, props.partial, props.history, props.showReturned], close);
+  watch(() => [props.record.id, props.record.version, props.partial, props.history, props.showReturned, canScan.value, showCode.value], close);
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (!PAGE_SIZE_OPTIONS.includes(String(pageSize.value))) {
+        pageSize.value = PAGE_SIZE;
+        if (visible.value && !editing.value) void load(1);
+      }
+    }
+  );
   onBeforeUnmount(close);
 </script>
 
@@ -170,14 +245,14 @@
   .return-tools {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
     align-items: center;
     gap: 8px;
   }
   .return-tools > span {
     margin-inline-end: auto;
   }
-  .return-tools .ant-input {
+  .return-tools .ant-input,
+  .return-tools .ant-input-affix-wrapper {
     flex: 1;
     min-width: 100px;
   }
