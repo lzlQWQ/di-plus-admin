@@ -2,6 +2,7 @@ import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import { getRequest } from '/@/lib/axios';
 import type { SessionSnapshot } from '/@/lib/session-response';
+import type { StockVariant } from '/@/api/business/stock/stock-report-api';
 import type { Id } from '/@/types/id';
 
 export const usageTargets = {
@@ -10,6 +11,7 @@ export const usageTargets = {
     'supplyBom',
     'cooperationProcess',
     'stockFinished',
+    'salesOrder',
     'stockAllocate',
     'stockSale',
     'stockSalereturn',
@@ -21,7 +23,7 @@ export const usageTargets = {
 } as const;
 export type UsageSource = keyof typeof usageTargets;
 export type UsageTarget = (typeof usageTargets)[UsageSource][number];
-export type UsageField = 'code' | 'name' | 'date' | 'status' | 'quantity' | 'amount' | 'color' | 'size';
+export type UsageField = 'code' | 'name' | 'date' | 'status' | 'quantity' | 'amount' | 'color' | 'size' | keyof StockVariant;
 export type UsageRow = { id: Id } & Partial<Record<UsageField, string>>;
 export type UsagePage = PageResultModel<UsageRow> & { columns: UsageField[] };
 

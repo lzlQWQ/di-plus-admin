@@ -100,7 +100,8 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { useReportAccess } from '/@/components/business/stock/report-permissions';
-  import { reportFields } from '/@/components/business/stock/report-fields';
+  import { isSkuField, reportFields, type ReportField } from '/@/components/business/stock/report-fields';
+  import { useSalesAccess } from '/@/views/business/sales/order/access';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { availableUsage, usageColumns, usageLocation, usageTitle } from './usage';
 
@@ -113,6 +114,7 @@
   const rows = shallowRef<UsageRow[]>([]);
   const lot = shallowRef<UsageRow>();
   const { sourceView } = useReportAccess('finished');
+  const sales = useSalesAccess();
   const canTrace = computed(() => target.value === 'stockFinished' && reportFields('finished', 'events').some((key) => sourceView(key, '成品')));
   const canOpen = computed(() => !!target.value && (target.value !== 'stockFinished' || canTrace.value));
   const note = computed(() => {
@@ -134,7 +136,34 @@
     }
   );
   const fields = shallowRef<UsageField[]>([]);
-  const baseColumns = computed(() => (target.value ? usageColumns(target.value, fields.value) : []));
+  const salesFields: Partial<Record<UsageField, string>> = {
+    code: 'number',
+    date: 'date',
+    status: 'status',
+    quantity: 'totalQuantity',
+    amount: 'totalAmount',
+  };
+  const stockFields: Partial<Record<UsageField, ReportField>> = {
+    code: 'batch',
+    name: 'warehouseName',
+    color: 'color',
+    size: 'size',
+    quantity: 'balance',
+  };
+  const baseColumns = computed(() => {
+    const key = target.value;
+    if (!key) return [];
+    const visible = fields.value.filter((field) => {
+      if (key === 'stockFinished') {
+        const stockField = isSkuField(field) ? field : stockFields[field];
+        return stockField && sourceView(stockField, '成品');
+      }
+      if (key !== 'salesOrder') return true;
+      const salesField = salesFields[field];
+      return salesField && sales.view(salesField);
+    });
+    return usageColumns(key, visible);
+  });
   const columnKey = computed(() => [target.value, ...baseColumns.value.map((c) => c.dataIndex)].join(':'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
@@ -192,8 +221,12 @@
     const session = captureSession();
     const current = ++revision;
     const valid = () =>
-      current === revision && source === props.source && recordId === props.recordId && target.value === key &&
-      isCurrentSession(session) && targets.value.includes(key);
+      current === revision &&
+      source === props.source &&
+      recordId === props.recordId &&
+      target.value === key &&
+      isCurrentSession(session) &&
+      targets.value.includes(key);
     list.clear();
     list.locate(undefined);
     failed.value = false;

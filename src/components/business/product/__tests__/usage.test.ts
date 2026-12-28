@@ -25,12 +25,18 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'operator' }));
 vi.mock('/@/components/business/stock/components/report-table.vue', () => ({
   __esModule: true,
-  default: defineComponent({ setup: (_, { attrs }) => () => h('stock-events', attrs) }),
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('stock-events', attrs),
+  }),
 }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 const deny = reactive(new Set<string>());
 const user = {
   permissionsReady: true,
+  canEditField: () => false,
   hasPermission: (code: string) => !deny.has(code),
   canViewField: (resource: string, key: string) => !deny.has(resource + '.' + key),
 };
@@ -119,6 +125,70 @@ describe('款号与面辅料的使用记录', () => {
     expect(usageColumns('productPrice', ['date', 'name', 'amount']).map((c) => c.title)).toEqual(['品牌', '生效日期', '出货价']);
     expect(usageColumns('stockFinished', ['quantity', 'code']).map((c) => c.title)).toEqual(['批次', '实存']);
     expect(usageLocation('materialPlan', id)).toEqual({ path: '/business/order/material-plan/list', query: { orderId: id } });
+  });
+  it('销售订单仅允许从款号入口查看，逐项复核销售、款号和条码的关联字段', () => {
+    expect(availableUsage('productItem', user)).toContain('salesOrder');
+    expect(availableUsage('materialItem', user)).not.toContain('salesOrder');
+    expect(availableUsage('materialAccessory', user)).not.toContain('salesOrder');
+    for (const grant of [
+      'sales:order:query',
+      'salesOrder.number',
+      'salesOrder.lines',
+      'salesOrder.skuId',
+      'product:item:query',
+      'productItem.skus',
+      'productItem.colors',
+      'productItem.sizes',
+      'product:barcode:query',
+      'productBarcode.itemId',
+      'productBarcode.itemColorId',
+      'productBarcode.itemSizeId',
+    ]) {
+      deny.add(grant);
+      expect(availableUsage('productItem', user), grant).not.toContain('salesOrder');
+      deny.clear();
+    }
+  });
+  it('销售订单按主键定位，数量和金额补查明细权限，不受无关仓库权限影响', async () => {
+    deny.add('basic:warehouse:query');
+    const { root, table, open, push } = await mount();
+    mocks.getRequest.mockResolvedValue({ data: { ...record.data, columns: ['code', 'date', 'status', 'quantity', 'amount'] } });
+    await click(root, '销售订单');
+    expect(mocks.getRequest).toHaveBeenLastCalledWith(
+      '/admin/product/item/' + id + '/usage',
+      expect.objectContaining({ target: 'salesOrder', pageNum: 1 }),
+      expect.anything()
+    );
+    const labels = () => table()!.props.columns.map((c: { title: string }) => c.title);
+    expect(labels()).toEqual(['销售单号', '开单日期', '状态', '整单数量', '整单金额']);
+    deny.add('salesOrder.price');
+    await settle();
+    expect(labels()).toEqual(['销售单号', '开单日期', '状态', '整单数量']);
+    deny.add('salesOrder.quantity');
+    await settle();
+    expect(labels()).toEqual(['销售单号', '开单日期', '状态']);
+    await open();
+    expect(push).toHaveBeenCalledWith({ path: '/business/sales/order/list', query: { usageId: id } });
+  });
+  it('成品库存按服务端白名单和原品牌、子款权限交集展示，撤销规格来源不影响批次', async () => {
+    const { root, table } = await mount();
+    const columns = ['code', 'brandName', 'subItemCode', 'subItemName'] as const;
+    expect(usageColumns('productItem', columns).map((c) => c.title)).toEqual(['款号']);
+    mocks.getRequest.mockResolvedValue({ data: { ...record.data, columns } });
+    await click(root, '成品库存台账');
+    const labels = () => table()!.props.columns.map((c: { title: string }) => c.title);
+    expect(labels()).toEqual(['批次', '品牌', '子款号', '子款名']);
+    deny.add('product:brand:query');
+    deny.add('stockFinished.subItemName');
+    await settle();
+    expect(labels()).toEqual(['批次', '子款号']);
+    deny.add('productBarcode.subItemCode');
+    await settle();
+    expect(labels()).toEqual(['批次']);
+    deny.clear();
+    deny.add('product:barcode:query');
+    await settle();
+    expect(labels()).toEqual(['批次']);
   });
   it.each(['materialItem', 'materialAccessory', 'productItem'] as const)('%s 按自身路由独立分页且可精确打开原单', async (source) => {
     const { table, open, push } = await mount(source);

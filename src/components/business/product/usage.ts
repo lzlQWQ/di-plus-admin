@@ -1,5 +1,7 @@
 import { usageTargets, type UsageField, type UsageTarget, type UsageSource } from '/@/api/business/product/usage-api';
 import { modules, workspaceRights } from '/@/components/business/design/modules';
+import { skuAccess } from '/@/components/business/product/sku/access';
+import { isSkuField, titles as stockTitles } from '/@/components/business/stock/report-fields';
 import type { Id } from '/@/types/id';
 
 type User = Parameters<typeof workspaceRights>[1];
@@ -15,7 +17,7 @@ export function canReadUsage(source: UsageSource, user: User) {
   );
 }
 
-export function availableUsage(source: UsageSource, user: User) {
+export function availableUsage(source: UsageSource, user: Parameters<typeof skuAccess>[1]) {
   if (!canReadUsage(source, user)) return [];
   const view = (resource: string, ...fields: string[]) => fields.every((field) => user.canViewField(resource, field));
   const warehouse = () => user.hasPermission('basic:warehouse:query') && view('basicWarehouse', 'code', 'name');
@@ -37,6 +39,10 @@ export function availableUsage(source: UsageSource, user: User) {
         return view(target, 'number', 'styleId');
       case 'cooperationProcess':
         return view(target, 'number', 'lines', 'styleId');
+      case 'salesOrder':
+        return (
+          view(target, 'number', 'lines', 'skuId') && (['itemId', 'itemColorId', 'itemSizeId'] as const).every(skuAccess('productBarcode', user).view)
+        );
       case 'stockSale':
       case 'stockSalereturn':
       case 'stockAllocate':
@@ -62,6 +68,9 @@ const titles: Record<UsageField, string> = {
   name: '名称',
   date: '开单日期',
   status: '状态',
+  brandName: stockTitles.brandName,
+  subItemCode: stockTitles.subItemCode,
+  subItemName: stockTitles.subItemName,
   color: '款色',
   size: '款码',
   quantity: '整单数量',
@@ -74,6 +83,7 @@ const customTitles: Partial<Record<UsageTarget, Partial<Record<UsageField, strin
   productPrice: skuTitles,
   supplyBom: { name: '版本名称', date: '业务日期' },
   stockFinished: { name: '仓库', code: '批次', quantity: '实存' },
+  salesOrder: { code: '销售单号' },
   materialPlan: { code: '生产单号', date: '交货日期' },
   supplyFabricQuality: { quantity: '检验数量', date: '业务日期' },
   supplyAccessoryQuality: { quantity: '检验数量', date: '业务日期' },
@@ -82,11 +92,11 @@ const customTitles: Partial<Record<UsageTarget, Partial<Record<UsageField, strin
 // 关联摘要按目标模块分页，只展示服务端授权的列，不能在当前页局部排序或筛选。
 export function usageColumns(target: UsageTarget, allowed: readonly UsageField[]) {
   return (Object.keys(titles) as UsageField[])
-    .filter((key) => allowed.includes(key))
+    .filter((key) => allowed.includes(key) && (!isSkuField(key) || target === 'stockFinished'))
     .map((key) => ({
       dataIndex: key,
       title: customTitles[target]?.[key] ?? titles[key],
-      width: key === 'code' || key === 'name' ? 210 : 145,
+      width: key === 'code' || key === 'name' || key === 'subItemCode' || key === 'subItemName' ? 210 : 145,
       align: key === 'quantity' || key === 'amount' ? 'right' : 'left',
       headerQuery: 'resize' as const,
     }));
