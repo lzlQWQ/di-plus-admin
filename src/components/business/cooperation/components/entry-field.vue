@@ -5,8 +5,8 @@
     :value="value"
     :options="choices"
     :aria-label="label"
-    :placeholder="missingBatchContext ? '请先选择仓库及物料' : '请选择' + label"
-    :disabled="missingBatchContext"
+    :placeholder="missingContext || '请选择' + label"
+    :disabled="!!missingContext"
     :loading="loading"
     :filter-option="false"
     :dropdown-match-select-width="false"
@@ -19,6 +19,11 @@
     <template v-if="field === 'stockId'" #option="batch">
       <span>{{ batch.label }}</span>
       <span v-if="canView(kind, 'available') && batch.available != null" class="batch-note">可用 {{ displayDecimal(batch.available) }}</span>
+    </template>
+    <template v-else-if="field === 'sourceId' && configs[kind].outside" #option="pick">
+      <span>{{ pick.label }}</span>
+      <span class="batch-note">{{ sourceKindName(pick.sourceKind) }}</span>
+      <span v-if="pick.warehouseName && canView(kind, 'warehouseId')" class="batch-note">{{ pick.warehouseName }}</span>
     </template>
   </a-select>
   <a-auto-complete
@@ -43,7 +48,17 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
-  import { cooperationApi, canView, numeric, labelKey, type Kind, type Option, type Line } from '/@/api/business/cooperation/cooperation-api';
+  import {
+    cooperationApi,
+    canView,
+    configs,
+    numeric,
+    labelKey,
+    pickSources,
+    type Kind,
+    type Option,
+    type Line,
+  } from '/@/api/business/cooperation/cooperation-api';
   import { text } from '/@/components/business/cooperation/components/detail-lines';
 
   // 此处候选依赖单据类型、来源、仓库、物料或款号，不可复用全局平铺候选。
@@ -51,7 +66,11 @@
   const emit = defineEmits<{ change: [value?: string, option?: Option] }>();
   const value = computed(() => text(props.row[props.field]));
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
-  const missingBatchContext = computed(() => props.field === 'stockId' && (!props.warehouse || !props.row.materialId));
+  const missingContext = computed(() => {
+    if (props.field === 'stockId' && (!props.warehouse || !props.row.materialId)) return '请先选择仓库及物料';
+    if (props.field === 'binId' && !props.warehouse) return '请先选择仓库';
+    return '';
+  });
   const items = ref<Option[]>([]);
   const choices = computed(() =>
     value.value && props.field.endsWith('Id') && !items.value.some((o) => o.value === value.value)
@@ -61,6 +80,11 @@
   const loading = ref(false);
   let epoch = 0;
   let timer: ReturnType<typeof setTimeout>;
+
+  function sourceKindName(kind: unknown) {
+    const pick = pickSources.find((item) => item === kind);
+    return pick ? configs[pick].title : '';
+  }
 
   function set(v: unknown) {
     emit('change', text(v));
@@ -92,7 +116,7 @@
     timer = setTimeout(() => load(keyword), 240);
   }
   async function load(keyword = '') {
-    if (props.readonly || missingBatchContext.value) return;
+    if (props.readonly || missingContext.value) return;
     const variant = ['color', 'size'].includes(props.field);
     const parent = variant ? text(props.row.styleId) : undefined;
     if (variant && !parent) return;
@@ -105,7 +129,7 @@
         props.field,
         keyword,
         parent,
-        batch ? props.warehouse : undefined,
+        batch || props.field === 'binId' ? props.warehouse : undefined,
         batch ? text(props.row.materialId) : undefined
       );
       if (token === epoch && isCurrentSession(session)) items.value = data;

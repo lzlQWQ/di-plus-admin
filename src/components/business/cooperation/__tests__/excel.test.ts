@@ -12,7 +12,7 @@ vi.mock('/@/lib/axios', () => requests);
 describe('外协整单 Excel', () => {
   const kinds: Kind[] = [
     'buy', 'buyin', 'buyreturn', 'process', 'fabricpick', 'accessorypick', 'processin', 'processreturn',
-    'settle', 'material', 'fabricissue', 'accessoryissue', 'fabricin', 'accessoryin',
+    'settle', 'material', 'fabricissue', 'accessoryissue', 'fabricin', 'accessoryin', 'refund', 'consume',
   ];
   it.each(kinds)('%s 按入口下载模板和已执行筛选结果，保留原行号与价格原文', async (kind) => {
     const api = cooperationExcelApi(kind);

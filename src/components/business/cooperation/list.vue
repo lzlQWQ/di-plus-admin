@@ -18,7 +18,7 @@
             :row="criteria"
             :label="fieldTitle(field)"
             class="reference"
-            @change="(id, option) => selectReference(field, id, option)"
+            v-on="{ change: selectReference.bind(null, field) }"
           />
         </a-form-item>
         <a-form-item v-if="view('date')" class="query-form-item" label="业务日期">
@@ -155,6 +155,7 @@
     can,
     allowed,
     canTransfer,
+    sourceCaption,
     targets,
     configs,
     captions,
@@ -189,7 +190,9 @@
   // 跟单员走公共人员筛选，支持“本人”和个人、公司默认条件。
   const references = computed(() => meta.headers.filter((f) => ['sourceId', 'factoryId', 'supplierId'].includes(f) && view(f)));
   function fieldTitle(field: string) {
-    return field === 'sourceId' && meta.source ? configs[meta.source].title : captions[field];
+    if (field === 'sourceId' && meta.source) return sourceCaption(kind);
+    if (kind === 'consume' && field === 'totalQuantity') return '核销合计（含损耗）';
+    return captions[field];
   }
   function selectReference(field: string, id?: string, option?: Option) {
     criteria.value[field] = id;

@@ -10,6 +10,7 @@ import {
   sizeMatrix,
   fromSource,
   validQuantity,
+  validConsumption,
   total,
   lineAmount,
   outputAmount,
@@ -23,11 +24,14 @@ const api = vi.hoisted(() => ({
   postRequest: vi.fn(),
   putRequest: vi.fn(),
   warning: vi.fn(),
+  suggest: vi.fn(),
+  confirm: vi.fn(),
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.suggest }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn() }, Modal: { confirm: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn() }, Modal: { confirm: api.confirm } }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -265,6 +269,159 @@ describe('外协单据明细', () => {
     expect(outputAmount([source, source, { lineType: 'BOM', price: '2', quantity: '19' }], '0.12')).toBe('0.12000002');
     expect(outputAmount([source, { quantity: '2' }])).toBeUndefined();
     expect(outputAmount([{ price: '0', quantity: '2' }])).toBe('0');
+  });
+  it('有库位权限时横向配码分库位，不把不同库位的尺码合并到同一行', () => {
+    const rows = [
+      { ...sized[0], binId: '921' },
+      { ...sized[1], binId: '922' },
+    ];
+    expect(sizeMatrix(rows, (r) => r.id!, true).groups).toHaveLength(2);
+    expect(sizeMatrix(rows, (r) => r.id!, false).groups).toHaveLength(1);
+  });
+  it('实耗和损耗共同占量，零实耗可单记损耗，微小量精确回冲', () => {
+    expect(validConsumption('0', '0.00000031', item.available)).toBe(true);
+    expect(validConsumption('0.0000001', '0.00000022', item.available)).toBe(false);
+    expect(validConsumption('0', '0')).toBe(false);
+    expect(validConsumption('-1', '12')).toBe(false);
+    const old = { sourceLineId: item.value, quantity: '2', lossQuantity: '0.0000001' };
+    const now = [{ ...old, lossQuantity: '0.00000012' }];
+    expect(sourceChoices([item], now, 'sourceLineId', [old])[0].available).toBe('0.00000029');
+    expect(total(now, 'quantity', 'lossQuantity')).toBe('2.00000012');
+  });
+  it.each(['consume', 'refund'] as const)('在外台账转 %s 重查领料来源及数量，原仓锁定，不提交批次或标签', async (kind) => {
+    const { editor, panel, root } = mount(kind);
+    const sourceId = '9007199254740993123';
+    api.getRequest
+      .mockResolvedValueOnce({ data: [{ value: sourceId, label: '原领料', warehouseId: '21', warehouseName: '面料仓' }] })
+      .mockResolvedValueOnce({
+        data: [
+          { value: '8', label: '其他行', available: '4' },
+          { value: '9', label: '领料第 2 行', stockId: '333', stockName: '批次 1', materialId: '55', available: '3' },
+        ],
+      });
+    await editor.open({ sourceId, sourceName: '原领料', sourceLineId: '9' });
+    await settle();
+    expect(api.suggest).not.toHaveBeenCalled();
+    expect(panel().draft.warehouseId).toBe('21');
+    expect(all(root).find((el) => el.props.field === 'warehouseId')?.props.readonly).toBe(true);
+    expect(panel().draft.lines).toHaveLength(1);
+    expect(panel().draft.lines[0]).toMatchObject({ sourceLineId: '9', stockName: '批次 1', quantity: '3' });
+    if (kind === 'consume') {
+      panel().draft.lines[0].quantity = '0';
+      await click(root, '保存草稿');
+      expect(api.postRequest).not.toHaveBeenCalled();
+      panel().draft.lines[0].lossQuantity = '0.00000001';
+    }
+    await click(root, '保存草稿');
+    const posted = api.postRequest.mock.calls[0][1];
+    expect(posted.lines).toEqual([
+      {
+        sourceLineId: '9',
+        lineType: 'OUTPUT',
+        materialId: '55',
+        ...(kind === 'consume' ? { quantity: '0', lossQuantity: '0.00000001' } : { quantity: '3' }),
+      },
+    ]);
+  });
+  it('在外台账只读回查原单时不提供过账或冲销操作', async () => {
+    const { editor, panel, root } = mount('fabricpick');
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, status: 'POSTED' } });
+    await editor.open({ id: order.id, readOnly: true });
+    await settle();
+    expect(panel().open).toBe(true);
+    expect(all(root).some((el) => el.props['data-design-key'] === 'reverse')).toBe(false);
+  });
+  it('默认仓库生效后可改，换仓须确认并清空库位，重新选库位才随明细提交', async () => {
+    const { editor, panel, root } = mount('buyin');
+    api.suggest.mockResolvedValueOnce({ id: '9', label: '推荐仓' });
+    await editor.open({ sourceId: '300', sourceName: '上游' });
+    await settle();
+    expect(panel().draft.warehouseId).toBe('9');
+    expect(panel().dirty).toBe(false);
+    all(root)
+      .find((el) => el.type === 'picker')!
+      .props.onAppend([{ ...item, take: '1' }]);
+    const row = panel().draft.lines[0];
+    row.binId = '91';
+    row.binName = '旧库位';
+    all(root)
+      .find((el) => el.props.field === 'warehouseId')!
+      .props.onChange('10', { value: '10', label: '新仓' });
+    expect(row.binId).toBe('91');
+    api.confirm.mock.calls[0][0].onOk();
+    expect(row.binId).toBeUndefined();
+    expect(row.binName).toBeUndefined();
+    row.binId = '101';
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1]).toMatchObject({ warehouseId: '10', lines: [{ binId: '101' }] });
+  });
+  it('仓库推荐延迟返回不可冲掉手动选择', async () => {
+    let done!: (value: object) => void;
+    api.suggest.mockReturnValueOnce(
+      new Promise((resolve) => {
+        done = resolve;
+      })
+    );
+    const { editor, root, panel } = mount('fabricin');
+    await editor.open();
+    await settle();
+    all(root)
+      .find((el) => el.props.field === 'warehouseId')!
+      .props.onChange('20', { value: '20', label: '手选仓' });
+    done({ id: '44', label: '推荐仓' });
+    await settle();
+    expect(panel().draft.warehouseId).toBe('20');
+  });
+  it('单一物料重查分类推荐，选定批次后不再覆盖仓库', async () => {
+    const { editor, root, panel } = mount('fabricpick');
+    api.suggest.mockResolvedValueOnce({ id: '9', label: '默认仓' }).mockResolvedValueOnce({ id: '99', label: '物料仓' });
+    await editor.open({ sourceId: '600', sourceName: '加工单' });
+    await settle();
+    all(root)
+      .find((el) => el.type === 'picker')!
+      .props.onAppend([{ value: '900', label: '行1', take: '8', materialId: '101' }]);
+    await settle();
+    expect(api.suggest).toHaveBeenLastCalledWith('cooperation', 'fabricpick', { field: 'warehouseId', materialId: '101' });
+    expect(panel().draft.warehouseId).toBe('99');
+    Object.assign(panel().draft.lines[0], { stockId: '888', materialId: '109' });
+    await settle();
+    expect(api.suggest).toHaveBeenCalledTimes(2);
+    expect(panel().draft.warehouseId).toBe('99');
+  });
+  it('无新增仓库权限不调用推荐，转单时领料余额已被占完也不打开空草稿', async () => {
+    api.denied.add('cooperationProcessinCreate.warehouseId');
+    const receipt = mount('processin');
+    await receipt.editor.open();
+    expect(receipt.editor.visible).toBe(false);
+    expect(api.suggest).not.toHaveBeenCalled();
+    const { editor } = mount('consume');
+    api.getRequest
+      .mockResolvedValueOnce({ data: [{ value: '123', label: '上游', warehouseId: '20' }] })
+      .mockResolvedValueOnce({ data: [{ value: '1', label: '行1', available: '0' }] });
+    await editor.open({ sourceId: '123', sourceName: '上游', sourceLineId: '1' });
+    expect(editor.visible).toBe(false);
+    expect(api.warning).toHaveBeenLastCalledWith(expect.stringContaining('不可用'));
+  });
+  it('手动选择领料单只接受具备来源授权的类型，未授权损耗不允许带入或提交', async () => {
+    api.denied.add('cooperation:fabricpick:query');
+    api.denied.add('cooperationConsume.lossQuantity');
+    const { editor, root, panel } = mount('consume');
+    await editor.open();
+    await settle();
+    const source = all(root).find((el) => el.props.field === 'sourceId')!.props;
+    const entry = { value: '10', label: '领料', warehouseId: '21', warehouseName: '仓' };
+    source.onChange('10', { ...entry, sourceKind: 'fabricpick' });
+    expect(panel().draft.sourceId).toBeUndefined();
+    source.onChange('10', { ...entry, sourceKind: 'accessoryissue' });
+    await settle();
+    expect(panel().draft.warehouseId).toBe('21');
+    await click(root, '从领料单带入');
+    const picker = all(root).find((el) => el.type === 'picker')!.props;
+    expect(picker['with-loss']).toBe(false);
+    picker.onAppend([{ value: '5', label: '行1', materialId: '33', take: '1', lossQuantity: '8' }]);
+    expect(panel().draft.lines[0]).not.toHaveProperty('lossQuantity');
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines[0]).not.toHaveProperty('lossQuantity');
   });
   it('分批带入扣除临时拆分量，已保存占用不重复扣，保留微小数量', () => {
     const pending = [

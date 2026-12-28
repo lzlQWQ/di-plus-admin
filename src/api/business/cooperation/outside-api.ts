@@ -1,0 +1,64 @@
+import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { Values } from '/@/components/business/design/page-design';
+import type { Id } from '/@/types/id';
+import { getDownload, getRequest } from '/@/lib/axios';
+
+import { pickSources } from '/@/api/business/cooperation/cooperation-api';
+export type PickKind = (typeof pickSources)[number];
+export type TransferKind = 'refund' | 'consume';
+
+export interface OutsideFilters {
+  kind?: PickKind;
+  keyword?: string;
+  factory?: string;
+  warehouse?: string;
+  hideZero?: boolean;
+  dateStart?: string;
+  dateEnd?: string;
+  extensionFilter?: string;
+}
+interface Page {
+  pageNum: number;
+  pageSize: number;
+}
+
+/** 一行对应一条已过账领料明细。单据主键只用于打开来源或转单，流水按明细主键查询。 */
+export interface OutsideRow {
+  id: Id;
+  documentId?: Id;
+  kind?: PickKind;
+  number?: string;
+  date?: string;
+  factoryName?: string;
+  warehouseName?: string;
+  sourceNumber?: string;
+  materialName?: string;
+  spec?: string;
+  batch?: string;
+  unit?: string;
+  quantity?: string;
+  consumed?: string;
+  returned?: string;
+  lossQuantity?: string;
+  balance?: string;
+  reserved?: string;
+  available?: string;
+  extensions?: Values;
+}
+
+export interface OutsideEvent {
+  id: Id;
+  eventTime?: string;
+  actionName?: string;
+  number?: string;
+  delta?: string;
+  runningBalance?: string;
+  lossQuantity?: string;
+}
+
+type Result<T> = Promise<ResponseModel<{ list: T[]; total: number }>>;
+export const outsideApi = {
+  page: (params: Page & OutsideFilters) => getRequest('/admin/cooperation/outside/page', params) as unknown as Result<OutsideRow>,
+  events: (params: Page & { lineId: Id }) => getRequest('/admin/cooperation/outside/events', params) as unknown as Result<OutsideEvent>,
+  exportExcel: (params: Page & OutsideFilters) => getDownload('/admin/cooperation/outside/exports', params),
+};

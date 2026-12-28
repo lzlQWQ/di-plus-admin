@@ -10,6 +10,7 @@ import {
   cooperationApi,
   labelKey,
   targets,
+  pickSources,
   type Kind,
 } from '/@/api/business/cooperation/cooperation-api';
 
@@ -36,9 +37,9 @@ beforeEach(() => {
 const kinds = Object.keys(configs) as Kind[];
 const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
 describe('外协菜单与单据 API', () => {
-  it('14 个入口的字段、菜单、个人列设置分别隔离', () => {
-    expect(kinds).toHaveLength(14);
-    for (const key of ['resource', 'permission', 'tableId'] as const) expect(new Set(kinds.map((k) => configs[k][key])).size).toBe(14);
+  it('16 个入口的字段、菜单、个人列设置分别隔离', () => {
+    expect(kinds).toHaveLength(16);
+    for (const key of ['resource', 'permission', 'tableId'] as const) expect(new Set(kinds.map((k) => configs[k][key])).size).toBe(16);
     expect(kinds.filter((k) => !configs[k].source)).toEqual(['buy', 'process', 'material']);
     expect(targets('process')).toEqual(['fabricpick', 'accessorypick', 'processin']);
     expect(targets('processin')).toEqual(['processreturn', 'settle']);
@@ -50,6 +51,34 @@ describe('外协菜单与单据 API', () => {
         expect([...headers, ...columns]).not.toContain(key);
     }
     expect(labelKey('employeeId')).toBe('employeeName');
+  });
+  it.each(pickSources)('%s 退料、核销仅限本类已过账且可见的领料单', (kind) => {
+    const posted = { ...row, status: 'POSTED' };
+    expect(targets(kind)).toEqual(['refund', 'consume']);
+    expect(canTransfer(kind, 'refund', row)).toBe(false);
+    expect(canTransfer(kind, 'consume', posted)).toBe(true);
+    expect(canTransfer(kind, 'refund', posted)).toBe(true);
+    user.denied.add(configs[kind].resource + '.stockId');
+    expect(canTransfer(kind, 'refund', posted)).toBe(false);
+    expect(canTransfer(kind, 'consume', posted)).toBe(false);
+    expect(canTransfer(pickSources.find((entry) => entry !== kind)!, 'consume', posted)).toBe(true);
+  });
+  it('在外字段不可跨领料来源拼接权限，损耗受限时不透露核销合计', () => {
+    user.denied.add('cooperationConsume.lossQuantity');
+    expect(canView('consume', 'totalQuantity')).toBe(false);
+    expect(canView('refund', 'totalQuantity')).toBe(true);
+    for (const kind of pickSources) user.denied.add(configs[kind].resource + (kind === 'fabricpick' ? '.quantity' : '.number'));
+    expect(canView('refund', 'sourceLineId')).toBe(false);
+    expect(canView('consume', 'materialId')).toBe(false);
+  });
+  it.each(['processin', 'buyin', 'fabricin', 'accessoryin'] as const)('%s 入库库位独立控制且检查仓库与库位档案', (kind) => {
+    expect(configs[kind].columns).toContain('binId');
+    expect(canView(kind, 'binId')).toBe(true);
+    for (const key of ['basic:location:query', 'basicLocation.name', 'basicLocation.code', configs[kind].resource + '.warehouseId']) {
+      user.denied.add(key);
+      expect(canView(kind, 'binId')).toBe(false);
+      user.denied.clear();
+    }
   });
   it.each(kinds)('%s 保留字符串主键、行版本及实际筛选条件', (kind) => {
     const api = cooperationApi(kind),

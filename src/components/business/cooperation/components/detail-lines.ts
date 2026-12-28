@@ -21,7 +21,7 @@ type SizeGroup = {
 };
 
 // 横向配码只索引原纵向明细。相同维度的第 N 个同码进入第 N 行，保留独立来源和行主键。
-export function sizeMatrix(rows: Line[], rowKey: (row: Line) => string) {
+export function sizeMatrix(rows: Line[], rowKey: (row: Line) => string, byBin = false) {
   const groups: SizeGroup[] = [];
   const sizes = new Map<string, Line[]>();
   const dimension = new Map<string, SizeGroup[]>();
@@ -29,7 +29,13 @@ export function sizeMatrix(rows: Line[], rowKey: (row: Line) => string) {
   rows.forEach((row, index) => {
     if (!sizedOutput(row)) return;
     const size = text(row.size)!.trim();
-    const key = JSON.stringify([row.styleId, text(row.po)?.trim() || '', text(row.color)?.trim() || '', displayDecimal(row.price)]);
+    const key = JSON.stringify([
+      row.styleId,
+      text(row.po)?.trim() || '',
+      text(row.color)?.trim() || '',
+      displayDecimal(row.price),
+      byBin ? row.binId : null,
+    ]);
     if (!dimension.has(key)) dimension.set(key, []);
     const bucket = dimension.get(key)!;
     let group = bucket.find((current) => !current.bySize.has(size));
@@ -53,8 +59,16 @@ export function validQuantity(value: unknown, limit?: unknown) {
   return limit == null || new Exact(number).lte(displayDecimal(limit));
 }
 
-export function total(rows: Line[], field: string) {
-  return rows.reduce((sum, row) => sum.plus(text(row[field]) || '0'), new Exact(0)).toFixed();
+// 损耗和实耗共享同一笔发料剩余量，任一可为零。未授予损耗权限时不补算历史值。
+export function validConsumption(quantity: unknown, loss: unknown, limit?: unknown) {
+  const actual = displayDecimal(quantity);
+  const waste = loss == null || loss === '' ? '0' : displayDecimal(loss);
+  if (![actual, waste].every((v) => /^\d+(?:\.\d+)?$/.test(v))) return false;
+  return validQuantity(new Exact(actual).plus(waste).toFixed(), limit);
+}
+
+export function total(rows: Line[], field: string, extra?: string) {
+  return rows.reduce((sum, row) => sum.plus(text(row[field]) || '0').plus((extra && text(row[extra])) || '0'), new Exact(0)).toFixed();
 }
 
 // 单行金额按后端 8 位四舍五入。缺价时不展示部分合计，避免将缺价误读成零元。
@@ -82,8 +96,10 @@ export function sourceChoices(options: Option[], rows: Line[], field: string, pr
   function apply(items: Line[], sign: number) {
     for (const row of items) {
       const key = text(row[field]);
-      if (key && validQuantity(row.quantity))
-        pending.set(key, (pending.get(key) ?? new Exact(0)).plus(new Exact(displayDecimal(row.quantity)).times(sign)));
+      if (!key) continue;
+      for (const value of [row.quantity, row.lossQuantity]) {
+        if (validQuantity(value)) pending.set(key, (pending.get(key) ?? new Exact(0)).plus(new Exact(displayDecimal(value)).times(sign)));
+      }
     }
   }
   apply(previous, -1);
@@ -103,6 +119,7 @@ export function fromSource(option: Option, field: string, writable: (field: stri
     row[field.replace(/Id$/, 'Name')] = option.label;
   }
   if (writable('quantity')) row.quantity = option.take;
+  if (visible('lossQuantity') && writable('lossQuantity') && option.lossQuantity != null) row.lossQuantity = option.lossQuantity;
   for (const key of ['styleId', 'materialId', 'po', 'color', 'size', 'spec', 'price']) {
     if (!visible(key) || !writable(key) || option[key] == null) continue;
     row[key] = option[key];

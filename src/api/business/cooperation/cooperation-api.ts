@@ -6,6 +6,7 @@ import type { Module } from '/@/components/business/design/modules';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
 
+export const pickSources = ['fabricpick', 'accessorypick', 'fabricissue', 'accessoryissue'] as const;
 // 与 CooperationKind 保持同序。显示名称可调整，权限名和个人列设置 ID 不随顺序变化。
 const definitions = {
   buy: [
@@ -20,7 +21,7 @@ const definitions = {
     '外购入库单',
     'buy',
     'date sourceId warehouseId remark',
-    'lineType sourceLineId styleId po color size quantity price lineRemark',
+    'lineType sourceLineId styleId po color size binId quantity price lineRemark',
     'date sourceId warehouseId lineType sourceLineId quantity styleId',
     TABLE_ID_CONST.BUSINESS.COOP_BUYIN,
   ],
@@ -60,7 +61,7 @@ const definitions = {
     '外协入库单',
     'process',
     'date sourceId warehouseId remark',
-    'lineType sourceLineId styleId po color size quantity price lineRemark',
+    'lineType sourceLineId styleId po color size binId quantity price lineRemark',
     'date sourceId warehouseId lineType sourceLineId quantity styleId',
     TABLE_ID_CONST.BUSINESS.COOP_PROCESSIN,
   ],
@@ -108,7 +109,7 @@ const definitions = {
     '加工面料入库单',
     'material',
     'date sourceId warehouseId remark',
-    'lineType sourceLineId materialId spec quantity price lineRemark',
+    'lineType sourceLineId materialId spec binId quantity price lineRemark',
     'date sourceId warehouseId lineType sourceLineId quantity materialId',
     TABLE_ID_CONST.BUSINESS.COOP_FABRICIN,
   ],
@@ -116,9 +117,25 @@ const definitions = {
     '加工辅料入库单',
     'material',
     'date sourceId warehouseId remark',
-    'lineType sourceLineId materialId spec quantity price lineRemark',
+    'lineType sourceLineId materialId spec binId quantity price lineRemark',
     'date sourceId warehouseId lineType sourceLineId quantity materialId',
     TABLE_ID_CONST.BUSINESS.COOP_ACCESSORYIN,
+  ],
+  refund: [
+    '外协退料单',
+    pickSources,
+    'date sourceId warehouseId remark',
+    'lineType sourceLineId materialId spec quantity lineRemark',
+    'date sourceId warehouseId lineType sourceLineId quantity materialId',
+    TABLE_ID_CONST.BUSINESS.COOP_REFUND,
+  ],
+  consume: [
+    '外协用料核销单',
+    pickSources,
+    'date sourceId warehouseId remark',
+    'lineType sourceLineId materialId spec quantity lossQuantity lineRemark',
+    'date sourceId warehouseId lineType sourceLineId quantity materialId',
+    TABLE_ID_CONST.BUSINESS.COOP_CONSUME,
   ],
 } as const;
 export type Kind = keyof typeof definitions;
@@ -128,6 +145,9 @@ function config(kind: Kind) {
   return {
     title,
     source,
+    sources: (typeof source === 'string' ? (source ? [source] : []) : source) as readonly Kind[],
+    outside: source === pickSources,
+    inbound: columns.includes('binId'),
     tableId,
     resource: ('cooperation' + kind[0].toUpperCase() + kind.slice(1)) as Module,
     permission: 'cooperation:' + kind + ':',
@@ -141,7 +161,12 @@ function config(kind: Kind) {
   };
 }
 export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind)])) as Record<Kind, ReturnType<typeof config>>;
-export const targets = (kind: Kind) => kinds.filter((target) => configs[target].source === kind);
+export const targets = (kind: Kind) => kinds.filter((target) => configs[target].sources.includes(kind));
+export function sourceCaption(kind: Kind) {
+  const { source } = configs[kind];
+  if (typeof source !== 'string') return '领料单';
+  return source ? configs[source].title : '生产订单';
+}
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
 export type DocumentRow = Line & { version?: number; number?: string; status?: string; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
@@ -170,12 +195,14 @@ export const captions: Record<string, string> = {
   styleId: '款号',
   materialId: '面辅料',
   stockId: '库存批次',
+  binId: '入库库位',
   lineType: '行类型',
   po: 'PO',
   color: '颜色',
   size: '尺码',
   spec: '规格',
   quantity: '数量',
+  lossQuantity: '损耗数量',
   price: '单价（元）',
   amount: '金额（元）',
   available: '可用数量',
@@ -185,7 +212,7 @@ export const captions: Record<string, string> = {
   createTime: '创建时间',
   updateTime: '更新时间',
 };
-export const numeric = new Set(['extraFee', 'totalQuantity', 'totalAmount', 'quantity', 'price', 'amount', 'available']);
+export const numeric = new Set(['extraFee', 'totalQuantity', 'totalAmount', 'quantity', 'lossQuantity', 'price', 'amount', 'available']);
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
 export const isOption = (key: string) => key.endsWith('Id') || key === 'color' || key === 'size';
 export function changes(row: Line, old: Line | undefined, keys: string[]) {
@@ -210,10 +237,13 @@ export function canView(kind: Kind, key: string): boolean {
     user.hasPermission(permission + ':query') && field(resource, ...keys);
   if (!can(kind, 'query') || !field(meta.resource, key)) return false;
   if (meta.bom && (key === 'lines' || meta.columns.includes(key)) && !field(meta.resource, 'lineType')) return false;
-  if ((meta.columns.includes(key) || key === 'amount' || key === 'available') && !field(meta.resource, 'lines')) return false;
+  if ((meta.columns.includes(key) || ['amount', 'available', 'stockId'].includes(key)) && !field(meta.resource, 'lines')) return false;
+  if (meta.outside && ['price', 'amount', 'totalAmount'].includes(key)) return false;
+  // 不同领料入口可单独授权。必须在同一个入口内满足来源链要求，具体记录由服务端逐行复核。
+  const origin = (...keys: string[]) => meta.sources.some((s) => keys.every((k) => canView(s, k)));
   // 转单快照沿单据链逐级复核。退货、结算即使能看入库单，也不能跨越原始单据的字段权限。
   if (meta.source && ['styleId', 'materialId', 'color', 'size', 'spec', 'po'].includes(key)) {
-    if (!canView(kind, 'sourceLineId') || !canView(meta.source, key)) return false;
+    if (!canView(kind, 'sourceLineId') || !origin('number', 'status', 'lineType', 'quantity', key)) return false;
   }
   switch (key) {
     case 'spec':
@@ -221,6 +251,7 @@ export function canView(kind: Kind, key: string): boolean {
     case 'po':
       return canView(kind, 'styleId');
     case 'totalQuantity':
+      return canView(kind, 'quantity') && (kind !== 'consume' || canView(kind, 'lossQuantity'));
     case 'available':
       return canView(kind, 'quantity');
     case 'amount':
@@ -233,6 +264,8 @@ export function canView(kind: Kind, key: string): boolean {
       return reference('partner:factory', 'partnerFactory', 'code', 'name');
     case 'warehouseId':
       return reference('basic:warehouse', 'basicWarehouse', 'code', 'name');
+    case 'binId':
+      return meta.inbound && canView(kind, 'warehouseId') && reference('basic:location', 'basicLocation', 'code', 'name');
     case 'processId':
       return reference('process:outsource', 'processOutsource', 'name');
     case 'employeeId':
@@ -259,24 +292,31 @@ export function canView(kind: Kind, key: string): boolean {
         canView(kind, 'styleId')
       );
     case 'sourceId':
-      return !!meta.source && canView(meta.source, 'number') && canView(meta.source, 'status');
+      return origin('number', 'status');
     case 'sourceLineId':
-      return !!meta.source && canView(kind, 'sourceId') && canView(meta.source, 'lineType') && canView(meta.source, 'quantity');
+      return canView(kind, 'sourceId') && origin('number', 'status', 'lineType', 'quantity');
     case 'stockId':
       return (
         user.hasPermission('supply:inbound:inventory') &&
         field('supplyInbound', 'warehouseId', 'materialId', 'batch') &&
         canView(kind, 'warehouseId') &&
-        canView(kind, 'materialId')
+        canView(kind, 'materialId') &&
+        (!meta.outside || origin('number', 'status', 'lineType', 'quantity', 'stockId'))
       );
     default:
       return true;
   }
 }
+export function canUsePick(kind: Kind) {
+  return (
+    configs[kind].pick && ['number', 'status', 'quantity', 'lineType', 'materialId', 'warehouseId', 'stockId'].every((key) => canView(kind, key))
+  );
+}
 export function canTransfer(kind: Kind, target: Kind, row?: DocumentRow) {
   const destination = configs[target];
   return (
-    destination.source === kind &&
+    destination.sources.includes(kind) &&
+    (!destination.outside || canUsePick(kind)) &&
     can(target, 'add') &&
     can(target, 'transfer') &&
     canView(target, 'status') &&
@@ -311,8 +351,8 @@ export function cooperationApi(kind: Kind) {
     page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/cooperation/${kind}/page`, params)),
     detail: (id: Id) => response<DocumentRow>(getRequest(`/admin/cooperation/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/cooperation/${kind}/${id}/history`)),
-    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, materialId?: Id, processId?: Id) =>
-      response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId })),
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, materialId?: Id, processId?: Id, editingId?: Id) =>
+      response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId, editingId })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/cooperation/${kind}`, body, config) : postRequest(`/admin/cooperation/${kind}`, body, config)),
     transition: (op: string, { id, version }: DocumentRow) =>

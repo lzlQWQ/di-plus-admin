@@ -2,7 +2,7 @@
   <div class="size-matrix" data-change-field="lines" aria-label="横向配码">
     <p class="help">
       {{ editable ? '可直接修改已有尺码数量，空格不新增明细。' : '仅显示已有尺码数量。' }}
-      同款、PO、颜色、单价按尺码排列，重复尺码分行显示。增删请回到「款色与尺码」。
+      同款、PO、颜色、单价{{ byBin ? '、库位' : '' }}按尺码排列，重复尺码分行显示。增删请回到「款色与尺码」。
       <span v-if="omitted">另有 {{ omitted }} 行未填款号或尺码，未计入本页合计。</span>
     </p>
     <RecordTable
@@ -55,14 +55,15 @@
   import type { Line } from '/@/api/business/cooperation/cooperation-api';
   import { sizeMatrix, total, validQuantity } from '/@/components/business/cooperation/components/detail-lines';
 
-  const props = defineProps<{ rows: Line[]; rowKey: (row: Line) => string; editable: boolean; collapsed: boolean }>();
+  const props = defineProps<{ rows: Line[]; rowKey: (row: Line) => string; editable: boolean; collapsed: boolean; byBin?: boolean }>();
   const emit = defineEmits<{ change: [row: Line, value: string | undefined] }>();
-  const matrix = computed(() => sizeMatrix(props.rows, props.rowKey));
+  const matrix = computed(() => sizeMatrix(props.rows, props.rowKey, props.byBin));
   const omitted = computed(() => props.rows.length - matrix.value.included.length);
   const columns = computed(() => [
     { dataIndex: 'styleName', title: '款号', width: 176, headerQuery: false },
     { dataIndex: 'po', title: 'PO', width: 108, headerQuery: false },
     { dataIndex: 'color', title: '颜色', width: 100, headerQuery: false },
+    ...(props.byBin ? [{ dataIndex: 'binName', title: '入库库位', width: 150, headerQuery: false }] : []),
     { dataIndex: 'price', title: '单价（元）', width: 116, headerQuery: false },
     ...[...matrix.value.sizes.keys()].map((size, index) => ({
       dataIndex: 'size' + index,
