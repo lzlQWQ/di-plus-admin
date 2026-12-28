@@ -70,6 +70,7 @@
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
           <a-button v-if="can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
+          <QuoteBatch v-if="user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
           <a-button
             v-if="
               can('update') &&
@@ -250,6 +251,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemForm from './form.vue';
+  import QuoteBatch from '/@/components/business/sample/quote-batch.vue';
 
   import { message } from 'ant-design-vue';
   import { useRouter } from 'vue-router';

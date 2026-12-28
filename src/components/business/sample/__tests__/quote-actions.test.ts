@@ -1,0 +1,289 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import * as runtime from 'vue';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import QuoteBatch from '../quote-batch.vue';
+import QuoteTransfer from '../quote-transfer.vue';
+import { invalidDecimal, previewAmount, quoteProblem, transferRows } from '../quote-actions';
+
+const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
+const notices = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
+const denied = new Set<string>();
+const user = {
+  permissionsReady: true,
+  hasPermission: (op: string) => !denied.has(op),
+  canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+  canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+};
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({}) }));
+vi.mock('ant-design-vue', () => ({ message: notices }));
+vi.mock('/@/components/framework/record-panel/index.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      setup:
+        (_, { attrs, slots }) =>
+        () =>
+          attrs.open ? h('panel', attrs, [...slots.default!(), ...slots.footer!({ close: vi.fn() })]) : null,
+    }),
+  };
+});
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'record-table' }));
+vi.mock('../../design/inline-fields.vue', () => ({ default: 'inline-fields' }));
+vi.mock('../../design/row-cell.vue', () => ({ default: 'row-cell' }));
+vi.mock('../../design/row-columns', () => ({
+  provideRowSheet: vi.fn(),
+  useRowColumns: () => ({ columns: () => [], prepare: vi.fn(), missing: vi.fn() }),
+}));
+vi.mock('../../design/inline', () => ({
+  useInlineFields: () => ({
+    ready: { value: true },
+    dirty: { value: false },
+    visible: { value: [] },
+    problem: { value: '' },
+    design: { schema: { value: {} }, shown: () => true },
+    load: vi.fn(),
+    reset: vi.fn(),
+    validate: () => true,
+    attach: (body: object) => body,
+  }),
+}));
+vi.mock('../field.vue', () => ({ default: 'sample-field' }));
+vi.mock('../quote-materials.vue', () => ({ default: 'materials' }));
+
+const quote = {
+  id: '9223372036854775801',
+  version: 0,
+  status: 'APPROVED',
+  amount: '25.12000000',
+  styleId: '9223372036854775802',
+  color: '蓝',
+  size: 'S',
+};
+const sku = { id: '9223372036854775803', version: 3, priceApprovedFlag: false, itemId: quote.styleId, colorName: '蓝', sizeName: 'S' };
+const styles = [
+  { id: quote.styleId, version: 2, code: 'KH1' },
+  { id: '124', version: 4, code: 'KH2' },
+];
+const cleanup: (() => void)[] = [];
+beforeEach(() => {
+  denied.clear();
+  api.getRequest.mockImplementation(async (url: string) => ({
+    data: url.startsWith('/admin/sample/quote/') ? quote : { list: [url.endsWith('/page') ? { ...sku, outPrice: '0.0000' } : sku], total: 1 },
+  }));
+  api.postRequest.mockResolvedValue({ data: ['1'] });
+});
+afterEach(() => cleanup.splice(0).forEach((fn) => fn()));
+async function mount(batch: boolean) {
+  const component: Record<string, unknown> = batch ? QuoteBatch : QuoteTransfer;
+  if (!component.render && component.ssrRender) {
+    const filename = fileURLToPath(new URL(batch ? '../quote-batch.vue' : '../quote-transfer.vue', import.meta.url));
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const id = 'quote-action';
+    const { bindings } = compileScript(descriptor, { id });
+    const compiled = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', compiled.code)(runtime);
+  }
+  const app = renderer.createApp(component, batch ? { targets: styles, disabled: false } : { quote, disabled: false });
+  app.provide(runtime.ssrContextKey, { modules: new Set() });
+  for (const name of [
+    'a-alert',
+    'a-button',
+    'a-checkbox',
+    'a-form',
+    'a-form-item',
+    'a-input',
+    'a-pagination',
+    'a-space',
+    'a-tab-pane',
+    'a-tabs',
+    'a-tag',
+  ])
+    app.component(name, container(name));
+  const root = node('root');
+  app.mount(root);
+  cleanup.push(() => app.unmount());
+  await settle();
+  const field = (key: string) => all(root).find((el) => el.props.field === key)!.props;
+  const props = (name: string) => all(root).find((el) => el.type === name)!.props;
+  return { root, field, props };
+}
+
+describe('款号批量报价', () => {
+  it('逐行八位小数四舍五入再加计工费、费用和利润，零单价可用，空值与越界不试算', () => {
+    expect(
+      previewAmount({
+        lines: [
+          { quantity: '0.5', price: '0.00000001' },
+          { quantity: '0.5', price: '0.00000001' },
+        ],
+      })
+    ).toBe('0.00000002');
+    expect(previewAmount({ lines: [{ quantity: '2.5', price: '2' }], laborCost: '3', otherCost: '2', profitRate: '15' })).toBe('11.5');
+    expect(previewAmount({ lines: [{ quantity: '1', price: '0' }] })).toBe('0');
+    expect(previewAmount({ lines: [{ quantity: '0', price: '1' }] })).toBeUndefined();
+    expect(previewAmount({ lines: [{ quantity: '1', price: '' }] })).toBeUndefined();
+    expect(invalidDecimal('1234567890123456789')).toBe(true);
+    expect(invalidDecimal('0.000000001')).toBe(true);
+  });
+  it('无批量制单操作权或单价新增权不提供入口', async () => {
+    for (const key of ['sample:quote:batchCreate', 'sampleQuoteCreate.price', 'productItem.materials']) {
+      denied.add(key);
+      expect(content((await mount(true)).root)).not.toContain('批量报价');
+      denied.clear();
+    }
+  });
+  it('勾选用料后切款清除选择，移除只影响当前款所选行', async () => {
+    const { root, props } = await mount(true);
+    await click(root, '批量报价');
+    props('materials').onAppend([{ materialId: '83' }, { materialId: '84' }, { materialId: '85' }]);
+    await settle();
+    const select = () => {
+      const table = props('record-table');
+      const rows = table['data-source'];
+      table['row-selection'].onChange([table['row-key'](rows[0]), table['row-key'](rows[2])]);
+    };
+    select();
+    await settle();
+    props('a-tabs').onChange(1);
+    await settle();
+    expect(props('record-table')['row-selection'].selectedRowKeys).toEqual([]);
+    props('a-tabs').onChange(0);
+    await settle();
+    select();
+    await settle();
+    await click(root, '移除所选（2）');
+    expect(props('record-table')['data-source']).toEqual([{ materialId: '84' }]);
+  });
+  it('两款分别选色、带入用料，避免提交只读字段和展示文本，缺少用料不部分制单', async () => {
+    denied.add('sampleQuoteCreate.spec');
+    const { root, field, props } = await mount(true);
+    await click(root, '批量报价');
+    field('date').onChange('2026-12-28');
+    field('customerId').onChange('853', '客户');
+    field('color').onChange('蓝');
+    props('materials').onAppend([{ materialId: '839', materialName: '棉布', quantity: '0.75', price: '16', spec: '禁止提交' }]);
+    await settle();
+    await click(root, '生成 2 张报价草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(props('materials').id).toBe(styles[1].id);
+    field('size').onChange('M');
+    props('materials').onAppend([{ materialId: '821', quantity: '1', price: '0' }]);
+    await settle();
+    await click(root, '生成 2 张报价草稿');
+    expect(api.postRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/batches', {
+      entries: [
+        {
+          styleVersion: 2,
+          quote: {
+            date: '2026-12-28',
+            styleId: styles[0].id,
+            customerId: '853',
+            color: '蓝',
+            lines: [{ materialId: '839', quantity: '0.75', price: '16' }],
+          },
+        },
+        {
+          styleVersion: 4,
+          quote: {
+            date: '2026-12-28',
+            styleId: styles[1].id,
+            customerId: '853',
+            size: 'M',
+            lines: [{ materialId: '821', quantity: '1', price: '0' }],
+          },
+        },
+      ],
+    });
+  });
+});
+
+describe('报价回写规格出货价', () => {
+  it('报价仅允许已审核、可见且不超出目标精度的来源', () => {
+    for (const amount of ['0', '10.12340000', '99999999999999.9999']) expect(quoteProblem({ ...quote, amount })).toBe('');
+    for (const amount of ['-2', '10.12345', '100000000000000', '', undefined]) expect(quoteProblem({ ...quote, amount })).not.toBe('');
+    expect(transferRows({ ...quote, status: 'DRAFT' }, [sku], true)).toEqual([]);
+  });
+  it('同批存在错款、错色、错码、已审、缺版本、同价、重复或超量规格时整批拒绝', () => {
+    for (const patch of [
+      { itemId: '1' },
+      { colorName: '白' },
+      { sizeName: 'L' },
+      { priceApprovedFlag: true },
+      { version: undefined },
+      { outPrice: '25.12' },
+    ]) {
+      expect(transferRows(quote, [sku, { ...sku, id: '124', ...patch }], true)).toEqual([]);
+    }
+    expect(transferRows(quote, [sku, sku], true)).toEqual([]);
+    expect(
+      transferRows(
+        quote,
+        Array.from({ length: 101 }, (_, i) => ({ ...sku, id: String(i + 1) })),
+        true
+      )
+    ).toEqual([]);
+  });
+  it('没有回写权或出货价查看权不提供入口', async () => {
+    for (const key of ['sample:quote:transferPrice', 'productPrice.outPrice', 'sampleQuote.amount', 'sampleQuote.color', 'sampleQuote.size']) {
+      denied.add(key);
+      expect(content((await mount(false)).root)).not.toContain('回写规格价');
+      denied.clear();
+    }
+  });
+  it('回写前先检查原单权限和版本，失败时不能将不可见字段当作不限色码', async () => {
+    const { root } = await mount(false);
+    api.getRequest.mockClear();
+    api.getRequest.mockRejectedValueOnce(new Error('无来源查看权'));
+    await click(root, '回写规格价');
+    expect(api.getRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/' + quote.id, { forPriceTransfer: true });
+    expect(content(root)).not.toContain('不限颜色');
+    api.getRequest.mockResolvedValueOnce({ data: { ...quote, version: 1 } });
+    await click(root, '回写规格价');
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+    expect(content(root)).not.toContain('勾选本页可用规格');
+  });
+  it('新增权限只能进入候选，保留字符串主键，提交中连点仅写一次', async () => {
+    denied.add('product:price:update');
+    const { root } = await mount(false);
+    await click(root, '回写规格价');
+    expect(api.getRequest).toHaveBeenCalledWith(
+      '/admin/product/price/candidates',
+      expect.objectContaining({ itemId: quote.styleId, colorName: '蓝', sizeName: 'S' })
+    );
+    await click(root, '勾选本页可用规格');
+    await click(root, '核对 1 个规格');
+    const submit = all(root).find((el) => el.type === 'a-button' && content(el).includes('确认回写'))!.props.onClick;
+    await Promise.all([submit(), submit()]);
+    expect(api.postRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/price-transfers', {
+      entries: [{ quoteId: quote.id, quoteVersion: 0, skuId: sku.id, skuVersion: 3, replace: false }],
+    });
+  });
+  it('已有零价仍须确认覆盖，取消勾选后确认作废', async () => {
+    denied.add('product:price:add');
+    const { root, props } = await mount(false);
+    await click(root, '回写规格价');
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/product/price/page', expect.objectContaining({ itemId: quote.styleId }));
+    await click(root, '勾选本页可用规格');
+    await click(root, '核对 1 个规格');
+    const submit = all(root).find((el) => el.type === 'a-button' && content(el).includes('确认回写'))!.props;
+    expect(submit.disabled).toBe(true);
+    await submit.onClick();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    props('a-checkbox').onChange({ target: { checked: true } });
+    await settle();
+    await click(root, '取消全部勾选');
+    expect(submit.disabled).toBe(true);
+    expect(transferRows(quote, [{ ...sku, outPrice: '0' }], true)[0].replace).toBe(true);
+  });
+});

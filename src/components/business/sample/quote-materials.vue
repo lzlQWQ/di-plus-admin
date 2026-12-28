@@ -12,8 +12,8 @@
     <a-spin :spinning="loading">
       <div class="preview">
         <div class="variants">
-          <a-select v-if="colors.length" placeholder="选款色 · 默认仅通用" v-model:value="color" allow-clear :options="colors" />
-          <a-select v-if="sizes.length" placeholder="选款码 · 默认仅通用" v-model:value="size" allow-clear :options="sizes" />
+          <a-select v-if="colors.length" :disabled="!!colorName" placeholder="选款色 · 默认仅通用" v-model:value="color" allow-clear :options="colors" />
+          <a-select v-if="sizes.length" :disabled="!!sizeName" placeholder="选款码 · 默认仅通用" v-model:value="size" allow-clear :options="sizes" />
           <a-checkbox v-model:checked="prices">带入同单位采购价</a-checkbox>
         </div>
         <span>按当前款色和款码追加单件含损耗用量，包含通用行。仅带入可见且用量有效的明细，单价缺失或单位不一致请手填。已有报价行不变。</span>
@@ -47,6 +47,7 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { sampleApi } from '/@/api/business/sample/sample-api';
@@ -54,7 +55,7 @@
   import { gross, type Item } from '/@/api/business/product/item/item-model';
   import { displayDecimal } from '/@/lib/decimal';
   import type { Line } from '/@/api/business/sample/sample-api';
-  const props = defineProps<{ id: string; spec: boolean; note: boolean; disabled: boolean; lines: Line[] }>();
+  const props = defineProps<{ id: string; spec: boolean; note: boolean; disabled: boolean; lines: Line[]; colorName?: string; sizeName?: string }>();
   const emit = defineEmits<{ append: [items: Line[]] }>();
   const user = useUserStore();
   const allowed = computed(
@@ -119,7 +120,7 @@
   watch(choices, () => {
     selected.value = [];
   });
-  watch(() => [props.id, allowed.value], close);
+  watch(() => [props.id, props.colorName, props.sizeName, allowed.value], close);
   onBeforeUnmount(close);
   async function show() {
     close();
@@ -141,8 +142,14 @@
           (!r.styleColor || colors.value.some((c) => c.value === r.styleColor)) &&
           (!r.styleSize || sizes.value.some((s) => s.value === r.styleSize))
       );
-      color.value = row?.styleColor || colors.value[0]?.value;
-      size.value = row?.styleSize || sizes.value[0]?.value;
+      const matchingColors = data.colors?.filter((c) => c.name === props.colorName && c.code && !c.disabledFlag) ?? [];
+      const matchingSizes = data.sizes?.filter((s) => s.name === props.sizeName && s.code && !s.disabledFlag) ?? [];
+      if ((props.colorName && matchingColors.length !== 1) || (props.sizeName && matchingSizes.length !== 1)) {
+        close();
+        return message.warning('无法唯一匹配该款色或款码，请核对款号档案');
+      }
+      color.value = props.colorName ? matchingColors[0].code : row?.styleColor || colors.value[0]?.value;
+      size.value = props.sizeName ? matchingSizes[0].code : row?.styleSize || sizes.value[0]?.value;
     } finally {
       if (t === token) loading.value = false;
     }
