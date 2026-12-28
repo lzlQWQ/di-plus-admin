@@ -278,6 +278,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -519,7 +520,7 @@
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((column) => baseKeys.value.has(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
 
   const importRef = ref<{ open(): void }>();

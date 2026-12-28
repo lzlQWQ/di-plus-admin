@@ -147,8 +147,8 @@
               >
               <a-button
                 v-if="canBring"
-                :disabled="busy || !draft.partnerId || !lines.length"
-                :title="selected.length ? '仅处理勾选明细' : '处理全部明细，优先填入空白科目'"
+                :disabled="busy || !draft.partnerId || !matched.length"
+                :title="selected.length ? '仅处理勾选明细' : '处理筛选结果内的明细，优先填入空白科目'"
                 data-design-button="带入往来科目"
                 data-design-trigger="saved"
                 @click="bringSubject"
@@ -174,7 +174,11 @@
           <RecordTable
             :row-key="rowKey"
             :columns="columns"
-            :data-source="pageRows"
+            ref="detailTable"
+            :data-source="lines"
+            :local-page="localPage"
+            @local-rows="syncRows"
+            @query-change="queryChanged"
             :pagination="false"
             :row-selection="write('lines') ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
             :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(240px,calc(100dvh - 500px))' }"
@@ -206,6 +210,7 @@
                   type="finance"
                   :disabled="busy"
                   remote-search
+                  @option-change="rememberSubject"
                   aria-label="凭证科目"
                   placeholder="搜索凭证科目"
                   :params="subjectParams"
@@ -229,14 +234,14 @@
                 />
               </template>
             </template>
-            <template #emptyText>{{ mayAppend ? (meta.linked ? '点击「选择来源」带入明细' : '点击「添加明细」录入单据') : '暂无明细' }}</template>
+            <template #emptyText>{{ lines.length ? '没有符合筛选条件的明细' : mayAppend ? (meta.linked ? '点击「选择来源」带入明细' : '点击「添加明细」录入单据') : '暂无明细' }}</template>
           </RecordTable>
           <div v-if="hasPages" class="query-table-page">
             <span class="record-count">已选 {{ selected.length }} 行</span>
             <a-pagination
               :current="page"
               :page-size="size"
-              :total="lines.length"
+              :total="matched.length"
               :disabled="busy"
               show-less-items
               show-size-changer
@@ -397,7 +402,8 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, watch, onBeforeUnmount } from 'vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -594,6 +600,9 @@
   const subjectParams = { financeKind: kind, financeField: 'subjectId' as const };
   const labels = (id?: Id, label?: string) => (id && label ? { [id]: label } : {});
   const subjectLabels = ref<Record<Id, string>>({});
+  function rememberSubject(id?: Id, label?: string) {
+    if (id && label && write('subjectId')) subjectLabels.value[id] = label;
+  }
   const canBring = computed(() => write('subjectId') && shown('subjectId') && shown('partnerId') && canBringSubject(draft.value.partnerType));
   async function bringSubject() {
     const { partnerId, partnerType } = draft.value;
@@ -605,7 +614,8 @@
       canBring.value &&
       draft.value.partnerId === partnerId &&
       draft.value.partnerType === partnerType;
-    const target = selected.value.length ? selected.value : lines.value;
+    const target = selected.value.length ? selected.value : matched.value;
+    if (!target.length) return;
     busy.value = true;
     let subject;
     try {
@@ -622,7 +632,7 @@
     const blank = target.filter((line) => !line.subjectId);
     const replace = target.filter((line) => line.subjectId && line.subjectId !== subjectId);
     const apply = (items: Line[]) => {
-      if (!valid()) return;
+      if (!valid() || !items.every((line) => matched.value.includes(line))) return;
       subjectLabels.value[subjectId] = subjectName;
       for (const item of items) item.subjectId = subjectId;
       extra.design.queue('详情·带入往来科目');
@@ -803,7 +813,18 @@
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
     ...meta.detailKeys
       .filter(shown)
-      .map((key) => ({ dataIndex: key, title: titles[key] + (write(key) && required(key) ? ' *' : ''), width: widths[key], headerQuery: 'resize' })),
+      .map((key) => ({
+        dataIndex: key,
+        title: titles[key] + (write(key) && required(key) ? ' *' : ''),
+        width: widths[key],
+        ...detailHeader(numeric.has(key), (row: Line) => {
+          if (key === 'sourceType') return originNames[row.sourceType ?? ''];
+          if (key === 'sourceId') return canShowOrigin(row) ? row.sourceLabel : undefined;
+          if ((key === 'sourceAmount' || key === 'sourceRemaining') && !canShowOrigin(row)) return;
+          if (key === 'subjectId' && row.subjectId) return subjectLabels.value[row.subjectId] ?? row.subjectName;
+          return Reflect.get(row, labelKey(key));
+        }),
+      })),
     ...rows.columns('lines'),
   ]);
   provideRowSheet(
@@ -812,30 +833,8 @@
     () => original.value
   );
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const page = ref(1),
-    size = ref(PAGE_SIZE);
-  const hasPages = computed(() => lines.value.length > Math.min(size.value, PAGE_SIZE));
-  const offset = computed(() => (page.value - 1) * size.value);
-  const pageRows = computed(() => lines.value.slice(offset.value, offset.value + size.value));
-  function switchPage(at: number, limit: number) {
-    page.value = limit === size.value ? at : 1;
-    size.value = limit;
-  }
-  function reveal(index: number) {
-    page.value = Math.floor(Math.max(0, index) / size.value) + 1;
-  }
-  watch(
-    () => PAGE_SIZE_OPTIONS.join(','),
-    () => {
-      if (!PAGE_SIZE_OPTIONS.includes(String(size.value))) switchPage(1, PAGE_SIZE);
-    }
-  );
-  watch(
-    () => lines.value.length,
-    (n) => {
-      if (n <= offset.value) reveal(n - 1);
-    }
-  );
+  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+    useDetailPage(lines, checked, rowKey);
   function ask(title: string, action: () => void | Promise<void>, danger = false) {
     if (confirm || busy.value) return;
     const token = epoch;
@@ -916,6 +915,7 @@
     );
   }
   function reset() {
+    detailTable.value?.reset?.();
     epoch++;
     confirm?.destroy();
     confirm = undefined;
