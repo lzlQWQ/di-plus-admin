@@ -1,110 +1,138 @@
 <template>
   <section class="sample-list" :class="{ embedded: item, 'panel-only': embedded }">
-    <div v-if="!embedded" class="filters">
-      <a-input v-if="view('number')" v-model:value="keyword" placeholder="搜索单据编号" allow-clear @press-enter="search" />
-      <a-select v-if="view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
-      <SampleField
-        v-if="!item && reference && view(reference)"
-        :kind="kind"
-        :row="criteria"
-        :field="reference"
-        :label="names[reference]"
-        :placeholder="'搜索' + names[reference]"
-        class="reference"
-        @change="
-          (value, label) => {
-            change(criteria, reference, value, label);
-            search();
-          }
-        "
-      />
-      <SampleField
-        v-if="filterEmployee"
-        :kind="kind"
-        :row="criteria"
-        field="employeeId"
-        :label="names.employeeId"
-        :placeholder="'搜索' + names.employeeId"
-        class="reference"
-        @change="
-          (value, label) => {
-            change(criteria, 'employeeId', value, label);
-            search();
-          }
-        "
-      />
-      <QuickFilter
-        :module="resource"
-        :value="extensionFilter"
-        @apply="
-          (v) => {
-            extensionFilter = v;
-            search();
-          }
-        "
-      />
-      <a-button type="primary" @click="search">查询</a-button>
-      <a-button @click="reset">重置</a-button>
-    </div>
+    <a-form v-if="!embedded" :model="query" class="query-form filters" :disabled="busy" @finish="search"
+      ><a-row class="query-form-row">
+        <a-form-item v-if="view('number')" class="query-form-item" label="单号"
+          ><a-input v-model:value="keyword" placeholder="搜索单据编号" allow-clear
+        /></a-form-item>
+        <a-form-item v-if="view('status')" class="query-form-item" label="状态"
+          ><a-select v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search"
+        /></a-form-item>
+        <a-form-item v-if="!item && reference && view(reference)" class="query-form-item" :label="names[reference]"
+          ><SampleField
+            :kind="kind"
+            :row="criteria"
+            :field="reference"
+            :label="names[reference]"
+            :placeholder="'搜索' + names[reference]"
+            class="reference"
+            @change="
+              (value?: string, label?: string) => {
+                change(criteria, reference, value, label);
+                search();
+              }
+            "
+          /> </a-form-item
+        ><a-form-item v-if="filterEmployee" class="query-form-item" :label="names.employeeId"
+          ><SampleField
+            :kind="kind"
+            :row="criteria"
+            field="employeeId"
+            :label="names.employeeId"
+            :placeholder="'搜索' + names.employeeId"
+            class="reference"
+            @change="
+              (value?: string, label?: string) => {
+                change(criteria, 'employeeId', value, label);
+                search();
+              }
+            "
+          /> </a-form-item
+        ><a-form-item class="query-form-item"
+          ><a-space wrap
+            ><QuickFilter
+              :module="resource"
+              :value="query.extensionFilter"
+              @apply="
+                (v?: string) => {
+                  query.extensionFilter = v;
+                  search();
+                }
+              "
+            />
+            <a-button type="primary" html-type="submit">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+          </a-space></a-form-item
+        ></a-row
+      ></a-form
+    >
     <main v-if="!embedded">
-      <div class="toolbar">
-        <a-button
-          v-if="can('add')"
-          type="primary"
-          :disabled="busy || !canCreate"
-          :title="canCreate ? undefined : '请核对单据状态、必填项及来源权限'"
-          @click="start()"
-          ><PlusOutlined />新建</a-button
-        >
-        <a-button :disabled="busy || !selected" @click="openSelected">详情</a-button>
-        <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
-        <QuoteTransfer v-if="kind === 'quote'" :quote="checked[0] ?? selected" :disabled="busy || loading || checked.length > 1" />
-        <a-button
-          v-for="op in operations"
-          :key="op"
-          :danger="op === 'void'"
-          :disabled="busy || !allowed(selected, op)"
-          @click="transition(selected, op)"
-          >{{ actions[op] }}</a-button
-        >
-        <CompanyTools
-          v-if="!item"
-          ref="company"
-          inline-values
-          :module="resource"
-          :columns="columns"
-          :rows="rows"
-          :targets="checked.length ? checked : selected ? [selected] : []"
-        />
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button
+            v-if="can('add')"
+            type="primary"
+            :disabled="busy || !canCreate"
+            :title="canCreate ? undefined : '请核对单据状态、必填项及来源权限'"
+            @click="start()"
+            ><PlusOutlined />新建</a-button
+          >
+          <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
+          <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
+          <QuoteTransfer v-if="kind === 'quote'" :quote="selected" :disabled="busy || loading || list.selected.length > 1" />
+          <a-button
+            v-for="op in operations"
+            :key="op"
+            :danger="op === 'void'"
+            :disabled="busy || !allowed(selected, op)"
+            @click="transition(selected, op)"
+            >{{ actions[op] }}</a-button
+          >
+          <CompanyTools
+            v-show="!item"
+            :embedded="!!item"
+            ref="company"
+            inline-values
+            :module="resource"
+            :columns="columns"
+            :rows="rows"
+            :targets="list.targets"
+            :unsaved="dirty"
+            @changed="reset"
+          />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator :key="columnEpoch" :table-id="tableIds[kind]" :model-value="columns" :refresh="refresh" @update:model-value="setColumns" />
+        </div>
       </div>
       <RecordTable
+        v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        bordered
+        :query="query"
+        @query-change="search"
+        :columns="visibleColumns"
         :data-source="rows"
         :pagination="false"
         size="small"
         :loading="loading"
-        :scroll="{ x: 'max-content', y: item ? 'max(190px, calc(100dvh - 530px))' : 'max(210px, calc(100dvh - 350px))' }"
-        :row-selection="{ type: 'checkbox', selectedRowKeys: checked.map((r) => r.id), onChange: select }"
-        :custom-row="rowEvents"
+        :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, record }">
-          <a-button v-if="column.key === 'number'" type="link" @click.stop="openRecord(record)" @dblclick.stop>{{ record.number }}</a-button>
+          <a-button v-if="column.key === 'number'" type="link" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a-button>
           <a-tag v-else-if="column.key === 'status'" :color="tint(record.status)">{{ states[record.status] }}</a-tag>
           <template v-else-if="names[column.key]">{{ display(record, column.key) }}</template>
         </template>
       </RecordTable>
-      <a-pagination
-        v-model:current="page"
-        v-model:page-size="size"
-        :total="total"
-        show-size-changer
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        :show-total="showTableTotal"
-        @change="load"
-      />
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          :disabled="busy"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          @change="paginate"
+        />
+      </div>
     </main>
     <RecordPanel
+      ref="panel"
+      :navigation="original && !embedded ? list.navigation : undefined"
       :open="open"
       :title="title + ' · ' + (original?.number ?? (original ? '详情' : '新建'))"
       :initial-dock-width="1100"
@@ -135,7 +163,7 @@
               :parent="['color', 'size', 'repairReviewId'].includes(key) ? parent : undefined"
               :label="names[key]"
               :readonly="!write(key) || busy || lockedOrigin(key) || ((!!item || embedded) && key === 'styleId') || (key === 'employeeId' && hasWork)"
-              @change="(v, label) => change(draft, key, v, label)"
+              @change="(v?: string, label?: string) => change(draft, key, v, label)"
             />
           </a-form-item>
         </a-form>
@@ -178,7 +206,12 @@
                 :disabled="busy || dirty"
               />
               <SchedulePlan
-                v-if="kind === 'schedule' && can('plan') && ['lines', 'startDate', 'endDate'].every(write) && ['sourceId', 'nodeId', 'employeeId'].every(view)"
+                v-if="
+                  kind === 'schedule' &&
+                  can('plan') &&
+                  ['lines', 'startDate', 'endDate'].every(write) &&
+                  ['sourceId', 'nodeId', 'employeeId'].every(view)
+                "
                 :draft="draft"
                 :disabled="busy"
                 @apply="applyPlan"
@@ -193,19 +226,22 @@
                 @saved="refreshLoan"
               />
               <RowSettings group="lines" :disabled="busy || dirty" />
+              <a-button v-if="lineTable?.hasQuery" @click="lineTable.reset()">清除明细筛选和排序</a-button>
             </div>
             <RecordTable
+              ref="lineTable"
               class="sample-scroller"
               :columns="lineColumns"
               :data-source="lines"
+              :local-value="display"
               :row-key="rowKey"
               :pagination="false"
               size="small"
               bordered
               :scroll="{ x: 'max-content', y: 'max(240px, calc(100dvh - 480px))' }"
             >
-              <template #bodyCell="{ column, record, index }">
-                <span v-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
+              <template #bodyCell="{ column, record }">
+                <span v-if="column.dataIndex === 'idx'">{{ lines.indexOf(record) + 1 }}</span>
                 <RowCell v-else-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
                 <ReviewEvidence
                   v-else-if="column.dataIndex === 'evidence'"
@@ -222,7 +258,7 @@
                   :disabled="busy || !canRemove(record)"
                   data-design-button="移除明细"
                   data-design-trigger="saved"
-                  @click="changeLines(index)"
+                  @click="changeLines(record)"
                   >移除</a-button
                 >
                 <SampleField
@@ -241,7 +277,7 @@
                     (!!record.pieceCode && ['color', 'size', 'quantity'].includes(column.dataIndex)) ||
                     (!!record.workLineId && ['sourceId', 'workName', 'quantity'].includes(column.dataIndex))
                   "
-                  @change="(v, label) => change(record, column.dataIndex, v, label)"
+                  @change="(v?: string, label?: string) => change(record, column.dataIndex, v, label)"
                 />
               </template>
             </RecordTable>
@@ -285,7 +321,13 @@
 
 <script setup lang="ts">
   import { mainViolation } from '/@/components/business/design/value-rule';
-  import { ref, computed, watch } from 'vue';
+  import { ref, computed, watch, reactive, onBeforeUnmount } from 'vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
@@ -364,9 +406,20 @@
       case 'annotation':
         return view('reviewImageId');
       case 'pieceCode':
-        return view('sourceId') && view('color') && view('size') && view('quantity') && field('sampleOrder', 'pieceCode') && field('sampleOrder', 'quantity');
+        return (
+          view('sourceId') &&
+          view('color') &&
+          view('size') &&
+          view('quantity') &&
+          field('sampleOrder', 'pieceCode') &&
+          field('sampleOrder', 'quantity')
+        );
       case 'repairReviewId':
-        return view('sourceId') && user.hasPermission('sample:review:query') && ['number', 'status', 'sourceId', 'result'].every((key) => field('sampleReview', key));
+        return (
+          view('sourceId') &&
+          user.hasPermission('sample:review:query') &&
+          ['number', 'status', 'sourceId', 'result'].every((key) => field('sampleReview', key))
+        );
       case 'repairLineId':
         return view('repairReviewId') && ['lines', 'part', 'issue'].every((key) => field('sampleReview', key));
       case 'materialId':
@@ -400,19 +453,33 @@
   }
   const keyword = ref(''),
     status = ref<string>(),
-    extensionFilter = ref<string>(),
-    rows = ref<DocumentRow[]>([]),
-    checked = ref<DocumentRow[]>([]),
-    selected = ref<DocumentRow>();
-  const page = ref(1),
-    size = ref(PAGE_SIZE),
-    total = ref(0),
+    rows = ref<DocumentRow[]>([]);
+  const query = reactive<HeaderQuery & { pageNum: number; pageSize: number; extensionFilter?: string }>({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    extensionFilter: undefined,
+  });
+  const total = ref(0),
     loading = ref(false),
     busy = ref(false),
     tab = ref('lines'),
     open = ref(false);
-  defineExpose({ locked: computed(() => open.value || busy.value), openFromProduction, openFromReview, canDispatch: computed(() => dispatchReady()) });
+  defineExpose({
+    locked: computed(() => open.value || busy.value),
+    openFromProduction,
+    openFromReview,
+    canDispatch: computed(() => dispatchReady()),
+  });
   const company = ref<InstanceType<typeof CompanyTools>>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const leave = () => panel.value?.requestClose() ?? true;
+  const list = useRecordList<DocumentRow>(() => rows.value, {
+    disabled: () => loading.value || busy.value,
+    beforeLeave: leave,
+    isOpen: () => open.value,
+    open: openRecord,
+  });
+  const selected = computed(() => list.single);
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
   const initial = ref(''),
@@ -438,7 +505,6 @@
     user.canEditField(resource + (original.value ? '' : 'Create'), k) &&
     (!['repairReviewId', 'repairLineId'].includes(k) || user.hasPermission('sample:review:dispatch'));
   const lines = computed(() => draft.value.lines ?? []);
-  const dynamic = computed(() => cols.fields('lines'));
   provideRowSheet(
     () => draft.value,
     () => write('lines'),
@@ -451,7 +517,14 @@
     return key === 'repairReviewId' && lines.value.some((row) => !!row.repairLineId);
   }
   function applyPlan(dates: PlanDates[]) {
-    if (busy.value || !isCurrentSession(session) || !can('plan') || dates.length !== lines.value.length || !['lines', 'startDate', 'endDate'].every(write)) return;
+    if (
+      busy.value ||
+      !isCurrentSession(session) ||
+      !can('plan') ||
+      dates.length !== lines.value.length ||
+      !['lines', 'startDate', 'endDate'].every(write)
+    )
+      return;
     dates.forEach(({ startDate, endDate }, index) => Object.assign(lines.value[index], { startDate, endDate }));
     extra.design.queue('详情·自动排程');
   }
@@ -487,10 +560,7 @@
     () => kind === 'loan' && canSaveSource.value && ['status', 'sourceId', 'lines', 'quantity', 'color', 'size'].every(view)
   );
   const loanDetails = computed(
-    () =>
-      returnSource.value &&
-      ['APPROVED', 'RETURNED'].includes(original.value?.status ?? '') &&
-      visibleLoanLines(original.value)
+    () => returnSource.value && ['APPROVED', 'RETURNED'].includes(original.value?.status ?? '') && visibleLoanLines(original.value)
   );
   const canPartialReturn = computed(
     () =>
@@ -505,22 +575,19 @@
   const lineFields = computed(() =>
     [...details, ...(money ? ['lineAmount'] : []), ...(loanDetails.value ? ['returnedQuantity', 'remainingQuantity'] : []), 'lineRemark'].filter(view)
   );
+  const lineTable = ref<{ hasQuery: boolean; reset(): void }>();
   const lineColumns = computed(() => [
     { title: '行', dataIndex: 'idx', width: 52, headerQuery: false },
-    ...lineFields.value.filter((k) => !evidenceKeys.includes(k) && (k !== 'repairLineId' || repairParent.value)).map((k) => ({
-      dataIndex: k,
-      title: names[k] + (required(k) ? ' *' : ''),
-      width: k === 'pieceCode' || k === 'repairLineId' ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
-      headerQuery: false,
-    })),
+    ...lineFields.value
+      .filter((k) => !evidenceKeys.includes(k) && (k !== 'repairLineId' || repairParent.value))
+      .map((k) => ({
+        dataIndex: k,
+        title: names[k] + (required(k) ? ' *' : ''),
+        width: k === 'pieceCode' || k === 'repairLineId' ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
+        headerQuery: true,
+      })),
     ...(kind === 'review' && evidenceKeys.some(view) ? [{ title: '图片与批注', dataIndex: 'evidence', width: 205, headerQuery: false }] : []),
-    ...dynamic.value.map((entry) => ({
-      dataIndex: entry.field.code,
-      title: entry.field.name + (entry.field.required ? ' *' : ''),
-      width: 205,
-      dynamic: entry,
-      headerQuery: false,
-    })),
+    ...cols.columns('lines'),
     ...(write('lines') ? [{ title: '操作', dataIndex: 'actions', width: 82, headerQuery: false }] : []),
   ]);
   const keys = [
@@ -533,11 +600,41 @@
     'createTime',
     'updateTime',
   ];
-  const columns = computed(() =>
+  const tableIds = {
+    quote: TABLE_ID_CONST.BUSINESS.SAMPLE_QUOTE,
+    order: TABLE_ID_CONST.BUSINESS.SAMPLE_ORDER,
+    schedule: TABLE_ID_CONST.BUSINESS.SAMPLE_SCHEDULE,
+    review: TABLE_ID_CONST.BUSINESS.SAMPLE_REVIEW,
+    loan: TABLE_ID_CONST.BUSINESS.SAMPLE_LOAN,
+    progress: TABLE_ID_CONST.BUSINESS.SAMPLE_PROGRESS,
+    capacity: TABLE_ID_CONST.BUSINESS.SAMPLE_CAPACITY,
+    wage: TABLE_ID_CONST.BUSINESS.SAMPLE_WAGE,
+  } satisfies Record<Kind, number>;
+  const columns = ref<TableColumn[]>([]);
+  const visibleColumns = computed(() => company.value?.arranged ?? columns.value);
+  const columnEpoch = ref(0);
+  function setColumns(next: TableColumn[]) {
+    // 保留个人列数组绑定的动态列偏好，权限变动时重新按入口裁剪。
+    const allowed = (col: TableColumn) => keys.includes(col.dataIndex) && view(col.dataIndex);
+    columns.value = permittedColumns(next, allowed);
+  }
+  watch(visibleColumns, (next) => {
+    // 公司布局或个人偏好隐藏固定列后，同时撤下用户已看不到的条件和排序。
+    const active = new Set(next.map((column: { dataIndex?: string }) => column.dataIndex));
+    const filters = query.headerFilters?.filter((entry) => active.has(entry.field));
+    const dropSort = query.headerSort && !active.has(query.headerSort.field);
+    if (filters?.length === query.headerFilters?.length && !dropSort) return;
+    query.headerFilters = filters;
+    if (dropSort) query.headerSort = undefined;
+    search();
+  });
+  const availableColumns = computed(() =>
     keys.filter(view).map((key) => ({
       key,
       dataIndex: key,
       title: names[key],
+      headerQuery: true,
+      ellipsis: true,
       width: key === 'number' || key.endsWith('Id') ? 212 : key.endsWith('Time') ? 186 : 144,
     }))
   );
@@ -568,12 +665,15 @@
     if (row.repairLineId) return write('repairLineId');
     return kind !== 'review' || evidenceKeys.every((key) => row[key] == null || write(key));
   }
-  function changeLines(index?: number) {
+  function changeLines(row?: Line) {
     if (!write('lines') || busy.value) return;
-    if (index === undefined) lines.value.push({});
-    else if (canRemove(lines.value[index])) lines.value.splice(index, 1);
-    else return;
-    extra.design.queue(index === undefined ? '详情·添加明细' : '详情·移除明细');
+    if (!row) lines.value.push({});
+    else {
+      const index = lines.value.indexOf(row);
+      if (index < 0 || !canRemove(row)) return;
+      lines.value.splice(index, 1);
+    }
+    extra.design.queue(row ? '详情·移除明细' : '详情·添加明细');
   }
   function appendMaterials(items: Line[]) {
     if (busy.value || kind !== 'quote' || !write('lines') || !open.value) return;
@@ -586,17 +686,6 @@
     if (!localKeys.has(r)) localKeys.set(r, ++serial);
     return localKeys.get(r);
   }
-  function select(_: unknown, list: DocumentRow[]) {
-    checked.value = list;
-    selected.value = list.length === 1 ? list[0] : undefined;
-  }
-  const rowEvents = (record: DocumentRow) => ({
-    onClick: () => {
-      selected.value = record;
-    },
-    onDblclick: () => openRecord(record),
-    class: record.id === selected.value?.id ? 'sample-active' : '',
-  });
   function change(row: Line, key: string, value?: string, label?: string) {
     if (row[key] === value) return;
     if (row === draft.value && lockedOrigin(key)) return;
@@ -615,6 +704,7 @@
   }
   function close() {
     const notify = props.embedded && open.value;
+    lineTable.value?.reset();
     ++epoch;
     open.value = false;
     original.value = undefined;
@@ -625,21 +715,20 @@
   async function load() {
     const token = ++seq,
       s = captureSession();
-    selected.value = undefined;
-    checked.value = [];
+    list.clear();
+    list.locate(undefined);
+    loading.value = false;
     rows.value = [];
     total.value = 0;
     if (props.embedded || !can('query') || (props.item && !view('styleId'))) return;
     loading.value = true;
     try {
       const { data } = await api.page({
-        pageNum: page.value,
-        pageSize: size.value,
+        ...query,
         keyword: view('number') ? keyword.value : undefined,
         status: view('status') ? status.value : undefined,
         ...(props.item ? { styleId: props.item.id } : reference && view(reference) ? { [reference]: criteria.value[reference] } : {}),
         employeeId: filterEmployee.value ? criteria.value.employeeId : undefined,
-        extensionFilter: extensionFilter.value,
       });
       if (token !== seq || !isCurrentSession(s)) return;
       rows.value = data.list;
@@ -648,30 +737,38 @@
       if (seq === token) loading.value = false;
     }
   }
+  async function paginate(pageNum: number, pageSize: number) {
+    if (busy.value || (open.value && !(await leave()))) return;
+    query.pageNum = pageSize === query.pageSize ? pageNum : 1;
+    query.pageSize = pageSize;
+    await load();
+  }
+  const refresh = () => paginate(query.pageNum, query.pageSize);
   function search() {
-    page.value = 1;
-    void load();
+    void paginate(1, query.pageSize);
   }
   function reset() {
     criteria.value = {};
     keyword.value = '';
     status.value = undefined;
-    extensionFilter.value = undefined;
+    query.extensionFilter = undefined;
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
     search();
-  }
-  function openSelected() {
-    if (selected.value) return openRecord(selected.value);
   }
   function openRecord(r: DocumentRow) {
     if (busy.value || open.value || !can('query')) return;
     return company.value ? company.value.detail(r.id, () => start(r)) : start(r);
   }
   function dispatchReady() {
-    return props.embedded && kind === 'schedule' && canCreate.value && can('query') && ['sourceId', 'repairReviewId', 'lines', 'repairLineId'].every(write);
+    return (
+      props.embedded && kind === 'schedule' && canCreate.value && can('query') && ['sourceId', 'repairReviewId', 'lines', 'repairLineId'].every(write)
+    );
   }
   async function openFromReview(review: DocumentRow) {
     if (!dispatchReady() || !review.id || busy.value || open.value) return;
-    const token = ++epoch, s = captureSession();
+    const token = ++epoch,
+      s = captureSession();
     busy.value = true;
     try {
       const { data } = await sampleApi('review').detail(review.id, true);
@@ -711,6 +808,10 @@
         customer = customers?.data[0];
       if (!style) return false;
       const defaults: DocumentRow = { styleId: style.id, styleName: style.label };
+      if (kind === 'quote' && seed.productionOrderId && seed.productionOrderVersion != null) {
+        defaults.productionOrderId = seed.productionOrderId;
+        defaults.productionOrderVersion = seed.productionOrderVersion;
+      }
       if (customer && write('customerId')) Object.assign(defaults, { customerId: customer.id, customerName: customer.label });
       if (kind === 'order') {
         if (seed.dueDate && seed.dueDate >= dayjs().format('YYYY-MM-DD') && write('dueDate')) defaults.dueDate = seed.dueDate;
@@ -778,6 +879,10 @@
       return message.warning((names[issue.key] ?? issue.key) + '，' + issue.message);
     }
     const body: DocumentRow = changes(draft.value, old, [...fields, 'remark'].filter(write));
+    if (kind === 'quote' && !old?.id && draft.value.productionOrderId && draft.value.productionOrderVersion != null) {
+      body.productionOrderId = draft.value.productionOrderId;
+      body.productionOrderVersion = draft.value.productionOrderVersion;
+    }
     if (old) {
       body.id = old.id;
       body.version = old.version;
@@ -872,10 +977,16 @@
     () => [user.permissionsReady, can('query'), can('amount'), ...keys.map(view), ...details.map(view)],
     () => {
       close();
+      ++columnEpoch.value;
+      setColumns(availableColumns.value);
       reset();
     },
     { immediate: true }
   );
+  onBeforeUnmount(() => {
+    ++seq;
+    ++epoch;
+  });
 </script>
 <style scoped>
   .sample-list {
@@ -885,7 +996,6 @@
     min-width: 0;
     height: 100%;
   }
-  .filters,
   .toolbar,
   .sheet-summary {
     display: flex;
@@ -922,13 +1032,8 @@
     min-height: 0;
     overflow: auto;
   }
-  main > .ant-pagination {
+  main > .query-table-page {
     margin-top: auto;
-    align-self: flex-end;
-    padding-top: 8px;
-  }
-  .sample-list :deep(.sample-active > td) {
-    background: var(--di-muted);
   }
   .sample-sheet {
     display: grid;

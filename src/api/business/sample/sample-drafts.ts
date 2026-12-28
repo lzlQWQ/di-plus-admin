@@ -1,6 +1,13 @@
 import type { DocumentRow, Line, Option } from './sample-api';
 
-export type ProductionSeed = { styleId: string; customerId?: string; dueDate?: string; lines?: { color?: string; size?: string }[] };
+export type ProductionSeed = {
+  styleId: string;
+  productionOrderId?: string;
+  productionOrderVersion?: number;
+  customerId?: string;
+  dueDate?: string;
+  lines?: { color?: string; size?: string }[];
+};
 export type SourceKind = 'quote' | 'progress' | 'capacity';
 
 export function sampleVariants(lines: ProductionSeed['lines'], colors: Option[], sizes: Option[]) {

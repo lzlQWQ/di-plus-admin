@@ -1,5 +1,10 @@
 <template>
-  <a-button v-if="allowed" data-design-button="回写规格价" :disabled="disabled || quote?.status !== 'APPROVED' || saving" :loading="checking" @click="start"
+  <a-button
+    v-if="allowed"
+    data-design-button="回写规格价"
+    :disabled="disabled || quote?.status !== 'APPROVED' || saving"
+    :loading="checking"
+    @click="start"
     >回写规格价</a-button
   >
   <RecordPanel :open="open" title="回写规格出货价" :initial-dock-width="1040" :busy="saving" :dirty="!!selected.length && !blocked" @close="close">
@@ -28,6 +33,7 @@
         <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button html-type="submit" :loading="loading">查询</a-button>
+            <a-button :disabled="loading" @click="reset">重置</a-button>
             <a-button :disabled="loading || !usable.length" @click="selectPage">勾选本页可用规格</a-button>
           </a-space>
         </a-form-item>
@@ -36,6 +42,8 @@
         :loading="loading"
         row-key="id"
         :columns="columns"
+        :query="preview ? undefined : headers"
+        @query-change="load(1)"
         :data-source="preview ? selected : rows"
         :pagination="false"
         bordered
@@ -60,16 +68,21 @@
           <span v-else>{{ record[column.dataIndex] || '—' }}</span>
         </template>
       </RecordTable>
-      <a-pagination
-        v-if="!preview"
-        :current="page"
-        :page-size="PAGE_SIZE"
-        :show-size-changer="false"
-        :show-total="showTableTotal"
-        :disabled="loading || locked"
-        :total="total"
-        @change="load"
-      />
+      <div v-if="!preview" class="query-table-page">
+        <span>已选 {{ selected.length }} 个规格</span>
+        <a-pagination
+          :current="page"
+          :page-size="size"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          :show-total="showTableTotal"
+          :disabled="loading || locked"
+          :total="total"
+          @change="load"
+        />
+      </div>
       <a-checkbox v-if="preview && replacements" :checked="confirmed" :disabled="locked" @change="confirmed = $event.target.checked">
         我已核对所选规格，确认替换其中 {{ replacements }} 个已有出货价
       </a-checkbox>
@@ -91,7 +104,8 @@
 <script setup lang="ts">
   import { computed, ref, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
-  import { PAGE_SIZE, showTableTotal } from '/@/constants/common-const';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -131,7 +145,9 @@
   const tab = ref('new'),
     preview = computed(() => tab.value === 'preview'),
     locked = computed(() => !!blocked.value || saving.value || !allowed.value);
+  const headers = ref<HeaderQuery>({});
   const page = ref(1),
+    size = ref(PAGE_SIZE),
     total = ref(0),
     filters = ref({ colorName: '', sizeName: '' });
   const rows = ref<SkuOption[]>([]),
@@ -142,10 +158,10 @@
     { title: '选择', dataIndex: 'choice', width: 60, headerQuery: false },
     ...(['colorName', 'sizeName', 'brandName', 'subItemCode', 'barcode'] as const)
       .filter(access.view)
-      .map((k) => ({ title: labels[k], dataIndex: k, width: 130, headerQuery: false })),
-    { title: '原出货价（元）', dataIndex: 'outPrice', width: 140, headerQuery: false },
-    { title: '新出货价（元）', dataIndex: 'target', width: 140, headerQuery: false },
-    { title: '处理', dataIndex: 'status', width: 185, headerQuery: false },
+      .map((k) => ({ title: labels[k], dataIndex: k, width: 130, headerQuery: preview.value ? ('resize' as const) : true })),
+    { title: '原出货价（元）', dataIndex: 'outPrice', width: 140, headerQuery: tab.value === 'existing' ? true : ('resize' as const) },
+    { title: '新出货价（元）', dataIndex: 'target', width: 140, headerQuery: 'resize' as const },
+    { title: '处理', dataIndex: 'status', width: 185, headerQuery: 'resize' as const },
   ]);
   let epoch = 0,
     session = captureSession();
@@ -196,18 +212,35 @@
     if (key !== 'preview' && !access.write('outPrice', key === 'new')) return;
     ++epoch;
     tab.value = key;
+    // 候选没有旧价，核对页必须展示实际将提交的所有规格，禁止残留其他页签的筛选。
+    headers.value = {};
     confirmed.value = loading.value = false;
     if (!preview.value) void load(1);
   }
-  async function load(num: number) {
+  function reset() {
+    headers.value = {};
+    filters.value = { colorName: '', sizeName: '' };
+    void load(1);
+  }
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (PAGE_SIZE_OPTIONS.includes(String(size.value))) return;
+      size.value = PAGE_SIZE;
+      if (open.value && !preview.value) void load(1);
+    }
+  );
+  async function load(num: number, pageSize = size.value) {
     if (locked.value || !source.value || preview.value || !isCurrentSession(session)) return;
     const token = ++epoch;
-    page.value = num;
+    page.value = size.value === pageSize ? num : 1;
+    size.value = pageSize;
     rows.value = [];
     loading.value = true;
     const query = {
-      pageNum: num,
-      pageSize: PAGE_SIZE,
+      ...headers.value,
+      pageNum: page.value,
+      pageSize: size.value,
       itemId: String(source.value.styleId),
       colorName: String(source.value.color || filters.value.colorName || '') || undefined,
       sizeName: String(source.value.size || filters.value.sizeName || '') || undefined,

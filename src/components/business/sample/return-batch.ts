@@ -1,6 +1,13 @@
 import type { DocumentRow, Line } from '/@/api/business/sample/sample-api';
 import type { ReturnBatch, SamplePiece } from '/@/api/business/sample/loan-returns';
 
+/** 每次还样是独立的新行。仅带入本次显示需要的字段，保留原借出行标识用于匹配。 */
+export function returnDrafts(rows: Line[]): (Line & { lineId: string })[] {
+  return rows.flatMap(({ id, quantity, returnedQuantity, remainingQuantity, pieceCode }) =>
+    id ? [{ lineId: id, quantity, returnedQuantity, remainingQuantity, pieceCode }] : []
+  );
+}
+
 /** 后端在来源或款号范围不可见时裁去单头来源或明细颜色、尺码。 */
 export function visibleLoanLines(record?: DocumentRow): boolean {
   return !!record?.sourceId && !!record.lines?.length && record.lines.every((row) => !!row.id && !!row.color && !!row.size && !!row.quantity);

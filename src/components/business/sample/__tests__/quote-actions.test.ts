@@ -253,6 +253,45 @@ describe('报价回写规格出货价', () => {
     expect(api.getRequest).toHaveBeenCalledTimes(2);
     expect(content(root)).not.toContain('勾选本页可用规格');
   });
+  it('报价查排作用于完整候选和已定价规格，换页保留，重置及切换页签清除旧条件', async () => {
+    const { root, props } = await mount(false);
+    await click(root, '回写规格价');
+    const table = props('record-table');
+    const headerFilters = [{ field: 'sizeName', value: 'S' }];
+    const headerSort = { field: 'colorName', asc: false };
+    Object.assign(table.query, { headerFilters, headerSort });
+    await table.onQueryChange();
+    expect(api.getRequest).toHaveBeenLastCalledWith(
+      '/admin/product/price/candidates',
+      expect.objectContaining({
+        itemId: quote.styleId,
+        colorName: '蓝',
+        sizeName: 'S',
+        headerFilters,
+        headerSort,
+        pageNum: 1,
+      })
+    );
+    const pagination = props('a-pagination');
+    await pagination.onChange(2, pagination['page-size']);
+    expect(api.getRequest).toHaveBeenLastCalledWith(
+      '/admin/product/price/candidates',
+      expect.objectContaining({ headerFilters, headerSort, pageNum: 2 })
+    );
+    props('a-tabs').onChange('existing');
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price/page', expect.objectContaining({ itemId: quote.styleId, pageNum: 1 }));
+    expect(props('record-table').query).toEqual({});
+    props('record-table').query.headerSort = { field: 'outPrice', asc: true };
+    await props('record-table').onQueryChange();
+    expect(api.getRequest).toHaveBeenLastCalledWith(
+      '/admin/product/price/page',
+      expect.objectContaining({ headerSort: { field: 'outPrice', asc: true } })
+    );
+    await click(root, '重置');
+    expect(props('record-table').query).toEqual({});
+  });
+
   it('新增权限只能进入候选，保留字符串主键，提交中连点仅写一次', async () => {
     denied.add('product:price:update');
     const { root } = await mount(false);

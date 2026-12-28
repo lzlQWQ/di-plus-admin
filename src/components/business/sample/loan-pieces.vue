@@ -14,6 +14,7 @@
           @press-enter.prevent="scan"
         />
         <a-button :disabled="!code.trim() || disabled" @click="scan()">扫码选中</a-button>
+        <a-button :disabled="loading || disabled" @click="reset">重置筛选</a-button>
       </div>
       <span class="piece-note" role="status">
         <template v-if="lastScan">已选 {{ lastScan.pieceCode }} · {{ lastScan.color }} / {{ lastScan.size }}</template>
@@ -30,6 +31,8 @@
         bordered
         :loading="loading"
         :columns="columns"
+        :query="headers"
+        @query-change="changePage(1, size)"
         :data-source="rows"
         :row-selection="selection"
         :scroll="{ y: 'max(150px, calc(100dvh - 480px))' }"
@@ -49,6 +52,8 @@
           :page-size-options="PAGE_SIZE_OPTIONS"
           :disabled="loading"
           show-size-changer
+          show-quick-jumper
+          show-less-items
           @change="changePage"
         />
       </div>
@@ -66,6 +71,7 @@
 </template>
 
 <script setup lang="ts">
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { availablePieces, type SamplePiece } from '/@/api/business/sample/loan-returns';
@@ -86,14 +92,15 @@
   const selected = ref(new Map<string, SamplePiece>());
   const lastScan = computed(() => selected.value.get(lastCode.value));
   const rows = ref<SamplePiece[]>([]);
+  const headers = ref<HeaderQuery>({});
   const page = ref(1);
   const size = ref(PAGE_SIZE);
   const total = ref(0);
   const used = computed(() => new Set(props.lines.map((row) => row.pieceCode)));
   const columns = [
-    { dataIndex: 'pieceCode', title: '逐件码', width: 280, headerQuery: false },
-    { dataIndex: 'color', title: '颜色', width: 150, headerQuery: false },
-    { dataIndex: 'size', title: '尺码', width: 110, headerQuery: false },
+    { dataIndex: 'pieceCode', title: '逐件码', width: 280, headerQuery: true },
+    { dataIndex: 'color', title: '颜色', width: 150, headerQuery: true },
+    { dataIndex: 'size', title: '尺码', width: 110, headerQuery: true },
   ];
   const selection = computed(() => ({
     selectedRowKeys: [...selected.value.keys()],
@@ -117,8 +124,13 @@
     rows.value = [];
     selected.value.clear();
     pending.value.clear();
+    headers.value = {};
     lastCode.value = code.value = '';
     total.value = 0;
+  }
+  function reset() {
+    headers.value = {};
+    void changePage(1, size.value);
   }
   function open() {
     if (props.disabled || !props.sourceId) return;
@@ -134,7 +146,10 @@
     loading.value = true;
     try {
       const target = pageSize === size.value ? next : 1;
-      const { data } = await availablePieces(props.sourceId, target, pageSize);
+      // 精确扫描独立于可见列表条件，列表查询表头作用于原订单的全部实物标签。
+      rows.value = [];
+      total.value = 0;
+      const { data } = await availablePieces(props.sourceId, target, pageSize, undefined, headers.value);
       if (!active(current)) return;
       rows.value = data.list;
       total.value = data.total;

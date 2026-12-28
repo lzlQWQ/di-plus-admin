@@ -71,6 +71,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -99,7 +100,7 @@
     loading = ref(false);
   const page = ref(1),
     total = ref(0),
-    perPage = 6,
+    perPage = ref(PAGE_SIZE),
     keyword = ref('');
   const rows = ref<DocumentRow[]>([]),
     picked = ref<DocumentRow>(),
@@ -143,7 +144,7 @@
     try {
       const { data } = await sampleApi(source.value).page({
         pageNum: page.value,
-        pageSize: perPage,
+        pageSize: perPage.value,
         status: 'APPROVED',
         keyword: keyword.value,
         ...(props.quote ? { styleId: props.draft.styleId } : { employeeId: props.draft.employeeId }),
@@ -185,6 +186,15 @@
     emit('apply', patch, label.value);
     close();
   }
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (PAGE_SIZE_OPTIONS.includes(String(perPage.value))) return;
+      perPage.value = PAGE_SIZE;
+      page.value = 1;
+      if (visible.value) void load();
+    }
+  );
   watch(() => [props.draft.styleId, props.draft.employeeId, sources.value], close);
   onBeforeUnmount(close);
 </script>

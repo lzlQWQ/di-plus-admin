@@ -12,7 +12,10 @@
   >
     <div class="return-sheet">
       <div v-if="editing" class="return-tools">
-        <span>{{ pendingPieces ? '逐件借样须扫码归还。按数量借出的行可直接填写件数。' : '只填写本次归还的行，留空不处理。还清后借单自动完成。' }}</span>
+        <span>{{
+          pendingPieces ? '逐件借样须扫码归还。按数量借出的行可直接填写件数。' : '只填写本次归还的行，留空不处理。还清后借单自动完成。'
+        }}</span>
+        <RowSettings group="returns" :disabled="saving" />
         <a-button :disabled="saving" @click="clear">清空填写</a-button>
       </div>
       <span v-if="editing && !showCode">当前无逐件码查看权限。请只填按数量借出的行，逐件借出的样衣需由有权限的同事扫码归还。</span>
@@ -34,10 +37,16 @@
         </template>
         <span v-else class="error">逐件归还需扫码权限</span>
       </div>
+      <div v-if="!editing" class="return-tools">
+        <a-button :disabled="loading" @click="resetHistory">重置筛选</a-button>
+      </div>
       <RecordTable
+        :query="editing ? undefined : headers"
+        @query-change="!editing && load(1)"
         :columns="columns"
-        :data-source="editing ? rows : events"
-        row-key="id"
+        :key="editing ? 'returns' : 'history'"
+        :data-source="editing ? returnRows : events"
+        :row-key="editing ? 'lineId' : 'id'"
         :loading="loading"
         :pagination="false"
         :scroll="{ x: 'max-content', y: 'max(180px, calc(100dvh - 390px))' }"
@@ -45,33 +54,44 @@
         bordered
       >
         <template #bodyCell="{ column, record: row }">
-          <span v-if="column.dataIndex === 'date'">{{ row.returnDate?.replace('T', ' ') }}</span>
-          <span v-else-if="column.dataIndex === 'variant'">{{ variant(editing ? row.id : row.lineId) }}</span>
-          <span v-else-if="column.dataIndex === 'pieceCode'">{{ pieces.get(editing ? row.id : row.lineId) || '—' }}</span>
+          <RowCell
+            v-if="column.dynamic"
+            :rows="[row]"
+            :item="column.dynamic"
+            group="returns"
+            :editable="editing && partial && !disabled && !saving && row.remainingQuantity !== '0'"
+          />
+          <span v-else-if="column.dataIndex === 'returnDate'">{{ row.returnDate?.replace('T', ' ') }}</span>
+          <span v-else-if="column.dataIndex === 'variant'">{{ variant(row.lineId) }}</span>
+          <span v-else-if="column.dataIndex === 'pieceCode'">{{ pieces.get(row.lineId) || '—' }}</span>
           <template v-else-if="editing && column.dataIndex === 'returnQuantity'">
             <a-tag v-if="row.remainingQuantity === '0'" color="green">已还清</a-tag>
             <div v-else-if="row.pieceCode" class="return-tools">
-              <template v-if="scans.has(row.id)">
+              <template v-if="scans.has(row.lineId)">
                 <a-tag color="blue">已扫 1 件</a-tag>
-                <a-button type="link" size="small" :disabled="saving" @click="scans.delete(row.id)">撤销</a-button>
+                <a-button type="link" size="small" :disabled="saving" @click="scans.delete(row.lineId)">撤销</a-button>
               </template>
               <span v-else>等待扫码</span>
             </div>
             <div v-else class="return-tools">
               <a-input
-                v-model:value="values[row.id]"
-                :aria-label="variant(row.id) + ' 本次归还'"
+                v-model:value="values[row.lineId]"
+                :aria-label="variant(row.lineId) + ' 本次归还'"
                 :disabled="saving"
                 inputmode="numeric"
                 placeholder="件数"
               />
-              <a-button type="link" size="small" :disabled="saving" @click="values[row.id] = row.remainingQuantity">还清此行</a-button>
+              <a-button type="link" size="small" :disabled="saving" @click="values[row.lineId] = row.remainingQuantity">还清此行</a-button>
             </div>
           </template>
           <span v-else>{{ row[column.dataIndex] ?? '—' }}</span>
         </template>
         <template #emptyText>
-          <a-empty :description="!editing && record.status === 'RETURNED' ? '历史整单归还，未记录分次明细' : '暂无归还记录'" />
+          <a-empty
+            :description="
+              !editing && !headers.headerFilters?.length && record.status === 'RETURNED' ? '历史整单归还，未记录分次明细' : '暂无归还记录'
+            "
+          />
         </template>
       </RecordTable>
       <a-pagination
@@ -79,6 +99,8 @@
         :current="page"
         :page-size="pageSize"
         show-size-changer
+        show-quick-jumper
+        show-less-items
         :page-size-options="PAGE_SIZE_OPTIONS"
         :show-total="showTableTotal"
         :total="total"
@@ -107,10 +129,15 @@
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RowCell from '../design/row-cell.vue';
+  import RowSettings from '../design/row-settings.vue';
+  import { provideRowSheet, useRowColumns } from '../design/row-columns';
+  import { fieldIssue } from '../design/page-design';
   import type { DocumentRow } from '/@/api/business/sample/sample-api';
   import { recordReturn, returnHistory, type ReturnEntry } from '/@/api/business/sample/loan-returns';
-  import { hasPendingPieces, matchReturn, returnBatch } from './return-batch';
+  import { hasPendingPieces, matchReturn, returnBatch, returnDrafts } from './return-batch';
 
   const props = defineProps<{ record: DocumentRow; partial: boolean; history: boolean; disabled: boolean; showReturned: boolean }>();
   const emit = defineEmits<{ saved: [] }>();
@@ -121,6 +148,7 @@
   const values = ref<Record<string, string>>({});
   const events = ref<ReturnEntry[]>([]);
   const page = ref(1);
+  const headers = ref<HeaderQuery>({});
   const total = ref(0);
   const pageSize = ref(PAGE_SIZE);
   const user = useUserStore();
@@ -130,13 +158,20 @@
   const code = ref('');
   const scans = ref(new Map<string, string>());
   const rows = computed(() => props.record.lines ?? []);
+  // 归还事件没有旧主键，不能把原借出行的动态值、编辑权限或标识当成本次归还的值。
+  const cols = useRowColumns();
+  const returnRows = ref<ReturnType<typeof returnDrafts>>([]);
+  provideRowSheet(
+    () => ({ returns: returnRows.value }),
+    () => editing.value && props.partial && !props.disabled
+  );
   const pieces = computed(() => new Map(rows.value.map((row) => [row.id, row.pieceCode])));
   const pendingPieces = computed(() => hasPendingPieces(rows.value));
   const variants = computed(() => new Map(rows.value.map((row, i) => [row.id, `${i + 1} · ${row.color} / ${row.size}`])));
   const variant = (id: string) => variants.value.get(id) ?? '—';
   const batch = computed(() => returnBatch(rows.value, values.value, scans.value));
-  const columns = computed(() =>
-    [
+  const columns = computed(() => [
+    ...[
       { dataIndex: 'variant', title: '原行 · 颜色 / 尺码', width: 178 },
       ...(showCode.value && rows.value.some((row) => !!row.pieceCode) ? [{ dataIndex: 'pieceCode', title: '逐件码', width: 240 }] : []),
       ...(editing.value
@@ -145,14 +180,21 @@
             ...(props.showReturned ? [{ dataIndex: 'returnedQuantity', title: '已还', width: 90 }] : []),
             { dataIndex: 'remainingQuantity', title: '待还', width: 102 },
           ]
-        : [{ dataIndex: 'date', title: '归还时间', width: 192 }]),
+        : [{ dataIndex: 'returnDate', title: '归还时间', width: 192 }]),
       { dataIndex: 'returnQuantity', title: '本次归还', width: editing.value ? 215 : 112 },
-    ].map((column) => ({ ...column, headerQuery: false }))
-  );
+    ].map((column) => ({
+      ...column,
+      headerQuery: editing.value && column.dataIndex === 'returnQuantity' ? ('resize' as const) : true,
+      headerValue: editing.value && column.dataIndex === 'variant' ? (row: { lineId: string }) => variant(row.lineId) : undefined,
+    })),
+    ...cols.columns('returns').map((column) => (editing.value ? column : { ...column, headerQuery: 'resize' as const, headerValue: undefined })),
+  ]);
   let epoch = 0;
   let session = captureSession();
 
   function clear() {
+    returnRows.value = [];
+    if (editing.value && visible.value) initReturnRows();
     scans.value.clear();
     values.value = {};
     code.value = '';
@@ -160,24 +202,34 @@
   function close() {
     ++epoch;
     visible.value = loading.value = saving.value = false;
+    headers.value = {};
     events.value = [];
     total.value = 0;
     clear();
+  }
+  function initReturnRows() {
+    returnRows.value = returnDrafts(rows.value);
   }
   function begin() {
     if (props.disabled || !props.partial) return;
     close();
     session = captureSession();
     editing.value = visible.value = true;
+    initReturnRows();
     void nextTick(() => reader.value?.focus());
   }
   function scan(event?: KeyboardEvent) {
-    if (event?.isComposing || !editing.value || !canScan.value || !props.partial || saving.value || props.disabled || !isCurrentSession(session)) return;
+    if (event?.isComposing || !editing.value || !canScan.value || !props.partial || saving.value || props.disabled || !isCurrentSession(session))
+      return;
     const result = matchReturn(rows.value, scans.value, code.value);
     code.value = '';
     reader.value?.focus();
     if (!result.lineId) return message.warning(result.error);
     scans.value.set(result.lineId, result.code);
+  }
+  function resetHistory() {
+    headers.value = {};
+    void load(1);
   }
   async function load(next: number, size = pageSize.value) {
     if (props.disabled || !props.history || !props.record.id || saving.value) return;
@@ -187,7 +239,9 @@
     loading.value = true;
     try {
       const target = pageSize.value === size ? next : 1;
-      const { data } = await returnHistory(props.record.id, target, size);
+      events.value = [];
+      total.value = 0;
+      const { data } = await returnHistory(props.record.id, target, size, headers.value);
       if (token !== epoch || !isCurrentSession(session)) return;
       events.value = data.list;
       total.value = data.total;
@@ -201,9 +255,18 @@
   async function submit() {
     const { id, version } = props.record;
     if (code.value.trim() || (scans.value.size && !canScan.value)) return;
-    const lines = batch.value.lines;
+    const lines = batch.value.lines?.map((line) => ({ ...line }));
     if (!id || version == null || !lines?.length || !props.partial || !editing.value || props.disabled || saving.value || !isCurrentSession(session))
       return;
+    // 仅验证实际还样的行，扫码和手工填写都按原借单行主键匹配。
+    const drafts = new Map(returnRows.value.map((row) => [row.lineId, row]));
+    for (const line of lines) {
+      const draft = drafts.get(line.lineId);
+      if (!draft) return message.warning('借用明细已变化，请重新打开');
+      const issue = fieldIssue(cols.fields('returns'), draft.rowExtensions ?? {}, {}, true);
+      if (issue) return message.warning(variant(line.lineId) + ' ' + issue.message);
+      cols.patch('returns', draft, undefined, line);
+    }
     const token = ++epoch;
     saving.value = true;
     try {

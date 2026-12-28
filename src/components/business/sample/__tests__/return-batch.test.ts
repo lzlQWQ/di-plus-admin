@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { addPieces, hasPendingPieces, matchReturn, returnBatch, visibleLoanLines } from '../return-batch';
+import { addPieces, hasPendingPieces, matchReturn, returnBatch, returnDrafts, visibleLoanLines } from '../return-batch';
 
 describe('归还来源复核', () => {
   const line = { id: '1', color: '蓝', size: 'S', quantity: '2' };
+
+  it('只保留有效原行身份，归还动态列不复用借出值或上一次登记', () => {
+    const source = { ...line, id: '9223372036854775800', rowExtensions: { ext_12: ['借出'] } };
+    const [first] = returnDrafts([source, { quantity: '0' }]);
+    expect(first.lineId).toEqual(source.id);
+    expect(first.id).toBeUndefined();
+    expect(first.rowExtensions).toBeUndefined();
+    first.rowExtensions = { ext_13: ['完好'] };
+    expect(source.rowExtensions).toEqual({ ext_12: ['借出'] });
+    expect(returnDrafts([source])[0].rowExtensions).toBeUndefined();
+    expect(returnDrafts([{ quantity: '2' }])).toHaveLength(0);
+  });
 
   it('整单归还和分次归还共用已授权的借单详情', () => {
     expect(visibleLoanLines({ sourceId: '9', lines: [line] })).toBe(true);
