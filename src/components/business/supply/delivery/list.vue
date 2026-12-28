@@ -55,7 +55,7 @@
         v-else
         v-bind="list.table"
         :columns="company?.arranged ?? columns"
-        :query="query"
+        :query="query" @query-change="search"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -133,6 +133,8 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -223,9 +225,11 @@
   const signature = computed(() => meta.read.filter(view).join(','));
   const columns = ref<TableColumn[]>([]);
   function changeColumns(next: TableColumn[]) {
-    columns.value = next.filter((item) => view(item.dataIndex));
+    columns.value = permittedColumns(next, (item) => view(item.dataIndex));
   }
   const query = reactive({
+    headerFilters: undefined as HeaderQuery['headerFilters'],
+    headerSort: undefined as HeaderQuery['headerSort'],
     pageNum: 1,
     pageSize: PAGE_SIZE,
     keyword: '',
@@ -240,6 +244,7 @@
   });
   const applied = shallowRef<object>();
   function defaults(base: Record<string, string>, extensionFilter?: string) {
+    Object.assign(query, { headerFilters: undefined, headerSort: undefined });
     query.keyword = view('number') ? base.keyword?.slice(0, 100) || '' : '';
     query.status = view('status') && statuses.some((entry) => entry.value === base.status) ? base.status : undefined;
     filter(extensionFilter);
@@ -249,7 +254,14 @@
     if (!can('query') || form.value?.busy) return;
     const session = captureSession();
     const ticket = ++request;
-    const params = { pageNum: query.pageNum, pageSize: query.pageSize, extensionFilter: query.extensionFilter, ...base.value };
+    const params = {
+      pageNum: query.pageNum,
+      pageSize: query.pageSize,
+      extensionFilter: query.extensionFilter,
+      headerFilters: query.headerFilters,
+      headerSort: query.headerSort,
+      ...base.value,
+    };
     loading.value = true;
     failed.value = false;
     applied.value = undefined;
@@ -290,6 +302,7 @@
     search();
   }
   function reset() {
+    Object.assign(query, { headerFilters: undefined, headerSort: undefined });
     query.keyword = '';
     query.status = undefined;
     filter();
@@ -337,7 +350,7 @@
         title: deliveryLabels[dataIndex],
         dataIndex,
         key: dataIndex,
-        headerQuery: 'resize',
+        headerQuery: true,
         ellipsis: true,
         width: dataIndex.endsWith('Time')
           ? 186

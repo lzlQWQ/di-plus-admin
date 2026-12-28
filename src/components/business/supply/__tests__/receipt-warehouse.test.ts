@@ -25,8 +25,8 @@ vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ reco
 vi.mock('/@/api/business/workday/workday-api', () => ({ workdayApi: { estimate: vi.fn() } }));
 vi.mock('/@/components/business/workday/suggestion.vue', () => ({ default: () => null }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, info: api.info }, Modal: { confirm: vi.fn() } }));
-vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, ReloadOutlined: () => null }));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: VueRuntime.ref({}) }) }, message: { warning: api.warning, info: api.info }, Modal: { confirm: vi.fn() } }));
+vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -44,6 +44,7 @@ vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: defineCo
   setup: (_, {attrs}) => () => h('decimal-number', attrs),
 }) }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('preferences') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup:

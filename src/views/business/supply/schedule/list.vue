@@ -133,6 +133,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -223,7 +224,7 @@
     search();
   }
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => keys.value.includes(c.dataIndex));
+    columns.value = permittedColumns(next, (c) => keys.value.includes(c.dataIndex));
   }
   function allowed(op: LockAction) {
     return !blocked.value && list.targets.length > 0 && list.targets.every((row) => lock(op, row) && eligible(row, op));
@@ -373,7 +374,7 @@
         dataIndex,
         width: dataIndex === 'productionId' ? 318 : dataIndex.endsWith('Id') || dataIndex === 'number' ? 212 : dataIndex.endsWith('Time') ? 184 : 132,
         ellipsis: true,
-        headerQuery: dataIndex.endsWith('Id') ? 'resize' : true,
+        headerQuery: true,
       }));
       query.keyword = query.status = query.extensionFilter = undefined;
       dates.value = null;

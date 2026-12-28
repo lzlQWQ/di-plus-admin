@@ -1,9 +1,27 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 export type SupplyOption = { value: string; label: string; batch?: string; remaining?: string };
 export type InspectionSource = SupplyOption & { remaining?: string; exempt?: boolean; rollNumber?: string };
 export type AqlRule = { aqlSample: number; aqlAc: number; aqlRe: number };
+export interface InspectionFilters extends Pick<HeaderQuery, 'headerFilters'> {
+  keyword?: string;
+  sourceType?: string;
+  inspectionType?: string;
+  extensionFilter?: string;
+  startDate?: string;
+  endDate?: string;
+}
+export interface InspectionStatistics {
+  bizDate: string;
+  batches: number;
+  failedBatches: number;
+  exemptBatches: number;
+  dyeLots?: number;
+  testedItems?: number;
+  failedItems?: number;
+}
 export type InspectionLink = {
   kind: string;
   id: Id;
@@ -45,7 +63,9 @@ export function supplyApi(kind: string) {
     detail: (id: string) => response<SupplyRow>(getRequest(`/admin/supply/${kind}/${id}`)),
     inspectionSources: (params: { sourceType: string; keyword?: string; sourceId?: Id; materialId?: Id; purchaseId?: Id }) =>
       response<InspectionSource[]>(getRequest(`/admin/supply/${kind}/inspection-sources`, params)),
-    aql: (params: { quantity: string; samplingLevel: string; qualityLevel: string }) =>
+    statistics: (params: InspectionFilters) =>
+      response<InspectionStatistics[]>(getRequest(`/admin/supply/${kind}/statistics`, params)),
+    aql: (params: { quantity: string; samplingLevel: string; qualityLevel: string; bizDate: string }) =>
       response<AqlRule>(getRequest(`/admin/supply/${kind}/aql`, params)),
     deliveries: (rows: Command[], config?: Parameters<typeof postRequest>[2]) =>
       response<Id[]>(postRequest(`/admin/supply/${kind}/deliveries`, { rows }, config)),

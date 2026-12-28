@@ -21,12 +21,13 @@ function inspection(title: string, fabric: boolean): Definition {
   const details = fabric ? ['rolls', 'flaws'] : ['samplingLevel', 'qualityLevel', 'flaws'];
   return {
     title,
-    write: ['sourceType', 'sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', ...details, 'inspectionItems', 'defect', 'defectImages', 'remark'],
+    write: ['sourceType', 'sourceId', 'bizDate', 'inspectorId', 'qualityCustomerId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', ...details, 'tests', 'inspectionItems', 'defect', 'defectImages', 'remark'],
     required: ['sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'rejected'],
     read: [
-      'number', 'status', 'bizDate', 'sourceType', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
+      'number', 'status', 'submitted', 'bizDate', 'sourceType', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
       'quantity', 'sampleQuantity', 'rejected', 'accepted', 'result', 'inspectionItems', 'defect', 'defectImages', 'warehouseId', 'purchaseId',
-      ...details, ...(fabric ? [] : ['aqlSample', 'aqlAc', 'aqlRe', 'aqlResult']), 'party', 'remark', 'createTime', 'updateTime',
+      ...details, 'tests', 'qualityCustomerId', 'qualityPlanId', 'qualityPlanName', 'qualityDate', 'qualityRequirement', 'qualityTolerance',
+      ...(fabric ? ['scoreResult'] : ['aqlSample', 'aqlAc', 'aqlRe', 'aqlResult']), 'party', 'remark', 'createTime', 'updateTime',
     ],
     sources: ['receipt'],
     archive: false,
@@ -487,6 +488,13 @@ export const labels: Record<string, string> = {
   inspectionType: '检验方式',
   inspectionItems: '检验项目',
   rolls: '逐卷检验',
+  tests: '理化检验',
+  qualityCustomerId: '检验客户',
+  qualityPlanId: '方案版本',
+  qualityPlanName: '方案名称',
+  qualityDate: '方案生效日',
+  qualityRequirement: '检验要求',
+  qualityTolerance: '色差容限',
   flaws: '疵点明细',
   samplingLevel: '检验水平',
   qualityLevel: '接收质量限 AQL',
@@ -494,6 +502,8 @@ export const labels: Record<string, string> = {
   aqlAc: '接收数 Ac',
   aqlRe: '拒收数 Re',
   aqlResult: 'AQL 判定',
+  scoreResult: '扣分判定',
+  submitted: '提交状态',
   sampleQuantity: '抽检数量',
   accepted: '合格数',
   result: '检验结果',
@@ -561,7 +571,9 @@ export const states: Record<string, string> = {
   REVERSED: '已冲销',
   DISABLED: '已停用',
 };
-export const actions: Record<string, string> = { approve: '审核', post: '过账', void: '作废', disable: '停用', enable: '启用', reverse: '冲销' };
+export const actions: Record<string, string> = {
+  submit: '提交', unsubmit: '撤回', approve: '审核', post: '过账', void: '作废', disable: '停用', enable: '启用', reverse: '冲销',
+};
 export const nextActions = (meta: Definition, status: string) => {
   if (status === 'DRAFT') return ['approve', 'void'];
   if (meta.archive) return status === 'APPROVED' ? ['disable'] : status === 'DISABLED' ? ['enable'] : [];

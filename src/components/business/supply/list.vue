@@ -1,73 +1,103 @@
 <template>
   <section :class="{ 'supply-page': !embedded }">
-    <header v-if="!embedded" class="filters">
-      <a-input
-        v-model:value="keyword"
-        allow-clear
-        :placeholder="stock ? '物料编码 / 名称 / 批次' : meta.write.includes('name') ? '编号 / 名称' : '搜索编号'"
-        @press-enter="search"
-      />
-      <a-select v-if="!stock && view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
-      <QuickFilter :key="stock?1:0" :module="stock?'supplyInventory':resource as Module" :value="extensionFilter" @apply="extensionFilter = $event; search()" />
-      <a-button type="primary" :loading="loading" @click="search">查询</a-button>
-      <a-button @click="reset">重置</a-button>
-    </header>
-    <main v-if="!embedded">
-      <div class="tools">
-        <a-button v-if="!stock && can('add') && transferable && canAssignDemand" type="primary" @click="start()"
-          ><template #icon><PlusOutlined /></template>新建</a-button
+    <template v-if="!embedded && canQuery">
+      <a-form class="query-form" :model="query" :disabled="blocked" @finish="search">
+        <a-row class="query-form-row">
+          <a-form-item v-if="keywords" class="query-form-item" label="关键字">
+            <a-input v-model:value.trim="query.keyword" allow-clear :placeholder="keywords" :style="{ width: 'min(320px, 100%)' }" :maxlength="100" />
+          </a-form-item>
+          <a-form-item v-if="!stock && view('status')" class="query-form-item" label="状态">
+            <EnumSelect v-model:value="query.status" :options="statuses" width="132px" placeholder="全部状态" @change="search" />
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-space wrap>
+              <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
+              <a-button @click="reset"><ReloadOutlined />重置</a-button>
+              <QuickFilter :key="moduleKey" :module="moduleKey" :value="query.extensionFilter" :base="base" @apply="filter" @apply-defaults="defaults" />
+            </a-space>
+          </a-form-item>
+        </a-row>
+      </a-form>
+      <a-card size="small" :bordered="false">
+        <div class="table-btn-block">
+          <div class="table-operate-block">
+            <a-button v-if="!stock && can('add') && transferable && canAssignDemand" type="primary" :disabled="blocked" @click="start()">
+              <PlusOutlined />新建
+            </a-button>
+            <a-button :disabled="busy || loading || !list.single" @click="list.open(list.single)">详情</a-button>
+            <a-button
+              v-for="op in available"
+              :key="op"
+              :disabled="blocked || !operations(list.single).includes(op)"
+              :danger="danger(op)"
+              @click="list.single && transition(list.single, op)"
+            >{{ actions[op] }}</a-button>
+            <a-button v-if="kind === 'Inbound' && !inventory && can('inventory')" :disabled="blocked" @click="stock = !stock">
+              {{ stock ? '返回入库单' : '库存台账' }}
+            </a-button>
+            <span v-if="stock" class="stock-caption">按入库批次查看，点击物料查看流水</span>
+            <CompanyTools
+              ref="companyTools"
+              :key="moduleKey"
+              :module="moduleKey"
+              :targets="list.targets"
+              :unsaved="open && dirty"
+              :columns="columns"
+              :rows="rows"
+              @changed="load"
+            />
+          </div>
+          <div class="table-setting-block">
+            <TableOperator :key="signature" :model-value="columns" :table-id="tableId" :refresh="load" @update:model-value="changeColumns" />
+          </div>
+        </div>
+        <a-alert v-if="failed" type="error" show-icon message="列表加载失败，请刷新重试" />
+        <RecordTable
+          v-else
+          :key="moduleKey"
+          v-bind="list.table"
+          row-key="id"
+          :columns="visibleColumns"
+          :query="query"
+          :data-source="rows"
+          :loading="loading"
+          :pagination="false"
+          size="small"
+          bordered
+          :scroll="{ x: 'max-content' }"
+          @query-change="search"
         >
-        <a-button :disabled="!selected" @click="companyTools ? companyTools.detail(selected?.id, () => start(selected)) : start(selected)">详情</a-button>
-        <a-button v-for="op in operations(selected)" :key="op" :disabled="busy" :danger="danger(op)" @click="transition(selected!, op)">{{
-          actions[op]
-        }}</a-button>
-        <span v-if="stock" class="stock-caption">按入库批次查看，点击物料查看流水</span>
-        <CompanyTools :targets="checked.length ? checked : selected ? [selected] : []" ref="companyTools" :key="stock?'stock':resource" :module="stock?'supplyInventory':resource as Module"  :columns="columns" :rows="rows" />
-        <div class="grow" />
-        <a-button
-          v-if="kind === 'Inbound' && !inventory && can('inventory')"
-          :type="stock ? 'primary' : 'default'"
-          @click="
-            stock = !stock;
-            extensionFilter = undefined;
-            reset();
-          "
-          >{{ stock ? '返回入库单' : '库存台账' }}</a-button
-        >
-        <a-button title="刷新" @click="load"><ReloadOutlined /></a-button>
-      </div>
-      <RecordTable
-        row-key="id"
-        :columns="companyTools?.arranged ?? columns"
-        :data-source="rows"
-        :loading="loading"
-        :pagination="false"
-        size="small"
-        :scroll="{ x: 'max-content', y: 'max(230px, calc(100dvh - 350px))' }"
-        :custom-row="rowEvents"
-        :row-selection="{ type: stock ? 'radio' : 'checkbox', selectedRowKeys: checkedIds, onChange: select }"
-      >
-        <template #bodyCell="{ column, record }">
-          <a-button v-if="column.key === columns[0]?.key" type="link" class="open" @click="start(record)">{{ display(record, column.key) }}</a-button>
-          <a-tag v-else-if="column.key === 'status'" :color="tint(record.status)">{{ display(record, column.key) }}</a-tag>
-          <template v-else>{{ display(record, column.key) }}</template>
-        </template>
-      </RecordTable>
-      <a-pagination
-        v-model:current="page"
-        v-model:page-size="size"
-        :total="total"
-        show-size-changer
-        :show-total="showTableTotal"
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        @change="load"
-      />
-    </main>
+          <template #bodyCell="{ column, record }">
+            <a v-if="column.dataIndex === (stock ? 'materialId' : 'number')" @click.stop="list.open(record)" @dblclick.stop>
+              {{ display(record, column.dataIndex) }}
+            </a>
+            <a-tag v-else-if="column.dataIndex === 'status'" :color="tint(record.status)">{{ display(record, column.dataIndex) }}</a-tag>
+            <template v-else>{{ display(record, column.dataIndex) }}</template>
+          </template>
+        </RecordTable>
+        <div v-if="!failed" class="query-table-page">
+          <span class="record-count">已选 {{ list.selected.length }} 条</span>
+          <a-pagination
+            :current="query.pageNum"
+            :page-size="query.pageSize"
+            :total="total"
+            :disabled="blocked"
+            :show-total="showTableTotal"
+            :page-size-options="PAGE_SIZE_OPTIONS"
+            show-size-changer
+            show-quick-jumper
+            show-less-items
+            @change="page"
+          />
+        </div>
+      </a-card>
+    </template>
+    <a-result v-else-if="!embedded && user.permissionsReady" status="403" :title="'请检查' + (stock ? '库存台账' : meta.title) + '查询权限'" />
     <RecordPanel
       ref="panel"
       :open="open"
       :initial-dock-width="920"
-      :navigation="current ? navigation : undefined"
+      :navigation="current ? (embedded ? navigation : list.navigation) : undefined"
       :title="stock ? '库存台账 · ' + (current?.materialIdLabel || '批次') : meta.title + ' · ' + (current?.number || (current ? '详情' : '新建'))"
       :draft="draft" :dirty="dirty"
       :change-labels="names"
@@ -85,7 +115,7 @@
         </div>
         <a-form layout="vertical" class="fields">
           <a-form-item
-            v-for="key in (stock ? stockKeys : meta.write).filter(shown)"
+            v-for="key in (stock ? keys : meta.write).filter(shown)"
             :key="key"
             :label="names[key]"
             :required="required(key)"
@@ -153,6 +183,7 @@
               :pagination="false"
               :scroll="{ x: 'max-content' }"
               size="small"
+              bordered
               row-key="_key"
             />
           </a-tab-pane>
@@ -181,9 +212,13 @@
 </template>
 <script setup lang="ts">
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
-  import {ref as filterRef} from 'vue';
-  const extensionFilter = filterRef<string>();
-  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { supplyListKeys, supplyTableIds } from '/@/components/business/supply/list-columns';
+  import { errorReporter } from '/@/lib/error-reporter';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import SourceFields from '/@/components/business/design/source-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -194,7 +229,7 @@
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { computed, ref, watch, reactive, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
-  import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue';
+  import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -213,7 +248,7 @@
   import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
   import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
   import { configs, states, actions, labels, nextActions, materialOrderParams } from '/@/api/business/supply/supply-meta';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { deliveryAccess, deliveryKinds, deliveryLabels, deliveryIssue, deliverySourceKeys, isDelivery } from '/@/api/business/supply/delivery-model';
   const props = defineProps<{ kind: string; inventory?: boolean; embedded?: boolean; navigation?: RecordNavigation }>();
@@ -229,6 +264,7 @@
   const schedule = kind === 'Schedule' ? scheduleAccess(user) : undefined;
   const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
   const eventLabels: Record<string, string> = {
+    deliveryAutoAdd: '送货流程自动生成',
     ...actions,
     add: '新建',
     update: '修改',
@@ -299,16 +335,21 @@
   const transferable = computed(() => !(delivery || meta.sources.length || ['Receipt', 'Transit', 'Schedule'].includes(kind)) || can('transfer'));
   const canAssignDemand = computed(() => !meta.write.includes('demand') ||
     (user.hasPermission('order:materialplan:query') && user.hasPermission('order:materialplan:transfer')));
-  const page = ref(1),
-    size = ref<number>(PAGE_SIZE),
-    total = ref(0),
+  const query = reactive({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    keyword: '',
+    status: undefined as string | undefined,
+    extensionFilter: undefined as string | undefined,
+    headerFilters: undefined as HeaderQuery['headerFilters'],
+    headerSort: undefined as HeaderQuery['headerSort'],
+  });
+  const total = ref(0),
     loading = ref(false),
     busy = ref(false),
-    keyword = ref(''),
-    status = ref<string>(),
+    failed = ref(false),
     stock = ref(!!props.inventory);
-  const selected = ref<SupplyRow>(),
-    current = ref<SupplyRow>(),
+  const current = ref<SupplyRow>(),
     rows = ref<SupplyRow[]>([]),
     open = ref(false),
     tab = ref(''),
@@ -322,7 +363,8 @@
   import { useUsageLink } from '/@/components/business/product/usage-link';
   if (!props.inventory && ['Bom', 'Issue', 'Extra', 'Refund', 'Progress', 'Accept', 'Receipt', 'Quality', 'Inbound', 'Reject', 'Return', 'Transit'].includes(kind)) useUsageLink(resource, () => loading.value, async (id) => {
     if (busy.value || open.value || stock.value || !can('query')) return false;
-    select(undefined, rows.value.filter(row => row.id === id));
+    list.clear();
+    list.locate(id);
     await start({ id });
   });
   const linkRevision = ref(0);
@@ -353,7 +395,7 @@
   const statusKeys = meta.archive
     ? ['DRAFT', 'APPROVED', 'DISABLED', 'VOID']
     : Object.keys(states).filter((k) => k !== 'DISABLED' && (k !== 'POSTED' || meta.posting));
-  const statuses = computed(() => (stock.value ? ['POSTED'] : statusKeys).map((value) => ({ value, label: states[value] })));
+  const statuses = computed(() => (stock.value ? ['POSTED'] : statusKeys).map((value) => ({ value, desc: states[value] })));
   const numeric = (k: string) => ['quantity', 'grossWeight', 'netWeight', 'price', 'capacity', 'amount', 'rejected', 'available', 'balance', 'delta', 'lossRate'].includes(k);
   const refKey = (k: string) => k.endsWith('Id') || k === 'demand';
   const wide = (k: string) => ['purchaseId', 'productionId', 'mpsLineId', 'remark', 'demand', 'defect', 'reason', 'sourceId'].includes(k);
@@ -371,22 +413,39 @@
   const summary = computed(() =>
     meta.read.filter((k) => current.value?.[k] != null && shown(k) && !meta.write.includes(k) && !['number', 'status', 'scheduleLocked', 'revision'].includes(k))
   );
-  const stockKeys = ['materialId', 'balance', 'available', 'unit', 'warehouseId', 'binId', 'batch', 'spec', 'color'];
-  const columns = computed(() =>
-    (stock.value
-      ? stockKeys
-      : [...new Set(['number', 'name', 'status', ...['quantity', 'amount', 'balance', 'available', 'batch'], ...meta.write, ...meta.read])]
-    )
-      .filter((k) => meta.read.includes(k) && view(k) && k !== 'revision')
-      .map((k) => ({
-        title: names[k],
-        key: k,
-        dataIndex: k,
-        width: refKey(k) || k === 'number' ? 218 : k.endsWith('Time') ? 187 : numeric(k) ? 124 : 135,
-        ellipsis: true,
-        headerQuery: false,
-      }))
-  );
+  const canQuery = computed(() => user.permissionsReady && can(stock.value ? 'inventory' : 'query'));
+  const blocked = computed(() => busy.value || loading.value || open.value);
+  const moduleKey = computed(() => (stock.value ? 'supplyInventory' : resource) as Module);
+  const tableId = computed(() => supplyTableIds[stock.value ? 'Inventory' : kind]);
+  const keys = computed(() => supplyListKeys(meta, stock.value, view));
+  const signature = computed(() => [moduleKey.value, user.permissionVersion, ...keys.value].join(','));
+  const columns = ref<TableColumn[]>([]);
+  const visibleColumns = computed(() => companyTools.value?.arranged ?? columns.value);
+  function changeColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (item) => keys.value.includes(item.dataIndex));
+  }
+  watch(visibleColumns, (next) => {
+    // 公司表头和个人列偏好都可能隐藏已应用的条件。动态条件由 QuickFilter 自行管理。
+    const visible = new Set(next.map((column: { dataIndex?: string }) => column.dataIndex));
+    const filters = query.headerFilters?.filter(({ field }) => visible.has(field));
+    const dropSort = query.headerSort && !visible.has(query.headerSort.field);
+    if (filters?.length === query.headerFilters?.length && !dropSort) return;
+    query.headerFilters = filters;
+    if (dropSort) query.headerSort = undefined;
+    search();
+  });
+  const available = computed(() => !stock.value && view('status') ? [...new Set(statusKeys.flatMap((state) => nextActions(meta, state)))].filter(can) : []);
+  const keywords = computed(() => {
+    if (stock.value) return [view('materialId') && '物料编码 / 名称', view('batch') && '批次'].filter(Boolean).join(' / ');
+    if (!view('number')) return '';
+    return meta.read.includes('name') && view('name') ? '编号 / 名称' : '编号';
+  });
+  const base = computed(() => {
+    const fields: Record<string, string> = {};
+    if (keywords.value && query.keyword) fields.keyword = query.keyword.trim();
+    if (!stock.value && view('status') && query.status) fields.status = query.status;
+    return fields;
+  });
   const tabs = computed(() => {
     const r = current.value;
     if (!r) return [];
@@ -542,54 +601,67 @@
       if (t === ticket[k]) pending[k] = false;
     }
   }
-  const checked = ref<SupplyRow[]>([]);
-  const checkedIds = computed(() => checked.value.map(row => row.id));
-  function select(_: unknown, records: SupplyRow[]) {
-    checked.value = records;
-    selected.value = records.length === 1 ? records[0] : undefined;
-  }
-  const rowEvents = (r: SupplyRow) => ({
-    onClick: (event: MouseEvent) => {
-      if (!(event.target as Element).closest('.ant-table-selection-column,button')) select(undefined, [r]);
-    },
-    onDblclick: (event: MouseEvent) => {
-      if (!(event.target as Element).closest('.ant-table-selection-column,button')) void start(r);
+  const list = useRecordList<SupplyRow>(() => rows.value, {
+    disabled: () => loading.value || busy.value,
+    isOpen: () => open.value,
+    beforeLeave: () => panel.value?.requestClose() ?? !open.value,
+    open: (row) => {
+      const show = () => start(row);
+      return companyTools.value ? companyTools.value.detail(row.id, show) : show();
     },
   });
+  function defaults(values: Record<string, string>, extensionFilter?: string) {
+    query.keyword = keywords.value ? values.keyword?.slice(0, 100) || '' : '';
+    query.status = !stock.value && view('status') && statuses.value.some((item) => item.value === values.status) ? values.status : undefined;
+    Object.assign(query, { headerFilters: undefined, headerSort: undefined });
+    filter(extensionFilter);
+  }
   function reset() {
-    extensionFilter.value = undefined;
-    status.value = stock.value ? 'POSTED' : undefined;
-    keyword.value = '';
+    defaults({});
+  }
+  function filter(value?: string) {
+    query.extensionFilter = value;
     search();
   }
   function search() {
-    page.value = 1;
-    load();
+    page(1, query.pageSize);
+  }
+  function page(pageNum: number, pageSize: number) {
+    Object.assign(query, { pageNum, pageSize });
+    void load();
   }
   async function load() {
     if (props.embedded) return;
     const session = captureSession(),
       id = ++reading;
-    selected.value = undefined;
-    checked.value = [];
-    if (!can(stock.value ? 'inventory' : 'query') || !user.permissionsReady) {
+    list.clear();
+    list.locate(undefined);
+    failed.value = false;
+    if (!canQuery.value) {
       rows.value = [];
       total.value = 0;
+      loading.value = false;
       return;
     }
     loading.value = true;
     try {
       const { data } = await (stock.value ? api.inventory : api.page)({
-        pageNum: page.value,
-        pageSize: size.value,
-        keyword: keyword.value.trim() || undefined,
-        ...dynamicParams(),
-        status: stock.value ? 'POSTED' : status.value,
+        pageNum: query.pageNum,
+        pageSize: query.pageSize,
+        headerFilters: query.headerFilters,
+        headerSort: query.headerSort,
+        extensionFilter: query.extensionFilter,
+        ...base.value,
       });
-      if (id === reading && isCurrentSession(session)) {
-        rows.value = data.list;
-        total.value = Number(data.total);
-      }
+      if (id !== reading || !isCurrentSession(session)) return;
+      rows.value = data.list;
+      total.value = Number(data.total);
+    } catch (error) {
+      if (id !== reading || !isCurrentSession(session)) return;
+      rows.value = [];
+      total.value = 0;
+      failed.value = true;
+      errorReporter.captureError(error);
     } finally {
       if (id === reading) loading.value = false;
     }
@@ -620,7 +692,7 @@
       }
       const r = row
         ? stock.value
-          ? (await api.inventory({ id: row.id, pageNum: 1, pageSize: size.value })).data.list[0]
+          ? (await api.inventory({ id: row.id, pageNum: 1, pageSize: query.pageSize })).data.list[0]
           : (await api.detail(row.id)).data
         : undefined;
       if (row && !r) {
@@ -781,15 +853,32 @@
       },
     });
   }
-  watch(PAGE_SIZE_OPTIONS, () => {
-    size.value = PAGE_SIZE;
-    search();
-  });
   watch(
-    () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('inventory'), can('query'), ...meta.read.map(view)],
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (!PAGE_SIZE_OPTIONS.includes(String(query.pageSize))) page(1, PAGE_SIZE);
+    }
+  );
+  watch(
+    () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('inventory'), can('query'), signature.value],
     () => {
       close();
-      load();
+      if (props.embedded) return;
+      if (stock.value && !props.inventory && !can('inventory')) {
+        stock.value = false;
+        return;
+      }
+      rows.value = [];
+      total.value = 0;
+      columns.value = keys.value.map((dataIndex) => ({
+        title: names[dataIndex],
+        key: dataIndex,
+        dataIndex,
+        width: refKey(dataIndex) || dataIndex === 'number' ? 218 : dataIndex.endsWith('Time') ? 187 : numeric(dataIndex) ? 124 : 135,
+        ellipsis: true,
+        headerQuery: true,
+      }));
+      reset();
     },
     { immediate: true }
   );
@@ -801,14 +890,9 @@
 </script>
 <style scoped lang="less">
   .supply-page {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
     min-width: 0;
-    height: 100%;
-    overflow: auto;
+    container-type: inline-size;
   }
-  .filters,
   .tools,
   .heading {
     display: flex;
@@ -816,43 +900,9 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-  .filters,
-  main {
-    background: var(--di-surface);
-    padding: 12px;
-  }
-  .filters .ant-input-affix-wrapper {
-    width: min(260px, 100%);
-  }
-  .filters .ant-select {
-    width: 140px;
-  }
-  main {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    flex: 1;
-    min-width: 0;
-  }
   .stock-caption {
     color: var(--di-secondary);
     font-size: 13px;
-  }
-  .grow {
-    flex: 1;
-  }
-  .open {
-    padding: 0;
-    height: auto;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .ant-pagination {
-    align-self: flex-end;
-    display: flex;
-    flex-wrap: wrap;
-    row-gap: 8px;
   }
   .sheet {
     container-type: inline-size;

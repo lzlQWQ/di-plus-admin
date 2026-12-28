@@ -12,7 +12,7 @@
     @close="close"
   >
     <div v-if="open" class="delivery-batch">
-      <RecordSection title="共同信息" hint="每行生成一张草稿，共同信息和扩展字段会应用到所有行。">
+      <RecordSection title="共同信息" hint="每行生成一张草稿。动态字段默认沿用共同值，可逐行修改或清空。">
         <a-form layout="vertical" :model="common" :disabled="busy" class="common">
           <a-form-item v-for="field in header.filter(shown)" :key="field" :label="names[field]" :required="required(field)">
             <a-date-picker v-if="field.endsWith('Date')" v-model:value="common[field]" value-format="YYYY-MM-DD" />
@@ -21,24 +21,45 @@
         </a-form>
         <InlineFields :unsaved="dirty" :disabled="busy" />
       </RecordSection>
-      <RecordSection title="送货明细" hint="同一采购行可分多批登记，卷号不能重复。复制时保留采购明细及批次，清空卷号、数量和重量。">
+      <RecordSection title="送货明细" hint="同一采购行可分多批登记，卷号不能重复。复制保留采购明细、批次和自行填写的动态值。保存前请核对全部行。">
         <template #meta>
           <a-space wrap>
             <span>已填 {{ rows.length }} / 100 行</span>
+            <a-button v-if="table?.hasQuery" :disabled="busy" @click="table.reset()">清除查排</a-button>
             <a-button type="primary" :disabled="busy || rows.length >= 100" @click="append()"><PlusOutlined />新增行</a-button>
           </a-space>
         </template>
         <RecordTable
+          ref="table"
           :columns="columns"
           :data-source="rows"
+          :loading="busy"
+          @local-total="matched = $event"
           :pagination="false"
           size="small"
           row-key="key"
           bordered
           :scroll="{ x: 'max-content', y: 'max(230px, 42dvh)' }"
         >
-          <template #bodyCell="{ column, record, index }">
-            <template v-if="column.key === 'row'">{{ index + 1 }}</template>
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'row'">{{ position(record) }}</template>
+            <div v-else-if="column.dynamic" class="line-extension">
+              <MatrixFieldCell
+                :items="[column.dynamic]"
+                :values="effective(record)"
+                creating
+                :disabled="busy || !extra.writable.value"
+                @change="(item: Visible, values: string[]) => change(record, item, values)"
+              />
+              <a-button
+                v-if="Object.hasOwn(record.overrides, column.key)"
+                type="link"
+                size="small"
+                :disabled="busy || !extra.writable.value || !column.dynamic.create"
+                @click="delete record.overrides[column.key]"
+              >沿用共同值</a-button>
+              <a-typography-text v-else-if="!column.dynamic.create" type="danger">【无新增权限】</a-typography-text>
+            </div>
             <a-space v-else-if="column.key === 'action'" :size="8">
               <a-button type="link" size="small" :disabled="busy || rows.length >= 100" @click="append(record)">复制</a-button>
               <a-button type="link" size="small" danger :disabled="busy || rows.length <= 1" @click="remove(record)">移除</a-button>
@@ -96,13 +117,16 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
+  import { extensionLabel, fieldIssue, changedValues, type Values, type Visible } from '/@/components/business/design/page-design';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
 
-  type Row = { key: number; values: DeliveryDraft; options: SupplyOption[]; pending: boolean; request: number };
+  type Row = { key: number; values: DeliveryDraft; overrides: Values; options: SupplyOption[]; pending: boolean; request: number };
   const props = defineProps<{ kind: DeliveryKind }>();
   const emit = defineEmits<{ saved: [] }>();
   const kind = props.kind;
@@ -113,6 +137,15 @@
   const header = ['bizDate', 'supplierNo', 'dueDate'];
   const common = ref<Record<string, string>>({});
   const rows = ref<Row[]>([]);
+  const table = ref<{ hasQuery: boolean; reset: () => void }>();
+  const matched = ref(0);
+  const position = (row: Row) => rows.value.findIndex((entry) => entry.key === row.key) + 1;
+  const fields = computed(() => extra.visible.value.filter(({ field }) => field.active));
+  const effective = (row: Row) => ({ ...extra.design.values.value, ...row.overrides });
+  function change(row: Row, item: Visible, values: string[]) {
+    if (busy.value || !extra.writable.value || !fields.value.some((f) => f.create && f.field.code === item.field.code)) return;
+    row.overrides[item.field.code] = [...values];
+  }
   const open = ref(false);
   const busy = ref(false);
   const active = computed(() => open.value || busy.value);
@@ -130,29 +163,49 @@
       open.value &&
       (extra.dirty.value ||
         rows.value.length !== 1 ||
-        rows.value.some((row) => Object.values(row.values).some(Boolean)) ||
+        rows.value.some((row) => Object.values(row.values).some(Boolean) || Object.keys(row.overrides).length) ||
         header.some((key) => (key === 'bizDate' ? common.value[key] !== initialDate : !!common.value[key])))
   );
   const columns = computed(() =>
     [
-      { key: 'row', title: '行', width: 54 },
+      { key: 'row', title: '行', width: 82, headerValue: position },
       ...meta.write
         .filter((key) => !header.includes(key) && shown(key))
         .map((key) => ({
           key,
           title: names[key] + (required(key) ? ' *' : ''),
           width: key === 'purchaseId' ? 310 : key === 'remark' ? 220 : 142,
+          ...detailHeader(deliveryNumbers.includes(key), (row: Row) => key === 'purchaseId'
+            ? row.options.find((option) => option.value === row.values.purchaseId)?.label
+            : row.values[key]),
         })),
-      { key: 'action', title: '操作', width: 124, fixed: 'right' },
-    ].map((col) => ({ ...col, dataIndex: col.key, headerQuery: false }))
+      ...fields.value.map((item) => ({
+        key: item.field.code,
+        title: item.field.name + (item.field.required && item.create ? ' *' : ''),
+        width: 215,
+        dynamic: item,
+        ...(item.field.searchable
+          ? detailHeader(item.field.kind === 'NUMBER', (row: Row) => extensionLabel(item, effective(row)))
+          : { headerQuery: 'resize' as const }),
+      })),
+      { key: 'action', title: '操作', width: 124, fixed: 'right', headerQuery: 'resize' as const },
+    ].map((col) => ({ ...col, dataIndex: col.key }))
   );
 
   function append(source?: Row) {
     if (busy.value || rows.value.length >= 100) return;
+    table.value?.reset();
     const { purchaseId, batch } = source?.values ?? {};
+    const overrides: Values = {};
+    if (source && extra.writable.value) {
+      for (const { field, create } of fields.value) {
+        if (create && Object.hasOwn(source.overrides, field.code)) overrides[field.code] = [...source.overrides[field.code]];
+      }
+    }
     rows.value.push({
       key: ++counter,
       values: { purchaseId, batch },
+      overrides,
       options: source?.options.filter((item) => item.value === purchaseId) ?? [],
       pending: false,
       request: 0,
@@ -203,7 +256,16 @@
   }
   async function save() {
     const token = sequence;
-    if (busy.value || !valid(token) || !open.value || !extra.validate()) return;
+    if (busy.value || !valid(token) || !open.value) return;
+    if (!extra.ready.value || extra.problem.value) {
+      extra.validate();
+      return;
+    }
+    if (table.value?.hasQuery && matched.value !== rows.value.length) {
+      table.value.reset();
+      message.warning('已清除筛选，请核对全部送货行后再保存');
+      return;
+    }
     let commands;
     try {
       const lines = rows.value.map((row) => ({ ...common.value, ...row.values }));
@@ -212,9 +274,19 @@
         if (missing) throw new Error('第 ' + (index + 1) + ' 行，请填写' + names[missing]);
         const error = mainViolation(extra.design.schema.value?.appearance, command.values, undefined, shown);
         if (error) throw new Error('第 ' + (index + 1) + ' 行，' + names[error.key] + '，' + error.message);
-        return extra.attach(command);
+        // 每行都是独立新单。按实际合并值校验，允许共同值留空再逐行填写必填项。
+        const row = rows.value[index];
+        if (Object.keys(row.overrides).some((key) => !extra.writable.value || !fields.value.some((f) => f.create && f.field.code === key)))
+          throw new Error('动态字段已变化，请重新打开批量送货');
+        if (!extra.writable.value) return command;
+        const values = effective(row);
+        const issue = fieldIssue(fields.value, values, {}, true);
+        if (issue) throw new Error('第 ' + (index + 1) + ' 行，' + issue.message);
+        const extensions = changedValues(fields.value, values, {}, true);
+        return Object.keys(extensions).length ? { ...command, extensions } : command;
       });
     } catch (error) {
+      table.value?.reset();
       message.warning(error instanceof Error ? error.message : '请核对送货明细');
       return;
     }
@@ -248,6 +320,11 @@
   }
   .common :deep(.ant-form-item) {
     margin-bottom: 0;
+  }
+  .line-extension {
+    display: grid;
+    justify-items: start;
+    gap: 4px;
   }
   .delivery-batch :deep(.ant-picker),
   .delivery-batch :deep(.ant-select),
