@@ -4,7 +4,12 @@
     <div class="plan-sheet">
       <div class="plan-head">
         <label>起排日期 <a-date-picker v-model:value="start" value-format="YYYY-MM-DD" :allow-clear="false" :disabled="loading" /></label>
-        <span>按明细顺序依次安排，自然日计时。应用前请核对新日期。</span>
+        <a-radio-group v-if="estimate()" v-model:value="useWorkday" :disabled="loading" button-style="solid">
+          <a-radio-button :value="false">自然日</a-radio-button>
+          <a-radio-button :value="true">工作日</a-radio-button>
+        </a-radio-group>
+        <span v-if="useWorkday">工期按工作天数填写，跳过休假，未设置的日期照常计入。</span>
+        <span v-else>按明细顺序依次安排，自然日计时。应用前请核对新日期。</span>
       </div>
       <RecordTable
         :columns="columns"
@@ -43,6 +48,8 @@
   import dayjs from 'dayjs';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { access } from '/@/components/business/workday/access';
   import { planRequest, previewPlan, type PlanDates } from '/@/api/business/sample/repair';
   import type { DocumentRow } from '/@/api/business/sample/sample-api';
   const props = defineProps<{ draft: DocumentRow; disabled: boolean }>();
@@ -70,7 +77,16 @@
       current: period({ startDate: row.startDate, endDate: row.endDate }),
     }))
   );
-  const request = computed(() => planRequest(props.draft, start.value, days.value));
+  const { estimate } = access(useUserStore());
+  const useWorkday = ref(false);
+  const request = computed(() => planRequest(props.draft, start.value, days.value, useWorkday.value));
+  watch(
+    estimate,
+    (allowed) => {
+      if (!allowed && useWorkday.value) close();
+    },
+    { flush: 'sync' }
+  );
   let session = captureSession(),
     attempt = 0;
   function close() {
@@ -82,6 +98,7 @@
   onBeforeUnmount(close);
   function begin() {
     session = captureSession();
+    useWorkday.value = false;
     const lines = props.draft.lines ?? [];
     start.value = String(lines[0]?.startDate || props.draft.date || dayjs().format('YYYY-MM-DD'));
     days.value = lines.map((line) => {
@@ -100,7 +117,7 @@
     { flush: 'sync' }
   );
   async function preview() {
-    if (loading.value || props.disabled || !isCurrentSession(session)) return;
+    if (loading.value || props.disabled || !isCurrentSession(session) || (useWorkday.value && !estimate())) return;
     const params = request.value;
     if (typeof params === 'string') return message.warning(params);
     const token = ++attempt;
@@ -117,7 +134,7 @@
     }
   }
   function apply() {
-    if (loading.value || props.disabled || !isCurrentSession(session) || !proposed.value.length) return;
+    if (loading.value || props.disabled || !isCurrentSession(session) || !proposed.value.length || (useWorkday.value && !estimate())) return;
     emit('apply', proposed.value);
     close();
     message.success('日期已带入，请核对明细后保存');

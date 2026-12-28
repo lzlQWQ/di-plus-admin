@@ -6,6 +6,7 @@ export const evidenceKeys = ['reviewImageId', 'pointX', 'pointY', 'annotation'];
 export type PlanDates = { startDate: string; endDate: string };
 type Task = { nodeId: string; employeeId: string; days: number; repairLineId?: string };
 interface Request {
+  useWorkday?: boolean;
   scheduleId?: string;
   sourceId: string;
   repairReviewId?: string;
@@ -39,7 +40,7 @@ export function repairSeed(fresh: DocumentRow, selected: DocumentRow): DocumentR
   };
 }
 
-export function planRequest(draft: DocumentRow, startDate: string, days: (number | null)[]): Request | string {
+export function planRequest(draft: DocumentRow, startDate: string, days: (number | null)[], useWorkday = false): Request | string {
   if (typeof draft.sourceId !== 'string' || !draft.sourceId) return '请先选择样品订单';
   if (!startDate) return '请选择起排日期';
   if (!draft.lines?.length || days.length !== draft.lines.length || days.length > 500) return '排期明细须为 1 至 500 行';
@@ -53,7 +54,14 @@ export function planRequest(draft: DocumentRow, startDate: string, days: (number
     if (line.repairLineId && !draft.repairReviewId) return '返修意见缺少评审来源，请重新选择';
     tasks.push({ employeeId: line.employeeId, nodeId: line.nodeId, days: duration, repairLineId: line.repairLineId as string | undefined });
   }
-  return { scheduleId: draft.id, sourceId: draft.sourceId, repairReviewId: draft.repairReviewId as string | undefined, startDate, tasks };
+  return {
+    scheduleId: draft.id,
+    sourceId: draft.sourceId,
+    repairReviewId: draft.repairReviewId as string | undefined,
+    startDate,
+    tasks,
+    ...(useWorkday ? { useWorkday: true } : {}),
+  };
 }
 
 export const validCoordinate = (value: string) => /^\d{1,3}(?:\.\d{1,2})?$/.test(value) && Number(value) <= 100;

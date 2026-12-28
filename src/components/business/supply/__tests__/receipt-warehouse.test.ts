@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('/@/api/business/supply/supply-api', () => ({ supplyApi: () => api }));
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.recommend }));
+vi.mock('/@/api/business/workday/workday-api', () => ({ workdayApi: { estimate: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, info: api.info }, Modal: { confirm: vi.fn() } }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, ReloadOutlined: () => null }));

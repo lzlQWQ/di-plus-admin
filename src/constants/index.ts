@@ -6,6 +6,7 @@
  */
 import { WAREHOUSE_TYPE_ENUM, WAREHOUSE_QUALITY_ENUM } from '/@/constants/business/basic/warehouse/warehouse-const';
 import { WAREHOUSE_BUSINESS_ENUM } from '/@/constants/business/basic/warehouse-rule/warehouse-rule-const';
+import { WORKDAY_KIND_ENUM } from '/@/constants/business/workday/workday-const';
 import { SUPPLY_INSPECTION_TYPE_ENUM } from '/@/constants/business/supply/quality/quality-const';
 import { LOCATION_ORDER_ENUM } from '/@/constants/business/basic/location/location-const';
 import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
@@ -37,6 +38,7 @@ export { DATA_SCOPE_VIEW_TYPE_ENUM };
 export default {
   WAREHOUSE_TYPE_ENUM,
   WAREHOUSE_BUSINESS_ENUM,
+  WORKDAY_KIND_ENUM,
   SUPPLY_INSPECTION_TYPE_ENUM,
   WAREHOUSE_QUALITY_ENUM,
   LOCATION_ORDER_ENUM,

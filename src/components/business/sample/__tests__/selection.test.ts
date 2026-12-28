@@ -7,6 +7,14 @@ import SampleField from '../field.vue';
 
 vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+const calendar = vi.hoisted(() => ({ allowed: true }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => key === 'basic:workday:query',
+    canViewField: (module: string, field: string) => module === 'workday' && (field === 'day' || calendar.allowed),
+  }),
+}));
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
 vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   const { container } = await import('/@/test-utils/renderer');
@@ -27,11 +35,12 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups.splice(0).forEach((cleanup) => cleanup());
   vi.clearAllMocks();
+  calendar.allowed = true;
 });
 function mount(component: typeof ReviewEvidence | typeof SchedulePlan | typeof SampleField, props: Record<string, unknown>) {
   const root = node('root');
   const app = renderer.createApp(component, props);
-  for (const name of ['button', 'modal', 'empty', 'input', 'textarea', 'input-number', 'date-picker', 'select'])
+  for (const name of ['button', 'modal', 'empty', 'input', 'textarea', 'input-number', 'date-picker', 'select', 'radio-group', 'radio-button'])
     app.component('a-' + name, container(name));
   app.mount(root);
   cleanups.push(() => app.unmount());
@@ -82,6 +91,23 @@ describe('返修操作', () => {
     await click(root, '应用到明细');
     expect(onApply).toHaveBeenCalledWith(data);
     expect(draft.lines[0]).not.toHaveProperty('startDate');
+  });
+  it('工作日试排切换口径即失效，日类型不可见时不显示切换入口', async () => {
+    const draft = { sourceId: '1', date: '2027-01-01', lines: [{ employeeId: '11', nodeId: '12' }] };
+    const { root, find } = mount(SchedulePlan, { draft, disabled: false });
+    const data = [{ startDate: '2027-01-04', endDate: '2027-01-04' }];
+    vi.mocked(postRequest).mockResolvedValue({ data } as unknown as Awaited<ReturnType<typeof postRequest>>);
+    await click(root, '自动排程');
+    find('radio-group').props['onUpdate:value'](true);
+    await click(root, '试排');
+    expect(postRequest).toHaveBeenCalledWith('/admin/sample/schedule/plans', expect.objectContaining({ useWorkday: true }));
+    find('radio-group').props['onUpdate:value'](false);
+    await settle();
+    expect(all(root).find((item) => item.type === 'button' && content(item) === '应用到明细')?.props.disabled).toBe(true);
+    calendar.allowed = false;
+    const limited = mount(SchedulePlan, { draft, disabled: false });
+    await click(limited.root, '自动排程');
+    expect(limited.find('radio-group')).toBeUndefined();
   });
   it('大批量带入的返修行按需查询，选择同时带入字符串关联键与可见名称', async () => {
     const onChange = vi.fn();

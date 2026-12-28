@@ -42,6 +42,13 @@ describe('样板试排', () => {
   const line = { employeeId: '9012381238123812351', nodeId: '100', repairLineId: '9012381238123812354', quantity: '3', lineRemark: '内部备注' };
   const doc = { id: '1', sourceId: '2', repairReviewId: '3', lines: [line, { ...line, nodeId: '101' }] };
   const start = '2026-12-30';
+  it('仅明确选择工作日时传入开关，不改变工期或原订单', () => {
+    const natural = planRequest(doc, start, [2, 1]);
+    if (typeof natural === 'string') throw Error(natural);
+    expect(natural).not.toHaveProperty('useWorkday');
+    expect(planRequest(doc, start, [2, 1], true)).toEqual({ ...natural, useWorkday: true });
+    expect(doc).not.toHaveProperty('useWorkday');
+  });
   it('依次保留各任务和工期，仅调用计划试算接口', () => {
     const params = planRequest(doc, start, [1, 365]);
     expect(params).toEqual({
