@@ -269,7 +269,13 @@ httpClient.interceptors.response.use(
   }
 );
 
-export const request = (config: SessionRequestConfig) => httpClient.request(config);
+export const request = (config: SessionRequestConfig) => {
+  // 复制和按钮联动附带 JSON 数组。Axios 默认保留方括号，Tomcat 会在进入控制器前拒绝请求。
+  if (typeof config.params?.pageActions === 'string' && !config.paramsSerializer) {
+    return httpClient.request({ ...config, paramsSerializer: serializeParams });
+  }
+  return httpClient.request(config);
+};
 export const getRequest = (url: string, params?: unknown, config?: SessionRequestConfig) =>
   request({ ...config, url, method: 'get', params, paramsSerializer: serializeParams });
 export const postRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>

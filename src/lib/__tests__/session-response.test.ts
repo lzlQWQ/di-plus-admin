@@ -185,6 +185,24 @@ function compileAppComponent(mockUserStore: {
 }
 
 describe('会话响应边界与清理重试', () => {
+  it('复制新增及保存联动的数组按查询参数编码，服务端能原样还原', async () => {
+    const uris: string[] = [];
+    instance.defaults.adapter = async (config) => {
+      uris.push(instance.getUri(config));
+      return { config, status: 200, statusText: 'OK', headers: { 'content-type': 'application/json' }, data: { code: 0 } };
+    };
+    const pageActions = JSON.stringify({ revision: 0, copy: true, buttons: ['带入 & 追加'] });
+    for (const save of [postRequest, putRequest]) {
+      await save('/admin/cooperation/buy', {}, { params: { pageActions } });
+    }
+    expect(uris).toHaveLength(2);
+    for (const uri of uris) {
+      expect(uri).not.toContain('[');
+      expect(uri).not.toContain(']');
+      expect(new URL(uri, 'http://localhost').searchParams.get('pageActions')).toBe(pageActions);
+    }
+  });
+
   it('只接受成功码0，码1和缺失成功码均拒绝', async () => {
     respond(0);
     expect(await getRequest('/admin/user/page')).toMatchObject({ code: 0, data: 'result' });
