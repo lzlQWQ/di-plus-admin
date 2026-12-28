@@ -23,10 +23,12 @@
         <a-form-item class="query-form-item" label="开单日期" v-if="view('orderDate')">
           <a-range-picker value-format="YYYY-MM-DD" v-model:value="dates" @change="changeOrderDate" />
         </a-form-item>
+        <FilterPins />
         <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button html-type="submit" type="primary"><SearchOutlined />查询</a-button>
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
+            <FilterSettings :base="baseFilters" @apply="applyDefaults" />
             <a-button v-if="searchable.length" type="link" :aria-expanded="extraOpen" @click="extraOpen = !extraOpen">
               动态筛选{{ activeCount ? '（' + activeCount + '）' : '' }}<UpOutlined v-if="extraOpen" /><DownOutlined v-else />
             </a-button>
@@ -61,7 +63,7 @@
           />
         </a-form-item>
       </a-row>
-      <FieldFilters v-show="extraOpen" @change="query.extensionFilter = $event" />
+      <FieldFilters inline-pins v-show="extraOpen" @change="query.extensionFilter = $event" />
     </a-form>
     <a-card :bordered="false" size="small">
       <div class="table-btn-block">
@@ -204,6 +206,8 @@
   import { message } from 'ant-design-vue';
   import { PlusOutlined, SearchOutlined, ReloadOutlined, UpOutlined, DownOutlined } from '@ant-design/icons-vue';
   import { provideDesign } from '/@/components/business/design/page-design';
+  import FilterPins from '/@/components/business/design/filter-pins.vue';
+  import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import {
     actions,
@@ -326,6 +330,24 @@
       ...({} as HeaderQuery),
     }),
     dates = ref<[string, string] | null>();
+  const baseFilters=computed(()=>{
+    const result:Record<string,string>={};
+    if(view('status') && query.status) result.status=query.status;
+    if(view('orderNo') && query.keyword) result.keyword=query.keyword;
+    if(requisition && view('requestType') && query.requestType) result.requestType=query.requestType;
+    if(lineView('po') && query.po) result.po=query.po;
+    if(view('orderDate') && dates.value) [result.beginDate,result.endDate]=dates.value;
+    return result;
+  });
+  function applyDefaults(base:Record<string,string>){
+    query.status=view('status') && Object.hasOwn(statusNames,base.status) ? base.status : '';
+    query.requestType=requisition && view('requestType') && Object.hasOwn(ORDER_REQUEST_TYPE_ENUM,base.requestType)
+      ? base.requestType as Order['requestType'] : undefined;
+    query.keyword=view('orderNo') ? base.keyword || '' : '';
+    query.po=lineView('po') ? base.po || '' : '';
+    dates.value=view('orderDate') && base.beginDate && base.endDate ? [base.beginDate,base.endDate] : null;
+    search();
+  }
   const applied = ref<object>();
   const exporting = ref(false);
   const editor = ref<InstanceType<typeof OrderForm>>(),

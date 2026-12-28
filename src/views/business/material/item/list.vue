@@ -27,6 +27,7 @@
         <a-form-item v-if="view('disabledFlag')" label="状态" class="query-form-item">
           <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" @change="search" />
         </a-form-item>
+        <FilterPins />
         <a-form-item class="query-form-item">
           <div class="archive-query-actions">
             <a-button type="primary" html-type="submit">
@@ -42,10 +43,11 @@
               扩展筛选{{ design.activeCount.value ? ' (' + design.activeCount.value + ')' : '' }}
               <UpOutlined v-if="extraOpen" /><DownOutlined v-else />
             </a-button>
+            <FilterSettings @apply="search" />
           </div>
         </a-form-item>
       </a-row>
-      <FieldFilters v-show="extraOpen" @change="query.extensionFilter = $event" />
+      <FieldFilters inline-pins v-show="extraOpen" @change="query.extensionFilter = $event" />
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -235,6 +237,8 @@
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { UpOutlined, DownOutlined } from '@ant-design/icons-vue';
+  import FilterPins from '/@/components/business/design/filter-pins.vue';
+  import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
   import ArchiveImport from '/@/components/business/product/archive-import.vue';

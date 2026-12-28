@@ -48,6 +48,7 @@
             />
           </a-form-item>
         </template>
+        <FilterPins />
         <a-form-item class="query-form-item">
           <div class="archive-query-actions">
             <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
@@ -58,10 +59,11 @@
               扩展筛选{{ design.activeCount.value ? ' (' + design.activeCount.value + ')' : '' }}
               <UpOutlined v-if="extraOpen" /><DownOutlined v-else />
             </a-button>
+            <FilterSettings @apply="search" />
           </div>
         </a-form-item>
       </a-row>
-      <FieldFilters v-show="extraOpen" @change="query.extensionFilter = $event" />
+      <FieldFilters inline-pins v-show="extraOpen" @change="query.extensionFilter = $event" />
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
@@ -221,6 +223,8 @@
   }
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
   import { UpOutlined, DownOutlined } from '@ant-design/icons-vue';
+  import FilterPins from '/@/components/business/design/filter-pins.vue';
+  import FilterSettings from '/@/components/business/design/filter-settings.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
   import { displayDecimal } from '/@/lib/decimal';
