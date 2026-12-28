@@ -53,12 +53,7 @@
             placeholder="选择供应商"
             :value="query.partyId"
             :label="partyLabel"
-            @pick="
-              (v) => {
-                query.partyId = v?.id;
-                partyLabel = v?.name || '';
-              }
-            "
+            @pick="pickParty"
             style="width: 240px"
           />
         </a-form-item>
@@ -70,7 +65,7 @@
         <div class="table-operate-block">
           <a-button type="primary" v-if="can('add')" :disabled="blocked || !canCreate" @click="editor?.start()"><PlusOutlined />新单</a-button>
           <a-button :disabled="!target || blocked" @click="companyTools ? companyTools.detail(target?.id, () => target && list.open(target)) : target && list.open(target)">详情</a-button>
-          <slot name="related" :target="target" :blocked="blocked" />
+          <slot name="related" :target="target" :blocked="blocked" :reload="load" />
           <a-button
             v-if="requisition && canTransfer(kind, user)"
             :disabled="blocked || target?.status !== 'APPROVED'"
@@ -105,7 +100,7 @@
         <div class="table-setting-block">
           <TableOperator
             v-if="user.permissionsReady"
-            :key="allowed.map((c) => c.dataIndex).join(',')"
+            :key="availableKeys"
             :table-id="meta.tableId"
             :model-value="columns"
             :refresh="load"
@@ -228,6 +223,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { displayDecimal } from '/@/lib/decimal';
@@ -482,10 +478,14 @@
     return changed;
   }
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
     if (dropHiddenHeaders()) search();
   }
   const availableKeys = computed(() => allowed.value.map((c) => c.dataIndex).join(','));
+  function pickParty(row?: { id: Id; name: string }) {
+    query.partyId = row?.id;
+    partyLabel.value = row?.name || '';
+  }
   watch([availableKeys, numberHint, itemHint, colorHint, canSelectParty, () => can('query'), () => user.permissionsReady], ([keys], [previous]) => {
     if (keys !== previous) columns.value = [...allowed.value];
     rows.value = [];

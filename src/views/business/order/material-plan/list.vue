@@ -49,7 +49,7 @@
           </div>
         </div>
         <RecordTable
-          v-if="columns.length"
+          v-if="(companyTools?.arranged ?? columns).length"
           :custom-row="orderRow"
           :query="query"
           :columns="companyTools?.arranged ?? columns"
@@ -85,6 +85,17 @@
             <a-button class="back" :disabled="busy" @click="details = false"><LeftOutlined />选单</a-button>
             <strong>{{ (canOrderNo && orders.current?.orderNo) || '订单物料' }}</strong>
             <small v-if="canDate && orders.current?.deliveryDate">交货 {{ orders.current.deliveryDate }}</small>
+            <a-tag v-if="review.required === false">计划免审</a-tag>
+            <a-tag v-if="review.approved === true" color="green">计划已审核</a-tag>
+            <a-tag v-else-if="review.required === true" color="orange">{{ review.approved === false ? '计划待审核' : '计划需审核' }}</a-tag>
+            <a-button
+              v-if="review.action"
+              :disabled="busy || loading || fetchingLines"
+              :loading="submitting"
+              :danger="review.action === 'unapprove'"
+              @click="openReview"
+            >{{ reviewTitle[review.action] }}</a-button
+            >
           </div>
         </div>
         <SourceFields v-if="orders.current" module="materialPlan" :id="orders.current.id" />
@@ -92,7 +103,8 @@
           v-if="orders.current && canLines"
           :key="orders.current.id"
           :lines="orders.current.lines || []"
-          :loading="loading || fetchingLines"
+          :loading="loading || fetchingLines || !!command || submitting"
+          :transfer-warning="review.transferWarning"
           :refresh="reload"
           @busy="setBusy"
           @saved="afterSave"
@@ -103,33 +115,46 @@
         />
       </a-card>
     </div>
+    <a-modal
+      v-if="command && command.action === review.action"
+      open
+      :title="reviewTitle[command.action]"
+      :confirm-loading="submitting"
+      :ok-button-props="{ danger: command.action === 'unapprove' }"
+      @cancel="!submitting && (command = undefined)"
+      @ok="submitReview"
+    >
+      <p>确认{{ command.action === 'approve' ? '审核' : '撤审' }}生产单「{{ orders.current?.orderNo }}」的整张物料计划？</p>
+      <p>操作范围包括未勾选和被筛选隐藏的需求。</p>
+      <p v-if="command.action === 'approve'">系统会按公司配置依次抵扣库存、在途量，再按未覆盖量生成采购单。任一步失败将一并撤回本次审核。</p>
+      <p v-else>请先释放申购、采购、库存及在途抵扣的有效占用。</p>
+    </a-modal>
   </section>
   <a-result v-else status="403" title="请检查物料计划与生产订单查询权，以及单号和生产状态查看权" />
 </template>
 <script setup lang="ts">
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
-  import {ref as filterRef} from 'vue';
-  const extensionFilter = filterRef<string>();
-  const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
   import SourceFields from '/@/components/business/design/source-fields.vue';
-  import { defineAsyncComponent as companyComponent } from 'vue';
-  const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
-  import { shallowRef as companyRef } from 'vue';
-  const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
-  import { computed, ref, reactive, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue';
+  import { computed, defineAsyncComponent, ref, reactive, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, shallowRef } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
+  import { message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, LeftOutlined } from '@ant-design/icons-vue';
-  import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
-  import type { PlanOrder, PlanQuery } from '/@/api/business/order/material-plan/material-plan-model';
+  import { queryPlan, reviewPlan } from '/@/api/business/order/material-plan/material-plan-api';
+  import { planReview, type PlanAction, type PlanOrder, type PlanQuery } from '/@/api/business/order/material-plan/material-plan-model';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import PlanDemand from './components/plan-demand.vue';
 
+  const CompanyTools = defineAsyncComponent(() => import('/@/components/business/design/company-tools.vue'));
+  const companyTools = shallowRef<InstanceType<typeof CompanyTools>>();
+  const extensionFilter = ref<string>();
+  const dynamicParams = () => extensionFilter.value ? { extensionFilter: extensionFilter.value } : {};
   const user = useUserStore();
   const canOrderNo = computed(() => user.canViewField('materialPlan', 'orderNo') && user.canViewField('productionOrder', 'orderNo'));
   const canQuery = computed(
@@ -170,10 +195,13 @@
     rows = ref<PlanOrder[]>([]);
   const loading = ref(false),
     failed = ref(false),
-    busy = ref(false),
+    editing = ref(false),
+    submitting = ref(false),
     details = ref(false);
+  const command = shallowRef<{ action: PlanAction; id: PlanOrder['id']; version: number; session: ReturnType<typeof captureSession> }>();
+  const busy = computed(() => editing.value || !!command.value || submitting.value);
   function setBusy(value: boolean) {
-    busy.value = value;
+    editing.value = value;
     // 右侧录单面板展开后，停靠区会缩窄，继续显示当前物料而不是回到选单页。
     if (value) details.value = true;
   }
@@ -183,6 +211,51 @@
       details.value = true;
     },
   });
+  const reviewTitle = { approve: '审核计划', unapprove: '撤审计划' };
+  const review = computed(() => planReview(canQuery.value ? orders.current : undefined, user, canLines.value));
+  function openReview() {
+    const order = orders.current;
+    const action = review.value.action;
+    if (!active || busy.value || loading.value || fetchingLines.value || !action || order?.version == null) return;
+    command.value = { action, id: order.id, version: order.version, session: captureSession() };
+  }
+  async function submitReview() {
+    const target = command.value;
+    if (!target || submitting.value) return;
+    const { id, version, session, action } = target;
+    const order = orders.current;
+    if (
+      !active ||
+      loading.value ||
+      fetchingLines.value ||
+      editing.value ||
+      !isCurrentSession(session) ||
+      order?.id !== id ||
+      order.version !== version ||
+      review.value.action !== action
+    ) {
+      command.value = undefined;
+      return;
+    }
+    submitting.value = true;
+    try {
+      await reviewPlan(action, id, version);
+      if (active && isCurrentSession(session) && command.value === target) message.success(reviewTitle[action] + '成功');
+    } catch {
+      // 公共请求层提示业务错误或结果未知，只刷新核对状态，不重发写请求。
+    } finally {
+      if (command.value === target) command.value = undefined;
+      submitting.value = false;
+      if (active && isCurrentSession(session) && canQuery.value) {
+        if (route.query.orderId !== query.orderId) syncSource();
+        else await load(true);
+      }
+    }
+  }
+  watch(
+    () => review.value.action,
+    () => (command.value = undefined)
+  );
   function orderRow(row: PlanOrder, index: number) {
     const attrs = orders.customRow(row, index);
     return {
@@ -194,7 +267,7 @@
     };
   }
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
     const active = new Set(columns.value.map((c) => c.dataIndex));
     if (query.headerFilters?.some((f) => !active.has(f.field)) || (query.headerSort && !active.has(query.headerSort.field))) {
       query.headerFilters = query.headerFilters?.filter((f) => active.has(f.field));
@@ -224,7 +297,16 @@
           accessoryFlag: canType.value ? query.accessoryFlag : undefined,
         });
         if (token !== detailGeneration || !isCurrentSession(session) || !canLines.value) return;
-        order.lines = data.list?.[0]?.lines || [];
+        const detail = data.list?.[0];
+        if (!detail || detail.id !== order.id) {
+          failed.value = true;
+          return;
+        }
+        // 读取明细期间可能已经审核或撤审，用同一次响应的版本与状态办理。
+        order.version = detail.version;
+        order.approvalRequired = detail.approvalRequired;
+        order.approved = detail.approved;
+        order.lines = detail.lines || [];
       } catch {
         if (token === detailGeneration && isCurrentSession(session)) failed.value = true;
       } finally {
@@ -308,6 +390,7 @@
   });
   onDeactivated(() => {
     active = false;
+    command.value = undefined;
   });
   onActivated(() => {
     if (active) return;
@@ -316,10 +399,17 @@
     else reload();
   });
   onBeforeUnmount(() => {
+    active = false;
     generation++;
+    detailGeneration++;
   });
-  watch(() => route.query.orderId, syncSource);
-  watch([accessKey, canPO, canType, canQuery, canLines], () => {
+  watch(() => route.query.orderId, () => {
+    command.value = undefined;
+    syncSource();
+  });
+  const reviewAccess = computed(() => ['approvalRequired', 'approved'].map((key) => user.canViewField('materialPlan', key)).join(','));
+  watch([accessKey, canPO, canType, canQuery, canLines, reviewAccess], () => {
+    command.value = undefined;
     generation++;
     loading.value = false;
     columns.value = [...allowed.value];

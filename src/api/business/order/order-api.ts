@@ -15,9 +15,12 @@ export const fetchOrderSheets = (itemId: string) =>
     ResponseModel<Pick<Order, 'productionBom' | 'measurements'>>
   >;
 export interface Line {
+  processingLineId?: Id;
+  processingNo?: string;
   requisitionLineId?: Id;
   requisitionNo?: string;
   purchasedQuantity?: string;
+  requisitionClosed?: boolean;
   receivedQty?: string;
   transitQty?: string;
   qualifiedQty?: string;
@@ -117,6 +120,8 @@ export type SheetRow = {
   id?: string;
   itemId?: string;
   itemCode?: string;
+  childItemId?: Id;
+  childItemCode?: string;
   materialId?: string;
   materialCode?: string;
   materialName?: string;
@@ -125,8 +130,11 @@ export type SheetRow = {
   [key: string]: string | number | boolean | undefined;
 };
 export interface Order {
+  suitChoices?: { setItemId: Id; childItemId: Id; childItemCode: string }[];
+  warningLinked?: boolean;
   extensions?: Record<string, string[]>;
   requestType?: 'ORDER' | 'SUPPLEMENT' | 'INDEPENDENT';
+  autoCloseOddments?: boolean;
   productionBom?: SheetRow[];
   measurements?: SheetRow[];
   ratioPlans?: SheetRow[];
@@ -251,6 +259,7 @@ export const kinds = {
 export type Kind = keyof typeof kinds;
 export const headerKeys = [
   'requestType',
+  'autoCloseOddments',
   'orderClass',
   'plannedOfflineDate',
   'sizeUnit',
@@ -387,8 +396,11 @@ export const lineKeys = [
 ] as const;
 export const labels: Record<string, string> = {
   requestType: '申购类型',
+  autoCloseOddments: '采购余料结案',
+  requisitionClosed: '申购余料已结案',
   requisitionLineId: '来源申购',
   requisitionNo: '申购单号',
+  processingNo: '物料加工单号',
   purchasedQuantity: '已转采购',
   receivedQty: '已收货',
   transitQty: '未收在途',

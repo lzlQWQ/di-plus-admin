@@ -20,7 +20,7 @@
       </a-space>
       <a-space wrap>
         <a-input v-model:value="keyword" allow-clear :disabled="busy" :placeholder="production ? '款号、PO、颜色、尺码' : '物料、规格、颜色'" />
-        <a-button v-if="multiple" :disabled="busy || !rows.length" @click="keys = rows.map((line) => line.id!)">选中筛选结果</a-button>
+        <a-button v-if="multiple" :disabled="busy || !rows.length" @click="selectFiltered">选中筛选结果</a-button>
         <a-button v-if="keys.length" :disabled="busy" @click="keys = []">清空选择</a-button>
         <span>已选 {{ keys.length }} 行</span>
       </a-space>
@@ -174,6 +174,9 @@
         )
       : all.value;
   });
+  function selectFiltered() {
+    keys.value = rows.value.map((line) => line.id!);
+  }
   const selected = computed(() => all.value.filter((line) => keys.value.includes(line.id!)));
   const issue = computed(() => (target.value ? selectionIssue(target.value, selected.value) : ''));
   const selection = computed(() => ({
@@ -286,6 +289,7 @@
       if (sample.value) {
         const opened = await samplePanel.value?.openFromProduction({
           styleId: first.itemId!,
+          ...(destination === 'quote' ? { productionOrderId: id, productionOrderVersion: latest.version } : {}),
           customerId: latest.partyId,
           dueDate: latest.deliveryDate,
           lines: lines.map((row) => ({ color: row.color ?? '', size: row.sizeName ?? '' })),

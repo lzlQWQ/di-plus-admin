@@ -81,6 +81,13 @@ describe('订单物料计划', () => {
     expect(transferLine(selected, yes, yes)).toMatchObject({ color: '藏青', colorCode: 'DEMO-01', orderColor: '焦糖' });
     expect(transferLine(selected, (k) => k !== 'color', yes)).not.toHaveProperty('color');
   });
+  it('采购余料已结案时不再占用，同一 BOM 的缺失状态不从其他生产行推断', () => {
+    const closed = { ...part, purchaseClosed: true };
+    expect(hasDemand(closed)).toBe(false);
+    expect(() => transferLine(closed, yes, yes)).toThrow('需求已覆盖');
+    expect(groupDemand([closed, { ...row, purchaseClosed: true }])[0].purchaseClosed).toBe(true);
+    expect(groupDemand([closed, row])[0].purchaseClosed).toBeUndefined();
+  });
   it('拒绝缺失来源、无新增权限和过长 PO 的转单', () => {
     expect(() => transferLine({ ...part, sourceLineIds: [] }, yes, yes)).toThrow();
     expect(() => transferLine(part, yes, (k) => k !== 'productionNo')).toThrow();

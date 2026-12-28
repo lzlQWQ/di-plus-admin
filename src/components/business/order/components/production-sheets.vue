@@ -41,11 +41,30 @@
         <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'actions'" :size="4">
           <a-button type="link" size="small" v-if="canAdd" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·复制'" @click="add(record)">复制</a-button>
-          <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·移除'" @click="remove(index)"
+          <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·移除'" @click="remove(record)"
             >移除</a-button
           >
         </a-space>
         <template v-else-if="column.dataIndex === 'itemId'">{{ styleText(record) }}</template>
+        <template v-else-if="column.dataIndex === 'childItemId'">
+          <a-select
+            v-if="writable('childItemId', record) && record.itemId"
+            :value="record.childItemId"
+            :options="childChoices(record)"
+            :loading="loadingChildren.has(record.itemId)"
+            :disabled="busy"
+            style="width: 100%"
+            aria-label="领料子款"
+            placeholder="主件"
+            :not-found-content="loadingChildren.has(record.itemId) ? '读取套装组成中' : '当前款号无可选子款'"
+            show-search
+            option-filter-prop="label"
+            allow-clear
+            @dropdown-visible-change="$event && loadChildren(record)"
+            @change="selectChild(record, $event)"
+          />
+          <span v-else>{{ childLabel(record) }}</span>
+        </template>
         <template v-else-if="column.dataIndex === 'materialId'">
           <div v-if="!record.id && writable('materialId', record) && visible('accessoryFlag')" class="pick">
             <a-select
@@ -65,11 +84,16 @@
               :value="record.materialId"
               :label="materialText(record)"
               :disabled="busy || !canMaterial(record)"
-              @pick="(id, code, name) => pick(record, id, code, name)"
+              @pick="(id: string, code: string, name: string) => pick(record, id, code, name)"
             />
           </div>
           <span v-else>{{ materialText(record) || '—' }}</span>
         </template>
+        <div v-else-if="column.dataIndex === 'lossRate' && canMatchLoss(record)" class="loss-trial">
+          <DecimalNumber v-if="writable('lossRate', record)" v-model:value="record.lossRate" :min="0" :controls="false" :aria-label="column.title" :disabled="busy" />
+          <span v-else>{{ displayDecimal(record.lossRate) }}</span>
+          <a-button type="link" size="small" :disabled="busy || !record.materialId" @click="previewLoss(record)">试算</a-button>
+        </div>
         <span v-else-if="!writable(column.dataIndex, record)">{{
           decimals.includes(column.dataIndex) ? displayDecimal(record[column.dataIndex]) : record[column.dataIndex] ?? '—'
         }}</span>
@@ -115,7 +139,11 @@
         />
       </template>
     </RecordTable>
-    <span v-if="group === 'productionBom'" class="hint">款色、款码或 PO 留空时适用于全部。带入后独立保存，再次带入需核对并确认。</span>
+    <PricingPreview v-if="group === 'productionBom'" ref="pricingPreview" />
+    <span v-if="group === 'productionBom' && visible('childItemId')" class="hint">
+      拆单时，领料子款留空由主件按套数领料。指定子款后，只有该子款制单带入此行用料。
+    </span>
+    <span v-if="group === 'productionBom'" class="hint">款色、款码或 PO 留空时适用于全部。新增行保存时按适用件数匹配阶梯损耗，已保存行不自动重算。</span>
     <span v-if="group === 'milestones'" class="hint"
       >按字典顺序排期，出厂、交货取单头日期，其余节点按生产周期或开单日至最晚下线日均分。未填下线日时以交期为准，最迟不超过出厂日。重排保留完成日期、备注和自定义节点。</span
     >
@@ -127,6 +155,9 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
+  import PricingPreview from '/@/components/business/material/pricing/preview.vue';
+  import { pricingAccess, lossMatch } from '/@/components/business/material/pricing/rules';
+  import { itemApi } from '/@/api/business/product/item/item-api';
   import PoInput from '/@/components/business/order/components/po-input.vue';
   import {
     sheets,
@@ -137,6 +168,10 @@
     orderedStages,
     centimeterUnit,
     materialChoices,
+    canViewBomChild,
+    bomChildren,
+    frozenChildren,
+    childLabel,
     type Sheet,
     type SheetRow,
   } from './production-sheets';
@@ -151,6 +186,7 @@
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useRowColumns } from '/@/components/business/design/row-columns';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   const rowColumns = useRowColumns();
   const props = defineProps<{ group: Sheet; order: Order; rows: SheetRow[]; editable: boolean; busy: boolean }>();
   const emit = defineEmits<{ change: [rows: SheetRow[]]; savedAction: [key: string] }>();
@@ -162,8 +198,8 @@
   const def = computed(() => sheets[props.group]);
   const lineView = (key: string) => user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', key);
   const styles = computed(() => orderStyles(props.order, lineView));
-  const visible = (key: string) => user.canViewField(def.value.resource, key);
-  const allow = (r: string, k: string) => user.canEditField(r, k) && user.canViewField(def.value.resource, k);
+  const visible = (key: string) => key === 'childItemId' ? props.group === 'productionBom' && canViewBomChild(user) : user.canViewField(def.value.resource, key);
+  const allow = (r: string, k: string) => user.canEditField(r, k) && visible(k);
   const writable = (key: string, row: SheetRow) => props.editable && allow(def.value.resource + (row.id ? '' : 'Create'), key);
   const canItem = computed(() => visible('itemId') && visible('itemCode'));
   const unitVisible = computed(() => user.canViewField('productionOrder', 'sizeUnit'));
@@ -194,12 +230,22 @@
   );
   const choices = ['unitName', 'nodeName', 'styleColor', 'styleSize', 'sizeCode', 'color', 'sizeName', 'specName', 'colorNumber'];
   const decimals = ['quantity', 'price', 'ratio', 'lossRate', 'tolerance', 'value'];
-  const widths: Record<string, number> = { itemId: 170, materialId: 320, plannedDate: 162, actualDate: 162, remark: 215, po: 150, method: 170 };
+  const widths: Record<string, number> = { itemId: 170, materialId: 320, plannedDate: 162, actualDate: 162, remark: 215, po: 150, method: 170, lossRate: 172 };
   const columns = computed(() => [
     { title: '行', dataIndex: 'idx', width: 44, headerQuery: false },
     ...Object.entries(def.value.fields)
       .filter(([k]) => visible(k))
-      .map(([dataIndex, title]) => ({ title, dataIndex, width: widths[dataIndex] || 128, headerQuery: false })),
+      .map(([dataIndex, title]) => ({
+        title,
+        dataIndex,
+        width: dataIndex === 'childItemId' ? 205 : widths[dataIndex] || 128,
+        ...detailHeader(decimals.includes(dataIndex) || ['plannedQty', 'packCount'].includes(dataIndex), (row: SheetRow) => {
+          if (dataIndex === 'itemId') return styleText(row);
+          if (dataIndex === 'childItemId') return childLabel(row);
+          if (dataIndex === 'materialId') return materialText(row);
+          return row[dataIndex];
+        }),
+      })),
     ...rowColumns.columns(props.group),
     ...(props.editable ? [{ title: '操作', dataIndex: 'actions', width: 130, headerQuery: false }] : []),
   ]);
@@ -219,7 +265,78 @@
   const styleText = (r: SheetRow) => (visible('itemCode') ? r.itemCode || styles.value.find((x) => x.value === r.itemId)?.label || '—' : '—');
   const materialText = (r: SheetRow) =>
     [visible('materialCode') && r.materialCode, visible('materialName') && r.materialName].filter(Boolean).join(' · ');
+  // 优先使用本单冻结的组成。新增款号或旧单未留快照时，同款共用一次档案查询。
+  const children = reactive(new Map<string, ReturnType<typeof bomChildren>>());
+  const loadingChildren = reactive(new Set<string>());
+  let childGeneration = 0;
+  watch([() => user.permissionVersion, () => user.fieldPermissionMap, () => user.loginStamp, () => props.order], () => {
+    childGeneration++;
+    children.clear();
+    loadingChildren.clear();
+  });
+  function childChoices(row: SheetRow) {
+    const list = children.get(row.itemId || '') || [];
+    return row.childItemId && !list.some((item) => item.value === row.childItemId)
+      ? [...list, { value: row.childItemId, label: childLabel(row), disabled: true }]
+      : list;
+  }
+  async function loadChildren(row: SheetRow) {
+    const item = row.itemId;
+    if (!item || props.busy || !isCurrentSession(session) || !writable('childItemId', row) || loadingChildren.has(item) || children.has(item)) return;
+    const frozen = frozenChildren(props.order, item);
+    if (frozen.length) {
+      children.set(item, frozen);
+      return;
+    }
+    const seq = childGeneration;
+    loadingChildren.add(item);
+    try {
+      const { data } = await itemApi.detail(item);
+      if (!active || !isCurrentSession(session) || seq !== childGeneration || row.itemId !== item || !writable('childItemId', row)) return;
+      if (data?.id === item) children.set(item, bomChildren(data.parts ?? []));
+    } catch {
+      if (active && isCurrentSession(session) && seq === childGeneration) message.warning('套装组成加载失败，请重新展开选择');
+    } finally {
+      if (seq === childGeneration) loadingChildren.delete(item);
+    }
+  }
+  function selectChild(row: SheetRow, id?: string) {
+    if (props.busy || !isCurrentSession(session) || !row.itemId || !writable('childItemId', row)) return;
+    const part = children.get(row.itemId)?.find((item) => item.value === id);
+    if (id && !part) return message.warning('子款已不在当前套装中，请重新选择');
+    row.childItemId = part?.value;
+    row.childItemCode = part?.label;
+  }
   const materialResource = (r: SheetRow) => (r.accessoryFlag ? 'materialAccessory' : 'materialItem');
+  const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
+  const pricing = pricingAccess(user);
+  const canMatchLoss = (row: SheetRow) => props.group === 'productionBom' && user.canViewField('productionOrder', 'orderDate') &&
+    ['itemId', 'po', 'quantity'].every(lineView) &&
+    (!row.styleColor || (user.hasPermission('product:item:query') && user.canViewField('productItem', 'colors') && lineView('color') && lineView('colorCode'))) &&
+    (!row.styleSize || (user.hasPermission('product:item:query') && user.canViewField('productItem', 'sizes') && lineView('sizeName'))) &&
+    ['itemId', 'materialId', 'unitName', 'specName', 'colorNumber', 'lossRate', 'po', 'styleColor', 'styleSize'].every(visible) &&
+    canMaterial(row) && pricing.match(false, !!row.accessoryFlag);
+  let previewToken = 0;
+  async function previewLoss(row: SheetRow) {
+    if (props.busy || !row.itemId || !row.materialId || !canMatchLoss(row)) return;
+    const token = ++previewToken;
+    const state = () => JSON.stringify([row, props.order.orderDate, props.order.lines]);
+    const snapshot = state();
+    const allowed = () => token === previewToken && active && isCurrentSession(session) && !props.busy &&
+      props.rows.includes(row) && canMatchLoss(row) && state() === snapshot;
+    try {
+      const style = row.styleColor || row.styleSize ? (await itemApi.detail(row.itemId)).data : undefined;
+      if (!allowed()) return;
+      const query = lossMatch(props.order, row, style);
+      pricingPreview.value?.open({
+        price: false, accessory: !!row.accessoryFlag, title: materialText(row), query, allowed,
+        current: row.lossRate == null ? undefined : String(row.lossRate),
+        apply: writable('lossRate', row) ? value => { if (allowed() && writable('lossRate', row)) row.lossRate = value; } : undefined,
+      });
+    } catch (error) {
+      if (allowed()) message.warning(error instanceof Error ? error.message : '请核对款色和款码');
+    }
+  }
   function canMaterial(r: SheetRow) {
     const res = materialResource(r);
     return (
@@ -296,6 +413,7 @@
   }
   const copyRows = (rows: SheetRow[]) => cloneForDisplay(props.group, rows, allow, (r, k) => user.canViewField(r, k));
   function add(r?: SheetRow) {
+    if (r?.childItemId && !writable('childItemId', {})) return message.warning('复制此行需要领料子款的新增填写权限');
     if (!canAdd.value || props.busy) return;
     if (r && props.group === 'productionBom' && (!r.materialId || !canMaterial(r))) return message.warning('无法复制无权查看的物料');
     if (r && props.group !== 'milestones' && !r.itemId) return message.warning('无法复制无权查看的款号');
@@ -305,7 +423,8 @@
     emit('change', [...props.rows, row]);
     onChange(r ? '复制' : '新增行');
   }
-  function remove(i: number) {
+  function remove(row: SheetRow) {
+    const i = props.rows.indexOf(row);
     if (props.busy || !props.editable || !props.rows[i] || (props.rows[i].id && !writable(def.value.guard, props.rows[i]))) return;
     emit(
       'change',
@@ -441,6 +560,12 @@
     display: grid;
     grid-template-columns: 84px minmax(0, 1fr);
     gap: 8px;
+  }
+  .loss-trial {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px;
   }
   .sheet :deep(.ant-picker),
   .sheet :deep(.ant-select),

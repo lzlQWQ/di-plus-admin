@@ -52,6 +52,7 @@
   >
     <template #bodyCell="{ column, text, record }">
       <a-tag v-if="column.dataIndex === 'accessoryFlag' && text != null" :color="text ? 'blue' : 'purple'">{{ text ? '辅料' : '面料' }}</a-tag>
+      <a-tag v-else-if="column.dataIndex === 'purchaseClosed' && text != null" :color="text ? 'green' : 'default'">{{ text ? '已结案' : '未结案' }}</a-tag>
       <strong v-else-if="column.dataIndex === 'remainingQty'" :class="hasDemand(record) ? 'pending' : 'covered'">{{ displayDecimal(text) }}</strong>
       <span v-else-if="numbers.has(column.dataIndex)" class="quantity">{{ displayDecimal(text) }}</span>
       <template v-else>{{ text ?? '—' }}</template>
@@ -86,7 +87,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
-  const props = defineProps<{ lines: PlanLine[]; loading: boolean; refresh: () => void }>();
+  const props = defineProps<{ lines: PlanLine[]; loading: boolean; refresh: () => void; transferWarning: string }>();
   const emit = defineEmits<{ busy: [value: boolean]; saved: [] }>();
   const user = useUserStore();
   const grouped = ref(false),
@@ -131,6 +132,7 @@
     ['orderColor', '款色', 100],
     ['orderSize', '尺码', 88],
     ['remainingQty', '未覆盖', 117],
+    ['purchaseClosed', '采购余料', 116],
     ['unitName', '单位', 84],
     ['accessoryFlag', '类别', 100],
     ['spec', '规格', 116],
@@ -176,6 +178,7 @@
   function localValue(row: PlanLine, key: string) {
     const value = row[key as keyof PlanLine];
     if (key === 'accessoryFlag') return value == null ? '' : value ? '辅料' : '面料';
+    if (key === 'purchaseClosed') return value == null ? '' : value ? '已结案' : '未结案';
     return numbers.has(key) ? displayDecimal(value) : value;
   }
   const included = computed(() => {
@@ -265,7 +268,9 @@
   const hasAction = (action: Action) => permits(kind(false, action)) || permits(kind(true, action));
   const warning = computed(() => {
     const rows = selected.value;
-    if (!rows.length || (!hasAction('Purchase') && !hasAction('Requisition'))) return '';
+    if (!hasAction('Purchase') && !hasAction('Requisition')) return '';
+    if (props.transferWarning) return props.transferWarning;
+    if (!rows.length) return '';
     if (
       !['sourceOrderNo', 'itemId', 'accessoryFlag', 'plannedQty', 'remainingQty', 'unitName', 'po'].every(view) ||
       !user.canViewField('materialPlan', 'orderNo')

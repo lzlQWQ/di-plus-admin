@@ -334,7 +334,13 @@
     ];
     return fields
       .filter((c) => c.key === 'index' || 'dynamic' in c || 'sizeKey' in c || props.lineView(c.key === 'sum' ? 'quantity' : c.key))
-      .map((c) => ({ ...c, customCell: () => ({ 'data-po-field': c.key }), headerQuery: false }));
+      // F4 向下填充和 F6 向右填充依赖原行列顺序，配码矩阵只允许调宽。
+      .map((c) => ({
+        ...c,
+        customCell: () => ({ 'data-po-field': c.key }),
+        headerQuery: c.key === 'index' ? false : 'resize' as const,
+        headerValue: undefined,
+      }));
   });
   function writable(group: PoGroup, key: string) {
     return props.editable && props.lineView(key) && group.lines.every((l) => props.lineWrite(key, l));
@@ -629,7 +635,7 @@
   ];
   const ratioColumns = computed(() => [
     { key: 'label', title: '尺码', headerQuery: false, width: 100, fixed: 'left' },
-    ...[...ratios.keys()].map((sizeKey, i) => ({ title: sizeKey, key: 'ratio' + i, sizeKey, width: 120, headerQuery: false })),
+    ...[...ratios.keys()].map((sizeKey, i) => ({ title: sizeKey, key: 'ratio' + i, sizeKey, width: 120, headerQuery: 'resize' as const })),
   ]);
   function startRatio() {
     const g = selected.value;

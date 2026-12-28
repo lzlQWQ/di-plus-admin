@@ -8,6 +8,8 @@ export interface PlanQuery extends HeaderQuery {
   pageSize: number;
   orderId?: Id;
   headersOnly?: boolean;
+  /** 加工用料选择按全部可见需求查排，再按明细或同单同一 BOM 分页。 */
+  processingMode?: 'LINES' | 'BOM';
   keyword?: string;
   po?: string;
   accessoryFlag?: boolean;
@@ -18,7 +20,44 @@ export interface PlanOrder {
   orderNo?: string;
   version?: number;
   deliveryDate?: string;
+  approvalRequired?: boolean;
+  approved?: boolean;
   lines?: PlanLine[];
+}
+
+export type PlanAction = 'approve' | 'unapprove';
+
+export function planReview(
+  order: PlanOrder | undefined,
+  user: { canViewField(resource: string, field: string): boolean; hasPermission(key: string): boolean },
+  canSeeLines: boolean
+) {
+  const canSeeRequirement = user.canViewField('materialPlan', 'approvalRequired');
+  const required = canSeeRequirement ? order?.approvalRequired : undefined;
+  const approved = user.canViewField('materialPlan', 'approved') ? order?.approved : undefined;
+  let action: PlanAction | undefined;
+  if (order?.id && order.version != null && typeof required === 'boolean') {
+    if (approved === true && user.hasPermission('order:materialplan:unapprove')) action = 'unapprove';
+    if (
+      required &&
+      approved === false &&
+      user.hasPermission('order:materialplan:approve') &&
+      canSeeLines &&
+      user.canViewField('materialPlanLine', 'plannedQty') &&
+      ['colors', 'sizes'].every((key) => user.canViewField('productItem', key)) &&
+      ['quantity', 'lossRate'].every((key) => user.canViewField('productionOrderBom', key)) &&
+      ['po', 'quantity', 'color', 'colorCode', 'sizeName'].every((key) => user.canViewField('productionOrderLine', key))
+    )
+      action = 'approve';
+  }
+  let transferWarning = '';
+  // 免审公司不要求新增字段授权。无法查看公司要求时保留原手工入口，转单仍由后端重验。
+  if (canSeeRequirement && typeof required !== 'boolean') {
+    transferWarning = '计划审核要求未加载，请刷新核对。';
+  } else if (required === true && approved !== true) {
+    transferWarning = approved === false ? '请先审核整张物料计划，再生成申购单或直接采购。' : '请检查物料计划审核状态查看权限。';
+  }
+  return { required, approved, action, transferWarning };
 }
 
 export interface PlanLine {
@@ -50,10 +89,11 @@ export interface PlanLine {
   offsetQty?: string;
   issuedQty?: string;
   remainingQty?: string;
+  purchaseClosed?: boolean;
 }
 
 const Quantity = Decimal.clone({ precision: 60 });
-export const hasDemand = (line: PlanLine) => line.remainingQty != null && new Quantity(line.remainingQty).gt(0);
+export const hasDemand = (line: PlanLine) => line.purchaseClosed !== true && line.remainingQty != null && new Quantity(line.remainingQty).gt(0);
 
 // 汇总只在同一条订单 BOM 内合并，保留实际生产行标识，不通过 PO 文本推断来源。
 export function groupDemand(lines: PlanLine[]) {
@@ -66,6 +106,7 @@ export function groupDemand(lines: PlanLine[]) {
   }
   return Array.from(groups.values(), (parts) => {
     const row: PlanLine = { ...parts[0], sourceLineIds: parts.flatMap((p) => p.sourceLineIds) };
+    if (parts.some((part) => part.purchaseClosed !== row.purchaseClosed)) row.purchaseClosed = undefined;
     for (const key of ['po', 'orderColor', 'orderColorCode', 'orderSize'] as const) {
       row[key] = [...new Set(parts.map((part) => part[key]).filter(Boolean))].join(',') || undefined;
     }

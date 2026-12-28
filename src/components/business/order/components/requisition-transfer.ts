@@ -44,6 +44,7 @@ const Quantity = Decimal.clone({ precision: 60 });
 
 export function remainingQty(row: Line) {
   if (row.purchasedQuantity == null || !row.quantity) return undefined;
+  if (row.requisitionClosed) return '0';
   return Quantity.max(0, new Quantity(row.quantity).minus(row.purchasedQuantity)).toFixed();
 }
 

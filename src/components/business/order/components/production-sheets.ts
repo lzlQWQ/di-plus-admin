@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import { displayDecimal } from '/@/lib/decimal';
 import { materialVariants, type DictRecord } from './po-grid';
 import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
+import type { SetPart } from '/@/api/business/product/item/item-model';
 
 export const sheets = {
   productionBom: {
@@ -11,6 +12,7 @@ export const sheets = {
     guard: 'quantity',
     fields: {
       itemId: '款号',
+      childItemId: '领料子款',
       materialId: '物料',
       usageName: '部位',
       po: '适用 PO',
@@ -73,6 +75,24 @@ import type { SheetRow } from '/@/api/business/order/order-api';
 export type { SheetRow };
 export type OrderSheets = Partial<Record<Sheet, SheetRow[]>>;
 export type Grant = (resource: string, key: string) => boolean;
+export function canViewBomChild(user: { hasPermission: (permission: string) => boolean; canViewField: Grant }) {
+  return user.hasPermission('product:item:query') &&
+    user.canViewField('productItem', 'parts') && user.canViewField('productItem', 'code') &&
+    user.canViewField('productionOrderBom', 'itemId') && user.canViewField('productionOrderBom', 'childItemId');
+}
+
+// 子款由当前行的套装组成决定。历史归属已移出组成时仅作回显，不能重新选择。
+export function bomChildren(parts: SetPart[] = []) {
+  return parts.flatMap((part) => part.childItemId && part.childCode ? [{ value: part.childItemId, label: part.childCode }] : []);
+}
+export function frozenChildren(order: Order, itemId: string) {
+  return (order.suitChoices ?? []).flatMap((part) =>
+    part.setItemId === itemId && part.childItemId && part.childItemCode ? [{ value: part.childItemId, label: part.childItemCode }] : []
+  );
+}
+export function childLabel(row: SheetRow) {
+  return row.childItemId ? row.childItemCode || '历史子款' : '主件';
+}
 export function sheetPayload(key: Sheet, rows: SheetRow[], old: SheetRow[], allow: Grant, copy = false) {
   const previous = new Map(old.map((r) => [r.id, r]));
   const def = sheets[key];
@@ -91,6 +111,8 @@ export function sheetPayload(key: Sheet, rows: SheetRow[], old: SheetRow[], allo
 export function cloneForDisplay(key: Sheet, rows: SheetRow[], allow: Grant, view: Grant) {
   const payload = sheetPayload(key, rows, [], allow, true);
   return payload.map((row, i) => {
+    if (row.childItemId && view(sheets[key].resource, 'childItemId') && rows[i].childItemCode)
+      row.childItemCode = rows[i].childItemCode;
     for (const k of ['itemCode', 'materialCode', 'materialName', 'accessoryFlag', 'sourceVersion']) {
       if (view(sheets[key].resource, k) && (k === 'itemCode' ? row.itemId : row.materialId)) Reflect.set(row, k, rows[i][k]);
     }
@@ -141,7 +163,8 @@ export function mergeSheet(sheet: Sheet, existing: SheetRow[], incoming: SheetRo
     if (!candidates.has(id)) candidates.set(id, []);
     candidates.get(id)!.push(row);
   }
-  const updates = Object.keys(fields).filter((k) => !identity.includes(k) && k !== 'remark' && (sheet !== 'milestones' || k === 'plannedDate'));
+  // 款号和版本提供用料，子款归属由订单维护，带入时不覆盖。多条不同归属的同料不可猜测。
+  const updates = Object.keys(fields).filter((k) => !identity.includes(k) && k !== 'childItemId' && k !== 'remark' && (sheet !== 'milestones' || k === 'plannedDate'));
   const editable = (k: string, r: SheetRow) => view(resource, k) && allow(resource + (r.id ? '' : 'Create'), k);
   const compareValue = (key: string, v: SheetRow[string]) =>
     ['quantity', 'price', 'lossRate', 'ratio', 'value', 'tolerance', 'plannedQty', 'packCount'].includes(key) ? displayDecimal(v) : normalized(v);
@@ -154,6 +177,8 @@ export function mergeSheet(sheet: Sheet, existing: SheetRow[], incoming: SheetRo
     updated = 0;
   for (const source of incoming) {
     const list = candidates.get(key(source)) || [];
+    if (sheet === 'productionBom' && list.length > 1 && new Set(list.map((row) => row.childItemId)).size > 1)
+      throw new Error('同一用料有多条子款归属，请手工核对后更新');
     if (!list.length) {
       const fresh = cloneForDisplay(sheet, [source], (res, k) => allow(res, k) && view(resource, k), view)[0];
       if (identity.some((k) => normalized(source[k]) !== normalized(fresh[k]))) throw new Error('新增行缺少标识字段权限，无法安全带入');

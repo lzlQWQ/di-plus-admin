@@ -59,6 +59,8 @@ describe('申购转采购', () => {
     expect(remainingQty(line)).toBe('0.00000012');
     expect(remainingQty({ quantity: '80' })).toBeUndefined();
     expect(remainingQty({ quantity: '80', purchasedQuantity: '85' })).toBe('0');
+    expect(remainingQty({ quantity: '80', purchasedQuantity: '15', requisitionClosed: true })).toBe('0');
+    expect(remainingQty({ quantity: '80', purchasedQuantity: '15', requisitionClosed: false })).toBe('65');
     expect(validTransfer('0.00000012', remainingQty(line))).toBe(true);
     for (const q of [null, '0', '-1', '0.00000013']) expect(validTransfer(q, remainingQty(line))).toBe(false);
   });

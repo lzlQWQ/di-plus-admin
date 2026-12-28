@@ -137,16 +137,7 @@
   import type { Item, StyleMaterial } from '/@/api/business/product/item/item-model';
   import type { Line } from '/@/api/business/order/order-api';
   const Quantity = Decimal.clone({ precision: 60 });
-  type Option = { code: string; name: string };
-  function sameVariant(expected: string | undefined, value: string | undefined, options: Option[] = []) {
-    if (!expected) return true;
-    if (!value) return false;
-    const keys = new Set(options.filter((o) => o.code === value || o.name === value).map((o) => o.code));
-    if (keys.size > 1) throw new Error('款色或款码重名，请核对');
-    const expectedKeys = new Set(options.filter((o) => o.code === expected || o.name === expected).map((o) => o.code));
-    if (expectedKeys.size > 1) throw new Error('款色或款码重名，请核对');
-    return [...keys][0] && expectedKeys.size ? expectedKeys.has([...keys][0]) : expected === value;
-  }
+  import { sameVariant } from './variant-match';
   export function previousDemand(previous: Line, lines: Line[]) {
     const ids = new Set(previous.sourceLineIds || []);
     if (!ids.size) {

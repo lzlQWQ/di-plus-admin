@@ -21,6 +21,10 @@
     @close="close"
   >
     <section ref="body" class="order-body">
+      <a-alert v-if="processingUncertain" show-icon type="warning" message="提交结果未确认，请关闭并核对采购单和加工进度，再决定是否重新办理。" />
+      <a-alert v-else-if="processingSource && editable && !processingWritable" show-icon type="warning" message="加工来源或转采购权限不足，单头和明细业务字段只读。" />
+      <a-alert v-if="warningSource" show-icon :type="warningUncertain ? 'warning' : 'info'"
+        :message="warningUncertain ? '提交结果未确认，请关闭并刷新转单历史，核对采购单后再操作。' : '库存预警转采购 · 仓库、物料、单位和采购数量已锁定。'" />
       <a-alert
         v-if="production && draft.adjustmentStatus === 'PENDING' && tab !== 'adjustment'"
         type="info"
@@ -60,6 +64,11 @@
             :class="{ wide: ['deliveryAddress', 'takeAddress', 'productionRemark', 'packingRemark'].includes(field) }"
           >
             <a-input v-if="sources[field] && (!available(field) || !write(field))" :value="snapshot(field)" disabled placeholder="—" />
+            <a-checkbox
+              v-else-if="field === 'autoCloseOddments'"
+              v-model:checked="draft.autoCloseOddments"
+              :disabled="busy || !write(field)"
+            >审核时结案来源余量</a-checkbox>
             <EnumSelect
               v-else-if="field === 'requestType'"
               enum-name="ORDER_REQUEST_TYPE_ENUM"
@@ -86,7 +95,7 @@
             />
             <a-select
               v-else-if="choices[field]"
-              :value="choices[field].some((option) => option.value === draft[field]) ? draft[field] : undefined"
+              :value="choiceValue(field)"
               :options="choices[field]"
               :disabled="!write(field) || !available(field)"
               option-filter-prop="label"
@@ -161,7 +170,7 @@
               :min="0"
               :max="field === 'actualTaxRate' ? 100 : undefined"
             />
-            <ArchiveText v-else-if="field === 'warehouse'" kind="warehouse" :context="draft" :value="draft.warehouse" :disabled="!write(field)" :maxlength="100" placeholder="仓库名称" @update:value="set(field,$event)" />
+            <ArchiveText v-else-if="field === 'warehouse'" kind="warehouse" :context="draft" :value="draft.warehouse" :disabled="warningSource || !write(field)" :maxlength="100" placeholder="仓库名称" @update:value="set(field,$event)" />
             <a-input
               v-else
               :value="draft[field]"
@@ -243,6 +252,7 @@
           <span v-else-if="draft.requestType === 'SUPPLEMENT'">额外补料不占原订单需求，请在备注中说明补料原因。</span>
           <span v-else>独立申购不绑定生产订单。可直接选物料，或从款号档案带入用料。</span>
         </div>
+        <div v-else-if="processingSource" class="source-hint">已关联物料加工单。按采购单位填写本次采购量，保存后占用加工用料额度。</div>
         <div v-else-if="boundCount" class="source-hint">已关联申购 {{ boundCount }} 行。物料、规格及来源已锁定，可调整本次采购量和交期。</div>
         <PoMatrix
           @saved-action="design.queue"
@@ -274,12 +284,12 @@
               <a-button v-if="!production && lineGroup === 'supply' && lineView('unitRate')" :disabled="busy" @click="convertSupplier">{{
                 requisition ? '按申购量换算' : '按采购量换算'
               }}</a-button>
-              <a-button v-if="purchase && canAdd && canTransfer(kind, user, !!draft.id)" :disabled="busy" @click="picker?.open()">选申购单</a-button>
-              <a-button v-if="!production && canAdd && canBom" :disabled="busy" @click="reviewSource()">{{
+              <a-button v-if="purchase && !fixedSource && canAdd && canTransfer(kind, user, !!draft.id)" :disabled="busy" @click="picker?.open()">选申购单</a-button>
+              <a-button v-if="!production && !fixedSource && canAdd && canBom" :disabled="busy" @click="reviewSource()">{{
                 fromOrderOnly ? '选生产订单' : '导入款 BOM'
               }}</a-button>
-              <a-button v-if="!production && canPick && lineView('price')" :disabled="busy" data-design-trigger="saved" data-design-button="更新单价" @click="refreshPrices">更新单价</a-button>
-              <a-button v-if="!fromOrderOnly" :disabled="!canAdd || busy" data-design-button="明细·添加明细" data-design-trigger="saved" @click="add()"><PlusOutlined />添加明细</a-button></a-space
+              <a-button v-if="!production && canPick && lineView('price') && (!purchase || pricing.can('adjust'))" :disabled="busy" data-design-trigger="saved" data-design-button="更新单价" @click="refreshPrices">更新单价</a-button>
+              <a-button v-if="!fixedSource && !fromOrderOnly" :disabled="!canAdd || busy" data-design-button="明细·添加明细" data-design-trigger="saved" @click="add()"><PlusOutlined />添加明细</a-button></a-space
             >
           </div>
           <a-alert v-if="!production && minWarning" type="warning" show-icon :message="minWarning" style="margin-bottom: 8px" />
@@ -304,7 +314,7 @@
                   <a-button
                     v-if="
                       !production &&
-                      !line.requisitionLineId &&
+                      !fixedSource && !line.requisitionLineId &&
                       line.sourceOrderId &&
                       lineGroup === 'source' &&
                       canBom &&
@@ -318,11 +328,11 @@
                     >核对</a-button
                   >
                   <a-button
-                    v-if="!line.requisitionLineId && !fromOrderOnly"
+                    v-if="!fixedSource && !line.requisitionLineId && !fromOrderOnly"
                     type="link"
                     size="small"
                     :disabled="!canAdd || busy"
-                    data-design-button="明细·复制" data-design-trigger="saved" @click="add(line, index)"
+                    data-design-button="明细·复制" data-design-trigger="saved" @click="add(line)"
                     >复制</a-button
                   >
                   <a-button danger type="text" size="small" :disabled="busy || (!!line.id && !lineWrite('quantity', line))" data-design-button="明细·移除" data-design-trigger="saved" @click="remove(line)"
@@ -332,8 +342,14 @@
               </template>
               <template v-else-if="executionKeys.includes(column.dataIndex)">{{ displayDecimal(line[column.dataIndex]) || '—' }}</template>
               <template v-else-if="column.dataIndex === 'remainingQty'">{{ displayDecimal(remainingQty(line)) || '—' }}</template>
+              <template v-else-if="column.dataIndex === 'requisitionClosed'">{{ line.requisitionClosed ? '是' : '否' }}</template>
               <template v-else-if="column.dataIndex === 'plannedQty'">{{ planText(line) }}</template>
               <template v-else-if="column.dataIndex === 'amount'">{{ displayDecimal(amount(line)) }}</template>
+              <div v-else-if="purchase && column.dataIndex === 'price' && showPrice" class="line-pricing" data-change-field="lines">
+                <DecimalNumber v-if="priceWritable(line)" v-model:value="line.price" :min="0" :disabled="busy" :aria-label="labels.price" :controls="false" :placeholder="line.id ? '' : '保存时取价'" @update:value="priceDefaults.forget(line)" />
+                <span v-else class="readonly">{{ displayDecimal(line.price) }}</span>
+                <a-button type="link" size="small" :disabled="busy || !line.itemId" title="试算供应商价、查询历史采购价" @click="previewPrice(line)">查价</a-button>
+              </div>
               <div v-else :data-change-field="'lines'">
                 <template v-if="!lineWrite(column.dataIndex, line) || sourceLocked(line, column.dataIndex)">
                   <span class="readonly" :title="lineText(line, column.dataIndex)">{{ lineText(line, column.dataIndex) }}</span>
@@ -362,7 +378,7 @@
                   :value="line.itemId"
                   :label="itemLabel(line)"
                   :disabled="busy || !canPick"
-                  @pick="(id, code, name) => pick(line, id, code, name)"
+                  @pick="(id: string, code: string, name: string) => pick(line, id, code, name)"
                   :show-code="lineView('itemCode')"
                   :show-name="lineView('itemName')"
                 />
@@ -433,7 +449,7 @@
         :order-only="fromOrderOnly"
         :style-only="requisition && draft.requestType === 'INDEPENDENT'"
         :supplement="requisition && draft.requestType === 'SUPPLEMENT'"
-        :remaining="500 - (draft.lines?.filter((r) => r.itemId).length || 0)"
+        :remaining="500 - (draft.lines?.filter((r: Line) => r.itemId).length || 0)"
         @append="appendBom"
       />
       <DemandShares v-if="tab === 'shares' && hasShares" :rows="initial.lines || []" :line-view="lineView" />
@@ -480,7 +496,7 @@
         :editable="write(tab) && !busy"
         :total="view('totalAmount') ? total('amount') : undefined"
         @update:rows="
-          (rows) => {
+          (rows: SettlementRow[]) => {
             if (tab === 'expenses' || tab === 'installments') draft[tab] = rows;
           }
         "
@@ -579,7 +595,8 @@
       </div>
     </template>
   </RecordPanel>
-  <RequisitionPicker v-if="purchase" ref="picker" :kind="kind" :draft="draft" :creating="!open" @append="appendTransfer" />
+  <PricingPreview v-if="purchase && open && showPrice" ref="pricingPreview" />
+  <RequisitionPicker v-if="purchase && !fixedSource" ref="picker" :kind="kind" :draft="draft" :creating="!open" @append="appendTransfer" />
   <a-modal v-model:open="showMatrix" title="按颜色和尺码配量" width="min(960px,94vw)" ok-text="带入明细" @ok="applyMatrix">
     <RecordTable
       class="line-grid"
@@ -606,6 +623,8 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { warningPurchaseApi, type WarningPurchase } from '/@/api/business/stock/warning-purchase-api';
+  import { canCreateWarning, warningLine } from '/@/components/business/stock/warning-purchase';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { designKey, provideDesign, fieldIssue, type Visible } from '/@/components/business/design/page-design';
   import { isRequired, missingRequired as missingHeader } from '/@/components/business/design/required-fields';
@@ -636,6 +655,10 @@
   } from '/@/api/business/order/order-api';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import DemandShares from '/@/components/business/order/components/demand-shares.vue';
+  import PricingPreview from '/@/components/business/material/pricing/preview.vue';
+  import { pricingAccess, purchaseMatch, canChangePrice } from '/@/components/business/material/pricing/rules';
+  import { usePriceDefaults } from '/@/components/business/material/pricing/defaults';
+  import { materialPricingApi } from '/@/api/business/material/pricing/pricing-api';
   import RequisitionPicker from '/@/components/business/order/components/requisition-picker.vue';
   import TransferDialog from '/@/components/business/order/components/transfer-dialog.vue';
   import {
@@ -648,7 +671,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { MATERIAL_UNIT, MATERIAL_YEAR, MATERIAL_SEASON } from '/@/constants/support/dict-const';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -680,8 +703,9 @@
   import OrderSummary from './components/order-summary.vue';
   import ProductionSheets from './components/production-sheets.vue';
   import { planKey, previewPlan } from './components/plan-quantities';
-  import { sheets, sheetKeys, sheetPayload, cloneForDisplay, type SheetRow } from './components/production-sheets';
+  import { sheets, sheetKeys, sheetPayload, cloneForDisplay, canViewBomChild, type SheetRow } from './components/production-sheets';
   import BomPicker from './components/bom-picker.vue';
+  import { canPurchase, validProcessingPurchase } from '/@/components/business/cooperation/components/processing';
   import { basicCountryApi } from '/@/api/business/basic/country/country-api';
   import { basicTransportApi } from '/@/api/business/basic/transport/transport-api';
   import ItemPicker from './item-picker.vue';
@@ -732,7 +756,8 @@
     tab = ref('main');
   const activeSheet = computed(() => sheetKeys.find((k) => k === tab.value && production && view(k)));
   const availableSheets = computed(() => (production ? sheetKeys.filter((k) => view(k)) : []));
-  const grant = (resource: string, key: string) => user.canViewField(resource.replace(/Create$/, ''), key) && user.canEditField(resource, key);
+  const grant = (resource: string, key: string) =>
+    (key !== 'childItemId' || canViewBomChild(user)) && user.canViewField(resource.replace(/Create$/, ''), key) && user.canEditField(resource, key);
   function changeSheet(rows: SheetRow[]) {
     const key = activeSheet.value;
     if (key && write(key) && !busy.value) draft.value[key] = rows;
@@ -752,7 +777,21 @@
   const boundCount = computed(() =>
     purchase && view('lines') && lineView('requisitionNo') ? draft.value.lines?.filter((r) => r.requisitionNo).length : 0
   );
+  const processingLimits = ref(new Map<string, string>());
+  const processingUncertain = ref(false);
+  const processingSource = computed(() =>
+    purchase && view('lines') && lineView('processingLineId') &&
+    (processingLimits.value.size > 0 || (!!draft.value.id && !!initial.lines?.some((line) => line.processingLineId || line.processingNo)))
+  );
+  const processingWritable = computed(() => !processingSource.value || canPurchase(user, props.kind, !!draft.value.id));
+  const warningSeed = ref<WarningPurchase>();
+  const warningUncertain = ref(false);
+  const warningSource = computed(() => purchase && !!(warningSeed.value || draft.value.warningLinked));
+  const fixedSource = computed(() => warningSource.value || processingSource.value);
   const sourceLocked = (line: Line, key: string) =>
+    (fixedSource.value && ['itemId', 'unitName', 'productionNo'].includes(key)) ||
+    (warningSource.value && key === 'quantity') ||
+    (processingSource.value && ['spec', 'processingNo'].includes(key)) ||
     ((!!line.requisitionLineId || !!line.requisitionNo) && (boundFields as readonly string[]).includes(key)) ||
     (!!line.sourceBomId &&
       ([
@@ -785,7 +824,7 @@
     body.value?.closest('.record-panel-body')?.scrollTo(0, 0);
   });
   const lineView = (k: string) => user.canViewField(props.kind + 'Line', k);
-  const editable = computed(() => can('query') && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
+  const editable = computed(() => !warningUncertain.value && !processingUncertain.value && can('query') && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
   const inlineLimit = 5;
   const extraFields = computed(() => design.fields.value.filter(f => design.shown(f.field.code) && (draft.value.id || f.create)));
   const inlineFields = computed(() => extraFields.value.length <= inlineLimit ? extraFields.value : []);
@@ -793,9 +832,50 @@
   watch(extraFields, (fields) => {
     if (tab.value === 'extensions' && fields.length <= inlineLimit) tab.value = 'main';
   });
-  const write = (k: string) => editable.value && view(k) && user.canEditField(props.kind + (draft.value.id ? '' : 'Create'), k);
+  const write = (k: string) =>
+    editable.value && processingWritable.value && view(k) && user.canEditField(props.kind + (draft.value.id ? '' : 'Create'), k) &&
+    (k !== 'autoCloseOddments' || (purchase && user.hasPermission(meta.perm + ':autoClose')));
   const canSave = computed(() => editable.value && (headerKeys.some(write) || availableSheets.value.some(write) || design.writable.value));
-  const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k);
+  const pricing = pricingAccess(user);
+  const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
+  const canAdjust = (row: Line) => !purchase || canChangePrice(row, pricing.can('adjust'));
+  const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k)
+    && (k !== 'price' || canAdjust(row));
+  const priceWritable = (line: Line) => lineWrite('price', line) && !sourceLocked(line, 'price');
+  const showPrice = computed(() => purchase && view('lines') && ['partyId', 'currencyId', 'orderDate'].every(view) &&
+    ['itemId', 'unitName', 'quantity', 'price', 'spec', 'colorCode'].every(lineView) &&
+    (pricing.match(true, !isFabric(props.kind)) || pricing.history(!isFabric(props.kind))));
+  const priceDefaults = usePriceDefaults(
+    () => showPrice.value ? draft.value : {},
+    line => showPrice.value && pricing.match(true, !isFabric(props.kind)) && !!openingSession && isCurrentSession(openingSession) && priceWritable(line),
+    async query => (await materialPricingApi.matches(query)).data?.price
+  );
+  async function previewPrice(line: Line) {
+    if (!showPrice.value || busy.value || !line.itemId) return;
+    const row = draft.value;
+    if (priceDefaults.hasEntries()) {
+      pending.value++;
+      try {
+        await priceDefaults.settle();
+      } finally {
+        pending.value--;
+      }
+      if (row !== draft.value || busy.value || !showPrice.value || !row.lines?.includes(line)) return;
+    }
+    const query = purchaseMatch(row, line);
+    const current = line.price;
+    const allowed = () => showPrice.value && !busy.value && draft.value === row && !!row.lines?.includes(line) &&
+      current === line.price && JSON.stringify(query) === JSON.stringify(purchaseMatch(row, line));
+    pricingPreview.value?.open({
+      price: true, accessory: !isFabric(props.kind), title: [itemLabel(line), row.partyName, row.currencyId ? row.currencyName : '未指定币种'].filter(Boolean).join(' · '),
+      query, current, allowed,
+      apply: priceWritable(line) ? value => {
+        if (!allowed() || !priceWritable(line)) return;
+        priceDefaults.forget(line);
+        line.price = value;
+      } : undefined,
+    });
+  }
   const hasShares = computed(
     () =>
       !production &&
@@ -878,6 +958,7 @@
     (
       [
         ...(requisition ? (['requestType'] as const) : []),
+        ...(purchase && (draft.value.id || write('autoCloseOddments')) ? (['autoCloseOddments'] as const) : []),
         'partyId',
         'orderDate',
         'deliveryDate',
@@ -976,8 +1057,9 @@
               'colorCode',
               'unitName',
               'quantity',
-              ...(requisition && draft.value.id ? ['purchasedQuantity', 'remainingQty'] : []),
+              ...(requisition && draft.value.id ? ['purchasedQuantity', 'remainingQty', 'requisitionClosed'] : []),
               ...(boundCount.value ? ['requisitionNo'] : []),
+              ...(processingSource.value ? ['processingNo'] : []),
               'price',
               'amount',
               'rolls',
@@ -1083,7 +1165,7 @@
       (k) =>
         (k === 'remainingQty'
           ? lineView('quantity') && lineView('purchasedQuantity') && view('status') && draft.value.status === 'APPROVED'
-          : lineView(k)) &&
+          : lineView(k === 'processingNo' ? 'processingLineId' : k)) &&
         (production ||
           isFabric(props.kind) ||
           !['rolls', 'weight', 'width', 'rollWeight', 'tareWeight', 'paperWeight', 'metersPerKg'].includes(k) ||
@@ -1143,10 +1225,12 @@
     for (const k of bindingKeys) Reflect.deleteProperty(row, k);
   }
   function reviewSource(line?: Line) {
+    if (fixedSource.value) return;
     reviewing = line;
     bom.value?.open(line);
   }
   function appendBom(rows: Line[]) {
+    if (fixedSource.value) return;
     if (!write('lines') || !canAdd.value || busy.value || !canBom.value) return;
     if (fromOrderOnly.value && rows.some((r) => !r.sourceBomId || !r.sourceLineIds?.length))
       return message.warning('请先在生产订单中保存 BOM，再按订单申购');
@@ -1244,6 +1328,7 @@
     message.info('已换算 ' + count + ' 行，1 个供应商单位等于换算率个采购单位');
   }
   function refreshPrices() {
+    if (purchase && !pricing.can('adjust')) return;
     const token = generation;
     Modal.confirm({
       title: '按物料档案更新采购单价？',
@@ -1262,7 +1347,8 @@
           if (token !== generation) return;
           let count = 0;
           for (const r of targets)
-            if (prices.has(r.itemId!)) {
+            if (prices.has(r.itemId!) && priceWritable(r) && (!purchase || pricing.can('adjust'))) {
+              priceDefaults.forget(r);
               r.price = prices.get(r.itemId!);
               count++;
             }
@@ -1304,7 +1390,7 @@
       title: (k === 'itemId' ? (production ? '款号 · 款名' : '编码 · 物料名称') : labels[k]) + (['itemId', 'quantity'].includes(k) ? ' *' : ''),
       dataIndex: k,
       width:
-        k === 'itemId'
+        k === 'price' && showPrice.value ? 178 : k === 'itemId'
           ? 236
           : k.endsWith('Date')
           ? 160
@@ -1312,7 +1398,7 @@
           ? 184
           : k === 'sizeName' || k === 'unitName' || k === 'rolls'
           ? 86
-          : k === 'requisitionNo'
+          : k === 'requisitionNo' || k === 'processingNo'
           ? 216
           : k === 'po'
           ? 170
@@ -1322,7 +1408,7 @@
       headerQuery: false,
     })),
     ...rowColumns.columns('lines'),
-    ...(write('lines')
+    ...(write('lines') && !warningSource.value
       ? [
           {
             title: '操作',
@@ -1346,6 +1432,7 @@
     return line[k]?.toString() || '—';
   }
   function remove(line: Line) {
+    if (warningSource.value) return;
     const list = draft.value.lines;
     if (!list || !write('lines')) return;
     const pos = list.indexOf(line);
@@ -1423,6 +1510,9 @@
   function available(k: string) {
     const [permission, res, ...keys] = sources[k];
     return user.hasPermission(permission + ':query') && keys.every((v) => user.canViewField(res, v));
+  }
+  function choiceValue(field: keyof Order) {
+    return choices[field]?.find((option) => option.value === draft.value[field])?.value;
   }
   const choices = reactive<Record<string, { value: string; label: string }[]>>({
     supplierAddressId: [],
@@ -1502,6 +1592,7 @@
   // 只自动替换由当前地址带入且用户尚未编辑的派生值。
   const brought = new Map<string, { source: string; value: unknown }>();
   function canFill(key: string) {
+    if (warningSource.value && key === 'warehouse') return false;
     return write(key) && (!sources[key] || available(key));
   }
   function applyFill(rows: FillRow[]) {
@@ -1535,6 +1626,7 @@
     draft.value[field === 'partyId' ? 'partyName' : 'factoryName'] = selection?.name;
   }
   async function set(k: string, value: unknown, confirmed = false) {
+    if (warningSource.value && k === 'warehouse') return;
     if (!write(k)) return;
     const row = draft.value;
     const session = captureSession();
@@ -1697,9 +1789,10 @@
     return detail;
   }
   async function pick(line: Line, id: string, code: string, name: string) {
-    if (line.itemId === id || !canPick.value || !lineWrite('itemId', line)) return;
+    if (fixedSource.value || line.itemId === id || !canPick.value || !lineWrite('itemId', line)) return;
     if (!production && lineWrite('productionNo', line)) detach(line);
     if (!production && lineWrite('po', line)) line.po = undefined;
+    priceDefaults.forget(line);
     line.itemId = id;
     line.itemName = lineView('itemName') ? name : undefined;
     line.itemCode = lineView('itemCode') ? code : undefined;
@@ -1764,6 +1857,13 @@
     if (lineWrite('price', line) && line.price == null && !production) line.price = data.price;
     for (const [key, value] of Object.entries(materialDefaults[id] || {})) if (lineWrite(key, line) && value != null) Reflect.set(line, key, value);
     defaultVariants(line, data, lineWrite);
+    if (purchase && !line.id && showPrice.value && pricing.match(true, !isFabric(props.kind))) {
+      priceDefaults.remember(line, () => {
+        const variants = data.specs.filter(v => v.name && v.name === line.spec);
+        return (variants.length === 1 && orderVariantAccess('specPrice') ? variants[0].price : undefined)
+          ?? (orderVariantAccess('purchasePrice') ? data.price : undefined);
+      });
+    }
   }
   const keys = new WeakMap<Line, number>();
   let rowKey = 0;
@@ -1784,11 +1884,14 @@
     if (copy.requisitionLineId && lineView('requisitionNo')) copy.requisitionNo = line.requisitionNo;
     return copy;
   }
-  function add(line?: Line, index?: number, initial = false) {
+  function add(line?: Line, initial = false) {
+    if (fixedSource.value) return;
     if (!canAdd.value || pending.value || saving.value) return;
     const list = (draft.value.lines ??= []);
     if (list.length >= 500) return message.warning('每单最多 500 行明细');
-    list.splice(index == null ? list.length : index + 1, 0, line ? duplicate(line) : {});
+    const index = line ? list.indexOf(line) : list.length;
+    if (index < 0) return;
+    list.splice(line ? index + 1 : index, 0, line ? duplicate(line) : {});
     if (!initial) design.queue(line ? '详情·明细·复制' : '详情·明细·添加明细');
   }
   const showMatrix = ref(false),
@@ -1851,6 +1954,13 @@
     if (!view('lines') || !lineView(key)) return displayDecimal(key === 'quantity' ? draft.value.totalQty : draft.value.totalAmount);
     return (draft.value.lines || []).reduce((sum, line) => sum.add((key === 'quantity' ? line.quantity : amount(line)) || 0), new Money(0)).toFixed();
   }
+  async function startFromProcessing(lines: Line[]) {
+    if (busy.value || open.value || !purchase) return;
+    const limits = new Map(lines.map((line) => [line.processingLineId ?? '', line.quantity ?? '']));
+    if (lines.length > 500 || !validProcessingPurchase(user, props.kind, lines, limits))
+      return message.warning('请重新核对加工来源、权限和可采购量，每单不超过 500 行');
+    await start(undefined, false, { lines });
+  }
   async function startFromPlan(lines: Line[]) {
     if (
       busy.value ||
@@ -1872,11 +1982,22 @@
       return message.warning('缺少生产单号、单位或 PO 新增权限');
     await start(undefined, false, { lines });
   }
+  async function startWarning(source: WarningPurchase) {
+    if (!purchase || busy.value || open.value || !canCreateWarning(user, props.kind, source)) return;
+    warningSeed.value = source;
+    try {
+      await start(undefined, false, { lines: [warningLine(source)] });
+    } finally {
+      if (!open.value) warningSeed.value = undefined;
+    }
+  }
   function startTransfer(id: string) {
+    if (fixedSource.value) return;
     if (!purchase || busy.value || open.value || !canTransfer(props.kind, user)) return;
     picker.value?.open(id);
   }
   async function appendTransfer(transfer: Transfer) {
+    if (fixedSource.value) return;
     if (!purchase || busy.value || !canTransfer(props.kind, user, !!draft.value.id)) return;
     if (!open.value) {
       await start(undefined, false, transfer);
@@ -1932,6 +2053,8 @@
       if (!requisition && !available('partyId')) return message.warning('新单需要' + party + '查询及名称查看权限');
     }
     selectedPlan.value = undefined;
+    processingUncertain.value = false;
+    processingLimits.value.clear();
     const token = ++generation,
       session = captureSession();
     adjustDraft.value = '';
@@ -1949,6 +2072,10 @@
     try {
       const source: Order = row?.id ? (await api.detail(row.id)).data : {};
       if (token !== generation || !isCurrentSession(session)) return;
+      if (copy && purchase && source.warningLinked)
+        return message.warning('预警采购请回库存预警重新测算。独立需求请另建采购单。');
+      if (copy && purchase && source.lines?.some((line) => line.processingLineId || line.processingNo))
+        return message.warning('关联加工单的采购请从加工进度重新转入');
       if (
         copy &&
         purchase &&
@@ -1981,7 +2108,7 @@
       if (!draft.value.id) {
         if (copy) {
           for (const k of headerKeys)
-            if (write(k) && !['lines', 'attachmentIds', 'orderPictures', 'orderPictureNotes', 'orderPictureSort'].includes(k))
+            if (write(k) && !['autoCloseOddments', 'lines', 'attachmentIds', 'orderPictures', 'orderPictureNotes', 'orderPictureSort'].includes(k))
               Reflect.set(draft.value, k, source[k]);
           for (const group of ['expenses', 'installments'] as const) {
             if (write(group)) draft.value[group] = source[group]?.map((r) => childPayload(group, r, undefined, true));
@@ -2004,8 +2131,17 @@
         }
         if (requisition && write('requestType') && !draft.value.requestType) draft.value.requestType = seed ? 'ORDER' : 'INDEPENDENT';
         if (seed) {
+          if (warningSeed.value) draft.value.warehouse = warningSeed.value.warehouseName;
           if (seed.source) applySource(seed.source);
-          draft.value.lines = seed.lines.map(duplicate);
+          draft.value.lines = seed.lines.map((line) => {
+            const copy = duplicate(line);
+            if (purchase && line.processingLineId && lineWrite('processingLineId', copy)) {
+              copy.processingLineId = line.processingLineId;
+              copy.processingNo = line.processingNo;
+              processingLimits.value.set(line.processingLineId, line.quantity ?? '');
+            }
+            return copy;
+          });
           for (const line of draft.value.lines) {
             if (seed.source && seed.source.currencyId !== draft.value.currencyId) line.price = undefined;
             if (line.dueDate && line.dueDate < dayjs().format('YYYY-MM-DD')) line.dueDate = undefined;
@@ -2013,7 +2149,7 @@
         }
         if (production && write('sizeUnit') && !draft.value.sizeUnit) draft.value.sizeUnit = 'cm';
         if (write('orderDate')) draft.value.orderDate = dayjs().format('YYYY-MM-DD');
-        if (!draft.value.lines?.length) add(undefined, undefined, true);
+        if (!draft.value.lines?.length) add(undefined, true);
       }
       attachments.value = source.id && !copy ? source.attachmentFiles || [] : [];
       try {
@@ -2034,6 +2170,7 @@
     }
   }
   function close() {
+    priceDefaults.clear();
     generation++;
     open.value = false;
     showMatrix.value = false;
@@ -2042,6 +2179,10 @@
     initial = {};
     adjustDraft.value = '';
     openingSession = undefined;
+    processingUncertain.value = false;
+    processingLimits.value.clear();
+    warningSeed.value = undefined;
+    warningUncertain.value = false;
     attachments.value = [];
   }
   async function leave() {
@@ -2075,6 +2216,7 @@
       const updates = row.lines.map((line, index) => {
         const before = line.id ? old.get(line.id) : undefined;
         const entry: Record<string, unknown> = line.id ? { id: line.id } : {};
+        if (!row.id && line.processingLineId && lineWrite('processingLineId', line)) entry.processingLineId = line.processingLineId;
         if (rowColumns.patch('lines',line,before,entry)) changed = true;
         if (!before || initial.lines?.[index]?.id !== line.id) changed = true;
         for (const key of lineKeys) {
@@ -2095,6 +2237,11 @@
   async function save() {
     if (!editable.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return;
     const row = draft.value;
+    if (!row.id && (processingLimits.value.size || row.lines?.some((line) => line.processingLineId)) &&
+        !validProcessingPurchase(user, props.kind, row.lines ?? [], processingLimits.value)) {
+      tab.value = 'main';
+      return message.warning('加工转采购需保留同类来源，数量应大于零且不超过可采购量，请核对权限和明细');
+    }
     const requiredRow = rowColumns.missing(row, initial, write);
     if (requiredRow) {
       tab.value = requiredRow.group === 'lines' ? (production && requiredRow.section === 'lines' ? 'vertical' : 'main') : requiredRow.group;
@@ -2105,6 +2252,15 @@
       collapsed.value = false;
       tab.value = extraFields.value.length > inlineLimit ? 'extensions' : 'main';
       return message.warning(missing.message);
+    }
+    if (purchase && priceDefaults.hasEntries()) {
+      pending.value++;
+      try {
+        await priceDefaults.settle();
+      } finally {
+        pending.value--;
+      }
+      if (row !== draft.value || busy.value || !editable.value || !openingSession || !isCurrentSession(openingSession)) return;
     }
     // 只改单头扩展时，不要求用户补录旧单的 PO、结算资料或历史明细。
     const input = payload();
@@ -2186,20 +2342,31 @@
     saving.value = true;
     try {
       const config = design.actionConfig();
-      if (config) await api.save(input, update, config);
+      if (warningSeed.value) {
+        if (update || !canCreateWarning(user, props.kind, warningSeed.value)) return message.warning('预警转采购权限已变化，请重新测算');
+        await warningPurchaseApi.save(warningSeed.value, input, config);
+      } else if (config) await api.save(input, update, config);
       else await api.save(input, update);
       if (token !== generation || !isCurrentSession(session)) return;
       message.success('保存成功');
       close();
       emit('saved');
-    } catch {
+    } catch (error) {
+      if ((warningSeed.value || processingSource.value) && token === generation && isCurrentSession(session)) {
+        const { code } = readSaveFailure(error);
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (code === 30004 || code === 30038 || (code == null && status !== 403)) {
+          if (processingSource.value) processingUncertain.value = true;
+          else warningUncertain.value = true;
+        }
+      }
       // 接口层展示校验结果，留在当前草稿供用户纠正。
       return;
     } finally {
       saving.value = false;
     }
   }
-  defineExpose({ start, startFromPlan, startTransfer, close, leave, open });
+  defineExpose({ start, startFromProcessing, startFromPlan, startWarning, startTransfer, close, leave, open });
   import { provideRowSheet } from '/@/components/business/design/row-columns';
   provideRowSheet(()=>draft.value, key=>!busy.value && write(key));
 </script>
@@ -2308,6 +2475,12 @@
   .line-grid {
     min-width: 0;
     width: 100%;
+  }
+  .line-pricing {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px;
   }
   .order-body .archive-summary {
     margin-block-start: 0;

@@ -1,9 +1,16 @@
 <template>
   <OrderList kind="productionOrder">
-    <template #related="{ target, blocked }">
+    <template #related="{ target, blocked, reload }">
       <a-button v-if="canPlan" :disabled="blocked || !available(target)" @click="openPlan(target)">物料计划</a-button>
       <a-button v-if="track.view('orderNo')" :disabled="blocked || !canTrack(target)" @click="openProgress(target)">订单进度</a-button>
+      <a-button v-if="tasks.view('productionId')" :disabled="blocked || !target?.id" @click="openTasks(target)">订单任务</a-button>
       <a-button v-if="transfer()" :disabled="blocked || !canIssue(target) || issuing || !!editor?.visible" @click="issue(target)">下达制单</a-button>
+      <SuitIssue
+        v-if="splitSuit()"
+        :source="target"
+        :blocked="blocked || !canIssue(target) || issuing || !!editor?.visible"
+        @reload="reload"
+      />
     </template>
   </OrderList>
   <MpsForm v-if="mounted && transfer()" ref="editor" />
@@ -11,6 +18,7 @@
 <script setup lang="ts">
   import { computed, nextTick, ref } from 'vue';
   import MpsForm from '/@/views/business/mps/order/form.vue';
+  import SuitIssue from '/@/views/business/mps/order/components/suit-issue.vue';
   import { useMpsAccess } from '/@/views/business/mps/order/access';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRouter } from 'vue-router';
@@ -18,13 +26,18 @@
   import type { Order } from '/@/api/business/order/order-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { access, canTrack, trackPath } from '/@/api/business/track/track-model';
+  import { taskAccess, taskPath } from '/@/api/business/tasks/tasks-model';
   const router = useRouter();
   const user = useUserStore();
   const track = access(user);
+  const tasks = taskAccess(user);
+  function openTasks(row?: Order) {
+    if (tasks.view('productionId') && row?.id) void router.push({ path: taskPath, query: { productionId: row.id } });
+  }
   function openProgress(row?: Order) {
     if (track.view('orderNo') && canTrack(row)) void router.push({ path: trackPath, query: { orderId: row?.id } });
   }
-  const { transfer } = useMpsAccess();
+  const { transfer, splitSuit } = useMpsAccess();
   const editor = ref<InstanceType<typeof MpsForm>>();
   const mounted = ref(false);
   const issuing = ref(false);
