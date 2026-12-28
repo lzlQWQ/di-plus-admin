@@ -323,7 +323,7 @@
   const kind = props.kind;
   const user = useUserStore();
   const api = financeApi(kind);
-  const { meta, view, can, partners, missing, allowed, authorized, write } = useFinanceAccess(kind);
+  const { meta, view, can, partners, missing, allowed, authorized, write, canPick } = useFinanceAccess(kind);
   const titles = meta.fieldTitles;
   const canCreate = computed(() => can('add'));
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
@@ -421,6 +421,7 @@
     if (op === 'unsettle' && list.targets.some((row) => row.settled !== 'true')) return '请选择已结算的对账单';
     if (list.targets.some((row) => row.status === fromStatus[op] && !allowed(row, op))) return '请检查来源档案及其查看权限';
     if (!canExecute(op)) return '请选择' + states[fromStatus[op]] + '单据';
+    if (op === 'post' && meta.prepayment) return '过账减少应付余额，之后可按需抵扣。仅登记内部往来，不向银行付款';
     if (op === 'post' && meta.payment) return '过账即核销来源单据，仅记内部往来，不发起收付款';
     if (op === 'settle') return '结算后可用于核销';
     if (op === 'unsettle') return '如已被占用，请先解除核销或草稿占用';
@@ -525,8 +526,11 @@
   const importColumns = ref<ExcelImportColumn<FinanceImport>[]>([]);
   const importHint = computed(() => {
     if (meta.linked) {
-      const types = meta.originTypes.map((code) => originNames[code] + '（' + code + '）').join('、');
-      return '来源类型填写代码，来源编号按选单结果填单号或单号#行序。可选来源为' + types + '。' + meta.hint;
+      const types = meta.originTypes
+        .filter((code) => partners().some((partner) => canPick(code, partner, true)))
+        .map((code) => originNames[code] + '（' + code + '）')
+        .join('、');
+      return '来源类型填写代码，来源编号按选单结果填' + (meta.statement ? '单号或单号#行序' : '单号') + '。可选来源为' + types + '。' + meta.hint;
     }
     if (kind !== 'payableexpense') return;
     const has = (field: string) => importColumns.value.some((col) => col.field === field);

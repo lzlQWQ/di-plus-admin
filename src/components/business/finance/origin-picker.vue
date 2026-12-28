@@ -15,6 +15,14 @@
         class="source-types"
         @update:value="switchType"
       />
+      <div v-if="kind === 'prepayment'" class="summary">
+        {{
+          type === 'FABRIC_PURCHASE' || type === 'ACCESSORY_PURCHASE'
+            ? '采购单须已审核或已财审，未标币种的旧单仅用本位币。'
+            : '请选择已审核的单据，外购与加工仅用本位币。'
+        }}
+        金额默认带入可用余额，可在明细中改为本次预付金额。
+      </div>
       <form class="search" @submit.prevent="query">
         <a-input v-model:value="keyword" allow-clear :maxlength="100" aria-label="来源单号" placeholder="输入来源单号" />
         <a-button html-type="submit" type="primary" :loading="loading">查询</a-button>

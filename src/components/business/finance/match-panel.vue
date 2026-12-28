@@ -34,8 +34,16 @@
     <a-alert v-else-if="failed" type="error" show-icon message="记录加载失败，请刷新重试" />
     <template v-else-if="columns.length">
       <div class="hint">
-        <template v-if="source && document.status === 'POSTED'">草稿预占额度，作废草稿或撤回已确认记录可释放额度。{{ verb }}不重复记账。</template>
-        <template v-else-if="!source">在{{ meta.payable ? '应付异常费用单' : '预收款单' }}中发起{{ verb }}，此处可查关联记录。</template>
+        <template v-if="source && document.status === 'POSTED'">
+          {{
+            surcharge
+              ? '正向费用草稿只占本单额度，确认转单后增加目标可付金额。未转单余额可在付款单中选用。'
+              : '草稿预占双方额度，作废草稿或撤回已确认记录可释放额度。'
+          }}{{ verb }}不重复记账。
+        </template>
+        <template v-else-if="!source"
+          >{{ meta.payable ? '在预付款单中发起抵扣，或在应付异常费用单中发起转单。' : '在预收款单中发起抵扣。' }}此处可查关联记录。</template
+        >
         <template v-else>已冲销，仅供查阅。</template>
       </div>
       <RecordTable
@@ -75,7 +83,7 @@
         <div class="quota">
           <strong>{{ document.partnerName }}</strong
           >{{ document.currencyName }}
-          <span v-if="balance != null">本单剩余 {{ displayDecimal(balance) }}</span>
+          <span v-if="currentBalance != null">本单剩余 {{ displayDecimal(currentBalance) }}</span>
         </div>
         <template v-if="!before">
           <div class="search">
@@ -84,12 +92,15 @@
               :maxlength="100"
               allow-clear
               aria-label="目标单据编号"
-              placeholder="输入期初或调账单编号"
+              placeholder="搜索对账单、期初或调账单编号"
               @press-enter="search"
             />
             <a-button :disabled="writing || searching" :loading="searching" @click="search">查询</a-button>
           </div>
-          <div class="hint">选择同一往来对象、同币种的已过账单据。仅列出有权查看且仍有额度的单据。</div>
+          <div class="hint">
+            请选择同一往来对象、同币种的已过账单据。对账单还须已结算。
+            {{ surcharge ? '正向费用可转入余额为零的目标，按费用单剩余额度填写。' : '抵减金额不能超过双方的剩余额度。' }}
+          </div>
           <div v-if="candidates.length >= 100" class="hint">当前显示前 100 条，输入目标单号可缩小范围。</div>
           <RecordTable
             row-key="targetId"
@@ -184,8 +195,9 @@
   const api = financeApi(props.kind);
   const user = useUserStore();
   const { canMatch, writeMatch, meta, can, view, canReadMatchRemark } = useFinanceAccess(props.kind);
-  const source = props.kind === 'advance' || props.kind === 'payableexpense';
-  const verb = meta.payable ? '转单' : '抵扣';
+  const source = meta.matchSource;
+  const verb = props.kind === 'payableexpense' ? '转单' : meta.payable && !source ? '核销' : '抵扣';
+  const surcharge = computed(() => props.kind === 'payableexpense' && !!props.document.totalAmount && !props.document.totalAmount.startsWith('-'));
   const page = ref<MatchPage>();
   const loading = ref(false),
     failed = ref(false),
@@ -322,7 +334,8 @@
   const amount = ref<string | null>(),
     remark = ref('');
   const target = computed(() => before.value ?? picker.current);
-  const limit = computed(() => matchLimit(balance.value, target.value?.remaining, before.value?.amount));
+  const currentBalance = computed(() => (view('matchRemaining') ? target.value?.sourceRemaining ?? balance.value : undefined));
+  const limit = computed(() => matchLimit(currentBalance.value, target.value?.remaining, before.value?.amount, surcharge.value));
   const amountWrite = computed(() => writeMatch(props.document, 'matchAmount', !before.value) && view('matchRemaining'));
   const remarkVisible = computed(() => !!target.value && canReadMatchRemark(target.value.targetKind));
   const remarkWrite = computed(() => remarkVisible.value && writeMatch(props.document, 'matchRemark', !before.value));
@@ -423,25 +436,29 @@
     if (!alive() || blocked.value || dialog || !row || !allowed(op, row)) return;
     dialog = Modal.confirm({
       title: ops[op].title + '「' + row.targetNumber + '」？',
-      content:
-        verb +
-        '金额 ' +
-        displayDecimal(row.amount) +
-        ' ' +
-        (props.document.currencyName ?? '') +
-        '。' +
-        (op === 'confirm' ? '仅确认已预占的额度，不重复记账。' : '本次操作将释放双方额度，该记录不能恢复。'),
+      content: verb + '金额 ' + displayDecimal(row.amount) + ' ' + (props.document.currencyName ?? '') + '。' + transitionHint(op),
       okText: ops[op].title,
       cancelText: '取消',
       okType: op === 'confirm' ? 'primary' : 'danger',
       onOk: () => {
         if (allowed(op, row) && row === list.current)
-          return submit(() => api.matchTransition(op, row), op === 'confirm' ? '已确认' + verb : '已释放双方额度');
+          return submit(
+            () => api.matchTransition(op, row),
+            op === 'confirm' ? '已确认' + verb : surcharge.value ? '已恢复费用额度' : '已释放双方额度'
+          );
       },
       afterClose: () => {
         dialog = undefined;
       },
     });
+  }
+  function transitionHint(op: MatchAction) {
+    if (surcharge.value) {
+      if (op === 'confirm') return '将增加目标可付金额，不重复记账。';
+      if (op === 'withdraw') return '将扣回目标增加的额度。已用于付款或抵扣的部分须先解除占用。';
+      return '本次操作将释放费用单预占额度，该记录不能恢复。';
+    }
+    return op === 'confirm' ? '仅确认已预占的额度，不重复记账。' : '本次操作将释放双方额度，该记录不能恢复。';
   }
   onMounted(load);
   onBeforeUnmount(() => {

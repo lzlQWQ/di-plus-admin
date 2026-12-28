@@ -220,8 +220,11 @@ describe('双向核销与往来科目', () => {
     sourceNumber: record.number,
     remark: '旧备注',
   };
-  async function show(kind: Kind = 'advance', match = { ...row }) {
-    api.getRequest.mockResolvedValueOnce({ data: posted }).mockResolvedValueOnce({ data: { version: 0, remaining: '31.97', list: [match] } });
+  async function show(kind: Kind = 'advance', match = { ...row }, totalAmount = posted.totalAmount) {
+    const document = config(kind).payable
+      ? { ...posted, partnerType: 'SUPPLIER', totalAmount, lines: [{ ...record.lines[0], sourceId: '82', sourceType: 'FABRIC_PURCHASE' }] }
+      : posted;
+    api.getRequest.mockResolvedValueOnce({ data: document }).mockResolvedValueOnce({ data: { version: 0, remaining: '31.97', list: [match] } });
     const { editor, root } = mount(kind);
     await editor.showModal(id);
     await settle();
@@ -330,6 +333,30 @@ describe('双向核销与往来科目', () => {
     const root = await show('receivableopening');
     expect(content(root)).toContain('预收款单');
     expect(content(root)).not.toMatch(/新增抵扣|确认抵扣|修改草稿|旧备注|900719925474/);
+  });
+  it.each([
+    ['prepayment', '35.53', '抵扣', '12.34', '12.34'],
+    ['payableexpense', '35.53', '转单', '0.00', '31.97'],
+    ['payableexpense', '-35.53', '转单', '12.34', '12.34'],
+  ] as const)('%s 合计 %s 选择应付对账单并按方向限制本次金额', async (kind, total, action, remaining, limit) => {
+    const targetKind = 'payablestatement';
+    const root = await show(kind, { ...row, sourceKind: kind, targetKind }, total);
+    api.getRequest.mockResolvedValueOnce({ data: [{ ...target, targetKind, remaining }] });
+    await click(root, '新增' + action);
+    all(root)
+      .find((el) => el.type === 'a-radio')!
+      .props.onChange();
+    await settle();
+    await click(root, '填入上限');
+    api.postRequest.mockRejectedValueOnce({ data: { code: 10001 } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/finance/' + kind + '/matches', {
+      sourceId: id,
+      sourceVersion: 0,
+      targetId: target.targetId,
+      targetVersion: 7,
+      amount: limit,
+    });
   });
 });
 describe('应付异常费用来源与凭证', () => {
@@ -657,7 +684,7 @@ describe('对账与收付核销明细', () => {
     sourceAmount: '199.83',
     sourceRemaining: '187.52',
   };
-  it.each(['receivablestatement', 'payablestatement', 'receipt', 'payout'] as const)(
+  it.each(['receivablestatement', 'payablestatement', 'receipt', 'payout', 'prepayment'] as const)(
     '%s 从实际选择器带入，保留金额与来源版本，禁止回传只读列',
     async (kind) => {
       const meta = config(kind);
@@ -671,7 +698,7 @@ describe('对账与收付核销明细', () => {
       field('往来对象')['onUpdate:value'](id);
       field('币种')['onUpdate:value']('31');
       field('汇率')['onUpdate:value']('1');
-      if (meta.payment) field(meta.fieldTitles.accountId)['onUpdate:value']('38');
+      if (meta.account) field(meta.fieldTitles.accountId)['onUpdate:value']('38');
       await settle();
       api.getRequest.mockResolvedValueOnce({ data: [{ ...origin, sourceType }] });
       await click(root, '选择来源');
@@ -695,7 +722,7 @@ describe('对账与收付核销明细', () => {
       const first = panel().draft.lines[0];
       expect(first.amount).toBe(meta.statement ? origin.sourceAmount : origin.sourceRemaining);
       first.subjectId = '201';
-      if (meta.payment) {
+      if (meta.account) {
         first.amount = '187.53';
         await click(root, '保存草稿');
         expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('超过可用金额'));
@@ -714,6 +741,39 @@ describe('对账与收付核销明细', () => {
       );
     }
   );
+  it('预付款切换为加工厂后只选有权查看的加工来源，保留原币可用金额', async () => {
+    api.denied.add('cooperationProcess.extraFee');
+    const { editor, root, panel } = mount('prepayment');
+    await editor.showModal();
+    await settle();
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('往来对象')['onUpdate:value']('100');
+    field('往来类型').onChange('FACTORY');
+    await settle();
+    expect(panel().draft.partnerId).toBeUndefined();
+    field('往来对象')['onUpdate:value']('201');
+    field('币种')['onUpdate:value']('31');
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: [{ ...origin, sourceType: 'MATERIAL' }] });
+    await click(root, '选择来源');
+    await settle();
+    expect(field('来源类型').options).toEqual([{ value: 'MATERIAL', label: '物料加工单' }]);
+    expect(content(root)).toContain('仅用本位币');
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/finance/prepayment/origins', {
+      partnerType: 'FACTORY',
+      partnerId: '201',
+      currencyId: '31',
+      sourceType: 'MATERIAL',
+      keyword: '',
+    });
+    const table = all(root)
+      .filter((el) => el.type === 'table')
+      .at(-1)!.props;
+    table.rowSelection.onChange(['MATERIAL:' + origin.sourceId]);
+    await settle();
+    await click(root, '带入 1 条');
+    expect(panel().draft.lines[0]).toMatchObject({ sourceType: 'MATERIAL', amount: '187.52' });
+  });
   it('复制新增不带原单占用、参考号和来源明细', async () => {
     api.getRequest.mockResolvedValueOnce({ data: { ...record, lines: [{ ...record.lines[0], ...origin }] } });
     const { editor, panel } = mount('receipt');

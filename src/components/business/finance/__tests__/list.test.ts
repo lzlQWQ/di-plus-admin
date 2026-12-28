@@ -212,9 +212,9 @@ describe('往来列表', () => {
     await click(root, '重置');
     expect(mocks.page).toHaveBeenLastCalledWith('/admin/finance/receivablestatement/page', expect.objectContaining({ headerFilters: undefined }));
   });
-  it('付款账户与来源授权分离，未授权来源时禁止导入', async () => {
-    mocks.denied.add('finance:payout:source');
-    const { root, find } = await mount('payout');
+  it.each(['payout', 'prepayment'] as const)('%s 付款账户与来源授权分离，未授权来源时禁止导入', async (kind) => {
+    mocks.denied.add('finance:' + kind + ':source');
+    const { root, find } = await mount(kind);
     expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: 'accountName', title: '付款账户' }));
     expect(content(root)).not.toContain('导入');
     expect(content(root)).not.toContain('撤销结算');

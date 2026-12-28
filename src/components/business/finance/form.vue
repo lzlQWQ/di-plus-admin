@@ -554,7 +554,7 @@
   const tabs = computed(() => [
     ...(view('lines') ? [{ key: 'lines', title: '单据明细（' + lines.value.length + '）' }] : []),
     ...(links.value.length || images.value.length ? [{ key: 'evidence', title: '来源与凭证' }] : []),
-    ...(canMatch(original.value) ? [{ key: 'matches', title: meta.payable ? '异常费转单' : '预收抵扣' }] : []),
+    ...(canMatch(original.value) ? [{ key: 'matches', title: meta.matchTitle }] : []),
     ...(shown('remark') ? [{ key: 'remark', title: '备注' }] : []),
   ]);
   watch(tabs, (items) => {
@@ -785,6 +785,8 @@
     if (meta.linked && (!draft.value.partnerId || !draft.value.currencyId)) return '请先选择往来对象和币种，再选择来源单据。';
     if (kind === 'receivablestatement') return '销售出库和客户退货只按本位币对账。' + meta.hint;
     if (kind === 'payablestatement') return '外协结算和未标币种的应付结算只按本位币对账。' + meta.hint;
+    if (meta.prepayment) return draft.value.partnerType === 'FACTORY' ? '外协加工和物料加工仅用本位币。' + meta.hint : meta.hint;
+    if (kind === 'payout') return '正向异常费用可直接支付未转单余额。' + meta.hint;
     return meta.hint;
   });
   const widths: Record<string, number> = {
@@ -1153,6 +1155,8 @@
         ? '结算后可用于核销。'
         : op === 'unsettle'
         ? '已被占用的对账单需先解除核销或草稿占用。'
+        : op === 'post' && meta.prepayment
+        ? '过账减少应付余额，之后可按需抵扣。仅登记内部往来，不向银行付款。'
         : op === 'post' && meta.payment
         ? '过账即核销所选单据，仅记录内部往来，不发起收付款。'
         : op === 'post' || op === 'reverse'

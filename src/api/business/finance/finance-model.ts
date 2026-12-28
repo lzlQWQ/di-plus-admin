@@ -2,6 +2,7 @@ import Decimal from 'decimal.js';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
 import { displayDecimal } from '/@/lib/decimal';
+import { canView as canViewCooperation } from '/@/api/business/cooperation/cooperation-api';
 import {
   expenseImages,
   expenseLinks,
@@ -19,6 +20,7 @@ const definitions = {
   payablestatement: ['应付对账单', 'financePayablestatement', tables.FINANCE_PAYABLESTATEMENT],
   receipt: ['收款单', 'financeReceipt', tables.FINANCE_RECEIPT],
   payout: ['付款单', 'financePayout', tables.FINANCE_PAYOUT],
+  prepayment: ['预付款单', 'financePrepayment', tables.FINANCE_PREPAYMENT],
   payableopening: ['应付款期初', 'financePayableopening', tables.FINANCE_PAYABLEOPENING],
   payableadjust: ['应付调账单', 'financePayableadjust', tables.FINANCE_PAYABLEADJUST],
   payableexpense: ['应付异常费用单', 'financePayableexpense', tables.FINANCE_PAYABLEEXPENSE],
@@ -53,13 +55,20 @@ const sources = {
   receivablestatement: ['SALE', 'SALE_RETURN'],
   payablestatement: ['SUPPLY', 'COOP'],
   receipt: ['receivablestatement', 'receivableopening', 'receivableadjust'],
-  payout: ['payablestatement', 'payableopening', 'payableadjust'],
+  payout: ['payablestatement', 'payableopening', 'payableadjust', 'payableexpense'],
+  prepayment: ['FABRIC_PURCHASE', 'ACCESSORY_PURCHASE', 'BUY', 'PROCESS', 'MATERIAL'],
 } as const;
 export const originNames: Record<string, string> = {
   SALE: '销售出库',
   SALE_RETURN: '客户退货',
   SUPPLY: '应付结算',
   COOP: '外协结算',
+  FABRIC_PURCHASE: '面料采购单',
+  ACCESSORY_PURCHASE: '辅料采购单',
+  BUY: '成品外购单',
+  PROCESS: '外协加工单',
+  MATERIAL: '物料加工单',
+  payableexpense: definitions.payableexpense[0],
   receivablestatement: definitions.receivablestatement[0],
   receivableopening: definitions.receivableopening[0],
   receivableadjust: definitions.receivableadjust[0],
@@ -133,11 +142,14 @@ export function config(kind: Kind) {
   const [title, resource, tableId] = definitions[kind];
   const statement = kind === 'receivablestatement' || kind === 'payablestatement';
   const payment = kind === 'receipt' || kind === 'payout';
-  const linked = statement || payment;
+  const prepayment = kind === 'prepayment';
+  const linked = statement || payment || prepayment;
   const originTypes: readonly string[] = linked ? sources[kind] : [];
-  const payable = kind.startsWith('payable') || kind === 'payout';
-  const account = kind === 'advance' || payment;
-  const fieldTitles: Record<string, string> = kind === 'payout' ? { ...titles, accountId: '付款账户', receiptNo: '付款参考号' } : titles;
+  const payable = kind.startsWith('payable') || kind === 'payout' || prepayment;
+  const account = kind === 'advance' || payment || prepayment;
+  const matchSource = kind === 'advance' || kind === 'payableexpense' || prepayment;
+  const matchTitle = prepayment ? '预付抵扣' : kind === 'payableexpense' ? '异常费转单' : payable ? '应付核销' : '预收抵扣';
+  const fieldTitles: Record<string, string> = payable && account ? { ...titles, accountId: '付款账户', receiptNo: '付款参考号' } : titles;
   const editableLine = linked ? [...originKeys, ...lineKeys] : [...lineKeys];
   const detailKeys = linked ? [...originKeys, ...originAmounts, ...lineKeys] : [...lineKeys];
   const opening = kind.endsWith('opening');
@@ -158,6 +170,8 @@ export function config(kind: Kind) {
   ];
   const hint = statement
     ? '按来源逐行全额对账，草稿即占用。' + (payable ? '' : '客户退货按负数抵减。') + '过账后请结算，结算后可核销。'
+    : prepayment
+    ? '按采购或加工单选择来源，可分次预付。草稿预占来源额度，过账后可在「预付抵扣」中核销应付。'
     : payment
     ? '同一对象和币种可合并核销。金额默认带入可用余额，可分次填写。草稿预占，过账核销。'
     : opening
@@ -175,6 +189,9 @@ export function config(kind: Kind) {
     fieldTitles,
     statement,
     payment,
+    prepayment,
+    matchSource,
+    matchTitle,
     linked,
     originTypes,
     editableLine,
@@ -271,6 +288,23 @@ export function useFinanceAccess(kind: Kind) {
   }
   function originReadable(type: string, partnerType?: string) {
     if (!meta.originTypes.includes(type)) return false;
+    if (meta.prepayment) {
+      if (type === 'FABRIC_PURCHASE' || type === 'ACCESSORY_PURCHASE') {
+        const resource = type === 'FABRIC_PURCHASE' ? 'fabricPurchase' : 'accessoryPurchase';
+        return (
+          partnerType === 'SUPPLIER' &&
+          source('order:' + resource.toLowerCase(), resource, 'orderNo', 'status', 'partyId', 'currencyId', 'totalAmount', 'lines') &&
+          ['quantity', 'price', 'amount'].every((field) => user.canViewField(resource + 'Line', field))
+        );
+      }
+      const contract = type === 'BUY' ? 'buy' : type === 'PROCESS' ? 'process' : 'material';
+      const buy = contract === 'buy';
+      return (
+        partnerType === (buy ? 'SUPPLIER' : 'FACTORY') &&
+        user.canViewField('basicCurrency', 'baseFlag') &&
+        ['number', 'status', buy ? 'supplierId' : 'factoryId', 'totalAmount'].every((field) => canViewCooperation(contract, field))
+      );
+    }
     if (meta.payment) {
       const target = config(type as Kind);
       return source(
@@ -351,6 +385,13 @@ export function useFinanceAccess(kind: Kind) {
       !!doc.partnerId &&
       !!doc.partnerType &&
       !!doc.currencyId &&
+      (!meta.statement || view('settled')) &&
+      (!meta.linked ||
+        (doc.totalAmount != null &&
+          view('sourceType') &&
+          view('sourceId') &&
+          !!doc.lines?.length &&
+          doc.lines.every((line) => !!line.sourceId && !!line.sourceType && originReadable(line.sourceType, doc.partnerType)))) &&
       (doc.status === 'POSTED' || doc.status === 'REVERSED') &&
       can('matchQuery') &&
       [
@@ -378,7 +419,7 @@ export function useFinanceAccess(kind: Kind) {
   }
   function writeMatch(doc: FinanceDocument, field: 'matchTargetId' | 'matchAmount' | 'matchRemark', adding: boolean) {
     return (
-      (kind === 'advance' || kind === 'payableexpense') &&
+      meta.matchSource &&
       doc.status === 'POSTED' &&
       canMatch(doc) &&
       can(adding ? 'matchAdd' : 'matchUpdate') &&
@@ -394,6 +435,7 @@ export function useFinanceAccess(kind: Kind) {
   }
   function allowed(row: FinanceDocument | undefined, op: Action) {
     if (!row?.id || row.version == null || row.status !== fromStatus[op] || !authorized(op, row.partnerType)) return false;
+    if (meta.prepayment && row.totalAmount == null && (op === 'approve' || op === 'post' || op === 'reverse')) return false;
     if (meta.statement && row.status === 'POSTED' && row.settled !== (op === 'unsettle' ? 'true' : 'false')) return false;
     // 列表不包含明细。详情已返回明细时，还需核对科目未被来源范围裁剪。
     return (
@@ -468,10 +510,11 @@ export function originIssue(line: Line, statement: boolean) {
   if (!statement && new Money(line.amount).gt(line.sourceRemaining)) return '超过可用金额 ' + displayDecimal(line.sourceRemaining);
 }
 
-// 服务端双方余额均已扣除当前草稿的占用。只在修改该行时加回一次，不计入其他行。
-export function matchLimit(source?: string, target?: string, reserved = '0') {
+// 调减费用或预收预付抵扣占用双方额度，正向加费只占来源。编辑时只加回本行原占用。
+export function matchLimit(source?: string, target?: string, reserved = '0', surcharge = false) {
   if (!source || !target) return;
-  return Money.min(source, target).plus(reserved).toFixed(2);
+  const available = surcharge ? new Money(source) : Money.min(source, target);
+  return available.plus(reserved).toFixed(2);
 }
 
 export function matchIssue(value: string, limit?: string) {

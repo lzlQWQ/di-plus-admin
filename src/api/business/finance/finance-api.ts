@@ -12,6 +12,7 @@ export type Kind =
   | 'payableexpense'
   | 'receivableopening'
   | 'advance'
+  | 'prepayment'
   | 'receivableadjust'
   | 'receivablestatement'
   | 'payablestatement'

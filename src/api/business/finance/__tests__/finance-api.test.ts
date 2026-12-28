@@ -45,7 +45,7 @@ beforeEach(() => {
 });
 
 const kinds: Kind[] = ['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'];
-const linked: Kind[] = ['receivablestatement', 'payablestatement', 'receipt', 'payout'];
+const linked: Kind[] = ['receivablestatement', 'payablestatement', 'receipt', 'payout', 'prepayment'];
 const id = '9007199254740993123';
 describe('财务页面、授权与接口', () => {
   it('精确比较双方剩余额度，编辑只加回当前行原占用', () => {
@@ -53,14 +53,25 @@ describe('财务页面、授权与接口', () => {
     expect(matchLimit('1.23', '3.45')).toBe('1.23');
     expect(matchLimit('0', '0', '2.10')).toBe('2.10');
     expect(matchLimit('4', undefined, '2')).toBeUndefined();
+    expect(matchLimit('31.97', '0', '3.56', true)).toBe('35.53');
+    expect(matchLimit('31.97', '0', '3.56')).toBe('3.56');
     expect(matchIssue('999999999999999.99', '999999999999999.99')).toBeUndefined();
     expect(matchIssue('999999999999999.99', '999999999999999.98')).toContain('超出');
     for (const value of ['', '1E2', '0.001', '-0.01', '0', '1000000000000000']) expect(matchIssue(value, '5')).toBeTruthy();
   });
-  it.each(kinds)('%s 双向查询与发起、修改各自授权', (kind) => {
+  it.each([...kinds, 'prepayment' as const])('%s 双向查询与发起、修改各自授权', (kind) => {
     const access = useFinanceAccess(kind);
-    const doc = { id, version: 0, partnerId: '11', partnerType: access.meta.payable ? 'SUPPLIER' : 'CUSTOMER', currencyId: '22', status: 'POSTED' };
-    const source = kind === 'advance' || kind === 'payableexpense';
+    const doc = {
+      id,
+      version: 0,
+      partnerId: '11',
+      partnerType: access.meta.payable ? 'SUPPLIER' : 'CUSTOMER',
+      currencyId: '22',
+      status: 'POSTED',
+      totalAmount: '23.00',
+      lines: [{ sourceType: 'FABRIC_PURCHASE', sourceId: '82' }],
+    };
+    const source = kind === 'advance' || kind === 'payableexpense' || kind === 'prepayment';
     expect(access.canMatch(doc)).toBe(true);
     expect(access.canMatch({ ...doc, status: 'DRAFT' })).toBe(false);
     expect(access.canMatch({ ...doc, status: 'REVERSED' })).toBe(true);
@@ -93,7 +104,7 @@ describe('财务页面、授权与接口', () => {
       expect(write(key, false)).toBe(false);
     }
     expect(view('settled')).toBe(meta.statement);
-    expect(meta.required.includes('accountId')).toBe(meta.payment);
+    expect(meta.required.includes('accountId')).toBe(meta.payment || kind === 'prepayment');
     expect(canPick('UNKNOWN', partnerType, true)).toBe(false);
     expect(canPick(sourceType, partnerType, true)).toBe(true);
     const query = { partnerId: id, partnerType, currencyId: '31', sourceType, keyword: '单据' };
@@ -149,7 +160,53 @@ describe('财务页面、授权与接口', () => {
     expect(originIssue(row, true)).toContain('原单金额');
     expect(originIssue({ ...row, sourceType: 'SALE_RETURN', amount: '-18.02', sourceAmount: '-18.02' }, true)).toBeUndefined();
   });
-  it('十个页面的个人表格、字段设计和必填登记均独立', () => {
+  it('预付来源按对象、单据链字段与本位币授权分别过滤', () => {
+    const { meta, canPick, missing } = useFinanceAccess('prepayment');
+    const types = (partner: string) => meta.originTypes.filter((code) => canPick(code, partner, true));
+    expect(types('SUPPLIER')).toEqual(['FABRIC_PURCHASE', 'ACCESSORY_PURCHASE', 'BUY']);
+    expect(types('FACTORY')).toEqual(['PROCESS', 'MATERIAL']);
+    expect(types('CUSTOMER')).toEqual([]);
+    user.denied.add('fabricPurchaseLine.price');
+    user.denied.add('cooperationBuy.extraFee');
+    user.denied.add('cooperationProcess.amount');
+    expect(types('SUPPLIER')).toEqual(['ACCESSORY_PURCHASE']);
+    expect(types('FACTORY')).toEqual(['MATERIAL']);
+    user.denied.add('basicCurrency.baseFlag');
+    user.denied.add('order:accessorypurchase:query');
+    expect(types('FACTORY')).toEqual([]);
+    expect(missing()).toContain('source');
+  });
+  it('失去原采购范围时，即使有核销权也不能操作，不能借页签查询金额', () => {
+    const { canMatch, allowed } = useFinanceAccess('prepayment');
+    const doc = {
+      id,
+      version: 1,
+      partnerId: '11',
+      partnerType: 'SUPPLIER',
+      currencyId: '22',
+      status: 'POSTED',
+      accountId: '25',
+      totalAmount: '23.00',
+      lines: [{ sourceType: 'FABRIC_PURCHASE', sourceId: '82', subjectId: '8' }],
+    };
+    expect(canMatch(doc)).toBe(true);
+    expect(allowed(doc, 'reverse')).toBe(true);
+    expect(canMatch({ ...doc, totalAmount: undefined })).toBe(false);
+    expect(canMatch({ ...doc, lines: [{ sourceType: 'FABRIC_PURCHASE' }] })).toBe(false);
+    expect(allowed({ ...doc, lines: undefined, totalAmount: undefined }, 'reverse')).toBe(false);
+    user.denied.add('fabricPurchaseLine.price');
+    expect(canMatch(doc)).toBe(false);
+    expect(allowed(doc, 'reverse')).toBe(false);
+  });
+  it('付款允许选正向异常费，选用仍需费用单字段查看权', () => {
+    const payout = useFinanceAccess('payout');
+    expect(payout.canPick('payableexpense', 'FACTORY', true)).toBe(true);
+    expect(useFinanceAccess('prepayment').canPick('payableexpense', 'FACTORY', true)).toBe(false);
+    user.denied.add('financePayableexpense.amount');
+    expect(payout.canPick('payableexpense', 'FACTORY', true)).toBe(false);
+    expect(payout.canPick('payableopening', 'FACTORY', true)).toBe(true);
+  });
+  it('每个页面的个人表格、字段设计和必填登记均独立', () => {
     const ids = Object.values(TABLE_ID_CONST.BUSINESS);
     for (const kind of [...kinds, ...linked]) {
       const { tableId, resource, title, permission, headers, required } = config(kind);
