@@ -4,6 +4,7 @@ import { designRights, modules, workspaceRights, type Module } from '../modules'
 import { systemFields, systemFieldOptions } from '../required-fields';
 import { archives, template } from '/@/views/system/webhook/hooks';
 import { detailButtonTrigger } from '../detail-pick';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 
 const { user, sendRequest } = vi.hoisted(() => ({
   user: { permissionsReady: false, hasPermission: vi.fn((key: string) => !!key) },
@@ -16,6 +17,24 @@ vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), s
 vi.mock('vue', async (load) => ({ ...await load<typeof import('vue')>(), provide: vi.fn() }));
 
 describe('业务页面 Webhook', () => {
+  it('排产按原动作绑定，试排与产能维护不触发排产单通知', () => {
+    for (const [key, trigger] of Object.entries({ 拆分排期: 'split', 锁排: 'lock', 解锁: 'unlock', 顺延: 'shift', 作废: 'void', 冲销: 'reverse' })) {
+      expect(listButtonTrigger('supplySchedule', key)).toBe(trigger);
+      expect(detailButtonTrigger(key, key)).toBe(trigger);
+      expect(listButtonTrigger('supplyProgress', key)).toBeUndefined();
+    }
+    expect(listButtonTrigger('supplySchedule', '试排')).toBeUndefined();
+    expect(listButtonTrigger('supplySchedule', '产能维护')).toBeUndefined();
+    expect(systemFields('supplySchedule')).toEqual(['number', 'bizDate', 'productionId', 'factoryId', 'lineId', 'capacity', 'quantity']);
+    expect(systemFieldOptions('supplySchedule', [])).toContainEqual({ value: 'bizDate', label: '排产日期' });
+  });
+  it('各报表汇总、明细和排产视图不共用个人列偏好', () => {
+    const ids = TABLE_ID_CONST.BUSINESS;
+    for (const id of [ids.ORDER_TRACK, ids.ORDER_TRACK_LINE, ids.ORDER_TRACK_DETAIL, ids.ORDER_TRACK_MATERIAL, ids.SUPPLY_SCHEDULE,
+      ids.FINANCE_LEDGER, ids.FINANCE_BALANCE, ids.FINANCE_QUARTER, ids.FINANCE_TURNOVER, ids.MPS_COST]) {
+      expect(Object.values(ids).filter((value) => value === id)).toHaveLength(1);
+    }
+  });
   it('独立保存和审核按完整分组名触发，草稿动作不能提前发送', () => {
     expect(detailButtonTrigger('配色分码·保存')).toBe('techConsumption');
     expect(detailButtonTrigger('定制量体·保存')).toBe('techFitting');
@@ -219,6 +238,11 @@ describe('业务页面 Webhook', () => {
     expect(workspaceRights('financeAdvance', except('finance:advance:source')).import).toBe(true);
     expect(workspaceRights('salesOrder', except('sales:order:transfer')).import).toBe(true);
     expect(workspaceRights('salesOrder', except('salesOrder.status')).update).toBe(false);
+    for (const resource of ['supplySchedule', 'supplyProgress', 'supplyOutsource', 'supplyAccept', 'supplyIssue', 'supplyExtra', 'supplyRefund'] as const) {
+      expect(workspaceRights(resource, except()).import).toBe(true);
+      expect(workspaceRights(resource, except(resource + '.status')).update).toBe(false);
+      expect(workspaceRights(resource, except(modules[resource].permission + ':transfer')).update).toBe(false);
+    }
     for (const part of [
       'mpsOrder.status', 'mpsOrder.productionId', 'order:productionorder:query', 'productionOrder.orderNo', 'productionOrder.status',
       'productionOrder.adjustmentStatus', 'productionOrder.lines', 'productionOrderLine.itemId', 'product:item:query', 'productItem.code',

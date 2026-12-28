@@ -40,7 +40,7 @@
         :key="f.field.code"
         class="inline-item"
         :data-field="f.field.code"
-        :data-invalid="invalid === f.field.code && !values[f.field.code]?.some((v) => v.trim())"
+        :data-invalid="invalid === f.field.code && !values[f.field.code]?.some((v: string) => v.trim())"
       >
         <label><span v-if="f.field.required && editable(f)">*</span>{{ f.field.name }}</label>
         <FieldInput
@@ -61,7 +61,7 @@
   import type { Visible } from './page-design';
   import FieldInput from './field-input.vue';
   import DesignTools from './design-tools.vue';
-  const props = defineProps<{ disabled?: boolean; unsaved?: boolean }>();
+  const props = defineProps<{ disabled?: boolean; unsaved?: boolean; projectionOnly?: boolean }>();
   const { design, section, recordId, visible, writable, problem, invalid, dirty, ready } = useInlineRecord();
   const { values, creating, resource } = design;
   const perPage = 8;
@@ -78,13 +78,13 @@
     const idx = visible.value.findIndex((f) => f.field.code === key);
     if (idx >= 0) page.value = Math.floor(idx / perPage) + 1;
   });
-  const projection = modules[resource].source !== resource;
-  const admin = computed(() => !projection && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout));
-  const buttonAccess = computed(() => !projection && (design.rights.value.buttons || (!!recordId.value &&
+  const projection = computed(() => props.projectionOnly || modules[resource].source !== resource);
+  const admin = computed(() => !projection.value && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout));
+  const buttonAccess = computed(() => !projection.value && (design.rights.value.buttons || (!!recordId.value &&
     Object.keys(design.schema.value?.appearance.flows ?? {}).some((key) =>
       (key === '详情·独立发送' || key.startsWith('明细·')) && design.callable(key, 'manual')))));
   const editor = ref<InstanceType<typeof DesignTools>>();
-  const editable = (f: Visible) => !props.disabled && writable.value && (creating.value ? f.create : f.edit);
+  const editable = (f: Visible) => !projection.value && !props.disabled && writable.value && (creating.value ? f.create : f.edit);
 </script>
 <style scoped lang="less">
   .inline-fields {

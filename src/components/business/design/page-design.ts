@@ -120,6 +120,14 @@ export function listButtonTrigger(resource: Module, key: string) {
   const reversibleApproval = document || resource === 'salesOrder' || resource === 'mpsOrder' || isNotice(resource);
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
   if (resource === 'mpsOrder' && key === '从生产订单下达') return 'create';
+  if (resource === 'supplySchedule') {
+    if (key === '拆分排期') return 'split';
+    if (key === '锁排') return 'lock';
+    if (key === '解锁') return 'unlock';
+    if (key === '顺延') return 'shift';
+    if (key === '作废') return 'void';
+    if (key === '冲销') return 'reverse';
+  }
   if (isNotice(resource)) {
     if (key === '配库') return 'allocate';
     if (key === '取消配库') return 'release';

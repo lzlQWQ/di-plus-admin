@@ -55,6 +55,8 @@ export function systemFields(resource: string) {
       return ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines'];
     case 'salesOrder':
       return ['number', 'date', 'customerId', 'dueDate', 'lines'];
+    case 'supplySchedule':
+      return ['number', 'bizDate', 'productionId', 'factoryId', 'lineId', 'capacity', 'quantity'];
     case 'supplyFabricDelivery':
     case 'supplyAccessoryDelivery':
       return ['number', 'bizDate', 'purchaseId', 'batch', 'quantity'];
@@ -126,6 +128,7 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',
     partyId: resource === 'productionOrder' ? '客户' : '供应商', orderDate: '开单日期', deliveryDate: '交货日期',
+    ...(resource === 'supplySchedule' ? { bizDate: '排产日期', productionId: '生产明细', lineId: '生产线', capacity: '日产能', quantity: '排产数量' } : {}),
   };
   return systemFields(resource).map((value) => ({
     value,

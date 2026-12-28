@@ -292,9 +292,11 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
     (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
-  const checkStatus = inspection || isDelivery(resource) || isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
+  // 工作簿批改与原单共用制单来源及状态保护。各行是否已锁排由原单服务判定。
+  const execution = ['supplySchedule', 'supplyProgress', 'supplyOutsource', 'supplyAccept', 'supplyIssue', 'supplyExtra', 'supplyRefund'].includes(resource);
+  const checkStatus = execution || inspection || isDelivery(resource) || isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
     resource.startsWith('finance') || resource.startsWith('stock');
-  const transfer = inspection || isDelivery(resource) || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
+  const transfer = execution || inspection || isDelivery(resource) || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
   const financialSource = isStatement(resource) || resource === 'financeReceipt' || resource === 'financePayout' || resource === 'financePrepayment';
   const update = query && sourceWritable(resource, user) && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
     (!checkStatus || user.canViewField(resource, 'status')) && (!transfer || can('transfer')) && (!financialSource || can('source'));
