@@ -1,0 +1,432 @@
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
+import { defineComponent, h, ssrContextKey } from 'vue';
+import * as VueRuntime from 'vue';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { all, node, renderer, settle, click } from '/@/test-utils/renderer';
+import {
+  sourceChoices,
+  sizeMatrix,
+  fromSource,
+  validQuantity,
+  total,
+  lineAmount,
+  outputAmount,
+} from '/@/components/business/cooperation/components/detail-lines';
+import SizeMatrix from '/@/components/business/cooperation/components/size-matrix.vue';
+import Form from '/@/components/business/cooperation/form.vue';
+import { configs, type Kind } from '/@/api/business/cooperation/cooperation-api';
+
+const api = vi.hoisted(() => ({
+  getRequest: vi.fn(),
+  postRequest: vi.fn(),
+  putRequest: vi.fn(),
+  warning: vi.fn(),
+  denied: new Set<string>(),
+}));
+vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn() }, Modal: { confirm: vi.fn() } }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (permission: string) => !api.denied.has(permission),
+    canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
+    canEditField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
+  }),
+}));
+vi.mock('/@/components/business/design/inline', () => ({
+  useInlineFields: () => ({
+    design: {
+      schema: {},
+      values: { value: {} },
+      shown: () => true,
+      reset: vi.fn(),
+      queue: vi.fn(),
+      actionConfig: () => undefined,
+      rowFields: { value: [] },
+    },
+    ready: { value: true },
+    problem: { value: '' },
+    dirty: { value: false },
+    load: vi.fn(),
+    validate: () => true,
+    attach: (value: object) => value,
+  }),
+}));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () => {
+        const columns = attrs.columns as { dimension?: string }[];
+        const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
+        return h(
+          'table',
+          attrs,
+          columns.some((c) => c.dimension) ? rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column }))) : []
+        );
+      },
+  }),
+}));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () =>
+        h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []),
+  }),
+}));
+vi.mock('/@/components/business/cooperation/components/entry-field.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('field', attrs),
+  }),
+}));
+vi.mock('/@/components/business/cooperation/components/source-picker.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('picker', attrs),
+  }),
+}));
+vi.mock('/@/components/business/archive-summary.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { slots }) =>
+      () =>
+        h('section', {}, slots.default?.()),
+  }),
+}));
+vi.mock('@ant-design/icons-vue', () => ({ DownOutlined: () => null, UpOutlined: () => null, ImportOutlined: () => null, PlusOutlined: () => null }));
+vi.mock('/@/components/framework/decimal-number.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('quantity', attrs),
+  }),
+}));
+function renderVue(sfc: unknown, path: string) {
+  const component = sfc as Record<string, unknown>;
+  if (!component.render && component.ssrRender) {
+    const filename = fileURLToPath(new URL(path, import.meta.url));
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: filename });
+    const rendered = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: filename,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', rendered.code)(VueRuntime);
+  }
+}
+renderVue(Form, '../form.vue');
+renderVue(SizeMatrix, '../components/size-matrix.vue');
+const cleanups: (() => void)[] = [];
+function mount(kind: Kind) {
+  const app = renderer.createApp(Form, { kind });
+  app.provide(ssrContextKey, { modules: new Set() });
+  for (const tag of [
+    'a-button',
+    'a-space',
+    'a-tag',
+    'a-tabs',
+    'a-tab-pane',
+    'a-dropdown',
+    'a-menu',
+    'a-menu-item',
+    'a-form',
+    'a-form-item',
+    'a-input-number',
+    'a-select',
+    'a-date-picker',
+    'a-descriptions',
+    'a-descriptions-item',
+    'a-textarea',
+  ]) {
+    app.component(
+      tag,
+      defineComponent({
+        setup:
+          (_, { attrs, slots }) =>
+          () =>
+            h(tag, attrs, slots.default?.()),
+      })
+    );
+  }
+  const root = node('root');
+  const editor = app.mount(root) as InstanceType<typeof Form>;
+  cleanups.push(() => app.unmount());
+  const panel = () => all(root).find((el) => el.type === 'panel')!.props;
+  return { editor, root, panel };
+}
+beforeEach(() => {
+  api.denied.clear();
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  cleanups.splice(0).forEach((unmount) => unmount());
+});
+const item = {
+  value: '999999999999999901',
+  label: '订单 · 第1行',
+  available: '0.00000031',
+  price: '12',
+  po: '0010',
+  styleId: '999999999999999902',
+  styleName: '短袖',
+};
+describe('外协单据明细', () => {
+  const line = {
+    id: '1',
+    styleId: item.styleId,
+    styleName: '工装',
+    po: '官方',
+    color: '蓝',
+    size: 'S',
+    price: '12',
+    lineType: 'OUTPUT',
+    quantity: '1.00000001',
+  };
+  const sized = [line, { ...line, id: '2', price: '12.000000', size: 'L' }, { ...line, id: '3', quantity: '3' }];
+  const order = { id: '123', date: '2026-12-28', dueDate: '2026-12-29', supplierId: '6', version: 0, status: 'DRAFT', lines: sized };
+  it('横向配码仅合并同款同色、同 PO 和同价的不同尺码，重复同码保留原行', () => {
+    const rows = [
+      ...sized,
+      { ...line, id: '4', styleId: '9' },
+      { ...line, id: '5', po: '海外' },
+      { ...line, id: '6', price: '20' },
+      { ...line, id: '7', color: '白' },
+      { ...line, id: '8', size: '' },
+      { ...line, id: '9', lineType: 'BOM' },
+    ];
+    const grid = sizeMatrix(rows, (row) => row.id!);
+    expect(grid.groups.map((group) => group.key)).toEqual(['1', '3', '4', '5', '6', '7']);
+    expect(grid.groups[0].bySize.get('S')).toBe(line);
+    expect(grid.groups[0].bySize.get('L')).toBe(sized[1]);
+    expect(grid.groups[1].bySize.has('L')).toBe(false);
+    expect(grid.groups[1].bySize.get('S')).toBe(sized[2]);
+    expect(total(grid.groups[0].lines, 'quantity')).toBe('2.00000002');
+    expect(total(grid.sizes.get('S')!, 'quantity')).toBe('8.00000005');
+  });
+  it('横向编辑第二个同码仅更新对应行，空格不创建明细，保存沿用原行键', async () => {
+    const { editor, root, panel } = mount('buy');
+    api.getRequest.mockResolvedValueOnce({ data: order });
+    await editor.open({ id: '123' });
+    await settle();
+    all(root)
+      .find((el) => el.type === 'a-tabs')!
+      .props['onUpdate:activeKey']('matrix');
+    await settle();
+    const cells = all(root).filter((el) => el.type === 'quantity');
+    expect(cells).toHaveLength(3);
+    cells[2].props['onUpdate:value']('5.00000001');
+    await settle();
+    expect(panel().draft.lines[0].quantity).toBe('1.00000001');
+    expect(panel().draft.lines[2].quantity).toBe('5.00000001');
+    await click(root, '保存草稿');
+    expect(api.putRequest.mock.calls[0][1].lines).toEqual([{ id: '1' }, { id: '2' }, { id: '3', quantity: '5.00000001' }]);
+  });
+  it('未授价格或无尺码时不显示横向配码', async () => {
+    const { editor, root } = mount('buy');
+    api.denied.add('cooperationBuy.price');
+    api.getRequest.mockResolvedValueOnce({ data: order });
+    await editor.open({ id: '123' });
+    await settle();
+    expect(all(root).some((el) => el.props.tab === '横向配码')).toBe(false);
+  });
+  it('已审单能核对横向数量，禁止编辑', async () => {
+    const { editor, root } = mount('buy');
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, status: 'APPROVED' } });
+    await editor.open({ id: '123' });
+    await settle();
+    expect(all(root).some((el) => el.props.tab === '横向配码')).toBe(true);
+    all(root)
+      .find((el) => el.type === 'a-tabs')!
+      .props['onUpdate:activeKey']('matrix');
+    await settle();
+    expect(all(root).some((el) => el.type === 'quantity')).toBe(false);
+    expect(all(root).some((el) => el.type === 'table')).toBe(true);
+  });
+  it('逐行计算金额，缺少单价时不显示小计，用料不影响产出总计', () => {
+    const source = { quantity: '0.00000001', price: '0.50' };
+    expect(lineAmount(source)).toBe('0.00000001');
+    expect(outputAmount([source, source, { lineType: 'BOM', price: '2', quantity: '19' }], '0.12')).toBe('0.12000002');
+    expect(outputAmount([source, { quantity: '2' }])).toBeUndefined();
+    expect(outputAmount([{ price: '0', quantity: '2' }])).toBe('0');
+  });
+  it('分批带入扣除临时拆分量，已保存占用不重复扣，保留微小数量', () => {
+    const pending = [
+      { sourceLineId: item.value, quantity: '0.0000002' },
+      { sourceLineId: item.value, quantity: '100', id: '1' },
+    ];
+    const previous = [pending[1]];
+    const options = sourceChoices([item], pending, 'sourceLineId', previous);
+    expect(options[0].take).toBe('0.00000011');
+    expect(validQuantity('0.00000012', options[0].available)).toBe(false);
+    expect(validQuantity('1.1E-7', options[0].available)).toBe(true);
+    expect(validQuantity('0')).toBe(false);
+    expect(total(pending, 'quantity')).toBe('100.0000002');
+    expect(sourceChoices([item], [...pending, { sourceLineId: item.value, quantity: '0.00000011' }], 'sourceLineId', previous)).toEqual([]);
+  });
+  it('冲回原有草稿占用，减量、删行与跨批次拆分可立即再次带入', () => {
+    const old = { id: '8', sourceLineId: item.value, quantity: '10' };
+    const source = { ...item, available: '0' };
+    expect(sourceChoices([source], [{ ...old, quantity: '5' }], 'sourceLineId', [old])[0].take).toBe('5');
+    expect(sourceChoices([source], [], 'sourceLineId', [old])[0].take).toBe('10');
+    expect(
+      sourceChoices(
+        [source],
+        [
+          { ...old, quantity: '5' },
+          { sourceLineId: item.value, quantity: '2' },
+        ],
+        'sourceLineId',
+        [old]
+      )[0].take
+    ).toBe('3');
+    expect(sourceChoices([source], [{ ...old, quantity: '5' }], 'sourceLineId', [])).toEqual([]);
+  });
+  it('只读单价不得带入新增草稿', () => {
+    expect(
+      fromSource(
+        item,
+        'sourceLineId',
+        (key) => key !== 'price',
+        () => true
+      )
+    ).not.toHaveProperty('price');
+  });
+  it('生产来源保留字符串标识及历史 PO，屏蔽无权价格与不可见余量', () => {
+    const [choice] = sourceChoices([{ ...item, available: undefined }], [], 'productionLineId');
+    expect(choice.take).toBeUndefined();
+    const row = fromSource(
+      { ...choice, take: '1' },
+      'productionLineId',
+      () => true,
+      (k) => k !== 'price'
+    );
+    expect(row).toEqual({
+      productionLineId: item.value,
+      productionLineName: item.label,
+      styleId: item.styleId,
+      styleName: item.styleName,
+      po: '0010',
+      quantity: '1',
+      lineType: 'OUTPUT',
+    });
+  });
+  it.each(Object.keys(configs) as Kind[])('%s 可以在空列表新建，并阻止空头保存', async (kind) => {
+    const { editor, root } = mount(kind);
+    await editor.open();
+    await settle();
+    expect(editor.visible).toBe(true);
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalled();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(editor.busy).toBe(false);
+  });
+  it('缺少行类型查看权时禁止新增、复制，已有加工单隐藏全部混合明细', async () => {
+    api.denied.add('cooperationProcess.lineType');
+    const { editor, root } = mount('process');
+    await editor.open();
+    await editor.open({ id: '123', copy: true });
+    expect(api.getRequest).not.toHaveBeenCalled();
+    expect(editor.visible).toBe(false);
+    api.getRequest.mockResolvedValueOnce({ data: { id: '123', status: 'DRAFT', version: 1, lines: [{ id: '3', materialId: '10' }] } });
+    await editor.open({ id: '123' });
+    await settle();
+    expect(all(root).some((el) => el.type === 'table')).toBe(false);
+  });
+  it('按来源转入多行，隐藏单价不回填，保存不带来源标签及单据号', async () => {
+    api.denied.add('cooperationBuyin.price');
+    const { editor, root, panel } = mount('buyin');
+    await editor.open({ sourceId: '300', sourceName: '演示单' });
+    await settle();
+    all(root)
+      .find((el) => el.type === 'field' && el.props.field === 'warehouseId')!
+      .props.onChange('20', { label: '成品仓', value: '20' });
+    all(root)
+      .find((el) => el.type === 'picker')!
+      .props.onAppend([
+        { ...item, take: '0.00000021' },
+        { ...item, value: '8000', take: '2' },
+      ]);
+    await settle();
+    expect(panel().draft.warehouseId).toBe('20');
+    expect(panel().draft.lines[0].price).toBeUndefined();
+    await click(root, '保存草稿');
+    const posted = api.postRequest.mock.calls[0][1];
+    expect(posted.lines).toEqual(
+      [item.value, '8000'].map((id, i) => ({
+        lineType: 'OUTPUT',
+        quantity: i ? '2' : '0.00000021',
+        sourceLineId: id,
+        styleId: item.styleId,
+        po: '0010',
+      }))
+    );
+    expect(posted).not.toHaveProperty('sourceName');
+    expect(posted).not.toHaveProperty('number');
+    expect(posted.sourceId).toBe('300');
+  });
+  it('没有转单操作权时禁止打开子单新建入口', async () => {
+    api.denied.add('cooperation:buyin:transfer');
+    const { editor } = mount('buyin');
+    await editor.open({ sourceId: '300' });
+    expect(editor.visible).toBe(false);
+  });
+  it('加工单手填产出与用料切页，分组录入后原子保存', async () => {
+    const { editor, root, panel } = mount('process');
+    await editor.open();
+    await settle();
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('factoryId').onChange('8', { value: '8', label: '示例工厂' });
+    field('dueDate').onChange('2099-01-01');
+    await click(root, '添加明细');
+    Object.assign(panel().draft.lines[0], { styleId: item.styleId, quantity: '1' });
+    all(root)
+      .find((el) => el.type === 'a-tabs')!
+      .props['onUpdate:activeKey']('BOM');
+    await settle();
+    await click(root, '添加明细');
+    Object.assign(panel().draft.lines[1], { materialId: '300', quantity: '3' });
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { lineType: 'OUTPUT', styleId: item.styleId, quantity: '1' },
+      { lineType: 'BOM', materialId: '300', quantity: '3' },
+    ]);
+  });
+  it('草稿仅提交变更及稳定明细主键，保存后关闭', async () => {
+    const { editor, root, panel } = mount('buy');
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        id: '123',
+        status: 'DRAFT',
+        version: 1,
+        date: '2026-09-09',
+        dueDate: '2026-09-19',
+        supplierId: '45',
+        lines: [{ id: '3', styleId: item.styleId, lineType: 'OUTPUT', quantity: '5', price: '9' }],
+      },
+    });
+    await editor.open({ id: '123' });
+    await settle();
+    panel().draft.lines[0].quantity = '9';
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/cooperation/buy', { id: '123', version: 1, lines: [{ id: '3', quantity: '9' }] }, undefined);
+    expect(editor.visible).toBe(false);
+  });
+});
