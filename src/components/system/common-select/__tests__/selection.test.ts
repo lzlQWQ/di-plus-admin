@@ -7,6 +7,7 @@ import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 
 vi.mock('../loaders', () => ({
   COMMON_SELECT_LOADER_MAP: {
+    schedule: vi.fn().mockResolvedValue([]),
     fabricQualityInspector: vi.fn().mockResolvedValue([]),
     notice: vi.fn().mockResolvedValue([]),
     mpsProduction: vi.fn().mockResolvedValue([]),
@@ -44,6 +45,19 @@ async function mount(
 }
 
 describe('通用下拉单选和多选', () => {
+  it('排产选项缺失时不显示生产行主键，翻页保留已选的授权名称', async () => {
+    const id = '90071992547409999';
+    const hidden = await mount(false, id, 'schedule', true);
+    expect(hidden.select().props.options).toEqual([{ value: id, label: '—', disabled: true }]);
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.schedule);
+    const label = '生产单 A · 本行可新排 5';
+    loader.mockResolvedValueOnce([{ value: id, label }]);
+    const view = await mount(false, id, 'schedule', true);
+    view.select().props.onSearch('生产单 B');
+    await new Promise((resolve) => setTimeout(resolve, 280));
+    await settle();
+    expect(view.select().props.options).toEqual([{ value: id, label, disabled: true }]);
+  });
   it('切换领料来源时清空旧候选，忽略旧请求，同条件重绘不重查', async () => {
     const root = node('root');
     const id = '90071992547409999';

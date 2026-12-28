@@ -83,6 +83,7 @@
   const loadFailed = ref(false);
   const options = ref<CommonSelectOption[]>([]);
   const pagedSelectors: CommonSelectType[] = [
+    'schedule',
     'sampleRepair',
     'fabricQualitySource',
     'fabricQualityInspector',

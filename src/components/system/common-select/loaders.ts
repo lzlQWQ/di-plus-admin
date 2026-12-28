@@ -46,6 +46,8 @@ import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sourceType' | 'sourceId' | 'mpsId' | 'warehouseId'> {
+  scheduleField?: 'productionId' | 'factoryId' | 'lineId';
+  scheduleFactoryId?: Id;
   kind?: NoticeKind;
   field?: Extract<NoticeOptionQuery['field'], 'sourceId' | 'mpsId' | 'warehouseId'>;
   repairField?: 'repairReviewId' | 'repairLineId';
@@ -73,6 +75,18 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  schedule: async (params?: CommonSelectParams) => {
+    const { scheduleField: field, scheduleFactoryId, keyword, selectedId } = params ?? {};
+    if (!field || (field === 'lineId' && !scheduleFactoryId)) return [];
+    const api = supplyApi('Schedule');
+    const { data } = await api.options(field, { keyword, parent: field === 'lineId' ? scheduleFactoryId : undefined });
+    // 从生产订单带入时，按生产明细主键单独复核，不用订单号或行号猜测。
+    if (field === 'productionId' && selectedId && !data.some((row) => row.value === selectedId)) {
+      const selected = await api.options(field, { parent: selectedId });
+      return data.concat(selected.data.filter((row) => row.value === selectedId));
+    }
+    return data;
+  },
   mpsProduction: async (params?: CommonSelectParams) => {
     const { keyword, selectedId } = params ?? {};
     const { data } = await mpsApi.sources(keyword);

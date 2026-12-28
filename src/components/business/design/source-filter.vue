@@ -4,7 +4,7 @@
       <a-button :type="count ? 'primary' : 'default'"><FilterOutlined />来源筛选{{ count ? ' · ' + count : '' }}</a-button>
       <template #content>
         <div class="source-filter" @keydown.esc.stop="open = false" @keydown.enter.stop>
-          <strong>{{ module === 'fabricPurchase' ? '面料' : '辅料' }}采购单 · 来源字段</strong>
+          <strong>{{ modules[module].title }} · 来源字段</strong>
           <FieldFilters @change="pending = $event" />
           <a-space>
             <a-button type="primary" @click="apply(pending)">应用筛选</a-button>
@@ -21,7 +21,8 @@
   import { FilterOutlined } from '@ant-design/icons-vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
-  const props = defineProps<{ module: 'fabricPurchase' | 'accessoryPurchase'; value?: string }>();
+  import { modules, type Module } from '/@/components/business/design/modules';
+  const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
   const { searchable, fields, schema, filters, columns, display } = provideDesign(props.module, true);
   const open = ref(false);

@@ -35,7 +35,7 @@ vi.mock('@ant-design/icons-vue', () => ({
   SearchOutlined: () => null,
   DownloadOutlined: () => null,
 }));
-vi.mock('../components/source-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/source-filter.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({

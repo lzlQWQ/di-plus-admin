@@ -96,6 +96,19 @@ describe('通用下拉加载与排除', () => {
     });
     expect(business.finance).toHaveBeenCalledWith('prepayment', 'partnerId', 'SUPPLIER', '供', selectedId);
   });
+  it('排产按加工厂加载产线，订单转入时只追加精确命中的生产行', async () => {
+    const selectedId = '9007199254740993002';
+    const load = COMMON_SELECT_LOADER_MAP.schedule;
+    expect(await load({ scheduleField: 'lineId' })).toEqual([]);
+    expect(business.inspection).not.toHaveBeenCalled();
+    business.inspection.mockResolvedValueOnce({ data: [] });
+    await load({ scheduleField: 'lineId', scheduleFactoryId: '91' });
+    expect(business.inspection).toHaveBeenLastCalledWith('Schedule', 'lineId', { parent: '91' });
+    const match = { value: selectedId, label: '演示订单' };
+    business.inspection.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [match, { value: '100', label: '其他订单' }] });
+    expect(await load({ scheduleField: 'productionId', selectedId })).toEqual([match]);
+    expect(business.inspection).toHaveBeenLastCalledWith('Schedule', 'productionId', { parent: selectedId });
+  });
   it('两类检验单按模块和字段分别取候选，主键按字符串透传', async () => {
     const params = { keyword: '检', selectedId: '9007199254740993002' };
     const rows = [{ value: params.selectedId, label: '检验员甲' }];

@@ -154,5 +154,15 @@ export const TABLE_ID_CONST = {
     PURCHASE_PROGRESS_HISTORY: 30976, // 采购进度历史
     STOCK_MATERIAL_MONTH: 30977, // 物料月结报表
     WORKDAY: 30978, // 年月周工作日历
+    ORDER_TRACK: 30979, // 订单进度汇总
+    ORDER_TRACK_LINE: 30980, // 订单分色分码进度
+    ORDER_TRACK_DETAIL: 30981, // 单张订单的分色分码明细
+    ORDER_TRACK_MATERIAL: 30982, // 齐料明细
+    SUPPLY_SCHEDULE: 30983, // 生产排产
+    FINANCE_LEDGER: 30984, // 往来台账
+    FINANCE_BALANCE: 30985, // 往来余额表
+    FINANCE_QUARTER: 30986, // 季度对账
+    FINANCE_TURNOVER: 30987, // 应收应付发生额
+    MPS_COST: 30988, // 制单成本核算
   },
 };
