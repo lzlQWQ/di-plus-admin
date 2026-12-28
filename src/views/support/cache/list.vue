@@ -9,8 +9,8 @@
         >
       </template>
     </a-alert>
-    <a-row class="table-btn-block"
-      ><div class="table-operate-block">
+    <a-row class="table-btn-block">
+      <div class="table-operate-block">
         <a-button v-privilege="'support:cache:keys'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
         <a-button
           @click="list.single && confirmRemove(list.single.key)"
@@ -22,8 +22,11 @@
         <a-button @click="list.single && getAllKeys(list.single.key)" v-privilege="'support:cache:keys'" :disabled="!list.single || tableLoading"
           >获取所有键</a-button
         >
-      </div></a-row
-    >
+      </div>
+      <div class="table-setting-block">
+        <TableOperator v-model="columns" :refresh="ajaxQuery" :table-id="TABLE_ID_CONST.SUPPORT.CACHE" />
+      </div>
+    </a-row>
     <RecordTable
       v-bind="list.table"
       @rows-change="displayedRows = $event"
@@ -35,7 +38,7 @@
       row-key="key"
       :loading="tableLoading"
       :pagination="false" />
-    <RecordPreview :list="list" :columns="columns" title="缓存详情" />
+    <RecordPreview :list="list" :columns="allColumns" title="缓存详情" />
     <div class="query-table-page">
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
@@ -47,10 +50,12 @@
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { message } from 'ant-design-vue';
-  import { onMounted, reactive, ref } from 'vue';
+  import { onMounted, ref } from 'vue';
   import { cacheApi } from '/@/api/support/cache-api';
   import { Loading } from '/@/components/framework/loading';
   import { Modal } from 'ant-design-vue';
@@ -87,7 +92,8 @@
       Loading.hide();
     }
   }
-  const columns = reactive([{ title: 'Key', dataIndex: 'key' }]);
+  const allColumns = [{ title: 'Key', dataIndex: 'key' }];
+  const columns = ref(allColumns);
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);
   async function ajaxQuery() {

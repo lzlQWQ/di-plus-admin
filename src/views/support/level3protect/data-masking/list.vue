@@ -20,11 +20,14 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-row class="table-btn-block"
-      ><div class="table-operate-block">
+    <a-row class="table-btn-block">
+      <div class="table-operate-block">
         <a-button v-privilege="'support:dataMasking:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-      </div></a-row
-    >
+      </div>
+      <div class="table-setting-block">
+        <TableOperator v-model="columns" :refresh="ajaxQuery" :table-id="TABLE_ID_CONST.SUPPORT.DATA_MASKING" />
+      </div>
+    </a-row>
     <RecordTable
       v-bind="list.table"
       @rows-change="displayedRows = $event"
@@ -38,7 +41,7 @@
       :columns="columns"
       :pagination="false"
     />
-    <RecordPreview :list="list" :columns="columns" title="脱敏样例详情" />
+    <RecordPreview :list="list" :columns="allColumns" title="脱敏样例详情" />
     <div class="query-table-page">
       <span class="record-count">共 {{ displayedRows.length }} 条，已选 {{ list.selected.length }} 条</span>
     </div>
@@ -47,12 +50,14 @@
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { onMounted, ref } from 'vue';
   import { errorReporter } from '/@/lib/error-reporter';
   import { dataMaskingApi } from '/@/api/support/data-masking-api'; //------------------------ 表格渲染 ---------------------
-  const columns = ref([
+  const allColumns = [
     { title: '默认', dataIndex: 'other', width: 100 },
     { title: '手机号', dataIndex: 'phone', width: 100 },
     { title: '身份证', dataIndex: 'idCard', width: 150 },
@@ -61,7 +66,8 @@
     { title: '车牌号', dataIndex: 'carLicense', width: 120 },
     { title: '银行卡', dataIndex: 'bankCard', width: 170 },
     { title: '地址', dataIndex: 'address', width: 210 },
-  ]);
+  ];
+  const columns = ref(allColumns);
   const tableLoading = ref(false);
   const tableData = ref<Record<string, any>[]>([]);
   function onSearch() {

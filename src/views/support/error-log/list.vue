@@ -34,6 +34,9 @@
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
       </div>
+      <div class="table-setting-block">
+        <TableOperator v-model="columns" :refresh="query" :table-id="TABLE_ID_CONST.SUPPORT.ERROR_LOG" />
+      </div>
     </a-row>
     <RecordTable
       v-bind="list.table"
@@ -63,6 +66,7 @@
         show-quick-jumper
         :page-size-options="PAGE_SIZE_OPTIONS"
         :total="total"
+        :show-total="showTableTotal"
         @change="query"
       />
     </div>
@@ -88,11 +92,13 @@
 <script setup lang="ts">
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRecordList } from '/@/components/framework/record-list';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { Dayjs } from 'dayjs';
   import { watch, onMounted, reactive, ref } from 'vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
   import { errorLogApi } from '/@/api/support/error-log-api';
@@ -120,7 +126,7 @@
     { value: 4, label: '业务拒绝' },
     { value: 5, label: '系统异常' },
   ];
-  const columns = [
+  const columns = ref([
     { title: '发生时间', dataIndex: 'occurTime', width: 170 },
     { title: '用户', dataIndex: 'userName', width: 110 },
     { title: '模块', dataIndex: 'module', width: 130 },
@@ -130,7 +136,7 @@
     { title: '错误码', dataIndex: 'responseCode', width: 100 },
     { title: '错误消息', dataIndex: 'responseMessage', ellipsis: true },
     { title: '请求标识', dataIndex: 'requestId', ellipsis: true },
-  ];
+  ]);
   const createInitialQuery = () => ({
     errorType: undefined as number | undefined,
     responseCode: undefined as string | undefined,

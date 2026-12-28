@@ -12,14 +12,26 @@
     </a-radio-group>
     <div v-if="tab === 'apps'" class="work">
       <div class="tools">
-        <a-input v-model:value="keyword" placeholder="应用名称 / 应用 ID" allow-clear class="search" />
-        <a-select v-model:value="active" :options="states" allow-clear placeholder="全部状态" class="select" />
-        <a-button @click="load">刷新</a-button>
+        <a-input v-if="appView('name') || appView('appId')" v-model:value="keyword" placeholder="应用名称 / 应用 ID" allow-clear class="search" />
+        <a-select v-if="appView('enabled')" v-model:value="active" :options="states" allow-clear placeholder="全部状态" class="select" />
         <a-button v-if="can('add') && user.canEditField('openAppCreate', 'name')" type="primary" @click="start()">新建应用</a-button>
+        <TableOperator
+          v-if="appDefaults.length"
+          :key="columnKey"
+          :model-value="appDefaults"
+          :refresh="load"
+          :table-id="TABLE_ID_CONST.SYSTEM.OPEN_APP"
+          @update:model-value="columns = $event"
+        />
+        <a-button v-else :loading="loading" @click="load">刷新</a-button>
       </div>
       <RecordTable
+        size="small"
+        bordered
         row-key="id"
-        :columns="columns"
+        :key="columnKey"
+        :columns="[...columns, actions]"
+        :local-value="displayField"
         :data-source="filtered"
         :pagination="false"
         :loading="loading"
@@ -69,10 +81,22 @@
           allow-clear
         />
         <a-button type="primary" @click="queryLogs">查询</a-button><a-button @click="reset">重置</a-button>
+        <TableOperator
+          v-if="logDefaults.length"
+          :key="logColumnKey"
+          :model-value="logDefaults"
+          :refresh="fetchLogs"
+          :table-id="TABLE_ID_CONST.SYSTEM.OPEN_CALL"
+          @update:model-value="logColumns = $event"
+        />
       </div>
       <RecordTable
+        size="small"
+        bordered
         row-key="id"
         :columns="logColumns"
+        :query="queryForm"
+        @query-change="queryLogs"
         :data-source="logs"
         :loading="loading"
         :pagination="false"
@@ -80,7 +104,7 @@
       >
         <template #bodyCell="{ column, record }">
           <a-tag v-if="column.key === 'success'" :color="record.success ? 'success' : record.code === 'PENDING' ? 'processing' : 'error'">{{
-            record.success ? '成功' : record.code === 'PENDING' ? '待确认' : '失败'
+            record.success ? '成功' : !logView('code') ? '失败 / 未确认' : record.code === 'PENDING' ? '待确认' : '失败'
           }}</a-tag>
           <template v-else-if="column.key === 'delegated'">{{
             record.actor == null && !record.delegated ? '—' : record.delegated ? '人员代办' : '应用'
@@ -90,8 +114,10 @@
         </template>
       </RecordTable>
       <a-pagination
-        v-model:current="page"
-        v-model:page-size="size"
+        v-model:current="queryForm.pageNum"
+        v-model:page-size="queryForm.pageSize"
+        :page-size-options="pageSizeOptions"
+        show-quick-jumper
         :total="total"
         :show-total="showTableTotal"
         show-size-changer
@@ -124,18 +150,22 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   </section>
 </template>
 <script setup lang="ts">
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, computed, reactive, watch, onMounted, onBeforeUnmount } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { showTableTotal } from '/@/constants/common-const';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { platform, appLabels, logLabels, type AppRow } from '/@/api/system/open-api';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import EndpointList from './components/endpoint-list.vue';
   import Form from './form.vue';
 
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op),
-    logView = (key: string) => user.canViewField('openCall', key);
+    appView = (key: string) => user.canViewField('openApp', key),
+    logView = (key: string) => user.canViewField('openCall', key) && (key !== 'actor' || user.canViewField('systemUser', 'realName'));
   const guide = ref('list');
   const tab = ref(can('query') ? 'apps' : can('logs') ? 'logs' : 'docs'),
     keyword = ref(''),
@@ -147,9 +177,10 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   const app = ref<string>(),
     rid = ref(''),
     success = ref<number>(),
-    page = ref(1),
-    size = ref(20),
     total = ref(0);
+  // 调用日志沿用服务端每页最多 100 条的限制。
+  const pageSizeOptions = computed(() => [...new Set(PAGE_SIZE_OPTIONS.map((value) => String(Math.min(Number(value), 100))))]);
+  const queryForm = reactive<HeaderQuery & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: Math.min(PAGE_SIZE, 100) });
   const states = [
     { label: '已启用', value: 1 },
     { label: '已停用', value: 0 },
@@ -177,17 +208,40 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
         ? 190
         : 135,
   });
-  const columns = computed(() => [
-    ...['name', 'enabled', 'level', 'appId', 'rpm', 'successDays', 'failureDays', 'keyTime']
-      .filter((k) => user.canViewField('openApp', k))
+  const appDefaults = computed(() =>
+    ['name', 'enabled', 'level', 'appId', 'rpm', 'successDays', 'failureDays', 'keyTime']
+      .filter(appView)
       .map((k) => column(k, appLabels)),
-    { key: 'actions', title: '操作', width: 188, fixed: 'right' as const },
-  ]);
-  const logColumns = computed(() =>
+  );
+  const actions = { key: 'actions', title: '操作', width: 188, fixed: 'right', headerQuery: false };
+  const columns = ref(appDefaults.value);
+  const columnKey = computed(() => appDefaults.value.map((col) => col.dataIndex).join(','));
+  watch(columnKey, () => {
+    columns.value = appDefaults.value;
+    keyword.value = '';
+    active.value = undefined;
+    rows.value = [];
+    if (tab.value === 'apps' && can('query')) load();
+  });
+  function displayField(row: AppRow, field: string) {
+    if (field === 'enabled') return row.enabled ? '已启用' : '已停用';
+    if (field === 'level') return row.level === 'WRITE' ? '读写' : '只读';
+    if (field === 'keyTime') return row.keyTime || '未签发';
+    return row[field];
+  }
+  const logDefaults = computed(() =>
     ['created', 'success', 'route', 'requestId', 'appId', 'actor', 'delegated', 'code', 'status', 'duration']
       .filter(logView)
       .map((k) => column(k, logLabels))
   );
+  const logColumns = ref(logDefaults.value);
+  const logColumnKey = computed(() => logDefaults.value.map((col) => col.dataIndex).join(','));
+  watch(logColumnKey, () => {
+    logColumns.value = logDefaults.value;
+    logs.value = [];
+    total.value = 0;
+    if (tab.value === 'logs' && can('logs')) reset();
+  });
   let epoch = 0;
   const session = captureSession();
   async function fetchData(kind: string) {
@@ -200,8 +254,7 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
       }
       if (kind === 'logs' && can('logs')) {
         const r = await platform.logs({
-          pageNum: page.value,
-          pageSize: size.value,
+          ...queryForm,
           app: app.value,
           requestId: rid.value.trim() || undefined,
           success: success.value == null ? undefined : !!success.value,
@@ -219,20 +272,23 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     fetchLogs = () => fetchData('logs'),
     refresh = () => fetchData(tab.value);
   function queryLogs() {
-    page.value = 1;
+    queryForm.pageSize = Math.min(queryForm.pageSize, 100);
+    queryForm.pageNum = 1;
     fetchLogs();
   }
   function reset() {
-    app.value = undefined;
-    rid.value = '';
-    success.value = undefined;
-    queryLogs();
+    clearLogFilters();
   }
   function showLogs(row: AppRow) {
     tab.value = 'logs';
-    app.value = row.id;
+    clearLogFilters(row.id);
+  }
+  function clearLogFilters(appId?: string) {
+    app.value = appId;
     rid.value = '';
     success.value = undefined;
+    queryForm.headerFilters = [];
+    queryForm.headerSort = undefined;
     queryLogs();
   }
   async function start(row?: AppRow, grant = false) {
@@ -299,6 +355,10 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+  }
+  .tools .table-tool-actions {
+    margin-inline-start: auto;
+    align-self: center;
   }
   .search {
     width: min(290px, 100%);

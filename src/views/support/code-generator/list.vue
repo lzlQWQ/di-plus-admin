@@ -46,7 +46,7 @@
             v-if="$privilege('support:codeGenerator:manage')"
             class="margin-bottom5"
             v-model="columns"
-            :tableId="null"
+            :table-id="TABLE_ID_CONST.SUPPORT.CODE_GENERATOR"
             :refresh="ajaxQuery"
           /></div
       ></a-row>
@@ -96,6 +96,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import CodeGeneratorTableConfigForm from './components/form/code-generator-table-config-form.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 
   import CodeGeneratorPreviewModal from './components/preview/code-generator-preview-modal.vue';
   const columns = ref([

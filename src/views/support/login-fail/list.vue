@@ -43,7 +43,7 @@
         </a-button>
       </div>
       <div class="table-setting-block">
-        <TableOperator v-if="$privilege('support:protect:query')" v-model="columns" :tableId="null" :refresh="queryData" />
+        <TableOperator v-if="$privilege('support:protect:query')" v-model="columns" :table-id="TABLE_ID_CONST.SUPPORT.LOGIN_FAIL" :refresh="queryData" />
       </div>
     </a-row>
     <!---------- 表格操作行 end ----------->
@@ -110,6 +110,7 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges'; // ---------------------------- 表格列 ----------------------------
 
   const columns = ref([

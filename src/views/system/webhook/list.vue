@@ -6,14 +6,26 @@
           <a-input-search v-model:value="search" placeholder="搜索配置、分类" allow-clear />
           <a-select v-model:value="category" :options="groups" show-search option-filter-prop="label" />
           <a-select show-search option-filter-prop="label" v-model:value="archive" :options="[{ value: '', label: '全部模块' }, ...allowedModules]" />
-          <a-button @click="load" :loading="busy">刷新</a-button>
           <a-button v-if="can('add') && allowedModules.length" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
             ><PlusOutlined />新建 Webhook</a-button
           >
+          <TableOperator
+            v-if="options"
+            :key="columnKey"
+            :model-value="appDefaults"
+            :refresh="load"
+            :table-id="TABLE_ID_CONST.SYSTEM.WEBHOOK"
+            @update:model-value="columns = $event"
+          />
+          <a-button v-else :loading="busy" @click="load">刷新</a-button>
         </div>
         <RecordTable
+          size="small"
+          bordered
           row-key="id"
-          :columns="columns"
+          :key="columnKey"
+          :columns="[...columns, actions]"
+          :local-value="displayField"
           :data-source="filtered"
           :loading="busy"
           :scroll="{ x: 760, y: 'max(220px,calc(100dvh - 330px))' }"
@@ -75,14 +87,26 @@
     search = ref(''),
     category = ref(''),
     archive = ref('');
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  const columns = computed(() => [
+  const appDefaults = computed(() => [
     ...(options.value?.view.includes('category') ? [{ key: 'category', dataIndex: 'category', title: '分类', width: 180 }] : []),
     ...(options.value?.view.includes('name') ? [{ key: 'name', dataIndex: 'name', title: '配置名称', width: 240 }] : []),
-    { key: 'archive', title: '业务模块', width: 160 },
-    { key: 'status', title: '状态', width: 96 },
-    { key: 'actions', title: '操作', width: 240 },
+    { key: 'archive', dataIndex: 'resource', title: '业务模块', width: 160 },
+    { key: 'status', dataIndex: 'disabledFlag', title: '状态', width: 96 },
   ]);
+  const actions = { key: 'actions', title: '操作', width: 240, fixed: 'right', headerQuery: false };
+  const columns = ref(appDefaults.value);
+  const columnKey = computed(() => appDefaults.value.map((col) => col.dataIndex).join(','));
+  watch(columnKey, () => {
+    columns.value = appDefaults.value;
+  });
+  function displayField(row: Hook, field: string) {
+    if (field === 'resource') return archives.find((a) => a.value === row.resource)?.label;
+    if (field === 'disabledFlag') return row.disabled;
+    return row[field as keyof Hook];
+  }
   const items = computed(() => options.value?.items ?? []);
   const groups = computed(() => [
     { value: '', label: '全部分类 · ' + items.value.length },
@@ -156,7 +180,7 @@
   .bar .ant-select {
     min-width: 160px;
   }
-  .bar .ant-btn-primary {
+  .bar .table-tool-actions {
     margin-inline-start: auto;
   }
 </style>

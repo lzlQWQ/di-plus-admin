@@ -10,6 +10,14 @@ const failures = [];
 const requestPattern =
   /(?:getRequest|postRequest|putRequest|deleteRequest|putEncryptRequest|postEncryptRequest|getDownload|postDownload)\(\s*(?:[`'"]([^`'"]+)[`'"]|([A-Za-z_]\w*))/g;
 const uploadPattern = /(?:url|uploadUrl)\s*:\s*[`'"]([^`'"]+)/g;
+// 只接受 Java 字符串常量或完整的常量数组。通配路径中的花括号属于字符串内容。
+function mappingPaths(args) {
+  if (!args.trim()) return [''];
+  const literal = args.match(
+    /(?:^|\b(?:value|path)\s*=)\s*("[^"\\]*"|\{\s*"[^"\\]*"(?:\s*,\s*"[^"\\]*")*\s*,?\s*\})\s*(?=,|$)/
+  );
+  return literal ? [...literal[1].matchAll(/"([^"]*)"/g)].map((match) => match[1]) : [];
+}
 async function collect(directory, extension = '.ts') {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -30,12 +38,12 @@ for (const serverRoot of serverRoots) {
     const prefix = source.match(/@RequestMapping\(\s*(?:value\s*=\s*)?"([^"]+)"/)?.[1] || '';
     for (const mapping of source.matchAll(/@(Get|Post|Put|Delete|Patch)Mapping(?:\(([^)]*)\))?/g)) {
       const args = mapping[2] || '';
-      const path = args.match(/(?:^|\bvalue\s*=|\bpath\s*=)\s*"([^"]*)"/)?.[1];
-      if (args && path === undefined) {
+      const paths = mappingPaths(args);
+      if (!paths.length) {
         failures.push(`${relative(serverRoot, file)} -> 无法解析接口路径：${mapping[0]}`);
         continue;
       }
-      documented.add(normalize(prefix + (path || '')));
+      for (const path of paths) documented.add(normalize(prefix + path));
     }
   }
 }

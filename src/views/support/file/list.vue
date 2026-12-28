@@ -53,7 +53,7 @@
         </a-button>
       </div>
       <div class="table-setting-block">
-        <TableOperator v-if="$privilege('support:file:query')" v-model="columns" :tableId="null" :refresh="queryData" />
+        <TableOperator v-if="$privilege('support:file:query')" v-model="columns" :table-id="TABLE_ID_CONST.SUPPORT.FILE" :refresh="queryData" />
       </div>
     </a-row>
     <!---------- 表格操作行 end ----------->
@@ -129,6 +129,7 @@
   import { fileApi } from '/@/api/support/file-api';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';

@@ -52,7 +52,7 @@
         <TableOperator
           :key="tableOperatorKey"
           :model-value="columns"
-          :table-id="null"
+          :table-id="TABLE_ID_CONST.SYSTEM.USER_GROUP_MEMBER"
           :refresh="queryMembers"
           @update:model-value="handleColumnsChange"
         />
@@ -120,6 +120,7 @@
   import type { UserGroupMemberQueryDTO, UserGroupMemberVO, UserGroupVO } from '/@/api/system/user-group/user-group-model';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import UserTableSelectModal from '/@/components/system/user-table-select-modal/index.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';

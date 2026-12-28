@@ -27,11 +27,14 @@
     </a-row>
   </a-form>
   <a-card size="small">
-    <a-row class="table-btn-block"
-      ><div class="table-operate-block">
+    <a-row class="table-btn-block">
+      <div class="table-operate-block">
         <a-button v-privilege="'support:feedback:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
-      </div></a-row
-    >
+      </div>
+      <div class="table-setting-block">
+        <TableOperator :key="Number(canReadName)" v-model="tableColumns" :refresh="queryList" :table-id="TABLE_ID_CONST.SUPPORT.FEEDBACK" />
+      </div>
+    </a-row>
     <RecordTable
       v-bind="list.table"
       :query="queryForm"
@@ -51,7 +54,7 @@
         </template>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="tableColumns" title="反馈详情">
+    <RecordPreview :list="list" :columns="permittedColumns" title="反馈详情">
       <template #value="{ column, value }"
         ><template v-if="column.dataIndex === 'userType'">{{
           $enumPlugin.getDescByValue('USER_TYPE_ENUM', typeof value === 'number' || typeof value === 'string' ? value : undefined)
@@ -66,16 +69,15 @@
       <span class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         v-if="$privilege('support:feedback:query')"
-        showSizeChanger
-        showQuickJumper
+        show-size-changer
+        show-quick-jumper
         show-less-items
-        :pageSizeOptions="PAGE_SIZE_OPTIONS"
-        :defaultPageSize="queryForm.pageSize"
+        :page-size-options="PAGE_SIZE_OPTIONS"
         v-model:current="queryForm.pageNum"
-        v-model:pageSize="queryForm.pageSize"
+        v-model:page-size="queryForm.pageSize"
         :total="total"
         @change="queryList"
-        :show-total="(total: number) => `共${total}条`"
+        :show-total="showTableTotal"
       />
     </div>
   </a-card>
@@ -83,10 +85,12 @@
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { computed, onMounted, reactive, ref } from 'vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { computed, onMounted, reactive, ref, watch } from 'vue';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { feedbackApi } from '/@/api/support/feedback-api';
   import FilePreview from '/@/components/support/file-preview/index.vue';
@@ -100,7 +104,14 @@
     { title: '反馈时间', dataIndex: 'createTime', width: 150 },
   ]);
   const store = useUserStore();
-  const tableColumns = computed(() => allColumns.filter((col) => col.dataIndex !== 'userName' || store.canViewField('systemUser', 'realName'))); // ----------------------- 查询参数 ------------------------------------
+  const canReadName = computed(() => store.canViewField('systemUser', 'realName'));
+  const permittedColumns = computed(() => allColumns.filter((col) => col.dataIndex !== 'userName' || canReadName.value));
+  const tableColumns = ref(permittedColumns.value);
+  watch(permittedColumns, (next) => {
+    tableColumns.value = next;
+    Object.assign(queryForm, { headerFilters: [], headerSort: undefined });
+    onSearch();
+  });
   const defaultQueryForm = { startDate: undefined as string | undefined, endDate: undefined as string | undefined, searchWord: undefined, pageNum: 1, pageSize: PAGE_SIZE };
   const queryForm = reactive({ ...defaultQueryForm });
   const tableLoading = ref(false);

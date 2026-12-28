@@ -1,14 +1,14 @@
 <!--  * reload 结果  *   * @author lzl  * @date 2026-08-19-->
 <template>
   <div>
-    <a-row class="table-btn-block"
-      ><div class="table-operate-block">
-        <a-button v-privilege="'support:reload:result'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button
-        ><a-button v-privilege="'support:reload:result'" type="primary" @click="ajaxQuery">
-          <template #icon> <ReloadOutlined /> </template> 刷新
-        </a-button>
-      </div></a-row
-    >
+    <a-row class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button v-privilege="'support:reload:result'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
+      </div>
+      <div class="table-setting-block">
+        <TableOperator v-model="columns" :refresh="ajaxQuery" :table-id="TABLE_ID_CONST.SUPPORT.RELOAD_RESULT" :show-fullscreen="false" />
+      </div>
+    </a-row>
     <RecordTable
       v-bind="list.table"
       @rows-change="displayedRows = $event"
@@ -20,6 +20,7 @@
       :row-key="rowKey"
       class="margin-top10"
       :data-source="tableData"
+      :local-value="resultValue"
       :columns="columns"
     >
       <template #bodyCell="{ text, column }">
@@ -31,7 +32,7 @@
         <pre style="margin: 0; font-size: 12px">          {{ record.exception }}        </pre>
       </template>
     </RecordTable>
-    <RecordPreview :list="list" :columns="columns" title="执行结果详情">
+    <RecordPreview :list="list" :columns="allColumns" title="执行结果详情">
       <template #value="{ column, value }"
         ><template v-if="column.dataIndex === 'result'">{{ value ? '成功' : '失败' }}</template>
         <span v-else style="white-space: pre-wrap; overflow-wrap: anywhere">{{ value ?? '—' }}</span>
@@ -45,9 +46,11 @@
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { reactive, ref, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, onMounted, onBeforeUnmount } from 'vue';
   import { reloadApi } from '/@/api/support/reload-api';
   import { errorReporter } from '/@/lib/error-reporter';
   const props = defineProps<{ tag: string }>();
@@ -72,13 +75,17 @@
       if (seq === requestSeq) tableLoading.value = false;
     }
   } //------------------------ 表格列 ---------------------
-  const columns = reactive([
+  const allColumns = [
     { title: '标签', dataIndex: 'tag' },
     { title: '参数', dataIndex: 'args' },
     { title: '运行结果', dataIndex: 'result' },
     { title: '异常', dataIndex: 'exception', ellipsis: true },
     { title: '创建时间', dataIndex: 'createTime' },
-  ]);
+  ];
+  const columns = ref(allColumns);
+  function resultValue(row: Record<string, unknown>, field: string) {
+    return field === 'result' ? (row.result ? '成功' : '失败') : row[field];
+  }
   const displayedRows = ref<typeof tableData.value>([]);
   // 返回结果没有可依赖的唯一标识，按本次对象分配键；筛选或排序时不改变键。
   const rowKeys = new WeakMap<object, number>();

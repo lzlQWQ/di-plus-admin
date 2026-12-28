@@ -48,7 +48,7 @@
           <template #icon> <DeleteOutlined /> </template> 批量删除
         </a-button>
       </div>
-      <div class="table-setting-block"><TableOperator v-model="columns" :table-id="null" :refresh="queryData" /></div>
+      <div class="table-setting-block"><TableOperator v-model="columns" :table-id="TABLE_ID_CONST.SUPPORT.DICT_DATA" :refresh="queryData" /></div>
     </a-row>
     <RecordTable
       :key="resetKey"
@@ -84,6 +84,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { useUserStore } from '/@/store/modules/system/user';
   import { watch, computed, onMounted, onBeforeUnmount, ref } from 'vue';

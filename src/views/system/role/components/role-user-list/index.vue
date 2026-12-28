@@ -43,7 +43,7 @@
       </div>
       <div class="table-setting-block">
         <!-- 角色内嵌列表仅本次调整列显示，不与系统用户列表共享列配置。 -->
-        <TableOperator :key="columnKey" :model-value="columns" @update:model-value="handleColumnsChange" :refresh="queryRoleUser" :table-id="null" />
+        <TableOperator :key="columnKey" :model-value="columns" @update:model-value="handleColumnsChange" :refresh="queryRoleUser" :table-id="TABLE_ID_CONST.SYSTEM.ROLE_USER" />
       </div>
     </div>
     <RecordTable
@@ -115,6 +115,7 @@
   import { captureSession, isCurrentSession, readSaveFailure, reportSessionCleanupIncomplete } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { type Id } from '/@/types/id';
 
   interface RoleUserRow {
