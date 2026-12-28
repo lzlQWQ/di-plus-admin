@@ -38,12 +38,26 @@
               <template #icon><ReloadOutlined /></template>
               重置
             </a-button>
-            <a-button v-if="design.searchable.value.length" type="link" style="padding-inline: 4px"
+            <a-button v-if="design.searchable.value.length || availableLinks.length" type="link" style="padding-inline: 4px"
               :aria-expanded="extraOpen" @click="extraOpen = !extraOpen">
-              扩展筛选{{ design.activeCount.value ? ' (' + design.activeCount.value + ')' : '' }}
+              扩展筛选{{ extraCount ? ' (' + extraCount + ')' : '' }}
               <UpOutlined v-if="extraOpen" /><DownOutlined v-else />
             </a-button>
             <FilterSettings @apply="search" />
+          </div>
+        </a-form-item>
+      </a-row>
+      <a-row v-if="extraOpen && availableLinks.length" class="query-form-row">
+        <a-form-item v-for="link in availableLinks" :key="link.key" :label="link.title" class="query-form-item">
+          <div style="width: clamp(152px, 16cqi, 200px)">
+            <ItemPicker v-if="link.key === 'bindItemId'" kind="productionOrder" show-code show-name allow-clear
+              :value="query.bindItemId" :label="query.bindItemId ? filterItems.get(query.bindItemId) : undefined" :disabled="locked"
+              @pick="filterItem" @clear="query.bindItemId = undefined" />
+            <CategoryTreeSelect v-else-if="link.key === 'clothingCategoryId'" v-model:value="query.clothingCategoryId"
+              historical-label="" :disabled="locked" placeholder="全部" />
+            <CommonSelect v-else :type="link.key === 'customerIds' ? 'customer' : 'supplySubject'" :value="query[link.filter]"
+              :disabled="locked" placeholder="全部" width="100%"
+              @update:value="query[link.filter] = typeof $event === 'string' ? $event : undefined" />
           </div>
         </a-form-item>
       </a-row>
@@ -153,7 +167,7 @@
             :data-value="text"
           /><span v-else-if="column.dataIndex === 'categoryId'">{{ text ? names.get(text) || text : '—' }}</span
           ><ProductPhoto v-else-if="column.dataIndex === 'imageIds'" :file="record.imageFiles?.[0]" />
-          <span v-else-if="Array.isArray(text)">{{ text.join('、') }}</span
+          <span v-else-if="Array.isArray(text)">{{ text.join('、') || '—' }}</span
           ><span v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</span>
         </template>
       </RecordTable>
@@ -250,7 +264,7 @@
   import { useCatalogNames } from '/@/components/business/product/catalog';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { computed, onMounted, ref, onBeforeUnmount } from 'vue';
+  import { computed, onMounted, ref, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { materialItemApi as fabricApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import type { MaterialTarget, MaterialItemVO } from '/@/api/business/material/item/item-model';
@@ -261,7 +275,9 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from '/@/views/business/material/item/form.vue';
-  import { columns as baseColumns } from '/@/constants/business/material/item/item-const';
+  import { columns as baseColumns, materialLinks } from '/@/constants/business/material/item/item-const';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import ItemPicker from '/@/components/business/order/item-picker.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { useRouter } from 'vue-router';
@@ -302,6 +318,18 @@
     edit,
     view,
   } = useCatalogTable(resource, baseColumns, false, design);
+  const availableLinks = computed(() => materialLinks.filter((link) => view(link.key)));
+  const extraCount = computed(() => design.activeCount.value + availableLinks.value.filter((link) => query[link.filter]).length);
+  const filterItems = new Map<Id, string>();
+  watch(() => view('bindItemId'), (visible) => {
+    if (!visible) filterItems.clear();
+  }, { flush: 'sync' });
+  function filterItem(id: Id, code: string, name: string) {
+    if (locked.value || !view('bindItemId')) return;
+    for (const key of filterItems.keys()) if (key !== appliedQuery().bindItemId) filterItems.delete(key);
+    filterItems.set(id, [code, name].filter(Boolean).join(' · '));
+    query.bindItemId = id;
+  }
   const { names, reload } = useCatalogNames('materialCategory', () => view('categoryId'), requestRefresh);
   onMounted(reload);
   const canMove = computed(

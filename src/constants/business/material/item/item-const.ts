@@ -1,4 +1,23 @@
 import type { FieldSpec, CatalogColumn } from '/@/components/business/product/catalog';
+import type { useUserStore } from '/@/store/modules/system/user';
+
+// 面料与辅料使用相同的选择器，授权仍按各自档案和来源分别校验。
+export const materialLinks = [
+  { key: 'customerIds', label: 'customerNames', filter: 'customerId', excel: 'customerCodes', title: '适用客户',
+    source: 'customer', permission: 'customer:archive:query', requires: ['code', 'name', 'status'] },
+  { key: 'bindItemId', label: 'bindItemName', filter: 'bindItemId', excel: 'bindItemCode', title: '绑定款号',
+    source: 'productItem', permission: 'product:item:query', requires: ['code', 'name', 'disabledFlag'] },
+  { key: 'clothingCategoryId', label: 'clothingCategoryName', filter: 'clothingCategoryId', excel: 'clothingCategoryCode', title: '成衣分类',
+    source: 'productCategory', permission: 'product:category:query', requires: ['code', 'name'] },
+  { key: 'voucherSubjectId', label: 'voucherSubjectName', filter: 'voucherSubjectId', excel: 'voucherSubjectCode', title: '凭证科目',
+    source: 'supplySubject', permission: 'supply:subject:query', requires: ['number', 'name', 'status'] },
+] as const;
+
+export type MaterialLink = typeof materialLinks[number];
+export function canReadMaterialLink(user: ReturnType<typeof useUserStore>, resource: string, link: MaterialLink) {
+  return user.canViewField(resource, link.key) && user.hasPermission(link.permission)
+    && link.requires.every((name) => user.canViewField(link.source, name));
+}
 
 export const fields: FieldSpec[] = [
   { key: 'elements', title: '成分明细' },
@@ -32,6 +51,7 @@ export const fields: FieldSpec[] = [
   { key: 'minOrder', title: '起订量' },
   { key: 'leadDays', title: '采购周期（天）' },
   { key: 'safetyStock', title: '安全库存' },
+  ...materialLinks.map(({ key, title }) => ({ key, title })),
   { key: 'attachmentIds', title: '附件' },
   { key: 'remark', title: '备注' },
 ];
@@ -50,6 +70,7 @@ export const columns: CatalogColumn[] = [
   { dataIndex: 'processUnitId', title: '工艺单位', width: 150 },
   { dataIndex: 'supplierName', title: '供应商', width: 150 },
   { dataIndex: 'purchasePrice', title: '含税采购价', width: 150 },
+  ...materialLinks.map(({ label, title }) => ({ dataIndex: label, title, width: 220, ellipsis: true })),
   { dataIndex: 'remark', title: '备注', width: 220, ellipsis: true },
   { dataIndex: 'disabledFlag', title: '状态', width: 150 },
 ];

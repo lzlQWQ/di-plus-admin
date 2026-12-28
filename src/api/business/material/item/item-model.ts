@@ -114,6 +114,14 @@ export interface MaterialItemVO {
   supplierId?: Id | null;
   supplierName?: string | null;
   supplierCode?: string | null;
+  voucherSubjectId?: Id | null;
+  voucherSubjectName?: string | null;
+  bindItemId?: Id | null;
+  bindItemName?: string | null;
+  clothingCategoryId?: Id | null;
+  clothingCategoryName?: string | null;
+  customerIds?: Id[];
+  customerNames?: string[] | null;
   costPrice?: string | null;
   purchasePrice?: string | null;
   netPrice?: string | null;
@@ -159,6 +167,10 @@ export type MaterialItemInput = { locations?: MaterialLocation[] } & Pick<
   | 'supplierId'
   | 'supplierName'
   | 'supplierCode'
+  | 'voucherSubjectId'
+  | 'bindItemId'
+  | 'clothingCategoryId'
+  | 'customerIds'
   | 'costPrice'
   | 'purchasePrice'
   | 'netPrice'
@@ -171,6 +183,10 @@ export type MaterialItemInput = { locations?: MaterialLocation[] } & Pick<
 
 export interface MaterialItemQueryDTO {
   locationName?: string;
+  voucherSubjectId?: Id;
+  bindItemId?: Id;
+  clothingCategoryId?: Id;
+  customerId?: Id;
   keyword?: string;
   disabledFlag?: boolean;
   categoryId?: Id;

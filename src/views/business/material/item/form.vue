@@ -17,7 +17,7 @@
       <ArchiveTabBar
         v-if="open && !loading"
         v-model="tab"
-        :tabs="tabs"
+        :tabs="usageTabs"
         :counts="{
           规格明细: draft.specs?.length,
           年份季节: draft.seasons?.length,
@@ -396,6 +396,33 @@
             <FieldSlot after="safetyStock" :disabled="readOnly || busy || !!blocked" :full="false" />
           </a-row></a-card
         >
+        <a-card v-if="tab === '业务关联'" data-section="业务关联" size="small" title="业务关联">
+          <a-row :gutter="20">
+            <template v-for="link in materialLinks" :key="link.key">
+              <a-col v-if="view(link.key) && design.shown(link.key)" :data-design-field="link.key" :xs="24" :md="12">
+                <a-form-item :name="link.key" :label="link.title" :required="companyRequired(link.key)">
+                  <template v-if="!writable(link.key)">
+                    <div class="link-label">{{ link.key === 'customerIds' ? draft.customerNames?.join('、') || '—' : draft[link.label] || '—' }}</div>
+                    <div v-if="!blocked" class="denied">无修改权限</div>
+                  </template>
+                  <CommonSelect v-else-if="link.key === 'customerIds'" type="customer" multiple :max-tag-count="4"
+                    :value="draft.customerIds" :historical-labels="customerLabels" :disabled="busy" width="100%" placeholder="选择适用客户，可多选"
+                    @update:value="draft.customerIds = Array.isArray($event) ? $event : []" />
+                  <ItemPicker v-else-if="link.key === 'bindItemId'" kind="productionOrder" show-code show-name allow-clear
+                    :value="draft.bindItemId ?? undefined" :label="draft.bindItemName ?? undefined" :disabled="busy"
+                    @pick="pickItem" @clear="pickItem()" />
+                  <CategoryTreeSelect v-else-if="link.key === 'clothingCategoryId'" v-model:value="draft.clothingCategoryId"
+                    :historical-label="draft.clothingCategoryId === initial.clothingCategoryId ? initial.clothingCategoryName ?? '' : ''"
+                    :disabled="busy" placeholder="选择成衣分类" />
+                  <CommonSelect v-else type="supplySubject" :value="draft.voucherSubjectId" width="100%" :disabled="busy"
+                    placeholder="选择已审核的凭证科目" :historical-labels="subjectLabels"
+                    @update:value="draft.voucherSubjectId = typeof $event === 'string' ? $event : null" />
+                </a-form-item>
+              </a-col>
+              <FieldSlot :after="link.key" :disabled="readOnly || busy || !!blocked" />
+            </template>
+          </a-row>
+        </a-card>
         <a-card v-if="showSection('imageIds')" v-show="tab === '图片列表'" data-section="图片列表" size="small" title="图片列表">
           <a-row :gutter="20">
             <a-col v-if="view('imageIds') && design.shown('imageIds')" data-design-field="imageIds" :xs="24" :md="24"
@@ -464,6 +491,13 @@
           </a-row></a-card
         >
       </a-form>
+      <ArchiveUsage
+        v-if="open && !loading && original.id && tab === '用料记录' && usageVisible"
+        :key="original.id"
+        :source="resource"
+        :record-id="original.id"
+        :blocked="dirty || busy"
+      />
       <ArchiveSummary
         v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
         :key="original.id"
@@ -506,10 +540,15 @@
   import { message } from 'ant-design-vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
+  import ArchiveUsage from '/@/components/business/product/archive-usage.vue';
+  import { canReadUsage } from '/@/components/business/product/usage';
+  import { useUserStore } from '/@/store/modules/system/user';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import MaterialDetails from './material-details.vue';
   import FileNotes from './file-notes.vue';
-  import { fields } from '/@/constants/business/material/item/item-const';
+  import { fields, materialLinks } from '/@/constants/business/material/item/item-const';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import ItemPicker from '/@/components/business/order/item-picker.vue';
   import { computed, ref, watch } from 'vue';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
@@ -531,7 +570,7 @@
   const rowColumns=useRowColumns();
   const design=useDesign();
   const showSection = (key: string) => view(key as Parameters<typeof view>[0]) || design.fields.value.some(f=>f.field.anchor===key);
-  const anchors=['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors', 'purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate', 'supplierName', 'supplierCode', 'costPrice', 'purchasePrice', 'netPrice', 'minOrder', 'leadDays', 'safetyStock', 'imageIds', 'attachmentIds', 'remark'].map(key=>({value:key,label:(fields.find(f=>f.key===key)?.title ?? key)+' 后'}));
+  const anchors=['code', 'name', 'categoryId', 'composition', 'gramWeight', 'fabricWidth', 'colors', 'purchaseUnitId', 'processUnitId', 'shrinkWarp', 'shrinkWeft', 'lossRate', 'supplierName', 'supplierCode', 'costPrice', 'purchasePrice', 'netPrice', 'minOrder', 'leadDays', 'safetyStock', ...materialLinks.map(({key}) => key), 'imageIds', 'attachmentIds', 'remark'].map(key=>({value:key,label:(fields.find(f=>f.key===key)?.title ?? key)+' 后'}));
   const accessory = inject('accessoryArchive', false);
   const resource = accessory ? 'materialAccessory' : 'materialItem';
 
@@ -564,6 +603,7 @@
     details,
     draft,
     original,
+    initial,
     writable,
     view,
     save: submit,
@@ -571,6 +611,24 @@
     close,
   } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated),design);
   const pickingSupplier = ref(false);
+  const customerLabels = computed(() => Object.fromEntries(
+    (initial.value.customerIds ?? []).map((id, index) => [id, initial.value.customerNames?.[index] ?? ''])
+  ));
+  const subjectLabels = computed(() => {
+    const { voucherSubjectId, voucherSubjectName } = initial.value;
+    return voucherSubjectId && voucherSubjectName ? { [voucherSubjectId]: voucherSubjectName } : {};
+  });
+  function pickItem(id?: Id, code?: string, name?: string) {
+    if (!writable('bindItemId') || busy.value) return;
+    draft.value.bindItemId = id ?? null;
+    draft.value.bindItemName = id ? [code, name].filter(Boolean).join(' · ') : '';
+  }
+  const usageUser = useUserStore();
+  const usageVisible = computed(() => !!original.value.id && canReadUsage(resource, usageUser));
+  const usageTabs = computed(() => usageVisible.value ? [...tabs.value, '用料记录'] : tabs.value);
+  watch(usageVisible, (visible) => {
+    if (!visible && tab.value === '用料记录') tab.value = tabs.value[0] ?? '';
+  });
   watch([open, () => original.value.id], () => {
     pickingSupplier.value = false;
   });
@@ -593,6 +651,10 @@
   const detailEditor = ref<InstanceType<typeof MaterialDetails>>();
   const companyRequired = (key: Parameters<typeof writable>[0]) => writable(key) && isRequired(design.schema.value?.appearance, key);
   async function save() {
+    if (writable('customerIds') && (draft.value.customerIds?.length ?? 0) > 200) {
+      revealField('customerIds');
+      return message.warning('适用客户最多选择 200 个');
+    }
     const invalidRow=rowColumns.missing(draft.value,original.value,key=>writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));
     if(invalidRow) {
       revealField(invalidRow.group);
@@ -660,6 +722,10 @@
   provideRowSheet(()=>draft.value, key=>!busy.value && writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));
 </script>
 <style scoped lang="less">
+  .link-label {
+    line-height: 32px;
+    overflow-wrap: anywhere;
+  }
   .supplier-choice {
     display: flex;
     align-items: center;

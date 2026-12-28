@@ -1,5 +1,5 @@
 /**
- * 面辅料货位的查询与表单权限。
+ * 面辅料货位和业务关联的查询与表单权限。
  * @author lzl
  */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,8 @@ import type { FormInstance } from 'ant-design-vue';
 import { renderer, node } from '/@/test-utils/renderer';
 import { useCatalogEditor, useCatalogTable } from '/@/components/business/product/catalog';
 import { provideDesign } from '/@/components/business/design/page-design';
-import { columns, fields } from '/@/constants/business/material/item/item-const';
+import { columns, fields, materialLinks } from '/@/constants/business/material/item/item-const';
+import { archives } from '/@/api/business/archive-import-api';
 
 const api = vi.hoisted(() => ({ queryDetail: vi.fn(), queryPage: vi.fn(), update: vi.fn(), create: vi.fn() }));
 const denied = reactive(new Set<string>());
@@ -21,7 +22,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     hasPermission: (perm: string) => !denied.has(perm),
     canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
-    canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+    canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key) && !denied.has(resource + '.' + key + ':edit'),
   }),
 }));
 
@@ -48,6 +49,83 @@ beforeEach(() => {
   api.queryPage.mockResolvedValue({ data: { list: [], total: 0 } });
 });
 afterEach(() => cleanup.splice(0).forEach((fn) => fn()));
+
+describe.each(['materialItem', 'materialAccessory'] as const)('%s 业务关联', (resource) => {
+  const links = {
+    customerIds: ['90071992547409998', '90071992547409999'], bindItemId: '90071992547409997',
+    clothingCategoryId: '90071992547409996', voucherSubjectId: '90071992547409995',
+  };
+  const linked = {
+    id: row.id, version: row.version, ...links,
+    customerNames: ['客户甲', '客户乙'], bindItemName: '秋装', clothingCategoryName: '外套', voucherSubjectName: '面辅料',
+  };
+  function editor() {
+    const form = setup(() => useCatalogEditor(resource, fields, vi.fn()));
+    form.formRef.value = { validateFields: vi.fn().mockResolvedValue({}) } as unknown as FormInstance;
+    return form;
+  }
+  it('新增与修改独立，复制只复制可新增的来源键，名称不提交', async () => {
+    denied.add(resource + 'Create.voucherSubjectId:edit');
+    denied.add(resource + '.bindItemId:edit');
+    const form = editor();
+    await form.showModal(undefined, linked);
+    expect(form.draft.value.voucherSubjectId).toBeUndefined();
+    expect(form.draft.value.voucherSubjectName).toBeUndefined();
+    expect(form.draft.value.customerNames).toEqual(linked.customerNames);
+    expect(form.writable('bindItemId')).toBe(true);
+    form.draft.value.voucherSubjectId = '6';
+    await form.save();
+    expect(api.create).toHaveBeenCalledWith({
+      bindItemId: links.bindItemId, customerIds: links.customerIds, clothingCategoryId: links.clothingCategoryId,
+    });
+    api.queryDetail.mockResolvedValue({ data: linked });
+    await form.showModal(linked);
+    expect(form.writable('bindItemId')).toBe(false);
+    expect(form.writable('voucherSubjectId')).toBe(true);
+    form.draft.value.customerIds = [...links.customerIds].reverse();
+    expect(form.dirty.value).toBe(false);
+    Object.assign(form.draft.value, { customerIds: [], bindItemId: null, voucherSubjectId: undefined });
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: row.id, version: row.version, customerIds: [], voucherSubjectId: null });
+  });
+  it('不可见来源禁止重绑，不等同为空；失权撤回草稿，恢复授权不重放', async () => {
+    api.queryDetail.mockResolvedValue({ data: { id: row.id, version: row.version, customerNames: [], bindItemName: '' } });
+    const form = editor();
+    await form.showModal(row);
+    expect(form.writable('voucherSubjectId')).toBe(false);
+    expect(form.view('clothingCategoryId')).toBe(false);
+    expect(form.writable('customerIds')).toBe(true);
+    form.revealField('bindItemId');
+    expect(form.tab.value).toBe('业务关联');
+    Object.assign(form.draft.value, links);
+    denied.add('productItem.disabledFlag');
+    expect(form.view('bindItemId')).toBe(false);
+    denied.clear();
+    expect(form.draft.value.bindItemId).toBeUndefined();
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: row.id, version: row.version, customerIds: links.customerIds });
+  });
+  it.each(materialLinks)('$title 列及筛选逐项校验来源，撤权同步移除导出条件', async (link) => {
+    expect(archives[resource].columns).toContainEqual(expect.objectContaining({ field: link.excel, title: link.title + '编码' }));
+    const page = setup(() => useCatalogTable(resource, columns));
+    expect(page.columns.value.some((c) => c.dataIndex === link.label)).toBe(true);
+    for (const deniedKey of [resource + '.' + link.key, link.permission, ...link.requires.map((key) => link.source + '.' + key)]) {
+      page.query[link.filter] = '42';
+      await page.search();
+      expect(page.appliedQuery()[link.filter]).toBe('42');
+      denied.add(deniedKey);
+      expect(page.view(link.key)).toBe(false);
+      expect(page.view(link.label)).toBe(false);
+      expect(page.query[link.filter]).toBeUndefined();
+      expect(page.appliedQuery()[link.filter]).toBeUndefined();
+      denied.clear();
+    }
+    page.query[link.filter] = '43';
+    await page.search();
+    await page.reset();
+    expect(page.appliedQuery()[link.filter]).toBeUndefined();
+  });
+});
 
 describe.each(['materialItem', 'materialAccessory'] as const)('%s 货位', (resource) => {
   function editor() {
