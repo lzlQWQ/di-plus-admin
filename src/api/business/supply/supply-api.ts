@@ -1,8 +1,9 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
-export type SupplyOption = { value: string; label: string };
-export type InspectionSource = SupplyOption & { remaining?: string; exempt?: boolean };
+export type SupplyOption = { value: string; label: string; batch?: string; remaining?: string };
+export type InspectionSource = SupplyOption & { remaining?: string; exempt?: boolean; rollNumber?: string };
+export type AqlRule = { aqlSample: number; aqlAc: number; aqlRe: number };
 export type InspectionLink = {
   kind: string;
   id: Id;
@@ -18,6 +19,7 @@ export type SupplyOrigin = {
   field: 'demand' | 'purchaseId' | 'productionId' | 'sourceId';
   value: Id;
   keyword: string;
+  deliveryId?: Id;
   quantity?: string;
 };
 export type SupplyRow = {
@@ -43,6 +45,10 @@ export function supplyApi(kind: string) {
     detail: (id: string) => response<SupplyRow>(getRequest(`/admin/supply/${kind}/${id}`)),
     inspectionSources: (params: { sourceType: string; keyword?: string; sourceId?: Id; materialId?: Id; purchaseId?: Id }) =>
       response<InspectionSource[]>(getRequest(`/admin/supply/${kind}/inspection-sources`, params)),
+    aql: (params: { quantity: string; samplingLevel: string; qualityLevel: string }) =>
+      response<AqlRule>(getRequest(`/admin/supply/${kind}/aql`, params)),
+    deliveries: (rows: Command[], config?: Parameters<typeof postRequest>[2]) =>
+      response<Id[]>(postRequest(`/admin/supply/${kind}/deliveries`, { rows }, config)),
     batches: (rows: Command[], config?: Parameters<typeof postRequest>[2]) =>
       response<Id[]>(postRequest(`/admin/supply/${kind}/batches`, { rows }, config)),
     links: (id: Id) => response<InspectionLink[]>(getRequest(`/admin/supply/${kind}/${id}/links`)),

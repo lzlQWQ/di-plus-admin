@@ -3,7 +3,7 @@ import { configs, labels, nextActions } from '../supply-meta';
 
 describe('仓储、生产执行与内部结算', () => {
   it('每种业务独立登记字段，编号、状态及审计仅展示', () => {
-    expect(Object.keys(configs)).toHaveLength(22);
+    expect(Object.keys(configs)).toHaveLength(24);
     for (const key of ['Warehouse', 'Bin', 'Grant']) expect(configs[key]).toBeUndefined();
     expect(configs.Receipt.required).toContain('warehouseId');
     expect(configs.Inbound.required).toContain('binId');

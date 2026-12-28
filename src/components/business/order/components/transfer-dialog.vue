@@ -67,7 +67,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { productionTargets, resolveSelection, selectionIssue, targetAllowed, type Target } from './cross-transfer';
+  import { productionTargets, resolveSelection, selectionIssue, targetAllowed, type Target, type PurchaseTarget } from './cross-transfer';
 
   const props = defineProps<{ source: Order; kind: Kind; disabled: boolean }>();
   const emit = defineEmits<{ refresh: [] }>();
@@ -81,6 +81,8 @@
     Schedule: '生产排产',
     Outsource: '外发加工',
     Extra: '生产补料',
+    FabricDelivery: '面料送货单',
+    AccessoryDelivery: '辅料送货单',
     Receipt: '采购收货',
   };
   const tips: Record<Target, string> = {
@@ -90,6 +92,8 @@
     Schedule: '选择一个生产行，进入排产草稿填写生产线、产能和本次数量。',
     Outsource: '选择一个生产行，进入外发草稿选择工价并核对交期。',
     Extra: '选择一个生产行，补料另行登记，不占原订单需求。',
+    FabricDelivery: '按采购明细登记本次送货的批次和卷号，审核后可分次收货。',
+    AccessoryDelivery: '按采购明细登记本次送货的批次，审核后可分次收货。',
     Receipt: '可按采购行分批收货。请核对仓库、批次和本次数量，保存后占用未收额度。',
   };
   const view = (key: string) => user.canViewField(props.kind, key);
@@ -100,10 +104,10 @@
     return user.hasPermission('supply:' + kind.toLowerCase() + ':query') ? kind : undefined;
   });
   const targets = computed(() => {
-    const options: Target[] = production ? productionTargets : ['Receipt'];
+    const options: Target[] = production ? productionTargets : ['Receipt', props.kind === 'fabricPurchase' ? 'FabricDelivery' : 'AccessoryDelivery'];
     return options.filter((kind) => targetAllowed(user, kind));
   });
-  const button = computed(() => (production ? '按款号转单' : inspection.value ? '收货与检验' : '转采购收货'));
+  const button = computed(() => (production ? '按款号转单' : targets.value.some((kind) => kind.endsWith('Delivery')) ? '送货与收货' : inspection.value ? '收货与检验' : '转采购收货'));
   const available = computed(
     () =>
       user.permissionsReady &&
@@ -124,7 +128,7 @@
   const keyword = ref('');
   const keys = ref<string[]>([]);
   const target = ref<Target>();
-  const supply = ref<'Schedule' | 'Outsource' | 'Extra' | 'Receipt'>();
+  const supply = ref<'Schedule' | 'Outsource' | 'Extra' | PurchaseTarget>();
   const sample = ref<'order' | 'quote'>();
   const cooperation = ref(false);
   const supplyPanel = ref<InstanceType<typeof SupplyList>>();
@@ -250,7 +254,7 @@
       token === sequence && isCurrentSession(session) && props.source.id === id && available.value && targets.value.includes(destination);
     busy.value = true;
     try {
-      const latest = (await (destination === 'Receipt' ? api.detail(id) : previewProductionTransfer(id, version, destination))).data;
+      const latest = (await (destination === 'Receipt' || destination === 'FabricDelivery' || destination === 'AccessoryDelivery' ? api.detail(id) : previewProductionTransfer(id, version, destination))).data;
       if (!current()) return;
       const lines = resolveSelection(props.source, latest, keys.value, destination);
       if (!lines) {
@@ -282,7 +286,7 @@
         if (!cooperationPanel.value?.visible) finish();
       } else if (supplyPanel.value) {
         await supplyPanel.value.open({
-          field: destination === 'Receipt' ? 'purchaseId' : 'productionId',
+          field: production ? 'productionId' : 'purchaseId',
           value: first.id!,
           keyword: latest.orderNo!,
         });

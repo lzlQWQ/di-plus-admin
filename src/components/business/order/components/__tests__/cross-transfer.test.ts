@@ -40,6 +40,15 @@ describe('跨模块转单', () => {
 
   it('目标权限、来源字段新增权和独立转单权缺一不可', () => {
     expect(targetAllowed(allowed, 'order')).toBe(true);
+    for (const kind of ['FabricDelivery', 'AccessoryDelivery'] as const) {
+      expect(targetAllowed(allowed, kind)).toBe(true);
+      expect(targetAllowed({...allowed, canViewField: (r, k) => r !== 'partnerSupplier' || k !== 'name'}, kind)).toBe(false);
+      expect(targetAllowed({...allowed, canViewField: (_, k) => k !== 'colorCode'}, kind)).toBe(false);
+      expect(targetAllowed({...allowed, canEditField: (r, k) => r !== 'supply' + kind + 'Create' || k !== 'batch'},kind)).toBe(false);
+      expect(targetAllowed({...allowed,hasPermission: op => op !== 'supply:' + kind.toLowerCase() + ':transfer'},kind)).toBe(false);
+      expect(resolveSelection(order, order, keys, kind)).toBeUndefined();
+      expect(resolveSelection(order, order, [first.id], kind)).toEqual([first]);
+    }
     expect(targetAllowed({ ...allowed, canEditField: (r, k) => r !== 'sampleOrderCreate' || k !== 'styleId' }, 'order')).toBe(false);
     expect(targetAllowed({ ...allowed, hasPermission: (op) => op !== 'cooperation:process:transfer' }, 'cooperation')).toBe(false);
     expect(hasSupplyTarget({ ...allowed, hasPermission: (op) => op !== 'supply:receipt:transfer' }, 'Receipt')).toBe(false);

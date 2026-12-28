@@ -7,24 +7,39 @@ export type Definition = {
   archive: boolean;
   posting: boolean;
 };
-function inspection(title: string): Definition {
+function inspection(title: string, fabric: boolean): Definition {
+  const details = fabric ? ['rolls', 'flaws'] : ['samplingLevel', 'qualityLevel', 'flaws'];
   return {
     title,
-    write: ['sourceType', 'sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', 'inspectionItems', 'defect', 'defectImages', 'remark'],
+    write: ['sourceType', 'sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', ...details, 'inspectionItems', 'defect', 'defectImages', 'remark'],
     required: ['sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'rejected'],
     read: [
       'number', 'status', 'bizDate', 'sourceType', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
       'quantity', 'sampleQuantity', 'rejected', 'accepted', 'result', 'inspectionItems', 'defect', 'defectImages', 'warehouseId', 'purchaseId',
-      'party', 'remark', 'createTime', 'updateTime',
+      ...details, ...(fabric ? [] : ['aqlSample', 'aqlAc', 'aqlRe', 'aqlResult']), 'party', 'remark', 'createTime', 'updateTime',
     ],
     sources: ['receipt'],
     archive: false,
     posting: false,
   };
 }
+function delivery(title: string): Definition {
+  return {
+    title,
+    write: ['bizDate', 'supplierNo', 'dueDate', 'purchaseId', 'batch', 'rollNumber', 'quantity', 'grossWeight', 'netWeight', 'remark'],
+    required: ['bizDate', 'purchaseId', 'batch', 'quantity'],
+    read: ['number', 'status', 'bizDate', 'supplierNo', 'party', 'purchaseId', 'materialId', 'spec', 'color', 'batch', 'rollNumber',
+      'quantity', 'unit', 'grossWeight', 'netWeight', 'dueDate', 'remark', 'createTime', 'updateTime'],
+    sources: [],
+    archive: false,
+    posting: false,
+  };
+}
 export const configs: Record<string, Definition> = {
-  FabricQuality: inspection('面料检验单'),
-  AccessoryQuality: inspection('辅料检验单'),
+  FabricDelivery: delivery('面料送货单'),
+  AccessoryDelivery: delivery('辅料送货单'),
+  FabricQuality: inspection('面料检验单', true),
+  AccessoryQuality: inspection('辅料检验单', false),
   Subject: {
     title: '凭证科目',
     write: ['bizDate', 'name', 'category', 'remark'],
@@ -36,7 +51,7 @@ export const configs: Record<string, Definition> = {
   },
   Receipt: {
     title: '采购收货',
-    write: ['bizDate', 'purchaseId', 'warehouseId', 'batch', 'quantity', 'remark'],
+    write: ['bizDate', 'purchaseId', 'sourceId', 'warehouseId', 'batch', 'quantity', 'remark'],
     required: ['bizDate', 'purchaseId', 'warehouseId', 'batch', 'quantity'],
     read: [
       'number',
@@ -48,6 +63,7 @@ export const configs: Record<string, Definition> = {
       'spec',
       'color',
       'purchaseId',
+      'sourceId',
       'batch',
       'warehouseId',
       'party',
@@ -55,7 +71,7 @@ export const configs: Record<string, Definition> = {
       'quantity',
       'remark',
     ],
-    sources: [],
+    sources: ['fabricDelivery', 'accessoryDelivery'],
     archive: false,
     posting: false,
   },
@@ -443,6 +459,10 @@ export const labels: Record<string, string> = {
   category: '科目类别',
   purchaseId: '采购明细',
   batch: '批次',
+  supplierNo: '供应商送货单号',
+  rollNumber: '卷号',
+  grossWeight: '毛重',
+  netWeight: '净重',
   quantity: '数量',
   sourceId: '来源单据',
   rejected: '不合格数',
@@ -451,6 +471,14 @@ export const labels: Record<string, string> = {
   defectImages: '缺陷图片',
   inspectionType: '检验方式',
   inspectionItems: '检验项目',
+  rolls: '逐卷检验',
+  flaws: '疵点明细',
+  samplingLevel: '检验水平',
+  qualityLevel: '接收质量限 AQL',
+  aqlSample: 'AQL 抽样数',
+  aqlAc: '接收数 Ac',
+  aqlRe: '拒收数 Re',
+  aqlResult: 'AQL 判定',
   sampleQuantity: '抽检数量',
   accepted: '合格数',
   result: '检验结果',

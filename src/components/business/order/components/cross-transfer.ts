@@ -1,10 +1,12 @@
+import { deliverySourceWritable } from '/@/api/business/supply/delivery-source';
 import { configs } from '/@/api/business/supply/supply-meta';
 import type { Line, Order, ProductionTarget } from '/@/api/business/order/order-api';
 import type { PlanLine } from '/@/api/business/order/material-plan/material-plan-model';
 import type { SupplyOrigin } from '/@/api/business/supply/supply-api';
 import type { Id } from '/@/types/id';
 
-export type Target = ProductionTarget | 'Receipt';
+export type PurchaseTarget = 'Receipt' | 'FabricDelivery' | 'AccessoryDelivery';
+export type Target = ProductionTarget | PurchaseTarget;
 export type PlanTarget = 'Hold' | 'Transit' | 'Issue';
 type Access = {
   hasPermission: (key: string) => boolean;
@@ -15,8 +17,10 @@ type Access = {
 export const productionTargets: ProductionTarget[] = ['quote', 'order', 'cooperation', 'Schedule', 'Outsource', 'Extra'];
 export const planTargets: PlanTarget[] = ['Hold', 'Transit', 'Issue'];
 
-export function hasSupplyTarget(user: Access, kind: PlanTarget | 'Receipt' | 'Schedule' | 'Outsource' | 'Extra') {
+export function hasSupplyTarget(user: Access, kind: PlanTarget | PurchaseTarget | 'Schedule' | 'Outsource' | 'Extra') {
   const resource = 'supply' + kind;
+  if ((kind === 'FabricDelivery' || kind === 'AccessoryDelivery') &&
+    (!deliverySourceWritable(user, kind) || !user.canViewField(resource, 'status'))) return false;
   return (
     ['query', 'add', 'transfer'].every((op) => user.hasPermission('supply:' + kind.toLowerCase() + ':' + op)) &&
     configs[kind].required.every((key) => user.canViewField(resource, key) && user.canEditField(resource + 'Create', key))

@@ -29,11 +29,14 @@ vi.mock('/@/store/modules/system/user', () => ({
     hasPermission: (permission: string) => !api.denied.has(permission),
   }),
 }));
-vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({ load: vi.fn(), dirty: { value: false } }) }));
+vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({ design: { schema: { value: undefined }, shown: () => true }, load: vi.fn(), dirty: { value: false } }) }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: () => null }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: defineComponent({
+  setup: (_, {attrs}) => () => h('decimal-number', attrs),
+}) }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
@@ -96,7 +99,8 @@ async function mount(embedded = false, kind = 'Receipt') {
     input.onChange(id);
     await settle();
   }
-  return { select, change, vm, close };
+  const form = () => all(root).find(el => el.type === 'panel')?.props.draft;
+  return { select, change, vm, close, form, root };
 }
 
 beforeEach(() => {
@@ -176,5 +180,83 @@ describe('采购收货仓库联动', () => {
     expect(select('仓库')).toBeUndefined();
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('缺少必填项'));
     expect(api.recommend).not.toHaveBeenCalled();
+  });
+});
+
+describe('采购收货引用送货单', () => {
+  const deliveryId = '9007199254740999';
+  const delivery = { value: deliveryId, label: 'FD01', remaining: '1.500000001', batch: 'B-1' };
+  const purchase = { value: 'line', label: '采购行' };
+  const origin = { field: 'purchaseId' as const, value: 'line', keyword: 'FD01', deliveryId };
+  it('精确匹配送货来源后带入剩余数量与批次，保留手动调整', async () => {
+    api.options.mockResolvedValueOnce({ data: [purchase] }).mockResolvedValueOnce({ data: [delivery] });
+    const { vm, form, change } = await mount(true);
+    await vm.open(origin);
+    await settle();
+    expect(api.options).toHaveBeenLastCalledWith('sourceId', {parent:'line', keyword:'FD01'});
+    expect(form()).toMatchObject({ purchaseId:'line', sourceId: deliveryId, quantity:delivery.remaining, batch:'B-1' });
+    form().quantity = '1';
+    await change('采购明细', 'other');
+    expect(form().quantity).toBe('1');
+    expect(form().batch).toBeUndefined();
+    expect(form().sourceId).toBeUndefined();
+  });
+  it('剩余额度为零时阻断转单，不降级为直接收货', async () => {
+    api.options.mockResolvedValueOnce({data:[purchase]}).mockResolvedValueOnce({data:[{...delivery,remaining:'0'}]});
+    const {vm,close} = await mount(true);
+    await vm.open(origin);
+    expect(close).toHaveBeenCalledOnce();
+    expect(api.recommend).not.toHaveBeenCalled();
+  });
+  it('缺少来源批次查看权时可直接收货但禁止关联送货', async () => {
+    api.denied.add('supplyFabricDelivery.batch');
+    api.denied.add('supplyAccessoryDelivery.batch');
+    const { select } = await mount();
+    expect(select('采购明细')).toBeDefined();
+    expect(select('送货单')).toBeUndefined();
+  });
+  it('更换采购明细后不接收旧送货候选', async () => {
+    const { select, change } = await mount();
+    await change('采购明细', 'line');
+    let resolve!: (value: unknown) => void;
+    api.options.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const lookup = select('送货单')!.onDropdownVisibleChange(true);
+    await change('采购明细', 'line2');
+    resolve({data:[delivery]});
+    await lookup;
+    expect(select('送货单')!.options).toEqual([]);
+  });
+});
+
+describe.each(['FabricDelivery', 'AccessoryDelivery'])('采购行开 %s 送货单', kind => {
+  const origin = {field:'purchaseId' as const, value:'9007199254740999', keyword:'PO-1'};
+  it('按明细主键精确带入，仅打开草稿，不请求仓库且不写入数据库', async () => {
+    api.options.mockResolvedValueOnce({data:[{value: origin.value, label: '采购明细 1'}]});
+    const {vm, select, form,root} = await mount(true,kind);
+    await vm.open(origin);
+    await settle();
+    expect(select('采购明细')?.value).toBe(origin.value);
+    expect(select('仓库')).toBeUndefined();
+    expect(form().quantity).toBeUndefined();
+    const numbers = all(root).filter(el => el.type === 'decimal-number');
+    expect(numbers).toHaveLength(3);
+    numbers[0].props['onUpdate:value']('0.0000000001');
+    expect(form().quantity).toBe('0.0000000001');
+    expect(api.recommend).not.toHaveBeenCalled();
+    expect(api.options).toHaveBeenCalledWith('purchaseId',{parent:origin.value});
+  });
+  it('采购送货嵌入入口先复核供应商名称权限', async () => {
+    api.denied.add('partnerSupplier.name');
+    const {vm, close} = await mount(true, kind);
+    await vm.open(origin);
+    expect(close).toHaveBeenCalledOnce();
+    expect(api.options).not.toHaveBeenCalled();
+  });
+  it('缺少送货转单权时不拉采购候选', async () => {
+    api.denied.add('supply:' + kind.toLowerCase() + ':transfer');
+    const {vm, close} = await mount(true, kind);
+    await vm.open(origin);
+    expect(close).toHaveBeenCalledOnce();
+    expect(api.options).not.toHaveBeenCalled();
   });
 });
