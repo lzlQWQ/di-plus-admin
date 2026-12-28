@@ -1,0 +1,335 @@
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
+import { defineComponent, h, ssrContextKey } from 'vue';
+import * as VueRuntime from 'vue';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
+import Form from '../form.vue';
+import { amounts, numberIssue, useSalesAccess, quotaIds } from '../access';
+import { salesApi } from '/@/api/business/sales/order/order-api';
+
+const api = vi.hoisted(() => ({
+  getRequest: vi.fn(),
+  getDownload: vi.fn(),
+  postRequest: vi.fn(),
+  putRequest: vi.fn(),
+  warning: vi.fn(),
+  allocate: vi.fn(),
+  confirm: vi.fn(),
+
+  denied: new Set<string>(),
+}));
+vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: api.warning, success: vi.fn(), info: vi.fn() },
+  Modal: { confirm: api.confirm },
+  theme: { useToken: () => ({ token: { value: {} } }) },
+}));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (permission: string) => !api.denied.has(permission),
+    canViewField: (resource: string, key: string) => !api.denied.has(resource + '.' + key),
+    canEditField: (resource: string, key: string) => !api.denied.has('write:' + resource + '.' + key),
+  }),
+}));
+vi.mock('/@/components/business/design/inline', () => ({
+  useInlineFields: () => ({
+    design: {
+      schema: {},
+      values: { value: {} },
+      shown: () => true,
+      reset: vi.fn(),
+      queue: vi.fn(),
+      actionConfig: () => undefined,
+      rowFields: {
+        value: [
+          { field: { code: 'sales_note', anchor: 'rows.lines', name: '配货说明', kind: 'TEXT', active: true }, edit: true, create: true },
+          { field: { code: 'sales_private', anchor: 'rows.lines', name: '私有信息', kind: 'TEXT', active: true }, edit: false, create: false },
+        ],
+      },
+    },
+    ready: { value: true },
+    problem: { value: '' },
+    dirty: { value: false },
+    load: vi.fn(),
+    validate: () => true,
+    attach: (value: object) => value,
+  }),
+}));
+vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () => {
+        const columns = attrs.columns as object[];
+        const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
+        return h(
+          'table',
+          attrs,
+          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
+        );
+      },
+  }),
+}));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () =>
+        h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []),
+  }),
+}));
+vi.mock('/@/components/system/common-select/index.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('field', attrs),
+  }),
+}));
+vi.mock('/@/components/business/archive-summary.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { slots }) =>
+      () =>
+        h('section', {}, slots.default?.()),
+  }),
+}));
+vi.mock('@ant-design/icons-vue', () => ({ DownOutlined: () => null, UpOutlined: () => null, ImportOutlined: () => null, PlusOutlined: () => null }));
+function renderVue(sfc: unknown, path: string) {
+  const component = sfc as Record<string, unknown>;
+  if (!component.render && component.ssrRender) {
+    const filename = fileURLToPath(new URL(path, import.meta.url));
+    const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+    const { bindings } = compileScript(descriptor, { id: filename });
+    const rendered = compileTemplate({
+      source: descriptor.template!.content,
+      filename,
+      id: filename,
+      ssr: false,
+      compilerOptions: { mode: 'function', bindingMetadata: bindings },
+    });
+    component.render = new Function('Vue', rendered.code)({ ...VueRuntime, vShow: {} });
+  }
+}
+renderVue(Form, '../form.vue');
+
+const cleanups: (() => void)[] = [];
+function mount() {
+  const app = renderer.createApp(Form);
+  app.directive('privilege', {});
+  app.provide(ssrContextKey, { modules: new Set() });
+  for (const tag of [
+    'a-button',
+    'a-space',
+    'a-tag',
+    'a-radio',
+    'a-alert',
+    'a-tabs',
+    'a-tab-pane',
+    'a-input',
+    'a-pagination',
+    'a-menu-item',
+    'a-form',
+    'a-form-item',
+    'a-input-number',
+    'a-select',
+    'a-select-option',
+    'a-date-picker',
+    'a-descriptions',
+    'a-descriptions-item',
+    'a-textarea',
+  ]) {
+    app.component(
+      tag,
+      defineComponent({
+        setup:
+          (_, { attrs, slots }) =>
+          () =>
+            h(tag, attrs, [slots.default?.(), slots.action?.()]),
+      })
+    );
+  }
+  const root = node('root');
+  const editor = app.mount(root) as InstanceType<typeof Form>;
+  cleanups.push(() => app.unmount());
+  const panel = () => all(root).find((el) => el.type === 'panel')!.props;
+  return { editor, root, panel };
+}
+beforeEach(() => {
+  api.denied.clear();
+
+  vi.clearAllMocks();
+});
+afterEach(() => {
+  cleanups.splice(0).forEach((unmount) => unmount());
+});
+
+const id = '9007199254740993123';
+vi.mock('/@/components/business/stock/document-permissions', () => ({ canAllocateSales: () => !api.denied.has('stock:allocate:add') }));
+vi.mock('/@/components/business/stock/form.vue', () => ({
+  default: defineComponent({
+    setup(_props, { expose }) {
+      expose({ open: api.allocate });
+      return () => null;
+    },
+  }),
+}));
+
+const base = '/admin/sales/order';
+const line = {
+  id: '9007199254740993124',
+  skuId: '9007199254740993125',
+  skuLabel: '春装 M',
+  price: '10.2',
+  quantity: '2',
+  po: '海外',
+  available: '2',
+  used: '0',
+  amount: '20.4',
+  rowExtensions: { sales_note: ['快件'], sales_private: ['只读'] },
+};
+const record = {
+  id,
+  version: 0,
+  status: 'DRAFT',
+  date: '2026-12-01',
+  dueDate: '2026-12-31',
+  customerId: '12',
+  customerName: '客户甲',
+  number: 'SO-001',
+  shop: '直营店',
+  lines: [line],
+};
+describe('销售订单', () => {
+  it('按十进制计算预览，留空单价按零计算，禁止负数及多余精度', () => {
+    expect(
+      amounts([
+        { quantity: '0.1', price: '0.2' },
+        { quantity: '1', price: '0' },
+      ])
+    ).toEqual({ totalQuantity: '1.1', totalAmount: '0.02' });
+    expect(amounts([{ quantity: '10', price: '' }])).toEqual({ totalQuantity: '10', totalAmount: '0' });
+    expect(numberIssue('0', 'quantity')).toBeTruthy();
+    expect(numberIssue('-3', 'price')).toBeTruthy();
+    expect(numberIssue('1.000000001', 'price')).toBeTruthy();
+    expect(numberIssue('0.00000001', 'quantity')).toBeUndefined();
+  });
+  it('来源、单头行、操作和计算权限分开，对无价权隐藏金额', () => {
+    const rights = useSalesAccess();
+    expect(rights.allowed(record, 'approve')).toBe(true);
+    expect(rights.allowed(record, 'transfer')).toBe(false);
+    expect(rights.write('totalAmount', true)).toBe(false);
+    expect(rights.write('number', false)).toBe(false);
+    expect(rights.write('used', false)).toBe(false);
+    expect(rights.canImportOrder()).toBe(true);
+    api.denied.add('productBarcode.barcode');
+    expect(rights.canImportOrder()).toBe(false);
+    expect(rights.view('skuId')).toBe(true);
+    api.denied.add('write:salesOrderCreate.price');
+    expect(rights.missing()).not.toContain('price');
+    expect(rights.write('price', true)).toBe(false);
+    expect(rights.write('price', false)).toBe(true);
+    api.denied.add('salesOrder.price');
+    expect(rights.view('totalAmount')).toBe(false);
+    api.denied.add('customer.name');
+    expect(rights.view('customerId')).toBe(false);
+    api.denied.add('productItem.sizes');
+    expect(rights.view('skuId')).toBe(false);
+    expect(rights.allowed(record, 'approve')).toBe(false);
+  });
+  it('无单价新增权也能录单，复制时不回传价格', async () => {
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    api.denied.add('write:salesOrderCreate.price');
+    await editor.showModal(id, true);
+    await settle();
+    const picker = all(root).find((t) => t.props['aria-label'] === '交货日期')!;
+    picker.props['onUpdate:value']('2999-01-01');
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines[0]).not.toHaveProperty('price');
+  });
+  it('复制只复制可新建字段和动态列，清除主键、状态、已占用和金额', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    api.denied.add('write:salesOrderCreate.shop');
+    await editor.showModal(id, true);
+    await settle();
+    const draft = panel().draft;
+    expect(draft.shop).toBeUndefined();
+    expect(draft.id).toBeUndefined();
+    expect(draft.lines).toEqual([{ skuId: line.skuId, price: '10.2', quantity: '2', po: '海外', rowExtensions: { sales_note: ['快件'] } }]);
+    const picker = all(root).find((t) => t.props['aria-label'] === '交货日期')!;
+    picker.props['onUpdate:value']('2999-01-01');
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(base, { customerId: '12', date: draft.date, dueDate: '2999-01-01', lines: draft.lines }, undefined);
+  });
+  it('草稿修改保留全长行主键和版本号，不回传价格及只读动态字段', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    api.denied.add('write:salesOrder.price');
+    await editor.showModal(id);
+    await settle();
+    panel().draft.lines[0].po = '';
+    panel().draft.lines[0].price = '2';
+    panel().draft.lines[0].rowExtensions.sales_note = ['自提'];
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith(
+      base,
+      { id, version: 0, lines: [{ id: line.id, po: null, rowExtensions: { sales_note: ['自提'] } }] },
+      undefined
+    );
+  });
+  it('未授权或草稿不能配货，审核单勾选按行带入，余量变化整批拒绝', async () => {
+    const target = { ...record, status: 'APPROVED' };
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target });
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).not.toContain('保存草稿');
+    api.denied.add('stock:allocate:add');
+    await editor.transfer(target);
+    api.denied.clear();
+    await editor.transfer(record);
+    expect(api.getRequest).toHaveBeenCalledTimes(1);
+    api.getRequest.mockResolvedValueOnce({ data: [line] }).mockResolvedValueOnce({ data: [line] });
+    await editor.transfer(target, [line.id, 'other']);
+    expect(api.allocate).not.toHaveBeenCalled();
+    await editor.transfer(target, [line.id]);
+    expect(api.allocate).toHaveBeenCalledWith({ sales: { salesOrderId: id, version: 0, lineIds: [line.id] } });
+    expect(quotaIds([line, { id: 'other', available: '0' }], [])).toEqual([line.id]);
+  });
+  it('只有草稿可审核，单据动作仅提交主键和版本', async () => {
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    await editor.showModal(id);
+    await settle();
+    await click(root, '审核');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/transitions/approve', { id, version: 0 });
+  });
+  it('长主键与模板、纠错、导出使用销售专有路径', async () => {
+    api.postRequest.mockResolvedValueOnce({ data: [] });
+    await salesApi.options('skuId', '春', line.skuId);
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/skuId/options', { keyword: '春', id: line.skuId });
+    await salesApi.importer.downloadTemplate();
+    await salesApi.importer.importRows([{ rowNumber: 2, data: { customerId: '客户甲' } }]);
+    await salesApi.exportExcel({ pageNum: 1, pageSize: 10, shop: '直营店' });
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/imports', { rows: [{ rowNumber: 2, data: { customerId: '客户甲' } }] });
+    expect(api.getDownload).toHaveBeenCalledWith(base + '/import-template');
+    expect(api.getDownload).toHaveBeenCalledWith(base + '/exports', { pageNum: 1, pageSize: 10, shop: '直营店' });
+  });
+});
