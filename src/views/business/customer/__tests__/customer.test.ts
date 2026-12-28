@@ -26,6 +26,8 @@ import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import CustomerList from '../list.vue';
 import CustomerForm from '../form.vue';
+import CustomerAddresses from '../customer-addresses.vue';
+import type { CustomerShippingRow } from '/@/api/business/customer/customer-model';
 
 const {
   queryConfigurationMock,
@@ -478,12 +480,15 @@ function ensureClientRender(component: Record<string, unknown>, relativeVuePath:
 
 ensureClientRender(CustomerList as unknown as Record<string, unknown>, '../list.vue');
 ensureClientRender(CustomerForm as unknown as Record<string, unknown>, '../form.vue');
+ensureClientRender(CustomerAddresses as unknown as Record<string, unknown>, '../customer-addresses.vue');
 
 function createTestApp(rootComponent: Parameters<typeof renderer.createApp>[0]) {
   const app = renderer.createApp(rootComponent);
   app.provide(ssrContextKey, { modules: new Set() });
   const stubTags = [
     'a-card',
+    'a-tabs',
+    'a-tab-pane',
     'a-row',
     'a-col',
     'a-form-item',
@@ -710,7 +715,7 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     unbindTabSession();
   });
 
-  it('列表页：裁去无权列防列设置恢复、26列普通导入/6列多语言模板严格一致、仅默认排序开放上下移', async () => {
+  it('列表页：裁去无权列防列设置恢复、29列普通导入/6列多语言模板严格一致、仅默认排序开放上下移', async () => {
     permState.hiddenFields.add('customer.creditLimit');
 
     let listExposed: CustomerListExposed | null = null;
@@ -744,11 +749,11 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     expect(buttonTexts.some((txt) => txt.includes('导入多语言'))).toBe(true);
     expect(buttonTexts.some((txt) => ['删除', '移动', '合并', '下发'].some((banned) => txt.includes(banned)))).toBe(false);
 
-    // 3. 核对 26 列普通导入属性名及表头顺序
+    // 3. 核对普通导入属性名及表头顺序
     const importNodes = findNodes(root, (item) => item.type === 'excel-import');
     expect(importNodes).toHaveLength(2);
     const stdCols = importNodes[0].props.columns as Array<{ field: string; title: string }>;
-    expect(stdCols).toHaveLength(26);
+    expect(stdCols).toHaveLength(29);
     expect(stdCols.map((c) => c.field)).toEqual([
       'code',
       'shortName',
@@ -776,6 +781,9 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
       'defaultCurrencyName',
       'warehouseName',
       'voucherSubjectName',
+      'mainCategories',
+      'shippingAddress',
+      'shippingPreferred',
     ]);
     expect(stdCols.map((c) => c.title)).toEqual([
       '客户编号',
@@ -804,6 +812,9 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
       '默认币种',
       '默认仓库',
       '凭证科目',
+      '主营分类',
+      '收货地址明细',
+      '默认收货行号',
     ]);
     expect(stdCols.map((c) => c.title)).not.toContain('所属地区');
     expect(stdCols.map((c) => c.title)).not.toContain('科目');
@@ -899,6 +910,64 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     form!.draft.createWarehouse = true;
     await form!.handleSave();
     expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ warehouseId: '100', createWarehouse: true }));
+    app.unmount();
+  });
+
+  it('收货明细按客户新增权限过滤，主营分类新增与修改互不通用', async () => {
+    permState.hiddenFields.add('customerCreate.mainCategories');
+    permState.readonlyFields.add('customerCreate.shippingPreferred');
+    let form!: CustomerFormExposed;
+    const root = node('root');
+    const app = createTestApp(defineComponent({
+      setup: () => () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed) }),
+    }));
+    app.mount(root);
+    await form.showCreate();
+    await settle();
+    expect(findNode(root, (item) => item.props.name === 'mainCategories')).toBeUndefined();
+    expect(findNode(root, (item) => item.props.type === 'basicDeliveryAddress')).toBeUndefined();
+    form.draft.name = '新客户';
+    form.draft.mainCategories = ['禁止提交'];
+    form.draft.addresses = [{ shippingAddress: ' 甲仓 ', preferred: true }];
+    expect(await form.handleSave()).toBe(true);
+    expect(createMock.mock.calls[0][0].addresses).toEqual([{ shippingAddress: '甲仓' }]);
+    expect(createMock.mock.calls[0][0]).not.toHaveProperty('mainCategories');
+    app.unmount();
+  });
+
+  it('多地址校验、保留历史文字、变更提交不带只读默认值，原始明细不被修改', async () => {
+    permState.readonlyFields.add('customer.shippingPreferred');
+    permState.permissions.add('basic:deliveryaddress:query');
+    const saved = {
+      ...SAMPLE_CUSTOMER_1,
+      deliveryAddress: '原收货文字',
+      mainCategories: ['A'],
+      addresses: [{ id: '100001', shippingAddress: '甲仓', preferred: true }, { id: '100002', shippingAddress: '乙仓' }],
+    };
+    queryDetailMock.mockResolvedValueOnce(ok(saved));
+    let form!: CustomerFormExposed;
+    const root = node('root');
+    const app = createTestApp(defineComponent({
+      setup: () => () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed) }),
+    }));
+    app.mount(root);
+    await form.showDetail(saved.id);
+    await settle();
+    expect(findNode(root, (item) => item.props.type === 'basicDeliveryAddress')).toBeDefined();
+    const rows = form.draft.addresses as CustomerShippingRow[];
+    form.draft.mainCategories = ['A', 'B'];
+    rows[0].preferred = false;
+    rows[1].shippingAddress = ' 甲仓 ';
+    expect(await form.handleSave()).toBe(false);
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('重复'));
+    expect(updateMock).not.toHaveBeenCalled();
+    rows[1].shippingAddress = '丙仓';
+    expect(await form.handleSave()).toBe(true);
+    expect(saved.addresses[1].shippingAddress).toBe('乙仓');
+    expect(updateMock).toHaveBeenCalledWith({
+      id: saved.id, version: saved.version, mainCategories: ['A', 'B'],
+      addresses: [{ id: '100001' }, { id: '100002', shippingAddress: '丙仓' }],
+    });
     app.unmount();
   });
 

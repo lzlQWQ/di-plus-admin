@@ -1,5 +1,5 @@
 <!--
-  * 客户档案侧边新建与详情编辑面板（仅「基本信息」单页签，多板块白底卡片承载 75 项开放字段，辅助区提供只读变更记录）
+  * 客户档案侧边新建与详情编辑面板（分类页签共享草稿，辅助区提供只读变更记录）
   *
   * @author lzl
   * @since 2026-12-23
@@ -39,8 +39,11 @@
           :disabled="saving || formReadonly"
           class="customer-form"
         >
+          <a-tabs v-if="tabs.length > 1" v-model:active-key="activeTab" class="customer-tabs">
+            <a-tab-pane v-for="tab in tabs" :key="tab.key" :tab="tab.title" />
+          </a-tabs>
           <!-- 板块一：基本资料与组织关联 -->
-          <div class="form-section-card">
+          <div :hidden="activeTab !== 'base'" class="form-section-card">
             <div class="form-section-title">基本资料与组织关联</div>
             <a-row :gutter="16">
               <a-col v-if="canView('code')" :xs="24" :md="8">
@@ -311,6 +314,15 @@
                 </a-form-item>
               </a-col>
 
+              <a-col v-if="canView('mainCategories')" :xs="24" :md="8">
+                <a-form-item label="主营分类" name="mainCategories">
+                  <DictSelect
+                    v-model:value="draft.mainCategories" :dict-code="PRODUCT_DICT.seriesId" mode="multiple"
+                    width="100%" placeholder="可多选系列" :disabled="isFieldReadonly('mainCategories') || saving"
+                  />
+                </a-form-item>
+              </a-col>
+
               <a-col v-if="canView('profileCode')" :xs="24" :md="8">
                 <a-form-item label="客户画像代码">
                   <a-input :value="original?.profileCode || '—'" disabled />
@@ -372,7 +384,7 @@
           </div>
 
           <!-- 板块二：联系与地址 -->
-          <div class="form-section-card">
+          <div :hidden="activeTab !== 'contact'" class="form-section-card">
             <div class="form-section-title">联系与地址</div>
             <a-row :gutter="16">
               <a-col v-if="canView('contactName')" :xs="24" :md="8">
@@ -439,8 +451,19 @@
             </a-row>
           </div>
 
+          <div v-if="shipping.view && !loadingDetail" :hidden="activeTab !== 'shipping'" class="form-section-card">
+            <CustomerAddresses
+              :key="openSeq"
+              v-model="draft.addresses"
+              :access="shipping"
+              :busy="saving || !extra.ready.value"
+              :legacy="canView('deliveryAddress') ? draft.deliveryAddress : undefined"
+              :sync-allowed="canView('deliveryAddress') && isWritableField('deliveryAddress')"
+              @sync-address="draft.deliveryAddress = $event"
+            />
+          </div>
           <!-- 板块三：财务、结算与开票 -->
-          <div class="form-section-card">
+          <div :hidden="activeTab !== 'finance'" class="form-section-card">
             <div class="form-section-title">财务、结算与开票</div>
             <a-row :gutter="16">
               <a-col v-if="canView('creditLimit')" :xs="24" :md="6">
@@ -689,7 +712,7 @@
           </div>
 
           <!-- 板块四：贸易、订单与生产参数 -->
-          <div class="form-section-card">
+          <div :hidden="activeTab !== 'trade'" class="form-section-card">
             <div class="form-section-title">贸易、订单与生产参数</div>
             <a-row :gutter="16">
               <a-col v-if="canView('priceType')" :xs="24" :md="6">
@@ -1065,7 +1088,7 @@
           </div>
 
           <!-- 板块五：图片与备注 -->
-          <div class="form-section-card">
+          <div :hidden="activeTab !== 'media'" class="form-section-card">
             <div class="form-section-title form-section-title--with-action">
               <span>图片与备注</span>
               <a-button
@@ -1126,7 +1149,9 @@
               </a-col>
             </a-row>
           </div>
-          <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+          <div :hidden="activeTab !== 'base'" class="inline-design">
+            <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+          </div>
         </a-form>
 
         <!-- 只读状态、来源与审计信息板块（编辑已有客户时随正文滚动） -->
@@ -1259,6 +1284,10 @@
 </template>
 
 <script setup lang="ts">
+  import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
+  import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
+  import CustomerAddresses from './customer-addresses.vue';
+  import { shippingIssue, shippingPatch, type ShippingAccess } from './shipping';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';
@@ -1282,6 +1311,7 @@
     type CustomerArchiveAddDTO,
     type CustomerArchiveUpdateDTO,
     type CustomerArchiveVO,
+    type CustomerShippingRow,
     type CustomerFileVO,
     type CustomerLogVO,
   } from '/@/api/business/customer/customer-model';
@@ -1326,6 +1356,8 @@
     salesmanUserId: '业务员',
     teamDepartmentId: '所属业务团队',
     brandIds: '品牌',
+    mainCategories: '主营分类',
+    addresses: '收货地址明细',
     creditLimit: '授信额度',
     customerGrade: '客户等级',
     payType: '付款方式',
@@ -1464,7 +1496,7 @@
     'remark',
   ];
 
-  const ARRAY_EDITABLE_FIELDS: CustomerEditableField[] = ['brandIds', 'factoryCertificationRequire'];
+  const ARRAY_EDITABLE_FIELDS: CustomerEditableField[] = ['brandIds', 'factoryCertificationRequire', 'mainCategories'];
 
   const DECIMAL_FIELDS = new Set<CustomerEditableField>([
     'creditLimit',
@@ -1514,6 +1546,7 @@
     | 'salesmanUserId'
     | 'teamDepartmentId'
     | 'brandIds'
+    | 'addresses'
     | 'factoryCertificationRequire'
     | 'customerGrade'
     | 'customerType'
@@ -1539,6 +1572,7 @@
     salesmanUserId?: Id;
     teamDepartmentId?: Id;
     brandIds?: Id[];
+    addresses: CustomerShippingRow[];
     factoryCertificationRequire?: string[];
     customerGrade?: string;
     customerType?: string;
@@ -1583,7 +1617,7 @@
   const formRef = ref<FormInstance>();
 
   const original = shallowRef<CustomerArchiveVO | null>(null);
-  const draft = ref<CustomerFormDraft>({});
+  const draft = ref<CustomerFormDraft>({ addresses: [] });
   const imageFileList1 = ref<UploadPreviewFile[]>([]);
   const imageFileList2 = ref<UploadPreviewFile[]>([]);
   const salesmanDepartmentDisplay = ref<string>('');
@@ -1607,11 +1641,12 @@
   const canQueryBrands = computed(() => userStore.hasPermission('product:brand:query'));
   const canQueryFactory = computed(() => userStore.hasPermission('partner:factory:query'));
 
+  const creationFields = new Set(['countryId', 'defaultCurrencyId', 'voucherSubjectId', 'mainCategories', 'addresses', 'shippingAddress', 'shippingPreferred']);
   function fieldResource(field: string) {
-    return !original.value && (field === 'countryId' || field === 'defaultCurrencyId' || field === 'voucherSubjectId') ? 'customerCreate' : RESOURCE_CODE;
+    return !original.value && creationFields.has(field) ? 'customerCreate' : RESOURCE_CODE;
   }
   const canView = (field: string, resource = fieldResource(field)) => userStore.canViewField(resource, field);
-  const canEdit = (field: CustomerEditableField) => userStore.canEditField(fieldResource(field), field);
+  const canEdit = (field: CustomerEditableField | 'shippingAddress' | 'shippingPreferred') => userStore.canEditField(fieldResource(field), field);
   const canUseCountry = computed(() => userStore.hasPermission('basic:country:query') && canView('name', 'basicCountry'));
   const canUseCurrency = computed(() =>
     userStore.hasPermission('basic:currency:query') && canView('code', 'basicCurrency') && canView('name', 'basicCurrency')
@@ -1844,9 +1879,62 @@
     return true;
   }
 
+  const shipping = computed<ShippingAccess>(() => {
+    const view = canView('addresses');
+    const viewAddress = view && canView('shippingAddress');
+    const viewPreferred = view && canView('shippingPreferred');
+    const writable = view && !formReadonly.value && canEdit('addresses');
+    return {
+      view, viewAddress, viewPreferred,
+      edit: writable,
+      editAddress: writable && viewAddress && canEdit('shippingAddress'),
+      editPreferred: writable && viewPreferred && canEdit('shippingPreferred'),
+    };
+  });
+  const rowColumns = useRowColumns(extra.design);
+  const sheet = computed(() => ({ id: savedId.value, addresses: draft.value.addresses }));
+  provideRowSheet(() => sheet.value, () => shipping.value.edit && !saving.value, () => original.value ?? undefined);
+  const addressChanges = computed(() =>
+    shippingPatch(draft.value.addresses, original.value?.addresses ?? [], shipping.value, (row, old, output) =>
+      shipping.value.edit && rowColumns.patch('addresses', row, old, output)
+    )
+  );
+  const sections = [
+    { key: 'base', title: '基本资料', fields: [
+      'code', 'name', 'shortName', 'historicalName', 'sortOrder', 'delayDays', 'isParentCompany', 'countryId', 'defaultCurrencyId',
+      'voucherSubjectId', 'parentCompanyId', 'warehouseId', 'createWarehouse', 'customerGrade', 'customerType', 'salesmanUserId',
+      'salesmanDepartmentId', 'teamDepartmentId', 'brandIds', 'mainCategories', 'profileCode', 'nameEn', 'nameTw', 'nameVi', 'nameJa',
+    ] },
+    { key: 'contact', title: '联系资料', fields: ['contactName', 'contactPhone', 'email', 'address', 'englishAddress', 'deliveryAddress'] },
+    { key: 'shipping', title: '收货地址', fields: ['addresses'] },
+    { key: 'finance', title: '财务与结算', fields: [
+      'creditLimit', 'payType', 'receiveType', 'intlTradePayMethod', 'taxRate', 'discountRate', 'receivableRate', 'receivableDays',
+      'profitUp', 'profitDown', 'bankCode', 'taxNumber', 'invoiceName', 'taxpayerIdNo', 'invoiceBank', 'invoiceAccount',
+      'creditInsuranceStatus', 'creditInsuranceName', 'creditRatingRemark',
+    ] },
+    { key: 'trade', title: '贸易与生产', fields: [
+      'priceType', 'priceTier', 'quantityTier', 'tradeMode', 'deliveryType', 'freightPaymentType', 'orderTypePreference',
+      'mainSalesChannels', 'inspectionRequirements', 'factoryCertificationRequire', 'fabricWasteRate', 'accessoryWasteRate',
+      'boxLength', 'boxWidth', 'boxHeight', 'orderColor', 'preOrderColor', 'entCustomerCode', 'registrationNumber',
+      'customsRegistrationNo', 'registrationAddress', 'testRequirements', 'isSingleCode', 'isSubGenMps', 'isFactoryAudit',
+      'isUseRfid', 'isSelfFactory', 'workshopOffline',
+    ] },
+    { key: 'media', title: '图片与备注', fields: ['imageFileId1', 'imageFileId2', 'remark'] },
+  ];
+  const tabs = computed(() => sections.filter((section) => section.fields.some((key) => canView(key))
+    || (section.key === 'base' && (extra.visible.value.length || extra.problem.value || extra.design.rights.value.edit)))
+    .map((section) => section.key === 'shipping' ? { ...section, title: '收货地址（' + draft.value.addresses.length + '）' } : section));
+  const selectedTab = ref('base');
+  const activeTab = computed({
+    get: () => tabs.value.find((tab) => tab.key === selectedTab.value)?.key ?? tabs.value[0]?.key ?? '',
+    set: (value: string) => { selectedTab.value = value; },
+  });
+
   const canSubmit = computed(() => {
     if (formReadonly.value || loadFailed.value) return false;
-    return extra.writable.value || [...SCALAR_EDITABLE_FIELDS, ...ARRAY_EDITABLE_FIELDS].some((field) => isWritableField(field));
+    return extra.writable.value || shipping.value.editAddress || shipping.value.editPreferred ||
+      (shipping.value.edit && rowColumns.fields('addresses').some((item) => item.create || item.edit)) ||
+      [...SCALAR_EDITABLE_FIELDS, ...ARRAY_EDITABLE_FIELDS].some((field) => canView(field) && isWritableField(field));
   });
 
   const panelTitle = computed(() => {
@@ -2117,6 +2205,7 @@
         payload[field] = arr;
       }
     }
+    if (addressChanges.value) payload.addresses = addressChanges.value;
     return payload as CustomerArchiveAddDTO;
   }
 
@@ -2141,12 +2230,17 @@
         hasChange = true;
       }
     }
+    if (addressChanges.value) {
+      payload.addresses = addressChanges.value;
+      hasChange = true;
+    }
     return { payload: payload as unknown as CustomerArchiveUpdateDTO, hasChange };
   }
 
   const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
   const mainDirty = computed(() => {
     if (!open.value || loadFailed.value || loadingDetail.value) return false;
+    if (addressChanges.value) return true;
     if (!original.value) {
       for (const field of SCALAR_EDITABLE_FIELDS) {
         if (!canView(field) || !isWritableField(field)) continue;
@@ -2167,7 +2261,7 @@
   });
 
   function buildCreateDefaults(): CustomerFormDraft {
-    const next: CustomerFormDraft = {};
+    const next: CustomerFormDraft = { addresses: [] };
     if (canView('createWarehouse')) next.createWarehouse = false;
     // 仅对有查看权且可修改的字段设置默认值，不可查看字段不设默认值
     if (canView('isParentCompany') && canEdit('isParentCompany')) next.isParentCompany = 0;
@@ -2179,6 +2273,7 @@
     if (canView('isSelfFactory') && canEdit('isSelfFactory')) next.isSelfFactory = 0;
     if (canView('workshopOffline') && canEdit('workshopOffline')) next.workshopOffline = 0;
     if (canView('brandIds') && canEdit('brandIds')) next.brandIds = [];
+    if (canView('mainCategories') && canEdit('mainCategories')) next.mainCategories = [];
     if (canView('factoryCertificationRequire') && canEdit('factoryCertificationRequire')) {
       next.factoryCertificationRequire = [];
     }
@@ -2211,6 +2306,13 @@
       salesmanUserId: vo.salesmanUserId ?? undefined,
       teamDepartmentId: vo.teamDepartmentId ?? undefined,
       brandIds: vo.brandIds ? [...vo.brandIds] : [],
+      mainCategories: canView('mainCategories') && vo.mainCategories ? [...vo.mainCategories] : [],
+      addresses: shipping.value.view ? (vo.addresses ?? []).map((row) => ({
+        id: row.id,
+        shippingAddress: shipping.value.viewAddress ? row.shippingAddress : undefined,
+        preferred: shipping.value.viewPreferred ? row.preferred : undefined,
+        rowExtensions: row.rowExtensions && structuredClone(row.rowExtensions),
+      })) : [],
       creditLimit: vo.creditLimit ?? null,
       customerGrade: vo.customerGrade ?? undefined,
       payType: vo.payType ?? undefined,
@@ -2299,6 +2401,7 @@
     imageFileList1.value = [];
     imageFileList2.value = [];
     draft.value = buildCreateDefaults();
+    selectedTab.value = 'base';
     open.value = true;
     await extra.load(undefined, undefined);
     await nextTick();
@@ -2323,6 +2426,7 @@
       const res = await customerApi.queryDetail(id);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       hydrateFromDetail(res.data);
+      selectedTab.value = 'base';
       await extra.load(id, original.value?.version);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
@@ -2345,12 +2449,30 @@
     const seq = openSeq;
     const session = captureSession();
     try {
-      if (!extra.validate()) return false;
+      if (!extra.validate()) {
+        selectedTab.value = 'base';
+        return false;
+      }
+      if (isWritableField('mainCategories') && (draft.value.mainCategories?.length ?? 0) > 100) {
+        selectedTab.value = 'base';
+        message.warning('主营分类最多选择 100 项');
+        return false;
+      }
+      if (addressChanges.value) {
+        const issue = shippingIssue(draft.value.addresses, shipping.value)
+          || rowColumns.missing(sheet.value, original.value ?? undefined, () => shipping.value.edit)?.message;
+        if (issue) {
+          selectedTab.value = 'shipping';
+          message.warning(issue);
+          return false;
+        }
+      }
       const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return false;
 
       if (!onlyExtra && draft.value.imageFileId1 && draft.value.imageFileId2 && draft.value.imageFileId1 === draft.value.imageFileId2) {
+        selectedTab.value = 'media';
         message.warning('图片 1 与图片 2 不能绑定同一文件');
         return false;
       }
@@ -2380,6 +2502,8 @@
     } catch (error) {
       if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       if (error && typeof error === 'object' && 'errorFields' in error) {
+        const key = (error.errorFields as { name?: string[] }[])?.[0]?.name?.[0];
+        if (key) selectedTab.value = sections.find((section) => section.fields.includes(key))?.key ?? 'base';
         return false;
       }
       errorReporter.captureError(error);
@@ -2444,7 +2568,7 @@
     imagePending1.value = false;
     imagePending2.value = false;
     original.value = null;
-    draft.value = {};
+    draft.value = { addresses: [] };
     salesmanDepartmentDisplay.value = '';
     salesmanTouched.value = false;
     brandsTouched.value = false;
@@ -2502,9 +2626,25 @@
     background: var(--di-canvas, #f5f7fa);
     padding: 12px;
     border-radius: 6px;
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  .customer-tabs {
+    flex: none;
+    padding-inline: 12px;
+    background: var(--di-surface);
+    border-radius: 6px;
+    :deep(.ant-tabs-nav) { margin: 0; }
+  }
+
+  .inline-design:not([hidden]) { display: contents; }
+  @container (max-width: 720px) {
+    .form-section-card > :deep(.ant-row > .ant-col) { max-width: 100%; flex: 1 1 230px; }
   }
 
   .form-section-card {
+    min-width: 0;
     background: var(--di-surface, #ffffff);
     border-radius: 6px;
     padding: 16px 16px 4px;

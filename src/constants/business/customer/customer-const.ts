@@ -69,7 +69,7 @@ export const CUSTOMER_DICT_CODES = {
   INSPECTION_REQUIREMENTS: 'customer_inspection_req',
 } as const;
 
-/** 客户档案 26 列普通 Excel 导入列顺序（兼容旧 22、24 列） */
+/** 客户档案普通 Excel 导入列顺序（末尾扩展多地址，兼容旧模板） */
 export const CUSTOMER_IMPORT_COLUMN_DEFS = [
   { field: 'code', title: '客户编号', width: 160 },
   { field: 'shortName', title: '客户简称', width: 150 },
@@ -97,6 +97,9 @@ export const CUSTOMER_IMPORT_COLUMN_DEFS = [
   { field: 'defaultCurrencyName', title: '默认币种', width: 180 },
   { field: 'warehouseName', title: '默认仓库', width: 180 },
   { field: 'voucherSubjectName', title: '凭证科目', width: 180 },
+  { field: 'mainCategories', title: '主营分类', width: 180 },
+  { field: 'shippingAddress', title: '收货地址明细', width: 300 },
+  { field: 'shippingPreferred', title: '默认收货行号', width: 150 },
 ] as const;
 
 /** 客户档案 6 列多语言 Excel 导入列顺序 */

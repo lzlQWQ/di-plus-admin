@@ -1,5 +1,5 @@
 <!--
-  * 客户档案列表主页面（查询筛选、启停、两级审核、默认排序上下移、26列普通导入导出、多语言导入导出及操作手册）
+  * 客户档案列表主页面（查询筛选、启停、两级审核、默认排序上下移、普通导入导出、多语言导入导出及操作手册）
   *
   * @author lzl
   * @since 2026-12-23
@@ -222,6 +222,10 @@
           <template v-else-if="column.dataIndex === 'brandNames'">
             <span>{{ formatArrayText(record.brandNames) }}</span>
           </template>
+          <template v-else-if="column.dataIndex === 'mainCategories'">
+            <DictLabel v-if="record.mainCategories?.length" :dict-code="PRODUCT_DICT.seriesId" :data-value="record.mainCategories.join(',')" />
+            <span v-else>—</span>
+          </template>
           <template v-else-if="DICT_COLUMN_MAP[String(column.dataIndex)]">
             <DictLabel
               v-if="record[column.dataIndex]"
@@ -249,17 +253,27 @@
       </div>
     </a-card>
 
-    <!-- 侧边「基本信息」单页签新建/详情面板 -->
+    <!-- 客户档案侧边新建/详情面板 -->
     <CustomerForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
 
-    <!-- 26 列普通 Excel 导入弹窗 -->
+    <!-- 普通 Excel 导入弹窗 -->
     <ExcelImport
       ref="standardImportRef"
-      title="导入客户档案（26 列普通模板）"
+      title="导入客户档案（普通模板）"
       :columns="STANDARD_IMPORT_COLUMNS"
       :api="customerImportApi"
       @success="queryPage"
-    />
+    >
+      <template #editor="{ value, disabled, update }">
+        <a-textarea
+          :value="value"
+          :disabled="disabled"
+          :auto-size="{ minRows: 2, maxRows: 5 }"
+          placeholder="每行一个收货地址，默认收货行号从 1 开始"
+          @update:value="update"
+        />
+      </template>
+    </ExcelImport>
 
     <!-- 6 列多语言 Excel 导入弹窗 -->
     <ExcelImport
@@ -288,6 +302,7 @@
 </template>
 
 <script setup lang="ts">
+  import { PRODUCT_DICT } from '/@/constants/business/product/item/item-const';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
@@ -411,6 +426,7 @@
   const STANDARD_IMPORT_COLUMNS: ExcelImportColumn<CustomerImportDTO>[] = CUSTOMER_IMPORT_COLUMN_DEFS.map((col) => ({
     field: col.field,
     title: col.title,
+    editor: col.field === 'shippingAddress' ? 'slot' : 'text',
     width: col.width,
   }));
 
@@ -513,6 +529,7 @@
       permField: 'brandIds',
       extraCheck: () => canQueryBrands.value,
     },
+    { title: '主营分类', dataIndex: 'mainCategories', width: 180, ellipsis: true, permField: 'mainCategories', headerQuery: 'resize' },
     { title: '客户等级', dataIndex: 'customerGrade', width: 110, permField: 'customerGrade' },
     { title: '客户类型', dataIndex: 'customerType', width: 110, permField: 'customerType' },
     { title: '联系人', dataIndex: 'contactName', width: 110, permField: 'contactName' },

@@ -72,6 +72,14 @@ export interface CustomerOrderDTO {
   query: CustomerArchiveQueryDTO;
 }
 
+/** 收货明细继承客户范围，地址和默认标记分别授权。 */
+export interface CustomerShippingRow {
+  id?: Id;
+  shippingAddress?: string;
+  preferred?: boolean;
+  rowExtensions?: Record<string, string[]>;
+}
+
 /** 客户档案受控输出视图模型（受字段权限裁剪，全部受控业务属性可选，BigDecimal 为 string | null） */
 export interface CustomerArchiveVO {
   id: Id;
@@ -110,6 +118,8 @@ export interface CustomerArchiveVO {
   brandIds?: Id[] | null;
   brandNames?: string[] | null;
   disabledBrandIds?: Id[] | null;
+  mainCategories?: string[] | null;
+  addresses?: CustomerShippingRow[] | null;
   creditLimit?: string | null;
   customerGrade?: string | null;
   payType?: string | null;
@@ -196,6 +206,8 @@ export interface CustomerArchiveVO {
 
 /** 客户档案新建请求体（仅含人工可维护开放字段，不传只读/状态/审核/暂缓字段） */
 export interface CustomerArchiveAddDTO {
+  mainCategories?: string[];
+  addresses?: CustomerShippingRow[];
   /** 仅本次保存勾选时提交。 */
   createWarehouse?: boolean;
   code?: string | null;
@@ -282,7 +294,7 @@ export interface CustomerArchiveUpdateDTO extends CustomerArchiveAddDTO {
   version: number;
 }
 
-/** 客户档案 26 列普通导入行模型（全字符串原文） */
+/** 客户档案普通导入行模型（全字符串原文） */
 export interface CustomerImportDTO extends Record<string, string> {
   code: string;
   shortName: string;
@@ -310,6 +322,9 @@ export interface CustomerImportDTO extends Record<string, string> {
   defaultCurrencyName: string;
   warehouseName: string;
   voucherSubjectName: string;
+  mainCategories: string;
+  shippingAddress: string;
+  shippingPreferred: string;
 }
 
 /** 客户档案 6 列多语言导入行模型（全字符串原文） */
