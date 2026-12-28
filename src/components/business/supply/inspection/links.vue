@@ -128,7 +128,7 @@
       const { data } = props.id ? await api.links(props.id) : await api.inspections({ purchaseId: props.purchaseId, materialId: props.materialId });
       if (token !== ticket || !isCurrentSession(session)) return;
       rows.value = data.filter(
-        (row) => ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'FabricDelivery', 'AccessoryDelivery', 'Inbound', 'Reject'].includes(row.kind) && access(row.kind, 'query')
+        (row) => ['Receipt', 'Quality', 'FabricQuality', 'AccessoryQuality', 'FabricDelivery', 'AccessoryDelivery', 'Inbound', 'Reject', 'Return'].includes(row.kind) && access(row.kind, 'query')
       );
     } catch (error) {
       if (token !== ticket || !isCurrentSession(session)) return;

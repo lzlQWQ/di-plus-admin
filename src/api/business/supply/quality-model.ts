@@ -5,7 +5,7 @@ import { displayDecimal } from '/@/lib/decimal';
 import { SUPPLY_INSPECTION_TYPE_ENUM } from '/@/constants/business/supply/quality/quality-const';
 import { configs, labels, nextActions, states } from '/@/api/business/supply/supply-meta';
 import type { SupplyRow, InspectionSource } from '/@/api/business/supply/supply-api';
-import { inspectionLines, linesIssue, lineKeys, type InspectionGroup } from '/@/api/business/supply/quality-lines';
+import { inspectionLines, isInspectionGroup, linesIssue, lineKeys, type InspectionGroup } from '/@/api/business/supply/quality-lines';
 
 export type InspectionKind = 'FabricQuality' | 'AccessoryQuality';
 export type BatchInspection = { source: InspectionSource; values: InspectionDraft };
@@ -22,6 +22,15 @@ export const inspectionLabels: Record<string, string> = {
   sourceType: '检验来源',
   defectImages: '缺陷图片',
   rollNo: '卷号',
+  dyeLot: '缸号',
+  shade: '色组',
+  deltaE: '色差 ΔE',
+  testName: '理化项目',
+  testUnit: '单位',
+  testMin: '下限',
+  testMax: '上限',
+  testValue: '实测值',
+  testResult: '理化判定',
   rollQuantity: '实检量',
   rollRejected: '不合格数',
   flawRollNo: '所属卷号',
@@ -44,17 +53,24 @@ export const inspectionNumbers = ['quantity', 'sampleQuantity', 'rejected', 'acc
 export const inspectionResultColor = (result: unknown) => result === '合格' ? 'success' : result === '不合格' ? 'error' : 'default';
 const receiptFields = ['materialId', 'unit', 'spec', 'color', 'purchaseId', 'batch', 'warehouseId', 'party'];
 export const limit: Record<string, number> = { inspectionItems: 2000, defect: 500, remark: 1000 };
+export const planSources = {
+  qualityPlanName: 'name',
+  qualityDate: 'effectiveDate',
+  qualityRequirement: 'requirement',
+  qualityTolerance: 'tolerance',
+} as const;
+export const planFields = Object.keys(planSources) as (keyof typeof planSources)[];
 
 export function inspectionDisplay(row: SupplyRow, key: string) {
   const value = row[key];
   if (key === 'status') return states[row.status] ?? '—';
   if (key === 'sourceType') return inspectionSources.find((item) => item.value === value)?.desc ?? '—';
   if (key === 'defectImages') return typeof value === 'string' && value ? value.split(',').length + ' 张' : '—';
-  if (key === 'rolls' || key === 'flaws') {
+  if (isInspectionGroup(key)) {
     const count = inspectionLines(value)?.length;
     return count ? count + (key === 'rolls' ? ' 卷' : ' 项') : '—';
   }
-  if (['aqlSample', 'aqlAc', 'aqlRe'].includes(key)) return displayDecimal(value);
+  if (['aqlSample', 'aqlAc', 'aqlRe', 'qualityTolerance'].includes(key)) return displayDecimal(value);
   if (key === 'inspectionType') return Object.values(SUPPLY_INSPECTION_TYPE_ENUM).find((item) => item.value === value)?.desc ?? '—';
   if (key.endsWith('Id')) {
     const label = row[key + 'Label'];
@@ -75,6 +91,7 @@ export function inspectionAccess(kind: InspectionKind) {
   const meta = configs[kind];
   const can = (action: string) => user.permissionsReady && user.hasPermission('supply:' + kind.toLowerCase() + ':' + action);
   const fields = (name: string, ...keys: string[]) => keys.every((key) => user.canViewField(name, key));
+  const canReadPlan = (...keys: string[]) => user.permissionsReady && user.hasPermission('quality:plan:query') && fields('qualityPlan', ...keys);
   const canReadMaterial = () => user.hasPermission(fabric ? 'material:item:query' : 'material:accessory:query') && fields(material, 'code', 'name');
   const canReadPurchase = () =>
     user.hasPermission('order:' + purchase.toLowerCase() + ':query') &&
@@ -111,6 +128,11 @@ export function inspectionAccess(kind: InspectionKind) {
       if (sourceType === 'INBOUND' && !fields('supplyInbound', key)) return false;
     }
     if (key === 'inspectorId') return user.hasPermission('system:user:query') && fields('systemUser', 'realName');
+    if (key === 'qualityCustomerId') return canReadPlan('customerId') && user.hasPermission('customer:archive:query') && fields('customer', 'name');
+    if (key === 'qualityPlanId') return canReadPlan();
+    if (key.startsWith('aql')) return canReadPlan('kind', 'effectiveDate', 'published', 'samplingLevel', 'qualityLevel',
+      'firstQty', 'lastQty', 'sampleQty', 'acceptLimit', 'rejectLimit');
+    if (Object.hasOwn(planSources, key)) return canReadPlan(planSources[key as keyof typeof planSources]);
     if (key === 'sourceId') return sourceAllowed(sourceType);
     if (key === 'warehouseId') return viewWarehouse();
     if (key === 'party') return fields(purchase, 'partyId') && user.hasPermission('partner:supplier:query') && fields('partnerSupplier', 'name');
@@ -120,7 +142,7 @@ export function inspectionAccess(kind: InspectionKind) {
     return true;
   }
   function editable(row?: SupplyRow) {
-    return can('transfer') && view('status') && (row ? row.status === 'DRAFT' && can('update') : can('add'));
+    return can('transfer') && view('status') && (row ? row.status === 'DRAFT' && row.submitted !== '已提交' && can('update') : can('add'));
   }
   const write = (key: string, row?: SupplyRow, sourceType = 'RECEIPT') =>
     editable(row) &&
@@ -129,20 +151,42 @@ export function inspectionAccess(kind: InspectionKind) {
     (key !== 'sourceId' || ['PURCHASE', 'MATERIAL', 'DELIVERY'].includes(sourceType) || viewWarehouse()) &&
     user.canEditField(resource + (row ? '' : 'Create'), key);
   const lineView = (group: InspectionGroup, column: string) => view(group) &&
-    lineKeys(kind, group).includes(column) && fields(resource, column) && (column !== 'flawImages' || view('defectImages'));
+    lineKeys(kind, group).includes(column) && fields(resource, column) && (column !== 'flawImages' || view('defectImages')) &&
+    (column !== 'testResult' || fields(resource, 'testMin', 'testMax', 'testValue'));
   const lineWrite = (group: InspectionGroup, column: string, row?: SupplyRow) =>
-    lineView(group, column) && write(group, row) && user.canEditField(resource + (row ? '' : 'Create'), column);
+    column !== 'testResult' && lineView(group, column) && write(group, row) && user.canEditField(resource + (row ? '' : 'Create'), column);
+  const canStatistics = () => can('statistics') && ['bizDate', 'status', 'inspectionType', 'result', 'rejected'].every(view);
+  function statisticVisible(field: string) {
+    if (!canStatistics()) return false;
+    if (field === 'dyeLots') return fabric && lineView('rolls', 'dyeLot');
+    if (field === 'testedItems') return lineView('tests', 'testName');
+    if (field === 'failedItems') return lineView('tests', 'testName') && lineView('tests', 'testResult');
+    return ['bizDate', 'batches', 'failedBatches', 'exemptBatches'].includes(field);
+  }
   function viewWarehouse() {
     return user.hasPermission('basic:warehouse:query') && fields('basicWarehouse', 'name', 'code');
   }
-  const operations = (row?: SupplyRow) => (row && view('status') ? nextActions(meta, row.status)
-    .filter(op => can(op) && (op !== 'approve' || row.inspectionType !== 'EXEMPT' || canExempt())) : []);
-  return { user, resource, meta, can, canExempt, view, viewForSource, editable, write, lineView, lineWrite, operations, sourceAllowed } as const;
+  function operations(row?: SupplyRow) {
+    if (!row || !view('status')) return [];
+    let options = nextActions(meta, row.status);
+    // 管理员停用提交后，已提交草稿仍可撤回。历史普通草稿没有提交状态。
+    if (row.status === 'DRAFT' && view('submitted')) {
+      if (row.submitted === '已提交') options = ['unsubmit', 'approve'];
+      if (row.submitted === '未提交') options = ['submit', 'void'];
+    }
+    return options.filter(op => can(op) && (!['approve', 'submit'].includes(op) || row.inspectionType !== 'EXEMPT' || canExempt()));
+  }
+  return { user, resource, meta, can, canExempt, canReadPlan, canStatistics, statisticVisible, view, viewForSource, editable, write, lineView, lineWrite, operations, sourceAllowed } as const;
 }
 
 export function inspectionValue(key: string, draft: InspectionDraft) {
   const value = draft[key]?.trim();
   if (!value) return null;
+  if (isInspectionGroup(key)) {
+    const rows = inspectionLines(value);
+    if (rows) return JSON.stringify(rows.map(row => Object.fromEntries(Object.entries(row)
+      .filter(([field]) => field !== 'testResult' && field !== 'draftKey'))));
+  }
   return inspectionNumbers.includes(key) ? displayDecimal(value) : value;
 }
 
@@ -157,7 +201,10 @@ export function inspectionChanges(
     if (!write(key) || (key === 'sampleQuantity' && draft.inspectionType !== 'SAMPLE')) continue;
     if (!initial && key === 'sourceType' && draft.sourceType === 'RECEIPT') continue;
     const value = inspectionValue(key, draft);
-    if (value !== (initial ? inspectionValue(key, initial) : null) || (key === 'sourceId' && initial && initial.sourceType !== draft.sourceType))
+    // 新来源需要再次确认客户。重新选择原客户也要显式发送，不能由服务端继承。
+    const reselected = key === 'qualityCustomerId' && initial?.qualityCustomerId &&
+      (initial.sourceId !== draft.sourceId || initial.sourceType !== draft.sourceType);
+    if (value !== (initial ? inspectionValue(key, initial) : null) || (key === 'sourceId' && initial && initial.sourceType !== draft.sourceType) || reselected)
       values[key] = value;
   }
   return values;

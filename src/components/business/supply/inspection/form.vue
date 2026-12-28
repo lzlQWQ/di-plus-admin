@@ -55,6 +55,14 @@
                   @change="changeType"
                 />
                 <CommonSelect
+                  v-else-if="key === 'qualityCustomerId'"
+                  v-model:value="draft.qualityCustomerId"
+                  type="customer"
+                  :historical-labels="originalLabel(key)"
+                  :disabled="busy"
+                  placeholder="留空匹配通用方案"
+                />
+                <CommonSelect
                   v-else-if="key === 'sourceId' || key === 'inspectorId'"
                   v-model:value="draft[key]"
                   :key="key === 'sourceId' ? sourceType : key"
@@ -103,8 +111,30 @@
                   </a-space>
                 </template>
                 <template v-else-if="key === 'defectImages' && !imagesComplete" #extra>部分原图不可访问，已保留原关联。</template>
+                <template v-else-if="key === 'qualityCustomerId' && initial.qualityCustomerId && ('sourceId' in changes || 'sourceType' in changes)" #extra>
+                  已切换来源，请重新选择检验客户。留空按通用方案匹配。
+                </template>
               </a-form-item>
             </a-form>
+            <div v-if="planInfo.length || matching || planFailed || unmatched || recommendation" class="aql-rule">
+              <a-space v-if="planFailed" wrap>
+                <a-typography-text type="warning">检验方案预览失败，请核对检验日期和客户。</a-typography-text>
+                <a-button size="small" :disabled="busy" @click="retryPlan++">重试</a-button>
+              </a-space>
+              <a-typography-text v-else-if="matching" type="secondary">正在匹配检验方案…</a-typography-text>
+              <a-typography-text v-else-if="unmatched" type="secondary">送检日无适用的已发布方案。</a-typography-text>
+              <a-descriptions v-else :title="lockedPlan ? '已锁定检验方案' : '检验方案预览'" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
+                <a-descriptions-item v-for="field in planInfo" :key="field.key" :span="field.key === 'qualityRequirement' ? 2 : 1" :label="names[field.key]">
+                  <span class="value">{{ field.key === 'qualityTolerance' ? displayDecimal(field.value) : field.value }}</span>
+                </a-descriptions-item>
+                <a-descriptions-item v-if="recommendation" label="建议抽样">
+                  <a-space wrap>
+                    水平 {{ recommendation.samplingLevel }} · AQL {{ recommendation.qualityLevel }}
+                    <a-button v-if="canApplyLevels" size="small" :disabled="busy" @click="applyLevels">带入抽样级别</a-button>
+                  </a-space>
+                </a-descriptions-item>
+              </a-descriptions>
+            </div>
             <a-space v-if="canPreview && draft.samplingLevel && draft.qualityLevel" wrap :size="12" class="aql-rule">
               <template v-if="rule">
                 <strong>应抽 {{ rule.aqlSample }}</strong>
@@ -117,7 +147,7 @@
                 <a-typography-text type="warning">未匹配到抽样规则，请核对批量与级别。</a-typography-text>
                 <a-button size="small" :disabled="busy" @click="retry++">重试</a-button>
               </template>
-              <template v-else>{{ previewArgs ? '正在匹配抽样规则…' : '请填写 2 至 99999999 的整数批量。' }}</template>
+              <template v-else>{{ previewArgs ? '正在匹配抽样规则…' : !draft.bizDate ? '请先填写检验日期。' : '请填写 2 至 99999999 的整数批量。' }}</template>
             </a-space>
           </RecordSection>
           <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
@@ -127,8 +157,17 @@
           </a-descriptions>
         </a-tab-pane>
         <a-tab-pane v-for="group in groups" :key="group" :tab="names[group] + ' · ' + (inspectionLines(draft[group])?.length ?? '—')">
+          <a-checkbox v-if="retained.includes(group)" :checked="confirmed.includes(group)" :disabled="busy || uploading"
+            @change="confirmGroup(group, $event.target.checked)">
+            已核对新来源，确认沿用原{{ names[group] }}
+          </a-checkbox>
+          <a-checkbox v-if="legacyGroups.includes(group)" :checked="assignKeys.includes(group)" :disabled="busy || uploading"
+            @change="assignGroupKeys(group, $event.target.checked)">
+            保存时为历史{{ names[group] }}补齐行标识，保存后可使用明细 Excel
+          </a-checkbox>
           <InspectionLines :kind="kind" :group="group" :draft="draft" :current="current" :files="files" :busy="busy || uploading"
-            :editable="editable" :write="write" :roll-number="sourceRoll" @change="draft[group] = $event" />
+            :editable="editable" :write="write" :roll-number="sourceRoll" :tolerance="tolerance" :unsaved="dirty" :sheet-rows="sheet[group]"
+            @change="changeRows(group, $event)" />
         </a-tab-pane>
         <a-tab-pane v-if="current && view('number') && view('status')" key="links" tab="检验追溯">
           <InspectionLinks v-if="tab === 'links' && !dirty" :kind="kind" :id="current.id" :readonly="embedded" />
@@ -154,7 +193,7 @@
         <a-button
           v-for="op in operations(current)"
           :key="op"
-          :danger="op !== 'approve'"
+          :danger="!['approve', 'submit'].includes(op)"
           :disabled="dirty || busy || uploading"
           :title="dirty ? '请先保存修改' : undefined"
           :data-design-button="actions[op]"
@@ -171,7 +210,9 @@
   import dayjs from 'dayjs';
   import { Modal, message, type FormInstance } from 'ant-design-vue';
   import { supplyApi, type SupplyRow, type InspectionSource, type AqlRule } from '/@/api/business/supply/supply-api';
-  import { inspectionLines, replaceable, type InspectionGroup } from '/@/api/business/supply/quality-lines';
+  import { inspectionGroups, inspectionLines, isInspectionGroup, replaceable, type InspectionGroup } from '/@/api/business/supply/quality-lines';
+  import { usePlanPreview } from './plan-preview';
+  import { useInspectionSheet } from './test-sheet';
   import InspectionLines from '/@/components/business/supply/inspection/components/line-table.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -184,6 +225,7 @@
     inspectionChanges,
     inspectionDisplay,
     inspectionIssue,
+    inspectionValue,
     inspectionLabels as names,
     inspectionNumbers,
     inspectionResultColor,
@@ -192,6 +234,7 @@
     type InspectionKind,
     type BatchInspection,
     inspectionSources,
+    planSources,
   } from '/@/api/business/supply/quality-model';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -249,8 +292,7 @@
       : '仅登记检验结果，不产生入库或退货额度。'
   );
   const files = ref<UploadPreviewFile[]>([]);
-  const groupKeys: InspectionGroup[] = ['rolls', 'flaws'];
-  const groups = computed(() => batch.value ? [] : groupKeys.filter(shown));
+  const groups = computed(() => batch.value ? [] : inspectionGroups.filter(shown));
   const levels = {
     samplingLevel: ['I', 'II', 'III'].map(value => ({ value, desc: '一般检验水平 ' + value })),
     qualityLevel: ['1.0', '1.5', '2.5', '4.0', '6.5', '10'].map(value => ({ value, desc: value })),
@@ -259,13 +301,13 @@
   const previewFailed = ref(false);
   const retry = ref(0);
   const canPreview = computed(() => open.value && !batch.value && editable.value && draft.value.inspectionType === 'SAMPLE' &&
-    ['samplingLevel', 'qualityLevel', 'quantity', 'sampleQuantity', 'aqlSample', 'aqlAc', 'aqlRe'].every(shown) &&
-    (current.value?.aqlSample == null || draft.value.samplingLevel !== initial.value.samplingLevel ||
+    ['bizDate', 'samplingLevel', 'qualityLevel', 'quantity', 'sampleQuantity', 'aqlSample', 'aqlAc', 'aqlRe'].every(shown) &&
+    (current.value?.aqlSample == null || draft.value.bizDate !== initial.value.bizDate || draft.value.samplingLevel !== initial.value.samplingLevel ||
       draft.value.qualityLevel !== initial.value.qualityLevel || displayDecimal(initial.value.quantity) !== displayDecimal(draft.value.quantity)));
   const previewArgs = computed(() => {
-    const { samplingLevel, qualityLevel, quantity } = draft.value;
-    if (!canPreview.value || !samplingLevel || !qualityLevel || !quantity || !/^(?:[2-9]|[1-9]\d{1,7})$/.test(displayDecimal(quantity))) return;
-    return { samplingLevel, qualityLevel, quantity: displayDecimal(quantity) };
+    const { bizDate, samplingLevel, qualityLevel, quantity } = draft.value;
+    if (!canPreview.value || !bizDate || !samplingLevel || !qualityLevel || !quantity || !/^(?:[2-9]|[1-9]\d{1,7})$/.test(displayDecimal(quantity))) return;
+    return { bizDate, samplingLevel, qualityLevel, quantity: displayDecimal(quantity) };
   });
   watch([previewArgs, retry], ([args], _, cleanup) => {
     rule.value = undefined;
@@ -304,7 +346,7 @@
   const disabledTypes = computed(() => [
     ...(!access.write('sampleQuantity', current.value) || !extra.design.shown('sampleQuantity') && initial.value.inspectionType !== 'SAMPLE' ? ['SAMPLE'] : []),
     ...(draft.value.inspectionType !== 'EXEMPT' && (sourceType.value !== 'RECEIPT' || !eligible.value || !canExempt() || !write('rejected') ||
-      groupKeys.some(group => inspectionLines(draft.value[group])?.length))
+      inspectionGroups.some(group => inspectionLines(draft.value[group])?.length))
       ? ['EXEMPT']
       : []),
   ]);
@@ -333,6 +375,8 @@
     resolving.value = false;
     if (draft.value.inspectionType === 'EXEMPT') draft.value.inspectionType = 'FULL';
     const id = draft.value.sourceId;
+    if (initial.value.qualityCustomerId && write('qualityCustomerId') &&
+      (initial.value.sourceId !== id || initial.value.sourceType !== sourceType.value)) draft.value.qualityCustomerId = null;
     if (!id || !write('sourceId')) return;
     resolving.value = true;
     const before = draft.value.quantity;
@@ -350,6 +394,10 @@
     }
   }
   const extra = useInlineFields(resource);
+  const { sheet, resetSheet, changeRows, validateRows, prepareRows } =
+    useInspectionSheet(extra, open, draft, write, () => busy.value || uploading.value);
+  const { planInfo, tolerance, lockedPlan, matching, unmatched, planFailed, retryPlan, recommendation, canApplyLevels, applyLevels } =
+    usePlanPreview(kind, open, draft, initial, current, shown, write);
   const editable = computed(() => access.editable(current.value));
   const canSave = computed(() => editable.value && (!batch.value || can('batch')) && (meta.write.some(write) || extra.writable.value));
   const title = computed(() => meta.title + ' · ' + (current.value ? (view('number') && current.value.number) || '详情' : '新建'));
@@ -363,12 +411,15 @@
     return view(key) && (required(key) || extra.design.shown(key));
   }
   function write(key: string) {
-    if (key === 'rolls' || key === 'flaws') {
+    if (isInspectionGroup(key)) {
       const group = key;
       return shown(group) && access.write(group, current.value) && replaceable(kind, group, initial.value[group],
         column => access.lineView(group, column), column => access.lineWrite(group, column, current.value));
     }
     if (key === 'sourceType' && !access.write('sourceId', current.value, sourceType.value)) return false;
+    if (['sourceType', 'sourceId'].includes(key) && initial.value.qualityCustomerId && !write('qualityCustomerId')) return false;
+    if (['sourceType', 'sourceId'].includes(key) && inspectionGroups.some(group =>
+      inspectionLines(initial.value[group])?.length && !write(group))) return false;
     if (['sourceType', 'sourceId'].includes(key) && initial.value.inspectionType === 'EXEMPT' && (!canExempt() || !access.write('inspectionType', current.value)))
       return false;
     if (
@@ -383,17 +434,35 @@
     return shown(key) && access.write(key, current.value, sourceType.value);
   }
   const fields = computed(() =>
-    meta.write.filter((key) => key !== 'rolls' && key !== 'flaws' && (!(key in levels) || draft.value.inspectionType === 'SAMPLE') &&
-      shown(key) && (!batch.value || ['bizDate', 'inspectorId', 'inspectionItems', 'remark'].includes(key)))
+    meta.write.filter((key) => !isInspectionGroup(key) && (!(key in levels) || draft.value.inspectionType === 'SAMPLE') &&
+      shown(key) && (!batch.value || ['bizDate', 'inspectorId', 'qualityCustomerId', 'inspectionItems', 'remark'].includes(key)))
   );
   const changes = computed(() => inspectionChanges(kind, draft.value, initial.value, write));
-  const dirty = computed(() => open.value && (Object.keys(changes.value).length > 0 || batchRows.value.length > 0 || extra.dirty.value));
+  const retained = computed(() => current.value && ('sourceId' in changes.value || 'sourceType' in changes.value)
+    ? groups.value.filter(group => write(group) && inspectionLines(initial.value[group])?.length && !(group in changes.value))
+    : []);
+  const confirmed = ref<InspectionGroup[]>([]);
+  const assignKeys = ref<InspectionGroup[]>([]);
+  const legacyGroups = computed(() => groups.value.filter(group => group !== 'tests' && write(group)
+    && inspectionLines(initial.value[group])?.some(row => !row.id)));
+  watch(() => [draft.value.sourceType, draft.value.sourceId], () => { confirmed.value = []; });
+  function assignGroupKeys(group: InspectionGroup, checked: boolean) {
+    if (!legacyGroups.value.includes(group) || busy.value || uploading.value) return;
+    assignKeys.value = assignKeys.value.filter(item => item !== group);
+    if (checked) assignKeys.value.push(group);
+  }
+  function confirmGroup(group: InspectionGroup, checked: boolean) {
+    if (!retained.value.includes(group) || busy.value || uploading.value) return;
+    confirmed.value = confirmed.value.filter(item => item !== group);
+    if (checked) confirmed.value.push(group);
+  }
+  const dirty = computed(() => open.value && (Object.keys(changes.value).length > 0 || assignKeys.value.length > 0 || batchRows.value.length > 0 || extra.dirty.value));
   const summary = computed(() =>
     meta.read.filter((key) => {
-      if (meta.write.includes(key) || ['number', 'status', 'result'].includes(key) || !shown(key)) return false;
-      if (key === 'accepted' && dirty.value) return false;
+      if (meta.write.includes(key) || ['number', 'status', 'result', 'qualityPlanId'].includes(key) || Object.hasOwn(planSources, key) || !shown(key)) return false;
+      if (['accepted', 'scoreResult'].includes(key) && dirty.value) return false;
       if (key.startsWith('aql') && (canPreview.value || draft.value.inspectionType !== 'SAMPLE' ||
-        ['qualityLevel', 'samplingLevel', 'quantity'].some(field => field in changes.value) ||
+        ['bizDate', 'qualityLevel', 'samplingLevel', 'quantity'].some(field => field in changes.value) ||
         (key === 'aqlResult' && 'rejected' in changes.value))) return false;
       if (('sourceId' in changes.value || 'sourceType' in changes.value) && !key.endsWith('Time')) return false;
       return current.value?.[key] != null;
@@ -429,6 +498,8 @@
     confirm?.destroy();
     confirm = undefined;
     open.value = false;
+    resetSheet();
+    assignKeys.value = [];
     busy.value = false;
     current.value = undefined;
     initial.value = {};
@@ -492,6 +563,7 @@
         values.rejected = '0';
       }
       draft.value = values;
+      resetSheet(detail, values);
       initial.value = { ...values };
       open.value = true;
     } catch (error) {
@@ -577,8 +649,25 @@
           return;
         }
       }
-      if (!extra.validate() || !valid(token) || !canSave.value) return;
       const values = inspectionChanges(kind, draft.value, old, write);
+      for (const group of retained.value) values[group] = inspectionValue(group, draft.value);
+      for (const group of assignKeys.value) {
+        if (legacyGroups.value.includes(group)) values[group] = inspectionValue(group, draft.value);
+      }
+      const invalidRow = validateRows(values);
+      if (invalidRow) {
+        tab.value = invalidRow.group;
+        message.warning(invalidRow.message);
+        return;
+      }
+      const unchecked = retained.value.find(group => !confirmed.value.includes(group));
+      if (unchecked) {
+        tab.value = unchecked;
+        message.warning('来源已变化，请重填、清空或确认沿用原' + names[unchecked]);
+        return;
+      }
+      if (!extra.validate() || !valid(token) || !canSave.value) return;
+      prepareRows(values);
       if (current.value && !Object.keys(values).length) {
         if (!extra.dirty.value) return;
         await extra.saveOnly();
@@ -602,15 +691,16 @@
     if (!valid(token)) return;
     confirm = Modal.confirm({
       title: '确认' + actions[op] + '「' + ((view('number') && row.number) || meta.title) + '」？',
-      content:
-        op === 'approve'
-          ? '审核后锁定检验数据，仅收货检验可办理入库和不良退货。'
-          : op === 'reverse'
-          ? '请先撤销关联的入库单和退货单。'
-          : '作废后释放已占用的收货数量。',
+      content: ({
+        submit: '提交后锁定检验内容，撤回后方可编辑。',
+        unsubmit: '撤回后可修改草稿，再次提交时重新计算扣分判定。',
+        approve: '审核后锁定检验数据。按公司设置，可能自动生成入库或退货单，并执行审核、过账。',
+        reverse: '冲销会同步撤销本次自动生成的退货单。请先撤销其他有效下游单据。',
+        void: '作废后释放已占用的收货数量。',
+      } as Record<string, string>)[op],
       okText: actions[op],
       cancelText: '取消',
-      okType: op === 'approve' ? 'primary' : 'danger',
+      okType: ['approve', 'submit'].includes(op) ? 'primary' : 'danger',
       async onOk() {
         if (!valid(token) || busy.value || dirty.value || !operations(row).includes(op)) return;
         busy.value = true;

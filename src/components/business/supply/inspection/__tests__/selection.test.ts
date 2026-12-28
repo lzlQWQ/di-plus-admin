@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, provide, ref } from 'vue';
+import { designKey } from '/@/components/business/design/page-design';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { inspectionAccess, inspectionChanges, inspectionDisplay, inspectionIssue, type InspectionKind } from '/@/api/business/supply/quality-model';
 import InspectionForm from '/@/components/business/supply/inspection/form.vue';
@@ -8,7 +9,7 @@ import InspectionLinks from '/@/components/business/supply/inspection/links.vue'
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), warning: vi.fn(), confirm: vi.fn(),
-  denied: new Set<string>(), readonly: new Set<string>(), current: true, saveOnly: vi.fn(), dynamic: false,
+  denied: new Set<string>(), readonly: new Set<string>(), current: true, saveOnly: vi.fn(), dynamic: false, labColumns: false,
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/lib/session-response', () => ({captureSession: () => ({}), isCurrentSession: () => api.current}));
@@ -27,18 +28,37 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({
+  useInlineFields: () => {
+    const design = {shown: () => true, schema: ref(), actionConfig: () => undefined, rowFields: ref(api.labColumns ? [
+      {field: {anchor: 'rows.rolls', code: 'mill', name: '织厂', active: true, kind: 'TEXT'}, create: true, edit: true},
+      {field: {anchor: 'rows.flaws', code: 'grade', name: '级别', active: true, kind: 'TEXT'}, create: true, edit: true},
+      {field: {anchor: 'rows.flaws', code: 'hidden', name: '只读项', active: true, kind: 'TEXT'}, create: false, edit: false},
+      {field: {anchor: 'rows.tests', code: 'lab', name: '实验室', active: true, required: true, kind: 'TEXT'}, create: true, edit: true},
+      {field: {anchor: 'rows.tests', code: 'locked', name: '只读项', active: true, kind: 'TEXT'}, create: false, edit: false},
+    ] : [])};
+    provide(designKey as symbol, design);
+    return {
     ready: ref(true), writable: ref(true), dirty: ref(api.dynamic), load: vi.fn(), validate: () => true, saveOnly: api.saveOnly,
     attach: (body: object) => api.dynamic ? {...body, extensions:{weight:['0']}} : body,
-    design: {shown: () => true, schema: ref(), actionConfig: () => undefined},
-  }),
+    design,
+    };
+  },
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({default: () => null}));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({default: container('row-settings')}));
+vi.mock('/@/components/business/design/row-cell.vue', () => ({default: container('row-cell')}));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({default: () => null}));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({default: container('filters')}));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({default: () => null}));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({default: container('files')}));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({default: container('table')}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({default: defineComponent({
+  setup: (_, { attrs, slots }) => () => {
+    const columns = attrs.columns as { key: string }[];
+    const lab = columns.some(column => ['testName', 'deltaE', 'flawName'].includes(column.key));
+    const source = (attrs['data-source'] ?? attrs.dataSource) as object[];
+    return h('table', attrs, lab ? source.flatMap(record => columns.map(column => slots.bodyCell?.({ record, column }))) : []);
+  },
+})}));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({default: defineComponent({
   setup: (_, { slots }) => () => h('section', [...slots.meta?.() || [], ...slots.default?.() || []]),
 })}));
@@ -60,7 +80,7 @@ async function mount(kind: InspectionKind, list = false) {
   const root = node('root');
   const reload = vi.fn();
   const app = renderer.createApp(list ? InspectionList : InspectionForm, {kind, navigation:{}, onReloadList:reload});
-  for (const name of ['a-button','a-checkbox-group','a-form','a-form-item','a-input','a-date-picker','a-tag','a-space','a-textarea','a-descriptions',
+  for (const name of ['a-button','a-checkbox','a-checkbox-group','a-form','a-form-item','a-input','a-date-picker','a-range-picker','a-tag','a-space','a-textarea','a-descriptions',
     'a-descriptions-item','a-typography-text','a-row','a-card','a-alert','a-pagination','a-result','a-tabs','a-tab-pane']) app.component(name, container(name));
   const vm = app.mount(root) as unknown as InstanceType<typeof InspectionForm>;
   unmount = () => app.unmount();
@@ -73,6 +93,7 @@ beforeEach(() => {
   api.denied.clear();
   api.readonly.clear();
   api.dynamic = false;
+  api.labColumns = false;
   api.current = true;
   api.confirm.mockReturnValue({destroy:vi.fn()});
   api.getRequest.mockResolvedValue({data:row});
@@ -80,13 +101,28 @@ beforeEach(() => {
 afterEach(() => unmount?.());
 
 describe('送货前检与分项质检', () => {
+  it.each(['FabricQuality', 'AccessoryQuality'] as const)('%s 已提交锁定编辑，撤回和审核各自授权', kind => {
+    const access = inspectionAccess(kind);
+    expect(access.operations(row)).toEqual(['approve', 'void']);
+    expect(access.operations({...row, submitted: '未提交'})).toEqual(['submit', 'void']);
+    const submitted = {...row, submitted: '已提交'};
+    expect(access.editable(submitted)).toBe(false);
+    expect(access.operations(submitted)).toEqual(['unsubmit', 'approve']);
+    api.denied.add('supply:' + kind.toLowerCase() + ':unsubmit');
+    expect(access.operations(submitted)).toEqual(['approve']);
+    expect(access.operations({...submitted, status: 'APPROVED'})).toEqual(['reverse']);
+    expect(access.meta.write).not.toContain('submitted');
+    expect(access.meta.write).not.toContain('scoreResult');
+    expect(access.view('scoreResult')).toBe(kind === 'FabricQuality');
+  });
+
   it('采购收货转检验带入送货卷号，改成其他卷时拒绝保存', async () => {
     api.getRequest.mockResolvedValue({ data: [{ value: row.sourceId, label: '采购收货', remaining: '6', rollNumber: 'R-6' }] });
     const { vm, root, draft } = await mount('FabricQuality');
     await vm.showModal(undefined, { type: 'RECEIPT', id: row.sourceId });
     await settle();
     await click(root, '新增卷匹');
-    expect(JSON.parse(draft().rolls)).toEqual([{ rollNo: 'R-6', rollRejected: '0' }]);
+    expect(JSON.parse(draft().rolls)).toEqual([{ draftKey: expect.any(String), rollNo: 'R-6', rollRejected: '0' }]);
     Object.assign(draft(), { inspectorId: row.inspectorId, rolls: '[{"rollNo":"R-7","rollQuantity":"6","rollRejected":"0"}]' });
     await settle();
     await click(root, '保存');
@@ -114,9 +150,9 @@ describe('送货前检与分项质检', () => {
     await vm.showModal(undefined, { type: 'DELIVERY', id: row.sourceId });
     await settle();
     await click(root, '新增卷匹');
-    expect(JSON.parse(draft().rolls)).toEqual([{ rollNo: 'R-4', rollRejected: '0' }]);
+    expect(JSON.parse(draft().rolls)).toEqual([{ draftKey: expect.any(String), rollNo: 'R-4', rollRejected: '0' }]);
     await click(root, '新增疵点');
-    expect(JSON.parse(draft().flaws)).toEqual([{ flawRollNo: 'R-4', flawQuantity: '1' }]);
+    expect(JSON.parse(draft().flaws)).toEqual([{ draftKey: expect.any(String), flawRollNo: 'R-4', flawQuantity: '1' }]);
     Object.assign(draft(), { inspectorId: row.inspectorId, rolls: '[{"rollNo":"R-4","rollQuantity":"45","rollRejected":"0"}]',
       flaws: '[{"flawRollNo":"R-4","flawName":"色斑","flawPoints":"1","flawQuantity":"1"}]' });
     await click(root, '保存');
@@ -160,7 +196,7 @@ describe('送货前检与分项质检', () => {
       await settle();
       await vi.advanceTimersByTimeAsync(300);
       expect(api.getRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality/aql', {
-        quantity: '100', samplingLevel: 'II', qualityLevel: '2.5',
+        quantity: '100', samplingLevel: 'II', qualityLevel: '2.5', bizDate: row.bizDate,
       });
       expect(draft().sampleQuantity).toBe('5');
       await click(root, '带入抽检数量');
@@ -207,9 +243,306 @@ describe('送货前检与分项质检', () => {
   });
 });
 
+describe('按送检日锁定方案和抽样档位', () => {
+  it('历史草稿改抽检时仅按原版主键读取建议，不能替换成更新的版本', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const qualityPlanId = '9007199254740993979';
+      api.getRequest.mockResolvedValueOnce({data: { ...row, inspectionType: 'FULL', qualityPlanId, qualityPlanName: '历史方案' }})
+        .mockResolvedValueOnce({data: {id: qualityPlanId, samplingLevel: 'I', qualityLevel: '4.0'}});
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      draft().inspectionType = 'SAMPLE';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenLastCalledWith('/admin/quality/plan/' + qualityPlanId);
+      await click(root, '带入抽样级别');
+      expect(draft().qualityLevel).toBe('4.0');
+      api.denied.add('qualityPlan.firstQty');
+      expect(inspectionAccess('AccessoryQuality').view('aqlSample')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('删除色差数值显式发送空值，避免按旧客户端省略字段处理', async () => {
+    const roll = { rollNo:'R1', rollQuantity:'5', rollRejected:'0', dyeLot:'A', shade:'蓝', deltaE:'1.1' };
+    api.getRequest.mockResolvedValueOnce({data: { ...row, rolls: JSON.stringify([roll]) }});
+    const { vm, root } = await mount('FabricQuality');
+    await vm.showModal(row);
+    await settle();
+    const control = all(root).find(item => item.type === 'decimal' && item.props['aria-label'] === '色差 ΔE')!;
+    control.props['onUpdate:value'](null);
+    await settle();
+    await click(root,'保存');
+    expect(JSON.parse(api.putRequest.mock.calls[0][1].values.rolls)).toEqual([{...roll,deltaE:''}]);
+  });
+  it('无行键的历史疵点调整顺序后保留草稿行身份，保存不传临时键', async () => {
+    const first = {flawName:'断纱', flawQuantity:'1'};
+    const second = {flawName:'色斑', flawQuantity:'2'};
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, flaws: JSON.stringify([first, second]) } });
+    const { vm, root } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    const items = () => all(root).find(item => item.type === 'table' &&
+      item.props.columns.some((c: {key: string}) => c.key === 'flawName'))!.props['data-source'];
+    const key = items()[0].key;
+    await click(root, '下移');
+    expect(items()[1].key).toEqual(key);
+    await click(root, '保存');
+    expect(JSON.parse(api.putRequest.mock.calls[0][1].values.flaws)).toEqual([second, first]);
+  });
+  it('按需补录旧单行标识，保留历史实测信息并仅重提目标组', async () => {
+    const roll = {rollNo:'R', rollQuantity:'5', rollRejected:'0'};
+    const flaw = {flawRollNo:'R', flawName:'色斑', flawQuantity:'1'};
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, rolls: JSON.stringify([roll]), flaws: JSON.stringify([flaw]) } });
+    const { vm, root } = await mount('FabricQuality');
+    await vm.showModal(row);
+    await settle();
+    const checkbox = all(root).find(item => item.type === 'a-checkbox' && content(item).includes('历史疵点明细'))!;
+    checkbox.props.onChange({target:{checked:true}});
+    await settle();
+    await click(root,'保存');
+    expect(api.putRequest.mock.calls[0][1].values).toEqual({ flaws: JSON.stringify([flaw]) });
+  });
+  it('面料逐卷、疵点工作簿按组写回，保留原行键，只提交增量和显式清空', async () => {
+    api.labColumns = true;
+    const roll = { id:'9007199254740993101', rollNo:'R', rollQuantity:'5', rollRejected:'0' };
+    const flaw = { id:'9007199254740993102', flawRollNo:'R', flawName:'色斑', flawQuantity:'1' };
+    api.getRequest.mockResolvedValueOnce({data: { ...row,
+      rolls:JSON.stringify([{...roll, rowExtensions:{mill:['原厂']}}]),
+      flaws:JSON.stringify([{...flaw, rowExtensions:{grade:['A'], hidden:['内部']}}]),
+    }});
+    const { vm, root } = await mount('FabricQuality');
+    await vm.showModal(row);
+    await settle();
+    const cells = (group: string) => all(root).find(item => item.type === 'row-cell' && item.props.group === group)!.props.rows;
+    cells('rolls')[0].rowExtensions = {mill:['新厂']};
+    cells('flaws')[0].rowExtensions = {grade:[], hidden:['内部']};
+    await settle();
+    await click(root,'保存');
+    const values = api.putRequest.mock.calls[0][1].values;
+    expect(JSON.parse(values.rolls)).toEqual([{...roll, rowExtensions:{mill:['新厂']}}]);
+    expect(JSON.parse(values.flaws)).toEqual([{...flaw, rowExtensions:{grade:[]}}]);
+    expect(values.tests).toBeUndefined();
+  });
+  it('辅料疵点复制不带图片、原键、只读列和实测位置，新行上移后与原行分开保存', async () => {
+    api.labColumns = true;
+    const flaw = { id:'9007199254740993102', flawName:'色斑', flawPosition:'中间', flawQuantity:'3' };
+    api.getRequest.mockResolvedValueOnce({data: { ...row,
+      flaws:JSON.stringify([{...flaw, rowExtensions:{grade:['A'], hidden:['内部']}}]),
+    }});
+    const { vm, root } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    await click(root,'复制');
+    await click(root,'下移');
+    await click(root,'保存');
+    const values = api.putRequest.mock.calls[0][1].values;
+    expect(JSON.parse(values.flaws)).toEqual([
+      {flawName:'色斑', flawQuantity:'1', rowExtensions:{grade:['A']}}, flaw,
+    ]);
+    expect(values.rolls).toBeUndefined();
+  });
+  it('明细工作簿回填后仅发送变化的理化动态列，保留行主键与非空必填值', async () => {
+    api.labColumns = true;
+    const lab = { id:'9007199254740993987', testName:'硬度', testMin:'1', testValue:'3', testResult:'合格',
+      rowExtensions: {lab:['原实验室'],locked:['只读值']} };
+    api.getRequest.mockResolvedValueOnce({data: { ...row, tests:JSON.stringify([lab]) }});
+    const { vm, root } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    const table = all(root).find(item => item.type === 'table' &&
+      item.props.columns.some((c: {key: string}) => c.key === 'testName'))!;
+    const target = table.props['data-source'][0].row;
+    target.rowExtensions = { ...target.rowExtensions, lab:[] };
+    await settle();
+    await click(root,'保存');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('实验室'));
+    expect(api.putRequest).not.toHaveBeenCalled();
+    target.rowExtensions = { ...target.rowExtensions, lab:['新实验室'] };
+    await settle();
+    await click(root,'保存');
+    expect(JSON.parse(api.putRequest.mock.calls[0][1].values.tests)).toEqual([
+      { id:lab.id, testName:'硬度',testMin:'1',testValue:'3',rowExtensions:{lab:['新实验室']} },
+    ]);
+  });
+  it('新理化行需补齐必填动态值，复制不沿用旧行主键、实测值或判定', async () => {
+    api.labColumns = true;
+    const lab = { id:'9007199254740993987', testName:'硬度', testMin:'1', testValue:'3', testResult:'合格' };
+    api.getRequest.mockResolvedValueOnce({data: { ...row, tests:JSON.stringify([lab]) }});
+    const { vm, root, draft } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    await click(root, '复制');
+    const copy = JSON.parse(draft().tests)[1];
+    expect(copy).toEqual({ draftKey:expect.any(String), testMin:'1' });
+    const last = (name:string) => all(root).filter(item => String(item.props['aria-label']).startsWith(name)).at(-1)!;
+    last('理化项目').props['onUpdate:value']('耐磨');
+    await settle();
+    last('实测值').props['onUpdate:value']('2');
+    await settle();
+    await click(root,'保存');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('实验室'));
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('理化复制仅带可新增动态值，移动和移除保留正确行，新增不带临时键', async () => {
+    api.labColumns = true;
+    const lab = { id:'9007199254740993987', testName:'硬度', testMin:'1', testValue:'3', rowExtensions:{ lab:['A区'], locked:['内部'] } };
+    api.getRequest.mockResolvedValueOnce({data: { ...row, tests:JSON.stringify([lab]) }});
+    const { vm, root, draft } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    await click(root,'复制');
+    const fields = (name:string) => all(root).filter(item => String(item.props['aria-label']).startsWith(name));
+    fields('理化项目')[1].props['onUpdate:value']('抗拉');
+    await settle();
+    fields('实测值')[1].props['onUpdate:value']('2');
+    await settle();
+    await click(root,'下移');
+    expect(JSON.parse(draft().tests).map((item:{testName:string})=>item.testName)).toEqual(['抗拉','硬度']);
+    expect(JSON.parse(draft().tests)[0].rowExtensions).toEqual({ lab:['A区'] });
+    const remove = all(root).filter(item => item.type === 'a-button' && content(item) === '移除');
+    remove[1].props.onClick();
+    await settle();
+    await click(root,'保存');
+    expect(JSON.parse(api.putRequest.mock.calls[0][1].values.tests)).toEqual([
+      { testName:'抗拉', testMin:'1', testValue:'2', rowExtensions:{ lab:['A区'] } },
+    ]);
+  });
+  it('换来源必须确认后才能显式沿用原理化行，计算字段不得回传', async () => {
+    const lab = { id:'9007199254740993987', testName:'硬度', testMin:'1', testValue:'3' };
+    api.getRequest.mockResolvedValueOnce({data: { ...row, sourceType:'MATERIAL', tests:JSON.stringify([{ ...lab, testResult:'合格' }]) }});
+    const { vm, root, draft, props } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    draft().sourceId = '9007199254740993901';
+    await settle();
+    await click(root,'保存');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('确认沿用'));
+    expect(api.putRequest).not.toHaveBeenCalled();
+    props('a-checkbox').onChange({target:{checked:true}});
+    await settle();
+    await click(root,'保存');
+    expect(JSON.parse(api.putRequest.mock.calls[0][1].values.tests)).toEqual([lab]);
+  });
+  it('仅客户或日期变化后预览方案，拒绝回写旧请求，点击后按新日期试算', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const customerId = '9007199254740993137';
+      api.getRequest.mockResolvedValueOnce({ data: { ...row, qualityPlanName: '原检验方案', qualityRequirement: '原要求', qualityDate: '2026-01-01' } });
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      draft().remark = '只改备注';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenCalledTimes(1);
+      expect(content(root)).toContain('原检验方案');
+      let finish!: (result: object) => void;
+      api.getRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      draft().qualityCustomerId = customerId;
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(content(root)).not.toContain('原检验方案');
+      expect(api.getRequest).toHaveBeenLastCalledWith('/admin/quality/plan/matches', {
+        kind: 'ACCESSORY', customerId, inspectionDate: row.bizDate,
+      });
+      api.getRequest.mockResolvedValueOnce({ data: { name: '新版', effectiveDate: '2026-12-29', samplingLevel: 'III', qualityLevel: '1.5' } });
+      draft().bizDate = '2026-12-29';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      finish({ data: { name: '过期返回' } });
+      await settle();
+      expect(content(root)).toContain('新版');
+      expect(content(root)).not.toContain('过期返回');
+      expect(draft().samplingLevel).toBeUndefined();
+      api.getRequest.mockResolvedValueOnce({ data: { aqlSample: 5, aqlAc: 0, aqlRe: 1 } });
+      await click(root, '带入抽样级别');
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenLastCalledWith('/admin/supply/AccessoryQuality/aql', {
+        quantity: '100', samplingLevel: 'III', qualityLevel: '1.5', bizDate: '2026-12-29',
+      });
+      await click(root, '保存');
+      expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality', {
+        id: row.id, version: row.version, values: {
+          samplingLevel: 'III', qualityLevel: '1.5', qualityCustomerId: customerId, bizDate: '2026-12-29', remark: '只改备注',
+        },
+      }, undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('权限收窄后不加载客户候选，不预览客户方案，也不回传派生理化判定', async () => {
+    api.denied.add('customer.name');
+    api.denied.add('quality:plan:query');
+    api.readonly.add('supplyFabricQuality.testResult');
+    const lab = { id: '9007199254740993987', testName: '耐磨', testMin: '3', testValue: '3', testResult: '合格' };
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, qualityCustomerId: row.sourceId, qualityPlanName: '隐藏的方案', tests: JSON.stringify([lab]) } });
+    const { vm, root, draft } = await mount('FabricQuality');
+    await vm.showModal(row);
+    await settle();
+    expect(all(root).some(item => item.type === 'choice' && item.props.type === 'customer')).toBe(false);
+    expect(content(root)).not.toContain('隐藏的方案');
+    expect(draft().qualityCustomerId).toBeUndefined();
+    draft().tests = JSON.stringify([{ ...lab, testValue: '4' }]);
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/FabricQuality', {
+      id: row.id, version: row.version, values: { tests: JSON.stringify([{ id: lab.id, testName: '耐磨', testMin: '3', testValue: '4' }]) },
+    }, undefined);
+  });
+});
+
 describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检验单', (kind) => {
   const resource = 'supply' + kind;
   const path = '/admin/supply/' + kind;
+  it('统计沿用单号、来源、检验方式和扩展筛选但不沿用状态，剔除无权的统计列', async () => {
+    api.denied.add(resource + '.testMin');
+    api.getRequest.mockResolvedValue({data:{list:[row], total:1}});
+    const { props, root } = await mount(kind, true);
+    props('filters').onApplyDefaults({ keyword: 'JY', status: 'DRAFT', sourceType: 'MATERIAL', inspectionType: 'FULL' }, '{"weight":["0"]}');
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: [{ bizDate: row.bizDate, batches: 1, testedItems: 2 }] });
+    await click(root, '检验统计');
+    const args = api.getRequest.mock.calls.at(-1)!;
+    expect(args[0]).toBe(path + '/statistics');
+    expect(args[1]).toMatchObject({ keyword: 'JY', sourceType: 'MATERIAL', inspectionType: 'FULL', extensionFilter: '{"weight":["0"]}' });
+    expect(args[1]).not.toHaveProperty('status');
+    const stats = all(root).filter(item => item.type === 'table').at(-1)!;
+    const keys = stats.props.columns.map((col: { dataIndex: string }) => col.dataIndex);
+    expect(keys).toContain('testedItems');
+    expect(keys).not.toContain('failedItems');
+    expect(keys.includes('dyeLots')).toBe(kind === 'FabricQuality');
+    props('a-range-picker')['onUpdate:value'](['2026-12-01', row.bizDate]);
+    await all(root).filter(item => item.type === 'a-form').at(-1)!.props.onFinish();
+    expect(api.getRequest).toHaveBeenLastCalledWith(path + '/statistics', expect.objectContaining({ startDate: '2026-12-01', endDate: row.bizDate }));
+  });
+  it('撤销统计操作或判定字段时不可统计，理化判定不能编辑', () => {
+    const access = inspectionAccess(kind);
+    expect(access.canStatistics()).toBe(true);
+    expect(access.lineWrite('tests', 'testResult')).toBe(false);
+    const op = 'supply:' + kind.toLowerCase() + ':statistics';
+    api.denied.add(op);
+    expect(access.canStatistics()).toBe(false);
+    api.denied.delete(op);
+    api.denied.add(resource + '.result');
+    expect(access.canStatistics()).toBe(false);
+  });
+  it('换来源不沿用原客户，重新选回相同客户仍显式提交', async () => {
+    const qualityCustomerId = '9007199254740993311';
+    const sourceId = '9007199254740993312';
+    api.getRequest.mockResolvedValueOnce({data: { ...row, sourceType: 'MATERIAL', qualityCustomerId, qualityCustomerIdLabel: '客户甲' }});
+    const {vm, root, draft, props} = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({data: [{value: sourceId, label: '另一笔物料'}]});
+    draft().sourceId = sourceId;
+    await props('choice').onChange();
+    await settle();
+    expect(draft().qualityCustomerId).toBeNull();
+    draft().qualityCustomerId = qualityCustomerId;
+    await settle();
+    await click(root, '保存');
+    expect(api.putRequest).toHaveBeenCalledWith(path, {id: row.id, version: row.version, values: {sourceId, qualityCustomerId}}, undefined);
+  });
   it('无收货权限时仍可登记物料前置检验，来源和图片都使用完整字符串主键', async () => {
     api.denied.add('supply:receipt:query');
     api.denied.add('basic:warehouse:query');
@@ -290,7 +623,8 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     await settle();
     expect(content(root)).not.toContain('审核');
     expect(all(root).some(item => item.type === 'enum')).toBe(false);
-    expect(all(root).filter(item => item.type === 'choice')).toHaveLength(1);
+    expect(all(root).filter(item => item.type === 'choice').map(item => item.props.type)).toEqual(
+      [kind === 'FabricQuality' ? 'fabricQualityInspector' : 'accessoryQualityInspector', 'customer']);
   });
   it('追溯操作独立校验采购入库和不良退货的转单权', async () => {
     api.denied.add('supply:reject:transfer');
@@ -310,7 +644,7 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     await vm.showModal();
     await settle();
     expect(all(root).filter((item) => item.type === 'choice').map((item) => item.props.type)).toEqual(
-      kind === 'FabricQuality' ? ['fabricQualitySource','fabricQualityInspector'] : ['accessoryQualitySource','accessoryQualityInspector']);
+      kind === 'FabricQuality' ? ['fabricQualitySource','fabricQualityInspector','customer'] : ['accessoryQualitySource','accessoryQualityInspector','customer']);
     const values = draft();
     Object.assign(values, {sourceId:row.sourceId, inspectorId:row.inspectorId, quantity:'99999999999999.1234567891', sampleQuantity:'1', result:'合格'});
     await click(root, '保存');
@@ -351,6 +685,12 @@ describe.each(['FabricQuality','AccessoryQuality'] as const)('%s 独立授权检
     props('a-pagination').onChange(3, 20);
     await settle();
     expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',expect.objectContaining({pageNum:3,pageSize:20}));
+    const headerFilters = [{ field: 'inspectionType', value: '抽检' }];
+    const headerSort = { field: 'quantity', asc: false };
+    Object.assign(props('table').query, { headerFilters, headerSort });
+    props('table').onQueryChange();
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page', expect.objectContaining({ pageNum: 1, pageSize: 20, headerFilters, headerSort }));
     props('filters').onApplyDefaults({keyword:'JY',status:'POSTED'},'{"weight":["0"]}');
     await settle();
     expect(api.getRequest).toHaveBeenLastCalledWith(path + '/page',{pageNum:1,pageSize:20,status:undefined,keyword:'JY',extensionFilter:'{"weight":["0"]}'});

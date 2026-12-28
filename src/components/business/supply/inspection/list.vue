@@ -29,7 +29,8 @@
           <a-button v-if="editable()" type="primary" :disabled="locked || form?.open" @click="form?.showModal()"><PlusOutlined />新建</a-button>
           <a-button v-if="editable() && can('batch') && access.write('sourceId')" :disabled="locked || form?.open" @click="form?.showModal(undefined, undefined, true)">批量检验</a-button>
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
-          <a-button v-for="op in available" :key="op" :danger="op !== 'approve'" :disabled="locked || form?.open || !operations(list.single).includes(op)"
+          <a-button v-if="access.canStatistics()" :disabled="locked || form?.open" @click="showStatistics">检验统计</a-button>
+          <a-button v-for="op in available" :key="op" :danger="!['approve', 'submit'].includes(op)" :disabled="locked || form?.open || !operations(list.single).includes(op)"
             :title="reason(op)" @click="list.single && form?.transition(list.single, op)">{{ actions[op] }}</a-button>
           <CompanyTools ref="company" :module="resource" :columns="columns" :rows="rows" :targets="list.targets" :unsaved="form?.dirty" @changed="refresh" />
         </div>
@@ -38,7 +39,7 @@
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="检验单加载失败，请刷新重试" />
-      <RecordTable v-else v-bind="list.table" :columns="company?.arranged ?? columns" :query="query" :data-source="rows"
+      <RecordTable v-else v-bind="list.table" :columns="company?.arranged ?? columns" :query="query" @query-change="search" :data-source="rows"
         :loading="loading" :pagination="false" size="small" row-key="id" bordered :scroll="{ x: 'max-content' }">
         <template #bodyCell="{ column, record }">
           <a v-if="column.dataIndex === 'number' && record.number" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
@@ -54,15 +55,18 @@
       </div>
     </a-card>
     <InspectionForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="refresh" />
+    <InspectionStatistics v-if="statistics && access.canStatistics()" :kind="kind" :filters="statistics" @close="statistics = undefined" />
   </section>
   <a-result v-else status="403" :title="'请检查' + meta.title + '查询权限'" />
 </template>
 <script setup lang="ts">
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
-  import { supplyApi, type SupplyRow } from '/@/api/business/supply/supply-api';
+  import { supplyApi, type SupplyRow, type InspectionFilters } from '/@/api/business/supply/supply-api';
+  import { isInspectionGroup } from '/@/api/business/supply/quality-lines';
+  import InspectionStatistics from './statistics.vue';
   import { actions, states } from '/@/api/business/supply/supply-meta';
-  import { inspectionAccess, inspectionDisplay, inspectionLabels, inspectionResultColor, inspectionSources, type InspectionKind } from '/@/api/business/supply/quality-model';
+  import { inspectionAccess, inspectionDisplay, inspectionLabels, inspectionResultColor, inspectionSources, planSources, type InspectionKind } from '/@/api/business/supply/quality-model';
   import InspectionForm from '/@/components/business/supply/inspection/form.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
@@ -70,6 +74,8 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -90,7 +96,8 @@
   const total = ref(0);
   const failed = ref(false);
   const loading = ref(false);
-  const locked = computed(() => loading.value || !!form.value?.busy);
+  const statistics = ref<InspectionFilters>();
+  const locked = computed(() => loading.value || !!form.value?.busy || !!statistics.value);
   import { useUsageLink } from '/@/components/business/product/usage-link';
   useUsageLink(resource, () => loading.value, async (id) => {
     if (locked.value || form.value?.open || !form.value || !can('query')) return false;
@@ -100,7 +107,11 @@
   });
   const statuses = ['DRAFT', 'APPROVED', 'VOID', 'REVERSED'].map((value) => ({value, desc: states[value]}));
   const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'blue' };
-  const available = computed(() => view('status') ? ['approve', 'void', 'reverse'].filter(can) : []);
+  const available = computed(() => {
+    if (!view('status')) return [];
+    const submission = view('submitted') && rows.value.some(row => row.submitted && row.status === 'DRAFT');
+    return [...(submission ? ['submit', 'unsubmit'] : []), 'approve', 'void', 'reverse'].filter(can);
+  });
   const list = useRecordList<SupplyRow>(() => rows.value, {
     disabled: () => locked.value,
     isOpen: () => !!form.value?.open,
@@ -113,15 +124,22 @@
   function reason(op: string) {
     if (form.value?.open) return '请在详情中操作';
     if (!list.single) return '请选择一张检验单';
+    if (list.single.status === 'DRAFT' && !operations(list.single).includes(op)) {
+      if (list.single.submitted === '已提交') return '已提交，请先撤回';
+      if (op === 'unsubmit') return '仅已提交草稿可撤回';
+      if (op === 'approve' && list.single.submitted === '未提交') return '请先提交检验单';
+    }
     return operations(list.single).includes(op) ? '' : op === 'reverse' ? '仅已审核单据可冲销' : '仅草稿可' + actions[op];
   }
 
   const signature = computed(() => meta.read.filter(view).join(','));
   const columns = ref<TableColumn[]>([]);
   function changeColumns(next: TableColumn[]) {
-    columns.value = next.filter((item) => view(item.dataIndex));
+    columns.value = permittedColumns(next, (item) => view(item.dataIndex));
   }
   const query = reactive({
+    headerFilters: undefined as HeaderQuery['headerFilters'],
+    headerSort: undefined as HeaderQuery['headerSort'],
     pageNum: 1, pageSize: PAGE_SIZE, keyword: '', status: undefined as string | undefined, extensionFilter: undefined as string | undefined,
     sourceType: undefined as string | undefined, inspectionType: undefined as string | undefined,
   });
@@ -133,7 +151,16 @@
     if (view('inspectionType') && query.inspectionType) base.inspectionType = query.inspectionType;
     return base;
   });
+  function showStatistics() {
+    if (locked.value || form.value?.open || !access.canStatistics()) return;
+    const { keyword, sourceType, inspectionType } = baseFilters.value;
+    statistics.value = {
+      keyword, sourceType, inspectionType, extensionFilter: query.extensionFilter,
+      headerFilters: query.headerFilters?.filter(({ field }) => field !== 'status'),
+    };
+  }
   function applyDefaults(base: Record<string, string>, extensionFilter?: string) {
+    Object.assign(query, { headerFilters: undefined, headerSort: undefined });
     query.keyword = view('number') ? base.keyword?.slice(0, 100) || '' : '';
     query.status = view('status') && statuses.some((entry) => entry.value === base.status) ? base.status : undefined;
     query.sourceType = view('sourceType') && inspectionSources.some(item => item.value === base.sourceType) ? base.sourceType : undefined;
@@ -150,8 +177,11 @@
     list.clear();
     list.locate(undefined);
     try {
-      const { data } = await api.page({ pageNum: query.pageNum, pageSize: query.pageSize, extensionFilter: query.extensionFilter,
-        keyword: view('number') && query.keyword || undefined, status: view('status') && query.status || undefined, ...baseFilters.value });
+      const { data } = await api.page({
+        pageNum: query.pageNum, pageSize: query.pageSize, extensionFilter: query.extensionFilter,
+        headerFilters: query.headerFilters, headerSort: query.headerSort,
+        keyword: view('number') && query.keyword || undefined, status: view('status') && query.status || undefined, ...baseFilters.value,
+      });
       if (request !== ticket || !isCurrentSession(session)) return;
       rows.value = data.list;
       total.value = Number(data.total);
@@ -179,6 +209,7 @@
     search();
   }
   function reset() {
+    Object.assign(query, { headerFilters: undefined, headerSort: undefined });
     query.keyword = '';
     query.status = undefined;
     query.sourceType = undefined;
@@ -187,12 +218,14 @@
   }
   watch(() => [user.permissionVersion, user.fieldPermissionMap, can('query'), signature.value], () => {
     ++request;
+    statistics.value = undefined;
     loading.value = false;
     rows.value = [];
     total.value = 0;
-    // 供应执行分页接口仅支持顶部查询，表头保留调宽，避免在当前页伪造全量筛选结果。
-    columns.value = meta.read.filter(key => view(key) && key !== 'rolls' && key !== 'flaws').map((dataIndex) => ({
-      title: inspectionLabels[dataIndex], dataIndex, key: dataIndex, headerQuery: 'resize', ellipsis: true,
+    // 方案版本和检验客户仅在单据详情复核并回显。
+    columns.value = meta.read.filter(key => view(key) && !isInspectionGroup(key) && !['qualityCustomerId', 'qualityPlanId'].includes(key) &&
+      !Object.hasOwn(planSources, key)).map((dataIndex) => ({
+      title: inspectionLabels[dataIndex], dataIndex, key: dataIndex, headerQuery: dataIndex === 'defectImages' ? 'resize' : true, ellipsis: true,
       width: dataIndex.endsWith('Time') ? 186 : ['number','sourceId','materialId','purchaseId','inspectionItems','defect','remark'].includes(dataIndex) ? 212 : 126,
     }));
     reset();
