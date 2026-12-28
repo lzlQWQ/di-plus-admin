@@ -196,6 +196,8 @@ export function useAccess(kind: Kind) {
       fromStatus[op].includes(row.status) &&
       authorized(op) &&
       (releasing(op) ? !!row.warehouseId && !!row.sourceId && source(row.sourceType) : hasSources(row) && canChoose(row.sourceType)) &&
+      (op !== 'transfer' || !row.mpsId ||
+        (user.canViewField('supplyIssue', 'mpsId') && user.canEditField('supplyIssueCreate', 'mpsId'))) &&
       (op !== 'transfer' ||
         (!!row.sourceType && ['query', 'add', 'transfer'].every((action) => user.hasPermission(target(row.sourceType!) + ':' + action))))
     );

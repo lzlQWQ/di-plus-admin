@@ -7,6 +7,16 @@ export type Definition = {
   archive: boolean;
   posting: boolean;
 };
+/** 需求按订单、用料、配码原始主键拆解，保留长整型文本。补料无需用料行。 */
+export function materialOrderParams(kind: string, draft: Record<string, string>) {
+  if (kind === 'Extra') return { parent: draft.productionId };
+  if (kind === 'Issue' && /^\d+\/\d+\/\d+$/.test(draft.demand || '')) {
+    const [, bomId, parent] = draft.demand.split('/');
+    return { parent, bomId };
+  }
+  return { parent: undefined };
+}
+
 function inspection(title: string, fabric: boolean): Definition {
   const details = fabric ? ['rolls', 'flaws'] : ['samplingLevel', 'qualityLevel', 'flaws'];
   return {
@@ -241,7 +251,7 @@ export const configs: Record<string, Definition> = {
   },
   Issue: {
     title: '生产领料',
-    write: ['bizDate', 'sourceId', 'demand', 'reservationId', 'quantity', 'remark'],
+    write: ['bizDate', 'sourceId', 'demand', 'mpsId', 'reservationId', 'quantity', 'remark'],
     required: ['bizDate', 'sourceId', 'demand', 'quantity'],
     read: [
       'number',
@@ -260,6 +270,7 @@ export const configs: Record<string, Definition> = {
       'bizDate',
       'sourceId',
       'demand',
+      'mpsId',
       'reservationId',
       'quantity',
       'remark',
@@ -270,7 +281,7 @@ export const configs: Record<string, Definition> = {
   },
   Extra: {
     title: '生产补料',
-    write: ['bizDate', 'sourceId', 'productionId', 'quantity', 'reason', 'remark'],
+    write: ['bizDate', 'sourceId', 'productionId', 'mpsId', 'quantity', 'reason', 'remark'],
     required: ['bizDate', 'sourceId', 'productionId', 'quantity', 'reason'],
     read: [
       'number',
@@ -289,6 +300,7 @@ export const configs: Record<string, Definition> = {
       'bizDate',
       'sourceId',
       'productionId',
+      'mpsId',
       'quantity',
       'reason',
       'remark',
@@ -317,6 +329,7 @@ export const configs: Record<string, Definition> = {
       'binId',
       'bizDate',
       'sourceId',
+      'mpsId',
       'quantity',
       'remark',
     ],
@@ -353,9 +366,9 @@ export const configs: Record<string, Definition> = {
   },
   Schedule: {
     title: '生产排产',
-    write: ['bizDate', 'productionId', 'factoryId', 'lineId', 'capacity', 'quantity', 'remark'],
+    write: ['bizDate', 'productionId', 'mpsLineId', 'factoryId', 'lineId', 'capacity', 'quantity', 'remark'],
     required: ['bizDate', 'productionId', 'factoryId', 'lineId', 'capacity', 'quantity'],
-    read: ['number', 'status', 'createTime', 'updateTime', 'bizDate', 'productionId', 'factoryId', 'lineId', 'capacity', 'quantity', 'remark'],
+    read: ['number', 'status', 'scheduleLocked', 'createTime', 'updateTime', 'bizDate', 'productionId', 'mpsLineId', 'factoryId', 'lineId', 'capacity', 'quantity', 'remark'],
     sources: [],
     archive: false,
     posting: false,
@@ -364,14 +377,14 @@ export const configs: Record<string, Definition> = {
     title: '生产报工',
     write: ['bizDate', 'sourceId', 'quantity', 'rejected', 'remark'],
     required: ['bizDate', 'sourceId', 'quantity', 'rejected'],
-    read: ['number', 'status', 'createTime', 'updateTime', 'bizDate', 'sourceId', 'quantity', 'rejected', 'remark'],
+    read: ['number', 'status', 'createTime', 'updateTime', 'bizDate', 'sourceId', 'mpsLineId', 'quantity', 'rejected', 'remark'],
     sources: ['schedule'],
     archive: false,
     posting: false,
   },
   Outsource: {
     title: '外发加工',
-    write: ['bizDate', 'sourceId', 'productionId', 'quantity', 'dueDate', 'remark'],
+    write: ['bizDate', 'sourceId', 'productionId', 'mpsLineId', 'quantity', 'dueDate', 'remark'],
     required: ['bizDate', 'sourceId', 'productionId', 'quantity', 'dueDate'],
     read: [
       'number',
@@ -385,6 +398,7 @@ export const configs: Record<string, Definition> = {
       'bizDate',
       'sourceId',
       'productionId',
+      'mpsLineId',
       'quantity',
       'dueDate',
       'remark',
@@ -408,6 +422,7 @@ export const configs: Record<string, Definition> = {
       'currency',
       'bizDate',
       'sourceId',
+      'mpsLineId',
       'quantity',
       'rejected',
       'remark',
@@ -484,8 +499,11 @@ export const labels: Record<string, string> = {
   result: '检验结果',
   defect: '缺陷说明',
   demand: '订单物料需求',
+  mpsId: '生产制单',
   reservationId: '已确认抵扣',
   productionId: '生产明细',
+  mpsLineId: '生产制单',
+  scheduleLocked: '锁排状态',
   reason: '原因',
   styleId: '款号',
   originalId: '原物料',

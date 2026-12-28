@@ -12,13 +12,18 @@ const api = vi.hoisted(() => ({
   recommend: vi.fn(),
   options: vi.fn(),
   page: vi.fn(),
+  detail: vi.fn(),
   denied: new Set<string>(),
   warning: vi.fn(),
   info: vi.fn(),
 }));
 vi.mock('/@/api/business/supply/supply-api', () => ({ supplyApi: () => api }));
+vi.mock('/@/components/business/mps/source-picker.vue', () => ({ default: defineComponent({
+  setup: (_, { attrs }) => () => h('execution-picker', attrs),
+}) }));
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.recommend }));
 vi.mock('/@/api/business/workday/workday-api', () => ({ workdayApi: { estimate: vi.fn() } }));
+vi.mock('/@/components/business/workday/suggestion.vue', () => ({ default: () => null }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, info: api.info }, Modal: { confirm: vi.fn() } }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, ReloadOutlined: () => null }));
@@ -111,6 +116,74 @@ beforeEach(() => {
   api.page.mockResolvedValue({ data: { list: [], total: 0 } });
 });
 afterEach(() => unmount?.());
+describe.each(['Schedule', 'Outsource'])('%s 制单配码来源', (kind) => {
+  it('限定生产行，不接受不同来源，保留长主键，换行后清空旧制单', async () => {
+    const { root, change, form } = await mount(false, kind);
+    const productionLineId = '9007199254741001';
+    const id = '9007199254741111';
+    await change('生产明细', productionLineId);
+    const pick = async (source: string) => {
+      await click(root, '选择制单');
+      const picker = all(root).find(item => item.type === 'execution-picker')!;
+      expect(picker.props['production-line-id']).toBe(productionLineId);
+      picker.props.onPick({ number: 'MPS001' }, [{ id, productionLineId: source }]);
+      await settle();
+    };
+    await pick('2');
+    expect(form().mpsLineId).toBeUndefined();
+    await pick(productionLineId);
+    expect(form().mpsLineId).toBe(id);
+    await change('生产明细', '2');
+    expect(form().mpsLineId).toBeUndefined();
+  });
+  it('未授予制单新增填写权时不显示选择入口', async () => {
+    api.denied.add('supply' + kind + 'Create.mpsLineId');
+    const { root, change } = await mount(false, kind);
+    await change('生产明细', '2');
+    expect(all(root).some(item => item.props.class === 'execution-choice')).toBe(false);
+  });
+});
+describe('生产领补料选择制单', () => {
+  it.each(['Issue', 'Extra'])('%s 未授权本单制单字段时不显示选择框', async (kind) => {
+    api.denied.add('supply' + kind + '.mpsId');
+    const { select } = await mount(false, kind);
+    expect(select('生产制单')).toBeUndefined();
+  });
+  it('旧退料无数量修改权时不可更换原领料', async () => {
+    api.denied.add('supplyRefund.quantity');
+    api.detail.mockResolvedValue({ data: { id: '20', status: 'DRAFT', sourceId: '11' } });
+    const { select, vm, form } = await mount(true, 'Refund');
+    await vm.detail('20');
+    await settle();
+    expect(form()?.sourceId).toBe('11');
+    expect(select('来源单据')).toBeUndefined();
+  });
+  it('按订单需求收敛制单，并在更换用料时清空原选择', async () => {
+    const { select, change } = await mount(false, 'Issue');
+    expect(select('生产制单')?.disabled).toBe(true);
+    await change('订单物料需求', '80/9007199254740995/9007199254740993');
+    await select('生产制单')!.onDropdownVisibleChange(true);
+    expect(api.options).toHaveBeenLastCalledWith('mpsId', {
+      parent: '9007199254740993', bomId: '9007199254740995', keyword: undefined,
+    });
+    await change('生产制单', '99999999999999999');
+    await change('订单物料需求', '80/2/9007199254740993');
+    expect(select('生产制单')?.value).toBeUndefined();
+  });
+  it('补料按生产配码行筛选制单，未指定用料行', async () => {
+    const { select, change } = await mount(false, 'Extra');
+    await change('生产明细', '9007199254740993');
+    await select('生产制单')!.onDropdownVisibleChange(true);
+    expect(api.options).toHaveBeenLastCalledWith('mpsId', { parent: '9007199254740993', keyword: undefined });
+  });
+  it('没有制单新增填写权时保留原领料路径', async () => {
+    api.denied.add('supplyIssueCreate.mpsId');
+    const { select } = await mount(false, 'Issue');
+    expect(select('生产制单')).toBeUndefined();
+    expect(select('订单物料需求')).toBeDefined();
+  });
+});
+
 describe('采购收货仓库联动', () => {
   it.each(['Issue', 'Hold', 'Transit'])('%s 按生产单主键收敛候选并匹配完整的物料计划需求键', async (kind) => {
     const value = '9007199254740995/2/3';

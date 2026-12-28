@@ -79,7 +79,9 @@
       <section class="sheet" :class="{ delivery: !!delivery }">
         <div class="heading">
           <a-tag v-if="current?.status" :color="tint(current.status)">{{ states[current.status] }}</a-tag>
-          <span>{{ stock ? '实存按过账流水计算，可用量已扣除出库占用和预留。' : hint }}</span>
+          <a-tag v-if="schedule && current && view('scheduleLocked')" :color="current.scheduleLocked ? 'orange' : undefined">{{ lockedLabel(current.scheduleLocked) }}</a-tag>
+          <span v-if="schedule && current?.status === 'DRAFT' && view('scheduleLocked') && current.scheduleLocked">可继续审核。如需编辑、顺延或作废，请先在列表解锁。</span>
+          <span v-else>{{ stock ? '实存按过账流水计算，可用量已扣除出库占用和预留。' : hint }}</span>
         </div>
         <a-form layout="vertical" class="fields">
           <a-form-item
@@ -90,6 +92,14 @@
             :class="{ wide: wide(key) }"
           >
             <div v-if="!write(key)" class="value">{{ current ? display(current, key) : '—' }}</div>
+            <div v-else-if="key === 'mpsLineId'" class="execution-choice">
+              <a-input :value="options.mpsLineId?.[0]?.label" readonly
+                :placeholder="draft.productionId ? '可关联已审核的制单配码行' : '请先选择生产明细'" />
+              <a-button :disabled="busy || !draft.productionId" @click="choosingExecution = true">
+                {{ draft.mpsLineId ? '更换制单' : '选择制单' }}
+              </a-button>
+              <a-button v-if="draft.mpsLineId" :disabled="busy" @click="clearExecution">清除</a-button>
+            </div>
             <a-select
               v-else-if="refKey(key)"
               v-model:value="draft[key]"
@@ -104,7 +114,7 @@
               @search="(q: string) => lookup(key, q)"
               @change="changed(key)"
             />
-            <DecimalNumber v-else-if="delivery && numeric(key)" v-model:value="draft[key]" :disabled="busy" :min="0" />
+            <DecimalNumber v-else-if="(delivery || kind === 'Schedule') && numeric(key)" v-model:value="draft[key]" :disabled="busy" :min="0" />
             <a-date-picker v-else-if="key.endsWith('Date')" v-model:value="draft[key]" :disabled="busy" value-format="YYYY-MM-DD" />
             <a-textarea v-else-if="key === 'remark'" v-model:value="draft[key]" :disabled="busy" :maxlength="1000" :auto-size="{ minRows: 2, maxRows: 5 }" />
             <a-input v-else v-model:value="draft[key]" :disabled="busy" :maxlength="key === 'rollNumber' ? 64 : 200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
@@ -117,6 +127,9 @@
             <template v-else-if="key === 'sourceId' && kind === 'Receipt' && write(key)" #extra>
               <span v-if="pickedDelivery?.remaining">剩余可收 {{ displayDecimal(pickedDelivery.remaining) }}，可分次收货</span>
               <span v-else>可选已审核的送货单，按采购明细和批次收货</span>
+            </template>
+            <template v-else-if="key === 'mpsId' && write(key)" #extra>
+              {{ kind === 'Issue' ? '先选订单需求，仅显示已下达该用料的制单。' : '先选生产明细，补料单独计入制单实耗。' }}
             </template>
             <template v-else-if="key === 'quantity' && write(key) && !canAssignDemand" #extra>
               未获订单物料计划转单权限，只可减少占用数量。
@@ -157,6 +170,13 @@
         </div>
       </template>
     </RecordPanel>
+    <MpsSourcePicker
+      v-if="choosingExecution && open && draft.productionId && write('mpsLineId')"
+      mode="single"
+      :production-line-id="draft.productionId"
+      @pick="assignExecution"
+      @cancel="choosingExecution = false"
+    />
   </section>
 </template>
 <script setup lang="ts">
@@ -179,7 +199,11 @@
   import Decimal from 'decimal.js';
   import { useUserStore } from '/@/store/modules/system/user';
   import WorkdaySuggestion from '/@/components/business/workday/suggestion.vue';
+  import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
+  import { useMpsAccess } from '/@/views/business/mps/order/access';
+  import type { Execution, Line } from '/@/api/business/mps/order/order-model';
   import { access as workdayAccess } from '/@/components/business/workday/access';
+  import { lockedLabel, scheduleAccess } from '/@/views/business/supply/schedule/access';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -188,7 +212,7 @@
   import { supplyApi, type SupplyRow, type SupplyOption, type SupplyOrigin } from '/@/api/business/supply/supply-api';
   import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
   import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
-  import { configs, states, actions, labels, nextActions } from '/@/api/business/supply/supply-meta';
+  import { configs, states, actions, labels, nextActions, materialOrderParams } from '/@/api/business/supply/supply-meta';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { deliveryAccess, deliveryKinds, deliveryLabels, deliveryIssue, deliverySourceKeys, isDelivery } from '/@/api/business/supply/delivery-model';
@@ -200,6 +224,9 @@
     resource = 'supply' + kind,
     user = useUserStore();
   const { estimate: canEstimate } = workdayAccess(user);
+  const mpsAccess = useMpsAccess();
+  const choosingExecution = ref(false);
+  const schedule = kind === 'Schedule' ? scheduleAccess(user) : undefined;
   const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
   const eventLabels: Record<string, string> = {
     ...actions,
@@ -232,6 +259,9 @@
     Bom: '保存时读取款号当前用料，审核后锁定版本。',
     Substitute: '替代系数表示每一单位原料需要的替代用量。',
     Schedule: '按生产明细分日排产，同一生产线当日产能须一致。',
+    Progress: '选择已审核排产单，制单随排产带入。分次报工的总数不能超过排产量。',
+    Outsource: '可按生产明细选择制单，外发数量按同一道工序累计控制。',
+    Accept: '选择已审核的外发加工单，验收沿用该单的制单配码行。',
     Payment: '仅登记内部付款台账，不会发起银行转账。',
     Settlement: '按已过账入库或已验收外发分批结算。',
   };
@@ -243,7 +273,19 @@
   const canReadLocation = computed(() =>
     canReadWarehouse.value && user.hasPermission('basic:location:query') && ['name', 'code'].every((k) => user.canViewField('basicLocation', k))
   );
-  function view(key: string) {
+  function view(key: string): boolean {
+    if (key === 'mpsId') {
+      return user.canViewField(resource, key) && mpsAccess.view('number') && mpsAccess.view('status') &&
+        view(kind === 'Issue' ? 'demand' : kind === 'Extra' ? 'productionId' : 'sourceId');
+    }
+    if (key === 'mpsLineId') {
+      if (!mpsAccess.view('number') || !mpsAccess.view('status') || !mpsAccess.view('productionLineId')) return false;
+      const source = kind === 'Progress' ? 'Schedule' : kind === 'Accept' ? 'Outsource' : undefined;
+      if (source && (!user.canViewField(resource, 'sourceId') || !user.hasPermission('supply:' + source.toLowerCase() + ':query')
+        || !user.canViewField('supply' + source, 'productionId') || !user.canViewField('supply' + source, 'mpsLineId'))) return false;
+      if (!source && !user.canViewField(resource, 'productionId')) return false;
+    }
+    if (schedule) return schedule.view(key);
     if (delivery) return delivery.view(key);
     if (!user.canViewField(resource, key)) return false;
     if (kind === 'Receipt' && key === 'sourceId')
@@ -275,10 +317,10 @@
     initial = ref<Record<string, string>>({});
   const extra = useInlineFields(resource as Module);
   import { mainViolation } from '/@/components/business/design/value-rule';
-  const required = (key: string) => meta.required.includes(key) || !!(delivery && extra.design.schema.value?.appearance.requiredFields?.includes(key));
-  const shown = (key: string) => view(key) && (!delivery || required(key) || extra.design.shown(key));
+  const required = (key: string) => meta.required.includes(key) || !!((delivery || schedule) && extra.design.schema.value?.appearance.requiredFields?.includes(key));
+  const shown = (key: string) => view(key) && (!(delivery || schedule) || required(key) || extra.design.shown(key));
   import { useUsageLink } from '/@/components/business/product/usage-link';
-  if (!props.inventory && ['Bom', 'Issue', 'Receipt', 'Quality', 'Inbound', 'Reject', 'Return', 'Transit'].includes(kind)) useUsageLink(resource, () => loading.value, async (id) => {
+  if (!props.inventory && ['Bom', 'Issue', 'Extra', 'Refund', 'Progress', 'Accept', 'Receipt', 'Quality', 'Inbound', 'Reject', 'Return', 'Transit'].includes(kind)) useUsageLink(resource, () => loading.value, async (id) => {
     if (busy.value || open.value || stock.value || !can('query')) return false;
     select(undefined, rows.value.filter(row => row.id === id));
     await start({ id });
@@ -288,28 +330,37 @@
   const businessDirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
   const dirty = computed(() => businessDirty.value || (!stock.value && extra.dirty.value));
   const editable = computed(
-    () => !stock.value && transferable.value && (delivery
+    () => !stock.value && transferable.value && (!schedule || !current.value || (view('scheduleLocked') && current.value.scheduleLocked === false)) && (delivery
       ? current.value ? delivery.update(current.value) : delivery.create()
       : !current.value ? can('add') && canAssignDemand.value : current.value.status === 'DRAFT' && can('update'))
   );
   const write = (k: string) =>
     editable.value && shown(k) && user.canEditField(resource + (current.value ? '' : 'Create'), k) &&
-    (canAssignDemand.value || !['sourceId','demand','purchaseId','reservationId'].includes(k)) &&
+    (kind !== 'Refund' || k !== 'sourceId' || !current.value || user.canEditField(resource, 'quantity')) &&
+    (k !== 'mpsLineId' || (mpsAccess.canPickExecution() && view('productionId') && (!current.value || user.canEditField(resource, 'quantity')))) &&
+    (k !== 'productionId' || !draft.value.mpsLineId || user.canEditField(resource + (current.value ? '' : 'Create'), 'mpsLineId')) &&
+    (canAssignDemand.value || !['sourceId','demand','mpsId','purchaseId','reservationId'].includes(k)) &&
+    (k !== 'mpsId' || ((!current.value || user.canEditField(resource, 'quantity')) &&
+      mpsAccess.view('productionLineId') && (kind === 'Issue' ? mpsAccess.view('requiredQty') : mpsAccess.canPickExecution()))) &&
+    (!['demand', 'productionId'].includes(k) || !draft.value.mpsId ||
+      user.canEditField(resource + (current.value ? '' : 'Create'), 'mpsId')) &&
     (k !== 'binId' || ['Quality', 'FabricQuality', 'AccessoryQuality'].some((source) =>
       user.hasPermission('supply:' + source.toLowerCase() + ':query') && user.canViewField('supply' + source, 'warehouseId') &&
       (source === 'Quality' || user.canViewField('supplyReceipt', 'warehouseId'))
     ));
-  const operations = (r?: SupplyRow) => (r && !stock.value && view('status') ? nextActions(meta, r.status).filter(can) : []);
+  const operations = (r?: SupplyRow) => (r && !stock.value && view('status') ? nextActions(meta, r.status).filter(op =>
+    can(op) && (!schedule || op !== 'void' || (view('scheduleLocked') && r.scheduleLocked === false))) : []);
   const statusKeys = meta.archive
     ? ['DRAFT', 'APPROVED', 'DISABLED', 'VOID']
     : Object.keys(states).filter((k) => k !== 'DISABLED' && (k !== 'POSTED' || meta.posting));
   const statuses = computed(() => (stock.value ? ['POSTED'] : statusKeys).map((value) => ({ value, label: states[value] })));
   const numeric = (k: string) => ['quantity', 'grossWeight', 'netWeight', 'price', 'capacity', 'amount', 'rejected', 'available', 'balance', 'delta', 'lossRate'].includes(k);
   const refKey = (k: string) => k.endsWith('Id') || k === 'demand';
-  const wide = (k: string) => ['purchaseId', 'productionId', 'remark', 'demand', 'defect', 'reason', 'sourceId'].includes(k);
+  const wide = (k: string) => ['purchaseId', 'productionId', 'mpsLineId', 'remark', 'demand', 'defect', 'reason', 'sourceId'].includes(k);
   const danger = (op: string) => ['reverse', 'void', 'disable'].includes(op);
   const tint = (s: string) => (s === 'POSTED' ? 'green' : s === 'APPROVED' ? 'blue' : s === 'DRAFT' ? 'gold' : undefined);
   function display(r: SupplyRow, k: string) {
+    if (k === 'scheduleLocked') return lockedLabel(r[k]);
     if (k === 'status') return states[r.status] || '—';
     if (refKey(k)) return String(r[k + 'Label'] || '—');
     if (k.endsWith('Time')) return String(r[k] ?? '—').replace('T', ' ');
@@ -318,7 +369,7 @@
     return String(r[k] ?? '—');
   }
   const summary = computed(() =>
-    meta.read.filter((k) => current.value?.[k] != null && shown(k) && !meta.write.includes(k) && !['number', 'status', 'revision'].includes(k))
+    meta.read.filter((k) => current.value?.[k] != null && shown(k) && !meta.write.includes(k) && !['number', 'status', 'scheduleLocked', 'revision'].includes(k))
   );
   const stockKeys = ['materialId', 'balance', 'available', 'unit', 'warehouseId', 'binId', 'batch', 'spec', 'color'];
   const columns = computed(() =>
@@ -393,8 +444,11 @@
     suggestedDelivery = match;
     if (match?.batch && draft.value.batch !== match.batch) message.info('已保留手填批次，请核对送货单批次');
   }
-  const dependent = (k: string) => ['binId', 'lineId'].includes(k) || byPurchase(k);
-  const parent = (k: string) => (byPurchase(k) ? draft.value.purchaseId : k === 'binId' ? draft.value.sourceId : k === 'lineId' ? draft.value.factoryId : undefined);
+  const dependent = (k: string) => ['binId', 'lineId', 'mpsId'].includes(k) || byPurchase(k);
+  const parent = (k: string) => {
+    if (k === 'mpsId') return materialOrderParams(kind, draft.value).parent;
+    return byPurchase(k) ? draft.value.purchaseId : k === 'binId' ? draft.value.sourceId : k === 'lineId' ? draft.value.factoryId : undefined;
+  };
 
   async function suggestWarehouse() {
     const purchaseId = draft.value.purchaseId;
@@ -423,7 +477,24 @@
       if (request === warehouseRequest && isCurrentSession(openingSession)) message.warning('推荐仓库加载失败，请手动选择');
     }
   }
+  function clearExecution() {
+    if (busy.value || !write('mpsLineId')) return;
+    delete draft.value.mpsLineId;
+    options.mpsLineId = [];
+  }
+  function assignExecution(order: Execution, lines: Line[]) {
+    choosingExecution.value = false;
+    const line = lines[0];
+    if (!open.value || busy.value || !isCurrentSession(openingSession) || !write('mpsLineId')) return;
+    if (!line?.id || line.productionLineId !== draft.value.productionId) {
+      message.warning('制单配码与生产明细不一致，请重新选择');
+      return;
+    }
+    draft.value.mpsLineId = line.id;
+    options.mpsLineId = [{ value: line.id, label: order.number }];
+  }
   function changed(k: string) {
+    if (k === 'productionId' && draft.value.mpsLineId) clearExecution();
     if (kind === 'Receipt' && k === 'warehouseId') {
       warehouseRequest++;
       autoWarehouse.value = undefined;
@@ -442,7 +513,8 @@
       }
       void suggestWarehouse();
     }
-    for (const child of k === 'factoryId' ? ['lineId'] : k === 'sourceId' ? ['binId', 'reservationId'] : []) {
+    const resetMaterial = (kind === 'Issue' && k === 'demand') || (kind === 'Extra' && k === 'productionId');
+    for (const child of resetMaterial ? ['mpsId'] : k === 'factoryId' ? ['lineId'] : k === 'sourceId' ? ['binId', 'reservationId'] : []) {
       if (write(child)) {
         delete draft.value[child];
         options[child] = [];
@@ -458,7 +530,8 @@
       t = (ticket[k] = (ticket[k] || 0) + 1);
     pending[k] = true;
     try {
-      const { data } = await api.options(k, { keyword: q || undefined, parent: parent(k) });
+      const source = k === 'mpsId' ? materialOrderParams(kind, draft.value) : { parent: parent(k) };
+      const { data } = await api.options(k, { keyword: q || undefined, ...source });
       if (t === ticket[k] && token === generation && isCurrentSession(session)) {
         const value = draft.value[k];
         const prev = options[k]?.find((x) => x.value === value);
@@ -522,6 +595,7 @@
     }
   }
   function close() {
+    choosingExecution.value = false;
     const notify = props.embedded && (open.value || busy.value);
     warehouseRequest++;
     autoWarehouse.value = undefined;
@@ -560,7 +634,7 @@
       const form: Record<string, string> = {};
       for (const key of meta.write) {
         if (!view(key)) continue;
-        if (r?.[key] != null) form[key] = delivery && numeric(key) ? displayDecimal(r[key]) : String(r[key]);
+        if (r?.[key] != null) form[key] = (delivery || schedule) && numeric(key) ? displayDecimal(r[key]) : String(r[key]);
         options[key] = form[key] && refKey(key) ? [{ value: form[key], label: String(r?.[key + 'Label'] || '') }] : [];
       }
       if (!r) {
@@ -653,9 +727,11 @@
       }
       if (value !== (initial.value[key] || null) || (!current.value && value)) values[key] = value;
     }
-    if (!onlyExtra && delivery) {
+    if (!onlyExtra && (delivery || schedule)) {
       const violation = mainViolation(extra.design.schema.value?.appearance, draft.value, current.value ? initial.value : undefined, write);
       if (violation) return void message.warning(names[violation.key] + '，' + violation.message);
+    }
+    if (!onlyExtra && delivery) {
       const problem = deliveryIssue(draft.value);
       if (problem) return void message.warning(problem);
     }
@@ -669,7 +745,7 @@
     try {
       const command = { id: current.value?.id, version: current.value?.version, values };
       if(onlyExtra) await extra.saveOnly();
-      else await api.save(extra.attach(command), delivery ? extra.design.actionConfig() : undefined);
+      else await api.save(extra.attach(command), delivery || schedule ? extra.design.actionConfig() : undefined);
       if (token !== generation || !isCurrentSession(openingSession)) return;
       message.success('已保存草稿');
       if (props.embedded) emit('saved');
@@ -804,6 +880,15 @@
   .fields .ant-form-item {
     min-width: 0;
     margin-bottom: 0;
+  }
+  .execution-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .execution-choice .ant-input {
+    flex: 1 1 180px;
+    min-width: 0;
   }
   .fields :deep(.ant-input-number),
   .fields .ant-picker {

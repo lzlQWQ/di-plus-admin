@@ -58,6 +58,14 @@ describe('领料通知权限与单据状态', () => {
       mocks.denied.clear();
     }
   });
+  it('通知制单由领料草稿承接，未授权新增制单字段不得转出', () => {
+    const { allowed } = useAccess('fabric');
+    const plan: Notice = { ...row, sourceType: 'plan', status: 'ALLOCATED', mpsId: '9007199254740993111' };
+    expect(allowed(plan, 'transfer')).toBe(true);
+    mocks.denied.add('supplyIssueCreate.write.mpsId');
+    expect(allowed(plan, 'transfer')).toBe(false);
+    expect(allowed({ ...plan, mpsId: undefined }, 'transfer')).toBe(true);
+  });
   it('目标单据权限按来源和物料类型逐一核验', () => {
     const { allowed, canViewTarget } = useAccess('accessory');
     const allocated = { ...row, status: 'ALLOCATED' };
