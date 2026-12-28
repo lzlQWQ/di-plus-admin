@@ -21,6 +21,8 @@ export default defineConfig({
         '**/user-department-modal.test.ts',
         '**/config.test.ts',
         '**/warehouse.test.ts',
+        '**/supply/schedule/__tests__/form.test.ts',
+        '**/supply/schedule/__tests__/list.test.ts',
       ].map((pattern) => fileURLToPath(new URL('./', import.meta.url)).replaceAll('\\', '/') + pattern),
     },
     include: ['src/**/*.{test,spec}.ts'],

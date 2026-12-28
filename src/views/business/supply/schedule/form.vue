@@ -1,0 +1,328 @@
+<template>
+  <RecordPanel
+    :open="visible"
+    :title="moving ? '顺延排产' : '拆分排期'"
+    :busy="busy || picking"
+    :draft="draft"
+    :dirty="dirty"
+    :change-labels="scheduleLabels"
+    :save-changes="moving || days.length ? save : undefined"
+    :save-label="moving ? '确认顺延' : '生成草稿'"
+    @close="close"
+  >
+    <template v-if="visible && moving">
+      <a-descriptions size="small" bordered :column="2">
+        <a-descriptions-item v-for="key in shiftFields.filter(view)" :key="key" :label="scheduleLabels[key]">{{
+          display(moving, key)
+        }}</a-descriptions-item>
+      </a-descriptions>
+      <a-form layout="vertical" :disabled="busy" :model="draft">
+        <a-form-item label="最早排产日期" name="bizDate" required extra="原排产数量不变，从所选日期起寻找整单可排的首个工作日。">
+          <a-date-picker v-model:value="draft.bizDate" :disabled-date="beforeOriginal" value-format="YYYY-MM-DD" :allow-clear="false" />
+        </a-form-item>
+      </a-form>
+    </template>
+    <template v-else-if="visible && split()">
+      <a-form :disabled="busy" layout="vertical" class="plan-inputs" :model="draft">
+        <a-form-item class="wide" label="生产明细" name="productionId" required extra="× 后为订单行原数量。关联制单时，还需核对制单行可排余量。">
+          <CommonSelect
+            v-model:value="draft.productionId"
+            type="schedule"
+            :params="{ scheduleField: 'productionId' }"
+            placeholder="搜索生产订单号、选择明细"
+            :disabled="busy || !!origin"
+            remote-search
+            @change="clearMps"
+          />
+        </a-form-item>
+        <a-form-item v-if="canMps() && shown('mpsLineId')" name="mpsLineId" label="生产制单" :required="required('mpsLineId')">
+          <a-space wrap>
+            <a-button :disabled="busy || !draft.productionId" @click="picking = true">{{ mpsLabel || '选择制单' }}</a-button>
+            <a-button v-if="draft.mpsLineId" type="link" @click="clearMps">清除</a-button>
+          </a-space>
+        </a-form-item>
+        <a-form-item label="加工厂" name="factoryId" required>
+          <CommonSelect
+            v-model:value="draft.factoryId"
+            type="schedule"
+            :params="{ scheduleField: 'factoryId' }"
+            placeholder="选择加工厂"
+            remote-search
+            :disabled="busy"
+            @change="draft.lineId = undefined"
+          />
+        </a-form-item>
+        <a-form-item label="生产线" name="lineId" required>
+          <CommonSelect
+            v-model:value="draft.lineId"
+            type="schedule"
+            :params="{ scheduleField: 'lineId', scheduleFactoryId: draft.factoryId }"
+            :placeholder="draft.factoryId ? '选择生产线' : '请先选择加工厂'"
+            remote-search
+            :disabled="busy || !draft.factoryId"
+          />
+        </a-form-item>
+        <a-form-item label="起排日期" name="bizDate" required>
+          <a-date-picker v-model:value="draft.bizDate" value-format="YYYY-MM-DD" :allow-clear="false" />
+          <template #extra><WorkdaySuggestion :date="draft.bizDate" :disabled="busy" @choose="draft.bizDate = $event" /></template>
+        </a-form-item>
+        <a-form-item label="本次排产总量" name="quantity" required>
+          <DecimalNumber v-model:value="draft.quantity" placeholder="可分多次排产" :min="0" />
+        </a-form-item>
+        <a-form-item label="默认日产能" name="capacity" required>
+          <DecimalNumber v-model:value="draft.capacity" placeholder="未配置的日期适用" :min="0" />
+        </a-form-item>
+        <a-form-item v-if="writable('remark', true) && shown('remark')" label="备注" name="remark" :required="required('remark')">
+          <a-input v-model:value.trim="draft.remark" allow-clear :maxlength="1000" placeholder="写入每张排产草稿" />
+        </a-form-item>
+      </a-form>
+      <InlineFields :disabled="busy" :unsaved="dirty" />
+      <section class="preview">
+        <div class="table-btn-block">
+          <div class="table-operate-block">
+            <strong>逐日试排</strong>
+            <span v-if="days.length">{{ days.length }} 个工作日 · 合计 {{ totalQty(days) }} · 预计 {{ days[days.length - 1].bizDate }} 排完</span>
+          </div>
+        </div>
+        <RecordTable
+          v-if="days.length"
+          :columns="columns"
+          :data-source="days"
+          :pagination="false"
+          size="small"
+          bordered
+          row-key="bizDate"
+          :scroll="{ x: 'max-content', y: '34vh' }"
+        >
+          <template #bodyCell="{ column, text }">{{ column.dataIndex === 'bizDate' ? text : displayDecimal(text) }}</template>
+        </RecordTable>
+        <a-alert v-else type="info" show-icon message="按工作日分配，跳过休息日及已满日期。试排不占产能，确认后按天生成草稿。" />
+      </section>
+      <MpsSourcePicker v-if="picking && canMps()" mode="single" :production-line-id="draft.productionId" @pick="pickMps" @cancel="picking = false" />
+    </template>
+    <template #footer="{ close: leave }">
+      <a-space wrap>
+        <a-button :disabled="busy" @click="leave">取消</a-button>
+        <a-button v-if="!moving" :type="days.length ? 'default' : 'primary'" :disabled="busy" :loading="testing" @click="preview">试排</a-button>
+        <a-button type="primary" :loading="saving" :disabled="busy || (!moving && !days.length)" @click="save">{{
+          moving ? '确认顺延' : days.length ? '生成 ' + days.length + ' 张草稿' : '生成草稿'
+        }}</a-button>
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+<script setup lang="ts">
+  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { message } from 'ant-design-vue';
+  import dayjs, { type Dayjs } from 'dayjs';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import { mainViolation } from '/@/components/business/design/value-rule';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
+  import { useMpsAccess } from '/@/views/business/mps/order/access';
+  import WorkdaySuggestion from '/@/components/business/workday/suggestion.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import type { Execution, Line } from '/@/api/business/mps/order/order-model';
+  import type { SupplyRow } from '/@/api/business/supply/supply-api';
+  import type { ScheduleSplit, DayPlan } from '/@/api/business/supply/schedule/schedule-model';
+  import { scheduleApi } from '/@/api/business/supply/schedule/schedule-api';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { displayDecimal } from '/@/lib/decimal';
+  import type { Id } from '/@/types/id';
+  import { amountValid, display, eligible, scheduleLabels, scheduleAccess, resource, totalQty, uncertain } from './access';
+
+  const emit = defineEmits<{ saved: []; close: [] }>();
+  const user = useUserStore();
+  const { split, shift, view, writable } = scheduleAccess(user);
+  const { canPickExecution } = useMpsAccess();
+  const extra = useInlineFields(resource);
+  const visible = ref(false),
+    testing = ref(false),
+    saving = ref(false),
+    picking = ref(false),
+    mpsLabel = ref('');
+  const moving = ref<SupplyRow>(),
+    origin = ref<Id>();
+  const busy = computed(() => testing.value || saving.value);
+  const days = ref<DayPlan[]>([]);
+  const draft = ref<Partial<Omit<ScheduleSplit, 'capacity' | 'quantity'>> & { quantity?: string | null; capacity?: string | null }>({});
+  const shiftFields = ['number', 'bizDate', 'factoryId', 'lineId', 'productionId', 'quantity'];
+  const columns = ['bizDate', 'capacity', 'quantity'].map((dataIndex) => ({ dataIndex, title: scheduleLabels[dataIndex], width: 172 }));
+  const canMps = () => writable('mpsLineId', true) && canPickExecution();
+  const required = (key: string) => extra.design.schema.value?.appearance.requiredFields?.includes(key);
+  const shown = (key: string) => required(key) || extra.design.shown(key);
+  let session = captureSession(),
+    seq = 0;
+  const initial = ref('');
+  const snapshot = computed(() => JSON.stringify(draft.value));
+  let changeCount = 0;
+  const dirty = computed(() => visible.value && (snapshot.value !== initial.value || (!moving.value && extra.dirty.value)));
+  watch(
+    [snapshot, () => JSON.stringify(extra.patch.value)],
+    () => {
+      ++changeCount;
+      days.value = [];
+    },
+    { flush: 'sync' }
+  );
+  function beforeOriginal(date: Dayjs) {
+    return !date.isAfter(dayjs(String(moving.value?.bizDate)), 'day');
+  }
+  function clearMps() {
+    delete draft.value.mpsLineId;
+    mpsLabel.value = '';
+    picking.value = false;
+  }
+  function pickMps(order: Execution, lines: Line[]) {
+    const line = lines[0];
+    if (!picking.value || !canMps() || !line?.id || line.productionLineId !== draft.value.productionId || !isCurrentSession(session)) return;
+    draft.value.mpsLineId = line.id;
+    mpsLabel.value = order.number;
+    picking.value = false;
+  }
+  function close() {
+    ++seq;
+    visible.value = false;
+    testing.value = saving.value = picking.value = false;
+    emit('close');
+  }
+  async function showModal(row?: SupplyRow, productionId?: Id) {
+    if (visible.value || busy.value || (row ? !shift(row) || !eligible(row, 'shift') || !row.bizDate : !split())) return false;
+    const token = ++seq;
+    session = captureSession();
+    moving.value = row;
+    origin.value = productionId;
+    draft.value = row
+      ? { bizDate: dayjs(String(row.bizDate)).add(1, 'day').format('YYYY-MM-DD') }
+      : { bizDate: dayjs().format('YYYY-MM-DD'), productionId };
+    initial.value = snapshot.value;
+    days.value = [];
+    mpsLabel.value = '';
+    visible.value = true;
+    if (!row) await extra.load();
+    return token === seq && isCurrentSession(session) && visible.value;
+  }
+  function command() {
+    if (!split() || !extra.validate()) return;
+    const { factoryId, lineId, productionId, bizDate, capacity, quantity, remark, mpsLineId } = draft.value;
+    if (!productionId || !factoryId || !lineId || !bizDate) {
+      message.warning('请先选择生产明细、加工厂、生产线和起排日期');
+      return;
+    }
+    if (!amountValid(quantity) || !amountValid(capacity)) {
+      message.warning('排产总量和默认日产能须为正数，最多14位整数和10位小数');
+      return;
+    }
+    if (mpsLineId && (!canMps() || !shown('mpsLineId'))) {
+      message.warning('请重新核对制单权限');
+      return;
+    }
+    if ((required('remark') && writable('remark', true) && !remark) || (required('mpsLineId') && canMps() && !mpsLineId)) {
+      message.warning('请检查必填的备注或制单');
+      return;
+    }
+    const payload: ScheduleSplit = { factoryId, lineId, productionId, bizDate, capacity: capacity!, quantity: quantity! };
+    if (remark && writable('remark', true) && shown('remark')) payload.remark = remark;
+    if (mpsLineId) payload.mpsLineId = mpsLineId;
+    const issue = mainViolation(extra.design.schema.value?.appearance, payload, undefined, (key) => writable(key, true));
+    if (issue) {
+      message.warning(scheduleLabels[issue.key] + '，' + issue.message);
+      return;
+    }
+    return extra.attach(payload);
+  }
+  async function preview() {
+    if (busy.value || moving.value || !visible.value || !isCurrentSession(session)) return;
+    const token = seq;
+    testing.value = true;
+    days.value = [];
+    try {
+      const request = command();
+      if (!request) return;
+      const stamp = changeCount;
+      const { data } = await scheduleApi.preview(request);
+      if (stamp === changeCount && token === seq && isCurrentSession(session) && split()) days.value = data;
+    } catch {
+      /* 接口已提示，保留原输入供修正。 */
+    } finally {
+      if (token === seq) testing.value = false;
+    }
+  }
+  async function save() {
+    if (busy.value || !visible.value || !isCurrentSession(session)) return;
+    saving.value = true;
+    const token = seq;
+    try {
+      const row = moving.value;
+      if (row) {
+        const date = draft.value.bizDate;
+        if (!shift(row) || !eligible(row, 'shift')) return;
+        if (!date || beforeOriginal(dayjs(date))) {
+          message.warning('顺延日期须晚于原排产日期');
+          return;
+        }
+        const { data } = await scheduleApi.shift({ id: row.id, version: row.version, bizDate: date });
+        if (token !== seq || !isCurrentSession(session)) return;
+        message.success('已顺延至 ' + data);
+      } else {
+        if (!days.value.length) return;
+        const request = command();
+        if (!request) return;
+        extra.design.queue('拆分排期');
+        const { data } = await scheduleApi.split({ ...request, days: days.value }, extra.design.actionConfig());
+        if (token !== seq || !isCurrentSession(session)) return;
+        message.success('已生成 ' + data.length + ' 张排产草稿');
+      }
+      emit('saved');
+      close();
+    } catch (error) {
+      if (token !== seq || !isCurrentSession(session)) return;
+      days.value = [];
+      if (uncertain(error)) {
+        message.warning('请先刷新核对排产结果，再继续操作');
+        emit('saved');
+        close();
+      }
+    } finally {
+      if (token === seq) saving.value = false;
+    }
+  }
+  watch(
+    () => [user.permissionVersion, user.fieldPermissionMap],
+    () => {
+      if (visible.value) close();
+    }
+  );
+  onBeforeUnmount(() => {
+    ++seq;
+  });
+  defineExpose({ visible, showModal });
+</script>
+<style scoped>
+  .plan-inputs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(218px, 100%), 1fr));
+    gap: 12px 16px;
+    container-type: inline-size;
+  }
+  .plan-inputs :deep(.ant-form-item) {
+    min-width: 0;
+    margin: 0;
+  }
+  .plan-inputs :deep(.ant-input-number),
+  .plan-inputs :deep(.ant-picker) {
+    width: 100%;
+  }
+  @container (min-width:460px) {
+    .wide {
+      grid-column: span 2;
+    }
+  }
+  .preview {
+    min-width: 0;
+  }
+</style>

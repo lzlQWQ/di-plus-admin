@@ -47,10 +47,12 @@
     </div>
     <template #footer>
       <a-button :disabled="busy" @click="cancel">取消</a-button>
-      <a-button v-if="target" type="primary" :loading="busy" :disabled="!!issue" @click="confirm">带入{{ titles[target] }}草稿</a-button>
+      <a-button v-if="target === 'Schedule' && schedule.split()" :disabled="busy || !!issue" @click="confirm(true)">拆分排期</a-button>
+      <a-button v-if="target" type="primary" :loading="busy" :disabled="!!issue" @click="confirm()">带入{{ titles[target] }}草稿</a-button>
     </template>
   </a-modal>
   <SupplyList v-if="supply" :key="supply" ref="supplyPanel" embedded :kind="supply" @close="finish" @saved="saved = true" />
+  <ScheduleForm v-if="splitting" ref="splitPanel" @close="finish" @saved="saved = true" />
   <SampleList v-if="sample" :key="sample" ref="samplePanel" embedded :kind="sample" @close="finish" />
   <CooperationForm v-if="cooperation" ref="cooperationPanel" kind="process" @saved="saved = true" />
 </template>
@@ -60,6 +62,8 @@
   import { message } from 'ant-design-vue';
   import { kinds, orderApi, previewProductionTransfer, type Kind, type Line, type Order } from '/@/api/business/order/order-api';
   import SupplyList from '/@/components/business/supply/list.vue';
+  import ScheduleForm from '/@/views/business/supply/schedule/form.vue';
+  import { scheduleAccess } from '/@/views/business/supply/schedule/access';
   import SampleList from '/@/components/business/sample/list.vue';
   import CooperationForm from '/@/components/business/cooperation/form.vue';
   import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
@@ -72,6 +76,9 @@
   const props = defineProps<{ source: Order; kind: Kind; disabled: boolean }>();
   const emit = defineEmits<{ refresh: [] }>();
   const user = useUserStore();
+  const schedule = scheduleAccess(user);
+  const splitting = ref(false);
+  const splitPanel = ref<InstanceType<typeof ScheduleForm>>();
   const production = props.kind === 'productionOrder';
   const api = orderApi(props.kind);
   const titles: Record<Target, string> = {
@@ -134,7 +141,7 @@
   const supplyPanel = ref<InstanceType<typeof SupplyList>>();
   const samplePanel = ref<InstanceType<typeof SampleList>>();
   const cooperationPanel = ref<InstanceType<typeof CooperationForm>>();
-  const locked = computed(() => !!(selecting.value || busy.value || sample.value || cooperation.value || supply.value));
+  const locked = computed(() => !!(selecting.value || busy.value || sample.value || cooperation.value || supply.value || splitting.value));
   const multiple = computed(() => ['quote', 'order', 'cooperation'].includes(target.value ?? ''));
   const columns = computed(() => {
     const fields = [
@@ -218,6 +225,7 @@
     if (!busy.value) selecting.value = false;
   }
   function finish() {
+    splitting.value = false;
     sample.value = supply.value = undefined;
     cooperation.value = false;
     if (saved.value) {
@@ -234,8 +242,9 @@
   onBeforeUnmount(() => {
     sequence++;
   });
-  async function confirm() {
+  async function confirm(split = false) {
     const destination = target.value;
+    if (split && (destination !== 'Schedule' || !schedule.split())) return;
     const { id, version } = props.source;
     if (
       !destination ||
@@ -263,6 +272,12 @@
       }
       const first = lines[0];
       selecting.value = false;
+      if (split) {
+        splitting.value = true;
+        await nextTick();
+        if (!current() || !schedule.split() || !(await splitPanel.value?.showModal(undefined, first.id))) finish();
+        return;
+      }
       if (destination === 'order' || destination === 'quote') sample.value = destination;
       else if (destination === 'cooperation') cooperation.value = true;
       else supply.value = destination;
