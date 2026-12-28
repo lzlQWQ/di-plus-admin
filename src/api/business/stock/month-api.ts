@@ -1,5 +1,5 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
-import type { PageParams, ReportFilters, StockPage, StockRow } from '/@/api/business/stock/stock-report-api';
+import type { PageParams, ReportFilters, StockPage, StockRow, StockVariant } from '/@/api/business/stock/stock-report-api';
 import { getDownload, getRequest, postRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -9,11 +9,11 @@ interface Period {
   month: string;
 }
 
-export type MonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'size' | 'po' | 'hideZero'>;
+export type MonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'size' | 'po' | 'hideZero' | keyof StockVariant>;
 export type MonthQuery = Period & MonthFilters & PageParams;
-export type MonthRow = Pick<
+export type MonthRow = StockVariant & Pick<
   StockRow,
-  'id' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
+  'id' | 'skuId' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
 >;
 
 export interface MonthPage extends StockPage<MonthRow> {

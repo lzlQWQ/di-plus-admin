@@ -9,8 +9,9 @@
         <a-form-item class="query-form-item" label="月份" required>
           <a-date-picker v-model:value="draft.month" picker="month" value-format="YYYY-MM" :disabled-date="future" :allow-clear="false" :disabled="busy" @change="search" />
         </a-form-item>
-        <a-form-item v-if="keywordLabel" class="query-form-item">
-          <a-input v-model:value.trim="draft.keyword" :placeholder="keywordLabel" :aria-label="keywordLabel" :maxlength="255" allow-clear :disabled="busy" style="width: 254px" />
+        <a-form-item v-if="keywords.label" class="query-form-item">
+          <a-input v-model:value.trim="draft.keyword" :placeholder="keywords.placeholder" :aria-label="keywords.label" :title="keywords.label"
+            :maxlength="255" allow-clear :disabled="busy" style="width: 254px" />
         </a-form-item>
         <a-form-item v-if="view('closing')" class="query-form-item">
           <a-checkbox v-model:checked="draft.hideZero" :disabled="busy" @change="search">隐藏期末为零</a-checkbox>
@@ -102,7 +103,8 @@
   import { Modal, message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, DownloadOutlined, DownOutlined, UpOutlined } from '@ant-design/icons-vue';
   import { stockMonthApi, type MonthFilters, type MonthPage, type MonthQuery, type MonthRow } from '/@/api/business/stock/month-api';
-  import { titles as reportTitles } from '/@/components/business/stock/report-fields';
+  import { isSkuField, skuFields, keywordPrompt, titles as reportTitles } from '/@/components/business/stock/report-fields';
+  import { useStockVariantAccess } from '/@/components/business/stock/report-permissions';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
@@ -119,10 +121,11 @@
 
   defineOptions({ name: 'StockMonthList' });
 
-  type Field = Exclude<keyof MonthRow, 'id'>;
+  type Field = Exclude<keyof MonthRow, 'id' | 'skuId'>;
   type Operation = 'close' | 'reopen';
   const titles = { ...reportTitles, itemCode: '款号', itemName: '款名', binName: '库位' };
   const user = useUserStore();
+  const seeVariant = useStockVariantAccess();
   const see = (resource: string, ...fields: string[]) => fields.every((key) => user.canViewField(resource, key));
   const permitted = computed(() => user.permissionsReady && user.hasPermission('stock:month:query'));
   const blockedReason = computed(() => {
@@ -139,12 +142,15 @@
   const quantities = new Set(['opening', 'inbound', 'outbound', 'closing']);
   function view(key: Field | 'closed' | 'closedTime' | 'closedBy' | 'history') {
     if (!allowed.value || !see('stockMonth', key)) return false;
+    if (isSkuField(key)) return seeVariant(key);
     if (quantities.has(key) || ['closed', 'closedBy', 'closedTime', 'history'].includes(key)) return true;
     if ((key === 'color' || key === 'size') && !see('productItem', key + 's')) return false;
     if (key === 'binName' && (!user.hasPermission('basic:location:query') || !see('basicLocation', 'code', 'name'))) return false;
     return see('stockFinished', key);
   }
-  const order: Field[] = ['itemCode', 'itemName', 'batch', 'color', 'size', 'opening', 'inbound', 'outbound', 'closing', 'unit', 'po', 'spec', 'binName', 'warehouseName'];
+  const order: Field[] = [
+    'itemCode', 'itemName', ...skuFields, 'batch', 'color', 'size', 'opening', 'inbound', 'outbound', 'closing', 'unit', 'po', 'spec', 'binName', 'warehouseName',
+  ];
   const widths: Partial<Record<Field, number>> = { itemCode: 160, itemName: 190, batch: 196, color: 112, size: 98, unit: 96, warehouseName: 168 };
   const baseColumns = computed(() => order.filter(view).map((dataIndex) => ({
     dataIndex,
@@ -159,8 +165,8 @@
   function setColumns(next: TableColumn[]) {
     columns.value = next.filter((col) => baseColumns.value.some((base) => base.dataIndex === col.dataIndex));
   }
-  const keywordLabel = computed(() => (['itemCode', 'itemName', 'batch', 'po'] as const).filter(view).map((key) => titles[key]).join(' / '));
-  const variants = computed(() => (['po', 'color', 'size'] as const).filter(view));
+  const keywords = computed(() => keywordPrompt((['itemCode', 'itemName', 'batch', 'po', ...skuFields] as const).filter(view).map((key) => titles[key])));
+  const variants = computed(() => (['po', 'color', 'size', ...skuFields] as const).filter(view));
   const expanded = ref(false);
   const activeCount = computed(() => variants.value.filter((key) => draft.value[key]).length);
   const future = (date: Dayjs) => date.isAfter(dayjs(), 'month');
@@ -192,7 +198,7 @@
     applied.value = undefined;
     if (warehouseId && month && allowed.value) {
       const filters: MonthFilters = {};
-      if (keywordLabel.value && keyword?.trim()) filters.keyword = keyword.trim();
+      if (keywords.value.label && keyword?.trim()) filters.keyword = keyword.trim();
       for (const key of variants.value) if (draft.value[key]?.trim()) filters[key] = draft.value[key]?.trim();
       if (view('closing') && hideZero) filters.hideZero = true;
       applied.value = { warehouseId, month, ...filters };

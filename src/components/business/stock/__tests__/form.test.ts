@@ -5,7 +5,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, container, content } from '/@/test-utils/renderer';
-import { choices, difference, numberIssue, total, amount, exceeds } from '../components/detail-lines';
+import { choices, difference, numberIssue, total, amount, exceeds, quotaTakes } from '../components/detail-lines';
 import Form from '/@/components/business/stock/form.vue';
 import SaleQuote from '../components/sale-quote.vue';
 import { configs, type Kind } from '/@/api/business/stock/stock-api';
@@ -220,6 +220,62 @@ async function pick(root: ReturnType<typeof node>, items: object[], button?: str
   await settle();
 }
 describe('库存单据', () => {
+  it('订单配货按勾选顺序截取批次余量，保留手填量，支持十位小数', () => {
+    const rows = [{ ...item, available: '2' }, { ...item, take: '1' }, { ...item }, { ...item }];
+    const takes = quotaTakes(rows, '3.0000000001');
+    expect([...takes]).toEqual([[rows[0], '2'], [rows[2], '0.0000000001']]);
+    expect(quotaTakes(rows, '1').size).toBe(0);
+  });
+  const transfer = { salesOrderId: '124', version: 2, lineIds: ['920000000000000001'] };
+  const order = { id: transfer.salesOrderId, status: 'APPROVED', number: 'XS-02', version: transfer.version, customerId: '205', customerName: '甲' };
+  const quota = { id: transfer.lineIds[0], po: '海外', skuId: '802', styleCode: 'K1', available: '2.0000000001' };
+  it('销售订单转配货锁定客户和规格，拆批累计限量，只提交主键及数量', async () => {
+    const { editor, root, panel } = mount('allocate');
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, lines: [{ id: '708' }, quota] } }).mockResolvedValueOnce({ data: [quota] });
+    await editor.open({ sales: transfer });
+    await settle();
+    expect(panel().draft.customerId).toBe(order.customerId);
+    field(root, 'customerId').onChange('999');
+    expect(panel().draft.customerId).toBe(order.customerId);
+    field(root, 'warehouseId').onChange('33', { label: '成品仓', value: '33' });
+    await settle();
+    const lot = { styleId: '28', styleName: '风衣', po: '海外', skuId: quota.skuId, skuName: '甲 · 大码', value: '891', label: 'CP1', take: '1' };
+    await pick(root, [{ ...lot, skuId: '803' }]);
+    expect(panel().draft.lines).toHaveLength(0);
+    const picker = all(root).find((el) => el.type === 'picker')!.props;
+    expect(picker['sku-id'] ?? picker.skuId).toBe(quota.skuId);
+    picker.onAppend([{ ...lot, po: '直营' }]);
+    expect(panel().draft.lines).toHaveLength(0);
+    picker.onAppend([lot, { ...lot, value: '892', take: '1.0000000002' }]);
+    expect(panel().draft.lines).toHaveLength(0);
+    picker.onAppend([lot, { ...lot, value: '892', take: '1.0000000001' }]);
+    await settle();
+    expect(field(root, 'salesLineId').readonly).toBe(true);
+    expect(panel().draft.lines[0].salesLineName).toContain('第 2 行');
+    panel().draft.lines[1].quantity = '1.0000000002';
+    await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    panel().draft.lines[1].quantity = '1.0000000001';
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { salesLineId: quota.id, lotId: '891', quantity: '1' },
+      { salesLineId: quota.id, lotId: '892', quantity: '1.0000000001' },
+    ]);
+  });
+  it.each(['sales:order:transfer', 'stock:allocate:transfer', 'salesOrder.available', 'stockAllocateCreate.salesLineId', 'productBarcode.itemId', 'stockFinished.skuId'])('缺少 %s 不读取来源', async (right) => {
+    api.denied.add(right);
+    const { editor } = mount('allocate');
+    await editor.open({ sales: transfer });
+    expect(api.getRequest).not.toHaveBeenCalled();
+    expect(editor.visible).toBe(false);
+  });
+  it('订单版本过期时停止转单，不打开部分有效的配货草稿', async () => {
+    const { editor } = mount('allocate');
+    api.getRequest.mockResolvedValueOnce({ data: order }).mockResolvedValueOnce({ data: [quota] });
+    await editor.open({ sales: { ...transfer, version: 1 } });
+    expect(editor.visible).toBe(false);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('版本'));
+  });
   it.each(['sale', 'salereturn'] as const)('%s 批转时取实时余量，待人工确认保存，保留十位小数与长主键', async (kind) => {
     const { root, editor, panel } = mount(kind);
     const source = { status: 'POSTED', customerId: '12', warehouseId: '33', customerName: '客户甲', warehouseName: '成品仓' };
@@ -237,6 +293,20 @@ describe('库存单据', () => {
     expect(api.postRequest.mock.calls[0][1].lines).toEqual([sourceItem, next].map((r) => ({
       sourceLineId: r.value, quantity: r.available, ...(kind === 'sale' ? { lotId: r.lotId } : {}),
     })));
+  });
+  it('已分规格的销售查价只保留精确匹配，不跨品牌套价', async () => {
+    const { root } = await create('sale');
+    field(root, 'customerId').onChange('12', { label: '样例客户' });
+    await pick(root, [{ ...sourceItem, skuId: '802', skuName: '品牌乙', color: '藏蓝', size: 'M', take: '1' }]);
+    const sku = { itemId: sourceItem.styleId, colorName: '藏蓝', sizeName: 'M', skuId: '802', skuVersion: 0 };
+    const other = { ...sku, skuId: '801' };
+    api.getRequest.mockResolvedValueOnce({ data: { list: [other], total: 101 } }).mockResolvedValueOnce({ data: { list: [other, sku], total: 101 } });
+    await click(root, '选用价格');
+    await settle();
+    const table = all(root).find((n) => n.type === 'table' && (n.props['row-key'] ?? n.props.rowKey) === 'skuId')!.props;
+    expect(table['data-source'] ?? table.dataSource).toEqual([sku]);
+    await (table['row-selection'] ?? table.rowSelection).onSelect(other);
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
   });
   it('多品牌同色码不默认取首条，手动选中并确认后才能替换原销售单价零', async () => {
     const { root, panel } = await create('sale');
@@ -285,6 +355,8 @@ describe('库存单据', () => {
     if (kind === 'selfin') {
       await pick(root, [{ value: item.value, label: 'JG-01', styleId: '100', styleName: '风衣', color: '蓝', unit: '件', take: quantity }]);
       field(root, 'binId').onChange('007', { label: '成品货位', value: '007' });
+      field(root, 'skuId').onChange('902', { value: '902', label: '品牌甲 / 蓝' });
+      patch.skuId = '902';
       patch.progressId = item.value;
       patch.binId = '007';
       expect(panel().draft.lines[0]).toMatchObject({ progressName: 'JG-01', styleName: '风衣', color: '蓝' });
@@ -479,6 +551,7 @@ describe('库存单据', () => {
     const { root, panel } = await create('selfin');
     await pick(root, [{ value: item.value, label: 'JG-021', styleId: '30', styleName: '工作服', color: '红', unit: '件', take: '4' }]);
     field(root, 'binId').onChange('11', { label: 'A01' });
+    field(root, 'skuId').onChange('911', { label: '品牌甲 / 红' });
     field(root, 'batch').onChange('B-001');
     await settle();
     const table = all(root).find((el) => el.type === 'table')!.props;
@@ -494,8 +567,8 @@ describe('库存单据', () => {
     second.batch = 'B-002';
     await click(root, '保存草稿');
     expect(api.postRequest.mock.calls[0][1].lines).toEqual([
-      { progressId: item.value, quantity: '4', binId: '11', batch: 'B-001' },
-      { progressId: item.value, quantity: '1', binId: '12', batch: 'B-002' },
+      { progressId: item.value, skuId: '911', quantity: '4', binId: '11', batch: 'B-001' },
+      { progressId: item.value, skuId: '911', quantity: '1', binId: '12', batch: 'B-002' },
     ]);
   });
   it('复制自制入库单时重选报工，撤销转单权后禁止再建单', async () => {
@@ -528,11 +601,11 @@ describe('库存单据', () => {
   });
 });
 describe('批次选择与权限', () => {
-  async function picker(kind: Kind, documentId?: string, partyId?: string) {
+  async function picker(kind: Kind, documentId?: string, partyId?: string, sales?: { skuId: string; salesPo: string; quota: string }) {
     const { default: Picker } = await vi.importActual<typeof import('../components/lot-picker.vue')>('../components/lot-picker.vue');
     renderVue(Picker, '../components/lot-picker.vue');
     const onAppend = vi.fn();
-    const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, partyId, sourceLine: kind === 'sale', previous: [], lines: [], onAppend });
+    const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, partyId, ...sales, sourceLine: kind === 'sale', previous: [], lines: [], onAppend });
     app.provide(ssrContextKey, { modules: new Set() });
     for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert', 'a-radio-group', 'a-radio-button']) app.component(tag, container(tag));
     const root = node('root');
@@ -555,6 +628,18 @@ describe('批次选择与权限', () => {
     await settle();
     await click(root, '带入所选（1）');
     expect(onAppend.mock.calls[0][0][0]).toMatchObject({ value: sourceItem.value, take: '2.0000000001' });
+  });
+  it('订单配货只显示匹配的规格与 PO，带入数量不超过销售余量', async () => {
+    const matched = { ...sourceItem, po: '官方', skuId: '987', skuName: '乙 · 蓝 / L' };
+    api.getRequest.mockResolvedValueOnce({ data: [matched, { ...matched, po: '海外', value: '2' }, { ...matched, skuId: '789', value: '3' }] });
+    const { root, onAppend } = await picker('allocate', undefined, undefined, { skuId: '987', salesPo: '官方', quota: '1.2' });
+    await settle();
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/allocate/options/lotId', expect.objectContaining({ parent: '987', warehouseId: '35' }));
+    expect(all(root).filter((el) => el.type === 'quantity')).toHaveLength(1);
+    await click(root, '按剩余可配量带入');
+    await settle();
+    await click(root, '带入所选（1）');
+    expect(onAppend.mock.calls[0][0][0]).toMatchObject({ value: matched.value, skuId: '987', take: '1.2' });
   });
   it('退厂仅查询指定仓库及加工厂的可追溯批次', async () => {
     await picker('factoryreject');
@@ -662,10 +747,14 @@ describe('批次选择与权限', () => {
     field(root, 'styleId').onChange('47', { label: '新款' });
     await settle();
     expect(panel().draft.lines[0].po).toBeUndefined();
-    field(root, 'color').onChange('蓝');
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('品牌与子款规格'));
+    expect(api.putRequest).not.toHaveBeenCalled();
+    field(root, 'skuId').onChange('912', { label: '品牌甲 / 蓝', color: '蓝' });
+    expect(panel().draft.lines[0].color).toBe('蓝');
     await settle();
     await click(root, '保存草稿');
-    expect(api.putRequest.mock.calls[0][1].lines[0]).toEqual({ id: '9', styleId: '47', po: null, color: '蓝', size: null });
+    expect(api.putRequest.mock.calls[0][1].lines[0]).toEqual({ id: '9', styleId: '47', skuId: '912', po: null, color: '蓝', size: null });
   });
   it('物料与款号分行处理，辅料未获颜色授权时不可借面料权限录入', async () => {
     api.denied.add('materialAccessory.colors');

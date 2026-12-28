@@ -5,7 +5,7 @@
     :value="value"
     :options="choices"
     :aria-label="label"
-    :placeholder="missingContext || '请选择' + label"
+    :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : '请选择' + label)"
     :disabled="!!missingContext"
     :loading="loading"
     :filter-option="false"
@@ -67,6 +67,7 @@
   const value = computed(() => text(props.row[props.field]));
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
   const missingContext = computed(() => {
+    if (props.field === 'skuId' && !props.row.styleId) return '请先选择来源明细';
     if (props.field === 'stockId' && (!props.warehouse || !props.row.materialId)) return '请先选择仓库及物料';
     if (props.field === 'binId' && !props.warehouse) return '请先选择仓库';
     return '';
@@ -117,7 +118,7 @@
   }
   async function load(keyword = '') {
     if (props.readonly || missingContext.value) return;
-    const variant = ['color', 'size'].includes(props.field);
+    const variant = ['color', 'size', 'skuId'].includes(props.field);
     const parent = variant ? text(props.row.styleId) : undefined;
     if (variant && !parent) return;
     const session = captureSession(),
@@ -127,12 +128,16 @@
     try {
       const { data } = await cooperationApi(props.kind).options(
         props.field,
-        keyword,
+        keyword || (props.field === 'skuId' ? text(props.row.color) || text(props.row.size) || '' : ''),
         parent,
         batch || props.field === 'binId' ? props.warehouse : undefined,
         batch ? text(props.row.materialId) : undefined
       );
-      if (token === epoch && isCurrentSession(session)) items.value = data;
+      if (token !== epoch || !isCurrentSession(session)) return;
+      items.value = data.filter((item) => {
+        if (props.field !== 'skuId') return true;
+        return (!props.row.color || item.color === props.row.color) && (!props.row.size || item.size === props.row.size);
+      });
     } catch {
       if (token === epoch) items.value = [];
     } finally {

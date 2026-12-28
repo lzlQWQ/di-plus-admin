@@ -1,5 +1,5 @@
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-import type { ReportKind, ReportFilters, StockRow, StockEvent } from '/@/api/business/stock/stock-report-api';
+import type { ReportKind, ReportFilters, StockRow, StockEvent, StockVariant, Category } from '/@/api/business/stock/stock-report-api';
 
 const tables = TABLE_ID_CONST.BUSINESS;
 export const reportConfig = {
@@ -14,6 +14,9 @@ export const titles = {
   category: '类别',
   itemCode: '商品编码',
   itemName: '商品名称',
+  brandName: '品牌',
+  subItemCode: '子款号',
+  subItemName: '子款名',
   unit: '单位',
   po: 'PO',
   color: '颜色',
@@ -38,7 +41,7 @@ export const titles = {
   lastInboundTime: '最后入库时间',
   lastOutboundTime: '最后出库时间',
   ageDays: '库龄（天）',
-} satisfies Record<Exclude<keyof StockRow | keyof StockEvent, 'id'>, string>;
+} satisfies Record<Exclude<keyof StockRow | keyof StockEvent, 'id' | 'skuId'>, string>;
 
 export type ReportField = keyof typeof titles;
 export type ReportLevel = 'main' | 'lots' | 'events';
@@ -48,6 +51,8 @@ const quantity = ['balance', 'reserved', 'available'] as const;
 const movement = ['opening', 'inbound', 'outbound', 'closing'] as const;
 const threshold = ['lowerQuantity', 'upperQuantity'] as const;
 const variant = ['po', 'color', 'size', 'spec'] as const;
+export const skuFields = ['brandName', 'subItemCode', 'subItemName'] as const satisfies readonly (keyof StockVariant)[];
+export const isSkuField = (key: string): key is keyof StockVariant => skuFields.some((field) => field === key);
 const identity = ['warehouseName', 'itemCode', 'itemName'] as const;
 const age = ['ageDays', 'lastInboundTime', 'lastOutboundTime'] as const;
 const numeric = new Set<string>([...quantity, ...movement, ...threshold, 'delta', 'runningBalance', 'ageDays']);
@@ -77,6 +82,7 @@ export function reportFields(kind: ReportKind, level: ReportLevel): ReportField[
   const lots = level === 'lots' || kind === 'finished';
   const fields: ReportField[] = lots ? ['batch', 'binName'] : [];
   if (level === 'main') fields.push(...identity);
+  fields.push(...skuFields);
   if (level === 'main' || kind === 'warning') fields.push(...variant);
   fields.push(...(kind === 'report' ? movement : quantity), 'unit');
   if (level === 'main' && kind !== 'finished') fields.push('category');
@@ -98,25 +104,36 @@ export function columnsFor(kind: ReportKind, level: ReportLevel, view: Visible) 
     }));
 }
 
-export function keywordFields(kind: ReportKind, view: Visible) {
+export function variantFields(kind: ReportKind, view: Visible, category?: Category) {
+  if (kind === 'warning') return [];
+  return [...variant, ...skuFields].filter((key) => (!isSkuField(key) || !category || category === '成品') && view(key));
+}
+
+export function keywordFields(kind: ReportKind, view: Visible, category?: Category) {
   const keys: ReportField[] = ['itemCode', 'itemName'];
   if (kind !== 'warning') keys.push('batch', 'po');
+  if (kind !== 'warning' && (!category || category === '成品')) keys.push(...skuFields);
   return keys.filter(view);
+}
+
+export function keywordPrompt(names: string[]) {
+  const label = names.join(' / ');
+  return { label, placeholder: names.length > 4 ? names.slice(0, 4).join(' / ') + ' 等' : label };
 }
 
 export function filterConditions(kind: ReportKind, input: ReportFilters, view: Visible): ReportFilters {
   const params: ReportFilters = {};
   if (input.warehouseId && view('warehouseName')) params.warehouseId = input.warehouseId;
-  if (input.keyword?.trim() && keywordFields(kind, view).length) params.keyword = input.keyword.trim();
   if (input.category && kind !== 'finished' && view('category')) params.category = input.category;
+  if (input.keyword?.trim() && keywordFields(kind, view, params.category).length) params.keyword = input.keyword.trim();
   if (kind === 'warning') {
     // 无预警状态权时不能通过“仅预警”隐式推断状态。
     if (!view('warningStatus')) params.warningStatus = '全部';
     else if (input.warningStatus) params.warningStatus = input.warningStatus;
     return params;
   }
-  for (const key of variant) {
-    if (input[key]?.trim() && view(key)) params[key] = input[key].trim();
+  for (const key of variantFields(kind, view, params.category)) {
+    if (input[key]?.trim()) params[key] = input[key].trim();
   }
   if (input.hideZero && view(kind === 'report' ? 'closing' : 'balance')) params.hideZero = true;
   if (kind === 'report' && input.dateStart && input.dateEnd && view('eventTime')) {

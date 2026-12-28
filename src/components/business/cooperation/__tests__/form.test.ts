@@ -72,7 +72,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         return h(
           'table',
           attrs,
-          columns.some((c) => c.dimension) ? rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column }))) : []
+          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
         );
       },
   }),
@@ -352,6 +352,7 @@ describe('外协单据明细', () => {
     expect(row.binId).toBeUndefined();
     expect(row.binName).toBeUndefined();
     row.binId = '101';
+    row.skuId = '901';
     await click(root, '保存草稿');
     expect(api.postRequest.mock.calls[0][1]).toMatchObject({ warehouseId: '10', lines: [{ binId: '101' }] });
   });
@@ -524,12 +525,18 @@ describe('外协单据明细', () => {
     expect(panel().draft.warehouseId).toBe('20');
     expect(panel().draft.lines[0].price).toBeUndefined();
     await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    const skuFields = all(root).filter((el) => el.type === 'field' && el.props.field === 'skuId');
+    skuFields[0].props.onChange('901', { label: '品牌甲' });
+    skuFields[1].props.onChange('902', { label: '品牌乙' });
+    await click(root, '保存草稿');
     const posted = api.postRequest.mock.calls[0][1];
     expect(posted.lines).toEqual(
       [item.value, '8000'].map((id, i) => ({
         lineType: 'OUTPUT',
         quantity: i ? '2' : '0.00000021',
         sourceLineId: id,
+        skuId: i ? '902' : '901',
         styleId: item.styleId,
         po: '0010',
       }))

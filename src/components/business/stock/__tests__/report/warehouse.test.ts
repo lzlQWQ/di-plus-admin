@@ -104,9 +104,85 @@ describe('库存报表按仓库和字段授权', () => {
     for (const level of ['main', 'lots', 'events'] as const) {
       const keys = columnsFor(kind, level, (k) => k !== 'itemName').map((col) => col.dataIndex);
       expect(keys).not.toContain('id');
+      expect(keys).not.toContain('skuId');
       expect(keys).not.toContain('itemName');
       expect(new Set(keys).size).toBe(keys.length);
     }
+  });
+  it.each(['finished', 'summary', 'report'] as const)('%s 品牌和子款条件用于查询与导出，批次和流水下钻不展示规格 ID', async (kind) => {
+    const fields = { brandName: '松野', subItemCode: '0003', subItemName: '印花' };
+    const skuId = '9007199254740994123';
+    mocks.get.mockResolvedValueOnce({ data: { list: [{ ...fields, id: kind === 'finished' ? lotId : groupKey, skuId, category: '成品' }], total: 1 } });
+    const { find, root, detail } = await mount(kind);
+    for (const key of Object.keys(fields)) expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: key }));
+    await detail(0);
+    for (const value of Object.values(fields)) expect(content(root)).toContain(value);
+    expect(content(root)).not.toContain(skuId);
+    find('panel').onClose();
+    await settle();
+    await click(root, '更多筛选');
+    const fill = (label: string, value: string) =>
+      all(root).find((n) => n.type === 'input' && n.props['aria-label'] === label)!.props['onUpdate:value'](value);
+    fill('品牌', ' 松野 ');
+    fill('子款号', '0003');
+    fill('子款名', '印花');
+    find('form').onFinish();
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/page', expect.objectContaining(fields));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/exports', expect.objectContaining(fields));
+    if (kind === 'finished') return;
+    find('select')['onUpdate:value']('面料');
+    find('select').onChange();
+    await settle();
+    expect(mocks.get.mock.calls.at(-1)![1]).toEqual({ category: '面料', pageNum: 1, pageSize: expect.any(Number) });
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'brandName' }));
+    find('select')['onUpdate:value']('成品');
+    find('select').onChange();
+    await settle();
+    expect(mocks.get.mock.calls.at(-1)![1]).not.toHaveProperty('subItemCode');
+  });
+  it('只在预警下钻查看成品批次的品牌和子款，不按这些维度筛选预警总量', async () => {
+    const fields = { brandName: '松野', subItemName: '印花', subItemCode: '0003' };
+    expect(filterConditions('warning', fields, enabled)).toEqual({});
+    const { root, find, detail } = await mount('warning');
+    expect(content(root)).not.toContain('更多筛选');
+    await detail(0);
+    for (const key of Object.keys(fields)) {
+      expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+      expect(find('table', 1).columns).toContainEqual(expect.objectContaining({ dataIndex: key }));
+    }
+  });
+  it('汇总、台账、来源任一授权不足，不可查看或筛选对应品牌子款', async () => {
+    mocks.denied.add('stockSummary.subItemCode').add('stockFinished.subItemName').add('productBrand.name');
+    const { find, root } = await mount('summary');
+    await click(root, '更多筛选');
+    for (const key of ['brandName', 'subItemCode', 'subItemName']) {
+      expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+    }
+    expect(all(root).filter((n) => n.type === 'input').map((n) => n.props['aria-label']).join()).not.toMatch(/品牌|子款/);
+  });
+  it.each(['product:barcode:query', 'productItem.skus', 'productItem.sizes', 'productBarcode.itemColorId'])(
+    '缺少 %s 时仍可查历史批次，但所有货品规格维度不可见',
+    async (permission) => {
+      mocks.denied.add(permission);
+      const { find } = await mount('finished');
+      expect(find('table')['data-source'][0].id).toBe(lotId);
+      expect(find('input')['aria-label']).not.toMatch(/品牌|子款/);
+      for (const key of ['brandName', 'subItemCode', 'subItemName']) {
+        expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+      }
+    }
+  );
+  it('具有子款名称权限时不可推断子款号，受限 SKU 列不会由货号回填', async () => {
+    mocks.denied.add('productBarcode.subItemCode');
+    const { find } = await mount('summary');
+    expect(find('input')['aria-label']).toContain('子款名');
+    expect(find('input')['aria-label']).not.toContain('子款号');
+    expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: 'subItemName' }));
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'subItemCode' }));
+    const filter = { brandName: '松野', subItemCode: '003', subItemName: '印花' };
+    expect(filterConditions('summary', filter, (key) => key === 'subItemName')).toEqual({ subItemName: '印花' });
   });
   it('收发存按过账时间，预警不按颜色过滤商品，可见范围外的条件不发往后端', () => {
     const input: ReportFilters = {

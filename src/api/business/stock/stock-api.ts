@@ -12,7 +12,7 @@ const definitions = {
     '库存调拨单',
     'date warehouseId targetWarehouseId reason remark',
     'lotId targetBinId batch quantity lineRemark',
-    'materialId styleId binId po color size spec unit balance available',
+    'materialId styleId skuId binId po color size spec unit balance available',
     'date warehouseId targetWarehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_TRANSFER,
   ],
@@ -20,7 +20,7 @@ const definitions = {
     '库存盘点单',
     'date warehouseId reason remark',
     'lotId quantity lineRemark',
-    'materialId styleId binId po color size spec unit balance available bookQuantity difference',
+    'materialId styleId skuId binId po color size spec unit balance available bookQuantity difference',
     'date warehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_COUNT,
   ],
@@ -28,14 +28,14 @@ const definitions = {
     '库存调整单',
     'date warehouseId reason remark',
     'lotId quantity lineRemark',
-    'materialId styleId binId po color size spec unit balance available',
+    'materialId styleId skuId binId po color size spec unit balance available',
     'date warehouseId reason lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_ADJUST,
   ],
   otherin: [
     '其他入库单',
     'date warehouseId reason remark',
-    'materialId styleId binId po color size spec batch quantity price lineRemark',
+    'materialId styleId skuId binId po color size spec batch quantity price lineRemark',
     'unit amount',
     'date warehouseId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_OTHERIN,
@@ -44,15 +44,15 @@ const definitions = {
     '其他出库单',
     'date warehouseId reason remark',
     'lotId quantity price lineRemark',
-    'materialId styleId binId po color size spec unit balance available amount',
+    'materialId styleId skuId binId po color size spec unit balance available amount',
     'date warehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_OTHEROUT,
   ],
   sale: [
     '成品销售出库单',
     'date warehouseId customerId reason remark',
-    'sourceLineId lotId quantity price lineRemark',
-    'styleId binId po color size unit balance available amount',
+    'sourceLineId lotId salesLineId quantity price lineRemark',
+    'styleId skuId binId po color size unit balance available amount',
     'date warehouseId customerId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SALE,
   ],
@@ -75,7 +75,7 @@ const definitions = {
   selfin: [
     '自制成品入库单',
     'date warehouseId remark',
-    'progressId binId batch quantity lineRemark',
+    'progressId skuId binId batch quantity lineRemark',
     'styleId po color size unit available',
     'date warehouseId progressId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SELFIN,
@@ -84,15 +84,15 @@ const definitions = {
     '成品次品退厂单',
     'date warehouseId factoryId reason remark',
     'lotId quantity lineRemark',
-    'styleId binId po color size unit balance available',
+    'styleId skuId binId po color size unit balance available',
     'date warehouseId factoryId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_FACTORYREJECT,
   ],
   allocate: [
     '配货单',
     'date warehouseId customerId reason remark',
-    'lotId quantity lineRemark',
-    'styleId binId po color size unit balance available',
+    'lotId salesLineId quantity lineRemark',
+    'styleId skuId binId po color size unit balance available',
     'date warehouseId customerId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_ALLOCATE,
   ],
@@ -100,7 +100,7 @@ const definitions = {
     '客户退货单',
     'date warehouseId customerId reason remark',
     'sourceLineId quantity lineRemark',
-    'lotId styleId binId po color size unit balance available price amount',
+    'lotId styleId skuId binId po color size unit balance available price amount',
     'date warehouseId customerId sourceLineId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SALERETURN,
   ],
@@ -160,6 +160,8 @@ export const captions: Record<string, string> = {
   binId: '货位',
   targetBinId: '调入货位',
   styleId: '款号',
+  skuId: '品牌与子款规格',
+  salesLineId: '销售订单行',
   materialId: '面辅料',
   batch: '新批号',
   barcode: '卷号',
@@ -281,7 +283,7 @@ function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
 }
 
 const dimensions = new Set(['po', 'size', 'color', 'spec', 'unit', 'binId', 'balance', 'available', 'bookQuantity', 'difference']);
-const sourceDimensions = new Set(['po', 'size', 'color', 'unit', 'binId']);
+const sourceDimensions = new Set(['skuId', 'po', 'size', 'color', 'unit', 'binId']);
 export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?.sourceLineId): boolean {
   const user = useUserStore();
   const meta = configs[kind];
@@ -328,6 +330,13 @@ export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?
       return reference('cooperation:process', 'cooperationProcess', 'factoryId') && reference('partner:factory', 'partnerFactory', 'code', 'name');
     case 'sourceLineId':
       return (kind === 'salereturn' || kind === 'sale') && canReadSourceLine(kind);
+    case 'salesLineId':
+      return (kind === 'allocate' || kind === 'sale') && !sourceLine && canView(kind, 'customerId') && canView(kind, 'skuId', row) &&
+        reference('sales:order', 'salesOrder', 'status', 'number', 'customerId', 'lines', 'skuId', 'quantity', 'used', 'available');
+    case 'skuId':
+      return hasSource(kind, true, row, key) && ['styleId', 'color', 'size'].every((field) => canView(kind, field, row, sourceLine)) &&
+        reference('product:item', 'productItem', 'colors', 'sizes', 'skus') &&
+        reference('product:barcode', 'productBarcode', 'itemId', 'itemColorId', 'itemSizeId');
     case 'styleId':
       return hasSource(kind, true);
     case 'materialId':
@@ -348,12 +357,15 @@ export function canUseSource(kind: Kind, document?: DocumentRow) {
   if (kind === 'selfin') return can(kind, 'transfer') && canView(kind, 'progressId');
   if (kind === 'factoryreject') return can(kind, 'transfer') && canView(kind, 'lotId');
   if (kind === 'salereturn') return can(kind, 'transfer') && canView(kind, 'sourceLineId');
+  if (document?.lines?.some((line) => line.salesLineId) &&
+    (!can(kind, 'transfer') || !canView(kind, 'salesLineId') || !useUserStore().hasPermission('sales:order:transfer'))) return false;
   if (kind === 'sale' && document?.lines?.some((line) => line.sourceLineId)) return can(kind, 'transfer') && canView(kind, 'sourceLineId');
   return true;
 }
 export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line) {
   const meta = configs[kind];
   if (!canUseSource(kind)) return false;
+  if (key === 'salesLineId' && (!can(kind, 'transfer') || !useUserStore().hasPermission('sales:order:transfer'))) return false;
   if (kind === 'sale' && key === 'sourceLineId' && !can(kind, 'transfer')) return false;
   if (!(key === 'lines' || meta.headers.includes(key) || meta.columns.includes(key))) return false;
   if (!can(kind, creating ? 'add' : 'update') || !canView(kind, key, row)) return false;
@@ -392,7 +404,7 @@ export function stockApi(kind: Kind) {
     detail: (id: Id, print = false) =>
       response<DocumentRow>(print ? getRequest(`/admin/stock/${kind}/${id}`, { print: true }) : getRequest(`/admin/stock/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/stock/${kind}/${id}/history`)),
-    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id, filter?: { barcode: string } | { sourceDocumentIds: string }) =>
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id, filter?: { barcode: string } | { sourceDocumentIds: string } | { skuId: string }) =>
       response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId, documentId, ...filter })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/stock/${kind}`, body, config) : postRequest(`/admin/stock/${kind}`, body, config)),

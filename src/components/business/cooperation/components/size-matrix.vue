@@ -28,6 +28,7 @@
               @update:value="change(record.bySize.get(column.dimension), $event)"
             />
             <span v-else>{{ displayDecimal(record.bySize.get(column.dimension).quantity) }}</span>
+            <div v-if="showSku" class="sku-note">{{ record.bySize.get(column.dimension).skuName || '未分规格' }}</div>
           </template>
         </template>
         <strong v-else-if="column.dataIndex === 'subtotal'">{{ total(record.lines, 'quantity') }}</strong>
@@ -55,7 +56,7 @@
   import type { Line } from '/@/api/business/cooperation/cooperation-api';
   import { sizeMatrix, total, validQuantity } from '/@/components/business/cooperation/components/detail-lines';
 
-  const props = defineProps<{ rows: Line[]; rowKey: (row: Line) => string; editable: boolean; collapsed: boolean; byBin?: boolean }>();
+  const props = defineProps<{ showSku?: boolean;  rows: Line[]; rowKey: (row: Line) => string; editable: boolean; collapsed: boolean; byBin?: boolean }>();
   const emit = defineEmits<{ change: [row: Line, value: string | undefined] }>();
   const matrix = computed(() => sizeMatrix(props.rows, props.rowKey, props.byBin));
   const omitted = computed(() => props.rows.length - matrix.value.included.length);
@@ -105,5 +106,11 @@
   }
   .summary > strong {
     color: var(--di-link);
+  }
+  .sku-note {
+    margin-top: 4px;
+    color: var(--di-secondary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
   }
 </style>

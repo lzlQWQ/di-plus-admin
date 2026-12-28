@@ -33,19 +33,20 @@
         />
         <strong>{{ warehouseName }}</strong>
         <strong v-if="partyName">{{ partyName }}</strong>
-        <a-button v-if="count && view('bookQuantity') && view('balance')" :disabled="!rows.some((r) => r.balance != null)" @click="fill"
+        <a-button v-if="count && view('bookQuantity') && view('balance')" :disabled="!rows.some((r: LotChoice) => r.balance != null)" @click="fill"
           >按账面带入实盘数</a-button
         >
-        <a-button v-else-if="!count && !signed && view('available')" :disabled="!rows.some((r) => r.available != null)" @click="fill">{{
-          '按' + availableTitle + '带入'
+        <a-button v-else-if="!count && !signed && view('available')" :disabled="!rows.some((r: LotChoice) => r.available != null)" @click="fill">{{
+          quota ? '按剩余可配量带入' : '按' + availableTitle + '带入'
         }}</a-button>
       </a-space>
+      <span v-if="quota" class="hint">当前销售行可配 {{ displayDecimal(quota) }}，仅显示匹配规格{{ salesPo ? '且 PO 为 ' + salesPo : '' }}的批次。</span>
       <span v-if="selfin" class="hint">可跨次查询勾选多张报工单。按合格余量分批入库，保存时会再次核对生产订单余量。</span>
       <span v-else-if="sourceLine" class="hint">
         仅列出同仓、同客户的已过账{{ sourceName }}明细。可按“单号#行号”精确查找，支持跨单勾选。
         {{ kind === 'sale' ? '沿用配货预占，过账时扣减实存。' : '按原批次退回，保存时复核可退量。' }}
       </span>
-      <span v-else-if="byBarcode" class="hint">按已审核条码对应的款色码查找。唯一批次自动勾选，同款多批请核对货位后勾选。连续扫码保留已选。</span>
+      <span v-else-if="byBarcode" class="hint">按已审核条码精确查找规格。历史未分规格且款色码有歧义时请改用批号。唯一批次自动勾选，同款多批请核对货位后勾选。连续扫码保留已选。</span>
       <span v-else-if="kind === 'factoryreject'" class="hint">仅列出所选加工厂的原批次及可追溯至该厂的调拨批次，请核对批号和规格后填写退厂数量。</span>
       <span v-else class="hint"
         >批号唯一匹配时自动勾选，连续扫码保留已选。可先选批次，带入后再填{{ caption }}。{{ count ? '相同批次只能盘点一次。' : '' }}</span
@@ -106,13 +107,16 @@
   import { stockApi, captions, can, canView, canViewRemainder, configs, type Kind, type Line } from '/@/api/business/stock/stock-api';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { choices, quantityTitle, exceeds, numberIssue, type LotChoice } from '/@/components/business/stock/components/detail-lines';
+  import { quotaTakes, choices, quantityTitle, exceeds, numberIssue, type LotChoice } from '/@/components/business/stock/components/detail-lines';
   const props = defineProps<{
     kind: Kind;
     warehouse: string;
     warehouseName?: string;
     documentId?: string;
     sourceLine?: boolean;
+    skuId?: string;
+    quota?: string;
+    salesPo?: string;
     partyId?: string;
     partyName?: string;
     lines: Line[];
@@ -183,9 +187,10 @@
     return view(key, row) ? row[key.replace(/Id$/, 'Name')] || '—' : '—';
   }
   function variants(row: Line) {
-    return ['po', 'color', 'size', 'spec']
+    return ['skuId', 'po', 'color', 'size', 'spec']
       .filter((k) => view(k, row) && row[k] != null && row[k] !== '')
-      .map((k) => captions[k] + ' ' + row[k])
+      .map((k) => k === 'skuId' ? row.skuName : captions[k] + ' ' + row[k])
+      .filter(Boolean)
       .join(' · ');
   }
   let epoch = 0;
@@ -208,12 +213,13 @@
     failed.value = false;
     loading.value = true;
     try {
-      const parent = selfin ? props.documentId : props.partyId;
+      const parent = selfin ? props.documentId : props.skuId || props.partyId;
       if (barcode && !canScanSku.value) return;
-      const { data } = await stockApi(props.kind).options(
+      const { data: options } = await stockApi(props.kind).options(
         sourceKey, barcode ? undefined : keyword, parent, props.warehouse, sourceLine ? props.documentId : undefined, barcode ? { barcode: keyword } : undefined
       );
       if (token !== epoch || !isCurrentSession(session) || !canPick() || (barcode && !canScanSku.value)) return;
+      const data = props.skuId ? options.filter((item) => item.skuId === props.skuId && (!props.salesPo || props.salesPo === item.po)) : options;
       const prior = new Map(selected.value.map((r) => [r.value, r]));
       // 重查命中的行只保留手填数量。字段、余量均采用本次授权投影，旧值不得填补已撤权字段。
       result.value = choices(props.kind, data, props.lines, props.previous, view, sourceLine).map((r) => ({ ...r, take: prior.get(r.value)?.take }));
@@ -254,13 +260,17 @@
   function fill() {
     const key = count ? 'balance' : 'available';
     const lines = selected.value.length ? selected.value : result.value;
+    if (props.quota) {
+      for (const [row, value] of quotaTakes(lines, props.quota)) change(row, value);
+      return;
+    }
     for (const row of lines) if (row[key] != null && !row.take) change(row, displayDecimal(row[key]));
   }
   function confirm() {
     if (canPick() && !loading.value && !failed.value && selected.value.length && !invalid.value) emit('append', selected.value);
   }
   watch(
-    () => [props.kind, props.warehouse, props.documentId, props.partyId],
+    () => [props.kind, props.warehouse, props.documentId, props.partyId, props.skuId, props.salesPo],
     () => {
       backlog.length = 0;
       selected.value = [];

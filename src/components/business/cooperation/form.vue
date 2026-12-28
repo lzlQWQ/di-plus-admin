@@ -92,6 +92,7 @@
           :rows="outputs"
           :row-key="rowKey"
           :collapsed="collapsed"
+          :show-sku="config.columns.includes('skuId') && view('skuId')"
           :by-bin="matrixByBin"
           :editable="!busy && cellWrite('quantity')"
           @change="changeMatrix"
@@ -452,7 +453,7 @@
     if (config.outside) fields.splice(fields.indexOf('quantity'), 0, 'stockId');
     return fields;
   }
-  const sourceFields = computed(() => [...displayKeys(false), 'available'].filter((key) => (key !== 'stockId' || config.outside) && view(key)));
+  const sourceFields = computed(() => [...displayKeys(false), 'available'].filter((key) => key !== 'skuId' && (key !== 'stockId' || config.outside) && view(key)));
   function columnWidth(key: string) {
     if (key === 'stockId' || key === 'lineRemark') return 218;
     if (key === reference) return 212;
@@ -941,7 +942,7 @@
         const prior = row.id ? before.get(row.id) : undefined;
         const keys = ['lineType', ...lineKeys(row.lineType === 'BOM')];
         for (const key of keys) {
-          const mandatory = required(key) || ['styleId', 'materialId', reference].includes(key);
+          const mandatory = key === 'skuId' ? !prior || !!prior.skuId : required(key) || ['styleId', 'materialId', reference].includes(key);
           if (mandatory && !prior && !write(key)) {
             lineIssue(row, '没有' + names[key] + '填写权限');
             return;

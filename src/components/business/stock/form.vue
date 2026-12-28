@@ -103,6 +103,17 @@
         <template v-else-if="view('lines') && tab === 'lines'">
           <div class="table-btn-block">
             <div class="table-operate-block">
+              <a-select
+                v-if="salesOptions.length && write('salesLineId')"
+                v-model:value="activeSalesId"
+                class="sales-choice"
+                aria-label="本次配货的销售订单行"
+                :options="salesOptions"
+                :disabled="busy || !!picking"
+                :dropdown-match-select-width="false"
+                show-search
+                option-filter-prop="label"
+              />
               <a-button
                 v-if="mayAppend && config.sourceKey"
                 type="primary"
@@ -203,6 +214,7 @@
                   :row="record"
                   :field="column.dataIndex"
                   :label="names[column.dataIndex]"
+                  :customer="text(draft.customerId)"
                   :warehouse="column.dataIndex === 'targetBinId' ? text(draft.targetWarehouseId) : warehouse"
                   :readonly="busy || !cellWrite(record, column.dataIndex) || lockedReference(record, column.dataIndex)"
                   @rolls="pasteRolls(record, $event)"
@@ -295,6 +307,7 @@
   <SaleQuote
     v-if="quote && visible && quoteVisible(quote.row)"
     :item-id="quote.styleId"
+    :sku-id="quote.skuId"
     :customer-id="quote.customerId"
     :customer-name="text(draft.customerName)"
     :effective-date="quote.date"
@@ -311,6 +324,9 @@
     :warehouse="warehouse"
     :warehouse-name="text(draft.warehouseName)"
     :document-id="kind === 'selfin' || picking === 'sourceLineId' ? original?.id : undefined"
+    :sku-id="selectedSales?.skuId"
+    :quota="selectedSales?.remaining"
+    :sales-po="selectedSales?.po"
     :source-line="picking === 'sourceLineId'"
     :party-id="partyKey ? text(draft[partyKey]) : undefined"
     :party-name="partyKey ? text(draft[labelKey(partyKey)]) : undefined"
@@ -365,7 +381,10 @@
 
   import LotPicker from '/@/components/business/stock/components/lot-picker.vue';
   import SaleQuote from '/@/components/business/stock/components/sale-quote.vue';
-  import { canQuoteSale, transferIssue, transferTarget } from '/@/components/business/stock/document-permissions';
+  import { salesApi } from '/@/api/business/sales/order/order-api';
+  import { skuAccess } from '/@/components/business/product/sku/access';
+  import { selectedQuotas, outstanding, type Quota, type SalesTransfer } from './components/sales-quotas';
+  import { canAllocateSales, canQuoteSale, transferIssue, transferTarget } from '/@/components/business/stock/document-permissions';
   import {
     amount,
     total,
@@ -549,16 +568,28 @@
           : undefined,
     };
   });
+  const sales = ref<Quota[]>([]);
+  const activeSalesId = ref<string>();
+  const unallocated = computed(() => outstanding(sales.value, lines.value));
+  const selectedSales = computed(() => unallocated.value.find((q) => q.value === activeSalesId.value));
+  const salesOptions = computed(() => unallocated.value.map((q) => ({
+    value: q.value,
+    label: q.label + ' · 剩余可配 ' + q.remaining,
+  })));
   const mayAppend = computed(
-    () => write('lines') && config.columns.filter(required).every(write) && (!!config.sourceKey || write('styleId') || write('materialId'))
+    () => write('lines') && config.columns.filter(required).every(write) &&
+      (kind !== 'selfin' || write('skuId')) &&
+      (!!config.sourceKey || write('materialId') || (write('styleId') && (kind !== 'otherin' || write('skuId'))))
   );
   const rowWrite = (row: Line, key: string) => editable.value && canWrite(kind, key, !original.value, row);
-  const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== config.sourceKey && key !== 'sourceLineId';
-  const quote = ref<{ row: Line; customerId: string; date: string; styleId: string; color: string; size: string; price?: string }>();
+  const cellWrite = (row: Line, key: string) => rowWrite(row, key) && key !== config.sourceKey && key !== 'sourceLineId' &&
+    !(key === 'salesLineId' && sales.value.length) &&
+    !(kind === 'otherin' && key === 'styleId' && !write('skuId'));
+  const quote = ref<{ row: Line; customerId: string; date: string; styleId: string; skuId?: string; color: string; size: string; price?: string }>();
   const salePricing = computed(() => kind === 'sale' && canQuoteSale());
   function quoteVisible(row: Line) {
     return salePricing.value && cellWrite(row, 'price') &&
-      ['date', 'customerId', 'styleId', 'color', 'size', 'lotId'].every((key) => canView(kind, key, row));
+      ['date', 'customerId', 'styleId', 'skuId', 'color', 'size', 'lotId'].every((key) => canView(kind, key, row));
   }
   function quoteIssue(row: Line) {
     if (!text(draft.value.customerId) || !text(draft.value.date)) return '请先填写客户和业务日期';
@@ -568,7 +599,7 @@
     if (busy.value || !quoteVisible(row) || quoteIssue(row)) return;
     quote.value = {
       row, customerId: text(draft.value.customerId)!, date: text(draft.value.date)!,
-      styleId: text(row.styleId)!, color: text(row.color)!, size: text(row.size)!, price: text(row.price),
+      styleId: text(row.styleId)!, skuId: text(row.skuId), color: text(row.color)!, size: text(row.size)!, price: text(row.price),
     };
   }
   function applyQuote(price: string) {
@@ -577,7 +608,7 @@
     if (!snapshot || !isCurrentSession(session) || busy.value || !quoteVisible(snapshot.row)) return;
     const { row } = snapshot;
     if (!lines.value.includes(row) || snapshot.date !== draft.value.date || snapshot.customerId !== draft.value.customerId ||
-        snapshot.styleId !== row.styleId || snapshot.color !== row.color || snapshot.size !== row.size || snapshot.price !== text(row.price)) {
+        snapshot.styleId !== row.styleId || snapshot.skuId !== text(row.skuId) || snapshot.color !== row.color || snapshot.size !== row.size || snapshot.price !== text(row.price)) {
       message.warning('单据或价格已变化，请重新选用');
       return;
     }
@@ -585,10 +616,11 @@
   }
   const partyKey = computed(() => kind === 'factoryreject' ? 'factoryId' : picking.value === 'sourceLineId' ? 'customerId' : undefined);
   const canDuplicate = computed(
-    () => checkedRows.value.length > 0 && checkedRows.value.every((row) => !row.sourceLineId || rowWrite(row, 'sourceLineId'))
+    () => checkedRows.value.length > 0 && checkedRows.value.every((row) => (!row.sourceLineId || rowWrite(row, 'sourceLineId')) && (!row.salesLineId || rowWrite(row, 'salesLineId')))
   );
   function canPick(key: string) {
     if (busy.value || !mayAppend.value || !warehouse.value || !write(key)) return false;
+    if (sales.value.length && (!write('salesLineId') || !selectedSales.value || numberIssue('allocate', 'quantity', selectedSales.value.remaining))) return false;
     if (key === 'sourceLineId') return !!draft.value.customerId;
     return key === config.sourceKey && (kind !== 'factoryreject' || !!draft.value.factoryId);
   }
@@ -598,6 +630,7 @@
   const hint = computed(() => {
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
+    if (sales.value.length && warehouse.value) return '切换销售订单行后选择对应规格的批次，可分批配货。保存后预占销售余量与库存。';
     if (config.sourceKey && !warehouse.value) return '请先选择' + names.warehouseId + '，再' + pickLabel + '。';
     if (kind === 'factoryreject' && !draft.value.factoryId) return '请先选择加工厂，再选择原厂入库批次。';
     if (kind === 'salereturn' && !draft.value.customerId) return '请先选择客户，再选择已过账的销售出库单。';
@@ -607,13 +640,15 @@
       transfer: '调入与调出仓库须不同。新批号留空时自动生成，过账时同步出入库。',
       roll: '一行一卷。勾选一行可连续扫码，或在空卷号处粘贴 Excel 的卷号、数量两列。',
       safety: '每行选择面辅料或款号。下限可为零，上限可留空。同仓同商品仅允许一条生效。',
-      sale: write('sourceLineId')
+      sale: write('salesLineId') && write('sourceLineId')
+        ? '直接选批次可关联同客户、同规格的销售订单行，请核对 PO。承接配货行沿用原占用。'
+        : write('sourceLineId')
         ? '直接选批次时保存即预占。选择客户后可带入已过账配货行，沿用原预占，过账时扣减实存。'
         : '按成品批次出库，保存草稿即预占，过账后扣减实存。',
       factoryreject: '可选原厂入库批次及可追溯至该厂的调拨批次。保存草稿即预占，过账时扣减实存。',
-      allocate: '保存即预占可用库存。配货过账不扣实存，由销售出库按配货行分批承接。',
+      allocate: (write('salesLineId') ? '选择销售订单行时请核对 PO。' : '') + '保存即预占可用库存。配货过账不扣实存，由销售出库按配货行分批承接。',
       salereturn: '只可退回同客户、同仓库的已过账销售明细。草稿占用可退量，过账后原批次增加实存。',
-      otherin: '每行选择面辅料或款号。新批号留空时自动生成，物料按采购单位、成品按件入库。',
+      otherin: '选择款号后需指定品牌与子款规格，自动带入颜色、尺码。物料按采购单位、成品按件入库。新批号留空自动生成。',
       selfin: '勾选已审核报工，按合格余量入库。不同货位可拆行填写，草稿占用余量，过账增加成品库存。',
       otherout: '按批次出库，保存草稿即预占，过账后扣减实存。',
     }[kind];
@@ -622,7 +657,7 @@
     mayAppend.value ? (config.sourceKey ? '点击「' + pickLabel + '」带入明细' : '点击「添加明细」开始录入') : '暂无明细'
   );
   // 批次已确定商品。把同一行的名称、PO 和规格合在一起，让数量和差异保持在首屏。
-  const dimensions = ['materialId', 'styleId', 'po', 'color', 'size', 'spec'];
+  const dimensions = ['materialId', 'styleId', ...(config.derived.includes('skuId') ? ['skuId'] : []), 'po', 'color', 'size', 'spec'];
   function productName(row: Line) {
     const key = row.styleId ? 'styleId' : 'materialId';
     return canView(kind, key, row) ? text(row[labelKey(key)]) || '—' : '—';
@@ -631,16 +666,19 @@
     return dimensions
       .slice(2)
       .filter((k) => canView(kind, k, row) && row[k] != null && row[k] !== '')
-      .map((k) => names[k] + ' ' + row[k])
+      .map((k) => k === 'skuId' ? row.skuName : names[k] + ' ' + row[k])
+      .filter(Boolean)
       .join(' · ');
   }
   const fields = [
     'sourceLineId',
+    'salesLineId',
     'lotId',
     'progressId',
     'product',
     'materialId',
     'styleId',
+    'skuId',
     'barcode',
     'bookQuantity',
     'quantity',
@@ -678,7 +716,7 @@
       })
       .map((key) => ({
         dataIndex: key,
-        title: key === 'product' ? (config.finishedOnly ? '款号与配码' : '商品与规格') : names[key] + (editable.value && required(key) ? ' *' : ''),
+        title: key === 'product' ? (config.finishedOnly ? '款号与配码' : '商品与规格') : names[key] + (editable.value && (required(key) || key === 'skuId') ? ' *' : ''),
         headerQuery: 'resize',
         width: columnWidth(key),
       })),
@@ -779,14 +817,16 @@
   );
 
   function unused(row: Line, key: string) {
+    if (key === 'skuId' && !row.styleId) return true;
     if (!row.styleId && !row.materialId && ['po', 'size', 'color', 'spec'].includes(key)) return true;
     if (row.materialId && ['styleId', 'size', 'po'].includes(key)) return true;
     return !!row.styleId && ['materialId', 'spec'].includes(key);
   }
   function children(key: string) {
-    return key === 'styleId' ? ['color', 'size', 'po'] : key === 'materialId' ? ['color', 'spec'] : [];
+    return key === 'styleId' ? ['color', 'size', 'po', 'skuId'] : key === 'materialId' ? ['color', 'spec'] : [];
   }
   function lockedReference(row: Line, key: string) {
+    if (kind === 'otherin' && row.skuId && ['color', 'size'].includes(key)) return true;
     if (!editable.value || !row[key] || !cellWrite(row, key)) return false;
     return children(key).some((k) => config.columns.includes(k) && !cellWrite(row, k) && (!!row.id || !!row[k]));
   }
@@ -794,10 +834,17 @@
     if (busy.value || !cellWrite(row, key) || unused(row, key) || lockedReference(row, key) || row[key] === value) return;
     if (['styleId', 'materialId'].includes(key)) {
       // 更换商品时清除原维度，不能把原款的 PO、色码和规格带到新商品上。
-      for (const k of children(key)) if (cellWrite(row, k)) row[k] = undefined;
+      for (const k of children(key)) if (cellWrite(row, k)) setValue(row, k);
       row.materialType = key === 'materialId' ? option?.materialType : undefined;
     }
+    if (key === 'salesLineId' && value && (!option?.skuId || option.skuId !== row.skuId)) {
+      message.warning('销售订单行与库存批次的规格不一致，请重新选择');
+      return;
+    }
     setValue(row, key, value, option);
+    if (kind === 'otherin' && key === 'skuId') {
+      for (const field of ['color', 'size']) if (cellWrite(row, field)) setValue(row, field, text(option?.[field]));
+    }
     if (['styleId', 'materialId'].includes(key)) row.unit = canView(kind, 'unit', row) ? option?.unit : undefined;
   }
   const binFor = (key: string) =>
@@ -806,10 +853,11 @@
     if (key === 'warehouseId' && (config.pick || kind === 'salereturn')) return lines.value;
     if (key === 'factoryId' && kind === 'factoryreject') return lines.value;
     if (key === 'customerId' && kind === 'salereturn') return lines.value;
-    if (key === 'customerId' && kind === 'sale') return lines.value.filter((row) => !!row.sourceLineId);
+    if (key === 'customerId' && (kind === 'sale' || kind === 'allocate')) return lines.value.filter((row) => !!row.sourceLineId || !!row.salesLineId);
     return [];
   }
   function headerLocked(key: string) {
+    if (key === 'customerId' && sales.value.length) return true;
     if (!lines.value.length) return false;
     const linked = linkedRows(key);
     if (linked.length) return !write('lines') || !write(config.sourceKey!) || !removable(linked);
@@ -911,10 +959,20 @@
         else sourceLimits.value.delete(item.value);
       }
     }
-    insert(
-      items.map((item) => fromLot(kind, item, (key) => canView(kind, key, item, sourceLine), sourceLine)),
-      sourceLine && kind === 'sale' ? '选择配货单' : '来源带入'
-    );
+    const rows = items.map((item) => fromLot(kind, item, (key) => canView(kind, key, item, sourceLine), sourceLine));
+    const quota = selectedSales.value;
+    if (quota) {
+      if (rows.some((row) => row.skuId !== quota.skuId || (quota.po && row.po !== quota.po))) {
+        message.warning('批次与销售订单行的规格或 PO 不匹配');
+        return;
+      }
+      for (const row of rows) setValue(row, 'salesLineId', quota.value, quota);
+      if (outstanding([quota], [...lines.value, ...rows])[0].remaining.startsWith('-')) {
+        message.warning('本订单行剩余可配 ' + quota.remaining + '，请调整本次配货量');
+        return;
+      }
+    }
+    insert(rows, sourceLine && kind === 'sale' ? '选择配货单' : '来源带入');
   }
   function add() {
     if (mayAppend.value && !config.sourceKey && !busy.value) insert([{}], '添加明细');
@@ -1013,6 +1071,8 @@
     picking.value = '';
     original.value = undefined;
     sourceLimits.value.clear();
+    sales.value = [];
+    activeSalesId.value = undefined;
     draft.value = {};
     checked.value = [];
     recordIds.value = [];
@@ -1052,15 +1112,41 @@
     message.info(`已带入 ${rows.length} 张单据的 ${copied.length} 行余量，请核对数量后保存草稿`);
     return true;
   }
-  type Opening = { id?: string; copy?: boolean; ids?: string[]; sources?: DocumentRow[] };
+  async function fromSales(input: SalesTransfer, token: number) {
+    if (kind !== 'allocate' || !canAllocateSales()) return false;
+    const [{ data: order }, { data: quota }] = await Promise.all([salesApi.detail(input.salesOrderId), salesApi.quotas(input.salesOrderId)]);
+    if (token !== epoch || !isCurrentSession(session) || !canAllocateSales()) return false;
+    const rights = skuAccess('productBarcode', user);
+    const rows = selectedQuotas(input, order, quota, (line) => [
+      line.styleCode, rights.view('brandName') && line.brandName, rights.view('subItemCode') && line.subItemCode,
+      view('color') && line.color, view('size') && line.size, user.canViewField('salesOrder', 'po') && line.po,
+    ].filter(Boolean).join(' / '));
+    if (!rows) {
+      message.warning('销售订单状态、版本或可配余量已变化，请刷新后重新选择');
+      return false;
+    }
+    if (rows.some((q) => q.po) && (!user.canViewField('salesOrder', 'po') || !view('po'))) {
+      message.warning('当前订单需按 PO 配货，请核对订单、配货单和成品台账的 PO 查看权限');
+      return false;
+    }
+    sales.value = rows;
+    activeSalesId.value = rows[0].value;
+    Object.assign(draft.value, { customerId: order.customerId, customerName: order.customerName });
+    return true;
+  }
+  type Opening = { sales?: SalesTransfer; id?: string; copy?: boolean; ids?: string[]; sources?: DocumentRow[] };
   async function open(input: Opening = {}) {
     if (busy.value || !can('query')) return;
     if (visible.value && !(await requestClose())) return;
     if (busy.value || visible.value || !can('query')) return;
+    if (input.sales && (input.sources || input.id || input.copy || kind !== 'allocate' || !canAllocateSales())) return;
+    sales.value = [];
+    activeSalesId.value = undefined;
     const creating = !input.id || input.copy;
     if (creating) {
       if (!can('add') || !canTransfer()) return;
       const denied = ['lines', ...config.required].filter((key) => !canWrite(kind, key, true));
+      if (kind === 'selfin' && !canWrite(kind, 'skuId', true)) denied.push('skuId');
       if (!config.sourceKey && !canWrite(kind, 'materialId', true) && !canWrite(kind, 'styleId', true)) denied.push('materialId', 'styleId');
       if (!view('status')) denied.push('status');
       if (denied.length) {
@@ -1093,7 +1179,7 @@
           if (write('lines')) {
             if (kind === 'count') message.info('复制盘点只带入单头，请重新选批以获取最新账面数');
             else if (kind === 'selfin') message.info('已复制单头，请重新选择报工以核对可入库量');
-            else if (kind === 'salereturn' || kind === 'factoryreject' || (kind === 'sale' && record.lines?.some((row) => row.sourceLineId)))
+            else if (kind === 'salereturn' || kind === 'factoryreject' || ((kind === 'sale' || kind === 'allocate') && record.lines?.some((row) => row.sourceLineId || row.salesLineId)))
               message.info('已复制单头，请重新选择来源并核对余量');
             else
               draft.value.lines = (record.lines ?? [])
@@ -1106,6 +1192,7 @@
         if (input.sources) {
           if (!(await fromSources(input.sources, token)) || token !== epoch || !isCurrentSession(session)) return;
         } else if (!record) {
+          if (input.sales && !(await fromSales(input.sales, token))) return;
           await Promise.all([
             suggestWarehouse('warehouseId', undefined, config.finishedOnly),
             kind === 'transfer' ? suggestWarehouse('targetWarehouseId') : undefined,
@@ -1115,7 +1202,7 @@
       }
       tab.value = tabs.value[0]?.key ?? '';
       page.value = 1;
-      initial.value = input.sources ? draftValue({}) : draftValue(draft.value);
+      initial.value = input.sources || input.sales ? draftValue({}) : draftValue(draft.value);
       visible.value = true;
     } catch {
       if (token === epoch) reset();
@@ -1176,6 +1263,14 @@
       const seen = new Set<string>();
       for (const row of lines.value) {
         const prior = row.id ? before.get(row.id) : undefined;
+        if (row.salesLineId && (row.sourceLineId || !row.skuId || (!prior && !rowWrite(row, 'salesLineId')))) {
+          lineIssue(row, '请复核销售订单行及商品规格，配货来源不能重复关联订单');
+          return;
+        }
+        if (sales.value.length && !sales.value.some((q) => q.value === row.salesLineId && q.skuId === row.skuId && (!q.po || q.po === row.po))) {
+          lineIssue(row, '批次规格与所选销售订单行不符');
+          return;
+        }
         if (!prior && row.sourceLineId && !rowWrite(row, 'sourceLineId')) {
           lineIssue(row, '来源单行授权已变化，请重新选择来源');
           return;
@@ -1183,7 +1278,9 @@
 
         const keys = config.columns;
         for (const key of keys) {
-          const mandatory = required(key);
+          const mandatory = key === 'skuId'
+            ? !!row.styleId && (!prior || !!prior.skuId || ['styleId', 'color', 'size'].some((field) => prior[field] !== row[field]))
+            : required(key);
           if (mandatory && !prior && !rowWrite(row, key)) {
             lineIssue(row, '没有' + names[key] + '填写权限');
             return;
@@ -1242,7 +1339,7 @@
         );
         // 即便新商品恰好用了同名颜色，换商品也必须由用户明确重新填写每一项原维度。
         if (prior && ('styleId' in patch || 'materialId' in patch)) {
-          for (const k of ['po', 'color', 'size', 'spec']) {
+          for (const k of ['po', 'color', 'size', 'spec', 'skuId']) {
             if (prior[k] == null) continue;
             if (!rowWrite(prior, k)) {
               lineIssue(row, '更换商品需要' + names[k] + '修改权限');
@@ -1259,6 +1356,12 @@
           patch.eventMark = row.eventMark;
         }
         result.push(patch);
+      }
+      const overQuota = unallocated.value.find((q) => q.remaining.startsWith('-'));
+      if (overQuota) {
+        activeSalesId.value = overQuota.value;
+        lineIssue(lines.value.find((line) => line.salesLineId === overQuota.value)!, '同一销售订单行的配货合计不能超过 ' + overQuota.available);
+        return;
       }
       const overflow = canShowLimit.value && write('quantity') && overSourceLimit(lines.value, sourceLimits.value);
       if (overflow) {
@@ -1482,5 +1585,9 @@
   }
   .gain {
     color: var(--ant-color-success);
+  }
+  .sales-choice {
+    width: min(400px, 100%);
+    max-width: 100%;
   }
 </style>

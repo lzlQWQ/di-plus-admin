@@ -1,7 +1,8 @@
 import { computed } from 'vue';
 import { useUserStore } from '/@/store/modules/system/user';
-import type { Category, ReportKind } from '/@/api/business/stock/stock-report-api';
-import { reportConfig, reportFields, type ReportField } from './report-fields';
+import type { Category, ReportKind, StockVariant } from '/@/api/business/stock/stock-report-api';
+import { skuAccess } from '/@/components/business/product/sku/access';
+import { isSkuField, reportConfig, reportFields, type ReportField } from './report-fields';
 
 const finishedFields = new Set([...reportFields('finished', 'main'), ...reportFields('finished', 'events'), 'category']);
 const balanceDerived = new Set([
@@ -20,9 +21,18 @@ const balanceDerived = new Set([
   'eventTime',
 ]);
 
+/** 台账、汇总和月报共享货品规格来源校验，不能从面辅料的权限反推成品子款。 */
+export function useStockVariantAccess() {
+  const user = useUserStore();
+  const sku = skuAccess('productBarcode', user);
+  const readable = computed(() => user.canViewField('productItem', 'name') && sku.view('itemId') && sku.view('itemColorId') && sku.view('itemSizeId'));
+  return (key: keyof StockVariant) => readable.value && user.canViewField('stockFinished', key) && sku.view(key);
+}
+
 /** 与 StockReportSources 一致，跨商品类别的列只显示有授权来源的维度。具体记录和单元格由服务端再次裁剪。 */
 export function useReportAccess(kind: ReportKind) {
   const user = useUserStore();
+  const seeVariant = useStockVariantAccess();
   const see = (resource: string, ...keys: string[]) => keys.every((key) => user.canViewField(resource, key));
   const reference = (permission: string, resource: string, ...keys: string[]) => user.hasPermission(permission + ':query') && see(resource, ...keys);
   const permitted = computed(() => user.permissionsReady && user.hasPermission('stock:' + kind + ':query'));
@@ -57,6 +67,7 @@ export function useReportAccess(kind: ReportKind) {
   function sourceVisible(category: Category, key: ReportField) {
     const style = category === '成品';
     const source = style ? 'stockFinished' : 'supplyInbound';
+    if (isSkuField(key)) return style && seeVariant(key);
     if (!style || kind !== 'finished') {
       if (balanceDerived.has(key) && !see(source, 'balance')) return false;
       if (['available', 'reserved', 'warningStatus'].includes(key) && !see(source, 'available')) return false;

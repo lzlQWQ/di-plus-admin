@@ -76,6 +76,39 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('成品月结报表', () => {
+  it('品牌和子款支持独立筛选、预览和导出，规格主键不展示', async () => {
+    const fields = { brandName: '松野', subItemCode: '0003', subItemName: '印花' };
+    const skuId = '9007199254740994123';
+    mocks.get.mockResolvedValueOnce(response({ list: [{ ...lot, ...fields, skuId }] }));
+    const { root, find, query } = await mount();
+    await click(root, '更多筛选');
+    const fill = (label: string, value: string) =>
+      all(root).find((n) => n.type === 'input' && n.props['aria-label'] === label)!.props['onUpdate:value'](value);
+    fill('品牌', '松野');
+    fill('子款号', ' 0003 ');
+    fill('子款名', '印花');
+    await query();
+    expect(mocks.get).toHaveBeenCalledWith(api + '/page', expect.objectContaining(fields));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(api + '/exports', expect.objectContaining(fields));
+    find('table').customRow(find('table')['data-source'][0]).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await settle();
+    for (const value of Object.values(fields)) expect(content(root)).toContain(value);
+    expect(content(root)).not.toContain(skuId);
+  });
+  it('月结字段、成品台账和商品来源三重授权，列设置不能恢复无权列', async () => {
+    mocks.denied.add('stockMonth.subItemCode').add('stockFinished.subItemName').add('productBrand.name');
+    const { root, find, query } = await mount();
+    await click(root, '更多筛选');
+    await query();
+    expect(all(root).filter((n) => n.type === 'input').map((n) => n.props['aria-label']).join()).not.toMatch(/品牌|子款/);
+    const denied = ['brandName', 'subItemCode', 'subItemName', 'skuId'];
+    const columns = find('table').columns;
+    for (const key of denied) expect(columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+    find('operator')['onUpdate:modelValue']([...columns, ...denied.map((dataIndex) => ({ dataIndex }))]);
+    await settle();
+    expect(find('table').columns).toEqual(columns);
+  });
   it('仅查选中仓库，翻页、导出沿用已查询条件，重置保留分页条数', async () => {
     const { root, find, query } = await mount();
     expect(mocks.get).not.toHaveBeenCalled();

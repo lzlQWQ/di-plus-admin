@@ -7,7 +7,12 @@ import { customerPriceAccess } from '/@/components/business/product/sku/customer
 export function canCreateStock(kind: Kind) {
   const writable = (field: string) => canWrite(kind, field, true);
   if (!can(kind, 'add') || !canView(kind, 'status') || !['lines', ...configs[kind].required].every(writable)) return false;
-  return !!configs[kind].sourceKey || writable('materialId') || writable('styleId');
+  if (kind === 'selfin') return writable('skuId');
+  return !!configs[kind].sourceKey || writable('materialId') || (writable('styleId') && (kind !== 'otherin' || writable('skuId')));
+}
+
+export function canAllocateSales() {
+  return canCreateStock('allocate') && canWrite('allocate', 'salesLineId', true);
 }
 
 export function canPrintRoll() {
@@ -29,7 +34,7 @@ export function transferIssue(rows: DocumentRow[]) {
 }
 
 export function canScanStock(kind: Kind) {
-  if (!configs[kind].pick || !['lotId', 'styleId', 'color', 'size'].every((key) => canView(kind, key))) return false;
+  if (!configs[kind].pick || !['lotId', 'styleId', 'skuId', 'color', 'size'].every((key) => canView(kind, key))) return false;
   const user = useUserStore();
   if (!['color', 'size'].every((key) => user.canViewField('stockFinished', key))) return false;
   const rights = skuAccess('productBarcode', user);

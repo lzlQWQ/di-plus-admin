@@ -67,6 +67,7 @@
 
   const props = defineProps<{
     itemId: string;
+    skuId?: string;
     colorName: string;
     sizeName: string;
     customerId: string;
@@ -112,11 +113,19 @@
     selected.value = undefined;
     rows.value = [];
     try {
-      const { data } = await customerPriceApi.candidates({ pageNum: next, pageSize: PAGE_SIZE, itemId, colorName, sizeName });
-      if (!active()) return;
-      // 库存目前按款色码存储，同组合可能有多个品牌，只能由用户核对后选择。
-      rows.value = data.list.filter((sku) => sku.skuId && sku.itemId === itemId && sku.colorName === colorName && sku.sizeName === sizeName);
-      total.value = data.total;
+      // 已分规格只展示准确匹配项。旧批次仍按款色码分页，由操作人确认品牌及子款。
+      const size = props.skuId ? 100 : PAGE_SIZE;
+      for (let index = next; ; index++) {
+        const { data } = await customerPriceApi.candidates({ pageNum: index, pageSize: size, itemId, colorName, sizeName });
+        if (!active()) return;
+        const matches = data.list.filter((sku) => sku.skuId && (!props.skuId || sku.skuId === props.skuId) &&
+          sku.itemId === itemId && sku.colorName === colorName && sku.sizeName === sizeName);
+        if (!props.skuId || matches.length || !data.list.length || index * size >= data.total) {
+          rows.value = matches;
+          total.value = props.skuId ? matches.length : data.total;
+          break;
+        }
+      }
     } catch {
       failed.value = true;
     } finally {
@@ -125,7 +134,7 @@
   }
   async function loadQuote(row: PriceSku) {
     const { skuId, skuVersion } = row;
-    if (!skuId || loading.value || fetching.value || !active() || !rows.value.some((item) => item.skuId === skuId && item.skuVersion === skuVersion)) return;
+    if (!skuId || (props.skuId && props.skuId !== skuId) || loading.value || fetching.value || !active() || !rows.value.some((item) => item.skuId === skuId && item.skuVersion === skuVersion)) return;
     selected.value = undefined;
     if (skuVersion == null || !Number.isInteger(skuVersion) || skuVersion < 0) {
       unavailable.value = true;

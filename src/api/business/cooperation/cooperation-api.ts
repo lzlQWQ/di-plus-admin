@@ -21,8 +21,8 @@ const definitions = {
     '外购入库单',
     'buy',
     'date sourceId warehouseId remark',
-    'lineType sourceLineId styleId po color size binId quantity price lineRemark',
-    'date sourceId warehouseId lineType sourceLineId quantity styleId',
+    'lineType sourceLineId styleId skuId po color size binId quantity price lineRemark',
+    'date sourceId warehouseId lineType sourceLineId quantity styleId skuId',
     TABLE_ID_CONST.BUSINESS.COOP_BUYIN,
   ],
   buyreturn: [
@@ -61,8 +61,8 @@ const definitions = {
     '外协入库单',
     'process',
     'date sourceId warehouseId remark',
-    'lineType sourceLineId styleId po color size binId quantity price lineRemark',
-    'date sourceId warehouseId lineType sourceLineId quantity styleId',
+    'lineType sourceLineId styleId skuId po color size binId quantity price lineRemark',
+    'date sourceId warehouseId lineType sourceLineId quantity styleId skuId',
     TABLE_ID_CONST.BUSINESS.COOP_PROCESSIN,
   ],
   processreturn: [
@@ -193,6 +193,7 @@ export const captions: Record<string, string> = {
   sourceLineId: '来源明细',
   productionLineId: '生产明细',
   styleId: '款号',
+  skuId: '品牌与子款规格',
   materialId: '面辅料',
   stockId: '库存批次',
   binId: '入库库位',
@@ -272,6 +273,10 @@ export function canView(kind: Kind, key: string): boolean {
       return reference('system:user', 'systemUser', 'realName');
     case 'contractId':
       return reference('basic:covenant', 'basicCovenant', 'name', 'covenantType');
+    case 'skuId':
+      return (kind === 'processin' || kind === 'buyin') && ['styleId', 'color', 'size'].every((field) => canView(kind, field)) &&
+        reference('product:item', 'productItem', 'colors', 'sizes', 'skus') &&
+        reference('product:barcode', 'productBarcode', 'itemId', 'itemColorId', 'itemSizeId');
     case 'styleId':
       return reference('product:item', 'productItem', 'code', 'name');
     case 'color':

@@ -44,6 +44,7 @@ export const labels = {
 export type SkuField = keyof typeof labels;
 
 export interface SkuQuery extends PageParamModel, Partial<Record<typeof filters[number] | typeof barcodeDetails[number], string>> {
+  itemId?: Id;
   barcodeApprovedFlag?: boolean;
   disabledFlag?: boolean;
   priceApprovedFlag?: boolean;

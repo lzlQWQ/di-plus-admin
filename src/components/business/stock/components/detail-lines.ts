@@ -100,6 +100,25 @@ export function choices(
     ];
   });
 }
+// 不覆盖手填量。依次填满选中批次，最后一批按订单余量截取。
+export function quotaTakes(rows: LotChoice[], quota: string) {
+  let remaining = new Exact(quota);
+  const result = new Map<LotChoice, string>();
+  for (const row of rows) {
+    if (!row.take) continue;
+    if (numberIssue('allocate', 'quantity', row.take)) return result;
+    remaining = remaining.minus(row.take);
+  }
+  for (const row of rows) {
+    const available = number(row.available);
+    if (row.take || !available?.gt(0) || !remaining.gt(0)) continue;
+    const take = Exact.min(available, remaining);
+    result.set(row, take.toFixed());
+    remaining = remaining.minus(take);
+  }
+  return result;
+}
+
 export function exceeds(row: LotChoice) {
   const q = number(row.take),
     limit = number(row.available);
@@ -140,8 +159,8 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
     row.eventMark = source.eventMark;
     if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;
   }
-  for (const key of ['styleId', 'materialId', 'binId', 'po', 'color', 'size', 'spec', 'unit']) {
-    if (kind === 'selfin' && ['materialId', 'binId', 'spec'].includes(key)) continue;
+  for (const key of ['styleId', 'skuId', 'materialId', 'binId', 'po', 'color', 'size', 'spec', 'unit']) {
+    if (kind === 'selfin' && ['skuId', 'materialId', 'binId', 'spec'].includes(key)) continue;
     if (!visible(key) || source[key] == null) continue;
     row[key] = source[key];
     if (key.endsWith('Id')) {

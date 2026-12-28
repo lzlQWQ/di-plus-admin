@@ -5,8 +5,8 @@
     :value="value"
     :options="choices"
     :aria-label="label"
-    :placeholder="missingBatchContext ? '请先选择仓库' : '请选择' + label"
-    :disabled="missingBatchContext"
+    :placeholder="missingContext || (field === 'skuId' && row.id && !row.skuId ? '历史未分规格' : '请选择' + label)"
+    :disabled="!!missingContext"
     :loading="loading"
     :filter-option="false"
     :dropdown-match-select-width="false"
@@ -65,13 +65,22 @@
     label: string;
     warehouse?: string;
     warehouseFilter?: boolean;
+    customer?: string;
     readonly?: boolean;
   }>();
   const emit = defineEmits<{ change: [value?: string, option?: Option]; rolls: [content: string] }>();
   const value = computed(() => text(props.row[props.field]));
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
   const isBin = computed(() => ['binId', 'targetBinId'].includes(props.field));
-  const missingBatchContext = computed(() => isBin.value && !props.warehouse);
+  const missingContext = computed(() => {
+    if (isBin.value && !props.warehouse) return '请先选择仓库';
+    if (props.field === 'skuId' && !props.row.styleId) return '请先选择款号';
+    if (props.field === 'salesLineId') {
+      if (!props.customer) return '请先选择客户';
+      if (!props.row.skuId) return '未分规格，无法关联订单';
+    }
+    return '';
+  });
   const items = ref<Option[]>([]);
   const choices = computed(() =>
     value.value && props.field.endsWith('Id') && !items.value.some((o) => o.value === value.value)
@@ -119,9 +128,9 @@
     timer = setTimeout(() => load(keyword), 240);
   }
   async function load(keyword = '') {
-    if (props.readonly || missingBatchContext.value) return;
-    const variant = ['color', 'size'].includes(props.field);
-    const parent = variant ? text(props.row.styleId) : undefined;
+    if (props.readonly || missingContext.value) return;
+    const variant = ['color', 'size', 'skuId'].includes(props.field);
+    const parent = props.field === 'salesLineId' ? props.customer : variant ? text(props.row.styleId) : undefined;
     if (variant && !parent) return;
     const session = captureSession(),
       token = ++epoch;
@@ -130,8 +139,15 @@
     try {
       // 列表包含只读仓库，单据录入只能选择有操作授权的仓库。
       const field = props.warehouseFilter && props.field === 'warehouseId' ? 'warehouseFilter' : props.field;
-      const { data } = await stockApi(props.kind).options(field, keyword, parent, isBin.value ? props.warehouse : undefined);
-      if (token === epoch && isCurrentSession(session)) items.value = data;
+      const skuId = field === 'salesLineId' ? text(props.row.skuId) : undefined;
+      const term = keyword || (field === 'skuId' && props.kind === 'selfin' ? text(props.row.color) || text(props.row.size) || '' : '');
+      const { data } = await stockApi(props.kind).options(field, term, parent, isBin.value ? props.warehouse : undefined, undefined, skuId ? { skuId } : undefined);
+      if (token !== epoch || !isCurrentSession(session)) return;
+      items.value = data.filter((item) => {
+        if (props.field === 'salesLineId') return item.skuId === props.row.skuId;
+        if (props.field !== 'skuId' || props.kind === 'otherin') return true;
+        return (!props.row.color || item.color === props.row.color) && (!props.row.size || item.size === props.row.size);
+      });
     } catch {
       if (token === epoch) items.value = [];
     } finally {
@@ -139,7 +155,7 @@
     }
   }
   watch(
-    () => [props.row, props.kind, props.field, props.warehouse, props.warehouseFilter, props.row.materialId, props.row.styleId, props.readonly],
+    () => [props.row, props.kind, props.field, props.warehouse, props.warehouseFilter, props.customer, props.row.skuId, props.row.materialId, props.row.styleId, props.readonly],
     reset
   );
   onBeforeUnmount(reset);

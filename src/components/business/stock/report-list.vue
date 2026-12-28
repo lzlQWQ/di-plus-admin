@@ -17,11 +17,12 @@
         <a-form-item v-if="kind !== 'finished' && view('category')" class="query-form-item" label="类别">
           <a-select v-model:value="draft.category" allow-clear placeholder="全部类别" :options="categories" style="width: 120px" @change="search" />
         </a-form-item>
-        <a-form-item v-if="keywords" class="query-form-item">
+        <a-form-item v-if="keywords.label" class="query-form-item">
           <a-input
             v-model:value.trim="draft.keyword"
-            :placeholder="keywords"
-            :aria-label="keywords"
+            :placeholder="keywords.placeholder"
+            :title="keywords.label"
+            :aria-label="keywords.label"
             allow-clear
             :maxlength="255"
             style="width: 260px"
@@ -49,7 +50,17 @@
       </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
-      <ReportTable ref="master" :kind="kind" level="main" :filters="applied" :note="note" :expanded="!!current" @open="open" @clear="close">
+      <ReportTable
+        ref="master"
+        :kind="kind"
+        level="main"
+        :category="applied.category"
+        :filters="applied"
+        :note="note"
+        :expanded="!!current"
+        @open="open"
+        @clear="close"
+      >
         <template #actions>
           <a-button v-if="kind === 'warning' && user.hasPermission('stock:safety:query')" @click="safety"> <SettingOutlined />安全库存设置 </a-button>
         </template>
@@ -111,7 +122,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import ReportTable from './components/report-table.vue';
   import type { ReportFilters, ReportKind, StockRow } from '/@/api/business/stock/stock-report-api';
-  import { reportConfig, reportFields, filterConditions, keywordFields, titles, type ReportField } from './report-fields';
+  import { reportConfig, reportFields, filterConditions, keywordFields, keywordPrompt, variantFields, skuFields, titles, type ReportField } from './report-fields';
   import { useReportAccess } from './report-permissions';
   import { displayDecimal } from '/@/lib/decimal';
 
@@ -145,13 +156,10 @@
   }
   const categories = computed(() => sourceCategories.value.map((value) => ({ value, label: value })));
   const expanded = ref(false);
-  const variants = computed(() => (kind === 'warning' ? [] : (['po', 'color', 'size', 'spec'] as const).filter(view)));
+  const variants = computed(() => variantFields(kind, view, draft.value.category));
   const activeCount = computed(() => variants.value.filter((key) => draft.value[key]).length);
-  const keywords = computed(() =>
-    keywordFields(kind, view)
-      .map((key) => (({ itemCode: '编码', itemName: '名称', batch: '批号或条码', po: 'PO' }) as Record<string, string>)[key])
-      .join(' / ')
-  );
+  const labels = { ...titles, itemCode: '编码', itemName: '名称', batch: '批号或条码' };
+  const keywords = computed(() => keywordPrompt(keywordFields(kind, view, draft.value.category).map((key) => labels[key])));
   const period = computed(() =>
     kind === 'report' && view('eventTime')
       ? applied.value.dateStart
@@ -162,7 +170,7 @@
   const note = computed(() => {
     if (kind === 'report') return [period.value, '按过账时间统计，冲销按变动方向计入'].filter(Boolean).join(' · ');
     if (kind === 'warning') return '以可用量对比已审核的安全库存上下限';
-    return kind === 'finished' ? '按成品批次查看实存、占用及可用量' : '按仓库、商品、PO、颜色、尺码、规格及单位汇总';
+    return kind === 'finished' ? '按成品批次查看实存、占用及可用量' : '按仓库、商品、货品规格、PO 及单位汇总';
   });
 
   function safety() {
@@ -174,6 +182,9 @@
   }
   function search() {
     close();
+    if (draft.value.category && draft.value.category !== '成品') {
+      for (const field of skuFields) delete draft.value[field];
+    }
     applied.value = filterConditions(
       kind,
       { ...draft.value, warningStatus: status.value || undefined, dateStart: dates.value?.[0], dateEnd: dates.value?.[1] },
@@ -213,7 +224,7 @@
   const facts = computed(() => {
     const row = tab.value === 'events' ? lot.value : current.value;
     if (!row) return [];
-    const fields = (['warehouseName', 'itemName', 'po', 'color', 'size', 'spec', 'unit'] as const).filter((key) => sourceView(key, row.category));
+    const fields = (['warehouseName', 'itemName', ...skuFields, 'po', 'color', 'size', 'spec', 'unit'] as const).filter((key) => sourceView(key, row.category));
     const result: { field: ReportField; value: string }[] = [];
     for (const field of fields) if (row[field]) result.push({ field, value: row[field] });
     const quantities = kind === 'report' ? (['opening', 'inbound', 'outbound', 'closing'] as const) : (['balance', 'reserved', 'available'] as const);

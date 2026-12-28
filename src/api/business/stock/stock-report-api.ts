@@ -7,7 +7,13 @@ export type ReportKind = 'finished' | 'summary' | 'report' | 'warning';
 export type Category = '成品' | '面料' | '辅料';
 export type WarningStatus = '低于下限' | '高于上限' | '正常';
 
-export interface ReportFilters {
+export interface StockVariant {
+  brandName?: string;
+  subItemCode?: string;
+  subItemName?: string;
+}
+
+export interface ReportFilters extends StockVariant {
   keyword?: string;
   warehouseId?: Id;
   category?: Category;
@@ -35,8 +41,9 @@ export interface EventQuery extends PageParams, Pick<ReportFilters, 'dateStart' 
 }
 
 /** 汇总行的 id 是不透明分组键，只有成品台账与批次明细的 id 可以查流水。 */
-export interface StockRow {
+export interface StockRow extends StockVariant {
   id: string;
+  skuId?: Id;
   warehouseName?: string;
   category?: Category;
   itemCode?: string;
