@@ -1,0 +1,391 @@
+import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { defineComponent, h, ssrContextKey, reactive } from 'vue';
+import * as runtime from 'vue';
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import { access, canTrack, formatted, queryFor, trackPath, type TrackRow } from '/@/api/business/track/track-model';
+import List from '../list.vue';
+import Detail from '../form.vue';
+
+const api = vi.hoisted(() => ({ page: vi.fn(), detail: vi.fn(), exportExcel: vi.fn(), push: vi.fn(), replace: vi.fn() }));
+vi.mock('/@/api/business/track/track-api', () => ({ trackApi: api }));
+vi.mock('/@/api/business/order/order-api', () => ({ statusNames: { CLOSED: '已结案' } }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: { value: {} } }) } }));
+vi.mock('@ant-design/icons-vue', () => ({
+  ArrowLeftOutlined: () => null,
+  ReloadOutlined: () => null,
+  SearchOutlined: () => null,
+  DownloadOutlined: () => null,
+}));
+vi.mock('/@/components/business/design/source-filter.vue', () => ({
+  default: defineComponent({
+    setup(_, { attrs, expose }) {
+      expose({
+        columns: [{ dataIndex: 'sample', title: '来源动态列' }],
+        fields: [{ field: { code: 'sample', name: '来源动态列' } }],
+        display: (key: string, row: TrackRow) => row.extensions?.[key]?.[0],
+      });
+      return () => h('source-filter', attrs);
+    },
+  }),
+}));
+vi.mock('/@/components/framework/boolean-select/index.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('flag', attrs),
+  }),
+}));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs }) =>
+      () =>
+        h('operator', attrs),
+  }),
+}));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('vue-router', () => ({ useRouter: () => api, useRoute: () => route }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () =>
+        h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: attrs.onClose })] : []),
+  }),
+}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () => {
+        const rows = (attrs.dataSource || attrs['data-source']) as Record<string, unknown>[];
+        const columns = attrs.columns as { dataIndex: string }[];
+        return h(
+          'table',
+          attrs,
+          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column, text: record[column.dataIndex] })))
+        );
+      },
+  }),
+}));
+
+const route = reactive({ path: trackPath, query: {} as { orderId?: string } });
+const denied = reactive(new Set<string>());
+const user = reactive({
+  permissionsReady: true,
+  permissionVersion: 0,
+  hasPermission: (code: string) => !denied.has(code),
+  canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+});
+function client(component: unknown, path: string) {
+  const target = component as Record<string, unknown>;
+  if (target.render || !target.ssrRender) return;
+  const filename = fileURLToPath(new URL(path, import.meta.url));
+  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+  const { bindings } = compileScript(descriptor, { id: filename });
+  const rendered = compileTemplate({
+    source: descriptor.template!.content,
+    filename,
+    id: filename,
+    ssr: false,
+    compilerOptions: { mode: 'function', bindingMetadata: bindings },
+  });
+  target.render = new Function('Vue', rendered.code)(runtime);
+}
+client(List, '../list.vue');
+client(Detail, '../form.vue');
+const orderId = '9007199254741998';
+const order: TrackRow = {
+  id: orderId,
+  orderId,
+  orderNo: 'MO-0001',
+  status: 'APPROVED',
+  quantity: '3.00000000',
+  completionRate: '12.30000000',
+  pendingQty: '0.00000011',
+  ready: false,
+  extensions: { sample: ['IP-测试'] },
+};
+const first = { ...order, id: '9007199254741999', po: '海外', size: 'M', color: '白', completed: false };
+const second = { ...order, id: '9007199254742000', po: '淘宝', size: 'M', color: '白', completed: true };
+const cleanups: (() => void)[] = [];
+beforeEach(() => {
+  vi.resetAllMocks();
+  denied.clear();
+  route.query = {};
+  api.page.mockImplementation(({ split }) => ({ data: { total: 200, list: split ? [first, second] : [order] } }));
+  api.detail.mockResolvedValue({
+    data: {
+      ...order,
+      lines: [first, second],
+      materials: [
+        { id: '2:2', productionLineId: second.id, itemName: '辅料', ready: true, shortageQty: '0' },
+        { id: '1:1', productionLineId: first.id, itemName: '面料', ready: false, shortageQty: '0.00000001' },
+        { id: '3:1', itemName: '受限' },
+      ],
+    },
+  });
+});
+afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
+async function mount() {
+  const app = renderer.createApp(List);
+  app.directive('privilege', {});
+  app.provide(ssrContextKey, { modules: new Set() });
+  for (const name of [
+    'spin',
+    'row',
+    'form',
+    'form-item',
+    'button',
+    'space',
+    'tag',
+    'radio-group',
+    'radio-button',
+    'input',
+    'alert',
+    'empty',
+    'checkbox',
+    'range-picker',
+    'card',
+    'tabs',
+    'tab-pane',
+    'pagination',
+  ])
+    app.component('a-' + name, container('a-' + name));
+  const root = node('root');
+  app.mount(root);
+  cleanups.push(() => app.unmount());
+  await settle();
+  const find = (type: string) => all(root).find((el) => el.type === type)!;
+  const mode = async (value: boolean) => {
+    const el = find('a-radio-group').props;
+    el['onUpdate:value'](value);
+    el.onChange();
+    await settle();
+  };
+  return { find, root, mode };
+}
+
+it('生产单入口仅允许已审、已财审和结案，丢失来源授权立即失效', () => {
+  for (const status of ['APPROVED', 'FINANCED', 'CLOSED']) expect(canTrack({ id: orderId, status })).toBe(true);
+  for (const status of ['DRAFT', 'CANCELLED', '']) expect(canTrack({ id: orderId, status })).toBe(false);
+  expect(canTrack()).toBe(false);
+  const rights = access(user);
+  expect(rights.view('orderNo')).toBe(true);
+  expect(rights.canExport()).toBe(true);
+  denied.add('order:productionorder:export');
+  expect(rights.canExport()).toBe(false);
+  denied.delete('order:productionorder:export');
+  denied.add('productionOrderLine.itemId');
+  expect(rights.allowed()).toBe(false);
+  expect(rights.canExport()).toBe(false);
+});
+it('衍生字段要求来源可见，提交时去掉撤权筛选、不匹配的表头和排序', () => {
+  denied.add('productionOrder.totalQty');
+  denied.add('orderTrackMaterial.suppliedQty');
+  const rights = access(user);
+  expect(rights.view('overdue')).toBe(false);
+  expect(rights.view('pendingQty')).toBe(false);
+  expect(rights.view('completionRate')).toBe(false);
+  expect(rights.material('shortageQty')).toBe(false);
+  expect(access(user, () => true).view('quantity')).toBe(true);
+  const params = queryFor(
+    {
+      pageNum: 1,
+      pageSize: 20,
+      completed: false,
+      ready: false,
+      overdue: true,
+      headerSort: { field: 'size', asc: true },
+      headerFilters: [
+        { field: 'color', value: '蓝' },
+        { field: 'po', value: '海外' },
+      ],
+    },
+    rights.view
+  );
+  expect(params.completed).toBeUndefined();
+  expect(params.ready).toBeUndefined();
+  expect(params.overdue).toBeUndefined();
+  expect(params.headerSort).toBeUndefined();
+  expect(params.headerFilters).toEqual([{ field: 'po', value: '海外' }]);
+});
+it('缺失、零值、文本编码及高精度分别处理', () => {
+  expect(formatted('ready', undefined)).toBe('—');
+  expect(formatted('ready', false)).toBe('未齐料');
+  expect(formatted('stockInQty', '0.0000')).toBe('0');
+  expect(formatted('itemCode', '00023')).toBe('00023');
+  expect(formatted('pendingQty', '1.1E-7')).toBe('0.00000011');
+});
+it('已审核排产数量及日期各自复核排产字段，查询撤权两列均隐藏', () => {
+  const rights = access(user);
+  expect(rights.view('scheduledQty')).toBe(true);
+  expect(rights.view('lastScheduledDate')).toBe(true);
+  denied.add('orderTrack.scheduledQty');
+  expect(rights.view('lastScheduledDate')).toBe(false);
+  denied.delete('orderTrack.scheduledQty');
+  denied.add('supplySchedule.bizDate');
+  expect(rights.view('lastScheduledDate')).toBe(false);
+  expect(rights.view('scheduledQty')).toBe(true);
+  denied.add('supply:schedule:query');
+  expect(rights.view('scheduledQty')).toBe(false);
+  expect(rights.schedule()).toBe(false);
+});
+it('结案订单不提供物料计划，可按来源订单定位排产', async () => {
+  api.detail.mockResolvedValueOnce({ data: { ...order, status: 'CLOSED' } });
+  const { root, find } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  expect(content(find('panel'))).not.toContain('物料计划');
+  await click(root, '查看排产');
+  expect(api.push).toHaveBeenCalledWith({ path: '/business/supply/schedule/list', query: { orderId } });
+  const rights = access(user);
+  expect(rights.plan('FINANCED')).toBe(true);
+  denied.add('orderTrack.status');
+  expect(rights.plan('FINANCED')).toBe(false);
+  denied.add('supplySchedule.productionId');
+  expect(rights.schedule()).toBe(false);
+});
+it('分色分码以单头读取详情，并按生产行反查 PO，不将缺权当缺料', async () => {
+  const { root, find, mode } = await mount();
+  expect(content(root)).toContain('12.3%');
+  expect(content(root)).toContain('IP-测试');
+  await mode(true);
+  expect(api.page.mock.lastCall?.[0].split).toBe(true);
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  expect(api.detail).toHaveBeenCalledWith(orderId);
+  const panel = find('panel');
+  expect(content(panel)).toContain('海外');
+  find('a-tabs').props['onUpdate:activeKey']('materials');
+  await settle();
+  const checkbox = all(panel).find((el) => el.type === 'a-checkbox' && content(el) === '仅缺料')!;
+  checkbox.props['onUpdate:checked'](true);
+  await settle();
+  expect(content(panel)).toContain('海外');
+  expect(content(panel)).toContain('0.00000001');
+  expect(content(panel)).not.toContain('淘宝');
+  expect(content(panel)).not.toContain('受限');
+  checkbox.props['onUpdate:checked'](false);
+  const lineOnly = all(panel).find((el) => el.type === 'a-checkbox' && content(el) === '仅当前配码行')!;
+  lineOnly.props['onUpdate:checked'](true);
+  await settle();
+  expect(content(panel)).toContain('海外');
+  expect(content(panel)).not.toContain('淘宝');
+  await click(root, '物料计划');
+  expect(api.push).toHaveBeenCalledWith({ path: '/business/order/material-plan/list', query: { orderId } });
+});
+it('只读齐料明细筛选后不触发未保存提示，关闭和跳转均收起面板', async () => {
+  const { root, find, mode } = await mount();
+  await mode(true);
+  for (const action of ['关闭', '查看生产订单']) {
+    await find('a').props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+    find('a-tabs').props['onUpdate:activeKey']('materials');
+    await settle();
+    const panel = find('panel');
+    const checkbox = all(panel).find((el) => el.type === 'a-checkbox' && content(el) === '仅当前配码行')!;
+    checkbox.props['onUpdate:checked'](true);
+    await settle();
+    expect(content(panel)).not.toContain('淘宝');
+    expect(panel.props.dirty).toBe(false);
+    await click(root, action);
+    expect(find('panel').props.open).toBe(false);
+  }
+  expect(api.push).toHaveBeenCalledExactlyOnceWith({ path: '/business/order/production-order/list', query: { usageId: orderId } });
+});
+it('跳转新单时关闭旧详情，旧行的迟到响应不能泄漏到新单', async () => {
+  const { find, root } = await mount();
+  let resolve!: (value: unknown) => void;
+  api.detail.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  route.query = { orderId: '123' };
+  await settle();
+  resolve({ data: { ...order, lines: [{ ...first, po: '迟到明细' }] } });
+  await settle();
+  expect(api.page.mock.lastCall?.[0].orderId).toBe('123');
+  expect(find('panel').props.open).toBe(false);
+  expect(content(root)).not.toContain('迟到明细');
+});
+it('撤销来源款名后不加载报表，物料计划缺权不暴露齐料指标', () => {
+  const rights = access(user);
+  denied.add('order:materialplan:query');
+  expect(rights.view('ready')).toBe(false);
+  expect(rights.material('plannedQty')).toBe(false);
+  expect(rights.plan('APPROVED')).toBe(false);
+  denied.add('productItem.name');
+  expect(rights.allowed()).toBe(false);
+});
+it('查询、换页、表头、动态筛选与导出复用已应用条件，重置保留来源和维度', async () => {
+  route.query = { orderId };
+  const { root, find, mode } = await mount();
+  await mode(true);
+  find('source-filter').props.onApply('{"sample":["IP"]}');
+  find('a-range-picker').props.onChange(null, ['2026-01-01', '2026-02-15']);
+  find('flag').props['onUpdate:value'](false);
+  find('flag').props.onChange(false);
+  await settle();
+  find('a-pagination').props.onChange(2, find('a-pagination').props.pageSize);
+  await settle();
+  const table = find('table').props;
+  table.query.headerSort = { field: 'size', asc: false };
+  table.onQueryChange();
+  await settle();
+  find('a-input').props['onUpdate:value']('未查询的内容');
+  await click(root, '导出');
+  expect(api.exportExcel.mock.lastCall?.[0]).toMatchObject({
+    orderId,
+    split: true,
+    ready: false,
+    pageNum: 1,
+    extensionFilter: '{"sample":["IP"]}',
+    dateStart: '2026-01-01',
+    headerSort: { field: 'size', asc: false },
+  });
+  expect(api.exportExcel.mock.lastCall?.[0].keyword).toBeUndefined();
+  await click(root, '重置');
+  expect(api.page.mock.lastCall?.[0]).toMatchObject({
+    orderId,
+    split: true,
+    pageNum: 1,
+    extensionFilter: undefined,
+    headerSort: undefined,
+    dateStart: undefined,
+  });
+});
+it('失去来源权后不再展示旧行，迟到结果不能写回', async () => {
+  const { root, find } = await mount();
+  let resolve!: (value: unknown) => void;
+  api.page.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    })
+  );
+  find('a-form').props.onFinish();
+  denied.add('order:productionorder:query');
+  user.permissionVersion++;
+  await settle();
+  resolve({ data: { list: [order], total: 1 } });
+  await settle();
+  expect(content(root)).not.toContain('MO-0001');
+  expect(find('table')).toBeUndefined();
+});
+it('无导出、齐料列和分码权时隐藏表头、操作和筛选入口', async () => {
+  ['order:track:export', 'orderTrack.materials', 'orderTrack.lines'].forEach((key) => denied.add(key));
+  const { root, find } = await mount();
+  expect(content(root)).not.toContain('导出');
+  expect(find('a-radio-group')).toBeUndefined();
+  expect(find('table').props.columns.map((column: { dataIndex: string }) => column.dataIndex)).not.toContain('ready');
+  expect(content(root)).not.toContain('未齐料');
+});

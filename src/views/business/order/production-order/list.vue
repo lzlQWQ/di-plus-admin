@@ -2,6 +2,7 @@
   <OrderList kind="productionOrder">
     <template #related="{ target, blocked }">
       <a-button v-if="canPlan" :disabled="blocked || !available(target)" @click="openPlan(target)">物料计划</a-button>
+      <a-button v-if="track.view('orderNo')" :disabled="blocked || !canTrack(target)" @click="openProgress(target)">订单进度</a-button>
       <a-button v-if="transfer()" :disabled="blocked || !canIssue(target) || issuing || !!editor?.visible" @click="issue(target)">下达制单</a-button>
     </template>
   </OrderList>
@@ -16,8 +17,13 @@
   import OrderList from '/@/components/business/order/list.vue';
   import type { Order } from '/@/api/business/order/order-api';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { access, canTrack, trackPath } from '/@/api/business/track/track-model';
   const router = useRouter();
   const user = useUserStore();
+  const track = access(user);
+  function openProgress(row?: Order) {
+    if (track.view('orderNo') && canTrack(row)) void router.push({ path: trackPath, query: { orderId: row?.id } });
+  }
   const { transfer } = useMpsAccess();
   const editor = ref<InstanceType<typeof MpsForm>>();
   const mounted = ref(false);
