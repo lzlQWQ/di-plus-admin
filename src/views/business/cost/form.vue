@@ -23,7 +23,7 @@
         <div v-else-if="current" class="results">
           <div class="heading" v-if="tab === 'history'">
             <a-select v-model:value="index" aria-label="选择核算记录" class="event-select" :options="events" />
-            <span class="hint">此处展示操作当时的结果，撤销记录保留原确认金额。</span>
+            <span class="hint">结案归集保留未确认金额，撤销记录保留原确认金额。</span>
           </div>
           <div v-else-if="view('changed') && current.changed" role="status">
             <a-alert type="warning" show-icon message="来源已变化，当前试算未覆盖已确认结果。请核对核算记录，需更新时先撤销确认。" />
@@ -57,7 +57,7 @@
                   <TableOperator
                     :key="columnKey"
                     :model-value="columns"
-                    :table-id="null"
+                    :table-id="TABLE_ID_CONST.BUSINESS.MPS_COST_LINES"
                     :show-fullscreen="false"
                     :refresh="load"
                     @update:model-value="setColumns"
@@ -136,6 +136,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import type { Visible } from '/@/components/business/design/page-design';
   import { modules } from '/@/components/business/design/modules';
@@ -181,7 +182,7 @@
   const events = computed(() =>
     entries.value.map((row, i) => ({
       label: [
-        view('confirmed') && row.confirmed != null ? (row.confirmed ? '确认' : '撤销') : '记录 ' + (entries.value.length - i),
+        view('confirmed') && row.confirmed != null ? (row.confirmed ? '确认' : row.collected ? '结案归集' : '撤销') : '记录 ' + (entries.value.length - i),
         view('operationTime') && time(row.operationTime),
         view('operatorName') && row.operatorName,
       ]

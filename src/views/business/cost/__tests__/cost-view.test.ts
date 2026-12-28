@@ -37,7 +37,7 @@ vi.mock('@ant-design/icons-vue', () => ({
   DownloadOutlined: () => null,
 }));
 vi.mock('/@/components/business/design/source-filter.vue', () => ({ default: () => null }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'operator' }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -168,6 +168,7 @@ it('实时试算保留精度，确认只提交回读的版本和指纹，成功�
   const { root, find, select } = await mount();
   await select([first]);
   await click(root, '试算详情');
+  expect(all(find('panel')).find((n) => n.type === 'operator')!.props['table-id']).toBe(31291);
   expect(content(find('panel'))).toContain('0.00000011');
   expect(content(find('panel'))).not.toContain('35.00000');
   expect(api.history).not.toHaveBeenCalled();
@@ -192,6 +193,22 @@ it('提示缺项、禁止确认，核算记录只读', async () => {
   expect(api.history).toHaveBeenCalledWith(first.id);
   expect(content(find('panel'))).not.toContain('撤销确认');
   expect(find('a-select').props.options[0].label).toContain('操作甲');
+});
+it('结案归集与撤销在核算记录中分开显示', async () => {
+  api.history.mockResolvedValue({
+    data: [
+      { ...trial, confirmed: false, collected: true, revision: 3 },
+      { ...trial, confirmed: false, collected: false, revision: 2 },
+      { ...trial, confirmed: true, revision: 1 },
+    ],
+  });
+  const { root, find, select } = await mount();
+  await select([first]);
+  await click(root, '核算记录');
+  const options = find('a-select').props.options;
+  expect(options[0].label).toContain('结案归集');
+  expect(options[1].label).toContain('撤销');
+  expect(options[2].label).toContain('确认');
 });
 it('已确认记录可独立撤销，网络结果未知时关闭并回查', async () => {
   api.detail.mockResolvedValue({ data: { ...trial, confirmed: true, revision: 3, changed: true } });

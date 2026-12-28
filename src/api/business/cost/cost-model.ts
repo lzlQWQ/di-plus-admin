@@ -36,6 +36,7 @@ export type CostRow = Partial<Record<Exclude<keyof typeof titles, 'confirmed'>, 
   version?: number;
   revision?: number;
   confirmed?: boolean;
+  collected?: boolean;
   canOperate?: boolean;
   extensions?: Values;
   fingerprint?: string;
