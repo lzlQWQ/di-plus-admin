@@ -6,6 +6,10 @@ import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 
+export type ProductionTarget = 'quote' | 'order' | 'cooperation' | 'Schedule' | 'Outsource' | 'Extra';
+export const previewProductionTransfer = (id: Id, version: number, target: ProductionTarget) =>
+  getRequest(`/admin/order/production-order/${id}/transfer-preview`, { version, target }) as unknown as Promise<ResponseModel<Order>>;
+
 export const fetchOrderSheets = (itemId: string) =>
   getRequest('/admin/order/production-order/snapshots', { itemId }) as unknown as Promise<
     ResponseModel<Pick<Order, 'productionBom' | 'measurements'>>

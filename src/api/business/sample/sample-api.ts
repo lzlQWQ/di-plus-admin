@@ -28,7 +28,7 @@ export const configs = {
   loan: ['样衣借还', 'date sourceId employeeId dueDate', 'color size quantity', 'date sourceId employeeId dueDate color size quantity', '借用明细'],
   progress: ['样板生产进度', 'date sourceId', 'nodeId employeeId quantity progress', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
   capacity: ['样衣产能登记', 'date sourceId', 'employeeId hours quantity', 'date sourceId employeeId hours quantity', '工时与产量'],
-  wage: ['样衣工工资', 'date employeeId', 'sourceId workName quantity price', 'date employeeId workName quantity price', '计件明细'],
+  wage: ['样衣工工资', 'date employeeId', 'sourceId workLineId workName quantity price', 'date employeeId workName quantity price', '计件明细'],
 } as const;
 export type Kind = keyof typeof configs;
 export type Line = { id?: string; rowExtensions?: Values; [key: string]: unknown };
@@ -62,6 +62,7 @@ export const captions: Record<string, string> = {
   suggestion: '改进建议',
   hours: '工时',
   workName: '工作内容',
+  workLineId: '计件来源行',
   laborCost: '工费（元）',
   otherCost: '其他费用（元）',
   profitRate: '利润率（%）',
@@ -88,10 +89,13 @@ const response = <T>(req: unknown) => req as Promise<ResponseModel<T>>;
 export function sampleApi(kind: Kind) {
   return {
     page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/sample/${kind}/page`, params)),
-    detail: (id: string) => response<DocumentRow>(getRequest(`/admin/sample/${kind}/${id}`)),
-    options: (field: string, keyword?: string, parent?: string) => response<Option[]>(getRequest(`/admin/sample/${kind}/options/${field}`, { keyword, parent })),
+    detail: (id: string, forTransfer = false) =>
+      response<DocumentRow>(getRequest(`/admin/sample/${kind}/${id}`, forTransfer ? { forTransfer } : undefined)),
+    options: (field: string, keyword?: string, parent?: string) =>
+      response<Option[]>(getRequest(`/admin/sample/${kind}/options/${field}`, { keyword, parent })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/sample/${kind}`, body, config) : postRequest(`/admin/sample/${kind}`, body, config)),
-    transition: (op: string, { id, version }: DocumentRow) => response<string>(postRequest(`/admin/sample/${kind}/transitions/${op}`, { id, version })),
+    transition: (op: string, { id, version }: DocumentRow) =>
+      response<string>(postRequest(`/admin/sample/${kind}/transitions/${op}`, { id, version })),
   };
 }

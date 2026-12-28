@@ -1,6 +1,7 @@
 <template>
   <a-button v-if="canOpen" type="link" size="small" :disabled="busy" @click="open">档案带入</a-button>
-  <a-modal v-if="visible" :open="visible" :width="720" title="从档案带入单头" :footer="null" @cancel="close">
+  <a-button v-if="canAddress" type="link" size="small" :disabled="busy || loading" @click="offerAddress()">带入地址条款</a-button>
+  <a-modal v-if="visible" :open="visible" :width="720" :title="fromAddress ? '从供应商地址带入合同条款' : '从档案带入单头'" :footer="null" @cancel="close">
     <div class="fill">
       <a-select v-if="styles.length > 1" v-model:value="styleId" :options="styles" allow-clear :placeholder="production ? '选择本单款号' : '选择本单物料以查看其供应商'" @change="load" />
       <a-typography-text type="secondary">默认只补空白。勾选已有值后可替换，保存单据时生效。</a-typography-text>
@@ -33,6 +34,8 @@
   import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
   import { customerApi } from '/@/api/business/customer/customer-api';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
+  import { partnerSupplierAddressApi } from '/@/api/business/partner/supplier-address/supplier-address-api';
+  import type { PartnerSupplierAddressVO } from '/@/api/business/partner/supplier-address/supplier-address-model';
   import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
   import { materialAccessoryApi, materialItemApi } from '/@/api/business/material/item/item-api';
   import { itemApi } from '/@/api/business/product/item/item-api';
@@ -41,7 +44,7 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { previewFill, styleSuggestions, type FillRow, type Suggestion } from './archive-fill';
+  import { addressContract, contractSuggestions, previewFill, styleSuggestions, type FillRow, type Suggestion } from './archive-fill';
 
   const props = defineProps<{
     order: Order;
@@ -50,6 +53,7 @@
     purchaseTitle?: string;
     busy: boolean;
     partyAccess: boolean;
+    addressAccess?: boolean;
     itemAccess: boolean;
     itemLabel: (line: Line) => string;
     writable: (k: string) => boolean;
@@ -78,15 +82,53 @@
     return Array.from(ids, ([value, label]) => ({ value, label }));
   });
   const canOpen = computed(() => !!party.value || styles.value.length > 0);
+  const canAddress = computed(() => !!props.purchaseTitle && !!props.order.supplierAddressId && !!props.order.partyId &&
+    props.addressAccess && props.writable('covenantId') && user.hasPermission('basic:covenant:query') &&
+    ['covenantName', 'disabledFlag'].every((k) => view('partnerSupplierAddress', k)) && view('basicCovenant', 'disabledFlag'));
+  const fromAddress = ref(false);
   let generation = 0;
   let baseline = new Map<keyof Order, unknown>();
   let session: ReturnType<typeof captureSession>;
   function close() {
     generation++;
+    fromAddress.value = false;
+    loading.value = false;
     visible.value = false;
     rows.value = [];
   }
-  watch([() => props.order, party, () => styles.value.map((s) => s.value).join(',')], close);
+  watch([() => props.order, party, () => props.order.supplierAddressId, () => user.permissionVersion, () => styles.value.map((s) => s.value).join(',')], close);
+  async function offerAddress(selected?: PartnerSupplierAddressVO) {
+    if (!canAddress.value || !props.purchaseTitle || !props.order.supplierAddressId || props.busy || visible.value) return;
+    session = captureSession();
+    const token = ++generation;
+    const active = () => token === generation && canAddress.value && !props.busy && isCurrentSession(session);
+    loading.value = true;
+    try {
+      const address = selected ?? (await partnerSupplierAddressApi.queryDetail(props.order.supplierAddressId)).data;
+      if (!active()) return;
+      const id = addressContract(props.order, address, view);
+      const clause = id ? (await basicCovenantApi.queryDetail(id)).data : undefined;
+      if (!active()) return;
+      const preview = id && clause ? previewFill(props.order,
+        contractSuggestions(id, props.purchaseTitle, clause, view, '供应商地址'), props.writable) : [];
+      if (!preview.length) {
+        if (!selected) message.info('该地址没有适用且可带入的条款差异，请核对条款类型、启用状态和权限');
+        return;
+      }
+      if (preview.some((entry) => entry.field === 'covenantId' && entry.replace)) {
+        for (const entry of preview) entry.selected = false;
+      }
+      baseline = new Map([...preview.map((entry) => entry.field), 'covenantId' as const].map((key) => [key, props.order[key]]));
+      rows.value = preview;
+      fromAddress.value = true;
+      visible.value = true;
+    } catch (error) {
+      if (active() && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (token === generation) loading.value = false;
+    }
+  }
+  defineExpose({ offerAddress });
   function open() {
     session = captureSession();
     styleId.value = styles.value.length === 1 ? styles.value[0].value : undefined;
@@ -133,13 +175,7 @@
               view('basicCovenant', 'disabledFlag')) {
             const { data: clause } = await basicCovenantApi.queryDetail(data.covenantId);
             if (!active()) return;
-            if (clause.id === data.covenantId && clause.covenantType === props.purchaseTitle && clause.disabledFlag === false && clause.name) {
-              add('covenantId', clause.id, clause.name);
-              if (view('basicCovenant', 'payType')) add('payType', clause.payType, clause.payType, '合同条款');
-              if (view('basicCovenant', 'covenant')) add('terms', clause.covenant, clause.covenant, '合同条款');
-              if (view('basicCovenant', 'covenantTw')) add('termsTw', clause.covenantTw, clause.covenantTw, '合同条款');
-              if (view('basicCovenant', 'covenantEn')) add('termsEn', clause.covenantEn, clause.covenantEn, '合同条款');
-            }
+            candidates.push(...contractSuggestions(data.covenantId, props.purchaseTitle, clause, view, '供应商'));
           }
           if (view('partnerSupplier', 'contactName')) add('contactName', data.contactName);
           if (view('partnerSupplier', 'contactPhone')) add('phone', data.contactPhone);
@@ -187,7 +223,7 @@
     }
   }
   function apply() {
-    if (!visible.value || !canOpen.value || props.busy || loading.value || !isCurrentSession(session)) return close();
+    if (!visible.value || !(fromAddress.value ? canAddress.value : canOpen.value) || props.busy || loading.value || !isCurrentSession(session)) return close();
     if (Array.from(baseline).some(([key, value]) => props.order[key] !== value)) {
       close();
       return message.warning('单头内容已变更，请重新核对档案资料');

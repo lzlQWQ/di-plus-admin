@@ -1,6 +1,6 @@
 <template>
-  <section class="sample-list" :class="{ embedded: item }">
-    <div class="filters">
+  <section class="sample-list" :class="{ embedded: item, 'panel-only': embedded }">
+    <div v-if="!embedded" class="filters">
       <a-input v-if="view('number')" v-model:value="keyword" placeholder="搜索单据编号" allow-clear @press-enter="search" />
       <a-select v-if="view('status')" v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search" />
       <SampleField
@@ -18,6 +18,21 @@
           }
         "
       />
+      <SampleField
+        v-if="filterEmployee"
+        :kind="kind"
+        :row="criteria"
+        field="employeeId"
+        :label="names.employeeId"
+        :placeholder="'搜索' + names.employeeId"
+        class="reference"
+        @change="
+          (value, label) => {
+            change(criteria, 'employeeId', value, label);
+            search();
+          }
+        "
+      />
       <QuickFilter
         :module="resource"
         :value="extensionFilter"
@@ -31,7 +46,7 @@
       <a-button type="primary" @click="search">查询</a-button>
       <a-button @click="reset">重置</a-button>
     </div>
-    <main>
+    <main v-if="!embedded">
       <div class="toolbar">
         <a-button
           v-if="can('add')"
@@ -104,7 +119,7 @@
         <div class="sheet-summary">
           <a-tag v-if="original?.status" :color="tint(original.status)">{{ states[original.status] }}</a-tag>
           <span v-if="kind === 'wage'">仅登记内部计件工资，不发起付款</span>
-          <span v-if="kind === 'loan'">按样品单的颜色和尺码借出，审核后可整单归还</span>
+          <span v-if="kind === 'loan'">按样品单的颜色和尺码借出，审核后可分次归还或一次还清</span>
           <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
           <span v-if="original?.returnDate">归还日期 {{ original.returnDate }}</span>
           <strong v-if="view('amount') && original?.amount != null">已保存金额 ¥ {{ displayDecimal(original.amount) }}</strong>
@@ -116,7 +131,7 @@
               :row="draft"
               :field="key"
               :label="names[key]"
-              :readonly="!write(key) || busy || (!!item && key === 'styleId')"
+              :readonly="!write(key) || busy || ((!!item || embedded) && key === 'styleId') || (key === 'employeeId' && hasWork)"
               @change="(v, label) => change(draft, key, v, label)"
             />
           </a-form-item>
@@ -142,6 +157,16 @@
                 :note="write('lineRemark')"
                 :lines="lines"
                 @append="appendMaterials"
+              />
+              <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" @apply="applySource" />
+              <LoanReturns
+                v-if="original && (canPartialReturn || canReturnHistory)"
+                :record="original"
+                :partial="canPartialReturn"
+                :history="canReturnHistory"
+                :show-returned="view('returnedQuantity')"
+                :disabled="busy || dirty"
+                @saved="refreshLoan"
               />
               <RowSettings group="lines" :disabled="busy || dirty" />
             </div>
@@ -175,7 +200,13 @@
                   :parent="parent"
                   :row="record"
                   :label="names[column.dataIndex]"
-                  :readonly="!write('lines') || !write(column.dataIndex) || busy"
+                  :readonly="
+                    !write('lines') ||
+                    !write(column.dataIndex) ||
+                    busy ||
+                    column.dataIndex === 'workLineId' ||
+                    (!!record.workLineId && ['sourceId', 'workName', 'quantity'].includes(column.dataIndex))
+                  "
                   @change="(v, label) => change(record, column.dataIndex, v, label)"
                 />
               </template>
@@ -252,20 +283,25 @@
     type Line,
   } from '/@/api/business/sample/sample-api';
   import SampleField from './field.vue';
+  import LoanReturns from './loan-returns.vue';
+  import { visibleLoanLines } from './return-batch';
 
   import QuoteMaterials from './quote-materials.vue';
+  import SourcePicker from './source-picker.vue';
+  import { sampleVariants, type ProductionSeed } from '/@/api/business/sample/sample-drafts';
   import type { Item } from '/@/api/business/product/item/item-model';
-  const props = defineProps<{ kind: Kind; item?: Item }>();
+  const props = defineProps<{ kind: Kind; item?: Item; embedded?: boolean }>();
+  const emit = defineEmits<{ close: [] }>();
   const kind = props.kind;
   const criteria = ref<Line>({});
-  const reference = kind === 'quote' || kind === 'order' ? 'styleId' : kind === 'wage' ? '' : 'sourceId';
+  const reference = kind === 'quote' || kind === 'order' ? 'styleId' : 'sourceId';
   const resource = ('sample' + kind[0].toUpperCase() + kind.slice(1)) as Module;
   const [title, header, detail, mandatory, lineTitle] = configs[kind];
   const api = sampleApi(kind),
     user = useUserStore();
   const names: Record<string, string> = {
     ...captions,
-    ...(kind === 'loan' ? { dueDate: '应还日期', employeeId: '借用人' } : {}),
+    ...(kind === 'loan' ? { dueDate: '应还日期', employeeId: '借用人', returnedQuantity: '累计归还', remainingQuantity: '尚未归还' } : {}),
     ...(kind === 'quote' ? { amount: '报价（元）' } : {}),
   };
   const statuses = Object.entries(states)
@@ -306,7 +342,12 @@
     }
   }
   function view(key: string): boolean {
-    return user.canViewField(resource, key) && linked(key) && (kind !== 'wage' || !['amount', 'price', 'lineAmount'].includes(key) || can('amount'));
+    return (
+      user.canViewField(resource, key) &&
+      linked(key) &&
+      (!detail.split(' ').includes(key) || user.canViewField(resource, 'lines')) &&
+      (kind !== 'wage' || !['amount', 'price', 'lineAmount'].includes(key) || can('amount'))
+    );
   }
   const keyword = ref(''),
     status = ref<string>(),
@@ -321,7 +362,7 @@
     busy = ref(false),
     tab = ref('lines'),
     open = ref(false);
-  defineExpose({ locked: computed(() => open.value || busy.value) });
+  defineExpose({ locked: computed(() => open.value || busy.value), openFromProduction });
   const company = ref<InstanceType<typeof CompanyTools>>();
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
@@ -354,8 +395,48 @@
   const money = kind === 'quote' || kind === 'wage';
   const fields = header.split(' '),
     details = detail.split(' ');
+  const filterEmployee = computed(() => (fields.includes('employeeId') || details.includes('employeeId')) && view('employeeId'));
+  const hasWork = computed(() => kind === 'wage' && lines.value.some((row) => !!row.workLineId));
+  const canBring = computed(
+    () =>
+      open.value &&
+      editable.value &&
+      (kind === 'quote'
+        ? !!parent.value && view('styleId') && ['lines', 'laborCost', 'otherCost', 'profitRate'].some(write)
+        : kind === 'wage' &&
+          can('transfer') &&
+          ['lines', 'workLineId', 'sourceId', 'workName', 'quantity', 'price'].every(write) &&
+          (write('employeeId') || (!!draft.value.employeeId && view('employeeId'))))
+  );
+  function applySource(patch: DocumentRow, label: string) {
+    if (!canBring.value || busy.value || !isCurrentSession(session)) return;
+    Object.assign(draft.value, patch);
+    extra.design.queue('详情·' + label);
+    message.success(kind === 'quote' ? '已补齐空值，请核对后保存' : '已带入计件行，请逐行核准单价');
+  }
   const headFields = computed(() => fields.filter((k) => view(k) && extra.design.shown(k)));
-  const lineFields = computed(() => [...details, ...(money ? ['lineAmount'] : []), 'lineRemark'].filter(view));
+  const returnSource = computed(
+    () => kind === 'loan' && canSaveSource.value && ['status', 'sourceId', 'lines', 'quantity', 'color', 'size'].every(view)
+  );
+  const loanDetails = computed(
+    () =>
+      returnSource.value &&
+      ['APPROVED', 'RETURNED'].includes(original.value?.status ?? '') &&
+      visibleLoanLines(original.value)
+  );
+  const canPartialReturn = computed(
+    () =>
+      loanDetails.value &&
+      original.value?.status === 'APPROVED' &&
+      can('partialReturn') &&
+      view('remainingQuantity') &&
+      view('returnQuantity') &&
+      user.canEditField('sampleLoanCreate', 'returnQuantity')
+  );
+  const canReturnHistory = computed(() => loanDetails.value && can('returnHistory') && view('returnDate') && view('returnQuantity'));
+  const lineFields = computed(() =>
+    [...details, ...(money ? ['lineAmount'] : []), ...(loanDetails.value ? ['returnedQuantity', 'remainingQuantity'] : []), 'lineRemark'].filter(view)
+  );
   const lineColumns = computed(() => [
     { title: '行', dataIndex: 'idx', width: 52, headerQuery: false },
     ...lineFields.value.map((k) => ({
@@ -394,7 +475,7 @@
   const operations = computed(() =>
     Object.keys(actions).filter(
       (k) =>
-        (k !== 'return' || (kind === 'loan' && view('sourceId'))) &&
+        (k !== 'return' || returnSource.value) &&
         (k !== 'approve' || (canSaveSource.value && (kind !== 'wage' || view('amount')))) &&
         can(k) &&
         view('status')
@@ -403,7 +484,7 @@
   const allowed = (r: DocumentRow | undefined, k: string) =>
     !!r &&
     (k === 'return'
-      ? r.status === 'APPROVED' && kind === 'loan'
+      ? r.status === 'APPROVED' && returnSource.value && !!r.sourceId && (!open.value || visibleLoanLines(r))
       : r.status === 'DRAFT' || (k === 'void' && r.status === 'APPROVED' && kind !== 'loan'));
   const tint = (v: string) => (({ APPROVED: 'green', RETURNED: 'blue', DRAFT: 'gold' }) as Record<string, string>)[v];
   const display = (r: Line, key: string) =>
@@ -453,11 +534,13 @@
     }
   }
   function close() {
+    const notify = props.embedded && open.value;
     ++epoch;
     open.value = false;
     original.value = undefined;
     draft.value = {};
     busy.value = false;
+    if (notify) emit('close');
   }
   async function load() {
     const token = ++seq,
@@ -466,7 +549,7 @@
     checked.value = [];
     rows.value = [];
     total.value = 0;
-    if (!can('query') || (props.item && !view('styleId'))) return;
+    if (props.embedded || !can('query') || (props.item && !view('styleId'))) return;
     loading.value = true;
     try {
       const { data } = await api.page({
@@ -475,6 +558,7 @@
         keyword: view('number') ? keyword.value : undefined,
         status: view('status') ? status.value : undefined,
         ...(props.item ? { styleId: props.item.id } : reference && view(reference) ? { [reference]: criteria.value[reference] } : {}),
+        employeeId: filterEmployee.value ? criteria.value.employeeId : undefined,
         extensionFilter: extensionFilter.value,
       });
       if (token !== seq || !isCurrentSession(s)) return;
@@ -502,7 +586,52 @@
     if (busy.value || open.value || !can('query')) return;
     return company.value ? company.value.detail(r.id, () => start(r)) : start(r);
   }
-  async function start(r?: DocumentRow) {
+  async function openFromProduction(seed: ProductionSeed): Promise<boolean> {
+    if (
+      !props.embedded ||
+      !['quote', 'order'].includes(kind) ||
+      !seed.styleId ||
+      !canCreate.value ||
+      !can('query') ||
+      !write('styleId') ||
+      busy.value ||
+      open.value
+    )
+      return false;
+    const token = ++epoch,
+      s = captureSession();
+    busy.value = true;
+    try {
+      const [styles, customers, colors, sizes] = await Promise.all([
+        api.options('styleId', undefined, seed.styleId),
+        seed.customerId && write('customerId') ? api.options('customerId', undefined, seed.customerId) : undefined,
+        kind === 'order' && seed.lines?.length ? api.options('color', undefined, seed.styleId) : undefined,
+        kind === 'order' && seed.lines?.length ? api.options('size', undefined, seed.styleId) : undefined,
+      ]);
+      if (token !== epoch || !isCurrentSession(s) || !canCreate.value) return false;
+      const style = styles.data[0],
+        customer = customers?.data[0];
+      if (!style) return false;
+      const defaults: DocumentRow = { styleId: style.id, styleName: style.label };
+      if (customer && write('customerId')) Object.assign(defaults, { customerId: customer.id, customerName: customer.label });
+      if (kind === 'order') {
+        if (seed.dueDate && seed.dueDate >= dayjs().format('YYYY-MM-DD') && write('dueDate')) defaults.dueDate = seed.dueDate;
+        const variants = sampleVariants(seed.lines, colors?.data ?? [], sizes?.data ?? []);
+        if (variants.length > 500) {
+          message.warning('款色尺码超过 500 行，请分批选取');
+          return false;
+        }
+        if (variants.length) defaults.lines = variants;
+        if (seed.lines?.length) message.info('仅带入当前款号有效的颜色尺码，重复组合合并，每组默认打样 1 件，请核对。');
+      }
+      busy.value = false;
+      await start(undefined, defaults);
+      return open.value;
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
+  async function start(r?: DocumentRow, defaults?: DocumentRow) {
     if (busy.value || open.value || !can('query') || (!r && !canCreate.value)) return;
     const token = ++epoch,
       s = captureSession();
@@ -526,6 +655,7 @@
         draft.value.styleName = [props.item.code, props.item.name].join(' · ');
       }
       initial.value = JSON.stringify(draft.value);
+      if (!record && defaults) Object.assign(draft.value, defaults);
       tab.value = view('lines') ? 'lines' : 'notes';
       open.value = true;
     } finally {
@@ -592,17 +722,37 @@
       if (token === epoch) busy.value = false;
     }
   }
-  function transition(r: DocumentRow | undefined, op: string) {
+  async function refreshLoan() {
+    const row = original.value;
+    close();
+    if (row?.id) await Promise.all([load(), start(row)]);
+  }
+  async function transition(r: DocumentRow | undefined, op: string) {
     if (!r || !allowed(r, op) || busy.value || dirty.value) return;
     const s = captureSession(),
       token = epoch;
+    if (op === 'return' && !open.value) {
+      if (!r.id) return;
+      busy.value = true;
+      try {
+        const { data } = await api.detail(r.id);
+        if (token !== epoch || !isCurrentSession(s)) return;
+        if (!visibleLoanLines(data) || !allowed(data, op) || data.version !== r.version) {
+          message.warning('借单已变更或来源不可见，请刷新并核对权限');
+          return;
+        }
+      } finally {
+        if (token === epoch) busy.value = false;
+      }
+    }
     Modal.confirm({
       title: '确认' + actions[op] + '「' + (r.number ?? title) + '」？',
+      content: op === 'return' ? '本次会一次还清所有剩余件数。只归还一部分时，请进入借用明细选择「分次归还」。' : undefined,
       okText: actions[op],
       cancelText: '取消',
       okType: op === 'void' ? 'danger' : 'primary',
       onOk: async () => {
-        if (!can(op) || busy.value || dirty.value || !isCurrentSession(s) || token !== epoch) return;
+        if (!can(op) || !allowed(r, op) || busy.value || dirty.value || !isCurrentSession(s) || token !== epoch) return;
         busy.value = true;
         try {
           await api.transition(op, r);
@@ -649,6 +799,9 @@
   }
   .sample-list.embedded {
     height: auto;
+  }
+  .sample-list.panel-only {
+    display: contents;
   }
   .filters .ant-select.reference {
     width: min(265px, 100%);

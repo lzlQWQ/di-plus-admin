@@ -359,6 +359,13 @@
     beforeLeave: async () => !editor.value?.open || !!(await editor.value?.leave()),
   });
   const target = computed(() => (list.selected.length ? list.single : list.current));
+  import { useUsageLink } from '/@/components/business/product/usage-link';
+  useUsageLink(props.kind, () => loading.value, async (id) => {
+    if (blocked.value || editor.value?.open || !editor.value || !can('query')) return false;
+    list.clear();
+    list.locate(id);
+    await editor.value.start({ id });
+  });
   const allowedActions = (row?: Order) =>
     !row || !view('status') || row.adjustmentStatus === 'PENDING'
       ? []

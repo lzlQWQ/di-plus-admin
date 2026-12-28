@@ -10,6 +10,12 @@
         >生成申购单</a-button
       >
       <a-button v-if="hasAction('Purchase')" :disabled="blocked || !ready('Purchase')" @click="create('Purchase')">直接采购</a-button>
+      <a-button
+        v-for="kind in supplyTargets"
+        :key="kind"
+        :disabled="blocked || !supplyReady(kind)"
+        @click="createSupply(kind)"
+      >{{ configs[kind].title }}</a-button>
     </div>
     <div class="table-setting-block">
       <TableOperator
@@ -24,7 +30,8 @@
       <span v-if="warning" class="warning">{{ warning }}</span>
       <span v-else-if="preview">{{ preview }}，保存草稿后占用需求。</span>
       <span v-else-if="hasAction('Purchase') || hasAction('Requisition')">选中同类物料，可按未覆盖量分批制单。</span>
-      <span>按订单 BOM 用量计算，未扣减库存。</span>
+      <span v-if="supplyTargets.length">在需求明细中单选一行办理抵扣或领料。已覆盖的需求也可领料。</span>
+      <span v-else>库存与在途按确认抵扣量计入。</span>
     </div>
   </div>
   <RecordTable
@@ -60,6 +67,7 @@
     <span v-if="grouped">同一 BOM 行内汇总</span>
   </div>
   <OrderForm v-if="targetKind" :key="targetKind" ref="editor" :kind="targetKind" :navigation="{}" @saved="emit('saved')" />
+  <SupplyList v-if="supplyKind" :key="supplyKind" ref="supply" :kind="supplyKind" embedded @close="finishSupply" @saved="supplySaved = true" />
 </template>
 <script setup lang="ts">
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
@@ -68,6 +76,9 @@
   import { type PlanLine, groupDemand, hasDemand, transferLine } from '/@/api/business/order/material-plan/material-plan-model';
   import { kinds, isRequisition, type Kind } from '/@/api/business/order/order-api';
   import OrderForm from '/@/components/business/order/form.vue';
+  import SupplyList from '/@/components/business/supply/list.vue';
+  import { configs } from '/@/api/business/supply/supply-meta';
+  import { hasSupplyTarget, planOrigin, planTargets, type PlanTarget } from '/@/components/business/order/components/cross-transfer';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -84,7 +95,10 @@
   const editor = ref<InstanceType<typeof OrderForm>>(),
     targetKind = ref<Kind>();
   const table = ref<{ hasQuery: boolean; reset: () => void }>();
-  const editing = computed(() => creating.value || !!editor.value?.open);
+  const supply = ref<InstanceType<typeof SupplyList>>();
+  const supplyKind = ref<PlanTarget>();
+  const supplySaved = ref(false);
+  const editing = computed(() => creating.value || !!editor.value?.open || !!supplyKind.value);
   const blocked = computed(() => props.loading || editing.value);
   watch(editing, (value) => emit('busy', value), { flush: 'sync' });
   onBeforeUnmount(() => emit('busy', false));
@@ -182,9 +196,40 @@
   const list = useRecordList(() => visible.value, { key: rowKey, disabled: () => blocked.value, open: () => {} });
   const selection = computed(() => ({
     ...list.table.rowSelection,
-    getCheckboxProps: (row: PlanLine) => ({ disabled: blocked.value || (view('remainingQty') && !hasDemand(row)) }),
+    getCheckboxProps: (row: PlanLine) => ({
+      disabled: blocked.value || (view('remainingQty') && !hasDemand(row) && (grouped.value || !supplyTargets.value.includes('Issue'))),
+    }),
   }));
   const selected = computed(() => list.targets);
+  const supplyTargets = computed(() => {
+    if (!user.permissionsReady || !['order:materialplan:query', 'order:materialplan:transfer', 'order:productionorder:query'].every((key) => user.hasPermission(key)) ||
+      !['sourceOrderNo', 'itemId', 'itemName', 'plannedQty', 'remainingQty'].every(view)) return [];
+    return planTargets.filter((kind) => hasSupplyTarget(user, kind));
+  });
+  function supplyReady(kind: PlanTarget) {
+    return supplyTargets.value.includes(kind) && !!planOrigin(selected.value, grouped.value) && (kind === 'Issue' || hasDemand(selected.value[0]));
+  }
+  function finishSupply() {
+    supplyKind.value = undefined;
+    if (supplySaved.value) {
+      supplySaved.value = false;
+      emit('saved');
+    }
+  }
+  async function createSupply(kind: PlanTarget) {
+    const origin = planOrigin(selected.value, grouped.value);
+    if (blocked.value || !origin || !supplyReady(kind)) return;
+    const session = captureSession();
+    supplyKind.value = kind;
+    try {
+      await nextTick();
+      if (!isCurrentSession(session) || !supply.value || !supplyReady(kind) || planOrigin(selected.value, grouped.value)?.value !== origin.value)
+        return finishSupply();
+      await supply.value.open(origin);
+    } catch {
+      finishSupply();
+    }
+  }
   watch(
     () => props.lines,
     () => {
@@ -228,7 +273,7 @@
       return '请检查物料、类别、毛需求、未覆盖量、单位、PO 和单号查看权限。';
     if (rows.some((r) => r.accessoryFlag == null || !r.sourceOrderNo || !r.itemId || !r.unitName)) return '请检查订单来源、单位及物料权限。';
     if (rows.some((r) => r.accessoryFlag !== rows[0].accessoryFlag)) return '面料与辅料需分开制单，请选择同一类别。';
-    if (rows.some((r) => !hasDemand(r))) return '请选择仍有未覆盖量的需求。';
+    if (rows.some((r) => !hasDemand(r))) return '申购、采购及抵扣仅适用于仍有未覆盖量的需求。';
     return '';
   });
   function ready(action: Action) {

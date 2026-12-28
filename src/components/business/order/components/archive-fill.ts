@@ -1,9 +1,33 @@
 import { displayDecimal } from '/@/lib/decimal';
 import type { Item } from '/@/api/business/product/item/item-model';
 import type { Order } from '/@/api/business/order/order-api';
+import type { BasicCovenantVO } from '/@/api/business/basic/covenant/covenant-model';
+import type { PartnerSupplierAddressVO } from '/@/api/business/partner/supplier-address/supplier-address-model';
 
 export type Suggestion = { field: keyof Order; value: string; text: string; source: string };
 export type FillRow = Suggestion & { previous: string; replace: boolean; selected: boolean };
+
+type View = (resource: string, field: string) => boolean;
+
+/** 供应商地址保留历史合同文字。只有可见的正式关联键才用于带入。 */
+export function addressContract(order: Order, address: PartnerSupplierAddressVO, view: View) {
+  if (!order.partyId || order.partyId !== address.supplierId || !order.supplierAddressId || order.supplierAddressId !== address.id ||
+    address.disabledFlag !== false || !address.covenantId || !address.covenantName ||
+    !['supplierId', 'covenantName', 'disabledFlag'].every((key) => view('partnerSupplierAddress', key)) ||
+    !['name', 'covenantType', 'disabledFlag'].every((key) => view('basicCovenant', key))) return;
+  return address.covenantId;
+}
+
+export function contractSuggestions(id: string, title: string, clause: BasicCovenantVO, view: View, source: string) {
+  if (!id || !title || clause.id !== id || clause.covenantType !== title || clause.disabledFlag !== false ||
+    !clause.name || !['name', 'covenantType', 'disabledFlag'].every((key) => view('basicCovenant', key))) return [];
+  const result: Suggestion[] = [{ field: 'covenantId', value: id, text: clause.name, source }];
+  for (const [field, key] of [['payType', 'payType'], ['terms', 'covenant'], ['termsTw', 'covenantTw'], ['termsEn', 'covenantEn']] as const) {
+    const value = clause[key];
+    if (value && view('basicCovenant', key)) result.push({ field, value, text: value, source: '合同条款' });
+  }
+  return result;
+}
 
 export function styleSuggestions(item: Item, partyId: string | undefined, view: (resource: string, key: string) => boolean) {
   const result: Suggestion[] = [];

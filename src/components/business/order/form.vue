@@ -183,6 +183,8 @@
           <template #rightExtra>
             <ArchiveFill
               v-if="editable"
+              ref="archiveFill"
+              :address-access="purchase && view('partyId') && available('partyId') && view('supplierAddressId') && available('supplierAddressId')"
               :order="draft"
               :production="production"
               :fabric="isFabric(kind)"
@@ -554,6 +556,14 @@
         >
           转采购单
         </a-button>
+        <TransferDialog
+          v-if="open && draft.id && !requisition"
+          ref="transferDialog"
+          :kind="kind"
+          :source="draft"
+          :disabled="busy || !!panel?.dirty"
+          @refresh="start(draft)"
+        />
         <template v-if="draft.id && !panel?.dirty"
           ><a-button v-for="op in operations" :key="op" :data-design-button="actions[op]" :data-design-key="op === 'approve' ? '审核' : undefined" :disabled="busy" @click="emit('action', draft, op)">{{ actions[op] }}</a-button></template
         >
@@ -627,6 +637,7 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import DemandShares from '/@/components/business/order/components/demand-shares.vue';
   import RequisitionPicker from '/@/components/business/order/components/requisition-picker.vue';
+  import TransferDialog from '/@/components/business/order/components/transfer-dialog.vue';
   import {
     canTransfer,
     sourceKeys as bindingKeys,
@@ -712,6 +723,7 @@
     party = production ? '客户' : requisition ? '建议供应商' : '供应商';
   const { statusNames, transitions } = workflow(props.kind);
   const picker = ref<InstanceType<typeof RequisitionPicker>>();
+  const archiveFill = ref<InstanceType<typeof ArchiveFill>>();
   const panel = ref<InstanceType<typeof RecordPanel>>(),
     open = ref(false),
     saving = ref(false),
@@ -728,7 +740,8 @@
   const adjustDraft = ref(''),
     adjustSaving = ref(false),
     collapsed = ref(false);
-  const busy = computed(() => adjustSaving.value || loading.value || saving.value || pending.value > 0);
+  const transferDialog = ref<InstanceType<typeof TransferDialog>>();
+  const busy = computed(() => adjustSaving.value || loading.value || saving.value || pending.value > 0 || !!transferDialog.value?.locked);
   let initial: Order = {};
   let openingSession: ReturnType<typeof captureSession> | undefined;
   const draft = ref<Order>({}),
@@ -1495,6 +1508,7 @@
     if (busy.value || !rows.length || !rows.every((row) => canFill(row.field))) return;
     for (const row of rows) {
       brought.delete(row.field);
+      if (row.field === 'covenantId') autoTerm = undefined;
       Reflect.set(draft.value, row.field, row.value);
       if (row.field.endsWith('Id')) Reflect.set(draft.value, row.field.slice(0, -2) + 'Name', row.text);
     }
@@ -1586,7 +1600,8 @@
         k === 'deliveryAddressId'
           ? (await basicDeliveryAddressApi.queryDetail(value)).data
           : (await partnerSupplierAddressApi.queryDetail(value)).data;
-      if (!current()) return;
+      if (!current() || !write(k) || !available(k) || data.id !== value || data.disabledFlag === true) return;
+      if (k === 'supplierAddressId' && (!('supplierId' in data) || data.supplierId !== row.partyId)) return;
       bring('contactName', data.linkName, k);
       bring('phone', data.linkTel, k);
       bring('deliveryAddress', 'address' in data ? data.address : Reflect.get(data, 'linkAddress'), k);
@@ -1595,6 +1610,7 @@
         bring('taxRate', data.taxRate, k);
         if (available('currencyId')) bring('currencyId', data.currencyId, k);
         if (row.currencyId && row.currencyId === data.currencyId) bring('exchangeRate', data.exchangeRate, k);
+        if (data.covenantId) await archiveFill.value?.offerAddress(data);
       }
     }
   }
