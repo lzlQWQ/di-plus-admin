@@ -9,7 +9,7 @@
           </a-radio-group>
         </a-form-item>
         <a-form-item v-if="view('number')" class="query-form-item">
-          <a-input v-model:value.trim="query.keyword" placeholder="搜索单据编号" aria-label="单据编号" allow-clear :maxlength="100" />
+          <a-input v-model:value.trim="query.keyword" :placeholder="view('mpsLineId') ? '单据编号 / 制单号' : '搜索单据编号'" aria-label="单据编号" allow-clear :maxlength="100" />
         </a-form-item>
         <a-form-item v-if="view('warehouseId')" class="query-form-item">
           <EntryField
@@ -235,7 +235,7 @@
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
   const editing = computed(() => !!(editor.value?.visible || destination.value?.visible));
   import { useUsageLink } from '/@/components/business/product/usage-link';
-  if (['allocate', 'sale', 'salereturn'].includes(kind)) useUsageLink(meta.resource, () => loading.value, async (id) => {
+  if (['allocate', 'sale', 'salereturn', 'factoryreject'].includes(kind)) useUsageLink(meta.resource, () => loading.value, async (id) => {
     if (blocked.value || editing.value || !editor.value) return false;
     list.clear();
     list.locate(id);

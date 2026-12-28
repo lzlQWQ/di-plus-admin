@@ -25,7 +25,7 @@
           v-model:value="search"
           allow-clear
           autofocus
-          :placeholder="byBarcode ? '扫描或输入完整成品条码后回车' : sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : '输入批号或扫码后回车'"
+          :placeholder="byBarcode ? '扫描或输入完整成品条码后回车' : sourceLine ? '输入' + sourceName + '号后回车' : selfin ? '输入报工单号后回车' : view('mpsLineId') ? '批号 / 制单号' : '输入批号或扫码后回车'"
           :aria-label="byBarcode ? '成品条码' : sourceLine ? sourceName + '号' : selfin ? '生产报工单号' : '批号或条码'"
           enter-button="查询"
           style="width: min(368px, 70vw)"
@@ -171,6 +171,9 @@
       headerQuery: false,
     },
     { dataIndex: 'product', title: configs[props.kind].finishedOnly ? '款号与配码' : '商品与规格', width: 242, headerQuery: false },
+    ...(view('mpsLineId') && rows.value.some((r) => r.mpsLineName)
+      ? [{ dataIndex: 'mpsLineName', title: '制单号', width: 185, headerQuery: false }]
+      : []),
     ...(sourceLine && view('lotId') ? [{ dataIndex: 'lotName', title: '原批次', width: 160, headerQuery: false }] : []),
     ...['binId', 'unit', sourceLine ? 'price' : 'balance', 'available']
       .filter((k) => configs[props.kind].derived.includes(k) && view(k))

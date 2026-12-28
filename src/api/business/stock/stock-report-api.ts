@@ -49,6 +49,7 @@ export interface StockRow extends StockVariant {
   itemCode?: string;
   itemName?: string;
   unit?: string;
+  mpsNo?: string;
   po?: string;
   color?: string;
   size?: string;

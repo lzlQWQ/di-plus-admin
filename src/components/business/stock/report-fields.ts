@@ -18,6 +18,7 @@ export const titles = {
   subItemCode: '子款号',
   subItemName: '子款名',
   unit: '单位',
+  mpsNo: '制单号',
   po: 'PO',
   color: '颜色',
   size: '尺码',
@@ -61,6 +62,7 @@ const widths: Partial<Record<ReportField, number>> = {
   itemCode: 166,
   warehouseName: 158,
   batch: 196,
+  mpsNo: 190,
   binName: 138,
   unit: 96,
   category: 98,
@@ -82,6 +84,7 @@ export function reportFields(kind: ReportKind, level: ReportLevel): ReportField[
   const lots = level === 'lots' || kind === 'finished';
   const fields: ReportField[] = lots ? ['batch', 'binName'] : [];
   if (level === 'main') fields.push(...identity);
+  if (kind === 'finished') fields.push('mpsNo');
   fields.push(...skuFields);
   if (level === 'main' || kind === 'warning') fields.push(...variant);
   fields.push(...(kind === 'report' ? movement : quantity), 'unit');
@@ -112,6 +115,7 @@ export function variantFields(kind: ReportKind, view: Visible, category?: Catego
 export function keywordFields(kind: ReportKind, view: Visible, category?: Category) {
   const keys: ReportField[] = ['itemCode', 'itemName'];
   if (kind !== 'warning') keys.push('batch', 'po');
+  if (kind === 'finished') keys.push('mpsNo');
   if (kind !== 'warning' && (!category || category === '成品')) keys.push(...skuFields);
   return keys.filter(view);
 }

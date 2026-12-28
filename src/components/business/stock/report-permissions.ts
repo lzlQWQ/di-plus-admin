@@ -67,6 +67,12 @@ export function useReportAccess(kind: ReportKind) {
   function sourceVisible(category: Category, key: ReportField) {
     const style = category === '成品';
     const source = style ? 'stockFinished' : 'supplyInbound';
+    if (key === 'mpsNo') {
+      return style && kind === 'finished' &&
+        reference('mps:order', 'mpsOrder', 'number', 'productionId', 'lines', 'productionLineId', 'status') &&
+        reference('order:productionorder', 'productionOrder', 'orderNo', 'status', 'adjustmentStatus', 'lines') &&
+        see('productionOrderLine', 'itemId');
+    }
     if (isSkuField(key)) return style && seeVariant(key);
     if (!style || kind !== 'finished') {
       if (balanceDerived.has(key) && !see(source, 'balance')) return false;

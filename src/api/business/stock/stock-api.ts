@@ -12,7 +12,7 @@ const definitions = {
     '库存调拨单',
     'date warehouseId targetWarehouseId reason remark',
     'lotId targetBinId batch quantity lineRemark',
-    'materialId styleId skuId binId po color size spec unit balance available',
+    'materialId styleId skuId binId mpsLineId po color size spec unit balance available',
     'date warehouseId targetWarehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_TRANSFER,
   ],
@@ -20,7 +20,7 @@ const definitions = {
     '库存盘点单',
     'date warehouseId reason remark',
     'lotId quantity lineRemark',
-    'materialId styleId skuId binId po color size spec unit balance available bookQuantity difference',
+    'materialId styleId skuId binId mpsLineId po color size spec unit balance available bookQuantity difference',
     'date warehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_COUNT,
   ],
@@ -28,7 +28,7 @@ const definitions = {
     '库存调整单',
     'date warehouseId reason remark',
     'lotId quantity lineRemark',
-    'materialId styleId skuId binId po color size spec unit balance available',
+    'materialId styleId skuId binId mpsLineId po color size spec unit balance available',
     'date warehouseId reason lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_ADJUST,
   ],
@@ -44,7 +44,7 @@ const definitions = {
     '其他出库单',
     'date warehouseId reason remark',
     'lotId quantity price lineRemark',
-    'materialId styleId skuId binId po color size spec unit balance available amount',
+    'materialId styleId skuId binId mpsLineId po color size spec unit balance available amount',
     'date warehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_OTHEROUT,
   ],
@@ -52,7 +52,7 @@ const definitions = {
     '成品销售出库单',
     'date warehouseId customerId reason remark',
     'sourceLineId lotId salesLineId quantity price lineRemark',
-    'styleId skuId binId po color size unit balance available amount',
+    'styleId skuId binId mpsLineId po color size unit balance available amount',
     'date warehouseId customerId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SALE,
   ],
@@ -76,7 +76,7 @@ const definitions = {
     '自制成品入库单',
     'date warehouseId remark',
     'progressId skuId binId batch quantity lineRemark',
-    'styleId po color size unit available',
+    'styleId mpsLineId po color size unit available',
     'date warehouseId progressId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SELFIN,
   ],
@@ -84,7 +84,7 @@ const definitions = {
     '成品次品退厂单',
     'date warehouseId factoryId reason remark',
     'lotId quantity lineRemark',
-    'styleId skuId binId po color size unit balance available',
+    'styleId skuId binId mpsLineId po color size unit balance available',
     'date warehouseId factoryId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_FACTORYREJECT,
   ],
@@ -92,7 +92,7 @@ const definitions = {
     '配货单',
     'date warehouseId customerId reason remark',
     'lotId salesLineId quantity lineRemark',
-    'styleId skuId binId po color size unit balance available',
+    'styleId skuId binId mpsLineId po color size unit balance available',
     'date warehouseId customerId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_ALLOCATE,
   ],
@@ -100,7 +100,7 @@ const definitions = {
     '客户退货单',
     'date warehouseId customerId reason remark',
     'sourceLineId quantity lineRemark',
-    'lotId styleId skuId binId po color size unit balance available price amount',
+    'lotId styleId skuId binId mpsLineId po color size unit balance available price amount',
     'date warehouseId customerId sourceLineId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SALERETURN,
   ],
@@ -170,6 +170,7 @@ export const captions: Record<string, string> = {
   bookQuantity: '账面数量',
   difference: '盈亏数量',
   balance: '实存数量',
+  mpsLineId: '制单号',
   po: 'PO',
   color: '颜色',
   size: '尺码',
@@ -283,7 +284,7 @@ function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
 }
 
 const dimensions = new Set(['po', 'size', 'color', 'spec', 'unit', 'binId', 'balance', 'available', 'bookQuantity', 'difference']);
-const sourceDimensions = new Set(['skuId', 'po', 'size', 'color', 'unit', 'binId']);
+const sourceDimensions = new Set(['mpsLineId', 'skuId', 'po', 'size', 'color', 'unit', 'binId']);
 export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?.sourceLineId): boolean {
   const user = useUserStore();
   const meta = configs[kind];
@@ -326,6 +327,14 @@ export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?
       return canView(kind, key === 'binId' ? 'warehouseId' : 'targetWarehouseId') && reference('basic:location', 'basicLocation', 'code', 'name');
     case 'customerId':
       return reference('customer:archive', 'customer', 'name');
+    case 'mpsLineId':
+      return !row?.materialId && canView(kind, 'styleId', row) &&
+        reference('mps:order', 'mpsOrder', 'number', 'productionId', 'lines', 'productionLineId', 'status') &&
+        reference('order:productionorder', 'productionOrder', 'orderNo', 'status', 'adjustmentStatus', 'lines') &&
+        user.canViewField('productionOrderLine', 'itemId') &&
+        (kind === 'selfin'
+          ? user.canViewField('supplySchedule', key) && user.canViewField('supplyProgress', key)
+          : user.canViewField('stockFinished', 'mpsNo'));
     case 'factoryId':
       return reference('cooperation:process', 'cooperationProcess', 'factoryId') && reference('partner:factory', 'partnerFactory', 'code', 'name');
     case 'sourceLineId':

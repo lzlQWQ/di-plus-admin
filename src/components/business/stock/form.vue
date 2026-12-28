@@ -675,6 +675,7 @@
     'salesLineId',
     'lotId',
     'progressId',
+    'mpsLineId',
     'product',
     'materialId',
     'styleId',
@@ -712,7 +713,7 @@
       .filter((key) => {
         if (key === 'product') return !!config.sourceKey && dimensions.some(view);
         if (config.sourceKey && dimensions.includes(key)) return false;
-        return view(key) && (editable.value || lines.value.some((r) => r[key] != null));
+        return view(key) && ((editable.value && key !== 'mpsLineId') || lines.value.some((r) => r[key] != null));
       })
       .map((key) => ({
         dataIndex: key,

@@ -4,6 +4,7 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { modules, designRights } from '/@/components/business/design/modules';
 import { systemFields } from '/@/components/business/design/required-fields';
 import { allowed, canView, canViewRemainder, canWrite, captions, changes, configs, labelKey, stockApi, type Kind } from '/@/api/business/stock/stock-api';
+import { fromLot } from '/@/components/business/stock/components/detail-lines';
 import { stockExcelApi } from '../stock-excel-api';
 
 const user = vi.hoisted(() => ({
@@ -105,6 +106,28 @@ describe('库存单据 API 与 Excel', () => {
 });
 
 describe('库存单据业务授权', () => {
+  it('成品继承授权制单号，历史批次不推断，客户端提交不得指定制单行', () => {
+    const choice = { value: '42', label: '报工', take: '1', mpsLineId: '9007199254740999', mpsLineName: 'ZD-10' };
+    const row = fromLot('selfin', choice, (key) => canView('selfin', key));
+    expect(row).toMatchObject({ mpsLineId: choice.mpsLineId, mpsLineName: 'ZD-10', progressId: '42' });
+    expect(changes(row, undefined, configs.selfin.columns)).toEqual({ progressId: '42', quantity: '1' });
+    for (const kind of ['selfin', 'sale', 'allocate', 'transfer', 'salereturn', 'otherout'] as const) {
+      expect(canView(kind, 'mpsLineId')).toBe(true);
+      expect(canWrite(kind, 'mpsLineId', true)).toBe(false);
+      expect(canWrite(kind, 'mpsLineId', false)).toBe(false);
+    }
+    expect(fromLot('sale', { value: '4', label: '旧批号' }, () => true)).not.toHaveProperty('mpsLineId');
+    user.denied.add('stockFinished.mpsNo');
+    expect(canView('sale', 'mpsLineId')).toBe(false);
+    expect(canView('selfin', 'mpsLineId')).toBe(true);
+    user.denied.add('supplyProgress.mpsLineId');
+    expect(fromLot('selfin', choice, (key) => canView('selfin', key))).not.toHaveProperty('mpsLineName');
+    user.denied.clear();
+    user.denied.add('mps:order:query');
+    expect(canView('sale', 'mpsLineId')).toBe(false);
+    expect(canView('selfin', 'mpsLineId')).toBe(false);
+  });
+
   it('退厂限定原加工厂、外协加工单和入库来源，不允许物料批次混入', () => {
     for (const key of ['partnerFactory.code', 'partner:factory:query', 'cooperation:processin:query', 'cooperationProcessin.sourceLineId', 'cooperationProcess.factoryId', 'stockFinished.batch']) {
       user.denied.add(key);

@@ -159,7 +159,7 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
     row.eventMark = source.eventMark;
     if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;
   }
-  for (const key of ['styleId', 'skuId', 'materialId', 'binId', 'po', 'color', 'size', 'spec', 'unit']) {
+  for (const key of ['styleId', 'skuId', 'materialId', 'binId', 'mpsLineId', 'po', 'color', 'size', 'spec', 'unit']) {
     if (kind === 'selfin' && ['skuId', 'materialId', 'binId', 'spec'].includes(key)) continue;
     if (!visible(key) || source[key] == null) continue;
     row[key] = source[key];
