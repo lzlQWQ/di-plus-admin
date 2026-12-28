@@ -84,7 +84,7 @@
         v-bind="list.table"
         row-key="id"
         :query="query"
-        :columns="company?.arranged ?? columns"
+        :columns="visibleColumns"
         :data-source="rows"
         :loading="loading"
         :pagination="false"
@@ -142,7 +142,9 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -183,7 +185,15 @@
   const expanded = ref(false);
   const statuses = Object.keys(states).filter((s) => (meta.posting || s !== 'POSTED') && (kind === 'allocate' || s !== 'CLOSED'));
   const statusColors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', VOID: 'default' };
-  const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, status: '', keyword: '', extensionFilter: undefined as string | undefined });
+  const query = reactive({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    status: '',
+    keyword: '',
+    extensionFilter: undefined as string | undefined,
+    headerFilters: undefined as HeaderQuery['headerFilters'],
+    headerSort: undefined as HeaderQuery['headerSort'],
+  });
   const dates = ref<[string, string] | null>();
   const criteria = ref<Line>({});
   function fieldTitle(field: string) {
@@ -218,6 +228,8 @@
   function reset() {
     filters.value = {};
     query.extensionFilter = undefined;
+    query.headerFilters = undefined;
+    query.headerSort = undefined;
     expanded.value = false;
     applyDefaults({});
   }
@@ -367,7 +379,9 @@
   const widths: Record<string, number> = { number: 225, status: 112, date: 135, remark: 240, reason: 200, createTime: 174, updateTime: 174 };
   function applicable(field: string) {
     if (field === 'totalAmount') return meta.derived.includes('amount');
-    return !field.endsWith('Id') || meta.headers.includes(field);
+    if (field === 'totalQuantity') return view('unit');
+    if (field.endsWith('Id') || field === 'reason' || field === 'remark') return meta.headers.includes(field);
+    return true;
   }
   const baseColumns = computed(() =>
     order
@@ -378,14 +392,28 @@
         width: widths[field] ?? (field.endsWith('Id') ? 210 : 148),
         align: numeric.has(field) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: 'resize' as const,
+        headerQuery: true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
+  const visibleColumns = computed(() => company.value?.arranged ?? columns.value);
+  watch(visibleColumns, (next) => {
+    // 公司布局和个人列偏好都可能隐藏已有条件，避免用户无法清除隐形筛选。
+    const visible = new Set<string>();
+    for (const column of next) {
+      if (column.dataIndex) visible.add(column.dataIndex);
+    }
+    const retained = query.headerFilters?.filter(({ field }) => visible.has(field));
+    const clearSort = query.headerSort && !visible.has(query.headerSort.field);
+    if (retained?.length === query.headerFilters?.length && !clearSort) return;
+    query.headerFilters = retained;
+    if (clearSort) query.headerSort = undefined;
+    search();
+  });
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((column) => baseKeys.value.has(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
 
   // 分页与导出共用最近一次成功发出的条件，输入框中尚未查询的值不影响结果。
@@ -396,6 +424,8 @@
       dateStart: view('date') ? dates.value?.[0] : undefined,
       dateEnd: view('date') ? dates.value?.[1] : undefined,
       extensionFilter: query.extensionFilter,
+      headerFilters: query.headerFilters?.map(({ field, value }) => ({ field, value })),
+      headerSort: query.headerSort ? { ...query.headerSort } : undefined,
       warehouseId: view('warehouseId') ? criteria.value.warehouseId : undefined,
     };
   }

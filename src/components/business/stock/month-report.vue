@@ -81,9 +81,9 @@
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon message="月结报表读取失败，请刷新重试" />
-      <a-empty v-else-if="!columns.length" description="所有列已隐藏，请在列设置中恢复" />
-      <RecordTable v-else v-bind="list.table" :query="paging" :columns="columns" :data-source="rows" row-key="id"
-        :loading="loading" :pagination="false" bordered size="small" @query-change="firstPage">
+      <a-empty v-else-if="!visibleColumns.length" description="所有可见列已隐藏，请在列设置中恢复" />
+      <RecordTable v-else v-bind="list.table" :query="paging" :columns="visibleColumns" :data-source="rows" row-key="id"
+        :loading="loading || busy" :pagination="false" bordered size="small" @query-change="firstPage">
         <template #bodyCell="{ column, text }">
           <span v-if="quantities.has(column.dataIndex)" class="quantity" :class="{ closing: column.dataIndex === 'closing', negative: negative(text) }">{{ displayDecimal(text) }}</span>
           <template v-else>{{ text || '—' }}</template>
@@ -117,6 +117,7 @@
   import { isSkuField, skuFields, keywordPrompt, titles as reportTitles } from '/@/components/business/stock/report-fields';
   import { useStockVariantAccess } from '/@/components/business/stock/report-permissions';
   import { useRecordList } from '/@/components/framework/record-list';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -204,8 +205,8 @@
     width: widths[dataIndex] || 136,
     align: quantities.has(dataIndex) ? 'right' : 'left',
     ellipsis: true,
-    // 按整仓流水聚合后在服务端分页，禁止只对当前页过滤或排序。
-    headerQuery: 'resize' as const,
+    // 服务端汇总期间流水，再在全量授权批次上执行表头筛选和排序。
+    headerQuery: true,
   })));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
@@ -222,7 +223,11 @@
   const defaults = (): Filters & { month: string; warehouseId?: Id } => ({ month: dayjs().subtract(1, 'month').format('YYYY-MM') });
   const draft = ref(defaults());
   const applied = ref<Filters & Period>();
-  const paging = reactive({ pageNum: 1, pageSize: PAGE_SIZE });
+  // 混合查询保留任一档案可见的列，限定类别后不能借另一类的查看权打开表头筛选。
+  const visibleColumns = computed(() => material
+    ? columns.value.filter(({ dataIndex }) => materialSource(dataIndex, applied.value?.category))
+    : columns.value);
+  const paging = reactive<HeaderQuery & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: PAGE_SIZE });
   const result = ref<MonthPage<Row>>();
   const total = computed(() => Number(result.value?.total || 0));
   const failed = ref(false);
@@ -249,12 +254,20 @@
 
   function reset() {
     if (busy.value) return;
+    delete paging.headerFilters;
+    delete paging.headerSort;
     draft.value = defaults();
     expanded.value = false;
     search();
   }
   function categoryChanged() {
     for (const key of ['color', 'spec'] as const) if (!materialSource(key, draft.value.category)) delete draft.value[key];
+    // 切换物料类别时，不继续用另一类档案可见的颜色、规格或单位限定结果。
+    if (paging.headerFilters) {
+      paging.headerFilters = paging.headerFilters.filter(({ field }) => materialSource(field, draft.value.category));
+      if (!paging.headerFilters.length) delete paging.headerFilters;
+    }
+    if (paging.headerSort && !materialSource(paging.headerSort.field, draft.value.category)) delete paging.headerSort;
     search();
   }
   function quantityChanged(key: 'hideZero' | 'abnormalOnly') {
@@ -327,7 +340,7 @@
     const token = generation;
     exporting.value = true;
     try {
-      await api.exportExcel({ ...applied.value, pageSize: paging.pageSize, pageNum: 1 });
+      await api.exportExcel({ ...applied.value, ...paging, pageNum: 1 });
     } catch (error) {
       if (generation === token) errorReporter.captureError(error);
     } finally {

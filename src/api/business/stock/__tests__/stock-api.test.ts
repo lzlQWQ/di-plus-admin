@@ -38,7 +38,8 @@ const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark:
 describe('库存单据 API 与 Excel', () => {
   it('十二类单据、报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
     const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
-    expect(ids).toHaveLength(22);
+    expect(ids).toHaveLength(23);
+    expect(ids).toContainEqual(['STOCK_WARNING_PURCHASE', 31050]);
     expect(ids).toContainEqual(['STOCK_MONTH', 30741]);
     expect(ids).toContainEqual(['STOCK_MATERIAL_MONTH', 30977]);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
@@ -106,6 +107,29 @@ describe('库存单据 API 与 Excel', () => {
 });
 
 describe('库存单据业务授权', () => {
+  it('子款报工带入唯一规格和只读标记，制单或规格撤权后不再带入，保存只传可写字段', () => {
+    const choice = {
+      value: '48',
+      label: '报工',
+      take: '3',
+      mpsLineId: '9007199254740999',
+      styleId: '111',
+      skuId: '9007199254740998',
+      skuName: '衬衣 · 红 · S',
+    };
+    const pick = () => fromLot('selfin', choice, (key) => canView('selfin', key, choice));
+    const row = pick();
+    expect(row).toMatchObject({ skuId: choice.skuId, skuName: choice.skuName, skuPinned: true });
+    expect(changes(row, undefined, configs.selfin.columns)).toEqual({ progressId: '48', skuId: choice.skuId, quantity: '3' });
+    user.denied.add('supplyProgress.mpsLineId');
+    expect(pick()).not.toHaveProperty('skuId');
+    user.denied.clear();
+    user.denied.add('stockSelfin.skuId');
+    expect(pick()).not.toHaveProperty('skuPinned');
+    expect(pick()).not.toHaveProperty('skuName');
+    expect(fromLot('selfin', { ...choice, mpsLineId: undefined }, () => true)).not.toHaveProperty('skuId');
+  });
+
   it('成品继承授权制单号，历史批次不推断，客户端提交不得指定制单行', () => {
     const choice = { value: '42', label: '报工', take: '1', mpsLineId: '9007199254740999', mpsLineName: 'ZD-10' };
     const row = fromLot('selfin', choice, (key) => canView('selfin', key));
@@ -224,6 +248,13 @@ describe('库存单据业务授权', () => {
     expect(allowed(kind, row, 'unapprove')).toBe(true);
     user.permissionsReady = false;
     expect(allowed(kind, row, 'unapprove')).toBe(false);
+  });
+  it('智能调拨禁止手工反审核，仍可冲销或作废以释放占用', () => {
+    const approved = { id: '1', version: 1, status: 'APPROVED', manualEditLocked: true };
+    expect(allowed('transfer', approved, 'unapprove')).toBe(false);
+    expect(allowed('transfer', approved, 'void')).toBe(true);
+    expect(allowed('transfer', { ...approved, status: 'POSTED' }, 'reverse')).toBe(true);
+    expect(allowed('transfer', { ...approved, manualEditLocked: undefined }, 'unapprove')).toBe(true);
   });
   it('成品与物料批次按来源隔离，库位、客户和衍生字段不会越权', () => {
     user.denied.add('stockSale.price');

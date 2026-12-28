@@ -1,4 +1,5 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { PageParams, ReportFilters, StockPage, StockRow, StockVariant } from '/@/api/business/stock/stock-report-api';
 import { getDownload, getRequest, postRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
@@ -10,7 +11,7 @@ export interface Period {
 }
 
 export type MonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'size' | 'po' | 'hideZero' | keyof StockVariant>;
-export type MonthQuery = Period & MonthFilters & PageParams;
+export type MonthQuery = Period & MonthFilters & PageParams & HeaderQuery;
 export type MonthRow = StockVariant & Pick<
   StockRow,
   'id' | 'skuId' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'

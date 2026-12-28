@@ -160,7 +160,9 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
     if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;
   }
   for (const key of ['styleId', 'skuId', 'materialId', 'binId', 'mpsLineId', 'po', 'color', 'size', 'spec', 'unit']) {
-    if (kind === 'selfin' && ['skuId', 'materialId', 'binId', 'spec'].includes(key)) continue;
+    if (kind === 'selfin' && ['materialId', 'binId', 'spec'].includes(key)) continue;
+    // 仅制单已明确子款规格时自动带入，普通报工仍由库管选择规格。
+    if (kind === 'selfin' && key === 'skuId' && (!source.mpsLineId || !visible('mpsLineId'))) continue;
     if (!visible(key) || source[key] == null) continue;
     row[key] = source[key];
     if (key.endsWith('Id')) {
@@ -168,6 +170,7 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
       row[name] = source[name];
     }
   }
+  if (kind === 'selfin' && row.mpsLineId && row.skuId) row.skuPinned = true;
   if (row.materialId) row.materialType = source.materialType;
   return row;
 }

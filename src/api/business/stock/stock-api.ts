@@ -128,7 +128,7 @@ function config(kind: Kind) {
 }
 export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind)])) as Record<Kind, ReturnType<typeof config>>;
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
-export type DocumentRow = Line & { version?: number; number?: string; status?: string; lines?: Line[]; extensions?: Values };
+export type DocumentRow = Line & { version?: number; number?: string; status?: string; manualEditLocked?: boolean; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', CLOSED: '已关闭', VOID: '已作废' };
 export const actions: Record<string, string> = {
@@ -388,7 +388,7 @@ export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
     case 'approve':
       return row.status === 'DRAFT';
     case 'unapprove':
-      return row.status === 'APPROVED';
+      return row.status === 'APPROVED' && !row.manualEditLocked;
     case 'void':
       return row.status === 'DRAFT' || row.status === 'APPROVED';
     case 'delete':

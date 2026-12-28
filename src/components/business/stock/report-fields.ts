@@ -102,8 +102,8 @@ export function columnsFor(kind: ReportKind, level: ReportLevel, view: Visible) 
       width: widths[field] ?? 136,
       align: numeric.has(field) ? 'right' : 'left',
       ellipsis: true,
-      // 聚合后服务端分页，禁止表头只对当前页做过滤或排序。
-      headerQuery: 'resize' as const,
+      // 主表和批次按授权后的完整结果查排，原始流水保持过账顺序。
+      headerQuery: level === 'events' ? ('resize' as const) : true,
     }));
 }
 

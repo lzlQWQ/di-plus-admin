@@ -4,9 +4,27 @@ import { all, node, renderer, settle, click, content, container } from '/@/test-
 import StockReport from '../../report-list.vue';
 import { reportConfig, filterConditions, columnsFor, reportFields } from '../../report-fields';
 import { stockReportApi, type ReportKind, type ReportFilters } from '/@/api/business/stock/stock-report-api';
+import { warningPurchaseApi, type WarningPurchase } from '/@/api/business/stock/warning-purchase-api';
+import { canCreateWarning, warningLine } from '../../warning-purchase';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), navigate: vi.fn(), denied: new Set<string>() }));
-vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, getDownload: mocks.download }));
+const purchase = vi.hoisted(() => ({ start: vi.fn(), post: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, getDownload: mocks.download, postRequest: purchase.post }));
+vi.mock('/@/components/business/order/form.vue', () => ({
+  default: defineComponent({
+    setup(_, context) {
+      const open = ref(false);
+      context.expose({
+        open,
+        startWarning(source: WarningPurchase) {
+          open.value = true;
+          purchase.start(source);
+        },
+      });
+      return () => (open.value ? h('button', { onClick: () => (open.value = false) }, '关闭采购') : null);
+    },
+  }),
+}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.navigate }) }));
@@ -15,6 +33,7 @@ vi.mock('/@/store/modules/system/user', () => ({
     permissionsReady: true,
     hasPermission: (key: string) => !mocks.denied.has(key),
     canViewField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
+    canEditField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
   }),
 }));
 vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) } }));
@@ -52,6 +71,7 @@ async function mount(kind: ReportKind) {
     'form',
     'form-item',
     'alert',
+    'spin',
     'radio-group',
     'radio-button',
     'card',
@@ -91,7 +111,135 @@ beforeEach(() => {
     .mockImplementation(async (url: string, params: { groupKey?: string }) => data(url.includes('finished') || params.groupKey ? lotId : groupKey));
 });
 afterEach(() => cleanup?.());
+describe('库存预警转采购', () => {
+  const source: WarningPurchase = {
+    id: groupKey,
+    category: '面料',
+    itemId: lotId,
+    itemCode: '0002',
+    itemName: '测试面料',
+    warehouseName: 'W1 · 面料仓',
+    unit: '米',
+    balance: '3',
+    reserved: '1',
+    available: '2',
+    lowerQuantity: '10',
+    upperQuantity: '20',
+    draftQuantity: '1',
+    transitQuantity: '4',
+    suggestedQuantity: '13.00000000',
+    purchaseHistory: [{ id: warehouseId, orderNo: 'CG001', status: 'DRAFT', quantity: '1' }],
+  };
+  async function select() {
+    mocks.get.mockResolvedValueOnce({ data: { list: [source, { ...source, id: lotId, category: '成品' }], total: 2 } });
+    const view = await mount('warning');
+    view.find('table').rowSelection.onChange([groupKey]);
+    await settle();
+    return view;
+  }
+  it('只允许单选面辅料，打开采购后重新测算，额度用完只读历史', async () => {
+    const { root, find } = await select();
+    const choose = async (ids: string[]) => {
+      find('table').rowSelection.onChange(ids);
+      await settle();
+      return all(root).find((n) => n.type === 'button' && content(n).trim() === '预警转采购')!.props.disabled;
+    };
+    expect(await choose([lotId])).toBe(true);
+    expect(await choose([groupKey, lotId])).toBe(true);
+    expect(await choose([groupKey])).toBe(false);
+    mocks.get.mockResolvedValueOnce({ data: source }).mockResolvedValueOnce({ data: { ...source, suggestedQuantity: '0' } });
+    await click(root, '预警转采购');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/warning/purchases/' + groupKey);
+    expect(find('table')['data-source']).toEqual(source.purchaseHistory);
+    await vi.waitFor(() => expect(all(root).find((n) => content(n).trim() === '新建面料采购单' && n.type === 'button')?.props.disabled).toBe(false));
+    await click(root, '新建面料采购单');
+    expect(purchase.start).toHaveBeenCalledWith(source);
+    await click(root, '关闭采购');
+    expect(content(root)).not.toContain('新建面料采购单');
+    expect(find('table')['data-source']).toEqual(source.purchaseHistory);
+    expect(mocks.get).toHaveBeenCalledTimes(3);
+  });
+  it.each([
+    'stock:warning:purchase',
+    'stockWarning.suggestedQuantity',
+    'stockWarning.purchaseHistory',
+    'stockWarning.draftQuantity',
+    'supplyInbound.unit',
+  ])('撤销 %s 隐藏入口', async (key) => {
+    mocks.denied.add(key);
+    const { root } = await select();
+    expect(content(root)).not.toContain('预警转采购');
+  });
+  it('缺少面料采购数量新增权限时仍可看历史，测算失败不显示上次数据', async () => {
+    mocks.denied.add('fabricPurchaseLineCreate.quantity');
+    const { root, find } = await select();
+    mocks.get.mockResolvedValueOnce({ data: source }).mockRejectedValueOnce(new Error());
+    await click(root, '预警转采购');
+    expect(content(root)).not.toContain('新建面料采购单');
+    expect(find('table')['data-source']).toEqual(source.purchaseHistory);
+    await click(root, '重新测算');
+    expect(find('table', 1)).toBeUndefined();
+  });
+  it('面辅料来源分开授权，预警主键和八位数量原样传递，完整保留采购动态字段与操作记录', async () => {
+    const rights = { hasPermission: () => true, canViewField: () => true, canEditField: () => true };
+    expect(canCreateWarning(rights, 'accessoryPurchase', source)).toBe(false);
+    expect(canCreateWarning({ ...rights, canEditField: (_, key) => key !== 'warehouse' }, 'fabricPurchase', source)).toBe(false);
+    const small = { ...source, suggestedQuantity: '0.00000001' };
+    expect(canCreateWarning(rights, 'fabricPurchase', small)).toBe(true);
+    expect(warningLine(small)).toEqual({ itemId: lotId, itemCode: '0002', itemName: '测试面料', unitName: '米', quantity: '0.00000001' });
+    const input = { warehouse: source.warehouseName, lines: [warningLine(small)], extensions: { note: '补货' } };
+    const config = { params: { pageActions: '保存' } };
+    await warningPurchaseApi.save(small, input, config);
+    expect(purchase.post).toHaveBeenLastCalledWith('/admin/order/fabric-purchase/warnings/' + groupKey, input, config);
+    await warningPurchaseApi.save({ ...source, category: '辅料' }, input);
+    expect(purchase.post).toHaveBeenLastCalledWith('/admin/order/accessory-purchase/warnings/' + groupKey, input);
+  });
+});
 describe('库存报表按仓库和字段授权', () => {
+  it.each(kinds)('%s 表头条件重回第一页，翻页与导出共用已执行查询，重置清除表头', async (kind) => {
+    const { root, find } = await mount(kind);
+    find('pagination').onChange(2, 20);
+    await settle();
+    const table = find('table');
+    expect(table.columns.every((column: { headerQuery: boolean }) => column.headerQuery === true)).toBe(true);
+    const headers = {
+      headerFilters: [{ field: 'itemCode', value: '0002' }],
+      headerSort: { field: kind === 'report' ? 'closing' : 'available', asc: false },
+    };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    const params = { ...headers, pageNum: 1, pageSize: 20 };
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/page', params);
+    find('pagination').onChange(2, 20);
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/page', { ...params, pageNum: 2 });
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/exports', params);
+    await click(root, '重置');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/page', { pageNum: 1, pageSize: 20 });
+  });
+  it('批次使用独立表头，隐藏条件列后清理条件，不影响上层汇总', async () => {
+    const { root, find, detail } = await mount('summary');
+    find('table').query.headerSort = { field: 'itemCode', asc: true };
+    find('table').onQueryChange();
+    await settle();
+    await detail(0);
+    const table = find('table', 1);
+    expect(table.query.headerSort).toBeUndefined();
+    table.query.headerFilters = [{ field: 'batch', value: '0200' }];
+    table.onQueryChange();
+    await settle();
+    await click(root, '导出批次');
+    expect(mocks.download).toHaveBeenLastCalledWith(
+      '/admin/stock/summary/exports',
+      expect.objectContaining({ groupKey, headerFilters: [{ field: 'batch', value: '0200' }] })
+    );
+    find('operator', 1)['onUpdate:modelValue'](table.columns.filter((c: { dataIndex: string }) => c.dataIndex !== 'batch'));
+    await settle();
+    expect(mocks.get.mock.calls.at(-1)?.[1]).not.toHaveProperty('headerFilters');
+    expect(find('table').query.headerSort).toEqual({ field: 'itemCode', asc: true });
+  });
   it.each(kinds)('%s 查询与导出命名空间一致，技术键不作展示', async (kind) => {
     const api = stockReportApi(kind);
     const params = { warehouseId, pageNum: 1, pageSize: 20 };

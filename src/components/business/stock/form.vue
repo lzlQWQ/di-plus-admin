@@ -21,6 +21,7 @@
           <a-tag v-if="status" :color="status === 'POSTED' ? 'success' : status === 'APPROVED' ? 'processing' : undefined">{{
             states[status]
           }}</a-tag>
+          <span v-if="status && original?.manualEditLocked">智能调拨单不能改写或反审核，已过账时请先冲销再作废。</span>
           <span v-if="collapsed" class="summary">{{ summary }}</span>
           <a-button type="link" class="collapse" :aria-expanded="!collapsed" @click="collapsed = !collapsed"
             >{{ collapsed ? '展开单头' : '收起单头' }} <DownOutlined v-if="collapsed" /><UpOutlined v-else />
@@ -186,10 +187,13 @@
           </a-space>
           <p v-if="hint" class="hint">{{ hint }}</p>
           <RecordTable
-            :key="hasPages ? 'paged' : tab"
             :row-key="rowKey"
             :columns="columns"
-            :data-source="pageRows"
+            ref="detailTable"
+            :data-source="lines"
+            :local-page="localPage"
+            @local-rows="syncRows"
+            @query-change="queryChanged"
             :pagination="false"
             :row-selection="write('lines') ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
             :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(260px,calc(100dvh - 510px))' }"
@@ -239,7 +243,7 @@
                 >
               </template>
             </template>
-            <template #emptyText>{{ emptyMessage }}</template>
+            <template #emptyText>{{ lines.length ? '没有符合筛选条件的明细' : emptyMessage }}</template>
           </RecordTable>
           <div v-if="hasPages" class="query-table-page">
             <a-space>
@@ -249,7 +253,7 @@
             <a-pagination
               :current="page"
               :page-size="size"
-              :total="lines.length"
+              :total="matched.length"
               :disabled="busy"
               show-less-items
               show-size-changer
@@ -338,7 +342,8 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, watch, onBeforeUnmount } from 'vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -457,35 +462,15 @@
   const sourceLimits = ref(new Map<string, string>());
   const canShowLimit = computed(() => canViewRemainder(kind) && sourceLimits.value.size > 0);
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const page = ref(1),
-    size = ref(PAGE_SIZE);
-  const hasPages = computed(() => lines.value.length > Math.min(size.value, PAGE_SIZE));
-  const offset = computed(() => (page.value - 1) * size.value);
-  const pageRows = computed(() => lines.value.slice(offset.value, offset.value + size.value));
-  function switchPage(at: number, limit: number) {
-    page.value = limit === size.value ? at : 1;
-    size.value = limit;
-  }
-  function reveal(index: number) {
-    page.value = Math.floor(Math.max(0, index) / size.value) + 1;
-  }
-  watch(
-    () => PAGE_SIZE_OPTIONS.join(','),
-    () => {
-      if (!PAGE_SIZE_OPTIONS.includes(String(size.value))) switchPage(1, PAGE_SIZE);
-    }
-  );
-  watch(
-    () => lines.value.length,
-    (n) => {
-      if (n <= offset.value) reveal(n - 1);
-    }
-  );
+  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+    useDetailPage(lines, checked, rowKey);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
 
   const canTransfer = () => canUseSource(kind, original.value);
-  const editable = computed(() => can('query') && canTransfer() && (original.value ? status.value === 'DRAFT' && can('update') : can('add')));
+  const editable = computed(
+    () => can('query') && canTransfer() && (original.value ? status.value === 'DRAFT' && !original.value.manualEditLocked && can('update') : can('add'))
+  );
   const write = (key: string) => editable.value && canWrite(kind, key, !original.value);
   const required = (key: string) => config.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) =>
@@ -534,7 +519,7 @@
   });
   const checkedRows = computed(() => lines.value.filter((r) => checked.value.includes(rowKey(r))));
   const bookRows = computed(() =>
-    (checkedRows.value.length ? checkedRows.value : lines.value).filter(
+    (checkedRows.value.length ? checkedRows.value : matched.value).filter(
       (r) => canView(kind, 'bookQuantity', r) && rowWrite(r, 'quantity') && r.bookQuantity != null && !r.quantity
     )
   );
@@ -635,7 +620,7 @@
     if (kind === 'factoryreject' && !draft.value.factoryId) return '请先选择加工厂，再选择原厂入库批次。';
     if (kind === 'salereturn' && !draft.value.customerId) return '请先选择客户，再选择已过账的销售出库单。';
     return {
-      count: '实盘数可为零。带入账面数只填所选行中的空值，未勾选时填全部空值。盘点期间发生收发时请重新选批复盘。',
+      count: '实盘数可为零。带入账面数只填所选行中的空值，未勾选时填筛选结果内的空值。盘点期间发生收发时请重新选批复盘。',
       adjust: '正数调增，负数调减。请在单头填写调整原因。',
       transfer: '调入与调出仓库须不同。新批号留空时自动生成，过账时同步出入库。',
       roll: '一行一卷。勾选一行可连续扫码，或在空卷号处粘贴 Excel 的卷号、数量两列。',
@@ -718,7 +703,13 @@
       .map((key) => ({
         dataIndex: key,
         title: key === 'product' ? (config.finishedOnly ? '款号与配码' : '商品与规格') : names[key] + (editable.value && (required(key) || key === 'skuId') ? ' *' : ''),
-        headerQuery: 'resize',
+        ...detailHeader(numeric.has(key), (row: Line) => {
+          if (key === 'product') return productName(row) + ' ' + variants(row);
+          if (unused(row, key) || !canView(kind, key, row)) return;
+          if (key === 'amount' && editable.value) return amount(row);
+          if (key === 'difference') return variance(row);
+          return row[labelKey(key)];
+        }),
         width: columnWidth(key),
       })),
     ...rowFields.columns('lines'),
@@ -827,6 +818,7 @@
     return key === 'styleId' ? ['color', 'size', 'po', 'skuId'] : key === 'materialId' ? ['color', 'spec'] : [];
   }
   function lockedReference(row: Line, key: string) {
+    if (kind === 'selfin' && key === 'skuId' && row.skuPinned) return true;
     if (kind === 'otherin' && row.skuId && ['color', 'size'].includes(key)) return true;
     if (!editable.value || !row[key] || !cellWrite(row, key)) return false;
     return children(key).some((k) => config.columns.includes(k) && !cellWrite(row, k) && (!!row.id || !!row[k]));
@@ -932,6 +924,7 @@
         if (key.endsWith('Id')) result[labelKey(key)] = row[labelKey(key)];
       }
     if (result.materialId) result.materialType = row.materialType;
+    if (kind === 'selfin' && result.skuId && result.mpsLineId && row.skuPinned) result.skuPinned = true;
     rowFields.copy('lines', row, result);
     return result;
   }
@@ -1063,6 +1056,7 @@
     );
   }
   function reset() {
+    detailTable.value?.reset?.();
     ++epoch;
     confirm?.destroy();
     confirm = undefined;

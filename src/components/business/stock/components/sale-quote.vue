@@ -5,6 +5,7 @@
         <strong>{{ customerName || '当前客户' }}</strong>
         <span>业务日期 {{ effectiveDate }}</span>
         <a-tag>{{ colorName }} · {{ sizeName }}</a-tag>
+        <a-button :disabled="loading || !!fetching" @click="reset">重置筛选</a-button>
       </a-space>
       <div class="note">点击规格行查价。按业务日期依次查找已审核且有效的客户授权价、等级价和常规价。只更新当前明细。</div>
       <a-alert v-if="failed" type="error" show-icon message="读取规格失败，请重试" />
@@ -16,6 +17,8 @@
         :row-selection="selection"
         :custom-row="quoteRow"
         :columns="columns"
+        :query="headers"
+        @query-change="load(1)"
         :data-source="rows"
         :pagination="false"
         :scroll="{ x: 'max-content', y: 'min(32dvh, 320px)' }"
@@ -26,11 +29,15 @@
         <template #emptyText>暂无匹配的规格，请核对款号、颜色、尺码与来源权限</template>
       </RecordTable>
       <a-pagination
-        v-if="total > PAGE_SIZE"
+        v-if="!skuId && total > 0"
         :current="page"
         :total="total"
-        :page-size="PAGE_SIZE"
-        :show-size-changer="false"
+        :page-size="size"
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
+        show-size-changer
+        show-quick-jumper
+        show-less-items
         :disabled="loading || !!fetching"
         @change="load"
       />
@@ -54,12 +61,13 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref } from 'vue';
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { customerPriceApi, type PriceQuote, type PriceSku } from '/@/api/business/product/price/customer-price-api';
   import { customerPriceAccess, labels, skuFields } from '/@/components/business/product/sku/customer-price-access';
-  import { PAGE_SIZE } from '/@/constants/common-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { numberIssue } from './detail-lines';
@@ -81,11 +89,13 @@
   const user = useUserStore();
   const rights = customerPriceAccess('customer', user);
   const columns = computed(() =>
-    skuFields.filter((field) => rights.view(field)).map((field) => ({ dataIndex: field, title: labels[field], width: 132, headerQuery: false }))
+    skuFields.filter((field) => rights.view(field)).map((field) => ({ dataIndex: field, title: labels[field], width: 132, headerQuery: true }))
   );
   const rows = ref<PriceSku[]>([]);
   const selected = ref<PriceQuote>();
   const page = ref(1);
+  const size = ref(PAGE_SIZE);
+  const headers = ref<HeaderQuery>({});
   const total = ref(0);
   const loading = ref(false);
   const fetching = ref<string>();
@@ -104,28 +114,42 @@
     return { style: { cursor: 'pointer' }, onClick: () => loadQuote(row) };
   }
 
-  async function load(next: number) {
+  function reset() {
+    headers.value = {};
+    void load(1);
+  }
+
+  async function load(next: number, pageSize = size.value) {
     if (loading.value || fetching.value || !active()) return;
     const { itemId, colorName, sizeName } = props;
     loading.value = true;
     failed.value = unavailable.value = false;
-    page.value = next;
+    page.value = pageSize === size.value ? next : 1;
+    size.value = pageSize;
+    total.value = 0;
     selected.value = undefined;
     rows.value = [];
     try {
-      // 已分规格只展示准确匹配项。旧批次仍按款色码分页，由操作人确认品牌及子款。
-      const size = props.skuId ? 100 : PAGE_SIZE;
-      for (let index = next; ; index++) {
-        const { data } = await customerPriceApi.candidates({ pageNum: index, pageSize: size, itemId, colorName, sizeName });
-        if (!active()) return;
-        const matches = data.list.filter((sku) => sku.skuId && (!props.skuId || sku.skuId === props.skuId) &&
-          sku.itemId === itemId && sku.colorName === colorName && sku.sizeName === sizeName);
-        if (!props.skuId || matches.length || !data.list.length || index * size >= data.total) {
-          rows.value = matches;
-          total.value = props.skuId ? matches.length : data.total;
-          break;
-        }
-      }
+      // 已指定规格时直接由授权 SQL 同时过滤主键和款色码，不逐页下载其他品牌的记录。
+      const { data } = await customerPriceApi.candidates({
+        ...headers.value,
+        pageNum: page.value,
+        pageSize,
+        itemId,
+        skuId: props.skuId,
+        colorName,
+        sizeName,
+      });
+      if (!active()) return;
+      rows.value = data.list.filter(
+        (sku) =>
+          sku.skuId &&
+          (!props.skuId || sku.skuId === props.skuId) &&
+          sku.itemId === itemId &&
+          sku.colorName === colorName &&
+          sku.sizeName === sizeName
+      );
+      total.value = props.skuId ? rows.value.length : data.total;
     } catch {
       failed.value = true;
     } finally {
@@ -134,7 +158,15 @@
   }
   async function loadQuote(row: PriceSku) {
     const { skuId, skuVersion } = row;
-    if (!skuId || (props.skuId && props.skuId !== skuId) || loading.value || fetching.value || !active() || !rows.value.some((item) => item.skuId === skuId && item.skuVersion === skuVersion)) return;
+    if (
+      !skuId ||
+      (props.skuId && props.skuId !== skuId) ||
+      loading.value ||
+      fetching.value ||
+      !active() ||
+      !rows.value.some((item) => item.skuId === skuId && item.skuVersion === skuVersion)
+    )
+      return;
     selected.value = undefined;
     if (skuVersion == null || !Number.isInteger(skuVersion) || skuVersion < 0) {
       unavailable.value = true;
@@ -145,7 +177,13 @@
     try {
       const { data } = await customerPriceApi.quote({ skuId, skuVersion, customerId: props.customerId, effectiveDate: props.effectiveDate });
       if (!active()) return;
-      if (data?.skuId !== skuId || data.skuVersion !== skuVersion || !Object.hasOwn(sources, data.source) || typeof data.price !== 'string' || numberIssue('sale', 'price', data.price))
+      if (
+        data?.skuId !== skuId ||
+        data.skuVersion !== skuVersion ||
+        !Object.hasOwn(sources, data.source) ||
+        typeof data.price !== 'string' ||
+        numberIssue('sale', 'price', data.price)
+      )
         unavailable.value = true;
       else selected.value = data;
     } catch {
@@ -157,6 +195,24 @@
   function apply() {
     if (active() && selected.value && !loading.value && !fetching.value) emit('apply', displayDecimal(selected.value.price));
   }
+  watch(
+    () => [user.permissionVersion, props.itemId, props.skuId, props.colorName, props.sizeName, props.customerId, props.effectiveDate],
+    () => {
+      alive = false;
+      rows.value = [];
+      selected.value = undefined;
+      emit('close');
+    }
+  );
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (PAGE_SIZE_OPTIONS.includes(String(size.value))) return;
+      size.value = PAGE_SIZE;
+      if (loading.value || fetching.value) emit('close');
+      else void load(1);
+    }
+  );
   void load(1);
 </script>
 

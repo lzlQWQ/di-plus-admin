@@ -1,4 +1,5 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { MonthAction, MonthPage, Period } from '/@/api/business/stock/month-api';
 import type { Category, PageParams, ReportFilters, StockRow } from '/@/api/business/stock/stock-report-api';
 import { getDownload, getRequest, postRequest } from '/@/lib/axios';
@@ -9,7 +10,7 @@ export type MaterialMonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'sp
   category?: MaterialCategory;
   abnormalOnly?: boolean;
 };
-export type MaterialMonthQuery = Period & MaterialMonthFilters & PageParams;
+export type MaterialMonthQuery = Period & MaterialMonthFilters & PageParams & HeaderQuery;
 export type MaterialMonthRow = Pick<
   StockRow,
   'id' | 'warehouseName' | 'itemCode' | 'itemName' | 'color' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'

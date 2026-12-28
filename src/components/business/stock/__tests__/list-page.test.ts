@@ -191,7 +191,8 @@ describe('库存列表交互', () => {
     expect(canCreateStock('selfin')).toBe(false);
     mocks.denied.clear();
     mocks.denied.add('stock:selfin:transfer');
-    const { root } = await mount('selfin');
+    const { root, find } = await mount('selfin');
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'reason' }));
     expect(content(root)).not.toMatch(/新建|复制新增/);
     expect(content(root)).toContain('详情');
   });
@@ -218,6 +219,25 @@ describe('库存列表交互', () => {
     });
     expect(find('pagination').current).toBe(1);
     expect(find('pagination')['page-size']).toBe(20);
+  });
+  it('固定列按服务端表头查排，翻页及导出使用同一组已执行条件，隐藏列和重置清理条件', async () => {
+    const { find, root } = await mount();
+    const table = find('table');
+    expect(table.columns.every((column: { headerQuery: boolean }) => column.headerQuery === true)).toBe(true);
+    table.query.headerFilters = [{ field: 'targetWarehouseName', value: '主仓' }];
+    table.query.headerSort = { field: 'totalQuantity', asc: false };
+    table.onQueryChange();
+    await settle();
+    const headers = { headerFilters: [{ field: 'targetWarehouseName', value: '主仓' }], headerSort: { field: 'totalQuantity', asc: false } };
+    expect(find('excel').query).toMatchObject(headers);
+    find('pagination').onChange(2, find('pagination')['page-size']);
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/stock/transfer/page', expect.objectContaining({ ...headers, pageNum: 2 }));
+    find('operator')['onUpdate:modelValue'](table.columns.filter((column: { dataIndex: string }) => column.dataIndex !== 'targetWarehouseName'));
+    await settle();
+    expect(find('excel').query).toMatchObject({ headerFilters: [], headerSort: headers.headerSort });
+    await click(root, '重置');
+    expect(find('excel').query).toMatchObject({ headerFilters: undefined, headerSort: undefined });
   });
   it('查询时较早的响应最后返回也不可覆盖新结果', async () => {
     const { find } = await mount();
@@ -261,11 +281,13 @@ describe('库存列表交互', () => {
   it('无客户查询权和价格查看权时，不显示受限列、金额或新建入口', async () => {
     mocks.denied.add('customer:archive:query');
     mocks.denied.add('stockSale.price');
+    mocks.denied.add('stockSale.unit');
     mocks.denied.add('stock:sale:post');
     const { find, root } = await mount('sale');
     const keys = find('operator')['model-value'].map((c: { dataIndex: string }) => c.dataIndex);
     expect(keys).not.toContain('customerName');
     expect(keys).not.toContain('totalAmount');
+    expect(keys).not.toContain('totalQuantity');
     expect(content(root)).not.toContain('新建');
     expect(
       all(root)

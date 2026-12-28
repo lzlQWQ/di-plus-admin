@@ -13,6 +13,7 @@
           @click="exportExcel"
           ><DownloadOutlined />{{ level === 'events' ? '导出流水' : level === 'lots' ? '导出批次' : '导出' }}</a-button
         >
+        <WarningPurchasePanel v-if="kind === 'warning' && level === 'main'" :row="loading ? undefined : list.single" />
         <slot name="actions" />
         <span v-if="note" class="grid-note">{{ note }}</span>
       </div>
@@ -43,7 +44,7 @@
       size="small"
       bordered
       :scroll="{ x: 'max-content' }"
-      @query-change="refresh"
+      @query-change="search"
     >
       <template #bodyCell="{ column, text, record }">
         <a v-if="column.dataIndex === link && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
@@ -95,12 +96,14 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { stockReportApi, type ReportKind, type ReportFilters, type StockRow, type StockEvent } from '/@/api/business/stock/stock-report-api';
   import { reportConfig, columnsFor, filterConditions, reportFields, type ReportLevel } from '../report-fields';
   import { useReportAccess } from '../report-permissions';
+  import WarningPurchasePanel from './warning-purchase-panel.vue';
 
   const props = defineProps<{
     kind: ReportKind;
@@ -152,7 +155,7 @@
   }
 
   const rows = ref<(StockRow & StockEvent)[]>([]);
-  const paging = reactive({ pageNum: 1, pageSize: PAGE_SIZE });
+  const paging = reactive<{ pageNum: number; pageSize: number } & HeaderQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const loading = ref(false),
     exporting = ref(false),
     failed = ref(false),
@@ -163,7 +166,25 @@
     isOpen: () => !!props.expanded,
   });
   const navigation = computed(() => list.navigation);
-  defineExpose({ navigation, loading });
+  defineExpose({ navigation, loading, resetHeaders });
+
+  function resetHeaders() {
+    delete paging.headerFilters;
+    delete paging.headerSort;
+  }
+  function search() {
+    paging.pageNum = 1;
+    void refresh();
+  }
+  function pageParams() {
+    const { pageNum, pageSize, headerFilters, headerSort } = paging;
+    return {
+      pageNum,
+      pageSize,
+      ...(headerFilters?.length ? { headerFilters: headerFilters.map(({ field, value }) => ({ field, value })) } : {}),
+      ...(headerSort ? { headerSort: { ...headerSort } } : {}),
+    };
+  }
 
   function page(num: number, size: number) {
     paging.pageNum = size === paging.pageSize ? num : 1;
@@ -172,12 +193,12 @@
   }
   const query = () => ({
     ...filterConditions(kind, props.filters, view),
-    ...paging,
+    ...pageParams(),
     ...(level === 'lots' ? { groupKey: props.parentId } : {}),
   });
   function eventQuery() {
     const { dateStart, dateEnd } = query();
-    return { ...paging, lotId: props.parentId!, dateStart, dateEnd };
+    return { pageNum: paging.pageNum, pageSize: paging.pageSize, lotId: props.parentId!, dateStart, dateEnd };
   }
   let generation = 0;
   async function refresh() {
@@ -230,7 +251,21 @@
     }
   }
 
-  watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
+  watch(columnKey, () => {
+    resetHeaders();
+    setColumns(baseColumns.value);
+  }, { immediate: true });
+  // 用户隐藏列或来源撤权后，不再携带无法看到和清除的条件。
+  watch(columns, (next) => {
+    const visible = new Set(next.map((column) => column.dataIndex));
+    const retained = paging.headerFilters?.filter(({ field }) => visible.has(field));
+    const clearSort = paging.headerSort && !visible.has(paging.headerSort.field);
+    if (retained?.length === paging.headerFilters?.length && !clearSort) return;
+    paging.headerFilters = retained;
+    if (clearSort) delete paging.headerSort;
+    search();
+  });
+  watch(() => props.parentId, resetHeaders);
   watch(
     [allowed, columnKey, () => props.filters, () => props.parentId],
     () => {

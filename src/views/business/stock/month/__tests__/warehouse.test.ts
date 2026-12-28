@@ -78,6 +78,33 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 
+describe.each(['finished', 'material'] as const)('月结明细全量表头 %s', (kind) => {
+  it('数量排序与批号筛选回第一页，翻页导出保持条件，重置清空', async () => {
+    const { root, query, find } = await mount(kind);
+    const endpoint = kind === 'finished' ? api : '/admin/stock/material-month';
+    await query();
+    find('pagination').onChange(2, 20);
+    await settle();
+    const table = find('table');
+    expect(table.columns.some((column: { dataIndex: string }) => column.dataIndex === 'closing')).toBe(true);
+    expect(table.columns.every((column: { headerQuery: boolean }) => column.headerQuery === true)).toBe(true);
+    const headers = { headerFilters: [{ field: 'batch', value: '004' }], headerSort: { field: 'closing', asc: false } };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    const first = { warehouseId, month, pageNum: 1, pageSize: 20, ...headers };
+    expect(mocks.get).toHaveBeenLastCalledWith(endpoint + '/page', first);
+    find('pagination').onChange(2, 20);
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith(endpoint + '/page', { ...first, pageNum: 2 });
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(endpoint + '/exports', first);
+    await click(root, '重置');
+    expect(find('table').query.headerFilters).toBeUndefined();
+    expect(find('table').query.headerSort).toBeUndefined();
+  });
+});
+
 describe('物料月结报表', () => {
   const prefix = '/admin/stock/material-month';
   const fabric = { ...lot, category: '面料', itemCode: 'M01', itemName: '斜纹布', color: '藏青', spec: '150cm', unit: '米' };
@@ -131,10 +158,15 @@ describe('物料月结报表', () => {
     await click(root, '更多筛选');
     find('input', 1)['onUpdate:value']('藏青');
     find('input', 2)['onUpdate:value']('150cm');
+    Object.assign(find('table').query, {
+      headerFilters: [{ field: 'color', value: '藏青' }],
+      headerSort: { field: 'spec', asc: false },
+    });
     find('select')['onUpdate:value']('辅料');
     find('select').onChange();
     await settle();
     expect(find('input', 1)).toBeUndefined();
+    expect(find('table').columns.some((column: { dataIndex: string }) => ['color', 'spec'].includes(column.dataIndex))).toBe(false);
     expect(mocks.get.mock.lastCall?.[1]).toEqual({ warehouseId, month, category: '辅料', pageSize: expect.any(Number), pageNum: 1 });
     find('select')['onUpdate:value'](undefined);
     find('select').onChange();

@@ -1,4 +1,5 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { getDownload, getRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
@@ -32,7 +33,7 @@ export interface PageParams {
   pageSize: number;
 }
 
-export interface StockQuery extends ReportFilters, PageParams {
+export interface StockQuery extends ReportFilters, PageParams, HeaderQuery {
   groupKey?: string;
 }
 

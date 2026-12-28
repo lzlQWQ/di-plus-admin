@@ -192,6 +192,7 @@
     );
   }
   function reset() {
+    master.value?.resetHeaders();
     draft.value = {};
     dates.value = null;
     status.value = '';

@@ -60,10 +60,12 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
       () => {
         const columns = attrs.columns as object[];
         const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
+        const page = (attrs.localPage ?? attrs['local-page']) as { current: number; pageSize: number } | undefined;
+        const visible = page ? rows.slice((page.current - 1) * page.pageSize, page.current * page.pageSize) : rows;
         return h(
           'table',
           attrs,
-          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
+          visible.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
         );
       },
   }),
@@ -300,13 +302,22 @@ describe('库存单据', () => {
     await pick(root, [{ ...sourceItem, skuId: '802', skuName: '品牌乙', color: '藏蓝', size: 'M', take: '1' }]);
     const sku = { itemId: sourceItem.styleId, colorName: '藏蓝', sizeName: 'M', skuId: '802', skuVersion: 0 };
     const other = { ...sku, skuId: '801' };
-    api.getRequest.mockResolvedValueOnce({ data: { list: [other], total: 101 } }).mockResolvedValueOnce({ data: { list: [other, sku], total: 101 } });
+    api.getRequest.mockResolvedValueOnce({ data: { list: [other, sku], total: 1 } });
     await click(root, '选用价格');
     await settle();
     const table = all(root).find((n) => n.type === 'table' && (n.props['row-key'] ?? n.props.rowKey) === 'skuId')!.props;
     expect(table['data-source'] ?? table.dataSource).toEqual([sku]);
     await (table['row-selection'] ?? table.rowSelection).onSelect(other);
-    expect(api.getRequest).toHaveBeenCalledTimes(2);
+    expect(api.getRequest).toHaveBeenCalledTimes(1);
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/product/customer-price/sku/page',
+      expect.objectContaining({ itemId: sourceItem.styleId, skuId: '802', colorName: '藏蓝', sizeName: 'M', pageNum: 1 }));
+    api.getRequest.mockResolvedValueOnce({ data: { list: [], total: 0 } });
+    const headerSort = { field: 'brandName', asc: true };
+    const headerFilters = [{ field: 'subItemCode', value: 'A' }];
+    Object.assign(table.query, { headerFilters, headerSort });
+    await table.onQueryChange();
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/customer-price/sku/page',
+      expect.objectContaining({ skuId: '802', headerFilters, headerSort, pageNum: 1 }));
   });
   it('多品牌同色码不默认取首条，手动选中并确认后才能替换原销售单价零', async () => {
     const { root, panel } = await create('sale');
@@ -569,6 +580,26 @@ describe('库存单据', () => {
     expect(api.postRequest.mock.calls[0][1].lines).toEqual([
       { progressId: item.value, skuId: '911', quantity: '4', binId: '11', batch: 'B-001' },
       { progressId: item.value, skuId: '911', quantity: '1', binId: '12', batch: 'B-002' },
+    ]);
+  });
+  it('子款制单报工锁定规格，按库位拆行后继续锁定，保存不提交锁定标记', async () => {
+    const { root, panel } = await create('selfin');
+    await pick(root, [
+      { value: item.value, label: 'JG-022', mpsLineId: '190', styleId: '31', styleName: '上衣', skuId: '912', skuName: '红 · S', take: '2' },
+    ]);
+    expect(field(root, 'skuId').readonly).toBe(true);
+    field(root, 'skuId').onChange('911', { label: '红 · S' });
+    const table = all(root).find((el) => el.type === 'table')!.props;
+    (table.rowSelection ?? table['row-selection']).onChange([(table.rowKey ?? table['row-key'])(panel().draft.lines[0])]);
+    await settle();
+    await click(root, '同报工拆行');
+    await settle();
+    expect(panel().draft.lines[1]).toMatchObject({ skuPinned: true, skuId: '912' });
+    panel().draft.lines[1].quantity = '1';
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { progressId: item.value, skuId: '912', quantity: '2' },
+      { progressId: item.value, skuId: '912', quantity: '1' },
     ]);
   });
   it('复制自制入库单时重选报工，撤销转单权后禁止再建单', async () => {
@@ -894,6 +925,8 @@ it('跨页检查并提交全部明细，异常行自动切页', async () => {
     Array.from({ length: 22 }, (_, n) => ({ ...item, value: String(n + 1), take: n === 16 ? '' : '1' }))
   );
   const pager = () => all(root).find((el) => el.type === 'a-pagination')!.props;
+  const table = all(root).find((el) => el.type === 'table')!.props;
+  expect(table.dataSource ?? table['data-source']).toHaveLength(22);
   await click(root, '保存草稿');
   expect(pager().current).toBe(2);
   expect(api.postRequest).not.toHaveBeenCalled();
