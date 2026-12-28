@@ -12,7 +12,7 @@
         <a-form-item class="query-form-item" label="关键词">
           <a-input v-model:value.trim="query.keyword" allow-clear style="width: 180px" placeholder="款号 / 款名" />
         </a-form-item>
-        <a-form-item class="query-form-item" label="条码"
+        <a-form-item v-if="barcodeVisible" class="query-form-item" label="条码"
           ><a-input v-model:value.trim="query.barcode" allow-clear style="width: 170px" placeholder="规格条码"
         /></a-form-item>
         <a-form-item v-if="!wide && view('categoryId') && user.hasPermission('product:category:query')" class="query-form-item" label="款号分类">
@@ -290,7 +290,7 @@
     if (list.single) void router.push({ path: '/support/data-change-log/list', query: { businessType: '101', targetDataId: list.single.id } });
   }
   async function download() {
-    if (!applied.value || locked.value) return;
+    if (!applied.value || locked.value || (applied.value.barcode && !barcodeVisible.value)) return;
     busy.value = true;
     try {
       await itemApi.exportExcel(applied.value);
@@ -350,6 +350,12 @@
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
   const form = ref<InstanceType<typeof ItemForm>>();
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const barcodeVisible = computed(() => view('skus') && user.canViewField('productBarcode', 'barcode'));
+  watch(barcodeVisible, (visible) => {
+    if (visible) return;
+    query.value.barcode = undefined;
+    if (applied.value?.barcode) search();
+  });
   const rows = ref<Item[]>([]);
   const expanded = ref(false);
   const total = ref(0);
@@ -433,6 +439,7 @@
     failed.value = false;
     try {
       const request = JSON.parse(JSON.stringify(query.value));
+      if (!barcodeVisible.value) delete request.barcode;
       const { data } = await itemApi.page(request);
       if (current !== seq || !isCurrentSession(session)) return;
       applied.value = request;

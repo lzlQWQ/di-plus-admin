@@ -1,0 +1,263 @@
+<template>
+  <div v-if="can('query')" class="product-catalog sku-catalog">
+    <a-form class="query-form" :model="query" :disabled="locked" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-for="key in searchKeys" :key="key" :label="labels[key]" class="query-form-item">
+          <a-input v-model:value.trim="query[key]" allow-clear :placeholder="'输入' + labels[key]" :maxlength="key === 'barcode' ? 64 : key === 'itemName' ? 200 : 160"
+            :style="{ width: key === 'barcode' ? '190px' : '132px' }" />
+        </a-form-item>
+        <a-form-item v-if="view('disabledFlag')" label="规格状态" class="query-form-item">
+          <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" :disabled="locked" />
+        </a-form-item>
+        <a-form-item v-if="view('priceApprovedFlag')" label="价格审核" class="query-form-item">
+          <BooleanSelect v-model:value="query.priceApprovedFlag" true-label="已审核" false-label="未审核" placeholder="全部" :disabled="locked" />
+        </a-form-item>
+        <a-form-item v-if="price && periods.every(view)" label="有效日期" class="query-form-item">
+          <a-date-picker v-model:value="query.effectiveDate" value-format="YYYY-MM-DD" placeholder="当日有效" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit"><template #icon><SearchOutlined /></template>查询</a-button>
+            <a-button @click="reset"><template #icon><ReloadOutlined /></template>重置</a-button>
+            <QuickFilter :module="module" :value="query.extensionFilter" @apply="applyFilter" />
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="can('add')" type="primary" :disabled="locked" @click="create">
+            <template #icon><PlusOutlined /></template>新建
+          </a-button>
+          <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button v-for="action in visibleActions" :key="action" :disabled="locked || !selected(action).length" @click="batch(action)">
+            {{ actions[action] }}
+          </a-button>
+          <a-button v-if="can('export')" v-privilege="prefix + 'export'" :disabled="locked || failed" :loading="exporting" @click="download">导出</a-button>
+          <CompanyTools ref="tools" :module="module" :columns="columns" :rows="rows" :targets="list.targets" inline-values />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator :key="signature" :table-id="tableId" :model-value="columns" :refresh="requestRefresh" @update:model-value="changeColumns" />
+        </div>
+      </div>
+      <a-alert v-if="failed" type="error" message="加载失败，请刷新重试" show-icon />
+      <RecordTable v-else v-bind="list.table" :columns="tools?.arranged ?? columns" :data-source="rows" :loading="loading" :query="query"
+        :pagination="false" row-key="id" size="small" bordered :scroll="{ x: 'max-content' }" @query-change="search">
+        <template #bodyCell="{ column, text }">
+          <template v-if="column.dataIndex === 'disabledFlag'">
+            <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag><span v-else>—</span>
+          </template>
+          <template v-else-if="column.dataIndex === 'priceApprovedFlag'">
+            <a-tag v-if="typeof text === 'boolean'" :color="text ? 'success' : 'warning'">{{ text ? '已审核' : '未审核' }}</a-tag><span v-else>—</span>
+          </template>
+          <template v-else-if="amounts.includes(column.dataIndex)">{{ displayDecimal(text) }}</template>
+        </template>
+      </RecordTable>
+      <div v-if="!failed" class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal"
+          show-size-changer show-quick-jumper show-less-items @change="pageChange" />
+      </div>
+    </a-card>
+    <SkuForm ref="form" :module="module" :navigation="list.navigation" @reload-list="saved" />
+  </div>
+  <a-result v-else status="403" title="需要本页查询权、款号查询权和货品规格查看权" />
+</template>
+
+<script setup lang="ts">
+  import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
+  import { message } from 'ant-design-vue';
+  import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
+  import { productPriceApi } from '/@/api/business/product/price/price-api';
+  import { amounts, filters, labels, periods, type SkuAction, type SkuModule, type SkuQuery, type SkuRecord } from '/@/api/business/product/sku-model';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { actions, skuAccess } from '/@/components/business/product/sku/access';
+  import SkuForm from '/@/components/business/product/sku/form.vue';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import '/@/components/business/product/catalog.less';
+
+  const CompanyTools = defineAsyncComponent(() => import('/@/components/business/design/company-tools.vue'));
+  const tools = shallowRef<InstanceType<typeof CompanyTools>>();
+  const { module } = defineProps<{ module: SkuModule }>();
+  const user = useUserStore();
+  const { can, view, label, price, prefix, missing, eligible, allowed } = skuAccess(module, user);
+  const api = price ? productPriceApi : productBarcodeApi;
+  const tableId = price ? TABLE_ID_CONST.BUSINESS.PRODUCT_PRICE : TABLE_ID_CONST.BUSINESS.PRODUCT_BARCODE;
+  const searchKeys = computed(() => filters.filter(view));
+  const visibleActions = computed(() => (Object.keys(actions) as SkuAction[]).filter(allowed));
+  const base = computed(() => {
+    const keys = ['itemCode', 'barcode', 'itemName', 'colorName', 'sizeName', 'brandName', 'disabledFlag', 'priceApprovedFlag',
+      ...(price ? [...amounts, ...periods] : []), 'createTime', 'updateTime'] as const;
+    return keys.filter(view).map((key) => ({
+      title: labels[key], dataIndex: key, width: key === 'barcode' ? 200 : key.endsWith('Time') || key.startsWith('item') ? 174 : 138,
+      ellipsis: true, align: key.endsWith('Price') ? 'right' : 'left',
+    }));
+  });
+  const signature = computed(() => base.value.map((c) => c.dataIndex).join(','));
+  const columns = ref<TableColumn[]>([]);
+  function changeColumns(next: TableColumn[]) {
+    columns.value = next.filter((c) => base.value.some((col) => col.dataIndex === c.dataIndex));
+  }
+
+  const rows = shallowRef<SkuRecord[]>([]);
+  const total = ref(0);
+  const loading = ref(false);
+  const failed = ref(false);
+  const busy = ref(false);
+  const exporting = ref(false);
+  const asking = ref(false);
+  const form = shallowRef<InstanceType<typeof SkuForm>>();
+  const locked = computed(() => !can('query') || loading.value || asking.value || busy.value || exporting.value || !!form.value?.saving);
+  const query = ref<SkuQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  let applied: SkuQuery = { ...query.value };
+  let sequence = 0;
+  let pending: Promise<void> | undefined;
+  const list = useRecordList(() => rows.value, {
+    disabled: () => locked.value,
+    isOpen: () => !!form.value?.open,
+    open: (row) => form.value?.showModal(row),
+    beforeLeave: (row): Promise<boolean> | boolean => form.value?.open && list.current?.id === row.id ? false : leave(),
+  });
+  async function leave() {
+    if (locked.value) return false;
+    if (!form.value?.open) return true;
+    asking.value = true;
+    const session = captureSession();
+    try {
+      if (!(await form.value.requestClose())) return false;
+      await pending;
+      return isCurrentSession(session) && can('query') && !busy.value;
+    } finally {
+      asking.value = false;
+    }
+  }
+  async function refresh(): Promise<void> {
+    if (!can('query')) return;
+    const token = ++sequence;
+    const session = captureSession();
+    loading.value = true;
+    failed.value = false;
+    try {
+      const { data } = await api.page(applied);
+      if (token !== sequence || !isCurrentSession(session) || !can('query')) return;
+      const last = Math.max(1, Math.ceil(data.total / applied.pageSize));
+      if (applied.pageNum > last) {
+        query.value.pageNum = last;
+        applied = { ...applied, pageNum: last };
+        return await refresh();
+      }
+      total.value = data.total;
+      rows.value = data.list;
+    } catch (error) {
+      if (token !== sequence || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      errorReporter.captureError(error);
+    } finally {
+      if (token === sequence) loading.value = false;
+    }
+  }
+  async function requestRefresh() {
+    if (await leave()) await refresh();
+  }
+  function applyFilter(value?: string) {
+    query.value.extensionFilter = value;
+    // 默认筛选可能晚于首屏请求到达。让新条件替换旧请求，旧响应由序号丢弃。
+    if (loading.value && !form.value?.open && !busy.value && !exporting.value) {
+      void firstPage();
+      return;
+    }
+    void search();
+  }
+  function firstPage() {
+    list.clear();
+    list.locate(undefined);
+    query.value.pageNum = 1;
+    applied = { ...query.value };
+    return refresh();
+  }
+  async function search() {
+    if (!(await leave())) {
+      query.value = { ...applied };
+      return;
+    }
+    await firstPage();
+  }
+  async function reset() {
+    if (!(await leave())) return;
+    query.value = { pageNum: 1, pageSize: query.value.pageSize };
+    await firstPage();
+  }
+  async function pageChange(page: number, pageSize: number) {
+    if (!(await leave())) return;
+    const pageNum = applied.pageSize === pageSize ? page : 1;
+    Object.assign(query.value, { pageNum, pageSize });
+    applied = { ...applied, pageNum, pageSize };
+    await refresh();
+  }
+  function saved(id: Id) {
+    pending = refresh().then(() => {
+      if (!asking.value && rows.value.some((row) => row.id === id)) list.locate(id);
+    });
+  }
+  async function create() {
+    if (!can('add')) return;
+    const denied = missing();
+    if (denied.length) return message.warning('新建缺少权限：' + denied.join('、'));
+    if (!(await leave())) return;
+    list.locate(undefined);
+    list.clear();
+    await form.value?.showModal();
+  }
+  function selected(action: SkuAction) {
+    return list.targets.filter((row) => eligible(row, action));
+  }
+  async function batch(action: SkuAction) {
+    const targets = selected(action);
+    if (!targets.length || !(await leave())) return;
+    await runRecordBatch({
+      rows: targets, label, action: actions[action], busy, refresh,
+      execute: async (row) => {
+        if (!can('query') || !row.itemId || !eligible(row, action) || !rows.value.includes(row)) throw new Error('记录或权限已变化');
+        const { id, itemId, version } = row;
+        if (action === 'approve' || action === 'revoke') return productPriceApi[action]({ id, itemId, version });
+        return productBarcodeApi.status({ id, itemId, version, disabledFlag: action === 'disable' });
+      },
+    });
+  }
+  async function download() {
+    if (!can('export') || locked.value || failed.value) return;
+    exporting.value = true;
+    try {
+      await api.exportExcel(applied);
+    } catch (error) {
+      if (!isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      exporting.value = false;
+    }
+  }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), signature], () => {
+    sequence++;
+    rows.value = [];
+    total.value = 0;
+    loading.value = false;
+    columns.value = [...base.value];
+    query.value = { pageNum: 1, pageSize: PAGE_SIZE };
+    void firstPage();
+  }, { immediate: true });
+  onBeforeUnmount(() => { sequence++; });
+</script>

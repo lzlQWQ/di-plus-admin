@@ -122,6 +122,8 @@ export interface Sku extends Combination, Identity {
   tagPrice?: string;
   outPrice?: string;
   costPrice?: string;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
   priceApprovedFlag?: boolean;
   disabledFlag?: boolean;
 }
