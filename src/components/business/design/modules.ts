@@ -1,3 +1,5 @@
+import { deliverySourceWritable } from '/@/api/business/supply/delivery-source';
+
 export const modules = {
   productCategory: { title: '款号分类', path: '/business/product/category/list', permission: 'product:category', source: 'productCategory' },
   productStyle: { title: '款式风格', path: '/business/product/style/list', permission: 'product:style', source: 'productStyle' },
@@ -77,6 +79,7 @@ export const modules = {
     permission: 'order:productionorder',
     source: 'productionOrder',
   },
+  salesOrder: { title: '销售订单', path: '/business/sales/order/list', permission: 'sales:order', source: 'salesOrder' },
   materialPlan: { title: '订单物料计划', path: '/business/order/material-plan/list', permission: 'order:materialplan', source: 'productionOrder' },
   fabricRequisition: {
     title: '面料申购单',
@@ -96,6 +99,18 @@ export const modules = {
   processOutsource: { title: '外发工序', path: '/business/process/outsource/list', permission: 'process:outsource', source: 'processOutsource' },
   processPart: { title: '部位档案', path: '/business/process/part/list', permission: 'process:part', source: 'processPart' },
   supplySubject: { title: '凭证科目', path: '/business/supply/subject/list', permission: 'supply:subject', source: 'supplySubject' },
+  supplyFabricDelivery: {
+    title: '面料送货单',
+    path: '/business/supply/fabric-delivery/list',
+    permission: 'supply:fabricdelivery',
+    source: 'supplyFabricDelivery',
+  },
+  supplyAccessoryDelivery: {
+    title: '辅料送货单',
+    path: '/business/supply/accessory-delivery/list',
+    permission: 'supply:accessorydelivery',
+    source: 'supplyAccessoryDelivery',
+  },
   supplyReceipt: { title: '采购收货', path: '/business/supply/receipt/list', permission: 'supply:receipt', source: 'supplyReceipt' },
   supplyQuality: { title: '来料质检', path: '/business/supply/quality/list', permission: 'supply:quality', source: 'supplyQuality' },
   supplyFabricQuality: {
@@ -214,6 +229,20 @@ export const modules = {
     permission: 'finance:receivableadjust',
     source: 'financeReceivableadjust',
   },
+  financeReceivablestatement: {
+    title: '应收对账单',
+    path: '/business/finance/receivablestatement/list',
+    permission: 'finance:receivablestatement',
+    source: 'financeReceivablestatement',
+  },
+  financePayablestatement: {
+    title: '应付对账单',
+    path: '/business/finance/payablestatement/list',
+    permission: 'finance:payablestatement',
+    source: 'financePayablestatement',
+  },
+  financeReceipt: { title: '收款单', path: '/business/finance/receipt/list', permission: 'finance:receipt', source: 'financeReceipt' },
+  financePayout: { title: '付款单', path: '/business/finance/payout/list', permission: 'finance:payout', source: 'financePayout' },
   materialControl: {
     title: '物料超数控制',
     path: '/business/material/overage-control/list',
@@ -226,6 +255,9 @@ export type SourceModule = { [K in Module]: (typeof modules)[K]['source'] extend
 
 type UserAccess = { permissionsReady: boolean; hasPermission: (code: string) => boolean };
 
+export const isDelivery = (resource: string) => resource === 'supplyFabricDelivery' || resource === 'supplyAccessoryDelivery';
+export const isStatement = (resource: string) => resource === 'financeReceivablestatement' || resource === 'financePayablestatement';
+
 export function workspaceRights(resource: Module, user: UserAccess & { canViewField: (resource: string, field: string) => boolean }) {
   const meta = modules[resource];
   const source = modules[meta.source];
@@ -234,10 +266,12 @@ export function workspaceRights(resource: Module, user: UserAccess & { canViewFi
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
     (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
-  const checkStatus = inspection || resource.startsWith('finance') || resource.startsWith('stock');
-  const transfer = inspection || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
-  const update = query && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
-    (!checkStatus || user.canViewField(resource, 'status')) && (!transfer || can('transfer'));
+  const checkStatus = inspection || isDelivery(resource) || resource === 'salesOrder' || resource.startsWith('finance') || resource.startsWith('stock');
+  const transfer = inspection || isDelivery(resource) || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
+  const financialSource = isStatement(resource) || resource === 'financeReceipt' || resource === 'financePayout';
+  const writableSource = !isDelivery(resource) || deliverySourceWritable(user, resource === 'supplyFabricDelivery' ? 'FabricDelivery' : 'AccessoryDelivery');
+  const update = query && writableSource && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
+    (!checkStatus || user.canViewField(resource, 'status')) && (!transfer || can('transfer')) && (!financialSource || can('source'));
   return {
     query,
     update,

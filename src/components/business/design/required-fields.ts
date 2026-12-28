@@ -1,4 +1,5 @@
 import type { Appearance } from './page-design';
+import { isDelivery } from './modules';
 
 // 采购与外协按往来类型分支，不能对所有异常费用单强制同一来源。
 export function companyRuleAvailable(resource: string, key: string) {
@@ -37,8 +38,18 @@ export function systemFields(resource: string) {
     case 'financePayableexpense':
     case 'financeReceivableopening':
     case 'financeReceivableadjust':
+    case 'financeReceivablestatement':
+    case 'financePayablestatement':
+      return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'lines'];
     case 'financeAdvance':
-      return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', ...(resource === 'financeAdvance' ? ['accountId'] : []), 'lines'];
+    case 'financeReceipt':
+    case 'financePayout':
+      return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'accountId', 'lines'];
+    case 'salesOrder':
+      return ['number', 'date', 'customerId', 'dueDate', 'lines'];
+    case 'supplyFabricDelivery':
+    case 'supplyAccessoryDelivery':
+      return ['number', 'bizDate', 'purchaseId', 'batch', 'quantity'];
     case 'supplyFabricQuality':
     case 'supplyAccessoryQuality':
       return ['number', 'bizDate', 'sourceId', 'quantity', 'rejected', 'inspectorId', 'inspectionType'];
@@ -92,13 +103,15 @@ export function systemFields(resource: string) {
 export function systemFieldOptions(resource: string, anchors: { value: string; label: string }[]) {
   const finance = resource.startsWith('finance');
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
+  const delivery = isDelivery(resource);
   const labels: Record<string, string> = {
     name: '名称', business: '业务类型', warehouseId: resource === 'stockTransfer' ? '调出仓库' : '仓库',
-    number: inspection ? '检验单号' : '单据编号', date: finance ? '开单日期' : '业务日期',
+    number: inspection ? '检验单号' : delivery ? '送货单号' : '单据编号', date: finance || resource === 'salesOrder' ? '开单日期' : '业务日期',
     targetWarehouseId: '调入仓库', reason: '原因', lines: finance ? '单据明细' : '明细',
     factoryId: '加工厂', customerId: '客户', supplierId: '供应商', sourceId: inspection ? '检验来源' : '来源单据', dueDate: '交期',
-    partnerType: '往来类型', partnerId: '往来对象', currencyId: '币种', exchangeRate: '汇率', accountId: '收款账户',
-    bizDate: '检验日期', quantity: '本批数量', rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
+    partnerType: '往来类型', partnerId: '往来对象', currencyId: '币种', exchangeRate: '汇率', accountId: resource === 'financePayout' ? '付款账户' : '收款账户',
+    bizDate: delivery ? '送货日期' : '检验日期', quantity: delivery ? '送货数量' : '本批数量', purchaseId: '采购明细', batch: '批号',
+    rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',
     partyId: resource === 'productionOrder' ? '客户' : '供应商', orderDate: '开单日期', deliveryDate: '交货日期',
   };

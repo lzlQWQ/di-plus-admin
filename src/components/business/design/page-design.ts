@@ -1,6 +1,6 @@
 import { violation, type FieldRule } from './value-rule';
 import { companyRuleAvailable } from './required-fields';
-import { modules, designRights, workspaceRights, type Module } from './modules';
+import { modules, designRights, workspaceRights, isDelivery, isStatement, type Module } from './modules';
 import { computed, inject, provide, ref, watch, type InjectionKey } from 'vue';
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -15,9 +15,11 @@ const detailTitles: Record<string,string> = {
   brands:'品牌',parts:'套装组成',crafts:'工艺',operations:'工序',customers:'客户',specs:'规格',units:'辅助单位',
   seasons:'年份季节',elements:'成分',attributes:'扩展属性',risks:'风险评估',
   techConsumption:'配色分码',techPack:'包装',techWash:'洗唛',techFee:'其他费用',
+  techGrade:'尺寸推码',techFitting:'定制量体',techFill:'充绒',techBox:'箱规',
 };
 export function rowLabel(resource:string, group:string) {
   if (resource==='customer' && group==='addresses') return '收货地址';
+  if (resource==='salesOrder' && group==='lines') return '销售明细';
   return group==='lines' ? (resource==='productionOrder'?'分码明细':resource.endsWith('Purchase')?'采购明细':resource.endsWith('Requisition')?'申购明细':'明细')
     : detailTitles[group] ?? group;
 }
@@ -112,11 +114,18 @@ export function listButtonTrigger(resource: Module, key: string) {
   const document = resource.startsWith('cooperation') || resource.startsWith('stock') || resource.startsWith('finance');
   const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
   if (key === '批量检验' && inspection) return 'inspectionBatch';
-  if (resource === 'stockAllocate' && key === '关闭余量') return 'close';
-  if (resource === 'stockAllocate' && key === '恢复余量') return 'reopen';
-  if (key === '作废' && (document || inspection || resource.startsWith('sample'))) return 'void';
-  if (key === '冲销' && (document || inspection)) return 'reverse';
-  if (key === '反审核' && document) return 'unapprove';
+  if (key === '批量送货' && isDelivery(resource)) return 'deliveryBatch';
+  if (resource === 'stockAllocate' || resource === 'salesOrder') {
+    if (key === '关闭余量') return 'close';
+    if (key === '恢复余量') return 'reopen';
+  }
+  if (isStatement(resource)) {
+    if (key === '结算') return 'settle';
+    if (key === '撤销结算') return 'unsettle';
+  }
+  if (key === '作废' && (document || inspection || isDelivery(resource) || resource === 'salesOrder' || resource.startsWith('sample'))) return 'void';
+  if (key === '冲销' && (document || inspection || isDelivery(resource))) return 'reverse';
+  if (key === '反审核' && (document || resource === 'salesOrder')) return 'unapprove';
   if (key === '过账' && document) return 'post';
   if (key === '归还' && resource === 'sampleLoan') return 'return';
   if (key === '审核') return 'approve';

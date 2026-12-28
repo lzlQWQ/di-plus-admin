@@ -39,7 +39,7 @@
   const available = computed(() => Object.keys(schema.value?.appearance.flows ?? {}).filter((key) =>
     key.startsWith('明细·') && (designing.value || callable(key, 'manual')) &&
       !(resource === 'productItem' && ['明细·sizes', '明细·colors', '明细·techConsumption',
-        '明细·techPack', '明细·techWash', '明细·techFee'].includes(key))));
+        '明细·techPack', '明细·techWash', '明细·techFee', '明细·techGrade', '明细·techFitting', '明细·techFill', '明细·techBox'].includes(key))));
   const active = ref('');
   const loading = ref(false);
   const keyword = ref('');

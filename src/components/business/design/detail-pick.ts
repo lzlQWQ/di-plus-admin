@@ -32,15 +32,26 @@ const actions: Record<string, string> = {
   '包装·保存': 'techPack',
   '洗唛·保存': 'techWash',
   '其他费用·保存': 'techFee',
+  '尺寸推码·保存': 'techGrade',
+  '定制量体·保存': 'techFitting',
+  '充绒·保存': 'techFill',
+  '箱规·保存': 'techBox',
   '包装·审核': 'techPackApprove',
   '包装·撤审': 'techPackRevoke',
   '其他费用·审核': 'techFeeApprove',
+  '尺寸推码·审核': 'techGradeApprove',
+  '充绒·审核': 'techFillApprove',
+  '箱规·审核': 'techBoxApprove',
   '其他费用·撤审': 'techFeeRevoke',
+  '尺寸推码·撤审': 'techGradeRevoke',
+  '充绒·撤审': 'techFillRevoke',
+  '箱规·撤审': 'techBoxRevoke',
 };
 
 const common: Record<string, string> = {
   审核: 'approve', 反审核: 'unapprove', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable', 过账: 'post', 冲销: 'reverse',
-  关闭余量: 'close', 恢复余量: 'reopen',
+  关闭余量: 'close', 恢复余量: 'reopen', 结算: 'settle', 撤销结算: 'unsettle',
+  批量送货: 'deliveryBatch',
 };
 
 // 独立保存和审核要匹配完整分组名称。普通分组按钮仍沿用原动作别名。

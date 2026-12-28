@@ -62,6 +62,7 @@
   const emit = defineEmits<{
     'update:value': [value: Id | Id[] | undefined];
     change: [value: Id | Id[] | undefined];
+    'option-change': [value: Id | undefined, label?: string];
   }>();
 
   const loading = ref(false);
@@ -84,7 +85,7 @@
   const visibleOptions = computed(() => {
     const visible = excludeOptions(options.value, props.excludeValues);
     // 远程搜索结果只有当前一页，已选行不在本页时保留授权标签，不能将主键显示为名称。
-    if (['fabricQualitySource', 'fabricQualityInspector', 'accessoryQualitySource', 'accessoryQualityInspector', 'stockMonthWarehouse'].includes(props.type)) {
+    if (['sampleRepair', 'fabricQualitySource', 'fabricQualityInspector', 'accessoryQualitySource', 'accessoryQualityInspector', 'stockMonthWarehouse'].includes(props.type)) {
       const entries = visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' }));
       const value = selectValue.value;
       if (typeof value !== 'string' || entries.some((entry) => entry.value === value)) return entries;
@@ -130,7 +131,7 @@
 
   watch([() => props.value, () => props.multiple], () => {
     selectValue.value = normalizeValue(props.value);
-    if (props.remoteSearch && typeof selectValue.value === 'string' && !options.value.some((item) => item.value === selectValue.value))
+    if (props.remoteSearch && props.type !== 'sampleRepair' && typeof selectValue.value === 'string' && !options.value.some((item) => item.value === selectValue.value))
       void loadOptions();
   });
 
@@ -143,7 +144,8 @@
   );
 
   onMounted(() => {
-    void loadOptions();
+    // 评审转排期可能一次带入数百条意见，首次展开时再按来源请求。
+    if (props.type !== 'sampleRepair') void loadOptions();
   });
 
   async function loadOptions(): Promise<void> {
@@ -171,7 +173,7 @@
   }
 
   function handleDropdownVisibleChange(open: boolean): void {
-    if (open && loadFailed.value) {
+    if (open && (loadFailed.value || (props.type === 'sampleRepair' && !loading.value && !options.value.length))) {
       void loadOptions();
     }
   }
@@ -181,6 +183,9 @@
     selectValue.value = selectedId;
     emit('update:value', selectedId);
     emit('change', selectedId);
+    if (!props.multiple && !Array.isArray(selectedId)) {
+      emit('option-change', selectedId, options.value.find((item) => item.value === selectedId)?.label);
+    }
   }
 
   function filterByLabel(input: string, option?: DefaultOptionType): boolean {

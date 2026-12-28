@@ -1,4 +1,5 @@
 import { customerApi } from '/@/api/business/customer/customer-api';
+import { sampleApi } from '/@/api/business/sample/sample-api';
 import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
 import { processGroupApi } from '/@/api/business/process/group/group-api';
 import { processOperationApi } from '/@/api/business/process/operation/operation-api';
@@ -14,6 +15,7 @@ import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { supplyApi } from '/@/api/business/supply/supply-api';
 import { expenseLinks, financeApi, type Kind, type Reference } from '/@/api/business/finance/finance-api';
 import { stockMonthApi } from '/@/api/business/stock/month-api';
+import { salesApi } from '/@/api/business/sales/order/order-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
 import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
@@ -40,8 +42,11 @@ import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams {
+  repairField?: 'repairReviewId' | 'repairLineId';
+  repairParent?: Id;
   inspectionSource?: string;
   financeKind?: Kind;
+  salesField?: 'customerId' | 'skuId';
   financeField?: Reference;
   financePartnerId?: Id;
   financeProcessId?: Id;
@@ -62,6 +67,22 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  sampleRepair: async (params?: CommonSelectParams) => {
+    if (!params?.repairParent || !params.repairField) return [];
+    const { data } = await sampleApi('schedule').options(params.repairField, params.keyword, params.repairParent);
+    return data.map(({ id, label }) => ({ value: id, label }));
+  },
+  salesOrder: async (params?: CommonSelectParams) => {
+    if (!params?.salesField) return [];
+    // 按主键回显与模糊搜索分开。直接附带主键会让替换客户或规格时始终只能选回原值。
+    const { data } = await salesApi.options(params.salesField, params.keyword);
+    const options = data.map(({ id, label }) => ({ value: id, label }));
+    if (params.selectedId && !options.some((item) => item.value === params.selectedId)) {
+      const { data: selected } = await salesApi.options(params.salesField, undefined, params.selectedId);
+      for (const { id, label } of selected) if (id === params.selectedId) options.push({ value: id, label });
+    }
+    return options;
+  },
   finance: async (params?: CommonSelectParams) => {
     if (!params?.financeKind || !params.financeField) return [];
     const { financeKind: kind, financeField: field, financePartnerId: partner, partnerType, keyword, selectedId } = params;
