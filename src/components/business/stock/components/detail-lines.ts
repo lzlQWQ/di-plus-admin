@@ -1,0 +1,129 @@
+import Decimal from 'decimal.js';
+import type { Kind, Line, Option } from '/@/api/business/stock/stock-api';
+import { displayDecimal } from '/@/lib/decimal';
+
+const Exact = Decimal.clone({ precision: 80 });
+export function text(value: unknown) {
+  return typeof value === 'string' ? value : undefined;
+}
+function number(value: unknown) {
+  const s = displayDecimal(value);
+  return /^-?\d+(?:\.\d+)?$/.test(s) ? new Exact(s) : undefined;
+}
+export function amount(row: Line) {
+  const count = number(row.quantity),
+    price = number(row.price);
+  if (count && price) return count.times(price).toDecimalPlaces(10, Decimal.ROUND_HALF_UP).toFixed();
+}
+export function difference(row: Line) {
+  const count = number(row.quantity),
+    book = number(row.bookQuantity);
+  if (count && book) return count.minus(book).toFixed();
+}
+export function total(rows: Line[], read: (row: Line) => unknown) {
+  if (!rows.length) return;
+  let sum = new Exact(0);
+  for (const row of rows) {
+    const n = number(read(row));
+    if (!n) return;
+    sum = sum.plus(n);
+  }
+  return sum.toFixed();
+}
+export function quantityTitle(kind: Kind) {
+  return {
+    count: '实盘数',
+    adjust: '调整量（±）',
+    safety: '下限',
+    roll: '本卷数量',
+    transfer: '调拨量',
+    otherin: '入库量',
+    otherout: '出库量',
+    sale: '销售数量',
+  }[kind];
+}
+export function numberIssue(kind: Kind, key: string, value: unknown) {
+  const v = displayDecimal(value);
+  if (!/^-?\d{1,26}(?:\.\d{1,10})?$/.test(v)) return '最多 26 位整数、10 位小数';
+  const n = new Exact(v);
+  if (key === 'quantity' && kind === 'adjust') return n.isZero() ? '不能为零，正数调增、负数调减' : undefined;
+  if (key === 'quantity' && !['count', 'safety'].includes(kind)) return n.lte(0) ? '必须大于零' : undefined;
+  if (n.lt(0)) return '不能为负数';
+}
+export function reversedBounds(row: Line) {
+  const min = number(row.quantity),
+    max = number(row.upperQuantity);
+  return !!(min && max && max.lt(min));
+}
+export type LotChoice = Option & { take?: string };
+// 选择器可用量已扣原草稿。冲回原行再减当前草稿，避免同一批次拆卷、改量时重复占用。
+export function choices(kind: Kind, options: Option[], rows: Line[], before: Line[], visible: (key: string, row?: Line) => boolean): LotChoice[] {
+  const pending = new Map<string, Decimal>();
+  const count = kind === 'count',
+    signed = kind === 'adjust';
+  function reserve(lines: Line[], sign: number) {
+    for (const row of lines) {
+      const lot = text(row.lotId),
+        q = number(row.quantity);
+      if (lot && q) pending.set(lot, (pending.get(lot) ?? new Exact(0)).plus(q.times(sign)));
+    }
+  }
+  if (!count && !signed && visible('available')) {
+    reserve(before, -1);
+    reserve(rows, 1);
+  }
+  return options.flatMap((option) => {
+    if (count && rows.some((r) => r.lotId === option.value)) return [];
+    const current = visible('available', option) ? number(option.available) : undefined;
+    const available = current?.minus(pending.get(option.value) ?? 0);
+    if (!count && !signed && available?.lte(0)) return [];
+    return [{ ...option, balance: visible('balance', option) ? option.balance : undefined, available: available?.toFixed() }];
+  });
+}
+export function exceeds(row: LotChoice) {
+  const q = number(row.take),
+    limit = number(row.available);
+  return !!(q && limit && q.gt(limit));
+}
+export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) => boolean) {
+  const row: Line = { lotId: source.value, lotName: source.lotName || source.label, quantity: source.take };
+  if (kind === 'count') {
+    row.eventMark = source.eventMark;
+    if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;
+  }
+  for (const key of ['styleId', 'materialId', 'binId', 'po', 'color', 'size', 'spec', 'unit']) {
+    if (!visible(key) || source[key] == null) continue;
+    row[key] = source[key];
+    if (key.endsWith('Id')) {
+      const name = key.replace(/Id$/, 'Name');
+      row[name] = source[name];
+    }
+  }
+  if (row.materialId) row.materialType = source.materialType;
+  return row;
+}
+
+type RollValue = { barcode: string; quantity?: string };
+// 同一批次的卷号支持扫码、单列粘贴或“卷号 + 数量”两列粘贴。整批检查通过后才改表单。
+export function parseRolls(input: string, existing: Line[], reuse: boolean): { issue?: string; entries: RollValue[] } {
+  const entries: RollValue[] = [];
+  const codes = new Set(existing.map((row) => text(row.barcode)?.trim()).filter(Boolean));
+  const reject = (issue: string) => ({ entries: [], issue });
+  const lines = input.split(/\r\n?|\n/).filter((line) => line.trim());
+  if (!lines.length) return reject('请扫描或填写卷号');
+  if (lines.length + existing.length - (reuse ? 1 : 0) > 500) return reject('每单最多 500 行明细，请分单录入');
+  for (const line of lines) {
+    const cells = line.split('\t').map((value) => value.trim());
+    const [barcode, quantity] = cells;
+    const prefix = '粘贴第 ' + (entries.length + 1) + ' 行，';
+    if (cells.length > 2 || !barcode || barcode.length > 200) return reject(prefix + '请按卷号、数量两列填写，卷号最多 200 字');
+    if (codes.has(barcode)) return reject(prefix + '卷号重复');
+    if (quantity) {
+      const issue = numberIssue('roll', 'quantity', quantity);
+      if (issue) return reject(prefix + '数量' + issue);
+    }
+    codes.add(barcode);
+    entries.push({ barcode, quantity: quantity ? displayDecimal(quantity) : undefined });
+  }
+  return { entries };
+}

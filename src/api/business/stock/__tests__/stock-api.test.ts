@@ -1,0 +1,183 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getRequest, getDownload, postRequest, putRequest } from '/@/lib/axios';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import { modules, designRights } from '/@/components/business/design/modules';
+import { systemFields } from '/@/components/business/design/required-fields';
+import { allowed, canView, canWrite, captions, changes, configs, labelKey, stockApi, type Kind } from '../stock-api';
+import { stockExcelApi } from '../stock-excel-api';
+
+const user = vi.hoisted(() => ({
+  permissionsReady: true,
+  denied: new Set<string>(),
+  hasPermission(key: string) {
+    return !this.denied.has(key);
+  },
+  canViewField(resource: string, key: string) {
+    return !this.denied.has(resource + '.' + key);
+  },
+  canEditField(resource: string, key: string) {
+    return !this.denied.has('write:' + resource + '.' + key);
+  },
+}));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('/@/lib/axios', () => ({
+  getRequest: vi.fn(async () => ({ data: [] })),
+  getDownload: vi.fn(),
+  postRequest: vi.fn(async () => ({ data: { status: 'SUCCESS' } })),
+  putRequest: vi.fn(),
+}));
+beforeEach(() => {
+  user.permissionsReady = true;
+  user.denied.clear();
+  vi.clearAllMocks();
+});
+const kinds = Object.keys(configs) as Kind[];
+const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
+
+describe('库存单据 API 与 Excel', () => {
+  it('八类单据、四类报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
+    const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
+    expect(ids).toHaveLength(16);
+    for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
+    expect(kinds).toHaveLength(8);
+    expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(8);
+    for (const kind of kinds) {
+      const { title, resource, permission, headers, columns, derived, required } = configs[kind];
+      expect(modules[resource]).toEqual({ title, path: '/business/stock/' + kind + '/list', source: resource, permission: 'stock:' + kind });
+      expect(permission).toBe(modules[resource].permission + ':');
+      expect(systemFields(resource)).toEqual(expect.arrayContaining(['lines', 'number', ...headers.filter((key) => required.includes(key))]));
+      expect([...headers, ...columns]).toEqual(expect.arrayContaining(required));
+      for (const key of [...headers, ...columns, ...derived]) expect(captions[key], key).toBeTruthy();
+      user.denied.add('design:' + resource + ':rows');
+      expect(designRights(resource, user).rows).toBe(false);
+      expect(designRights(resource, user).edit).toBe(true);
+    }
+    expect(labelKey('targetBinId')).toBe('targetBinName');
+  });
+  it.each(kinds)('%s 不丢精度、保存及状态操作保留版本、导出保留筛选', async (kind) => {
+    const api = stockApi(kind);
+    const excel = stockExcelApi(kind);
+    const path = '/admin/stock/' + kind;
+    const query = { warehouseId: row.id, pageNum: 3, pageSize: 100, extensionFilter: '{"priority":["0"]}' };
+    api.page(query);
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/page', query);
+    api.detail(row.id);
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/' + row.id);
+    api.history(row.id);
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/' + row.id + '/history');
+    api.save({ lines: [{ quantity: '0.00000011' }] });
+    expect(postRequest).toHaveBeenLastCalledWith(path, { lines: [{ quantity: '0.00000011' }] }, undefined);
+    api.save(row);
+    expect(putRequest).toHaveBeenLastCalledWith(path, row, undefined);
+    api.transition('unapprove', row);
+    expect(postRequest).toHaveBeenLastCalledWith(path + '/transitions/unapprove', { id: row.id, version: 0 });
+    excel.exportExcel(query);
+    expect(getDownload).toHaveBeenLastCalledWith(path + '/exports', { ...query, pageNum: 1, pageSize: 20 });
+    excel.importer.downloadTemplate();
+    expect(getDownload).toHaveBeenLastCalledWith(path + '/import-template');
+    await excel.columns();
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/import-columns');
+    const rows = [{ rowNumber: 2, data: { warehouseId: '001', quantity: '0.00000011' } }];
+    await excel.importer.importRows(rows);
+    expect(postRequest).toHaveBeenLastCalledWith(path + '/imports', { rows });
+  });
+  it('卷标重新请求打印授权，批次按仓库、款色按款号查找', () => {
+    stockApi('roll').detail(row.id, true);
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/stock/roll/' + row.id, { print: true });
+    stockApi('count').options('lotId', '2026', undefined, row.id);
+    expect(getRequest).toHaveBeenLastCalledWith(
+      '/admin/stock/count/options/lotId',
+      expect.objectContaining({ keyword: '2026', warehouseId: row.id })
+    );
+    stockApi('otherin').options('color', '', row.id);
+    expect(getRequest).toHaveBeenLastCalledWith('/admin/stock/otherin/options/color', expect.objectContaining({ parent: row.id }));
+  });
+  it('清空传 null，零实盘与负调整保留原文，只包含可写字段的差异', () => {
+    expect(changes({ price: '81', quantity: '0', lineRemark: ' ' }, { quantity: '4', lineRemark: '待查' }, ['quantity', 'lineRemark'])).toEqual({
+      quantity: '0',
+      lineRemark: null,
+    });
+    expect(changes({ quantity: '-0.00000011' }, undefined, ['quantity'])).toEqual({ quantity: '-0.00000011' });
+  });
+});
+
+describe('库存单据业务授权', () => {
+  it.each(kinds)('%s 独立授权查看、新建、修改、明细及计算字段', (kind) => {
+    const { resource, permission, headers, columns, derived } = configs[kind];
+    for (const key of [...headers, ...columns, 'lines']) {
+      expect(canWrite(kind, key, true), key).toBe(true);
+      expect(canWrite(kind, key, false), key).toBe(true);
+    }
+    for (const key of ['number', 'status', 'totalQuantity', 'createByName', 'updateTime', ...derived]) {
+      expect(canWrite(kind, key, true), key).toBe(false);
+      expect(canWrite(kind, key, false), key).toBe(false);
+    }
+    user.denied.add('write:' + resource + 'Create.quantity');
+    expect(canWrite(kind, 'quantity', true)).toBe(false);
+    expect(canWrite(kind, 'quantity', false)).toBe(true);
+    user.denied.add('write:' + resource + '.lines');
+    expect(canWrite(kind, 'quantity', false)).toBe(false);
+    expect(canWrite(kind, 'date', false)).toBe(true);
+    user.denied.add(resource + '.lines');
+    for (const key of [...columns, ...derived, 'totalQuantity']) expect(canView(kind, key), key).toBe(false);
+    user.denied.add(permission + 'query');
+    expect(canWrite(kind, 'date', false)).toBe(false);
+  });
+  it.each(kinds)('%s 状态流转需独立操作权及当前版本，安全库存审核即生效', (kind) => {
+    const draft = { ...row, status: 'DRAFT' };
+    const posted = { ...row, status: 'POSTED' };
+    expect(allowed(kind, draft, 'approve')).toBe(true);
+    expect(allowed(kind, row, 'post')).toBe(kind !== 'safety');
+    expect(allowed(kind, posted, 'reverse')).toBe(kind !== 'safety');
+    expect(allowed(kind, posted, 'void')).toBe(false);
+    expect(allowed(kind, row, 'delete')).toBe(false);
+    expect(allowed(kind, { ...draft, version: undefined }, 'approve')).toBe(false);
+    user.denied.add(configs[kind].permission + 'approve');
+    expect(allowed(kind, draft, 'approve')).toBe(false);
+    expect(allowed(kind, row, 'unapprove')).toBe(true);
+    user.permissionsReady = false;
+    expect(allowed(kind, row, 'unapprove')).toBe(false);
+  });
+  it('成品与物料批次按来源隔离，库位、客户和衍生字段不会越权', () => {
+    user.denied.add('stockSale.price');
+    expect(canView('sale', 'amount')).toBe(false);
+    expect(canView('sale', 'totalAmount')).toBe(false);
+    user.denied.add('stockCount.bookQuantity');
+    expect(canView('count', 'difference')).toBe(false);
+    user.denied.add('basicLocation.code');
+    expect(canView('transfer', 'targetBinId')).toBe(false);
+    user.denied.add('customer.name');
+    expect(canView('sale', 'customerId')).toBe(false);
+    user.denied.add('stockFinished.batch');
+    expect(canView('sale', 'lotId')).toBe(false);
+    expect(canView('roll', 'lotId')).toBe(true);
+    expect(canView('count', 'lotId')).toBe(true);
+    user.denied.add('supply:inbound:inventory');
+    expect(canView('count', 'lotId')).toBe(false);
+    expect(canView('roll', 'lotId')).toBe(false);
+    user.denied.clear();
+    user.denied.add('basic:warehouse:query');
+    expect(canView('count', 'lotId')).toBe(false);
+    expect(canView('transfer', 'targetBinId')).toBe(false);
+  });
+  it('按当前行区分款号、面料和辅料，盘点差异不能反推出未授权的台账数', () => {
+    const fabric = { materialId: '18', materialType: 'fabric' };
+    const accessory = { materialId: '19', materialType: 'accessory' };
+    const product = { styleId: '20' };
+    user.denied.add('materialAccessory.colors');
+    user.denied.add('productItem.sizes');
+    user.denied.add('stockFinished.balance');
+    expect(canWrite('otherin', 'color', true, fabric)).toBe(true);
+    expect(canWrite('otherin', 'color', true, accessory)).toBe(false);
+    expect(canWrite('otherin', 'size', true, product)).toBe(false);
+    expect(canWrite('otherin', 'po', true, fabric)).toBe(false);
+    expect(canWrite('otherin', 'spec', true, product)).toBe(false);
+    expect(canView('count', 'difference', fabric)).toBe(true);
+    expect(canView('count', 'difference', product)).toBe(false);
+    user.denied.add('supplyInbound.balance');
+    expect(canView('count', 'difference')).toBe(false);
+    user.denied.add('stockCount.lotId');
+    expect(canView('count', 'styleId')).toBe(false);
+    expect(canView('count', 'available', fabric)).toBe(false);
+  });
+});

@@ -1,0 +1,220 @@
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
+import { defineComponent, h, ref, ssrContextKey } from 'vue';
+import * as VueRuntime from 'vue';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
+import List from '/@/components/business/stock/list.vue';
+
+import { canCreateStock } from '../document-permissions';
+import { rollLabels } from '../roll-label';
+import { stockApi, type Kind } from '/@/api/business/stock/stock-api';
+
+const mocks = vi.hoisted(() => ({ page: vi.fn(), post: vi.fn(), open: vi.fn(), denied: new Set<string>() }));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.page, postRequest: mocks.post, putRequest: vi.fn() }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (perm: string) => !mocks.denied.has(perm),
+    canEditField: (name: string, field: string) => !mocks.denied.has(name + '.write.' + field),
+    canViewField: (name: string, field: string) => !mocks.denied.has(name + '.' + field),
+  }),
+}));
+vi.mock('ant-design-vue', () => ({
+  message: { success: vi.fn(), error: vi.fn() },
+  Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
+  theme: { useToken: () => ({ token: ref({}) }) },
+}));
+vi.mock('@ant-design/icons-vue', () => ({
+  DownOutlined: () => null,
+  UpOutlined: () => null,
+  SearchOutlined: () => null,
+  ReloadOutlined: () => null,
+  PlusOutlined: () => null,
+}));
+vi.mock('/@/components/business/design/page-design', () => ({
+  provideDesign: () => ({ searchable: ref([]), activeCount: ref(0), filters: ref({}), schema: ref() }),
+}));
+vi.mock('/@/components/business/design/filter-settings.vue', () => ({ default: container('defaults') }));
+vi.mock('/@/components/business/design/filter-pins.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/field-filters.vue', () => ({ default: container('filters') }));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({
+  default: defineComponent({
+    setup(_, ctx) {
+      ctx.expose({ detail: (_: string, open: () => void) => open() });
+      return () => h('design', ctx.attrs);
+    },
+  }),
+}));
+vi.mock('/@/components/business/stock/components/entry-field.vue', () => ({ default: container('reference') }));
+vi.mock('/@/components/business/stock/StockExcel.vue', () => ({ default: container('excel') }));
+vi.mock('/@/components/business/stock/form.vue', () => ({
+  default: defineComponent({
+    setup(_, ctx) {
+      ctx.expose({ open: (args: object) => mocks.open(ctx.attrs.kind, args) });
+      return () => h('editor', ctx.attrs);
+    },
+  }),
+}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+
+vi.mock('/@/components/business/stock/components/roll-labels.vue', () => ({ default: container('print') }));
+const component = List as unknown as Record<string, unknown>;
+if (!component.render && component.ssrRender) {
+  const filename = fileURLToPath(new URL('../list.vue', import.meta.url));
+  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+  const { bindings } = compileScript(descriptor, { id: filename });
+  const rendered = compileTemplate({
+    source: descriptor.template!.content,
+    filename,
+    id: filename,
+    ssr: false,
+    compilerOptions: { mode: 'function', bindingMetadata: bindings },
+  });
+  component.render = new Function('Vue', rendered.code)({ ...VueRuntime, vShow: {} });
+}
+const approved = { id: '9007199254740993123', number: 'X-002', version: 0, status: 'APPROVED' };
+const data = (number: string) => ({ data: { list: [{ ...approved, number }], total: 100 } });
+let cleanup: (() => void) | undefined;
+async function mount(kind: Kind = 'transfer') {
+  const app = renderer.createApp(List, { kind });
+  app.provide(ssrContextKey, { modules: new Set() });
+  for (const name of [
+    'form',
+    'form-item',
+    'alert',
+    'radio-group',
+    'radio-button',
+    'card',
+    'row',
+    'space',
+    'range-picker',
+    'input',
+    'button',
+    'list',
+    'list-item',
+    'modal',
+    'pagination',
+    'tag',
+  ])
+    app.component('a-' + name, container(name));
+  const root = node('root');
+  app.mount(root);
+  cleanup = () => app.unmount();
+  await settle();
+  return { root, find: (name: string) => all(root).find((el) => el.type === name)!.props };
+}
+beforeEach(() => {
+  mocks.denied.clear();
+  mocks.page.mockReset().mockResolvedValue(data(approved.number));
+  mocks.open.mockClear();
+  mocks.post.mockReset().mockResolvedValue({});
+});
+afterEach(() => cleanup?.());
+describe('库存列表交互', () => {
+  it('默认条件、动态筛选、翻页与导出使用相同查询快照，重置保留每页条数', async () => {
+    const { find, root } = await mount();
+    find('filters').onChange('{"quantity":["0"]}');
+    find('defaults').onApply({ status: 'APPROVED', keyword: 'X-', beginDate: '2026-12-25', endDate: '2026-12-28' });
+    await settle();
+    const filters = { status: 'APPROVED', keyword: 'X-', dateStart: '2026-12-25', dateEnd: '2026-12-28', extensionFilter: '{"quantity":["0"]}' };
+    expect(find('excel').query).toMatchObject(filters);
+    find('input')['onUpdate:value']('未提交');
+    find('pagination').onChange(1, 20);
+    await settle();
+    find('pagination').onChange(2, 20);
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/stock/transfer/page', expect.objectContaining({ ...filters, pageNum: 2, pageSize: 20 }));
+    await click(root, '重置');
+    expect(find('excel').query).toMatchObject({
+      status: undefined,
+      keyword: undefined,
+      dateStart: undefined,
+      dateEnd: undefined,
+      extensionFilter: undefined,
+    });
+    expect(find('pagination').current).toBe(1);
+    expect(find('pagination')['page-size']).toBe(20);
+  });
+  it('查询时较早的响应最后返回也不可覆盖新结果', async () => {
+    const { find } = await mount();
+    let release!: (value: unknown) => void;
+    mocks.page.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    find('form').onFinish();
+    find('input')['onUpdate:value']('X-');
+    find('form').onFinish();
+    await settle();
+    release(data('过期'));
+    await settle();
+    expect(find('table')['data-source'][0].number).toBe(approved.number);
+    expect(find('excel').query.keyword).toBe('X-');
+  });
+
+  it('按仓库筛选保留长主键，重置后不再带入仓库', async () => {
+    const { find, root } = await mount();
+    expect(find('reference')).toHaveProperty('warehouse-filter');
+    expect(find('reference').field).toBe('warehouseId');
+    find('reference').onChange(approved.id, { label: '样例仓' });
+    await settle();
+    expect(find('excel').query.warehouseId).toBe(approved.id);
+    await click(root, '重置');
+    expect(find('excel').query.warehouseId).toBeUndefined();
+  });
+  it('调拨可按版本过账，详情与复制均保留主键', async () => {
+    const { find, root } = await mount();
+    find('table').rowSelection.onChange([approved.id]);
+    await settle();
+    await click(root, '详情');
+    expect(mocks.open).toHaveBeenCalledWith('transfer', { id: approved.id, ids: [approved.id] });
+    await click(root, '复制新增');
+    expect(mocks.open).toHaveBeenCalledWith('transfer', { id: approved.id, copy: true });
+    await click(root, '过账');
+    expect(mocks.post).toHaveBeenCalledWith('/admin/stock/transfer/transitions/post', { id: approved.id, version: 0 });
+  });
+  it('无客户查询权和价格查看权时，不显示受限列、金额或新建入口', async () => {
+    mocks.denied.add('customer:archive:query');
+    mocks.denied.add('stockSale.price');
+    mocks.denied.add('stock:sale:post');
+    const { find, root } = await mount('sale');
+    const keys = find('operator')['model-value'].map((c: { dataIndex: string }) => c.dataIndex);
+    expect(keys).not.toContain('customerName');
+    expect(keys).not.toContain('totalAmount');
+    expect(content(root)).not.toContain('新建');
+    expect(
+      all(root)
+        .filter((el) => el.type === 'button')
+        .map(content)
+    ).not.toContain('过账');
+  });
+  it('安全库存只需审核，不能过账、冲销，无任一商品写权不能新建或整单导入', async () => {
+    mocks.denied.add('stockSafetyCreate.write.styleId');
+    expect(canCreateStock('safety')).toBe(true);
+    mocks.denied.add('stockSafetyCreate.write.materialId');
+    expect(canCreateStock('safety')).toBe(false);
+    const { root } = await mount('safety');
+    expect(content(root)).not.toMatch(/新建|过账|冲销/);
+  });
+  it('卷标打印需有导出权、卷号和明细可见，按过账记录版本生成，保留卷号及高精度数量', async () => {
+    const current = { ...approved, status: 'POSTED' };
+    const detail = { ...current, lines: [{ barcode: '0008', quantity: '0.00000011', unit: '米', materialName: '已限制', color: '红色' }] };
+    expect(rollLabels(detail, current)).toEqual([{ code: '0008', quantity: '0.00000011 米', material: '已限制', description: '红色' }]);
+    mocks.denied.add('stockRoll.materialId');
+    expect(rollLabels(detail, current)).toEqual([{ code: '0008', quantity: '0.00000011', material: '', description: '' }]);
+    expect(rollLabels({ ...detail, version: 1 }, current)).toEqual([]);
+    expect(rollLabels({ ...detail, status: 'APPROVED' }, current)).toEqual([]);
+    for (const key of ['stock:roll:export', 'stockRoll.barcode', 'stockRoll.lines']) {
+      mocks.denied.add(key);
+      expect(rollLabels(detail, current)).toEqual([]);
+      mocks.denied.delete(key);
+    }
+    await stockApi('roll').detail(current.id, true);
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/stock/roll/' + current.id, { print: true });
+  });
+});

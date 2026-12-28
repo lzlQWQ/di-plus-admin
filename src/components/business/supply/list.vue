@@ -171,6 +171,17 @@
     resource = 'supply' + kind,
     user = useUserStore();
   const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
+  const eventLabels: Record<string, string> = {
+    ...actions,
+    add: '新建',
+    update: '修改',
+    'coop-post': '外协过账',
+    'coop-reverse': '外协冲销',
+    'stock-in': '入库过账',
+    'stock-out': '出库过账',
+    'stock-revin': '入库冲销',
+    'stock-revout': '出库冲销',
+  };
   if (kind === 'Bom') names.name = '版本名称';
   if (kind === 'Substitute') {
     names.materialId = '替代物料';
@@ -292,7 +303,7 @@
             ...Object.entries(row).map(([k, v]) => [
               k,
               k === 'action'
-                ? ({ ...actions, add: '新建', update: '修改' } as Record<string, string>)[v] || v
+                ? eventLabels[v] || v
                 : numeric(k) && v
                 ? displayDecimal(v)
                 : v || '—',

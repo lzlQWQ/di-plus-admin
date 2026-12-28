@@ -1,0 +1,288 @@
+import { getRequest, postRequest, putRequest } from '/@/lib/axios';
+import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { Id } from '/@/types/id';
+import type { Values } from '/@/components/business/design/page-design';
+import type { Module } from '/@/components/business/design/modules';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import { useUserStore } from '/@/store/modules/system/user';
+
+// 与 StockKind 保持同序。显示名称可调整，权限名和个人列设置 ID 不随顺序变化。
+const definitions = {
+  transfer: [
+    '库存调拨单',
+    'date warehouseId targetWarehouseId reason remark',
+    'lotId targetBinId batch quantity lineRemark',
+    'materialId styleId binId po color size spec unit balance available',
+    'date warehouseId targetWarehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_TRANSFER,
+  ],
+  count: [
+    '库存盘点单',
+    'date warehouseId reason remark',
+    'lotId quantity lineRemark',
+    'materialId styleId binId po color size spec unit balance available bookQuantity difference',
+    'date warehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_COUNT,
+  ],
+  adjust: [
+    '库存调整单',
+    'date warehouseId reason remark',
+    'lotId quantity lineRemark',
+    'materialId styleId binId po color size spec unit balance available',
+    'date warehouseId reason lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_ADJUST,
+  ],
+  otherin: [
+    '其他入库单',
+    'date warehouseId reason remark',
+    'materialId styleId binId po color size spec batch quantity price lineRemark',
+    'unit amount',
+    'date warehouseId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_OTHERIN,
+  ],
+  otherout: [
+    '其他出库单',
+    'date warehouseId reason remark',
+    'lotId quantity price lineRemark',
+    'materialId styleId binId po color size spec unit balance available amount',
+    'date warehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_OTHEROUT,
+  ],
+  sale: [
+    '成品销售出库单',
+    'date warehouseId customerId reason remark',
+    'lotId quantity price lineRemark',
+    'styleId binId po color size unit balance available amount',
+    'date warehouseId customerId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_SALE,
+  ],
+  roll: [
+    '面料卷匹登记',
+    'date warehouseId reason remark',
+    'lotId barcode quantity lineRemark',
+    'materialId binId color spec unit balance available',
+    'date warehouseId lotId barcode quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_ROLL,
+  ],
+  safety: [
+    '安全库存设置',
+    'date warehouseId reason remark',
+    'materialId styleId quantity upperQuantity lineRemark',
+    'unit',
+    'date warehouseId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_SAFETY,
+  ],
+} as const;
+export type Kind = keyof typeof definitions;
+const kinds = Object.keys(definitions) as Kind[];
+const readonlyHeaders = ['number', 'status', 'totalQuantity', 'createByName', 'createTime', 'updateByName', 'updateTime'];
+function config(kind: Kind) {
+  const [title, headers, columns, derived, required, tableId] = definitions[kind];
+  const writableColumns = columns.split(' ');
+  return {
+    title,
+    derived: derived.split(' '),
+    tableId,
+    resource: ('stock' + kind[0].toUpperCase() + kind.slice(1)) as Module,
+    permission: 'stock:' + kind + ':',
+    headers: headers.split(' '),
+    columns: writableColumns,
+    required: required.split(' '),
+    posting: kind !== 'safety',
+    pick: writableColumns.includes('lotId'),
+  };
+}
+export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind)])) as Record<Kind, ReturnType<typeof config>>;
+export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
+export type DocumentRow = Line & { version?: number; number?: string; status?: string; lines?: Line[]; extensions?: Values };
+export type Option = { value: string; label: string; [key: string]: unknown };
+export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', VOID: '已作废' };
+export const actions: Record<string, string> = { approve: '审核', unapprove: '反审核', post: '过账', reverse: '冲销', void: '作废', delete: '删除' };
+export const captions: Record<string, string> = {
+  number: '单据编号',
+  status: '状态',
+  date: '业务日期',
+  warehouseId: '仓库',
+  targetWarehouseId: '调入仓库',
+  customerId: '客户',
+  reason: '原因',
+  totalQuantity: '总数量',
+  totalAmount: '总金额（元）',
+  remark: '备注',
+  lines: '明细',
+  lotId: '库存批次',
+  binId: '货位',
+  targetBinId: '调入货位',
+  styleId: '款号',
+  materialId: '面辅料',
+  batch: '新批号',
+  barcode: '卷号',
+  unit: '单位',
+  upperQuantity: '库存上限',
+  bookQuantity: '账面数量',
+  difference: '盈亏数量',
+  balance: '实存数量',
+  po: 'PO',
+  color: '颜色',
+  size: '尺码',
+  spec: '规格',
+  quantity: '数量',
+  price: '单价（元）',
+  amount: '金额（元）',
+  available: '可用数量',
+  lineRemark: '明细备注',
+  createByName: '创建人',
+  updateByName: '更新人',
+  createTime: '创建时间',
+  updateTime: '更新时间',
+};
+export const numeric = new Set([
+  'bookQuantity',
+  'difference',
+  'balance',
+  'upperQuantity',
+  'totalQuantity',
+  'totalAmount',
+  'quantity',
+  'price',
+  'amount',
+  'available',
+]);
+export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
+export const isOption = (key: string) => key.endsWith('Id') || key === 'color' || key === 'size';
+export function changes(row: Line, old: Line | undefined, keys: string[]) {
+  const body: Line = {};
+  for (const key of keys) {
+    const value = row[key];
+    const current = typeof value === 'string' ? value.trim() : value;
+    if ((current ?? '') !== (old?.[key] ?? '')) body[key] = current === '' || current == null ? null : current;
+  }
+  return body;
+}
+
+export function can(kind: Kind, op: string) {
+  const user = useUserStore();
+  const prefix = configs[kind].permission;
+  return user.permissionsReady && user.hasPermission(prefix + 'query') && (op === 'query' || user.hasPermission(prefix + op));
+}
+
+function reference(permission: string, resource: string, ...keys: string[]) {
+  const user = useUserStore();
+  return user.hasPermission(permission + ':query') && keys.every((key) => user.canViewField(resource, key));
+}
+
+// 混合商品列表按可授权的来源决定是否显示列。单元格再按当前商品校验，具体记录范围由服务端核准。
+function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
+  const user = useUserStore();
+  const meta = configs[kind];
+  if (finished ? kind === 'roll' || row?.materialId : kind === 'sale' || row?.styleId) return false;
+  if (!user.canViewField(meta.resource, finished ? 'styleId' : 'materialId')) return false;
+  if (meta.pick) {
+    const ledgerField = key === 'bookQuantity' || key === 'difference' ? 'balance' : finished && key === 'binId' ? 'binName' : key;
+    if (ledgerField && !user.canViewField(finished ? 'stockFinished' : 'supplyInbound', ledgerField)) return false;
+    if (finished) {
+      if (!reference('stock:finished', 'stockFinished', 'warehouseName', 'itemCode', 'itemName', 'batch')) return false;
+    } else if (
+      !user.hasPermission('supply:inbound:inventory') ||
+      !['warehouseId', 'materialId', 'batch'].every((f) => user.canViewField('supplyInbound', f))
+    ) {
+      return false;
+    }
+  }
+  if (finished) {
+    if (key === 'spec') return false;
+    if ((key === 'color' || key === 'size') && !user.canViewField('productItem', key + 's')) return false;
+    return reference('product:item', 'productItem', 'code', 'name');
+  }
+  if (key === 'po' || key === 'size') return false;
+  const source = key === 'color' ? 'colors' : key === 'spec' ? 'specifications' : key === 'unit' ? 'purchaseUnitId' : undefined;
+  const fields = source ? ['code', 'name', source] : ['code', 'name'];
+  return (
+    (row?.materialType !== 'accessory' && reference('material:item', 'materialItem', ...fields)) ||
+    (kind !== 'roll' && row?.materialType !== 'fabric' && reference('material:accessory', 'materialAccessory', ...fields))
+  );
+}
+
+const dimensions = new Set(['po', 'size', 'color', 'spec', 'unit', 'binId', 'balance', 'available', 'bookQuantity', 'difference']);
+export function canView(kind: Kind, key: string, row?: Line): boolean {
+  const user = useUserStore();
+  const meta = configs[kind];
+  if (!can(kind, 'query') || !user.canViewField(meta.resource, key)) return false;
+  const line = meta.columns.includes(key) || meta.derived.includes(key);
+  if (line && !user.canViewField(meta.resource, 'lines')) return false;
+  if (!line && key !== 'lines' && key !== 'totalAmount' && !meta.headers.includes(key) && !readonlyHeaders.includes(key)) return false;
+  if (meta.pick && meta.derived.includes(key) && !canView(kind, 'lotId', row)) return false;
+  if (dimensions.has(key) && !hasSource(kind, true, row, key) && !hasSource(kind, false, row, key)) return false;
+  switch (key) {
+    case 'totalQuantity':
+    case 'balance':
+    case 'available':
+    case 'bookQuantity':
+      return canView(kind, 'quantity');
+    case 'difference':
+      return canView(kind, 'bookQuantity', row);
+    case 'amount':
+      return canView(kind, 'quantity') && canView(kind, 'price');
+    case 'totalAmount':
+      return meta.columns.includes('price') && canView(kind, 'amount');
+    case 'warehouseId':
+    case 'targetWarehouseId':
+      return reference('basic:warehouse', 'basicWarehouse', 'code', 'name');
+    case 'binId':
+    case 'targetBinId':
+      return canView(kind, key === 'binId' ? 'warehouseId' : 'targetWarehouseId') && reference('basic:location', 'basicLocation', 'code', 'name');
+    case 'customerId':
+      return reference('customer:archive', 'customer', 'name');
+    case 'styleId':
+      return hasSource(kind, true);
+    case 'materialId':
+      return hasSource(kind, false);
+    case 'lotId':
+      return canView(kind, 'warehouseId') && (hasSource(kind, true, row) || hasSource(kind, false, row));
+    default:
+      return true;
+  }
+}
+export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line) {
+  const meta = configs[kind];
+  if (!(key === 'lines' || meta.headers.includes(key) || meta.columns.includes(key))) return false;
+  if (!can(kind, creating ? 'add' : 'update') || !canView(kind, key, row)) return false;
+  const resource = meta.resource + (creating ? 'Create' : '');
+  const user = useUserStore();
+  return user.canEditField(resource, key) && (!meta.columns.includes(key) || user.canEditField(resource, 'lines'));
+}
+export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
+  if (!row?.id || row.version == null || !canView(kind, 'status') || !can(kind, op)) return false;
+  switch (op) {
+    case 'approve':
+      return row.status === 'DRAFT';
+    case 'unapprove':
+      return row.status === 'APPROVED';
+    case 'void':
+      return row.status === 'DRAFT' || row.status === 'APPROVED';
+    case 'delete':
+      return row.status === 'DRAFT' || row.status === 'VOID';
+    case 'post':
+      return configs[kind].posting && row.status === 'APPROVED';
+    case 'reverse':
+      return configs[kind].posting && row.status === 'POSTED';
+    default:
+      return false;
+  }
+}
+
+const response = <T>(req: unknown) => req as Promise<ResponseModel<T>>;
+export function stockApi(kind: Kind) {
+  return {
+    page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/stock/${kind}/page`, params)),
+    detail: (id: Id, print = false) =>
+      response<DocumentRow>(print ? getRequest(`/admin/stock/${kind}/${id}`, { print: true }) : getRequest(`/admin/stock/${kind}/${id}`)),
+    history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/stock/${kind}/${id}/history`)),
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id) =>
+      response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId })),
+    save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
+      response<string>(body.id ? putRequest(`/admin/stock/${kind}`, body, config) : postRequest(`/admin/stock/${kind}`, body, config)),
+    transition: (op: string, { id, version }: DocumentRow) =>
+      response<string>(postRequest(`/admin/stock/${kind}/transitions/${op}`, { id, version })),
+  };
+}
