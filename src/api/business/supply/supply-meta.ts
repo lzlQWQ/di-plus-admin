@@ -7,7 +7,24 @@ export type Definition = {
   archive: boolean;
   posting: boolean;
 };
+function inspection(title: string): Definition {
+  return {
+    title,
+    write: ['sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', 'inspectionItems', 'defect', 'remark'],
+    required: ['sourceId', 'bizDate', 'inspectorId', 'inspectionType', 'quantity', 'rejected'],
+    read: [
+      'number', 'status', 'bizDate', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
+      'quantity', 'sampleQuantity', 'rejected', 'accepted', 'result', 'inspectionItems', 'defect', 'warehouseId', 'purchaseId',
+      'party', 'remark', 'createTime', 'updateTime',
+    ],
+    sources: ['receipt'],
+    archive: false,
+    posting: false,
+  };
+}
 export const configs: Record<string, Definition> = {
+  FabricQuality: inspection('面料检验单'),
+  AccessoryQuality: inspection('辅料检验单'),
   Subject: {
     title: '凭证科目',
     write: ['bizDate', 'name', 'category', 'remark'],
@@ -95,7 +112,7 @@ export const configs: Record<string, Definition> = {
       'quantity',
       'remark',
     ],
-    sources: ['quality'],
+    sources: ['quality', 'fabricQuality', 'accessoryQuality'],
     archive: false,
     posting: true,
   },
@@ -121,7 +138,7 @@ export const configs: Record<string, Definition> = {
       'quantity',
       'remark',
     ],
-    sources: ['quality'],
+    sources: ['quality', 'fabricQuality', 'accessoryQuality'],
     archive: false,
     posting: false,
   },
@@ -429,6 +446,12 @@ export const labels: Record<string, string> = {
   quantity: '数量',
   sourceId: '来源单据',
   rejected: '不合格数',
+  inspectorId: '检验员',
+  inspectionType: '检验方式',
+  inspectionItems: '检验项目',
+  sampleQuantity: '抽检数量',
+  accepted: '合格数',
+  result: '检验结果',
   defect: '缺陷说明',
   demand: '订单物料需求',
   reservationId: '已确认抵扣',

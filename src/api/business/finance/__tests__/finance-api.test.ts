@@ -1,0 +1,159 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getRequest, getDownload, postRequest, putRequest } from '/@/lib/axios';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import { modules, designRights } from '/@/components/business/design/modules';
+import { systemFields } from '/@/components/business/design/required-fields';
+import { financeApi, type Kind } from '/@/api/business/finance/finance-api';
+import { auditTime, config, amounts, numberIssue, valuesChanged, lineKeys, useFinanceAccess, operations } from '/@/api/business/finance/finance-model';
+
+const user = vi.hoisted(() => ({
+  permissionsReady: true,
+  denied: new Set<string>(),
+  hasPermission(key: string) {
+    return !this.denied.has(key);
+  },
+  canViewField(resource: string, key: string) {
+    return !this.denied.has(resource + '.' + key);
+  },
+  canEditField(resource: string, key: string) {
+    return !this.denied.has('write:' + resource + '.' + key);
+  },
+}));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('/@/lib/axios', () => ({
+  getRequest: vi.fn(async () => ({ data: [] })),
+  getDownload: vi.fn(),
+  postRequest: vi.fn(async () => ({ data: { status: 'SUCCESS' } })),
+  putRequest: vi.fn(),
+}));
+beforeEach(() => {
+  user.permissionsReady = true;
+  user.denied.clear();
+  vi.clearAllMocks();
+});
+
+const kinds: Kind[] = ['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'];
+const id = '9007199254740993123';
+describe('财务页面、授权与接口', () => {
+  it('六个页面的个人表格、字段设计和必填登记均独立', () => {
+    const ids = Object.values(TABLE_ID_CONST.BUSINESS);
+    for (const kind of kinds) {
+      const { tableId, resource, title, permission, headers, required } = config(kind);
+      expect(ids.filter((value) => value === tableId)).toHaveLength(1);
+      expect(modules[resource]).toEqual({ source: resource, title, path: '/business/finance/' + kind + '/list', permission: 'finance:' + kind });
+      expect(permission).toBe('finance:' + kind + ':');
+      expect(systemFields(resource)).toEqual(expect.arrayContaining(['number', 'lines', ...headers.filter((f) => required.includes(f))]));
+      user.denied.add('design:' + resource + ':rows');
+      expect(designRights(resource, user).rows).toBe(false);
+      expect(designRights(resource, user).fields).toBe(true);
+    }
+  });
+  it.each(kinds)('%s 选项、变更记录、模板、纠错和状态动作保留长主键', async (kind) => {
+    const path = '/admin/finance/' + kind;
+    const api = financeApi(kind);
+    api.options('partnerId', 'CUSTOMER', '甲', id);
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/partnerId/options', { partnerType: 'CUSTOMER', keyword: '甲', selectedId: id });
+    api.history(id);
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/' + id + '/history');
+    api.importer.downloadTemplate();
+    expect(getDownload).toHaveBeenLastCalledWith(path + '/import-template');
+    await api.columns();
+    expect(getRequest).toHaveBeenLastCalledWith(path + '/import-columns');
+    const rows = [{ rowNumber: 5, data: { groupKey: '001', amount: '100.00', subjectId: '0001' } }];
+    expect(await api.importer.importRows(rows)).toEqual({ status: 'SUCCESS' });
+    expect(postRequest).toHaveBeenLastCalledWith(path + '/imports', { rows });
+    const doc = { id, version: 0, remark: '不应回传' };
+    for (const op of operations) {
+      api.transition(op, doc);
+      expect(postRequest).toHaveBeenLastCalledWith(path + '/transitions/' + op, { id, version: 0 });
+    }
+    const config = { params: { pageActions: '{"revision":3,"copy":true}' } };
+    api.save({ id, version: 0, extensions: { sample: ['0'] } }, config);
+    expect(putRequest).toHaveBeenLastCalledWith(path, { id, version: 0, extensions: { sample: ['0'] } }, config);
+  });
+  it('操作、状态和版本必须同时允许，冲销权限独立', () => {
+    const { allowed } = useFinanceAccess('advance');
+    const row = { id, version: 0, status: 'POSTED', partnerType: 'CUSTOMER', partnerId: '28', currencyId: '46', accountId: '31' };
+    expect(operations.filter((op) => allowed(row, op))).toEqual(['reverse']);
+    expect(operations.filter((op) => allowed({ ...row, status: 'DRAFT' }, op))).toEqual(['approve', 'void']);
+    expect(operations.filter((op) => allowed({ ...row, status: 'APPROVED' }, op))).toEqual(['unapprove', 'post']);
+    expect(operations.filter((op) => allowed({ ...row, status: 'REVERSED' }, op))).toHaveLength(0);
+    expect(allowed({ ...row, version: undefined }, 'reverse')).toBe(false);
+    expect(allowed({ ...row, lines: [{ amount: '2' }] }, 'reverse')).toBe(false);
+    expect(allowed({ ...row, partnerId: undefined }, 'reverse')).toBe(false);
+    user.denied.add('financeAdvance.date');
+    expect(allowed(row, 'reverse')).toBe(false);
+    expect(allowed({ ...row, status: 'APPROVED' }, 'unapprove')).toBe(true);
+    user.denied.clear();
+    user.denied.add('finance:advance:reverse');
+    expect(allowed(row, 'reverse')).toBe(false);
+    expect(allowed({ ...row, status: 'APPROVED' }, 'post')).toBe(true);
+    user.denied.add('financeAdvance.status');
+    expect(allowed({ ...row, status: 'APPROVED' }, 'post')).toBe(false);
+  });
+  it('按操作、字段、来源与明细组授权，新增修改分离', () => {
+    const { view, write, partners, missing } = useFinanceAccess('payableadjust');
+    user.permissionsReady = false;
+    expect(write('amount', true)).toBe(false);
+    expect(view('amount')).toBe(false);
+    user.permissionsReady = true;
+    expect(missing()).toHaveLength(0);
+    user.denied.add('write:financePayableadjustCreate.lines');
+    for (const key of lineKeys) {
+      expect(write(key, true)).toBe(false);
+      expect(write(key, false)).toBe(true);
+    }
+    user.denied.add('partnerFactory.code');
+    expect(partners()).toEqual(['SUPPLIER']);
+    expect(view('partnerId', 'FACTORY')).toBe(false);
+    expect(view('partnerId', 'SUPPLIER')).toBe(true);
+    user.denied.add('supplySubject.status');
+    expect(write('subjectId', false)).toBe(false);
+    user.denied.add('basicCurrency.name');
+    expect(view('currencyId')).toBe(false);
+    expect(view('balance')).toBe(false);
+    user.denied.add('financePayableadjust.lines');
+    expect(view('amount')).toBe(false);
+    for (const key of ['number', 'status', 'baseAmount', 'totalAmount', 'balance', 'createTime', 'approveTime', 'postTime', 'reverseTime']) {
+      expect(write(key, false)).toBe(false);
+      expect(write(key, true)).toBe(false);
+    }
+  });
+  it('收款账户仅用于预收款，校验银行账号与客户档案', () => {
+    const { view, missing } = useFinanceAccess('advance');
+    expect(view('accountId')).toBe(true);
+    expect(useFinanceAccess('receivableopening').view('accountId')).toBe(false);
+    user.denied.add('customer:archive:query');
+    user.denied.add('basicBankAccount.name');
+    expect(missing()).toEqual(expect.arrayContaining(['accountId', 'partnerId']));
+  });
+  it('清空显式提交，未更改精度、未授权值不回传', () => {
+    expect(valuesChanged({ id, amount: '1.00', reason: '   ', subjectId: '3' }, { amount: '1', reason: '旧值' }, ['amount', 'reason'])).toEqual({
+      reason: null,
+    });
+    expect(valuesChanged({ id, subjectId: id, amount: '-1234.01' }, undefined, lineKeys)).toEqual({ subjectId: id, amount: '-1234.01' });
+  });
+  it('金额和汇率禁止超精度，按整单四舍五入，不经浮点转换', () => {
+    expect(numberIssue('0.00', 'amount', true)).toBeTruthy();
+    expect(numberIssue('-0.01', 'amount', false)).toBeTruthy();
+    expect(numberIssue('-0.01', 'amount', true)).toBeUndefined();
+    expect(numberIssue('999999999999.99', 'amount', true)).toBeUndefined();
+    for (const value of ['1000000000000', '1.121', '1E8']) expect(numberIssue(value, 'amount', true)).toBeTruthy();
+    for (const value of ['1000000', '-1', '0.0000001', '0']) expect(numberIssue(value, 'exchangeRate', false)).toBeTruthy();
+    expect(amounts([{ amount: '0.01' }, { amount: '0.01' }], '0.5')).toEqual({ totalAmount: '0.02', baseAmount: '0.01' });
+    expect(amounts([{ amount: '-0.01' }], '0.5').baseAmount).toBe('-0.01');
+    expect(amounts([{ amount: '1' }, {}], '1')).toEqual({});
+    expect(
+      amounts(
+        Array.from({ length: 500 }, () => ({ amount: '999999999999.99' })),
+        '1'
+      ).totalAmount
+    ).toBe('499999999999995.00');
+  });
+});
+
+it('财务单据的审计时间兼容两种格式且不改变业务时区', () => {
+  expect(auditTime('2026-12-28T12:59:28')).toBe('2026-12-28 12:59:28');
+  expect(auditTime('2026-12-28 12:59:28')).toBe('2026-12-28 12:59:28');
+  expect(auditTime(null)).toBe('—');
+});

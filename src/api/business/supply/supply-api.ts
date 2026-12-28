@@ -1,8 +1,9 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { Id } from '/@/types/id';
 export type SupplyOption = { value: string; label: string };
 export type SupplyRow = {
-  id: string;
+  id: Id;
   version: number;
   status: string;
   number: string;
@@ -23,7 +24,8 @@ export function supplyApi(kind: string) {
     page: (params: object) => response<{ list: SupplyRow[]; total: number }>(getRequest(`/admin/supply/${kind}/page`, params)),
     detail: (id: string) => response<SupplyRow>(getRequest(`/admin/supply/${kind}/${id}`)),
     options: (field: string, params: object = {}) => response<SupplyOption[]>(getRequest(`/admin/supply/${kind}/options/${field}`, params)),
-    save: (body: Command) => response<string>(body.id ? putRequest(`/admin/supply/${kind}`, body) : postRequest(`/admin/supply/${kind}`, body)),
+    save: (body: Command, config?: Parameters<typeof postRequest>[2]) =>
+      response<Id>(body.id ? putRequest(`/admin/supply/${kind}`, body, config) : postRequest(`/admin/supply/${kind}`, body, config)),
     transition: (op: string, body: Command) => response<string>(postRequest(`/admin/supply/${kind}/transitions/${op}`, body)),
   };
 }
