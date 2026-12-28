@@ -105,6 +105,12 @@
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
             <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
           </a-tab-pane>
+          <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
+            <ItemMeasure ref="measurePanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+          </a-tab-pane>
+          <a-tab-pane v-if="original && !original.ownerSetId && packingVisible()" key="packing" tab="箱规">
+            <ItemPacking ref="packingPanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
+          </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && techVisible()" key="usageAndPack" tab="用料与包装">
             <ItemTech ref="techPanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
           </a-tab-pane>
@@ -138,7 +144,7 @@
           @click="save"
           >保存</a-button
         >
-        <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || !!techPanel?.hasUnsavedChanges()" />
+        <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || hasTechChanges" />
       </a-space>
     </template>
   </RecordPanel>
@@ -173,6 +179,8 @@
   import ItemRelations from './components/item-relations.vue';
   import { copyDraft } from '/@/api/business/product/item/item-model';
   import ItemTechnical from './components/item-technical.vue';
+  import ItemMeasure, { measureVisible } from './components/item-measure.vue';
+  import ItemPacking, { packingVisible } from './components/item-packing.vue';
   import ItemTech, { techVisible } from './components/item-tech.vue';
   import ArchiveUsage from '/@/components/business/product/archive-usage.vue';
   import { canReadUsage } from '/@/components/business/product/usage';
@@ -207,13 +215,17 @@
   const specs = ref<InstanceType<typeof ItemSkus>>();
   const routePanel = ref<InstanceType<typeof ItemRoutePanel>>();
   const techPanel = ref<InstanceType<typeof ItemTech>>();
+  const measurePanel = ref<InstanceType<typeof ItemMeasure>>();
+  const packingPanel = ref<InstanceType<typeof ItemPacking>>();
+  const techPanels = () => [techPanel.value, measurePanel.value, packingPanel.value];
+  const hasTechChanges = computed(() => techPanels().some((child) => child?.hasUnsavedChanges()));
   const uploads = ref(0);
   function pendingPhoto(start: boolean) {
     uploads.value += start ? 1 : -1;
   }
   const samplePanels = ref<InstanceType<typeof SampleList>[]>([]);
   const sampleOpen = computed(() => samplePanels.value.some(sheet => sheet.locked));
-  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || !!techPanel.value?.saving);
+  const locked = computed(() => !!uploads.value || busy.value || !!specs.value?.locked || sampleOpen.value || techPanels().some((child) => child?.saving));
   const stale = ref(false);
   const labels = {
     ...fieldNames,
@@ -264,7 +276,7 @@
       return;
     }
     const nextTab = String(key);
-    if (tab.value === 'usageAndPack' && nextTab !== 'usageAndPack' && !(await leaveTech())) return;
+    if (tab.value !== nextTab && !(await leaveTech())) return;
     if (uploads.value && [tab.value, nextTab].some((value) => value === 'variants' || value === 'images')) {
       message.info('请等待图片上传完成');
       return;
@@ -308,9 +320,10 @@
       : 'base';
   }
   async function leaveTech() {
-    const current = techPanel.value;
-    if (current?.saving) return false;
-    return !current?.hasUnsavedChanges() || (await current.requestClose());
+    for (const child of techPanels()) {
+      if (child?.saving || (child?.hasUnsavedChanges() && !(await child.requestClose()))) return false;
+    }
+    return true;
   }
   async function beforeClosePanel() {
     if (!(await leaveTech())) return false;
@@ -433,8 +446,8 @@
   }
   async function save() {
     if (stale.value || !ready.value || locked.value || readonly.value || !allowed() || !isCurrentSession(session)) return;
-    if (techPanel.value?.hasUnsavedChanges()) {
-      message.info('请先保存或放弃「用料与包装」中的修改');
+    if (hasTechChanges.value) {
+      message.info('请先保存或放弃尺寸、箱规或用料与包装中的修改');
       return false;
     }
     busy.value = true;
