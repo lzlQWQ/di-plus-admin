@@ -1,4 +1,5 @@
 <template>
+  <FilterPins instant @apply="selectFilters" />
   <a-popover v-if="searchable.length" v-model:open="open" trigger="click" placement="bottomRight" :destroy-tooltip-on-hide="true">
     <a-button class="quick-extra" :type="count ? 'primary' : 'default'">
       <template #icon><FilterOutlined /></template>{{ projection ? '来源筛选' : '动态筛选' }}{{ count ? ' · ' + count : '' }}
@@ -19,16 +20,19 @@
       </div>
     </template>
   </a-popover>
+  <FilterSettings @apply="selectFilters" />
 </template>
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
   import { FilterOutlined } from '@ant-design/icons-vue';
   import { modules, type Module } from './modules';
   import { filterValues, provideDesign, type Field, type Values } from './page-design';
+  import FilterPins from './filter-pins.vue';
+  import FilterSettings from './filter-settings.vue';
   import FieldInput from './field-input.vue';
   const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
-  const { searchable, schema } = provideDesign(props.module, true);
+  const { searchable, schema, filters } = provideDesign(props.module, true);
   const projection = modules[props.module].source !== props.module;
   const open = ref(false);
   const draft = ref<Values>({});
@@ -37,6 +41,11 @@
   watch(open, (visible) => {
     if (visible) draft.value = current();
   });
+  function selectFilters(){
+    const selected = filterValues(searchable.value, filters.value);
+    emit('apply', Object.keys(selected).length ? JSON.stringify(selected) : undefined);
+  }
+  watch(() => props.value, () => { filters.value = current(); });
   watch(schema, () => {
     open.value = false;
     if (Object.keys(current()).some((key) => !searchable.value.some((f) => f.field.code === key))) emit('apply', undefined);
@@ -51,6 +60,7 @@
   function apply(clear = false) {
     const selected = filterValues(searchable.value, draft.value);
     open.value = false;
+    filters.value = clear ? {} : selected;
     emit('apply', !clear && Object.keys(selected).length ? JSON.stringify(selected) : undefined);
   }
 </script>

@@ -1,6 +1,6 @@
 <template>
   <a-select
-    v-if="item.field.dictionary"
+    v-if="item.field.dictionary || personField(item.field)"
     :value="multi ? value : value?.[0]"
     :mode="multi ? 'multiple' : undefined"
     :options="options"
@@ -42,12 +42,13 @@
 <script setup lang="ts">
   import { Input as AInput, InputNumber as AInputNumber, DatePicker as ADatePicker, Select as ASelect } from 'ant-design-vue';
   import { computed } from 'vue';
-  import type { Visible } from './page-design';
+  import { personField, type Visible } from './page-design';
   const props = defineProps<{ item: Visible; value?: string[]; disabled?: boolean; filter?: boolean }>();
   const emit = defineEmits<{ 'update:value': [value: string[]] }>();
-  const multi = computed(() => props.filter || props.item.field.kind === 'MULTI');
+  const multi = computed(() => props.filter || ['MULTI','USERS'].includes(props.item.field.kind));
   const options = computed(() => {
     const options = props.item.options.map((o) => ({ value: o.id, label: o.label === o.code ? o.label : o.label + ' · ' + o.code }));
+    if (props.filter && personField(props.item.field)) options.unshift({value:'@me', label:'本人'});
     const stale = (props.value ?? []).filter((v) => !options.some((o) => o.value === v));
     return [...options, ...stale.map((value) => ({ value, label: '已失效', disabled: true }))];
   });

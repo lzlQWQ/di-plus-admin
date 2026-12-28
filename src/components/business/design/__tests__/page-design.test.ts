@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { changedValues, filterValues, missingRequired, type Visible } from '../page-design';
+import { activePreset, changedValues, filterValues, missingRequired, type Visible } from '../page-design';
 
 vi.mock('/@/lib/axios', () => ({}));
 vi.mock('/@/store/modules/system/user', () => ({}));
@@ -20,6 +20,14 @@ describe('动态字段增量提交', () => {
       options: [],
     },
   ];
+  it('默认条件与固定栏均排除无权列、失效人员，保留本人和精确的长主键', () => {
+    const id='9223372036854775800';
+    const person:Visible={...fields[0],field:{...fields[0].field,kind:'USERS',dictionary:undefined},options:[{id,code:'测试',label:'测试'}]};
+    const hidden={pins:['ext_1','ext_3'],values:{ext_1:[id,'3'],ext_3:['3']}};
+    expect(activePreset(hidden,[person])).toEqual({pins:['ext_1'],values:{},base:{}});
+    expect(activePreset(hidden,[]).pins).toEqual([]);
+    expect(activePreset({pins:[],values:{ext_1:['@me',id]}},[person]).values.ext_1).toEqual(['@me',id]);
+  });
   const values = { ext_1: ['1', '2'], ext_2: ['编号'], ext_3: ['不可见'] };
   it('筛选按当前可查字段重建，排除停用、撤权和已关闭筛选的旧条件', () => {
     expect(filterValues(fields, values)).toEqual({ ext_1: ['1', '2'], ext_2: ['编号'] });

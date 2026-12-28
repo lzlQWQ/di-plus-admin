@@ -19,7 +19,7 @@ export function rowLabel(resource:string, group:string) {
     : detailTitles[group] ?? group;
 }
 
-export const types = { SINGLE: '字典单选', MULTI: '字典多选', TEXT: '文本', NUMBER: '数值', DATE: '日期' };
+export const types = { SINGLE: '字典单选', MULTI: '字典多选', USER: '人员单选', USERS: '人员多选', TEXT: '文本', NUMBER: '数值', DATE: '日期' };
 export type Field = {
   code?: string;
   name: string;
@@ -36,7 +36,24 @@ export type Field = {
 type Option = { id: string; code: string; label: string };
 export type Visible = { field: Field & { code: string }; create: boolean; edit: boolean; options: Option[] };
 export type Values = Record<string, string[]>;
+export type FilterPreset = { pins: string[]; values: Values; base?: Record<string,string> };
+
+// 只取当前可见、可筛选且仍有效的选项。浏览器缓存不能恢复已收回的人员或字段。
+export function activePreset(input: FilterPreset | undefined | null, fields: Visible[]): FilterPreset {
+  const source = input?.values ?? {};
+  const values: Values = {};
+  for (const { field, options } of fields) {
+    const list = source[field.code];
+    if (!field.active || !field.searchable || !Array.isArray(list) || !list.length || !list.every(v => typeof v === 'string')) continue;
+    if ((field.dictionary || personField(field)) && !list.every(v => (personField(field) && v === '@me') || options.some(o => o.id === v))) continue;
+    values[field.code] = [...list];
+  }
+  const pins = Array.isArray(input?.pins) ? input.pins.filter(key => fields.some(item => item.field.code === key)) : [];
+  return { pins, values, base: input?.base ?? {} };
+}
+export const personField = (field: Field) => field.kind === 'USER' || field.kind === 'USERS';
 export type Appearance = {
+  preset?: FilterPreset | null;
   aliases?:Record<string,string>;
   flows?:Record<string,{kind:'WEBHOOK';hook:string;trigger:string}>;
   order: string[];
@@ -55,7 +72,7 @@ export type Designer = {
   targets: string[];
   events: { eventNo: string; created: string; actionCode: string; targetKey: string; result: string }[];
 };
-type Schema = { appearance: Appearance; revision: number; fields: Visible[]; buttons: string[] };
+type Schema = { staffFilters?: Visible[]; appearance: Appearance; revision: number; fields: Visible[]; buttons: string[] };
 // 旧布局可能只持久化过隐藏项，补齐缺失数组并保留已有设置。
 function normalizeAppearance(value?: Partial<Appearance>): Appearance {
   return {
@@ -156,9 +173,24 @@ export function provideDesign(resource: Resource, workspace = false) {
   const filters = ref<Values>({});
   const busy = ref(false);
   const rowFields = computed(() => (schema.value?.fields ?? []).filter(f => f.field.anchor?.startsWith('rows.')));
-  const searchable = computed(() => [...fields.value, ...rowFields.value.map(f => ({
+  const searchable = computed(() => [...(schema.value?.staffFilters ?? []), ...fields.value, ...rowFields.value.map(f => ({
     ...f, field: { ...f.field, name: rowLabel(resource, f.field.anchor.slice(5)) + ' · ' + f.field.name },
   }))].filter(f => f.field.searchable));
+  const filterKey = () => 'di-plus:filters:v1:' + user.id + ':' + resource;
+  const personal = ref<FilterPreset>();
+  function loadPersonal() {
+    try {
+      personal.value = user.id ? JSON.parse(localStorage.getItem(filterKey()) || 'null') ?? undefined : undefined;
+    } catch { personal.value = undefined; }
+  }
+  function savePersonal(preset?: FilterPreset) {
+    if (!user.id) throw new Error('请重新登录');
+    if (preset) localStorage.setItem(filterKey(), JSON.stringify(preset));
+    else localStorage.removeItem(filterKey());
+    personal.value = preset;
+  }
+  const defaults = computed(() => activePreset(personal.value ?? schema.value?.appearance.preset, searchable.value));
+  const pinned = computed(() => searchable.value.filter(f => defaults.value.pins.includes(f.field.code)));
   const activeCount = computed(() => Object.keys(filterValues(searchable.value, filters.value)).length);
   const patch = computed(() => changedValues(fields.value, values.value, initial.value, creating.value));
   const writable = computed(() => fields.value.some((f) => (creating.value ? f.create : f.edit)));
@@ -178,9 +210,12 @@ export function provideDesign(resource: Resource, workspace = false) {
     const session = captureSession();
     const result = (await getRequest(base + '/extensions')) as unknown as { data: Schema };
     if (seq !== version || !isCurrentSession(session)) return;
+    const firstLoad = !schema.value;
+    loadPersonal();
     schema.value = { ...result.data, buttons: result.data.buttons ?? [], appearance: normalizeAppearance(result.data.appearance) };
     fields.value = result.data.fields.filter((f: Visible) => !f.field.anchor?.startsWith('rows.'));
-    filters.value = Object.fromEntries(Object.entries(filters.value).filter(([key]) => searchable.value.some((f) => f.field.code === key)));
+    filters.value = firstLoad ? structuredClone(defaults.value.values)
+      : activePreset({pins:[], values:filters.value},searchable.value).values;
   }
   watch(
     () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap] as const,
@@ -264,7 +299,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     const entry = fields.value.find((f) => f.field.code === key);
     if (!entry) return '';
     return (
-      row.extensions?.[key]?.map((v) => (entry.field.dictionary ? entry.options.find((o) => o.id === v)?.label ?? '已失效' : v)).join('、') || '—'
+      row.extensions?.[key]?.map((v) => (entry.field.dictionary || personField(entry.field) ? entry.options.find((o) => o.id === v)?.label ?? '已失效' : v)).join('、') || '—'
     );
   }
   async function notify(id: string) {
@@ -302,6 +337,7 @@ export function provideDesign(resource: Resource, workspace = false) {
     fields,
     rowFields,
     searchable,
+    defaults, pinned, personal, savePersonal,
     activeCount,
     columns,
     display,

@@ -259,7 +259,7 @@
     copyModalRef.value?.showModal(selectRoleId.value);
   }
 
-  function handleCopyApply(payload: { targetRoleId: Id; fields: FieldPermission[]; mode: CopyRoleFieldMode }) {
+  function handleCopyApply(payload: { targetRoleId: Id; fields: FieldPermission[]; mode: CopyRoleFieldMode; related?: boolean }) {
     if (
       !canEdit.value ||
       !loaded.value ||
@@ -280,6 +280,7 @@
 
     const sanitizedSource: FieldPermission[] = [];
     for (const item of payload.fields) {
+      if (!payload.related && item.resourceCode.endsWith('Related')) continue;
       const key = `${item.resourceCode}\0${item.fieldCode}`;
       const editable = catalogMap.get(key);
       if (editable === undefined) continue;
@@ -296,6 +297,7 @@
     }
 
     if (payload.mode === 'overwrite') {
+      if (!payload.related) sanitizedSource.push(...currentFields.value.filter(item => item.resourceCode.endsWith('Related')));
       currentFields.value = normalizeFieldPermissions(sanitizedSource);
       message.success('已覆盖当前字段权限草稿，请核对后保存');
       return;

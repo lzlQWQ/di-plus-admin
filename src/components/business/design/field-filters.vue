@@ -1,16 +1,18 @@
 <template>
-  <div class="extra-filters" v-if="searchable.length">
-    <a-form-item v-for="item in searchable" :key="item.field.code" :label="item.field.name" class="query-form-item" :colon="false">
+  <div class="extra-filters" v-if="unPinned.length">
+    <a-form-item v-for="item in unPinned" :key="item.field.code" :label="item.field.name" class="query-form-item" :colon="false">
       <FieldInput :aria-label="item.field.name" :item="item" v-model:value="filters[item.field.code]" filter style="width: 100%" />
     </a-form-item>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { watch } from 'vue';
+  import { computed, watch } from 'vue';
   import { filterValues, useDesign } from './page-design';
   import FieldInput from './field-input.vue';
-  const { filters, searchable } = useDesign();
+  const props = defineProps<{ inlinePins?: boolean }>();
+  const { filters, searchable, pinned } = useDesign();
+  const unPinned = computed(() => searchable.value.filter(f => !props.inlinePins || !pinned.value.includes(f)));
   const emit = defineEmits<{ change: [value?: string] }>();
   watch(
     [filters, searchable],
@@ -18,7 +20,7 @@
       const active = filterValues(searchable.value, filters.value);
       emit('change', Object.keys(active).length ? JSON.stringify(active) : undefined);
     },
-    { deep: true, flush: 'sync' }
+    { deep: true, immediate: true, flush: 'sync' }
   );
 </script>
 

@@ -7,6 +7,13 @@
 <template>
   <div class="field-selection">
     <template v-if="props.groups.length">
+      <div v-if="hasRelated" class="field-category" style="margin-bottom: 10px">
+        <a-radio-group v-model:value="related" button-style="solid">
+          <a-radio-button :value="false">业务字段</a-radio-button>
+          <a-radio-button :value="true">本人关联只读</a-radio-button>
+        </a-radio-group>
+        <span v-if="related">任一勾选的人员字段包含本人时，可额外查看该记录。仍需查询权和字段权，不能据此修改、审核或删除。</span>
+      </div>
       <div class="field-toolbar">
         <div class="field-toolbar-left">
           <a-input v-model:value="keyword" allow-clear placeholder="搜索模块、字段或编码" class="field-search-input"><template #prefix><SearchOutlined /></template></a-input>
@@ -32,7 +39,7 @@
             <button
               type="button"
               class="field-action-btn"
-              data-batch-action="all-edit"
+              v-if="!related" data-batch-action="all-edit"
               :disabled="visibleFieldTargets.length === 0"
               @click="confirmBatch('edit')"
             >
@@ -93,7 +100,7 @@
                   <span class="field-stat-pill" :class="statTone(group.viewCount, group.totalCount)">
                     查看 {{ group.viewCount }}/{{ group.totalCount }}
                   </span>
-                  <span class="field-stat-pill" :class="statTone(group.editCount, group.editableFields.length)">
+                  <span v-if="!related" class="field-stat-pill" :class="statTone(group.editCount, group.editableFields.length)">
                     修改 {{ group.editCount }}/{{ group.editableFields.length }}
                   </span>
                 </span>
@@ -110,7 +117,7 @@
                 >
                   全选查看
                 </a-checkbox>
-                <a-checkbox
+                <a-checkbox v-if="!related"
                   :checked="group.allEditChecked"
                   :indeterminate="group.editIndeterminate"
                   :disabled="group.editableFields.length === 0"
@@ -124,7 +131,7 @@
                   type="button"
                   class="field-action-btn is-compact"
                   :data-resource="group.resourceCode"
-                  data-group-quick="view-only"
+                  v-if="!related" data-group-quick="view-only"
                   @click="applyGroupViewOnly(group)"
                 >
                   全部仅看
@@ -144,7 +151,7 @@
               <RecordTable
                 :query="headers[group.resourceCode]"
                 :data-source="group.fields"
-                :columns="group.fields.some((f) => isDynamic(f.fieldCode)) ? dynamicColumns : columns"
+                :columns="related ? linkColumns : group.fields.some((f) => isDynamic(f.fieldCode)) ? dynamicColumns : columns"
                 :pagination="false"
                 size="small"
                 row-key="fieldCode"
@@ -183,7 +190,7 @@
                   </template>
                   <template v-else-if="column.dataIndex === 'canCreate'">
                     <a-checkbox
-                      v-if="isDynamic(field.fieldCode)"
+                      v-if="!related && isDynamic(field.fieldCode)"
                       :checked="getFieldState(group.resourceCode, field.fieldCode + '_new').canEdit"
                       :disabled="props.readonly"
                       :data-resource="group.resourceCode"
@@ -288,7 +295,8 @@
   );
 
   const visibleFilters = computed(() =>
-    props.readonly && !props.changedFields ? filterOptions.filter((option) => option.value !== 'changed') : filterOptions
+    filterOptions.filter(option => (!props.readonly || props.changedFields || option.value !== 'changed')
+      && (!related.value || !['viewOnly','create','editable'].includes(option.value)))
   );
   const changed = computed(() => new Set(props.changedFields?.map((item) => item.resourceCode + '\0' + item.fieldCode)));
   const emit = defineEmits<{
@@ -301,6 +309,7 @@
     { title: '修改权限', dataIndex: 'canEdit', width: 140 },
   ];
 
+  const linkColumns = [columns[0], { ...columns[1], title: '本人关联可看' }];
   const dynamicColumns = [columns[0], columns[1], { title: '动态字段新增', dataIndex: 'canCreate', width: 144 }, columns[2]];
   const isDynamic = (key: string) => /^ext_(?:\d+|name|category|address|headers|mapping)$/.test(key);
   function onCreateChange(resourceCode: string, field: FieldPermissionCatalogItem, event: unknown) {
@@ -314,7 +323,12 @@
   }
   const user = useUserStore();
   const modules = ref<string[]>([]);
-  const moduleOptions = computed(() => props.groups.map((group) => ({ value: group.resourceCode, label: group.resourceName })));
+  const related = ref(false);
+  const hasRelated = computed(() => props.groups.some(g => g.resourceCode.endsWith('Related')));
+  const categoryGroups = computed(() => props.groups.filter(g => g.resourceCode.endsWith('Related') === related.value));
+  watch(hasRelated,has=>{ if(!has) related.value=false; });
+  watch(related,()=>{ modules.value=[]; keyword.value=''; statusFilter.value='all'; pageNum.value=1; });
+  const moduleOptions = computed(() => categoryGroups.value.map((group) => ({ value: group.resourceCode, label: group.resourceName })));
   const headers = ref<Record<string, HeaderQuery>>({});
   const previous = ref<FieldPermission[]>();
   let revision = 0;
@@ -439,7 +453,7 @@
   const visibleGroups = computed<VisibleFieldGroup[]>(() => {
     const words = trimmedKeyword.value.split(/\s+/);
     const result: VisibleFieldGroup[] = [];
-    for (const group of props.groups) {
+    for (const group of categoryGroups.value) {
       if (modules.value.length && !modules.value.includes(group.resourceCode)) continue;
       const matches = group.fields.filter((field) => {
         if (field.fieldCode.endsWith('_new') && isDynamic(field.fieldCode.slice(0,-4))) return false;
@@ -945,4 +959,8 @@
       background: var(--di-link);
     }
   }
+</style>
+
+<style scoped>
+  .field-category { display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap; font-size:13px; }
 </style>

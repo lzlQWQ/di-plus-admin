@@ -90,7 +90,7 @@
                   </a-form-item>
                   <a-form-item label="类型" :extra="selected.code ? '已发布字段锁定类型和数据来源，旧值会一直保留。' : ''">
                     <a-radio-group
-                      v-model:value="selected.kind" option-type="button" button-style="solid"
+                      v-model:value="selected.kind" style="display:grid; width:100%; grid-template-columns:repeat(auto-fit,minmax(94px,1fr)); gap:8px 4px"
                       :disabled="!manage || !!selected.code"
                       :options="kindOptions"
                       @change="selected.dictionary = undefined; selected.rule = undefined"
@@ -114,7 +114,7 @@
                       @change="selected.serverValidate = true">必填</a-checkbox>
                     <a-checkbox v-if="rights.required" :checked="!!selected.required && selected.serverValidate !== false" :disabled="!selected.required"
                       @change="selected.serverValidate = $event.target.checked">后端必填</a-checkbox>
-                    <ValueRule v-if="rights.required && selected.kind !== 'SINGLE'" :key="index" :kind="selected.kind" :rule="selected.rule"
+                    <ValueRule v-if="rights.required && selected.kind !== 'SINGLE' && selected.kind !== 'USER'" :key="index" :kind="selected.kind === 'USERS' ? 'MULTI' : selected.kind" :rule="selected.rule"
                       :label="selected.name || '新字段'" dynamic @change="selected.rule = $event" />
                     <a-switch v-if="manage" :disabled="!!(selected.required || selected.rule) && !rights.required" v-model:checked="selected.active" checked-children="已启用" un-checked-children="已停用" />
                   </div>

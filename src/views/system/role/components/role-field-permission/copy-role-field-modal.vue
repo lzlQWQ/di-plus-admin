@@ -34,6 +34,7 @@
           </div>
         </a-radio-group>
       </a-form-item>
+      <a-checkbox v-model:checked="copyRelated" :disabled="submitting">同时复制本人关联查看范围</a-checkbox>
     </a-form>
     <template #footer>
       <div class="modal-footer-left">
@@ -67,7 +68,7 @@
   defineOptions({ name: 'CopyRoleFieldModal' });
 
   const emit = defineEmits<{
-    apply: [payload: { targetRoleId: Id; fields: FieldPermission[]; mode: CopyRoleFieldMode }];
+    apply: [payload: { targetRoleId: Id; fields: FieldPermission[]; mode: CopyRoleFieldMode; related?: boolean }];
   }>();
 
   const userStore = useUserStore();
@@ -76,6 +77,7 @@
   const visible = ref(false);
   const targetRoleId = ref<Id | null>(null);
   const sourceRoleId = ref<Id | undefined>(undefined);
+  const copyRelated = ref(false);
   const copyMode = ref<CopyRoleFieldMode>('overwrite');
   const fallbackRoles = ref<RoleItem[]>([]);
   const loadingRoles = ref(false);
@@ -144,6 +146,7 @@
     if (submitting.value) return;
     targetRoleId.value = currentRoleId;
     sourceRoleId.value = undefined;
+    copyRelated.value = false;
     copyMode.value = 'overwrite';
     visible.value = true;
     void ensureRolesLoaded();
@@ -182,7 +185,7 @@
       }
       const fields = extractFields(res.data?.fieldGroups || []);
       visible.value = false;
-      emit('apply', { targetRoleId: expectedTargetId, fields, mode });
+      emit('apply', { targetRoleId: expectedTargetId, fields, mode, related:copyRelated.value });
     } catch (error) {
       if (
         reqSeq !== copyReqSeq ||

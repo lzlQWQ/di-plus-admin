@@ -32,7 +32,7 @@
   import type { Appearance, Field } from './page-design';
   import { isRequired, setRequired, setServerValidation } from './required-fields';
   const props = defineProps<{ appearance: Appearance; field: string; label: string; locked?: boolean; dynamic?: Field; ruleKind?: FieldRule['kind'] }>();
-  const kind = computed(() => props.dynamic?.kind ?? props.ruleKind);
+  const kind = computed(() => props.dynamic?.kind === 'USER' ? undefined : props.dynamic?.kind === 'USERS' ? 'MULTI' : props.dynamic?.kind ?? props.ruleKind);
   function setRule(rule?: FieldRule) {
     if (props.locked) return;
     if (props.dynamic) return Object.assign(props.dynamic, { rule });

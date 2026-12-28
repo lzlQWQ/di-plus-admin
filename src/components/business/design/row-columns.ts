@@ -34,7 +34,7 @@ export function useRowColumns(own?: ReturnType<typeof import("./page-design").pr
   function columns(group:string) {
     return fields(group).map(item => ({
       key: item.field.code, dataIndex: item.field.code, title: item.field.name + (item.field.required ? ' *' : ''),
-      width: item.field.kind === 'MULTI' ? 228 : 168, dynamic: item, headerQuery: false,
+      width: ['MULTI','USERS'].includes(item.field.kind) ? 228 : 168, dynamic: item, headerQuery: false,
     }));
   }
   function copy(group:string, source:object, target:object) {
