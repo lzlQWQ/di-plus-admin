@@ -6,6 +6,7 @@ import Sortable from 'sortablejs';
 import TableOperator from '../index.vue';
 import TableColumnModal from '../table-column-modal.vue';
 import { tableColumnApi } from '/@/api/support/table-column-api';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 
 vi.mock('/@/api/support/table-column-api', () => ({ tableColumnApi: { queryColumns: vi.fn(), update: vi.fn(), delete: vi.fn() } }));
@@ -83,6 +84,62 @@ async function mount(actions: string[], tableId: number | null = 10, standalone 
 }
 
 describe('表格列设置权限', () => {
+  it('拖动仅按数据行排序，忽略测量行，不能穿过固定列', async () => {
+    const lines = ['number', 'name', 'status', 'fixed', 'date'].map((key) => ({
+      title: key, dataIndex: key, fixed: key === 'fixed',
+    }));
+    const children = lines.map(({ dataIndex }) => ({ dataset: { rowKey: dataIndex } }));
+    const tbody = { querySelectorAll: vi.fn(() => children), insertBefore: vi.fn() };
+    vi.mocked(document.querySelector).mockReturnValue(tbody as any);
+    const view = await mount(['query', 'update'], 10, true, lines);
+    await view.open();
+    const settings = vi.mocked(Sortable.create).mock.lastCall![1]!;
+    expect(settings.draggable).toBe('tr[data-row-key]');
+    const drag = (from: number, to: number) => settings.onEnd!({
+      oldIndex: from + 1, newIndex: to + 1, oldDraggableIndex: from, newDraggableIndex: to, item: children[from],
+    } as any);
+    drag(0, 2);
+    await settle();
+    expect(tbody.insertBefore).toHaveBeenCalledWith(children[0], children[1]);
+    drag(4, 0);
+    drag(3, 2);
+    drag(1, 5);
+    await click(view.root, '保存');
+    expect(vi.mocked(tableColumnApi.update).mock.lastCall![0].columnList).toEqual(
+      ['name', 'status', 'number', 'fixed', 'date'].map((columnKey) => expect.objectContaining({ columnKey }))
+    );
+  });
+
+  it.each([
+    [TABLE_ID_CONST.BUSINESS.COOPERATION_PROCESSING_PICK, 'warehouseId', 'stockId'],
+    [TABLE_ID_CONST.BUSINESS.MPS_COST_LINES, 'name', 'amount'],
+    [TABLE_ID_CONST.ARCHIVE_USAGE.salesOrder, 'code', 'quantity'],
+    [TABLE_ID_CONST.BUSINESS.SKU_CUSTOMER_PRICE_PICKER, 'itemCode', 'barcode'],
+    [TABLE_ID_CONST.BUSINESS.SKU_TIER_PRICE_PICKER, 'colorName', 'sizeName'],
+    [TABLE_ID_CONST.SYSTEM.USER_GROUP_MEMBER, 'nickName', 'actualName'],
+    [TABLE_ID_CONST.SYSTEM.ROLE_USER, 'realName', 'departmentName'],
+    [TABLE_ID_CONST.SUPPORT.DICT_DATA, 'dataLabel', 'dataValue'],
+    [TABLE_ID_CONST.SUPPORT.CODE_GENERATOR, 'tableName', 'configTime'],
+    [TABLE_ID_CONST.SUPPORT.LOGIN_FAIL, 'username', 'lockFlag'],
+    [TABLE_ID_CONST.SUPPORT.FILE, 'fileName', 'fileType'],
+    [TABLE_ID_CONST.SUPPORT.CHANGE_LOG, 'updateVersion', 'publishAuthor'],
+  ] as const)('表格 %s 按编号保存并回读用户列宽和隐藏列', async (tableId, first, second) => {
+    const initial = [first, second].map((dataIndex) => ({ title: dataIndex, dataIndex, width: 120 }));
+    const view = await mount(['query', 'update'], tableId, false, initial);
+    await view.open();
+    expect(view.hasButton('保存')).toBe(true);
+    const table = all(view.root).find((item) => item.type === 'table')!;
+    table.props.dataSource[0].width = 230;
+    table.props.rowSelection.onChange([first]);
+    await click(view.root, '保存');
+    const saved = vi.mocked(tableColumnApi.update).mock.lastCall![0];
+    expect(saved.tableId).toBe(tableId);
+    vi.mocked(tableColumnApi.queryColumns).mockResolvedValueOnce({ data: JSON.stringify(saved.columnList) } as any);
+    const reopened = await mount(['query'], tableId, false, initial);
+    expect(tableColumnApi.queryColumns).toHaveBeenLastCalledWith(tableId);
+    expect(reopened.changes).toHaveBeenLastCalledWith([expect.objectContaining({ dataIndex: first, width: 230 })]);
+  });
+
   it('持久化列配置未授权时隐藏设置入口，保留全屏和刷新，不发查询', async () => {
     const view = await mount([]);
     expect(view.hasTool('列设置')).toBe(false);
@@ -177,13 +234,14 @@ describe('表格列设置权限', () => {
     expect(tableColumnApi.queryColumns).not.toHaveBeenCalled();
   });
 
-  it('未设置 tableId 时沿用配置提示，无需权限且不调用持久化接口', async () => {
-    const view = await mount([], null);
-    expect(view.hasTool('列设置')).toBe(true);
-    await view.open();
-    expect(all(view.root).some((item) => item.type === 'record-panel')).toBe(true);
-    expect(view.hasButton('保存')).toBe(false);
-    expect(view.hasButton('恢复默认')).toBe(false);
+  it('无表号时只保留刷新与全屏，即使有权限也不显示开发提示', async () => {
+    const view = await mount(['query', 'update', 'delete'], null);
+    expect(view.hasTool('列设置')).toBe(false);
+    expect(view.hasTool('刷新')).toBe(true);
+    expect(view.hasTool('全屏')).toBe(true);
+    const direct = await mount(['query', 'update'], null, true);
+    await direct.open();
+    expect(all(direct.root).some((item) => item.type === 'record-panel')).toBe(false);
     expect(tableColumnApi.queryColumns).not.toHaveBeenCalled();
     expect(tableColumnApi.update).not.toHaveBeenCalled();
     expect(tableColumnApi.delete).not.toHaveBeenCalled();

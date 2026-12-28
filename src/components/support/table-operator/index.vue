@@ -30,7 +30,7 @@
   import { computed, getCurrentInstance, onMounted, ref, watch, reactive, type PropType } from 'vue';
   import TableColumnModal from './table-column-modal.vue';
   import { message } from 'ant-design-vue';
-  import { rememberDefaults } from '/@/components/business/design/company-order';
+  import { extraColumns, rememberDefaults } from '/@/components/business/design/company-order';
   import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
@@ -43,7 +43,7 @@
   });
   const privilege: (value: string) => boolean = getCurrentInstance()!.appContext.config.globalProperties.$privilege;
   const canConfigureColumns = computed(
-    () => !props.tableId || ['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))
+    () => !!props.tableId && ['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))
   );
   const emit = defineEmits(['update:modelValue']); // 原始表格列数据（复制一份最原始的columns集合，以供后续各个地方使用）
   let originalColumn = reactive(_.cloneDeep(props.modelValue)); // 存储最新的列数据
@@ -159,7 +159,9 @@
   const tableColumnModal = ref();
   function showModal() {
     if (!canConfigureColumns.value) return;
-    tableColumnModal.value.show(newColumn, props.tableId);
+    const existing = new Set(newColumn.map(c => c.dataIndex));
+    const extras = extraColumns(props.modelValue).filter(c => !existing.has(c.dataIndex));
+    tableColumnModal.value.show([...newColumn, ...extras], props.tableId);
   } // 将弹窗修改的列数据，赋值给原表格 列数组
   function updateColumn(changeColumnArray: SavedColumn[]) {
     let obj: ReturnType<typeof mergeColumn>; // 如果为空数组代表恢复默认，使用原始表格数据
@@ -184,7 +186,8 @@
           ...e,
           personalOrder: Array.isArray(changeColumnArray) && changeColumnArray.some((entry: { columnKey?: string }) => entry.columnKey === e.dataIndex),
         })),
-        originalColumn
+        originalColumn,
+        Array.isArray(changeColumnArray) ? changeColumnArray : []
       )
     );
   } // ========= 定义 watch 监听 ===============

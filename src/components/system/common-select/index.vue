@@ -92,6 +92,7 @@
     'stockMonthWarehouse',
     'stockMaterialMonthWarehouse',
     'mpsProduction',
+    'taskProduction',
     'notice',
   ];
   const visibleOptions = computed(() => {

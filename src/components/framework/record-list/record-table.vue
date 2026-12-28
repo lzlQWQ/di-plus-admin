@@ -3,11 +3,27 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { theme } from 'ant-design-vue';
   import { queryLocal, type HeaderQuery } from './header-query';
+  import { useHeaderFilters } from './header-filters';
   import RecordHeader from './record-header.vue';
   import { observeTableSpace, selectionColumnWidth } from './table-space';
   import './record-table.less';
 
-  type Column = { companySelect?: () => void; companySelected?: boolean; companyDisplay?: (row: object) => string; headerQuery?: boolean | 'resize'; dataIndex?: string; key?: string; title?: unknown; width?: number | string; children?: Column[] };
+  type Column = {
+    companySelect?: () => void;
+    companySelected?: boolean;
+    companyDisplay?: (row: object) => string;
+    headerQuery?: boolean | 'resize' | 'filter';
+    headerFilterGroup?: string;
+    headerFilterField?: string;
+    headerValue?: (row: object) => string;
+    headerCompare?: (left: unknown, right: unknown) => number | undefined;
+    personalOrder?: boolean;
+    dataIndex?: string;
+    key?: string;
+    title?: unknown;
+    width?: number | string;
+    children?: Column[];
+  };
   const fieldOf = (column: Column) => column.headerQuery === false ? '' : column.dataIndex || column.key || '';
   export default defineComponent({
     name: 'RecordTable',
@@ -20,13 +36,14 @@
       localValue: Function as PropType<(row: any, field: string) => unknown>,
       scroll: Object,
     },
-    emits: ['queryChange', 'rowsChange', 'localTotal'],
+    emits: ['queryChange', 'rowsChange', 'localTotal', 'localRows'],
     setup(props, { emit, slots, attrs, expose }) {
       const table = resolveComponent('a-table');
       const columnButton = resolveComponent('a-button');
       const { token } = theme.useToken();
       const local = reactive<HeaderQuery>({});
       const query = computed<HeaderQuery>(() => props.query || local);
+      const headerFilters = useHeaderFilters();
       const widths = reactive<Record<string, number>>({});
       const columns = computed(() =>
         (props.columns as Column[]).map((column) => {
@@ -37,12 +54,20 @@
             sorter: undefined,
             sortOrder: undefined,
             filters: undefined,
-            width:
-              widths[field] ??
-              Math.max(96, Number(column.width) || 160, typeof column.title === 'string' ? Math.min(260, column.title.length * 14 + 56) : 0),
+            width: widths[field] ?? (column.personalOrder && Number(column.width)
+              ? Math.min(1600, Math.max(82, Number(column.width)))
+              : Math.max(96, Number(column.width) || 160, typeof column.title === 'string' ? Math.min(260, column.title.length * 14 + 56) : 0)),
           };
         })
       );
+      watch(() => props.columns as Column[], (next, previous) => {
+        if (!Object.keys(widths).length) return;
+        const before = new Map(previous.map(column => [fieldOf(column), column.width]));
+        const after = new Map(next.map(column => [fieldOf(column), column.width]));
+        for (const field of Object.keys(widths)) {
+          if (!after.has(field) || before.get(field) !== after.get(field)) delete widths[field];
+        }
+      });
       watch(
         () => PAGE_SIZE_OPTIONS.join(','),
         () => {
@@ -52,7 +77,28 @@
           }
         }
       );
-      const filtered = computed(() => (props.query ? props.dataSource : queryLocal(props.dataSource, local, props.localValue)));
+      // 只有完整的本地数据集才按列取值。服务端分页绝不在当前页二次筛选。
+      const localColumns = computed(() => new Map(
+        (props.columns as Column[]).filter(c => fieldOf(c) && (c.headerValue || c.headerQuery !== 'resize')).map(c => [fieldOf(c), c])
+      ));
+      const filtered = computed(() => {
+        if (props.query) return props.dataSource;
+        if (!localColumns.value.size) return queryLocal(props.dataSource, local, props.localValue);
+        return queryLocal(props.dataSource, local, (row, field) => {
+          const read = localColumns.value.get(field)?.headerValue;
+          if (read) return read(row);
+          return props.localValue ? props.localValue(row, field) : Reflect.get(row, field);
+        }, (field, left, right) => localColumns.value.get(field)?.headerCompare?.(left, right));
+      });
+      watch(localColumns, (next, previous) => {
+        const removed = (key: string) => previous.has(key) && !next.has(key);
+        if (local.headerSort && removed(local.headerSort.field)) local.headerSort = undefined;
+        if (local.headerFilters?.some(f => removed(f.field))) local.headerFilters = local.headerFilters.filter(f => !removed(f.field));
+      });
+      watch(() => props.query ? undefined : [...filtered.value], (value, prior) => {
+        if (!value || (prior && value.length === prior.length && value.every((item, index) => item === prior[index]))) return;
+        emit('localRows', value);
+      }, { immediate: true });
       const rows = computed(() => {
         if (!props.localPage) return filtered.value;
         const { current, pageSize } = props.localPage;
@@ -87,15 +133,17 @@
         const field = fieldOf(data.column);
         const original = slots.headerCell?.(data) ?? data.title ?? data.column.title;
         if (!field || typeof field !== 'string' || data.column.children) return original;
-        const { headerFilters = [], headerSort } = query.value;
+        const { headerFilters: appliedFilters = [], headerSort } = query.value;
         const ascending = headerSort?.field === field ? headerSort.asc : null;
-        const filter = headerFilters.find((item) => item.field === field)?.value;
+        const filter = appliedFilters.find((item) => item.field === field)?.value;
+        const group = data.column.headerFilterGroup;
         return h(
           RecordHeader,
           {
             title: typeof data.column.title === 'string' ? data.column.title : field,
             field,
-            resizeOnly: data.column.headerQuery === 'resize',
+            filterOnly: data.column.headerQuery === 'filter',
+            resizeOnly: data.column.headerQuery === 'resize' && (!!props.query || !data.column.headerValue),
             ascending,
             filter,
             disabled: !!attrs.loading,
@@ -107,12 +155,15 @@
               apply({ headerSort: ascending === false ? undefined : { field, asc: ascending == null } });
             },
             onFilter(value: string) {
-              const next = headerFilters.filter((item) => item.field !== field);
+              const next = appliedFilters.filter((item) => item.field !== field);
               if (value) next.push({ field, value });
               apply({ headerFilters: next });
             },
           },
-          { default: () => original }
+          {
+            default: () => original,
+            filter: () => group && headerFilters?.get(group)?.(data.column.headerFilterField ?? field, !!attrs.loading, () => emit('queryChange')),
+          }
         );
       }
       // Ant 的 scroll.y 只限制表体。把剩余高度留给表格外壳，末页不足一屏时分页位置保持不变。

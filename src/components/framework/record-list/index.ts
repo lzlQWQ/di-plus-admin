@@ -1,6 +1,7 @@
 import { computed, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { Modal, message, theme } from 'ant-design-vue';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
+import { provideHeaderFilters } from './header-filters';
 
 type Key = string | number;
 interface Options<T> {
@@ -87,6 +88,7 @@ export async function runRecordBatch<T>(options: {
 }
 
 export function useRecordList<T extends object>(records: () => readonly T[], options: Options<T> = {}) {
+  provideHeaderFilters();
   const key = options.key ?? ((row: T) => (row as { id: Key }).id);
   const currentKey = shallowRef<Key>();
   const checked = shallowRef<Key[]>([]);

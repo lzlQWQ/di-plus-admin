@@ -10,21 +10,7 @@
     :save-changes="tableId && privilege('support:tableColumn:update') ? save : undefined"
     @close="hide"
   >
-    <div v-if="!tableId">
-      <a-alert type="error" show-icon class="margin-bottom10"> <template #message> 您尚未设置 TableOperator 组件的 tableId</template> </a-alert>
-      <a-alert type="error" class="margin-bottom10">
-        <template #message>
-          1. 请在 src\constants\support\table-id-const.js 中配置 tableId 常量 <br />
-          <br />
-          2. 在自己的业务表格页面组件中使用如下： <br />
-          导入: import { TABLE_ID_CONST } from '/@/constants/support/table-id-const'; <br />
-          使用: {{ '<TableOperator v-model="columns" :tableId="TABLE_ID_CONST.BUSINESS.XXX" :refresh="queryData" />' }} <br />
-          <br />
-          3. 具体用法可参考员工管理
-        </template>
-      </a-alert>
-    </div>
-    <div v-else data-change-field="columns">
+    <div data-change-field="columns">
       <a-alert type="info" show-icon class="margin-bottom10">
         <template #icon><smile-outlined /></template>
         <template #message> 可以通过拖拽行直接修改顺序哦；（ <pushpin-outlined />为固定列，不可拖拽 ）</template>
@@ -36,7 +22,7 @@
       <RecordTable
         :query="headerQuery"
         :custom-row="customRow"
-        id="tableColumnModalTable"
+        :id="tableDomId"
         data-change-field="visibleKeys"
         rowKey="columnKey"
         row-class-name="column-row"
@@ -90,20 +76,21 @@
   import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { Loading } from '/@/components/framework/loading';
   import { tableColumnApi } from '/@/api/support/table-column-api';
-  import { getCurrentInstance, nextTick, ref } from 'vue';
+  import { getCurrentInstance, nextTick, onBeforeUnmount, ref } from 'vue';
   import _ from 'lodash';
   import Sortable from 'sortablejs';
   import { message, Modal } from 'ant-design-vue';
   import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   const privilege: (value: string) => boolean = getCurrentInstance()!.appContext.config.globalProperties.$privilege;
+  const tableDomId = 'tableColumnModalTable-' + getCurrentInstance()!.uid;
   const emit = defineEmits(['change']);
   defineExpose({ show }); // ---------------- 显示 / 隐藏 --------------------
   const tableId = ref<number | null>(null);
   const ready = ref(false);
   const visible = ref(false); //显示
   function show(columns: TableColumn[], showTableId: number | null) {
-    if (showTableId && !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
+    if (!showTableId || !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
     headerQuery.headerFilters = [];
     headerQuery.headerSort = undefined;
     active.value = undefined;
@@ -116,6 +103,7 @@
   } //隐藏
   function hide() {
     visible.value = false;
+    stopDrag();
   }
   const saveFlag = ref(false); //获取用户的列数据
   async function getUserTableColumns(tableId: number | null, columns: TableColumn[]) {
@@ -189,23 +177,40 @@
     { title: '宽度(像素)', dataIndex: 'width', width: 150 },
   ]; // --------------------- 表格移动【拖拽移动、上移、下移】 --------------------------------
   //初始化拖拽
+  let sortable: Sortable | undefined;
+  function stopDrag() {
+    sortable?.destroy();
+    sortable = undefined;
+  }
+  onBeforeUnmount(stopDrag);
+  function canMove(from: number, to: number) {
+    if (!visible.value || submitLoading.value || headerQuery.headerSort || headerQuery.headerFilters?.length) return false;
+    if (!tableData.value[from] || !tableData.value[to] || from === to) return false;
+    return !tableData.value.slice(Math.min(from, to), Math.max(from, to) + 1).some((row) => row.fixed);
+  }
   function initDrag() {
-    const tbody = document.querySelector<HTMLElement>('#tableColumnModalTable tbody');
+    stopDrag();
+    if (!visible.value) return;
+    const tbody = document.querySelector<HTMLElement>('#' + tableDomId + ' tbody');
     if (!tbody) return;
-    Sortable.create(tbody, {
+    sortable = Sortable.create(tbody, {
       animation: 300,
       dragClass: 'ghost-class', //设置拖拽样式类名
       ghostClass: 'ghost-class', //设置拖拽停靠样式类名
       chosenClass: 'ghost-class', //设置选中样式类名
       handle: '.handle',
-      onMove() {
-        return !headerQuery.headerSort && !headerQuery.headerFilters?.length;
+      // 横向滚动时 tbody 头部包含测量行，DOM 下标与列数据下标不同。
+      draggable: 'tr[data-row-key]',
+      onMove({ dragged, related }) {
+        const position = (row: HTMLElement) => tableData.value.findIndex((c) => c.columnKey === row.dataset.rowKey);
+        return canMove(position(dragged), position(related));
       },
-      onEnd({ newIndex, oldIndex }) {
-        if (newIndex == null || oldIndex == null || newIndex === oldIndex) {
-          return;
-        }
-        moveTableData(oldIndex, newIndex);
+      onEnd({ newDraggableIndex, oldDraggableIndex, item }) {
+        if (oldDraggableIndex == null || newDraggableIndex == null || oldDraggableIndex === newDraggableIndex) return;
+        // Vue 根据原始顺序移动有 key 的行。先撤回 Sortable 的 DOM 移动，再更新数据。
+        const siblings = Array.from(tbody.querySelectorAll('tr[data-row-key]')).filter((row) => row !== item);
+        tbody.insertBefore(item, siblings[oldDraggableIndex] ?? null);
+        moveTableData(oldDraggableIndex, newDraggableIndex);
       },
     });
   } //上移
@@ -230,6 +235,7 @@
     moveTableData(oldIndex, newIndex);
   } //移动表格数据
   function moveTableData(oldIndex: number, newIndex: number) {
+    if (!canMove(oldIndex, newIndex)) return;
     const currRow = tableData.value.splice(oldIndex, 1)[0];
     tableData.value.splice(newIndex, 0, currRow);
   } // ----------- table 批量操作 start -----------

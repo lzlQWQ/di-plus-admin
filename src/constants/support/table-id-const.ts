@@ -13,6 +13,11 @@ export const TABLE_ID_CONST = {
     DEPARTMENT: systemInitTableId + 4, // 部门
     USER_ACCOUNT: systemInitTableId + 5, // 用户端账号
     USER_GROUP: systemInitTableId + 6, // 用户分组
+    OPEN_APP: 31167, // 开放平台应用
+    OPEN_CALL: 31168, // 开放平台调用日志
+    WEBHOOK: 31169, // Webhook 配置
+    USER_GROUP_MEMBER: 31170, // 分组成员
+    ROLE_USER: 31171, // 角色成员
   },
 
   /** 支撑 */
@@ -27,6 +32,43 @@ export const TABLE_ID_CONST = {
     RELOAD: supportInitTableId + 7, // reload
     HELP_DOC: supportInitTableId + 8, // 帮助文档
     MAIL: supportInitTableId + 11,
+    CACHE: 31160, // 缓存
+    DATA_CHANGE_LOG: 31161, // 数据变更日志
+    ERROR_LOG: 31162, // 错误日志
+    FEEDBACK: 31163, // 意见反馈
+    DATA_MASKING: 31164, // 数据脱敏
+    RELOAD_RESULT: 31165, // 重载结果
+    SERIAL_NUMBER_RECORD: 31166, // 单号生成记录
+    DICT_DATA: 31172, // 字典值
+    CODE_GENERATOR: 31173, // 代码生成器
+    LOGIN_FAIL: 31174, // 登录失败
+    FILE: 31175, // 文件管理
+    CHANGE_LOG: 31176, // 版本更新日志
+  },
+
+  /** 生成页按模块和目录登记表号，例如 'sample/sample-record'。 */
+  GENERATED: {} as Partial<Record<string, number>>,
+
+  /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */
+  ARCHIVE_USAGE: {
+    productionOrder: 31222,
+    supplyBom: 31223,
+    cooperationProcess: 31224,
+    stockFinished: 31225,
+    salesOrder: 31226,
+    stockAllocate: 31227,
+    stockSale: 31228,
+    stockSalereturn: 31229,
+    productBarcode: 31230,
+    productPrice: 31231,
+    productItem: 31232,
+    materialPlan: 31233,
+    fabricRequisition: 31234,
+    fabricPurchase: 31235,
+    supplyFabricQuality: 31236,
+    accessoryRequisition: 31237,
+    accessoryPurchase: 31238,
+    supplyAccessoryQuality: 31239,
   },
 
   /** 业务 */
@@ -37,6 +79,8 @@ export const TABLE_ID_CONST = {
     MATERIAL_ACCESSORY: 30105, // 辅料档案
     MATERIAL_OVERAGE_CONTROL_SUPPLIER: 30106, // 物料超数控制供应商列表
     MATERIAL_OVERAGE_CONTROL: 30107, // 物料超数控制规则列表
+    MATERIAL_OVERAGE_FABRIC_PICKER: 31220, // 物料超数控制选择面料
+    MATERIAL_OVERAGE_ACCESSORY_PICKER: 31221, // 物料超数控制选择辅料
     PRODUCT_CATEGORY: 30001, // 款号分类
     PRODUCT_STYLE: 30002, // 款式风格
     BASIC_CURRENCY: 30018, // 币种档案
@@ -57,8 +101,8 @@ export const TABLE_ID_CONST = {
     BASIC_COVENANT: 30027, // 合同条款
     BASIC_BANK_ACCOUNT: 30028, // 银行账号
     PRODUCT_STANDARD: 30029, // 执行标准
-    BASIC_WAREHOUSE: 30033, // 仓库档案
-    BASIC_LOCATION: 30034, // 库位档案
+    BASIC_WAREHOUSE: 31301, // 仓库档案
+    BASIC_LOCATION: 31302, // 库位档案
     BASIC_WAREHOUSE_RULE: 30038, // 默认仓库规则
     BASIC_COMPANY: 30020, // 公司档案
     PRODUCT_BRAND: 30003, // 品牌档案
@@ -143,6 +187,10 @@ export const TABLE_ID_CONST = {
     SUPPLY_ACCESSORY_QUALITY: 30762, // 辅料检验单
     PRODUCT_BARCODE: 30771, // 条码管理
     PRODUCT_PRICE: 30772, // 价格管理
+    PRODUCT_ITEM_SKUS: 30773, // 款号档案 · 货品规格
+    PRODUCT_SET_PICKER: 30774, // 套装组成 · 选择独立普通款
+    PRODUCT_BARCODE_PICKER: 30775, // 条码管理 · 选择款色码组合
+    PRODUCT_PRICE_PICKER: 30776, // 价格管理 · 选择规格
     SKU_CUSTOMER_PRICE: 30861, // 客户授权价
     SKU_LEVEL_PRICE: 30862, // 客户价格类型对应的等级价
     MPS_ORDER: 30970, // 生产制单
@@ -164,5 +212,50 @@ export const TABLE_ID_CONST = {
     FINANCE_QUARTER: 30986, // 季度对账
     FINANCE_TURNOVER: 30987, // 应收应付发生额
     MPS_COST: 30988, // 制单成本核算
+    ORDER_TASK: 31000, // 订单任务
+    ORDER_TASK_APPROVAL: 31001, // 审批待办
+    FINISHED_INSPECTION: 31010, // 成品检验单
+    COOPERATION_MATERIAL_BOM_PICKER: 31030, // 物料加工选择用料
+    COOPERATION_MATERIAL_PROGRESS: 31031, // 物料加工进度
+    MATERIAL_PRICING: 31040, // 阶梯损耗与采购价
+    MATERIAL_PRICING_HISTORY: 31041, // 历史采购价
+    STOCK_WARNING_PURCHASE: 31050, // 库存预警转单历史
+    QUALITY_PLAN: 31060, // 品质参数与抽检方案
+    QUALITY_BASELINE: 31061, // 抽检档位
+    SUPPLY_FABRIC_QUALITY_STATS: 31070, // 面料检验统计
+    SUPPLY_ACCESSORY_QUALITY_STATS: 31071, // 辅料检验统计
+    SAMPLE_QUOTE: 31130, // 报价单
+    SAMPLE_ORDER: 31131, // 样品订单
+    SAMPLE_SCHEDULE: 31132, // 样板排期
+    SAMPLE_REVIEW: 31133, // 样衣评审
+    SAMPLE_LOAN: 31134, // 样衣借还
+    SAMPLE_PROGRESS: 31135, // 样板生产进度
+    SAMPLE_CAPACITY: 31136, // 样衣产能登记
+    SAMPLE_WAGE: 31137, // 样衣工工资
+    SUPPLY_SUBJECT: 31100, // 凭证科目
+    SUPPLY_RECEIPT: 31101, // 采购收货
+    SUPPLY_QUALITY: 31102, // 来料质检
+    SUPPLY_INBOUND: 31103, // 采购入库
+    SUPPLY_REJECT: 31104, // 不良退货
+    SUPPLY_RETURN: 31105, // 采购退货
+    SUPPLY_HOLD: 31106, // 库存抵扣
+    SUPPLY_TRANSIT: 31107, // 在途抵扣
+    SUPPLY_ISSUE: 31108, // 生产领料
+    SUPPLY_EXTRA: 31109, // 生产补料
+    SUPPLY_REFUND: 31110, // 生产退料
+    SUPPLY_BOM: 31111, // BOM 版本
+    SUPPLY_SUBSTITUTE: 31112, // 替代料审批
+    SUPPLY_RATE: 31113, // 工价审批
+    SUPPLY_PROGRESS: 31114, // 生产报工
+    SUPPLY_OUTSOURCE: 31115, // 外发加工
+    SUPPLY_ACCEPT: 31116, // 外发验收
+    SUPPLY_SETTLEMENT: 31117, // 应付结算
+    SUPPLY_PAYMENT: 31118, // 付款登记
+    SUPPLY_INVENTORY: 31119, // 库存台账
+    AUTOMATION: 31210, // 公司自动化配置
+    COOPERATION_PROCESSING_PICK: 31290, // 加工审核领料批次
+    MPS_COST_LINES: 31291, // 制单成本费用明细
+    SKU_CUSTOMER_PRICE_PICKER: 31292, // 客户授权价选择规格
+    SKU_TIER_PRICE_PICKER: 31293, // 等级价选择规格
   },
 };

@@ -28,13 +28,18 @@ export function displayValue(value: unknown, field: string) {
   return String(value ?? '');
 }
 
-export function queryLocal<T extends object>(rows: readonly T[], query: HeaderQuery, getValue?: (row: T, field: string) => unknown): readonly T[] {
+export function queryLocal<T extends object>(
+  rows: readonly T[],
+  query: HeaderQuery,
+  getValue?: (row: T, field: string) => unknown,
+  compare?: (field: string, left: unknown, right: unknown) => number | undefined
+): readonly T[] {
   const { headerFilters = [], headerSort } = query;
   if (!headerFilters.length && !headerSort) return rows;
   const value = (row: T, field: string) => (getValue ? getValue(row, field) : (row as Record<string, unknown>)[field]);
   const filtered = rows.flatMap<T>((row) => {
     const children = (row as { children?: T[] }).children;
-    const branch = children?.length ? queryLocal(children, query, getValue) : undefined;
+    const branch = children?.length ? queryLocal(children, query, getValue, compare) : undefined;
     if (
       !branch?.length &&
       !headerFilters.every(({ field, value: term }) => {
@@ -52,10 +57,10 @@ export function queryLocal<T extends object>(rows: readonly T[], query: HeaderQu
     filtered.sort((a, b) => {
       const left = value(a, field);
       const right = value(b, field);
-      const diff =
+      const diff = compare?.(field, left, right) ?? (
         typeof left === 'number' && typeof right === 'number'
           ? left - right
-          : displayValue(left, field).localeCompare(displayValue(right, field), 'zh-CN', { numeric: true });
+          : displayValue(left, field).localeCompare(displayValue(right, field), 'zh-CN', { numeric: true }));
       return asc ? diff : -diff;
     });
   }
