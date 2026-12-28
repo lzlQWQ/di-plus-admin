@@ -1,3 +1,4 @@
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
@@ -14,7 +15,8 @@ export interface CustomerPriceQuery extends PriceSkuQuery {
   approvedFlag?: boolean;
   effectiveDate?: string | null;
 }
-export interface PriceSkuQuery extends PageParamModel {
+export interface PriceSkuQuery extends PageParamModel, HeaderQuery {
+  skuId?: Id;
   keyword?: string;
   barcode?: string;
   itemId?: Id;

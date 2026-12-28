@@ -22,10 +22,18 @@
     <div class="table-btn-block">
       <div class="table-operate-block">双击规格直接选用</div>
       <div class="table-setting-block">
-        <TableOperator v-model="columns" :show-fullscreen="false" :table-id="null" :refresh="refresh" />
+        <TableOperator
+          :key="columnKey"
+          :model-value="columns"
+          :show-fullscreen="false"
+          :table-id="tableId"
+          :refresh="refresh"
+          @update:model-value="setColumns"
+        />
       </div>
     </div>
     <a-alert v-if="failed" type="error" message="规格加载失败，请刷新重试" show-icon />
+    <a-empty v-else-if="!columns.length" description="请在列设置中恢复已隐藏的列" />
     <RecordTable v-else-if="open" :columns="columns" :data-source="rows" :query="query" :custom-row="list.customRow"
       :loading="loading" size="small" bordered :pagination="false" row-key="skuId" :scroll="{ x: 'max-content' }" @query-change="search" />
     <div v-if="!failed" class="query-table-page">
@@ -42,14 +50,16 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { customerPriceApi, type PriceKind, type PriceSku, type PriceSkuQuery } from '/@/api/business/product/price/customer-price-api';
-  import { customerPriceAccess, labels, skuFields, validSkuVersion } from '/@/components/business/product/sku/customer-price-access';
+  import { dropHiddenPriceHeaders, customerPriceAccess, labels, skuFields, validSkuVersion } from '/@/components/business/product/sku/customer-price-access';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -59,16 +69,28 @@
   const props = defineProps<{ kind: PriceKind }>();
   const emit = defineEmits<{ choose: [option: PriceSku] }>();
   const { view, missing } = customerPriceAccess(props.kind, useUserStore());
-  const dimensions = (['colorName', 'sizeName'] as const).filter(view);
+  const dimensions = computed(() => (['colorName', 'sizeName'] as const).filter(view));
   const open = ref(false);
   const loading = ref(false);
   const failed = ref(false);
   const total = ref(0);
   const rows = shallowRef<(PriceSku & { skuId: Id })[]>([]);
   const list = useRecordList(() => rows.value, { key: (row) => row.skuId, disabled: () => loading.value, open: choose });
-  const columns = ref(skuFields.filter(view).map((key) => ({
-    dataIndex: key, title: labels[key], headerQuery: 'resize', width: key === 'barcode' || key.startsWith('item') ? 174 : 124, ellipsis: true,
+  const tableId = props.kind === 'customer' ? TABLE_ID_CONST.BUSINESS.SKU_CUSTOMER_PRICE_PICKER : TABLE_ID_CONST.BUSINESS.SKU_TIER_PRICE_PICKER;
+  const baseColumns = computed(() => skuFields.filter(view).map((key) => ({
+    dataIndex: key, title: labels[key], headerQuery: true, width: key === 'barcode' || key.startsWith('item') ? 174 : 124, ellipsis: true,
   })));
+  const columnKey = computed(() => baseColumns.value.map((col) => col.dataIndex).join(','));
+  const columns = ref<TableColumn[]>(baseColumns.value);
+  function setColumns(next: TableColumn[]) {
+    columns.value = next.filter((col) => baseColumns.value.some((base) => base.dataIndex === col.dataIndex));
+    if (!columns.value.length) list.locate(undefined);
+    if (dropHiddenPriceHeaders(query.value, columns.value) && open.value) search();
+  }
+  watch(columnKey, () => {
+    setColumns(baseColumns.value);
+    if (open.value) cancel();
+  });
   const query = ref<PriceSkuQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   let applied = { ...query.value };
   let sequence = 0;

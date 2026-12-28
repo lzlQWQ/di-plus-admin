@@ -26,14 +26,15 @@
             <a-button v-if="canOpen" :disabled="!list.single || loading" @click="list.open(list.single)">
               {{ target === 'stockFinished' ? '批次流水' : '查看详情' }}
             </a-button>
+            <a-button v-if="query.headerFilters?.length || query.headerSort" @click="resetSearch">重置筛选和排序</a-button>
             <span class="usage-note">{{ note }}</span>
           </div>
           <div class="table-setting-block">
             <TableOperator
-              v-if="baseColumns.length"
+              v-if="target && baseColumns.length"
               :key="columnKey"
               :model-value="columns"
-              :table-id="null"
+              :table-id="TABLE_ID_CONST.ARCHIVE_USAGE[target]"
               :show-fullscreen="false"
               :refresh="refresh"
               @update:model-value="setColumns"
@@ -51,11 +52,13 @@
           row-key="id"
           :columns="columns"
           :data-source="rows"
+          :query="query"
           :loading="loading"
           :pagination="false"
           :scroll="{ x: 'max-content' }"
           size="small"
           bordered
+          @query-change="search"
         >
           <template #bodyCell="{ column, text, record }">
             <a v-if="canOpen && column.dataIndex === 'code' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
@@ -67,8 +70,8 @@
         <div v-if="!failed && baseColumns.length" class="query-table-page">
           <span>{{ canOpen ? '已选 ' + list.selected.length + ' 条' : '' }}</span>
           <a-pagination
-            :current="pageNum"
-            :page-size="pageSize"
+            :current="query.pageNum"
+            :page-size="query.pageSize"
             :total="total"
             :disabled="loading"
             show-less-items
@@ -85,11 +88,12 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue';
+  import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
   import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons-vue';
   import type { Id } from '/@/types/id';
+  import type { PageParamModel } from '/@/api/base-model/page-param-model';
   import { queryUsage, type UsageSource, type UsageField, type UsageRow, type UsageTarget } from '/@/api/business/product/usage-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
@@ -98,6 +102,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { useReportAccess } from '/@/components/business/stock/report-permissions';
   import { isSkuField, reportFields, type ReportField } from '/@/components/business/stock/report-fields';
@@ -127,12 +132,11 @@
   const loading = ref(false);
   const failed = ref(false);
   const total = ref(0);
-  const pageNum = ref(1);
-  const pageSize = ref(PAGE_SIZE);
+  const query = reactive<PageParamModel>({ pageNum: 1, pageSize: PAGE_SIZE });
   watch(
     () => PAGE_SIZE_OPTIONS.join(','),
     () => {
-      if (!PAGE_SIZE_OPTIONS.includes(String(pageSize.value))) page(1, PAGE_SIZE);
+      if (!PAGE_SIZE_OPTIONS.includes(String(query.pageSize))) page(1, PAGE_SIZE);
     }
   );
   const fields = shallowRef<UsageField[]>([]);
@@ -170,6 +174,12 @@
     columns.value = next.filter((c) => baseColumns.value.some((base) => c.dataIndex === base.dataIndex));
   }
   watch(columnKey, () => setColumns(baseColumns.value), { flush: 'sync' });
+  watch(columnKey, () => {
+    const unavailable = (field: string) => !baseColumns.value.some((c) => c.dataIndex === field);
+    if (query.headerFilters?.some((filter) => unavailable(filter.field)) || (query.headerSort && unavailable(query.headerSort.field))) {
+      resetSearch();
+    }
+  });
 
   const list = useRecordList<UsageRow>(() => rows.value, {
     disabled: () => loading.value || !canOpen.value,
@@ -197,9 +207,20 @@
     target.value = key;
   }
   function page(num: number, size: number) {
-    pageNum.value = size === pageSize.value ? num : 1;
-    pageSize.value = size;
+    query.pageNum = size === query.pageSize ? num : 1;
+    query.pageSize = size;
     void refresh();
+  }
+  function search() {
+    page(1, query.pageSize);
+  }
+  function clearHeaders() {
+    delete query.headerFilters;
+    delete query.headerSort;
+  }
+  function resetSearch() {
+    clearHeaders();
+    search();
   }
   let revision = 0;
   let inactive = false;
@@ -232,12 +253,12 @@
     failed.value = false;
     loading.value = true;
     try {
-      const { data } = await queryUsage(source, recordId, { target: key, pageNum: pageNum.value, pageSize: pageSize.value }, session);
+      const { data } = await queryUsage(source, recordId, { target: key, ...query }, session);
       if (!valid()) return;
       fields.value = data.columns ?? [];
       total.value = baseColumns.value.length ? data.total : 0;
-      const last = Math.max(1, Math.ceil(total.value / pageSize.value));
-      if (pageNum.value > last && total.value) return page(last, pageSize.value);
+      const last = Math.max(1, Math.ceil(total.value / query.pageSize));
+      if (query.pageNum > last && total.value) return page(last, query.pageSize);
       rows.value = baseColumns.value.length ? data.list : [];
     } catch (error) {
       if (!valid() || isStaleSessionError(error)) return;
@@ -259,7 +280,8 @@
       total.value = 0;
       failed.value = false;
       loading.value = false;
-      pageNum.value = 1;
+      clearHeaders();
+      query.pageNum = 1;
       if (!target.value || !targets.value.includes(target.value)) {
         target.value = targets.value[0];
         return;

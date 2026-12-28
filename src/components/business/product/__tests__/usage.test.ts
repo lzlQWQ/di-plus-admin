@@ -126,6 +126,37 @@ describe('款号与面辅料的使用记录', () => {
     expect(usageColumns('stockFinished', ['quantity', 'code']).map((c) => c.title)).toEqual(['批次', '实存']);
     expect(usageLocation('materialPlan', id)).toEqual({ path: '/business/order/material-plan/list', query: { orderId: id } });
   });
+  it('表头条件在服务端分页前处理，换页保留，重置和切换业务回到无条件第一页', async () => {
+    mocks.getRequest.mockResolvedValue({ data: { ...record.data, total: 77 } });
+    const { root, table } = await mount();
+    const request = () => mocks.getRequest.mock.calls.at(-1)![1];
+    const pager = () => all(root).find((el) => el.type === 'a-pagination')!.props;
+    const change = async () => {
+      table()!.props.query.headerFilters = [{ field: 'code', value: 'MO' }];
+      table()!.props.query.headerSort = { field: 'date', asc: false };
+      table()!.props.onQueryChange();
+      await settle();
+    };
+    expect(table()!.props.columns[0].headerQuery).not.toBe('resize');
+    pager().onChange(2, pager()['page-size']);
+    await settle();
+    await change();
+    expect(request()).toMatchObject({
+      target: 'productionOrder',
+      pageNum: 1,
+      headerFilters: [{ field: 'code', value: 'MO' }],
+      headerSort: { field: 'date', asc: false },
+    });
+    const filtered = request();
+    pager().onChange(2, pager()['page-size']);
+    await settle();
+    expect(request()).toEqual({ ...filtered, pageNum: 2 });
+    await click(root, '重置筛选和排序');
+    expect(request()).toEqual({ target: 'productionOrder', pageNum: 1, pageSize: pager()['page-size'] });
+    await change();
+    await click(root, '销售订单');
+    expect(request()).toEqual({ target: 'salesOrder', pageNum: 1, pageSize: pager()['page-size'] });
+  });
   it('销售订单仅允许从款号入口查看，逐项复核销售、款号和条码的关联字段', () => {
     expect(availableUsage('productItem', user)).toContain('salesOrder');
     expect(availableUsage('materialItem', user)).not.toContain('salesOrder');
@@ -152,8 +183,11 @@ describe('款号与面辅料的使用记录', () => {
   it('销售订单按主键定位，数量和金额补查明细权限，不受无关仓库权限影响', async () => {
     deny.add('basic:warehouse:query');
     const { root, table, open, push } = await mount();
+    const operator = () => all(root).find((n) => n.type === 'operator')!.props;
+    expect(operator()['table-id']).toBe(31222);
     mocks.getRequest.mockResolvedValue({ data: { ...record.data, columns: ['code', 'date', 'status', 'quantity', 'amount'] } });
     await click(root, '销售订单');
+    expect(operator()['table-id']).toBe(31226);
     expect(mocks.getRequest).toHaveBeenLastCalledWith(
       '/admin/product/item/' + id + '/usage',
       expect.objectContaining({ target: 'salesOrder', pageNum: 1 }),
@@ -161,12 +195,20 @@ describe('款号与面辅料的使用记录', () => {
     );
     const labels = () => table()!.props.columns.map((c: { title: string }) => c.title);
     expect(labels()).toEqual(['销售单号', '开单日期', '状态', '整单数量', '整单金额']);
+    table()!.props.query.headerSort = { field: 'amount', asc: true };
+    table()!.props.onQueryChange();
+    await settle();
+    expect(mocks.getRequest.mock.calls.at(-1)![1].headerSort.field).toBe('amount');
     deny.add('salesOrder.price');
     await settle();
+    expect(mocks.getRequest.mock.calls.at(-1)![1]).not.toHaveProperty('headerSort');
     expect(labels()).toEqual(['销售单号', '开单日期', '状态', '整单数量']);
     deny.add('salesOrder.quantity');
     await settle();
     expect(labels()).toEqual(['销售单号', '开单日期', '状态']);
+    operator()['onUpdate:modelValue']([{ dataIndex: 'amount', title: '整单金额' }, { dataIndex: 'date', title: '开单日期' }]);
+    await settle();
+    expect(labels()).toEqual(['开单日期']);
     await open();
     expect(push).toHaveBeenCalledWith({ path: '/business/sales/order/list', query: { usageId: id } });
   });

@@ -90,7 +90,7 @@ async function mount(kind: PriceKind) {
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   app.directive('privilege', {});
   for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input',
-    'a-card', 'a-row', 'a-pagination', 'a-result', 'a-tag', 'a-textarea']) app.component(name, container(name));
+    'a-card', 'a-row', 'a-pagination', 'a-result', 'a-empty', 'a-tag', 'a-textarea']) app.component(name, container(name));
   app.mount(root);
   cleanup.push(() => app.unmount());
   await settle();
@@ -164,6 +164,11 @@ describe('客户授权价和等级价操作', () => {
     await click(root, '新建');
     await click(root, '选择货品规格');
     expect(api.getRequest).toHaveBeenLastCalledWith(endpoint + '/sku/page', expect.objectContaining({ pageNum: 1 }));
+    const operator = control('table-operator', 1);
+    expect(operator['table-id']).toBe(kind === 'customer' ? 31292 : 31293);
+    operator['onUpdate:modelValue']([{ dataIndex: 'price' }, { dataIndex: 'itemCode', width: 222 }]);
+    await settle();
+    expect(control('record-table', 1).columns).toEqual([{ dataIndex: 'itemCode', width: 222 }]);
     control('record-table', 1)['custom-row'](sku).onDblclick({ target: null });
     await settle();
     control('decimal')['onUpdate:value']('0.0001');

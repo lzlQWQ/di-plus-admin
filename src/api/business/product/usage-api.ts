@@ -1,4 +1,5 @@
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
+import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import { getRequest } from '/@/lib/axios';
 import type { SessionSnapshot } from '/@/lib/session-response';
@@ -30,7 +31,7 @@ export type UsagePage = PageResultModel<UsageRow> & { columns: UsageField[] };
 export function queryUsage(
   source: UsageSource,
   id: Id,
-  query: { target: UsageTarget; pageNum: number; pageSize: number },
+  query: PageParamModel & { target: UsageTarget },
   sessionSnapshot: SessionSnapshot
 ): Promise<ResponseModel<UsagePage>> {
   const config = { sessionSnapshot };

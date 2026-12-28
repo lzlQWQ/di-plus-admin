@@ -98,6 +98,5 @@ export function usageColumns(target: UsageTarget, allowed: readonly UsageField[]
       title: customTitles[target]?.[key] ?? titles[key],
       width: key === 'code' || key === 'name' || key === 'subItemCode' || key === 'subItemName' ? 210 : 145,
       align: key === 'quantity' || key === 'amount' ? 'right' : 'left',
-      headerQuery: 'resize' as const,
     }));
 }

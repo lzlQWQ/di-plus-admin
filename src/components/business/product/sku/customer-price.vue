@@ -78,7 +78,7 @@
   import { message } from 'ant-design-vue';
   import { customerPriceApi as api, type CustomerPrice, type CustomerPriceQuery, type PriceAction, type PriceKind } from '/@/api/business/product/price/customer-price-api';
   import { periods } from '/@/api/business/product/sku-model';
-  import { actions, customerPriceAccess, labels, skuFields } from '/@/components/business/product/sku/customer-price-access';
+  import { actions, dropHiddenPriceHeaders, customerPriceAccess, labels, skuFields } from '/@/components/business/product/sku/customer-price-access';
   import CustomerPriceForm from '/@/components/business/product/sku/components/customer-price-form.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
@@ -107,7 +107,7 @@
   const base = computed(() => {
     const keys = [kind === 'customer' ? 'customerName' : 'priceType', ...skuFields, 'price', 'approvedFlag', ...periods, 'remark', 'approveTime', 'createTime', 'updateTime'] as const;
     return keys.filter(view).map((key) => ({
-      title: labels[key], dataIndex: key, headerQuery: 'resize', ellipsis: true, align: key === 'price' ? 'right' : 'left',
+      title: labels[key], dataIndex: key, headerQuery: true, ellipsis: true, align: key === 'price' ? 'right' : 'left',
       width: key.endsWith('Time') || ['itemName', 'barcode', 'customerName', 'remark', 'price'].includes(key) ? 188 : 138,
     }));
   });
@@ -115,6 +115,7 @@
   const columns = ref<TableColumn[]>([]);
   function changeColumns(next: TableColumn[]) {
     columns.value = next.filter((col) => base.value.some((item) => item.dataIndex === col.dataIndex));
+    if (dropHiddenPriceHeaders(query.value, columns.value)) void search();
   }
 
   const rows = shallowRef<CustomerPrice[]>([]);

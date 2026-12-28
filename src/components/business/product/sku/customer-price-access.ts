@@ -1,3 +1,4 @@
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { CustomerPrice, PriceAction, PriceDraft, PriceEdit, PriceKind } from '/@/api/business/product/price/customer-price-api';
 import { periods } from '/@/api/business/product/sku-model';
 import { displayDecimal } from '/@/lib/decimal';
@@ -98,4 +99,15 @@ export function priceIssue(patch: PriceEdit, draft: PriceDraft, creating: boolea
   if (periods.some((key) => key in patch) && draft.effectiveFrom && draft.effectiveTo && draft.effectiveFrom > draft.effectiveTo) {
     return '失效日期不能早于生效日期';
   }
+}
+
+// 候选和定价列表共用，撤下已被个人设置或字段授权隐藏的表头条件。
+export function dropHiddenPriceHeaders(query: HeaderQuery, columns: readonly { dataIndex: string }[]) {
+  const keys = new Set(columns.map((column) => column.dataIndex));
+  const filters = query.headerFilters?.filter((entry) => keys.has(entry.field));
+  const clearSort = query.headerSort && !keys.has(query.headerSort.field);
+  if (!clearSort && filters?.length === query.headerFilters?.length) return false;
+  query.headerFilters = filters;
+  if (clearSort) query.headerSort = undefined;
+  return true;
 }
