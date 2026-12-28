@@ -129,8 +129,8 @@ renderVue(Form, '../form.vue');
 renderVue(MatchPanel, '../match-panel.vue');
 
 const cleanups: (() => void)[] = [];
-function mount(kind: Kind) {
-  const app = renderer.createApp(Form, { kind });
+function mount(kind: Kind, previewOnly = false) {
+  const app = renderer.createApp(Form, { kind, previewOnly });
   app.directive('privilege', {});
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
@@ -201,6 +201,20 @@ const record = {
 
 describe('双向核销与往来科目', () => {
   const posted = { ...record, status: 'POSTED', totalAmount: '35.53' };
+  it('台账追溯只读原单，不开放核销、冲销或复制新建', async () => {
+    const { editor, panel, root } = mount('advance', true);
+    await editor.showModal();
+    await editor.showModal(id, true);
+    expect(api.getRequest).not.toHaveBeenCalled();
+    api.getRequest.mockResolvedValueOnce({ data: posted });
+    await editor.showModal(id);
+    await settle();
+    expect(panel().title).toContain('R1001');
+    expect(content(root)).not.toMatch(/冲销|保存草稿|添加明细/);
+    expect(all(root).some((item) => item.props.tab === '预收抵扣')).toBe(false);
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
   const target = {
     sourceVersion: 0,
     targetId: '9007199254740993333',

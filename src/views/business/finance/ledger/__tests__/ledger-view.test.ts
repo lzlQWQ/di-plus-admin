@@ -1,0 +1,200 @@
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { h, defineComponent, ssrContextKey, reactive } from 'vue';
+import * as runtime from 'vue';
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import type { LedgerQuery, LedgerRow } from '/@/api/business/finance/ledger-model';
+import List from '../list.vue';
+
+const api = vi.hoisted(() => ({ page: vi.fn(), exportExcel: vi.fn(), showModal: vi.fn(), warning: vi.fn(), denied: new Set<string>() }));
+vi.mock('/@/api/business/finance/ledger-api', () => ({ ledgerApi: api }));
+vi.mock('/@/lib/axios', () => ({}));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: api.warning }, Modal: {}, theme: { useToken: () => ({ token: { value: {} } }) } }));
+vi.mock('@ant-design/icons-vue', () => ({
+  ArrowLeftOutlined: () => null,
+  DownloadOutlined: () => null,
+  ReloadOutlined: () => null,
+  SearchOutlined: () => null,
+}));
+const user = reactive({
+  permissionVersion: 1,
+  permissionsReady: true,
+  hasPermission: (key: string) => !api.denied.has(key),
+  canViewField: (resource: string, field: string) => !api.denied.has(resource + '.' + field),
+});
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('/@/components/business/design/source-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/finance/form.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose, attrs }) {
+      expose({ showModal: api.showModal });
+      return () => h('preview', attrs);
+    },
+  }),
+}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
+  default: defineComponent({
+    setup:
+      (_, { attrs, slots }) =>
+      () => {
+        const rows = (attrs.dataSource ?? attrs['data-source']) as Record<string, unknown>[];
+        const columns = attrs.columns as { dataIndex: string }[];
+        return h(
+          'table',
+          attrs,
+          rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column, text: record[column.dataIndex] })))
+        );
+      },
+  }),
+}));
+
+const client = List as unknown as Record<string, unknown>;
+if (!client.render && client.ssrRender) {
+  const filename = fileURLToPath(new URL('../list.vue', import.meta.url));
+  const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
+  const { bindings } = compileScript(descriptor, { id: filename });
+  const compiled = compileTemplate({
+    source: descriptor.template!.content,
+    filename,
+    id: filename,
+    ssr: false,
+    compilerOptions: { mode: 'function', bindingMetadata: bindings },
+  });
+  client.render = new Function('Vue', compiled.code)(runtime);
+}
+const sample: LedgerRow = {
+  id: '9007199254741101',
+  payable: false,
+  partnerName: '客户甲',
+  partnerId: '9007199254741111',
+  partnerType: 'CUSTOMER',
+  currencyCode: 'CNY',
+  closing: '120.0100000',
+  number: 'PRE-123',
+  kind: 'advance',
+  documentId: '9007199254741188',
+  entryTime: '2026-12-18 13:00:00',
+};
+const cleanups: (() => void)[] = [];
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.denied.clear();
+  user.permissionsReady = true;
+  api.page.mockResolvedValue({ data: { total: 101, list: [sample] } });
+});
+afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
+async function mount() {
+  const app = renderer.createApp(List);
+  app.directive('privilege', {});
+  app.provide(ssrContextKey, { modules: new Set() });
+  for (const tag of [
+    'row',
+    'form',
+    'form-item',
+    'button',
+    'space',
+    'tag',
+    'radio-group',
+    'radio-button',
+    'input',
+    'alert',
+    'empty',
+    'select',
+    'select-option',
+    'checkbox',
+    'range-picker',
+    'card',
+    'tabs',
+    'tab-pane',
+    'pagination',
+  ])
+    app.component('a-' + tag, container('a-' + tag));
+  const root = node('root');
+  app.mount(root);
+  cleanups.push(() => app.unmount());
+  await settle();
+  const find = (type: string) => all(root).find((item) => item.type === type)!;
+  const link = async () => {
+    await find('a').props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+  };
+  const last = () => api.page.mock.lastCall![0] as LedgerQuery;
+  return { root, find, link, last };
+}
+it('余额→台账→原单全程只读，返回汇总恢复原页码及对象', async () => {
+  const { root, find, link, last } = await mount();
+  expect(content(root)).toContain('120.01');
+  find('a-pagination').props.onChange(2, last().pageSize);
+  await settle();
+  expect(last().pageNum).toBe(2);
+  await link();
+  expect(last()).toMatchObject({ view: 'DETAIL', pageNum: 1, partnerId: sample.partnerId, payable: false, currencyCode: 'CNY' });
+  expect(content(root)).toContain('PRE-123');
+  await link();
+  expect(api.showModal).toHaveBeenCalledWith(sample.documentId);
+  expect(find('preview').props.kind).toBe('advance');
+  expect(find('preview').props).toHaveProperty('preview-only');
+  await click(root, '返回余额表');
+  expect(last()).toMatchObject({ view: 'BALANCE', pageNum: 2 });
+  expect(last().partnerId).toBeUndefined();
+  expect(find('table').props.customRow(sample)['aria-current']).toBeUndefined();
+  expect(find('table').props.customRow(find('table').props['data-source'][0])['aria-current']).toBe(true);
+});
+it('切换视图和重置清除旧表头，导出沿用已查询条件，清空日期不执行请求', async () => {
+  const { root, find, last } = await mount();
+  find('table').props.query.headerFilters = [{ field: 'net', value: '99' }];
+  find('table').props.onQueryChange();
+  await settle();
+  await click(root, '导出');
+  expect(api.exportExcel).toHaveBeenCalledWith(last());
+  find('a-tabs').props.onChange('QUARTER');
+  await settle();
+  expect(last().headerFilters).toBeUndefined();
+  expect(last().view).toBe('QUARTER');
+  expect(content(root)).toContain('自然季度');
+  const count = api.page.mock.calls.length;
+  find('a-range-picker').props.onChange(null, ['', '']);
+  await settle();
+  expect(api.page).toHaveBeenCalledTimes(count);
+  expect(api.warning).toHaveBeenCalled();
+  expect(find('table')).toBeUndefined();
+  await click(root, '重置');
+  expect(api.page).toHaveBeenCalledTimes(count + 1);
+});
+it('无单位定位权不能下钻，原单号码无权不可访问，位数和权限变更后清表', async () => {
+  api.denied.add('financeLedger.partnerId');
+  api.denied.add('financeLedger.closing');
+  api.denied.add('financeLedger.number');
+  const { root, find } = await mount();
+  expect(find('a')).toBeUndefined();
+  expect(content(root)).not.toContain('120.01');
+  find('a-tabs').props.onChange('DETAIL');
+  await settle();
+  expect(content(root)).not.toContain('PRE-123');
+  expect(api.showModal).not.toHaveBeenCalled();
+  api.denied.add('finance:ledger:query');
+  user.permissionVersion++;
+  await settle();
+  expect(find('table')).toBeUndefined();
+});
+it('重登后旧查询迟到不能回填上个账号的余额', async () => {
+  let late!: (value: unknown) => void;
+  api.page.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        late = resolve;
+      })
+  );
+  const { root } = await mount();
+  api.page.mockResolvedValue({ data: { total: 0, list: [] } });
+  user.permissionVersion++;
+  await settle();
+  late({ data: { total: 1, list: [sample] } });
+  await settle();
+  expect(content(root)).not.toContain('客户甲');
+});

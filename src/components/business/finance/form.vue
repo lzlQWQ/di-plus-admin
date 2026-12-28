@@ -109,7 +109,7 @@
             </a-form-item>
           </a-form>
           <span v-if="contextLocked && editable" class="hint">如需更换往来对象或币种，请先移除已选来源。</span>
-          <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
+          <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" :projection-only="previewOnly" />
         </div>
       </RecordSection>
       <section v-if="tabs.length" class="sheet-card work">
@@ -117,7 +117,7 @@
           <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title" :disabled="locked" />
         </a-tabs>
         <div v-show="tab === 'lines'" v-if="view('lines')">
-          <div class="table-btn-block">
+          <div v-if="!previewOnly" class="table-btn-block">
             <div class="table-operate-block">
               <a-button
                 v-if="meta.linked && mayAppend"
@@ -318,7 +318,7 @@
           <span v-if="images.length && editable" class="hint">每项可上传一张小于 10 MB 的 JPG、PNG 或 WebP 图片，保存草稿后生效。</span>
         </a-form>
         <MatchPanel
-          v-if="tab === 'matches' && original && canMatch(original)"
+          v-if="!previewOnly && tab === 'matches' && original && canMatch(original)"
           :key="original.id + ':' + original.version"
           :kind="kind"
           :document="original"
@@ -463,7 +463,7 @@
     linkType,
   } from '/@/api/business/finance/finance-model';
 
-  const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
+  const props = defineProps<{ kind: Kind; navigation?: RecordNavigation; previewOnly?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const kind = props.kind;
   const user = useUserStore();
@@ -521,10 +521,11 @@
     () => meta.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
   );
   const status = computed(() => (view('status') ? original.value?.status : undefined));
-  const available = computed(() => operations.filter((op) => allowed(original.value, op)));
+  const available = computed(() => (props.previewOnly ? [] : operations.filter((op) => allowed(original.value, op))));
   const blockedSource = computed(() => meta.linked && !!original.value?.lines?.some((line) => !line.sourceId || !canShowOrigin(line)));
   const editable = computed(
     () =>
+      !props.previewOnly &&
       can('query') &&
       (!meta.linked || (can('source') && !blockedSource.value)) &&
       (original.value ? status.value === 'DRAFT' && can('update') && sourcesVisible(original.value.partnerType) : can('add'))
@@ -554,7 +555,7 @@
   const tabs = computed(() => [
     ...(view('lines') ? [{ key: 'lines', title: '单据明细（' + lines.value.length + '）' }] : []),
     ...(links.value.length || images.value.length ? [{ key: 'evidence', title: '来源与凭证' }] : []),
-    ...(canMatch(original.value) ? [{ key: 'matches', title: meta.matchTitle }] : []),
+    ...(!props.previewOnly && canMatch(original.value) ? [{ key: 'matches', title: meta.matchTitle }] : []),
     ...(shown('remark') ? [{ key: 'remark', title: '备注' }] : []),
   ]);
   watch(tabs, (items) => {
@@ -937,6 +938,7 @@
     return !visible.value || !!(await panel.value?.requestClose());
   }
   async function showModal(id?: Id, copy = false) {
+    if (props.previewOnly && (!id || copy)) return;
     if (locked.value || !can('query') || (visible.value && !(await requestClose()))) return;
     if (visible.value || busy.value || !can('query')) return;
     const creating = !id || copy;
@@ -1147,6 +1149,7 @@
     }
   }
   function transition(op: Action) {
+    if (props.previewOnly) return;
     const row = original.value;
     if (!row || !allowed(row, op) || dirty.value || locked.value) return;
     const token = epoch;

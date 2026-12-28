@@ -29,6 +29,7 @@ const definitions = {
   receivableadjust: ['应收调账单', 'financeReceivableadjust', tables.FINANCE_RECEIVABLEADJUST],
 } as const;
 
+export const financeKinds = Object.keys(definitions) as Kind[];
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', REVERSED: '已冲销', VOID: '已作废' };
 export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', REVERSED: 'orange', VOID: 'default' };
 export const actions: Record<Action, string> = {
