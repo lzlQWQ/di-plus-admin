@@ -749,7 +749,16 @@
     if (!visible.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
-  type Opening = { id?: string; copy?: boolean; sourceId?: string; sourceName?: string; sourceLineId?: string; readOnly?: boolean; ids?: string[] };
+  type Opening = {
+    id?: string;
+    copy?: boolean;
+    sourceId?: string;
+    sourceName?: string;
+    sourceLineId?: string;
+    readOnly?: boolean;
+    ids?: string[];
+    production?: { id: string; number: string; lines: string[]; dueDate?: string };
+  };
   async function open(input: Opening = {}) {
     if (busy.value || !can('query')) return;
     if (visible.value && !(await requestClose())) return;
@@ -818,6 +827,38 @@
       }
       tab.value = tabs.value[0]?.key ?? '';
       initial.value = draftValue(draft.value);
+      if (input.production) {
+        const origin = input.production;
+        if (kind !== 'process' || input.id || !origin.lines.length || !write('productionId') || !can('transfer')) {
+          message.warning('请检查外协加工单的生产来源填写和转单权限');
+          return;
+        }
+        // 使用外协自己的选单接口重查来源和余量，不照搬生产单售价及订单总量。
+        const heads = await api.options('productionId', origin.number);
+        if (token !== epoch || !isCurrentSession(session) || !write('productionId')) return;
+        const head = heads.data.find((option) => option.value === origin.id);
+        if (!head) {
+          message.warning('生产订单已变更或不可用，请重新选择');
+          return;
+        }
+        setValue(draft.value, 'productionId', head.value, head);
+        if (origin.dueDate && write('dueDate') && origin.dueDate >= dayjs().format('YYYY-MM-DD')) draft.value.dueDate = origin.dueDate;
+        const { data } = await api.options('productionLineId', '', head.value);
+        if (token !== epoch || !isCurrentSession(session)) return;
+        const selected = new Set(origin.lines);
+        const entries = data.filter((option) => selected.has(option.value));
+        if (!mayAppend.value || entries.length !== origin.lines.length) {
+          message.warning('未能带入全部生产明细，请核对款号范围与明细新增权限');
+          return;
+        }
+        const numbered = entries.map((entry) => ({ ...entry, take: view('available') ? entry.available : undefined }));
+        if (numbered.some((entry) => entry.take != null && !validQuantity(entry.take))) {
+          message.warning('所选明细包含已无可用量的生产行，请重新选择或在外协单按指定工序带入');
+          return;
+        }
+        addSources(numbered);
+        if (lines.value.length !== entries.length) return;
+      }
       if (config.outside && input.sourceLineId && source.value && mayAppend.value) {
         // 从在外台账转单时，重查已过账来源行，不采用台账页面之前展示的可用量。
         const { data } = await api.options(reference, '', source.value);

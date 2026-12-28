@@ -20,7 +20,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('ant-design-vue', () => ({
-  message: { success: vi.fn(), error: vi.fn() },
+  message: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
   Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
   theme: { useToken: () => ({ token: ref({}) }) },
 }));
@@ -46,6 +46,8 @@ vi.mock('/@/components/business/design/company-tools.vue', () => ({
   }),
 }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('reference') }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: container('upload') }));
 vi.mock('/@/components/support/excel-import/ExcelImport.vue', () => ({ default: container('excel') }));
 vi.mock('/@/components/business/finance/form.vue', () => ({
   default: defineComponent({
@@ -125,6 +127,32 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('往来列表', () => {
+  it('预传凭据只启用授权列，同列重名和超限图片不重复上传', async () => {
+    mocks.denied.add('financePayableexpenseCreate.write.imageFileId2');
+    const { root } = await mount('payableexpense');
+    await click(root, '预传导入凭据');
+    const upload = all(root).filter((el) => el.type === 'upload');
+    expect(upload).toHaveLength(1);
+    const image = new File(['image'], '单据一.png', { type: 'image/png' });
+    mocks.post.mockResolvedValueOnce({ data: { id: approved.id, fileName: image.name } });
+    await upload[0].props['upload-handler'](image);
+    await upload[0].props['upload-handler'](image);
+    await upload[0].props['upload-handler']({ name: '过大.png', size: 10 * 1024 * 1024 });
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post).toHaveBeenCalledWith('/admin/finance/payableexpense/imageFileId1/uploads', expect.any(FormData), {
+      params: { documentId: undefined },
+    });
+  });
+  it('异常费列表只用名称列，复核采购来源、图片和仓库授权', async () => {
+    mocks.denied.add('basicWarehouse.code');
+    mocks.denied.add('financePayableexpense.imageFileId2');
+    mocks.denied.add('order:accessorypurchase:query');
+    const { find } = await mount('payableexpense');
+    const labels = find('table').columns.map((col: { dataIndex: string }) => col.dataIndex);
+    expect(labels).toEqual(expect.arrayContaining(['imageFileName1', 'processName', 'fabricPurchaseName']));
+    for (const key of ['processInName', 'imageFileName2', 'accessoryPurchaseName', 'fabricPurchaseId', 'imageFileId1'])
+      expect(labels).not.toContain(key);
+  });
   it.each(['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'] as Kind[])(
     '%s 查询、新建、复制和批量过账',
     async (kind) => {

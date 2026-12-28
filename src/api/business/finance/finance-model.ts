@@ -2,7 +2,16 @@ import Decimal from 'decimal.js';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
 import { displayDecimal } from '/@/lib/decimal';
-import type { Action, FinanceDocument, Kind, Line } from '/@/api/business/finance/finance-api';
+import {
+  expenseImages,
+  expenseLinks,
+  type ExpenseLink,
+  type ExpenseImage,
+  type Action,
+  type FinanceDocument,
+  type Kind,
+  type Line,
+} from '/@/api/business/finance/finance-api';
 
 const tables = TABLE_ID_CONST.BUSINESS;
 const definitions = {
@@ -44,6 +53,12 @@ export const titles: Record<string, string> = {
   amount: '金额',
   reason: '原因',
   extensions: '动态字段',
+  fabricPurchaseId: '面料采购单',
+  accessoryPurchaseId: '辅料采购单',
+  processId: '外协加工单',
+  processInId: '外协入库单',
+  imageFileId1: '异常凭据图片一',
+  imageFileId2: '异常凭据图片二',
 };
 export const auditKeys = ['createTime', 'updateTime', 'approveTime', 'postTime', 'reverseTime'] as const;
 
@@ -54,7 +69,18 @@ export function auditTime(value?: string | null) {
 
 export const lineKeys = ['subjectId', 'amount', 'reason'] as const;
 export const numeric = new Set(['exchangeRate', 'amount', 'totalAmount', 'baseAmount', 'balance']);
-export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
+export const labelKey = (key: string) => key.replace(/Id$/, 'Name').replace(/^imageFileId/, 'imageFileName');
+export const expenseKeys = [...expenseLinks, ...expenseImages] as string[];
+export function evidenceIssue(file: File) {
+  if (!/\.(jpe?g|png|webp)$/i.test(file.name) || file.size <= 0 || file.size >= 10 * 1024 * 1024) {
+    return '请选择小于 10 MB 的有效 JPG、PNG 或 WebP 图片';
+  }
+}
+export function expensePhoto(row: FinanceDocument, field: ExpenseImage) {
+  const file = field === 'imageFileId1' ? row.imageFile1 : row.imageFile2;
+  return file?.id && file.id === row[field] ? file : undefined;
+}
+export const linkType = (field: ExpenseLink) => (field.startsWith('process') ? 'FACTORY' : 'SUPPLIER');
 
 export function config(kind: Kind) {
   const [title, resource, tableId] = definitions[kind];
@@ -65,7 +91,16 @@ export function config(kind: Kind) {
   const required = ['date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'lines', 'subjectId', 'amount'];
   if (account) required.push('accountId');
   if (!opening && !account) required.push('reason');
-  const headers = ['date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', ...(account ? ['accountId', 'receiptNo'] : []), 'remark'];
+  const headers = [
+    'date',
+    'partnerType',
+    'partnerId',
+    'currencyId',
+    'exchangeRate',
+    ...(account ? ['accountId', 'receiptNo'] : []),
+    ...(kind === 'payableexpense' ? expenseKeys : []),
+    'remark',
+  ];
   const hint = opening
     ? '同一对象和币种只允许一笔已过账期初。可录入负数。'
     : account
@@ -105,6 +140,30 @@ export function useFinanceAccess(kind: Kind) {
         return meta.account;
       case 'subjectId':
         return source('supply:subject', 'supplySubject', 'number', 'name', 'status');
+      case 'fabricPurchaseId':
+      case 'accessoryPurchaseId': {
+        const resource = field === 'fabricPurchaseId' ? 'fabricPurchase' : 'accessoryPurchase';
+        return (
+          kind === 'payableexpense' &&
+          (!partnerType || partnerType === 'SUPPLIER') &&
+          view('partnerId', 'SUPPLIER') &&
+          source('order:' + resource.toLowerCase(), resource, 'orderNo', 'status', 'partyId')
+        );
+      }
+      case 'processId':
+      case 'processInId':
+        return (
+          kind === 'payableexpense' &&
+          (!partnerType || partnerType === 'FACTORY') &&
+          view('partnerId', 'FACTORY') &&
+          source('cooperation:process', 'cooperationProcess', 'number', 'status', 'factoryId') &&
+          (field === 'processId' ||
+            (source('cooperation:processin', 'cooperationProcessin', 'number', 'status', 'sourceId', 'warehouseId') &&
+              source('basic:warehouse', 'basicWarehouse', 'code', 'name')))
+        );
+      case 'imageFileId1':
+      case 'imageFileId2':
+        return kind === 'payableexpense';
       case 'totalAmount':
         return view('amount');
       case 'baseAmount':
@@ -126,6 +185,54 @@ export function useFinanceAccess(kind: Kind) {
   function sourcesVisible(partnerType?: string) {
     return view('partnerId', partnerType) && view('currencyId') && view('subjectId') && (!meta.account || view('accountId'));
   }
+  function canBringSubject(partnerType?: string) {
+    if (!partnerType || !view('partnerId', partnerType) || !view('subjectId')) return false;
+    if (partnerType === 'CUSTOMER') return user.canViewField('customer', 'voucherSubjectId');
+    return partnerType === 'SUPPLIER' && user.canViewField('partnerSupplier', 'voucherSubjectId');
+  }
+  function canMatch(doc?: FinanceDocument) {
+    return (
+      !!doc?.id &&
+      doc.version != null &&
+      !!doc.partnerId &&
+      !!doc.partnerType &&
+      !!doc.currencyId &&
+      (doc.status === 'POSTED' || doc.status === 'REVERSED') &&
+      can('matchQuery') &&
+      [
+        'number',
+        'status',
+        'partnerId',
+        'partnerType',
+        'currencyId',
+        'totalAmount',
+        'matchTargetId',
+        'matchAmount',
+        'matchStatus',
+        'matchRemaining',
+      ].every((key) => view(key, doc.partnerType))
+    );
+  }
+  function canReadMatchRemark(other: Kind) {
+    const { permission, resource } = config(other);
+    return (
+      view('matchRemark') &&
+      user.hasPermission(permission + 'query') &&
+      user.hasPermission(permission + 'matchQuery') &&
+      user.canViewField(resource, 'matchRemark')
+    );
+  }
+  function writeMatch(doc: FinanceDocument, field: 'matchTargetId' | 'matchAmount' | 'matchRemark', adding: boolean) {
+    return (
+      (kind === 'advance' || kind === 'payableexpense') &&
+      doc.status === 'POSTED' &&
+      canMatch(doc) &&
+      can(adding ? 'matchAdd' : 'matchUpdate') &&
+      (adding || field !== 'matchTargetId') &&
+      view(field) &&
+      user.canEditField(meta.resource + (adding ? 'Create' : ''), field)
+    );
+  }
   function authorized(op: Action, partnerType?: string) {
     if (!can(op) || !view('status') || !sourcesVisible(partnerType)) return false;
     return op === 'void' || op === 'unapprove' || (view('date') && view('totalAmount') && view('baseAmount'));
@@ -142,7 +249,21 @@ export function useFinanceAccess(kind: Kind) {
     );
   }
   const missing = () => [...meta.required.filter((key) => !write(key, true)), ...(view('status') ? [] : ['status'])];
-  return { meta, can, view, write, allowed, authorized, sourcesVisible, missing, partners };
+  return {
+    meta,
+    can,
+    view,
+    write,
+    allowed,
+    authorized,
+    sourcesVisible,
+    missing,
+    partners,
+    canBringSubject,
+    canMatch,
+    writeMatch,
+    canReadMatchRemark,
+  };
 }
 
 // 用同一套规则处理编辑前后值，金额保持十进制字符串，显式清空时传 null。
@@ -170,6 +291,18 @@ export function numberIssue(value: string, field: 'amount' | 'exchangeRate', sig
 
 // 500 行上限下，合计与汇率相乘仍可保留所有有效位，按整单四舍五入。
 const Money = Decimal.clone({ precision: 40 });
+
+// 服务端双方余额均已扣除当前草稿的占用。只在修改该行时加回一次，不计入其他行。
+export function matchLimit(source?: string, target?: string, reserved = '0') {
+  if (!source || !target) return;
+  return Money.min(source, target).plus(reserved).toFixed(2);
+}
+
+export function matchIssue(value: string, limit?: string) {
+  if (!/^\d{1,15}(?:\.\d{1,2})?$/.test(value) || !/[1-9]/.test(value)) return '请填写正数，最多 15 位整数、2 位小数';
+  if (!limit) return '请先选择有可用额度的目标单据';
+  if (new Money(value).gt(limit)) return '超出本次可用额度 ' + displayDecimal(limit);
+}
 export function amounts(lines: Line[], rate?: string) {
   if (!lines.length || lines.some((line) => !line.amount || numberIssue(line.amount, 'amount', true))) return {};
   const total = lines.reduce((sum, row) => sum.plus(row.amount!), new Money(0));

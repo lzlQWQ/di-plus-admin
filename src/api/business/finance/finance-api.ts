@@ -4,10 +4,44 @@ import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
+import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 
 export type Kind = 'payableopening' | 'payableadjust' | 'payableexpense' | 'receivableopening' | 'advance' | 'receivableadjust';
-export type Reference = 'partnerId' | 'currencyId' | 'accountId' | 'subjectId';
+export const expenseLinks = ['fabricPurchaseId', 'accessoryPurchaseId', 'processId', 'processInId'] as const;
+export const expenseImages = ['imageFileId1', 'imageFileId2'] as const;
+export type ExpenseLink = (typeof expenseLinks)[number];
+export type ExpenseImage = (typeof expenseImages)[number];
+export type Reference = 'partnerId' | 'currencyId' | 'accountId' | 'subjectId' | ExpenseLink;
 export type Action = 'approve' | 'unapprove' | 'post' | 'reverse' | 'void';
+export type MatchAction = 'confirm' | 'withdraw' | 'void';
+export interface MatchTarget {
+  sourceVersion: number;
+  sourceRemaining?: string;
+  targetId: Id;
+  targetVersion: number;
+  targetNumber: string;
+  targetKind: Kind;
+  remaining?: string;
+}
+export interface FinanceMatch extends MatchTarget {
+  id: Id;
+  version: number;
+  sourceId: Id;
+  sourceNumber: string;
+  sourceKind: Kind;
+  amount?: string;
+  remark?: string;
+  status?: 'DRAFT' | 'CONFIRMED' | 'WITHDRAWN' | 'VOID';
+  createTime?: string;
+  updateTime?: string;
+}
+export interface MatchPage {
+  version: number;
+  remaining?: string;
+  list: FinanceMatch[];
+}
+export type MatchSave = Pick<FinanceMatch, 'sourceId' | 'sourceVersion' | 'targetId' | 'targetVersion' | 'amount' | 'remark'> &
+  Partial<Pick<FinanceMatch, 'id' | 'version'>>;
 export type FinanceImport = Record<string, string>;
 export interface Line {
   id?: Id;
@@ -17,7 +51,15 @@ export interface Line {
   reason?: string;
   rowExtensions?: Values;
 }
-export interface FinanceDocument {
+export interface FinanceDocument extends Partial<Record<ExpenseLink | ExpenseImage, Id>> {
+  fabricPurchaseName?: string;
+  accessoryPurchaseName?: string;
+  processName?: string;
+  processInName?: string;
+  imageFile1?: UploadPreviewFile;
+  imageFile2?: UploadPreviewFile;
+  imageFileName1?: string;
+  imageFileName2?: string;
   id?: Id;
   version?: number;
   number?: string;
@@ -73,11 +115,39 @@ export function financeApi(kind: Kind) {
     },
   };
   return {
+    uploadEvidence: (field: ExpenseImage, file: File, documentId?: Id) => {
+      const form = new FormData();
+      form.append('file', file);
+      return response<UploadPreviewFile>(postRequest(`/admin/finance/payableexpense/${field}/uploads`, form, { params: { documentId } }));
+    },
+    readEvidence: async (field: ExpenseImage, fileId: Id, documentId?: Id) => {
+      const result = await getRequest(`/admin/finance/payableexpense/${field}/files/${fileId}`, { documentId }, { responseType: 'blob' });
+      return result.data as Blob;
+    },
+    downloadEvidence: (field: ExpenseImage, fileId: Id, documentId?: Id) =>
+      getDownload(`/admin/finance/payableexpense/${field}/files/${fileId}`, { documentId, download: true }),
+    partnerSubject: (id: Id, partnerType: string) =>
+      response<Pick<Line, 'subjectId' | 'subjectName'> | null>(getRequest(`/admin/finance/${kind}/partners/${id}/subject`, { partnerType })),
+    matches: (id: Id) => response<MatchPage>(getRequest(`/admin/finance/${kind}/${id}/matches`)),
+    exportMatches: (id: Id) => getDownload(`/admin/finance/${kind}/${id}/matches/exports`),
+    candidates: (id: Id, keyword: string) => response<MatchTarget[]>(getRequest(`/admin/finance/${kind}/${id}/matches/candidates`, { keyword })),
+    saveMatch: (body: MatchSave) =>
+      response<Id>(body.id ? putRequest(`/admin/finance/${kind}/matches`, body) : postRequest(`/admin/finance/${kind}/matches`, body)),
+    matchTransition: (op: MatchAction, { id, version }: FinanceMatch) =>
+      response<Id>(postRequest(`/admin/finance/${kind}/matches/transitions/${op}`, { id, version })),
     page: (params: Query) => response<{ list: FinanceDocument[]; total: number }>(getRequest(`/admin/finance/${kind}/page`, params)),
     detail: (id: Id) => response<FinanceDocument>(getRequest(`/admin/finance/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/finance/${kind}/${id}/history`)),
-    options: (field: Reference, partnerType?: string, keyword?: string, selectedId?: Id) =>
-      response<Choice[]>(getRequest(`/admin/finance/${kind}/${field}/options`, { partnerType, keyword, selectedId })),
+    options: (field: Reference, partnerType?: string, keyword?: string, selectedId?: Id, partnerId?: Id, processId?: Id) =>
+      response<Choice[]>(
+        getRequest(`/admin/finance/${kind}/${field}/options`, {
+          partnerType,
+          keyword,
+          selectedId,
+          ...(partnerId ? { partnerId } : {}),
+          ...(processId ? { processId } : {}),
+        })
+      ),
     save: (body: Record<string, unknown>, config?: Parameters<typeof postRequest>[2]) =>
       response<Id>(body.id ? putRequest(`/admin/finance/${kind}`, body, config) : postRequest(`/admin/finance/${kind}`, body, config)),
     transition: (op: Action, { id, version }: FinanceDocument) =>

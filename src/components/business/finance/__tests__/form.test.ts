@@ -6,11 +6,13 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '/@/components/business/finance/form.vue';
+import MatchPanel from '/@/components/business/finance/match-panel.vue';
 import type { Kind } from '/@/api/business/finance/finance-api';
 import { config } from '/@/api/business/finance/finance-model';
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(),
+  getDownload: vi.fn(),
   postRequest: vi.fn(),
   putRequest: vi.fn(),
   warning: vi.fn(),
@@ -19,8 +21,13 @@ const api = vi.hoisted(() => ({
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn(), info: vi.fn() }, Modal: { confirm: api.confirm } }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: api.warning, success: vi.fn(), info: vi.fn() },
+  Modal: { confirm: api.confirm },
+  theme: { useToken: () => ({ token: { value: {} } }) },
+}));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -54,6 +61,8 @@ vi.mock('/@/components/business/design/inline', () => ({
   }),
 }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: container('upload') }));
+vi.mock('/@/components/support/file-preview/index.vue', () => ({ default: container('preview') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
@@ -115,15 +124,19 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(Form, '../form.vue');
+renderVue(MatchPanel, '../match-panel.vue');
 
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
   const app = renderer.createApp(Form, { kind });
+  app.directive('privilege', {});
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
     'a-space',
     'a-tag',
+    'a-radio',
+    'a-alert',
     'a-tabs',
     'a-tab-pane',
     'a-input',
@@ -145,7 +158,7 @@ function mount(kind: Kind) {
         setup:
           (_, { attrs, slots }) =>
           () =>
-            h(tag, attrs, slots.default?.()),
+            h(tag, attrs, [slots.default?.(), slots.action?.()]),
       })
     );
   }
@@ -182,6 +195,252 @@ const record = {
   remark: '待核',
   lines: [{ id: '9007199254740993124', subjectId: '201', amount: '35.53', reason: '应收调整' }],
 };
+
+describe('双向核销与往来科目', () => {
+  const posted = { ...record, status: 'POSTED', totalAmount: '35.53' };
+  const target = {
+    sourceVersion: 0,
+    targetId: '9007199254740993333',
+    targetKind: 'receivableopening',
+    targetNumber: 'AR-001',
+    targetVersion: 7,
+    remaining: '12.34',
+  };
+  const row = {
+    ...target,
+    id: '9007199254740993222',
+    version: 2,
+    status: 'DRAFT',
+    amount: '3.56',
+    sourceId: id,
+    sourceKind: 'advance',
+    sourceNumber: record.number,
+    remark: '旧备注',
+  };
+  async function show(kind: Kind = 'advance', match = { ...row }) {
+    api.getRequest.mockResolvedValueOnce({ data: posted }).mockResolvedValueOnce({ data: { version: 0, remaining: '31.97', list: [match] } });
+    const { editor, root } = mount(kind);
+    await editor.showModal(id);
+    await settle();
+    const tabs = all(root).find((el) => el.type === 'a-tabs')!;
+    tabs.props['onUpdate:activeKey']('matches');
+    await settle();
+    const table = all(root).find((el) => el.type === 'table' && el.props['row-key'] === 'id')!.props;
+    const item = table['data-source'][0];
+    table.onRowsChange([item]);
+    await settle();
+    table['custom-row'](item).onClick({ detail: 1 });
+    await settle();
+    return root;
+  }
+  it('先补空白科目，确认后才替换已填行', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { subjectId: '202', subjectName: '默认科目' } });
+    const { editor, root, panel } = mount('advance');
+    await editor.showModal(id);
+    await settle();
+    await click(root, '添加明细');
+    await click(root, '带入往来科目');
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/finance/advance/partners/15/subject', { partnerType: 'CUSTOMER' });
+    expect(panel().draft.lines.map((item: { subjectId: string }) => item.subjectId)).toEqual(['201', '202']);
+    api.confirm.mock.calls[0][0].onOk();
+    expect(panel().draft.lines[0].subjectId).toBe('202');
+    expect(api.putRequest).not.toHaveBeenCalled();
+  });
+  it('仅对双方可导出的核销使用服务端下载接口', async () => {
+    const root = await show();
+    await click(root, '导出本单核销');
+    expect(api.getDownload).toHaveBeenCalledWith('/admin/finance/advance/' + id + '/matches/exports');
+    api.denied.add('finance:receivableopening:export');
+    const denied = await show();
+    expect(all(denied).find((el) => el.type === 'a-button' && content(el) === '导出本单核销')?.props.disabled).toBe(true);
+  });
+  it('选择目标前单据版本发生变化，关闭选择并提示重读', async () => {
+    const root = await show();
+    api.getRequest.mockResolvedValueOnce({ data: [{ ...target, sourceVersion: 3 }] });
+    await click(root, '新增抵扣');
+    expect(content(root)).toContain('重新加载');
+    expect(content(root)).not.toContain('保存草稿');
+  });
+  it('选目标单、超限拦截、取上限、提交双边版本及重读新单', async () => {
+    const root = await show();
+    api.getRequest.mockResolvedValueOnce({ data: [target] });
+    await click(root, '新增抵扣');
+    all(root)
+      .find((el) => el.type === 'a-radio')!
+      .props.onChange();
+    await settle();
+    all(root)
+      .find((el) => el.props['aria-label'] === '本次金额')!
+      .props['onUpdate:value']('12.35');
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('超出本次可用额度 12.34'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+    await click(root, '填入上限');
+    api.getRequest
+      .mockResolvedValueOnce({ data: { ...posted, version: 1 } })
+      .mockResolvedValueOnce({ data: { version: 1, remaining: '19.63', list: [] } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/finance/advance/matches', {
+      sourceId: id,
+      sourceVersion: 0,
+      targetId: target.targetId,
+      targetVersion: 7,
+      amount: '12.34',
+    });
+    expect(content(root)).toContain('19.63');
+  });
+  it('仅备注有修改权时支持清空，不回传金额', async () => {
+    api.denied.add('write:financeAdvance.matchAmount');
+    const root = await show();
+    await click(root, '修改草稿');
+    expect(content(root)).toContain('15.9');
+    all(root)
+      .find((el) => el.props['aria-label'] === '核销备注')!
+      .props['onUpdate:value']('');
+    await settle();
+    api.putRequest.mockRejectedValueOnce({ data: { code: 10001 } });
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/finance/advance/matches', {
+      id: row.id,
+      version: 2,
+      sourceId: id,
+      sourceVersion: 0,
+      targetId: target.targetId,
+      targetVersion: 7,
+      remark: '',
+    });
+  });
+  it.each([
+    ['DRAFT', '确认抵扣', 'confirm'],
+    ['DRAFT', '作废草稿', 'void'],
+    ['CONFIRMED', '撤回', 'withdraw'],
+  ])('%s 选择一行后%s，提交最小状态请求', async (status, label, action) => {
+    const root = await show('advance', { ...row, status });
+    await click(root, label);
+    api.postRequest.mockRejectedValueOnce({ data: { code: 10001 } });
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/finance/advance/matches/transitions/' + action, { id: row.id, version: 2 });
+  });
+  it('目标仅反查来源，来源备注无权时隐藏，长主键不展示', async () => {
+    api.denied.add('financeAdvance.matchRemark');
+    const root = await show('receivableopening');
+    expect(content(root)).toContain('预收款单');
+    expect(content(root)).not.toMatch(/新增抵扣|确认抵扣|修改草稿|旧备注|900719925474/);
+  });
+});
+describe('应付异常费用来源与凭证', () => {
+  const expense = {
+    ...record,
+    partnerType: 'SUPPLIER',
+    partnerId: '88',
+    fabricPurchaseId: '999999999999999919',
+    fabricPurchaseName: 'FP-123',
+    imageFileId1: '999999999999999929',
+    imageFile1: { id: '999999999999999929', fileName: '原凭据.png' },
+  };
+  async function start(doc: object = expense, copy = false) {
+    api.getRequest.mockResolvedValueOnce({ data: doc });
+    const form = mount('payableexpense');
+    await form.editor.showModal(id, copy);
+    await settle();
+    all(form.root)
+      .find((el) => el.type === 'a-tabs')!
+      .props['onUpdate:activeKey']('evidence');
+    await settle();
+    return { ...form, field: (label: string) => all(form.root).find((el) => el.props['aria-label'] === label)?.props };
+  }
+  it('供应商切换采购来源，确认后显式清空原单，无权图片不渲染', async () => {
+    api.denied.add('financePayableexpense.imageFileId2');
+    const { root, field, panel } = await start();
+    expect(field('面料采购单')?.params.financePartnerId).toBe('88');
+    expect(field('外协加工单')).toBeUndefined();
+    expect(all(root).filter((el) => el.type === 'upload')).toHaveLength(1);
+    field('辅料采购单')!['onUpdate:value']('999999999999999949');
+    expect(panel().draft.fabricPurchaseId).toBe(expense.fabricPurchaseId);
+    api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith(
+      '/admin/finance/payableexpense',
+      { id, version: 0, fabricPurchaseId: null, accessoryPurchaseId: '999999999999999949' },
+      undefined
+    );
+  });
+  it('切换加工厂后原采购字段也清空，入库候选带上游加工单和工厂', async () => {
+    const { root, field } = await start();
+    field('往来类型')!.onChange('FACTORY');
+    api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    field('往来对象')!['onUpdate:value']('56');
+    await settle();
+    field('外协加工单')!['onUpdate:value']('60');
+    await settle();
+    expect(field('外协入库单')?.params).toMatchObject({ financePartnerId: '56', financeProcessId: '60' });
+    field('外协入库单')!['onUpdate:value']('65');
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest.mock.calls[0][1]).toEqual({
+      id,
+      version: 0,
+      partnerType: 'FACTORY',
+      partnerId: '56',
+      fabricPurchaseId: null,
+      processId: '60',
+      processInId: '65',
+    });
+  });
+  it('旧凭据回显、上传中阻止关闭和提交，替换后只传文件主键', async () => {
+    const { root, editor } = await start();
+    const preview = all(root).find((el) => el.type === 'preview')!.props;
+    expect(preview['file-list']).toEqual([expense.imageFile1]);
+    const url = '/admin/finance/payableexpense/imageFileId1/files/' + expense.imageFileId1;
+    api.getRequest.mockResolvedValueOnce({ data: new Blob() });
+    await preview['content-reader'](expense.imageFile1);
+    expect(api.getRequest).toHaveBeenLastCalledWith(url, { documentId: id }, { responseType: 'blob' });
+    await click(root, '下载');
+    expect(api.getDownload).toHaveBeenLastCalledWith(url, { documentId: id, download: true });
+    const upload = all(root).find((el) => el.type === 'upload')!.props;
+    await upload['upload-handler']({ size: 10 * 1024 * 1024, name: '过大.jpg' });
+    expect(api.postRequest).not.toHaveBeenCalled();
+    let finish!: () => void;
+    api.postRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { id: '987654321091234567', fileName: '新图.png', fileType: 'png', fileUrl: '不可提交' } });
+        })
+    );
+    const pending = upload['upload-handler'](new File(['1'], '新图.png', { type: 'image/png' }));
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/finance/payableexpense/imageFileId1/uploads', expect.any(FormData), {
+      params: { documentId: id },
+    });
+    expect(editor.busy).toBe(true);
+    expect(await editor.requestClose()).toBe(false);
+    finish();
+    await pending;
+    await settle();
+    expect(all(root).find((el) => el.type === 'preview')!.props['file-list'][0].fileUrl).toBeUndefined();
+    await click(root, '保存草稿');
+    expect(api.putRequest.mock.calls[0][1]).toEqual({ id, version: 0, imageFileId1: '987654321091234567' });
+  });
+  it('有来源查看但无修改授权时更换对象保留原单', async () => {
+    api.denied.add('write:financePayableexpense.fabricPurchaseId');
+    const { field, panel } = await start();
+    field('往来对象')!['onUpdate:value']('77');
+    await settle();
+    expect(panel().draft.partnerId).toBe('88');
+    expect(panel().draft.fabricPurchaseId).toBe(expense.fabricPurchaseId);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('不可修改'));
+  });
+  it('复制新增只复制业务内容，凭据和来源重选', async () => {
+    const { panel, root } = await start(expense, true);
+    expect(panel().draft.partnerId).toBe('88');
+    expect(panel().draft.fabricPurchaseId).toBeUndefined();
+    expect(panel().draft.imageFileId1).toBeUndefined();
+    expect(all(root).some((el) => el.type === 'preview')).toBe(false);
+  });
+});
 describe('财务单据草稿', () => {
   it('应付异常费用支持减款，零金额与任一行缺少费用原因时均不提交', async () => {
     const { editor, root, panel } = mount('payableexpense');

@@ -5,7 +5,7 @@
     :open="visible"
     :title="title"
     :navigation="original ? navigation : undefined"
-    :busy="busy"
+    :busy="locked"
     :dirty="dirty"
     :draft="tracked"
     :change-labels="titles"
@@ -38,7 +38,7 @@
               <a-select
                 v-else-if="key === 'partnerType'"
                 :value="draft.partnerType"
-                :disabled="busy || !write('partnerId')"
+                :disabled="locked || !write('partnerId')"
                 aria-label="往来类型"
                 placeholder="选择往来类型"
                 @change="changeType"
@@ -48,12 +48,13 @@
               <a-input v-else-if="key === 'partnerId' && !draft.partnerType" disabled placeholder="请先选择往来类型" />
               <CommonSelect
                 v-else-if="key === 'partnerId'"
-                :key="draft.partnerType"
-                v-model:value="draft.partnerId"
+                :key="draft.partnerType + ':' + selectionEpoch"
+                :value="draft.partnerId"
+                @update:value="changePartner"
                 type="finance"
                 remote-search
                 :params="partnerParams"
-                :disabled="busy"
+                :disabled="locked"
                 aria-label="往来对象"
                 placeholder="搜索往来对象"
                 :historical-labels="labels(original?.partnerType === draft.partnerType ? original?.partnerId : undefined, original?.partnerName)"
@@ -107,7 +108,7 @@
       </RecordSection>
       <section v-if="tabs.length" class="sheet-card work">
         <a-tabs v-model:activeKey="tab" size="small">
-          <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title" />
+          <a-tab-pane v-for="item in tabs" :key="item.key" :tab="item.title" :disabled="locked" />
         </a-tabs>
         <div v-show="tab === 'lines'" v-if="view('lines')">
           <div class="table-btn-block">
@@ -128,6 +129,15 @@
                 data-design-trigger="saved"
                 @click="append(true)"
                 >复制明细</a-button
+              >
+              <a-button
+                v-if="canBring"
+                :disabled="busy || !draft.partnerId || !lines.length"
+                :title="selected.length ? '仅处理勾选明细' : '处理全部明细，优先填入空白科目'"
+                data-design-button="带入往来科目"
+                data-design-trigger="saved"
+                @click="bringSubject"
+                >带入往来科目</a-button
               >
               <a-button
                 v-if="write('lines')"
@@ -177,7 +187,7 @@
                   aria-label="凭证科目"
                   placeholder="搜索凭证科目"
                   :params="subjectParams"
-                  :historical-labels="labels(prior.get(record.id)?.subjectId, prior.get(record.id)?.subjectName)"
+                  :historical-labels="{ ...labels(prior.get(record.id)?.subjectId, prior.get(record.id)?.subjectName), ...subjectLabels }"
                 />
                 <DecimalNumber
                   v-else-if="column.dataIndex === 'amount'"
@@ -215,6 +225,86 @@
             />
           </div>
         </div>
+        <a-form v-if="tab === 'evidence'" :model="draft" layout="vertical" class="expense-evidence">
+          <template v-if="links.length">
+            <div class="hint">
+              {{ draft.partnerType === 'SUPPLIER' ? '面料、辅料采购单任选一张。' : '同时关联加工和入库单时，两张单须来自同一次外协加工。' }}
+            </div>
+            <div class="header-grid">
+              <a-form-item
+                v-for="key in links"
+                :key="key"
+                :name="key"
+                :label="titles[key]"
+                :required="write(key) && required(key)"
+                :data-design-field="key"
+              >
+                <a-input v-if="!write(key)" disabled :value="shownValue(key)" :aria-label="titles[key]" />
+                <a-input v-else-if="!draft.partnerId" disabled placeholder="请先选择往来对象" />
+                <CommonSelect
+                  v-else
+                  :key="key + ':' + selectionEpoch"
+                  :value="draft[key]"
+                  type="finance"
+                  remote-search
+                  :disabled="locked"
+                  :params="linkParams[key]"
+                  :placeholder="'搜索' + titles[key] + '号'"
+                  :aria-label="titles[key]"
+                  :historical-labels="linkLabels(key)"
+                  @update:value="changeLink(key, $event)"
+                />
+                <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
+              </a-form-item>
+            </div>
+          </template>
+          <div v-if="images.length" class="header-grid">
+            <a-form-item
+              v-for="key in images"
+              :key="key"
+              :label="titles[key]"
+              :name="key"
+              :required="write(key) && required(key)"
+              :data-design-field="key"
+            >
+              <div class="expense-photo">
+                <template v-if="expensePhoto(draft, key)">
+                  <FilePreview :key="draft[key]" :file-list="files(key)" :content-reader="readers[key]" />
+                  <a-button type="link" :loading="downloading === key" :disabled="locked || !!downloading" @click="downloadImage(key)">下载</a-button>
+                </template>
+                <span v-else-if="draft[key]" class="hint">历史图片暂不可预览，保留原关联</span>
+                <span v-else class="hint">暂无图片</span>
+                <a-space v-if="write(key) && (!draft[key] || expensePhoto(draft, key))" wrap>
+                  <FileUpload
+                    v-if="user.hasPermission('support:file:upload')"
+                    single-slot
+                    list-type="text"
+                    :upload-handler="uploaders[key]"
+                    accept=".png,.jpg,.jpeg,.webp"
+                    :max-size="10"
+                    :max-upload-size="1"
+                    :disabled="locked"
+                    :button-text="draft[key] ? '替换图片' : '上传图片'"
+                  />
+                  <a-button v-if="draft[key]" danger :disabled="locked" @click="removeImage(key)">移除图片</a-button>
+                </a-space>
+                <span v-if="editable && !write(key)" class="blocked">无修改权限</span>
+                <span v-else-if="write(key) && !user.hasPermission('support:file:upload')" class="blocked">无文件上传权限</span>
+              </div>
+            </a-form-item>
+          </div>
+          <span v-if="images.length && editable" class="hint">每项可上传一张小于 10 MB 的 JPG、PNG 或 WebP 图片，保存草稿后生效。</span>
+        </a-form>
+        <MatchPanel
+          v-if="tab === 'matches' && original && canMatch(original)"
+          :key="original.id + ':' + original.version"
+          :kind="kind"
+          :document="original"
+          :disabled="busy"
+          @locked="busy = $event"
+          @reload="reloadMatch"
+          @failed="writeFailed"
+        />
         <a-form v-if="tab === 'remark' && shown('remark')" :model="draft" layout="vertical">
           <a-form-item label="备注" name="remark" data-design-field="remark" :required="write('remark') && required('remark')">
             <a-textarea v-model:value="draft.remark" :rows="4" :maxlength="500" :disabled="busy || !write('remark')" aria-label="备注" />
@@ -227,8 +317,14 @@
     <template #footer="{ close }">
       <div class="finance-actions">
         <a-space wrap>
-          <a-button :disabled="busy" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
+          <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button
+            v-if="editable"
+            type="primary"
+            data-design-button="保存"
+            :loading="busy"
+            :disabled="!!uploading || (!!original && !dirty)"
+            @click="save"
             >保存草稿</a-button
           >
           <a-button
@@ -237,7 +333,7 @@
             :danger="op === 'void' || op === 'reverse'"
             :data-design-button="actions[op]"
             :data-design-key="actions[op]"
-            :disabled="busy || dirty"
+            :disabled="locked || dirty"
             :title="dirty ? '请先保存草稿' : undefined"
             @click="transition(op)"
             >{{ actions[op] }}</a-button
@@ -270,6 +366,11 @@
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import FilePreview from '/@/components/support/file-preview/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import MatchPanel from '/@/components/business/finance/match-panel.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
@@ -285,7 +386,17 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
-  import { financeApi, type Kind, type Action, type FinanceDocument, type Line } from '/@/api/business/finance/finance-api';
+  import {
+    financeApi,
+    expenseLinks,
+    expenseImages,
+    type ExpenseLink,
+    type ExpenseImage,
+    type Kind,
+    type Action,
+    type FinanceDocument,
+    type Line,
+  } from '/@/api/business/finance/finance-api';
   import {
     states,
     colors,
@@ -302,6 +413,10 @@
     valuesChanged,
     labelKey,
     numeric,
+    expenseKeys,
+    expensePhoto,
+    evidenceIssue,
+    linkType,
   } from '/@/api/business/finance/finance-model';
 
   const props = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
@@ -309,7 +424,7 @@
   const kind = props.kind;
   const user = useUserStore();
   const api = financeApi(kind);
-  const { can, meta, view, write: canWrite, allowed, sourcesVisible, missing, partners } = useFinanceAccess(kind);
+  const { can, meta, view, write: canWrite, allowed, sourcesVisible, missing, partners, canMatch, canBringSubject } = useFinanceAccess(kind);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(meta.resource);
   const rows = useRowColumns(extra.design);
@@ -319,6 +434,9 @@
     tab = ref('lines');
   const draft = ref<FinanceDocument>({}),
     original = ref<FinanceDocument>();
+  const uploading = ref<ExpenseImage>();
+  const locked = computed(() => busy.value || !!uploading.value);
+  const selectionEpoch = ref(0);
   const lines = computed(() => draft.value.lines ?? []);
   const prior = computed(() => new Map(original.value?.lines?.map((row) => [row.id, row])));
   const checked = ref<Id[]>([]);
@@ -349,11 +467,30 @@
   );
   const write = (key: string) =>
     editable.value && canWrite(key, !original.value, draft.value.partnerType) && (key !== 'partnerId' || view('partnerType'));
-  const required = (key: string) => meta.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
+  const required = (key: string) =>
+    meta.required.includes(key) || (!expenseLinks.some((f) => key === f) && !!extra.design.schema.value?.appearance.requiredFields?.includes(key));
   const shown = (key: string) => view(key, draft.value.partnerType) && (required(key) || extra.design.shown(key));
-  const mainFields = computed(() => meta.headers.filter((key) => key !== 'remark' && shown(key)));
+  const mainFields = computed(() => meta.headers.filter((key) => key !== 'remark' && !expenseKeys.includes(key) && shown(key)));
+  const links = computed(() => expenseLinks.filter((key) => linkType(key) === draft.value.partnerType && shown(key)));
+  const images = computed(() => expenseImages.filter(shown));
+  const linkParams = computed(() =>
+    Object.fromEntries(
+      links.value.map((key) => [
+        key,
+        {
+          financeKind: kind,
+          financeField: key,
+          partnerType: draft.value.partnerType,
+          financePartnerId: draft.value.partnerId,
+          financeProcessId: key === 'processInId' ? draft.value.processId : undefined,
+        },
+      ])
+    )
+  );
   const tabs = computed(() => [
     ...(view('lines') ? [{ key: 'lines', title: '单据明细（' + lines.value.length + '）' }] : []),
+    ...(links.value.length || images.value.length ? [{ key: 'evidence', title: '来源与凭证' }] : []),
+    ...(canMatch(original.value) ? [{ key: 'matches', title: meta.payable ? '异常费转单' : '预收抵扣' }] : []),
     ...(shown('remark') ? [{ key: 'remark', title: '备注' }] : []),
   ]);
   watch(tabs, (items) => {
@@ -391,12 +528,170 @@
   const accountParams = { financeKind: kind, financeField: 'accountId' as const };
   const subjectParams = { financeKind: kind, financeField: 'subjectId' as const };
   const labels = (id?: Id, label?: string) => (id && label ? { [id]: label } : {});
-  function changeType(type: string) {
-    if (busy.value || !write('partnerType') || !write('partnerId') || !meta.payable || !partners().includes(type) || draft.value.partnerType === type)
+  const subjectLabels = ref<Record<Id, string>>({});
+  const canBring = computed(() => write('subjectId') && shown('subjectId') && shown('partnerId') && canBringSubject(draft.value.partnerType));
+  async function bringSubject() {
+    const { partnerId, partnerType } = draft.value;
+    if (!partnerId || !partnerType || busy.value || confirm || !canBring.value) return;
+    const token = epoch;
+    const valid = () =>
+      token === epoch &&
+      isCurrentSession(session) &&
+      canBring.value &&
+      draft.value.partnerId === partnerId &&
+      draft.value.partnerType === partnerType;
+    const target = selected.value.length ? selected.value : lines.value;
+    busy.value = true;
+    let subject;
+    try {
+      subject = (await api.partnerSubject(partnerId, partnerType)).data;
+    } catch {
+      if (valid()) message.warning('往来科目读取失败，明细未修改');
       return;
-    draft.value.partnerType = type;
-    draft.value.partnerId = undefined;
-    draft.value.partnerName = undefined;
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+    if (!valid()) return;
+    if (!subject?.subjectId || !subject.subjectName) return message.info('该往来对象暂无可用的凭证科目');
+    const { subjectId, subjectName } = subject;
+    const blank = target.filter((line) => !line.subjectId);
+    const replace = target.filter((line) => line.subjectId && line.subjectId !== subjectId);
+    const apply = (items: Line[]) => {
+      if (!valid()) return;
+      subjectLabels.value[subjectId] = subjectName;
+      for (const item of items) item.subjectId = subjectId;
+      extra.design.queue('详情·带入往来科目');
+      message.success('已带入「' + subjectName + '」至 ' + items.length + ' 行，保存草稿后生效');
+    };
+    if (blank.length) apply(blank);
+    if (replace.length) ask('另有 ' + replace.length + ' 行已填其他科目，确认替换为「' + subjectName + '」？', () => apply(replace));
+    else if (!blank.length) message.info('明细已使用该往来科目');
+  }
+  function changeType(type: string) {
+    if (
+      locked.value ||
+      !write('partnerType') ||
+      !write('partnerId') ||
+      !meta.payable ||
+      !partners().includes(type) ||
+      draft.value.partnerType === type
+    )
+      return;
+    changeContext(expenseLinks, () => {
+      draft.value.partnerType = type;
+      draft.value.partnerId = undefined;
+      draft.value.partnerName = undefined;
+    });
+  }
+  function changePartner(value?: Id | Id[]) {
+    if (locked.value || !write('partnerId') || Array.isArray(value) || value === draft.value.partnerId) return;
+    changeContext(expenseLinks, () => {
+      draft.value.partnerId = value;
+      draft.value.partnerName = undefined;
+    });
+  }
+  function linkLabels(key: ExpenseLink) {
+    const old = original.value;
+    return old?.partnerId === draft.value.partnerId && old?.partnerType === draft.value.partnerType && old
+      ? labels(old[key], Reflect.get(old, labelKey(key)))
+      : {};
+  }
+  function changeLink(key: ExpenseLink, value?: Id | Id[]) {
+    if (locked.value || !write(key) || !draft.value.partnerId || Array.isArray(value) || value === draft.value[key]) return;
+    const opposite: Partial<Record<ExpenseLink, ExpenseLink>> = {
+      fabricPurchaseId: 'accessoryPurchaseId',
+      accessoryPurchaseId: 'fabricPurchaseId',
+      processId: 'processInId',
+    };
+    const affected = opposite[key];
+    changeContext(affected && value ? [affected] : [], () => {
+      draft.value[key] = value;
+    });
+  }
+  // 上下文切换后原来源不再可选，先让用户决定是否一并移除，取消时恢复选框。
+  function changeContext(keys: readonly ExpenseLink[], apply: () => void) {
+    const associated = keys.filter((key) => draft.value[key]);
+    if (!associated.length) {
+      apply();
+      return;
+    }
+    selectionEpoch.value++;
+    if (associated.some((key) => !write(key) || !shown(key))) {
+      message.warning('存在不可修改的关联单据，不能直接更换');
+      return;
+    }
+    ask('此更改会移除已关联的' + associated.map((key) => titles[key]).join('、') + '，确认继续？', () => {
+      if (!associated.every(write)) return;
+      for (const key of associated) draft.value[key] = undefined;
+      apply();
+    });
+  }
+  const downloading = ref<ExpenseImage>();
+  const readers = {
+    imageFileId1: (file: UploadPreviewFile) => readImage('imageFileId1', file),
+    imageFileId2: (file: UploadPreviewFile) => readImage('imageFileId2', file),
+  };
+  const uploaders = {
+    imageFileId1: (file: File) => uploadImage('imageFileId1', file),
+    imageFileId2: (file: File) => uploadImage('imageFileId2', file),
+  };
+  function canReadImage(key: ExpenseImage, file: UploadPreviewFile) {
+    return visible.value && isCurrentSession(session) && images.value.includes(key) && !!file.id && draft.value[key] === file.id;
+  }
+  async function readImage(key: ExpenseImage, file: UploadPreviewFile) {
+    if (!file.id || !canReadImage(key, file)) throw new Error('凭证已变更，请重新打开单据');
+    return api.readEvidence(key, file.id, original.value?.id);
+  }
+  async function downloadImage(key: ExpenseImage) {
+    const file = expensePhoto(draft.value, key);
+    if (!file?.id || !canReadImage(key, file) || downloading.value || locked.value) return;
+    downloading.value = key;
+    const token = epoch;
+    try {
+      await api.downloadEvidence(key, file.id, original.value?.id);
+    } catch {
+      if (token === epoch && isCurrentSession(session)) errorReporter.captureError(new Error('异常凭据下载失败'));
+    } finally {
+      if (token === epoch) downloading.value = undefined;
+    }
+  }
+  async function uploadImage(key: ExpenseImage, file: File) {
+    if (
+      !visible.value ||
+      locked.value ||
+      !isCurrentSession(session) ||
+      !images.value.includes(key) ||
+      !write(key) ||
+      !user.hasPermission('support:file:upload')
+    )
+      return;
+    const issue = evidenceIssue(file);
+    if (issue) {
+      message.warning(issue);
+      return;
+    }
+    const token = epoch;
+    uploading.value = key;
+    try {
+      const { data } = await api.uploadEvidence(key, file, original.value?.id);
+      if (!data?.id) throw new Error('异常凭据上传结果缺少标识');
+      if (token === epoch) setImage(key, { id: data.id, fileName: data.fileName, fileType: data.fileType });
+    } finally {
+      if (token === epoch) uploading.value = undefined;
+    }
+  }
+  function files(key: ExpenseImage) {
+    const file = expensePhoto(draft.value, key);
+    return file ? [file] : [];
+  }
+  function setImage(key: ExpenseImage, file?: UploadPreviewFile) {
+    if (!visible.value || busy.value || !isCurrentSession(session) || !write(key) || !images.value.includes(key)) return;
+    if (file && (!file.id || !user.hasPermission('support:file:upload'))) return;
+    draft.value[key] = file?.id;
+    draft.value[key === 'imageFileId1' ? 'imageFile1' : 'imageFile2'] = file;
+  }
+  function removeImage(key: ExpenseImage) {
+    if (!locked.value && write(key) && expensePhoto(draft.value, key)) ask('移除「' + titles[key] + '」？原文件会保留。', () => setImage(key), true);
   }
   function shownValue(key: string) {
     if (key === 'partnerType') return partnerNames[draft.value.partnerType ?? ''] ?? '—';
@@ -497,6 +792,9 @@
     visible.value = false;
     busy.value = false;
     original.value = undefined;
+    subjectLabels.value = {};
+    uploading.value = undefined;
+    downloading.value = undefined;
     draft.value = {};
     checked.value = [];
     collapsed.value = false;
@@ -504,11 +802,11 @@
     page.value = 1;
   }
   async function requestClose() {
-    if (busy.value || confirm) return false;
+    if (locked.value || confirm) return false;
     return !visible.value || !!(await panel.value?.requestClose());
   }
   async function showModal(id?: Id, copy = false) {
-    if (busy.value || !can('query') || (visible.value && !(await requestClose()))) return;
+    if (locked.value || !can('query') || (visible.value && !(await requestClose()))) return;
     if (visible.value || busy.value || !can('query')) return;
     const creating = !id || copy;
     if (creating) {
@@ -537,10 +835,12 @@
       else {
         draft.value = { date: dayjs().format('YYYY-MM-DD'), partnerType: meta.payable ? partners()[0] : 'CUSTOMER', lines: [] };
         if (record) {
+          if (kind === 'payableexpense') message.info('复制新增不带入原单来源和图片，请按需重新选择');
           if (record.partnerType && partners().includes(record.partnerType)) draft.value.partnerType = record.partnerType;
           for (const key of meta.headers) {
             if (
               ['date', 'partnerType', 'receiptNo'].includes(key) ||
+              expenseKeys.includes(key) ||
               !write(key) ||
               (record.partnerType !== draft.value.partnerType && key === 'partnerId')
             )
@@ -566,6 +866,7 @@
       tab.value = 'lines';
       reveal(index);
     } else if (key === 'remark') tab.value = 'remark';
+    else if (expenseKeys.includes(key)) tab.value = 'evidence';
     else collapsed.value = false;
     message.warning((index != null ? '第 ' + (index + 1) + ' 行 ' : '') + (titles[key] ?? key) + '，' + issue);
     return undefined;
@@ -586,6 +887,14 @@
     if (issue) return warn(issue.key, issue.message);
     const patch: Record<string, unknown> = valuesChanged(draft.value, old, meta.headers.filter(write));
     if (old && patch.partnerType && write('partnerId')) patch.partnerId = draft.value.partnerId;
+    // 换类型后旧来源在新类型下不可见，按原类型复核写权限后显式解除关联。
+    if (old && kind === 'payableexpense' && patch.partnerType) {
+      for (const key of expenseLinks) {
+        if (!old[key] || draft.value[key]) continue;
+        if (!canWrite(key, false, old.partnerType)) return warn('partnerType', '无权移除原关联');
+        patch[key] = null;
+      }
+    }
     if (write('lines') && (!old || draftValue(lines.value) !== draftValue(old.lines))) {
       if (!lines.value.length || lines.value.length > 500) return warn('lines', '请填写 1 至 500 行明细', 0);
       const submitted: Record<string, unknown>[] = [];
@@ -644,8 +953,35 @@
       emit('reloadList');
     }
   }
+  // 核销会同时推进两张单据的版本，重读单头后再允许冲销或下一次核销。
+  async function reloadMatch() {
+    const id = original.value?.id;
+    if (!id || !canMatch(original.value)) return;
+    const token = epoch;
+    const valid = () => token === epoch && isCurrentSession(session) && canMatch(original.value);
+    busy.value = true;
+    try {
+      const record = (await api.detail(id)).data;
+      if (!valid()) return;
+      if (!record || record.id !== id || record.version == null) throw new Error('invalid document');
+      await extra.load(id, record.version, false);
+      if (!valid()) return;
+      if (!extra.ready.value || extra.problem.value) throw new Error('invalid design');
+      original.value = record;
+      draft.value = JSON.parse(JSON.stringify(record));
+      initial.value = draftValue(draft.value);
+    } catch {
+      if (valid()) {
+        message.warning('单据刷新失败，请重新打开核对最新状态');
+        reset();
+      }
+    } finally {
+      if (token === epoch) busy.value = false;
+      if (isCurrentSession(session)) emit('reloadList');
+    }
+  }
   async function save() {
-    if (!editable.value || busy.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
+    if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
     busy.value = true;
     try {
@@ -670,7 +1006,7 @@
   }
   function transition(op: Action) {
     const row = original.value;
-    if (!row || !allowed(row, op) || dirty.value || busy.value) return;
+    if (!row || !allowed(row, op) || dirty.value || locked.value) return;
     const token = epoch;
     const hint = op === 'post' || op === 'reverse' ? '此操作将变更内部往来余额，不发起收付款。' : '';
     ask(
@@ -695,7 +1031,7 @@
   }
   watch([() => user.loginStamp, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query')], reset);
   onBeforeUnmount(reset);
-  defineExpose({ visible, busy, showModal, requestClose });
+  defineExpose({ visible, busy: locked, showModal, requestClose });
 </script>
 <style scoped lang="less">
   :global(.record-panel.finance-panel .record-panel-body) {
@@ -757,6 +1093,20 @@
       margin: 0;
       min-width: 0;
     }
+  }
+  .expense-evidence {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    .hint {
+      margin: 0;
+    }
+  }
+  .expense-photo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
   }
   .blocked {
     display: block;

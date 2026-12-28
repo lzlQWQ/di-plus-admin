@@ -4,7 +4,18 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { modules, designRights } from '/@/components/business/design/modules';
 import { systemFields } from '/@/components/business/design/required-fields';
 import { financeApi, type Kind } from '/@/api/business/finance/finance-api';
-import { auditTime, config, amounts, numberIssue, valuesChanged, lineKeys, useFinanceAccess, operations } from '/@/api/business/finance/finance-model';
+import {
+  auditTime,
+  config,
+  amounts,
+  numberIssue,
+  valuesChanged,
+  lineKeys,
+  useFinanceAccess,
+  operations,
+  matchIssue,
+  matchLimit,
+} from '/@/api/business/finance/finance-model';
 
 const user = vi.hoisted(() => ({
   permissionsReady: true,
@@ -35,6 +46,40 @@ beforeEach(() => {
 const kinds: Kind[] = ['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'];
 const id = '9007199254740993123';
 describe('财务页面、授权与接口', () => {
+  it('精确比较双方剩余额度，编辑只加回当前行原占用', () => {
+    expect(matchLimit('3.03', '2.02', '1.10')).toBe('3.12');
+    expect(matchLimit('1.23', '3.45')).toBe('1.23');
+    expect(matchLimit('0', '0', '2.10')).toBe('2.10');
+    expect(matchLimit('4', undefined, '2')).toBeUndefined();
+    expect(matchIssue('999999999999999.99', '999999999999999.99')).toBeUndefined();
+    expect(matchIssue('999999999999999.99', '999999999999999.98')).toContain('超出');
+    for (const value of ['', '1E2', '0.001', '-0.01', '0', '1000000000000000']) expect(matchIssue(value, '5')).toBeTruthy();
+  });
+  it.each(kinds)('%s 双向查询与发起、修改各自授权', (kind) => {
+    const access = useFinanceAccess(kind);
+    const doc = { id, version: 0, partnerId: '11', partnerType: access.meta.payable ? 'SUPPLIER' : 'CUSTOMER', currencyId: '22', status: 'POSTED' };
+    const source = kind === 'advance' || kind === 'payableexpense';
+    expect(access.canMatch(doc)).toBe(true);
+    expect(access.canMatch({ ...doc, status: 'DRAFT' })).toBe(false);
+    expect(access.canMatch({ ...doc, status: 'REVERSED' })).toBe(true);
+    expect(access.writeMatch(doc, 'matchTargetId', true)).toBe(source);
+    expect(access.writeMatch(doc, 'matchTargetId', false)).toBe(false);
+    user.denied.add('write:' + access.meta.resource + 'Create.matchAmount');
+    expect(access.writeMatch(doc, 'matchAmount', true)).toBe(false);
+    expect(access.writeMatch(doc, 'matchAmount', false)).toBe(source);
+    user.denied.add(access.meta.permission + 'matchUpdate');
+    expect(access.writeMatch(doc, 'matchRemark', false)).toBe(false);
+    user.denied.add(access.meta.permission + 'matchQuery');
+    expect(access.canMatch(doc)).toBe(false);
+    user.denied.clear();
+    user.denied.add(access.meta.resource + '.amount');
+    expect(access.canMatch(doc)).toBe(false);
+    user.denied.clear();
+    expect(access.canBringSubject(doc.partnerType)).toBe(true);
+    expect(access.canBringSubject('FACTORY')).toBe(false);
+    user.denied.add((access.meta.payable ? 'partnerSupplier' : 'customer') + '.voucherSubjectId');
+    expect(access.canBringSubject(doc.partnerType)).toBe(false);
+  });
   it('六个页面的个人表格、字段设计和必填登记均独立', () => {
     const ids = Object.values(TABLE_ID_CONST.BUSINESS);
     for (const kind of kinds) {

@@ -100,6 +100,13 @@
             >{{ actions[op] }}</a-button
           >
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
+          <a-button
+            v-if="imageFields.length"
+            v-privilege="meta.permission + 'import'"
+            :disabled="blocked || editing || opening"
+            @click="evidenceOpen = true"
+            >预传导入凭据</a-button
+          >
           <a-button v-if="canImport" v-privilege="meta.permission + 'import'" :disabled="blocked || editing" :loading="opening" @click="openImport"
             >导入</a-button
           >
@@ -146,6 +153,9 @@
           <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="colors[text]">{{ states[text] }}</a-tag>
           <template v-else-if="column.dataIndex === 'partnerType'">{{ partnerNames[text] || '—' }}</template>
           <template v-else-if="column.dataIndex === 'partnerName'">{{ view('partnerId', record.partnerType) ? text || '—' : '—' }}</template>
+          <template v-else-if="expenseColumns.has(column.dataIndex)">{{
+            view(expenseColumns.get(column.dataIndex) ?? '', record.partnerType) ? text || '—' : '—'
+          }}</template>
           <span v-else-if="column.dataIndex === 'balance' && !view('balance', record.partnerType)">—</span>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
           <template v-else-if="auditKeys.includes(column.dataIndex)">{{ auditTime(text) }}</template>
@@ -172,14 +182,62 @@
       </div>
     </a-card>
     <FinanceForm ref="editor" :kind="kind" :navigation="list.navigation" @reload-list="refresh" />
+    <RecordPanel
+      v-if="evidenceOpen && imageFields.length"
+      :open="evidenceOpen"
+      :busy="!!pendingImage"
+      :dialog-width="650"
+      title="预传导入凭据"
+      :dirty="false"
+      @close="evidenceOpen = false"
+    >
+      <div class="evidence-import">
+        <span
+          >按模板列分别上传图片，将下方文件名（含扩展名）原样填入表格。仅本人上传、尚未绑定且同列唯一的文件名可用。请为不同单据的图片分别命名。</span
+        >
+        <section v-for="key in imageFields" :key="key">
+          <a-space wrap>
+            <strong>{{ titles[key] }}</strong>
+            <FileUpload
+              single-slot
+              list-type="text"
+              button-text="上传图片"
+              accept=".png,.jpg,.jpeg,.webp"
+              :max-size="10"
+              :max-upload-size="1"
+              :disabled="!!pendingImage"
+              :upload-handler="preparers[key]"
+            />
+            <span v-if="pendingImage === key">正在上传…</span>
+          </a-space>
+          <div v-for="name in prepared[key]" :key="name" class="prepared-name">{{ name }}</div>
+        </section>
+        <span>每张图片须小于 10 MB，支持 JPG、PNG 和 WebP。上传只暂存图片，导入成功后才与单据关联。</span>
+      </div>
+      <template #footer>
+        <a-space wrap>
+          <a-button :disabled="!!pendingImage" @click="evidenceOpen = false">关闭</a-button>
+          <a-button
+            :disabled="!!pendingImage || blocked"
+            type="primary"
+            @click="
+              evidenceOpen = false;
+              openImport();
+            "
+            >继续导入表格</a-button
+          >
+        </a-space>
+      </template>
+    </RecordPanel>
     <ExcelImport
       v-if="canImport"
       :key="epoch"
       ref="importRef"
       :title="meta.title + '导入'"
+      :guidance="importHint"
       :columns="importColumns"
       :api="api.importer"
-      @success="search"
+      @success="afterImport"
     >
       <template #editor="{ value, disabled, update }">
         <a-textarea :value="value" :disabled="disabled" :auto-size="{ minRows: 2, maxRows: 6 }" @update:value="update" />
@@ -199,6 +257,7 @@
 </template>
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -206,6 +265,8 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
@@ -213,7 +274,17 @@
   import FilterPins from '/@/components/business/design/filter-pins.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
 
-  import { financeApi, type Kind, type Action, type Query, type FinanceImport, type FinanceDocument } from '/@/api/business/finance/finance-api';
+  import {
+    expenseLinks,
+    expenseImages,
+    type ExpenseImage,
+    financeApi,
+    type Kind,
+    type Action,
+    type Query,
+    type FinanceImport,
+    type FinanceDocument,
+  } from '/@/api/business/finance/finance-api';
   import {
     actions,
     operations as allOperations,
@@ -227,6 +298,8 @@
     auditKeys,
     auditTime,
     useFinanceAccess,
+    expenseKeys,
+    evidenceIssue,
   } from '/@/api/business/finance/finance-model';
   import FinanceForm from '/@/components/business/finance/form.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -239,7 +312,7 @@
   const kind = props.kind;
   const user = useUserStore();
   const api = financeApi(kind);
-  const { meta, view, can, partners, missing, allowed, authorized } = useFinanceAccess(kind);
+  const { meta, view, can, partners, missing, allowed, authorized, write } = useFinanceAccess(kind);
   const canCreate = computed(() => can('add'));
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
@@ -380,6 +453,7 @@
     }
   }
 
+  const expenseColumns = new Map(expenseKeys.map((key) => [labelKey(key), key]));
   const order = [
     'number',
     'status',
@@ -392,6 +466,7 @@
     'baseAmount',
     'balance',
     ...(meta.account ? ['accountId', 'receiptNo'] : []),
+    ...(kind === 'payableexpense' ? expenseKeys : []),
     'remark',
     ...auditKeys,
   ];
@@ -405,7 +480,7 @@
         width: widths[key] ?? (key.endsWith('Id') ? 216 : key.endsWith('Time') ? 178 : 168),
         align: numeric.has(key) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: key.endsWith('Id') || key === 'balance' ? 'resize' : true,
+        headerQuery: key.endsWith('Id') || key === 'balance' || expenseKeys.includes(key) ? 'resize' : true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
@@ -417,9 +492,49 @@
 
   const importRef = ref<{ open(): void }>();
   const importColumns = ref<ExcelImportColumn<FinanceImport>[]>([]);
+  const importHint = computed(() => {
+    if (kind !== 'payableexpense') return;
+    const has = (field: string) => importColumns.value.some((col) => col.field === field);
+    return [
+      expenseLinks.some(has) ? '来源填写同一往来对象的业务单号。' : '',
+      expenseImages.some(has) ? '需带图片时，先点「预传导入凭据」，按列填写本人未绑定图片的唯一文件名，含扩展名。' : '',
+    ].join('');
+  });
   const opening = ref(false),
     exporting = ref(false);
   const canImport = computed(() => can('import') && canCreate.value && !missing().length);
+  const imageFields = computed(() =>
+    kind === 'payableexpense' && canImport.value && user.hasPermission('support:file:upload') ? expenseImages.filter((key) => write(key, true)) : []
+  );
+  const evidenceOpen = ref(false);
+  const pendingImage = ref<ExpenseImage>();
+  const preparers = {
+    imageFileId1: (file: File) => prepareImage('imageFileId1', file),
+    imageFileId2: (file: File) => prepareImage('imageFileId2', file),
+  };
+  const prepared = ref<Record<ExpenseImage, string[]>>({ imageFileId1: [], imageFileId2: [] });
+  async function prepareImage(key: ExpenseImage, file: File) {
+    if (!evidenceOpen.value || pendingImage.value || !imageFields.value.includes(key)) return;
+    const issue = evidenceIssue(file);
+    if (issue || prepared.value[key].includes(file.name)) {
+      message.warning(issue || '同列已上传同名图片，请先重命名');
+      return;
+    }
+    const token = epoch.value,
+      session = captureSession();
+    pendingImage.value = key;
+    try {
+      const { data } = await api.uploadEvidence(key, file);
+      if (!data?.fileName) throw new Error('未返回凭据文件名');
+      if (token === epoch.value && isCurrentSession(session) && imageFields.value.includes(key)) prepared.value[key].push(data.fileName);
+    } finally {
+      if (token === epoch.value) pendingImage.value = undefined;
+    }
+  }
+  function afterImport() {
+    prepared.value = { imageFileId1: [], imageFileId2: [] };
+    search();
+  }
   async function openImport() {
     if (!canImport.value || blocked.value || editing.value || opening.value) return;
     const session = captureSession(),
@@ -429,7 +544,11 @@
       const { data } = await api.columns();
       if (token !== epoch.value || !isCurrentSession(session) || !canImport.value) return;
       importColumns.value = data.map((col) =>
-        ['extensions', 'rowExtensions', 'reason', 'remark'].includes(col.field) ? { ...col, editor: 'slot', width: 280 } : col
+        ['extensions', 'rowExtensions', 'reason', 'remark'].includes(col.field)
+          ? { ...col, editor: 'slot', width: 280 }
+          : expenseKeys.includes(col.field)
+          ? { ...col, width: 220 }
+          : col
       );
       await nextTick();
       if (token === epoch.value && isCurrentSession(session) && canImport.value && !blocked.value && !editing.value) importRef.value?.open();
@@ -522,6 +641,9 @@
     [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), columnKey],
     () => {
       epoch.value++;
+      evidenceOpen.value = false;
+      pendingImage.value = undefined;
+      prepared.value = { imageFileId1: [], imageFileId2: [] };
       columns.value = [...baseColumns.value];
       applied.value = undefined;
       rows.value = [];
@@ -539,9 +661,28 @@
   );
   onBeforeUnmount(() => {
     generation++;
+    epoch.value++;
   });
 </script>
 <style scoped>
+  .evidence-import {
+    display: grid;
+    gap: 16px;
+    line-height: 1.65;
+    color: var(--di-secondary);
+  }
+  .evidence-import section {
+    display: grid;
+    gap: 8px;
+    color: var(--di-text);
+    padding: 12px;
+    border: 1px solid var(--di-line);
+    border-radius: 6px;
+  }
+  .prepared-name {
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
   .finance-list {
     min-width: 0;
     container-type: inline-size;

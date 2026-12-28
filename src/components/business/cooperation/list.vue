@@ -235,6 +235,13 @@
   const destination = ref<Kind>();
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
   const editing = computed(() => !!editor.value?.visible || !!transferEditor.value?.visible);
+  import { useUsageLink } from '/@/components/business/product/usage-link';
+  if (kind === 'process') useUsageLink(meta.resource, () => loading.value, async (id) => {
+    if (blocked.value || editing.value || !editor.value) return false;
+    list.clear();
+    list.locate(id);
+    await editor.value.open({ id });
+  });
   const blocked = computed(
     () => busy.value || loading.value || editor.value?.busy || transferEditor.value?.busy || !!transferEditor.value?.visible || !permitted('query')
   );
