@@ -1,5 +1,5 @@
 <!--
-  * 供应商档案 Excel 导入弹窗组件（复用公共 ExcelImport，支持普通 30 列与多语言 6 列双模式）
+  * 供应商档案 Excel 导入弹窗组件（复用公共 ExcelImport，支持普通 31 列与多语言 6 列双模式）
   *
   * @author lzl
   * @since 2026-12-23
@@ -7,8 +7,9 @@
 <template>
   <ExcelImport
     ref="standardImportRef"
-    title="导入供应商档案（30 列普通模板）"
-    :columns="STANDARD_COLUMNS"
+    title="导入供应商档案（31 列普通模板）"
+    :columns="standardColumns"
+    :guidance="subjectGuidance"
     :api="supplierImportApi"
     @success="handleSuccess"
   />
@@ -22,7 +23,9 @@
 </template>
 
 <script setup lang="ts">
-  import { ref } from 'vue';
+  import { computed, ref } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { canSelectSubject } from '/@/components/business/delivery/linked-archive';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
   import { supplierImportApi, supplierTranslationImportApi } from '/@/api/business/partner/supplier/supplier-api';
@@ -34,7 +37,7 @@
     success: [mode: SupplierImportMode];
   }>();
 
-  /** 严格对齐后端 PartnerSupplierImporter 的 30 列顺序 */
+  /** 严格对齐后端 PartnerSupplierImporter 的 31 列顺序 */
   const STANDARD_COLUMNS: ExcelImportColumn<PartnerSupplierImportRow>[] = [
     { field: 'supplierType', title: '类型', width: 120 },
     { field: 'name', title: '名称', width: 180 },
@@ -66,7 +69,19 @@
     { field: 'currency', title: '币种',width:170 },
     { field: 'country', title: '国家地区',width:170 },
     { field: 'covenantName', title: '合同条款',width:170 },
+    { field: 'voucherSubjectName', title: '凭证科目', width: 180 },
   ];
+
+  const user = useUserStore();
+  const subjectGuidance = computed(() => {
+    if (!user.canViewField('partnerSupplier', 'voucherSubjectId') || !canSelectSubject(user)) return;
+    const create = user.hasPermission('partner:supplier:create') && user.canEditField('partnerSupplierCreate', 'voucherSubjectId');
+    const update = user.hasPermission('partner:supplier:update') && user.canEditField('partnerSupplier', 'voucherSubjectId');
+    if (!create && !update) return;
+    const scope = create && update ? '' : create ? '仅新增供应商可填此列。' : '仅按编码更新已有供应商时可填此列。';
+    return '凭证科目请填写「编码 · 名称」或唯一的已审科目名称。' + scope;
+  });
+  const standardColumns = computed(() => STANDARD_COLUMNS.filter(({ field }) => field !== 'voucherSubjectName' || !!subjectGuidance.value));
 
   /** 严格对齐后端 PartnerTranslationImporter 的 6 列顺序 */
   const TRANSLATION_COLUMNS: ExcelImportColumn<PartnerTranslationImportRow>[] = [

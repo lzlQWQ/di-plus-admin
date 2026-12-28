@@ -6,11 +6,11 @@
     :draft="trackedDraft"
     :change-labels="changeLabels"
     :tracking-ready="!loading"
-    :save-changes="readingCovenant || uploading || readOnly || blocked ? undefined : save"
+    :save-changes="currencyBusy || uploading || readOnly || blocked ? undefined : save"
     :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
-    :busy="saving || uploading || readingCovenant"
+    :busy="saving || uploading || currencyBusy"
     @close="close"
   >
     <template #sections>
@@ -27,7 +27,7 @@
             :label="field.title"
             :name="field.key"
             :data-change-field="field.key"
-            :class="{ wide: (field.key === 'covenantName' && canApplyCovenant) || (field.max ?? 0) >= 320 || field.kind === 'file' }"
+            :class="{ wide: (field.max ?? 0) >= 320 || field.kind === 'file' }"
             :rules="
               writable(field.key) && (field.required || (field.key === 'code' && original.id))
                 ? [{ required: true, whitespace: !field.source, message: '请填写' + field.title }]
@@ -57,23 +57,20 @@
               />
               <a-input v-else disabled :value="(field.label && text(field.label)) || '—'" />
             </template>
-            <div v-else-if="field.key === 'covenantName' && canApplyCovenant" class="covenant-choice">
-              <a-input
-                :value="text(field.key)"
-                :maxlength="field.max"
-                :disabled="readingCovenant"
-                placeholder="填写历史名称或从档案带入"
-                allow-clear
-                @update:value="set(field.key, $event)"
-              />
-              <CommonSelect
-                type="basicCovenant"
-                v-model:value="covenantId"
-                placeholder="从条款档案带入"
-                :disabled="readingCovenant"
-                @change="applyCovenant"
-              />
-            </div>
+            <ArchiveText
+              v-else-if="field.linkedId"
+              :kind="field.linkedId === 'voucherSubjectId' ? 'subject' : 'covenant'"
+              link-mode
+              :linked-id="draft[field.linkedId]"
+              :context="draft"
+              :value="text(field.key)"
+              :disabled="!writable(field.key) || saving"
+              :maxlength="field.max || 128"
+              :placeholder="field.title"
+              @link="(id, label) => linkArchive(field, id, label)"
+              @unlink="linkArchive(field, null, text(field.key))"
+              @update:value="linkArchive(field, null, $event)"
+            />
             <a-auto-complete
               v-else-if="dictKeys[field.key]"
               :value="text(field.key)"
@@ -127,7 +124,6 @@
               :disabled="!writable(field.key)"
               @update:value="set(field.key, $event)"
             />
-            <ArchiveText v-else-if="field.key === 'voucherSubjectName'" kind="subject" :context="draft" :value="text(field.key)" :disabled="!writable(field.key)" :maxlength="field.max || 128" placeholder="凭证科目" @update:value="set(field.key,$event)" />
             <a-input
               v-else
               :value="text(field.key)"
@@ -145,10 +141,21 @@
         <ArchiveSummary v-if="(!tabs.length || tab === tabs[0]) && original.id && audit.length" :fields="audit" />
       </template>
     </a-spin>
+    <a-modal
+      v-if="replacement && open"
+      open
+      title="同步币种档案"
+      ok-text="确认替换"
+      cancel-text="保留原值"
+      @ok="applyReplacement"
+      @cancel="replacement = undefined"
+    >
+      {{ replacement.labels.join('、') }}已有值，是否按所选币种更新？
+    </a-modal>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
-        <a-button :disabled="saving || uploading || readingCovenant" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="readingCovenant || uploading || loading || !!blocked" data-design-button="保存" @click="save">保存</a-button>
+        <a-button :disabled="saving || uploading || currencyBusy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="currencyBusy || uploading || loading || !!blocked" data-design-button="保存" @click="save">保存</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -159,14 +166,14 @@
   import { decimalControlValue, decimalInput } from '/@/lib/decimal';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
+  import { canReadStandardMoney, canSelectArchive, currencySnapshots } from './linked-archive';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { PARTNER_SUPPLIER_DICT_CODE as supplierDict } from '/@/constants/business/partner/supplier/supplier-const';
   import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
   import { errorReporter } from '/@/lib/error-reporter';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
-  import { computed } from 'vue';
+  import { computed, shallowRef, watch } from 'vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -205,34 +212,14 @@
   } = useCatalogEditor(props.resource, fields, (id) => emit('reloadList', id));
 
   const user = useUserStore();
-  const covenantId = ref<Id>();
-  const readingCovenant = ref(false);
-  const canApplyCovenant = computed(
-    () =>
-      props.resource === 'partnerSupplierAddress' &&
-      writable('covenantName') &&
-      user.hasPermission('basic:covenant:query') &&
-      user.canViewField('basicCovenant', 'name')
-  );
-  // 供应商地址仍保存约定名称，后续档案变更不覆盖历史文字。
-  async function applyCovenant(value: Id | Id[] | undefined) {
-    if (!value || Array.isArray(value) || readingCovenant.value || !canApplyCovenant.value) return;
-    const current = draft.value;
-    const session = captureSession();
-    readingCovenant.value = true;
-    try {
-      const { data } = await basicCovenantApi.queryReference(value);
-      if (current === draft.value && isCurrentSession(session) && canApplyCovenant.value && data.value === value) {
-        current.covenantName = data.label;
-      }
-    } catch (error) {
-      if (isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
-    } finally {
-      readingCovenant.value = false;
-      covenantId.value = undefined;
-    }
+  function linkArchive(field: DeliveryField, id: Id | null, label?: string | null) {
+    if (!field.linkedId || !writable(field.key) || saving.value) return;
+    if (id && !canSelectArchive(user, field.linkedId)) return;
+    draft.value[field.linkedId] = id;
+    Object.assign(draft.value, { [field.key]: label ?? null });
   }
-  const visibleFields = computed(() => fields.filter((field) => view(field.key)));
+  const visibleFields = computed(() => fields.filter((field) => view(field.key) &&
+    (!field.linkedId || !draft.value[field.linkedId] || canSelectArchive(user, field.linkedId))));
   function text(key: DeliveryField['key']) {
     const value = draft.value[key];
     return value == null ? undefined : String(value);
@@ -248,23 +235,54 @@
       .filter((item: { disabledFlag?: boolean; dictDisabledFlag?: boolean }) => !item.disabledFlag && !item.dictDisabledFlag)
       .map((item: { dataLabel: string }) => ({ value: item.dataLabel }));
   }
-  // 只在主动更换币种时带入汇率，切换记录或手工改值后忽略迟到的响应。
   let rateSequence = 0;
+  const readingCurrency = ref(false);
+  const replacement = shallowRef<{ labels: string[]; apply: () => void }>();
+  const currencyBusy = computed(() => readingCurrency.value || !!replacement.value);
+  const allowStandard = computed(() => writable('standardMoney') && canReadStandardMoney(user));
+  watch([open, draft, () => writable('currencyId'), () => writable('exchangeRate'), allowStandard], () => {
+    ++rateSequence;
+    replacement.value = undefined;
+    readingCurrency.value = false;
+  }, { flush: 'sync' });
+  function applyReplacement() {
+    replacement.value?.apply();
+    replacement.value = undefined;
+  }
+  // 只响应主动选择，空值直接填入。有值时确认替换，切换记录或手工改值后丢弃迟到响应。
   async function set(key: DeliveryField['key'], value: unknown) {
-    if (!writable(key)) return;
+    if (!writable(key) || saving.value) return;
     const current = draft.value;
     Object.assign(current, { [key]: value });
-    if (key === 'exchangeRate') rateSequence++;
-    if (key !== 'currencyId' || !writable('exchangeRate')) return;
+    if (key !== 'currencyId' || props.resource !== 'partnerSupplierAddress') return;
     const seq = ++rateSequence;
-    current.exchangeRate = null;
-    if (!current.currencyId) return;
+    replacement.value = undefined;
+    readingCurrency.value = false;
+    if (!current.currencyId || !(writable('exchangeRate') || allowStandard.value)) return;
+    const session = captureSession();
+    const before = { exchangeRate: current.exchangeRate, standardMoney: current.standardMoney };
+    readingCurrency.value = true;
     try {
       const { data } = await basicCurrencyApi.queryDetail(current.currencyId);
-      if (seq === rateSequence && current === draft.value && current.currencyId === data.id && writable('exchangeRate'))
-        current.exchangeRate = data.exchangeRate ?? null;
+      const valid = () => seq === rateSequence && current === draft.value && current.currencyId === data.id &&
+        isCurrentSession(session) && open.value && writable('currencyId') && !saving.value;
+      if (!valid()) return;
+      const { empty, occupied, labels } = currencySnapshots(data, before, {
+        exchangeRate: writable('exchangeRate') && current.exchangeRate === before.exchangeRate,
+        standardMoney: allowStandard.value && current.standardMoney === before.standardMoney,
+      });
+      Object.assign(current, empty);
+      if (!labels.length) return;
+      replacement.value = {
+        labels,
+        apply: () => {
+          if (valid()) Object.assign(current, occupied);
+        },
+      };
     } catch (error) {
-      errorReporter.captureError(error);
+      if (seq === rateSequence && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (seq === rateSequence) readingCurrency.value = false;
     }
   }
   const audit = computed(() =>
@@ -284,11 +302,6 @@
 <style scoped>
   .delivery-grid {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  }
-  .covenant-choice {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-    gap: 8px;
   }
   .wide {
     grid-column: 1 / -1;

@@ -302,6 +302,21 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   };
 });
 
+vi.mock('/@/components/system/common-select/index.vue', async () => {
+  const { defineComponent: dc, h: createH } = await import('vue');
+  return {
+    default: dc({
+      props: ['type', 'value'],
+      emits: ['update:value'],
+      setup(props, { emit }) {
+        return () => createH('common-select', {
+          type: props.type, value: props.value, onPick: (value?: Id) => emit('update:value', value),
+        });
+      },
+    }),
+  };
+});
+
 vi.mock('/@/components/support/dict-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -995,11 +1010,88 @@ describe('供应商档案管理端组件与契约测试', () => {
     attWrap.unmount();
   });
 
-  it('导入组件普通模板严格 30 列、多语言模板严格 6 列，且切换会话后丢弃列表迟到响应', async () => {
+  it('供应商凭证科目单独判断新增和修改权限，撤回来源权时清理未保存选择', async () => {
+    permState.grantedPermissions.add('supply:subject:query');
+    for (const key of ['number', 'name', 'status']) permState.viewFields.add('supplySubject.' + key);
+    permState.viewFields.add('partnerSupplier.voucherSubjectId');
+    permState.editFields.add('partnerSupplier.voucherSubjectId');
+    permState.bump();
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    const choice = () => all(root).find((item) => item.type === 'common-select' && item.props.type === 'supplySubject');
+    const save = async () => {
+      const button = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '保存');
+      (button?.props.onClick as () => void)();
+      await settle();
+    };
+    await (vm.openCreate as () => Promise<void>)();
+    await settle();
+    expect(choice()).toBeUndefined();
+    permState.editFields.add('partnerSupplierCreate.voucherSubjectId');
+    permState.grantedPermissions.delete('partner:supplier:detail');
+    permState.bump();
+    await settle();
+    const id = '9223372036854775101';
+    (choice()?.props.onPick as (value: Id) => void)(id);
+    await settle();
+    createMock.mockResolvedValueOnce(okResponse('9101'));
+    await save();
+    expect(createMock.mock.calls[0][0]).toMatchObject({ voucherSubjectId: id });
+    unmount();
+
+    permState.grantedPermissions.add('partner:supplier:detail');
+    permState.editFields.delete('partnerSupplierCreate.voucherSubjectId');
+    permState.bump();
+    const detail = makeSupplier({ voucherSubjectId: id, voucherSubjectName: '1001 · 科目一' });
+    queryDetailMock.mockResolvedValueOnce(okResponse(detail));
+    const edit = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (edit.vm.openDetail as (id: Id) => Promise<void>)(detail.id);
+    await settle();
+    const editor = () => all(edit.root).find((item) => item.type === 'common-select' && item.props.type === 'supplySubject');
+    expect(editor()?.props.value).toBe(id);
+    (editor()?.props.onPick as (value: Id) => void)('9223372036854775102');
+    await settle();
+    permState.viewFields.delete('supplySubject.status');
+    permState.bump();
+    await settle();
+    expect(editor()).toBeUndefined();
+    permState.viewFields.add('supplySubject.status');
+    permState.bump();
+    await settle();
+    expect(editor()?.props.value).toBe(id);
+    (editor()?.props.onPick as () => void)();
+    await settle();
+    updateMock.mockResolvedValueOnce(okResponse(null));
+    const button = all(edit.root).find((item) => item.type === 'a-button' && content(item).trim() === '保存');
+    (button?.props.onClick as () => void)();
+    await settle();
+    expect(updateMock.mock.calls[0][0]).toMatchObject({ voucherSubjectId: null });
+    edit.unmount();
+  });
+
+  it('导入组件普通模板严格 31 列、多语言模板严格 6 列，且切换会话后丢弃列表迟到响应', async () => {
     const imp = mountComponent(ArchiveImport);
     await settle();
     const imports = all(imp.root).filter((item) => item.type === 'excel-import');
     expect(imports.map((item) => item.props.columnCount)).toEqual([30, 6]);
+    permState.grantedPermissions.add('supply:subject:query');
+    permState.viewFields.add('partnerSupplier.voucherSubjectId');
+    for (const key of ['number', 'name', 'status']) permState.viewFields.add('supplySubject.' + key);
+    permState.bump();
+    await settle();
+    expect(imports[0].props.columnCount).toBe(30);
+    permState.editFields.add('partnerSupplier.voucherSubjectId');
+    permState.bump();
+    await settle();
+    expect(imports[0].props.columnCount).toBe(31);
+    permState.editFields.delete('partnerSupplier.voucherSubjectId');
+    permState.editFields.add('partnerSupplierCreate.voucherSubjectId');
+    permState.bump();
+    await settle();
+    expect(imports.map((item) => item.props.columnCount)).toEqual([31, 6]);
+    permState.viewFields.delete('supplySubject.number');
+    permState.bump();
+    await settle();
+    expect(imports[0].props.columnCount).toBe(30);
     imp.unmount();
 
     // 模拟会话切换丢弃迟到分页响应

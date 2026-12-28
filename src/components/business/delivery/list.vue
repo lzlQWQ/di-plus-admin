@@ -243,9 +243,10 @@
       const { data } = await api.queryDetail(source.id);
       if (!isCurrentSession(session) || list.current?.id !== source.id || !ownerVisible.value || !can('query')) return;
       const input: Partial<CatalogRow> = {};
-      for (const { key } of fields) {
+      for (const { key, linkedId } of fields) {
         if (['code', 'sealFileId'].includes(key) || !view(key) || !user.canEditField(props.resource + 'Create', key)) continue;
         Object.assign(input, { [key]: data[key as keyof typeof data] });
+        if (linkedId) input[linkedId] = (data as Partial<CatalogRow>)[linkedId];
       }
       // 复制复用正文和银行资料，不复制默认标记或唯一银行账号。
       if (props.resource === 'basicCovenant') delete input.defaultFlag;

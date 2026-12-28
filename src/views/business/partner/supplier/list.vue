@@ -314,6 +314,7 @@
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
+  import { canSelectSubject } from '/@/components/business/delivery/linked-archive';
   import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
   import type { BasicCurrencyVO } from '/@/api/business/basic/currency/currency-model';
   import { displayDecimal } from '/@/lib/decimal';
@@ -491,6 +492,7 @@
     { title: '开户银行', dataIndex: 'bankName1', width: 180, ellipsis: true },
     { title: '银行账号一', dataIndex: 'bankAccount1', width: 170 },
     { title: '合同条款', dataIndex: 'covenantName', width: 218, ellipsis: true, fieldCode: 'covenantId' },
+    { title: '凭证科目', dataIndex: 'voucherSubjectName', width: 210, ellipsis: true, fieldCode: 'voucherSubjectId' },
     { title: '币种', dataIndex: 'currencyName', width: 218, ellipsis: true, fieldCode: 'currencyId' },
     { title: '汇率', dataIndex: 'exchangeRate', width: 154, ellipsis: true, fieldCode: 'exchangeRate' },
     { title: '接单公司', dataIndex: 'orderCompanyNames', width: 218, ellipsis: true, fieldCode: 'orderCompanyIds' },
@@ -521,6 +523,7 @@
       if (!configuration.value.useIntl && ['nameTw', 'nameEn', 'nameVi', 'nameJa'].includes(String(col.dataIndex))) {
         return false;
       }
+      if (col.fieldCode === 'voucherSubjectId' && !canSelectSubject(userStore)) return false;
       const resCode = col.resourceCode ?? RESOURCE_CODE;
       const fldCode = col.fieldCode ?? String(col.dataIndex);
       return userStore.canViewField(resCode, fldCode);

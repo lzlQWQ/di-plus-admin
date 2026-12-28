@@ -29,7 +29,9 @@ export interface PartnerSupplierAddressVO {
   alipayAccount?: string | null;
   creditCode?: string | null;
   enterpriseTaxNumber?: string | null;
+  voucherSubjectId?: Id | null;
   voucherSubjectName?: string | null;
+  covenantId?: Id | null;
   covenantName?: string | null;
   remark?: string | null;
   disabledFlag?: boolean | null;
@@ -71,7 +73,9 @@ export type PartnerSupplierAddressInput = Pick<
   | 'alipayAccount'
   | 'creditCode'
   | 'enterpriseTaxNumber'
+  | 'voucherSubjectId'
   | 'voucherSubjectName'
+  | 'covenantId'
   | 'covenantName'
   | 'remark'
 >;

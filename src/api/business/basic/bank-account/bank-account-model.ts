@@ -9,6 +9,7 @@ export interface BasicBankAccountVO {
   bankAccount?: string | null;
   accountOwner?: string | null;
   creditLimit?: string | null;
+  voucherSubjectId?: Id | null;
   voucherSubjectName?: string | null;
   remark?: string | null;
   disabledFlag?: boolean | null;
@@ -22,7 +23,7 @@ export interface BasicBankAccountVO {
 
 export type BasicBankAccountInput = Pick<
   BasicBankAccountVO,
-  'name' | 'bankName' | 'bankAccount' | 'accountOwner' | 'creditLimit' | 'voucherSubjectName' | 'remark'
+  'name' | 'bankName' | 'bankAccount' | 'accountOwner' | 'creditLimit' | 'voucherSubjectId' | 'voucherSubjectName' | 'remark'
 >;
 
 export interface BasicBankAccountQueryDTO {

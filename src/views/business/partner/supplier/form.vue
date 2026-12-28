@@ -522,6 +522,21 @@
                   />
                 </a-form-item>
               </a-col>
+              <a-col v-if="canView('voucherSubjectId') && subjectSource" :xs="24" :md="12" :xl="6">
+                <a-form-item label="凭证科目" name="voucherSubjectId">
+                  <CommonSelect
+                    v-if="canEdit('voucherSubjectId')"
+                    type="supplySubject"
+                    :value="draft.voucherSubjectId"
+                    :historical-label="draft.voucherSubjectId === original?.voucherSubjectId ? original?.voucherSubjectName ?? undefined : undefined"
+                    :disabled="saving"
+                    placeholder="选择凭证科目"
+                    @update:value="draft.voucherSubjectId = Array.isArray($event) ? undefined : $event"
+                  />
+                  <a-input v-else :value="original?.voucherSubjectName || '—'" disabled />
+                  <p v-if="!formReadonly && !canEdit('voucherSubjectId')" class="field-readonly-tip">【无修改权限】</p>
+                </a-form-item>
+              </a-col>
               <a-col v-if="canView('currencyId') && currencySource" :xs="24" :md="12" :xl="6">
                 <a-form-item label="币种" name="currencyId">
                   <CommonSelect
@@ -1036,7 +1051,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
-  import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
+  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -1069,6 +1084,7 @@
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { canSelectSubject } from '/@/components/business/delivery/linked-archive';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import SupplierAttachments from './components/attachments.vue';
@@ -1124,6 +1140,7 @@
     alipayAccount: string;
     payUnit: string;
     covenantId: Id | undefined;
+    voucherSubjectId: Id | undefined;
     currencyId: Id | undefined;
     exchangeRate: string | null;
     orderCompanyIds: Id[];
@@ -1279,6 +1296,7 @@
       alipayAccount: '',
       payUnit: '',
       covenantId: undefined,
+      voucherSubjectId: undefined,
       currencyId: undefined,
       exchangeRate: null,
       orderCompanyIds: [],
@@ -1377,9 +1395,15 @@
   }
 
   function canEdit(field: string): boolean {
-    return !formReadonly.value && userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerSupplierCreate' : RESOURCE_CODE, field);
+    if (field === 'voucherSubjectId' && (!canView(field) || !subjectSource.value)) return false;
+    const separateCreate = field === 'covenantId' || field === 'voucherSubjectId';
+    return !formReadonly.value && userStore.canEditField(separateCreate && !original.value ? 'partnerSupplierCreate' : RESOURCE_CODE, field);
   }
 
+  const subjectSource = computed(() => canSelectSubject(userStore));
+  watch(() => canEdit('voucherSubjectId'), (allowed) => {
+    if (!allowed && open.value) draft.voucherSubjectId = original.value?.voucherSubjectId ?? undefined;
+  }, { flush: 'sync' });
   const covenantSource = computed(() => userStore.hasPermission('basic:covenant:query') &&
     ['name', 'covenantType'].every((key) => userStore.canViewField('basicCovenant', key)));
   const { companySource, currencySource, regionSource, rateSource, selectMoney, seedCurrency, loadingRate } = usePartnerBasic(
@@ -1464,6 +1488,7 @@
       alipayAccount: vo.alipayAccount ?? '',
       payUnit: vo.payUnit ?? '',
       covenantId: vo.covenantId ?? undefined,
+      voucherSubjectId: vo.voucherSubjectId ?? undefined,
       currencyId: vo.currencyId ?? undefined,
       exchangeRate: vo.exchangeRate ?? null,
       orderCompanyIds: vo.orderCompanyIds ?? [],
@@ -1730,6 +1755,7 @@
     assignIfEditable('alipayAccount', toTrimmedOrNull(draft.alipayAccount));
     assignIfEditable('payUnit', toTrimmedOrNull(draft.payUnit));
     if (canEdit('covenantId') && draft.covenantId) payload.covenantId = draft.covenantId;
+    if (canEdit('voucherSubjectId') && draft.voucherSubjectId) payload.voucherSubjectId = draft.voucherSubjectId;
     assignIfEditable('currencyId', draft.currencyId ?? null);
     assignIfEditable('exchangeRate', draft.exchangeRate ?? null);
     assignIfEditable('orderCompanyIds', draft.orderCompanyIds ?? null);
@@ -1833,6 +1859,7 @@
     putIfChanged('alipayAccount', origin.alipayAccount ?? null, toTrimmedOrNull(draft.alipayAccount));
     putIfChanged('payUnit', origin.payUnit ?? null, toTrimmedOrNull(draft.payUnit));
     putIfChanged('covenantId', origin.covenantId ?? null, draft.covenantId ?? null);
+    if (canEdit('voucherSubjectId')) putIfChanged('voucherSubjectId', origin.voucherSubjectId ?? null, draft.voucherSubjectId ?? null);
     putIfChanged('currencyId', origin.currencyId ?? null, draft.currencyId ?? null);
     putIfChanged('exchangeRate', origin.exchangeRate ?? null, draft.exchangeRate ?? null);
     putIfChanged('orderCompanyIds', origin.orderCompanyIds ?? [], draft.orderCompanyIds ?? null);
