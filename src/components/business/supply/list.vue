@@ -106,6 +106,9 @@
             <a-date-picker v-else-if="key.endsWith('Date')" v-model:value="draft[key]" value-format="YYYY-MM-DD" />
             <a-textarea v-else-if="key === 'remark'" v-model:value="draft[key]" :maxlength="1000" :auto-size="{ minRows: 2, maxRows: 5 }" />
             <a-input v-else v-model:value="draft[key]" :maxlength="200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
+            <template v-if="key === 'warehouseId' && autoWarehouse && draft.warehouseId === autoWarehouse" #extra>
+              已按采购明细推荐仓库，可手动改选
+            </template>
           </a-form-item>
         </a-form>
         <InlineFields :unsaved="dirty" v-if="!stock" :disabled="busy || !editable" />
@@ -163,6 +166,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { supplyApi, type SupplyRow, type SupplyOption } from '/@/api/business/supply/supply-api';
+  import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
   import { configs, states, actions, labels, nextActions } from '/@/api/business/supply/supply-meta';
   const props = defineProps<{ kind: string; inventory?: boolean }>();
   const kind = props.kind,
@@ -315,12 +319,48 @@
   let generation = 0,
     reading = 0,
     openingSession = captureSession();
-  const options = reactive<Record<string, SupplyOption[]>>({}),
+  const options = reactive<Record<string, (SupplyOption & { disabled?: boolean })[]>>({}),
     pending = reactive<Record<string, boolean>>({}),
     ticket: Record<string, number> = {};
-  const dependent = (k: string) => ['binId', 'lineId'].includes(k);
-  const parent = (k: string) => (k === 'binId' ? draft.value.sourceId : k === 'lineId' ? draft.value.factoryId : undefined);
+  const autoWarehouse = ref<string>();
+  let warehouseRequest = 0;
+  const byPurchase = (k: string) => kind === 'Receipt' && k === 'warehouseId';
+  const dependent = (k: string) => ['binId', 'lineId'].includes(k) || byPurchase(k);
+  const parent = (k: string) => (byPurchase(k) ? draft.value.purchaseId : k === 'binId' ? draft.value.sourceId : k === 'lineId' ? draft.value.factoryId : undefined);
+
+  async function suggestWarehouse() {
+    const purchaseId = draft.value.purchaseId;
+    const request = ++warehouseRequest;
+    if (!write('warehouseId')) return;
+    // 更换采购明细时仅撤回此前带入的推荐仓，手选仓或已保存仓交由用户复核。
+    if (autoWarehouse.value && draft.value.warehouseId === autoWarehouse.value) delete draft.value.warehouseId;
+    autoWarehouse.value = undefined;
+    ticket.warehouseId = (ticket.warehouseId || 0) + 1;
+    pending.warehouseId = false;
+    // 采购来源改变时只保留手选仓的回显，收到新候选前不能再次选择旧仓。
+    const previous = options.warehouseId?.find((row) => row.value === draft.value.warehouseId);
+    options.warehouseId = previous ? [{ ...previous, disabled: true }] : [];
+    if (draft.value.warehouseId) {
+      message.info('采购明细已变更，请核对原收货仓库是否适用');
+      return;
+    }
+    if (current.value || !purchaseId) return;
+    try {
+      const match = await recommendWarehouse('supply', kind, { field: 'warehouseId', purchaseId });
+      if (!match || request !== warehouseRequest || !isCurrentSession(openingSession) || !open.value || busy.value || !write('warehouseId')) return;
+      if (draft.value.purchaseId !== purchaseId || draft.value.warehouseId) return;
+      options.warehouseId = [{ value: match.id, label: match.label }, ...options.warehouseId.filter((o) => o.value !== match.id)];
+      autoWarehouse.value = draft.value.warehouseId = match.id;
+    } catch {
+      if (request === warehouseRequest && isCurrentSession(openingSession)) message.warning('推荐仓库加载失败，请手动选择');
+    }
+  }
   function changed(k: string) {
+    if (byPurchase(k)) {
+      warehouseRequest++;
+      autoWarehouse.value = undefined;
+    }
+    if (kind === 'Receipt' && k === 'purchaseId') void suggestWarehouse();
     for (const child of k === 'factoryId' ? ['lineId'] : k === 'sourceId' ? ['binId', 'reservationId'] : []) {
       if (write(child)) {
         delete draft.value[child];
@@ -341,7 +381,8 @@
       if (t === ticket[k] && token === generation && isCurrentSession(session)) {
         const value = draft.value[k];
         const prev = options[k]?.find((x) => x.value === value);
-        options[k] = prev && !data.some((x) => x.value === value) ? [prev, ...data] : data;
+        const display = prev && byPurchase(k) ? { ...prev, disabled: true } : prev;
+        options[k] = display && !data.some((x) => x.value === value) ? [display, ...data] : data;
       }
     } finally {
       if (t === ticket[k]) pending[k] = false;
@@ -398,6 +439,8 @@
     }
   }
   function close() {
+    warehouseRequest++;
+    autoWarehouse.value = undefined;
     generation++;
     open.value = false;
     current.value = undefined;
@@ -515,6 +558,7 @@
     { immediate: true }
   );
   onBeforeUnmount(() => {
+    warehouseRequest++;
     generation++;
     reading++;
   });

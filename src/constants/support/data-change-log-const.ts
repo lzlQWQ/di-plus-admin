@@ -24,6 +24,7 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   BASIC_COMPANY: { value: 303, desc: '公司档案' },
   BASIC_WAREHOUSE: { value: 312, desc: '仓库档案' },
   BASIC_LOCATION: { value: 313, desc: '库位档案' },
+  BASIC_WAREHOUSE_RULE: { value: 314, desc: '默认仓库规则' },
   PRODUCT_ITEM: { value: 101, desc: '款号档案' },
   PRODUCT_SUIT_PART: { value: 102, desc: '套装部位档案' },
   PRODUCT_CRAFT_CATEGORY: { value: 103, desc: '工艺说明分类' },

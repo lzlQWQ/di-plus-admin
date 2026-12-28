@@ -34,9 +34,12 @@ import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
 import { stockReportApi } from '/@/api/business/stock/stock-report-api';
+import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams {
+  filter?: boolean;
+  business?: string;
   keyword?: string;
   selectedId?: string;
   parentCompanyOnly?: boolean;
@@ -51,6 +54,9 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  ruleWarehouse: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('warehouseId', params)).data,
+  ruleCategory: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('categoryId', params)).data,
+  ruleDepartment: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('departmentId', params)).data,
   stockFinishedWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('finished').warehouses(params?.keyword)).data,
   stockSummaryWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('summary').warehouses(params?.keyword)).data,
   stockReportWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('report').warehouses(params?.keyword)).data,

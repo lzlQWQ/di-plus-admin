@@ -59,6 +59,7 @@ export const TABLE_ID_CONST = {
     PRODUCT_STANDARD: 30029, // 执行标准
     BASIC_WAREHOUSE: 30033, // 仓库档案
     BASIC_LOCATION: 30034, // 库位档案
+    BASIC_WAREHOUSE_RULE: 30038, // 默认仓库规则
     BASIC_COMPANY: 30020, // 公司档案
     PRODUCT_BRAND: 30003, // 品牌档案
     PRODUCT_COLOR_CATEGORY: 30004, // 颜色分类
@@ -100,6 +101,10 @@ export const TABLE_ID_CONST = {
     COOP_ACCESSORYISSUE: 30712, // 加工领辅料单
     COOP_FABRICIN: 30713, // 加工面料入库单
     COOP_ACCESSORYIN: 30714, // 加工辅料入库单
+    COOP_REFUND: 30715, // 外协退料单
+    COOP_CONSUME: 30716, // 外协用料核销单
+    COOP_OUTSIDE: 30717, // 外协在外库存
+    COOP_OUTSIDE_EVENTS: 30718, // 外协在外流水
     STOCK_TRANSFER: 30721, // 库存调拨单
     STOCK_COUNT: 30722, // 库存盘点单
     STOCK_ADJUST: 30723, // 库存调整单
@@ -108,6 +113,7 @@ export const TABLE_ID_CONST = {
     STOCK_SALE: 30726, // 成品销售出库单
     STOCK_ROLL: 30727, // 面料卷匹登记
     STOCK_SAFETY: 30728, // 安全库存设置
+    STOCK_SELFIN: 30737, // 自制成品入库单
     STOCK_FINISHED: 30729, // 成品库存台账
     STOCK_SUMMARY: 30730, // 库存汇总
     STOCK_REPORT: 30731, // 收发存报表

@@ -5,6 +5,7 @@
  * @date 2026-08-19
  */
 import { WAREHOUSE_TYPE_ENUM, WAREHOUSE_QUALITY_ENUM } from '/@/constants/business/basic/warehouse/warehouse-const';
+import { WAREHOUSE_BUSINESS_ENUM } from '/@/constants/business/basic/warehouse-rule/warehouse-rule-const';
 import { LOCATION_ORDER_ENUM } from '/@/constants/business/basic/location/location-const';
 import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
 import { PRODUCT_PRODUCTION_ENUM } from '/@/constants/business/product/item/item-const';
@@ -34,6 +35,7 @@ export { DATA_SCOPE_VIEW_TYPE_ENUM };
 
 export default {
   WAREHOUSE_TYPE_ENUM,
+  WAREHOUSE_BUSINESS_ENUM,
   WAREHOUSE_QUALITY_ENUM,
   LOCATION_ORDER_ENUM,
   ORDER_REQUEST_TYPE_ENUM,

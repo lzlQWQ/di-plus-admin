@@ -10,6 +10,8 @@ import { productStandardApi } from '/@/api/business/product/standard/standard-ap
 import type { ProductStandardVO } from '/@/api/business/product/standard/standard-model';
 import { basicTransportApi } from '/@/api/business/basic/transport/transport-api';
 import type { BasicTransportVO } from '/@/api/business/basic/transport/transport-model';
+import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
+import type { WarehouseRuleVO } from '/@/api/business/basic/warehouse-rule/warehouse-rule-model';
 import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
 import type { BasicDeliveryAddressVO } from '/@/api/business/basic/delivery-address/delivery-address-model';
 import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
@@ -73,6 +75,7 @@ const catalog = {
   basicBankAccount: { api: basicBankAccountApi, permission: 'bankaccount', title: '银行账号' },
   productStandard: { api: productStandardApi, permission: 'standard', title: '执行标准' },
   basicTransport: { api: basicTransportApi, permission: 'transport', title: '运输方式' },
+  basicWarehouseRule: { api: warehouseRuleApi, permission: 'warehouseRule', title: '默认仓库规则' },
   basicDeliveryAddress: { api: basicDeliveryAddressApi, permission: 'deliveryaddress', title: '送货地址' },
   basicDeliveryCategory: { api: basicDeliveryCategoryApi, permission: 'deliverycategory', title: '送货公司分类' },
   basicDeliveryCompany: { api: basicDeliveryCompanyApi, permission: 'deliverycompany', title: '送货公司' },
@@ -96,6 +99,7 @@ export type CatalogRow = ProductCategoryVO &
   BasicBankAccountVO &
   ProductStandardVO &
   BasicTransportVO &
+  WarehouseRuleVO &
   BasicDeliveryAddressVO &
   BasicDeliveryCategoryVO &
   BasicDeliveryCompanyVO &
@@ -149,6 +153,7 @@ export function useCatalogAccess(resource: CatalogResource) {
   const can = (action: string) => user.hasPermission(`${resource.startsWith('partner') ? 'partner' : resource.startsWith('basic') ? 'basic' : resource.startsWith('material') ? 'material' : 'product'}:${permission}:${action}`);
   const relatedFields: Partial<Record<Field, Field>> =
     resource === 'basicCurrency' ? {standardName: 'standardId'} :
+    resource === 'basicWarehouseRule' ? { warehouseName: 'warehouseId', categoryName: 'categoryId', departmentName: 'departmentId' } :
     resource === 'basicDeliveryCategory' ? {parentName: 'parentId'} :
     resource === 'basicDeliveryCompany' ? {categoryName: 'categoryId'} :
     resource === 'partnerSupplierAddress' ? {supplierName: 'supplierId', countryName: 'countryId', currencyName: 'currencyId'} :
@@ -158,6 +163,12 @@ export function useCatalogAccess(resource: CatalogResource) {
       : {};
   const auditFields: Partial<Record<Field, Field>> = { createByName: 'createBy', updateByName: 'updateBy', approvedByName: 'approvedBy' };
   const view = (key: Field) => {
+    if (resource === 'basicWarehouseRule') {
+      const field = relatedFields[key] ?? key;
+      if (field === 'warehouseId' && !(user.hasPermission('basic:warehouse:query') && ['code', 'name'].every(k => user.canViewField('basicWarehouse', k)))) return false;
+      if (field === 'categoryId' && !(user.hasPermission('material:category:query') && ['code', 'name'].every(k => user.canViewField('materialCategory', k)))) return false;
+      if (field === 'departmentId' && !user.hasPermission('system:department:query')) return false;
+    }
     if ((resource === 'materialItem' || resource === 'materialAccessory') && (key === 'locations' || key === 'locationNames')) {
       return user.canViewField(resource, 'locations') && user.canViewField(resource, 'locationId')
         && user.hasPermission('basic:warehouse:query') && user.hasPermission('basic:location:query') && user.canViewField('basicLocation', 'name');
@@ -183,6 +194,9 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       extensionFilter?: string;
       bankName?: string;
       covenantType?: string;
+      business?: string;
+      warehouseId?: Id;
+      departmentId?: Id;
       standardId?: Id;
       periodStart?: string;
       periodEnd?: string;
@@ -238,6 +252,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       { title: '更新时间', dataIndex: 'updateTime', width: 180 },
     ];
     const visible = all.filter(({ dataIndex }) => view(dataIndex)).map((column) => {
+      if (resource === 'basicWarehouseRule' && ['departmentName', 'categoryName', 'warehouseName', 'createByName', 'updateByName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
       if (['basicDeliveryCategory','basicDeliveryCompany','partnerSupplierAddress'].includes(resource) && ['supplierName','categoryName','countryName','parentName'].includes(column.dataIndex)) return {...column,headerQuery:false};
       if (column.dataIndex === 'defaultFlag' || column.dataIndex === 'standardName' || column.dataIndex === 'currencyName' || column.dataIndex === 'settleCurrencyName') return { ...column, headerQuery: false };
       if (column.dataIndex === 'locationNames') return { ...column, headerQuery: false };
@@ -379,6 +394,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       ...(resource === 'materialItem' || resource === 'materialAccessory' ? { locationName: undefined } : {}),
       bankName: undefined,
       covenantType: undefined,
+      ...(resource === 'basicWarehouseRule' ? { business: undefined, warehouseId: undefined, departmentId: undefined } : {}),
       periodStart: undefined,
       periodEnd: undefined,
       standardId: undefined,
@@ -417,7 +433,10 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
   }
   function applicable(row: CatalogRow, action: CatalogAction, target?: boolean) {
     if (action === 'delete') return can('delete') && !(resource === 'productColor' && row.approvedFlag === true);
-    if (action === 'disabled') return can('disabled') && edit('disabledFlag') && typeof row.disabledFlag === 'boolean' && row.disabledFlag !== target;
+    if (action === 'disabled') {
+      const permission = resource === 'basicWarehouseRule' ? ((target ?? !row.disabledFlag) ? 'disable' : 'enable') : 'disabled';
+      return can(permission) && edit('disabledFlag') && typeof row.disabledFlag === 'boolean' && row.disabledFlag !== target;
+    }
     if (action === 'approve') return can('approve') && edit('approvedFlag') && typeof row.approvedFlag === 'boolean' && row.approvedFlag !== target;
     return can('update') && edit('sortOrder') && !applied.extensionFilter && !applied.keyword && !query.keyword && !headerActive.value;
   }
@@ -623,10 +642,12 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   });
   let target: Id | undefined;
   let epoch = 0;
+  let copyWarehouseRule = false;
 
   function close() {
     epoch++;
     target = undefined;
+    copyWarehouseRule = false;
     blocked.value = '';
     related.value = undefined;
     initial.value = {};
@@ -638,11 +659,22 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   }
   onBeforeUnmount(close);
   const delivery = Object.hasOwn(deliveryArchives, resource);
+  const separateCreate = delivery || resource === 'basicWarehouseRule';
   function createField(key: Field) {
-    return delivery ? view(key) && user.canEditField(resource+'Create', key) : edit(key);
+    return separateCreate ? view(key) && user.canEditField(resource+'Create', key) : edit(key);
   }
   function canChange(field: FieldSpec) {
     if (!can('query') || !can(original.value.id ? 'update' : 'add') || !(original.value.id ? edit(field.key) : createField(field.key))) return false;
+    if (resource === 'basicWarehouseRule') {
+      // 可见的空条件由服务端明确标记为“不限”，无权查看的关联则不返回键和名称。
+      if (original.value.id) {
+        if (field.key === 'warehouseId' && !original.value.warehouseName) return false;
+        if (field.key === 'categoryId' && !original.value.categoryName) return false;
+        if (field.key === 'departmentId' && !original.value.departmentName) return false;
+      }
+      if (field.key === 'warehouseId' || field.key === 'categoryId') return view('business') && view(field.key);
+      return view(field.key);
+    }
     if (field.key === 'locations') return view('locations') && ['locationSpecName', 'locationColorCode', 'locationId'].some((key) => user.canEditField(resource, key));
     if (delivery) {
       if (!view(field.key)) return false;
@@ -665,10 +697,12 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     return can('move');
   }
   const writable = (key: Field) => !readOnly.value && !blocked.value && fields.some((field) => field.key === key && canChange(field));
-  const missing = () => fields.filter((f) => f.required && !createField(f.key)).map((f) => f.title);
+  const missing = (copyRule = copyWarehouseRule) => fields
+    .filter((f) => (f.required || (copyRule && f.key !== 'remark')) && !createField(f.key))
+    .map((f) => f.title);
   // 权限热更新后撤回失效草稿，防止稍后重新授权时把旧值写回。
   watch(
-    () => [can('query'), can('add'), can('update'), can('move'), ...fields.map(({ key }) => edit(key)), ...(delivery ? fields.map(canChange) : [])],
+    () => [can('query'), can('add'), can('update'), can('move'), ...fields.map(({ key }) => edit(key)), ...(separateCreate ? fields.map(canChange) : [])],
     () => {
       if (!open.value) return;
       if (!can('query') || (!target && (!can('add') || missing().length))) return close();
@@ -681,8 +715,15 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false,notifyOpen=false, copy=false) {
     if (saving.value || !isCurrentSession(session) || !can('query') || (!row && (detail || !can('add')))) return;
     if (row && target === row.id && open.value) return;
-    if (!row && missing().length) {
-      message.warning('缺少必填字段修改权限：' + missing().join('、'));
+    const copyingRule = resource === 'basicWarehouseRule' && !row && copy;
+    // 缺失的关联不是“不限”。禁止将不可见的条件、无新增权的条件或优先级默认为全公司规则。
+    if (copyingRule && (!seed.warehouseId || !seed.warehouseName || !seed.categoryName || !seed.departmentName ||
+      !seed.business || seed.priority == null || missing(true).length)) {
+      message.warning('无法完整复制规则，请检查业务、部门、分类、仓库和优先级的查看、新增及来源权限');
+      return;
+    }
+    if (!row && missing(copyingRule).length) {
+      message.warning('缺少必填字段修改权限：' + missing(copyingRule).join('、'));
       return;
     }
     close();
@@ -690,6 +731,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     const request = epoch;
     forceReadOnly.value = detail || (resource === 'basicCountry' && String(row?.id) === '1');
     target = row?.id;
+    copyWarehouseRule = copyingRule;
     open.value = true;
     loading.value = !!row;
     try {
@@ -724,6 +766,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       } else {
         for (const field of fields) {
           if (field.key === 'locations') continue;
+          if (copyingRule && field.key === 'name') continue;
           if ((field.key !== 'code' || resource === 'basicCurrency') && canChange(field) && seed[field.key] !== undefined) Object.assign(draft.value, { [field.key]: seed[field.key] });
         }
         if (resource === 'materialItem' || resource === 'materialAccessory') {
@@ -733,8 +776,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
           if (canChange({ key: 'attachmentIds', title: '附件' })) draft.value.attachmentFiles = seed.attachmentFiles;
         }
         if (extra) {
-          await extra.load();
-          if (copy) extra.design.markCopy();
+          if (copyingRule) await extra.load(seed.id, seed.version, true);
+          else {
+            await extra.load();
+            if (copy) extra.design.markCopy();
+          }
         }
         if (request !== epoch || !isCurrentSession(session)) return;
         design?.reset(seed,true);
