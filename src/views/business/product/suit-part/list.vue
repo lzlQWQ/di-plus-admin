@@ -125,6 +125,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -217,8 +218,9 @@
 
   function handleColumnsChange(next: SuitPartColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
+      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
+    });
   }
 
   const actionTargets = computed<ProductSuitPartVO[]>(() => {

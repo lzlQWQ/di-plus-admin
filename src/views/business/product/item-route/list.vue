@@ -115,6 +115,8 @@
 
 <script setup lang="ts">
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { provideHeaderFilters } from '/@/components/framework/record-list/header-filters';
+  provideHeaderFilters();
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();
   const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
@@ -136,6 +138,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import ItemRoutePanel from './components/item-route-panel.vue';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -211,7 +214,7 @@
 
   function handleItemColumnsChange(nextColumns: LeftColumn[]) {
     const allowed = new Set(buildItemColumns().map((c) => c.dataIndex));
-    itemColumns.value = nextColumns.filter((c) => allowed.has(c.dataIndex));
+    itemColumns.value = permittedColumns(nextColumns, (c) => allowed.has(c.dataIndex));
   }
 
   async function ensureRightClean(): Promise<boolean> {

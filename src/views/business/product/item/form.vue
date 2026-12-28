@@ -55,6 +55,8 @@
               ref="specs"
               :item="original"
               :colors="draft.colors"
+              :sku-drafts="draft.skus"
+              :editable="!readonly && !locked && !stale && writable('skus')"
               :blocked="dirty || stale || busy || !!uploads"
               @navigate="navigate"
               @refresh="refresh"
@@ -241,6 +243,7 @@
     customers: '关联客户',
     images: '款式图片',
     parts: '套装组成',
+    skus: '货品规格',
   };
   const readonly = computed(() => !allowed() || (!design.writable.value && !Object.keys(labels).some((key) => writable(key))));
   const linkedSheets = computed(() => {
@@ -315,8 +318,8 @@
       ? 'materials'
       : key === 'brands' || key === 'customers'
       ? 'relations'
-      : key === 'parts'
-      ? 'parts'
+      : key === 'parts' || key === 'skus'
+      ? key
       : 'base';
   }
   async function leaveTech() {
@@ -422,7 +425,8 @@
   function validate() {
     const d = draft.value;
     for (const key of ['code', 'name'] as const) {
-      if ((key !== 'code' || original.value) && edit(key) && !d[key]?.trim()) return invalid('base', '请填写' + fieldNames[key]);
+      // 新增时由服务器根据公司级策略处理空款名，不向建档人员开放配置读取权限。
+      if (original.value && edit(key) && !d[key]?.trim()) return invalid('base', '请填写' + fieldNames[key]);
     }
     for (const key of ['colors', 'sizes'] as const) {
       if (!edit(key)) continue;
@@ -524,7 +528,7 @@
   const dirty = computed(() => open.value && ready.value && !readonly.value && (draftValue(draft.value) !== baseline.value || !!Object.keys(design.patch.value).length));
   defineExpose({ showModal, close, open, busy, dirty, locked, beforeLeave });
   import { provideRowSheet } from '/@/components/business/design/row-columns';
-  provideRowSheet(()=>draft.value, key=>!busy.value && !readonly.value && writable(key),()=>original.value);
+  provideRowSheet(()=>draft.value, key=>!locked.value && !stale.value && !readonly.value && writable(key),()=>original.value);
 </script>
 <style scoped>
   .item-editor {

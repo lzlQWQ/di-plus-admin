@@ -235,6 +235,7 @@
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import {
     PRODUCT_SIZE_PART_STATUS_ENUM,
     PRODUCT_SIZE_PART_STATUS_OPTIONS,
@@ -392,8 +393,9 @@
 
   function handleColumnsChange(next: SizePartColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : allowedColumns.value.map((col) => ({ ...col }));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex), {
+      fallback: () => allowedColumns.value.map((col) => ({ ...col })),
+    });
   }
 
   const actionTargets = computed<ProductSizePartVO[]>(() => {

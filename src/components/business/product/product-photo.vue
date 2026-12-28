@@ -2,8 +2,9 @@
   <div class="product-photo" :aria-label="label" :style="{ '--photo-size': width + 'px' }" @click.stop @dblclick.stop>
     <span v-if="label" class="caption">{{ label }}</span>
     <div class="frame">
-      <FilePreview v-if="file" :key="file.id" class="photo-preview" type="image" :file-list="[file]" :width="width" />
-      <PictureOutlined v-else class="placeholder" title="暂无图片" />
+      <FilePreview v-if="preview" :key="preview.fileUrl || preview.id" class="photo-preview" type="image"
+        :file-list="[preview]" :width="width" @error.capture="failed" />
+      <PictureOutlined v-else class="placeholder" :title="hint" :aria-label="hint" />
       <a-button
         v-if="editable && file"
         class="remove"
@@ -41,10 +42,13 @@
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { useProductThumbnail } from './product-thumbnail';
 
   const props = withDefaults(defineProps<{ label?: string; file?: UploadPreviewFile | null; editable?: boolean; width?: number }>(), { width: 48 });
   const emit = defineEmits<{ change: [file?: UploadPreviewFile]; pending: [busy: boolean] }>();
   const user = useUserStore();
+  const { preview, hint, failed } = useProductThumbnail(() => props.file,
+    () => user.hasPermission('support:file:query'), () => user.loginStamp + '/' + user.permissionVersion);
   const canUpload = computed(() => props.editable && user.hasPermission('support:file:upload'));
   const pending = ref(false);
   function setPending(value: boolean) {

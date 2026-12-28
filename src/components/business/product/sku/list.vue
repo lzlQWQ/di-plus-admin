@@ -91,6 +91,7 @@
   import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -127,7 +128,7 @@
   const signature = computed(() => base.value.map((c) => c.dataIndex).join(','));
   const columns = ref<TableColumn[]>([]);
   function changeColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => base.value.some((col) => col.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => base.value.some((col) => col.dataIndex === c.dataIndex));
   }
 
   const rows = shallowRef<SkuRecord[]>([]);

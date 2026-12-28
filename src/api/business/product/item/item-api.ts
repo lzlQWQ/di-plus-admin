@@ -4,7 +4,7 @@ import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from 
 import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
-import type { Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput } from './item-model';
+import type { Item, ItemInput, ItemQuery, Identity, Combination, Mapping, ProductOption, OptionInput, Sku } from './item-model';
 
 type Result<T = void> = Promise<ResponseModel<T>>;
 export const itemApi = {
@@ -21,7 +21,8 @@ export const itemApi = {
   update: (input: ItemInput, config?:SessionRequestConfig) => putRequest('/admin/product/item', input,config) as unknown as Result,
   remove: (data: Identity) => deleteRequest('/admin/product/item', data) as unknown as Result,
   status: (data: Identity, disabledFlag: boolean) => putRequest('/admin/product/item/status', { ...data, disabledFlag }) as unknown as Result,
-  generate: (data: Identity, barcodes?: Combination[]) => postRequest('/admin/product/item/sku', { ...data, barcodes }) as unknown as Result<number>,
+  generate: (data: Identity, barcodes?: Combination[], rowExtensions?: Sku['rowExtensions'], itemBrandIds?: Id[]) =>
+    postRequest('/admin/product/item/sku', { ...data, barcodes, rowExtensions, ...(itemBrandIds?.length ? { itemBrandIds } : {}) }) as unknown as Result<number>,
   prices: (data: Identity) => putRequest('/admin/product/item/sku/price', data) as unknown as Result<number>,
   approval: (data: Identity, skuId: Id, priceApprovedFlag: boolean) =>
     putRequest('/admin/product/item/sku/approval', { ...data, skuId, priceApprovedFlag }) as unknown as Result,

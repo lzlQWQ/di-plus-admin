@@ -56,6 +56,7 @@ import { useUserStore } from '/@/store/modules/system/user';
 import { PAGE_SIZE } from '/@/constants/common-const';
 import type { Id } from '/@/types/id';
 import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
+import { permittedColumns } from '/@/components/business/design/company-order';
 import { queryLocal, type HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { buildTree, filterCategories } from './category-tree-select/tree';
 import './catalog.less';
@@ -302,7 +303,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     { immediate: true }
   );
   function changeColumns(order: CatalogColumn[]) {
-    columns.value = order.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(order, (c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
   }
   async function refresh(retry = true) {
     if (!current()) return;

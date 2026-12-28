@@ -28,7 +28,8 @@
           {{ original ? '仅可更换同款中有修改权限的维度' : price ? '仅显示尚未填写价格的规格' : '仅显示尚未分配条码的组合' }}
         </div>
       <div class="table-setting-block">
-        <TableOperator v-model="columns" :show-fullscreen="false" :table-id="null" :refresh="refresh" />
+        <TableOperator v-model="columns" :show-fullscreen="false"
+          :table-id="price ? TABLE_ID_CONST.BUSINESS.PRODUCT_PRICE_PICKER : TABLE_ID_CONST.BUSINESS.PRODUCT_BARCODE_PICKER" :refresh="refresh" />
       </div>
     </div>
     <a-alert v-if="failed" type="error" message="候选加载失败，请刷新重试" show-icon />
@@ -58,6 +59,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';

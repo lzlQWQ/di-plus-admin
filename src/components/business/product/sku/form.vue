@@ -37,6 +37,12 @@
         </a-form>
         <div v-if="price && editable" class="period-hint">至少填写一项价格。生效和失效日期均包含当日。</div>
         <SourceFields v-if="original" :module="module" :id="original.id" />
+        <CreateFields v-else-if="!price" ref="createFields" :row="draft" :editable="editable && !saving && !blocked" />
+        <section v-if="linkedSku && skuFields.length">
+          <strong>货品规格动态列</strong>
+          <div v-if="linkedSku.version !== draft.version" class="period-hint">规格版本已变化，请刷新款号后核对动态列。</div>
+          <RowFields v-else group="skus" :row="linkedSku" :editable="false" />
+        </section>
         <ArchiveSummary :fields="summary" />
         <VariantPicker v-if="canPick" ref="picker" :module="module" :original="original" :sub-item-code="draft.subItemCode" :fixed-item-id="fixedItemId" @choose="choose" />
       </div>
@@ -59,6 +65,9 @@
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import SourceFields from '/@/components/business/design/source-fields.vue';
+  import CreateFields from './create-fields.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
   import { canChoose, changes, invalidPrice, skuAccess } from '/@/components/business/product/sku/access';
   import VariantPicker from '/@/components/business/product/sku/components/variant-picker.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -70,7 +79,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
 
-  const props = defineProps<{ module: SkuModule; fixedItemId?: Id; navigation?: RecordNavigation }>();
+  const props = defineProps<{ module: SkuModule; fixedItemId?: Id; skuRows?: SkuRecord[]; navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id: Id] }>();
   const user = useUserStore();
   const { can, price, view, write: writable, missing, locked } = skuAccess(props.module, user);
@@ -83,6 +92,12 @@
   const picker = shallowRef<InstanceType<typeof VariantPicker>>();
   const original = shallowRef<SkuRecord>();
   const draft = ref<SkuOption>({});
+  const columns = useRowColumns();
+  const skuFields = computed(() => columns.fields('skus'));
+  const linkedSku = computed(() => props.fixedItemId && draft.value.itemId === props.fixedItemId && can('query')
+    ? props.skuRows?.find((row) => row.id === draft.value.id)
+    : undefined);
+  const createFields = shallowRef<InstanceType<typeof CreateFields>>();
   const title = computed(() => {
     const name = price ? '价格' : '条码';
     if (loading.value || !original.value) return loading.value ? name + '详情' : '新建' + name;
@@ -101,12 +116,14 @@
   const editable = computed(() => open.value && !loading.value && can('query') &&
     (price ? [...amounts, ...periods].some(write) : barcodeFields.some(write) || canPick.value));
   const patch = computed(() => changes(price, draft.value, original.value, write));
-  const dirty = computed(() => editable.value && (Object.keys(patch.value).length > 0 || (!original.value && !!draft.value.itemId)));
-  const changeLabels = { ...labels, selection: price ? '规格' : '款色码组合' };
+  const dirty = computed(() => editable.value && (Object.keys(patch.value).length > 0 ||
+    (!original.value && (!!draft.value.itemId || !!Object.keys(draft.value.rowExtensions ?? {}).length))));
+  const changeLabels = { ...labels, selection: price ? '规格' : '款色码组合', rowExtensions: '规格动态列' };
   const tracked = computed(() => ({
     ...Object.fromEntries((price ? [...amounts, ...periods] : [...barcodeFields, ...dimensions] as const)
       .filter(write).map((key) => [key, draft.value[key]])),
     selection: !original.value ? draft.value.id || draft.value.itemId : undefined,
+    rowExtensions: !original.value && !price ? draft.value.rowExtensions : undefined,
   }));
   const context = computed(() => !draft.value.itemId && !original.value ? [] :
     [...filters, ...(price ? barcodeDetails : [])].filter((key) => view(key) && (price || key !== 'barcode')).map((key) => ({ key, title: labels[key], text: draft.value[key] || '—' })));
@@ -207,7 +224,9 @@
       } else if (price && row.id && row.version != null) {
         savedId = (await productPriceApi.create({ id: row.id, version: row.version, itemId: row.itemId, ...patch.value })).data;
       } else if (!price) {
-        savedId = (await productBarcodeApi.create({ itemId: row.itemId, itemVersion: row.itemVersion, ...patch.value })).data;
+        const extra = createFields.value?.validate();
+        if (!extra) return;
+        savedId = (await productBarcodeApi.create({ itemId: row.itemId, itemVersion: row.itemVersion, ...patch.value, ...extra })).data;
       } else return;
       if (!current(token)) return;
       message.success('保存成功');

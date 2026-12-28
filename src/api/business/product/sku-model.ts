@@ -70,6 +70,7 @@ export interface SkuIdentity {
 }
 
 export interface SkuInput extends BarcodeDetails {
+  rowExtensions?: Values;
   itemId?: Id;
   itemVersion?: number;
   itemColorId?: Id;

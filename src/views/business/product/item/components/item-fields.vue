@@ -18,7 +18,7 @@
             <a-form-item
               :data-design-field="key" :data-change-field="key"
               :label="fieldNames[key]"
-              :required="key === 'name' || (key === 'code' && !!draft.id && !draft.autoCode) || (edit(key) && isRequired(design.schema.value?.appearance, key))"
+                :required="(key === 'name' && !!draft.id) || (key === 'code' && !!draft.id && !draft.autoCode) || (edit(key) && isRequired(design.schema.value?.appearance, key))"
             >
               <template v-if="key === 'categoryId'">
                 <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
@@ -121,7 +121,7 @@
               <a-input
                 v-else
                 :value="textValue(key)"
-                :placeholder="key === 'code' && !draft.id ? '留空自动生成，也可输入旧款号' : undefined"
+                :placeholder="!draft.id && key === 'name' ? '必填，启用自动款名时可留空' : !draft.id && key === 'code' ? '留空自动生成，也可输入旧款号' : undefined"
                 allow-clear
                 :disabled="locked(key)"
                 @update:value="setText(key, $event)"

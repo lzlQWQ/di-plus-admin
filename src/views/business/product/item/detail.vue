@@ -73,7 +73,7 @@
               :disabled="blocked || locked || !eligible('barcodeApprovedFlag', true).length" @click="batch('barcodeApprovedFlag', true)">审核条码</a-button>
             <a-button v-if="canReviewBarcode('revoke')" data-design-button="撤审条码"
               :disabled="blocked || locked || !eligible('barcodeApprovedFlag', false).length" @click="batch('barcodeApprovedFlag', false)">撤审条码</a-button>
-            <template v-if="view('priceApprovedFlag', 'productSku')">
+            <template v-if="priceVisible('priceApprovedFlag')">
               <a-button v-if="canApprove(true)" data-design-button="审核价格" :disabled="blocked || !eligible('priceApprovedFlag', true).length" @click="batch('priceApprovedFlag', true)"
                 >审核价格</a-button
               >
@@ -87,13 +87,17 @@
               @click="list.single && openMapping(list.single)"
               >套装对照</a-button
             >
+            <RowSettings v-if="!mapping" group="skus" :disabled="locked" />
           </a-space>
         </div>
-        <div class="table-setting-block"><TableOperator :show-fullscreen="false" v-model="columns" :table-id="null" :refresh="refresh" /></div>
+        <div class="table-setting-block">
+          <TableOperator :key="columnKey" :show-fullscreen="false" v-model="columns" :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_ITEM_SKUS" :refresh="refresh" />
+        </div>
       </div>
       <a-alert v-if="!itemEnabled" type="info" show-icon message="款号未启用或无法核对状态，暂不可生成规格、变更规格状态或处理价格。" />
       <a-alert v-if="blocked" type="warning" show-icon message="款号有未保存的修改，保存后再处理规格。" />
       <RecordTable
+        data-change-field="skus"
         ref="table"
         v-bind="list.table"
         :local-page="{ current: page, pageSize }"
@@ -110,7 +114,12 @@
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, text, record }">
-          <ProductPhoto v-if="column.dataIndex === 'garmentFile'" :file="skuPhoto(record)" />
+          <div v-if="skuFields.has(column.dataIndex)" @click.stop @dblclick.stop>
+            <RowCell v-if="draftRows.has(record.id) && editable && skuFields.get(column.dataIndex)?.edit"
+              :rows="[draftRows.get(record.id)!]" group="skus" :item="skuFields.get(column.dataIndex)!" :editable="editable" />
+            <span v-else>{{ skuValue(record, column.dataIndex) }}</span>
+          </div>
+          <ProductPhoto v-else-if="column.dataIndex === 'garmentFile'" :file="skuPhoto(record)" />
           <template v-else-if="column.dataIndex === 'itemColorId'">{{ colorName(text) }}</template>
           <template v-else-if="column.dataIndex === 'itemSizeId'">{{ sizeName(text) }}</template>
           <template v-else-if="column.dataIndex === 'itemBrandId'">{{ brandName(text) }}</template>
@@ -144,12 +153,12 @@
       </div>
     </div>
   </a-spin>
-  <SkuForm v-if="canOpenBarcode" ref="barcodeForm" module="productBarcode" :fixed-item-id="item.id" @reload-list="refresh" />
-  <SkuForm v-if="canOpenPrice" ref="priceForm" module="productPrice" :fixed-item-id="item.id" @reload-list="refresh" />
+  <SkuForm v-if="canOpenBarcode" ref="barcodeForm" module="productBarcode" :fixed-item-id="item.id" :sku-rows="item.skus" @reload-list="refresh" />
+  <SkuForm v-if="canOpenPrice" ref="priceForm" module="productPrice" :fixed-item-id="item.id" :sku-rows="item.skus" @reload-list="refresh" />
   <RecordPanel
     v-model:open="generating"
-    :draft="{ manual }"
-    :change-labels="{ manual: '外部条码' }"
+    :draft="{ manual, itemBrandIds, rowExtensions: defaults.rowExtensions }"
+    :change-labels="{ manual: '外部条码', itemBrandIds: '生成品牌', rowExtensions: '新增规格动态列' }"
     :save-changes="!needsReview && generateAllowed() ? () => act('generate') : undefined"
     title="按组合补齐规格"
     save-label="生成规格"
@@ -158,6 +167,11 @@
     <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
     <a-alert type="info" show-icon message="只补齐原款启用款色、款码与可用品牌的组合。新增规格默认停用，已有资料保留。子款请用「新增条码」单独维护。" />
     <p>未指定的条码由系统分配。仅复制可查看且有新增填写权限的价格。</p>
+    <a-form-item v-if="canSelectBrands" label="生成品牌" data-change-field="itemBrandIds">
+      <a-select v-model:value="itemBrandIds" mode="multiple" allow-clear show-search option-filter-prop="label"
+        :options="brandOptions" :disabled="busy || needsReview" placeholder="不选则补齐全部可用品牌" />
+    </a-form-item>
+    <CreateFields v-if="generating" ref="createFields" :row="defaults" :editable="!busy && !needsReview" batch />
     <a-button data-design-button="指定外部条码" v-if="manualAllowed" @click="manual.push({ itemColorId: '', itemSizeId: '' })">指定外部条码</a-button>
     <a-button data-design-button="货品规格·移除所选" danger :disabled="!manualSelection.some(Boolean)" @click="removeManual">移除所选</a-button>
     <a-row v-for="(row, i) in manual" :key="i" data-change-field="manual" class="barcode-line" :gutter="[10, 8]">
@@ -176,9 +190,7 @@
         ></a-col
       >
       <a-col v-if="item?.splitBrandFlag" :xs="12" :md="5"
-        ><a-select v-model:value="row.itemBrandId" placeholder="品牌"
-          ><a-select-option v-for="b in item.brands" :key="b.id" :value="b.id">{{ b.brandName || b.brandId }}</a-select-option></a-select
-        ></a-col
+        ><a-select v-model:value="row.itemBrandId" placeholder="品牌" :options="manualBrands" /></a-col
       >
       <a-col :xs="12" :md="6"><a-input v-model:value.trim="row.barcode" placeholder="条码" :maxlength="64" /></a-col>
       <a-col><a-checkbox v-model:checked="manualSelection[i]" /></a-col>
@@ -192,26 +204,32 @@
   </RecordPanel>
   <RecordPanel
     v-model:open="mapping"
-    :draft="{ picks }"
-    :change-labels="{ picks: '子规格对照' }"
+    :draft="mappingDraft"
+    :change-labels="{ mappings: '子规格对照' }"
     :save-changes="!needsReview && canMap() && mappedSku?.disabledFlag === true ? () => act('mapping', mappedSku) : undefined"
     title="套装规格对照"
     :busy="busy"
   >
     <a-alert v-if="needsReview" type="warning" message="保存结果需核对，请保留需要的内容，关闭后刷新规格再操作。" />
     <a-alert v-if="mappedSku?.disabledFlag !== true" type="info" message="只允许为停用的套装规格调整对照。" show-icon />
-    <a-form data-change-field="picks" layout="vertical">
-      <a-form-item v-for="part in item?.parts" :key="part.id" :label="childName(part) + ' × ' + part.quantity">
+    <a-form v-if="mapping && mappingDraft" data-change-field="mappings" layout="vertical">
+      <a-space wrap>
+        <a-button v-if="canEditMap && canMatch" :disabled="!matchingRows.length" @click="completeMatches">
+          按同色同码补齐空项（{{ matchingRows.length }}）
+        </a-button>
+        <RowSettings group="mappings" :disabled="busy || loadingChildren || needsReview" />
+      </a-space>
+      <a-form-item v-for="row in mappingDraft.mappings" :key="row.partId" :label="partLabels.get(row.partId)">
         <a-select
-          v-if="part.id"
-          v-model:value="picks[part.id]"
+          v-model:value="row.childSkuId"
           :loading="loadingChildren"
-          :disabled="!canMap() || mappedSku?.disabledFlag !== true || loadingChildren"
-          :options="options[part.id]"
+          :disabled="!canEditMap"
+          :options="options[row.partId]"
           show-search
           option-filter-prop="label"
           placeholder="选择已启用的子规格"
         />
+        <RowFields group="mappings" :row="row" :editable="canEditMap" />
       </a-form-item>
     </a-form>
     <template #footer="{ close: requestClose }"
@@ -237,30 +255,41 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
-  import { computed, ref, shallowRef, watch } from 'vue';
+  import { computed, inject, ref, shallowRef, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import SkuForm from '/@/components/business/product/sku/form.vue';
+  import CreateFields from '/@/components/business/product/sku/create-fields.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import { extensionLabel } from '/@/components/business/design/page-design';
+  import { provideRowSheet, sheetKey, useRowColumns, type DetailRow } from '/@/components/business/design/row-columns';
   import { skuAccess } from '/@/components/business/product/sku/access';
   import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
   import { amounts, barcodeDetails, labels, periods } from '/@/api/business/product/sku-model';
-  import { identity, skuLabel, type Item, type Sku, type SetPart, type Combination } from '/@/api/business/product/item/item-model';
+  import { identity, matchingChildSku, skuLabel, type Item, type Sku, type SetPart, type Combination, type Mapping } from '/@/api/business/product/item/item-model';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { ENABLE_STATUS_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  const props = defineProps<{ item: Item; colors: Item['colors']; blocked: boolean }>();
+  const props = defineProps<{ item: Item; colors: Item['colors']; blocked: boolean; skuDrafts?: Sku[]; editable?: boolean }>();
   const emit = defineEmits<{ refresh: []; navigate: [id: string, owner: string] }>();
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
   const item = computed(() => props.item);
+  const rowColumns = useRowColumns();
+  const skuFields = computed(() => new Map(rowColumns.fields('skus').map((entry) => [entry.field.code, entry])));
+  const draftRows = computed(() => new Map(props.skuDrafts?.map((row) => [row.id, row])));
   const itemEnabled = computed(() => view('disabledFlag') && item.value.disabledFlag === false);
   const barcodeAccess = skuAccess('productBarcode', user);
   const barcodeVisible = computed(() => barcodeAccess.view('barcode'));
   const priceAccess = skuAccess('productPrice', user);
+  const priceVisible = (key: (typeof amounts)[number] | 'priceApprovedFlag') => priceAccess.view(key) && view(key, 'productSku');
   const visibleDetails = computed(() => barcodeDetails.filter(barcodeAccess.view));
   const searchHint = computed(() => [visibleDetails.value.includes('subItemCode') && '子款号', barcodeVisible.value && '条码', '色号或尺码'].filter(Boolean).join('、'));
   const barcodeForm = shallowRef<InstanceType<typeof SkuForm>>();
@@ -337,6 +366,7 @@
           view('colors') && colorName(row.itemColorId),
           view('sizes') && sizeName(row.itemSizeId),
           view('brands') && row.itemBrandId && brandName(row.itemBrandId),
+          ...rowColumns.fields('skus').filter((entry) => entry.field.searchable).map((entry) => skuValue(row, entry.field.code)),
         ]
           .filter(Boolean)
           .join(' ')
@@ -353,7 +383,7 @@
         { key: 'disabled', text: '停用', match: (row) => row.disabledFlag === true }
       );
     if (barcodeAccess.view('barcodeApprovedFlag')) tests.push({ key: 'barcodePending', text: '条码待审', match: (row) => row.barcodeApprovedFlag === false });
-    if (view('priceApprovedFlag', 'productSku')) tests.push({ key: 'pending', text: '价格待审', match: (row) => row.priceApprovedFlag === false });
+    if (priceVisible('priceApprovedFlag')) tests.push({ key: 'pending', text: '价格待审', match: (row) => row.priceApprovedFlag === false });
     return tests.map((entry) => ({ ...entry, count: candidates.value.filter(entry.match).length }));
   });
   const filtered = computed(() => candidates.value.filter((stats.value.find((entry) => entry.key === state.value) || stats.value[0]).match));
@@ -365,6 +395,11 @@
     return color?.garmentFile || color?.imageFile;
   }
   function skuValue(row: Sku, field: string) {
+    const entry = skuFields.value.get(field);
+    if (entry) {
+      const values = (draftRows.value.get(row.id) ?? row).rowExtensions;
+      return extensionLabel(entry, values) || '—';
+    }
     if (field === 'garmentFile') return skuPhoto(row) ? '有图' : '无图';
     const value = row[field as keyof Sku];
     if (field.endsWith('Price') && typeof value === 'string') return displayDecimal(value);
@@ -382,7 +417,6 @@
   const brandName = (id: string) => (view('name', 'productBrand') ? item.value.brands?.find((c) => c.id === id)?.brandName || '—' : '—');
   const childName = (p: SetPart) => [p.childCode, p.childName].filter(Boolean).join(' · ') || p.childItemId || '子款';
   const statusValue = (off: boolean) => (off ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value);
-  const priceVisible = (key: string) => view(key, 'productSku') && view(key, 'productPrice');
   const canInitialize = computed(() => {
     const prices = item.value;
     const bySize = new Map(prices.sizes?.map((size) => [size.id, size.outPrice]));
@@ -396,7 +430,7 @@
   });
   const canPrice = () =>
     itemEnabled.value &&
-    user.hasPermission('product:item:price') &&
+    user.hasPermission('product:item:price') && priceVisible('priceApprovedFlag') && amounts.every(priceVisible) &&
     view('sizes') &&
     view('outPrice', 'productItemSize') &&
     amounts.every((k) => view(k) && edit(k, 'productSku') && edit(k, 'productPrice')) && canInitialize.value;
@@ -405,7 +439,7 @@
     priceAccess.view('itemColorId') && priceAccess.view('itemSizeId') && (!item.value.splitBrandFlag || priceAccess.view('itemBrandId')) &&
     user.hasPermission('product:item:approve') && user.hasPermission(approve ? 'product:price:approve' : 'product:price:revoke') &&
     edit('priceApprovedFlag', 'productSku') && edit('priceApprovedFlag', 'productPrice') &&
-    amounts.every(priceVisible) && periods.every((key) => view(key, 'productPrice'));
+    priceVisible('priceApprovedFlag') && amounts.every(priceVisible) && periods.every(priceAccess.view);
   const statusAllowed = (resource: string) => user.hasPermission('product:item:status') && edit('disabledFlag', resource) &&
     (resource !== 'productSku' || (itemEnabled.value && barcodeAccess.allowed('enable') && (!item.value.splitBrandFlag || barcodeAccess.view('itemBrandId'))));
   const generateAllowed = () =>
@@ -413,7 +447,7 @@
     user.hasPermission('product:item:generate') && edit('skus') && view('colors') && view('sizes') && (!item.value?.splitBrandFlag || view('brands')) &&
     ['itemId', 'itemColorId', 'itemSizeId', 'barcode', ...(item.value?.splitBrandFlag ? ['itemBrandId'] : [])]
       .every((key) => view(key, 'productBarcode') && edit(key, 'productBarcodeCreate'));
-  const canMap = () => user.hasPermission('product:item:mapping') && edit('mappings') && view('parts');
+  const canMap = () => user.hasPermission('product:item:mapping') && view('mappings') && edit('mappings') && view('parts') && view('skus');
   // 已有款色图在草稿移除后保留表头，便于用户清除筛选。只有通用款图时不占用规格列。
   const showColorPhoto = computed(() => {
     if (!view('colors')) return false;
@@ -434,18 +468,24 @@
         visible: view('brands') && view('name', 'productBrand') && !!item.value?.splitBrandFlag,
       },
       { dataIndex: 'barcodeApprovedFlag', title: labels.barcodeApprovedFlag, width: 128, visible: barcodeAccess.view('barcodeApprovedFlag') },
-      { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: view('priceApprovedFlag', 'productSku') },
+      { dataIndex: 'priceApprovedFlag', title: '价格审核', width: 142, visible: priceVisible('priceApprovedFlag') },
       { dataIndex: 'disabledFlag', title: '状态', width: 100, visible: view('disabledFlag', 'productSku') },
       { dataIndex: 'tagPrice', title: '吊牌价', width: 115, visible: priceVisible('tagPrice') },
       { dataIndex: 'outPrice', title: '出货价', width: 115, visible: priceVisible('outPrice') },
       { dataIndex: 'costPrice', title: '成本价', width: 115, visible: priceVisible('costPrice') },
-      { dataIndex: 'effectiveFrom', title: '生效日期', width: 138, visible: view('effectiveFrom', 'productPrice') },
-      { dataIndex: 'effectiveTo', title: '失效日期（含）', width: 154, visible: view('effectiveTo', 'productPrice') },
+      { dataIndex: 'effectiveFrom', title: '生效日期', width: 138, visible: priceAccess.view('effectiveFrom') },
+      { dataIndex: 'effectiveTo', title: '失效日期（含）', width: 154, visible: priceAccess.view('effectiveTo') },
       ...visibleDetails.value.filter((key) => key !== 'subItemCode').map((key) => ({ dataIndex: key, title: labels[key], width: 168, visible: true })),
+      ...rowColumns.columns('skus').map((column) => ({
+        ...column, visible: true,
+        headerValue: column.headerValue && ((row: DetailRow) => column.headerValue!(row.id && draftRows.value.get(row.id) || row)),
+      })),
     ].filter((c) => c.visible)
   );
-  // 套装和普通款的列不同，列偏好只保留到本次打开结束。
+  // 款号、可见字段或公司列变更后，按新的授权列集重新合并个人设置。
+  const columnKey = computed(() => JSON.stringify(allowedColumns.value.map(({ dataIndex, title }) => [dataIndex, title])));
   const saved = ref<typeof allowedColumns.value>();
+  watch(columnKey, () => { saved.value = undefined; }, { flush: 'sync' });
   const columns = computed({
     get: () => (saved.value || allowedColumns.value).filter((c) => allowedColumns.value.some((a) => a.dataIndex === c.dataIndex)),
     set: (val) => {
@@ -454,17 +494,50 @@
   });
   const needsReview = ref(false);
   const generating = ref(false);
+  const defaults = ref<DetailRow>({});
+  const createFields = shallowRef<InstanceType<typeof CreateFields>>();
   const manual = ref<Combination[]>([]);
+  const itemBrandIds = ref<string[]>([]);
+  const canSelectBrands = computed(() => !!item.value.splitBrandFlag && view('splitBrandFlag') && view('brands') &&
+    view('name', 'productBrand') && user.hasPermission('product:brand:query') &&
+    view('itemBrandId', 'productBarcode') && edit('itemBrandId', 'productBarcodeCreate'));
+  const brandOptions = computed(() => canSelectBrands.value
+    ? (item.value.brands ?? []).flatMap((brand) => brand.id && brand.brandName ? [{ value: brand.id, label: brand.brandName }] : [])
+    : []);
+  const manualBrands = computed(() => brandOptions.value.filter(({ value }) => !itemBrandIds.value.length || itemBrandIds.value.includes(value)));
+  watch(itemBrandIds, () => {
+    for (const row of manual.value) {
+      if (row.itemBrandId && !manualBrands.value.some((option) => option.value === row.itemBrandId)) row.itemBrandId = undefined;
+    }
+  });
   const manualSelection = ref<boolean[]>([]);
   function removeManual() {
     manual.value = manual.value.filter((_, i) => !manualSelection.value[i]);
     manualSelection.value = [];
   }
-  const manualAllowed = computed(() => view('disabledFlag', 'productItemColor') && view('disabledFlag', 'productItemSize') && view('splitBrandFlag'));
+  const manualAllowed = computed(() => view('disabledFlag', 'productItemColor') && view('disabledFlag', 'productItemSize') &&
+    view('splitBrandFlag') && (!item.value.splitBrandFlag || canSelectBrands.value));
   const mapping = ref(false);
   const mappedSku = shallowRef<Sku>();
   const loadingChildren = ref(false);
-  const picks = ref<Record<string, string>>({});
+  const mappingDraft = ref<{ id: string; ownerSetId?: string | null; skuId: string; mappings: Mapping[] }>();
+  const partLabels = computed(() => new Map(item.value.parts?.map((part) => [part.id, childName(part) + ' × ' + part.quantity])));
+  const canEditMap = computed(() => mapping.value && !props.blocked && !busy.value && !needsReview.value &&
+    !loadingChildren.value && mappedSku.value?.disabledFlag === true && canMap());
+  const canMatch = computed(() => view('colors') && view('sizes') && view('splitBrandFlag') && view('disabledFlag', 'productSku') &&
+    (!item.value.splitBrandFlag || (view('brands') && view('name', 'productBrand') && user.hasPermission('product:brand:query'))));
+  const suggestions = ref<Record<string, string>>({});
+  const matchingRows = computed(() => mappingDraft.value?.mappings.filter((row) => !row.childSkuId && suggestions.value[row.partId]) ?? []);
+  function completeMatches() {
+    if (!canEditMap.value || !canMatch.value) return;
+    for (const row of matchingRows.value) row.childSkuId = suggestions.value[row.partId];
+  }
+  const parentSheet = inject(sheetKey, undefined);
+  provideRowSheet(
+    () => mapping.value && mappingDraft.value ? mappingDraft.value : parentSheet?.current() ?? item.value,
+    (key) => key === 'mappings' ? canEditMap.value : !mapping.value && !!parentSheet?.writable(key),
+    () => item.value
+  );
   const options = ref<Record<string, { value: string; label: string }[]>>({});
   const session = captureSession();
   function refresh() {
@@ -474,6 +547,8 @@
   function showGeneration() {
     if (props.blocked || !generateAllowed()) return;
     manual.value = [];
+    itemBrandIds.value = [];
+    defaults.value = {};
     manualSelection.value = [];
     generating.value = true;
   }
@@ -481,7 +556,17 @@
     const current = item.value;
     if (props.blocked || !current || !view('parts') || !view('mappings') || !view('skus')) return;
     mappedSku.value = sku;
-    picks.value = Object.fromEntries((current.mappings || []).filter((m) => m.setSkuId === sku.id).map((m) => [m.partId, m.childSkuId]));
+    const previous = new Map(current.mappings?.filter((row) => row.setSkuId === sku.id).map((row) => [row.partId, row]));
+    mappingDraft.value = {
+      id: current.id, ownerSetId: current.ownerSetId, skuId: sku.id,
+      mappings: (current.parts ?? []).flatMap(({ id }) => {
+        if (!id) return [];
+        const before = previous.get(id);
+        return [{ ...before, partId: id, childSkuId: before?.childSkuId ?? '', rowExtensions: { ...before?.rowExtensions } }];
+      }),
+    };
+    const draft = mappingDraft.value;
+    suggestions.value = {};
     options.value = {};
     mapping.value = true;
     loadingChildren.value = true;
@@ -489,18 +574,20 @@
       for (const part of current.parts || []) {
         if (!part.id || !part.childItemId) continue;
         const child = (await itemApi.detail(part.childItemId, part.ownerSetId)).data;
-        if (current !== item.value || mappedSku.value !== sku || !mapping.value || !isCurrentSession(session)) return;
+        if (current !== item.value || mappingDraft.value !== draft || !mapping.value || !isCurrentSession(session)) return;
+        const suggested = canMatch.value && matchingChildSku(current, sku, child);
+        if (suggested) suggestions.value[part.id] = suggested;
         options.value[part.id] = (child.skus || [])
-          .filter((s) => s.disabledFlag === false || picks.value[part.id!] === s.id)
+          .filter((s) => s.disabledFlag === false || previous.get(part.id!)?.childSkuId === s.id)
           .map((s) => ({ value: s.id, label: visibleLabel(child, s) }));
       }
     } catch (e) {
-      if (mappedSku.value === sku && isCurrentSession(session) && !isStaleSessionError(e)) {
+      if (mappingDraft.value === draft && isCurrentSession(session) && !isStaleSessionError(e)) {
         mapping.value = false;
         errorReporter.captureError(e);
       }
     } finally {
-      if (mappedSku.value === sku) loadingChildren.value = false;
+      if (mappingDraft.value === draft) loadingChildren.value = false;
     }
   }
   async function act(action: 'price' | 'itemStatus' | 'generate' | 'mapping', sku?: Sku) {
@@ -521,9 +608,17 @@
     let notice = '已更新';
     try {
       if (action === 'generate' && generateAllowed()) {
+        if (itemBrandIds.value.some((id) => !brandOptions.value.some((option) => option.value === id)))
+          return message.warning('生成品牌已变化，请重新选择');
         if (manual.value.some((m) => !m.itemColorId || !m.itemSizeId || !m.barcode || (current.splitBrandFlag && !m.itemBrandId)))
           return message.warning('请完整填写外部条码和组合');
-        const { data } = await itemApi.generate(id, manual.value.length ? manual.value : undefined);
+        if (manual.value.length && (!manualAllowed.value || (current.splitBrandFlag &&
+          manual.value.some((m) => !manualBrands.value.some((option) => option.value === m.itemBrandId)))))
+          return message.warning('外部条码的组合须属于本次生成范围');
+        const extra = createFields.value?.validate();
+        if (!extra) return;
+        const { data } = await itemApi.generate(id, manual.value.length ? manual.value : undefined, extra.rowExtensions,
+          itemBrandIds.value.length ? [...itemBrandIds.value] : undefined);
         notice = data ? '已新增 ' + data + ' 个规格' : '现有组合已齐全';
       } else if (action === 'price' && canPrice()) {
         const { data } = await itemApi.prices(id);
@@ -531,8 +626,14 @@
       } else if (action === 'itemStatus' && statusAllowed('productItem') && typeof current.disabledFlag === 'boolean') {
         await itemApi.status(id, !current.disabledFlag);
       } else if (action === 'mapping' && canMap() && sku?.disabledFlag === true && !loadingChildren.value) {
-        const mappings = (current.parts || []).map((part) => ({ partId: part.id!, childSkuId: picks.value[part.id!] }));
+        const draft = mappingDraft.value;
+        if (!mapping.value || draft?.skuId !== sku.id || draft.id !== current.id) return;
+        const mappings: Mapping[] = draft.mappings.map(({ id, version, partId, childSkuId }) =>
+          ({ ...(id ? { id, version } : {}), partId, childSkuId }));
         if (!mappings.length || mappings.some((m) => !m.childSkuId)) return message.warning('每个组成均需指定子规格');
+        const issue = rowColumns.missing(draft, current, (key) => key === 'mappings');
+        if (issue) return message.warning(issue.message);
+        rowColumns.prepare('mappings', draft, current, mappings);
         await itemApi.map(id, sku.id, mappings);
       } else return;
       if (!isCurrentSession(session)) return;

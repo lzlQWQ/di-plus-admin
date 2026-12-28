@@ -5,7 +5,9 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as VueRuntime from 'vue';
 import { defineComponent, h, ref, ssrContextKey } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildItemInput, copyDraft, draftOf, identity, replacePhoto, skuLabel, usageTotals, type Draft, type Item } from '/@/api/business/product/item/item-model';
+import { buildItemInput, copyDraft, draftOf, identity, matchingChildSku, replacePhoto, skuLabel, usageTotals, type Draft, type Item } from '/@/api/business/product/item/item-model';
+import { useRowColumns } from '/@/components/business/design/row-columns';
+import type { provideDesign, Visible } from '/@/components/business/design/page-design';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ItemRelations from '../components/item-relations.vue';
 import ItemOverview from '../components/item-overview.vue';
@@ -74,6 +76,39 @@ const item: Item = {
 };
 
 describe('款号编辑契约', () => {
+  it('规格按主键只提交有修改权且变更的列和版本，保留清空操作', () => {
+    const fields: Visible[] = ['note', 'readonly'].map((code) => ({
+      field: { code, name: code, anchor: 'rows.skus', kind: 'TEXT', active: true, searchable: true, inList: true },
+      create: true, edit: code === 'note', options: [],
+    }));
+    const columns = useRowColumns({ rowFields: VueRuntime.computed(() => fields) } as ReturnType<typeof provideDesign>);
+    const original = structuredClone(item);
+    const first = original.skus![0];
+    first.rowExtensions = { note: ['已核对'] };
+    original.skus!.push({ ...first, id: '9223372036854775806', barcode: 'B2', version: 2 });
+    const draft = draftOf(structuredClone(original));
+    draft.skus!.reverse();
+    draft.skus![0].rowExtensions = { note: [], readonly: ['无权回写'] };
+    expect(buildItemInput(draft, original, allow, true, columns.prepare)).toEqual({
+      ...identity(original), skus: [{ id: '9223372036854775806', version: 2, rowExtensions: { note: [] } }],
+    });
+    expect(buildItemInput(draft, original, (key) => key !== 'skus', true, columns.prepare)).toEqual({});
+    expect(copyDraft(original, allow).skus).toBeUndefined();
+  });
+  it('套装补齐按编码和品牌档案唯一匹配，忽略停用，歧义及品牌不符不补', () => {
+    const child = structuredClone(item);
+    child.colors![0].id = '101';
+    child.sizes![0].id = '102';
+    child.brands![0].id = '103';
+    const sku = { ...item.skus![0], id: '200', itemColorId: '101', itemSizeId: '102', itemBrandId: '103', disabledFlag: false };
+    child.skus = [sku, { ...sku, id: '201', disabledFlag: true }];
+    expect(matchingChildSku(item, item.skus![0], child)).toBe('200');
+    child.skus[1].disabledFlag = false;
+    expect(matchingChildSku(item, item.skus![0], child)).toBeUndefined();
+    child.skus.pop();
+    child.brands![0].brandId = '99';
+    expect(matchingChildSku(item, item.skus![0], child)).toBeUndefined();
+  });
   it('用料试算按物料版本和规格分别汇总，损耗按百分比计算', () => {
     const line = { materialId: '10', sourceVersion: 2, quantity: '1.2', lossRate: '3', specName: '150' };
     const values = usageTotals([line, line, { ...line, sourceVersion: 1 }, { ...line, specName: '160' }], 10);

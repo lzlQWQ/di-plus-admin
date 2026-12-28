@@ -245,6 +245,7 @@
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -399,7 +400,7 @@
   const columnKey = computed(() => JSON.stringify(visible.value.map((c) => [c.dataIndex,c.title])));
   const saved = ref(visible.value);
   const columns = computed({
-    get: () => saved.value.filter((col) => visible.value.some((c) => c.dataIndex === col.dataIndex)),
+    get: () => permittedColumns(saved.value, (col) => visible.value.some((c) => c.dataIndex === col.dataIndex)),
     set: (value) => {
       saved.value = value;
     },

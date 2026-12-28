@@ -108,7 +108,8 @@ export interface SetPart extends Partial<Identity> {
   primaryFlag: boolean;
   sortOrder: number;
 }
-export interface Mapping {
+export interface Mapping extends Partial<Identity> {
+  rowExtensions?: Record<string, string[]>;
   partId: Id;
   childSkuId: Id;
   setSkuId?: Id;
@@ -120,6 +121,7 @@ export interface Combination {
   barcode?: string;
 }
 export interface Sku extends Combination, Identity, BarcodeDetails {
+  rowExtensions?: Record<string, string[]>;
   barcodeApprovedFlag?: boolean;
   tagPrice?: string;
   outPrice?: string;
@@ -500,6 +502,13 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
     }
     if (draftValue(next[key]) !== draftValue(before[key])) result[key] = next[key];
   }
+  // 组合、状态和价格由独立操作维护。保存款号时仅提交已变更的规格动态值。
+  if (original && draft.skus?.length && edit('skus') && prepare) {
+    const rows: Pick<Sku, 'id' | 'version' | 'rowExtensions'>[] = draft.skus.map(({ id, version }) => ({ id, version }));
+    prepare('skus', draft, original, rows);
+    const changed = rows.filter((row) => row.rowExtensions && Object.keys(row.rowExtensions).length);
+    if (changed.length) result.skus = changed;
+  }
   if (original && Object.keys(result).length) Object.assign(result, identity(original));
   return result;
 }
@@ -509,6 +518,21 @@ export function skuLabel(item: Item, row: Sku) {
   const size = item.sizes?.find((s) => s.id === row.itemSizeId);
   const brand = row.itemBrandId ? item.brands?.find((b) => b.id === row.itemBrandId) : undefined;
   return [color?.name || color?.code, size?.name || size?.code, brand?.brandName, row.barcode].filter(Boolean).join(' / ') || row.id;
+}
+
+/** 款色、款码主键只在款内有效。跨款按编码和品牌档案匹配，歧义留给经办人处理。 */
+export function matchingChildSku(parent: Item, sku: Sku, child: Item): Id | undefined {
+  const color = parent.colors?.find((row) => row.id === sku.itemColorId)?.code;
+  const size = parent.sizes?.find((row) => row.id === sku.itemSizeId)?.code;
+  if (!color || !size || parent.splitBrandFlag !== child.splitBrandFlag) return;
+  const brand = sku.itemBrandId && parent.brands?.find((row) => row.id === sku.itemBrandId)?.brandId;
+  if ((parent.splitBrandFlag || sku.itemBrandId) && !brand) return;
+  const colors = new Set(child.colors?.filter((row) => row.code === color).map((row) => row.id));
+  const sizes = new Set(child.sizes?.filter((row) => row.code === size).map((row) => row.id));
+  const brands = new Set(child.brands?.filter((row) => row.brandId === brand).map((row) => row.id));
+  const matches = child.skus?.filter((row) => row.disabledFlag === false && colors.has(row.itemColorId) && sizes.has(row.itemSizeId) &&
+    (brand ? !!row.itemBrandId && brands.has(row.itemBrandId) : !row.itemBrandId));
+  return matches?.length === 1 ? matches[0].id : undefined;
 }
 
 // 用整数保留两组八位小数，汇总后只做一次四舍五入。

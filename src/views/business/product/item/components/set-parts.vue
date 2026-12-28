@@ -3,7 +3,7 @@
     <template #extra><span style="display:inline-flex;margin-inline-end:8px"><RowSettings group="parts" /></span>
       <a-space v-if="editable" wrap>
         <a-button data-design-button="新建内建子款" v-if="canCreateChild" @click="add()">新建内建子款</a-button>
-        <a-button data-design-button="引用独立款" type="primary" @click="choose">引用独立款</a-button>
+        <a-button v-if="canReference" data-design-button="引用独立款" type="primary" @click="choose">引用独立款</a-button>
         <a-button data-design-button="套装组成·移除所选" danger :disabled="!checked.some(Boolean)" @click="remove">移除所选</a-button>
       </a-space>
     </template>
@@ -40,6 +40,9 @@
         <a-button type="primary" :disabled="!canPick" @click="pick">选用</a-button>
         <a-button :disabled="!list.current" @click="list.open()">详情</a-button>
       </div>
+      <div class="table-setting-block">
+        <TableOperator v-model="columns" :show-fullscreen="false" :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_SET_PICKER" :refresh="fetchItems" />
+      </div>
     </div>
     <RecordTable
       :data-source="candidates"
@@ -49,6 +52,9 @@
       :columns="columns"
       v-bind="list.table"
       row-key="id"
+      size="small"
+      bordered
+      :scroll="{ x: 'max-content' }"
       :pagination="false"
     >
       <template #bodyCell="{ record, column }">
@@ -81,6 +87,8 @@
 
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -96,6 +104,7 @@
   const draft = defineModel<Draft>({ required: true });
   const user = useUserStore();
   const editable = computed(() => !props.readonly && user.canEditField('productItem', 'parts'));
+  const canReference = computed(() => editable.value && user.hasPermission('product:item:query'));
   const canCreateChild = computed(() => editable.value && user.hasPermission('product:item:add') && user.canEditField('productItem', 'name'));
   const open = ref(false);
   const loading = ref(false);
@@ -115,15 +124,20 @@
     if (!draft.value.parts.some((p) => p.primaryFlag)) primary(0);
   }
   const list = useRecordList(() => candidates.value, { disabled: () => loading.value });
-  const columns = computed(() =>
+  const available = computed(() =>
     [
       { title: '款图', dataIndex: 'images', width: 86 },
-      { title: '款号', dataIndex: 'code' },
-      { title: '款名', dataIndex: 'name' },
+      { title: '款号', dataIndex: 'code', width: 182 },
+      { title: '款名', dataIndex: 'name', width: 220 },
     ].filter((c) => user.canViewField('productItem', c.dataIndex))
   );
+  const saved = ref<typeof available.value>();
+  const columns = computed({
+    get: () => (saved.value ?? available.value).filter((column) => user.canViewField('productItem', column.dataIndex)),
+    set: (value) => { saved.value = value; },
+  });
   const canPick = computed(
-    () => !loading.value && list.targets.length && list.targets.every((row) => !draft.value.parts.some((part) => part.childItemId === row.id))
+    () => canReference.value && !loading.value && list.targets.length && list.targets.every((row) => !draft.value.parts.some((part) => part.childItemId === row.id))
   );
   function pick() {
     if (canPick.value) list.targets.forEach((row) => add(row));
@@ -141,6 +155,7 @@
     open.value = false;
   }
   function choose() {
+    if (!canReference.value) return;
     open.value = true;
     query.value.pageNum = 1;
     void fetchItems();
