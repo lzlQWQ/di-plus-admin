@@ -24,6 +24,9 @@ export const salesApi = {
   page: (params: Query) => response<{ list: SalesOrder[]; total: number }>(getRequest(`${base}/page`, params)),
   detail: (id: Id) => response<SalesOrder>(getRequest(`${base}/${id}`)),
   quotas: (id: Id) => response<SalesLine[]>(getRequest(`${base}/${id}/quotas`)),
+  production: (id: Id) => response<{ id: Id; orderNo: string; status: string }[]>(getRequest(`${base}/${id}/production`)),
+  adjust: ({ id, version }: SalesOrder, lineId: Id, key: 'quantity' | 'price', value: string) =>
+    response<Id>(putRequest(`${base}/adjust`, { id, version, lineId, [key]: value })),
   options: (field: Reference, keyword?: string, id?: Id) =>
     response<{ id: Id; label: string }[]>(getRequest(`${base}/${field}/options`, { keyword, id })),
   save: (body: Record<string, unknown>, config?: Parameters<typeof postRequest>[2]) =>

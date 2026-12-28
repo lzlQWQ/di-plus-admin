@@ -165,6 +165,7 @@
   import { useUsageLink } from '/@/components/business/product/usage-link';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -325,14 +326,14 @@
         width: widths[key] ?? (key.endsWith('Id') ? 216 : key.endsWith('Time') ? 178 : 168),
         align: numeric.has(key) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: 'resize',
+        headerQuery: true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((column) => baseKeys.value.has(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
 
   const importRef = ref<{ open(): void }>();
@@ -405,6 +406,9 @@
       customerId: view('customerId') ? query.customerId : undefined,
       shop: view('shop') ? query.shop || undefined : undefined,
       extensionFilter: query.extensionFilter,
+      // 保留最近一次执行的查询快照，后续翻页和导出不受表头浮层草稿影响。
+      headerFilters: query.headerFilters?.map((item) => ({ ...item })),
+      headerSort: query.headerSort && { ...query.headerSort },
     };
   }
   let generation = 0;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { defineComponent, h, ssrContextKey } from 'vue';
+import { defineComponent, h, inject, ref, ssrContextKey } from 'vue';
+import { sheetKey } from '/@/components/business/design/row-columns';
 import * as VueRuntime from 'vue';
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
@@ -63,12 +64,20 @@ vi.mock('/@/components/business/design/inline', () => ({
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
-vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({
+  default: defineComponent({
+    setup() {
+      const sheet = inject(sheetKey)!;
+      return () => h('row-settings', { current: sheet.current(), writable: sheet.writable('lines') });
+    },
+  }),
+}));
+const hasQuery = ref(false);
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () => {
+    setup(_, { attrs, slots, expose }) {
+      expose({ hasQuery });
+      return () => {
         const columns = attrs.columns as object[];
         const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
         return h(
@@ -76,7 +85,8 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
           attrs,
           rows.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))
         );
-      },
+      };
+    },
   }),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
@@ -130,6 +140,7 @@ function mount() {
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-modal',
     'a-space',
     'a-tag',
     'a-radio',
@@ -166,6 +177,7 @@ function mount() {
   return { editor, root, panel };
 }
 beforeEach(() => {
+  hasQuery.value = false;
   api.denied.clear();
 
   vi.clearAllMocks();
@@ -268,12 +280,66 @@ describe('销售订单', () => {
     const draft = panel().draft;
     expect(draft.shop).toBeUndefined();
     expect(draft.id).toBeUndefined();
-    expect(draft.lines).toEqual([{ skuId: line.skuId, price: '10.2', quantity: '2', po: '海外', rowExtensions: { sales_note: ['快件'] } }]);
+    const copied = { skuId: line.skuId, price: '10.2', quantity: '2', po: '海外', rowExtensions: { sales_note: ['快件'] } };
+    expect(draft.lines).toEqual([{ ...copied, skuLabel: line.skuLabel }]);
     const picker = all(root).find((t) => t.props['aria-label'] === '交货日期')!;
     picker.props['onUpdate:value']('2999-01-01');
     await settle();
     await click(root, '保存草稿');
-    expect(api.postRequest).toHaveBeenCalledWith(base, { customerId: '12', date: draft.date, dueDate: '2999-01-01', lines: draft.lines }, undefined);
+    expect(api.postRequest).toHaveBeenCalledWith(base, { customerId: '12', date: draft.date, dueDate: '2999-01-01', lines: [copied] }, undefined);
+  });
+  it('已审调量仅发送所选行及版本，缺调价和生产单号权时不显示对应动作', async () => {
+    const { editor, root } = mount();
+    api.denied.add('sales:order:reprice');
+    api.denied.add('productionOrder.orderNo');
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED', version: 3 } });
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).not.toContain('调价');
+    expect(content(root)).not.toContain('关联生产单');
+    const button = all(root).find((item) => item.props.onClick && content(item).trim() === '调量')!;
+    button.props.onClick({ stopPropagation: vi.fn() });
+    await settle();
+    all(root).find((item) => item.props['aria-label'] === '新数量')!.props['onUpdate:value']('12');
+    await settle();
+    await all(root).find((item) => item.type === 'a-modal')!.props.onOk();
+    expect(api.putRequest).toHaveBeenCalledWith(base + '/adjust', { id, version: 3, lineId: line.id, quantity: '12' });
+  });
+  it('调价不回传数量、客户或扩展字段，追溯按原主键访问独立管理端入口', async () => {
+    await salesApi.adjust(record, line.id, 'price', '0.00000001');
+    expect(api.putRequest).toHaveBeenCalledWith(base + '/adjust', { id, version: 0, lineId: line.id, price: '0.00000001' });
+    await salesApi.production(id);
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/' + id + '/production');
+  });
+  it('客户不可见时保留列设置，不提供工作簿的原单主键', async () => {
+    const { editor, root } = mount();
+    api.denied.add('customer.name');
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, customerId: undefined, customerName: undefined } });
+    await editor.showModal(id);
+    await settle();
+    const settings = all(root).find((row) => row.type === 'row-settings')!;
+    expect(settings.props.current).not.toHaveProperty('id');
+    expect(settings.props.writable).toBe(false);
+  });
+  it('同规格明细只改第二行动态列，预览不写库，保存按原行键保留未改行和只读列', async () => {
+    const { editor, root, panel } = mount();
+    const other = { ...line, id: '9007199254740993126' };
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, lines: [line, other] } });
+    await editor.showModal(id);
+    await settle();
+    const settings = all(root).find((row) => row.type === 'row-settings')!;
+    expect(settings.props.current.id).toBe(id);
+    expect(settings.props.current.lines).toBe(panel().draft.lines);
+    expect(settings.props.writable).toBe(true);
+    settings.props.current.lines[1].rowExtensions = { sales_note: [], sales_private: ['只读'] };
+    await settle();
+    expect(api.putRequest).not.toHaveBeenCalled();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith(
+      base,
+      { id, version: 0, lines: [{ id: line.id }, { id: other.id, rowExtensions: { sales_note: [] } }] },
+      undefined
+    );
   });
   it('草稿修改保留全长行主键和版本号，不回传价格及只读动态字段', async () => {
     const { editor, root, panel } = mount();
@@ -310,6 +376,26 @@ describe('销售订单', () => {
     await editor.transfer(target, [line.id]);
     expect(api.allocate).toHaveBeenCalledWith({ sales: { salesOrderId: id, version: 0, lineIds: [line.id] } });
     expect(quotaIds([line, { id: 'other', available: '0' }], [])).toEqual([line.id]);
+  });
+  it('未勾选时转配货仅带入筛选命中的可配行，零命中不会转整单', async () => {
+    const target = { ...record, status: 'APPROVED', lines: [line, { ...line, id: '21', skuLabel: '夹克 L' }] };
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target });
+    await editor.showModal(id);
+    await settle();
+    const table = all(root).find((item) => item.type === 'table')!.props;
+    const sku = table.columns.find((column: { dataIndex: string }) => column.dataIndex === 'skuId');
+    expect(sku.headerValue(target.lines[1])).toBe('夹克 L');
+    hasQuery.value = true;
+    table.onLocalRows([]);
+    await settle();
+    await editor.transfer(target);
+    expect(api.getRequest).toHaveBeenCalledTimes(1);
+    table.onLocalRows([panel().draft.lines[1]]);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: target.lines });
+    await click(root, '转配货');
+    expect(api.allocate).toHaveBeenCalledWith({ sales: { salesOrderId: id, version: 0, lineIds: ['21'] } });
   });
   it('只有草稿可审核，单据动作仅提交主键和版本', async () => {
     const { editor, root } = mount();

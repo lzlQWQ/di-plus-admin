@@ -123,6 +123,43 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('销售列表', () => {
+  it('表头条件与主查询共同生效，分页、导出保留已执行的筛选排序，重置清空', async () => {
+    const { root, find } = await mount();
+    const columns = find('table').columns;
+    expect(columns).toHaveLength(11);
+    expect(columns.every((column: { headerQuery: boolean }) => column.headerQuery === true)).toBe(true);
+    find('pagination').onChange(2, 20);
+    await settle();
+    const table = find('table');
+    const headerFilters = [{ field: 'customerName', value: '零售' }];
+    const headerSort = { field: 'totalAmount', asc: false };
+    Object.assign(table.query, { shop: '直营', headerFilters: [{ ...headerFilters[0] }], headerSort: { ...headerSort } });
+    table.onQueryChange();
+    await settle();
+    const applied = { shop: '直营', headerFilters, headerSort };
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/sales/order/page', expect.objectContaining({ ...applied, pageNum: 1 }));
+    table.query.headerSort.asc = true;
+    table.query.headerFilters[0].value = '未执行';
+    find('pagination').onChange(2, 20);
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/sales/order/page', expect.objectContaining({ ...applied, pageNum: 2 }));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/sales/order/exports', expect.objectContaining({ ...applied, pageNum: 1 }));
+    await click(root, '重置');
+    expect(mocks.page).toHaveBeenLastCalledWith(
+      '/admin/sales/order/page',
+      expect.objectContaining({ headerFilters: undefined, headerSort: undefined, pageNum: 1 })
+    );
+  });
+  it('失去规格或客户名称权限时不允许相应表头查排', async () => {
+    mocks.denied.add('productItem.sizes');
+    mocks.denied.add('customer.name');
+    const { find } = await mount();
+    const keys = find('table').columns.map((column: { dataIndex: string }) => column.dataIndex);
+    expect(keys).not.toContain('customerName');
+    expect(keys).not.toContain('totalQuantity');
+    expect(keys).not.toContain('totalAmount');
+  });
   it('客户和店铺可组合，隐藏客户权时不会保留客户条件', async () => {
     const { find } = await mount();
     find('reference')['onUpdate:value']('9007199254740993123');

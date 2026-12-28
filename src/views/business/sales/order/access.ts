@@ -67,9 +67,11 @@ export function useSalesAccess() {
       case 'skuId':
         return (['itemId', 'itemColorId', 'itemSizeId'] as const).every(sku.view);
       case 'totalQuantity':
+        return view('skuId') && view('quantity');
       case 'used':
         return view('quantity');
       case 'totalAmount':
+        return view('skuId') && view('quantity') && view('price');
       case 'amount':
         return view('quantity') && view('price');
       case 'available':
