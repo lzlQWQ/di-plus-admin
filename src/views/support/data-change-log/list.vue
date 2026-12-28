@@ -9,7 +9,13 @@
         <a-input v-model:value="queryForm.operatorUserName" placeholder="操作者名称" style="width: 160px" />
       </a-form-item>
       <a-form-item label="业务类型" class="query-form-item">
-        <EnumSelect v-model:value="queryForm.businessType" enum-name="DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM" placeholder="全部类型" width="160px" />
+        <EnumSelect
+          v-model:value="queryForm.businessType"
+          enum-name="DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM"
+          :hidden-option="[DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PAGE_EXTENSION.value]"
+          placeholder="全部类型"
+          width="160px"
+        />
       </a-form-item>
       <a-form-item label="目标数据ID" class="query-form-item">
         <a-input v-model:value="queryForm.targetDataId" placeholder="目标数据ID" style="width: 160px" />
@@ -55,6 +61,9 @@
           <template #icon><DownloadOutlined /></template> 导出
         </a-button>
       </div>
+      <div class="table-setting-block">
+        <TableOperator v-model="columns" :refresh="queryData" :table-id="TABLE_ID_CONST.SUPPORT.DATA_CHANGE_LOG" />
+      </div>
     </a-row>
     <RecordTable
       v-bind="list.table"
@@ -92,7 +101,7 @@
         show-quick-jumper
         :page-size-options="PAGE_SIZE_OPTIONS"
         :total="total"
-        :show-total="(count: number) => `共${count}条`"
+        :show-total="showTableTotal"
         @change="queryData"
       />
     </div>
@@ -103,12 +112,15 @@
 
 <script setup lang="ts">
   import { useRecordList } from '/@/components/framework/record-list';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import dayjs, { type Dayjs } from 'dayjs';
   import { useRoute } from 'vue-router';
   import { watch, reactive, ref } from 'vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
-  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+  import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { defaultTimeRanges } from '/@/lib/default-time-ranges';
   import { errorReporter } from '/@/lib/error-reporter';
   import { dataChangeLogApi } from '/@/api/support/data-change-log-api';
@@ -120,7 +132,7 @@
 
   const ACTION_LABELS: Record<number, string> = { 1: '新增', 2: '修改', 3: '删除' };
   const SOURCE_LABELS: Record<number, string> = { 1: '人员操作', 2: '系统任务', 3: '第三方调用' };
-  const columns = [
+  const columns = ref([
     { title: '发生时间', dataIndex: 'occurTime', width: 170 },
     { title: '操作者', dataIndex: 'operatorUserName', width: 110 },
     { title: '业务类型', dataIndex: 'businessType', width: 120 },
@@ -128,7 +140,7 @@
     { title: '来源', dataIndex: 'sourceType', width: 90 },
     { title: '变更摘要', dataIndex: 'changeSummary', ellipsis: true },
     { title: '请求标识', dataIndex: 'requestId', ellipsis: true },
-  ];
+  ]);
   const createDefaultQueryForm = () => ({
     businessType: undefined as string | number | undefined,
     targetDataId: undefined as string | undefined,
