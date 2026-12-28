@@ -26,6 +26,15 @@ export const fileApi = {
    */ download: (fileKey: string) => {
     return getDownload(`/admin/support/file/${fileKey}/content`);
   },
+  /** 带目录的通用私有图片经鉴权读取，不把凭据拼进图片链接。 */
+  imageContent: async (fileKey: string): Promise<Blob> => {
+    if (!fileKey.startsWith('private/common/') || fileKey.split('/').some((part) => !part || part === '.' || part === '..'))
+      throw new Error('图片路径无效');
+    const path = fileKey.split('/').map(encodeURIComponent).join('/');
+    const { data } = await getRequest('/admin/support/file/content/' + path, undefined, { responseType: 'blob' });
+    if (!(data instanceof Blob) || !data.size || data.type.includes('json')) throw new Error('图片不可用');
+    return data;
+  },
 };
 
 /** 将持久文件标识或管理端内容路径换成访问链接。 */
