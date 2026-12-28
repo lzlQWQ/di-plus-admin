@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
+import dayjs from 'dayjs';
+import { stockMonthApi, type MonthPage } from '/@/api/business/stock/month-api';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import StockMonthList from '/@/views/business/stock/month/list.vue';
+
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
+  denied: new Set<string>(), current: true,
+}));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, postRequest: mocks.post, getDownload: mocks.download }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.current }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => !mocks.denied.has(key),
+    canViewField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
+  }),
+}));
+vi.mock('ant-design-vue', () => ({
+  Modal: { confirm: mocks.confirm }, message: { success: mocks.success }, theme: { useToken: () => ({ token: ref({}) }) },
+}));
+vi.mock('@ant-design/icons-vue', () => ({
+  SearchOutlined: () => null, ReloadOutlined: () => null, DownloadOutlined: () => null, UpOutlined: () => null, DownOutlined: () => null,
+}));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('warehouse') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    setup: (_, ctx) => () => ctx.attrs.open ? h('panel', ctx.attrs, ctx.slots.default?.()) : null,
+  }),
+}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+
+const warehouseId = '9007199254740993701';
+const lot = { id: '9007199254740993703', batch: '00041', closing: '0.00000010', opening: '0.0000' };
+const month = '2023-12';
+const api = '/admin/stock/month';
+const response = (props: Partial<MonthPage> = {}) => ({
+  data: { warehouseName: '成品一仓', month, list: [lot], total: 42, version: 0, canOperate: true, closed: false, nextMonth: month, ...props },
+});
+let cleanup: (() => void) | undefined;
+async function mount() {
+  const app = renderer.createApp(StockMonthList);
+  for (const name of ['form', 'form-item', 'row', 'date-picker', 'input', 'button', 'checkbox', 'alert', 'empty', 'space', 'card', 'tag', 'pagination', 'descriptions', 'descriptions-item'])
+    app.component('a-' + name, container(name));
+  app.directive('privilege', {});
+  app.component('a-popover', defineComponent({
+    setup: (_, ctx) => () => h('popover', [ctx.slots.default?.(), ctx.slots.content?.()]),
+  }));
+  const root = node('root');
+  app.mount(root);
+  cleanup = () => app.unmount();
+  await settle();
+  const find = (name: string, index = 0) => all(root).filter((n) => n.type === name)[index]?.props;
+  const button = (label: string) => all(root).find((n) => n.type === 'button' && content(n).trim() === label)?.props;
+  const query = async (period = month, warehouse = warehouseId) => {
+    find('date-picker')['onUpdate:value'](period);
+    find('warehouse')['onUpdate:value'](warehouse);
+    find('warehouse').onChange();
+    await settle();
+  };
+  return { root, find, button, query };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.denied.clear();
+  mocks.current = true;
+  mocks.confirm.mockImplementation(() => ({ destroy: mocks.destroy }));
+  mocks.get.mockResolvedValue(response());
+  mocks.post.mockResolvedValue({});
+});
+afterEach(() => cleanup?.());
+
+describe('成品月结报表', () => {
+  it('仅查选中仓库，翻页、导出沿用已查询条件，重置保留分页条数', async () => {
+    const { root, find, query } = await mount();
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(find('warehouse').type).toBe('stockMonthWarehouse');
+    await stockMonthApi.warehouses('成品');
+    expect(mocks.get).toHaveBeenCalledWith(api + '/options/warehouseId', { keyword: '成品' });
+    await click(root, '更多筛选');
+    find('input')['onUpdate:value'](' 00041 ');
+    find('input', 1)['onUpdate:value']('PO01');
+    find('checkbox')['onUpdate:checked'](true);
+    await query();
+    expect(content(root)).toContain('试算');
+    expect(find('table')['data-source'][0].id).toBe(lot.id);
+    find('input')['onUpdate:value']('未提交');
+    find('pagination').onChange(1, 20);
+    await settle();
+    find('pagination').onChange(2, 20);
+    await settle();
+    const conditions = { warehouseId, month, keyword: '00041', po: 'PO01', hideZero: true, pageSize: 20 };
+    expect(mocks.get).toHaveBeenLastCalledWith(api + '/page', { ...conditions, pageNum: 2 });
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(api + '/exports', { ...conditions, pageNum: 1 });
+    await click(root, '重置');
+    expect(find('warehouse').value).toBeUndefined();
+    expect(find('table')['data-source']).toEqual([]);
+    await query();
+    expect(mocks.get).toHaveBeenLastCalledWith(api + '/page', { warehouseId, month, pageNum: 1, pageSize: 20 });
+    find('table').customRow(find('table')['data-source'][0]).onKeydown({ key: 'Enter', preventDefault: vi.fn() });
+    await settle();
+    expect(content(root)).toContain('00041');
+    expect(content(root)).toContain('0.0000001');
+    expect(content(root)).not.toContain('0.00000010');
+    expect(content(root)).not.toContain(lot.id);
+  });
+  it('封账只提交仓库、月份、版本，连点只写一次，回读后跨年反月结', async () => {
+    const { root, find, query, button } = await mount();
+    find('input')['onUpdate:value']('00041');
+    await query();
+    expect(button('反月结')?.disabled).toBe(true);
+    await click(root, '月结');
+    const dialog = mocks.confirm.mock.calls[0][0];
+    expect(dialog.content).toContain('成品一仓');
+    expect(dialog.content).toContain('整仓');
+    expect(mocks.post).not.toHaveBeenCalled();
+    mocks.get.mockResolvedValueOnce(response({
+      version: 3, closed: true, nextMonth: '2024-01', closedBy: '月结员',
+      history: [{ operation: '月结', time: '2024-01-02 08:30:00' }],
+    }));
+    await Promise.all([dialog.onOk(), dialog.onOk()]);
+    await settle();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post).toHaveBeenCalledWith(api + '/closures', { warehouseId, month, version: 0 });
+    expect(content(root)).toContain('已月结');
+    expect(content(root)).toContain('月结员');
+    expect(content(root)).toContain('2024-01-02 08:30:00');
+    expect(button('月结')?.disabled).toBe(true);
+    await click(root, '反月结');
+    await mocks.confirm.mock.calls[1][0].onOk();
+    expect(mocks.post).toHaveBeenLastCalledWith(api + '/reversals', { warehouseId, month, version: 3 });
+    expect(mocks.get).toHaveBeenCalledTimes(3);
+  });
+  it('月结操作取消后不能通过旧确认回调再次提交', async () => {
+    const { root, query } = await mount();
+    await query();
+    await click(root, '月结');
+    const first = mocks.confirm.mock.calls[0][0];
+    first.onCancel();
+    await click(root, '月结');
+    first.afterClose();
+    await first.onOk();
+    expect(mocks.post).not.toHaveBeenCalled();
+    await mocks.confirm.mock.calls[1][0].onOk();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+  });
+  it('未授予月结状态和历史时不推断试算、下一结账月或执行入口', async () => {
+    mocks.denied.add('stockMonth.closed');
+    mocks.denied.add('stockMonth.history');
+    const { root, button, query } = await mount();
+    mocks.get.mockResolvedValueOnce(response({ history: [{ operation: '月结', time: '2024-01-02 08:30:00' }] }));
+    await query();
+    expect(content(root)).not.toContain('试算');
+    expect(content(root)).not.toContain('下一结账月');
+    expect(content(root)).not.toContain('2024-01-02 08:30:00');
+    expect(button('月结')).toBeUndefined();
+    expect(button('反月结')).toBeUndefined();
+    expect(button('导出')).toBeDefined();
+  });
+  it('本月仅试算、无流水不能月结、非最新封账月不能反月结', async () => {
+    const { query, button } = await mount();
+    const current = dayjs().format('YYYY-MM');
+    mocks.get.mockResolvedValueOnce(response({ month: current, nextMonth: current }));
+    await query(current);
+    expect(button('月结')?.disabled).toBe(true);
+    mocks.get.mockResolvedValueOnce(response({ nextMonth: undefined }));
+    await query();
+    expect(button('月结')?.disabled).toBe(true);
+    mocks.get.mockResolvedValueOnce(response({ closed: true, nextMonth: '2024-02' }));
+    await query();
+    expect(button('反月结')?.disabled).toBe(true);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+  it('仓库仅有查询范围时，月结、补结和反月结均不可执行', async () => {
+    const { root, query, button } = await mount();
+    mocks.get.mockResolvedValueOnce(response({ canOperate: false }));
+    await query();
+    expect(content(root)).toContain('当前仓库仅可查询');
+    expect(button('月结')?.disabled).toBe(true);
+    expect(button('导出')?.disabled).toBe(false);
+    mocks.get.mockResolvedValueOnce(response({ canOperate: false, nextMonth: '2023-11' }));
+    await query();
+    expect(button('补结至所选月')?.disabled).toBe(true);
+    mocks.get.mockResolvedValueOnce(response({ canOperate: false, closed: true, nextMonth: '2024-01' }));
+    await query();
+    expect(button('反月结')?.disabled).toBe(true);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+  it('补结提示完整区间，失败只刷新不重发', async () => {
+    const { root, query } = await mount();
+    mocks.get.mockResolvedValueOnce(response({ nextMonth: '2022-12', version: 9 }));
+    await query();
+    await click(root, '补结至所选月');
+    const dialog = mocks.confirm.mock.calls[0][0];
+    expect(dialog.content).toContain('2022-12 至 2023-12');
+    mocks.post.mockRejectedValueOnce(new Error('断网'));
+    await dialog.onOk();
+    await settle();
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post).toHaveBeenCalledWith(api + '/closures', { warehouseId, month, version: 9, catchUp: true });
+    expect(mocks.success).not.toHaveBeenCalled();
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+  });
+  it('阻止旧仓响应覆盖新仓，确认后切换会话不写入', async () => {
+    const { root, query } = await mount();
+    let finish!: (value: ReturnType<typeof response>) => void;
+    mocks.get.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await query();
+    mocks.get.mockResolvedValueOnce(response({ warehouseName: '二仓' }));
+    await query(month, '9007199254740993718');
+    finish(response());
+    await settle();
+    expect(content(root)).toContain('二仓');
+    expect(content(root)).not.toContain('成品一仓');
+    await click(root, '月结');
+    mocks.current = false;
+    await mocks.confirm.mock.calls[0][0].onOk();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+  it('隐藏无权字段和筛选，个人偏好不能恢复受限列，导出与封账操作独立', async () => {
+    for (const key of ['stockMonth.closing', 'stockMonth.closedBy', 'stock:month:export', 'stock:month:close', 'stockFinished.po', 'productItem.colors', 'basic:location:query']) mocks.denied.add(key);
+    const { root, query, find, button } = await mount();
+    mocks.get.mockResolvedValueOnce(response({ closed: true, nextMonth: '2024-01', closedBy: '不可见姓名' }));
+    await query();
+    expect(button('导出')).toBeUndefined();
+    expect(button('月结')).toBeUndefined();
+    expect(button('反月结')?.disabled).toBe(false);
+    expect(content(root)).not.toContain('不可见姓名');
+    expect(find('checkbox')).toBeUndefined();
+    const columns = find('table').columns;
+    for (const key of ['id', 'po', 'closing', 'color', 'binName']) expect(columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+    find('operator')['onUpdate:modelValue']([...columns, { dataIndex: 'closing' }]);
+    await settle();
+    expect(find('table').columns).toEqual(columns);
+  });
+  it.each(['stockMonth.month', 'stockMonth.warehouseName', 'stockFinished.eventTime', 'stockFinished.balance', 'product:item:query', 'stock:finished:query'])('缺少 %s 不加载仓库及报表', async (key) => {
+    mocks.denied.add(key);
+    const { find } = await mount();
+    expect(find('warehouse')).toBeUndefined();
+    expect(find('alert').message).toBeTruthy();
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+});
