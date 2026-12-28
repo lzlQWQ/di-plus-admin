@@ -2,17 +2,38 @@
   <OrderList kind="productionOrder">
     <template #related="{ target, blocked }">
       <a-button v-if="canPlan" :disabled="blocked || !available(target)" @click="openPlan(target)">物料计划</a-button>
+      <a-button v-if="transfer()" :disabled="blocked || !canIssue(target) || issuing || !!editor?.visible" @click="issue(target)">下达制单</a-button>
     </template>
   </OrderList>
+  <MpsForm v-if="mounted && transfer()" ref="editor" />
 </template>
 <script setup lang="ts">
-  import { computed } from 'vue';
+  import { computed, nextTick, ref } from 'vue';
+  import MpsForm from '/@/views/business/mps/order/form.vue';
+  import { useMpsAccess } from '/@/views/business/mps/order/access';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRouter } from 'vue-router';
   import OrderList from '/@/components/business/order/list.vue';
   import type { Order } from '/@/api/business/order/order-api';
   import { useUserStore } from '/@/store/modules/system/user';
   const router = useRouter();
   const user = useUserStore();
+  const { transfer } = useMpsAccess();
+  const editor = ref<InstanceType<typeof MpsForm>>();
+  const mounted = ref(false);
+  const issuing = ref(false);
+  async function issue(row?: Order) {
+    if (!canIssue(row) || !row?.id || !transfer() || issuing.value || editor.value?.visible) return;
+    const session = captureSession();
+    issuing.value = true;
+    try {
+      mounted.value = true;
+      await nextTick();
+      if (isCurrentSession(session) && transfer()) await editor.value?.showModal(undefined, row.id);
+    } finally {
+      issuing.value = false;
+    }
+  }
   const canPlan = computed(
     () =>
       user.hasPermission('order:materialplan:query') &&
@@ -21,6 +42,7 @@
       user.canViewField('materialPlan', 'orderNo')
   );
   const available = (row?: Order) => !!row?.id && ['APPROVED', 'FINANCED'].includes(row.status || '');
+  const canIssue = (row?: Order) => available(row) && row?.adjustmentStatus !== 'PENDING';
   function openPlan(row?: Order) {
     if (canPlan.value && available(row)) void router.push({ path: '/business/order/material-plan/list', query: { orderId: row?.id } });
   }

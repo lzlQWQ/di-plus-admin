@@ -1,0 +1,287 @@
+import Decimal from 'decimal.js';
+import { computed, inject } from 'vue';
+import { routerKey } from 'vue-router';
+import { useAccess } from '/@/components/business/notice/access';
+import type { Kind } from '/@/api/business/notice/notice-model';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import { useUserStore } from '/@/store/modules/system/user';
+import { displayDecimal } from '/@/lib/decimal';
+import type { Action, MpsOrder, Line, Snapshot } from '/@/api/business/mps/order/order-model';
+
+export const meta = {
+  resource: 'mpsOrder',
+  title: '生产制单',
+  permission: 'mps:order:',
+  tableId: TABLE_ID_CONST.BUSINESS.MPS_ORDER,
+  headers: ['productionId', 'date', 'dueDate', 'remark'],
+  required: ['productionId', 'date', 'dueDate', 'lines', 'productionLineId', 'quantity'],
+} as const;
+export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', VOID: '已作废' };
+export const colors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'success', VOID: 'default' };
+export const actions: Record<Action, string> = { approve: '审核', unapprove: '反审核', void: '作废', delete: '删除' };
+export const fromStatus: Record<Action, string> = { approve: 'DRAFT', unapprove: 'APPROVED', void: 'DRAFT', delete: 'DRAFT' };
+export const operations = Object.keys(actions) as Action[];
+export const titles: Record<string, string> = {
+  packs: '包装',
+  packName: '包装名称',
+  pieces: '装箱件数',
+  boxLength: '箱长',
+  boxWidth: '箱宽',
+  boxHeight: '箱高',
+  boxWeight: '箱重',
+  number: '制单号',
+  status: '状态',
+  productionId: '生产订单',
+  date: '开单日期',
+  dueDate: '交货日期',
+  remark: '制单备注',
+  totalQuantity: '制单数量',
+  productionRemark: '生产说明',
+  packingRemark: '包装说明',
+  lines: '制单明细',
+  productionLineId: '生产订单行',
+  itemCode: '款号',
+  itemName: '款名',
+  po: 'PO',
+  color: '颜色',
+  sizeName: '尺码',
+  orderQuantity: '订单数',
+  used: '其他制单占用',
+  available: '可下达',
+  quantity: '本次下达',
+  lineRemark: '明细备注',
+  steps: '制单工序',
+  operationId: '工序名称',
+  operationCode: '工序编码',
+  workHours: '工时',
+  price: '工价',
+  stepRemark: '工序备注',
+  materials: '用料',
+  materialCode: '物料编码',
+  materialName: '物料名称',
+  specName: '规格',
+  unitName: '单位',
+  usageName: '用途',
+  colorNumber: '色号',
+  styleColor: '款色',
+  styleSize: '款码',
+  singleQty: '单耗',
+  lossRate: '损耗率',
+  requiredQty: '需求量',
+  measurements: '分码尺寸',
+  position: '部位',
+  method: '量法',
+  sizeCode: '尺码',
+  value: '尺寸',
+  tolerance: '公差',
+  crafts: '工艺要求',
+  instruction: '工艺说明',
+  routes: '工艺路线',
+  patternCode: '路线编码',
+  patternName: '路线名称',
+  craftRemark: '工艺备注',
+  routePrice: '路线工价',
+  createTime: '创建时间',
+  updateTime: '更新时间',
+  extensions: '动态字段',
+};
+export const auditKeys = ['createTime', 'updateTime'] as const;
+export function auditTime(value?: string | null) {
+  return value?.replace(/^(\d{4}-\d{2}-\d{2})T/, '$1 ') || '—';
+}
+export const lineColumns = ['itemCode', 'po', 'color', 'sizeName', 'available', 'quantity', 'orderQuantity', 'used', 'itemName', 'lineRemark'];
+export const stepColumns = ['operationCode', 'operationId', 'workHours', 'price', 'stepRemark'];
+export const snapshots: Record<Snapshot, string[]> = {
+  packs: ['packName', 'pieces', 'boxLength', 'boxWidth', 'boxHeight', 'boxWeight'],
+  materials: [
+    'materialCode',
+    'materialName',
+    'specName',
+    'unitName',
+    'usageName',
+    'colorNumber',
+    'styleColor',
+    'styleSize',
+    'po',
+    'singleQty',
+    'lossRate',
+    'requiredQty',
+  ],
+  measurements: ['position', 'method', 'sizeCode', 'value', 'tolerance'],
+  crafts: ['position', 'instruction'],
+  routes: ['patternCode', 'patternName', 'craftRemark', 'routePrice'],
+};
+export const groups = Object.keys(snapshots) as Snapshot[];
+export const numeric = new Set([
+  'totalQuantity',
+  'quantity',
+  'workHours',
+  'price',
+  'orderQuantity',
+  'used',
+  'available',
+  'singleQty',
+  'lossRate',
+  'requiredQty',
+  'routePrice',
+  'pieces',
+  'boxLength',
+  'boxWidth',
+  'boxHeight',
+  'boxWeight',
+]);
+export const labelKey = (key: string) => (key === 'productionId' ? 'productionNo' : key === 'operationId' ? 'operationName' : key);
+export const mandatory = (key: string) => meta.required.some((field) => field === key);
+const lineKeys = ['productionLineId', 'quantity', 'lineRemark'];
+const stepKeys = ['operationId', 'price', 'stepRemark'];
+const operationKeys: Record<string, string> = { operationId: 'name', operationCode: 'code', price: 'price', workHours: 'workHours' };
+const sourceKeys: Record<string, string> = {
+  itemCode: 'itemCode',
+  itemName: 'itemName',
+  po: 'po',
+  color: 'color',
+  sizeName: 'sizeName',
+  quantity: 'quantity',
+  orderQuantity: 'quantity',
+};
+
+export function useMpsAccess() {
+  const user = useUserStore();
+  const can = (op: string) =>
+    user.permissionsReady && user.hasPermission(meta.permission + 'query') && (op === 'query' || user.hasPermission(meta.permission + op));
+  const order = (key: string) => user.hasPermission('order:productionorder:query') && user.canViewField('productionOrder', key);
+  const view = (key: string): boolean => {
+    if (!can('query') || !user.canViewField(meta.resource, key)) return false;
+    if (key === 'productionId') return ['orderNo', 'status', 'adjustmentStatus'].every(order);
+    if (key === 'lines')
+      return (
+        view('productionId') &&
+        order('lines') &&
+        user.canViewField('productionOrderLine', 'itemId') &&
+        user.hasPermission('product:item:query') &&
+        user.canViewField('productItem', 'code')
+      );
+    if (key === 'steps')
+      return (
+        user.hasPermission('process:operation:query') &&
+        ['name', 'status', 'checkState'].every((field) => user.canViewField('processOperation', field))
+      );
+    if (key === 'productionRemark' || key === 'packingRemark') return order(key);
+    if (key === 'materials')
+      return view('lines') && order('productionBom') && ['materialId', 'itemId'].every((field) => user.canViewField('productionOrderBom', field));
+    if (key === 'measurements') return view('lines') && order(key) && user.canViewField('productionOrderMeasurement', 'itemId');
+    if (key === 'crafts') return view('lines') && user.canViewField('productItem', 'crafts');
+    if (key === 'routes') return view('lines') && user.hasPermission('product:route:query') && user.canViewField('productItemRoute', 'checkState');
+    if (key === 'packs')
+      return view('lines') && user.hasPermission('product:item:techQuery') && user.canViewField('productItemTechBox', 'approvedFlag');
+    if (key === 'productionLineId' || lineColumns.includes(key)) {
+      if (!view('lines')) return false;
+      if (sourceKeys[key] && !user.canViewField('productionOrderLine', sourceKeys[key])) return false;
+      if (key === 'used') return view('quantity') && view('orderQuantity');
+      if (key === 'available') return view('used');
+      if (key === 'itemName') return user.canViewField('productItem', 'name');
+      if (key === 'sizeName' || key === 'color') return user.canViewField('productItem', key === 'sizeName' ? 'sizes' : 'colors');
+    }
+    if (stepColumns.includes(key)) {
+      if (!view('steps')) return false;
+      if (operationKeys[key]) return user.hasPermission('process:operation:query') && user.canViewField('processOperation', operationKeys[key]);
+    }
+    if (key === 'totalQuantity') return view('quantity');
+    return true;
+  };
+  function write(key: string, creating: boolean) {
+    if (!view(key) || !can(creating ? 'add' : 'update')) return false;
+    const resource = meta.resource + (creating ? 'Create' : '');
+    const allowed = (name: string) => user.canEditField(resource, name);
+    if (lineKeys.includes(key)) return allowed('lines') && allowed(key);
+    if (stepKeys.includes(key)) return allowed('steps') && allowed(key);
+    return (key === 'lines' || key === 'steps' || meta.headers.some((k) => k === key)) && allowed(key);
+  }
+  const snapshotView = (group: Snapshot, key: string): boolean => {
+    if (!view(group) || !view(key)) return false;
+    switch (group) {
+      case 'materials':
+        if (key === 'requiredQty')
+          return view('quantity') && ['singleQty', 'lossRate', 'styleColor', 'styleSize', 'po'].every((field) => snapshotView('materials', field));
+        if ((key === 'styleColor' && !view('color')) || (key === 'styleSize' && !view('sizeName'))) return false;
+        return user.canViewField('productionOrderBom', key === 'singleQty' ? 'quantity' : key);
+      case 'measurements':
+        return user.canViewField('productionOrderMeasurement', key);
+      case 'routes':
+        return user.canViewField('productItemRoute', key === 'routePrice' ? 'price' : key);
+      case 'packs':
+        return user.canViewField('productItemTechBox', key === 'packName' ? 'name' : key);
+      default:
+        return true;
+    }
+  };
+  const hasSource = () => view('lines');
+  const transfer = () =>
+    can('add') &&
+    can('transfer') &&
+    user.hasPermission('order:productionorder:transfer') &&
+    hasSource() &&
+    view('available') &&
+    view('status') &&
+    view('productionLineId');
+  const missing = () => meta.required.filter((key) => !write(key, true));
+  const authorized = (op: Action) => can(op) && view('status') && hasSource() && (op !== 'approve' || (view('quantity') && view('productionLineId')));
+  const allowed = (record: MpsOrder | undefined, op: Action) =>
+    !!record?.id && record.version != null && record.status === fromStatus[op] && !!record.productionId && authorized(op);
+  return { can, view, write, order, transfer, missing, authorized, allowed, hasSource, snapshotView };
+}
+const Units = Decimal.clone({ precision: 48 });
+// 只带主键跳转。领料通知页按当前人员权限重新查选项及余额，不从浏览器传递需求量。
+export function useNotices() {
+  const router = inject(routerKey, null);
+  const { view, snapshotView } = useMpsAccess();
+  const resources = { fabric: useAccess('fabric'), accessory: useAccess('accessory') };
+  const options: { kind: Kind; label: string }[] = [
+    { kind: 'fabric', label: '面料领料通知' },
+    { kind: 'accessory', label: '辅料领料通知' },
+  ];
+  const notices = computed(() =>
+    router && ['number', 'status', 'productionId', 'productionLineId'].every(view) && snapshotView('materials', 'requiredQty')
+      ? options.filter(({ kind }) => {
+          const access = resources[kind];
+          return access.can('add') && !access.missing().length && access.mayUseDemand('plan') && access.write('mpsId', true);
+        })
+      : []
+  );
+  const canNotify = (record?: MpsOrder) => !!record?.id && record.status === 'APPROVED' && !!record.productionId;
+  function notify(kind: Kind, record?: MpsOrder) {
+    if (!record || !canNotify(record) || !notices.value.some((option) => option.kind === kind)) return;
+    void router?.push({ path: '/business/notice/' + kind + '/list', query: { mps: record.id, production: record.productionId } });
+  }
+  return { notices, canNotify, notify };
+}
+export function numberIssue(text?: string | null, limit?: string, price = false) {
+  if (!text && price) return;
+  if (!text || !/^\d{1,12}(?:\.\d{1,8})?$/.test(text)) return '请填非负数，最多 12 位整数、8 位小数';
+  if (!price && (!new Units(text).isInteger() || new Units(text).isZero())) return '下达数量须为正整数';
+  if (limit != null && new Units(text).gt(limit)) return '超过可下达数量 ' + displayDecimal(limit);
+}
+export function total(lines: Line[]) {
+  if (!lines.length || lines.some((x) => numberIssue(x.quantity))) return;
+  return lines.reduce((sum, x) => sum.plus(x.quantity!), new Units(0)).toFixed();
+}
+export function changes(row: object, previous: object | undefined, keys: string[]) {
+  const result: Record<string, string | null> = {};
+  for (const key of keys) {
+    const value = (obj?: object) => {
+      const raw = obj && Reflect.get(obj, key);
+      if (raw == null || raw === '') return null;
+      return numeric.has(key) ? displayDecimal(raw) : raw.trim() || null;
+    };
+    if (value(row) !== value(previous)) result[key] = value(row) ?? '';
+  }
+  return result;
+}
+export function checkSelection(current: Line[], selected: Line[]) {
+  const lines = [...current, ...selected];
+  const ids = new Set(lines.map((x) => x.productionLineId));
+  if (!selected.length) return '请勾选生产行';
+  if (ids.size !== lines.length || ids.has(undefined)) return '来源行重复或不可访问，请重新选择';
+  if (new Set(lines.map((x) => x.itemId)).size > 1) return '同一制单只能选一个款号，请按款分批下达';
+  if (selected.some((x) => x.available != null && new Units(x.available).lte(0))) return '所选生产行已无可下达余量';
+}

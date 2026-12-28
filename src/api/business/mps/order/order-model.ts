@@ -1,0 +1,71 @@
+import type { Id } from '/@/types/id';
+import type { Values } from '/@/components/business/design/page-design';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+
+export type Action = 'approve' | 'unapprove' | 'void' | 'delete';
+export interface Line {
+  id?: Id;
+  productionLineId?: Id;
+  itemId?: Id;
+  itemCode?: string;
+  itemName?: string;
+  po?: string;
+  color?: string;
+  sizeName?: string;
+  orderQuantity?: string;
+  quantity?: string | null;
+  used?: string;
+  available?: string;
+  lineRemark?: string;
+  rowExtensions?: Values;
+}
+export interface Source {
+  id: Id;
+  orderNo: string;
+  version: number;
+  deliveryDate?: string;
+  lines?: Line[];
+}
+export interface Step {
+  id?: Id;
+  operationId?: Id;
+  operationCode?: string;
+  operationName?: string;
+  workHours?: string;
+  price?: string | null;
+  stepRemark?: string;
+}
+export interface Operation extends Step {
+  id: Id;
+}
+export type Snapshot = 'materials' | 'measurements' | 'crafts' | 'routes' | 'packs';
+export interface MpsOrder extends Partial<Record<Snapshot, Record<string, string>[]>> {
+  id: Id;
+  version: number;
+  number?: string;
+  status?: string;
+  date?: string | null;
+  productionId?: Id;
+  productionVersion?: number;
+  productionNo?: string;
+  dueDate?: string | null;
+  remark?: string;
+  productionRemark?: string;
+  packingRemark?: string;
+  totalQuantity?: string;
+  createTime?: string;
+  updateTime?: string;
+  extensions?: Values;
+  lines?: Line[];
+  steps?: Step[];
+}
+export interface Query extends HeaderQuery {
+  pageNum: number;
+  pageSize: number;
+  keyword?: string;
+  status?: string;
+  productionId?: Id;
+  startDate?: string;
+  endDate?: string;
+  extensionFilter?: string;
+}
