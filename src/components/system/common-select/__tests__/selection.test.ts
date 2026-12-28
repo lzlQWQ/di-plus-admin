@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { h, ref } from 'vue';
 import CommonSelect from '../index.vue';
 import { COMMON_SELECT_LOADER_MAP } from '../loaders';
 import { errorReporter } from '/@/lib/error-reporter';
@@ -7,6 +8,9 @@ import { all, container, node, renderer, settle } from '/@/test-utils/renderer';
 vi.mock('../loaders', () => ({
   COMMON_SELECT_LOADER_MAP: {
     fabricQualityInspector: vi.fn().mockResolvedValue([]),
+    notice: vi.fn().mockResolvedValue([]),
+    mpsProduction: vi.fn().mockResolvedValue([]),
+    stockMaterialMonthWarehouse: vi.fn().mockResolvedValue([]),
     customer: vi.fn().mockResolvedValue([]),
     department: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '研发部' }]),
     user: vi.fn().mockResolvedValue([{ value: '90071992547409999', label: '张三' }]),
@@ -24,7 +28,7 @@ afterEach(() => {
 async function mount(
   multiple = false,
   value: string | string[] = '90071992547409999',
-  type: 'department' | 'customer' | 'user' | 'fabricQualityInspector' = 'department',
+  type: keyof typeof COMMON_SELECT_LOADER_MAP = 'department',
   remoteSearch = false,
   historicalLabels?: Record<string, string>
 ) {
@@ -40,6 +44,67 @@ async function mount(
 }
 
 describe('通用下拉单选和多选', () => {
+  it('切换领料来源时清空旧候选，忽略旧请求，同条件重绘不重查', async () => {
+    const root = node('root');
+    const id = '90071992547409999';
+    const sourceId = ref('1');
+    const repaint = ref(false);
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.notice);
+    let finish!: (options: { value: string; label: string }[]) => void;
+    loader
+      .mockResolvedValueOnce([{ value: id, label: '制单甲' }])
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      )
+      .mockResolvedValueOnce([{ value: '8', label: '制单丙' }]);
+    const app = renderer.createApp({
+      render: () =>
+        h(CommonSelect, {
+          type: 'notice',
+          remoteSearch: true,
+          value: id,
+          disabled: repaint.value,
+          params: { kind: 'fabric', field: 'mpsId', sourceType: 'plan', sourceId: sourceId.value },
+        }),
+    });
+    app.component('a-select', container('select'));
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    const options = () => all(root).find((item) => item.type === 'select')!.props.options;
+    await settle();
+    expect(options()).toEqual([{ value: id, label: '制单甲' }]);
+    repaint.value = true;
+    await settle();
+    expect(loader).toHaveBeenCalledOnce();
+    sourceId.value = '2';
+    await settle();
+    expect(options()).toEqual([{ value: id, label: '—', disabled: true }]);
+    sourceId.value = '3';
+    await settle();
+    expect(loader).toHaveBeenLastCalledWith({ kind: 'fabric', field: 'mpsId', sourceType: 'plan', sourceId: '3', selectedId: id, keyword: '' });
+    finish([{ value: id, label: '制单乙' }]);
+    await settle();
+    expect(options()).toEqual([
+      { value: '8', label: '制单丙' },
+      { value: id, label: '—', disabled: true },
+    ]);
+  });
+  it('制单和物料月结远程选择不展示内部主键，翻页后保留已选名称', async () => {
+    const id = '90071992547409999';
+    const hidden = await mount(false, id, 'mpsProduction', true);
+    expect(hidden.select().props.options).toEqual([{ value: id, label: '—', disabled: true }]);
+    const loader = vi.mocked(COMMON_SELECT_LOADER_MAP.stockMaterialMonthWarehouse);
+    loader.mockResolvedValueOnce([{ value: id, label: '面料仓' }]);
+    const view = await mount(false, id, 'stockMaterialMonthWarehouse', true);
+    view.select().props.onSearch('辅料');
+    await new Promise((resolve) => setTimeout(resolve, 280));
+    await settle();
+    expect(loader).toHaveBeenLastCalledWith({ selectedId: id, keyword: '辅料' });
+    expect(view.select().props.options).toEqual([{ value: id, label: '面料仓', disabled: true }]);
+  });
   it('检验员历史值仅显示当前关联的授权姓名，缺失时不回退主键', async () => {
     const id = '90071992547409999';
     const history = await mount(false, id, 'fabricQualityInspector', true, { [id]: '李华' });

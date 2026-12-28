@@ -82,10 +82,21 @@
   }
   const loadFailed = ref(false);
   const options = ref<CommonSelectOption[]>([]);
+  const pagedSelectors: CommonSelectType[] = [
+    'sampleRepair',
+    'fabricQualitySource',
+    'fabricQualityInspector',
+    'accessoryQualitySource',
+    'accessoryQualityInspector',
+    'stockMonthWarehouse',
+    'stockMaterialMonthWarehouse',
+    'mpsProduction',
+    'notice',
+  ];
   const visibleOptions = computed(() => {
     const visible = excludeOptions(options.value, props.excludeValues);
     // 远程搜索结果只有当前一页，已选行不在本页时保留授权标签，不能将主键显示为名称。
-    if (['sampleRepair', 'fabricQualitySource', 'fabricQualityInspector', 'accessoryQualitySource', 'accessoryQualityInspector', 'stockMonthWarehouse'].includes(props.type)) {
+    if (pagedSelectors.includes(props.type)) {
       const entries = visible.map((entry) => ({ ...entry, label: entry.label && entry.label !== entry.value ? entry.label : '—' }));
       const value = selectValue.value;
       if (typeof value !== 'string' || entries.some((entry) => entry.value === value)) return entries;
@@ -129,18 +140,28 @@
     selectedLabel.value = options.value.find((item) => item.value === value)?.label;
   }, { flush: 'sync' });
 
-  watch([() => props.value, () => props.multiple], () => {
-    selectValue.value = normalizeValue(props.value);
-    if (props.remoteSearch && props.type !== 'sampleRepair' && typeof selectValue.value === 'string' && !options.value.some((item) => item.value === selectValue.value))
-      void loadOptions();
-  });
-
+  // 查询条件均为标量。比对快照，避免父表单每次重绘时的新对象触发重复请求。
+  const queryContext = computed(() => JSON.stringify([props.type, props.remoteSearch, props.params]));
   watch(
-    () => props.params,
-    () => {
-      void loadOptions();
-    },
-    { deep: true }
+    [queryContext, () => props.value, () => props.multiple],
+    ([context], [previous]) => {
+      selectValue.value = normalizeValue(props.value);
+      if (context !== previous) {
+        // 切换单据或上游关联后，旧上下文的候选和缓存名称均不能继续使用。
+        clearTimeout(searchTimer);
+        searchKeyword.value = '';
+        options.value = [];
+        selectedLabel.value = undefined;
+        void loadOptions();
+      } else if (
+        props.remoteSearch &&
+        props.type !== 'sampleRepair' &&
+        typeof selectValue.value === 'string' &&
+        !options.value.some((item) => item.value === selectValue.value)
+      ) {
+        void loadOptions();
+      }
+    }
   );
 
   onMounted(() => {
@@ -161,6 +182,8 @@
       if (generation !== requestGeneration) return;
       // 候选接口使用字符串主键；保留响应值，不重复格式化。
       options.value = (data ?? []) as CommonSelectOption[];
+      const current = options.value.find((option) => option.value === selectValue.value);
+      if (current) selectedLabel.value = current.label;
       loadFailed.value = false;
     } catch (error) {
       if (generation === requestGeneration) {

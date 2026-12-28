@@ -11,6 +11,13 @@ import { userGroupApi } from '/@/api/system/user-group/user-group-api';
 import { COMMON_SELECT_LOADER_MAP, excludeOptions } from '/@/components/system/common-select/loaders';
 
 const business = vi.hoisted(() => ({ inspection: vi.fn(), finance: vi.fn(), month: vi.fn() }));
+const production = vi.hoisted(() => ({ sources: vi.fn(), notice: vi.fn(), materialMonth: vi.fn() }));
+vi.mock('/@/lib/axios', () => ({}));
+vi.mock('/@/api/business/mps/order/order-api', () => ({ mpsApi: { sources: production.sources } }));
+vi.mock('/@/api/business/notice/notice-api', () => ({
+  noticeApi: (kind: string) => ({ options: (params: unknown) => production.notice(kind, params) }),
+}));
+vi.mock('/@/api/business/stock/material-month-api', () => ({ stockMaterialMonthApi: { warehouses: production.materialMonth } }));
 vi.mock('/@/api/business/supply/supply-api', () => ({
   supplyApi: (kind: string) => ({ options: (field: string, params: unknown) => business.inspection(kind, field, params) }),
 }));
@@ -35,6 +42,60 @@ vi.mock('/@/api/system/user-group/user-group-api', () => ({ userGroupApi: { quer
 beforeEach(() => vi.clearAllMocks());
 
 describe('通用下拉加载与排除', () => {
+  it('制单来源分别检索候选和已选生产单，仅回填精确匹配的单号', async () => {
+    const selectedId = '9007199254740993002';
+    const first = { id: '7', orderNo: 'MO-7' };
+    production.sources.mockResolvedValueOnce({ data: [first] }).mockResolvedValueOnce({
+      data: [
+        { id: '8', orderNo: 'MO-8' },
+        { id: selectedId, orderNo: 'MO-9' },
+      ],
+    });
+    expect(await COMMON_SELECT_LOADER_MAP.mpsProduction({ selectedId, keyword: 'MO-7' })).toEqual([
+      { value: '7', label: 'MO-7' },
+      { value: selectedId, label: 'MO-9' },
+    ]);
+    expect(production.sources).toHaveBeenNthCalledWith(1, 'MO-7');
+    expect(production.sources).toHaveBeenNthCalledWith(2, undefined, selectedId);
+    production.sources.mockResolvedValueOnce({ data: [first] });
+    expect(await COMMON_SELECT_LOADER_MAP.mpsProduction({ selectedId: '7' })).toEqual([{ value: '7', label: 'MO-7' }]);
+    expect(production.sources).toHaveBeenCalledTimes(3);
+  });
+  it('面辅料通知按各自接口查询，候选选中键与当前通知主键不混用', async () => {
+    expect(await COMMON_SELECT_LOADER_MAP.notice({ kind: 'fabric' })).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.notice({ field: 'sourceId' })).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.notice({ kind: 'accessory', field: 'sourceId' })).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.notice({ kind: 'fabric', field: 'mpsId', sourceType: 'plan' })).toEqual([]);
+    expect(await COMMON_SELECT_LOADER_MAP.notice({ kind: 'fabric', field: 'mpsId', sourceType: 'process', sourceId: '7' })).toEqual([]);
+    expect(production.notice).not.toHaveBeenCalled();
+    const selectedId = '9007199254740993002';
+    const rows = [{ value: selectedId, label: '已授权名称' }];
+    production.notice.mockResolvedValue({ data: rows });
+    for (const kind of ['fabric', 'accessory'] as const) {
+      for (const field of ['sourceId', 'mpsId', 'warehouseId'] as const) {
+        const query = { field, id: '9007199254740993001', sourceType: 'plan', sourceId: '7', mpsId: '8', warehouseId: '9', keyword: '查询' } as const;
+        expect(await COMMON_SELECT_LOADER_MAP.notice({ kind, selectedId, ...query })).toBe(rows);
+        expect(production.notice).toHaveBeenLastCalledWith(kind, query);
+      }
+    }
+  });
+  it('物料月结仅查询本报表授权仓库，预付沿用财务往来对象查询', async () => {
+    const selectedId = '9007199254740993002';
+    const rows = [{ value: selectedId, label: '面料仓' }];
+    production.materialMonth.mockResolvedValueOnce({ data: rows });
+    expect(await COMMON_SELECT_LOADER_MAP.stockMaterialMonthWarehouse({ keyword: '面料', selectedId })).toBe(rows);
+    expect(production.materialMonth).toHaveBeenCalledWith('面料');
+    expect(business.month).not.toHaveBeenCalled();
+    business.finance.mockResolvedValueOnce({ data: [] });
+    await COMMON_SELECT_LOADER_MAP.finance({
+      financeKind: 'prepayment',
+      financeField: 'partnerId',
+      partnerType: 'SUPPLIER',
+      keyword: '供',
+      selectedId,
+    });
+    expect(business.finance).toHaveBeenCalledWith('prepayment', 'partnerId', 'SUPPLIER', '供', selectedId);
+  });
   it('两类检验单按模块和字段分别取候选，主键按字符串透传', async () => {
     const params = { keyword: '检', selectedId: '9007199254740993002' };
     const rows = [{ value: params.selectedId, label: '检验员甲' }];

@@ -15,6 +15,10 @@ import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { supplyApi } from '/@/api/business/supply/supply-api';
 import { expenseLinks, financeApi, type Kind, type Reference } from '/@/api/business/finance/finance-api';
 import { stockMonthApi } from '/@/api/business/stock/month-api';
+import { stockMaterialMonthApi } from '/@/api/business/stock/material-month-api';
+import { mpsApi } from '/@/api/business/mps/order/order-api';
+import { noticeApi } from '/@/api/business/notice/notice-api';
+import type { Kind as NoticeKind, OptionQuery as NoticeOptionQuery } from '/@/api/business/notice/notice-model';
 import { salesApi } from '/@/api/business/sales/order/order-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
@@ -41,7 +45,9 @@ import { stockReportApi } from '/@/api/business/stock/stock-report-api';
 import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
-export interface CommonSelectParams {
+export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sourceType' | 'sourceId' | 'mpsId' | 'warehouseId'> {
+  kind?: NoticeKind;
+  field?: Extract<NoticeOptionQuery['field'], 'sourceId' | 'mpsId' | 'warehouseId'>;
   repairField?: 'repairReviewId' | 'repairLineId';
   repairParent?: Id;
   inspectionSource?: string;
@@ -67,6 +73,26 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
+  mpsProduction: async (params?: CommonSelectParams) => {
+    const { keyword, selectedId } = params ?? {};
+    const { data } = await mpsApi.sources(keyword);
+    const options = data.map(({ id, orderNo }) => ({ value: id, label: orderNo }));
+    // 当前单据可能不在首屏，精确回显不能限制关键字检索。
+    if (selectedId && !options.some((entry) => entry.value === selectedId)) {
+      const { data: selected } = await mpsApi.sources(undefined, selectedId);
+      const match = selected.find(({ id }) => id === selectedId);
+      if (match) options.push({ value: match.id, label: match.orderNo });
+    }
+    return options;
+  },
+  notice: async (params?: CommonSelectParams) => {
+    if (!params?.kind || !params.field) return [];
+    const { kind, field, id, sourceType, sourceId, mpsId, warehouseId, keyword } = params;
+    if (field === 'sourceId' && !sourceType) return [];
+    if (field === 'mpsId' && (sourceType !== 'plan' || !sourceId)) return [];
+    // id 是当前通知单，用于排除自身占用，不能用候选的 selectedId 替代。
+    return (await noticeApi(kind).options({ field, id, sourceType, sourceId, mpsId, warehouseId, keyword })).data;
+  },
   sampleRepair: async (params?: CommonSelectParams) => {
     if (!params?.repairParent || !params.repairField) return [];
     const { data } = await sampleApi('schedule').options(params.repairField, params.keyword, params.repairParent);
@@ -94,6 +120,7 @@ export const COMMON_SELECT_LOADER_MAP = {
     return (await financeApi(kind).options(field, partnerType, keyword, selectedId)).data;
   },
   stockMonthWarehouse: async (params?: CommonSelectParams) => (await stockMonthApi.warehouses(params?.keyword)).data,
+  stockMaterialMonthWarehouse: async (params?: CommonSelectParams) => (await stockMaterialMonthApi.warehouses(params?.keyword)).data,
   fabricQualitySource: async (params?: CommonSelectParams) => params?.inspectionSource
     ? (await supplyApi('FabricQuality').inspectionSources({ sourceType: params.inspectionSource, keyword: params.keyword })).data
     : (await supplyApi('FabricQuality').options('sourceId', params)).data,

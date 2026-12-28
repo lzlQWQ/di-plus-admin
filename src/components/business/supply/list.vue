@@ -108,7 +108,10 @@
             <a-date-picker v-else-if="key.endsWith('Date')" v-model:value="draft[key]" :disabled="busy" value-format="YYYY-MM-DD" />
             <a-textarea v-else-if="key === 'remark'" v-model:value="draft[key]" :disabled="busy" :maxlength="1000" :auto-size="{ minRows: 2, maxRows: 5 }" />
             <a-input v-else v-model:value="draft[key]" :disabled="busy" :maxlength="key === 'rollNumber' ? 64 : 200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
-            <template v-if="key === 'warehouseId' && autoWarehouse && draft.warehouseId === autoWarehouse" #extra>
+            <template v-if="kind === 'Schedule' && key === 'bizDate' && write(key) && open && canEstimate()" #extra>
+              <WorkdaySuggestion :key="current?.id" :date="draft.bizDate" :disabled="busy" @choose="draft.bizDate = $event" />
+            </template>
+            <template v-else-if="key === 'warehouseId' && autoWarehouse && draft.warehouseId === autoWarehouse" #extra>
               已按采购明细推荐仓库，可手动改选
             </template>
             <template v-else-if="key === 'sourceId' && kind === 'Receipt' && write(key)" #extra>
@@ -175,6 +178,8 @@
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
   import { useUserStore } from '/@/store/modules/system/user';
+  import WorkdaySuggestion from '/@/components/business/workday/suggestion.vue';
+  import { access as workdayAccess } from '/@/components/business/workday/access';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -194,6 +199,7 @@
     api = supplyApi(kind),
     resource = 'supply' + kind,
     user = useUserStore();
+  const { estimate: canEstimate } = workdayAccess(user);
   const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
   const eventLabels: Record<string, string> = {
     ...actions,
@@ -272,7 +278,7 @@
   const required = (key: string) => meta.required.includes(key) || !!(delivery && extra.design.schema.value?.appearance.requiredFields?.includes(key));
   const shown = (key: string) => view(key) && (!delivery || required(key) || extra.design.shown(key));
   import { useUsageLink } from '/@/components/business/product/usage-link';
-  if (kind === 'Bom') useUsageLink(resource, () => loading.value, async (id) => {
+  if (!props.inventory && ['Bom', 'Issue', 'Receipt', 'Quality', 'Inbound', 'Reject', 'Return', 'Transit'].includes(kind)) useUsageLink(resource, () => loading.value, async (id) => {
     if (busy.value || open.value || stock.value || !can('query')) return false;
     select(undefined, rows.value.filter(row => row.id === id));
     await start({ id });
