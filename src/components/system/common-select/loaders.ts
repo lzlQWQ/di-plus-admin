@@ -12,7 +12,7 @@ import { basicCovenantApi } from '/@/api/business/basic/covenant/covenant-api';
 import { productStandardApi } from '/@/api/business/product/standard/standard-api';
 import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { supplyApi } from '/@/api/business/supply/supply-api';
-import { financeApi, type Kind, type Reference } from '/@/api/business/finance/finance-api';
+import { expenseLinks, financeApi, type Kind, type Reference } from '/@/api/business/finance/finance-api';
 import { stockMonthApi } from '/@/api/business/stock/month-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
@@ -40,8 +40,11 @@ import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams {
+  inspectionSource?: string;
   financeKind?: Kind;
   financeField?: Reference;
+  financePartnerId?: Id;
+  financeProcessId?: Id;
   partnerType?: string;
   filter?: boolean;
   business?: string;
@@ -59,14 +62,24 @@ export interface CommonSelectParams {
 
 /** 平铺远程候选的统一加载入口。 */
 export const COMMON_SELECT_LOADER_MAP = {
-  finance: async (params?: CommonSelectParams) =>
-    params?.financeKind && params.financeField
-      ? (await financeApi(params.financeKind).options(params.financeField, params.partnerType, params.keyword, params.selectedId)).data
-      : [],
+  finance: async (params?: CommonSelectParams) => {
+    if (!params?.financeKind || !params.financeField) return [];
+    const { financeKind: kind, financeField: field, financePartnerId: partner, partnerType, keyword, selectedId } = params;
+    if (expenseLinks.some((key) => key === field)) {
+      if (kind !== 'payableexpense' || !partner || !partnerType) return [];
+      const process = field === 'processInId' ? params.financeProcessId : undefined;
+      return (await financeApi(kind).options(field, partnerType, keyword, selectedId, partner, process)).data;
+    }
+    return (await financeApi(kind).options(field, partnerType, keyword, selectedId)).data;
+  },
   stockMonthWarehouse: async (params?: CommonSelectParams) => (await stockMonthApi.warehouses(params?.keyword)).data,
-  fabricQualitySource: async (params?: CommonSelectParams) => (await supplyApi('FabricQuality').options('sourceId', params)).data,
+  fabricQualitySource: async (params?: CommonSelectParams) => params?.inspectionSource
+    ? (await supplyApi('FabricQuality').inspectionSources({ sourceType: params.inspectionSource, keyword: params.keyword })).data
+    : (await supplyApi('FabricQuality').options('sourceId', params)).data,
   fabricQualityInspector: async (params?: CommonSelectParams) => (await supplyApi('FabricQuality').options('inspectorId', params)).data,
-  accessoryQualitySource: async (params?: CommonSelectParams) => (await supplyApi('AccessoryQuality').options('sourceId', params)).data,
+  accessoryQualitySource: async (params?: CommonSelectParams) => params?.inspectionSource
+    ? (await supplyApi('AccessoryQuality').inspectionSources({ sourceType: params.inspectionSource, keyword: params.keyword })).data
+    : (await supplyApi('AccessoryQuality').options('sourceId', params)).data,
   accessoryQualityInspector: async (params?: CommonSelectParams) => (await supplyApi('AccessoryQuality').options('inspectorId', params)).data,
   ruleWarehouse: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('warehouseId', params)).data,
   ruleCategory: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('categoryId', params)).data,

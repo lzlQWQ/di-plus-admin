@@ -156,7 +156,7 @@
   import Workspace from './workspace.vue';
   import { itemGroups } from '/@/views/business/product/item/components/item-sections';
   import { fieldNames } from '/@/api/business/product/item/item-model';
-  import { fields as materialFields } from '/@/constants/business/material/item/item-const';
+  import { fields as materialFields, materialLinks } from '/@/constants/business/material/item/item-const';
 
   import { companyOrder, designColumns, moveColumn } from './company-order';
   type Column = { key?: string; dataIndex?: string; title?: unknown; personalOrder?: boolean };
@@ -234,6 +234,7 @@
           'minOrder',
           'leadDays',
           'safetyStock',
+          ...materialLinks.map(({ key }) => key),
           'imageIds',
           'attachmentIds',
           'remark',

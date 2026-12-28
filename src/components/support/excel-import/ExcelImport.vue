@@ -1,6 +1,6 @@
 <template>
   <RecordPanel :open="visible" :title="title" :busy="busy" :dirty="!!selectedFile || !!allRows.length" @close="close">
-    <a-alert message="支持 .xls、.xlsx，单文件不超过 10 MB、1000 条有效数据。全部校验通过后自动保存，无二次确认。" type="info" show-icon />
+    <a-alert :description="guidance" message="支持 .xls、.xlsx，单文件不超过 10 MB、1000 条有效数据。全部校验通过后自动保存，无二次确认。" type="info" show-icon />
     <div class="table-btn-block import-actions">
       <div class="table-operate-block import-file-actions">
         <a-button :disabled="busy" @click="downloadTemplate">下载模板</a-button>
@@ -91,7 +91,7 @@
   import { canEditImportCell, updateImportCell, buildImportRows } from './state';
   import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO, ExcelValidVO } from './types';
 
-  const props = withDefaults(defineProps<{ title?: string; columns: ExcelImportColumn<T>[]; api: ExcelImportApi<T> }>(), { title: 'Excel 导入' });
+  const props = withDefaults(defineProps<{ title?: string; guidance?: string; columns: ExcelImportColumn<T>[]; api: ExcelImportApi<T> }>(), { title: 'Excel 导入' });
   const emit = defineEmits<{ success: [] }>();
   const visible = ref(false);
   const busy = ref(false);

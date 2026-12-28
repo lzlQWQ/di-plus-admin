@@ -1,4 +1,5 @@
 import { warehouseFlags } from '/@/constants/business/basic/warehouse/warehouse-const';
+import { materialLinks } from '/@/constants/business/material/item/item-const';
 import { computed, ref, watch } from 'vue';
 
 const languages = ['nameEn', 'nameTw', 'nameVi', 'nameJa'];
@@ -25,6 +26,7 @@ const material = {
   扩展属性: ['attributes'],
   风险评估: ['risks'],
   采购与库存: ['supplierName', 'supplierCode', 'costPrice', 'purchasePrice', 'netPrice', 'minOrder', 'leadDays', 'safetyStock'],
+  业务关联: materialLinks.map(({ key }) => key),
   图片列表: ['imageIds'],
   附件与备注: ['attachmentIds', 'remark'],
 };

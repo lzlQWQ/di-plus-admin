@@ -38,7 +38,8 @@
   const { resource, schema, busy, callable, designing, runHook } = useDesign();
   const available = computed(() => Object.keys(schema.value?.appearance.flows ?? {}).filter((key) =>
     key.startsWith('明细·') && (designing.value || callable(key, 'manual')) &&
-      !(resource === 'productItem' && ['明细·sizes', '明细·colors'].includes(key))));
+      !(resource === 'productItem' && ['明细·sizes', '明细·colors', '明细·techConsumption',
+        '明细·techPack', '明细·techWash', '明细·techFee'].includes(key))));
   const active = ref('');
   const loading = ref(false);
   const keyword = ref('');

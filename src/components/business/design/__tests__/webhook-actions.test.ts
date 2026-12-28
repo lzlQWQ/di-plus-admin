@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission, listButtonTrigger } from '../page-design';
+import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission, listButtonTrigger, rowLabel } from '../page-design';
 import { designRights, modules, workspaceRights, type Module } from '../modules';
 import { systemFields, systemFieldOptions } from '../required-fields';
 import { archives, template } from '/@/views/system/webhook/hooks';
+import { detailButtonTrigger } from '../detail-pick';
 
 const { user, sendRequest } = vi.hoisted(() => ({
   user: { permissionsReady: false, hasPermission: vi.fn((key: string) => !!key) },
@@ -15,6 +16,32 @@ vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), s
 vi.mock('vue', async (load) => ({ ...await load<typeof import('vue')>(), provide: vi.fn() }));
 
 describe('业务页面 Webhook', () => {
+  it('独立保存和审核按完整分组名触发，草稿动作不能提前发送', () => {
+    expect(detailButtonTrigger('配色分码·保存')).toBe('techConsumption');
+    expect(detailButtonTrigger('洗唛·保存')).toBe('techWash');
+    for (const [title, key] of [['包装', 'techPack'], ['其他费用', 'techFee']]) {
+      expect(detailButtonTrigger(title + '·保存')).toBe(key);
+      expect(detailButtonTrigger(title + '·审核')).toBe(key + 'Approve');
+      expect(detailButtonTrigger(title + '·撤审')).toBe(key + 'Revoke');
+      expect(detailButtonTrigger(title + '·添加')).toBeUndefined();
+      expect(detailButtonTrigger(title, '明细·' + key)).toBe('manual');
+    }
+    expect(detailButtonTrigger('货品规格·启用')).toBe('skuEnable');
+    expect(detailButtonTrigger('保存前草稿', undefined, 'saved')).toBe('saved');
+    expect(detailButtonTrigger('恢复余量', '恢复余量')).toBe('reopen');
+  });
+  it('检验分批仅绑定两个检验入口，款号技术分组与客户地址各有独立标题', () => {
+    expect(listButtonTrigger('supplyFabricQuality', '批量检验')).toBe('inspectionBatch');
+    expect(listButtonTrigger('supplyAccessoryQuality', '批量检验')).toBe('inspectionBatch');
+    expect(listButtonTrigger('supplyInbound', '批量检验')).toBeUndefined();
+    expect(listButtonTrigger('stockAllocate', '关闭余量')).toBe('close');
+    expect(listButtonTrigger('stockAllocate', '恢复余量')).toBe('reopen');
+    expect(listButtonTrigger('stockSale', '关闭余量')).toBeUndefined();
+    expect(rowLabel('customer', 'addresses')).toBe('收货地址');
+    expect(rowLabel('partnerSupplier', 'addresses')).toBe('地址');
+    expect(['techConsumption', 'techPack', 'techWash', 'techFee'].map((key) => rowLabel('productItem', key)))
+      .toEqual(['配色分码', '包装', '洗唛', '其他费用']);
+  });
   it('外协按资源分别授权，来源、仓库和业务必填列不可隐藏', () => {
     const resources = (Object.keys(modules) as Module[]).filter((key) => key.startsWith('cooperation'));
     expect(resources).toHaveLength(16);

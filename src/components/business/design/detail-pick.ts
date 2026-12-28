@@ -28,7 +28,27 @@ const actions: Record<string, string> = {
   审核价格: 'approvePrice',
   撤审价格: 'revokePrice',
   套装对照: 'updateMappings',
+  '配色分码·保存': 'techConsumption',
+  '包装·保存': 'techPack',
+  '洗唛·保存': 'techWash',
+  '其他费用·保存': 'techFee',
+  '包装·审核': 'techPackApprove',
+  '包装·撤审': 'techPackRevoke',
+  '其他费用·审核': 'techFeeApprove',
+  '其他费用·撤审': 'techFeeRevoke',
 };
+
+const common: Record<string, string> = {
+  审核: 'approve', 反审核: 'unapprove', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable', 过账: 'post', 冲销: 'reverse',
+  关闭余量: 'close', 恢复余量: 'reopen',
+};
+
+// 独立保存和审核要匹配完整分组名称。普通分组按钮仍沿用原动作别名。
+export function detailButtonTrigger(label: string, key?: string, trigger?: string) {
+  if (key) return key.startsWith('明细·') ? 'manual' : common[key];
+  if (trigger === 'saved') return 'saved';
+  return actions[label] ?? actions[label.split('·').at(-1)!];
+}
 
 // 仅匹配显式标记的业务按钮，避免把客户数据、行内容或弹窗按钮写进全公司布局。
 export function useDetailPick(designing: Ref<boolean>, appearance: () => Appearance | undefined, pick: (item: DetailTarget) => void, activate?: (key:string)=>void) {
@@ -78,13 +98,9 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
     if (event.type !== 'click') return;
     const label = button?.dataset.designButton;
     if (label && button) {
-      const name = label.split('·').at(-1)!;
       const key = button.dataset.designKey;
-      const common: Record<string, string> = {
-        审核: 'approve', 反审核: 'unapprove', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable', 过账: 'post', 冲销: 'reverse',
-      };
       // 只有已登记的独立选行按钮支持手动发送。删除等无法回读的动作只允许改名和隐藏。
-      const action = key ? (key.startsWith('明细·') ? 'manual' : common[key]) : button.dataset.designTrigger === 'saved' ? 'saved' : actions[name];
+      const action = detailButtonTrigger(label, key, button.dataset.designTrigger);
       pick({ label, button: key ?? '详情·' + label, action });
     } else if (field) pick({ label: field, field });
   }

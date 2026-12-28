@@ -1,7 +1,9 @@
 import { getDownload, postRequest } from '/@/lib/axios';
+import type { MaterialLink } from '/@/constants/business/material/item/item-const';
 import type { ExcelImportApi, ExcelImportRowDTO, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
 
 export type ArchiveRow = Record<
+  | MaterialLink['excel']
   | 'address'
   | 'addressEn'
   | 'addressJa'
@@ -138,6 +140,13 @@ export type ArchiveRow = Record<
   | 'disabledFlag',
   string
 >;
+
+const materialLinkColumns: ExcelImportColumn<ArchiveRow>[] = [
+  { field: 'voucherSubjectCode', title: '凭证科目编码' },
+  { field: 'bindItemCode', title: '绑定款号编码' },
+  { field: 'clothingCategoryCode', title: '成衣分类编码' },
+  { field: 'customerCodes', title: '适用客户编码', editor: 'slot' },
+];
 
 export const archives = {
   productItem: {
@@ -506,6 +515,7 @@ export const archives = {
       { field: 'remark', title: '备注' },
       { field: 'disabledFlag', title: '状态' },
       { field: 'supplierId', title: '供应商档案ID' },
+      ...materialLinkColumns,
     ],
   },
   materialAccessory: {
@@ -546,6 +556,7 @@ export const archives = {
       { field: 'remark', title: '备注' },
       { field: 'disabledFlag', title: '状态' },
       { field: 'supplierId', title: '供应商档案ID' },
+      ...materialLinkColumns,
     ],
   },
 } satisfies Record<string, { title: string; api: ExcelImportApi<ArchiveRow>; permission: string; columns: ExcelImportColumn<ArchiveRow>[] }>;

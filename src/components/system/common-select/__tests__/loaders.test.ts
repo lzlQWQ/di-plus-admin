@@ -14,7 +14,8 @@ const business = vi.hoisted(() => ({ inspection: vi.fn(), finance: vi.fn(), mont
 vi.mock('/@/api/business/supply/supply-api', () => ({
   supplyApi: (kind: string) => ({ options: (field: string, params: unknown) => business.inspection(kind, field, params) }),
 }));
-vi.mock('/@/api/business/finance/finance-api', () => ({
+vi.mock('/@/api/business/finance/finance-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('/@/api/business/finance/finance-api')>()),
   financeApi: (kind: string) => ({ options: (...args: unknown[]) => business.finance(kind, ...args) }),
 }));
 vi.mock('/@/api/business/stock/month-api', () => ({ stockMonthApi: { warehouses: business.month } }));
@@ -54,8 +55,33 @@ describe('通用下拉加载与排除', () => {
     business.finance.mockResolvedValue({ data: [] });
     expect(await COMMON_SELECT_LOADER_MAP.finance({ financeKind: 'advance' })).toEqual([]);
     expect(business.finance).not.toHaveBeenCalled();
-    await COMMON_SELECT_LOADER_MAP.finance({ financeKind: 'advance', financeField: 'partnerId', partnerType: 'CUSTOMER', keyword: '客户', selectedId });
+    await COMMON_SELECT_LOADER_MAP.finance({
+      financeKind: 'advance',
+      financeField: 'partnerId',
+      partnerType: 'CUSTOMER',
+      keyword: '客户',
+      selectedId,
+    });
     expect(business.finance).toHaveBeenCalledWith('advance', 'partnerId', 'CUSTOMER', '客户', selectedId);
+    const query = {
+      financeKind: 'payableexpense',
+      financeField: 'fabricPurchaseId',
+      partnerType: 'SUPPLIER',
+      keyword: '采购单',
+      selectedId,
+    } as const;
+    expect(await COMMON_SELECT_LOADER_MAP.finance(query)).toEqual([]);
+    expect(business.finance).toHaveBeenCalledTimes(1);
+    await COMMON_SELECT_LOADER_MAP.finance({ ...query, financePartnerId: '9007199254740993004' });
+    expect(business.finance).toHaveBeenCalledWith(
+      'payableexpense',
+      'fabricPurchaseId',
+      'SUPPLIER',
+      '采购单',
+      selectedId,
+      '9007199254740993004',
+      undefined
+    );
     await COMMON_SELECT_LOADER_MAP.stockMonthWarehouse({ keyword: '布料' });
     expect(business.month).toHaveBeenCalledWith('布料');
   });
@@ -132,9 +158,9 @@ describe('通用下拉加载与排除', () => {
 
     const opRows = [{ value: '1933058779095909011', label: 'PO001 · 合肩' }];
     vi.mocked(processOperationApi.queryOptions).mockResolvedValueOnce({ data: opRows } as never);
-    expect(await COMMON_SELECT_LOADER_MAP.processOperation({ onlyEnabled: true, groupId: '1933058779095909001', excludeId: '1933058779095909012' })).toBe(
-      opRows
-    );
+    expect(
+      await COMMON_SELECT_LOADER_MAP.processOperation({ onlyEnabled: true, groupId: '1933058779095909001', excludeId: '1933058779095909012' })
+    ).toBe(opRows);
     expect(processOperationApi.queryOptions).toHaveBeenLastCalledWith({
       onlyEnabled: true,
       groupId: '1933058779095909001',

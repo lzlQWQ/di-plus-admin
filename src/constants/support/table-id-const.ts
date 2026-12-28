@@ -136,5 +136,7 @@ export const TABLE_ID_CONST = {
     SUPPLY_ACCESSORY_QUALITY: 30762, // 辅料检验单
     PRODUCT_BARCODE: 30771, // 条码管理
     PRODUCT_PRICE: 30772, // 价格管理
+    SKU_CUSTOMER_PRICE: 30861, // 客户授权价
+    SKU_LEVEL_PRICE: 30862, // 客户价格类型对应的等级价
   },
 };

@@ -1,5 +1,10 @@
 import type { Appearance } from './page-design';
 
+// 采购与外协按往来类型分支，不能对所有异常费用单强制同一来源。
+export function companyRuleAvailable(resource: string, key: string) {
+  return resource !== 'financePayableexpense' || !['fabricPurchaseId', 'accessoryPurchaseId', 'processId', 'processInId'].includes(key);
+}
+
 // 系统必填及编码生成规则由原业务维护，不纳入管理员可取消的配置。
 export function systemFields(resource: string) {
   switch (resource) {
@@ -91,7 +96,7 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     name: '名称', business: '业务类型', warehouseId: resource === 'stockTransfer' ? '调出仓库' : '仓库',
     number: inspection ? '检验单号' : '单据编号', date: finance ? '开单日期' : '业务日期',
     targetWarehouseId: '调入仓库', reason: '原因', lines: finance ? '单据明细' : '明细',
-    factoryId: '加工厂', customerId: '客户', supplierId: '供应商', sourceId: inspection ? '收货单' : '来源单据', dueDate: '交期',
+    factoryId: '加工厂', customerId: '客户', supplierId: '供应商', sourceId: inspection ? '检验来源' : '来源单据', dueDate: '交期',
     partnerType: '往来类型', partnerId: '往来对象', currencyId: '币种', exchangeRate: '汇率', accountId: '收款账户',
     bizDate: '检验日期', quantity: '本批数量', rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',

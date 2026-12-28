@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Appearance } from '../page-design';
-import { isRequired, missingRequired, setRequired, setServerValidation, systemRequired } from '../required-fields';
+import { companyRuleAvailable, isRequired, missingRequired, setRequired, setServerValidation, systemRequired } from '../required-fields';
 
 const layout = (): Appearance => ({ order: [], hidden: [], formHidden: [], buttons: [] });
 
 describe('公司主字段必填', () => {
+  it('异常费用单互斥来源不提供整单校验，两个图片位仍独立可配', () => {
+    for (const field of ['fabricPurchaseId', 'accessoryPurchaseId', 'processId', 'processInId']) {
+      expect(companyRuleAvailable('financePayableexpense', field)).toBe(false);
+      expect(companyRuleAvailable('cooperationProcess', field)).toBe(true);
+    }
+    for (const field of ['imageFileId1', 'imageFileId2', 'remark']) {
+      expect(companyRuleAvailable('financePayableexpense', field)).toBe(true);
+    }
+  });
   it('区分系统强制和可选主字段，不把分类或供应商跨模块锁死', () => {
     expect(systemRequired('productItem', 'name')).toBe(true);
     expect(systemRequired('productItem', 'categoryId')).toBe(false);
