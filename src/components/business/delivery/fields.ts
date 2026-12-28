@@ -10,7 +10,7 @@ export interface DeliveryField extends FieldSpec {
   label?: keyof CatalogRow;
 }
 
-export const covenantTypes = ['面料采购单', '辅料采购单', '预付款单', '外协加工单'].map((value) => ({ value }));
+export const covenantTypes = ['面料采购单', '辅料采购单', '预付款单', '外协加工单', '成品外购单', '物料加工单'].map((value) => ({ value }));
 
 export const deliveryArchives = {
   basicCovenant: {

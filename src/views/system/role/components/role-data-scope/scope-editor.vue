@@ -1,5 +1,6 @@
 <template>
   <div>
+    <div style="margin-bottom:10px; color:var(--di-secondary)">需要按经办人、跟单或动态人员字段补充查看范围时，请在「字段权限」中选择「本人关联只读」。</div>
     <div class="role-query">
       <a-input v-model:value="keyword" allow-clear placeholder="搜索业务名称、说明或当前范围" class="keyword"><template #prefix><SearchOutlined /></template></a-input>
       <a-select v-model:value="moduleNames" mode="multiple" :max-tag-count="1" allow-clear show-search option-filter-prop="label"
@@ -147,6 +148,8 @@
     if (type >= 505 && type <= 514) return '仓储';
     if (type >= 517 && type <= 521) return '生产';
     if (type === 522 || type === 523) return '结算';
+    if (type >= 701 && type <= 714) return '外协管理';
+    if (type >= 721 && type <= 728) return '库存管理';
     return '其他';
   }
   const moduleCounts = computed(() => {

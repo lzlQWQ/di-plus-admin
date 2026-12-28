@@ -34,6 +34,8 @@ export const DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM: EnumDefinition<number> = {
   MATERIAL_ITEM: { value: 201, desc: '面辅料档案' },
   MATERIAL_OVERAGE_CONTROL: { value: 202, desc: '物料超数控制' },
   TRADE_ORDER: { value: 401, desc: '采购与生产单据' },
+  COOPERATION: { value: 715, desc: '外协单据' },
+  STOCK: { value: 716, desc: '库存单据' },
   PROCESS_GROUP: { value: 406, desc: '工序组档案' },
   PROCESS_CATEGORY: { value: 402, desc: '工序分类' },
   PROCESS_OPERATION: { value: 403, desc: '工序档案' },

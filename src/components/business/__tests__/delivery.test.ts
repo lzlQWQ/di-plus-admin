@@ -34,6 +34,6 @@ describe('单据前置档案', () => {
     expect(tab.value).toBe('条款信息');
     revealField('covenantEn');
     expect(tab.value).toBe('多语言');
-    expect(covenantTypes.map(({ value }) => value)).toEqual(['面料采购单', '辅料采购单', '预付款单', '外协加工单']);
+    expect(covenantTypes.map(({ value }) => value)).toEqual(['面料采购单', '辅料采购单', '预付款单', '外协加工单', '成品外购单', '物料加工单']);
   });
 });

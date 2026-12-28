@@ -8,6 +8,36 @@ export function systemFields(resource: string) {
     case 'materialItem':
     case 'materialAccessory':
       return ['code', 'name', 'categoryId', 'purchaseUnitId', 'processUnitId'];
+    case 'stockTransfer':
+      return ['number', 'date', 'warehouseId', 'targetWarehouseId', 'lines'];
+    case 'stockAdjust':
+      return ['number', 'date', 'warehouseId', 'reason', 'lines'];
+    case 'stockSale':
+      return ['number', 'date', 'warehouseId', 'customerId', 'lines'];
+    case 'stockCount':
+    case 'stockOtherin':
+    case 'stockOtherout':
+    case 'stockRoll':
+    case 'stockSafety':
+      return ['number', 'date', 'warehouseId', 'lines'];
+    case 'cooperationBuy':
+      return ['number', 'date', 'supplierId', 'dueDate', 'lines'];
+    case 'cooperationProcess':
+    case 'cooperationMaterial':
+      return ['number', 'date', 'factoryId', 'dueDate', 'lines'];
+    case 'cooperationSettle':
+      return ['number', 'date', 'sourceId', 'lines'];
+    case 'cooperationBuyin':
+    case 'cooperationBuyreturn':
+    case 'cooperationFabricpick':
+    case 'cooperationAccessorypick':
+    case 'cooperationProcessin':
+    case 'cooperationProcessreturn':
+    case 'cooperationFabricissue':
+    case 'cooperationAccessoryissue':
+    case 'cooperationFabricin':
+    case 'cooperationAccessoryin':
+      return ['number', 'date', 'sourceId', 'warehouseId', 'lines'];
     case 'sampleQuote':
       return ['number','date','styleId','lines'];
     case 'sampleOrder':

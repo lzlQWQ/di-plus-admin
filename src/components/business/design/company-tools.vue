@@ -279,6 +279,12 @@
     if (!selected.value?.button) return;
     const key = selected.value.key;
     if (original) return actions[key];
+    if (resource.startsWith('cooperation') || resource.startsWith('stock')) {
+      if (key === '作废') return 'void';
+      if (key === '反审核') return 'unapprove';
+      if (key === '过账') return 'post';
+      if (key === '冲销') return 'reverse';
+    }
     if (key === '作废' && resource.startsWith('sample')) return 'void';
     if (key === '归还' && resource === 'sampleLoan') return 'return';
     if (key === '审核') return 'approve';

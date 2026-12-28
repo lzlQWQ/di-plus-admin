@@ -80,8 +80,11 @@ export function useDetailPick(designing: Ref<boolean>, appearance: () => Appeara
     if (label && button) {
       const name = label.split('·').at(-1)!;
       const key = button.dataset.designKey;
-      const common: Record<string, string> = { 审核: 'approve', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable' };
-      const action = key ? common[key] ?? 'manual' : button.dataset.designTrigger === 'saved' ? 'saved' : actions[name];
+      const common: Record<string, string> = {
+        审核: 'approve', 反审核: 'unapprove', 作废: 'void', 归还: 'return', 启用: 'enable', 停用: 'disable', 过账: 'post', 冲销: 'reverse',
+      };
+      // 只有已登记的独立选行按钮支持手动发送。删除等无法回读的动作只允许改名和隐藏。
+      const action = key ? (key.startsWith('明细·') ? 'manual' : common[key]) : button.dataset.designTrigger === 'saved' ? 'saved' : actions[name];
       pick({ label, button: key ?? '详情·' + label, action });
     } else if (field) pick({ label: field, field });
   }

@@ -86,5 +86,35 @@ export const TABLE_ID_CONST = {
     PRODUCT_SIZE_PART: 30403, // 尺寸部位档案
     PRODUCT_ITEM_ROUTE_ITEMS: 30404, // 款工艺路线款号列表
     PRODUCT_ITEM_ROUTE: 30405, // 款工艺路线明细
+    COOP_BUY: 30701, // 成品外购单
+    COOP_BUYIN: 30702, // 外购入库单
+    COOP_BUYRETURN: 30703, // 外购退货单
+    COOP_PROCESS: 30704, // 外协加工单
+    COOP_FABRICPICK: 30705, // 外协领面料单
+    COOP_ACCESSORYPICK: 30706, // 外协领辅料单
+    COOP_PROCESSIN: 30707, // 外协入库单
+    COOP_PROCESSRETURN: 30708, // 外协退货单
+    COOP_SETTLE: 30709, // 外协结算单
+    COOP_MATERIAL: 30710, // 物料加工单
+    COOP_FABRICISSUE: 30711, // 加工领面料单
+    COOP_ACCESSORYISSUE: 30712, // 加工领辅料单
+    COOP_FABRICIN: 30713, // 加工面料入库单
+    COOP_ACCESSORYIN: 30714, // 加工辅料入库单
+    STOCK_TRANSFER: 30721, // 库存调拨单
+    STOCK_COUNT: 30722, // 库存盘点单
+    STOCK_ADJUST: 30723, // 库存调整单
+    STOCK_OTHERIN: 30724, // 其他入库单
+    STOCK_OTHEROUT: 30725, // 其他出库单
+    STOCK_SALE: 30726, // 成品销售出库单
+    STOCK_ROLL: 30727, // 面料卷匹登记
+    STOCK_SAFETY: 30728, // 安全库存设置
+    STOCK_FINISHED: 30729, // 成品库存台账
+    STOCK_SUMMARY: 30730, // 库存汇总
+    STOCK_REPORT: 30731, // 收发存报表
+    STOCK_WARNING: 30732, // 库存预警
+    STOCK_EVENTS: 30733, // 批次流水
+    STOCK_SUMMARY_LOTS: 30734, // 库存汇总批次
+    STOCK_REPORT_LOTS: 30735, // 收发存报表批次
+    STOCK_WARNING_LOTS: 30736, // 库存预警批次
   },
 };

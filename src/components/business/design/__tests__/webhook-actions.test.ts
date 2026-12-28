@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission } from '../page-design';
-import { modules, type Module } from '../modules';
+import { designRights, modules, type Module } from '../modules';
+import { systemFields } from '../required-fields';
 import { archives, template } from '/@/views/system/webhook/hooks';
 
 const { user, sendRequest } = vi.hoisted(() => ({
@@ -14,6 +15,28 @@ vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), s
 vi.mock('vue', async (load) => ({ ...await load<typeof import('vue')>(), provide: vi.fn() }));
 
 describe('业务页面 Webhook', () => {
+  it('外协按资源分别授权，来源、仓库和业务必填列不可隐藏', () => {
+    const resources = (Object.keys(modules) as Module[]).filter((key) => key.startsWith('cooperation'));
+    expect(resources).toHaveLength(14);
+    const permissions = new Set(['cooperation:buy:query', 'design:cooperationBuy:edit', 'design:cooperationBuy:rows']);
+    for (const resource of resources) {
+      const kind = resource.slice('cooperation'.length).toLowerCase();
+      const meta = modules[resource];
+      expect(meta.path).toBe('/business/cooperation/' + kind + '/list');
+      expect(meta.source).toBe(resource);
+      expect(meta.permission).toBe('cooperation:' + kind);
+      expect(webhookPermission(resource)).toBe('design:' + resource + ':webhook');
+      const rights = designRights(resource, { permissionsReady: true, hasPermission: (p) => permissions.has(p) });
+      expect(rights.rows).toBe(kind === 'buy');
+      expect(rights.publish).toBe(false);
+      const required = systemFields(resource);
+      expect(required).toEqual(expect.arrayContaining(['number', 'date', 'lines']));
+      const sourced = !['buy', 'process', 'material'].includes(kind);
+      expect(required.includes('sourceId')).toBe(sourced);
+      expect(required.includes('warehouseId')).toBe(sourced && kind !== 'settle');
+      expect(required.includes('dueDate')).toBe(!sourced);
+    }
+  });
   it('每个可设计的主记录自动进入配置目录，两个来源视图没有独立授权', () => {
     const resources = (Object.keys(modules) as Module[]).filter((resource) => modules[resource].source === resource);
     expect(archives.map((entry) => entry.value)).toEqual(resources);

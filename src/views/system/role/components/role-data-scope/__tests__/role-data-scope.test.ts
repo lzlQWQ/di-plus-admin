@@ -120,7 +120,7 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
   const app = renderer.createApp(RoleDataScope);
   app.provide('selectRoleId', roleIdRef);
   app.directive('privilege', () => {});
-  for (const name of ['a-input', 'a-select', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-tag', 'a-empty']) {
+  for (const name of ['a-input', 'a-select', 'SearchOutlined', 'a-checkbox', 'a-pagination', 'a-space', 'a-button', 'a-alert', 'a-spin', 'a-row', 'a-col', 'a-radio-group', 'a-radio', 'a-radio-button', 'a-tag', 'a-empty']) {
     app.component(name, container(name));
   }
   app.component('a-table', PermissionTableStub);
@@ -136,6 +136,34 @@ async function mount(roleIdRef = ref<string | undefined>('600'), types = [1, 2])
 }
 
 describe('角色部门数据范围', () => {
+  it('库存单据分开设置部门和本人范围，报表仓库授权另行维护', async () => {
+    const types = Array.from({ length: 8 }, (_, index) => 721 + index);
+    roleMocks.queryRoleScope.mockResolvedValueOnce({ data: [] });
+    warehouseMocks.queryTree.mockResolvedValue({ data: [] });
+    const view = await mount(ref('600'), [301, 714, 720, ...types, 729]);
+    const selector = all(view.root).find((item) => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
+    expect(selector.props.options).toContainEqual({ label: '库存管理 · 8', value: '库存管理' });
+    selector.props['onUpdate:value'](['库存管理']);
+    await settle();
+    expect(content(view.root)).toContain('业务721');
+    expect(content(view.root)).not.toContain('业务714');
+    expect(content(view.root)).not.toContain('业务301');
+    expect(roleApi.updateScope).not.toHaveBeenCalled();
+  });
+
+  it('单独筛选十四类外协单据，不包含生产外发、验收和相邻编号', async () => {
+    const types = Array.from({ length: 14 }, (_, index) => 701 + index);
+    const view = await mount(ref('600'), [520, 521, 700, ...types, 715]);
+    const selector = all(view.root).find((item) => item.type === 'a-select' && item.props.placeholder === '全部模块')!;
+    expect(selector.props.options).toContainEqual({ label: '外协管理 · 14', value: '外协管理' });
+    selector.props['onUpdate:value'](['外协管理']);
+    await settle();
+    expect(content(view.root)).toContain('业务701');
+    expect(content(view.root)).not.toContain('业务520');
+    expect(content(view.root)).not.toContain('业务700');
+    expect(roleApi.updateScope).not.toHaveBeenCalled();
+  });
+
   it('指定部门使用 source=options 精简树，单项设为未设置不写成 0 且提交前后原值', async () => {
     roleMocks.queryRoleScope.mockResolvedValue({
       data: [1, 2].map((dataScopeType) => ({
@@ -368,7 +396,7 @@ describe('角色部门数据范围', () => {
         },
       })
     );
-    for (const name of ['a-row', 'a-col', 'a-tag', 'a-empty', 'a-radio-group', 'a-radio']) {
+    for (const name of ['a-row', 'a-col', 'a-tag', 'a-empty', 'a-radio-group', 'a-radio', 'a-select', 'a-button']) {
       app.component(name, container(name));
     }
     app.component('a-table', PermissionTableStub);
