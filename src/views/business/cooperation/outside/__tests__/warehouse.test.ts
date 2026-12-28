@@ -108,6 +108,20 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('外协在外库存台账', () => {
+  it('跨页排序与导出使用相同表头，切换领料来源会清空表头', async () => {
+    const { root, find, changeKind } = await mount();
+    const table = find('table');
+    expect(table.columns.find((column: { dataIndex: string }) => column.dataIndex === 'available').headerQuery).toBe(true);
+    const headers = { headerFilters: [{ field: 'factoryName', value: '星云' }], headerSort: { field: 'available', asc: false } };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/cooperation/outside/page', expect.objectContaining({ ...headers, pageNum: 1 }));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/cooperation/outside/exports', expect.objectContaining(headers));
+    await changeKind('fabricpick');
+    expect(find('table').query).toMatchObject({ headerFilters: undefined, headerSort: undefined });
+  });
   it('组合查询后翻页与导出沿用查询快照，重置保留每页条数', async () => {
     const { root, find } = await mount();
     find('input')['onUpdate:value'](' 0001 ');

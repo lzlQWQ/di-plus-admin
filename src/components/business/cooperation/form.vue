@@ -20,6 +20,7 @@
           <a-tag v-if="status" :color="status === 'POSTED' ? 'success' : status === 'APPROVED' ? 'processing' : undefined">{{
             states[status]
           }}</a-tag>
+          <a-tag v-if="adjustmentPending(kind, original)" color="gold">调整待审</a-tag>
           <span v-if="collapsed" class="summary">{{ summary }}</span>
           <a-button type="link" class="collapse" :aria-expanded="!collapsed" @click="collapsed = !collapsed"
             >{{ collapsed ? '展开单头' : '收起单头' }} <DownOutlined v-if="collapsed" /><UpOutlined v-else />
@@ -110,6 +111,13 @@
               >
                 <ImportOutlined />从{{ mpsNumber ? '生产制单' : sourceTitle }}带入
               </a-button>
+              <a-button
+                v-if="canImportBom"
+                data-design-button="带入订单 BOM"
+                data-design-trigger="saved"
+                :disabled="busy"
+                @click="pickingBom = true"
+              ><ImportOutlined />带入订单 BOM</a-button>
               <a-button
                 v-if="!sourced && mayAppend"
                 type="primary"
@@ -228,6 +236,8 @@
       </div>
     </template>
   </RecordPanel>
+  <ProcessingBomPicker v-if="visible && pickingBom && canImportBom" :write="write" @append="appendBom" @close="pickingBom = false" />
+  <ProcessingApproval v-if="approval" :key="approval.row.id" :job="approval" />
   <SourcePicker
     v-if="visible && picking && source && sourced && mayAppend"
     :kind="kind"
@@ -276,6 +286,7 @@
     canView,
     actions,
     allowed,
+    adjustmentPending,
     canTransfer,
     canUsePick,
     pickSources,
@@ -290,6 +301,10 @@
   } from '/@/api/business/cooperation/cooperation-api';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
   import SourcePicker from '/@/components/business/cooperation/components/source-picker.vue';
+  import ProcessingBomPicker from '/@/components/business/cooperation/components/ProcessingBomPicker.vue';
+  import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
+  import { ApprovalStopped, useProcessingApproval } from '/@/components/business/cooperation/components/processing-approval';
+  import { canUsePlan } from '/@/components/business/cooperation/components/processing';
   import SizeMatrix from '/@/components/business/cooperation/components/size-matrix.vue';
   import {
     fromSource,
@@ -307,6 +322,7 @@
   const kind = props.kind;
   const config = configs[kind];
   const api = cooperationApi(kind);
+  const { approval, transitionWithPlan, stopApproval } = useProcessingApproval(kind);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
   const extra = useInlineFields(config.resource as Module);
@@ -455,7 +471,9 @@
     if (config.outside) fields.splice(fields.indexOf('quantity'), 0, 'stockId');
     return fields;
   }
-  const sourceFields = computed(() => [...displayKeys(false), 'available'].filter((key) => key !== 'skuId' && (key !== 'stockId' || config.outside) && view(key)));
+  const sourceFields = computed(() => [...displayKeys(false), 'available'].filter((key) =>
+    (key !== 'skuId' || kind === 'processin') && (key !== 'stockId' || config.outside) && view(key)
+  ));
   function columnWidth(key: string) {
     if (key === 'stockId' || key === 'lineRemark') return 218;
     if (key === reference) return 212;
@@ -469,7 +487,8 @@
       .filter((key) => view(key) && (editable.value || activeRows.value.some((row) => row[key] != null)))
       .map((key) => ({
         dataIndex: key,
-        title: names[key] + (editable.value && (required(key) || key === reference || ['styleId', 'materialId'].includes(key)) ? ' *' : ''),
+        title: (kind === 'material' && tab.value === 'OUTPUT' && key === 'price' ? '加工工价（元）' : names[key]) +
+          (editable.value && (required(key) || key === reference || ['styleId', 'materialId'].includes(key)) ? ' *' : ''),
         headerQuery: false,
         width: columnWidth(key),
       })),
@@ -484,6 +503,16 @@
         .filter((key) => required(key) || key === reference || ['styleId', 'materialId'].includes(key))
         .every(write)
   );
+  const pickingBom = ref(false);
+  const canImportBom = computed(() => kind === 'material' && tab.value === 'BOM' && mayAppend.value && canUsePlan(user, write));
+  function appendBom(rows: Line[]) {
+    if (!pickingBom.value || !canImportBom.value || busy.value || !isCurrentSession(session) || !rows.length) return;
+    if (lines.value.length + rows.length > 500) return message.warning('产出和用料合计最多 500 行，请减少选择或按 BOM 汇总');
+    (draft.value.lines ??= []).push(...rows);
+    checked.value = [];
+    pickingBom.value = false;
+    extra.design.queue('详情·带入订单 BOM');
+  }
   const cellWrite = (key: string) =>
     write('lines') &&
     write(key) &&
@@ -495,7 +524,10 @@
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
     if (tab.value === 'BOM') return '填写本单耗用的面辅料总量，作为领料依据。用料不计入产出合计。';
-    if (mpsNumber.value) return '仅显示当前制单的款色尺码。可用量按本工序的生产订单和制单剩余件数取较小值。';
+    if (kind === 'material' && view('price')) return '按产出物料填写加工数量和每单位工价。原料请在「用料 BOM」中登记。';
+    if (mpsNumber.value) return '子款按本制单、本工序剩余件数加工，工价单独填写。普通款还受生产订单剩余数量限制。';
+    if (kind === 'process' && source.value && view('mpsId')) return '已拆分的套装请先选对应的子款制单，再带入明细。';
+    if (kind === 'processin' && view('skuId')) return '子款按制单配码入库，请核对带入的货品规格。自制与外协入库共用同一份制单额度。';
     if (sourced.value && !source.value) return '请先选择' + sourceTitle + '，再按可用量带入明细。';
     if (kind === 'refund') return '退料与核销共用领料余额。过账后退回原仓库、原批次。';
     if (kind === 'consume') return '实耗与损耗合计冲减在外余额，不再扣减仓库库存。仅登记损耗时，实耗填 0。';
@@ -739,11 +771,13 @@
   }
   function reset() {
     ++epoch;
+    stopApproval();
     confirm?.destroy();
     confirm = undefined;
     busy.value = false;
     visible.value = false;
     picking.value = false;
+    pickingBom.value = false;
     original.value = undefined;
     draft.value = {};
     checked.value = [];
@@ -857,7 +891,7 @@
         const selected = new Set(origin.lines);
         const entries = data.filter((option) => selected.has(option.value));
         if (!mayAppend.value || entries.length !== origin.lines.length) {
-          message.warning('未能带入全部生产明细，请核对款号范围与明细新增权限');
+          message.warning(view('mpsId') ? '未能带入全部明细。已拆分的套装请在外协加工单选择子款制单，其他明细请核对款号范围与新增权限。' : '未能带入全部生产明细，请核对款号范围与明细新增权限');
           return;
         }
         const numbered = entries.map((entry) => ({ ...entry, take: view('available') ? entry.available : undefined }));
@@ -999,7 +1033,7 @@
   }
   function writeFailed(error: unknown) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
-    if ((e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30038) {
+    if ((e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30004 || e?.data?.code === 30038) {
       reset();
       emit('saved');
     }
@@ -1032,25 +1066,23 @@
     const row = original.value;
     if (readOnly.value || !row || !allowed(kind, row, key) || dirty.value || busy.value) return;
     const token = epoch;
-    ask(
-      '确认' + actions[key] + '「' + title.value + '」？',
-      async () => {
-        if (!allowed(kind, row, key) || dirty.value) return;
-        busy.value = true;
-        try {
-          await api.transition(key, row);
-          if (token !== epoch || !isCurrentSession(session)) return;
-          message.success('已' + actions[key]);
-          reset();
-          emit('saved');
-        } catch (error) {
-          if (token === epoch && isCurrentSession(session)) writeFailed(error);
-        } finally {
-          if (token === epoch) busy.value = false;
-        }
-      },
-      ['void', 'delete', 'reverse'].includes(key)
-    );
+    const submit = async () => {
+      if (!allowed(kind, row, key) || dirty.value) return;
+      busy.value = true;
+      try {
+        await transitionWithPlan(key, row, () => token === epoch && !dirty.value && !readOnly.value);
+        if (token !== epoch || !isCurrentSession(session)) return;
+        message.success('已' + actions[key]);
+        reset();
+        emit('saved');
+      } catch (error) {
+        if (!(error instanceof ApprovalStopped) && token === epoch && isCurrentSession(session)) writeFailed(error);
+      } finally {
+        if (token === epoch) busy.value = false;
+      }
+    };
+    // 释放普通确认框的焦点，后续加工选批次仅保留一个模态层。
+    ask('确认' + actions[key] + '「' + title.value + '」？', () => void submit(), ['void', 'delete', 'reverse'].includes(key));
   }
   async function transfer(target: Kind) {
     const row = original.value;

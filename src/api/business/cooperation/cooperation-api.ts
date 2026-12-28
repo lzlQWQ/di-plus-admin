@@ -170,6 +170,28 @@ export function sourceCaption(kind: Kind) {
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
 export type DocumentRow = Line & { version?: number; number?: string; status?: string; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
+export interface ApprovalRaw {
+  sourceLineId: Id;
+  kind: 'fabricissue' | 'accessoryissue';
+  materialId: Id;
+  materialLabel: string;
+  spec?: string;
+  quantity: string;
+}
+export interface ApprovalPlan {
+  inKind?: 'fabricin' | 'accessoryin';
+  raws: ApprovalRaw[];
+  rawFromIn: boolean;
+  approveIn: boolean;
+  postIn: boolean;
+  approveOut: boolean;
+  postOut: boolean;
+}
+export interface ApprovalInput {
+  noNeedIn?: true;
+  inWarehouseId?: Id;
+  rawPicks?: { sourceLineId: Id; warehouseId: Id; stockId: Id; quantity: string }[];
+}
 export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', VOID: '已作废' };
 export const actions: Record<string, string> = { approve: '审核', unapprove: '反审核', post: '过账', reverse: '冲销', void: '作废', delete: '删除' };
 export const captions: Record<string, string> = {
@@ -332,8 +354,12 @@ export function canTransfer(kind: Kind, target: Kind, row?: DocumentRow) {
     (!row || (!!row.id && row.status === (configs[kind].posting ? 'POSTED' : 'APPROVED')))
   );
 }
+export function adjustmentPending(kind: Kind, row?: DocumentRow) {
+  return configs[kind].bom && row?.adjustmentStatus === 'PENDING' && canView(kind, 'status') && canView(kind, 'adjustmentStatus');
+}
 export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
   if (!row?.id || row.version == null || !canView(kind, 'status') || !can(kind, op)) return false;
+  if (['delete', 'unapprove', 'void'].includes(op) && adjustmentPending(kind, row)) return false;
   if (kind === 'settle' && ['approve', 'post', 'reverse'].includes(op) && !canView(kind, 'totalAmount')) return false;
   switch (op) {
     case 'approve':
@@ -363,7 +389,8 @@ export function cooperationApi(kind: Kind) {
       response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId, editingId, mpsId })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/cooperation/${kind}`, body, config) : postRequest(`/admin/cooperation/${kind}`, body, config)),
-    transition: (op: string, { id, version }: DocumentRow) =>
-      response<string>(postRequest(`/admin/cooperation/${kind}/transitions/${op}`, { id, version })),
+    approvalPlan: (id: Id) => response<ApprovalPlan>(getRequest(`/admin/cooperation/${kind}/${id}/approval-plan`)),
+    transition: (op: string, { id, version }: DocumentRow, input?: ApprovalInput) =>
+      response<string>(postRequest(`/admin/cooperation/${kind}/transitions/${op}`, { id, version, ...input })),
   };
 }

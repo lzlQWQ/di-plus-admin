@@ -1,5 +1,6 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Values } from '/@/components/business/design/page-design';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { Id } from '/@/types/id';
 import { getDownload, getRequest } from '/@/lib/axios';
 
@@ -7,7 +8,7 @@ import { pickSources } from '/@/api/business/cooperation/cooperation-api';
 export type PickKind = (typeof pickSources)[number];
 export type TransferKind = 'refund' | 'consume';
 
-export interface OutsideFilters {
+export interface OutsideFilters extends HeaderQuery {
   kind?: PickKind;
   keyword?: string;
   factory?: string;

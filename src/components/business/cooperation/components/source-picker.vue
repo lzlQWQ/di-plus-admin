@@ -98,8 +98,8 @@
   const invalid = computed(() => chosen.value.some((row) => !valid(row)));
   const columns = computed(() => [
     { dataIndex: 'label', title: '来源明细', width: 205, headerQuery: false },
-    ...['styleId', 'materialId', 'po', 'color', 'size', 'spec', 'stockId', 'available']
-      .filter((key) => props.fields.includes(key))
+    ...['styleId', 'skuId', 'materialId', 'po', 'color', 'size', 'spec', 'stockId', 'available']
+      .filter((key) => props.fields.includes(key) && (key !== 'skuId' || choices.value.some((row: Option) => row.skuName)))
       .map((key) => ({
         dataIndex: key.replace(/Id$/, 'Name'),
         title: captions[key],

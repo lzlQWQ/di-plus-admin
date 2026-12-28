@@ -93,6 +93,9 @@ vi.mock('/@/components/business/cooperation/components/entry-field.vue', () => (
         h('field', attrs),
   }),
 }));
+vi.mock('/@/components/business/cooperation/components/ProcessingBomPicker.vue', () => ({
+  default: defineComponent({ setup: (_, { attrs }) => () => h('processing-picker', attrs) }),
+}));
 vi.mock('/@/components/business/cooperation/components/source-picker.vue', () => ({
   default: defineComponent({
     setup:
@@ -192,6 +195,29 @@ const item = {
   styleName: '短袖',
 };
 describe('外协单据明细', () => {
+  it('加工单用料带入保留产出工价，提交不含物料标签和订单占用键', async () => {
+    const { editor, root, panel } = mount('material');
+    await editor.open();
+    await settle();
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('factoryId').onChange('16', { value: '16', label: '示例工厂' });
+    field('dueDate').onChange('2099-12-31');
+    await click(root, '添加明细');
+    Object.assign(panel().draft.lines[0], { materialId: '20', quantity: '4', price: '3.5' });
+    all(root).find((el) => el.type === 'a-tabs')!.props['onUpdate:activeKey']('BOM');
+    await settle();
+    await click(root, '带入订单 BOM');
+    const incoming = { lineType: 'BOM', materialId: '900719925474099311', quantity: '8.00000001', spec: '150cm' };
+    all(root).find((el) => el.type === 'processing-picker')!.props.onAppend([{ ...incoming, materialName: '涤棉' }]);
+    await settle();
+    expect(panel().draft.lines).toHaveLength(2);
+    api.postRequest.mockResolvedValueOnce({ data: '987' });
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0]?.[1].lines).toEqual([
+      { lineType: 'OUTPUT', materialId: '20', quantity: '4', price: '3.5' },
+      incoming,
+    ]);
+  });
   const line = {
     id: '1',
     styleId: item.styleId,
@@ -492,6 +518,16 @@ describe('外协单据明细', () => {
         () => true
       )
     ).not.toHaveProperty('price');
+  });
+  it('外协入库按子款制单带入原规格，缺少规格查看或填写权时不复制', () => {
+    const source = { ...item, skuId: '981234567812345678', skuName: '子款二 · 蓝 M' };
+    const allow = () => true;
+    const deny = (key: string) => key !== 'skuId';
+    expect(fromSource(source, 'sourceLineId', allow, allow)).toMatchObject({ skuId: source.skuId, skuName: source.skuName });
+    for (const blocked of [fromSource(source, 'sourceLineId', deny, allow), fromSource(source, 'sourceLineId', allow, deny)]) {
+      expect(blocked).not.toHaveProperty('skuId');
+      expect(blocked).not.toHaveProperty('skuName');
+    }
   });
   it('生产来源保留字符串标识及历史 PO，屏蔽无权价格与不可见余量', () => {
     const [choice] = sourceChoices([{ ...item, available: undefined }], [], 'productionLineId');

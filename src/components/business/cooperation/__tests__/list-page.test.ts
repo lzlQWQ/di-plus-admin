@@ -42,6 +42,14 @@ vi.mock('/@/components/business/design/company-tools.vue', () => ({
 }));
 vi.mock('/@/components/business/cooperation/components/entry-field.vue', () => ({ default: container('reference') }));
 vi.mock('/@/components/business/cooperation/CooperationExcel.vue', () => ({ default: container('excel') }));
+vi.mock('/@/components/business/cooperation/adjustment/form.vue', () => ({
+  default: defineComponent({
+    setup(_, ctx) {
+      ctx.expose({ open: (id: string) => mocks.open('adjustment', ctx.attrs.kind, id) });
+      return () => null;
+    },
+  }),
+}));
 vi.mock('/@/components/business/cooperation/form.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
@@ -115,6 +123,32 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 describe('外协列表交互', () => {
+  it('表头使用关联名称和单列排序，导出沿用查询快照且重置清空列条件', async () => {
+    const { find, root } = await mount();
+    const table = find('table');
+    expect(table.columns.find((column: { dataIndex: string }) => column.dataIndex === 'factoryName').headerQuery).toBe(true);
+    const headers = { headerFilters: [{ field: 'factoryName', value: '星云' }], headerSort: { field: 'totalQuantity', asc: false } };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    expect(mocks.page).toHaveBeenLastCalledWith('/admin/cooperation/process/page', expect.objectContaining({ ...headers, pageNum: 1 }));
+    expect(find('excel').query).toMatchObject(headers);
+    await click(root, '重置');
+    expect(find('excel').query).toMatchObject({ headerFilters: undefined, headerSort: undefined });
+  });
+  it('仅单选已审原单后可进入调整记录，长主键保持原文', async () => {
+    const { find, root } = await mount();
+    expect(all(root).find((el) => el.props.onClick && content(el).trim() === '调整与合同')?.props.disabled).toBe(true);
+    find('table').rowSelection.onChange([approved.id]);
+    await settle();
+    await click(root, '调整与合同');
+    expect(mocks.open).toHaveBeenCalledWith('adjustment', 'process', approved.id);
+  });
+  it('调整状态不可见时不渲染入口', async () => {
+    mocks.denied.add('cooperationProcess.adjustmentStatus');
+    const { root } = await mount();
+    expect(content(root)).not.toContain('调整与合同');
+  });
   it('默认条件、动态筛选、翻页与导出使用相同查询快照，重置保留每页条数', async () => {
     const { find, root } = await mount();
     find('filters').onChange('{"quantity":["0"]}');

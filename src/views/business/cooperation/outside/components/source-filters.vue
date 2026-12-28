@@ -29,6 +29,7 @@
       .map((c) => ({
         ...c,
         dataIndex: kind + '.' + c.dataIndex,
+        headerFilterField: c.dataIndex,
         companyDisplay: (row: OutsideRow) => (row.kind === kind ? design.display(c.dataIndex, row) : '—'),
       }))
   );

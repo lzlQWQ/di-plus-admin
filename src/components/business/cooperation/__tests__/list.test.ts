@@ -3,6 +3,7 @@ import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import {
   actions,
   allowed,
+  adjustmentPending,
   canTransfer,
   canView,
   changes,
@@ -37,6 +38,15 @@ beforeEach(() => {
 const kinds = Object.keys(configs) as Kind[];
 const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
 describe('外协菜单与单据 API', () => {
+  it('原单状态按授权显示调整待审，并限制撤销和作废', () => {
+    const pending = { ...row, adjustmentStatus: 'PENDING' };
+    expect(adjustmentPending('process', pending)).toBe(true);
+    expect(allowed('process', pending, 'unapprove')).toBe(false);
+    expect(allowed('material', pending, 'void')).toBe(false);
+    expect(adjustmentPending('buy', pending)).toBe(false);
+    user.denied.add('cooperationProcess.adjustmentStatus');
+    expect(adjustmentPending('process', pending)).toBe(false);
+  });
   it('16 个入口的字段、菜单、个人列设置分别隔离', () => {
     expect(kinds).toHaveLength(16);
     for (const key of ['resource', 'permission', 'tableId'] as const) expect(new Set(kinds.map((k) => configs[k][key])).size).toBe(16);

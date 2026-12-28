@@ -99,7 +99,7 @@
           :pagination="false"
           :loading="loading"
           :scroll="{ x: 'max-content' }"
-          @query-change="refresh"
+          @query-change="search"
         >
           <template #bodyCell="{ column, text, record }">
             <a v-if="column.dataIndex === 'number' && text && origin(record)" @click.stop="openDocument(record)" @dblclick.stop>{{ text }}</a>
@@ -155,6 +155,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { canView, canTransfer, configs, pickSources, type Kind } from '/@/api/business/cooperation/cooperation-api';
@@ -238,7 +239,7 @@
       ellipsis: true,
       align: numeric.has(dataIndex) ? 'right' : 'left',
       // 多来源数据由后端汇总后分页，禁止对当前页做局部筛选。
-      headerQuery: 'resize' as const,
+      headerQuery: true,
     }));
     return [...staticColumns, ...(extra.value?.kind === sourceKind.value ? extra.value?.columns ?? [] : [])];
   });
@@ -250,7 +251,12 @@
   watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
 
   const rows = ref<OutsideRow[]>([]);
-  const paging = reactive({ pageNum: 1, pageSize: PAGE_SIZE });
+  const paging = reactive({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    headerFilters: undefined as HeaderQuery['headerFilters'],
+    headerSort: undefined as HeaderQuery['headerSort'],
+  });
   const loading = ref(false),
     failed = ref(false),
     exporting = ref(false),
@@ -312,6 +318,7 @@
   }
   function switchKind() {
     expanded.value = false;
+    Object.assign(paging, { headerFilters: undefined, headerSort: undefined });
     if (!view('date')) dates.value = null;
     if (!keywordTitle.value) draft.value.keyword = undefined;
     search();
@@ -325,6 +332,8 @@
     const input = draft.value,
       kind = sourceKind.value;
     const filters: OutsideFilters = {};
+    if (paging.headerFilters?.length) filters.headerFilters = paging.headerFilters.map((filter) => ({ ...filter }));
+    if (paging.headerSort) filters.headerSort = { ...paging.headerSort };
     if (keywordTitle.value && input.keyword?.trim()) filters.keyword = input.keyword.trim();
     if (view('factoryName') && input.factory?.trim()) filters.factory = input.factory.trim();
     if (view('warehouseName') && input.warehouse?.trim()) filters.warehouse = input.warehouse.trim();
@@ -360,7 +369,7 @@
     }
     loading.value = true;
     try {
-      const { data } = await outsideApi.page({ ...applied.value, ...paging });
+      const { data } = await outsideApi.page({ ...applied.value, pageNum: paging.pageNum, pageSize: paging.pageSize });
       if (!active()) return;
       total.value = Number(data.total);
       const last = Math.max(1, Math.ceil(total.value / paging.pageSize));

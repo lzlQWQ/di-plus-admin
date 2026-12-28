@@ -66,7 +66,21 @@
             @click="execute(op)"
             >{{ actions[op] }}</a-button
           >
+          <a-button
+            v-if="kind === 'material' && permitted('progress') && view('status') && view('lines')"
+            :disabled="blocked || list.single?.status !== 'APPROVED'"
+            :title="list.single?.status !== 'APPROVED' ? '请选择一张已审核的物料加工单' : undefined"
+            @click="openProgress"
+          >加工进度</a-button>
           <a-button v-if="view('status')" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
+          <a-button
+            v-if="adjustable"
+            :disabled="blocked || !adjustableRow"
+            :loading="adjustmentEditor?.loading"
+            :title="adjustableRow ? undefined : '请选中一张已审核或已作废的加工单'"
+            @click="openAdjustment"
+            >调整与合同</a-button
+          >
           <CooperationExcel v-if="applied" :kind="kind" :query="applied" @success="search" />
           <CompanyTools
             ref="company"
@@ -99,7 +113,10 @@
       >
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
-          <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="statusColors[text]">{{ states[text] }}</a-tag>
+          <template v-else-if="column.dataIndex === 'status' && states[text]">
+            <a-tag :color="statusColors[text]">{{ states[text] }}</a-tag>
+            <a-tag v-if="adjustmentPending(kind, record)" color="gold">调整待审</a-tag>
+          </template>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
           <template v-else-if="baseKeys.has(column.dataIndex)">{{ text || '—' }}</template>
         </template>
@@ -123,6 +140,9 @@
         />
       </div>
     </a-card>
+    <ProcessingProgress v-if="progressId" :id="progressId" @close="progressId = undefined" />
+    <ProcessingApproval v-if="approval" :key="approval.row.id" :job="approval" />
+    <AdjustmentForm v-if="adjustable" ref="adjustmentEditor" :kind="adjustable" @reload-list="refresh" />
     <CooperationForm ref="editor" :kind="kind" :ids="ids" @saved="refresh" @transfer="transfer" />
     <CooperationForm v-if="destination" :key="destination" ref="transferEditor" :kind="destination" @saved="refresh" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
@@ -146,7 +166,9 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import FieldFilters from '/@/components/business/design/field-filters.vue';
   import FilterSettings from '/@/components/business/design/filter-settings.vue';
@@ -157,6 +179,7 @@
     canView,
     can,
     allowed,
+    adjustmentPending,
     canTransfer,
     sourceCaption,
     targets,
@@ -173,7 +196,12 @@
   } from '/@/api/business/cooperation/cooperation-api';
   import CooperationForm from '/@/components/business/cooperation/form.vue';
   import CooperationExcel from '/@/components/business/cooperation/CooperationExcel.vue';
+  import AdjustmentForm from '/@/components/business/cooperation/adjustment/form.vue';
+  import { adjustmentKind } from '/@/components/business/cooperation/adjustment/draft';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
+  import ProcessingProgress from '/@/components/business/cooperation/components/ProcessingProgress.vue';
+  import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
+  import { useProcessingApproval } from '/@/components/business/cooperation/components/processing-approval';
 
   const props = defineProps<{ kind: Kind }>();
   const kind = props.kind,
@@ -182,12 +210,22 @@
     user = useUserStore();
   const view = (field: string) => canView(kind, field);
   const permitted = (op: string) => can(kind, op);
+  const { approval, transitionWithPlan, stopApproval } = useProcessingApproval(kind);
   const canCreate = computed(() => permitted('add') && view('status') && (!meta.source || permitted('transfer')));
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
   const statuses = Object.keys(states).filter((s) => meta.posting || s !== 'POSTED');
   const statusColors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', VOID: 'default' };
-  const query = reactive({ pageNum: 1, pageSize: PAGE_SIZE, status: '', keyword: '', mpsNo: '', extensionFilter: undefined as string | undefined });
+  const query = reactive({
+    pageNum: 1,
+    pageSize: PAGE_SIZE,
+    status: '',
+    keyword: '',
+    mpsNo: '',
+    extensionFilter: undefined as string | undefined,
+    headerFilters: undefined as HeaderQuery['headerFilters'],
+    headerSort: undefined as HeaderQuery['headerSort'],
+  });
   const dates = ref<[string, string] | null>();
   const criteria = ref<Line>({});
   // 跟单员走公共人员筛选，支持“本人”和个人、公司默认条件。
@@ -218,6 +256,7 @@
     query.keyword = view('number') ? base.keyword || '' : '';
     dates.value = view('date') && base.beginDate && base.endDate ? [base.beginDate, base.endDate] : null;
     query.mpsNo = '';
+    Object.assign(query, { headerFilters: undefined, headerSort: undefined });
     criteria.value = {};
     search();
   }
@@ -237,8 +276,26 @@
   const editor = ref<InstanceType<typeof CooperationForm>>();
   const transferEditor = ref<InstanceType<typeof CooperationForm>>();
   const destination = ref<Kind>();
+  const progressId = ref<string>();
+  async function openProgress() {
+    const session = captureSession(), row = list.single;
+    if (kind !== 'material' || blocked.value || !row?.id || row.status !== 'APPROVED' || !(await leave())) return;
+    if (isCurrentSession(session) && list.single === row && permitted('progress') && view('status') && view('lines')) progressId.value = row.id;
+  }
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
-  const editing = computed(() => !!editor.value?.visible || !!transferEditor.value?.visible);
+  const adjustmentEditor = ref<InstanceType<typeof AdjustmentForm>>();
+  const adjustable = computed(() => adjustmentKind(kind));
+  const adjustableRow = computed(() => {
+    const row = list.single;
+    return adjustable.value && (row?.status === 'APPROVED' || row?.status === 'VOID') ? row.id : undefined;
+  });
+  async function openAdjustment() {
+    const session = captureSession(), id = adjustableRow.value;
+    if (!id || blocked.value || !(await leave())) return;
+    if (isCurrentSession(session) && adjustableRow.value === id && !blocked.value) await adjustmentEditor.value?.open(id);
+  }
+  const secondaryPanel = computed(() => !!transferEditor.value?.visible || !!adjustmentEditor.value?.visible || !!progressId.value);
+  const editing = computed(() => !!editor.value?.visible || secondaryPanel.value);
   import { useUsageLink } from '/@/components/business/product/usage-link';
   if (['process', 'material', 'processin', 'processreturn', 'settle', 'consume', 'refund'].includes(kind) || meta.pick) useUsageLink(meta.resource, () => loading.value, async (id) => {
     if (blocked.value || editing.value || !editor.value) return false;
@@ -247,7 +304,7 @@
     await editor.value.open({ id });
   });
   const blocked = computed(
-    () => busy.value || loading.value || editor.value?.busy || transferEditor.value?.busy || !!transferEditor.value?.visible || !permitted('query')
+    () => busy.value || loading.value || editor.value?.busy || transferEditor.value?.busy || adjustmentEditor.value?.loading || secondaryPanel.value || !permitted('query')
   );
   const list = useRecordList<DocumentRow>(() => rows.value, {
     disabled: () => blocked.value,
@@ -302,6 +359,7 @@
     delete: '草稿或已作废单据',
   };
   function hint(op: string) {
+    if (['delete', 'unapprove', 'void'].includes(op) && list.targets.some((row) => adjustmentPending(kind, row))) return '请先处理待审调整申请';
     return canExecute(op) ? undefined : '请仅选择' + reasons[op];
   }
   async function execute(op: string) {
@@ -314,7 +372,7 @@
       label: (row) => (view('number') && row.number) || meta.title,
       execute: (row) => {
         if (generation !== token || !allowed(kind, row, op)) throw new Error('列表或权限已变化');
-        return api.transition(op, row);
+        return transitionWithPlan(op, row, () => generation === token);
       },
       refresh,
     });
@@ -367,7 +425,7 @@
   ];
   const widths: Record<string, number> = {
     number: 225,
-    status: 112,
+    status: meta.bom ? 180 : 112,
     date: 135,
     dueDate: 128,
     sourceId: 225,
@@ -385,14 +443,14 @@
         width: widths[field] ?? (field.endsWith('Id') ? 210 : 148),
         align: numeric.has(field) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: 'resize' as const,
+        headerQuery: true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
   const columnKey = computed(() => Array.from(baseKeys.value).join(','));
   const columns = ref([...baseColumns.value]);
   function setColumns(next: typeof columns.value) {
-    columns.value = next.filter((column) => baseKeys.value.has(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => baseKeys.value.has(column.dataIndex));
   }
 
   // 分页与导出共用最近一次成功发出的条件，输入框中尚未查询的值不影响结果。
@@ -404,6 +462,8 @@
       startDate: view('date') ? dates.value?.[0] : undefined,
       endDate: view('date') ? dates.value?.[1] : undefined,
       extensionFilter: query.extensionFilter,
+      headerFilters: query.headerFilters?.map((filter) => ({ ...filter })),
+      headerSort: query.headerSort && { ...query.headerSort },
       ...Object.fromEntries(references.value.map((field) => [field, criteria.value[field]])),
     };
   }
@@ -426,6 +486,7 @@
     void refresh();
   }
   async function load(params: ReturnType<typeof conditions>) {
+    stopApproval();
     const token = ++generation,
       session = captureSession();
     historyOpen.value = false;
@@ -465,6 +526,7 @@
       rows.value = [];
       total.value = 0;
       events.value = [];
+      progressId.value = undefined;
       reset();
     },
     { immediate: true }

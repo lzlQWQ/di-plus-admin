@@ -120,7 +120,7 @@ export function fromSource(option: Option, field: string, writable: (field: stri
   }
   if (writable('quantity')) row.quantity = option.take;
   if (visible('lossQuantity') && writable('lossQuantity') && option.lossQuantity != null) row.lossQuantity = option.lossQuantity;
-  for (const key of ['styleId', 'materialId', 'po', 'color', 'size', 'spec', 'price']) {
+  for (const key of ['styleId', 'skuId', 'materialId', 'po', 'color', 'size', 'spec', 'price']) {
     if (!visible(key) || !writable(key) || option[key] == null) continue;
     row[key] = option[key];
     if (key.endsWith('Id')) {
