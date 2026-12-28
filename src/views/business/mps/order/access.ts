@@ -2,6 +2,8 @@ import Decimal from 'decimal.js';
 import { computed, inject } from 'vue';
 import { routerKey } from 'vue-router';
 import { useAccess } from '/@/components/business/notice/access';
+import { access as trackAccess, trackPath } from '/@/api/business/track/track-model';
+import { costAccess } from '/@/api/business/cost/cost-model';
 import type { Kind } from '/@/api/business/notice/notice-model';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
@@ -228,32 +230,48 @@ export function useMpsAccess() {
   const authorized = (op: Action) => can(op) && view('status') && hasSource() && (op !== 'approve' || (view('quantity') && view('productionLineId')));
   const allowed = (record: MpsOrder | undefined, op: Action) =>
     !!record?.id && record.version != null && record.status === fromStatus[op] && !!record.productionId && authorized(op);
-  return { can, view, write, order, transfer, missing, authorized, allowed, hasSource, snapshotView };
+  const canPickExecution = () => ['number', 'status', 'productionId', 'productionLineId', 'quantity'].every(view);
+  return { can, view, write, order, transfer, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
 }
 const Units = Decimal.clone({ precision: 48 });
-// 只带主键跳转。领料通知页按当前人员权限重新查选项及余额，不从浏览器传递需求量。
-export function useNotices() {
+// 只带主键跳转。目标页面重新核验权限、来源范围与实时数据。
+type Destination = Kind | 'track' | 'cost';
+export function useMpsLinks() {
   const router = inject(routerKey, null);
+  const user = useUserStore();
+  const track = trackAccess(user);
+  const cost = costAccess(user);
   const { view, snapshotView } = useMpsAccess();
   const resources = { fabric: useAccess('fabric'), accessory: useAccess('accessory') };
   const options: { kind: Kind; label: string }[] = [
     { kind: 'fabric', label: '面料领料通知' },
     { kind: 'accessory', label: '辅料领料通知' },
   ];
-  const notices = computed(() =>
-    router && ['number', 'status', 'productionId', 'productionLineId'].every(view) && snapshotView('materials', 'requiredQty')
-      ? options.filter(({ kind }) => {
+  const links = computed(() => {
+    const result: { kind: Destination; label: string }[] = [];
+    if (!router || !['status', 'productionId'].every(view)) return result;
+    if (view('number') && view('productionLineId') && snapshotView('materials', 'requiredQty')) {
+      result.push(
+        ...options.filter(({ kind }) => {
           const access = resources[kind];
           return access.can('add') && !access.missing().length && access.mayUseDemand('plan') && access.write('mpsId', true);
         })
-      : []
-  );
-  const canNotify = (record?: MpsOrder) => !!record?.id && record.status === 'APPROVED' && !!record.productionId;
-  function notify(kind: Kind, record?: MpsOrder) {
-    if (!record || !canNotify(record) || !notices.value.some((option) => option.kind === kind)) return;
-    void router?.push({ path: '/business/notice/' + kind + '/list', query: { mps: record.id, production: record.productionId } });
+      );
+    }
+    if (track.view('orderNo')) result.push({ kind: 'track', label: '订单进度' });
+    if (view('totalQuantity') && cost.view('number')) {
+      result.push({ kind: 'cost', label: '制单成本' });
+    }
+    return result;
+  });
+  const canFollow = (record?: MpsOrder) => !!record?.id && record.status === 'APPROVED' && !!record.productionId;
+  function follow(kind: Destination, record?: MpsOrder) {
+    if (!record || !canFollow(record) || !links.value.some((option) => option.kind === kind)) return;
+    if (kind === 'track') void router?.push({ path: trackPath, query: { orderId: record.productionId } });
+    else if (kind === 'cost') void router?.push({ path: '/business/cost/list', query: { mpsId: record.id } });
+    else void router?.push({ path: '/business/notice/' + kind + '/list', query: { mps: record.id, production: record.productionId } });
   }
-  return { notices, canNotify, notify };
+  return { links, canFollow, follow };
 }
 export function numberIssue(text?: string | null, limit?: string, price = false) {
   if (!text && price) return;

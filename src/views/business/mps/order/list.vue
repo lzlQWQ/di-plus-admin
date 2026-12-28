@@ -46,10 +46,10 @@
           <a-button v-if="transfer()" type="primary" :disabled="blocked" @click="create"><PlusOutlined />从生产订单下达</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button
-            v-for="entry in notices"
+            v-for="entry in links"
             :key="entry.kind"
-            :disabled="blocked || editing || !canNotify(list.single)"
-            @click="notify(entry.kind, list.single)"
+            :disabled="blocked || editing || !canFollow(list.single)"
+            @click="follow(entry.kind, list.single)"
             >{{ entry.label }}</a-button
           >
           <a-button
@@ -171,7 +171,7 @@
     auditKeys,
     auditTime,
     useMpsAccess,
-    useNotices,
+    useMpsLinks,
     meta,
   } from './access';
   import MpsForm from './form.vue';
@@ -179,7 +179,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
 
   const user = useUserStore();
-  const { notices, canNotify, notify } = useNotices();
+  const { links, canFollow, follow } = useMpsLinks();
   const { can, view, transfer, allowed, authorized, hasSource } = useMpsAccess();
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);

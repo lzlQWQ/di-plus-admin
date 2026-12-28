@@ -26,6 +26,18 @@ export interface Source {
   deliveryDate?: string;
   lines?: Line[];
 }
+export interface ExecutionQuery {
+  productionId?: Id;
+  productionLineId?: Id;
+  keyword?: string;
+}
+export interface Execution {
+  id: Id;
+  number: string;
+  productionId: Id;
+  productionNo: string;
+  lines: (Line & { id: Id; productionLineId: Id })[];
+}
 export interface Step {
   id?: Id;
   operationId?: Id;

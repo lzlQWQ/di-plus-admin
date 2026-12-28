@@ -184,13 +184,13 @@
       <div class="actions">
         <a-space wrap>
           <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
-          <template v-if="canNotify(original)">
+          <template v-if="canFollow(original)">
             <a-button
-              v-for="entry in notices"
+              v-for="entry in links"
               :key="entry.kind"
               :data-design-button="entry.label"
               :disabled="locked || dirty"
-              @click="notify(entry.kind, original)"
+              @click="follow(entry.kind, original)"
               >{{ entry.label }}</a-button
             >
           </template>
@@ -268,7 +268,7 @@
     auditKeys,
     auditTime,
     useMpsAccess,
-    useNotices,
+    useMpsLinks,
     meta,
     mandatory,
     lineColumns,
@@ -283,7 +283,7 @@
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
-  const { notices, canNotify, notify } = useNotices();
+  const { links, canFollow, follow } = useMpsLinks();
   const { can, view, write: canWrite, missing, allowed, transfer, order, hasSource, snapshotView } = useMpsAccess();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const headerForm = ref<FormInstance>();

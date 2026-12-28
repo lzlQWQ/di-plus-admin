@@ -1,13 +1,14 @@
 import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
-import type { Action, Query, Source, Operation, MpsOrder } from './order-model';
+import type { Action, Query, Source, Operation, MpsOrder, Execution, ExecutionQuery } from './order-model';
 
 const base = '/admin/mps/order';
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
 export const mpsApi = {
   page: (params: Query) => response<{ list: MpsOrder[]; total: number }>(getRequest(`${base}/page`, params)),
   detail: (id: Id) => response<MpsOrder>(getRequest(`${base}/${id}`)),
+  executions: (params: ExecutionQuery) => response<Execution[]>(getRequest(`${base}/executions`, params)),
   sources: (keyword?: string, id?: Id) => response<Source[]>(getRequest(`${base}/options`, { keyword, id })),
   source: (id: Id, excludeId?: Id) => response<Source>(getRequest(`${base}/sources/${id}`, { excludeId })),
   operations: (keyword?: string) => response<Operation[]>(getRequest(`${base}/operations`, { keyword })),

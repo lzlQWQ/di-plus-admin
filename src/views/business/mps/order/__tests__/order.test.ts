@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '../form.vue';
 import PickRows from '../components/pick.vue';
+import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
 import { routerKey, type Router } from 'vue-router';
 import { total, numberIssue, useMpsAccess, checkSelection, changes } from '../access';
 import { mpsApi } from '/@/api/business/mps/order/order-api';
@@ -125,6 +126,7 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(PickRows, '../components/pick.vue');
+renderVue(MpsSourcePicker, '../../../../../components/business/mps/source-picker.vue');
 renderVue(Form, '../form.vue');
 
 const cleanups: (() => void)[] = [];
@@ -217,6 +219,72 @@ const record = {
   lines: [line],
   steps: [{ id: '7', operationId: '99', price: '1.7', operationName: '锁边' }],
 };
+
+describe('已审核制单来源', () => {
+  const first = { id, number: 'ZD-01', productionId: record.productionId, productionNo: record.productionNo, lines: [line] };
+  const second = { ...first, id: '2', number: 'ZD-02', lines: [{ ...line, id: '5' }] };
+  async function picker(mode: 'single' | 'multiple' | 'order') {
+    const picked = vi.fn();
+    const app = renderer.createApp(MpsSourcePicker, { mode, productionLineId: line.productionLineId, onPick: picked });
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const tag of ['a-button', 'a-space', 'a-modal', 'a-alert', 'a-spin', 'a-input-search', 'a-empty']) app.component(tag, container(tag));
+    const root = node('root');
+    app.mount(root);
+    cleanups.push(() => app.unmount());
+    await settle();
+    const find = (tag: string) => all(root).find((item) => item.type === tag)!.props;
+    return { picked, root, find };
+  }
+  it('单选行按原生产行查询，双击带回真实主键和制单行', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: [first] });
+    const { find, picked } = await picker('single');
+    expect(api.getRequest).toHaveBeenCalledWith(base + '/executions', expect.objectContaining({ productionLineId: line.productionLineId }));
+    const row = find('table')['custom-row'](line);
+    row.onDblclick({});
+    await settle();
+    expect(picked).toHaveBeenCalledWith(first, [line]);
+  });
+  it('选择制单头不同时带入下达数量', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: [first] });
+    const { picked, root } = await picker('order');
+    await click(root, '带入所选');
+    expect(picked).toHaveBeenCalledWith(first, []);
+  });
+  it('切换制单清除旧行，未授权的颜色列不显示', async () => {
+    api.denied.add('mpsOrder.color');
+    api.getRequest.mockResolvedValueOnce({ data: [first, second] });
+    const { find, picked, root } = await picker('multiple');
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'color' }));
+    find('table')['row-selection'].onChange([line.id]);
+    await settle();
+    expect(content(root)).toContain('已选 1 行');
+    all(root)
+      .find((item) => item.type === 'button' && content(item).includes('ZD-02'))!
+      .props.onClick();
+    await settle();
+    expect(content(root)).toContain('已选 0 行');
+    find('table')['row-selection'].onChange(['5']);
+    await settle();
+    await click(root, '带入所选');
+    expect(picked).toHaveBeenCalledWith(second, second.lines);
+  });
+  it('缺来源数量查看权限不查候选', async () => {
+    api.denied.add('productionOrderLine.quantity');
+    await picker('single');
+    expect(api.getRequest).not.toHaveBeenCalled();
+  });
+  it('再次查询后隔离前一请求迟到响应', async () => {
+    let resolve!: (value: unknown) => void;
+    api.getRequest.mockReturnValueOnce(new Promise((done) => (resolve = done))).mockResolvedValueOnce({ data: [second] });
+    const { root, find } = await picker('order');
+    find('a-input-search').onSearch();
+    await settle();
+    resolve({ data: [first] });
+    await settle();
+    expect(content(root)).toContain(second.number);
+    expect(content(root)).not.toContain(first.number);
+  });
+});
 
 describe('生产制单', () => {
   it('按来源行区分同款 PO，不能重复下达同一行、混款或选择零余量', () => {
@@ -367,6 +435,25 @@ describe('生产制单', () => {
     expect(content(root)).not.toContain('辅料领料通知');
     await click(root, '面料领料通知');
     expect(push).toHaveBeenCalledWith({ path: '/business/notice/fabric/list', query: { mps: id, production: record.productionId } });
+  });
+  it('已审制单分别携原生产订单和制单主键进入进度与成本', async () => {
+    const { editor, root, push } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, number: 'ZD-01', status: 'APPROVED' } });
+    await editor.showModal(id);
+    await settle();
+    await click(root, '订单进度');
+    expect(push).toHaveBeenCalledWith({ path: '/business/track/list', query: { orderId: record.productionId } });
+    await click(root, '制单成本');
+    expect(push).toHaveBeenCalledWith({ path: '/business/cost/list', query: { mpsId: id } });
+  });
+  it('来源授权不会隐含开通订单进度或成本', async () => {
+    api.denied.add('order:track:query');
+    api.denied.add('mpsCost.number');
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, number: 'ZD-01', status: 'APPROVED' } });
+    await editor.showModal(id);
+    await settle();
+    expect(content(root)).not.toMatch(/订单进度|制单成本/);
   });
   it('来源用量不可见时隐藏通知入口', async () => {
     api.denied.add('productionOrderBom.quantity');
