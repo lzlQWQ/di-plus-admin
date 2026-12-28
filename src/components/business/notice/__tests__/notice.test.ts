@@ -1,0 +1,101 @@
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { useAccess } from '../access';
+import { quantityIssue, sumQuantity, changed, fromDemand } from '../lines';
+import { noticeApi } from '/@/api/business/notice/notice-api';
+import type { Notice } from '/@/api/business/notice/notice-model';
+
+const mocks = vi.hoisted(() => ({ post: vi.fn(), denied: new Set<string>() }));
+vi.mock('/@/lib/axios', () => ({ postRequest: mocks.post, putRequest: vi.fn(), getRequest: vi.fn(), getDownload: vi.fn() }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (op: string) => !mocks.denied.has(op),
+    canEditField: (resource: string, key: string) => !mocks.denied.has(resource + '.write.' + key),
+    canViewField: (resource: string, key: string) => !mocks.denied.has(resource + '.' + key),
+  }),
+}));
+const row: Notice = {
+  id: '9007199254740993999',
+  version: 0,
+  warehouseId: '2',
+  sourceId: '3',
+  sourceType: 'process',
+  status: 'APPROVED',
+  lines: [{ demand: '7' }],
+};
+beforeEach(() => {
+  mocks.denied.clear();
+  mocks.post.mockReset();
+});
+describe('领料通知权限与单据状态', () => {
+  it('来源用量失效仍可释放整单占用，但撤销仓库或来源权后禁止操作', () => {
+    const { allowed } = useAccess('fabric');
+    const expired = { ...row, status: 'ALLOCATED', lines: [{ id: '88' }] };
+    expect(allowed(expired, 'release')).toBe(true);
+    expect(allowed(expired, 'void')).toBe(true);
+    expect(allowed(expired, 'transfer')).toBe(false);
+    expect(allowed({ ...expired, warehouseId: undefined }, 'release')).toBe(false);
+    expect(allowed({ ...expired, sourceId: undefined }, 'void')).toBe(false);
+  });
+  it('新增填写与修改分离，组权限和物料来源仅影响当前类型', () => {
+    const fabric = useAccess('fabric'),
+      accessory = useAccess('accessory');
+    mocks.denied.add('noticeFabricCreate.write.lines');
+    expect(fabric.write('quantity', true)).toBe(false);
+    expect(fabric.write('quantity', false)).toBe(true);
+    expect(fabric.write('remaining', true)).toBe(false);
+    mocks.denied.add('materialItem.code');
+    expect(fabric.view('demand')).toBe(false);
+    expect(accessory.write('demand', true)).toBe(true);
+  });
+  it('已审核单据配库需仓库、库存和来源，未配库不能转领料', () => {
+    const { allowed } = useAccess('fabric');
+    expect(allowed(row, 'allocate')).toBe(true);
+    expect(allowed(row, 'transfer')).toBe(false);
+    for (const permission of ['supply:inbound:inventory', 'basicWarehouse.name', 'cooperation:process:query', 'notice:fabric:allocate']) {
+      mocks.denied.add(permission);
+      expect(allowed(row, 'allocate')).toBe(false);
+      mocks.denied.clear();
+    }
+  });
+  it('目标单据权限按来源和物料类型逐一核验', () => {
+    const { allowed, canViewTarget } = useAccess('accessory');
+    const allocated = { ...row, status: 'ALLOCATED' };
+    expect(allowed(allocated, 'transfer')).toBe(true);
+    mocks.denied.add('cooperation:accessorypick:add');
+    expect(allowed(allocated, 'transfer')).toBe(false);
+    expect(allowed({ ...allocated, sourceType: 'material' }, 'transfer')).toBe(true);
+    mocks.denied.add('cooperationAccessorypick.number');
+    expect(canViewTarget('process')).toBe(false);
+    expect(canViewTarget('material')).toBe(true);
+    expect(allowed({ ...allocated, status: 'TRANSFERRED' }, 'transfer')).toBe(false);
+  });
+  it('接口区分自动与手工，非配库动作不能夹带分配行', () => {
+    const api = noticeApi('accessory'),
+      rows = [{ lineId: '101', lotId: '202', quantity: '0.1' }];
+    const body = { id: row.id, version: 0 };
+    api.transition('allocate', row);
+    api.transition('allocate', row, rows);
+    api.transition('transfer', row, rows);
+    expect(mocks.post.mock.calls).toEqual([
+      ['/admin/notice/accessory/transitions/allocate', body],
+      ['/admin/notice/accessory/transitions/allocate', { ...body, allocations: rows }],
+      ['/admin/notice/accessory/transitions/transfer', body],
+    ]);
+  });
+});
+describe('领料通知明细', () => {
+  it('不经浮点比较来源余量或计算合计', () => {
+    expect(sumQuantity([{ quantity: '999999999999999.99999999' }, { quantity: '1E-8' }])).toBe('1000000000000000');
+    expect(quantityIssue('0.10000001', '0.1')).toBeTruthy();
+    expect(quantityIssue('0.000000001')).toBeTruthy();
+    expect(quantityIssue('0')).toBeTruthy();
+    expect(quantityIssue('0.00000001', '1E-8')).toBeUndefined();
+  });
+  it('来源字段只带入授权列，写入时不回传只读及未变化字段', () => {
+    const line = fromDemand({ value: '11/22/33', label: '用料一', spec: '160cm', color: '无权', remaining: '8.00000000' }, (key) => key !== 'color');
+    expect(line).not.toHaveProperty('color');
+    expect(changed(line, undefined, ['quantity', 'demand'])).toEqual({ quantity: '8', demand: '11/22/33' });
+    expect(changed({ ...line, lineRemark: ' ' }, { quantity: '8.00', lineRemark: '原值' }, ['quantity', 'lineRemark'])).toEqual({ lineRemark: null });
+  });
+});

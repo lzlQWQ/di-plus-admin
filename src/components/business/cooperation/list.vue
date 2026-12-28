@@ -236,7 +236,7 @@
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
   const editing = computed(() => !!editor.value?.visible || !!transferEditor.value?.visible);
   import { useUsageLink } from '/@/components/business/product/usage-link';
-  if (kind === 'process') useUsageLink(meta.resource, () => loading.value, async (id) => {
+  if (kind === 'process' || kind === 'material' || meta.pick) useUsageLink(meta.resource, () => loading.value, async (id) => {
     if (blocked.value || editing.value || !editor.value) return false;
     list.clear();
     list.locate(id);
