@@ -3,7 +3,7 @@ import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { modules, type Module } from '/@/components/business/design/modules';
 
 export const archives = (Object.keys(modules) as Module[])
-  .filter((key) => modules[key].source === key)
+  .filter((key) => modules[key].source === key && !Object.hasOwn(modules[key], 'extensionOnly'))
   .map((value) => ({ value, label: modules[value].title }));
 export interface HookSection {
   value: string;

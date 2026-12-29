@@ -12,7 +12,12 @@
         <EnumSelect
           v-model:value="queryForm.businessType"
           enum-name="DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM"
-          :hidden-option="[DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PAGE_EXTENSION.value]"
+          :hidden-option="[
+            DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PAGE_EXTENSION.value,
+            DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.SAMPLE.value,
+            DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM.PRODUCT_CUSTOMER_PRICE.value,
+            ...Object.values(DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM).filter((type) => Object.hasOwn(type, 'documentHistory')).map((type) => type.value),
+          ]"
           placeholder="全部类型"
           width="160px"
         />

@@ -7,7 +7,7 @@ describe('从业务页面查看变更记录', () => {
     expect(changeLogTarget(String(type), id)).toEqual({ businessType: type, targetDataId: id });
   });
   it('拒绝未知业务、数组、空值和错误主键', () => {
-    for (const type of ['732', '99999', ['723'], '0723', undefined]) expect(changeLogTarget(type, id)).toBeUndefined();
+    for (const type of ['732', '733', '734', '1046', '1074', '99999', ['723'], '0723', undefined]) expect(changeLogTarget(type, id)).toBeUndefined();
     for (const value of [0, '0', '1e12', [id], id + '8', undefined]) expect(changeLogTarget('723', value)).toBeUndefined();
   });
 });
