@@ -205,8 +205,50 @@ describe('系统支撑中的供应商配置', () => {
     update(root, 'boolean-select', true);
     update(root, 'a-textarea', '扩大开发中心范围');
     await settle();
+    expect(all(root).find((item) => item.type === 'a-alert')?.props.message).toContain('开发中心的部门范围已调整');
+    expect(preview.props.value).toEqual(['2']);
     await click(root, '保存');
     expect(api.updateSettings.mock.calls[0][0]).toEqual({ id, version: 7, devIncludeChildren: true, reason: '扩大开发中心范围' });
+  });
+  it('部门改回原值时取消提示，主动清空只提交对应中心的预览名单', async () => {
+    api.settings.mockResolvedValue({
+      data: { version: 7, devDepartmentId: '10', supplyDepartmentId: '11', devScorerIds: ['2'], supplyScorerIds: ['3'] },
+    });
+    const { root, form } = mount(true);
+    await form.showModal(false);
+    await settle();
+    expect(content(root)).not.toContain('清空');
+    update(root, 'department-select', '12');
+    update(root, 'department-select', '13', 1);
+    await settle();
+    expect(content(root)).toContain('清空开发预览名单');
+    expect(content(root)).toContain('清空供应链预览名单');
+    update(root, 'department-select', '10');
+    await settle();
+    expect(content(root)).not.toContain('清空开发预览名单');
+    expect(all(root).find((item) => item.type === 'a-alert')?.props.message).toContain('不改变评分权限');
+    await click(root, '清空供应链预览名单');
+    expect(content(root)).not.toContain('清空供应链预览名单');
+    expect(all(root).filter((item) => item.type === 'people-select' && item.props.multiple).map((item) => item.props.value)).toEqual([['2'], []]);
+    expect(api.updateSettings).not.toHaveBeenCalled();
+    update(root, 'a-textarea', '核对预览人员');
+    await settle();
+    await click(root, '保存');
+    expect(api.updateSettings.mock.calls[0][0]).toEqual({ version: 7, supplyDepartmentId: '13', supplyScorerIds: [], reason: '核对预览人员' });
+  });
+  it('只读名单提示核对但不能清空，不可见名单不提示', async () => {
+    denied.add('edit.srmRules.devScorerIds');
+    denied.add('srmRules.supplyScorerIds');
+    const { root, form } = mount(true);
+    await form.showModal(false);
+    await settle();
+    update(root, 'department-select', '12');
+    update(root, 'department-select', '13', 1);
+    await settle();
+    expect(all(root).filter((item) => item.type === 'a-alert').map((item) => item.props.message)).toEqual([
+      expect.stringContaining('开发中心的部门范围已调整'),
+    ]);
+    expect(content(root)).not.toContain('清空');
   });
   it('无对应审批人查看权时不加载人员选择器，也不展示该中心的审批路径', async () => {
     denied.add('srmRules.supplyApproverId');

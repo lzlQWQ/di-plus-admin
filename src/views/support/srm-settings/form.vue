@@ -61,6 +61,18 @@
               <template v-if="!writable(key)" #extra><span class="locked">无修改权限</span></template>
             </a-form-item>
           </div>
+          <a-alert
+            v-for="{ name, people } in previewChecks"
+            :key="people"
+            class="approval-notice preview-check"
+            type="warning"
+            show-icon
+            :message="name + '中心的部门范围已调整。请核对预览人员是否仍在范围内。清空名单只影响审批路径预览，不改变评分权限。'"
+          >
+            <template v-if="writable(people)" #action>
+              <a-button size="small" :disabled="saving" @click="clearPreview(people)">清空{{ name }}预览名单</a-button>
+            </template>
+          </a-alert>
         </RecordSection>
         <RecordSection
           v-if="tab === '评分中心' && showRoutes"
@@ -203,6 +215,17 @@
     user.canEditField('srmRules', 'reason');
   const maySave = computed(() => Object.values(groups.value).flat().some(writable));
   const patch = computed(() => settingsPatch(original.value, draft.value, switches.value, writable));
+  const previewChecks = computed(() => {
+    const changes = patch.value;
+    if (tab.value !== '评分中心' || !changes) return [];
+    return centers
+      .filter(([department, children, people]) => (department in changes || children in changes) && view(people) && draft.value[people]?.length)
+      .map(([, , people]) => ({ name: people === 'devScorerIds' ? '开发' : '供应链', people }));
+  });
+  function clearPreview(people: 'devScorerIds' | 'supplyScorerIds') {
+    if (busy.value || !isCurrentSession(session) || !writable(people) || !previewChecks.value.some((item) => item.people === people)) return;
+    draft.value[people] = [];
+  }
   const approvalNotice = computed(() => {
     if (!view('firstDirectorId') || !view('secondDirectorId')) return '';
     const { firstDirectorId, secondDirectorId } = draft.value;
@@ -358,6 +381,16 @@
   }
   .approval-notice {
     margin-bottom: 12px;
+  }
+  @container (max-width: 520px) {
+    .preview-check {
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
+    .preview-check :deep(.ant-alert-action) {
+      flex-basis: 100%;
+      margin-inline-start: 0;
+    }
   }
   .locked {
     color: var(--record-danger);
