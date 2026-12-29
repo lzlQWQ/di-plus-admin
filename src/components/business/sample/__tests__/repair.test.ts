@@ -1,8 +1,69 @@
 import { describe, it, expect, vi } from 'vitest';
-import { evidenceError, percent, planRequest, previewPlan, repairSeed } from '/@/api/business/sample/repair';
-import { configs, changes, isOption } from '/@/api/business/sample/sample-api';
-import { postRequest } from '/@/lib/axios';
-vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn() }));
+import { distributeTask, evidenceError, percent, planRequest, previewPlan, repairSeed } from '/@/api/business/sample/repair';
+import { configs, changes, isOption, exportReview } from '/@/api/business/sample/sample-api';
+import { refreshUsage, scheduleSeed } from '/@/api/business/sample/sample-drafts';
+import { postRequest, getDownload } from '/@/lib/axios';
+vi.mock('/@/lib/axios', () => ({ postRequest: vi.fn(), getDownload: vi.fn() }));
+
+describe('按组派工', () => {
+  const task = {
+    id: '1', quantity: '5', repairLineId: '2', nodeId: '3', startDate: '2026-12-28', endDate: '2026-12-29',
+    rowExtensions: { code: ['甲'] }, lineRemark: '原行',
+  };
+  const people = [{ id: '6', label: '陈' }, { id: '7', label: '李' }];
+  it('整件分配，首行保留原键与扩展，新增行只带允许的派工信息', () => {
+    const rows = distributeTask(task, '  一组 ', people)!;
+    expect(rows.map((row) => row.quantity)).toEqual(['3', '2']);
+    expect(rows[0]).toMatchObject({ id: '1', teamName: '一组', employeeId: '6', lineRemark: '原行' });
+    expect(rows[1]).toMatchObject({ repairLineId: '2', employeeId: '7' });
+    expect(rows[1].id).toBeUndefined();
+    expect(rows[1].rowExtensions).toBeUndefined();
+    expect(rows[1].lineRemark).toBeUndefined();
+  });
+  it('拒绝重复人员和人数超过件数，超大整数不丢精度', () => {
+    expect(distributeTask(task, '一组', [people[0], people[0]])).toBeUndefined();
+    expect(distributeTask({ ...task, quantity: '1' }, '一组', people)).toBeUndefined();
+    const rows = distributeTask({ ...task, quantity: '999999999999999999' }, '一组', people)!;
+    expect(rows[1].quantity).toBe('499999999999999999');
+  });
+});
+
+describe('评审导出及按排期填报', () => {
+  const plan = {
+    status: 'APPROVED',
+    sourceId: '1',
+    sourceName: 'YP01',
+    lines: [{ id: '3', repairLineId: '5', employeeId: '6', employeeName: '甲', quantity: '2', nodeId: '7', nodeName: '裁剪', lineRemark: '内部' }],
+  };
+  it('按明确版本下载整份双表', () => {
+    exportReview('891', 0);
+    expect(getDownload).toHaveBeenCalledWith('/admin/sample/review/891/evidence-export', { version: 0 });
+  });
+  it('人员、计划数量及节点可参照，保留实际工时与进度待填，不复制未授权关联值', () => {
+    const row = { employeeId: '6', employeeName: '甲', quantity: '2' };
+    expect(scheduleSeed(plan, 'capacity')).toEqual({ sourceId: '1', sourceName: 'YP01', lines: [row] });
+    expect(scheduleSeed(plan, 'progress')?.lines).toEqual([{ ...row, nodeId: '7', nodeName: '裁剪' }]);
+    expect(scheduleSeed({ ...plan, lines: [row] }, 'progress')).toBeUndefined();
+    expect(scheduleSeed({ ...plan, status: 'DRAFT' }, 'capacity')).toBeUndefined();
+    expect(scheduleSeed({ ...plan, sourceId: undefined }, 'capacity')).toBeUndefined();
+  });
+});
+
+describe('报价用料更新', () => {
+  const source = { materialId: '21', spec: 'A', quantity: '1.25', price: '8' };
+  const original = { id: '7', materialId: '21', spec: 'A', quantity: '1', price: '0', rowExtensions: { spec: ['备注'] } };
+  it('含损耗用量更新保留已有零价、原行键及扩展，空价才补', () => {
+    expect(refreshUsage([original], [source], [source], true)).toEqual([{ ...original, quantity: '1.25' }]);
+    expect(refreshUsage([{ ...original, price: '' }], [source], [source], true)?.[0].price).toBe('8');
+    expect(refreshUsage([{ ...original, price: '' }], [source], [source], false)?.[0].price).toBe('');
+    expect(original.quantity).toBe('1');
+  });
+  it('一侧重复或规格不匹配时整批不改', () => {
+    expect(refreshUsage([original, original], [source], [source], true)).toBeUndefined();
+    expect(refreshUsage([original], [source, source], [source], true)).toBeUndefined();
+    expect(refreshUsage([{ ...original, spec: 'B' }], [source], [source], true)).toBeUndefined();
+  });
+});
 
 describe('评审问题转返修派工', () => {
   const reviewed = {
@@ -95,6 +156,10 @@ describe('图片与批注', () => {
   it('按可写列构造提交，图片传文件 ID，清除批注不上传 URL 或文件对象', () => {
     const fields = configs.review[2].split(' ').filter((key) => key !== 'issue');
     expect(isOption('reviewImageId')).toBe(false);
+    for (const key of ['reviewImage2Id', 'reviewImage3Id', 'reviewImage4Id']) {
+      expect(isOption(key)).toBe(false);
+      expect(changes({ [key]: '123' }, {}, fields)).toEqual({ [key]: '123' });
+    }
     expect(changes({ reviewImageId: '2', reviewImage: { fileUrl: '不可转发' }, issue: '无写权' }, { annotation: '删除' }, fields)).toEqual({
       reviewImageId: '2',
       annotation: null,

@@ -26,6 +26,7 @@
         </a-tag>
       </div>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_PIECES"
         row-key="pieceCode"
         size="small"
         bordered
@@ -76,6 +77,7 @@
   import { message } from 'ant-design-vue';
   import { availablePieces, type SamplePiece } from '/@/api/business/sample/loan-returns';
   import type { Line } from '/@/api/business/sample/sample-api';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';

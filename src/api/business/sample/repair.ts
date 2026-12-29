@@ -1,8 +1,35 @@
 import { postRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
-import type { DocumentRow } from './sample-api';
+import type { DocumentRow, Line, Option } from './sample-api';
 
-export const evidenceKeys = ['reviewImageId', 'pointX', 'pointY', 'annotation'];
+/** 按所选人员顺序均分整件，余量依次分配，第一行保留原行键及动态值。 */
+export function distributeTask(task: Line, group: string, people: Option[]): Line[] | undefined {
+  const quantity = String(task.quantity ?? '');
+  if (!group.trim() || !task.nodeId || !task.startDate || !task.endDate || !/^[1-9]\d{0,17}$/.test(quantity)) return;
+  if (!people.length || new Set(people.map((person) => person.id)).size !== people.length || people.some((person) => !person.id)) return;
+  const count = BigInt(people.length);
+  const total = BigInt(quantity);
+  if (total < count) return;
+  const shared = {
+    teamName: group.trim(),
+    nodeId: task.nodeId,
+    nodeName: task.nodeName,
+    startDate: task.startDate,
+    endDate: task.endDate,
+    ...(task.repairLineId ? { repairLineId: task.repairLineId, repairLineName: task.repairLineName } : {}),
+  };
+  return people.map((person, index) => ({
+    ...(index === 0 ? task : {}),
+    ...shared,
+    employeeId: person.id,
+    employeeName: person.label,
+    quantity: String(total / count + (BigInt(index) < total % count ? 1n : 0n)),
+  }));
+}
+
+export const primaryEvidence = ['reviewImageId', 'pointX', 'pointY', 'annotation'];
+export const extraPhotos = ['reviewImage2Id', 'reviewImage3Id', 'reviewImage4Id'];
+export const evidenceKeys = [...primaryEvidence, ...extraPhotos];
 export type PlanDates = { startDate: string; endDate: string };
 type Task = { nodeId: string; employeeId: string; days: number; repairLineId?: string };
 interface Request {

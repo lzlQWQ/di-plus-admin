@@ -41,6 +41,7 @@
         <a-button :disabled="loading" @click="resetHistory">重置筛选</a-button>
       </div>
       <RecordTable
+        :table-id="editing ? TABLE_ID_CONST.EMBEDDED.SAMPLE_RETURNS : TABLE_ID_CONST.EMBEDDED.SAMPLE_RETURN_HISTORY"
         :query="editing ? undefined : headers"
         @query-change="!editing && load(1)"
         :columns="columns"
@@ -130,6 +131,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RowCell from '../design/row-cell.vue';
   import RowSettings from '../design/row-settings.vue';
@@ -185,6 +187,7 @@
     ].map((column) => ({
       ...column,
       headerQuery: editing.value && column.dataIndex === 'returnQuantity' ? ('resize' as const) : true,
+      configurable: !editing.value || column.dataIndex !== 'returnQuantity',
       headerValue: editing.value && column.dataIndex === 'variant' ? (row: { lineId: string }) => variant(row.lineId) : undefined,
     })),
     ...cols.columns('returns').map((column) => (editing.value ? column : { ...column, headerQuery: 'resize' as const, headerValue: undefined })),
