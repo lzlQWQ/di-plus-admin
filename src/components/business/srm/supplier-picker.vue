@@ -59,17 +59,17 @@
         </template>
         <template #emptyText>{{ loading ? '正在查询' : '没有符合条件的供方，请调整筛选条件或核对分类' }}</template>
       </RecordTable>
-      <a-pagination
-        v-if="!error && columns.length"
-        v-model:current="page"
-        v-model:page-size="size"
-        class="pagination"
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        :total="filtered.length"
-        :show-total="totalText"
-        show-size-changer
-        @show-size-change="page = 1"
-      />
+      <div v-if="!error && columns.length" class="query-table-page">
+        <a-pagination
+          v-model:current="page"
+          v-model:page-size="size"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :total="filtered.length"
+          :show-total="totalText"
+          show-size-changer
+          @show-size-change="page = 1"
+        />
+      </div>
     </div>
     <div v-if="pending" class="confirm">
       <strong>{{ pending.code }} · {{ pending.name }}</strong>
@@ -325,12 +325,6 @@
   }
   .picker .table-operate-block {
     color: var(--di-secondary);
-  }
-  .pagination {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    margin-top: 14px;
   }
   .confirm {
     display: grid;

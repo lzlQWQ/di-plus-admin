@@ -135,6 +135,48 @@ afterEach(() => {
   unmount = undefined;
 });
 describe('询价办理窗口', () => {
+  it('按需求行状态定位审批、比价或分配，已报价时默认展示比价', async () => {
+    const { find, root } = mount(line);
+    expect(find('tabs').props['active-key']).toBe('quotes');
+    expect(find('grid').props['data-source']).toHaveLength(2);
+    expect(content(root)).toContain('选中有效报价');
+    expect(content(root)).toContain('整张询价单');
+    expect(content(root)).not.toContain('最低总价 · 乙 · 轮次 1 · 单价');
+    denied.add('srmBid.quotes');
+    await settle();
+    expect(find('tabs').props['active-key']).toBe('assignments');
+    expect(content(root)).not.toContain('最低总价');
+  });
+  it('无原因填写权时不能发起必须说明的定标', async () => {
+    denied.add('srmBid.reason');
+    const { root, select } = mount(line);
+    await select();
+    const action = all(root).find((item) => item.type === 'button' && content(item) === '申请定标')!;
+    expect(action.props.disabled).toBe(true);
+    expect(content(root)).toContain('请联系管理员开通原因填写权限');
+    await action.props.onClick();
+    expect(all(root).some((item) => item.type === 'panel')).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
+  it('重报审批必须可查看截止时间和原因，且待审行默认打开审批页签', async () => {
+    const { root, find } = mount(
+      { ...line, lineStatus: 'PENDING', pendingId: '70' },
+      { ...doc, events: [{ id: '70', lineId: '21', action: 'REOPEN', canApprove: true }] }
+    );
+    expect(find('tabs').props['active-key']).toBe('events');
+    expect(content(root)).toContain('审批');
+    denied.add('srmBid.deadline');
+    await settle();
+    expect(content(root)).not.toContain('审批');
+    expect(post).not.toHaveBeenCalled();
+  });
+  it('受限用户默认查看本人报价，不提供当前有效、差额和最低总价', () => {
+    denied.add('srmBid.allocated');
+    const { root, find } = mount(line, { ...doc, quotes: [{ ...q, current: undefined }] });
+    expect(find('grid').props.columns.map((col: { dataIndex: string }) => col.dataIndex)).not.toContain('current');
+    expect(find('grid').props.columns.map((col: { dataIndex: string }) => col.dataIndex)).not.toContain('delta');
+    expect(content(root)).not.toContain('最低总价');
+  });
   it('供应商历史入口保留比价但不允许从原单分配、重报、定标或终止', async () => {
     const { root, find, tab } = mount({ ...line, categoryId: '8' }, doc, true);
     await tab('quotes');

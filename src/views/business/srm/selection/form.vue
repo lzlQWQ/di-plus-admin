@@ -1,5 +1,5 @@
 <template>
-  <RecordSection v-if="query" child :title="query.report === 'HISTORY' ? '来源单据选商历史' : '该分类及等级的供方名单'">
+  <RecordSection v-if="query" child :title="query.report === 'HISTORY' ? '来源单据选商历史' : query.report === 'DETAIL' ? '封存时未选优质供方的采购明细' : '该分类及等级的供方名单'">
     <ReportTable :key="key" :params="query" embedded />
   </RecordSection>
 </template>
@@ -11,5 +11,5 @@
 
   const props = defineProps<{ record: SelectionRow; parent: SelectionQuery }>();
   const query = computed(() => drillQuery(props.parent, props.record));
-  const key = computed(() => JSON.stringify([props.record.id, props.record.categoryId, props.record.grade]));
+  const key = computed(() => JSON.stringify(query.value));
 </script>

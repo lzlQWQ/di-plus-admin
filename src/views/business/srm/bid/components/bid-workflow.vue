@@ -1,31 +1,32 @@
 <template>
-  <RecordSection title="询价办理">
+  <RecordSection
+    v-if="tabs.length || downstream || allowed('close') || allowed('void') || allowed('reopen') || allowed('assign') || allowed('transfer')"
+    :title="referenceOnly ? '询价记录' : '询价办理'"
+  >
     <template #meta>
       <a-space wrap>
         <a-button v-if="allowed('assign')" :disabled="disabled || expired" type="primary" @click="chooseSupplier">分配供方</a-button>
         <a-button v-if="allowed('reopen')" :disabled="disabled" @click="start('reopen')">申请重报</a-button>
         <a-button v-if="allowed('transfer') && priceAllowed" :disabled="disabled" type="primary" @click="start('transfer')">转采购价草稿</a-button>
         <a-button v-if="allowed('transfer') && cooperationAllowed" :disabled="disabled" @click="start('transfer', true)">关联外协加工单</a-button>
-        <a-button v-if="allowed('close')" :disabled="disabled" @click="start('close')">强制结束</a-button>
-        <a-button v-if="allowed('void')" danger :disabled="disabled" @click="start('void')">作废</a-button>
       </a-space>
     </template>
-    <a-space wrap class="summary">
+    <div class="summary">
       <a-tag v-if="line?.pricingId && view('pricingId') && user.hasPermission('material:pricing:query')" color="success">已转采购价草稿</a-tag>
       <a-tag v-if="line?.cooperationId && view('cooperationId') && canView('process', 'number')" color="success">已关联外协加工单</a-tag>
       <a-tag v-if="expired" color="warning">报价已截止</a-tag>
       <a-button v-if="downstream" type="link" @click="showDownstream = !showDownstream">{{
         showDownstream ? '收起下游单据' : '核对下游单据'
       }}</a-button>
-      <span v-if="winner">已定标 · {{ summary(winner) }}</span>
-      <span v-if="lowest">最低总价 · {{ summary(lowest) }}</span>
-    </a-space>
+      <span v-if="winner"><strong>已定标</strong> · {{ summary(winner, true) }}</span>
+      <span v-if="lowest && lowest.id !== winner?.id"><strong>最低总价</strong> · {{ summary(lowest, true) }}</span>
+    </div>
     <SourceDetail v-if="showDownstream && downstream" :row="downstream" />
     <a-tabs v-if="tabs.length" v-model:active-key="tab">
       <a-tab-pane v-for="k in tabs" :key="k" :tab="k === 'quotes' && comparable() ? '报价与比价' : labels[k]" />
     </a-tabs>
     <template v-if="tabs.includes(tab)">
-      <div class="table-btn-block">
+      <div v-if="showTools" class="table-btn-block">
         <div class="table-operate-block">
           <template v-if="tab === 'assignments'">
             <a-button v-if="allowed('quote')" type="primary" :disabled="disabled || expired || !canQuote" @click="start('quote')">代录报价</a-button>
@@ -34,7 +35,7 @@
             >
           </template>
           <template v-if="tab === 'quotes'">
-            <a-button v-if="allowed('award')" type="primary" :disabled="disabled || !availableQuote" @click="start('award')">申请定标</a-button>
+            <a-button v-if="allowed('award')" type="primary" :disabled="disabled || !canApplyAward" @click="start('award')">申请定标</a-button>
             <a-button v-if="allowed('change')" :disabled="disabled || !availableQuote" @click="start('change')">申请换标</a-button>
             <a-checkbox v-if="canFilterCurrent" v-model:checked="history">包含历史报价</a-checkbox>
             <RowSettings v-if="!referenceOnly" group="quotes" :disabled="disabled || !!action" />
@@ -44,7 +45,7 @@
           >
         </div>
       </div>
-      <a-alert v-if="tab === 'quotes' && !comparable()" type="info" message="仅显示本人可见报价，不提供跨供方比较。" show-icon />
+      <p v-if="guide" class="guide" role="status">{{ guide }}</p>
       <RecordTable
         :key="tab"
         :table-id="tableIds[tab]"
@@ -79,6 +80,11 @@
         </template>
       </RecordTable>
     </template>
+    <div v-if="allowed('close') || allowed('void')" class="whole-document">
+      <span>整张询价单</span>
+      <a-button v-if="allowed('close')" :disabled="disabled" @click="start('close')">强制结束</a-button>
+      <a-button v-if="allowed('void')" danger :disabled="disabled" @click="start('void')">作废</a-button>
+    </div>
     <SupplierPicker v-if="!referenceOnly" ref="picker" @select="assign" />
     <RecordPanel
       ref="dialog"
@@ -98,8 +104,10 @@
           <a-alert type="warning" show-icon message="此操作作用于整张询价单，提交前请核对全部需求行。" />
         </div>
         <div v-else class="wide">
-          <p v-if="action === 'assign'">{{ supplierName }}</p>
-          <p v-if="(action === 'quote' || action === 'withdraw') && view('archiveId')">{{ assignment?.archiveName }}</p>
+          <p v-if="action === 'assign' && view('archiveId')">分配给 {{ supplierName }}</p>
+          <p v-if="(action === 'quote' || action === 'withdraw') && view('archiveId')">供方 · {{ assignment?.archiveName }}</p>
+          <p v-if="action === 'withdraw'">撤回后，该供方本轮报价失效，本轮不能再次分配给该供方。</p>
+          <p v-if="action === 'reopen'">审批通过后开启新一轮询价。原有效报价保留，直到新报价替代。</p>
           <p v-if="action === 'approve' && pending">
             {{ eventLabels[pending.action ?? ''] }} · {{ view('applicantName') ? pending.applicantName : '' }}
             <template v-if="view('reason') && pending.reason"> · {{ pending.reason }}</template>
@@ -133,7 +141,7 @@
           <a-form-item label="预计出样日" name="deliveryDate" required
             ><a-date-picker v-model:value="draft.deliveryDate" value-format="YYYY-MM-DD"
           /></a-form-item>
-          <a-form-item label="报价凭证" name="proofId" required
+          <a-form-item label="报价凭证" name="proofId" required extra="上传 1 份图片或 PDF，须小于 10 MB"
             ><FileUpload
               :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
               :disabled="submitting"
@@ -146,7 +154,7 @@
           /></a-form-item>
           <div v-if="view('total')" class="wide">
             <strong>本批总价试算 {{ displayDecimal(estimate(draft)) }}</strong>
-            <div>单价 × 数量，另加未含税费及计入本批的开模费。</div>
+            <div>单价 × 数量，另加未含税费及计入本批的开模费。没有税费或开模费时填 0。</div>
           </div>
           <a-form-item v-if="view('qualityNote')" class="wide" label="本轮质量说明" name="qualityNote">
             <a-textarea v-model:value="draft.qualityNote" :disabled="!create('qualityNote')" :maxlength="500" />
@@ -193,7 +201,11 @@
         </a-form-item>
         <a-form-item v-if="['award', 'change', 'transfer'].includes(action) || autoTransfer" class="wide" name="confirmed" required>
           <a-checkbox v-model:checked="draft.confirmed">{{
-            action === 'transfer' || autoTransfer ? '已核对中标报价与目标单据，确认转下游' : '已核对供方、报价版本、开模费和合作风险'
+            action === 'transfer' || autoTransfer
+              ? cooperation
+                ? '已核对中标报价，确认关联外协加工单'
+                : '已核对中标报价，确认生成采购价草稿'
+              : '已核对供方、报价版本、开模费和合作风险'
           }}</a-checkbox>
         </a-form-item>
       </a-form>
@@ -280,7 +292,10 @@
   type Row = Quote | Assignment | BidEvent;
   const tableIds = { assignments: TABLE_ID_CONST.SRM.BID_ASSIGNMENTS, quotes: TABLE_ID_CONST.SRM.BID_QUOTES, events: TABLE_ID_CONST.SRM.BID_EVENTS };
   const tabs = computed(() => tabsKeys.filter((k) => view(k) && (k === 'events' || (props.line && view('lineId')))));
-  const tab = ref<Tab>('assignments');
+  const status = view('lineStatus') ? props.line?.lineStatus : undefined;
+  const tab = ref<Tab>(
+    status === 'PENDING' ? 'events' : status === 'QUOTED' || status === 'AWARDED' || status === 'TRANSFERRED' ? 'quotes' : 'assignments'
+  );
   const canFilterCurrent = computed(() => comparable() && view('current'));
   const history = ref(false);
   const action = ref<Action>();
@@ -309,8 +324,8 @@
   );
   const events = computed(() => (view('events') ? props.doc.events?.filter((e) => !e.lineId || e.lineId === props.line?.id) ?? [] : []));
   const findQuote = (id?: Id) => (id ? quotes.value.find((q) => q.id === id) : undefined);
-  const winner = computed(() => (view('awardId') ? findQuote(props.line?.awardId) : undefined));
-  const lowest = computed(() => (view('lowestQuoteId') && view('total') ? findQuote(props.line?.lowestQuoteId) : undefined));
+  const winner = computed(() => (comparable() && view('awardId') ? findQuote(props.line?.awardId) : undefined));
+  const lowest = computed(() => (comparable() && view('lowestQuoteId') ? findQuote(props.line?.lowestQuoteId) : undefined));
   const pending = computed(() =>
     view('pendingId') && view('canApprove') ? events.value.find((e) => e.id === props.line?.pendingId && e.canApprove === true) : undefined
   );
@@ -340,6 +355,7 @@
   const availableQuote = computed(
     () => selectedQuote.value?.current === true && !!selectedQuote.value.archiveName && selectedQuote.value.id !== winner.value?.id
   );
+  const canApplyAward = computed(() => availableQuote.value && (write('reason') || !needsReason('award', props.line, selectedQuote.value)));
   const showDownstream = ref(false);
   const downstream = computed(() => {
     const row = props.line;
@@ -446,20 +462,47 @@
           !!pending.value &&
           view('action') &&
           write('approved') &&
-          (pending.value.action === 'REOPEN' || (comparable() && view('quoteId') && view('total') && !!findQuote(pending.value.quoteId)))
+          (pending.value.action === 'REOPEN'
+            ? view('deadline') && view('reason')
+            : comparable() && view('quoteId') && !!findQuote(pending.value.quoteId))
         );
       case 'transfer':
         return comparable() && write('confirmed') && !!winner.value && view('categoryId');
     }
   }
+  const showTools = computed(() => {
+    if (tab.value === 'assignments') return allowed('quote') || allowed('withdraw');
+    if (tab.value === 'quotes') return !props.referenceOnly || canFilterCurrent.value;
+    return allowed('approve');
+  });
+  const guide = computed(() => {
+    if (tab.value === 'quotes' && !comparable()) return '仅显示本人可见报价，不提供跨供方比较。';
+    if (props.referenceOnly) return '';
+    if (tab.value === 'assignments') {
+      if (expired.value && allowed('reopen')) return '本轮报价已截止。如需继续报价，请申请重报。';
+      if (!rows.value.length && allowed('assign')) return '先分配供方，再选择分配记录办理报价。';
+      if (allowed('quote') && !assignment.value) return '选中本轮供方后，可按凭证代录报价。';
+      if (assignment.value && allowed('quote') && !availableAssignment.value) return '只能为本轮未撤回的供方代录报价。';
+      if (assignment.value && allowed('quote') && !canQuote.value) return '该供方本轮已报价，请在报价页签中查看。';
+    }
+    if (tab.value === 'quotes' && (allowed('award') || allowed('change'))) {
+      if (!selectedQuote.value) return allowed('change') ? '选中其他供方的有效报价后，可申请换标。' : '选中有效报价后，可申请定标。';
+      if (!availableQuote.value) return '请选择未中标的有效报价。';
+      if (needsReason(allowed('change') ? 'change' : 'award', props.line, selectedQuote.value))
+        return write('reason') ? '提交申请时须填写选用理由。' : '该报价需要填写选用理由，请联系管理员开通原因填写权限。';
+    }
+    return '';
+  });
   const fields = {
     assignments: ['archiveName', 'roundNo', 'withdrawn', 'reason', 'createByName', 'createTime'],
     quotes: [
       'archiveName',
       'total',
+      'currencyName',
       'delta',
       'difference',
-      'currencyName',
+      'deliveryDate',
+      'state',
       'price',
       'quantity',
       'unitName',
@@ -467,10 +510,8 @@
       'taxFee',
       'moldFee',
       'allocated',
-      'deliveryDate',
       'qualityNote',
       'grade',
-      'state',
       'roundNo',
       'firstQuote',
       'current',
@@ -484,16 +525,19 @@
   };
   const decimalKeys = new Set<string>([...numberKeys, 'total', 'delta']);
   const columns = computed(() => {
-    const base = fields[tab.value].filter(view).map((key) => ({
-      title: key === 'proof' ? labels.proofId : labels[key],
-      dataIndex: key,
-      width: ['archiveName', 'reason', 'remark', 'qualityNote', 'difference', 'createTime', 'deadline'].includes(key)
-        ? 200
-        : key.endsWith('Id')
-        ? 335
-        : 130,
-      ...detailHeader(decimalKeys.has(key), (r: Row) => cell(r, key)),
-    }));
+    const compare = comparable();
+    const base = fields[tab.value]
+      .filter((key) => view(key) && (compare || !['current', 'delta', 'difference', 'quoteId', 'oldQuoteId'].includes(key)))
+      .map((key) => ({
+        title: key === 'proof' ? labels.proofId : labels[key],
+        dataIndex: key,
+        width: ['archiveName', 'reason', 'remark', 'qualityNote', 'difference', 'createTime', 'deadline'].includes(key)
+          ? 200
+          : key.endsWith('Id')
+          ? 335
+          : 130,
+        ...detailHeader(decimalKeys.has(key), (r: Row) => cell(r, key)),
+      }));
     return tab.value === 'quotes' ? [...base, ...rowFields.columns('quotes')] : base;
   });
   function cell(row: Row, key: string) {
@@ -505,30 +549,34 @@
     if (key === 'proof') return row && 'proof' in row ? row.proof?.fileName : undefined;
     if (key === 'grade') return gradeLabel(value);
     if (key === 'state') return stateLabel(value);
-    if (key === 'quoteId' || key === 'oldQuoteId') return summary(findQuote(value));
+    if (key === 'quoteId' || key === 'oldQuoteId') return comparable() ? summary(findQuote(value), true) : '—';
     if (key === 'source' && ['MANUAL', 'INTERNAL', 'OFFLINE'].includes(value)) return '内部代录';
     return typeof value === 'boolean' ? (value ? '是' : '否') : value;
   }
-  function summary(row?: Quote): string {
-    if (!row) return '—';
+  function summary(row?: Quote, brief = false): string {
+    if (!row || !comparable()) return '—';
+    const fields = brief
+      ? ['archiveName', 'roundNo', 'total', 'currencyName', 'deliveryDate']
+      : [
+          'archiveName',
+          'roundNo',
+          'price',
+          'quantity',
+          'unitName',
+          'currencyName',
+          'taxIncluded',
+          'taxFee',
+          'moldFee',
+          'allocated',
+          'total',
+          'deliveryDate',
+          'qualityNote',
+          'grade',
+          'state',
+          'difference',
+        ];
     return (
-      [
-        'archiveName',
-        'roundNo',
-        'price',
-        'unitName',
-        'currencyName',
-        'taxIncluded',
-        'taxFee',
-        'moldFee',
-        'allocated',
-        'total',
-        'deliveryDate',
-        'qualityNote',
-        'grade',
-        'state',
-        'difference',
-      ]
+      fields
         .filter((k) => view(k) && Reflect.get(row, k) != null && Reflect.get(row, k) !== '')
         .map((k) => (k === 'archiveName' ? cell(row, k) : labels[k] + ' ' + cell(row, k)))
         .join(' · ') || '—'
@@ -547,7 +595,7 @@
   function start(op: Action, outsource = false) {
     if (props.disabled || action.value || !allowed(op) || !isCurrentSession(session)) return;
     if ((op === 'withdraw' && !availableAssignment.value) || (op === 'quote' && !canQuote.value)) return;
-    if ((op === 'award' || op === 'change') && !availableQuote.value) return;
+    if ((op === 'award' && !canApplyAward.value) || (op === 'change' && !availableQuote.value)) return;
     if (op === 'assign' || op === 'quote' || op === 'withdraw') {
       if (!props.line?.deadline || !dayjs(props.line.deadline).isAfter(dayjs())) return message.warning('请核对报价截止时间');
     }
@@ -689,6 +737,9 @@
     min-width: 0;
     margin-bottom: 0;
   }
+  .entry :deep(.ant-select) {
+    width: 100% !important;
+  }
   .entry :deep(.ant-input-number),
   .entry :deep(.ant-picker) {
     width: 100%;
@@ -698,8 +749,30 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .summary {
+  .summary,
+  .whole-document {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
     overflow-wrap: anywhere;
+  }
+  .summary:not(:empty) {
+    margin-bottom: 12px;
+  }
+  .whole-document {
+    margin-top: var(--record-section-gap);
+    border-top: 1px solid var(--di-line);
+    padding-top: 12px;
+    gap: 8px;
+  }
+  .guide,
+  .whole-document > span {
+    color: var(--di-secondary);
+    font-size: 13px;
+  }
+  .guide {
+    margin: 0 0 8px;
   }
   .quote-summary {
     margin-bottom: 8px;

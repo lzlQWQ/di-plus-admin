@@ -201,7 +201,7 @@ export function bidAccess(user: Pick<ReturnType<typeof useUserStore>, 'permissio
       case 'grade':
       case 'state':
         return (
-          (field !== 'grade' || user.canViewField('srmScore', 'effectiveGrade')) &&
+          (field !== 'grade' || linked('srm:score', 'srmScore', 'effectiveGrade')) &&
           linked('srm:relation', 'srmRelation', field === 'grade' ? 'effectiveGrade' : 'cooperationState') &&
           view('categoryId')
         );
@@ -222,9 +222,20 @@ export function bidAccess(user: Pick<ReturnType<typeof useUserStore>, 'permissio
   const comparable = () =>
     can('compare') &&
     ['quotes', 'archiveId', 'quantity', 'unitName', 'price', 'moldFee', 'allocated', 'taxFee', 'taxIncluded', 'currencyId', 'total'].every(view);
+  const initialLine = (record: BidVO, focus?: Id) => {
+    if (!view('lines')) return;
+    const lines = record.lines ?? [];
+    if (focus && lines.some((row) => row.id === focus)) return focus;
+    if (can('approve') && ['events', 'canApprove', 'pendingId', 'lineStatus'].every(view)) {
+      const pending = new Set(record.events?.filter((event) => event.canApprove).map((event) => event.id));
+      const assigned = lines.find((row) => row.lineStatus === 'PENDING' && row.pendingId && pending.has(row.pendingId));
+      if (assigned) return assigned.id;
+    }
+    return lines[0]?.id;
+  };
   const editableKind = (kind: Kind) => processFields[kind].every(create);
   const missingCreation = () => [...requiredHeader, ...requiredLine].filter((k) => !create(k)).map((k) => labels[k]);
-  return { view, can, write, create, comparable, editableKind, missingCreation };
+  return { view, can, write, create, comparable, editableKind, missingCreation, initialLine };
 }
 
 export function canOperate(doc: BidVO, action: Action, line?: BidLine) {

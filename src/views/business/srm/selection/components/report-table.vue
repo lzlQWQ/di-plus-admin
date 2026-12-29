@@ -13,6 +13,17 @@
           @click="exportExcel"
           >导出</a-button
         >
+        <ReportEditions
+          v-if="!embedded && !query.editionId && ['DETAIL', 'DISTRIBUTION', 'RATIO'].includes(query.report)"
+          :params="query"
+          :disabled="loading || !!failed || !total"
+        >
+          <template #default="{ edition }">
+            <ReportTable :key="edition.editionId" :params="edition" embedded>
+              <template #related="scope"><slot name="related" v-bind="scope" /></template>
+            </ReportTable>
+          </template>
+        </ReportEditions>
       </div>
       <div class="table-setting-block">
         <TableOperator
@@ -70,7 +81,7 @@
     </template>
     <RecordPreview :title="titles[query.report]" :list="list" :columns="base">
       <template #value="{ record, column }">{{ display(record, column.dataIndex) }}</template>
-      <template v-if="$slots.related && list.current && query.report !== 'RATIO'" #children>
+      <template v-if="$slots.related && list.current && (query.report !== 'RATIO' || query.editionId)" #children>
         <slot name="related" :record="list.current" :params="query" />
       </template>
     </RecordPreview>
@@ -79,7 +90,8 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { selectionApi } from '/@/api/business/srm/selection/selection-api';
-  import { gradeLabel, stateLabel, canReadReport, type SelectionQuery, type SelectionRow } from '/@/api/business/srm/selection/selection-model';
+  import ReportEditions from '/@/views/business/srm/selection/components/report-editions.vue';
+  import { gradeLabel, stateLabel, canReadEditions, canReadReport, type SelectionQuery, type SelectionRow } from '/@/api/business/srm/selection/selection-model';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -93,6 +105,9 @@
   import { useUserStore } from '/@/store/modules/system/user';
 
   const props = defineProps<{ params: SelectionQuery; embedded?: boolean }>();
+  defineSlots<{
+    related?: (scope: { record: SelectionRow; params: SelectionQuery }) => unknown;
+  }>();
   const user = useUserStore();
   const tableIds = {
     DETAIL: TABLE_ID_CONST.SRM.SELECTION,
@@ -105,7 +120,7 @@
   const titles = {
     DETAIL: '未选优质供方明细',
     EXCEPTION: '选商异常',
-    RATIO: '采购未选比例',
+    RATIO: '采购未选优质供方占比',
     DISTRIBUTION: '等级分布',
     HISTORY: '选商事件',
     PARTNERS: '供货组合',
@@ -137,20 +152,21 @@
     confirmed: '已确认',
     qualityCount: '当时可选 S、A 家数',
     exception: '异常原因',
-    ruleId: '规则版本',
+    ruleId: '规则标识',
     scoreVersion: '评分版本',
     importance: '重要性',
     totalCount: '有效选择次数',
     missedCount: '未选优质次数',
     unratedCount: '未定级次数',
     improvableCount: '可改善次数',
-    ratio: '未选比例',
+    ratio: '未选优质供方占比',
     supplierCount: '类内供方家数',
     uniqueCount: '跨类去重总家数',
   };
   const query = ref({ ...props.params });
   const allowed = computed(() => {
     const { report, sourceId, categoryId, grade } = props.params;
+    if (props.params.editionId && !canReadEditions(props.params)) return false;
     if (!canReadReport(report, props.params.groupBy, props.params.scene)) return false;
     if (report === 'HISTORY') return !!sourceId;
     if (report === 'PARTNERS') return !!categoryId && !!grade;
@@ -233,6 +249,7 @@
     if (field === 'grade') return gradeLabel(value);
     if (field === 'state') return stateLabel(value);
     if (field === 'event') return events[value] ?? '—';
+    if (field === 'occurTime') return value.replace('T', ' ');
     if (typeof value === 'boolean') return value ? '是' : '否';
     return value;
   }
@@ -295,19 +312,19 @@
   watch(
     [() => props.params, allowed, getSessionGeneration, () => user.fieldPermissions, () => user.permissionVersion],
     ([params, enabled, generation, fields, version], previous) => {
-      const keepHeaders =
-        params.headerFilters === undefined &&
+      const sameContext =
         enabled &&
         generation === previous[2] &&
         fields === previous[3] &&
         version === previous[4] &&
         params.report === query.value.report &&
+        params.editionId === query.value.editionId &&
         params.sourceId === query.value.sourceId &&
         (!props.embedded || params.categoryId === query.value.categoryId);
-      const retained = keepHeaders
-        ? { headerFilters: query.value.headerFilters, headerSort: query.value.headerSort, pageSize: query.value.pageSize }
+      const retained = sameContext && params.headerFilters === undefined
+        ? { headerFilters: query.value.headerFilters, headerSort: query.value.headerSort }
         : {};
-      query.value = { ...params, ...retained };
+      query.value = { ...params, ...retained, pageSize: sameContext ? query.value.pageSize : params.pageSize };
       void load();
     },
     { immediate: true }

@@ -3,12 +3,12 @@
     <a-form class="query-form" :model="query" :disabled="loading" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="view('bidNo') || view('teamName')" class="query-form-item" label="关键词">
-          <a-input v-model:value.trim="query.keyword" :maxlength="100" placeholder="询价单号或组别" allow-clear />
+          <a-input v-model:value.trim="query.keyword" :maxlength="100" :placeholder="searchHint" allow-clear />
         </a-form-item>
         <a-form-item v-if="view('status')" class="query-form-item" label="状态">
           <EnumSelect v-model:value="query.status" width="120px" enum-name="SRM_BID_STATUS_ENUM" placeholder="全部" />
         </a-form-item>
-        <a-form-item v-if="view('urgent')" class="query-form-item">
+        <a-form-item v-if="reminder && view('urgent')" class="query-form-item">
           <a-checkbox :checked="query.urgent" @change="query.urgent = $event.target.checked || undefined">仅看 6 小时内截止</a-checkbox>
         </a-form-item>
         <a-form-item class="query-form-item">
@@ -27,7 +27,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" :disabled="loading" @click="create"
+          <a-button v-if="enabled && can('add')" type="primary" :disabled="loading" @click="create"
             ><template #icon><PlusOutlined /></template>新建</a-button
           >
           <a-button :disabled="!list.single || loading" @click="list.open(list.single)"
@@ -45,6 +45,24 @@
           />
         </div>
       </div>
+      <a-alert
+        v-if="!loading && !enabled"
+        class="bid-notice"
+        :type="statusFailed ? 'warning' : 'info'"
+        :message="
+          statusFailed
+            ? '暂时无法核实内部询价开关，仅可查看历史记录。请刷新重试。'
+            : '公司尚未启用内部询价，仅可查看历史记录。需要办理时，请联系管理员在系统配置中开启内部询价。'
+        "
+        show-icon
+      />
+      <a-alert
+        v-else-if="!loading && reminderFailed"
+        class="bid-notice"
+        type="warning"
+        message="暂时无法核实截止提醒，已暂停临期筛选。请刷新重试。"
+        show-icon
+      />
       <a-alert v-if="failed" type="error" message="询价记录读取失败，请刷新重试" show-icon />
       <RecordTable
         v-else
@@ -62,7 +80,9 @@
       >
         <template #bodyCell="{ column, record }">
           <a-button v-if="column.dataIndex === 'bidNo'" type="link" @click="list.open(record)">{{ record.bidNo }}</a-button>
-          <a-tag v-else-if="column.dataIndex === 'status' && record.status">{{ statusText(record) }}</a-tag>
+          <a-tag v-else-if="column.dataIndex === 'status' && record.status" :color="record.status === 'OPEN' ? 'processing' : 'default'">{{
+            statusText(record)
+          }}</a-tag>
           <template v-else-if="column.dataIndex === 'urgent'">
             <a-tag v-if="record.urgent === true" color="warning">6 小时内截止</a-tag>
             <span v-else>{{ record.urgent === false ? '否' : '—' }}</span>
@@ -85,7 +105,7 @@
         />
       </div>
     </a-card>
-    <BidForm ref="editor" :navigation="list.navigation" @reload-list="load" />
+    <BidForm ref="editor" :reference-only="!enabled" :navigation="list.navigation" @reload-list="load" />
   </div>
   <a-result v-else status="403" title="没有内部询价查询权限" />
 </template>
@@ -93,6 +113,7 @@
   import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined, EyeOutlined } from '@ant-design/icons-vue';
   import { bidApi } from '/@/api/business/srm/bid/bid-api';
+  import { selectionApi } from '/@/api/business/srm/selection/selection-api';
   import { bidAccess, type BidVO, type BidQuery } from '/@/api/business/srm/bid/bid-model';
   import { labels, SRM_BID_STATUS_ENUM } from '/@/constants/business/srm/bid/bid-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -111,6 +132,17 @@
 
   const user = useUserStore();
   const { can, view } = bidAccess(user);
+  const searchHint = computed(() =>
+    ['bidNo', 'teamName']
+      .filter(view)
+      .map((key) => labels[key])
+      .join('或')
+  );
+  const enabled = ref(false);
+  const statusFailed = ref(false);
+  const reminder = ref(false);
+  const reminderFailed = ref(false);
+  let checked = false;
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
   const editor = shallowRef<InstanceType<typeof BidForm>>();
   const query = ref<BidQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
@@ -142,7 +174,8 @@
     'createTime',
     'description',
   ];
-  const allowed = computed(() => fields.filter(view));
+  const granted = computed(() => fields.filter(view));
+  const allowed = computed(() => granted.value.filter((key) => key !== 'urgent' || reminder.value));
   const signature = computed(() => allowed.value.join(','));
   const columns = ref<{ title: string; dataIndex: string; width: number }[]>([]);
   const statusText = (row: BidVO) => (row.status ? SRM_BID_STATUS_ENUM[row.status]?.desc : '—');
@@ -150,7 +183,7 @@
     columns.value = permittedColumns(next, (c) => allowed.value.includes(c.dataIndex));
   }
   async function create() {
-    if (can('add') && (await leave())) await editor.value?.showModal();
+    if (!loading.value && enabled.value && can('add') && (await leave())) await editor.value?.showModal();
   }
   async function search() {
     if (!(await leave())) return;
@@ -160,7 +193,7 @@
   const baseFilters = computed(() => {
     const params: Record<string, string> = {};
     if ((view('bidNo') || view('teamName')) && query.value.keyword) params.keyword = query.value.keyword;
-    if (view('urgent') && query.value.urgent) params.urgent = 'true';
+    if (reminder.value && view('urgent') && query.value.urgent) params.urgent = 'true';
     if (view('status') && query.value.status) params.status = query.value.status;
     return params;
   });
@@ -179,7 +212,8 @@
   async function filter(value?: string) {
     if (!(await leave())) return;
     query.value.extensionFilter = value;
-    await search();
+    query.value.pageNum = 1;
+    await load();
   }
   async function reset() {
     if (!(await leave())) return;
@@ -192,7 +226,24 @@
     await load();
   }
   async function refresh() {
-    if (await leave()) await load();
+    if (!(await leave())) return;
+    checked = false;
+    await load();
+  }
+  async function checkSwitches(seq: number, session: ReturnType<typeof captureSession>) {
+    const [bid, due] = await Promise.allSettled([
+      selectionApi.status('BID'),
+      view('urgent') ? selectionApi.status('BID_REMINDER') : Promise.resolve({ data: false }),
+    ]);
+    if (seq !== token || !isCurrentSession(session)) return;
+    for (const result of [bid, due]) {
+      if (result.status === 'rejected') errorReporter.captureError(result.reason);
+    }
+    enabled.value = bid.status === 'fulfilled' && bid.value.data === true;
+    statusFailed.value = bid.status === 'rejected' || typeof bid.value.data !== 'boolean';
+    reminder.value = enabled.value && due.status === 'fulfilled' && due.value.data === true;
+    reminderFailed.value = due.status === 'rejected' || typeof due.value.data !== 'boolean';
+    checked = !statusFailed.value && !reminderFailed.value;
   }
   async function load() {
     const seq = ++token,
@@ -202,6 +253,9 @@
     failed.value = false;
     list.clear();
     try {
+      if (!checked || query.value.urgent) await checkSwitches(seq, session);
+      if (seq !== token || !isCurrentSession(session)) return;
+      if (!reminder.value) query.value.urgent = undefined;
       const { data } = await bidApi.page({ ...query.value });
       if (seq !== token || !isCurrentSession(session)) return;
       rows.value = data.list;
@@ -217,13 +271,26 @@
     }
   }
   watch(
-    [() => user.fieldPermissions, () => can('query'), signature],
+    [() => user.fieldPermissions, () => can('query'), () => granted.value.join(',')],
     () => {
       token++;
       editor.value?.invalidate();
+      checked = false;
+      enabled.value = false;
+      statusFailed.value = false;
+      reminder.value = false;
+      reminderFailed.value = false;
       loading.value = false;
       rows.value = [];
       total.value = 0;
+      query.value = { pageNum: 1, pageSize: query.value.pageSize };
+      if (can('query')) void load();
+    },
+    { immediate: true }
+  );
+  watch(
+    signature,
+    () => {
       columns.value = allowed.value.map((dataIndex) => ({
         dataIndex,
         title: labels[dataIndex],
@@ -234,8 +301,6 @@
           : 'resize',
         width: ['deadline', 'createTime', 'bidNo', 'sampleNo', 'styleName', 'description'].includes(dataIndex) ? 185 : 125,
       }));
-      query.value = { pageNum: 1, pageSize: query.value.pageSize };
-      if (can('query')) void load();
     },
     { immediate: true }
   );
@@ -249,3 +314,8 @@
     token++;
   });
 </script>
+<style scoped>
+  .bid-notice {
+    margin-bottom: 12px;
+  }
+</style>

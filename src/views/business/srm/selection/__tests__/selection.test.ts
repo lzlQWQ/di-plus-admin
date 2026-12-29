@@ -29,8 +29,9 @@ vi.mock('/@/lib/session-response', () => ({
   getSessionGeneration: () => 1,
   isCurrentSession: () => state.session,
   isStaleSessionError: () => false,
+  readSaveFailure: (error: unknown) => error,
 }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup(_, { slots }) {
@@ -95,6 +96,7 @@ function mount(params?: SelectionQuery | 'list') {
     'radio-group',
     'card',
     'range-picker',
+    'popconfirm',
   ])
     app.component('a-' + tag, container(tag));
   const root = node('root');
@@ -212,6 +214,50 @@ describe('选商组件', () => {
   });
 });
 describe('管理报表', () => {
+  it('以完整查询条件封存，保持字符串版本号，封存回看不带入实时筛选', async () => {
+    const page = { data: { list: [{ id: '20', grade: 'B' }], total: 1 } };
+    const scope = { report: 'DETAIL', scene: 'PURCHASE' } as const;
+    const params = { ...scope, pageNum: 2, pageSize: 10, grade: 'B', headerFilters: [{ field: 'archiveName', value: '纺织' }] };
+    state.get.mockResolvedValueOnce(page).mockResolvedValueOnce({ data: [{ ...scope, id, createTime: '2026-12-21 10:00:00' }] }).mockResolvedValue(page);
+    state.post.mockResolvedValue({ data: id });
+    const { root } = mount(params);
+    await settle();
+    const confirm = element(root, 'popconfirm')!.onConfirm;
+    await Promise.all([confirm(), confirm()]);
+    await settle();
+    expect(state.post).toHaveBeenCalledExactlyOnceWith('/admin/srm/selection/editions', params);
+    expect(state.get).toHaveBeenNthCalledWith(2, '/admin/srm/selection/editions', scope);
+    expect(state.get).toHaveBeenLastCalledWith('/admin/srm/selection/page', { ...scope, pageNum: 1, pageSize: 10, editionId: id });
+    expect(all(root).filter((item) => item.type === 'popconfirm')).toHaveLength(1);
+    await click(all(root).find((item) => item.type === 'panel')!, '导出');
+    expect(state.download).toHaveBeenCalledWith('/admin/srm/selection/exports', expect.objectContaining({ editionId: id }));
+  });
+  it('封存版本不混入实时历史，分类下钻保留封存号，分类标识缺失拒绝放宽范围', () => {
+    const version = { report: 'RATIO', editionId: id, groupBy: 'CATEGORY', pageNum: 1, pageSize: 10 } as const;
+    const category = { mainName: '面料', firstName: '针织布', categoryId: '8', categoryName: '棉毛布' };
+    const distribution = { ...version, report: 'DISTRIBUTION' } as const;
+    for (const key of Object.keys(category)) {
+      const partial = { ...category, [key]: undefined };
+      expect(drillQuery(version, partial)).toBeUndefined();
+      expect(drillQuery(distribution, { ...partial, grade: 'B' })).toBeUndefined();
+    }
+    expect(drillQuery(version, category)).toMatchObject({ editionId: id, report: 'DETAIL', scene: 'PURCHASE', ...category });
+    expect(drillQuery(version, { ...category, categoryName: '原棉毛布' })).toMatchObject({ ...category, categoryName: '原棉毛布' });
+    expect(drillQuery({ ...version, groupBy: 'FIRST' }, category)).toMatchObject({ mainName: '面料', firstName: '针织布' });
+    expect(drillQuery({ ...version, groupBy: 'TOTAL' }, {})).toMatchObject({ editionId: id, report: 'DETAIL', scene: 'PURCHASE' });
+    expect(drillQuery({ ...version, report: 'DETAIL', scene: 'PURCHASE' }, { sourceId: '855' })).toBeUndefined();
+    expect(drillQuery(distribution, { ...category, grade: 'B' })).toMatchObject({ editionId: id, report: 'PARTNERS', grade: 'B', ...category });
+    state.blocked.add('srm:selection:editions');
+    expect(drillQuery(version, category)).toBeUndefined();
+  });
+  it('没有封存时间查看权时隐藏入口', async () => {
+    state.blocked.add('srmSelection.occurTime');
+    state.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { root } = mount({ report: 'RATIO', pageNum: 1, pageSize: 10 });
+    await settle();
+    expect(content(root)).not.toContain('封存');
+    expect(state.get).toHaveBeenCalledTimes(1);
+  });
   it('采购与物料分别判定来源权限，并分别识别面料和辅料授权', () => {
     state.blocked.add('order:fabricpurchase:query');
     expect(canReadReport('DETAIL', undefined, 'PURCHASE')).toBe(true);
@@ -273,6 +319,41 @@ describe('管理报表', () => {
     await settle();
     expect(state.get.mock.lastCall?.[1]).toMatchObject({ report: 'DISTRIBUTION' });
     expect(element(root, 'range-picker')).toBeUndefined();
+  });
+  it('按加工厂分类下钻时切换供方身份并清除原供应商，重置仅清空条件和页码', async () => {
+    state.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { root } = mount('list');
+    await settle();
+    element(root, 'tabs')!.onChange('DISTRIBUTION');
+    await settle();
+    element(root, 'pagination')!.onChange(3, 50);
+    element(root, 'archive')!.onPick({ id });
+    element(root, 'category')!.onChange('92', [{ id: '92', mainName: '加工厂' }]);
+    await settle();
+    expect(element(root, 'archive')!.kind).toBe('factory');
+    element(root, 'form')!.onSubmit();
+    await settle();
+    expect(state.get.mock.lastCall?.[1]).toMatchObject({ mainName: '加工厂', categoryId: '92', archiveId: undefined, pageSize: 50 });
+    await click(root, '重置');
+    expect(state.get.mock.lastCall?.[1]).toMatchObject({ pageSize: 50, pageNum: 1, headerFilters: [] });
+    expect(state.get.mock.lastCall?.[1].categoryId).toBeUndefined();
+  });
+  it('供货分类启用状态无权时不挂载不可用的分类选择器', async () => {
+    state.blocked.add('srmDirectory.enabled');
+    state.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { root } = mount('list');
+    await settle();
+    expect(element(root, 'category')).toBeUndefined();
+    expect(element(root, 'table')).toBeDefined();
+  });
+  it('仅授权加工厂时等级分布使用加工厂档案及工艺分类', async () => {
+    state.blocked.add('partner:supplier:query');
+    state.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { root } = mount('list');
+    await settle();
+    expect(state.get.mock.lastCall?.[1]).toMatchObject({ report: 'DISTRIBUTION' });
+    expect(element(root, 'archive')?.kind).toBe('factory');
+    expect(element(root, 'category')?.['main-name']).toBe('加工厂');
   });
   const base: SelectionQuery = { report: 'DETAIL', scene: 'PURCHASE', pageNum: 1, pageSize: 10, grade: 'B' };
   it('按来源单行查完整过程，不沿用当前筛选，未授权不能下钻', () => {

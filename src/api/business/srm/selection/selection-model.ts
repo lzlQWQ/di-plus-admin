@@ -95,6 +95,7 @@ export interface PickerOptions extends CandidateQuery {
 export type Report = 'DETAIL' | 'RATIO' | 'DISTRIBUTION' | 'EXCEPTION' | 'PARTNERS' | 'HISTORY';
 export interface SelectionQuery extends HeaderQuery {
   report: Report;
+  editionId?: Id;
   scene?: 'MATERIAL' | 'PURCHASE';
   sourceId?: Id;
   lineId?: Id;
@@ -102,6 +103,7 @@ export interface SelectionQuery extends HeaderQuery {
   mainName?: string;
   firstName?: string;
   categoryId?: Id;
+  categoryName?: string;
   archiveId?: Id;
   grade?: string;
   state?: string;
@@ -111,6 +113,16 @@ export interface SelectionQuery extends HeaderQuery {
   importance?: number;
   pageNum: number;
   pageSize: number;
+}
+
+export interface SelectionEdition {
+  id: Id;
+  report: 'DETAIL' | 'RATIO' | 'DISTRIBUTION';
+  createTime: string;
+  scene?: SelectionQuery['scene'];
+  groupBy?: SelectionQuery['groupBy'];
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface SelectionRow {
@@ -195,23 +207,42 @@ export function canReadReport(report: Report, groupBy?: SelectionQuery['groupBy'
   if (report === 'EXCEPTION') return view('exception');
   return report !== 'HISTORY' || view('sourceId');
 }
+export function canReadEditions(query: Pick<SelectionQuery, 'report' | 'groupBy' | 'scene'>) {
+  const user = useUserStore();
+  return (
+    user.hasPermission('srm:selection:editions') &&
+    user.canViewField('srmSelection', 'occurTime') &&
+    canReadReport(query.report, query.groupBy, query.scene)
+  );
+}
 export function drillQuery(parent: SelectionQuery, row: SelectionRow): SelectionQuery | undefined {
   const user = useUserStore();
   const view = (key: string) => user.canViewField('srmSelection', key);
   if (!canReadReport(parent.report, parent.groupBy, parent.scene)) return;
-  const page = { pageNum: 1, pageSize: parent.pageSize };
+  if (parent.editionId && !canReadEditions(parent)) return;
+  const page = { pageNum: 1, pageSize: parent.pageSize, ...(parent.editionId ? { editionId: parent.editionId } : {}) };
+  // 同一分类在不同业务发生时间可能更名。按封存时的完整路径下钻，缺失任一分组列时不扩大查询。
+  const { mainName, firstName, categoryId, categoryName } = row;
+  const category = mainName && firstName && categoryId && categoryName ? { mainName, firstName, categoryId, categoryName } : undefined;
+  if (parent.editionId && parent.report === 'RATIO' && canReadReport('DETAIL', undefined, 'PURCHASE')) {
+    const details: SelectionQuery = { ...page, report: 'DETAIL', scene: 'PURCHASE' };
+    if (parent.groupBy === 'CATEGORY') return category ? { ...details, ...category } : undefined;
+    if (parent.groupBy === 'FIRST') return mainName && firstName ? { ...details, mainName, firstName } : undefined;
+    return parent.groupBy === 'TOTAL' ? details : undefined;
+  }
   if (parent.report === 'DISTRIBUTION' && row.categoryId && row.grade && view('categoryId') && view('grade')) {
+    if (parent.editionId && !category) return;
     return {
       ...page,
       report: 'PARTNERS',
-      categoryId: row.categoryId,
+      ...(parent.editionId ? category : { categoryId: row.categoryId }),
       grade: row.grade,
       state: parent.state,
       importance: parent.importance,
       archiveId: parent.archiveId,
     };
   }
-  if ((parent.report === 'DETAIL' || parent.report === 'EXCEPTION') && parent.scene && row.sourceId && view('sourceId')) {
+  if (!parent.editionId && (parent.report === 'DETAIL' || parent.report === 'EXCEPTION') && parent.scene && row.sourceId && view('sourceId')) {
     return { ...page, report: 'HISTORY', scene: parent.scene, sourceId: row.sourceId, lineId: view('lineId') ? row.lineId : undefined };
   }
 }

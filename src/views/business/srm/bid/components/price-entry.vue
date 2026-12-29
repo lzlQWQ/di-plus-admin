@@ -25,7 +25,9 @@
       <a-form-item v-if="access.view('minQty')" label="最小适用量（含）" name="minQty" required
         ><DecimalNumber v-model:value="draft.minQty" :controls="false" :min="0" :disabled="!write('minQty')"
       /></a-form-item>
-      <a-form-item label="单价含税" name="taxIncluded" required><BooleanSelect v-model:value="draft.taxIncluded" :disabled="disabled" /></a-form-item>
+      <a-form-item label="中标单价" name="taxIncluded"
+        ><span>{{ included ? '含税' : '未税' }}（沿用中标报价）</span></a-form-item
+      >
       <a-form-item v-if="access.view('validFrom')" label="生效日" name="validFrom" required
         ><a-date-picker v-model:value="draft.validFrom" :disabled="!write('validFrom')" value-format="YYYY-MM-DD"
       /></a-form-item>
@@ -45,7 +47,6 @@
   import type { Id } from '/@/types/id';
   import { useUserStore } from '/@/store/modules/system/user';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
-  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -75,7 +76,7 @@
   }
   function payload() {
     const row = draft.value;
-    const error = missingField(row, ['materialId', 'spec', 'minQty', 'taxIncluded', 'validFrom', 'validTo']);
+    const error = missingField(row, ['materialId', 'spec', 'minQty', 'validFrom', 'validTo']);
     if (error) {
       message.warning(error);
       return;
@@ -87,16 +88,12 @@
       message.warning('采购价填写权限已变化，请重新核对');
       return;
     }
-    if (row.taxIncluded !== props.included) {
-      message.warning('含税口径必须与中标报价一致');
-      return;
-    }
     if (row.validFrom! > row.validTo!) {
       message.warning('截止日不能早于生效日');
       return;
     }
     if (!extra.validate()) return;
-    return extra.attach({ ...row });
+    return extra.attach({ ...row, taxIncluded: props.included });
   }
   onMounted(() => extra.load());
   defineExpose({ payload, tracked });

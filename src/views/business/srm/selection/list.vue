@@ -1,6 +1,6 @@
 <template>
   <div v-if="tab && query" class="selection-page">
-    <a-tabs :active-key="tab" @change="activate">
+    <a-tabs v-if="!exceptionsOnly" :active-key="tab" @change="activate">
       <a-tab-pane v-for="item in available" :key="item.key" :tab="item.title" />
     </a-tabs>
     <a-form class="query-form" @submit="search()">
@@ -33,17 +33,18 @@
         <a-form-item v-if="view('firstName')" class="query-form-item" label="一级分类">
           <a-input v-model:value.trim="draft.firstName" allow-clear placeholder="一级分类名称" style="width: 145px" :maxlength="100" />
         </a-form-item>
-        <a-form-item v-if="view('categoryId') && user.hasPermission('srm:directory:query')" class="query-form-item" label="二级分类">
+        <a-form-item v-if="view('categoryId') && canQueryDirectory(user)" class="query-form-item" label="二级分类">
           <CategorySelect
             include-disabled
-            :main-name="draft.mainName"
+            :main-name="draft.mainName || categoryScope"
             width="198px"
             :value="draft.categoryId"
-            @update:value="draft.categoryId = single($event)"
+            placeholder="全部二级分类"
+            @change="categoryChanged"
           />
         </a-form-item>
-        <a-form-item v-if="view('archiveId') && canReference(kind)" class="query-form-item" :label="kind === 'factory' ? '加工厂' : '供应商'">
-          <div style="width: 188px">
+        <a-form-item v-if="view('archiveId')" class="query-form-item" :label="kind === 'factory' ? '加工厂' : '供应商'">
+          <div style="width: min(188px, 100%)">
             <ReferenceSelect
               :key="kind"
               :kind="kind"
@@ -95,24 +96,30 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ReferenceSelect from '/@/components/business/partner/reference-select.vue';
-  import { canReference } from '/@/components/business/partner/reference';
+  import { canReference, canQueryDirectory } from '/@/views/business/srm/relation/change';
+  import type { DirectoryVO } from '/@/api/business/srm/directory/directory-model';
+  import type { Id } from '/@/types/id';
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
 
   const tabs = [
-    { key: 'MATERIAL', report: 'DETAIL', title: '新建物料未选优质明细', note: '按物料首次保存时的供方和等级统计。B 级及以下、未定级计入未选优质。' },
-    { key: 'PURCHASE', report: 'DETAIL', title: '采购未选优质明细', note: '按采购行首次审批生效时的选择统计，详情可查原单选商过程。' },
+    { key: 'MATERIAL', report: 'DETAIL', title: '新建物料未选优质供方', note: '按物料首次保存时的供方等级统计，包含 B 级及以下和未定级的供方。' },
+    { key: 'PURCHASE', report: 'DETAIL', title: '采购未选优质供方', note: '按采购明细首次审批生效时的供方等级统计，包含 B 级及以下和未定级的供方。' },
     {
       key: 'RATIO',
       report: 'RATIO',
-      title: '采购未选比例',
-      note: '未选比例为未选 S、A 的有效采购行数除以全部有效采购行数。可改善指当时有 S、A 供方仍未选。',
+      title: '采购未选优质供方占比',
+      note: '未选占比 = 未选 S、A 级供方的采购行数 ÷ 有效采购总行数。可改善指当时有 S、A 级供方可选却未选用。',
     },
     { key: 'DISTRIBUTION', report: 'DISTRIBUTION', title: '等级分布', note: '按当前二级分类和生效等级统计，跨类总计按供方去重。打开详情查看名单。' },
     { key: 'EXCEPTION', report: 'EXCEPTION', title: '选商异常', note: '未选供方、映射缺失及历史依据不足的记录单列，不计入比例。' },
   ] as const;
   const user = useUserStore();
   const view = (field: string) => user.canViewField('srmSelection', field);
-  const available = computed(() => tabs.filter((item) => canReadReport(item.report, undefined, item.report === 'DETAIL' ? item.key : undefined)));
+  const props = defineProps<{ exceptionsOnly?: boolean }>();
+  const available = computed(() => tabs.filter((item) =>
+    (!props.exceptionsOnly || (item.key === 'EXCEPTION' && user.hasPermission('srm:incident:query'))) &&
+    canReadReport(item.report, undefined, item.report === 'DETAIL' ? item.key : undefined)
+  ));
   const tab = ref<(typeof tabs)[number]['key']>();
   const caption = computed(() => available.value.find((item) => item.key === tab.value)?.note);
   const draft = ref<Partial<SelectionQuery>>({});
@@ -131,11 +138,22 @@
     ...(canReadReport('RATIO', 'FIRST') ? [{ value: 'FIRST', label: '一级分类' }] : []),
     ...(canReadReport('RATIO', 'CATEGORY') ? [{ value: 'CATEGORY', label: '二级分类' }] : []),
   ]);
-  const mainNames = computed(() => ['面料', '辅料', ...(tab.value === 'DISTRIBUTION' ? ['加工厂'] : [])].map((value) => ({ value, desc: value })));
-  const kind = computed(() => (draft.value.mainName === '加工厂' ? 'factory' : 'supplier'));
+  const supplier = computed(() => canReference(user, 'SUPPLIER', true));
+  const factory = computed(() => tab.value === 'DISTRIBUTION' && canReference(user, 'FACTORY', true));
+  const mainNames = computed(() => [...(supplier.value ? ['面料', '辅料'] : []), ...(factory.value ? ['加工厂'] : [])].map((value) => ({ value, desc: value })));
+  const categoryScope = computed(() => !factory.value ? '原料厂' : !supplier.value ? '加工厂' : undefined);
+  const kind = computed(() => (draft.value.mainName === '加工厂' || categoryScope.value === '加工厂' ? 'factory' : 'supplier'));
   function mainChanged() {
     draft.value.categoryId = undefined;
     draft.value.archiveId = undefined;
+  }
+  function categoryChanged(value: Id | Id[] | undefined, rows: DirectoryVO[]) {
+    draft.value.categoryId = single(value);
+    if (!draft.value.categoryId || !view('mainName') || tab.value !== 'DISTRIBUTION' || draft.value.mainName) return;
+    if (factory.value && rows[0]?.mainName === '加工厂' && kind.value !== 'factory') {
+      draft.value.mainName = '加工厂';
+      draft.value.archiveId = undefined;
+    }
   }
   const importance = [1, 2, 3].map((value) => ({ value, desc: String(value) }));
   const single = (value: unknown) => (typeof value === 'string' ? value : undefined);

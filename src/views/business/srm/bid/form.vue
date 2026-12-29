@@ -19,24 +19,26 @@
           <template #meta>
             <a-tag v-if="view('status') && doc?.status">{{ SRM_BID_STATUS_ENUM[doc.status]?.desc }}</a-tag>
             <a-tag v-if="view('urgent') && doc?.urgent" color="warning">6 小时内截止</a-tag>
-            <a-button v-if="doc" type="link" @click="collapsed = !collapsed">{{ collapsed ? '展开' : '收起' }}</a-button>
+            <a-button v-if="doc" type="link" :aria-expanded="!collapsed" @click="collapsed = !collapsed">{{
+              collapsed ? '展开需求' : '收起需求'
+            }}</a-button>
           </template>
           <div v-show="!collapsed">
             <a-form v-if="!doc" layout="vertical" :model="draft" class="grid" :disabled="busy">
               <a-form-item v-if="view('sampleId')" label="样品订单" name="sampleId" required class="wide">
-                <a-button :disabled="!create('sampleId') || busy" @click="samplePicker = true">{{ sampleLabel || '选择已审样单' }}</a-button>
+                <a-button :disabled="!create('sampleId') || busy" @click="samplePicker = true">{{ sampleLabel || '选择已审核的样品订单' }}</a-button>
               </a-form-item>
               <a-form-item v-if="view('designerId')" name="designerId" label="设计师" required>
                 <CommonSelect v-if="create('designerId')" v-model:value="draft.designerId" type="user" :disabled="busy" />
               </a-form-item>
               <a-form-item v-if="view('teamName')" name="teamName" label="组别" required
-                ><a-input v-model:value.trim="draft.teamName" :maxlength="100"
+                ><a-input v-model:value.trim="draft.teamName" :maxlength="100" placeholder="填写需求组别"
               /></a-form-item>
               <a-form-item v-if="view('processNo')" name="processNo" label="工序序号" required
-                ><a-input v-model:value.trim="draft.processNo" :maxlength="60"
+                ><a-input v-model:value.trim="draft.processNo" :maxlength="60" placeholder="填写样单上的工序序号"
               /></a-form-item>
               <a-form-item v-if="view('deadline')" name="deadline" label="报价截止" required
-                ><a-date-picker v-model:value="draft.deadline" show-time value-format="YYYY-MM-DD HH:mm:ss"
+                ><a-date-picker v-model:value="draft.deadline" show-time value-format="YYYY-MM-DD HH:mm:ss" placeholder="选择报价截止时间"
               /></a-form-item>
               <a-form-item v-if="view('needSample')" name="needSample" label="需要出样" required
                 ><BooleanSelect v-model:value="draft.needSample" :disabled="busy" @change="draft.sampleDate = undefined"
@@ -48,6 +50,7 @@
                   >【无新增权限】</span
                 ></a-form-item
               >
+              <div v-if="draft.needSample && !view('sampleDate')" class="wide denied">需要出样时必须填写需样日，请联系管理员开通相应权限。</div>
               <a-form-item v-if="view('description')" name="description" label="需求说明" class="wide"
                 ><a-textarea v-model:value="draft.description" :disabled="!create('description')" :maxlength="500" :rows="2" /><span
                   v-if="!create('description')"
@@ -57,7 +60,7 @@
               >
             </a-form>
             <dl v-else class="grid">
-              <div v-for="key in headKeys.filter(view)" :key="key">
+              <div v-for="key in headKeys.filter(view)" :key="key" :class="{ wide: key === 'description' }">
                 <dt>{{ labels[key] }}</dt>
                 <dd>{{ text(doc, key) }}</dd>
               </div>
@@ -69,11 +72,11 @@
           v-if="view('lines')"
           class="block"
           title="需求明细"
-          :hint="doc ? '切换需求行查看对应分配、报价与审批' : '需求行随主单一起保存'"
+          :hint="doc ? (displayLines.length > 1 ? '切换需求行，查看该行的办理记录' : undefined) : '每行填写一种工艺，保存后按行分配供方'"
         >
           <template #meta>
             <a-button v-if="!doc && create('lines')" :disabled="busy || draft.lines.length >= 200" @click="addLine">新增需求行</a-button>
-            <a-button v-if="!doc && draft.lines.length > 1" danger :disabled="busy" @click="removeLine">删除当前行</a-button>
+            <a-button v-if="!doc && create('lines') && draft.lines.length > 1" danger :disabled="busy" @click="removeLine">删除当前行</a-button>
             <RowSettings v-if="!referenceOnly" group="lines" :disabled="busy || !!panel?.dirty" />
           </template>
           <a-tabs v-if="displayLines.length" v-model:active-key="selected">
@@ -97,14 +100,14 @@
               ><DecimalNumber v-model:value="entry.quantity" :controls="false" :min="0"
             /></a-form-item>
             <a-form-item name="unitName" :label="entry.kind === 'TRIM' ? '长度单位' : '单位'" required
-              ><a-input v-model:value.trim="entry.unitName" :maxlength="32"
+              ><a-input v-model:value.trim="entry.unitName" :maxlength="32" :placeholder="entry.kind === 'TRIM' ? '如米、厘米' : '如件、个'"
             /></a-form-item>
             <template v-if="entry.kind === 'EMBROIDERY' && editableKind('EMBROIDERY')">
               <a-form-item name="part" label="绣花部位" required><a-input v-model:value.trim="entry.part" :maxlength="128" /></a-form-item>
               <a-form-item name="stitches" label="针数" required
                 ><a-input-number v-model:value="entry.stitches" :min="1" :precision="0" :max="2147483647"
               /></a-form-item>
-              <a-form-item name="artworkId" label="对应图稿" required>
+              <a-form-item name="artworkId" label="对应图稿" required extra="上传 1 张图片，须小于 10 MB">
                 <FileUpload
                   :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
                   :disabled="busy"
@@ -212,7 +215,7 @@
   const props = defineProps<{ navigation?: RecordNavigation; referenceOnly?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
-  const { view, can, create, missingCreation, editableKind } = bidAccess(user);
+  const { view, can, create, missingCreation, editableKind, initialLine } = bidAccess(user);
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields('srmBid'),
     rowFields = useRowColumns(extra.design);
@@ -335,7 +338,7 @@
       if (seq !== token || !isCurrentSession(session)) return;
       if (id && record?.id !== id) throw new Error('询价记录已变化');
       doc.value = record;
-      if (record) selected.value = record.lines?.find((r) => r.id === focus)?.id ?? record.lines?.[0]?.id ?? '';
+      if (record) selected.value = initialLine(record, focus) ?? '';
       else addLine();
       await extra.load(record?.id, record?.version, false, record, !record && can('add'));
       if (seq !== token || !isCurrentSession(session)) return;
@@ -364,6 +367,7 @@
     saving.value = true;
     try {
       const data = createPayload(draft.value, create);
+      if (data.needSample && !create('sampleDate')) return message.warning('需要出样时必须填写需样日，请联系管理员开通相应权限');
       const issue = missingField(data, [...requiredHeader, ...(data.needSample ? ['sampleDate'] : [])]);
       if (issue) return message.warning(issue);
       if (!data.deadline || !dayjs(data.deadline).isAfter(dayjs())) return message.warning('报价截止时间须晚于当前时间');
@@ -416,6 +420,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
     gap: 8px 16px;
+    margin: 0;
     overflow-wrap: anywhere;
   }
   .wide {
@@ -426,8 +431,9 @@
     min-width: 0;
   }
   .grid :deep(.ant-input-number),
+  .grid :deep(.ant-select),
   .grid :deep(.ant-picker) {
-    width: 100%;
+    width: 100% !important;
   }
   .grid :deep(.ant-btn) {
     max-width: 100%;

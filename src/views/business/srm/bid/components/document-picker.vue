@@ -30,7 +30,8 @@
       :custom-row="list.customRow"
       @query-change="search"
     />
-    <div class="query-table-page">
+    <div v-if="!failed" class="query-table-page">
+      <span class="record-count">{{ list.current ? '已选 1 条' : '请选择一条记录' }}</span>
       <a-pagination
         :current="query.pageNum"
         :page-size="query.pageSize"
@@ -112,6 +113,7 @@
   async function load() {
     const token = ++seq;
     if (!allowed.value || !isCurrentSession(session)) return;
+    list.locate(undefined);
     rows.value = [];
     total.value = 0;
     loading.value = true;
@@ -152,6 +154,15 @@
       if (!PAGE_SIZE_OPTIONS.includes(String(query.value.pageSize))) page(1, PAGE_SIZE);
     }
   );
+  watch(allowed, (permitted) => {
+    if (!permitted) {
+      seq++;
+      list.locate(undefined);
+      rows.value = [];
+      total.value = 0;
+      emit('cancel');
+    }
+  });
   onMounted(load);
   onBeforeUnmount(() => {
     seq++;

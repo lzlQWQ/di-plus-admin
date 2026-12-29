@@ -32,6 +32,28 @@ const entry: QuoteEntry = {
 const quote: Quote = { ...entry, id: '3', lineId: '2', current: true };
 
 describe('询价需求', () => {
+  it('优先定位当前人待审行，内部刷新保留已选行，不使用撤权字段推断待审状态', () => {
+    const denied = new Set<string>();
+    const rights = bidAccess({
+      permissionsReady: true,
+      hasPermission: (key: string) => !denied.has(key),
+      canViewField: (_: string, key: string) => !denied.has(key),
+      canEditField: () => true,
+    });
+    const record: BidVO = {
+      ...bid,
+      lines: [line, { id: '4', lineStatus: 'PENDING', pendingId: '5' }],
+      events: [{ id: '5', lineId: '4', canApprove: true }],
+    };
+    expect(rights.initialLine(record)).toBe('4');
+    expect(rights.initialLine(record, '2')).toBe('2');
+    denied.add('canApprove');
+    expect(rights.initialLine(record)).toBe('2');
+    denied.add('lines');
+    expect(rights.initialLine(record)).toBeUndefined();
+    denied.add('srm:score:query');
+    expect(rights.view('grade')).toBe(false);
+  });
   it('分开校验三类工艺，保留超长 ID，切换类型舍弃原工艺字段', () => {
     const common = { quantity: '0.00000001', unitName: '米', categoryId: id };
     expect(validateDemand({ ...common, kind: 'EMBROIDERY', part: '前片', stitches: 5 })).toContain('图稿');
