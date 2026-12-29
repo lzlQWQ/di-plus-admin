@@ -158,6 +158,7 @@
     { title: '款式说明', dataIndex: 'designDescription', width: 260, ellipsis: true },
     { title: '撤回状态', dataIndex: 'withdrawnFlag', width: 110 },
     { title: '生成状态', dataIndex: 'generatedFlag', width: 110 },
+    { title: '送审报价单号', dataIndex: 'quoteNumber', width: 190 },
   ]);
   // 回查款号表单及其明细从父页注入款号设计。申请表单仍由 useCatalogEditor 独立提供申请设计。
   provideDesign('productItem');

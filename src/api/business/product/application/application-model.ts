@@ -11,6 +11,7 @@ export interface ProductApplicationVO {
   withdrawnFlag?: boolean;
   generatedFlag?: boolean;
   itemId?: Id;
+  quoteNumber?: string | null;
   extensions?: Record<string, string[]>;
 }
 export type ProductApplicationInput = Pick<ProductApplicationVO, 'name' | 'unitId' | 'designDescription' | 'estimateQty'> & {
