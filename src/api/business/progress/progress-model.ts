@@ -1,4 +1,5 @@
 import type { Id } from '/@/types/id';
+import type { NoteQuery, NoteRow } from '/@/components/business/report-note/notes';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
@@ -47,7 +48,17 @@ export const identities = {
   shares: '来源分摊',
 };
 export const reviewFields = { reviewed: '复核状态', reviewerName: '复核人', reviewTime: '复核时间' };
-export const historyFields = { action: '操作', operatorName: '操作人', operationTime: '操作时间', ...reviewFields, ...remarks };
+export const replyFields = {
+  lineClosedAt: '行结案时间',
+  lineClosedBy: '行结案人',
+  lineCloseReason: '行结案说明',
+  replyOverDays: '超时天数',
+  replyPoints: '超时扣分',
+  replyReason: '超时原因',
+  replyRegisteredAt: '超时登记时间',
+  replyRemindedAt: '站内催复时间',
+};
+export const historyFields = { action: '操作', operatorName: '操作人', operationTime: '操作时间', ...reviewFields, ...replyFields, ...remarks };
 export const traceFields = {
   kind: '来源类型',
   number: '来源单号',
@@ -57,9 +68,9 @@ export const traceFields = {
   quantity: '数量',
   rejected: '不合格',
 };
-export const titles = { ...identities, ...quantities, ...reviewFields, ...remarks };
+export const titles = { ...identities, ...quantities, ...reviewFields, ...replyFields, ...remarks };
 export type Trace = { id: Id } & Partial<Record<keyof typeof traceFields, string>>;
-export type ProgressRow = {
+export type ProgressRow = NoteRow & {
   id: Id;
   orderId?: Id;
   version?: number;
@@ -68,10 +79,13 @@ export type ProgressRow = {
   reviewed?: boolean;
   canOperate?: boolean;
   delayDays?: number;
+  replyOverDays?: number;
   traces?: Trace[];
   extensions?: Values;
-} & Partial<Record<Exclude<keyof typeof titles | keyof typeof historyFields, 'reviewed' | 'accessoryFlag' | 'delayDays'>, string>>;
-export interface ProgressQuery extends HeaderQuery {
+} & Partial<Record<Exclude<keyof typeof titles | keyof typeof historyFields, 'reviewed' | 'accessoryFlag' | 'delayDays' | 'replyOverDays'>, string>>;
+export interface ProgressQuery extends HeaderQuery, NoteQuery {
+  sourceSort?: string;
+  sourceAsc?: boolean;
   pageNum: number;
   pageSize: number;
   orderId?: Id;
@@ -84,9 +98,19 @@ export interface ProgressQuery extends HeaderQuery {
   dateEnd?: string;
   extensionFilter?: string;
 }
-export type UpdateRow = { id: Id; version: number; revision: number } & Notes;
-export type Operation = 'review' | 'unreview' | 'remark';
-export const operations = { review: '复核', unreview: '取消复核', remark: '保存备注' };
+export type Reply = { lineCloseReason?: string; replyOverDays?: number; replyPoints?: string; replyReason?: string };
+export type UpdateRow = { id: Id; version: number; revision: number } & Notes & Reply;
+export const operations = {
+  review: '复核',
+  unreview: '取消复核',
+  remark: '保存备注',
+  reply: '登记回复超时',
+  cancelReply: '撤销超时登记',
+  remind: '站内催复',
+  closeLine: '采购行结案',
+  reopenLine: '采购行反结案',
+};
+export type Operation = keyof typeof operations;
 export interface Access {
   permissionsReady: boolean;
   hasPermission: (code: string) => boolean;
@@ -175,21 +199,46 @@ export function access(user: Access, category: () => boolean | undefined = () =>
     user.canViewField('purchaseProgress', field) &&
     (!Object.hasOwn(derived, field) || derived[field].every(view)) &&
     [false, true].some((flag) => (category() == null || category() === flag) && source(flag) && sourceField(user, flag, field));
-  const can = (op: Operation | 'export' | 'history') => allowed() && user.hasPermission('order:purchaseprogress:' + op);
+  // 合并视图不能绕开任何一个可查询类别的导出权限。
+  const can = (op: Operation | 'export' | 'history') => allowed() && user.hasPermission('order:purchaseprogress:' + op)
+    && (op !== 'export' || [false, true].every((flag) => (category() != null && category() !== flag) || !source(flag)
+      || user.hasPermission(flag ? 'order:accessorypurchase:export' : 'order:fabricpurchase:export')));
   const trace = (field: string) => view('traces') && user.canViewField('purchaseTrace', field);
   const write = (key: keyof Notes) => can('remark') && view('reviewed') && view(key) && user.canEditField('purchaseProgress', key);
-  const authorized = (op: Operation) => can(op) && view('reviewed') && (op !== 'remark' || remarkKeys.some(write));
+  const authorized = (op: Operation) => {
+    if (!can(op) || !view('reviewed')) return false;
+    if (op === 'remark') return remarkKeys.some(write);
+    if (op === 'reply' || op === 'cancelReply') {
+      return view('replyRegisteredAt') && ['replyOverDays', 'replyPoints', 'replyReason'].every((key) => view(key) && user.canEditField('purchaseProgress', key));
+    }
+    if (op === 'closeLine' || op === 'reopenLine') {
+      return view('lineClosedAt') && view('lineCloseReason') && user.canEditField('purchaseProgress', 'lineCloseReason');
+    }
+    if (op === 'remind') return view('replyRegisteredAt') && view('replyRemindedAt');
+    return true;
+  };
   return { source, allowed, view, can, trace, write, authorized };
 }
 export type ProgressAccess = ReturnType<typeof access>;
 export const keywords = ['orderNo', 'itemCode', 'itemName', 'supplierName', 'productionNo', 'requisitionNo', 'po'] as const;
-export function queryFor(input: ProgressQuery, rights: ProgressAccess): ProgressQuery {
+export function queryFor(input: ProgressQuery, rights: ProgressAccess, sourceKeys: string[] = []): ProgressQuery {
   const { view, source } = rights;
   const result: ProgressQuery = { pageNum: input.pageNum, pageSize: input.pageSize };
+  if (input.noteFilter) result.noteFilter = input.noteFilter;
+  if (!input.headerSort && !input.sourceSort && input.noteSort) {
+    result.noteSort = input.noteSort;
+    result.noteAsc = input.noteAsc;
+  }
   if (input.orderId) result.orderId = input.orderId;
   if (view('accessoryFlag') && input.accessoryFlag != null && source(input.accessoryFlag)) {
     result.accessoryFlag = input.accessoryFlag;
     if (input.extensionFilter) result.extensionFilter = input.extensionFilter;
+    // 仅在确定采购类型后使用本来源的可见列，切换来源不能继承同名排序。
+    const field = input.headerSort?.field ?? input.sourceSort;
+    if (field && sourceKeys.includes(field) && !Object.hasOwn(titles, field)) {
+      result.sourceSort = field;
+      result.sourceAsc = input.headerSort?.asc ?? input.sourceAsc;
+    }
   }
   if (view('reviewed')) result.reviewed = input.reviewed;
   if (view('pendingQty')) {
@@ -215,11 +264,17 @@ export function blockedReason(op: Operation, rows: ProgressRow[], rights: Progre
   if (rows.some((row) => !row.id || row.version == null || row.revision == null || row.reviewed == null)) return '明细状态不完整，请刷新核对';
   if (rows.some((row) => row.canOperate !== true || (row.accessoryFlag != null && !rights.source(row.accessoryFlag)))) return '所选明细包含只读记录';
   if (rows.some((row) => row.reviewed !== (op === 'unreview'))) return op === 'unreview' ? '请选择已复核的明细' : '请先取消复核或只选择未复核明细';
+  if (op === 'reopenLine' && rows.some((row) => !row.lineClosedAt)) return '请选择已结案的采购行';
+  if (['reply', 'remind', 'closeLine'].includes(op) && rows.some((row) => !!row.lineClosedAt)) return '该采购行已结案';
+  if (['closeLine', 'reopenLine'].includes(op) && rows.some((row) => row.status === 'CLOSED')) return '请先反结案采购单';
+  if (op === 'reply' && rows.some((row) => !!row.replyRegisteredAt)) return '请选择尚未登记超时的明细';
+  if ((op === 'cancelReply' || op === 'remind') && rows.some((row) => !row.replyRegisteredAt)) return '请选择已登记超时的明细';
+  if ((op === 'reply' || op === 'remind') && rows.some((row) => row.status === 'CLOSED')) return '已结案的采购单不能登记或催复';
   return '';
 }
 
 // 保留字符串主键、双版本和显式清空。复核请求不能夹带未经提交的备注。
-export function updates(op: Operation, rows: ProgressRow[], rights: ProgressAccess, notes?: Record<Id, Notes>): UpdateRow[] {
+export function updates(op: Operation, rows: ProgressRow[], rights: ProgressAccess, notes?: Record<Id, Notes>, reply?: Reply): UpdateRow[] {
   if (blockedReason(op, rows, rights)) return [];
   const result: UpdateRow[] = [];
   for (const row of rows) {
@@ -237,6 +292,18 @@ export function updates(op: Operation, rows: ProgressRow[], rights: ProgressAcce
         changed = true;
       }
       if (!changed) continue;
+    }
+    if (op === 'reply') {
+      if (!reply || !Number.isInteger(reply.replyOverDays) || !reply.replyOverDays || reply.replyOverDays < 1 || reply.replyOverDays > 99999) return [];
+      if (reply.replyPoints && !/^\d{1,8}(?:\.\d{1,4})?$/.test(reply.replyPoints)) return [];
+      if ((reply.replyReason?.length ?? 0) > 500) return [];
+      data.replyOverDays = reply.replyOverDays;
+      if (reply.replyPoints) data.replyPoints = reply.replyPoints;
+      if (reply.replyReason?.trim()) data.replyReason = reply.replyReason.trim();
+    }
+    if (op === 'closeLine' && reply?.lineCloseReason?.trim()) {
+      if (reply.lineCloseReason.length > 500) return [];
+      data.lineCloseReason = reply.lineCloseReason.trim();
     }
     result.push(data);
   }

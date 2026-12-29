@@ -16,11 +16,15 @@ const api = vi.hoisted(() => ({
   review: vi.fn(),
   unreview: vi.fn(),
   remark: vi.fn(),
+  closeLine: vi.fn(),
+  reply: vi.fn(),
   exportExcel: vi.fn(),
   push: vi.fn(),
   denied: new Set<string>(),
 }));
 vi.mock('/@/api/business/progress/progress-api', () => ({ progressApi: api }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn() }));
 vi.mock('/@/api/business/order/order-api', () => ({ statusNames: { APPROVED: '已审核' } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
@@ -133,6 +137,8 @@ async function mount() {
     'radio-group',
     'radio-button',
     'input',
+    'input-number',
+    'modal',
     'alert',
     'empty',
     'select',
@@ -158,6 +164,24 @@ async function mount() {
   };
   return { root, find, select };
 }
+
+it('两条采购行可共用结案说明，提交前保留双版本和字符串主键', async () => {
+  const { root, find, select } = await mount();
+  await select([first, second]);
+  await click(root, '采购行结案');
+  await settle();
+  find('a-textarea').props['onUpdate:value'](' 供应商无法再供 ');
+  await find('a-modal').props.onOk();
+  expect(api.closeLine).toHaveBeenCalledWith([first, second].map(({ id }) => ({ id, version: 3, revision: 0, lineCloseReason: '供应商无法再供' })));
+});
+it('登记回复超时默认两天，未填扣分不传空字符串', async () => {
+  const { root, find, select } = await mount();
+  await select([first]);
+  await click(root, '登记回复超时');
+  await settle();
+  await find('a-modal').props.onOk();
+  expect(api.reply).toHaveBeenCalledWith([{ id: first.id, version: 3, revision: 0, replyOverDays: 2 }]);
+});
 
 it('点击单号进入详情，保留小数和追溯，切换页签才加载历史', async () => {
   const { root, find } = await mount();

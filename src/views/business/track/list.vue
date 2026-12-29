@@ -5,10 +5,14 @@
         <a-form-item v-if="orderId" class="query-form-item">
           <a-button @click="allOrders"><ArrowLeftOutlined />全部订单</a-button>
         </a-form-item>
-        <a-form-item v-if="view('lines')" class="query-form-item">
-          <a-radio-group v-model:value="split" aria-label="统计方式" button-style="solid" @change="changeMode">
+        <a-form-item v-if="factory" class="query-form-item">
+          <a-button @click="allFactories"><ArrowLeftOutlined />{{ factory.factoryName }} · 全部工厂</a-button>
+        </a-form-item>
+        <a-form-item v-if="view('lines') || view('factoryName')" class="query-form-item">
+          <a-radio-group v-model:value="mode" aria-label="统计方式" button-style="solid" @change="changeMode">
             <a-radio-button :value="false">订单汇总</a-radio-button>
-            <a-radio-button :value="true">分色分码</a-radio-button>
+            <a-radio-button v-if="view('lines')" :value="true">分色分码</a-radio-button>
+            <a-radio-button v-if="view('factoryName')" value="factory">加工厂汇总</a-radio-button>
           </a-radio-group>
         </a-form-item>
         <a-form-item v-if="hint" class="query-form-item">
@@ -38,7 +42,16 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">{{ byFactory ? '查看订单' : '详情' }}</a-button>
+          <ReportNote
+            v-if="split"
+            :notes="reportNotes"
+            :row="list.single"
+            :readonly="list.single?.canOperate !== true"
+            :disabled="blocked"
+            :save="saveNote"
+            @saved="refresh"
+          />
           <a-button
             v-if="rights.canExport()"
             v-privilege="'order:track:export'"
@@ -49,13 +62,14 @@
             <DownloadOutlined />导出
           </a-button>
           <span v-if="orderId" class="scope">当前订单</span>
-          <span class="note">{{ split ? '按生产订单行分别核对齐料和完工' : '按订单统计，完工以成品净入库为准' }}。— 表示无数据或无查看权限。</span>
+          <span v-if="byFactory" class="note">按订单指定加工厂汇总，仅含工厂可核验的订单。超产不抵扣其他订单欠数。</span>
+          <span v-else class="note">{{ split ? '按生产订单行分别核对齐料和完工' : '按订单统计，完工以成品净入库为准' }}。— 表示无数据或无查看权限。</span>
         </div>
         <div class="table-setting-block">
           <TableOperator
             v-if="base.length"
             :key="columnKey"
-            :table-id="split ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_LINE : TABLE_ID_CONST.BUSINESS.ORDER_TRACK"
+            :table-id="byFactory ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_FACTORY : split ? TABLE_ID_CONST.BUSINESS.ORDER_TRACK_LINE : TABLE_ID_CONST.BUSINESS.ORDER_TRACK"
             :model-value="columns"
             :refresh="refresh"
             @update:model-value="setColumns"
@@ -80,7 +94,7 @@
         @query-change="headerChanged"
       >
         <template #bodyCell="{ record, column, text }">
-          <a v-if="column.dataIndex === 'orderNo' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
+          <a v-if="column.dataIndex === (byFactory ? 'factoryName' : 'orderNo') && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <template v-else-if="column.dataIndex === 'status'">{{ text === 'APPROVED' ? '已审核' : statusNames[text] || '—' }}</template>
           <a-tag v-else-if="Object.hasOwn(states, column.dataIndex) && text != null" :color="tagColor(column.dataIndex, text)">
             {{ formatted(column.dataIndex, text) }}
@@ -89,6 +103,7 @@
             <span class="meter" aria-hidden="true"><i :style="{ width: displayDecimal(text) + '%' }" /></span>
             {{ formatted(column.dataIndex, text) }}
           </span>
+          <template v-else-if="column.dataIndex?.startsWith('note_')">{{ reportNotes.display(record, column.dataIndex) }}</template>
           <template v-else-if="!Object.hasOwn(titles, column.dataIndex)">{{ extensions?.display(column.dataIndex, record) || '—' }}</template>
           <template v-else>{{ formatted(column.dataIndex, text) }}</template>
         </template>
@@ -135,6 +150,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -146,6 +162,7 @@
   import {
     access,
     dataKeys,
+    factoryFields,
     titles,
     states,
     trackPath,
@@ -156,12 +173,17 @@
     type TrackQuery,
   } from '/@/api/business/track/track-model';
   import SourceFilter from '/@/components/business/design/source-filter.vue';
+  import ReportNote from '/@/components/business/report-note/index.vue';
+  import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import TrackDetail from './form.vue';
 
   const router = useRouter();
   const route = useRoute();
   const user = useUserStore();
-  const split = ref(false);
+  const mode = ref<boolean | 'factory'>(false);
+  const split = computed(() => mode.value === true);
+  const byFactory = computed(() => mode.value === 'factory');
+  const factory = ref<TrackRow>();
   const rights = access(user, () => split.value);
   const { view } = rights;
   const draft = ref<Partial<TrackQuery>>({});
@@ -170,7 +192,7 @@
   const orderId = ref<string>();
   const extensions = ref<InstanceType<typeof SourceFilter>>();
   const hint = computed(() =>
-    (['orderNo', 'externalNo', 'itemCode', 'itemName', 'po'] as const)
+    (['orderNo', 'externalNo', 'itemCode', 'itemName', 'po', 'factoryName', 'nodeName', 'nodeRemark'] as const)
       .filter(view)
       .map((key) => titles[key])
       .join(' / ')
@@ -187,14 +209,37 @@
     disabled: () => loading.value,
     isOpen: () => !!target.value,
     open: (row) => {
-      if (rights.allowed()) target.value = row;
+      if (!rights.allowed()) return;
+      if (byFactory.value) {
+        // 只使用本次服务端汇总的真实工厂主键，组内订单复用已应用的筛选条件。
+        if (!view('factoryName') || !row.factoryName || !applied.value) return;
+        factory.value = row;
+        mode.value = false;
+        paging.headerFilters = [];
+        paging.headerSort = undefined;
+        paging.pageNum = 1;
+        applied.value = { ...applied.value, ...paging, byFactory: false, factoryId: row.id };
+        void refresh();
+      } else target.value = row;
     },
   });
-  const base = computed<TableColumn[]>(() => [...dataKeys(split.value, view).map((key) => trackColumn(key)), ...(extensions.value?.columns || [])]);
-  const columnKey = computed(() => [split.value, ...base.value.map((c) => c.dataIndex)].join('/'));
+  // 汇总没有可维护的唯一配码，切换到汇总立即清空明细条件。
+  const reportNotes = useReportNote('orderTrackNote', () => split.value && view('lines'));
+  async function saveNote(body: NoteValue) {
+    const row = list.single;
+    if (!split.value || !view('lines') || !row?.canOperate || !row.orderId || blocked.value) throw new Error('请重新选择可维护的配码行');
+    return trackApi.saveNote({ ...body, id: row.id, orderId: row.orderId });
+  }
+  // 字典、人员等列继续使用来源筛选器，可查询的列同时开放全量排序。
+  const dynamic = computed(() => (extensions.value?.columns || []).map((column) =>
+    column.headerFilterGroup ? { ...column, headerQuery: true as const } : column));
+  const sourceKeys = computed(() => dynamic.value.filter((column) => column.headerFilterGroup).map((column) => column.dataIndex));
+  const base = computed<TableColumn[]>(() => byFactory.value ? factoryFields.filter(view).map((key) => trackColumn(key))
+    : [...dataKeys(split.value, view).map((key) => trackColumn(key)), ...dynamic.value, ...reportNotes.columns.value]);
+  const columnKey = computed(() => [mode.value, ...base.value.map((c) => c.dataIndex)].join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((column) => base.value.some((c) => c.dataIndex === column.dataIndex));
+    columns.value = permittedColumns(next, (column) => base.value.some((c) => c.dataIndex === column.dataIndex));
   }
   watch(columnKey, () => setColumns(base.value), { immediate: true });
   function tagColor(key: string, value: boolean) {
@@ -225,7 +270,10 @@
     loading.value = false;
     failed.value = false;
     if (!rights.allowed() || !base.value.length || !applied.value) return;
-    const params = queryFor({ ...applied.value, ...paging }, view);
+    const params = queryFor({
+      ...applied.value, sourceSort: undefined, noteFilter: undefined, noteSort: undefined, headerSort: undefined,
+      ...reportNotes.params(paging),
+    }, view, sourceKeys.value);
     loading.value = true;
     try {
       const { data } = await trackApi.page(params);
@@ -254,6 +302,8 @@
         ...draft.value,
         ...paging,
         split: split.value,
+        byFactory: byFactory.value,
+        factoryId: factory.value?.id,
         orderId: orderId.value,
         overdue: draft.value.overdue || undefined,
         dateStart: dates.value?.[0],
@@ -264,10 +314,16 @@
     void refresh();
   }
   function reset() {
+    reportNotes.reset();
+    factory.value = undefined;
     draft.value = {};
     dates.value = null;
     paging.headerFilters = [];
     paging.headerSort = undefined;
+    search();
+  }
+  function allFactories() {
+    factory.value = undefined;
     search();
   }
   function changeDate(_: unknown, values?: (string | null)[] | null) {
@@ -283,8 +339,10 @@
     search();
   }
   function changeMode() {
-    const next = queryFor({ ...paging, split: split.value }, view);
-    paging.headerSort = next.headerSort;
+    if (!split.value) reportNotes.reset();
+    if (byFactory.value) factory.value = undefined;
+    const next = queryFor({ ...paging, split: split.value, byFactory: byFactory.value }, view);
+    if (byFactory.value || !paging.headerSort || !sourceKeys.value.includes(paging.headerSort.field)) paging.headerSort = next.headerSort;
     paging.headerFilters = next.headerFilters;
     search();
   }
@@ -306,7 +364,7 @@
     if (!rights.canExport() || blocked.value || exporting.value || !total.value || !applied.value) return;
     exporting.value = true;
     try {
-      await trackApi.exportExcel(queryFor({ ...applied.value, pageNum: 1 }, view));
+      await trackApi.exportExcel(queryFor({ ...applied.value, pageNum: 1 }, view, sourceKeys.value));
     } catch {
       errorReporter.captureError(new Error('订单进度导出失败'));
     } finally {
@@ -339,7 +397,8 @@
       applied.value = undefined;
       rows.value = [];
       total.value = 0;
-      split.value = false;
+      mode.value = false;
+      factory.value = undefined;
       loading.value = false;
       draft.value = {};
       dates.value = null;

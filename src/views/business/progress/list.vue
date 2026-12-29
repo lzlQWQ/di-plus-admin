@@ -53,6 +53,14 @@
           >
             {{ op === 'remark' ? '跟进备注' : operations[op] }}
           </a-button>
+          <ReportNote
+            :notes="reportNotes"
+            :row="list.single"
+            :readonly="list.single?.canOperate !== true"
+            :disabled="blocked"
+            :save="saveNote"
+            @saved="refresh"
+          />
           <a-button
             v-if="rights.can('export')"
             v-privilege="'order:purchaseprogress:export'"
@@ -106,6 +114,7 @@
           >
             {{ displayDecimal(text) }}
           </span>
+          <template v-else-if="column.dataIndex?.startsWith('note_')">{{ reportNotes.display(record, column.dataIndex) }}</template>
           <template v-else-if="!Object.hasOwn(titles, column.dataIndex)">{{ extensions?.display(column.dataIndex, record) || '—' }}</template>
           <template v-else>{{ text || '—' }}</template>
         </template>
@@ -127,6 +136,35 @@
         />
       </div>
     </a-card>
+    <a-modal
+      v-if="replyTargets.length && rights.authorized(replyAction)"
+      open
+      :title="operations[replyAction]"
+      :ok-text="operations[replyAction]"
+      :confirm-loading="busy"
+      :closable="!busy"
+      :mask-closable="false"
+      :cancel-button-props="{ disabled: busy }"
+      @cancel="!busy && (replyTargets = [])"
+      @ok="submit(replyAction, replyTargets)"
+    >
+      <p v-if="replyAction === 'reply'">选中的 {{ replyTargets.length }} 条采购明细将按相同内容登记，扣分仅用于记录。</p>
+      <p v-else>确认结案 {{ replyTargets.length }} 条采购明细？结案后停止新增送货、直接收货和在途占用，保留已发生业务。</p>
+      <a-form layout="vertical" :model="reply" :disabled="busy">
+        <a-form-item v-if="replyAction === 'closeLine'" label="行结案说明">
+          <a-textarea v-model:value="reply.lineCloseReason" :maxlength="500" show-count :rows="3" />
+        </a-form-item>
+        <a-form-item v-if="replyAction === 'reply'" label="超时天数" required>
+          <a-input-number v-model:value="reply.replyOverDays" :min="1" :max="99999" :precision="0" />
+        </a-form-item>
+        <a-form-item v-if="replyAction === 'reply'" label="超时扣分">
+          <a-input-number v-model:value="reply.replyPoints" string-mode :min="0" placeholder="最多四位小数" style="width: 100%" />
+        </a-form-item>
+        <a-form-item v-if="replyAction === 'reply'" label="超时原因">
+          <a-textarea v-model:value="reply.replyReason" :maxlength="500" show-count :rows="3" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
     <ProgressDetail
       ref="detail"
       :rows="selected"
@@ -152,6 +190,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -168,12 +207,15 @@
     updates,
     queryFor,
     type Notes,
+    type Reply,
     type ProgressQuery,
     type ProgressRow,
     type Operation,
   } from '/@/api/business/progress/progress-model';
   import { statusNames } from '/@/api/business/order/order-api';
   import SourceFilter from '/@/components/business/design/source-filter.vue';
+  import ReportNote from '/@/components/business/report-note/index.vue';
+  import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import ProgressDetail from './form.vue';
 
   const route = useRoute(),
@@ -227,7 +269,7 @@
   function changeSource() {
     draft.value.extensionFilter = undefined;
     paging.headerFilters = paging.headerFilters?.filter(({ field }) => view(field));
-    if (paging.headerSort && !view(paging.headerSort.field)) paging.headerSort = undefined;
+    if (paging.headerSort && (!Object.hasOwn(titles, paging.headerSort.field) || !view(paging.headerSort.field))) paging.headerSort = undefined;
     search();
   }
   const rows = ref<ProgressRow[]>([]),
@@ -244,6 +286,13 @@
       selected.value = [row];
     },
   });
+  const reportNotes = useReportNote('purchaseProgressNote', rights.allowed);
+  // 跟进备注和复核沿用原事件记录，独立备注只提交选中的采购行及备注版本。
+  async function saveNote(body: NoteValue) {
+    const row = list.single;
+    if (!rights.allowed() || !row?.canOperate || !row.orderId || blocked.value) throw new Error('请重新选择可维护的采购行');
+    return progressApi.saveNote({ ...body, id: row.id, orderId: row.orderId });
+  }
   const first = [
     'orderNo',
     'itemName',
@@ -261,6 +310,10 @@
     'netQty',
     'shares',
   ];
+  // 不在面料与辅料之间复用同名列，当前来源页面设计加载后才开放排序。
+  const dynamic = computed(() => (source.value ? extensions.value?.columns || [] : []).map((column) =>
+    column.headerFilterGroup === source.value ? { ...column, headerQuery: true as const } : column));
+  const sourceKeys = computed(() => dynamic.value.filter((column) => column.headerFilterGroup === source.value).map((column) => column.dataIndex));
   const base = computed<TableColumn[]>(() => {
     const keys = Array.from(new Set([...first, ...Object.keys(titles)])).filter(view);
     const built = keys.map((key) => ({
@@ -277,12 +330,12 @@
       align: Object.hasOwn(quantities, key) || key === 'delayDays' ? 'right' : undefined,
       headerQuery: ['accessoryFlag', 'reviewed'].includes(key) ? 'resize' : true,
     }));
-    return [...built, ...(source.value ? extensions.value?.columns || [] : [])];
+    return [...built, ...dynamic.value, ...reportNotes.columns.value];
   });
   const columnKey = computed(() => [kind.value, ...base.value.map((c) => c.dataIndex)].join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => base.value.some((col) => col.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => base.value.some((col) => col.dataIndex === c.dataIndex));
   }
   watch(columnKey, () => setColumns(base.value), { immediate: true });
   let generation = 0;
@@ -298,7 +351,10 @@
     rows.value = [];
     total.value = 0;
     if (!rights.allowed() || !base.value.length || !applied.value) return;
-    const query = queryFor({ ...applied.value, ...paging }, rights);
+    const query = queryFor({
+      ...applied.value, sourceSort: undefined, noteFilter: undefined, noteSort: undefined, headerSort: undefined,
+      ...reportNotes.params(paging),
+    }, rights, sourceKeys.value);
     loading.value = true;
     try {
       const { data } = await progressApi.page(query);
@@ -340,6 +396,7 @@
     void refresh();
   }
   function reset() {
+    reportNotes.reset();
     reviewState.value = undefined;
     draft.value = {};
     dates.value = null;
@@ -358,7 +415,7 @@
     if (blocked.value || exporting.value || !total.value || !rights.can('export') || !applied.value) return;
     exporting.value = true;
     try {
-      await progressApi.exportExcel(queryFor({ ...applied.value, pageNum: 1 }, rights));
+      await progressApi.exportExcel(queryFor({ ...applied.value, pageNum: 1 }, rights, sourceKeys.value));
     } catch {
       errorReporter.captureError(new Error('采购明细进度导出失败'));
     } finally {
@@ -366,7 +423,10 @@
     }
   }
 
-  const actions = computed(() => (['remark', 'review', 'unreview'] as const).filter(rights.authorized));
+  const replyAction = ref<'reply' | 'closeLine'>('reply');
+  const reply = ref<Reply>({ replyOverDays: 2 });
+  const replyTargets = ref<ProgressRow[]>([]);
+  const actions = computed(() => (['remark', 'review', 'unreview', 'reply', 'cancelReply', 'remind', 'closeLine', 'reopenLine'] as const).filter(rights.authorized));
   const reason = (op: Operation) => blockedReason(op, list.targets, rights);
   async function act(op: Operation) {
     if (blocked.value || reason(op)) return;
@@ -374,6 +434,12 @@
       if (list.single) list.locate(list.single.id);
       notesFirst.value = true;
       selected.value = [...list.targets];
+      return;
+    }
+    if (op === 'reply' || op === 'closeLine') {
+      replyAction.value = op;
+      reply.value = { replyOverDays: 2 };
+      replyTargets.value = [...list.targets];
       return;
     }
     await submit(op, [...list.targets]);
@@ -386,11 +452,17 @@
     const current = () => token === generation && isCurrentSession(session) && rights.allowed();
     let reload = false;
     try {
-      if (op !== 'remark') {
+      if (op !== 'remark' && op !== 'reply' && op !== 'closeLine') {
         const confirmed = await new Promise<boolean>((resolve) =>
           Modal.confirm({
             title: '确认' + operations[op] + ' ' + targets.length + ' 条采购明细？',
-            content: op === 'review' ? '复核后将锁定跟进备注，不会更改库存。' : '取消复核后，有修改权限的人员可以继续填写跟进备注。',
+            content: {
+              review: '复核后将锁定跟进备注及回复超时登记，不会更改库存。',
+              unreview: '取消复核后，有修改权限的人员可以继续填写跟进备注。',
+              remind: '将向原采购经办人发送站内信，同一经办人本次只提醒一次。',
+              reopenLine: '撤销行结案后重新计算采购未收和欠交数量。',
+              cancelReply: '本次撤销会清空当前超时登记和催复时间，历史记录保留。',
+            }[op],
             okText: operations[op],
             cancelText: '取消',
             onOk: () => {
@@ -402,8 +474,11 @@
         if (!confirmed) return;
       }
       if (!current()) return;
-      const params = updates(op, targets, rights, notes);
-      if (!params.length) return;
+      const params = updates(op, targets, rights, notes, reply.value);
+      if (!params.length) {
+        if (op === 'reply') message.warning('请填写 1 至 99999 的整数天数，扣分限八位整数和四位小数');
+        return;
+      }
       await progressApi[op](params);
       if (!current()) return;
       message.success('已' + operations[op] + ' ' + params.length + ' 条');
@@ -415,6 +490,7 @@
     } finally {
       busy.value = false;
       if (reload && current()) {
+        replyTargets.value = [];
         selected.value = [];
         await refresh();
       }
@@ -467,6 +543,8 @@
     () => {
       ++generation;
       sessionKey.value++;
+      replyTargets.value = [];
+      reply.value = { replyOverDays: 2 };
       selected.value = [];
       rows.value = [];
       applied.value = undefined;

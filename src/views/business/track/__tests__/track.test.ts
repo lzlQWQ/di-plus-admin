@@ -8,9 +8,14 @@ import { all, click, container, content, node, renderer, settle } from '/@/test-
 import { access, canTrack, formatted, queryFor, trackPath, type TrackRow } from '/@/api/business/track/track-model';
 import List from '../list.vue';
 import Detail from '../form.vue';
+import TaskProgress from '../components/task-progress.vue';
 
 const api = vi.hoisted(() => ({ page: vi.fn(), detail: vi.fn(), exportExcel: vi.fn(), push: vi.fn(), replace: vi.fn() }));
 vi.mock('/@/api/business/track/track-api', () => ({ trackApi: api }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn() }));
+const tasks = vi.hoisted(() => vi.fn());
+vi.mock('/@/api/business/tasks/tasks-api', () => ({ taskApi: { page: tasks } }));
 vi.mock('/@/api/business/order/order-api', () => ({ statusNames: { CLOSED: '已结案' } }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
@@ -25,7 +30,7 @@ vi.mock('/@/components/business/design/source-filter.vue', () => ({
   default: defineComponent({
     setup(_, { attrs, expose }) {
       expose({
-        columns: [{ dataIndex: 'sample', title: '来源动态列' }],
+        columns: [{ dataIndex: 'sample', title: '来源动态列', headerFilterGroup: 'productionOrder' }],
         fields: [{ field: { code: 'sample', name: '来源动态列' } }],
         display: (key: string, row: TrackRow) => row.extensions?.[key]?.[0],
       });
@@ -100,6 +105,7 @@ function client(component: unknown, path: string) {
 }
 client(List, '../list.vue');
 client(Detail, '../form.vue');
+client(TaskProgress, '../components/task-progress.vue');
 const orderId = '9007199254741998';
 const order: TrackRow = {
   id: orderId,
@@ -125,8 +131,8 @@ beforeEach(() => {
       ...order,
       lines: [first, second],
       materials: [
-        { id: '2:2', productionLineId: second.id, itemName: '辅料', ready: true, shortageQty: '0' },
-        { id: '1:1', productionLineId: first.id, itemName: '面料', ready: false, shortageQty: '0.00000001' },
+        { id: '2:2', productionLineId: second.id, itemName: '辅料', usageName: '领口', ready: true, shortageQty: '0' },
+        { id: '1:1', productionLineId: first.id, itemName: '面料', usageName: '身片', availableSets: '3', ready: false, shortageQty: '0.00000001' },
         { id: '3:1', itemName: '受限' },
       ],
     },
@@ -152,6 +158,7 @@ async function mount() {
     'empty',
     'checkbox',
     'range-picker',
+    'select',
     'card',
     'tabs',
     'tab-pane',
@@ -163,7 +170,7 @@ async function mount() {
   cleanups.push(() => app.unmount());
   await settle();
   const find = (type: string) => all(root).find((el) => el.type === type)!;
-  const mode = async (value: boolean) => {
+  const mode = async (value: boolean | 'factory') => {
     const el = find('a-radio-group').props;
     el['onUpdate:value'](value);
     el.onChange();
@@ -172,6 +179,62 @@ async function mount() {
   return { find, root, mode };
 }
 
+it('独立备注筛选、排序只属于配码行，汇总不带来源备注条件', () => {
+  const query = { pageNum: 1, pageSize: 20, split: true, noteFilter: '{"ext_1":["0"]}', noteSort: 'ext_1', noteAsc: false };
+  expect(queryFor(query, access(user).view)).toMatchObject(query);
+  expect(queryFor({ ...query, split: false }, access(user).view).noteSort).toBeUndefined();
+  expect(queryFor({ ...query, byFactory: true }, access(user).view).noteFilter).toBeUndefined();
+});
+it('按厂汇总用工厂真实主键下钻，撤销工厂字段后不能借条件继续查看', async () => {
+  const { find, mode } = await mount();
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [{ id: '91230000000000001', factoryName: '甲厂', orderCount: 2 }] } });
+  await mode('factory');
+  expect(api.page.mock.lastCall?.[0].byFactory).toBe(true);
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  expect(api.page.mock.lastCall?.[0].factoryId).toBe('91230000000000001');
+  expect(api.page.mock.lastCall?.[0].byFactory).toBeUndefined();
+  denied.add('partnerFactory.code');
+  expect(access(user).view('factoryName')).toBe(false);
+  expect(queryFor({ pageNum: 1, pageSize: 20, factoryId: orderId }, access(user).view).factoryId).toBeUndefined();
+});
+it('工序进度按原生产订单主键定位派工，裁剪工票不可见时不开放', async () => {
+  const { find, root } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  await click(root, '工序进度');
+  expect(api.push).toHaveBeenCalledWith({ path: '/business/dispatch/list', query: { productionId: orderId } });
+  denied.add('cuttingPlan.ticketNo');
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  expect(content(root)).not.toContain('工序进度');
+});
+it('任务明细只取当前订单，按原任务单号进入办理页', async () => {
+  const { find, root } = await mount();
+  tasks.mockResolvedValueOnce({ data: { total: 1, list: [{ id: '21', number: 'RW-01', nodeName: '裁剪', completedAt: '2026-12-30 09:00' }] } });
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  find('a-tabs').props['onUpdate:activeKey']('tasks');
+  await settle();
+  expect(tasks).toHaveBeenCalledWith(expect.objectContaining({ productionId: orderId }));
+  expect(content(root)).toContain('2026-12-30 09:00');
+  await all(root).find((item) => item.type === 'a' && content(item) === 'RW-01')!.props.onClick({ stopPropagation: vi.fn() });
+  expect(api.push).toHaveBeenCalledWith({ path: '/business/tasks/list', query: { taskId: '21' } });
+});
+it('动态列排序参与完整结果及导出，移除排序后不恢复上次方向', async () => {
+  const { root, find } = await mount();
+  const table = find('table').props;
+  table.query.headerSort = { field: 'sample', asc: false };
+  table.onQueryChange();
+  await settle();
+  expect(api.page.mock.lastCall?.[0]).toMatchObject({ sourceSort: 'sample', sourceAsc: false, headerSort: undefined });
+  await click(root, '导出');
+  expect(api.exportExcel.mock.lastCall?.[0]).toMatchObject({ sourceSort: 'sample', sourceAsc: false });
+  table.query.headerSort = undefined;
+  table.onQueryChange();
+  await settle();
+  expect(api.page.mock.lastCall?.[0].sourceSort).toBeUndefined();
+});
 it('生产单入口仅允许已审、已财审和结案，丢失来源授权立即失效', () => {
   for (const status of ['APPROVED', 'FINANCED', 'CLOSED']) expect(canTrack({ id: orderId, status })).toBe(true);
   for (const status of ['DRAFT', 'CANCELLED', '']) expect(canTrack({ id: orderId, status })).toBe(false);
@@ -281,6 +344,27 @@ it('分色分码以单头读取详情，并按生产行反查 PO，不将缺权�
   await click(root, '物料计划');
   expect(api.push).toHaveBeenCalledWith({ path: '/business/order/material-plan/list', query: { orderId } });
 });
+it('仅用可见的订单使用部位统计齐料，部位撤权后隐藏条件', async () => {
+  const { find } = await mount();
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  find('a-tabs').props['onUpdate:activeKey']('materials');
+  await settle();
+  const panel = find('panel');
+  const usage = all(panel).find((el) => el.type === 'a-select' && el.props['aria-label'] === '使用部位')!;
+  usage.props['onUpdate:value']('身片');
+  await settle();
+  expect(content(panel)).toContain('该部位已齐 0 / 1 项');
+  expect(content(panel)).toContain('可齐套 3 件');
+  denied.add('productionOrderBom.quantity');
+  await settle();
+  expect(content(panel)).not.toContain('可齐套 3 件');
+  expect(content(panel)).not.toContain('领口');
+  denied.add('materialPlanLine.usageName');
+  await settle();
+  expect(access(user).material('usageName')).toBe(false);
+  expect(content(panel)).not.toContain('该部位已齐');
+});
 it('只读齐料明细筛选后不触发未保存提示，关闭和跳转均收起面板', async () => {
   const { root, find, mode } = await mount();
   await mode(true);
@@ -381,8 +465,14 @@ it('失去来源权后不再展示旧行，迟到结果不能写回', async () =
   expect(content(root)).not.toContain('MO-0001');
   expect(find('table')).toBeUndefined();
 });
-it('无导出、齐料列和分码权时隐藏表头、操作和筛选入口', async () => {
-  ['order:track:export', 'orderTrack.materials', 'orderTrack.lines'].forEach((key) => denied.add(key));
+it('无分码权时保留独立授权的工厂汇总', async () => {
+  denied.add('orderTrack.lines');
+  const { root } = await mount();
+  expect(content(root)).not.toContain('分色分码');
+  expect(content(root)).toContain('加工厂汇总');
+});
+it('无导出、齐料列、工厂和分码权时隐藏表头、操作和筛选入口', async () => {
+  ['order:track:export', 'orderTrack.materials', 'orderTrack.lines', 'partner:factory:query'].forEach((key) => denied.add(key));
   const { root, find } = await mount();
   expect(content(root)).not.toContain('导出');
   expect(find('a-radio-group')).toBeUndefined();

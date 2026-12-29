@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { access, blockedReason, updates, queryFor, type Access, type ProgressQuery, type ProgressRow } from '../progress-model';
 import { progressApi } from '../progress-api';
 
-const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), getDownload: vi.fn() }));
+const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
 vi.mock('/@/lib/axios', () => api);
 const mock = (...denied: string[]): Access => ({
   permissionsReady: true,
@@ -23,6 +23,51 @@ const row: ProgressRow = {
 };
 const base = { id: row.id, version: 0, revision: 0 };
 describe('采购明细进度权限和查询', () => {
+  it('关行只传结案说明，撤销只传主键及版本，已关行不能登记或再关', () => {
+    const rights = access(mock());
+    const body = { lineCloseReason: ' 余量不再到货 ', replyPoints: '1' };
+    expect(updates('closeLine', [row], rights, undefined, body)).toEqual([{ ...base, lineCloseReason: '余量不再到货' }]);
+    expect(updates('reopenLine', [row], rights)).toEqual([]);
+    const closed = { ...row, lineClosedAt: '2026-12-29 12:00:00' };
+    expect(updates('closeLine', [closed], rights)).toEqual([]);
+    expect(updates('reopenLine', [closed], rights, undefined, body)).toEqual([base]);
+    expect(updates('reopenLine', [closed], access(mock('edit:purchaseProgress.lineCloseReason')))).toEqual([]);
+    expect(updates('reply', [closed], rights, undefined, { replyOverDays: 2 })).toEqual([]);
+  });
+  it('超时登记保留零扣分和双版本，催复与撤销不夹带超时字段', () => {
+    const rights = access(mock());
+    const reply = { replyOverDays: 2, replyPoints: '0', replyReason: '联系未果' };
+    expect(updates('reply', [row], rights, undefined, reply)).toEqual([{ ...base, ...reply }]);
+    expect(updates('reply', [row], rights, undefined, { ...reply, replyPoints: '0.00001' })).toEqual([]);
+    expect(updates('remind', [row], rights)).toEqual([]);
+    const registered = { ...row, replyRegisteredAt: '2026-12-29 12:00:00' };
+    expect(updates('reply', [registered], rights, undefined, reply)).toEqual([]);
+    expect(updates('remind', [registered], rights, undefined, reply)).toEqual([base]);
+    expect(updates('cancelReply', [registered], rights, undefined, reply)).toEqual([base]);
+    expect(updates('cancelReply', [registered], access(mock('edit:purchaseProgress.replyPoints')))).toEqual([]);
+    expect(updates('remind', [registered], access(mock('order:purchaseprogress:remind')))).toEqual([]);
+  });
+  it('采购来源导出分类型授权，合并范围不借单类导出权', () => {
+    const user = mock('order:accessorypurchase:export');
+    expect(access(user).can('export')).toBe(false);
+    expect(access(user, () => true).can('export')).toBe(false);
+    expect(access(user, () => false).can('export')).toBe(true);
+    expect(access(mock('order:purchaseprogress:export')).can('export')).toBe(false);
+  });
+  it('独立备注以真实采购行和订单主键提交，不复用采购跟进接口', () => {
+    const body = { id: row.id, orderId: row.orderId!, version: 0, extensions: { ext_test: ['本周送货'] } };
+    progressApi.saveNote(body);
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/order/purchase-progress/notes', body);
+  });
+  it('采购动态列只能在单一可见来源排序，合并视图、失去列权限和无权类别均不可带出', () => {
+    const query = { pageNum: 1, pageSize: 20, accessoryFlag: false, headerSort: { field: 'sample', asc: false } };
+    const sorted = queryFor(query, access(mock()), ['sample']);
+    expect(sorted).toMatchObject({ sourceSort: 'sample', sourceAsc: false });
+    expect(sorted.headerSort).toBeUndefined();
+    expect(queryFor({ ...query, accessoryFlag: undefined }, access(mock()), ['sample']).sourceSort).toBeUndefined();
+    expect(queryFor(sorted, access(mock()), []).sourceSort).toBeUndefined();
+    expect(queryFor(query, access(mock('fabricPurchase.lines')), ['sample']).sourceSort).toBeUndefined();
+  });
   it('等待授权装载，不根据管理员身份猜字段', () => {
     const user = mock();
     user.permissionsReady = false;

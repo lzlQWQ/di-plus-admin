@@ -149,6 +149,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -167,6 +168,7 @@
     quantities,
     identities,
     reviewFields,
+    replyFields,
     remarkKeys,
     remarks,
     updates,
@@ -215,7 +217,7 @@
   const facts = computed(() => {
     const row = current.value;
     if (!row) return [];
-    const labels = { ...identities, ...reviewFields };
+    const labels = { ...identities, ...reviewFields, ...replyFields };
     const items = (Object.keys(labels) as (keyof typeof labels)[]).filter(view).map((key) => {
       const raw = row[key];
       const value =
@@ -245,7 +247,7 @@
       { key: 'order', name: '采购与来源', show: !batch.value && !!facts.value.length },
       { key: 'traces', name: '单据追溯', show: !batch.value && hasTrace.value },
       { key: 'notes', name: '跟进备注', show: !!visibleNotes.value.length },
-      { key: 'history', name: '复核记录', show: !batch.value && hasHistory.value },
+      { key: 'history', name: '进度记录', show: !batch.value && hasHistory.value },
     ].filter((t) => t.show)
   );
   const tab = ref('');
@@ -261,7 +263,7 @@
       }));
   });
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => base.value.some((b) => b.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => base.value.some((b) => b.dataIndex === c.dataIndex));
   }
   const history = ref<ProgressRow[]>([]),
     traces = ref<Trace[]>([]);
@@ -309,7 +311,7 @@
     const session = captureSession();
     if ((await panel.value?.requestClose()) && isCurrentSession(session)) await router.push({ path, query: { usageId } });
   }
-  const actionNames: Record<string, string> = { NOTE: '保存备注', REVIEW: '复核', UNREVIEW: '取消复核' };
+  const actionNames: Record<string, string> = { NOTE: '保存备注', REVIEW: '复核', UNREVIEW: '取消复核', REPLY: '登记回复超时', CANCEL_REPLY: '撤销超时登记', REMIND: '站内催复', CLOSE_LINE: '采购行结案', REOPEN_LINE: '采购行反结案' };
   const kinds = new Map(Object.entries(configs).map(([key, value]) => [key.toLowerCase(), value.title]));
   const entries = computed(() =>
     tab.value === 'history'

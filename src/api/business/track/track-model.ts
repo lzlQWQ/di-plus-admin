@@ -1,10 +1,13 @@
 import type { Id } from '/@/types/id';
+import type { NoteQuery, NoteRow } from '/@/components/business/report-note/notes';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import { displayDecimal } from '/@/lib/decimal';
 
 export const trackPath = '/business/track/list';
 export const dimensions = { itemCode: '款号', itemName: '款名', po: 'PO', color: '颜色', size: '尺码' };
+export const factoryFields = ['factoryName', 'orderCount', 'itemCount', 'quantity', 'issuedQty', 'scheduledQty', 'reportedQty', 'outsourcedQty',
+  'stockInQty', 'pendingQty', 'completionRate'];
 export const quantities = {
   completionRate: '完工率',
   quantity: '订单数量',
@@ -19,6 +22,15 @@ export const titles = {
   orderNo: '生产单号',
   ...dimensions,
   dueDate: '交货日期',
+  factoryName: '指定加工厂',
+  orderCount: '订单数',
+  itemCount: '款数',
+  factoryDueDate: '工厂交期',
+  nodeName: '当前节点',
+  plannedDate: '节点计划日期',
+  actualDate: '节点完成日期',
+  nodeState: '节点进度',
+  nodeRemark: '节点跟单备注',
   overdue: '逾期未完',
   ready: '齐料状态',
   completed: '完工状态',
@@ -38,37 +50,47 @@ export const materialTitles = {
   ready: '齐料状态',
   plannedQty: '计划用量',
   suppliedQty: '已满足',
+  usageName: '使用部位',
+  singleQty: '单件用量',
+  availableSets: '可支持件数',
   spec: '规格',
   color: '颜色',
 };
 export const orderFields = Object.keys(titles) as (keyof typeof titles)[];
-export const detailFields = [...Object.keys(dimensions), 'ready', 'completed', ...Object.keys(quantities), 'lastScheduledDate', 'overdue'];
+export const detailFields = [...Object.keys(dimensions), 'factoryDueDate', 'ready', 'completed', ...Object.keys(quantities), 'lastScheduledDate', 'overdue'];
 export const states = { completed: ['未完工', '已完工'], ready: ['未齐料', '已齐料'], overdue: ['否', '已逾期'] };
 export type TrackMaterial = { id: Id; productionLineId?: Id; ready?: boolean } & Partial<
   Record<Exclude<keyof typeof materialTitles, 'ready'>, string>
 >;
 export type TrackRow = {
+  canOperate?: boolean;
   id: Id;
   orderId: Id;
+  orderCount?: number;
+  itemCount?: number;
   readyCount?: number;
   materialCount?: number;
   lines?: TrackRow[];
   materials?: TrackMaterial[];
   extensions?: Values;
-} & Partial<Record<keyof typeof states, boolean>> &
-  Partial<Record<Exclude<keyof typeof titles, keyof typeof states | 'readyCount' | 'materialCount'>, string>>;
-export interface TrackQuery extends HeaderQuery {
+} & NoteRow & Partial<Record<keyof typeof states, boolean>> &
+  Partial<Record<Exclude<keyof typeof titles, keyof typeof states | 'readyCount' | 'materialCount' | 'orderCount' | 'itemCount'>, string>>;
+export interface TrackQuery extends HeaderQuery, NoteQuery {
   pageNum: number;
   pageSize: number;
   orderId?: Id;
   keyword?: string;
   split?: boolean;
+  byFactory?: boolean;
+  factoryId?: Id;
   ready?: boolean;
   completed?: boolean;
   overdue?: boolean;
   dateStart?: string;
   dateEnd?: string;
   extensionFilter?: string;
+  sourceSort?: string;
+  sourceAsc?: boolean;
 }
 interface Access {
   permissionsReady: boolean;
@@ -94,10 +116,28 @@ export function access(user: Access, split: () => boolean = () => false) {
     if (!view('materials') || !user.canViewField('orderTrackMaterial', key)) return false;
     if (key === 'ready' || key === 'shortageQty') return material('plannedQty') && material('suppliedQty');
     if (key === 'suppliedQty') return true;
+    if (key === 'availableSets') return material('singleQty') && material('suppliedQty');
+    if (key === 'usageName' || key === 'singleQty') {
+      return user.canViewField('materialPlanLine', key) && user.canViewField('productionOrderBom', key === 'singleQty' ? 'quantity' : key);
+    }
     return user.canViewField('materialPlanLine', key) || (key === 'color' && user.canViewField('materialPlanLine', 'colorCode'));
   }
   function view(key: string): boolean {
-    if (!allowed() || !user.canViewField('orderTrack', key)) return false;
+    if (!allowed()) return false;
+    if (key === 'orderCount') return view('factoryName');
+    if (key === 'itemCount') return view('factoryName') && view('itemCode') && source('itemSummary');
+    // 来源列映射原单字段，不用报表中的同名业务字段代替。
+    if (key === 'factoryName') {
+      return view('orderNo') && source('factoryId') && user.hasPermission('partner:factory:query')
+        && ['code', 'name'].every((name) => user.canViewField('partnerFactory', name));
+    }
+    if (key === 'factoryDueDate') return view('lines') && line('factoryDueDate');
+    if (['nodeName', 'nodeState', 'nodeRemark', 'actualDate', 'plannedDate'].includes(key)) {
+      const node = (name: string) => user.canViewField('productionOrderMilestone', name);
+      return view('orderNo') && source('milestones') && node('nodeName') && node('actualDate')
+        && (key !== 'nodeRemark' || node('remark')) && (!['nodeState', 'plannedDate'].includes(key) || node('plannedDate'));
+    }
+    if (!user.canViewField('orderTrack', key)) return false;
     switch (key) {
       case 'externalNo':
       case 'orderDate':
@@ -155,14 +195,16 @@ export function access(user: Access, split: () => boolean = () => false) {
       user.hasPermission('order:materialplan:query') &&
       user.canViewField('materialPlan', 'orderNo'),
     schedule: () => view('orderNo') && user.hasPermission('supply:schedule:query') && user.canViewField('supplySchedule', 'productionId'),
+    tasks: () => view('orderNo') && source('adjustmentStatus') && user.hasPermission('order:task:query') && user.canViewField('orderTask', 'productionId'),
   };
 }
 export const canTrack = (row?: { id?: Id; status?: string }) => !!row?.id && ['APPROVED', 'FINANCED', 'CLOSED'].includes(row.status || '');
 export function dataKeys(split: boolean, view: (key: string) => boolean) {
-  return orderFields.filter((key) => view(key) && ((split && view('lines')) || !['color', 'size'].includes(key)));
+  return orderFields.filter((key) => !['orderCount', 'itemCount'].includes(key) && view(key) && ((split && view('lines')) || !['color', 'size'].includes(key)));
 }
 export const isNumeric = (key: string) =>
-  Object.hasOwn(quantities, key) || ['readyCount', 'materialCount', 'plannedQty', 'suppliedQty', 'shortageQty'].includes(key);
+  Object.hasOwn(quantities, key) ||
+  ['orderCount', 'itemCount', 'readyCount', 'materialCount', 'plannedQty', 'suppliedQty', 'shortageQty', 'singleQty', 'availableSets'].includes(key);
 export function trackColumn(key: string, material = false, local = false) {
   const labels: Record<string, string> = material ? materialTitles : titles;
   return {
@@ -180,13 +222,21 @@ export function formatted(key: string, value: unknown) {
   return value;
 }
 
-export function queryFor(input: TrackQuery, view: (key: string) => boolean): TrackQuery {
-  const split = !!input.split && view('lines');
-  const visible = new Set<string>(dataKeys(split, view).filter((key) => !Object.hasOwn(states, key)));
+export function queryFor(input: TrackQuery, view: (key: string) => boolean, sourceKeys: string[] = []): TrackQuery {
+  const byFactory = !!input.byFactory && view('factoryName');
+  const split = !byFactory && !!input.split && view('lines');
+  const visible = new Set<string>(byFactory ? factoryFields.filter(view) : dataKeys(split, view).filter((key) => !Object.hasOwn(states, key)));
+  // 列头交互和已应用的导出条件使用同一份可见来源目录。
+  const source = input.headerSort?.field ?? input.sourceSort;
+  const dynamic = !byFactory && source && sourceKeys.includes(source) && !Object.hasOwn(titles, source);
   return {
     pageNum: input.pageNum,
     pageSize: input.pageSize,
     split,
+    ...(split && input.noteFilter ? { noteFilter: input.noteFilter } : {}),
+    ...(split && !input.headerSort && !dynamic && input.noteSort ? { noteSort: input.noteSort, noteAsc: input.noteAsc } : {}),
+    ...(byFactory ? { byFactory: true } : {}),
+    ...(input.factoryId && !byFactory && view('factoryName') ? { factoryId: input.factoryId } : {}),
     orderId: input.orderId,
     keyword: ['orderNo', 'externalNo', 'itemCode', 'itemName', 'po'].some(view) ? input.keyword?.trim() || undefined : undefined,
     ready: view('ready') ? input.ready : undefined,
@@ -195,6 +245,7 @@ export function queryFor(input: TrackQuery, view: (key: string) => boolean): Tra
     dateStart: view('dueDate') ? input.dateStart : undefined,
     dateEnd: view('dueDate') ? input.dateEnd : undefined,
     extensionFilter: input.extensionFilter,
+    ...(dynamic ? { sourceSort: source, sourceAsc: input.headerSort?.asc ?? input.sourceAsc } : {}),
     headerSort: input.headerSort && visible.has(input.headerSort.field) ? input.headerSort : undefined,
     headerFilters: input.headerFilters?.filter(({ field }) => visible.has(field)),
   };

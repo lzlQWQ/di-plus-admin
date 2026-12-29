@@ -27,7 +27,8 @@
         <a-tabs v-if="tabs.length > 1" v-model:active-key="tab">
           <a-tab-pane v-for="entry in tabs" :key="entry.key" :tab="entry.name" />
         </a-tabs>
-        <dl v-if="tab === 'source'" class="facts">
+        <TaskProgress v-if="tab === 'tasks' && rights.tasks()" :key="current.orderId" :order-id="current.orderId" @open="openTask" />
+        <dl v-else-if="tab === 'source'" class="facts">
           <div v-for="entry in facts" :key="entry.key">
             <dt>{{ entry.label }}</dt>
             <dd>{{ entry.value }}</dd>
@@ -37,7 +38,18 @@
           <div class="table-btn-block">
             <div class="table-operate-block">
               <a-checkbox v-if="split && view('lines')" v-model:checked="onlyLine">仅当前配码行</a-checkbox>
+              <a-select
+                v-if="material && usages.length"
+                v-model:value="usage"
+                :options="usages"
+                aria-label="使用部位"
+                placeholder="全部部位"
+                style="width: 150px"
+                allow-clear
+              />
               <a-checkbox v-if="showFilter" v-model:checked="unfinished">{{ material ? '仅缺料' : '仅未完工' }}</a-checkbox>
+              <span v-if="usageProgress">{{ usageProgress }}</span>
+              <span v-if="supportedPieces">可齐套 {{ supportedPieces }} 件</span>
               <span v-if="material" class="note">已满足量取过账净领料和已审库存抵扣可用余量，不计在途和补料。</span>
               <span v-else class="note">按订单明细行核对，报工合格与外协收货不重复计入成品净入库。</span>
             </div>
@@ -86,6 +98,8 @@
         <a-button v-if="canOpen" @click="openSource('order')">查看生产订单</a-button>
         <a-button v-if="canOpen && rights.plan(current?.status)" @click="openSource('plan')">物料计划</a-button>
         <a-button v-if="canOpen && rights.schedule()" @click="openSource('schedule')">查看排产</a-button>
+        <a-button v-if="canOpen && rights.tasks()" @click="openSource('tasks')">订单任务</a-button>
+        <a-button v-if="canDispatch" @click="openSource('dispatch')">工序进度</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -96,6 +110,9 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { trackApi } from '/@/api/business/track/track-api';
+  import { taskPath } from '/@/api/business/tasks/tasks-model';
+  import { useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
+  import TaskProgress from './components/task-progress.vue';
   import {
     access,
     detailFields,
@@ -108,6 +125,7 @@
     type TrackRow,
   } from '/@/api/business/track/track-model';
   import { statusNames } from '/@/api/business/order/order-api';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { Visible } from '/@/components/business/design/page-design';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -142,7 +160,10 @@
   const facts = computed(() => {
     const row = current.value;
     if (!row) return [];
-    const fixed = (['orderNo', 'status', 'externalNo', 'orderDate', 'dueDate', 'lastScheduledDate', 'itemCode', 'itemName', 'po'] as const)
+    const fixed = ([
+      'orderNo', 'status', 'externalNo', 'orderDate', 'dueDate', 'factoryName', 'factoryDueDate', 'nodeName',
+      'plannedDate', 'actualDate', 'nodeState', 'nodeRemark', 'lastScheduledDate', 'itemCode', 'itemName', 'po',
+    ] as const)
       .filter(view)
       .map((key) => ({
         key,
@@ -160,6 +181,7 @@
     ...(lineFields.value.length ? [{ key: 'lines', name: '分色分码' }] : []),
     ...(materials.value.length ? [{ key: 'materials', name: '齐料明细' }] : []),
     ...(facts.value.length ? [{ key: 'source', name: '订单资料' }] : []),
+    ...(rights.tasks() ? [{ key: 'tasks', name: '任务进度' }] : []),
   ]);
   const material = computed(() => tab.value === 'materials');
   const tableTab = computed(() => material.value || tab.value === 'lines');
@@ -180,7 +202,7 @@
   const columnKey = computed(() => [tab.value, ...base.value.map((c) => c.dataIndex)].join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => base.value.some((b) => b.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => base.value.some((b) => b.dataIndex === c.dataIndex));
   }
   watch(
     columnKey,
@@ -197,14 +219,41 @@
     },
     { immediate: true }
   );
+  const usage = ref<string>();
+  const scopedMaterials = computed(() => {
+    const line = onlyLine.value && props.split && view('lines') ? props.target?.id : undefined;
+    return (current.value?.materials || []).filter((row) => !line || row.productionLineId === line);
+  });
+  const usages = computed(() => {
+    if (!material.value || !rights.material('usageName')) return [];
+    const labels = scopedMaterials.value.flatMap((row) => (row.usageName ? [row.usageName] : []));
+    return [...new Set(labels)].map((value) => ({ value, label: value }));
+  });
+  watch([current, onlyLine, material, () => rights.material('usageName')], () => (usage.value = undefined));
+  const matchedMaterials = computed(() =>
+    usage.value && usages.value.length ? scopedMaterials.value.filter((row) => row.usageName === usage.value) : scopedMaterials.value
+  );
+  const usageProgress = computed(() => {
+    const rows = matchedMaterials.value;
+    if (!usage.value || !usages.value.length || !rights.material('ready') || !rows.length || rows.some((row) => row.ready == null)) return '';
+    return `该部位已齐 ${rows.filter((row) => row.ready).length} / ${rows.length} 项`;
+  });
+  // 只在同一配码行内按最少可制作的物料取整。不同配码的用料不互相抵扣。
+  const supportedPieces = computed(() => {
+    const rows = matchedMaterials.value;
+    if (!material.value || !view('lines') || !rights.material('availableSets') || !rows.length) return '';
+    const line = rows[0].productionLineId;
+    if (!line || rows.some((row) => row.productionLineId !== line || !/^\d+$/.test(row.availableSets ?? ''))) return '';
+    return rows.map((row) => BigInt(row.availableSets!)).reduce((min, value) => (value < min ? value : min)).toString();
+  });
   const entries = computed(() => {
     const filter = showFilter.value && unfinished.value;
     const selectedId = onlyLine.value && props.split && view('lines') ? props.target?.id : undefined;
     if (material.value) {
       // 物料组合可能相同，按授权的订单行定位 PO 和款色码，绝不按名称或位置猜测。
       const byId = new Map(current.value?.lines?.map((line) => [line.id, line]));
-      return (current.value?.materials || [])
-        .filter((row) => (!selectedId || row.productionLineId === selectedId) && (!filter || row.ready === false))
+      return matchedMaterials.value
+        .filter((row) => !filter || row.ready === false)
         .map((row) => {
           const line = row.productionLineId && byId.get(row.productionLineId);
           return { ...row, ...Object.fromEntries(sourceKeys.value.map((key) => ['style_' + key, line && line[key]])) };
@@ -219,11 +268,32 @@
     return typeof row[key] === 'boolean' ? formatted(key, row[key]) : row[key];
   }
   const canOpen = computed(() => view('orderNo') && !!current.value?.orderNo && !!current.value.orderId);
-  function openSource(source: 'order' | 'plan' | 'schedule') {
+  const dispatch = useDispatchAccess();
+  // 仅按生产订单主键进入派工实际进度，逐单范围与可见工票由服务端取交集。
+  const canDispatch = computed(() => canOpen.value && view('lines') && dispatch.can('query') && dispatch.view('ticketId')
+    && dispatch.sources() && user.canViewField('productionOrder', 'adjustmentStatus') && user.canViewField('productionOrderLine', 'quantity')
+    && ['lines', 'productionId'].every((field) => user.canViewField('mpsOrder', field)));
+  // 任务页以真实主键复核详情、责任人和办理权限。
+  function openTask(taskId: string) {
+    if (!canOpen.value || !rights.tasks()) return;
+    emit('close');
+    void router.push({ path: taskPath, query: { taskId } });
+  }
+  function openSource(source: 'order' | 'plan' | 'schedule' | 'tasks' | 'dispatch') {
     const orderId = current.value?.orderId;
     if (!canOpen.value || !orderId || (source === 'plan' && !rights.plan(current.value?.status)) || (source === 'schedule' && !rights.schedule()))
       return;
+    if (source === 'tasks' && !rights.tasks()) return;
+    if (source === 'dispatch' && !canDispatch.value) return;
     emit('close');
+    if (source === 'dispatch') {
+      void router.push({ path: '/business/dispatch/list', query: { productionId: orderId } });
+      return;
+    }
+    if (source === 'tasks') {
+      void router.push({ path: taskPath, query: { productionId: orderId } });
+      return;
+    }
     if (source === 'order') {
       void router.push({ path: '/business/order/production-order/list', query: { usageId: orderId } });
       return;
