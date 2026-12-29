@@ -1,0 +1,412 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    :open="visible"
+    :title="title"
+    :navigation="original && !operation ? navigation : undefined"
+    :busy="busy"
+    :dirty="dirty"
+    :draft="tracked"
+    :change-labels="labels"
+    :tracking-ready="extra.ready.value"
+    :save-changes="editable ? save : undefined"
+    :save-label="saveLabel"
+    @close="close"
+  >
+    <div class="sheet">
+      <RecordSection :title="original ? '派工信息' : '工序日计划'">
+        <template #meta>
+          <a-tag v-if="original?.status && view('status')">{{ statuses[original.status] }}</a-tag>
+          <span v-if="original && view('number')">{{ original.number }}</span>
+        </template>
+        <a-form v-if="!operation" :model="draft" class="grid" layout="vertical">
+          <a-form-item
+            v-for="key in main"
+            :key="key"
+            :name="key"
+            :label="labels[key]"
+            :required="writable(key) && required(key)"
+            :class="{ wide: key === 'ticketId' || key === 'remark' }"
+            :data-design-field="key"
+          >
+            <template v-if="!writable(key)">
+              <span>{{ shownValue(key) }}</span>
+              <span v-if="editable && !(original && ['ticketId', 'processId'].includes(key))" class="denied">无修改权限</span>
+            </template>
+            <div v-else-if="key === 'ticketId'">
+              <a-input-search
+                v-model:value.trim="ticketSearch"
+                aria-label="工票号"
+                placeholder="扫描或输入工票号，查询已扫码工票"
+                enter-button="查询工票"
+                :loading="finding"
+                :disabled="busy"
+                :maxlength="100"
+                @search="findTickets"
+              />
+              <a-radio-group v-if="tickets.length" v-model:value="draft.ticketId" class="tickets" :disabled="busy">
+                <a-radio v-for="ticket in tickets" :key="ticket.id" :value="ticket.id"
+                  >{{ ticket.number }} · {{ displayDecimal(ticket.quantity) }} 件</a-radio
+                >
+              </a-radio-group>
+              <span v-else-if="searched" class="help">没有匹配的可用工票，请确认裁剪计划已审核并完成工票扫码。</span>
+            </div>
+            <CommonSelect
+              v-else-if="key === 'processId'"
+              v-model:value="draft.processId"
+              type="processOperation"
+              :params="{ onlyEnabled: true }"
+              :disabled="busy"
+              placeholder="选择已审核工序"
+            />
+            <CommonSelect
+              v-else-if="key === 'employeeId'"
+              v-model:value="draft.employeeId"
+              type="personnelEmployee"
+              remote-search
+              :historical-labels="original?.employeeId && original.employeeName ? { [original.employeeId]: original.employeeName } : {}"
+              :disabled="busy"
+              placeholder="选择在职员工"
+            />
+            <a-date-picker v-else-if="key === 'planDate'" v-model:value="draft.planDate" value-format="YYYY-MM-DD" :disabled="busy" />
+            <DecimalNumber v-else-if="key === 'planQuantity'" v-model:value="draft.planQuantity" :disabled="busy" :min="1" :precision="0" />
+            <a-textarea v-else v-model:value="draft.remark" :maxlength="255" :disabled="busy" :auto-size="{ minRows: 2, maxRows: 4 }" />
+          </a-form-item>
+        </a-form>
+        <a-descriptions v-else size="small" :column="{ xs: 1, sm: 2 }">
+          <a-descriptions-item v-for="key in main" :key="key" :label="labels[key]">{{ shownValue(key) }}</a-descriptions-item>
+        </a-descriptions>
+        <InlineFields v-if="!operation" :disabled="!editable || busy" :unsaved="dirty || busy" />
+      </RecordSection>
+      <RecordSection v-if="original && facts.length" title="执行与交接">
+        <a-descriptions size="small" :column="{ xs: 1, sm: 2 }">
+          <a-descriptions-item v-for="key in facts" :key="key" :label="labels[key]">{{ shownValue(key) }}</a-descriptions-item>
+        </a-descriptions>
+      </RecordSection>
+      <RecordSection v-if="operation" :title="actions[operation]">
+        <a-alert v-if="operation === 'reverse'" type="warning" show-icon :message="reverseHint" />
+        <a-alert v-else-if="!inputs.length" type="info" show-icon :message="'确认对当前派工执行“' + actions[operation] + '”？'" />
+        <a-form layout="vertical" class="grid" :model="draft">
+          <a-form-item
+            v-for="key in inputs"
+            :key="key"
+            :name="key"
+            required
+            :label="key === 'quantity' && operation === 'adjust' ? '调整后件数' : labels[key]"
+            :class="{ wide: key === 'reason' }"
+          >
+            <a-input
+              v-if="key === 'scanCode'"
+              v-model:value="draft.scanCode"
+              :maxlength="100"
+              :disabled="busy"
+              placeholder="扫描本单工票或派工单号"
+            />
+            <DecimalNumber
+              v-else-if="key === 'quantity' || key === 'reworkQuantity'"
+              v-model:value="draft[key]"
+              :min="1"
+              :precision="0"
+              :disabled="busy"
+            />
+            <CommonSelect
+              v-else-if="key === 'receiverId'"
+              v-model:value="draft.receiverId"
+              type="personnelEmployee"
+              remote-search
+              :disabled="busy"
+              placeholder="选择接收员工"
+            />
+            <a-date-picker
+              v-else-if="key === 'onlineAt' || key === 'offlineAt'"
+              v-model:value="draft[key]"
+              show-time
+              value-format="YYYY-MM-DD HH:mm:ss"
+              :disabled="busy"
+            />
+            <a-textarea v-else v-model:value.trim="draft.reason" :maxlength="255" :disabled="busy" :auto-size="{ minRows: 2, maxRows: 4 }" />
+          </a-form-item>
+        </a-form>
+      </RecordSection>
+    </div>
+    <template #footer>
+      <a-space>
+        <a-button :disabled="busy" @click="requestClose">取消</a-button>
+        <a-button
+          v-if="editable"
+          type="primary"
+          :danger="operation === 'reverse' || operation === 'cancel'"
+          :loading="busy"
+          :disabled="finding || (!!original && !operation && !dirty)"
+          @click="save"
+          >{{ saveLabel }}</a-button
+        >
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+
+<script setup lang="ts">
+  import { computed, ref, watch, onBeforeUnmount } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
+  import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
+  import type { CuttingTicket } from '/@/api/business/cutting/plan/plan-model';
+  import type { Action, Dispatch } from '/@/api/business/dispatch/dispatch-model';
+  import {
+    actionKeys,
+    actions,
+    createKeys,
+    labels,
+    payload,
+    resource,
+    statuses,
+    useDispatchAccess,
+  } from '/@/constants/business/dispatch/dispatch-const';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import { mainViolation } from '/@/components/business/design/value-rule';
+  import type { Id } from '/@/types/id';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+
+  defineProps<{ navigation: RecordNavigation }>();
+  const emit = defineEmits(['reloadList']);
+  const { user, can, sources, view, write, allowed } = useDispatchAccess();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const extra = useInlineFields(resource);
+  const original = ref<Dispatch>();
+  const operation = ref<Action>();
+  const draft = ref<Record<string, string | undefined>>({});
+  const initial = ref('');
+  const visible = ref(false);
+  const busy = ref(false);
+  const finding = ref(false);
+  const ticketSearch = ref('');
+  const tickets = ref<CuttingTicket[]>([]);
+  const searched = ref(false);
+  const title = computed(() => (operation.value ? actions[operation.value] : original.value ? '派工详情' : '新建工序派工'));
+  const saveLabel = computed(() => (operation.value ? '确认' + actions[operation.value] : '保存'));
+  const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
+  const dirty = computed(() => visible.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
+  const inputs = computed(() => (operation.value ? actionKeys[operation.value] ?? [] : []));
+  const editable = computed(
+    () =>
+      can('query') &&
+      sources() &&
+      (original.value
+        ? operation.value
+          ? allowed(original.value, operation.value)
+          : original.value.status === 'DRAFT' && view('status') && can('update')
+        : can('add'))
+  );
+  const writable = (key: string) =>
+    editable.value && (!original.value || !!operation.value || !['ticketId', 'processId'].includes(key)) && write(key, !original.value);
+  const required = (key: string) => key !== 'remark' || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
+  const main = computed(() => createKeys.filter((key) => view(key) && (required(key) || extra.design.shown(key))));
+  const facts = computed(() =>
+    ['quantity', 'onlineAt', 'offlineAt', 'receiverName', 'sentAt', 'receivedAt', 'reworkQuantity', 'reason', 'createTime', 'updateTime'].filter(
+      (key) => view(key) && original.value?.[key as keyof Dispatch] != null
+    )
+  );
+  const reverseHint = computed(() => {
+    switch (original.value?.status) {
+      case 'RECEIVED':
+        return '冲销签收后恢复为交接待收。已计件或入库时请先撤销下游引用。';
+      case 'PENDING':
+        return '冲销交接后清除接收员工，恢复为已下线。';
+      case 'REWORK':
+        return '冲销本次手工返工，恢复原下线数量。质检发起的返工须从原任务撤销。';
+      case 'OFFLINE':
+        return '冲销下线后清除实际件数，恢复为生产中。';
+      default:
+        return '冲销上线后恢复为待上线。';
+    }
+  });
+  function shownValue(key: string) {
+    const refs: Record<string, string> = { ticketId: 'ticketNumber', processId: 'processName', employeeId: 'employeeName' };
+    const value = original.value?.[(refs[key] || key) as keyof Dispatch];
+    if (typeof value !== 'string') return '—';
+    return key.toLowerCase().endsWith('quantity') ? displayDecimal(value) : value;
+  }
+  let epoch = 0;
+  let session = captureSession();
+  function valid(token: number) {
+    return token === epoch && isCurrentSession(session) && can('query') && sources();
+  }
+  function close() {
+    epoch++;
+    visible.value = false;
+    original.value = undefined;
+    operation.value = undefined;
+    draft.value = {};
+    ticketSearch.value = '';
+    tickets.value = [];
+    finding.value = false;
+    searched.value = false;
+    busy.value = false;
+  }
+  async function requestClose() {
+    if (busy.value) return false;
+    return !visible.value || !!(await panel.value?.requestClose());
+  }
+  async function showModal(id?: Id, action?: Action, expected?: number) {
+    if (busy.value || !can('query') || !sources() || (visible.value && !(await requestClose()))) return;
+    if (!id) {
+      if (!can('add')) return;
+      const absent = createKeys.filter((key) => key !== 'remark' && !write(key, true));
+      if (absent.length) {
+        message.warning('缺少新增权限的字段有' + absent.map((key) => labels[key]).join('、'));
+        return;
+      }
+    }
+    const token = ++epoch;
+    session = captureSession();
+    busy.value = true;
+    try {
+      const row = id ? (await dispatchApi.detail(id)).data : undefined;
+      if (!valid(token)) return;
+      if (id && (!row || row.id !== id || row.version == null || (action && (row.version !== expected || !allowed(row, action))))) {
+        message.warning('派工状态或权限已变化，请重新核对');
+        emit('reloadList');
+        return;
+      }
+      original.value = row;
+      operation.value = action;
+      await extra.load(row?.id, row?.version, false, row, !action && editable.value);
+      if (!valid(token)) return;
+      if (!extra.ready.value || extra.problem.value) {
+        message.warning(extra.problem.value || '请重新加载公司字段设置');
+        return;
+      }
+      draft.value = {};
+      if (row && !action) {
+        for (const key of createKeys) {
+          const value = row[key as keyof Dispatch];
+          if (view(key) && typeof value === 'string') draft.value[key] = value;
+        }
+      }
+      initial.value = draftValue(draft.value);
+      visible.value = true;
+    } catch {
+      if (valid(token)) close();
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
+  async function findTickets() {
+    const token = epoch;
+    if (finding.value || !valid(token) || !writable('ticketId')) return;
+    const keyword = ticketSearch.value;
+    finding.value = true;
+    searched.value = false;
+    tickets.value = [];
+    draft.value.ticketId = undefined;
+    try {
+      const { data } = await cuttingApi.tickets(keyword || undefined);
+      if (!valid(token) || !writable('ticketId') || keyword !== ticketSearch.value) return;
+      tickets.value = data;
+      searched.value = true;
+      if (data.length === 1 && data[0].number === keyword) draft.value.ticketId = data[0].id;
+    } catch {
+      if (valid(token)) message.warning('工票查询失败，请核对来源权限后重试');
+    } finally {
+      if (token === epoch) finding.value = false;
+    }
+  }
+  async function save() {
+    const token = epoch;
+    if (!visible.value || busy.value || finding.value || !valid(token) || !editable.value) return;
+    busy.value = true;
+    try {
+      const row = original.value;
+      const action = operation.value;
+      const missing = (action ? inputs.value : main.value.filter((key) => writable(key) && required(key))).find((key) => !draft.value[key]?.trim());
+      if (missing) {
+        message.warning('请填写' + labels[missing]);
+        return;
+      }
+      const body = payload(draft.value, row, action, writable);
+      if (!action) {
+        if (row && !dirty.value) return;
+        const violation = mainViolation(extra.design.schema.value?.appearance, draft.value, row, writable);
+        if (violation) {
+          message.warning(violation.message);
+          return;
+        }
+        if (!extra.validate()) return;
+      }
+      if (!valid(token) || !editable.value) return;
+      if (action) await dispatchApi.act(action, body);
+      else if (row) await dispatchApi.update(extra.attach(body));
+      else await dispatchApi.create(extra.attach(body));
+      if (!valid(token)) return;
+      message.success(action ? '已' + actions[action] : '已保存派工');
+      close();
+      emit('reloadList');
+    } catch (error) {
+      if (!valid(token)) return;
+      const e = error as { data?: { code?: number }; response?: { status?: number } };
+      const code = e?.data?.code;
+      if (code === 30004 || code === 30038 || (code == null && e?.response?.status !== 403)) {
+        if (code === 30004) message.warning('请求结果未知，请刷新核对后再操作');
+        close();
+        emit('reloadList');
+      }
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
+  watch(ticketSearch, () => {
+    if (original.value || !visible.value) return;
+    tickets.value = [];
+    draft.value.ticketId = undefined;
+    searched.value = false;
+  });
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], close);
+  onBeforeUnmount(close);
+  defineExpose({ visible, busy, showModal, requestClose });
+</script>
+
+<style scoped>
+  .sheet {
+    display: grid;
+    gap: var(--record-section-gap);
+    min-width: 0;
+  }
+  .grid {
+    display: grid;
+    gap: 0 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  .tickets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-height: 174px;
+    overflow: auto;
+    margin-top: 8px;
+  }
+  .help,
+  .denied {
+    display: block;
+    margin-block-start: 6px;
+    color: var(--di-secondary);
+  }
+  .denied {
+    color: var(--ant-color-error, #c23c42);
+  }
+  .grid :deep(.ant-input-number),
+  .grid :deep(.ant-picker) {
+    width: 100%;
+  }
+</style>
