@@ -47,7 +47,7 @@
                     allow-clear
                     :placeholder="original ? '请输入供应商编码' : '留空由系统自动生成 PS 编码'"
                   />
-                  <p v-if="admitted" class="field-hint">准入后编码固定</p>
+                  <p v-if="admitted && !isExternal" class="field-hint">准入后编码固定</p>
                   <p v-else-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
@@ -957,16 +957,17 @@
               <a-descriptions bordered size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
                 <a-descriptions-item v-if="canView('status')" label="启停状态">
                   {{ original.status === 1 ? '启用' : '停用' }}
+                  <EnumTag v-if="original.externalMode" enum-name="PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM" :value="original.externalMode" />
                 </a-descriptions-item>
-                <a-descriptions-item v-if="canView('checkState')" label="普通审核">
+                <a-descriptions-item v-if="!original.externalManaged && canView('checkState')" label="普通审核">
                   {{ original.checkState === 1 ? '已审核' : '未审核' }}
                   <span v-if="original.checkByName">（{{ original.checkByName }}）</span>
                 </a-descriptions-item>
-                <a-descriptions-item v-if="canView('financeState')" label="财务审核">
+                <a-descriptions-item v-if="!original.externalManaged && canView('financeState')" label="财务审核">
                   {{ original.financeState === 1 ? '已审核' : '未审核' }}
                   <span v-if="original.financeName">（{{ original.financeName }}）</span>
                 </a-descriptions-item>
-                <a-descriptions-item v-if="canView('filesState')" label="附件审核">
+                <a-descriptions-item v-if="!original.externalManaged && canView('filesState')" label="附件审核">
                   {{ original.filesState === 1 ? '已审核' : '未审核' }}
                   <span v-if="original.filesName">（{{ original.filesName }}）</span>
                 </a-descriptions-item>
@@ -986,7 +987,8 @@
             && userStore.canViewField('partnerSupplierAddress','supplierId') && canView('name')"
           key="addresses" tab="供应商地址"
         >
-          <DeliveryList v-if="open" :key="original.id" resource="partnerSupplierAddress" :supplier-id="original.id" :supplier-label="original.name || undefined" />
+          <DeliveryList v-if="open" :key="original.id" resource="partnerSupplierAddress" :supplier-id="original.id"
+            :supplier-label="original.name || undefined" :block-create="archiveReadonly" />
         </a-tab-pane>
 
         <a-tab-pane key="accounts" tab="收款账户">
@@ -1003,16 +1005,18 @@
         </a-tab-pane>
 
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')" key="relations" tab="供货分类">
-          <ArchiveRelations :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" @changed="primaryRelation?.refresh()"/>
+          <ArchiveRelations :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" :archive-readonly="archiveReadonly"
+            :external-managed="original.externalManaged" @changed="primaryRelation?.refresh()"/>
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && canViewSupplyItems" key="materials" tab="供货物料">
-          <SupplierMaterials :key="original.id" :archive-id="original.id" :archive-name="original.name ?? undefined"/>
+          <SupplierMaterials :key="original.id" :archive-id="original.id" :archive-name="original.name ?? undefined"
+            :archive-readonly="archiveReadonly" :supplier-type="canView('supplierType') ? original.supplierType : undefined" />
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:score:query') && userStore.canViewField('srmScore', 'archiveId')" key="scores" tab="分类评分">
-          <ArchiveScores @changed="primaryRelation?.refresh()" :key="original.id" :archive-id="original.id" archive-type="SUPPLIER"/>
+          <ArchiveScores @changed="primaryRelation?.refresh()" :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" :archive-readonly="archiveReadonly"/>
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:review:query') && userStore.canViewField('srmReview', 'archiveId') && canView('name')" key="reviews" tab="评估任务">
-          <ArchiveReviews :key="original.id" :archive-id="original.id" />
+          <ArchiveReviews :key="original.id" :archive-id="original.id" :archive-readonly="archiveReadonly" />
         </a-tab-pane>
         <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:profile:query')" key="changes" tab="变更记录">
           <ArchiveChanges :key="original.id" :archive-id="original.id" :archive-type="1"/>
@@ -1096,10 +1100,12 @@
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import ArchiveLog from '/@/views/business/partner/archive/components/archive-log.vue';
   import DeliveryList from '/@/components/business/delivery/list.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import AccountList from '/@/views/business/partner/account/list.vue';
   import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
   import {
+    externalSupplierNotice,
     isExternalSupplier,
     type DecimalFieldValue,
     type PartnerConfigurationVO,
@@ -1384,6 +1390,12 @@
   const draft = reactive<SupplierFormDraft>(createEmptyDraft());
 
   const isExternal = computed(() => isExternalSupplier(original.value));
+  // 外部主档始终只读。仅已核准的来源允许按原业务权限办理本地供货。
+  const archiveReadonly = computed(() => {
+    const row = original.value;
+    if (!row || (!row.externalManaged && !row.externalMode)) return false;
+    return !canView('status') || row.status !== 1 || (row.externalMode !== 'MATERIAL' && row.externalMode !== 'PURCHASE');
+  });
   const isNormalApproved = computed(() => original.value?.checkState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.value);
   const canCreate = computed(() => userStore.hasPermission('partner:supplier:create'));
   const canUpdate = computed(() => userStore.hasPermission('partner:supplier:update'));
@@ -1428,7 +1440,7 @@
 
   const readonlyBanner = computed(() => {
     if (!original.value) return '';
-    if (isExternal.value) return '外企业下发供应商禁止在本地编辑基本资料或付款方式';
+    if (isExternal.value) return externalSupplierNotice(original.value, canView('status')) || '外企业下发供应商禁止在本地编辑基本资料或付款方式';
     if (isNormalApproved.value) return '供应商已审核，基本资料与付款方式已锁定；请先撤销普通审核后再修改';
     if (!canUpdate.value) return '当前账号无供应商修改权限，基本资料仅供查看';
     return '';
@@ -1676,6 +1688,8 @@
         ...original.value,
         version: latest.version,
         extensionVersion: latest.extensionVersion,
+        externalManaged: latest.externalManaged,
+        externalMode: latest.externalMode,
         status: latest.status,
         checkState: latest.checkState,
         checkBy: latest.checkBy,

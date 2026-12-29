@@ -81,7 +81,7 @@
           </a-form-item>
         </a-form>
       </RecordSection>
-      <a-alert v-else-if="current && view('status') && current.status === 'PENDING' && can('keep')" type="info" show-icon :message="keepIssue(current)" />
+      <a-alert v-else-if="!archiveReadonly && current && view('status') && current.status === 'PENDING' && can('keep')" type="info" show-icon :message="keepIssue(current)" />
       <InlineFields v-if="!batch && current" :disabled="!editable || busy" :unsaved="!!reason" />
     </template>
     <template #footer>
@@ -120,7 +120,7 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
 
-  const props = defineProps<{ navigation?: RecordNavigation; allowScore?: boolean }>();
+  const props = defineProps<{ navigation?: RecordNavigation; allowScore?: boolean; archiveReadonly?: boolean }>();
   const emit = defineEmits<{ reloadList: []; source: [id: Id]; score: [task: ReviewTask] }>();
   const { can, view, keep, source, keepIssue, score } = reviewAccess(useUserStore());
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
@@ -141,7 +141,7 @@
   const canStart = computed(() => {
     const row = current.value;
     return (
-      props.allowScore &&
+      !props.archiveReadonly && props.allowScore &&
       score() &&
       !results.value.length &&
       row?.status === 'PENDING' &&
@@ -152,7 +152,7 @@
     );
   });
   const editable = computed(
-    () => !results.value.length && (batch.value ? keep(true) && !batchIssue(tasks.value) : !!current.value && !keepIssue(current.value))
+    () => !props.archiveReadonly && !results.value.length && (batch.value ? keep(true) && !batchIssue(tasks.value) : !!current.value && !keepIssue(current.value))
   );
   const dirty = computed(() => open.value && !results.value.length && (!!reason.value || (!batch.value && extra.dirty.value)));
   const visible = computed(() => fields.filter((key) => view(key) && (key !== 'reason' || !editable.value)));

@@ -436,6 +436,12 @@ vi.mock('/@/views/business/partner/category/components/category-tree.vue', async
   };
 });
 
+vi.mock('/@/components/framework/enum-tag/index.vue', () => ({ default: 'enum-tag' }));
+vi.mock('/@/views/business/material/item/components/supplier-materials.vue', async () => {
+  const { h: render } = await import('vue');
+  return { __esModule: true, default: { inheritAttrs: false, setup: (_: unknown, { attrs }: { attrs: Record<string, unknown> }) =>
+    () => render('supplier-materials', attrs) } };
+});
 vi.mock('/@/views/business/partner/account/list.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
@@ -454,6 +460,7 @@ vi.mock('/@/views/business/partner/account/list.vue', async () => {
             archiveType: props.archiveType,
             mode: props.mode,
             archiveId: props.archiveId,
+            readonly: props.readonly,
             extensionVersion: props.extensionVersion,
             onMockPickBank: (bankName: string) => emit('selectBankName', bankName),
             onMockUpdated: () => emit('updated'),
@@ -779,6 +786,43 @@ describe('供应商档案管理端组件与契约测试', () => {
     unmount();
   });
 
+  it.each([
+    ['DISPLAY', '当前仅供查看', true],
+    ['MATERIAL', '暂不可采购', false],
+    ['PURCHASE', '采购仍需符合本地业务规则', false],
+    ['SUSPENDED', '已停用', true],
+    ['REVOKED', '已撤回', true],
+  ] as const)('外部 %s 供应商的主档、账户均只读，物料按核准范围授权', async (externalMode, hint, archiveReadonly) => {
+    permState.grantedPermissions.add('material:item:query');
+    permState.viewFields.add('materialItem.supplierName');
+    const detail = makeSupplier({ externalManaged: true, externalMode });
+    queryDetailMock.mockResolvedValue(okResponse(detail));
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
+    await vi.dynamicImportSettled();
+    await settle();
+    expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes(hint))).toBe(true);
+    expect(all(root).find((n) => n.type === 'a-select' && n.props.placeholder === '请选择供货类型')?.props.disabled).toBe(true);
+    expect(all(root).find((n) => n.type === 'account-list' && n.props.mode === 'manage')?.props.readonly).toBe(true);
+    expect(all(root).find((n) => n.type === 'supplier-materials')?.props['archive-readonly']).toBe(archiveReadonly);
+    expect(content(root)).not.toContain('变更供货类型');
+    unmount();
+  });
+  it('失去启停查看权后即使收到外部采购状态也不展示核准范围，不放开本地物料编辑', async () => {
+    permState.viewFields.delete('partnerSupplier.status');
+    permState.grantedPermissions.add('material:item:query');
+    permState.viewFields.add('materialItem.supplierName');
+    const detail = makeSupplier({ externalManaged: true, externalMode: 'PURCHASE' });
+    queryDetailMock.mockResolvedValue(okResponse(detail));
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (vm.openDetail as (id: Id) => Promise<void>)(detail.id);
+    await vi.dynamicImportSettled();
+    await settle();
+    expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes('外部系统维护'))).toBe(true);
+    expect(all(root).some((n) => n.type === 'enum-tag' || String(n.props.message).includes('采购'))).toBe(false);
+    expect(all(root).find((n) => n.type === 'supplier-materials')?.props['archive-readonly']).toBe(true);
+    unmount();
+  });
   it('已准入供货类型走资料变更，保存后重读，撤销字段权后不能再次办理，未准入保留直接编辑', async () => {
     permState.grantedPermissions.add('srm:profile:query');
     permState.grantedPermissions.add('srm:profile:change');

@@ -205,6 +205,14 @@ describe('评估任务交互', () => {
     expect(mocks.scan).toHaveBeenCalledOnce();
     expect(mocks.warning).toHaveBeenCalledWith('已处理 3 条，发送提醒 2 条，失败 1 条');
   });
+  it('外部档案只读时保留历史评估记录，选中任务后也不能发起评估或批量保持原评分', async () => {
+    const { root, select } = await mount({ archiveId: '90071992547409919', archiveReadonly: true });
+    select([task.id, first.id]);
+    await settle();
+    expect(content(root)).toContain('详情');
+    expect(content(root)).not.toMatch(/发起评估|保持原评分/);
+    expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ archiveId: '90071992547409919' }));
+  });
   it('保留父档范围，额外条件可重置，嵌入页没有公司补扫', async () => {
     const { root, find } = await mount({ archiveId: '90071992547409919' });
     expect(content(root)).not.toContain('补建任务并重发提醒');

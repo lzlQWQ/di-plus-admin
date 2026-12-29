@@ -599,7 +599,7 @@
   const accessory = inject('accessoryArchive', false);
   const resource = accessory ? 'materialAccessory' : 'materialItem';
 
-  const props = defineProps<{ navigation?: RecordNavigation; preferDirectory?: boolean; archiveId?: Id }>();
+  const props = defineProps<{ navigation?: RecordNavigation; preferDirectory?: boolean; archiveId?: Id; archiveReadonly?: boolean }>();
   const supplyCategory = ref<InstanceType<typeof SupplyCategory>>();
   const supplier = ref<InstanceType<typeof MaterialSupplier>>();
   const emit = defineEmits<{ reloadList: [id?: Id, updated?: boolean] }>();
@@ -634,7 +634,7 @@
     writable,
     view,
     save: submit,
-    showModal,
+    showModal: openCatalog,
     close,
   } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated), design, () => ({
     srmCategoryId: supplyCategory.value?.categoryId,
@@ -817,6 +817,13 @@
     draft.value[key] = files.flatMap((file) => (file.id ? [file.id] : []));
   }
 
+  async function showModal(...args: Parameters<typeof openCatalog>) {
+    if (props.archiveReadonly) {
+      if (!args[0]?.id) return;
+      args[2] = true;
+    }
+    return openCatalog(...args);
+  }
   defineExpose({ showModal, open, dirty, saving: busy, requestClose });
   import { provideRowSheet } from '/@/components/business/design/row-columns';
   provideRowSheet(()=>draft.value, key=>!busy.value && writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));

@@ -226,7 +226,8 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import '/@/components/business/product/catalog.less';
 
-  const props = defineProps<{ id: Id; mode: RelationMode; archiveType?: 'SUPPLIER' | 'FACTORY'; navigation?: RecordNavigation; allowActions?: boolean }>();
+  const props = defineProps<{ id: Id; mode: RelationMode; archiveType?: 'SUPPLIER' | 'FACTORY'; navigation?: RecordNavigation; allowActions?: boolean;
+    archiveReadonly?: boolean }>();
   const emit = defineEmits<{ close: []; reloadList: []; startAction: [row: RelationVO, action: RelationAction] }>();
   const user = useUserStore();
   const action = props.mode === 'DETAIL' || props.mode === 'CHANGE' ? undefined : props.mode;
@@ -280,13 +281,13 @@
   };
   const extra = useInlineFields(props.mode === 'DETAIL' ? 'srmRelation' : 'srmRelationChange');
   const tracked = computed(() => ({ ...draft.value, extensions: extra.patch.value }));
-  const mayDecide = computed(() => !!change.value && canDecide(user, change.value));
+  const mayDecide = computed(() => !props.archiveReadonly && !!change.value && canDecide(user, change.value));
   const mayWithdraw = computed(
     () =>
-      change.value?.canWithdraw === true && change.value.status === 'PENDING' && changeView('status') && user.hasPermission('srm:relation:withdraw')
+      !props.archiveReadonly && change.value?.canWithdraw === true && change.value.status === 'PENDING' && changeView('status') && user.hasPermission('srm:relation:withdraw')
   );
   const editable = computed(
-    () => !!row.value && (action ? !actionIssue(user, action, row.value) : user.hasPermission('srm:relation:update') && row.value.enabled === true)
+    () => !props.archiveReadonly && !!row.value && (action ? !actionIssue(user, action, row.value) : user.hasPermission('srm:relation:update') && row.value.enabled === true)
   );
   const canSave = computed(() => !loading.value && !failed.value && (mayDecide.value || (editable.value && (!!action || extra.writable.value))));
   const immediate = action && !['STATE', 'TRANSFER'].includes(action);

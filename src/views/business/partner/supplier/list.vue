@@ -61,7 +61,9 @@
                 </a-button>
               </a-space>
             </a-form-item>
-          <a-form-item class="query-form-item"><QuickFilter module="partnerSupplier" :value="extensionFilter" @apply="value => { extensionFilter = value; handleSearch(); }" /></a-form-item>
+            <a-form-item class="query-form-item">
+              <QuickFilter module="partnerSupplier" :value="extensionFilter" @apply="(value?: string) => { extensionFilter = value; handleSearch(); }" />
+            </a-form-item>
         </a-row>
         </a-form>
 
@@ -95,7 +97,7 @@
                 <template #icon><ArrowDownOutlined /></template>
                 下移
               </a-button>
-              <a-button v-if="canSyncRates" :disabled="locked || !actionCandidates.length" @click="previewRates">同步币种汇率</a-button>
+              <a-button v-if="canSyncRates" :disabled="locked || !hasLocalTargets" @click="previewRates">同步币种汇率</a-button>
               <!-- 双击的第一击会切换选中行，避免增删按钮导致表格换位。 -->
               <a-button v-if="canEnable" :disabled="locked || !allowBaseStatus || !enableTargets.length" @click="handleChangeStatus(1)">
                 <template #icon><CheckOutlined /></template>
@@ -198,6 +200,12 @@
                   {{ PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.desc }}
                 </a-tag>
                 <span v-else>—</span>
+                <div v-if="record.externalMode && userStore.canViewField(RESOURCE_CODE, 'status')">
+                  <EnumTag enum-name="PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM" :value="record.externalMode" />
+                </div>
+              </template>
+              <template v-else-if="record.externalManaged && ['checkState', 'financeState', 'filesState'].includes(column.dataIndex)">
+                <span title="外部系统维护的供应商不参与本地审核">不适用</span>
               </template>
               <template v-else-if="column.dataIndex === 'checkState'">
                 <a-tag
@@ -352,6 +360,7 @@
     StopOutlined,
   } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
@@ -494,7 +503,7 @@
     { title: '供应商分类', dataIndex: 'supplierCategory', width: 130 },
     { title: '分类树', dataIndex: 'categoryNames', fieldCode: 'categoryIds', width: 180, ellipsis: true },
     { title: '排序号', dataIndex: 'sortOrder', width: 90 },
-    { title: '状态', dataIndex: 'status', width: 90 },
+    { title: '状态', dataIndex: 'status', width: 126 },
     { title: '审核状态', dataIndex: 'checkState', width: 100 },
     { title: '审核人', dataIndex: 'checkByName', resourceCode: 'partnerSupplier', fieldCode: 'checkBy', width: 100 },
     { title: '审核时间', dataIndex: 'checkTime', width: 170 },
@@ -596,11 +605,13 @@
       userStore.canViewField(RESOURCE_CODE, 'currencyId') &&
       userStore.canEditField(RESOURCE_CODE, 'exchangeRate')
   );
+  const hasLocalTargets = computed(() => actionCandidates.value.some((row) => !isExternalSupplier(row)));
   const ratesOpen = ref(false),
     syncing = ref(false);
   const rates = ref<{ row: PartnerSupplierVO; money?: BasicCurrencyVO; selected: boolean; reason: string }[]>([]);
   const selectedRates = computed(() => rates.value.filter((item) => item.selected && !item.reason));
   async function previewRates() {
+    if (!canSyncRates.value || !hasLocalTargets.value || locked.value) return;
     const targets = [...actionCandidates.value],
       session = captureSession();
     busy.value = true;

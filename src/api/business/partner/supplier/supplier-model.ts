@@ -5,6 +5,7 @@
  * @since 2026-12-23
  */
 import type { Id } from '/@/types/id';
+import type { PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM } from '/@/constants/business/partner/supplier/supplier-const';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type {
   PartnerConfigurationVO,
@@ -37,8 +38,15 @@ export interface PartnerSupplierQueryModel extends PageParamModel {
   filesState?: number;
 }
 
+export interface ExternalSupplierState {
+  /** 控制本地写入，不包含来源系统或外部单据标识。 */
+  externalManaged?: boolean;
+  /** 仅具有 partnerSupplier.status 查看权时可见。 */
+  externalMode?: keyof typeof PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM | null;
+}
+
 /** 供应商受控输出视图模型（受字段权限裁剪，业务字段均为可选） */
-export interface PartnerSupplierVO {
+export interface PartnerSupplierVO extends ExternalSupplierState {
   id: Id;
   /** 列表准入状态，未授权时不返回。 */
   admitted?: boolean | null;
@@ -403,8 +411,27 @@ export interface PartnerTranslationImportRow extends Record<string, string> {
   nameJa: string;
 }
 
-/** 判断供应商记录是否来自外企业下发同步 */
-export function isExternalSupplier(row?: Pick<PartnerSupplierVO, 'sourceTenantId' | 'sourceId'> | null): boolean {
+/** 外部系统管理与企业下发的档案均禁止本地修改。 */
+export function isExternalSupplier(row?: (ExternalSupplierState & Pick<PartnerSupplierVO, 'sourceTenantId' | 'sourceId'>) | null): boolean {
   if (!row) return false;
-  return Boolean((row.sourceTenantId ?? '').trim() || (row.sourceId ?? '').trim());
+  return Boolean(row.externalManaged || row.externalMode || (row.sourceTenantId ?? '').trim() || (row.sourceId ?? '').trim());
+}
+
+export function externalSupplierNotice(row: ExternalSupplierState, canViewStatus: boolean): string {
+  if (!row.externalManaged && !row.externalMode) return '';
+  const owner = '供应商基本资料、供货类型和启停状态由外部系统维护。';
+  switch (canViewStatus && row.externalMode) {
+    case 'DISPLAY':
+      return owner + '当前仅供查看，不能关联本地物料或采购。';
+    case 'MATERIAL':
+      return owner + '可按权限维护供货组合、评分和面辅料关联，暂不可采购。';
+    case 'PURCHASE':
+      return owner + '可按权限维护供货组合、评分和面辅料关联，采购仍需符合本地业务规则。';
+    case 'SUSPENDED':
+      return owner + '外部系统已停用该供应商，保留历史记录。';
+    case 'REVOKED':
+      return owner + '外部系统已撤回该供应商，保留历史记录。';
+    default:
+      return owner;
+  }
 }

@@ -38,6 +38,15 @@ export const PARTNER_SUPPLIER_STATUS_ENUM = {
   },
 } as const;
 
+/** 外部系统负责准入的供应商，独立于本地审核状态。 */
+export const PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM = {
+  DISPLAY: { value: 'DISPLAY', desc: '外部展示', color: 'default' },
+  MATERIAL: { value: 'MATERIAL', desc: '外部核准物料', color: 'blue' },
+  PURCHASE: { value: 'PURCHASE', desc: '外部核准采购', color: 'green' },
+  SUSPENDED: { value: 'SUSPENDED', desc: '外部停用', color: 'orange' },
+  REVOKED: { value: 'REVOKED', desc: '外部撤回', color: 'red' },
+} as const;
+
 /** 供应商通用审核状态枚举（普通审核、财务审核、附件审核共用）：0 未审核、1 已审核 */
 export const PARTNER_SUPPLIER_AUDIT_STATE_ENUM = {
   UNCHECKED: {
@@ -145,6 +154,7 @@ export const PARTNER_SUPPLIER_TAX_CREDIT_OPTIONS = [
 export default {
   PARTNER_SUPPLIER_TYPE_ENUM,
   PARTNER_SUPPLIER_STATUS_ENUM,
+  PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM,
   PARTNER_SUPPLIER_AUDIT_STATE_ENUM,
   PARTNER_SUPPLIER_BIND_TYPE_ENUM,
   PARTNER_SUPPLIER_FLAG_ENUM,

@@ -4,7 +4,10 @@
       <a-tab-pane v-for="view in views" :key="view.key" :tab="view.label" />
     </a-tabs>
     <template v-if="active.kind === 'items'">
-      <p>{{ active.former ? '仅列出已记录的转供物料，内容为当前档案。' : '物料单独保存，不随供应商档案取消而回滚。' }}</p>
+      <p v-if="archiveReadonly">当前仅可查看供货记录。物料档案请在物料管理中维护。</p>
+      <p v-else-if="active.former">仅列出已记录的转供物料，内容为当前档案。</p>
+      <p v-else-if="typeMismatch">当前供货类型不支持新增此类物料，可查询已有记录。</p>
+      <p v-else>物料单独保存，不随供应商档案取消而回滚。</p>
       <MaterialList
         ref="materials"
         :key="active.key"
@@ -12,6 +15,8 @@
         :former="active.former"
         :archive-id="archiveId"
         :archive-name="archiveName"
+        :archive-readonly="archiveReadonly"
+        :block-create="typeMismatch"
       />
     </template>
     <SupplyHistory v-else ref="history" :key="active.key" :kind="active.kind" :archive-id="archiveId" />
@@ -26,8 +31,9 @@
   import type { Id } from '/@/types/id';
   import { bidAccess } from '/@/api/business/srm/bid/bid-model';
   import { kinds } from '/@/api/business/order/order-api';
+  import { PARTNER_SUPPLIER_TYPE_ENUM as supplyType } from '/@/constants/business/partner/supplier/supplier-const';
 
-  const props = defineProps<{ archiveId: Id; archiveName?: string }>();
+  const props = defineProps<{ archiveId: Id; archiveName?: string; archiveReadonly?: boolean; supplierType?: number | null }>();
   const user = useUserStore();
   const materials = ref<InstanceType<typeof MaterialList>>();
   const history = ref<InstanceType<typeof SupplyHistory>>();
@@ -57,6 +63,9 @@
     return result;
   });
   const active = computed(() => views.value.find((item) => item.key === selected.value) ?? views.value[0]);
+  const typeMismatch = computed(() =>
+    active.value?.accessory ? props.supplierType === supplyType.FABRIC.value : props.supplierType === supplyType.ACCESSORY.value
+  );
   async function switchView(key: string | number) {
     if (typeof key !== 'string' || key === active.value?.key) return;
     if (materials.value && !(await materials.value.leave())) return;

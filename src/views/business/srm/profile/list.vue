@@ -111,11 +111,17 @@
           </TextEllipsis>
           <template v-else-if="enums[column.dataIndex]">
             <EnumTag :value="record[column.dataIndex]" :enum-name="enums[column.dataIndex]" />
+            <div v-if="!changes && type === 1 && column.dataIndex === 'status' && sourceView('status') && record.externalMode">
+              <EnumTag enum-name="PARTNER_SUPPLIER_EXTERNAL_MODE_ENUM" :value="record.externalMode" />
+            </div>
             <div v-if="column.dataIndex === 'stage' && view('stage') && view('status') && record.status === 'PENDING' && supplySignProgress(record)">
               {{ supplySignProgress(record) }}
             </div>
           </template>
-          <template v-else-if="column.dataIndex === 'admitted'">{{ record.admitted == null ? '—' : record.admitted ? '已准入' : '未准入' }}</template>
+          <template v-else-if="column.dataIndex === 'admitted'">
+            <span v-if="type === 1 && record.externalManaged" title="准入由外部系统管理，核准范围见启停状态">外部管理</span>
+            <template v-else>{{ record.admitted == null ? '—' : record.admitted ? '已准入' : '未准入' }}</template>
+          </template>
           <template v-else-if="column.dataIndex === 'exited'">{{ record.exited == null ? '—' : record.exited ? '已清退' : '未清退' }}</template>
           <template v-else-if="column.dataIndex === 'archiveName'">{{ record.proposed?.name || record.previous?.name || '—' }}</template>
         </template>

@@ -53,9 +53,9 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   }),
 }));
 let dispose: (() => void) | undefined;
-function mount() {
+function mount(archiveReadonly = false) {
   const root = node('root');
-  const app = renderer.createApp(ScoreForm);
+  const app = renderer.createApp(ScoreForm, { archiveReadonly });
   for (const tag of [
     'skeleton',
     'alert',
@@ -113,6 +113,19 @@ afterEach(() => {
 });
 
 describe('评分面板', () => {
+  it('外部供方当前只读时，即使有评分与审核权限也只能查阅详情和原申请', async () => {
+    const { form, root, button } = mount(true);
+    await form.showModal('7', 'DEV');
+    await settle();
+    expect(api.queryDetail).toHaveBeenCalledWith('7');
+    expect(all(root).filter((el) => el.type === 'input')).toHaveLength(0);
+    expect(button('提交评估')).toBeUndefined();
+    await form.showApplication('8');
+    await settle();
+    expect(api.application).toHaveBeenCalledWith('8');
+    expect(button('批准')).toBeUndefined();
+    expect(button('驳回')).toBeUndefined();
+  });
   it('本中心首评先核实再试算，输入变化必须重算，送审只提交本中心，拦截连点', async () => {
     const { form, root, button } = mount();
     await form.showModal('7', 'DEV');

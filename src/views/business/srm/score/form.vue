@@ -298,14 +298,15 @@
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   import ScoreEvidence from '/@/views/business/srm/evidence/form.vue';
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
-  defineProps<{ navigation?: RecordNavigation }>();
+  const props = defineProps<{ navigation?: RecordNavigation; archiveReadonly?: boolean }>();
   const emit = defineEmits(['reloadList']);
   const panel = shallowRef<InstanceType<typeof RecordPanel>>(),
     rules = shallowRef<InstanceType<typeof RuleForm>>();
   const user = useUserStore(),
     extra = useInlineFields('srmScore'),
     columns = useRowColumns(extra.design);
-  const can = (action: string) => user.permissionsReady && user.hasPermission('srm:score:' + action);
+  const can = (action: string) => (!props.archiveReadonly || action === 'query' || action === 'history') &&
+    user.permissionsReady && user.hasPermission('srm:score:' + action);
   const view = (k: string) =>
     user.canViewField('srmScore', k) && (!['applicantName', 'approverName'].includes(k) || user.canViewField('systemUser', 'realName'));
   const write = (k: string) => user.canEditField('srmScoreCreate', k);
@@ -384,6 +385,7 @@
   const notice = computed(() => {
     const row = result.value;
     if (!row) return '';
+    if (props.archiveReadonly) return '当前供应商仅可查看评分记录。';
     if (!can('submit')) return '当前账号没有发起评分权限，仅可查阅评分档案。';
     const required = { relationId: '供货组合', center: '评分中心', items: '评分项目', score: '分值' };
     const missing = Object.entries(required)

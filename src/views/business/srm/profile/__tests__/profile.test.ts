@@ -170,6 +170,18 @@ describe('供方准入与资料变更', () => {
     expect(query()).toEqual({ pageNum: 1, pageSize: 50, archiveType: 2 });
     app.unmount();
   });
+  it('未返回核准范围时外部供应商仍禁止本地准入、变更和启停，不影响独立新建准入', async () => {
+    mocks.get.mockResolvedValue({ data: { list: [{ id: '123', externalManaged: true }], total: 1 } });
+    const { app, root } = mount(undefined, {});
+    await settle();
+    const button = (label: string) => all(root).find((n) => n.type === 'a-button' && content(n).includes(label))!;
+    for (const action of ['关联准入', '资料变更', '启停与清退']) {
+      expect(button(action).props.disabled).toBe(true);
+      expect(button(action).props.title).toContain('来源系统维护');
+    }
+    expect(button('新建准入').props.disabled).toBe(false);
+    app.unmount();
+  });
   it('有当前行时新建准入仍建新档，已有档案准入和资料变更按状态分别开放', async () => {
     mocks.get.mockResolvedValue({ data: { list: [{ id: '123', admitted: false, status: 1 }], total: 1 } });
     const { app, root } = mount(undefined, {});
@@ -536,6 +548,17 @@ describe('供方准入与资料变更', () => {
     primaryCategoryId: '100',
     categoryVersions: { '100': 4, '101': 1, '102': 3 },
   };
+  it.each(['DETAIL', 'CHANGE', 'ADMIT', 'EXIT'] as const)('列表信息过期后重新读取外部档案，%s 不能发起本地办理', async (action) => {
+    mocks.get.mockResolvedValue({ data: { ...sample, externalManaged: true, externalMode: 'MATERIAL' } });
+    const { vm, root, app } = mount();
+    await vm.showModal(1, action, [sample.id]);
+    await settle();
+    expect(all(root).some((n) => n.type === 'a-alert' && n.props.message?.includes('外部系统维护'))).toBe(true);
+    expect(all(root).find((n) => n.type === 'panel')?.props['save-changes']).toBeUndefined();
+    expect(content(root)).not.toMatch(/提交变更并生效|提交准入并生效|提交申请/);
+    expect(mocks.post).not.toHaveBeenCalled();
+    app.unmount();
+  });
   it('档案双击按权限直接进入变更，只改供货类型时保留兼容分类及主项，不提交组合操作', async () => {
     mocks.get.mockResolvedValue({ data: { ...sample, supplyType: 'FABRIC', categoryIds: ['100'], categoryPaths: [sample.categoryPaths[0]] } });
     const { vm, root, app } = mount();

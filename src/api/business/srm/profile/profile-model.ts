@@ -3,6 +3,7 @@ import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { SRM_PROFILE_ACTION_ENUM, SRM_PROFILE_STATUS_ENUM, SRM_PROFILE_STAGE_ENUM } from '/@/constants/business/srm/profile/profile-const';
+import type { ExternalSupplierState } from '/@/api/business/partner/supplier/supplier-model';
 
 export type ArchiveType = 1 | 2;
 export type Action = keyof typeof SRM_PROFILE_ACTION_ENUM;
@@ -61,7 +62,7 @@ interface Common {
   createByName?: string;
   updateByName?: string;
 }
-export interface Profile extends Common, Fields {
+export interface Profile extends Common, Fields, ExternalSupplierState {
   archiveId: Id;
   archiveVersion: number;
   changeRestriction?: string;

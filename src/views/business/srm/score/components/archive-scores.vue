@@ -122,7 +122,7 @@
         />
       </div>
     </a-card>
-    <ScoreForm ref="form" :key="epoch" :navigation="list.navigation" @reload-list="changed" />
+    <ScoreForm ref="form" :key="epoch" :navigation="list.navigation" :archive-readonly="archiveReadonly" @reload-list="changed" />
     <RelationForm v-if="actions.length" ref="relation" :key="'r' + epoch" @reload-list="changed" />
     <RuleForm v-if="view('ruleId') && user.hasPermission('srm:rules:query')" ref="rules" :key="'v' + epoch" readonly />
   </section>
@@ -155,7 +155,7 @@
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   const RelationForm = defineAsyncComponent(() => import('/@/views/business/srm/relation/form.vue'));
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
-  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY' }>();
+  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; archiveReadonly?: boolean }>();
   const emit = defineEmits(['changed']);
   const user = useUserStore(),
     router = useRouter();
@@ -202,6 +202,7 @@
   const disabled = computed(() => !!hint.value);
   const available = computed(() => list.single?.allowedCenters?.filter((c) => !list.single?.pendingCenters?.includes(c)) ?? []);
   const scoreHint = computed(() => {
+    if (props.archiveReadonly) return '当前供应商仅可查看评分记录';
     if (hint.value) return hint.value;
     if (!list.single) return '';
     const reason = scoreHintFor(list.single, view);
@@ -221,7 +222,7 @@
     { key: 'TRANSFER', label: '变更维护人', permission: 'transfer' },
   ] as const;
   const actions = computed(() =>
-    options.filter((a) => user.hasPermission('srm:relation:query') && user.hasPermission('srm:relation:' + a.permission))
+    props.archiveReadonly ? [] : options.filter((a) => user.hasPermission('srm:relation:query') && user.hasPermission('srm:relation:' + a.permission))
   );
   async function changeRelation(action: (typeof options)[number]) {
     const target = list.single;

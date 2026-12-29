@@ -252,7 +252,8 @@
         />
       </div>
     </a-card>
-    <CatalogForm ref="form" :prefer-directory="query.normalized != null" :archive-id="archiveId" :navigation="list.navigation" @reload-list="onSaved" />
+    <CatalogForm ref="form" :prefer-directory="query.normalized != null" :archive-id="archiveId" :archive-readonly="archiveReadonly"
+      :navigation="list.navigation" @reload-list="onSaved" />
     <MaterialActions ref="actions" :resource="resource" :names="names" @reload-list="saved" />
     <a-modal
       v-if="canMove"
@@ -355,7 +356,8 @@
   const wide = useCategorySidebar();
   const router = useRouter();
   import { provide } from 'vue';
-  const props = defineProps<{ accessory?: boolean; library?: boolean; archiveId?: Id; archiveName?: string; former?: boolean }>();
+  const props = defineProps<{ accessory?: boolean; library?: boolean; archiveId?: Id; archiveName?: string; former?: boolean;
+    archiveReadonly?: boolean; blockCreate?: boolean }>();
   const resource = props.accessory ? 'materialAccessory' : 'materialItem';
   const extraOpen = ref(false);
   const design = provideDesign(resource);
@@ -393,7 +395,7 @@
   const permission = props.accessory ? 'material:accessory:' : 'material:item:';
   const allowed = computed(() => user.hasPermission(permission + 'query')
     && (!props.archiveId || (view('supplierArchiveName') && (!props.former || user.hasPermission(permission + 'supplierHistory')))));
-  const allowCreate = computed(() => allowed.value && !props.former && user.hasPermission(permission + 'add')
+  const allowCreate = computed(() => allowed.value && !props.archiveReadonly && !props.blockCreate && !props.former && user.hasPermission(permission + 'add')
     && (!props.archiveId || (edit('supplierName') && view('srmCategoryName') && user.canViewField('materialCategory', 'name'))));
   // 旧书签进入同一档案，按原范围打开，重置后可查全部。
   if (props.library && view('normalizeIssue')) query.normalized = true;

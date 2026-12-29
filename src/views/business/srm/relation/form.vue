@@ -7,6 +7,7 @@
     :mode="target.mode"
     :archive-type="archiveType"
     :allow-actions="allowActions"
+    :archive-readonly="archiveReadonly"
     :navigation="navigation"
     @start-action="showModal"
     @close="target = undefined"
@@ -22,7 +23,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import RelationEditor from '/@/views/business/srm/relation/components/relation-editor.vue';
 
-  defineProps<{ navigation?: RecordNavigation; archiveType?: 'SUPPLIER' | 'FACTORY'; allowActions?: boolean }>();
+  const props = defineProps<{ navigation?: RecordNavigation; archiveType?: 'SUPPLIER' | 'FACTORY'; allowActions?: boolean; archiveReadonly?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
   const editor = shallowRef<InstanceType<typeof RelationEditor>>();
@@ -39,6 +40,7 @@
     return editor.value ? editor.value.requestClose() : !target.value;
   }
   async function showModal(row: { id: Id }, mode: RelationMode = 'DETAIL') {
+    if (props.archiveReadonly && mode !== 'DETAIL' && mode !== 'CHANGE') return;
     if (!row.id || !user.permissionsReady || !user.hasPermission('srm:relation:query')) return;
     const session = captureSession();
     const seq = ++ticket;

@@ -134,6 +134,17 @@ describe('嵌入供货组合', () => {
     expect(content(root)).not.toContain('更多筛选（2）');
     expect(api.queryPage.mock.lastCall?.[0]).not.toHaveProperty('enabled');
   });
+  it('外部只读档案保留组合详情和历史查询，列表及详情均不允许变更组合', async () => {
+    api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });
+    const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER', externalManaged: true, archiveReadonly: true });
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    expect(content(root)).toContain('变更记录');
+    await click(root, '详情');
+    await settle();
+    expect(content(all(root).find((item) => item.type === 'panel')!)).toContain('面料 / 网纱');
+    expect(content(root)).not.toMatch(/追加分类|变更合作状态|移交维护人/);
+  });
   it('详情可以对当前组合发起状态变更，操作权限失效时同步隐藏入口', async () => {
     api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });
     api.impact.mockResolvedValue({ data: {} });

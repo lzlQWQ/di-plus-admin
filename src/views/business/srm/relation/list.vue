@@ -97,7 +97,7 @@
             :title="list.single ? '' : '请选择一条记录'"
             @click="list.single && list.open(list.single)"
           >
-            {{ changes ? '详情与处理' : '详情' }}
+            {{ changes && !archiveReadonly ? '详情与处理' : '详情' }}
           </a-button>
           <IncidentRetry
             v-if="scanFailed"
@@ -192,7 +192,8 @@
         />
       </div>
     </a-card>
-    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" :allow-actions="!scanFailed" @reload-list="saved" />
+    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" :allow-actions="!scanFailed && !archiveReadonly"
+      :archive-readonly="archiveReadonly" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="请检查供货组合及往来单位查询和字段权限" />
 </template>
@@ -234,7 +235,8 @@
   } from '/@/views/business/srm/relation/change';
   import '/@/components/business/product/catalog.less';
 
-  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; mine?: boolean; transfers?: boolean; scanFailed?: boolean }>();
+  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; mine?: boolean; transfers?: boolean; scanFailed?: boolean;
+    archiveReadonly?: boolean; externalManaged?: boolean }>();
   const emit = defineEmits<{ changed: [] }>();
   const user = useUserStore();
   const mayQueryChanges = computed(() => !props.archiveId || user.canViewField('srmRelationChange', 'archiveId'));
@@ -291,18 +293,20 @@
     isOpen: () => !!form.value?.open,
     beforeLeave: () => form.value?.requestClose() ?? true,
   });
-  const actions = computed(() => relationActions(user, list.single));
+  const actions = computed(() => props.archiveReadonly ? [] : relationActions(user, list.single));
   const emptyText = computed(() => {
     if (loading.value) return '正在查询';
     if (props.scanFailed) return '暂无评估补扫异常';
     if (props.transfers) return '暂无待接手的供货组合';
     if (changes.value) return props.mine || query.value.mine ? '暂无待我处理的申请' : '没有符合条件的变更申请';
+    if (props.archiveReadonly) return '暂无可查看的供货组合';
+    if (props.externalManaged) return '没有符合条件的组合。如尚未建立组合，请在来源系统同步首个供货分类及维护人。';
     return user.hasPermission('srm:profile:query')
       ? '没有符合条件的组合。新供方请先在「供方准入与变更」完成准入。'
       : '没有符合条件的供货组合';
   });
   function start(action: RelationAction) {
-    if (!busy.value && list.single && !actionIssue(user, action, list.single)) void form.value?.showModal(list.single, action);
+    if (!props.archiveReadonly && !busy.value && list.single && !actionIssue(user, action, list.single)) void form.value?.showModal(list.single, action);
   }
 
   const relationColumns = [

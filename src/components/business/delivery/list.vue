@@ -58,17 +58,19 @@
             </a-button>
           </a-space>
         </a-form-item>
-      <a-form-item class="query-form-item"><QuickFilter :module="props.resource" :value="query.extensionFilter" @apply="value => { query.extensionFilter = value; search(); }" /></a-form-item>
+        <a-form-item class="query-form-item">
+          <QuickFilter :module="props.resource" :value="query.extensionFilter" @apply="(value?: string) => { query.extensionFilter = value; search(); }" />
+        </a-form-item>
         </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" :disabled="locked" @click="create(seed())">
+          <a-button v-if="can('add')" type="primary" :disabled="locked || blockCreate" @click="!blockCreate && create(seed())">
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button v-if="can('add')" :disabled="locked || copying || !list.current" @click="copyCurrent">复制新增</a-button>
+          <a-button v-if="can('add')" :disabled="locked || blockCreate || copying || !list.current" @click="copyCurrent">复制新增</a-button>
           <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button
             v-if="resource === 'basicDeliveryAddress' && can('default') && view('defaultFlag') && edit('defaultFlag')"
@@ -199,7 +201,7 @@
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   const router = useRouter();
-  const props = defineProps<{ resource: DeliveryResource; supplierId?: Id; supplierLabel?: string }>();
+  const props = defineProps<{ resource: DeliveryResource; supplierId?: Id; supplierLabel?: string; blockCreate?: boolean }>();
   const wide = useCategorySidebar();
   const definition = deliveryArchives[props.resource];
   const { tableId } = definition;
@@ -294,7 +296,7 @@
   const copying = ref(false);
   async function copyCurrent() {
     const source = list.current;
-    if (!source || copying.value || locked.value || !can('add') || !ownerVisible.value) return;
+    if (props.blockCreate || !source || copying.value || locked.value || !can('add') || !ownerVisible.value) return;
     const session = captureSession();
     copying.value = true;
     try {
@@ -309,7 +311,7 @@
       // 复制复用正文和银行资料，不复制默认标记或唯一银行账号。
       if (props.resource === 'basicCovenant') delete input.defaultFlag;
       if (props.resource === 'basicBankAccount') delete input.bankAccount;
-      if (props.supplierId && input.supplierId !== props.supplierId) return;
+      if (props.blockCreate || (props.supplierId && input.supplierId !== props.supplierId)) return;
       await create(input, true);
     } catch (error) {
       errorReporter.captureError(error);

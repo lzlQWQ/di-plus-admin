@@ -61,9 +61,9 @@
               @busy="scanning = $event"
               @reload-list="reload"
             />
-            <a-button v-if="!incident && score()" type="primary" :title="scoreHint" :disabled="busy || !!scoreHint" @click="startScore()">发起评估</a-button>
+            <a-button v-if="!incident && !archiveReadonly && score()" type="primary" :title="scoreHint" :disabled="busy || !!scoreHint" @click="startScore()">发起评估</a-button>
             <a-button
-              v-if="!incident && keep(false) && !batchVisible"
+              v-if="!incident && !archiveReadonly && keep(false) && !batchVisible"
               :title="keepHint"
               :disabled="busy || !!keepHint"
               @click="list.single && !keepHint && list.open(list.single)"
@@ -168,12 +168,13 @@
         ref="form"
         :key="'task' + epoch"
         :navigation="list.navigation"
-        :allow-score="!incident"
+        :allow-score="!incident && !archiveReadonly"
+        :archive-readonly="archiveReadonly"
         @reload-list="reload"
         @source="openSource"
         @score="startScore"
       />
-      <ScoreForm v-if="scoreAccess" ref="scoreForm" :key="'score' + epoch" @reload-list="reload" />
+      <ScoreForm v-if="scoreAccess" ref="scoreForm" :key="'score' + epoch" :archive-readonly="archiveReadonly" @reload-list="reload" />
     </template>
   </section>
   <a-result v-else-if="user.permissionsReady" status="403" title="没有评估任务查询权限" />
@@ -211,7 +212,7 @@
   const RelationList = defineAsyncComponent(() => import('/@/views/business/srm/relation/list.vue'));
   const ProfileList = defineAsyncComponent(() => import('/@/views/business/srm/profile/list.vue'));
   defineOptions({ name: 'SrmReviewList' });
-  const props = defineProps<{ archiveId?: Id; relationId?: Id; incident?: TaskIncident }>();
+  const props = defineProps<{ archiveId?: Id; relationId?: Id; incident?: TaskIncident; archiveReadonly?: boolean }>();
   const user = useUserStore();
   const { can, view, score, source, keep, keepIssue } = reviewAccess(user);
   const router = useRouter();
@@ -279,7 +280,7 @@
     if (tab.value === 'pending') return '暂无待评分任务，可在「全部评估」查看历史记录';
     return '暂无可查看的评估任务';
   });
-  const batchVisible = computed(() => keep(true) && list.selected.length > 1 && list.selected.every((row) => row.status === 'PENDING'));
+  const batchVisible = computed(() => !props.archiveReadonly && keep(true) && list.selected.length > 1 && list.selected.every((row) => row.status === 'PENDING'));
   function setColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (col) => visible.value.some((key) => key === col.dataIndex));
   }
@@ -295,6 +296,7 @@
     if (batchVisible.value && !batchIssue(list.selected)) await form.value?.showModal(list.selected);
   }
   function scoreIssue(row: ReviewTask) {
+    if (props.archiveReadonly) return '当前供应商仅可查看评估记录';
     if (!score() || !row.center || !row.relationId) return '需有评分权限和供货组合、中心查看权';
     if (row.status !== 'PENDING') return '仅待评分任务可以发起评估';
     if (view('inApproval') && row.inApproval) return '本中心评分已在审';

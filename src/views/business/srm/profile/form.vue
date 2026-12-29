@@ -23,7 +23,7 @@
       </template>
       <div v-else-if="open" class="profile-body">
         <a-alert v-if="approvalWarning" type="warning" show-icon :message="approvalWarning" />
-        <a-alert v-if="archiveReadonly" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
+        <a-alert v-if="archiveReadonly && !sourceNotice" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
         <template v-if="application">
           <div v-if="workflowHint" class="workflow" role="status">{{ workflowHint }}</div>
           <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2, lg: 3 }">
@@ -71,7 +71,7 @@
           <ProfileFields resource="srmProfileChange" :record="application" :editable="false" />
         </template>
         <template v-else-if="mode === 'DETAIL'">
-          <a-alert v-if="!archiveReadonly && readOnlyReason" type="info" show-icon :message="readOnlyReason" />
+          <a-alert v-if="readOnlyReason" type="info" show-icon :message="readOnlyReason" />
           <ProfileSnapshot :archive-type="kind" :proposed="current" />
           <ProfileFields
             v-if="current?.version"
@@ -390,6 +390,7 @@
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { SRM_PROFILE_ACTION_ENUM, SRM_PROFILE_ABILITY_ENUM, SRM_PROFILE_KIND_ENUM, SRM_PROFILE_SUPPLY_ENUM } from '/@/constants/business/srm/profile/profile-const';
   import { PARTNER_SUPPLIER_STATUS_ENUM } from '/@/constants/business/partner/supplier/supplier-const';
+  import { externalSupplierNotice, isExternalSupplier } from '/@/api/business/partner/supplier/supplier-model';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -489,15 +490,17 @@
   const requestEdit = (field: string) => changeView(field) && user.canEditField('srmProfileChangeCreate', field);
   const createEdit = (field: string) => view(field) && user.canEditField('srmProfileCreate', field);
   const canAttach = computed(() => requestEdit('attachmentId') && has('proof') && user.hasPermission('support:file:upload'));
+  const sourceNotice = computed(() => kind.value === 1 && current.value ? externalSupplierNotice(current.value, sourceView('status')) : '');
   const readOnlyReason = computed(() => {
     const row = current.value;
+    if (sourceNotice.value) return sourceNotice.value;
     if (!row || archiveReadonly.value) return '';
     if (row.changeRestriction) return row.changeRestriction;
     if (view('exited') && row.exited) return '已清退，请先办理启用';
     if (!row.version || (view('admitted') && row.admitted === false)) return '尚未准入，请选择「关联准入」。基本资料在原档案中维护。';
     return permissionIssue('CHANGE', false);
   });
-  const canUpdate = computed(() => !archiveReadonly.value && mode.value === 'DETAIL' && !!current.value?.version && !current.value.changeRestriction &&
+  const canUpdate = computed(() => !archiveReadonly.value && !sourceNotice.value && mode.value === 'DETAIL' && !!current.value?.version && !current.value.changeRestriction &&
     !(view('exited') && current.value.exited) && has('change'));
   const canWithdraw = computed(
     () =>
@@ -936,6 +939,10 @@
         // 列表双击、详情与上下条复用同一次读取，嵌入的历史资料始终按只读处理。
         if (row && !archiveReadonly.value && (action === 'DETAIL' || action === 'CHANGE')) {
           mode.value = readOnlyReason.value ? 'DETAIL' : 'CHANGE';
+        }
+        if (kind.value === 1 && records.some(isExternalSupplier)) {
+          if (mode.value !== 'DETAIL') blocked.value = '所选供应商由外部系统维护，请在来源系统办理准入、资料变更或启停。';
+          return;
         }
         if (row && action === 'ADMIT' && sourceView('status') && row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value) {
           blocked.value = '档案已停用，请先在原档案启用后再申请准入';
