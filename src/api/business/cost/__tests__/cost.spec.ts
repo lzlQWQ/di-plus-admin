@@ -23,6 +23,14 @@ const row: CostRow = {
 };
 
 describe('制单成本权限与试算', () => {
+  it('仅按可查的制单头动态列排序，不能串用其他原单或保留已撤权列', () => {
+    const input = { pageNum: 1, pageSize: 20, headerSort: { field: 'ext_7', asc: false } };
+    const columns = [{ dataIndex: 'ext_7', headerFilterGroup: 'mpsOrder' }];
+    expect(costQuery(input, access(), columns)).toEqual({ pageNum: 1, pageSize: 20, sourceSort: 'ext_7', sourceAsc: false });
+    expect(costQuery(input, access('mps:order:query'), columns).sourceSort).toBeUndefined();
+    expect(costQuery(input, access(), [{ ...columns[0], headerFilterGroup: 'productionOrder' }]).sourceSort).toBeUndefined();
+    expect(costQuery(input, access()).sourceSort).toBeUndefined();
+  });
   it.each([
     'loading',
     'mps:cost:query',

@@ -23,6 +23,14 @@ vi.mock('/@/api/business/cost/cost-api', () => ({ costApi: api }));
 vi.mock('/@/components/business/design/modules', () => ({
   modules: { mpsOrder: { path: '/business/mps/order/list' }, supplyIssue: { permission: 'supply:issue', path: '/business/supply/issue/list' } },
 }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/report-note/notes', () => ({
+  useReportNote: () => ({
+    columns: { value: [] },
+    params: (input: object) => input,
+    reset: () => undefined,
+  }),
+}));
 vi.mock('/@/lib/session-response', () => ({ readSaveFailure: () => ({}), captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({
@@ -36,7 +44,17 @@ vi.mock('@ant-design/icons-vue', () => ({
   SearchOutlined: () => null,
   DownloadOutlined: () => null,
 }));
-vi.mock('/@/components/business/design/source-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/source-filter.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({
+        columns: [{ dataIndex: 'ext_7', title: '跟单', headerFilterGroup: 'mpsOrder', headerQuery: 'resize' }],
+        display: () => '制单跟单甲',
+      });
+      return () => null;
+    },
+  }),
+}));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'operator' }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -157,6 +175,21 @@ async function mount() {
   return { root, find, select };
 }
 
+it('动态制单列展示、排序与导出沿用授权后的已查条件，取消排序不留旧列', async () => {
+  const { root, find } = await mount();
+  expect(content(root)).toContain('制单跟单甲');
+  const table = find('table').props;
+  table.query.headerSort = { field: 'ext_7', asc: false };
+  table.onQueryChange();
+  await settle();
+  expect(api.page.mock.lastCall?.[0]).toMatchObject({ pageNum: 1, sourceSort: 'ext_7', sourceAsc: false });
+  await click(root, '导出');
+  expect(api.exportExcel).toHaveBeenCalledWith(api.page.mock.lastCall?.[0]);
+  table.query.headerSort = undefined;
+  table.onQueryChange();
+  await settle();
+  expect(api.page.mock.lastCall?.[0].sourceSort).toBeUndefined();
+});
 it.each(['mps:order:export', 'mps:cost:export'])('缺少 %s 时仍能试算，隐藏导出入口', async (denied) => {
   api.denied.add(denied);
   const { root } = await mount();

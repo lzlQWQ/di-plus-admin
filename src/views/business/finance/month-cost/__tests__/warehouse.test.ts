@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
+import type { CostPage } from '/@/api/business/finance/month-cost/month-cost-model';
+import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
+import CostList from '/@/views/business/finance/month-cost/list.vue';
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
+  denied: new Set<string>(), current: true,
+}));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, putRequest: vi.fn(), postRequest: mocks.post, getDownload: mocks.download }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.current }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => !mocks.denied.has(key),
+    canEditField: () => true,
+    canViewField: (resource: string, field: string) => !mocks.denied.has(resource + '.' + field),
+  }),
+}));
+vi.mock('ant-design-vue', () => ({
+  Modal: { confirm: mocks.confirm }, message: { success: mocks.success }, theme: { useToken: () => ({ token: ref({}) }) },
+}));
+vi.mock('@ant-design/icons-vue', () => ({
+  SearchOutlined: () => null, ReloadOutlined: () => null, DownloadOutlined: () => null, UpOutlined: () => null, DownOutlined: () => null,
+}));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('warehouse') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    setup: (_, ctx) => () => ctx.attrs.open ? h('panel', ctx.attrs, ctx.slots.default?.()) : null,
+  }),
+}));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
+
+const warehouseId = '9007199254740993701';
+const lot = { id: '9007199254740993703', batch: '00041', closing: '0.00000010', opening: '0.0000' };
+const month = '2023-12';
+const api = '/admin/finance/month-cost';
+const response = (props: Partial<CostPage> = {}) => ({
+  data: { warehouseName: '成品一仓', month, list: [lot], total: 42, version: 4, stockVersion: 9, book: '成品', canOperate: true, stockClosed: true, status: '草稿', ...props },
+});
+let cleanup: (() => void) | undefined;
+async function mount() {
+  const app = renderer.createApp(CostList);
+  for (const name of ['modal', 'input-number', 'form', 'form-item', 'row', 'date-picker', 'select', 'input', 'button', 'checkbox', 'alert', 'empty', 'space', 'card', 'tag', 'pagination', 'descriptions', 'descriptions-item'])
+    app.component('a-' + name, container(name));
+  app.directive('privilege', {});
+  app.component('a-popover', defineComponent({
+    setup: (_, ctx) => () => h('popover', [ctx.slots.default?.(), ctx.slots.content?.()]),
+  }));
+  const root = node('root');
+  app.mount(root);
+  cleanup = () => app.unmount();
+  await settle();
+  const find = (name: string, index = 0) => all(root).filter((n) => n.type === name)[index]?.props;
+  const button = (label: string) => all(root).find((n) => n.type === 'button' && content(n).trim() === label)?.props;
+  const query = async (period = month, warehouse = warehouseId) => {
+    find('date-picker')['onUpdate:value'](period);
+    find('warehouse')['onUpdate:value'](warehouse);
+    find('warehouse').onChange();
+    await settle();
+  };
+  return { root, find, button, query };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.denied.clear();
+  mocks.current = true;
+  mocks.confirm.mockImplementation(() => ({ destroy: mocks.destroy }));
+  mocks.get.mockResolvedValue(response());
+  mocks.post.mockResolvedValue({});
+});
+afterEach(() => cleanup?.());
+
+
+describe('成本盘点与金额月结', () => {
+  it('审核只提交仓月和版本，筛选只影响导出', async () => {
+    const { root, query, find } = await mount();
+    await query();
+    const headers = { headerFilters: [{ field: 'batch', value: '004' }] };
+    Object.assign(find('table').query, headers);
+    find('table').onQueryChange();
+    await settle();
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(api + '/exports', expect.objectContaining(headers));
+    await click(root, '盘点审核');
+    await mocks.confirm.mock.calls[0][0].onOk();
+    expect(mocks.post).toHaveBeenCalledWith(api + '/approvals', { book: 'finished', warehouseId, month, version: 4, stockVersion: 9 });
+  });
+  it('锁期只允许授权解锁，隐藏强制反结操作', async () => {
+    mocks.denied.add('finance:monthCost:force');
+    mocks.get.mockResolvedValue(response({ status: '已锁期' }));
+    const { query, button } = await mount();
+    await query();
+    expect(button('强制反月结')).toBeUndefined();
+    expect(button('反月结')).toBeUndefined();
+    expect(button('月调价')).toBeUndefined();
+    expect(button('解锁')).toBeDefined();
+  });
+  it('价格撤权同时裁剪金额与差额，不能审核', async () => {
+    mocks.denied.add('financeMonthCost.price');
+    const { query, button, find } = await mount();
+    await query();
+    expect(find('table').columns.map((item: { dataIndex: string }) => item.dataIndex)).toEqual(
+      ['itemCode', 'batch', 'opening', 'inbound', 'outbound', 'closing']);
+    expect(button('盘点审核')?.disabled).toBe(true);
+  });
+  it('确认前撤换会话不允许继续提交', async () => {
+    const { root, query } = await mount();
+    await query();
+    await click(root, '盘点审核');
+    mocks.current = false;
+    await mocks.confirm.mock.calls[0][0].onOk();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+});

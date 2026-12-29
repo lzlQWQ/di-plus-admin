@@ -1,5 +1,6 @@
 import type { Id } from '/@/types/id';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+import type { NoteValue, NoteQuery } from '/@/components/business/report-note/notes';
 import type { Values } from '/@/components/business/design/page-design';
 
 export const amounts = {
@@ -32,6 +33,7 @@ export const lineTitles = {
 
 export type CostLine = Partial<Record<keyof typeof lineTitles, string>> & { sourceId?: Id; kindCode?: string };
 export type CostRow = Partial<Record<Exclude<keyof typeof titles, 'confirmed'>, string>> & {
+  note?: NoteValue;
   id: Id;
   version?: number;
   revision?: number;
@@ -46,7 +48,7 @@ export type CostRow = Partial<Record<Exclude<keyof typeof titles, 'confirmed'>, 
 };
 export type Operation = 'confirm' | 'revoke';
 export type CostUpdate = { id: Id; version: number; revision: number; fingerprint?: string };
-export interface CostQuery extends HeaderQuery {
+export interface CostQuery extends HeaderQuery, NoteQuery {
   pageNum: number;
   pageSize: number;
   keyword?: string;
@@ -55,6 +57,8 @@ export interface CostQuery extends HeaderQuery {
   startDate?: string;
   endDate?: string;
   extensionFilter?: string;
+  sourceSort?: string;
+  sourceAsc?: boolean;
 }
 interface Reader {
   permissionsReady: boolean;
@@ -96,7 +100,11 @@ export function costAccess(user: Reader) {
 }
 export type CostAccess = ReturnType<typeof costAccess>;
 
-export function costQuery(input: CostQuery, access: CostAccess) {
+export function costQuery(
+  input: CostQuery,
+  access: CostAccess,
+  sourceColumns: readonly { dataIndex: string; headerFilterGroup?: string }[] = []
+) {
   const query: CostQuery = { pageNum: input.pageNum, pageSize: input.pageSize };
   if (input.mpsId) query.mpsId = input.mpsId;
   if (access.view('number') && input.keyword?.trim()) query.keyword = input.keyword.trim();
@@ -106,9 +114,22 @@ export function costQuery(input: CostQuery, access: CostAccess) {
     query.endDate = input.endDate;
   }
   if (access.allowed() && input.extensionFilter) query.extensionFilter = input.extensionFilter;
+  if (access.allowed() && input.noteFilter) query.noteFilter = input.noteFilter;
+  if (access.allowed() && input.noteSort && input.noteAsc != null && !input.headerSort) {
+    query.noteSort = input.noteSort;
+    query.noteAsc = input.noteAsc;
+  }
   const header = (key: string) => key !== 'confirmed' && Object.hasOwn(titles, key) && access.view(key);
   if (input.headerFilters?.length) query.headerFilters = input.headerFilters.filter((f) => header(f.field)).map((f) => ({ ...f }));
   if (input.headerSort && header(input.headerSort.field)) query.headerSort = { ...input.headerSort };
+  else if (
+    input.headerSort &&
+    access.allowed() &&
+    sourceColumns.some((c) => c.headerFilterGroup === 'mpsOrder' && c.dataIndex === input.headerSort?.field)
+  ) {
+    query.sourceSort = input.headerSort.field;
+    query.sourceAsc = input.headerSort.asc;
+  }
   return query;
 }
 

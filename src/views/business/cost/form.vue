@@ -135,6 +135,7 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
@@ -204,7 +205,7 @@
   const columnKey = computed(() => linesBase.value.map((c) => c.dataIndex).join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => linesBase.value.some((base) => base.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => linesBase.value.some((base) => base.dataIndex === c.dataIndex));
   }
   watch(columnKey, () => setColumns(linesBase.value), { immediate: true });
   const hasIssue = computed(() => rights.line('issue') && current.value?.lines?.some((line) => line.issue));

@@ -30,6 +30,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
+          <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="blocked" @saved="refresh" />
           <a-button type="primary" :disabled="blocked || !list.single" @click="list.open(list.single)">试算详情</a-button>
           <a-button v-if="access.can('history')" :disabled="blocked || !list.single" @click="showHistory">核算记录</a-button>
           <a-button
@@ -68,7 +69,7 @@
         :scroll="{ x: 'max-content' }"
         :pagination="false"
         :loading="loading"
-        @query-change="refresh"
+        @query-change="page(1, paging.pageSize)"
       >
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
@@ -120,12 +121,15 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import SourceFilter from '/@/components/business/design/source-filter.vue';
+  import ReportNote from '/@/components/business/report-note/index.vue';
+  import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import { costApi } from '/@/api/business/cost/cost-api';
   import { costAccess, costQuery, amounts, titles, type CostRow, type CostQuery } from '/@/api/business/cost/cost-model';
   import CostDetail from './form.vue';
@@ -136,6 +140,11 @@
   const access = costAccess(user),
     { view } = access;
   const source = ref<InstanceType<typeof SourceFilter>>();
+  const notes = useReportNote('mpsCostNote');
+  async function saveNote(value: NoteValue) {
+    if (!list.single || blocked.value) throw new Error('请重新选择制单');
+    await costApi.saveNote({ id: list.single.id, ...value });
+  }
   const detail = ref<InstanceType<typeof CostDetail>>();
   const current = ref<CostRow>();
   const historyFirst = ref(false);
@@ -183,12 +192,16 @@
         align: dataIndex === 'totalQuantity' || Object.hasOwn(amounts, dataIndex) ? 'right' : undefined,
         headerQuery: dataIndex === 'confirmed' ? 'resize' : true,
       })),
-    ...(source.value?.columns ?? []),
+    ...(source.value?.columns ?? []).map((c) => ({ ...c, headerQuery: c.headerFilterGroup ? true : c.headerQuery })),
+    ...notes.columns.value,
   ]);
-  const columnKey = computed(() => base.value.map((c) => c.dataIndex + ':' + c.title).join('/'));
+  const columnKey = computed(() => [
+    ...base.value.map((c) => c.dataIndex + ':' + c.title),
+    ...(source.value?.columns ?? []).map((c) => c.headerFilterGroup),
+  ].join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => base.value.some((item) => item.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => base.value.some((item) => item.dataIndex === c.dataIndex));
   }
   watch(columnKey, () => setColumns(base.value), { immediate: true });
 
@@ -198,7 +211,12 @@
     const token = ++generation,
       session = captureSession();
     const valid = () => token === generation && isCurrentSession(session) && access.allowed();
-    const query = costQuery({ ...applied.value, ...paging }, access);
+    // 排序每次从当前表头读取，清除旧的备注条件，避免翻页或重置后悄悄沿用。
+    const query = costQuery(
+      notes.params({ ...applied.value, noteFilter: undefined, noteSort: undefined, noteAsc: undefined, ...paging }),
+      access,
+      source.value?.columns
+    );
     list.clear();
     list.locate(undefined);
     rows.value = [];
@@ -251,6 +269,7 @@
     search();
   }
   function reset() {
+    notes.reset();
     status.value = 'all';
     dates.value = null;
     filters.value = {};
@@ -269,7 +288,9 @@
     exporting.value = true;
     const key = sessionKey.value;
     try {
-      await costApi.exportExcel(costQuery({ ...applied.value, pageNum: 1 }, access));
+      const { sourceSort, sourceAsc, headerSort } = applied.value;
+      const order = sourceSort && sourceAsc != null ? { field: sourceSort, asc: sourceAsc } : headerSort;
+      await costApi.exportExcel(costQuery({ ...applied.value, pageNum: 1, headerSort: order }, access, source.value?.columns));
     } catch {
       errorReporter.captureError(new Error('制单成本导出失败'));
     } finally {
