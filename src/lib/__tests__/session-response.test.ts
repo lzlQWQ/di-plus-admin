@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import localKey from '/@/constants/local-storage-key-const';
+import { fileApi } from '/@/api/support/file-api';
 import {
   advanceSession,
   bindTabSession,
@@ -185,6 +186,23 @@ function compileAppComponent(mockUserStore: {
 }
 
 describe('会话响应边界与清理重试', () => {
+  it('只有被动缩略图缺原件时局部提示，主动读取及下载保留全局错误', async () => {
+    const key = 'private/common/missing.png';
+    respond(30002, '文件不存在', true);
+    await expect(fileApi.imageContent(key)).rejects.toMatchObject({ thumbnailMissing: true, data: { code: 30002 } });
+    expect(effects.notify).not.toHaveBeenCalled();
+    await expect(getRequest('/admin/support/file/content/' + key, undefined, { responseType: 'blob' })).rejects.toMatchObject({ data: { code: 30002 } });
+    await expect(fileApi.download(key)).rejects.toMatchObject({ data: { code: 30002 } });
+    expect(effects.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([30002, 30005, 30007, 30010])('缩略图的其他业务错误和安全提醒仍然生效 %i', async (code) => {
+    respond(code, '无权访问', true);
+    await expect(fileApi.imageContent('private/common/blocked.png')).rejects.toMatchObject({ data: { code } });
+    expect(effects.notify).toHaveBeenCalledOnce();
+    expect(effects.logout).toHaveBeenCalledTimes(code === 30007 ? 1 : 0);
+  });
+
   it('复制新增及保存联动的数组按查询参数编码，服务端能原样还原', async () => {
     const uris: string[] = [];
     instance.defaults.adapter = async (config) => {

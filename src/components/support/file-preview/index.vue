@@ -7,30 +7,44 @@
         {{ label || item.fileName }} <span v-if="index !== files.length - 1" v-html="separator"></span>
       </a>
     </template>
-    <a-image-preview-group v-if="!contentReader" :preview="{ visible, onVisibleChange: setVisible, current: previewCurrent }">
+    <a-image-preview-group v-if="!contentReader" :key="groupVersion" :preview="{ visible, onVisibleChange: setVisible, current: previewCurrent }">
       <!-- 文本模式保留预览组用于点击放大，整组退出排版，不留下行内占位。 -->
       <div v-show="type !== 'text'" class="file-thumbnails" @click.stop @dblclick.stop>
-        <a-image
-          v-for="(item, index) in imageFiles"
-          :key="item.fileKey || index"
-          loading="lazy"
-          :alt="item.fileName || '图片'"
-          :src="accessUrls[item.fileKey || ''] || item.fileUrl || item.url"
-          :style="{ display: 'block', width: '100%', height: '100%', padding: '2px', objectFit: 'contain', boxSizing: 'border-box' }"
-          :width="width"
-          @click="preview(item)"
-        >
-          <template #previewMask>
-            <span class="preview-icon" aria-label="放大预览" title="放大预览"><EyeOutlined /></span>
-          </template>
-        </a-image>
+        <template v-for="(item, index) in imageFiles" :key="item.fileKey || item.id || index">
+          <a-image
+            v-if="imageUrl(item)"
+            loading="lazy"
+            :alt="item.fileName || '图片'"
+            :src="imageUrl(item)"
+            :style="{ display: 'block', width: '100%', height: '100%', padding: '2px', objectFit: 'contain', boxSizing: 'border-box' }"
+            :width="width"
+            @click="preview(item)"
+            @error="imageFailed(item)"
+          >
+            <template #previewMask>
+              <span class="preview-icon" aria-label="放大预览" title="放大预览"><EyeOutlined /></span>
+            </template>
+          </a-image>
+          <button
+            v-else
+            type="button"
+            class="missing-image"
+            :style="{ width: width + 'px' }"
+            :disabled="!item.fileKey"
+            :title="item.fileKey ? '图片不可用，点击重试' : '图片不可用'"
+            :aria-label="item.fileKey ? '图片不可用，点击重试' : '图片不可用'"
+            @click="preview(item)"
+          >
+            <PictureOutlined />
+          </button>
+        </template>
       </div>
     </a-image-preview-group>
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, nextTick, ref } from 'vue';
-  import { EyeOutlined } from '@ant-design/icons-vue';
+  import { computed, nextTick, ref, shallowReactive } from 'vue';
+  import { EyeOutlined, PictureOutlined } from '@ant-design/icons-vue';
   import FilePreviewModal from '/@/components/support/file-preview-modal/index.vue';
   import { fileApi } from '/@/api/support/file-api';
   import {
@@ -57,12 +71,39 @@
   const visible = ref(false);
   useImagePreviewEscape(() => visible.value, () => setVisible(false));
   const previewCurrent = ref(0);
-  const accessUrls = ref<Record<string, string>>({});
+  const groupVersion = ref(0);
+  let previewRequest = 0;
+  // 与当前附件对象及来源绑定，行复用、换图后不沿用其他记录的失败状态或临时链接。
+  const accessUrls = shallowReactive(new WeakMap<UploadPreviewFile, { key?: string; original: string; url: string }>());
   const files = computed(() => normalizePreviewFiles(props.fileList));
   const imageFiles = computed(() => files.value.filter((file) => isImagePreview(getPreviewFileType(file))));
+  const availableImages = computed(() => imageFiles.value.filter(imageUrl));
+
+  function thumbnail(file: UploadPreviewFile) {
+    return file.fileUrl || file.url || file.preview || '';
+  }
+
+  function imageUrl(file: UploadPreviewFile) {
+    const entry = accessUrls.get(file);
+    const original = thumbnail(file);
+    return entry && entry.key === file.fileKey && entry.original === original ? entry.url : original;
+  }
+
+  function imageFailed(file: UploadPreviewFile) {
+    // 缺图退出预览组，保留原文件及其业务关联，不自动尝试其他地址。
+    const current = availableImages.value[previewCurrent.value];
+    accessUrls.set(file, { key: file.fileKey, original: thumbnail(file), url: '' });
+    if (!current || current === file) visible.value = false;
+    else previewCurrent.value = availableImages.value.indexOf(current);
+  }
 
   /** 只在访问时刷新签发地址，WebP 与其他图片共用已有格式判定。 */
   async function preview(file: UploadPreviewFile) {
+    const request = ++previewRequest;
+    const key = file.fileKey;
+    const original = thumbnail(file);
+    const isCurrent = () =>
+      request === previewRequest && !props.contentReader && files.value.includes(file) && key === file.fileKey && original === thumbnail(file);
     try {
       if (props.contentReader) {
         await controlledPreview.value.showPreview(file);
@@ -79,18 +120,33 @@
         if (file.fileKey) await fileApi.download(file.fileKey);
         return;
       }
-      const url = await resolveUploadPreviewUrl(file, fileApi.queryUrl);
-      if (file.fileKey) accessUrls.value[file.fileKey] = url;
-      previewCurrent.value = imageFiles.value.indexOf(file);
+      if (!key && !imageUrl(file)) return;
+      // 缺图重试和签名刷新都只接受本次授权结果，拒绝或空链接不得复用失效地址。
+      const url = await resolveUploadPreviewUrl(key ? { fileKey: key } : file, fileApi.queryUrl);
+      if (!isCurrent()) return;
+      if (!url) {
+        imageFailed(file);
+        return;
+      }
+      // 地址变化会让预览组在末尾重新登记图片，按原顺序重建后再计算索引。
+      if (url !== imageUrl(file)) {
+        accessUrls.set(file, { key, original, url });
+        groupVersion.value++;
+      }
+      previewCurrent.value = availableImages.value.indexOf(file);
       await nextTick();
-      visible.value = true;
+      if (isCurrent() && availableImages.value[previewCurrent.value] === file) visible.value = true;
     } catch (error) {
+      if (isCurrent() && isImagePreview(getPreviewFileType(file))) imageFailed(file);
       errorReporter.captureError(error);
     }
   }
 
   function setVisible(value: boolean) {
-    if (!value) visible.value = false;
+    if (!value) {
+      previewRequest++;
+      visible.value = false;
+    }
   }
 </script>
 <style scoped lang="less">
@@ -113,6 +169,21 @@
       display: grid;
       place-items: center;
       font-size: 17px;
+    }
+    .missing-image {
+      display: grid;
+      place-items: center;
+      max-width: 100%;
+      aspect-ratio: 1;
+      border: 0;
+      border-radius: 5px;
+      background: #8899aa10;
+      color: inherit;
+      opacity: 0.55;
+      font-size: 18px;
+      &:enabled {
+        cursor: pointer;
+      }
     }
   }
 </style>

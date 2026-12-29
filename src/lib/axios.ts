@@ -28,6 +28,7 @@ export interface SessionRequestConfig extends AxiosRequestConfig {
   sessionSnapshot?: SessionSnapshot;
   sessionMode?: SessionMode;
   backgroundProbe?: boolean;
+  privateThumbnail?: boolean;
 }
 
 function buildErrorMessageContent(text = '') {
@@ -228,6 +229,14 @@ httpClient.interceptors.response.use(
         });
       }
       return Promise.reject({ ...response, data: body });
+    }
+    // 只有被动缩略图缺少原件时由图片占位提示。保留请求失败和其他权限、会话错误的统一处理。
+    if (
+      mode === 'authenticated' && config.privateThumbnail === true && config.method === 'get' &&
+      config.responseType === 'blob' && config.url?.startsWith('/admin/support/file/content/private/common/') &&
+      body.code === 30002 && body.msg === '文件不存在'
+    ) {
+      return Promise.reject({ ...response, data: body, thumbnailMissing: true });
     }
     pendingInvalidateSnapshot = snapshot;
     pendingCleanupRetry = isCleanupRetryConfig(config);

@@ -31,7 +31,7 @@ export const fileApi = {
     if (!fileKey.startsWith('private/common/') || fileKey.split('/').some((part) => !part || part === '.' || part === '..'))
       throw new Error('图片路径无效');
     const path = fileKey.split('/').map(encodeURIComponent).join('/');
-    const { data } = await getRequest('/admin/support/file/content/' + path, undefined, { responseType: 'blob' });
+    const { data } = await getRequest('/admin/support/file/content/' + path, undefined, { responseType: 'blob', privateThumbnail: true });
     if (!(data instanceof Blob) || !data.size || data.type.includes('json')) throw new Error('图片不可用');
     return data;
   },
