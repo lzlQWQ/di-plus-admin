@@ -1,5 +1,12 @@
-import type { Order } from '/@/api/business/order/order-api';
-import dayjs from 'dayjs';
+import type {
+  MilestoneRescheduleDTO,
+  Order,
+  ProductionMilestoneChangeDTO,
+  ProductionMilestonePreviewRowVO,
+  ProductionMilestonePreviewVO,
+  SheetRow,
+} from '/@/api/business/order/order-api';
+import type { Id } from '/@/types/id';
 import { displayDecimal } from '/@/lib/decimal';
 import { materialVariants, type DictRecord } from './po-grid';
 import type { MaterialItemVO } from '/@/api/business/material/item/item-model';
@@ -76,7 +83,6 @@ export const sheets = {
 } as const;
 export type Sheet = keyof typeof sheets;
 export const sheetKeys = Object.keys(sheets) as Sheet[];
-import type { SheetRow } from '/@/api/business/order/order-api';
 export type { SheetRow };
 export type OrderSheets = Partial<Record<Sheet, SheetRow[]>>;
 export type Grant = (resource: string, key: string) => boolean;
@@ -98,7 +104,203 @@ export function frozenChildren(order: Order, itemId: string) {
 export function childLabel(row: SheetRow) {
   return row.childItemId ? row.childItemCode || '历史子款' : '主件';
 }
+
+/** 已确认待随整单保存提交的按交期重排预览快照（含可撤销草稿还原信息）。 */
+export interface MilestoneRescheduleSnapshot {
+  dto: MilestoneRescheduleDTO;
+  previousPlannedDates: Map<Id, string | null | undefined>;
+  addedWorkflowRowIds: Set<Id>;
+  basisKey: string;
+}
+
+/** 判定节点草稿行是否属于当前待保存的重排新增预览行（按字符串主键匹配，免疫响应式代理）。 */
+export function isRescheduleAddedRow(row: SheetRow, snapshot?: MilestoneRescheduleSnapshot | null): boolean {
+  return Boolean(snapshot && !row.id && row.workflowRowId && snapshot.addedWorkflowRowIds.has(row.workflowRowId));
+}
+
+/** 生成用于判定排期依据是否发生变化的稳定签名，严格区分周期天数 0 与未填。 */
+export function milestoneBasisKey(
+  order: Pick<Order, 'periodId' | 'orderDate' | 'plannedOfflineDate' | 'exFactoryDate' | 'deliveryDate' | 'cycleDays'>
+): string {
+  return JSON.stringify([
+    order.periodId ?? null,
+    order.orderDate ?? null,
+    order.plannedOfflineDate ?? null,
+    order.exFactoryDate ?? null,
+    order.deliveryDate ?? null,
+    order.cycleDays ?? null,
+  ]);
+}
+
+/** 撤销本地草稿中尚未保存的确认重排变更，保留用户后续手改的其他日期与手工行。 */
+export function revertMilestonePreview(rows: SheetRow[], snapshot?: MilestoneRescheduleSnapshot | null): SheetRow[] {
+  if (!snapshot) return rows;
+  const appliedById = new Map<Id, string>(snapshot.dto.updated.map((item) => [item.id, item.plannedDate]));
+  return rows
+    .filter((row) => !isRescheduleAddedRow(row, snapshot))
+    .map((row) => {
+      if (!row.id || !snapshot.previousPlannedDates.has(row.id)) return row;
+      const appliedDate = appliedById.get(row.id);
+      if (appliedDate !== undefined && row.plannedDate === appliedDate) {
+        return { ...row, plannedDate: snapshot.previousPlannedDates.get(row.id) ?? undefined };
+      }
+      return row;
+    });
+}
+
+/** 将后端试算预览结果应用到本地草稿并生成待随整单提交的确认重排快照（不直接写库）。 */
+export function applyMilestonePreview(
+  existing: SheetRow[],
+  preview: ProductionMilestonePreviewVO,
+  basisKey: string,
+  previousSnapshot?: MilestoneRescheduleSnapshot | null
+): { rows: SheetRow[]; snapshot: MilestoneRescheduleSnapshot } {
+  const baseline = revertMilestonePreview(existing, previousSnapshot);
+  const updatedById = new Map<Id, ProductionMilestonePreviewRowVO>(
+    (preview.updated || []).filter((item): item is ProductionMilestonePreviewRowVO & { id: Id } => Boolean(item.id)).map((item) => [item.id, item])
+  );
+  const previousPlannedDates = new Map<Id, string | null | undefined>();
+  const updatedRows = baseline.map((row) => {
+    const hit = row.id ? updatedById.get(row.id) : undefined;
+    if (!hit) return row;
+    previousPlannedDates.set(row.id!, row.plannedDate as string | null | undefined);
+    return { ...row, plannedDate: hit.plannedDate ?? row.plannedDate };
+  });
+  const addedWorkflowRowIds = new Set<Id>();
+  const appendedRows: SheetRow[] = [];
+  for (const item of preview.added || []) {
+    if (item.workflowRowId) addedWorkflowRowIds.add(item.workflowRowId);
+    const draftRow: SheetRow = {
+      workflowRowId: item.workflowRowId ?? null,
+      nodeId: item.nodeId ?? null,
+      nodeName: item.nodeName ?? undefined,
+      plannedDate: item.plannedDate ?? undefined,
+      manualAdjustedFlag: 0,
+    };
+    appendedRows.push(draftRow);
+  }
+  const dto: MilestoneRescheduleDTO = {
+    periodId: preview.periodId,
+    periodVersion: preview.periodVersion,
+    workflowId: preview.workflowId,
+    workflowVersion: preview.workflowVersion,
+    nodeVersions: { ...(preview.nodeVersions || {}) },
+    added: (preview.added || [])
+      .filter((item): item is ProductionMilestonePreviewRowVO & { workflowRowId: Id; nodeId: Id; plannedDate: string } =>
+        Boolean(item.workflowRowId && item.nodeId && item.plannedDate)
+      )
+      .map((item) => ({
+        workflowRowId: item.workflowRowId,
+        nodeId: item.nodeId,
+        plannedDate: item.plannedDate,
+      })),
+    updated: (preview.updated || [])
+      .filter((item): item is ProductionMilestonePreviewRowVO & { id: Id; workflowRowId: Id; plannedDate: string } =>
+        Boolean(item.id && item.workflowRowId && item.plannedDate)
+      )
+      .map((item) => ({
+        id: item.id,
+        workflowRowId: item.workflowRowId,
+        plannedDate: item.plannedDate,
+      })),
+  };
+  return {
+    rows: [...updatedRows, ...appendedRows],
+    snapshot: { dto, previousPlannedDates, addedWorkflowRowIds, basisKey },
+  };
+}
+
+/** 构造周期节点人工差异载荷（与确认重排建议及明确删除分离，绝不提交 workflowRowId 与 manualAdjustedFlag）。 */
+export function milestoneChangesPayload(
+  rows: SheetRow[],
+  old: SheetRow[],
+  allow: Grant,
+  options?: {
+    reschedule?: MilestoneRescheduleSnapshot | null;
+    patchExtensions?: (row: SheetRow, before: SheetRow | undefined, target: SheetRow) => boolean;
+  }
+): ProductionMilestoneChangeDTO[] {
+  const previous = new Map(old.filter((r) => r.id).map((r) => [r.id!, r]));
+  const reschedule = options?.reschedule;
+  const appliedById = new Map<Id, string>(reschedule?.dto.updated.map((item) => [item.id, item.plannedDate]) || []);
+  const resource = sheets.milestones.resource;
+  const changes: SheetRow[] = [];
+  for (const row of rows) {
+    if (isRescheduleAddedRow(row, reschedule)) continue;
+    const before = row.id ? previous.get(row.id) : undefined;
+    const permResource = resource + (before ? '' : 'Create');
+    const record: SheetRow = before ? { id: row.id } : {};
+    if (allow(permResource, 'nodeName')) {
+      const currNodeId = row.nodeId || null;
+      const currName = typeof row.nodeName === 'string' ? row.nodeName.trim() || null : null;
+      if (!before) {
+        if (currNodeId) record.nodeId = currNodeId;
+        else if (currName) record.nodeName = currName;
+      } else {
+        const prevNodeId = before.nodeId || null;
+        const prevName = typeof before.nodeName === 'string' ? before.nodeName.trim() || null : null;
+        if (currNodeId) {
+          if (currNodeId !== prevNodeId) record.nodeId = currNodeId;
+        } else if (prevNodeId) {
+          record.nodeId = null;
+          if (currName) record.nodeName = currName;
+        } else if (currName !== prevName) {
+          record.nodeName = currName;
+        }
+      }
+    }
+    const effectivePlannedDate =
+      before && row.id && reschedule?.previousPlannedDates.has(row.id) && row.plannedDate === appliedById.get(row.id)
+        ? reschedule.previousPlannedDates.get(row.id)
+        : row.plannedDate;
+    for (const [field, value] of [
+      ['plannedDate', effectivePlannedDate],
+      ['actualDate', row.actualDate],
+      ['remark', row.remark],
+    ] as const) {
+      if (!allow(permResource, field)) continue;
+      if (!before) {
+        if (value != null && value !== '') record[field] = value;
+      } else if ((value ?? null) !== (before[field] ?? null)) {
+        Reflect.set(record, field, value ?? null);
+      }
+    }
+    if (options?.patchExtensions) options.patchExtensions(row, before, record);
+    if (!before || Object.keys(record).length > 1) changes.push(record);
+  }
+  return changes as ProductionMilestoneChangeDTO[];
+}
+
+/** 判断自动来源节点行是否已手调计划日期（仅用于界面草稿提示，绝不回传服务端）。 */
+export function isMilestoneManuallyAdjusted(
+  row: SheetRow,
+  initialRow?: SheetRow,
+  reschedule?: MilestoneRescheduleSnapshot | null
+): boolean {
+  if (isRescheduleAddedRow(row, reschedule) || !row.workflowRowId) return false;
+  if (row.manualAdjustedFlag === 1) return true;
+  if (!initialRow) return false;
+  const applied = row.id ? reschedule?.dto.updated.find((item) => item.id === row.id)?.plannedDate : undefined;
+  if (applied !== undefined && row.plannedDate === applied) return false;
+  return (row.plannedDate ?? null) !== (initialRow.plannedDate ?? null);
+}
+
 export function sheetPayload(key: Sheet, rows: SheetRow[], old: SheetRow[], allow: Grant, copy = false) {
+  if (key === 'milestones') {
+    if (!copy) return milestoneChangesPayload(rows, old, allow) as SheetRow[];
+    const permResource = sheets.milestones.resource + 'Create';
+    return rows.map((row) => {
+      const record: SheetRow = {};
+      if (allow(permResource, 'nodeName')) {
+        if (row.nodeId) record.nodeId = row.nodeId;
+        else if (typeof row.nodeName === 'string' && row.nodeName.trim()) record.nodeName = row.nodeName.trim();
+      }
+      for (const field of ['plannedDate', 'actualDate', 'remark'] as const) {
+        if (allow(permResource, field) && row[field] != null) record[field] = row[field];
+      }
+      return record;
+    });
+  }
   const previous = new Map(old.map((r) => [r.id, r]));
   const def = sheets[key];
   return rows.map((row) => {
@@ -113,8 +315,21 @@ export function sheetPayload(key: Sheet, rows: SheetRow[], old: SheetRow[], allo
     return record;
   });
 }
-export function cloneForDisplay(key: Sheet, rows: SheetRow[], allow: Grant, view: Grant) {
+export function cloneForDisplay(key: Sheet, rows: SheetRow[], allow: Grant, view: Grant, allowNodeSource = true) {
   const payload = sheetPayload(key, rows, [], allow, true);
+  if (key === 'milestones') {
+    return payload.map((row, i) => {
+      const source = rows[i];
+      if (row.nodeId) {
+        if (!allowNodeSource) {
+          delete row.nodeId;
+        } else if (view(sheets.milestones.resource, 'nodeName') && source.nodeName) {
+          row.nodeName = source.nodeName;
+        }
+      }
+      return row;
+    });
+  }
   return payload.map((row, i) => {
     if (row.childItemId && view(sheets[key].resource, 'childItemId') && rows[i].childItemCode)
       row.childItemCode = rows[i].childItemCode;
@@ -215,33 +430,6 @@ export function orderedStages(stages: Stage[]) {
   return stages
     .filter((s) => !!s.dataLabel?.trim() && !s.disabledFlag && !s.dictDisabledFlag)
     .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
-}
-export function stagePlan(stages: Stage[], order: Order): SheetRow[] {
-  const names = [...new Set(orderedStages(stages).map((stage) => stage.dataLabel.trim()))];
-  if (!names.length) throw new Error('请先在周期节点字典启用节点');
-  if (!order.deliveryDate || (!order.orderDate && !order.cycleDays)) throw new Error('请先填写开单日期和交货日期');
-  const delivery = dayjs(order.deliveryDate);
-  const factory = dayjs(order.exFactoryDate || order.deliveryDate);
-  const end = dayjs(order.plannedOfflineDate || order.deliveryDate);
-  const start = order.cycleDays ? end.subtract(order.cycleDays, 'day') : dayjs(order.orderDate);
-  if (
-    ![start, end, delivery, factory].every((d) => d.isValid()) ||
-    end.isBefore(start) ||
-    factory.isAfter(delivery) ||
-    end.isAfter(delivery) ||
-    factory.isBefore(start) ||
-    (order.plannedOfflineDate && end.isAfter(factory))
-  )
-    throw new Error('请核对开单、最晚下线、出厂与交货日期的先后顺序');
-  const ordinary = names.filter((n) => n !== '交货' && n !== '出厂').length;
-  // 有交货日而未指定下线日时，普通节点仍不得晚于提前安排的出厂日。
-  const limit = end.isBefore(factory) ? end : factory;
-  let i = 0;
-  return names.map((nodeName) => {
-    const date =
-      nodeName === '交货' ? delivery : nodeName === '出厂' ? factory : start.add(Math.round((limit.diff(start, 'day') * ++i) / ordinary), 'day');
-    return { nodeName, plannedDate: date.format('YYYY-MM-DD') };
-  });
 }
 export function centimeterUnit(unit?: string) {
   return ['cm', '厘米'].includes(unit?.trim().toLowerCase() || '');

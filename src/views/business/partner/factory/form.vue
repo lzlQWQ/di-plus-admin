@@ -939,6 +939,23 @@
                     <p v-if="isFieldReadonly('processIds')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
+
+                <a-col v-if="canViewApsNode" :xs="24" :md="12">
+                  <a-form-item label="生产节点" name="nodeIds">
+                    <CommonSelect
+                      v-if="canEditApsNode"
+                      type="apsNode"
+                      multiple
+                      :value="draft.nodeIds"
+                      :historical-labels="apsNodeLabelMap"
+                      :disabled="saving"
+                      placeholder="请选择可承接的生产节点"
+                      @update:value="handleNodeIdsChange"
+                    />
+                    <a-input v-else :value="apsNodeDisplayText" disabled />
+                    <p v-if="isFieldReadonly('nodeIds')" class="field-readonly-tip">【无修改权限】</p>
+                  </a-form-item>
+                </a-col>
               </a-row>
             </div>
 
@@ -1214,6 +1231,7 @@
     totalStaffQty: '总人数',
     pcRoleIds: 'PC端角色',
     processIds: '外发工序',
+    nodeIds: '生产节点',
     imageFileId1: '基本图片一',
     imageFileId2: '基本图片二',
     imageFileId3: '基本图片三',
@@ -1396,6 +1414,8 @@
   const canViewOutsourceSource = computed(
     () => userStore.canViewField('processOutsource', 'code') || userStore.canViewField('processOutsource', 'name')
   );
+  const canQueryApsNode = computed(() => userStore.hasPermission('aps:node:query'));
+  const canViewApsNodeName = computed(() => userStore.canViewField('apsNode', 'name'));
   const hasRoleManagePermission = () => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
   const canEdit = (field: FactoryEditableField) =>
@@ -1413,6 +1433,8 @@
   const { roleOptions, rolesLoading, loadRoles, resetRoles } = useArchiveRoleOptions(open, canEditPcRoles);
   const canViewOutsourceProcess = computed(() => canView('processIds') && canQueryOutsource.value && canViewOutsourceSource.value);
   const canEditOutsourceProcess = computed(() => !formReadonly.value && canViewOutsourceProcess.value && canEdit('processIds'));
+  const canViewApsNode = computed(() => canView('nodeIds') && canQueryApsNode.value && canViewApsNodeName.value);
+  const canEditApsNode = computed(() => !formReadonly.value && canViewApsNode.value && canEdit('nodeIds'));
 
   const pcRoleDisplayText = computed(() => {
     const names = original.value?.pcRoleNames;
@@ -1425,6 +1447,23 @@
     const ids = original.value?.processIds;
     if (Array.isArray(ids) && ids.length) return `已关联 ${ids.length} 项`;
     return '—';
+  });
+
+  const apsNodeDisplayText = computed(() => {
+    const names = original.value?.nodeNames;
+    return Array.isArray(names) && names.length ? names.join('、') : '—';
+  });
+
+  /** 仅按服务端授权返回的可见节点名称构造初始标签映射，避免加载中闪现主键 ID */
+  const apsNodeLabelMap = computed<Record<Id, string>>(() => {
+    const ids = original.value?.nodeIds ?? [];
+    const names = original.value?.nodeNames ?? [];
+    const map: Record<Id, string> = {};
+    for (let idx = 0; idx < ids.length; idx += 1) {
+      const label = names[idx];
+      if (ids[idx] && label) map[ids[idx]] = label;
+    }
+    return map;
   });
 
   const disabledProcessIdSet = computed(() => new Set(disabledProcessItems.value.map((item) => item.id)));
@@ -1522,6 +1561,22 @@
     draft.value.processIds = (draft.value.processIds ?? []).filter((id) => id !== processId);
   }
 
+  function handleNodeIdsChange(val: Id | Id[] | undefined) {
+    draft.value.nodeIds = normalizeStringArray(Array.isArray(val) ? val : []);
+  }
+
+  /** 计算可见生产节点相对初始详情的增删差异，避免整量覆盖跨部门隐藏节点 */
+  function computeNodeIdDiff(): { addedNodeIds: Id[]; removedNodeIds: Id[] } {
+    const baseIds = normalizeStringArray(original.value?.nodeIds);
+    const currentIds = normalizeStringArray(draft.value.nodeIds);
+    const baseSet = new Set(baseIds);
+    const currentSet = new Set(currentIds);
+    return {
+      addedNodeIds: currentIds.filter((id) => !baseSet.has(id)),
+      removedNodeIds: baseIds.filter((id) => !currentSet.has(id)),
+    };
+  }
+
   const canSubmitBasic = computed(() => {
     if (formReadonly.value || loadFailed.value) return false;
     const anyScalarWritable = SCALAR_EDITABLE_FIELDS.some((field) => {
@@ -1533,7 +1588,7 @@
     const anyContactWritable =
       canEditContact('otherContactSlot') ||
       ['otherContactName', 'otherContactPhone', 'otherContactEmail', 'otherContactPosition', 'otherContactRemark'].some((key) => canEditContact(key));
-    return extra.writable.value || anyScalarWritable || anyArrayWritable || anyContactWritable;
+    return extra.writable.value || anyScalarWritable || anyArrayWritable || canEditApsNode.value || anyContactWritable;
   });
 
   const panelTitle = computed(() => {
@@ -1804,6 +1859,12 @@
         payload[field] = arr;
       }
     }
+    if (canEditApsNode.value) {
+      const nodeIds = normalizeStringArray(draft.value.nodeIds);
+      if (nodeIds.length) {
+        payload.nodeIds = nodeIds;
+      }
+    }
     if (draftContacts.value.length && canEditContact('otherContactSlot')) {
       payload.otherContacts = normalizeContacts(draftContacts.value);
     }
@@ -1838,6 +1899,17 @@
         hasChange = true;
       }
     }
+    if (canEditApsNode.value) {
+      const { addedNodeIds, removedNodeIds } = computeNodeIdDiff();
+      if (addedNodeIds.length) {
+        payload.addedNodeIds = addedNodeIds;
+        hasChange = true;
+      }
+      if (removedNodeIds.length) {
+        payload.removedNodeIds = removedNodeIds;
+        hasChange = true;
+      }
+    }
     if (contactsChanged()) {
       const anyContactEditable =
         canEditContact('otherContactSlot') ||
@@ -1864,7 +1936,8 @@
           normalizeText(draft.value.contactPhone) ||
           normalizeText(draft.value.address) ||
           draft.value.isGenCustomer === 1 ||
-          (draft.value.processIds?.length ?? 0) > 0
+          (draft.value.processIds?.length ?? 0) > 0 ||
+          (draft.value.nodeIds?.length ?? 0) > 0
       );
     }
     return buildUpdatePayload().hasChange;
@@ -1937,6 +2010,7 @@
       totalStaffQty: null,
       pcRoleIds: [],
       processIds: [],
+      nodeIds: [],
       imageFileId1: null,
       imageFileId2: null,
       imageFileId3: null,
@@ -2014,6 +2088,7 @@
       totalStaffQty: vo.totalStaffQty ?? null,
       pcRoleIds: vo.pcRoleIds ? [...vo.pcRoleIds] : [],
       processIds: vo.processIds ? [...vo.processIds] : [],
+      nodeIds: vo.nodeIds ? [...vo.nodeIds] : [],
       imageFileId1: vo.imageFileId1 ?? null,
       imageFileId2: vo.imageFileId2 ?? null,
       imageFileId3: vo.imageFileId3 ?? null,

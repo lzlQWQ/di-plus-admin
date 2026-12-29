@@ -35,6 +35,6 @@ export const appDefaultConfig: Omit<AppConfig, 'fullScreenFlag'> = {
 
   watermarkFlag: true, // 网站名称
 
-  websiteName: 'DiPlus管理平台',
+  websiteName: import.meta.env.VITE_APP_TITLE,
   compactFlag: false,
 };

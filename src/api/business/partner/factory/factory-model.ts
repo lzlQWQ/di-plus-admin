@@ -36,6 +36,7 @@ export interface PartnerFactoryQueryDTO extends PageParamModel {
   typeId?: Id | null;
   categoryId?: Id | null;
   processId?: Id | null;
+  nodeId?: Id | null;
   isGroupSchedule?: number | null;
   handoverPoint?: number | null;
   headerFilters?: Array<{ field: string; value: string }>;
@@ -146,6 +147,8 @@ export interface PartnerFactoryVO {
   customerName?: string | null;
   processIds?: Id[] | null;
   processNames?: string[] | null;
+  nodeIds?: Id[] | null;
+  nodeNames?: string[] | null;
 }
 
 /** 加工厂新增请求参数（对齐 PartnerFactoryAddDTO） */
@@ -222,13 +225,16 @@ export interface PartnerFactoryAddDTO {
   remark?: string | null;
   isGenCustomer?: number | null;
   processIds?: Id[] | null;
+  nodeIds?: Id[] | null;
 }
 
-/** 加工厂编辑请求参数（只传定位两级版本与已修改的可写字段） */
-export interface PartnerFactoryUpdateDTO extends PartnerFactoryAddDTO {
+/** 加工厂编辑请求参数（只传定位两级版本、已修改可写字段及生产节点增删差异） */
+export interface PartnerFactoryUpdateDTO extends Omit<PartnerFactoryAddDTO, 'nodeIds'> {
   id: Id;
   version: number;
   extensionVersion: number;
+  addedNodeIds?: Id[] | null;
+  removedNodeIds?: Id[] | null;
 }
 
 /** 加工厂批量定位参数（同时包含主档版本与加工厂扩展版本） */

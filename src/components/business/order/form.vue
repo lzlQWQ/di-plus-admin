@@ -4,13 +4,23 @@
     :initial-dock-width="1024"
     :open="open"
     :title="reverseMps ? '独立制单并生成生产订单' : draft.id ? meta.title + ' · ' + (draft.orderNo || '详情') : '新建' + meta.title"
-    :draft="{ ...draft, extensions: extensionValues, adjustmentDraft: adjustDraft, reviewedSupplier: reviewed?.stamp }"
+    :draft="{
+      ...draft,
+      extensions: extensionValues,
+      adjustmentDraft: adjustDraft,
+      reviewedSupplier: reviewed?.stamp,
+      removedMilestoneIds,
+      milestoneReschedule: rescheduleSnapshot?.dto ?? null,
+    }"
     :change-labels="{
       ...labels,
+      periodId: '生产周期方案',
       productionBom: '订单 BOM',
       measurements: '分码尺寸',
       ratioPlans: '配比方案',
       milestones: '周期节点',
+      removedMilestoneIds: '移除周期节点',
+      milestoneReschedule: '按交期排节点',
       adjustmentDraft: purchase ? '审后调价' : 'PO 调整',
       extensions: '动态字段',
       reviewedSupplier: '采购选商复核',
@@ -78,6 +88,30 @@
               v-model:checked="draft.autoCloseOddments"
               :disabled="busy || !write(field)"
             >审核时结案来源余量</a-checkbox>
+            <template v-else-if="production && field === 'periodName'">
+              <a-input v-if="!write('periodName') || !canSelectPeriod" :value="draft.periodName || undefined" :disabled="true" placeholder="—" />
+              <CommonSelect
+                v-else
+                type="apsPeriod"
+                :params="apsPeriodParams"
+                :value="draft.periodId ?? undefined"
+                :historical-labels="periodHistoricalLabels"
+                :disabled="busy"
+                placeholder="选择启用的大货周期方案"
+                @update:value="selectPeriod"
+              />
+              <div v-if="!draft.periodId && draft.periodName" class="legacy-period-hint">
+                <span>历史方案（未绑定档案）：{{ draft.periodName }}</span>
+                <a-button v-if="write('periodName') && canSelectPeriod" type="link" size="small" :disabled="busy" @click="clearLegacyPeriod"
+                  >清空</a-button
+                >
+              </div>
+              <div v-if="draft.periodId && periodCandidateLoading" class="period-hint">正在展开方案候选节点…</div>
+              <div v-else-if="draft.periodId && periodCandidateError" class="denied">{{ periodCandidateError }}</div>
+              <div v-else-if="draft.periodId && periodCandidates.length" class="period-hint">
+                已展开 {{ periodCandidates.length }} 个候选节点（不自动插行）
+              </div>
+            </template>
             <EnumSelect
               v-else-if="field === 'requestType'"
               enum-name="ORDER_REQUEST_TYPE_ENUM"
@@ -194,6 +228,7 @@
               @update:value="set(field, $event)"
             />
             <div v-if="editable && !write(field)" class="denied">【无修改权限】</div>
+            <div v-else-if="editable && production && field === 'periodName' && !canSelectPeriod" class="denied">缺少选择排产方案或来源查看权限</div>
             <div v-else-if="editable && sources[field] && !available(field)" class="denied">缺少来源查询或字段权限</div>
           </a-form-item>
           <template v-if="block === 'main'">
@@ -555,9 +590,19 @@
         :order="draft"
         :group="activeSheet"
         :rows="draft[activeSheet] || []"
+        :initial-rows="initial[activeSheet] || []"
         :editable="write(activeSheet)"
         :busy="busy"
+        :period-candidates="activeSheet === 'milestones' ? periodCandidates : []"
+        :period-candidate-loading="activeSheet === 'milestones' && periodCandidateLoading"
+        :period-candidate-error="activeSheet === 'milestones' ? periodCandidateError : ''"
+        :removed-milestone-ids="activeSheet === 'milestones' ? removedMilestoneIds : []"
+        :reschedule-snapshot="activeSheet === 'milestones' ? rescheduleSnapshot : null"
         @change="changeSheet"
+        @remove-milestone="handleRemoveMilestone"
+        @manual-milestone-edit="handleManualMilestoneEdit"
+        @apply-reschedule="handleApplyReschedule"
+        @revert-reschedule="invalidateReschedule('已撤销未保存的重排预览')"
       />
       <Settlement
         @saved-action="design.queue"
@@ -731,7 +776,11 @@
     type SettlementRow,
     type Order,
     type Line,
+    type ProductionMilestonePreviewVO,
   } from '/@/api/business/order/order-api';
+  import type { Id } from '/@/types/id';
+  import { apsPeriodApi } from '/@/api/business/aps/period/period-api';
+  import type { ApsPeriodRowVO } from '/@/api/business/aps/period/period-model';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import DemandShares from '/@/components/business/order/components/demand-shares.vue';
   import PricingPreview from '/@/components/business/material/pricing/preview.vue';
@@ -790,7 +839,20 @@
   import { planKey, previewPlan, generatePlan } from './components/plan-quantities';
   import { sandboxSource } from '/@/api/business/order/production-files';
   import { applyProductionText } from './components/production-text';
-  import { sheets, sheetKeys, sheetPayload, cloneForDisplay, canViewBomChild, type SheetRow } from './components/production-sheets';
+  import {
+    sheets,
+    sheetKeys,
+    sheetPayload,
+    cloneForDisplay,
+    canViewBomChild,
+    milestoneBasisKey,
+    milestoneChangesPayload,
+    applyMilestonePreview,
+    isRescheduleAddedRow,
+    revertMilestonePreview,
+    type MilestoneRescheduleSnapshot,
+    type SheetRow,
+  } from './components/production-sheets';
   import BomPicker from './components/bom-picker.vue';
   import { canPurchase, validProcessingPurchase } from '/@/components/business/cooperation/components/processing';
   import { basicCountryApi } from '/@/api/business/basic/country/country-api';
@@ -853,9 +915,37 @@
   const availableSheets = computed(() => (production ? sheetKeys.filter((k) => view(k)) : []));
   const grant = (resource: string, key: string) =>
     (key !== 'childItemId' || canViewBomChild(user)) && user.canViewField(resource.replace(/Create$/, ''), key) && user.canEditField(resource, key);
+  const apsPeriodParams = { orderType: 0, onlyEnabled: true };
+  const periodCandidates = ref<ApsPeriodRowVO[]>([]);
+  const periodCandidateLoading = ref(false);
+  const periodCandidateError = ref('');
+  let periodLoadToken = 0;
+  const removedMilestoneIds = ref<Id[]>([]);
+  const rescheduleSnapshot = ref<MilestoneRescheduleSnapshot | null>(null);
   function changeSheet(rows: SheetRow[]) {
     const key = activeSheet.value;
     if (key && write(key) && !busy.value) draft.value[key] = rows;
+  }
+  function invalidateReschedule(notice?: string) {
+    if (!rescheduleSnapshot.value) return;
+    draft.value.milestones = revertMilestonePreview(draft.value.milestones || [], rescheduleSnapshot.value);
+    rescheduleSnapshot.value = null;
+    if (notice) message.info(notice);
+  }
+  function handleRemoveMilestone(id: Id) {
+    if (!production || !write('milestones') || busy.value) return;
+    invalidateReschedule('节点草稿已变更，原重排预览已作废，请重新点击“按交期排节点”预览');
+    if (!removedMilestoneIds.value.includes(id)) removedMilestoneIds.value = [...removedMilestoneIds.value, id];
+  }
+  function handleManualMilestoneEdit() {
+    if (!production || !write('milestones') || busy.value) return;
+    invalidateReschedule('节点草稿已变更，原重排预览已作废，请重新点击“按交期排节点”预览');
+  }
+  function handleApplyReschedule(preview: ProductionMilestonePreviewVO, basisKey: string) {
+    if (!production || !write('milestones') || busy.value) return;
+    const applied = applyMilestonePreview(draft.value.milestones || [], preview, basisKey, rescheduleSnapshot.value);
+    draft.value.milestones = applied.rows;
+    rescheduleSnapshot.value = applied.snapshot;
   }
   const adjustDraft = ref(''),
     adjustSaving = ref(false),
@@ -869,6 +959,47 @@
   // 供货物料页签只读回查原单。即使本人有采购办理权，也只能在原采购入口操作。
   const can = (op: string) => (!props.referenceOnly || op === 'query') && user.hasPermission(meta.perm + ':' + op);
   const view = (k: string) => user.canViewField(props.kind, k);
+  const canSelectPeriod = computed(
+    () =>
+      production &&
+      can('apsSelect') &&
+      user.hasPermission('aps:period:query') &&
+      user.hasPermission('aps:workflow:query') &&
+      user.canViewField('apsPeriod', 'name')
+  );
+  const canExpandPeriod = computed(
+    () =>
+      production &&
+      (can('apsSelect') || can('milestonePreview')) &&
+      user.hasPermission('aps:period:query') &&
+      user.hasPermission('aps:workflow:query') &&
+      user.hasPermission('aps:node:query') &&
+      ['name', 'workflowId', 'disabledFlag', 'rows'].every((k) => user.canViewField('apsPeriod', k)) &&
+      ['name', 'orderType', 'rows'].every((k) => user.canViewField('apsWorkflow', k)) &&
+      ['nodeId', 'scheduleType', 'sortOrder'].every((k) => user.canViewField('apsWorkflowRow', k)) &&
+      ['name', 'nodeType'].every((k) => user.canViewField('apsNode', k))
+  );
+  const canSelectApsNode = computed(() => production && user.hasPermission('aps:node:query') && user.canViewField('apsNode', 'name'));
+  const periodHistoricalLabels = computed<Record<Id, string> | undefined>(() =>
+    draft.value.periodId && draft.value.periodName ? { [draft.value.periodId]: draft.value.periodName } : undefined
+  );
+  watch(
+    () => (production ? milestoneBasisKey(draft.value) : ''),
+    (nextKey) => {
+      if (production && rescheduleSnapshot.value && rescheduleSnapshot.value.basisKey !== nextKey) {
+        invalidateReschedule('排期依据（方案、日期或周期天数）已变更，原重排预览已作废，请重新点击“按交期排节点”预览');
+      }
+    }
+  );
+  watch(canExpandPeriod, (allowed) => {
+    if (!production) return;
+    if (!allowed) {
+      periodLoadToken++;
+      periodCandidates.value = [];
+      periodCandidateLoading.value = false;
+      invalidateReschedule('排产方案或节点查看权限已变化，原重排预览已作废');
+    }
+  });
   const fromOrderOnly = computed(() => requisition && view('requestType') && draft.value.requestType === 'ORDER');
   const boundCount = computed(() =>
     purchase && view('lines') && lineView('requisitionNo') ? draft.value.lines?.filter((r) => r.requisitionNo).length : 0
@@ -1653,7 +1784,6 @@
     orderClass: 'order_class',
     priority: 'order_priority',
     difficulty: 'order_difficulty',
-    periodName: 'order_period',
     sizeUnit: 'order_unit_size',
     deliveryType: supplierDict.DELIVERY_TYPE,
     invoiceType: supplierDict.INVOICE_TYPE,
@@ -1740,8 +1870,68 @@
     if (id && label && !rows.some((v) => v.value === id)) rows.unshift({ value: id, label });
     choices[key] = rows;
   }
+  async function loadPeriodCandidates(periodId?: Id | null, orderToken = generation) {
+    const loadToken = ++periodLoadToken;
+    periodCandidates.value = [];
+    periodCandidateError.value = '';
+    if (!production || !periodId || !view('periodName') || (!can('apsSelect') && !can('milestonePreview'))) {
+      periodCandidateLoading.value = false;
+      return;
+    }
+    if (!canExpandPeriod.value) {
+      periodCandidateLoading.value = false;
+      periodCandidateError.value = '缺少排产方案、流程或节点的完整查看权限，无法展开候选节点或按交期排节点';
+      return;
+    }
+    const session = captureSession();
+    periodCandidateLoading.value = true;
+    try {
+      const { data } = await apsPeriodApi.queryRows({ periodId, forOrder: true });
+      if (
+        loadToken !== periodLoadToken ||
+        orderToken !== generation ||
+        !isCurrentSession(session) ||
+        draft.value.periodId !== periodId ||
+        !canExpandPeriod.value
+      ) {
+        return;
+      }
+      periodCandidates.value = data?.rows || [];
+    } catch (err) {
+      if (loadToken !== periodLoadToken || orderToken !== generation || !isCurrentSession(session) || draft.value.periodId !== periodId) {
+        return;
+      }
+      periodCandidates.value = [];
+      const errMsg =
+        err && typeof err === 'object' && 'msg' in err && typeof (err as { msg?: unknown }).msg === 'string'
+          ? (err as { msg: string }).msg
+          : '';
+      periodCandidateError.value = errMsg || '当前排产方案已禁用或缺少来源查看权限，无法展开候选节点（不影响订单其他修改）';
+    } finally {
+      if (loadToken === periodLoadToken && orderToken === generation) periodCandidateLoading.value = false;
+    }
+  }
+  function selectPeriod(value?: Id | Id[]) {
+    if (!production || !write('periodName') || !canSelectPeriod.value) return;
+    const nextId = typeof value === 'string' && value ? value : null;
+    void set('periodId', nextId);
+  }
+  function clearLegacyPeriod() {
+    if (!production || !write('periodName') || !canSelectPeriod.value) return;
+    invalidateReschedule('排产方案已变更，原重排预览已作废，请重新预览');
+    periodLoadToken++;
+    periodCandidates.value = [];
+    periodCandidateError.value = '';
+    periodCandidateLoading.value = false;
+    draft.value.periodId = null;
+    draft.value.periodName = undefined;
+  }
   async function options(token: number) {
     choices.contractTitleId = [];
+    if (production) {
+      if (draft.value.periodId && view('periodName')) void loadPeriodCandidates(draft.value.periodId, token);
+      return;
+    }
     if (!purchase) return;
     const session = captureSession();
     const active = (key: string) => token === generation && isCurrentSession(session) && write(key) && available(key);
@@ -2008,6 +2198,25 @@
   }
   async function set(k: string, value: unknown, confirmed = false) {
     if (warningSource.value && k === 'warehouse') return;
+    if (k === 'periodId') {
+      if (!production || !write('periodName') || !canSelectPeriod.value) return;
+      const row = draft.value;
+      const nextId = typeof value === 'string' && value ? value : null;
+      if ((row.periodId ?? null) === nextId && (nextId !== null || !row.periodName)) return;
+      invalidateReschedule('排产方案已变更，原重排预览已作废，请重新预览');
+      row.periodId = nextId;
+      if (nextId === null) {
+        row.periodName = undefined;
+        periodLoadToken++;
+        periodCandidates.value = [];
+        periodCandidateError.value = '';
+        periodCandidateLoading.value = false;
+      } else {
+        row.periodName = nextId === initial.periodId ? initial.periodName : undefined;
+        void loadPeriodCandidates(nextId);
+      }
+      return;
+    }
     if (!write(k)) return;
     const row = draft.value;
     const session = captureSession();
@@ -2454,6 +2663,12 @@
     selectedPlan.value = undefined;
     processingUncertain.value = false;
     processingLimits.value.clear();
+    periodLoadToken++;
+    periodCandidates.value = [];
+    periodCandidateError.value = '';
+    periodCandidateLoading.value = false;
+    removedMilestoneIds.value = [];
+    rescheduleSnapshot.value = null;
     const token = ++generation,
       session = captureSession();
     adjustDraft.value = '';
@@ -2511,15 +2726,23 @@
       if (copy)
         for (const key of availableSheets.value)
           if (write(key) && source[key]) {
-            const rows=cloneForDisplay(key, source[key]!, grant, (r, k) => user.canViewField(r, k));
-            rows.forEach((r,i)=>rowColumns.copy(key,source[key]![i],r));
-            draft.value[key]=rows;
+            const rows = cloneForDisplay(key, source[key]!, grant, (r, k) => user.canViewField(r, k), canSelectApsNode.value);
+            rows.forEach((r, i) => rowColumns.copy(key, source[key]![i], r));
+            draft.value[key] = rows;
           }
       if (!draft.value.id) {
         if (copy) {
           for (const k of headerKeys)
-            if (write(k) && !['autoCloseOddments', 'lines', 'attachmentIds', 'orderPictures', 'orderPictureNotes', 'orderPictureSort'].includes(k))
+            if (
+              write(k) &&
+              !(production && k === 'periodName') &&
+              !['autoCloseOddments', 'lines', 'attachmentIds', 'orderPictures', 'orderPictureNotes', 'orderPictureSort'].includes(k)
+            )
               Reflect.set(draft.value, k, source[k]);
+          if (production && write('periodName') && source.periodId && canSelectPeriod.value) {
+            draft.value.periodId = source.periodId;
+            draft.value.periodName = source.periodName;
+          }
           for (const group of ['expenses', 'installments'] as const) {
             if (write(group)) draft.value[group] = source[group]?.map((r) => childPayload(group, r, undefined, true));
           }
@@ -2583,6 +2806,12 @@
   function close() {
     priceDefaults.clear();
     generation++;
+    periodLoadToken++;
+    periodCandidates.value = [];
+    periodCandidateError.value = '';
+    periodCandidateLoading.value = false;
+    removedMilestoneIds.value = [];
+    rescheduleSnapshot.value = null;
     open.value = false;
     srm.value = false;
     picking = undefined;
@@ -2608,7 +2837,7 @@
     const data: Record<string, unknown> = row.id ? { id: row.id, version: row.version } : {};
     if (Object.keys(design.patch.value).length) data.extensions = design.patch.value;
     for (const k of headerKeys) {
-      if (k === 'lines' || !write(k) || (sources[k] && !available(k))) continue;
+      if (k === 'lines' || (production && k === 'periodName') || !write(k) || (sources[k] && !available(k))) continue;
       if (row.id && JSON.stringify(initial[k] ?? null) === JSON.stringify(row[k] ?? null)) continue;
       if (!row.id && row[k] == null) continue;
       if (k === 'expenses' || k === 'installments') {
@@ -2616,12 +2845,35 @@
         data[k] = (row[k] || []).map((r) => childPayload(k, r, old.get(r.id)));
       } else data[k] = row[k] ?? null;
     }
+    if (production && write('periodName') && canSelectPeriod.value) {
+      if (!row.id) {
+        if (row.periodId) data.periodId = row.periodId;
+      } else {
+        const periodChanged = (row.periodId ?? null) !== (initial.periodId ?? null);
+        const clearedLegacy = initial.periodId == null && !!initial.periodName && !row.periodId && !row.periodName;
+        if (periodChanged || clearedLegacy) {
+          data.periodId = row.periodId ?? null;
+          if (clearedLegacy) data.periodName = null;
+        }
+      }
+    }
     for (const key of availableSheets.value) {
-      if (!write(key) || !row[key] || JSON.stringify(initial[key] || []) === JSON.stringify(row[key])) continue;
-      const previous = new Map(initial[key]?.map(r => [r.id,r]));
+      if (!write(key)) continue;
+      if (key === 'milestones') {
+        const milestoneChanges = milestoneChangesPayload(row.milestones || [], initial.milestones || [], grant, {
+          reschedule: rescheduleSnapshot.value,
+          patchExtensions: (curr, before, target) => rowColumns.patch('milestones', curr, before, target),
+        });
+        if (milestoneChanges.length) data.milestones = milestoneChanges;
+        if (row.id && removedMilestoneIds.value.length) data.removedMilestoneIds = [...removedMilestoneIds.value];
+        if (rescheduleSnapshot.value) data.milestoneReschedule = rescheduleSnapshot.value.dto;
+        continue;
+      }
+      if (!row[key] || JSON.stringify(initial[key] || []) === JSON.stringify(row[key])) continue;
+      const previous = new Map(initial[key]?.map((r) => [r.id, r]));
       const rows = row[key]!;
       const updates = sheetPayload(key, rows, initial[key] || [], grant);
-      updates.forEach((r,i) => rowColumns.patch(key,rows[i],previous.get(rows[i].id),r));
+      updates.forEach((r, i) => rowColumns.patch(key, rows[i], previous.get(rows[i].id), r));
       data[key] = updates;
     }
     if (write('lines') && row.lines) {
@@ -2665,7 +2917,11 @@
       tab.value = 'main';
       return message.warning('加工转采购需保留同类来源，数量应大于零且不超过可采购量，请核对权限和明细');
     }
-    const requiredRow = rowColumns.missing(row, initial, write);
+    const rowCheckDraft =
+      production && rescheduleSnapshot.value?.addedWorkflowRowIds.size
+        ? { ...row, milestones: (row.milestones || []).filter((item) => !isRescheduleAddedRow(item, rescheduleSnapshot.value)) }
+        : row;
+    const requiredRow = rowColumns.missing(rowCheckDraft, initial, write);
     if (requiredRow) {
       tab.value = requiredRow.group === 'lines' ? (production && requiredRow.section === 'lines' ? 'vertical' : 'main') : requiredRow.group;
       return message.warning(requiredRow.message);
@@ -2695,8 +2951,9 @@
     };
     for (const key of required)
       if (write(key) && (!row.id || key in row) && !Reflect.get(row, key)) return invalid('请填写' + (key === 'partyId' ? party : labels[key]));
-    const issue = mainViolation(design.schema.value?.appearance, row, row.id ? initial : undefined, write);
-    const missingKey = issue?.key ?? missingHeader(design.schema.value?.appearance, row, row.id ? initial : undefined, write);
+    const headerCheckRow = production && row.periodId && !row.periodName ? { ...row, periodName: row.periodId } : row;
+    const issue = mainViolation(design.schema.value?.appearance, headerCheckRow, row.id ? initial : undefined, write);
+    const missingKey = issue?.key ?? missingHeader(design.schema.value?.appearance, headerCheckRow, row.id ? initial : undefined, write);
     if (missingKey) {
       collapsed.value = false;
       tab.value = moreFields.value.some(k => k === missingKey) ? 'more'
@@ -2746,9 +3003,16 @@
         ratioPlans: ['itemId', 'planName', 'sizeName', 'ratio'],
         milestones: ['nodeName', 'plannedDate'],
       };
-      const index = (row[k] || []).findIndex((r) =>
-        requiredCols[k].some((col) => grant(sheets[k].resource + (r.id ? '' : 'Create'), col) && !r[col])
-      );
+      const index = (row[k] || []).findIndex((r) => {
+        if (k === 'milestones' && isRescheduleAddedRow(r, rescheduleSnapshot.value)) return false;
+        return requiredCols[k].some((col) => {
+          if (!grant(sheets[k].resource + (r.id ? '' : 'Create'), col)) return false;
+          if (k === 'milestones' && col === 'nodeName') {
+            return !(r.nodeId || (typeof r.nodeName === 'string' && r.nodeName.trim()));
+          }
+          return !r[col];
+        });
+      });
       if (index >= 0) {
         tab.value = k;
         return message.warning(sheets[k].title + '第 ' + (index + 1) + ' 行缺少必要信息');
@@ -2972,6 +3236,19 @@
   .denied {
     font-size: 12px;
     color: v-bind('token.colorError');
+  }
+  .legacy-period-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--di-secondary);
+  }
+  .period-hint {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--di-secondary);
   }
   @container (max-width:500px) {
     .order-grid:not(.lower) {

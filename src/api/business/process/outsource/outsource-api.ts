@@ -51,7 +51,7 @@ export const processOutsourceApi = {
   exportExcel: (params: ProcessOutsourceQueryDTO): Promise<void> =>
     getDownload('/admin/process/outsource/exports', params) as Promise<void>,
 
-  /** 查询外发工序平铺下拉选项 */
+  /** 查询外发工序平铺下拉选项（支持加工类型、仅启用与交接点集合独立过滤） */
   queryOptions: (params?: ProcessOutsourceOptionQueryDTO): Promise<ResponseModel<SelectOption[]>> =>
     getRequest('/admin/process/outsource/options', params) as unknown as Promise<ResponseModel<SelectOption[]>>,
 

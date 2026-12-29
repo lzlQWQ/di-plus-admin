@@ -31,6 +31,8 @@ export interface ProcessOutsourceQueryDTO extends PageParamModel {
 export interface ProcessOutsourceOptionQueryDTO {
   outsourceType?: number;
   onlyEnabled?: boolean;
+  /** 车间交接点集合过滤（如 [2, 4] 分别对应裁片加工、外发加工），与加工类型相互独立 */
+  handoverPoints?: number[];
 }
 
 /** 外发工序关联工序组/工序展示明细项 */

@@ -1,3 +1,9 @@
+import { apsNodeApi } from '/@/api/business/aps/node/node-api';
+import type { ApsNodeOptionQueryDTO } from '/@/api/business/aps/node/node-model';
+import { apsPeriodApi } from '/@/api/business/aps/period/period-api';
+import type { ApsPeriodOptionQueryDTO } from '/@/api/business/aps/period/period-model';
+import { apsWorkflowApi } from '/@/api/business/aps/workflow/workflow-api';
+import type { ApsWorkflowOptionQueryDTO } from '/@/api/business/aps/workflow/workflow-model';
 import { customerApi } from '/@/api/business/customer/customer-api';
 import { sampleApi } from '/@/api/business/sample/sample-api';
 import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
@@ -80,6 +86,13 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   categoryId?: Id;
   partType?: number;
   outsourceType?: number;
+  handoverPoints?: number[];
+  name?: string;
+  orderType?: number;
+  disabledFlag?: number;
+  applicableOrderType?: number;
+  excludeSubProcess?: boolean;
+  requireMainRow?: boolean;
 }
 
 /** 平铺远程候选的统一加载入口。 */
@@ -234,9 +247,36 @@ export const COMMON_SELECT_LOADER_MAP = {
     const query: ProcessOutsourceOptionQueryDTO = {};
     if (params?.outsourceType !== undefined) query.outsourceType = params.outsourceType;
     if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;
+    if (params?.handoverPoints !== undefined) query.handoverPoints = params.handoverPoints;
     return (await processOutsourceApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
   },
   processOutsourceFactoryType: async () => (await processOutsourceApi.queryFactoryTypeOptions()).data,
+  apsNode: async (params?: CommonSelectParams) => {
+    const query: ApsNodeOptionQueryDTO = {};
+    const nodeName = params?.name ?? params?.keyword;
+    if (nodeName) query.name = nodeName;
+    if (params?.orderType !== undefined) query.orderType = params.orderType;
+    if (params?.applicableOrderType !== undefined) query.applicableOrderType = params.applicableOrderType;
+    if (params?.excludeSubProcess !== undefined) query.excludeSubProcess = params.excludeSubProcess;
+    return (await apsNodeApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
+  apsWorkflow: async (params?: CommonSelectParams) => {
+    const query: ApsWorkflowOptionQueryDTO = {};
+    const workflowName = params?.name ?? params?.keyword;
+    if (workflowName) query.name = workflowName;
+    if (params?.orderType !== undefined) query.orderType = params.orderType;
+    if (params?.requireMainRow !== undefined) query.requireMainRow = params.requireMainRow;
+    return (await apsWorkflowApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
+  apsPeriod: async (params?: CommonSelectParams) => {
+    const query: ApsPeriodOptionQueryDTO = {};
+    const periodName = params?.name ?? params?.keyword;
+    if (periodName) query.name = periodName;
+    if (params?.orderType !== undefined) query.orderType = params.orderType;
+    if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;
+    if (params?.disabledFlag !== undefined) query.disabledFlag = params.disabledFlag;
+    return (await apsPeriodApi.queryOptions(Object.keys(query).length ? query : undefined)).data;
+  },
   user: async () => (await userApi.queryOptions()).data,
   userGroup: async () => (await userGroupApi.queryOptions()).data,
 } satisfies Record<string, (params?: CommonSelectParams) => Promise<SelectOption[]>>;

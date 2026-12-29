@@ -18,6 +18,7 @@ const detailTitles: Record<string,string> = {
   techConsumption:'配色分码',techPack:'包装',techWash:'洗唛',techFee:'其他费用',
   techStandard:'标准包装',techCustoms:'报关资料',techPaper:'纸样',techPattern:'图样',techCustomer:'客户尺寸',
   techGrade:'尺寸推码',techFitting:'定制量体',techFill:'充绒',techBox:'箱规',
+  calculations:'推算目标',terms:'推算参与项',
 };
 // 同名数组在不同档案含义不同，优先使用当前单据的标题。
 const sectionTitles: Record<string, Record<string, string>> = {
@@ -43,10 +44,14 @@ const sectionTitles: Record<string, Record<string, string>> = {
   srmScore: { items: '分类评分明细' },
   productPattern: { actions: '工艺动作', sizes: '部位尺码比例' },
   productCraftBank: { actions: '工艺动作' },
+  apsWorkflow: { rows: '流程节点', children: '流程子节点' },
+  apsPeriod: { rows: '周期明细', children: '周期子节点' },
 };
 export function rowLabel(resource:string, group:string) {
   const label = sectionTitles[resource]?.[group];
   if (label) return label;
+  if (group === 'rows') return '明细';
+  if (group === 'children') return '子项';
   if (resource==='sampleLoan' && group==='returns') return '归还记录';
   if (resource==='productItem' && group==='skus') return '货品规格';
   if (resource==='productItem' && group==='mappings') return '套装规格对照';
@@ -247,6 +252,7 @@ export function listButtonTrigger(resource: Module, key: string) {
   if (key === '反审核' && reversibleApproval) return 'unapprove';
   if (key === '过账' && document) return 'post';
   if (key === '归还' && resource === 'sampleLoan') return 'return';
+  if (key === '禁用' && resource === 'apsPeriod') return 'disable';
   if (key === '审核') return 'approve';
   if (key === '保存') return 'save';
 }

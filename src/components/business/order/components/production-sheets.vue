@@ -34,12 +34,44 @@
           <a-button :disabled="!styleId || !sourceNo || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved"
             :data-design-button="def.title + '·从同款单带入'" @click="pullSameStyle">从同款单带入</a-button>
         </a-space-compact>
-        <a-button v-if="group === 'milestones' && canAdd" :disabled="busy || !order.deliveryDate" data-design-trigger="saved" :data-design-button="def.title + '·按交期排节点'" @click="schedule">按交期排节点</a-button>
+        <a-button
+          v-if="group === 'milestones' && hasPreviewPerm"
+          :disabled="busy || previewing || !canPreviewMilestone || !order.periodId || !!periodCandidateError || !order.deliveryDate"
+          :loading="previewing"
+          data-design-trigger="saved"
+          :data-design-button="def.title + '·按交期排节点'"
+          @click="schedule"
+          >按交期排节点</a-button
+        >
         <a-button type="primary" v-if="canAdd" :disabled="busy || (group !== 'milestones' && !styleId)" data-design-trigger="saved" :data-design-button="def.title + '·新增行'" @click="add()">新增行</a-button>
       </a-space>
     </header>
     <a-alert v-if="group !== 'milestones' && !styles.length" show-icon message="请先在订单数据中选择款号，并确认有权查看款号。" />
     <a-alert v-if="sizeWarning && canPull" show-icon type="warning" :message="sizeWarning" />
+    <template v-if="group === 'milestones'">
+      <a-alert v-if="periodCandidateError" show-icon type="warning" :message="periodCandidateError" />
+      <div v-else-if="periodCandidateLoading" class="hint">正在加载排产方案候选节点…</div>
+      <div v-else-if="order.periodId && periodCandidates.length" class="candidate-strip">
+        <span class="candidate-label">方案候选顺序（不自动插行）：</span>
+        <span class="candidate-chain">
+          <template v-for="(item, idx) in periodCandidates" :key="item.workflowRowId || idx">
+            <a-tag>{{ idx + 1 }}. {{ item.nodeName || '未命名节点' }}</a-tag>
+            <span v-if="idx < periodCandidates.length - 1" class="candidate-arrow">→</span>
+          </template>
+        </span>
+      </div>
+      <a-alert
+        v-if="rescheduleSnapshot"
+        show-icon
+        type="info"
+        :message="`已应用按交期重排预览（新增 ${rescheduleSnapshot.dto.added.length} 行、更新 ${rescheduleSnapshot.dto.updated.length} 行），请核对草稿后点击订单「保存」生效。`"
+      >
+        <template #action>
+          <a-button v-if="editable" type="link" size="small" :disabled="busy" @click="emit('revertReschedule')">撤销预览</a-button>
+        </template>
+      </a-alert>
+      <span v-else-if="editable && hasPreviewPerm && previewBlockedHint" class="hint">{{ previewBlockedHint }}</span>
+    </template>
     <span v-if="group === 'measurements' && unitVisible && order.sizeUnit" class="hint"
       >尺寸单位 · {{ order.sizeUnit }} {{ rows.length ? '（已有尺寸，单位已锁定）' : '' }}</span
     >
@@ -54,14 +86,76 @@
       :scroll="{ x: 'max-content', y: 'max(260px, 55dvh)' }"
     >
       <template #bodyCell="{ column, record, index }">
-        <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable && !frozenMaterial(record)" />
+        <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable && !frozenMaterial(record) && !isRescheduleAdded(record)" />
         <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'actions'" :size="4">
-          <a-button type="link" size="small" v-if="canAdd" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·复制'" @click="add(record)">复制</a-button>
-          <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·移除'" @click="remove(record)"
-            >移除</a-button
-          >
+          <a-tag v-if="isRescheduleAdded(record)" color="processing">待保存重排</a-tag>
+          <template v-else>
+            <a-button type="link" size="small" v-if="canAdd" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·复制'" @click="add(record)">复制</a-button>
+            <a-button type="text" danger size="small" v-if="!record.id || writable(def.guard, record)" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·移除'" @click="remove(record)"
+              >移除</a-button
+            >
+          </template>
         </a-space>
+        <template v-else-if="group === 'milestones' && column.dataIndex === 'nodeName'">
+          <div v-if="isRescheduleAdded(record) || !writable('nodeName', record)" class="milestone-readonly">
+            <span>{{ record.nodeName || '—' }}</span>
+            <a-tag v-if="isRescheduleAdded(record)" color="processing">重排新增</a-tag>
+            <a-tag v-else-if="isRescheduleUpdated(record)" color="blue">重排更新</a-tag>
+          </div>
+          <div v-else class="node-cell">
+            <template v-if="!isManualNodeRow(record)">
+              <CommonSelect
+                type="apsNode"
+                :params="apsNodeParams"
+                :value="record.nodeId ?? undefined"
+                :historical-labels="nodeHistoricalLabels(record)"
+                :disabled="busy"
+                placeholder="选择生产节点"
+                @update:value="handleNodePicked(record, $event)"
+              />
+              <a-button type="link" size="small" :disabled="busy" @click="toggleNodeMode(record, true)">手工</a-button>
+            </template>
+            <template v-else>
+              <a-input
+                :value="typeof record.nodeName === 'string' ? record.nodeName : undefined"
+                :disabled="busy"
+                aria-label="节点名称"
+                placeholder="输入节点名称"
+                :maxlength="100"
+                @update:value="handleNodeTextChange(record, $event)"
+              />
+              <a-button v-if="canSelectApsNode" type="link" size="small" :disabled="busy" @click="toggleNodeMode(record, false)">选档案</a-button>
+            </template>
+          </div>
+        </template>
+        <template v-else-if="group === 'milestones' && column.dataIndex === 'plannedDate'">
+          <div class="milestone-date-cell">
+            <span v-if="isRescheduleAdded(record) || !writable('plannedDate', record)">{{ record.plannedDate ?? '—' }}</span>
+            <a-date-picker
+              v-else
+              :value="typeof record.plannedDate === 'string' ? record.plannedDate : undefined"
+              value-format="YYYY-MM-DD"
+              :disabled="busy"
+              @update:value="handleMilestoneDateChange(record, 'plannedDate', $event)"
+            />
+            <a-tag v-if="isRescheduleUpdated(record)" color="blue">重排更新</a-tag>
+            <a-tag v-else-if="isManualAdjusted(record)" color="gold">手调日期</a-tag>
+          </div>
+        </template>
+        <template v-else-if="group === 'milestones' && column.dataIndex === 'actualDate'">
+          <span v-if="isRescheduleAdded(record) || !writable('actualDate', record)">{{ record.actualDate ?? '—' }}</span>
+          <a-date-picker
+            v-else
+            :value="typeof record.actualDate === 'string' ? record.actualDate : undefined"
+            value-format="YYYY-MM-DD"
+            :disabled="busy"
+            @update:value="handleMilestoneDateChange(record, 'actualDate', $event)"
+          />
+        </template>
+        <template v-else-if="group === 'milestones' && column.dataIndex === 'remark' && isRescheduleAdded(record)">
+          <span>{{ record.remark ?? '—' }}</span>
+        </template>
         <template v-else-if="column.dataIndex === 'itemId'">{{ styleText(record) }}</template>
         <template v-else-if="column.dataIndex === 'childItemId'">
           <a-select
@@ -176,8 +270,85 @@
     </span>
     <span v-if="group === 'productionBom'" class="hint">款色、款码或 PO 留空时适用于全部。新增行保存时按适用件数匹配阶梯损耗，已保存行不自动重算。</span>
     <span v-if="group === 'milestones'" class="hint"
-      >按字典顺序排期，出厂、交货取单头日期，其余节点按生产周期或开单日至最晚下线日均分。未填下线日时以交期为准，最迟不超过出厂日。重排保留完成日期、备注和自定义节点。</span
+      >可从排产档案选择大货/通用节点或手工录入名称；选择方案只展开候选顺序，不自动插行。点击“按交期排节点”由服务端按订单日期与周期天数试算预览，确认后随整单保存生效；手调日期、手工节点、完成日期、备注及动态列均予保留。</span
     >
+    <a-modal
+      v-if="group === 'milestones'"
+      :open="previewOpen"
+      title="按交期排节点预览"
+      width="min(760px, 94vw)"
+      :mask-closable="false"
+      @cancel="cancelPreview"
+    >
+      <div v-if="previewData" class="preview-body">
+        <div class="preview-summary">
+          <span v-if="previewData.periodName">方案：<b>{{ previewData.periodName }}</b></span>
+          <span v-if="previewData.startDate || previewData.endDate"
+            >排期区间：<b>{{ previewData.startDate || '—' }}</b> 至 <b>{{ previewData.endDate || '—' }}</b></span
+          >
+          <a-space :size="6" wrap>
+            <a-tag color="processing">新增 {{ previewData.added.length }}</a-tag>
+            <a-tag color="blue">更新 {{ previewData.updated.length }}</a-tag>
+            <a-tag>保留 {{ previewData.kept.length }}</a-tag>
+          </a-space>
+        </div>
+        <a-alert
+          v-if="!previewData.added.length && !previewData.updated.length"
+          type="info"
+          show-icon
+          message="当前草稿无需新增或更新计划日期，请核对下方保留项说明。"
+        />
+        <div v-if="previewData.added.length" class="preview-section">
+          <h4>新增节点（{{ previewData.added.length }}）</h4>
+          <a-list size="small" bordered :data-source="previewData.added">
+            <template #renderItem="{ item }">
+              <a-list-item class="preview-row">
+                <span>{{ item.nodeName || '—' }}</span>
+                <span class="preview-date">{{ item.plannedDate || '—' }}</span>
+              </a-list-item>
+            </template>
+          </a-list>
+        </div>
+        <div v-if="previewData.updated.length" class="preview-section">
+          <h4>更新计划日期（{{ previewData.updated.length }}）</h4>
+          <a-list size="small" bordered :data-source="previewData.updated">
+            <template #renderItem="{ item }">
+              <a-list-item class="preview-row">
+                <span>{{ item.nodeName || '—' }}</span>
+                <span class="preview-date">{{ item.previousPlannedDate || '—' }} → <b>{{ item.plannedDate || '—' }}</b></span>
+              </a-list-item>
+            </template>
+          </a-list>
+        </div>
+        <div v-if="previewData.kept.length" class="preview-section">
+          <h4>保留行（{{ previewData.kept.length }}）</h4>
+          <a-list size="small" bordered :data-source="previewData.kept">
+            <template #renderItem="{ item }">
+              <a-list-item class="preview-row">
+                <span>{{ item.nodeName || '—' }}</span>
+                <span class="preview-date">{{ item.plannedDate || '—' }}</span>
+                <span v-if="item.reason" class="preview-reason">{{ item.reason }}</span>
+              </a-list-item>
+            </template>
+          </a-list>
+        </div>
+        <span class="hint">确认应用仅更新本地草稿并记录重排依据，不直接写库；请核对后点击订单「保存」生效。</span>
+      </div>
+      <template #footer>
+        <div class="preview-footer">
+          <a-space>
+            <a-button @click="cancelPreview">取消</a-button>
+            <a-button
+              v-if="previewData && (previewData.added.length || previewData.updated.length)"
+              type="primary"
+              :disabled="busy"
+              @click="confirmPreview"
+              >确认应用</a-button
+            >
+          </a-space>
+        </div>
+      </template>
+    </a-modal>
   </section>
 </template>
 <script setup lang="ts">
@@ -192,12 +363,14 @@
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { appendPlanSizes } from './plan-quantities';
   import PoInput from '/@/components/business/order/components/po-input.vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import type { ApsPeriodRowVO } from '/@/api/business/aps/period/period-model';
+  import type { Id } from '/@/types/id';
   import {
     sheets,
     cloneForDisplay,
     orderStyles,
     mergeSheet,
-    stagePlan,
     orderedStages,
     centimeterUnit,
     materialChoices,
@@ -205,11 +378,24 @@
     bomChildren,
     frozenChildren,
     childLabel,
+    milestoneBasisKey,
+    milestoneChangesPayload,
+    isMilestoneManuallyAdjusted,
+    isRescheduleAddedRow,
+    revertMilestonePreview,
+    type MilestoneRescheduleSnapshot,
     type Sheet,
     type SheetRow,
   } from './production-sheets';
   import { supplyApi, type SupplyOption } from '/@/api/business/supply/supply-api';
-  import { fetchOrderSheets, type Order } from '/@/api/business/order/order-api';
+  import {
+    fetchOrderSheets,
+    orderApi,
+    type Order,
+    type ProductionMilestoneChangeDTO,
+    type ProductionMilestonePreviewDTO,
+    type ProductionMilestonePreviewVO,
+  } from '/@/api/business/order/order-api';
   import { sameStyleOrder } from '/@/api/business/order/production-files';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
@@ -222,13 +408,44 @@
   import { useRowColumns } from '/@/components/business/design/row-columns';
   import { detailHeader } from '/@/components/business/design/detail-page';
   const rowColumns = useRowColumns();
-  const props = defineProps<{ group: Sheet; order: Order; rows: SheetRow[]; editable: boolean; busy: boolean }>();
-  const emit = defineEmits<{ change: [rows: SheetRow[]]; savedAction: [key: string] }>();
+  const props = withDefaults(
+    defineProps<{
+      group: Sheet;
+      order: Order;
+      rows: SheetRow[];
+      initialRows?: SheetRow[];
+      editable: boolean;
+      busy: boolean;
+      periodCandidates?: ApsPeriodRowVO[];
+      periodCandidateLoading?: boolean;
+      periodCandidateError?: string;
+      removedMilestoneIds?: Id[];
+      rescheduleSnapshot?: MilestoneRescheduleSnapshot | null;
+    }>(),
+    {
+      initialRows: () => [],
+      periodCandidates: () => [],
+      periodCandidateLoading: false,
+      periodCandidateError: '',
+      removedMilestoneIds: () => [],
+      rescheduleSnapshot: null,
+    }
+  );
+  const emit = defineEmits<{
+    change: [rows: SheetRow[]];
+    savedAction: [key: string];
+    removeMilestone: [id: Id];
+    manualMilestoneEdit: [];
+    applyReschedule: [preview: ProductionMilestonePreviewVO, basisKey: string];
+    revertReschedule: [];
+  }>();
   const onChange = (action: string) => emit('savedAction', '详情·' + def.value.title + '·' + action);
+  const apsNodeParams = { applicableOrderType: 0 };
   const user = useUserStore(),
     dict = useDictStore(),
     styleId = ref<string>(),
-    loading = ref(false);
+    loading = ref(false),
+    previewing = ref(false);
   const def = computed(() => sheets[props.group]);
   const lineView = (key: string) => user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', key);
   const styles = computed(() => orderStyles(props.order, lineView));
@@ -245,6 +462,33 @@
   const writable = (key: string, row: SheetRow) => props.editable && !frozenMaterial(row) && allow(def.value.resource + (row.id ? '' : 'Create'), key);
   const canItem = computed(() => visible('itemId') && visible('itemCode'));
   const unitVisible = computed(() => user.canViewField('productionOrder', 'sizeUnit'));
+  const canSelectApsNode = computed(() => user.hasPermission('aps:node:query') && user.canViewField('apsNode', 'name'));
+  const hasPreviewPerm = computed(() => user.hasPermission('order:productionorder:milestonePreview'));
+  const canPreviewMilestone = computed(() => {
+    if (props.group !== 'milestones' || !props.editable || !hasPreviewPerm.value) return false;
+    const milestoneWriteOk =
+      allow('productionOrderMilestoneCreate', 'nodeName') &&
+      allow('productionOrderMilestoneCreate', 'plannedDate') &&
+      (!props.order.id || (allow('productionOrderMilestone', 'nodeName') && allow('productionOrderMilestone', 'plannedDate')));
+    const headerViewOk = ['periodName', 'orderDate', 'plannedOfflineDate', 'exFactoryDate', 'deliveryDate', 'cycleDays'].every((k) =>
+      user.canViewField('productionOrder', k)
+    );
+    const sourceViewOk =
+      user.hasPermission('aps:period:query') &&
+      user.hasPermission('aps:workflow:query') &&
+      user.hasPermission('aps:node:query') &&
+      ['name', 'workflowId', 'disabledFlag', 'rows'].every((k) => user.canViewField('apsPeriod', k)) &&
+      ['name', 'orderType', 'rows'].every((k) => user.canViewField('apsWorkflow', k)) &&
+      ['nodeId', 'scheduleType', 'sortOrder'].every((k) => user.canViewField('apsWorkflowRow', k)) &&
+      ['name', 'nodeType'].every((k) => user.canViewField('apsNode', k));
+    return milestoneWriteOk && headerViewOk && sourceViewOk;
+  });
+  const previewBlockedHint = computed(() => {
+    if (!canPreviewMilestone.value) return '缺少按交期排节点所需的字段或排产来源查看权限。';
+    if (!props.order.periodId) return '请先在「生产与交付」选择已启用的大货生产周期方案后再按交期排节点。';
+    if (!props.order.deliveryDate) return '请先填写交货日期后再按交期排节点。';
+    return '';
+  });
   const sizeWarning = computed(() =>
     props.group !== 'measurements'
       ? ''
@@ -304,10 +548,10 @@
       user.hasPermission('product:item:query') &&
       user.canViewField('productItem', props.group === 'productionBom' ? 'materials' : 'measurements')
   );
-  const choices = ['unitName', 'nodeName', 'styleColor', 'styleSize', 'sizeCode', 'color', 'sizeName', 'specName', 'colorNumber'];
+  const choices = ['unitName', 'styleColor', 'styleSize', 'sizeCode', 'color', 'sizeName', 'specName', 'colorNumber'];
   const decimals = ['quantity', 'price', 'ratio', 'lossRate', 'tolerance', 'value'];
   const mateSources = ['采购', '加工', '客供', '厂供', '库存', '代购', '包料'].map((value) => ({ value, label: value }));
-  const widths: Record<string, number> = { itemId: 170, materialId: 320, plannedDate: 162, actualDate: 162, remark: 215, po: 150, method: 170, lossRate: 172 };
+  const widths: Record<string, number> = { itemId: 170, materialId: 320, nodeName: 256, plannedDate: 224, actualDate: 162, remark: 215, po: 150, method: 170, lossRate: 172 };
   const columns = computed(() => [
     { title: '行', dataIndex: 'idx', width: 44, headerQuery: false },
     ...Object.entries(def.value.fields)
@@ -482,8 +726,7 @@
   }
   function options(r: SheetRow, k: string): { value: string }[] {
     if (k === 'specName' || k === 'colorNumber') return canSuggest(r, k) ? catalogs.get(catalogKey(r))?.[k] || [] : [];
-    if (k === 'nodeName' || k === 'unitName')
-      return orderedStages(dict.getDictData(k === 'nodeName' ? 'order_stage' : MATERIAL_UNIT)).map((v) => ({ value: v.dataLabel }));
+    if (k === 'unitName') return orderedStages(dict.getDictData(MATERIAL_UNIT)).map((v) => ({ value: v.dataLabel }));
     if (!r.itemId || !visible('itemId') || !lineView('itemId')) return [];
     const color = k === 'styleColor' || k === 'color';
     const showCode = k === 'styleColor' && lineView('colorCode');
@@ -497,7 +740,69 @@
       )
     ).map((value) => ({ value }));
   }
-  const copyRows = (rows: SheetRow[]) => cloneForDisplay(props.group, rows, allow, (r, k) => user.canViewField(r, k));
+  const manualNodeModes = reactive(new Map<number, boolean>());
+  const initialById = computed(() => new Map(props.initialRows.filter((r) => r.id).map((r) => [r.id!, r])));
+  const isRescheduleAdded = (row: SheetRow) => isRescheduleAddedRow(row, props.rescheduleSnapshot);
+  const isRescheduleUpdated = (row: SheetRow) =>
+    Boolean(row.id && props.rescheduleSnapshot?.dto.updated.some((item) => item.id === row.id && item.plannedDate === row.plannedDate));
+  const isManualAdjusted = (row: SheetRow) =>
+    isMilestoneManuallyAdjusted(row, row.id ? initialById.value.get(row.id) : undefined, props.rescheduleSnapshot);
+  function nodeHistoricalLabels(row: SheetRow): Record<Id, string> | undefined {
+    if (!row.nodeId || typeof row.nodeName !== 'string' || !row.nodeName) return undefined;
+    return { [row.nodeId]: row.nodeName };
+  }
+  function isManualNodeRow(row: SheetRow): boolean {
+    if (!canSelectApsNode.value) return true;
+    const key = keyOf(row);
+    if (manualNodeModes.has(key)) return manualNodeModes.get(key)!;
+    if (row.nodeId) return false;
+    return Boolean(typeof row.nodeName === 'string' && row.nodeName.trim());
+  }
+  function detachAutoMilestone(row: SheetRow) {
+    if (row.workflowRowId != null || row.manualAdjustedFlag != null) {
+      row.workflowRowId = null;
+      row.manualAdjustedFlag = null;
+    }
+  }
+  function toggleNodeMode(row: SheetRow, manual: boolean) {
+    if (props.busy || !writable('nodeName', row)) return;
+    manualNodeModes.set(keyOf(row), manual);
+    if (manual) {
+      if (row.nodeId) {
+        row.nodeId = null;
+        detachAutoMilestone(row);
+        emit('manualMilestoneEdit');
+      }
+    } else if (!row.nodeId && row.nodeName) {
+      row.nodeName = undefined;
+      detachAutoMilestone(row);
+      emit('manualMilestoneEdit');
+    }
+  }
+  function handleNodePicked(row: SheetRow, value?: Id | Id[]) {
+    if (props.busy || !writable('nodeName', row)) return;
+    const nextId = typeof value === 'string' && value ? value : null;
+    if ((row.nodeId ?? null) === nextId) return;
+    row.nodeId = nextId;
+    const candidate = nextId ? props.periodCandidates.find((item) => item.nodeId === nextId) : undefined;
+    row.nodeName = candidate?.nodeName ?? undefined;
+    detachAutoMilestone(row);
+    emit('manualMilestoneEdit');
+  }
+  function handleNodeTextChange(row: SheetRow, value?: string) {
+    if (props.busy || !writable('nodeName', row)) return;
+    row.nodeId = null;
+    row.nodeName = value;
+    detachAutoMilestone(row);
+    emit('manualMilestoneEdit');
+  }
+  function handleMilestoneDateChange(row: SheetRow, field: 'plannedDate' | 'actualDate', value?: string | null) {
+    if (props.busy || !writable(field, row)) return;
+    row[field] = value ?? undefined;
+    emit('manualMilestoneEdit');
+  }
+  const copyRows = (rows: SheetRow[]) =>
+    cloneForDisplay(props.group, rows, allow, (r, k) => user.canViewField(r, k), canSelectApsNode.value);
   function add(r?: SheetRow) {
     if (r && frozenMaterial(r)) return message.warning('请先撤审该类用料');
     if (r?.childItemId && !writable('childItemId', {})) return message.warning('复制此行需要领料子款的新增填写权限');
@@ -505,14 +810,27 @@
     if (r && props.group === 'productionBom' && (!r.materialId || !canMaterial(r))) return message.warning('无法复制无权查看的物料');
     if (r && props.group !== 'milestones' && !r.itemId) return message.warning('无法复制无权查看的款号');
     const row: SheetRow = r ? copyRows([r])[0] : props.group === 'milestones' ? {} : { itemId: styleId.value };
-    if (r) rowColumns.copy(props.group,r,row);
+    if (r) rowColumns.copy(props.group, r, row);
     if (!r && props.group === 'productionBom') row.accessoryFlag = !canAddMaterial(false);
-    emit('change', [...props.rows, row]);
+    const base = props.group === 'milestones' ? revertMilestonePreview(props.rows, props.rescheduleSnapshot) : props.rows;
+    emit('change', [...base, row]);
+    if (props.group === 'milestones') emit('manualMilestoneEdit');
     onChange(r ? '复制' : '新增行');
   }
   function remove(row: SheetRow) {
     const i = props.rows.indexOf(row);
-    if (props.busy || !props.editable || !props.rows[i] || (props.rows[i].id && !writable(def.value.guard, props.rows[i]))) return;
+    const target = props.rows[i];
+    if (props.busy || !props.editable || !target || isRescheduleAdded(target) || (target.id && !writable(def.value.guard, target))) return;
+    if (props.group === 'milestones') {
+      const base = revertMilestonePreview(props.rows, props.rescheduleSnapshot).filter((item) =>
+        target.id ? item.id !== target.id : item !== target
+      );
+      emit('change', base);
+      if (target.id) emit('removeMilestone', target.id);
+      else emit('manualMilestoneEdit');
+      onChange('移除');
+      return;
+    }
     emit(
       'change',
       props.rows.filter((_, j) => i !== j)
@@ -671,13 +989,99 @@
       loading.value = false;
     }
   }
-  function schedule() {
-    if (!canAdd.value || props.busy || props.group !== 'milestones') return;
-    try {
-      propose(stagePlan(dict.getDictData('order_stage'), props.order));
-    } catch (e) {
-      message.warning((e as Error).message);
+  const previewOpen = ref(false);
+  const previewData = ref<ProductionMilestonePreviewVO | null>(null);
+  let milestonePreviewToken = 0;
+  let previewBasisKey = '';
+  let previewDraftSignature = '';
+  let previewSession: ReturnType<typeof captureSession> | undefined;
+
+  function currentDraftSignature() {
+    const changes = milestoneChangesPayload(props.rows, props.initialRows, allow, {
+      reschedule: props.rescheduleSnapshot,
+    });
+    return JSON.stringify({ changes, removed: props.removedMilestoneIds });
+  }
+  function cancelPreview() {
+    milestonePreviewToken++;
+    previewOpen.value = false;
+    previewData.value = null;
+  }
+  watch(
+    () => [props.order.id, milestoneBasisKey(props.order)] as const,
+    () => {
+      if (previewOpen.value || previewing.value) cancelPreview();
     }
+  );
+  async function schedule() {
+    if (previewing.value || props.busy || props.group !== 'milestones' || !canPreviewMilestone.value) return;
+    if (!props.order.periodId) return message.warning('请先在「生产与交付」选择已启用的大货生产周期方案');
+    if (props.periodCandidateError) return message.warning(props.periodCandidateError);
+    if (!props.order.deliveryDate) return message.warning('请先填写交货日期');
+    if ((!props.order.cycleDays || props.order.cycleDays <= 0) && !props.order.orderDate) {
+      return message.warning('未填生产周期天数或填 0 时，请先填写开单日期');
+    }
+    previewing.value = true;
+    const reqToken = ++milestonePreviewToken;
+    const reqSession = captureSession();
+    const basisKey = milestoneBasisKey(props.order);
+    const milestoneChanges = milestoneChangesPayload(props.rows, props.initialRows, allow, {
+      reschedule: props.rescheduleSnapshot,
+    }) as ProductionMilestoneChangeDTO[];
+    const draftSig = JSON.stringify({ changes: milestoneChanges, removed: props.removedMilestoneIds });
+    const input: ProductionMilestonePreviewDTO = {
+      ...(props.order.id ? { orderId: props.order.id, version: props.order.version ?? null } : {}),
+      periodId: props.order.periodId,
+      orderDate: props.order.orderDate ?? null,
+      plannedOfflineDate: props.order.plannedOfflineDate ?? null,
+      exFactoryDate: props.order.exFactoryDate ?? null,
+      deliveryDate: props.order.deliveryDate ?? null,
+      cycleDays: props.order.cycleDays ?? null,
+      ...(milestoneChanges.length ? { milestoneChanges } : {}),
+      ...(props.removedMilestoneIds.length ? { removedMilestoneIds: [...props.removedMilestoneIds] } : {}),
+    };
+    try {
+      const { data } = await orderApi('productionOrder').previewMilestones(input);
+      if (
+        !active ||
+        reqToken !== milestonePreviewToken ||
+        !isCurrentSession(reqSession) ||
+        milestoneBasisKey(props.order) !== basisKey ||
+        currentDraftSignature() !== draftSig ||
+        !canPreviewMilestone.value
+      ) {
+        return;
+      }
+      previewData.value = data;
+      previewBasisKey = basisKey;
+      previewDraftSignature = draftSig;
+      previewSession = reqSession;
+      previewOpen.value = true;
+    } catch {
+      // 接口层已展示具体失败原因，保留原草稿不变。
+    } finally {
+      previewing.value = false;
+    }
+  }
+  function confirmPreview() {
+    if (!previewData.value || props.busy) return;
+    if (
+      !active ||
+      !previewSession ||
+      !isCurrentSession(previewSession) ||
+      !canPreviewMilestone.value ||
+      milestoneBasisKey(props.order) !== previewBasisKey ||
+      currentDraftSignature() !== previewDraftSignature
+    ) {
+      cancelPreview();
+      return message.warning('订单资料、排产方案或节点草稿已变化，请重新预览');
+    }
+    const result = previewData.value;
+    const basisKey = previewBasisKey;
+    previewOpen.value = false;
+    previewData.value = null;
+    emit('applyReschedule', result, basisKey);
+    onChange('按交期排节点');
   }
 </script>
 <style scoped lang="less">
@@ -699,11 +1103,76 @@
     grid-template-columns: 84px minmax(0, 1fr);
     gap: 8px;
   }
-  .loss-trial {
+  .loss-trial,
+  .node-cell {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 4px;
+  }
+  .milestone-readonly,
+  .milestone-date-cell {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .candidate-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: var(--di-canvas);
+    font-size: 13px;
+  }
+  .candidate-label {
+    color: var(--di-secondary);
+  }
+  .candidate-chain {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .candidate-arrow {
+    color: var(--di-secondary);
+  }
+  .preview-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .preview-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+  }
+  .preview-section h4 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .preview-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .preview-date {
+    font-variant-numeric: tabular-nums;
+    margin-left: auto;
+  }
+  .preview-reason {
+    color: var(--di-secondary);
+    font-size: 12px;
+  }
+  .preview-footer {
+    display: flex;
+    justify-content: flex-start;
   }
   .sheet :deep(.ant-picker),
   .sheet :deep(.ant-select),

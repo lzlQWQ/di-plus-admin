@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { canCreateRecord, designRights, modules, type Module } from '../modules';
+import { describe, expect, it, vi } from 'vitest';
+import { canCreateRecord, designRights, modules, workspaceRights, type Module } from '../modules';
+import { listButtonTrigger, rowLabel, webhookPath, webhookPermission } from '../page-design';
+import { systemFieldOptions, systemFields } from '../required-fields';
+
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
+vi.mock('/@/store/modules/system/user', () => ({ useUserStore: vi.fn() }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), success: vi.fn() } }));
 
 describe('公司设计操作', () => {
   const user = (...points: string[]) => ({ permissionsReady: true, hasPermission: (code: string) => points.includes(code) });
@@ -34,5 +41,40 @@ describe('公司设计操作', () => {
     for (const key of Object.keys(modules) as Module[]) {
       expect(designRights(key, { permissionsReady: true, hasPermission: () => true }).edit).toBe(modules[key].source === key);
     }
+  });
+  it('排产三档独立登记设计权、明细组标题与受保护字段，且不开放通用主档写入和导入导出', () => {
+    expect(modules.apsNode).toEqual({ title: '生产节点', path: '/business/aps/node/list', permission: 'aps:node', source: 'apsNode' });
+    expect(modules.apsWorkflow).toEqual({ title: '生产流程', path: '/business/aps/workflow/list', permission: 'aps:workflow', source: 'apsWorkflow' });
+    expect(modules.apsPeriod).toEqual({ title: '生产周期', path: '/business/aps/period/list', permission: 'aps:period', source: 'apsPeriod' });
+
+    const nodeDesigner = user('aps:node:query', 'design:apsNode:edit', 'design:apsNode:fields', 'design:apsNode:publish');
+    expect(designRights('apsNode', nodeDesigner)).toEqual({
+      edit: true, fields: true, layout: false, required: false, buttons: false, rows: false, remove: false, publish: true,
+    });
+    expect(designRights('apsWorkflow', nodeDesigner).edit).toBe(false);
+    expect(designRights('apsPeriod', nodeDesigner).edit).toBe(false);
+
+    const allAccess = { permissionsReady: true, hasPermission: () => true, canViewField: () => true };
+    for (const resource of ['apsNode', 'apsWorkflow', 'apsPeriod'] as const) {
+      expect(workspaceRights(resource, allAccess)).toEqual({ query: true, update: false, import: false, export: false });
+      expect(webhookPermission(resource)).toBe(`design:${resource}:webhook`);
+      expect(webhookPath(resource)).toBe(`/admin/pageFields/${resource}/webhook-events`);
+      expect(systemFieldOptions(resource, []).every((option) => /[\u4e00-\u9fa5]/.test(option.label))).toBe(true);
+    }
+
+    expect(systemFields('apsNode')).toEqual(['name']);
+    expect(systemFields('apsWorkflow')).toEqual(['name', 'orderType']);
+    expect(systemFields('apsPeriod')).toEqual(['name', 'workflowId']);
+
+    expect(rowLabel('apsWorkflow', 'rows')).toBe('流程节点');
+    expect(rowLabel('apsWorkflow', 'calculations')).toBe('推算目标');
+    expect(rowLabel('apsWorkflow', 'terms')).toBe('推算参与项');
+    expect(rowLabel('apsWorkflow', 'children')).toBe('流程子节点');
+    expect(rowLabel('apsPeriod', 'rows')).toBe('周期明细');
+    expect(rowLabel('apsPeriod', 'children')).toBe('周期子节点');
+
+    expect(listButtonTrigger('apsPeriod', '启用')).toBe('enable');
+    expect(listButtonTrigger('apsPeriod', '禁用')).toBe('disable');
+    expect(listButtonTrigger('apsNode', '禁用')).toBeUndefined();
   });
 });

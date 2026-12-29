@@ -4,7 +4,7 @@
     <!-- 顶部logo区域 -->
     <div class="logo" @click="onGoHome">
       <img class="logo-img" :src="config.menuLogo" alt="" />
-      <div class="title" :title="websiteName">{{ websiteName === 'DiPlus管理平台' ? 'DiPlus' : websiteName }}</div>
+      <div class="title" :title="websiteName">{{ websiteName }}</div>
     </div>
     <!-- 一级菜单展示 -->
     <a-menu :selectedKeys="selectedKeys" mode="inline" class="di-navigation" :inline-indent="8" :theme="theme">

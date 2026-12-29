@@ -142,6 +142,83 @@ export interface SettlementRow {
   quantity?: string;
   price?: string;
 }
+/** 生产订单按交期试算预览提交的人工节点差异项。 */
+export interface ProductionMilestoneChangeDTO {
+  id?: Id;
+  nodeId?: Id | null;
+  nodeName?: string | null;
+  plannedDate?: string | null;
+  actualDate?: string | null;
+  remark?: string | null;
+}
+
+/** 生产订单按交期排节点试算预览请求参数（POST /admin/order/production-order/milestone-preview）。 */
+export interface ProductionMilestonePreviewDTO {
+  orderId?: Id | null;
+  version?: number | null;
+  periodId: Id;
+  orderDate?: string | null;
+  plannedOfflineDate?: string | null;
+  exFactoryDate?: string | null;
+  deliveryDate?: string | null;
+  cycleDays?: number | null;
+  milestoneChanges?: ProductionMilestoneChangeDTO[];
+  removedMilestoneIds?: Id[];
+}
+
+/** 生产订单按交期排节点试算预览单行结果。 */
+export interface ProductionMilestonePreviewRowVO {
+  id?: Id | null;
+  workflowRowId?: Id | null;
+  nodeId?: Id | null;
+  nodeName?: string | null;
+  previousPlannedDate?: string | null;
+  plannedDate?: string | null;
+  sortOrder?: number | null;
+  manualAdjustedFlag?: number | null;
+  reason?: string | null;
+}
+
+/** 生产订单按交期排节点试算预览响应视图（含版本依据与新增/更新/保留三组结果）。 */
+export interface ProductionMilestonePreviewVO {
+  periodId: Id;
+  periodName?: string | null;
+  periodVersion: number;
+  workflowId: Id;
+  workflowVersion: number;
+  nodeVersions: Record<Id, number>;
+  startDate?: string | null;
+  endDate?: string | null;
+  added: ProductionMilestonePreviewRowVO[];
+  updated: ProductionMilestonePreviewRowVO[];
+  kept: ProductionMilestonePreviewRowVO[];
+}
+
+/** 整单保存确认重排时的新增自动节点项。 */
+export interface MilestoneRescheduleAddedDTO {
+  workflowRowId: Id;
+  nodeId: Id;
+  plannedDate: string;
+}
+
+/** 整单保存确认重排时的更新自动节点项。 */
+export interface MilestoneRescheduleUpdatedDTO {
+  id: Id;
+  workflowRowId: Id;
+  plannedDate: string;
+}
+
+/** 整单保存随订单一并提交的确认重排载荷。 */
+export interface MilestoneRescheduleDTO {
+  periodId: Id;
+  periodVersion: number;
+  workflowId: Id;
+  workflowVersion: number;
+  nodeVersions: Record<Id, number>;
+  added: MilestoneRescheduleAddedDTO[];
+  updated: MilestoneRescheduleUpdatedDTO[];
+}
+
 export type SheetRow = {
   id?: string;
   itemId?: string;
@@ -153,7 +230,10 @@ export type SheetRow = {
   materialName?: string;
   accessoryFlag?: boolean;
   sourceVersion?: number;
-  [key: string]: string | number | boolean | undefined;
+  nodeId?: Id | null;
+  workflowRowId?: Id | null;
+  manualAdjustedFlag?: number | null;
+  [key: string]: string | number | boolean | null | undefined;
 };
 export interface Order {
   productionReview?: Partial<Record<'submitted' | 'released' | 'colors' | 'packing' | 'hours' | 'instructions' | 'fabric' | 'accessory', boolean>>;
@@ -170,7 +250,10 @@ export interface Order {
   orderClass?: string;
   plannedOfflineDate?: string;
   sizeUnit?: string;
+  periodId?: Id | null;
   periodName?: string;
+  removedMilestoneIds?: Id[];
+  milestoneReschedule?: MilestoneRescheduleDTO | null;
   paymentStages?: string;
   installments?: SettlementRow[];
   expenses?: SettlementRow[];
@@ -888,6 +971,9 @@ function productionOrderApi() {
       return op === 'delete' ? deleteRequest('/admin/order/production-order', command) : putRequest(`/admin/order/production-order/${op}`, command);
     },
     exportRows: (params: object) => getDownload('/admin/order/production-order/exports', params),
+    /** 生产订单按交期排节点试算预览（不写库、不发号）。 */
+    previewMilestones: (input: ProductionMilestonePreviewDTO) =>
+      postRequest('/admin/order/production-order/milestone-preview', input) as unknown as Promise<ResponseModel<ProductionMilestonePreviewVO>>,
   };
 }
 
@@ -967,6 +1053,9 @@ export function purchaseBySupplier(source: 'fabricRequisition' | 'accessoryRequi
     : postRequest('/admin/order/accessory-requisition/purchases', input)) as unknown as Promise<ResponseModel<Id[]>>;
 }
 
+export function orderApi(kind: 'productionOrder'): ReturnType<typeof productionOrderApi>;
+export function orderApi(kind: Exclude<Kind, 'productionOrder'>): ReturnType<typeof fabricPurchaseApi>;
+export function orderApi(kind: Kind): ReturnType<typeof productionOrderApi> | ReturnType<typeof fabricPurchaseApi>;
 export function orderApi(kind: Kind) {
   return {
     fabricRequisition: fabricRequisitionApi,

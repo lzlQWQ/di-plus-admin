@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { apsNodeApi } from '/@/api/business/aps/node/node-api';
+import { apsPeriodApi } from '/@/api/business/aps/period/period-api';
+import { apsWorkflowApi } from '/@/api/business/aps/workflow/workflow-api';
 import { customerApi } from '/@/api/business/customer/customer-api';
 import { processGroupApi } from '/@/api/business/process/group/group-api';
 import { processOperationApi } from '/@/api/business/process/operation/operation-api';
@@ -27,6 +30,9 @@ vi.mock('/@/api/business/finance/finance-api', async (importOriginal) => ({
 }));
 vi.mock('/@/api/business/stock/month-api', () => ({ stockMonthApi: { warehouses: business.month } }));
 
+vi.mock('/@/api/business/aps/node/node-api', () => ({ apsNodeApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/aps/period/period-api', () => ({ apsPeriodApi: { queryOptions: vi.fn() } }));
+vi.mock('/@/api/business/aps/workflow/workflow-api', () => ({ apsWorkflowApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/business/customer/customer-api', () => ({ customerApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/business/process/group/group-api', () => ({ processGroupApi: { queryOptions: vi.fn() } }));
 vi.mock('/@/api/business/process/operation/operation-api', () => ({ processOperationApi: { queryOptions: vi.fn() } }));
@@ -251,10 +257,94 @@ describe('通用下拉加载与排除', () => {
     expect(await COMMON_SELECT_LOADER_MAP.processOutsource({ outsourceType: 4, onlyEnabled: true })).toBe(outsourceRows);
     expect(processOutsourceApi.queryOptions).toHaveBeenLastCalledWith({ outsourceType: 4, onlyEnabled: true });
 
+    vi.mocked(processOutsourceApi.queryOptions).mockResolvedValueOnce({ data: outsourceRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.processOutsource({ onlyEnabled: true, handoverPoints: [2, 4] })).toBe(outsourceRows);
+    expect(processOutsourceApi.queryOptions).toHaveBeenLastCalledWith({ onlyEnabled: true, handoverPoints: [2, 4] });
+
     const factoryTypeRows = [{ value: '1933058779095909041', label: '印花厂' }];
     vi.mocked(processOutsourceApi.queryFactoryTypeOptions).mockResolvedValueOnce({ data: factoryTypeRows } as never);
     expect(await COMMON_SELECT_LOADER_MAP.processOutsourceFactoryType()).toBe(factoryTypeRows);
     expect(processOutsourceApi.queryFactoryTypeOptions).toHaveBeenCalledOnce();
+  });
+
+  it('排产生产节点下拉透传适用订单类型、排除子流程与关键词参数，并保留字符串主键', async () => {
+    const nodeRows = [
+      { value: '900719925474099301', label: '裁剪' },
+      { value: '900719925474099302', label: '车缝' },
+    ];
+    vi.mocked(apsNodeApi.queryOptions).mockResolvedValueOnce({ data: nodeRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.apsNode()).toBe(nodeRows);
+    expect(apsNodeApi.queryOptions).toHaveBeenCalledWith(undefined);
+
+    vi.mocked(apsNodeApi.queryOptions).mockResolvedValueOnce({ data: [nodeRows[1]] } as never);
+    expect(
+      await COMMON_SELECT_LOADER_MAP.apsNode({
+        keyword: '车缝',
+        applicableOrderType: 0,
+        excludeSubProcess: true,
+      })
+    ).toEqual([nodeRows[1]]);
+    expect(apsNodeApi.queryOptions).toHaveBeenLastCalledWith({
+      name: '车缝',
+      applicableOrderType: 0,
+      excludeSubProcess: true,
+    });
+
+    vi.mocked(apsNodeApi.queryOptions).mockResolvedValueOnce({ data: [nodeRows[0]] } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.apsNode({ name: '裁剪', orderType: 1 })).toEqual([nodeRows[0]]);
+    expect(apsNodeApi.queryOptions).toHaveBeenLastCalledWith({ name: '裁剪', orderType: 1 });
+  });
+
+  it('排产生产流程下拉透传名称、适用订单类型与含主排产节点条件，并保留字符串主键', async () => {
+    const wfRows = [
+      { value: '900719925474099501', label: '大货标准流程' },
+      { value: '900719925474099502', label: '样板流程' },
+    ];
+    vi.mocked(apsWorkflowApi.queryOptions).mockResolvedValueOnce({ data: wfRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.apsWorkflow()).toBe(wfRows);
+    expect(apsWorkflowApi.queryOptions).toHaveBeenCalledWith(undefined);
+
+    vi.mocked(apsWorkflowApi.queryOptions).mockResolvedValueOnce({ data: [wfRows[0]] } as never);
+    expect(
+      await COMMON_SELECT_LOADER_MAP.apsWorkflow({
+        keyword: '大货',
+        orderType: 0,
+        requireMainRow: true,
+      })
+    ).toEqual([wfRows[0]]);
+    expect(apsWorkflowApi.queryOptions).toHaveBeenLastCalledWith({
+      name: '大货',
+      orderType: 0,
+      requireMainRow: true,
+    });
+  });
+
+  it('排产生产周期下拉透传名称、适用订单类型、仅启用与禁用状态参数，并保留字符串主键', async () => {
+    const periodRows = [
+      { value: '900719925474099801', label: '大货标准周期' },
+      { value: '900719925474099802', label: '样板快速周期' },
+    ];
+    vi.mocked(apsPeriodApi.queryOptions).mockResolvedValueOnce({ data: periodRows } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.apsPeriod()).toBe(periodRows);
+    expect(apsPeriodApi.queryOptions).toHaveBeenCalledWith(undefined);
+
+    vi.mocked(apsPeriodApi.queryOptions).mockResolvedValueOnce({ data: [periodRows[0]] } as never);
+    expect(
+      await COMMON_SELECT_LOADER_MAP.apsPeriod({
+        keyword: '大货',
+        orderType: 0,
+        onlyEnabled: true,
+      })
+    ).toEqual([periodRows[0]]);
+    expect(apsPeriodApi.queryOptions).toHaveBeenLastCalledWith({
+      name: '大货',
+      orderType: 0,
+      onlyEnabled: true,
+    });
+
+    vi.mocked(apsPeriodApi.queryOptions).mockResolvedValueOnce({ data: [periodRows[1]] } as never);
+    expect(await COMMON_SELECT_LOADER_MAP.apsPeriod({ name: '样板', disabledFlag: 0 })).toEqual([periodRows[1]]);
+    expect(apsPeriodApi.queryOptions).toHaveBeenLastCalledWith({ name: '样板', disabledFlag: 0 });
   });
 
   it('失败传给公共组件，组件可在再次展开时重试', async () => {

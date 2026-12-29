@@ -153,6 +153,12 @@ export function systemFields(resource: string) {
     case 'fabricRequisition':
     case 'accessoryRequisition':
       return ['requestType', 'orderDate', 'deliveryDate'];
+    case 'apsNode':
+      return ['name'];
+    case 'apsWorkflow':
+      return ['name', 'orderType'];
+    case 'apsPeriod':
+      return ['name', 'workflowId'];
     default:
       return [];
   }
@@ -197,6 +203,7 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     ...(resource === 'costShare' ? { subject: '分摊项目', expense: '费用', projects: '制造项目' } : {}),
     ...(resource === 'cuttingPlan' ? { number: '裁剪计划号', mpsLineId: '制单配码行', cutDate: '计划裁剪日', quantity: '计划件数' } : {}),
     ...(['supplyHold', 'supplyTransit'].includes(resource) ? { bizDate: '抵扣日期', sourceId: '库存来源', demand: '需求明细', quantity: '抵扣数量' } : {}),
+    orderType: '适用订单类型', workflowId: '生产流程',
   };
   return systemFields(resource).map((value) => ({
     value,

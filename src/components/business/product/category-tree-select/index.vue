@@ -22,7 +22,8 @@
   <a-tree-select
     v-else
     :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
-    :value="awaitingLabel ? undefined : value ?? undefined"
+    :multiple="multiple"
+    :value="treeValue"
     :tree-data="nodes"
     :placeholder="awaitingLabel ? historicalLabel || '—' : placeholder"
     :loading="loading"
@@ -32,7 +33,7 @@
     tree-node-filter-prop="title"
     tree-default-expand-all
     :style="{ width }"
-    @change="change"
+    @change="handleTreeChange"
   />
   <a-button type="link" v-if="!sidebar && failed" @click="load">分类加载失败，点击重试</a-button>
 </template>
@@ -53,6 +54,10 @@
   const props = withDefaults(
     defineProps<{
       value?: Id | null;
+      /** 多选模式（默认 false，保持原有单选 value 与 update:value/change 事件签名完全兼容） */
+      multiple?: boolean;
+      /** 多选模式已选分类主键数组 */
+      values?: Id[] | null;
       disabled?: boolean;
       placeholder?: string;
       historicalLabel?: string;
@@ -67,16 +72,22 @@
       sidebar?: string;
     }>(),
     {
+      multiple: false,
       placeholder: '请选择分类',
       width: '100%',
     }
   );
-  const emit = defineEmits<{ 'update:value': [value: Id | undefined]; change: [value: Id | undefined] }>();
+  const emit = defineEmits<{
+    'update:value': [value: Id | undefined];
+    change: [value: Id | undefined];
+    'update:values': [values: Id[]];
+    changeMany: [values: Id[]];
+  }>();
   const { api, label, view, can } = useCatalogAccess(props.trade ? 'basicTrade' : props.delivery ? 'basicDeliveryCategory' : props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
   const rows = shallowRef<ProductCategoryVO[]>([]);
   // 分类载入前仅展示已获授权的名称，避免树选择器短暂显示主键。
-  const awaitingLabel = computed(() =>
-    props.historicalLabel !== undefined && props.value && !rows.value.some((row) => row.id === props.value)
+  const awaitingLabel = computed(
+    () => !props.multiple && props.historicalLabel !== undefined && props.value && !rows.value.some((row) => row.id === props.value)
   );
   const nodes = computed(() => {
     const types = dict.getDictData(MATERIAL_KIND) as { id: Id; dataValue: string }[];
@@ -97,6 +108,9 @@
     keyword.value = '';
     change(undefined);
   }
+  const treeValue = computed(() =>
+    props.multiple ? (Array.isArray(props.values) ? props.values : []) : awaitingLabel.value ? undefined : props.value ?? undefined
+  );
   const loading = ref(false);
   const failed = ref(false);
   function change(id: Id | undefined) {
@@ -104,6 +118,16 @@
     if (id && (loading.value || failed.value || !selectableCategory(nodes.value, id))) return;
     emit('update:value', id);
     emit('change', id);
+  }
+  function handleTreeChange(raw: Id | Id[] | undefined) {
+    if (props.disabled || !can('query')) return;
+    if (props.multiple) {
+      const list = Array.isArray(raw) ? raw.map((item) => String(item)) : raw ? [String(raw)] : [];
+      emit('update:values', list);
+      emit('changeMany', list);
+      return;
+    }
+    change(Array.isArray(raw) ? raw[0] : raw);
   }
   async function load() {
     if (!can('query') || loading.value || !('queryList' in api)) return;

@@ -85,6 +85,16 @@
               />
             </a-form-item>
 
+            <a-form-item v-if="canViewApsNodeColumn" label="生产节点" class="query-form-item">
+              <CommonSelect
+                type="apsNode"
+                :value="query.nodeId ?? undefined"
+                width="180px"
+                placeholder="全部生产节点"
+                @update:value="query.nodeId = Array.isArray($event) ? undefined : $event"
+              />
+            </a-form-item>
+
             <a-form-item class="query-form-item">
               <a-space>
                 <a-button type="primary" html-type="submit">
@@ -217,6 +227,9 @@
               </template>
               <template v-else-if="column.dataIndex === 'processNames'">
                 <span>{{ formatArrayText(record.processNames) }}</span>
+              </template>
+              <template v-else-if="column.dataIndex === 'nodeNames'">
+                <span>{{ formatArrayText(record.nodeNames) }}</span>
               </template>
               <template v-else-if="column.dataIndex === 'handoverPoint'">
                 <a-tag v-if="handoverMeta(record.handoverPoint)" :color="handoverMeta(record.handoverPoint)?.color">
@@ -416,6 +429,7 @@
     permResource?: string;
     permField?: string;
     extraCheck?: () => boolean;
+    exportable?: boolean;
     showFlag?: boolean;
   }
 
@@ -437,6 +451,15 @@
       ellipsis: true,
       permField: 'processIds',
       extraCheck: () => canQueryOutsource.value && canView('name', 'processOutsource'),
+    },
+    {
+      title: '生产节点',
+      dataIndex: 'nodeNames',
+      width: 180,
+      ellipsis: true,
+      permField: 'nodeIds',
+      extraCheck: () => canQueryApsNode.value && canView('name', 'apsNode'),
+      exportable: false,
     },
     { title: '交接点', dataIndex: 'handoverPoint', width: 110, permField: 'handoverPoint' },
     { title: '状态', dataIndex: 'status', width: 90, permField: 'status' },
@@ -535,6 +558,7 @@
     typeId?: Id | null;
     categoryId?: Id | null;
     processId?: Id | null;
+    nodeId?: Id | null;
     headerFilters?: Array<{ field: string; value: string }>;
     headerSort?: { field: string; asc: boolean };
   }
@@ -549,6 +573,7 @@
     typeId: null,
     categoryId: null,
     processId: undefined,
+    nodeId: undefined,
   });
 
   const rows = shallowRef<PartnerFactoryVO[]>([]);
@@ -590,6 +615,7 @@
   const canGenCustomer = computed(() => userStore.hasPermission('partner:factory:genCustomer'));
   const canQueryCustomer = computed(() => userStore.hasPermission('customer:archive:query'));
   const canQueryOutsource = computed(() => userStore.hasPermission('process:outsource:query'));
+  const canQueryApsNode = computed(() => userStore.hasPermission('aps:node:query'));
   const canImport = computed(() => userStore.hasPermission('partner:factory:import'));
   const canExport = computed(() => userStore.hasPermission('partner:factory:export'));
   const canSettings = computed(() => userStore.hasPermission('partner:factory:settings'));
@@ -599,6 +625,9 @@
   const canEdit = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
   const canViewOutsourceColumn = computed(
     () => canView('processIds') && canQueryOutsource.value && canView('name', 'processOutsource')
+  );
+  const canViewApsNodeColumn = computed(
+    () => canView('nodeIds') && canQueryApsNode.value && canView('name', 'apsNode')
   );
   const busy = computed(() => loading.value || actionSubmitting.value || exporting.value);
 
@@ -630,10 +659,12 @@
     columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
   }
 
-  /** 当前页实际可见（未在列设置隐藏且具查看权）的导出列键，按界面列序排列 */
+  /** 当前页实际可见（未在列设置隐藏、支持导出且具查看权）的导出列键，按界面列序排列 */
   const visibleExportColumnKeys = computed(() => {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    return columns.value.filter((col) => col.showFlag !== false && allowedSet.has(col.dataIndex)).map((col) => String(col.dataIndex));
+    return columns.value
+      .filter((col) => col.showFlag !== false && col.exportable !== false && allowedSet.has(col.dataIndex))
+      .map((col) => String(col.dataIndex));
   });
 
   const list = useRecordList<PartnerFactoryVO>(() => rows.value, {
@@ -685,6 +716,7 @@
       typeId: leftPanelMode.value === 'type' ? selectedTypeId.value ?? undefined : undefined,
       categoryId: leftPanelMode.value === 'category' ? selectedCategoryId.value ?? undefined : undefined,
       processId: canViewOutsourceColumn.value ? query.processId ?? undefined : undefined,
+      nodeId: canViewApsNodeColumn.value ? query.nodeId ?? undefined : undefined,
       headerFilters: query.headerFilters,
       headerSort: query.headerSort,
     };
@@ -748,6 +780,7 @@
     query.isGroupSchedule = undefined;
     query.status = undefined;
     query.processId = undefined;
+    query.nodeId = undefined;
     query.headerFilters = undefined;
     query.headerSort = undefined;
     query.pageNum = 1;

@@ -117,14 +117,14 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ meta: { id: '30011001' } }),
 }));
 
-vi.mock('../../../../../utils/local-util', () => ({
+vi.mock('/@/utils/local-util', () => ({
   localSave: vi.fn(),
   localRead: vi.fn(() => ''),
   localRemove: vi.fn(),
   localClear: vi.fn(),
 }));
 
-vi.mock('../../../../../store/modules/system/app-config', () => ({
+vi.mock('/@/store/modules/system/app-config', () => ({
   useAppConfigStore: () => ({ startFullScreen: vi.fn(), exitFullScreen: vi.fn() }),
 }));
 
@@ -160,7 +160,7 @@ vi.mock('ant-design-vue', async () => {
   };
 });
 
-vi.mock('../../../../../store/modules/system/user', () => ({
+vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: permState.permissionsReady,
     getToken: 'test-token',
@@ -173,7 +173,7 @@ vi.mock('../../../../../store/modules/system/user', () => ({
   }),
 }));
 
-vi.mock('../../../../../store/modules/system/dict', () => ({
+vi.mock('/@/store/modules/system/dict', () => ({
   useDictStore: () => ({
     getDictData: (code: string) => {
       if (code === 'partner_produce_unit') return [{ id: '1', dataLabel: '件', dataValue: 'PCS', disabledFlag: false }];
@@ -186,7 +186,7 @@ vi.mock('../../../../../store/modules/system/dict', () => ({
   }),
 }));
 
-vi.mock('../../../../../api/business/partner/factory/factory-api', () => ({
+vi.mock('/@/api/business/partner/factory/factory-api', () => ({
   factoryApi: {
     queryConfiguration: queryConfigurationMock,
     queryPage: queryPageMock,
@@ -208,26 +208,26 @@ vi.mock('../../../../../api/business/partner/factory/factory-api', () => ({
   },
 }));
 
-vi.mock('../../../../../api/business/partner/category/category-api', () => ({
+vi.mock('/@/api/business/partner/category/category-api', () => ({
   categoryApi: {
     queryTypes: categoryQueryTypesMock,
     queryTree: categoryQueryTreeMock,
   },
 }));
 
-vi.mock('../../../../../api/system/role-api', () => ({
+vi.mock('/@/api/system/role-api', () => ({
   roleApi: {
     queryAll: roleQueryAllMock,
   },
 }));
 
-vi.mock('../../../../../api/support/help-doc-api', () => ({
+vi.mock('/@/api/support/help-doc-api', () => ({
   helpDocApi: {
     queryListByRelation: helpDocQueryListByRelationMock,
   },
 }));
 
-vi.mock('../../../../../components/support/table-operator/index.vue', async () => {
+vi.mock('/@/components/support/table-operator/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -246,7 +246,7 @@ vi.mock('../../../../../components/support/table-operator/index.vue', async () =
   };
 });
 
-vi.mock('../../../../../components/framework/record-panel/index.vue', async () => {
+vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -274,7 +274,7 @@ vi.mock('../../../../../components/framework/record-panel/index.vue', async () =
   };
 });
 
-vi.mock('../../../../../components/framework/record-list/record-table.vue', async () => {
+vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -301,7 +301,7 @@ vi.mock('../../../../../components/framework/record-list/record-table.vue', asyn
   };
 });
 
-vi.mock('../../../../../components/framework/enum-select/index.vue', async () => {
+vi.mock('/@/components/framework/enum-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -325,7 +325,7 @@ vi.mock('../../../../../components/framework/enum-select/index.vue', async () =>
   };
 });
 
-vi.mock('../../../../../components/support/dict-select/index.vue', async () => {
+vi.mock('/@/components/support/dict-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -345,7 +345,7 @@ vi.mock('../../../../../components/support/dict-select/index.vue', async () => {
   };
 });
 
-vi.mock('../../../../../components/system/common-select/index.vue', async () => {
+vi.mock('/@/components/system/common-select/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -360,6 +360,7 @@ vi.mock('../../../../../components/system/common-select/index.vue', async () => 
         width: String,
         excludeValues: Array,
         historicalLabel: String,
+        historicalLabels: Object,
       },
       emits: ['update:value', 'change'],
       setup(props, { emit }) {
@@ -370,6 +371,7 @@ vi.mock('../../../../../components/system/common-select/index.vue', async () => 
             value: props.value,
             multiple: props.multiple,
             disabled: props.disabled,
+            historicalLabels: props.historicalLabels,
             onUpdateValue: (val: unknown) => {
               emit('update:value', val);
               emit('change', val);
@@ -380,7 +382,7 @@ vi.mock('../../../../../components/system/common-select/index.vue', async () => 
   };
 });
 
-vi.mock('../../../../../components/support/file-upload/index.vue', async () => {
+vi.mock('/@/components/support/file-upload/index.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -394,7 +396,7 @@ vi.mock('../../../../../components/support/file-upload/index.vue', async () => {
   };
 });
 
-vi.mock('../../../../../components/support/excel-import/ExcelImport.vue', async () => {
+vi.mock('/@/components/support/excel-import/ExcelImport.vue', async () => {
   const { defineComponent: dc, h: createH } = await import('vue');
   return {
     default: dc({
@@ -664,6 +666,7 @@ function grantAllFactoryPermissions() {
     'partner:factory:export',
     'customer:archive:query',
     'process:outsource:query',
+    'aps:node:query',
     'partner:factory:lineQuery',
     'partner:factory:lineCreate',
     'partner:factory:lineUpdate',
@@ -1585,5 +1588,250 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     });
 
     app.unmount();
+  });
+
+  it('T3B 列表页：生产节点反查筛选、重置、三权门禁、列设置防恢复及当前页导出隔离', async () => {
+    // 1. 完整权限：通过 CommonSelect(type="apsNode") 选择节点反查、重置清空 nodeId、列展示 nodeNames 但不污染当前页导出列
+    const fullRoot = node('root');
+    const fullApp = createTestApp(FactoryList);
+    const listInst = fullApp.mount(fullRoot) as unknown as FactoryListExposed;
+    await settle();
+
+    const apsNodeSelect = findNode(fullRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode');
+    expect(apsNodeSelect).toBeDefined();
+
+    const tableOp = findNode(fullRoot, (item) => item.type === 'table-operator');
+    const colKeys = ((tableOp?.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+    expect(colKeys).toContain('nodeNames');
+
+    queryPageMock.mockClear();
+    (apsNodeSelect?.props.onUpdateValue as (val: unknown) => void)('5933058779095901001');
+    await listInst.handleSearch();
+    await settle();
+    expect(queryPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNum: 1,
+        nodeId: '5933058779095901001',
+      })
+    );
+
+    await listInst.handleReset();
+    await settle();
+    expect(queryPageMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pageNum: 1,
+        nodeId: undefined,
+      })
+    );
+
+    exportCurrentPageMock.mockClear();
+    await listInst.handleExportCurrentPage();
+    await settle();
+    expect(exportCurrentPageMock).toHaveBeenCalledTimes(1);
+    expect(exportCurrentPageMock.mock.calls[0][0].columnKeys).not.toContain('nodeNames');
+    fullApp.unmount();
+
+    // 2. 分别缺少 aps:node:query、partnerFactory.nodeIds、apsNode.name 或 permissionsReady=false 时彻底隐藏且个人列设置无法恢复
+    const cases: Array<() => void> = [
+      () => permState.permissions.delete('aps:node:query'),
+      () => permState.hiddenFields.add('partnerFactory.nodeIds'),
+      () => permState.hiddenFields.add('apsNode.name'),
+      () => {
+        permState.permissionsReady = false;
+      },
+    ];
+    for (const restrict of cases) {
+      grantAllFactoryPermissions();
+      restrict();
+      queryPageMock.mockClear();
+
+      const restrictedRoot = node('root');
+      const restrictedApp = createTestApp(FactoryList);
+      restrictedApp.mount(restrictedRoot);
+      await settle();
+
+      expect(findNode(restrictedRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode')).toBeUndefined();
+
+      const rTableOp = findNode(restrictedRoot, (item) => item.type === 'table-operator');
+      if (rTableOp) {
+        const rCols = ((rTableOp.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+        expect(rCols).not.toContain('nodeNames');
+        (rTableOp.props.onEmitColumns as (cols: unknown[]) => void)([
+          { title: '编码', dataIndex: 'code', width: 150 },
+          { title: '生产节点', dataIndex: 'nodeNames', width: 180 },
+        ]);
+        await settle();
+        const afterCols = ((rTableOp.props.columns ?? []) as Array<{ dataIndex: string }>).map((c) => c.dataIndex);
+        expect(afterCols).not.toContain('nodeNames');
+      }
+      expect(queryPageMock).toHaveBeenCalledWith(expect.objectContaining({ nodeId: undefined }));
+      restrictedApp.unmount();
+    }
+  });
+
+  it('T3B 表单页：新建多选 nodeIds、编辑精准提交 addedNodeIds/removedNodeIds 差异与权限四态保护', async () => {
+    const factoryWithNodes: PartnerFactoryVO = {
+      ...SAMPLE_FACTORY,
+      nodeIds: ['5001', '5002'],
+      nodeNames: ['裁剪', '车缝'],
+    };
+    queryDetailMock.mockResolvedValue(ok(factoryWithNodes));
+    createMock.mockResolvedValue(ok('1933058779095905998'));
+
+    // 1. 新建加工厂多选生产节点：通过 CommonSelect(type="apsNode", multiple) 提交 nodeIds
+    const createRoot = node('root');
+    const createApp = createTestApp(FactoryForm);
+    const createForm = createApp.mount(createRoot) as unknown as FactoryFormExposed;
+    await createForm.showCreate('2933058779095906001');
+    await settle();
+
+    const createNodeSelect = findNode(createRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode');
+    expect(createNodeSelect).toBeDefined();
+    expect(createNodeSelect?.props.multiple).toBe(true);
+    createForm.draft.name = '新建节点工厂';
+    createForm.draft.shortName = '节点厂';
+    createForm.draft.email = 'node@factory.com';
+    createForm.draft.contactName = '李四';
+    createForm.draft.contactPhone = '13900001111';
+    createForm.draft.address = '广州市白云区';
+    (createNodeSelect?.props.onUpdateValue as (val: unknown) => void)(['5001', '5002']);
+    await settle();
+    createMock.mockClear();
+    expect(await createForm.handleSave()).toBe(true);
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        name: '新建节点工厂',
+        nodeIds: ['5001', '5002'],
+      })
+    );
+    createApp.unmount();
+
+    // 2. 编辑加工厂：仅改其他字段或仅调换顺序不提交节点差异；增删变化仅提交 addedNodeIds / removedNodeIds（绝不传全量 nodeIds）
+    const editRoot = node('root');
+    const editApp = createTestApp(FactoryForm);
+    const editForm = editApp.mount(editRoot) as unknown as FactoryFormExposed;
+    await editForm.showDetail(factoryWithNodes.id);
+    await settle();
+
+    const editNodeSelect = findNode(editRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode');
+    expect(editNodeSelect).toBeDefined();
+    expect(editNodeSelect?.props.value).toEqual(['5001', '5002']);
+    expect(editNodeSelect?.props.historicalLabels).toEqual({ '5001': '裁剪', '5002': '车缝' });
+
+    // 2a. 仅调换节点顺序并改备注：集合无变化，不提交 addedNodeIds / removedNodeIds / nodeIds
+    updateMock.mockClear();
+    (editNodeSelect?.props.onUpdateValue as (val: unknown) => void)(['5002', '5001']);
+    editForm.draft.remark = '仅改备注不改节点集合';
+    await settle();
+    expect(await editForm.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithNodes.id,
+      version: factoryWithNodes.version,
+      extensionVersion: factoryWithNodes.extensionVersion,
+      remark: '仅改备注不改节点集合',
+    });
+    expect('nodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+    expect('addedNodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+    expect('removedNodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+
+    // 2b. 移除 5001 并新增 5003：精准提交 addedNodeIds=['5003'], removedNodeIds=['5001']
+    await editForm.showDetail(factoryWithNodes.id);
+    await settle();
+    const editNodeSelect2 = findNode(editRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode');
+    updateMock.mockClear();
+    (editNodeSelect2?.props.onUpdateValue as (val: unknown) => void)(['5002', '5003']);
+    await settle();
+    expect(await editForm.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithNodes.id,
+      version: factoryWithNodes.version,
+      extensionVersion: factoryWithNodes.extensionVersion,
+      addedNodeIds: ['5003'],
+      removedNodeIds: ['5001'],
+    });
+    expect('nodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+
+    // 2c. 移除全部可见节点：仅提交 removedNodeIds=['5001', '5002']（保护跨部门不可见节点不被清空）
+    await editForm.showDetail(factoryWithNodes.id);
+    await settle();
+    const editNodeSelect3 = findNode(editRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode');
+    updateMock.mockClear();
+    (editNodeSelect3?.props.onUpdateValue as (val: unknown) => void)([]);
+    await settle();
+    expect(await editForm.handleSave()).toBe(true);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithNodes.id,
+      version: factoryWithNodes.version,
+      extensionVersion: factoryWithNodes.extensionVersion,
+      removedNodeIds: ['5001', '5002'],
+    });
+    expect('addedNodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+    editApp.unmount();
+
+    // 3. 只读态（仅有查看权无修改权）：不渲染 CommonSelect，只读展示名称与【无修改权限】，改其他字段不提交差异
+    grantAllFactoryPermissions();
+    permState.readonlyFields.add('partnerFactory.nodeIds');
+    const roRoot = node('root');
+    const roApp = createTestApp(FactoryForm);
+    const roForm = roApp.mount(roRoot) as unknown as FactoryFormExposed;
+    await roForm.showDetail(factoryWithNodes.id);
+    await settle();
+
+    expect(findNode(roRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode')).toBeUndefined();
+    const roInput = findNode(roRoot, (item) => item.type === 'a-input' && item.props.value === '裁剪、车缝');
+    expect(roInput).toBeDefined();
+    expect(roInput?.props.disabled === '' || roInput?.props.disabled === true).toBe(true);
+    expect(content(roRoot)).toContain('【无修改权限】');
+
+    updateMock.mockClear();
+    roForm.draft.nodeIds = [];
+    roForm.draft.extendStr1 = '只读节点改其他字段';
+    expect(await roForm.handleSave()).toBe(true);
+    expect(updateMock.mock.calls[0][0]).toEqual({
+      id: factoryWithNodes.id,
+      version: factoryWithNodes.version,
+      extensionVersion: factoryWithNodes.extensionVersion,
+      extendStr1: '只读节点改其他字段',
+    });
+    roApp.unmount();
+
+    // 4. 缺少 aps:node:query、partnerFactory.nodeIds 查看权、apsNode.name 查看权或未就绪：隐藏表单项且绝不提交节点差异
+    for (const scenario of ['noNodePerm', 'noFieldView', 'noNodeNameView', 'notReady'] as const) {
+      grantAllFactoryPermissions();
+      if (scenario === 'noNodePerm') permState.permissions.delete('aps:node:query');
+      if (scenario === 'noFieldView') permState.hiddenFields.add('partnerFactory.nodeIds');
+      if (scenario === 'noNodeNameView') permState.hiddenFields.add('apsNode.name');
+      if (scenario === 'notReady') permState.permissionsReady = false;
+
+      const hiddenRoot = node('root');
+      const hiddenApp = createTestApp(FactoryForm);
+      const hiddenForm = hiddenApp.mount(hiddenRoot) as unknown as FactoryFormExposed;
+      await hiddenForm.showDetail(factoryWithNodes.id);
+      await settle();
+
+      const labels = findNodes(hiddenRoot, (item) => item.type === 'a-form-item').map((item) => String(item.props.label ?? ''));
+      expect(labels).not.toContain('生产节点');
+      expect(findNode(hiddenRoot, (item) => item.type === 'common-select' && item.props.type === 'apsNode')).toBeUndefined();
+
+      if (scenario !== 'notReady') {
+        updateMock.mockClear();
+        hiddenForm.draft.nodeIds = [];
+        hiddenForm.draft.extendStr1 = `隐藏场景-${scenario}`;
+        expect(await hiddenForm.handleSave()).toBe(true);
+        expect(updateMock.mock.calls[0][0]).toEqual({
+          id: factoryWithNodes.id,
+          version: factoryWithNodes.version,
+          extensionVersion: factoryWithNodes.extensionVersion,
+          extendStr1: `隐藏场景-${scenario}`,
+        });
+        expect('addedNodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+        expect('removedNodeIds' in updateMock.mock.calls[0][0]).toBe(false);
+      }
+      hiddenApp.unmount();
+    }
   });
 });

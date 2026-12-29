@@ -5,12 +5,19 @@
     :style="`width: ${width}`"
     :placeholder="props.placeholder"
     :showSearch="true"
+    :filter-option="filterOption"
     :allowClear="true"
     :size="size"
     @change="handleChange"
     :disabled="disabled"
   >
-    <a-select-option v-for="item in valueDescList" :key="item.value" :value="item.value" :disabled="disabledOption.includes(item.value)">
+    <a-select-option
+      v-for="item in valueDescList"
+      :key="item.value"
+      :value="item.value"
+      :label="item.desc"
+      :disabled="disabledOption.includes(item.value)"
+    >
       {{ item.desc }}
     </a-select-option>
   </a-select>
@@ -45,5 +52,12 @@
   function handleChange(value: string | number | undefined) {
     emit('update:value', value);
     emit('change', value);
+  }
+  function filterOption(input: string, option?: { label?: unknown; value?: unknown }) {
+    const keyword = input.trim().toLowerCase();
+    if (!keyword) return true;
+    const label = String(option?.label ?? '').toLowerCase();
+    const val = String(option?.value ?? '').toLowerCase();
+    return label.includes(keyword) || val.includes(keyword);
   }
 </script>

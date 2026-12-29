@@ -328,6 +328,9 @@ export const modules = {
   productLabel: { title: '条码打印单', path: '/business/product/label/list', permission: 'product:label', source: 'productLabel', extensionOnly: true },
   productPriceRatio: { title: '价格系数', path: '/business/product/price-ratio/list', permission: 'product:priceRatio', source: 'productPriceRatio', extensionOnly: true },
   productSizeTranslate: { title: '码制翻译', path: '/business/product/size-translate/list', permission: 'product:sizeTranslate', source: 'productSizeTranslate', extensionOnly: true },
+  apsNode: { title: '生产节点', path: '/business/aps/node/list', permission: 'aps:node', source: 'apsNode' },
+  apsWorkflow: { title: '生产流程', path: '/business/aps/workflow/list', permission: 'aps:workflow', source: 'apsWorkflow' },
+  apsPeriod: { title: '生产周期', path: '/business/aps/period/list', permission: 'aps:period', source: 'apsPeriod' },
   materialControl: {
     title: '物料超数控制',
     path: '/business/material/overage-control/list',
@@ -399,7 +402,7 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
     (resource !== 'workday' || user.canViewField(resource, 'day')) &&
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
     (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
-  if (extensionOnly(resource)) return { query, update: false, import: false, export: false };
+  if (extensionOnly(resource) || resource.startsWith('aps')) return { query, update: false, import: false, export: false };
   // 工作簿沿用 PageRecords 的状态限制。来源、仓库和锁定状态仍逐单复核。
   const supply = resource.startsWith('supply') && resource !== 'supplyInventory';
   const cooperation = resource.startsWith('cooperation');
