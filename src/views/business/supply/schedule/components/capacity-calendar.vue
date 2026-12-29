@@ -2,8 +2,8 @@
   <RecordPanel
     title="产能维护"
     :open="visible"
-    :draft="{ capacity: edits }"
-    :change-labels="{ capacity: '日产能' }"
+    :draft="{ capacity: edits, ...labor }"
+    :change-labels="{ ...scheduleLabels, capacity: '日产能' }"
     :dirty="dirty"
     :save-changes="editable ? save : undefined"
     :busy="busy"
@@ -45,15 +45,30 @@
           <div class="table-operate-block">
             <strong>日产能</strong>
             <span>{{ days.length }} 天 · 工作日 {{ workingDays }} 天</span>
-            <template v-if="editable">
+            <a-button v-if="workload(true) || workload(false)" :disabled="busy || dirty" @click="changeMode">
+              {{ byLabor ? '切换到手工件数' : '按工时设置' }}
+            </a-button>
+            <template v-if="editable && !byLabor">
               <DecimalNumber v-model:value="fill" :disabled="busy" :min="0" placeholder="批量设置，0 停产" aria-label="批量日产能" />
               <a-button :disabled="busy || !selected.length || !amountValid(fill, true)" @click="apply">填入所选（{{ selected.length }}）</a-button>
               <a-button :disabled="busy || !dirty" @click="edits = {}">撤回更改</a-button>
             </template>
           </div>
         </div>
+        <a-space v-if="byLabor" wrap class="labor">
+          <span>排班人数</span>
+          <a-input-number v-model:value="labor.workers" aria-label="排班人数" :min="0" :max="99999" :precision="0" :disabled="busy" />
+          <span>人均小时</span>
+          <DecimalNumber v-model:value="labor.shiftHours" aria-label="人均小时" :min="0" :disabled="busy" />
+          <span>单件分钟</span>
+          <DecimalNumber v-model:value="labor.minutesPerPiece" aria-label="单件分钟" :min="0" :disabled="busy" />
+          <strong>预计日产 {{ limit ?? '—' }} 件</strong>
+          <a-button :disabled="busy || !dirty" @click="clearLabor">撤回更改</a-button>
+        </a-space>
+        <p v-if="byLabor" class="hint">勾选日期后统一保存。人均小时最多 24，保留两位小数；单件分钟必须大于 0，最多四位小数。按整件向下取整。</p>
         <p class="hint">已有排产的日期不可修改。休息日不参与试排。{{ editable ? '修改后请保存，再切换产线或期间。' : '' }}</p>
         <RecordTable
+          :table-id="TABLE_ID_CONST.EMBEDDED.CAPACITY_CALENDAR"
           :columns="columns"
           :data-source="days"
           :row-selection="editable ? selection : undefined"
@@ -70,8 +85,9 @@
               record.working ? '工作' : '休息'
             }}</a-tag>
             <template v-else-if="column.dataIndex === 'capacity'">
+              <span v-if="byLabor && selected.includes(record.bizDate)">{{ limit ?? '待填写工时' }}</span>
               <DecimalNumber
-                v-if="canWrite(record)"
+                v-else-if="!byLabor && canWrite(record)"
                 :value="current(record)"
                 :aria-label="record.bizDate + ' 产能'"
                 placeholder="未配置"
@@ -81,6 +97,10 @@
               />
               <template v-else>{{ displayDecimal(record.capacity) }}</template>
             </template>
+            <template v-else-if="laborFields.includes(column.dataIndex)">{{ displayDecimal(record[column.dataIndex]) }}</template>
+            <template v-else-if="column.dataIndex === 'history'">
+              <a-button v-if="record.id && canHistory" type="link" :disabled="busy" @click="showHistory(record)">查看</a-button>
+            </template>
             <template v-else-if="column.dataIndex === 'occupied'">{{ displayDecimal(record.occupied) }}</template>
             <template v-else-if="column.dataIndex === 'available'">
               <span v-if="record.bizDate in edits" class="pending">待保存</span>
@@ -88,6 +108,10 @@
             </template>
           </template>
         </RecordTable>
+        <a-modal v-model:open="historyVisible" :title="historyDay + ' · 容量调整记录'" :footer="null" destroy-on-close>
+          <a-empty v-if="!history.length" description="暂无记录" />
+          <p v-for="(item, index) in history" :key="index">{{ item.time.replace('T', ' ') }} · {{ item.action }}</p>
+        </a-modal>
       </div>
       <a-empty v-else-if="!loading" description="选择加工厂和生产线，查询最多 93 天的产能。" />
     </template>
@@ -95,7 +119,7 @@
       <a-space wrap>
         <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
         <a-button v-if="editable" type="primary" :loading="saving" :disabled="busy || !dirty" @click="save"
-          >保存{{ dirty ? '（' + Object.keys(edits).length + ' 天）' : '' }}</a-button
+          >保存{{ dirty ? '（' + (byLabor ? selected.length : Object.keys(edits).length) + ' 天）' : '' }}</a-button
         >
       </a-space>
     </template>
@@ -110,17 +134,42 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
   import { scheduleApi } from '/@/api/business/supply/schedule/schedule-api';
-  import type { CapacityDay } from '/@/api/business/supply/schedule/schedule-model';
+  import type { CapacityDay, Labor } from '/@/api/business/supply/schedule/schedule-model';
   import type { Id } from '/@/types/id';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
-  import { amountValid, capacityChanges, scheduleAccess, uncertain } from '../access';
+  import { amountValid, capacityChanges, scheduleAccess, uncertain, laborFields, laborLimit, scheduleLabels } from '../access';
 
   const emit = defineEmits<{ saved: [] }>();
   const user = useUserStore();
-  const { capacities, capacityWrite } = scheduleAccess(user);
+  const { capacities, capacityWrite, workload, view } = scheduleAccess(user);
+  const byLabor = ref(false);
+  const labor = ref<Partial<Labor>>({});
+  const limit = computed(() => laborLimit(labor.value));
+  const canHistory = computed(() => capacities() && user.hasPermission('support:dataChangeLog:query'));
+  const history = ref<{ time: string; action: string }[]>([]);
+  const historyDay = ref('');
+  const historyVisible = ref(false);
+  async function showHistory(row: CapacityDay) {
+    if (!row.id || busy.value || !canHistory.value || !range.value || !isCurrentSession(session)) return;
+    const token = epoch;
+    loading.value = true;
+    try {
+      const { factoryId, lineId } = range.value;
+      const { data } = await scheduleApi.history({ factoryId, lineId, bizDate: row.bizDate });
+      if (token !== epoch || !isCurrentSession(session) || !canHistory.value) return;
+      history.value = data;
+      historyDay.value = row.bizDate;
+      historyVisible.value = true;
+    } catch {
+      historyVisible.value = false;
+    } finally {
+      if (token === epoch) loading.value = false;
+    }
+  }
   const visible = ref(false),
     loading = ref(false),
     saving = ref(false),
@@ -141,19 +190,35 @@
     fill = ref<string | null>(),
     days = ref<CapacityDay[]>([]);
   const edits = ref<Record<string, string | null>>({});
-  const dirty = computed(() => Object.keys(edits.value).length > 0);
+  const dirty = computed(() => (byLabor.value ? Object.values(labor.value).some((v) => v != null) : Object.keys(edits.value).length > 0));
+  function clearLabor() {
+    labor.value = {};
+    selected.value = [];
+  }
+  function changeMode() {
+    if (busy.value || dirty.value) return;
+    clearLabor();
+    byLabor.value = !byLabor.value;
+  }
   const current = (row: CapacityDay) => (row.bizDate in edits.value ? edits.value[row.bizDate] : row.capacity);
   const workingDays = computed(() => days.value.filter((day) => day.working).length);
-  const columns = [
-    ['bizDate', '排产日期', 175],
-    ['working', '日历', 100],
-    ['capacity', '日产能', 160],
-    ['occupied', '已排', 118],
-    ['available', '可排', 118],
-  ].map(([dataIndex, title, width]) => ({ dataIndex, title, width }));
+  const columns = computed(() =>
+    [
+      ['bizDate', '排产日期', 175],
+      ['working', '日历', 100],
+      ['capacity', '日产能', 160],
+      ['occupied', '已排', 118],
+      ['available', '可排', 118],
+      ...laborFields.filter(view).map((key) => [key, scheduleLabels[key], 120]),
+      ...(canHistory.value ? [['history', '调整记录', 100]] : []),
+    ].map(([dataIndex, title, width]) => ({ dataIndex, title, width }))
+  );
   const weekDay = (date: string) => '周' + '日一二三四五六'[dayjs(date).day()];
   const canWrite = (row: CapacityDay) =>
-    capacityWrite(!row.id) && row.occupied != null && displayDecimal(row.occupied) === '0' && (!row.id || row.version != null);
+    (byLabor.value ? workload(!row.id) : capacityWrite(!row.id) && row.workers == null) &&
+    row.occupied != null &&
+    displayDecimal(row.occupied) === '0' &&
+    (!row.id || row.version != null);
   const selection = computed(() => ({
     selectedRowKeys: selected.value,
     getCheckboxProps: (row: CapacityDay) => ({ disabled: busy.value || !canWrite(row) }),
@@ -180,6 +245,10 @@
     session = captureSession();
   function clear() {
     ++epoch;
+    clearLabor();
+    byLabor.value = false;
+    historyVisible.value = false;
+    history.value = [];
     edits.value = {};
     selected.value = [];
     days.value = [];
@@ -228,6 +297,24 @@
     const token = epoch;
     saving.value = true;
     try {
+      if (byLabor.value) {
+        const targets = days.value.filter((row) => selected.value.includes(row.bizDate));
+        if (!limit.value || !targets.length || targets.length !== selected.value.length || !targets.every(canWrite)) {
+          message.warning('请勾选允许维护的日期，并检查人数、人均小时与单件分钟数');
+          return;
+        }
+        const { factoryId, lineId } = range.value;
+        const { data } = await scheduleApi.workloads({
+          factoryId,
+          lineId,
+          days: targets.map(({ id, version, bizDate }) => ({ id, version, bizDate, ...(labor.value as Labor) })),
+        });
+        if (token !== epoch || !isCurrentSession(session)) return;
+        message.success('已按工时设置 ' + data + ' 天产能');
+        close();
+        emit('saved');
+        return;
+      }
       const { changes, issue } = capacityChanges(days.value, edits.value, capacityWrite);
       if (issue || !changes?.length) {
         message.warning(issue || '没有需要保存的产能');
@@ -285,6 +372,12 @@
   .hint {
     color: var(--di-text-secondary);
     margin-bottom: 12px;
+  }
+  .labor {
+    margin-bottom: 12px;
+  }
+  .labor :deep(.ant-input-number) {
+    width: 110px;
   }
   .pending {
     color: var(--di-link);

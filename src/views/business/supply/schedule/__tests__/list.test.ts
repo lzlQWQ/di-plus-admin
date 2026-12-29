@@ -56,7 +56,7 @@ async function mount(orderId: string) {
   const root = node('root');
   const app = renderer.createApp(List);
   app.directive('privilege', {});
-  for (const name of ['form', 'form-item', 'row', 'button', 'input', 'space', 'card', 'pagination', 'range-picker', 'alert', 'tag'])
+  for (const name of ['form', 'form-item', 'row', 'button', 'input', 'space', 'card', 'pagination', 'range-picker', 'alert', 'tag', 'modal'])
     app.component('a-' + name, container(name));
   app.mount(root);
   dispose = () => app.unmount();

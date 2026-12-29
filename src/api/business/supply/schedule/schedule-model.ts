@@ -40,6 +40,9 @@ export interface CapacityRange {
 }
 
 export interface CapacityDay {
+  workers?: number;
+  shiftHours?: string;
+  minutesPerPiece?: string;
   id?: Id;
   version?: number;
   bizDate: string;
@@ -52,3 +55,10 @@ export interface CapacityDay {
 export type CapacityChange = Pick<CapacityDay, 'id' | 'version' | 'bizDate'> & { capacity: string };
 export type ScheduleKey = { id: Id; version: number };
 export type LockAction = 'lock' | 'unlock';
+export type PlanLine = Pick<ScheduleSplit, 'factoryId' | 'lineId' | 'capacity'>;
+export type Placement = DayPlan & PlanLine & { occupied: string };
+export type CrossPlan = { plan: ScheduleSplit; alternatives: PlanLine[] };
+export type Move = ScheduleKey & Pick<ScheduleSplit, 'bizDate' | 'factoryId' | 'lineId'>;
+export type Labor = { workers: number; shiftHours: string; minutesPerPiece: string };
+export type Workload = Pick<CapacityDay, 'bizDate' | 'id' | 'version'> & Labor;
+export type GroupAction = 'releaseGroup' | 'reverseGroup';

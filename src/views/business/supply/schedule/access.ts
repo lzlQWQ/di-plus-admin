@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import type { Labor, GroupAction } from '/@/api/business/supply/schedule/schedule-model';
 import type { useUserStore } from '/@/store/modules/system/user';
 import type { SupplyRow } from '/@/api/business/supply/supply-api';
 import type { CapacityDay, CapacityChange, LockAction, DayPlan, ScheduleQuery } from '/@/api/business/supply/schedule/schedule-model';
@@ -11,6 +12,10 @@ export const scheduleLabels: Record<string, string> = {
   bizDate: '排产日期',
   quantity: '排产数量',
   scheduleLocked: '锁排状态',
+  alternatives: '候选产线',
+  workers: '排班人数',
+  shiftHours: '人均工时',
+  minutesPerPiece: '单件分钟数',
 };
 export const resource = 'supplySchedule';
 // 从进度页传入的订单主键独立于个人默认筛选。无效或无权时不能退化为查询全部排产。
@@ -85,13 +90,27 @@ export function scheduleAccess(user: Access) {
     capacities() &&
     can(adding ? 'capacityAdd' : 'capacityUpdate') &&
     (adding ? ['factoryId', 'lineId', 'bizDate', 'capacity'] : ['capacity']).every((key) => writable(key, adding));
-  return { can, view, writable, create, split, shift, lock, capacities, capacityWrite };
+  const workload = (adding: boolean) => capacityWrite(adding) && can('workload') && laborFields.every((key) => writable(key, adding));
+  const group = (action: GroupAction, row?: SupplyRow) =>
+    can(action) && can(action === 'releaseGroup' ? 'approve' : 'reverse') && sources(row) && ['status', 'quantity', 'bizDate'].every(view);
+  const chart = () => ['number', 'status', 'scheduleLocked', 'factoryId', 'lineId', 'bizDate', 'productionId', 'quantity'].every(view);
+  const move = (row: SupplyRow) =>
+    capacities() && can('move') && can('transfer') && can('update') && chart() && sources(row) && eligible(row, 'shift');
+  return { can, view, writable, create, split, shift, lock, capacities, capacityWrite, workload, group, chart, move };
 }
 
 export function eligible(row: SupplyRow | undefined, action: LockAction | 'shift') {
   return !!row?.id && row.version != null && row.status === 'DRAFT' && row.scheduleLocked === (action === 'unlock');
 }
 const Units = Decimal.clone({ precision: 48 });
+export const laborFields = ['workers', 'shiftHours', 'minutesPerPiece'] as const;
+export function laborLimit(labor: Partial<Labor>) {
+  const { workers, shiftHours, minutesPerPiece } = labor;
+  if (workers == null || !Number.isInteger(workers) || workers < 0 || workers > 99999) return;
+  if (!shiftHours || !/^\d{1,2}(?:\.\d{1,2})?$/.test(shiftHours) || new Units(shiftHours).gt(24)) return;
+  if (!minutesPerPiece || !/^\d{1,6}(?:\.\d{1,4})?$/.test(minutesPerPiece) || new Units(minutesPerPiece).lte(0)) return;
+  return new Units(workers).times(shiftHours).times(60).dividedToIntegerBy(minutesPerPiece).toFixed();
+}
 export function amountValid(value: string | null | undefined, allowZero = false) {
   return !!value && /^\d{1,14}(?:\.\d{1,10})?$/.test(value) && (allowZero || new Units(value).gt(0));
 }

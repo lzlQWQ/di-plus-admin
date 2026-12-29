@@ -72,6 +72,37 @@
         <a-form-item label="默认日产能" name="capacity" required>
           <DecimalNumber v-model:value="draft.capacity" placeholder="未配置的日期适用" :min="0" />
         </a-form-item>
+        <a-form-item
+          v-if="can('optimize')"
+          class="wide"
+          label="跨线优化"
+          name="alternatives"
+          extra="优先排入最早可生产的日期。同日先用空余产能较大的线，余量相同时主线优先。"
+        >
+          <a-button :disabled="busy || (draft.alternatives?.length ?? 0) >= 9" @click="addLine">增加候选线</a-button>
+          <div v-for="(item, index) in draft.alternatives" :key="index" class="candidate">
+            <strong>候选 {{ index + 1 }}</strong>
+            <CommonSelect
+              v-model:value="item.factoryId"
+              type="schedule"
+              :params="{ scheduleField: 'factoryId' }"
+              placeholder="加工厂"
+              remote-search
+              :disabled="busy"
+              @change="item.lineId = undefined"
+            />
+            <CommonSelect
+              v-model:value="item.lineId"
+              type="schedule"
+              :params="{ scheduleField: 'lineId', scheduleFactoryId: item.factoryId }"
+              placeholder="生产线"
+              remote-search
+              :disabled="busy || !item.factoryId"
+            />
+            <DecimalNumber v-model:value="item.capacity" placeholder="默认日产能" :min="0" :disabled="busy" />
+            <a-button danger :disabled="busy" @click="draft.alternatives?.splice(index, 1)">移除</a-button>
+          </div>
+        </a-form-item>
         <a-form-item v-if="writable('remark', true) && shown('remark')" label="备注" name="remark" :required="required('remark')">
           <a-input v-model:value.trim="draft.remark" allow-clear :maxlength="1000" placeholder="写入每张排产草稿" />
         </a-form-item>
@@ -81,20 +112,21 @@
         <div class="table-btn-block">
           <div class="table-operate-block">
             <strong>逐日试排</strong>
-            <span v-if="days.length">{{ days.length }} 个工作日 · 合计 {{ totalQty(days) }} · 预计 {{ days[days.length - 1].bizDate }} 排完</span>
+            <span v-if="days.length">{{ days.length }} 张草稿 · 合计 {{ totalQty(days) }} · 预计 {{ days[days.length - 1].bizDate }} 排完</span>
           </div>
         </div>
         <RecordTable
+          :table-id="TABLE_ID_CONST.EMBEDDED.CAPACITY_DAYS"
           v-if="days.length"
           :columns="columns"
-          :data-source="days"
+          :data-source="previewRows"
           :pagination="false"
           size="small"
           bordered
-          row-key="bizDate"
+          row-key="slotKey"
           :scroll="{ x: 'max-content', y: '34vh' }"
         >
-          <template #bodyCell="{ column, text }">{{ column.dataIndex === 'bizDate' ? text : displayDecimal(text) }}</template>
+          <template #bodyCell="{ column, text }">{{ ['bizDate', 'route'].includes(column.dataIndex) ? text : displayDecimal(text) }}</template>
         </RecordTable>
         <a-alert v-else type="info" show-icon message="按工作日分配，跳过休息日及已满日期。试排不占产能，确认后按天生成草稿。" />
       </section>
@@ -123,12 +155,13 @@
   import { useMpsAccess } from '/@/views/business/mps/order/access';
   import WorkdaySuggestion from '/@/components/business/workday/suggestion.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import type { Execution, Line } from '/@/api/business/mps/order/order-model';
   import type { SupplyRow } from '/@/api/business/supply/supply-api';
-  import type { ScheduleSplit, DayPlan } from '/@/api/business/supply/schedule/schedule-model';
+  import type { ScheduleSplit, DayPlan, Placement, PlanLine } from '/@/api/business/supply/schedule/schedule-model';
   import { scheduleApi } from '/@/api/business/supply/schedule/schedule-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
@@ -137,7 +170,7 @@
 
   const emit = defineEmits<{ saved: []; close: [] }>();
   const user = useUserStore();
-  const { split, shift, view, writable } = scheduleAccess(user);
+  const { split, shift, view, writable, can } = scheduleAccess(user);
   const { canPickExecution } = useMpsAccess();
   const extra = useInlineFields(resource);
   const visible = ref(false),
@@ -148,10 +181,35 @@
   const moving = ref<SupplyRow>(),
     origin = ref<Id>();
   const busy = computed(() => testing.value || saving.value);
-  const days = ref<DayPlan[]>([]);
-  const draft = ref<Partial<Omit<ScheduleSplit, 'capacity' | 'quantity'>> & { quantity?: string | null; capacity?: string | null }>({});
+  const days = ref<DayPlan[] | Placement[]>([]);
+  type Candidate = Partial<Omit<PlanLine, 'capacity'>> & { capacity?: string | null };
+  const draft = ref<
+    Partial<Omit<ScheduleSplit, 'capacity' | 'quantity'>> & {
+      quantity?: string | null;
+      capacity?: string | null;
+      alternatives?: Candidate[];
+    }
+  >({});
+  const cross = computed(() => !!draft.value.alternatives?.length);
+  function addLine() {
+    if (!can('optimize') || busy.value || (draft.value.alternatives?.length ?? 0) >= 9) return;
+    (draft.value.alternatives ??= []).push({ factoryId: draft.value.factoryId, capacity: draft.value.capacity });
+  }
+  const previewRows = computed(() =>
+    days.value.map((row) => {
+      const line = (row as Partial<Placement>).lineId;
+      const route = line === draft.value.lineId ? '主线' : '候选 ' + ((draft.value.alternatives?.findIndex((v) => v.lineId === line) ?? -1) + 1);
+      return { ...row, route: line ? route : '主线', slotKey: row.bizDate + '-' + line };
+    })
+  );
   const shiftFields = ['number', 'bizDate', 'factoryId', 'lineId', 'productionId', 'quantity'];
-  const columns = ['bizDate', 'capacity', 'quantity'].map((dataIndex) => ({ dataIndex, title: scheduleLabels[dataIndex], width: 172 }));
+  const columns = computed(() =>
+    ['bizDate', 'route', 'capacity', ...(cross.value ? ['occupied'] : []), 'quantity'].map((dataIndex) => ({
+      dataIndex,
+      title: dataIndex === 'route' ? '排入产线' : dataIndex === 'occupied' ? '当日已排' : scheduleLabels[dataIndex],
+      width: 152,
+    }))
+  );
   const canMps = () => writable('mpsLineId', true) && canPickExecution();
   const required = (key: string) => extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) => required(key) || extra.design.shown(key);
@@ -226,6 +284,17 @@
       return;
     }
     const payload: ScheduleSplit = { factoryId, lineId, productionId, bizDate, capacity: capacity!, quantity: quantity! };
+    if (cross.value) {
+      const lines = new Set([lineId]);
+      if (!can('optimize')) return;
+      for (const item of draft.value.alternatives ?? []) {
+        if (!item.factoryId || !item.lineId || lines.has(item.lineId) || !amountValid(item.capacity)) {
+          message.warning('请补全各候选线的工厂、生产线和日产能，生产线不能重复');
+          return;
+        }
+        lines.add(item.lineId);
+      }
+    }
     if (remark && writable('remark', true) && shown('remark')) payload.remark = remark;
     if (mpsLineId) payload.mpsLineId = mpsLineId;
     const issue = mainViolation(extra.design.schema.value?.appearance, payload, undefined, (key) => writable(key, true));
@@ -244,7 +313,9 @@
       const request = command();
       if (!request) return;
       const stamp = changeCount;
-      const { data } = await scheduleApi.preview(request);
+      const { data } = cross.value
+        ? await scheduleApi.previewCross({ plan: request, alternatives: draft.value.alternatives as PlanLine[] })
+        : await scheduleApi.preview(request);
       if (stamp === changeCount && token === seq && isCurrentSession(session) && split()) days.value = data;
     } catch {
       /* 接口已提示，保留原输入供修正。 */
@@ -273,7 +344,12 @@
         const request = command();
         if (!request) return;
         extra.design.queue('拆分排期');
-        const { data } = await scheduleApi.split({ ...request, days: days.value }, extra.design.actionConfig());
+        const { data } = cross.value
+          ? await scheduleApi.splitCross(
+              { plan: request, alternatives: draft.value.alternatives as PlanLine[], days: days.value as Placement[] },
+              extra.design.actionConfig()
+            )
+          : await scheduleApi.split({ ...request, days: days.value }, extra.design.actionConfig());
         if (token !== seq || !isCurrentSession(session)) return;
         message.success('已生成 ' + data.length + ' 张排产草稿');
       }
@@ -324,5 +400,12 @@
   }
   .preview {
     min-width: 0;
+  }
+  .candidate {
+    display: grid;
+    margin-top: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
+    align-items: center;
+    gap: 8px;
   }
 </style>

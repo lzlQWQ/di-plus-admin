@@ -3,8 +3,18 @@ import { defineComponent, h, reactive, ssrContextKey } from 'vue';
 import { all, click, content, container, node, renderer, settle } from '/@/test-utils/renderer';
 import Form from '../form.vue';
 import Capacity from '../components/capacity-calendar.vue';
+import Board from '../components/schedule-board.vue';
 
-const api = vi.hoisted(() => ({ preview: vi.fn(), split: vi.fn(), shift: vi.fn(), capacities: vi.fn(), saveCapacity: vi.fn() }));
+const api = vi.hoisted(() => ({
+  preview: vi.fn(),
+  split: vi.fn(),
+  shift: vi.fn(),
+  capacities: vi.fn(),
+  saveCapacity: vi.fn(),
+  previewCross: vi.fn(),
+  move: vi.fn(),
+  splitCross: vi.fn(),
+}));
 const denied = reactive(new Set<string>());
 vi.mock('/@/api/business/supply/schedule/schedule-api', () => ({ scheduleApi: api }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -72,10 +82,59 @@ async function mount() {
 }
 const params = { productionId: '90071992547409990', factoryId: '2', lineId: '3', quantity: '15', capacity: '10', bizDate: '2026-12-28' };
 describe('拆分排期表单', () => {
+  it('甘特调整须显式确认，不能移动已锁排记录，提交保留原单版本及目标日期', async () => {
+    const rows = [
+      { ...params, number: 'PC01', id: '51', version: 4, status: 'DRAFT', scheduleLocked: false },
+      { ...params, number: 'PC02', id: '52', version: 7, status: 'DRAFT', scheduleLocked: true },
+    ];
+    const root = node('root');
+    const app = renderer.createApp(Board, { rows });
+    for (const tag of ['date-picker', 'button', 'alert', 'space']) app.component('a-' + tag, container(tag));
+    const board = app.mount(root) as InstanceType<typeof Board>;
+    dispose = () => app.unmount();
+    api.move.mockResolvedValue({ data: '51' });
+    board.showModal();
+    await settle();
+    const buttons = all(root).filter((el) => el.type === 'button' && content(el).includes('PC0'));
+    expect(buttons[1].props.disabled).toBe(true);
+    buttons[0].props.onDragstart();
+    await settle();
+    await click(root, '移至此处');
+    expect(api.move).not.toHaveBeenCalled();
+    await click(root, '确认调整');
+    expect(api.move).toHaveBeenCalledWith({ id: '51', version: 4, factoryId: '2', lineId: '3', bizDate: '2026-12-29' });
+    expect(board.visible).toBe(false);
+  });
+  it('跨线预览拒绝重复产线，确认保留各线身份及原扩展字段', async () => {
+    const { root, view, draft } = await mount();
+    await view.showModal();
+    Object.assign(draft(), params);
+    await settle();
+    await click(root, '增加候选线');
+    draft().alternatives[0].lineId = params.lineId;
+    await click(root, '试排');
+    expect(api.previewCross).not.toHaveBeenCalled();
+    draft().alternatives[0].lineId = '9';
+    const placements = days.map((day, i) => ({ ...day, factoryId: '2', lineId: i ? '9' : '3', occupied: '0' }));
+    api.previewCross.mockResolvedValue({ data: placements });
+    api.splitCross.mockResolvedValue({ data: ['1', '2'] });
+    await click(root, '试排');
+    await click(root, '生成 2 张草稿');
+    expect(api.splitCross).toHaveBeenCalledWith(
+      {
+        plan: { ...params, extensions: { memo: ['测试'] } },
+        alternatives: [{ factoryId: '2', lineId: '9', capacity: '10' }],
+        days: placements,
+      },
+      undefined
+    );
+    expect(api.split).not.toHaveBeenCalled();
+  });
   it('产能按工厂和产线加载，批量停产跳过已有排产并保留更新版本', async () => {
     const root = node('root');
     const app = renderer.createApp(Capacity);
-    for (const tag of ['form', 'form-item', 'button', 'range-picker', 'empty', 'alert', 'tag', 'space']) app.component('a-' + tag, container(tag));
+    for (const tag of ['form', 'form-item', 'button', 'range-picker', 'empty', 'alert', 'tag', 'space', 'modal', 'input-number'])
+      app.component('a-' + tag, container(tag));
     const view = app.mount(root) as InstanceType<typeof Capacity>;
     dispose = () => app.unmount();
     view.showModal();

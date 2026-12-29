@@ -32,6 +32,15 @@
           <a-button v-if="create()" type="primary" :disabled="blocked" @click="!blocked && create() && form?.open()"><PlusOutlined />新建</a-button>
           <a-button v-if="split()" :disabled="blocked" @click="!blocked && split() && planner?.showModal()">拆分排期</a-button>
           <a-button v-if="capacities()" :disabled="blocked" @click="!blocked && capacities() && calendar?.showModal()">产能维护</a-button>
+          <a-button v-if="chart()" :disabled="blocked || !chartRows.length" @click="board?.showModal()">排产甘特</a-button>
+          <a-button
+            v-for="op in groupActions"
+            :key="op"
+            :disabled="blocked || !groupAllowed(op)"
+            :danger="op === 'reverseGroup'"
+            @click="confirmGroup(op)"
+            >{{ groupLabels[op] }}</a-button
+          >
           <a-button :disabled="busy || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button v-for="op in locks" :key="op" :disabled="!allowed(op)" :title="lockHint(op)" @click="changeLock(op)">
             <template #icon><LockOutlined v-if="op === 'lock'" /><UnlockOutlined v-else /></template>{{ lockNames[op] }}
@@ -60,7 +69,7 @@
             :columns="columns"
             :rows="rows"
             :targets="list.targets"
-            :unsaved="!!form?.dirty || !!planner?.visible || !!calendar?.visible"
+            :unsaved="!!form?.dirty || !!planner?.visible || !!calendar?.visible || !!board?.visible"
             @changed="refresh"
           />
         </div>
@@ -120,6 +129,34 @@
     <SupplyList ref="form" :key="epoch" kind="Schedule" embedded :navigation="list.navigation" @saved="saved" />
     <ScheduleForm v-if="split() || shift()" ref="planner" :key="'planner' + epoch" @saved="saved" />
     <CapacityCalendar v-if="capacities()" ref="calendar" :key="'capacity' + epoch" @saved="saved" />
+    <ScheduleBoard v-if="chart() && chartRows.length" ref="board" :key="'board' + epoch" :rows="chartRows" @saved="saved" />
+    <a-modal
+      v-if="pending"
+      :open="true"
+      :title="groupLabels[pending]"
+      :closable="!running"
+      :mask-closable="false"
+      :keyboard="!running"
+      @cancel="!running && (pending = undefined)"
+    >
+      <p>本次共 {{ list.targets.length }} 张，任一单失败将整组回滚。</p>
+      <p v-if="pending === 'releaseGroup'">确认后审核所选草稿。已开启自动裁剪的公司将按已绑定的制单配码行生成裁剪草稿。</p>
+      <p v-else>冲销会释放占用。存在有效裁剪或报工时请先处理下游。</p>
+      <div class="groups">
+        <p v-for="row in list.targets" :key="row.id">
+          {{ view('number') ? row.number : '' }} {{ display(row, 'factoryId') }} / {{ display(row, 'lineId') }} · {{ display(row, 'bizDate') }} ·
+          {{ display(row, 'quantity') }} 件
+        </p>
+      </div>
+      <template #footer
+        ><a-space style="display: flex">
+          <a-button :disabled="running" @click="pending = undefined">取消</a-button>
+          <a-button type="primary" :loading="running" :disabled="!groupAllowed(pending)" @click="executeGroup"
+            >确认{{ groupLabels[pending] }}</a-button
+          >
+        </a-space></template
+      >
+    </a-modal>
   </section>
 </template>
 <script setup lang="ts">
@@ -148,10 +185,14 @@
   import { resource, scheduleAccess, eligible, display, scheduleLabels, orderFilter, exportQuery } from './access';
   import ScheduleForm from './form.vue';
   import CapacityCalendar from './components/capacity-calendar.vue';
+  import ScheduleBoard from '/@/views/business/supply/schedule/components/schedule-board.vue';
+  import { message } from 'ant-design-vue';
+  import { uncertain } from '/@/views/business/supply/schedule/access';
+  import type { GroupAction } from '/@/api/business/supply/schedule/schedule-model';
 
   defineOptions({ name: 'SupplyScheduleList' });
   const user = useUserStore();
-  const { can, view, create, split, shift, lock, capacities } = scheduleAccess(user);
+  const { can, view, create, split, shift, lock, capacities, group, chart } = scheduleAccess(user);
   const api = supplyApi('Schedule');
   const route = useRoute();
   const router = useRouter();
@@ -171,13 +212,30 @@
   const company = shallowRef<InstanceType<typeof CompanyTools>>();
   const planner = shallowRef<InstanceType<typeof ScheduleForm>>();
   const calendar = shallowRef<InstanceType<typeof CapacityCalendar>>();
+  const board = shallowRef<InstanceType<typeof ScheduleBoard>>();
+  const chartRows = computed(() =>
+    rows.value.filter(
+      (row) => row.lineId && row.factoryId && row.productionId && row.bizDate && row.quantity != null && ['APPROVED', 'DRAFT'].includes(row.status)
+    )
+  );
+  const groupLabels = { releaseGroup: '分组下达', reverseGroup: '分组冲销' };
+  const pending = ref<GroupAction>();
+  const groupActions = computed(() => (Object.keys(groupLabels) as GroupAction[]).filter((action) => group(action)));
   const loading = ref(false),
     failed = ref(false),
     exporting = ref(false),
     running = ref(false),
     epoch = ref(0);
   const busy = computed(
-    () => loading.value || exporting.value || running.value || !!form.value?.busy || !!planner.value?.visible || !!calendar.value?.visible
+    () =>
+      loading.value ||
+      exporting.value ||
+      running.value ||
+      !!form.value?.busy ||
+      !!planner.value?.visible ||
+      !!calendar.value?.visible ||
+      !!board.value?.visible ||
+      !!pending.value
   );
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const statuses = ['DRAFT', 'APPROVED', 'REVERSED', 'VOID'].map((value) => ({ value, desc: states[value] }));
@@ -263,6 +321,48 @@
   function run(op: string) {
     if (!blocked.value && list.single && canRun(list.single, op)) form.value?.transition(list.single, op);
   }
+  function groupAllowed(action: GroupAction) {
+    const status = action === 'releaseGroup' ? 'DRAFT' : 'APPROVED';
+    return (
+      list.targets.length > 0 &&
+      list.targets.length <= 100 &&
+      list.targets.every(
+        (row) =>
+          group(action, row) &&
+          row.status === status &&
+          row.id &&
+          row.version != null &&
+          row.productionId &&
+          row.factoryId &&
+          row.lineId &&
+          row.bizDate &&
+          row.quantity != null
+      )
+    );
+  }
+  function confirmGroup(action: GroupAction) {
+    if (!blocked.value && groupAllowed(action)) pending.value = action;
+  }
+  async function executeGroup() {
+    const action = pending.value;
+    if (!action || running.value || !groupAllowed(action)) return;
+    running.value = true;
+    const session = captureSession();
+    const revision = epoch.value;
+    try {
+      const { data } = await scheduleApi[action](list.targets.map(({ id, version }) => ({ id, version })));
+      if (revision === epoch.value && isCurrentSession(session)) message.success(groupLabels[action] + '完成，共 ' + data + ' 张');
+    } catch (error) {
+      if (revision === epoch.value && isCurrentSession(session) && uncertain(error)) message.warning('请刷新核对排产状态后再操作');
+    } finally {
+      pending.value = undefined;
+      running.value = false;
+      if (revision === epoch.value && isCurrentSession(session)) await reload();
+    }
+  }
+  watch(epoch, () => {
+    pending.value = undefined;
+  });
   let request = 0;
   async function reload() {
     if (!can('query') || orderId.value === null) return;
@@ -304,7 +404,15 @@
   }
   const saved = () => nextTick(reload);
   async function leave() {
-    return !exporting.value && !running.value && !planner.value?.visible && !calendar.value?.visible && ((await form.value?.requestClose()) ?? true);
+    return (
+      !exporting.value &&
+      !running.value &&
+      !pending.value &&
+      !board.value?.visible &&
+      !planner.value?.visible &&
+      !calendar.value?.visible &&
+      ((await form.value?.requestClose()) ?? true)
+    );
   }
   async function refresh() {
     if (await leave()) await reload();
@@ -399,5 +507,9 @@
   .schedule-list {
     min-width: 0;
     container-type: inline-size;
+  }
+  .groups {
+    max-height: 40vh;
+    overflow: auto;
   }
 </style>

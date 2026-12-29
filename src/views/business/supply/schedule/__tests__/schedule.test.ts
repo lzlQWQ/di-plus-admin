@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   amountValid,
+  laborLimit,
   capacityChanges,
   display,
   eligible,
@@ -26,6 +27,26 @@ const date = '2026-12-31';
 const existing: CapacityDay = { id: row.id, version: 0, bizDate: date, working: true, capacity: '100.0000000000', occupied: '0' };
 const empty: CapacityDay = { bizDate: '2027-01-01', working: false, occupied: '0' };
 describe('生产排产授权及分日计划', () => {
+  it('人数和工时按整件向下取整，零工时停工，拒绝无效分钟数', () => {
+    const labor = { workers: 1, shiftHours: '1', minutesPerPiece: '20.0001' };
+    expect(laborLimit(labor)).toBe('2');
+    expect(laborLimit({ ...labor, workers: 0 })).toBe('0');
+    expect(laborLimit({ ...labor, minutesPerPiece: '0' })).toBeUndefined();
+    expect(laborLimit({ ...labor, shiftHours: '24.01' })).toBeUndefined();
+  });
+  it('工时、分组审核、分组冲销、调整分别复核独立权限', () => {
+    expect(rights().workload(true)).toBe(true);
+    expect(rights('supplyScheduleCreate.workers.write').workload(true)).toBe(false);
+    expect(rights('supplySchedule.minutesPerPiece.write').workload(false)).toBe(false);
+    expect(rights('supply:schedule:workload').workload(true)).toBe(false);
+    expect(rights('supply:schedule:approve').group('releaseGroup')).toBe(false);
+    expect(rights('supply:schedule:reverseGroup').group('reverseGroup')).toBe(false);
+    expect(rights('supply:schedule:reverse').group('reverseGroup')).toBe(false);
+    expect(rights('supplySchedule.lineId').chart()).toBe(false);
+    expect(rights('supply:schedule:move').move(row)).toBe(false);
+    expect(rights().move({ ...row, scheduleLocked: true })).toBe(false);
+    expect(rights().move(row)).toBe(true);
+  });
   it('进度页按订单主键过滤，切换和清空后导出沿用当前条件，无权或无效时拒绝查询', () => {
     for (const id of ['90071992547409931', '103', undefined]) {
       const orderId = orderFilter(id, true);
