@@ -20,11 +20,14 @@
       </a-space>
       <a-space wrap>
         <a-input v-model:value="keyword" allow-clear :disabled="busy" :placeholder="production ? '款号、PO、颜色、尺码' : '物料、规格、颜色'" />
-        <a-button v-if="multiple" :disabled="busy || !rows.length" @click="selectFiltered">选中筛选结果</a-button>
+        <a-button v-if="multiple" :disabled="busy || !filtered.length" @click="selectFiltered">选中筛选结果</a-button>
         <a-button v-if="keys.length" :disabled="busy" @click="keys = []">清空选择</a-button>
         <span>已选 {{ keys.length }} 行</span>
       </a-space>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_TRANSFER"
+        @local-rows="filtered = $event"
+        @query-change="keys = []"
         :columns="columns"
         :data-source="rows"
         :row-selection="selection"
@@ -67,6 +70,8 @@
   import SampleList from '/@/components/business/sample/list.vue';
   import CooperationForm from '/@/components/business/cooperation/form.vue';
   import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
@@ -158,7 +163,7 @@
         dataIndex,
         title,
         width: dataIndex === 'itemName' ? 180 : 118,
-        headerQuery: false,
+        ...detailHeader(dataIndex === 'quantity', (row: Line) => Reflect.get(row, dataIndex)),
       }));
   });
   const all = computed(() => (props.source.lines ?? []).filter((line) => line.id && line.itemId));
@@ -174,8 +179,9 @@
         )
       : all.value;
   });
+  const filtered = ref<Line[]>([]);
   function selectFiltered() {
-    keys.value = rows.value.map((line) => line.id!);
+    keys.value = filtered.value.map((line) => line.id!);
   }
   const selected = computed(() => all.value.filter((line) => keys.value.includes(line.id!)));
   const issue = computed(() => (target.value ? selectionIssue(target.value, selected.value) : ''));
@@ -289,7 +295,8 @@
       if (sample.value) {
         const opened = await samplePanel.value?.openFromProduction({
           styleId: first.itemId!,
-          ...(destination === 'quote' ? { productionOrderId: id, productionOrderVersion: latest.version } : {}),
+          productionOrderId: id,
+          productionOrderVersion: latest.version,
           customerId: latest.partyId,
           dueDate: latest.deliveryDate,
           lines: lines.map((row) => ({ color: row.color ?? '', size: row.sizeName ?? '' })),

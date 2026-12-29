@@ -23,6 +23,9 @@
         <a-form-item class="query-form-item" label="开单日期" v-if="view('orderDate')">
           <a-range-picker value-format="YYYY-MM-DD" v-model:value="dates" @change="changeOrderDate" />
         </a-form-item>
+        <a-form-item v-if="approval.visible()" class="query-form-item">
+          <a-checkbox v-model:checked="query.copiedToMe" @change="search">抄送我的</a-checkbox>
+        </a-form-item>
         <FilterPins />
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -65,15 +68,18 @@
         <div class="table-operate-block">
           <a-button type="primary" v-if="can('add')" :disabled="blocked || !canCreate" @click="editor?.start()"><PlusOutlined />新单</a-button>
           <a-button :disabled="!target || blocked" @click="companyTools ? companyTools.detail(target?.id, () => target && list.open(target)) : target && list.open(target)">详情</a-button>
-          <slot name="related" :target="target" :blocked="blocked" :reload="load" />
+          <slot name="related" :target="target" :targets="list.targets" :blocked="blocked" :reload="load" />
           <a-button
             v-if="requisition && canTransfer(kind, user)"
-            :disabled="blocked || target?.status !== 'APPROVED'"
+            :disabled="blocked || !['APPROVED', 'FINANCED'].includes(target?.status || '')"
             @click="target && transfer(target)"
           >
             转采购单
           </a-button>
           <a-button v-if="can('add')" :disabled="!canCreate || !target || blocked" @click="target && editor?.start(target, true)">复制新增</a-button>
+          <a-button v-if="kind === 'productionOrder' && can('add') && can('import') && can('sandboxImport') && view('status') && view('orderNo')"
+            v-privilege="'order:productionorder:sandboxImport'" :disabled="!canCreate || blocked || !target || !['APPROVED','FINANCED','CLOSED'].includes(target.status || '')"
+            @click="target && editor?.start(target, true, undefined, true)">模拟 ERP 下载</a-button>
           <a-button
             v-for="op in operations"
             :key="op"
@@ -83,6 +89,7 @@
             >{{ actions[op] }}</a-button
           >
           <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="blocked || !target" @click="history">变更记录</a-button>
+          <a-button v-if="approval.visible()" :disabled="blocked || !target || !!editor?.open" @click="approvalPanel?.showModal(target)">审批记录</a-button>
           <a-button v-if="can('import') && canImport" v-privilege="meta.perm + ':import'" :disabled="blocked" @click="importer?.open()"
             >导入</a-button
           >
@@ -164,6 +171,7 @@
       :api="api.importer"
       @success="search"
     />
+    <ApprovalPanel v-if="approval.visible()" ref="approvalPanel" :kind="kind" @reload-list="search" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
       <a-list :data-source="events" :pagination="false" size="small">
         <template #renderItem="{ item }"
@@ -207,6 +215,7 @@
   import {
     actions,
     workflow,
+    purchaseActionAllowed,
     isFabric,
     isRequisition,
     orderApi,
@@ -220,6 +229,8 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { approvalAccess } from '/@/api/business/tasks/tasks-model';
+  import ApprovalPanel from '/@/views/business/tasks/components/approval-panel.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -236,6 +247,8 @@
     meta = kinds[props.kind],
     api = orderApi(props.kind);
   const can = (op: string) => user.hasPermission(meta.perm + ':' + op);
+  const approval = approvalAccess(user, props.kind);
+  const approvalPanel = ref<InstanceType<typeof ApprovalPanel>>();
   const production = props.kind === 'productionOrder';
   const requisition = isRequisition(props.kind);
   const { transitions, statusNames } = workflow(props.kind);
@@ -298,7 +311,7 @@
   );
   const canCreate = computed(() => canImport.value && !!itemHint.value);
   const importFields = computed(() => orderImportColumns(props.kind).filter((c) => c.field === 'groupKey' || createField(c.field)));
-  const statusColor: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', FINANCED: 'success', CLOSED: 'default', CANCELLED: 'error' };
+  const statusColor: Record<string, string> = { DRAFT: 'gold', SUBMITTED: 'gold', APPROVED: 'processing', FINANCED: 'success', CLOSED: 'default', CANCELLED: 'error' };
   const rows = ref<Order[]>([]),
     total = ref(0),
     loading = ref(false),
@@ -307,7 +320,7 @@
   const purchaseEditor = ref<InstanceType<typeof OrderForm>>();
   const blocked = computed(() => busy.value || loading.value || !!purchaseEditor.value?.open);
   async function transfer(row: Order) {
-    if (blocked.value || !requisition || !row.id || row.status !== 'APPROVED' || !canTransfer(props.kind, user)) return;
+    if (blocked.value || !requisition || !row.id || !['APPROVED', 'FINANCED'].includes(row.status || '') || !canTransfer(props.kind, user)) return;
     const session = captureSession();
     if (editor.value?.open && !(await editor.value.leave())) return;
     if (isCurrentSession(session) && !blocked.value) purchaseEditor.value?.startTransfer(row.id);
@@ -316,6 +329,7 @@
       extensionFilter: undefined as string | undefined,
       pageNum: 1,
       pageSize: PAGE_SIZE,
+      copiedToMe: false,
       keyword: '',
       status: '',
       requestType: undefined as Order['requestType'],
@@ -365,7 +379,7 @@
   const allowedActions = (row?: Order) =>
     !row || !view('status') || row.adjustmentStatus === 'PENDING'
       ? []
-      : (transitions[row.status || ''] || []).filter((op) => can(op) && (op !== 'reject' || user.canEditField(props.kind, 'reason')));
+      : (transitions[row.status || ''] || []).filter((op) => can(op) && purchaseActionAllowed(op, row, view) && (op !== 'reject' || user.canEditField(props.kind, 'reason')));
   const operations = computed(() => allowedActions(target.value));
   const fields = [
     ['orderNo', '单据编号', 210],
@@ -421,6 +435,7 @@
     ['reason', '拒绝原因', 210, 'reason'],
     ['remark', '备注', 220, 'remark'],
     ['approvedByName', '审核人', 125, 'approvedBy'],
+    ...(!production && !requisition ? ([['recheckedAt', '复审时间', 175], ['factoryFinancedAt', '工厂财审时间', 175]] as const) : []),
     ['financeByName', '财审人', 125, 'financeBy'],
     ['createByName', '创建人', 130, 'createBy'],
     ['createTime', '创建时间', 175],
@@ -428,7 +443,7 @@
     ['updateTime', '更新时间', 175],
   ] as const;
   function columnVisible(key: string, source?: string) {
-    if (requisition && ['orderType', 'payType', 'paymentStages', 'onlineOrderNo', 'payDate', 'actualTaxRate', 'financeByName'].includes(key))
+    if (requisition && ['orderType', 'payType', 'paymentStages', 'onlineOrderNo', 'payDate', 'actualTaxRate'].includes(key))
       return false;
     if (!view(source || key)) return false;
     if (key === 'partyName') return partyAccess.value;
@@ -512,6 +527,7 @@
     // 查询和导出共享本次请求快照，筛选控件后续输入不能改写已查询的列条件。
     const params = {
       ...query,
+      copiedToMe: approval.visible() && query.copiedToMe ? true : undefined,
       keyword: numberHint.value ? query.keyword : undefined,
       requestType: requisition && view('requestType') ? query.requestType : undefined,
       status: view('status') ? query.status : undefined,
@@ -578,6 +594,7 @@
     more.value = false;
     clearMore();
     Object.assign(query, {
+      copiedToMe: false,
       requestType: undefined,
       status: '',
       keyword: '',

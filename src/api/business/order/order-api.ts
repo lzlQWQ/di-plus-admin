@@ -1,6 +1,7 @@
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { getDownload, getRequest, postRequest, putRequest, deleteRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
+import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
@@ -15,6 +16,11 @@ export const fetchOrderSheets = (itemId: string) =>
     ResponseModel<Pick<Order, 'productionBom' | 'measurements'>>
   >;
 export interface Line {
+  cuttingPlanId?: Id;
+  cuttingPlanVersion?: number;
+  cuttingPlanNo?: string;
+  suggestedSupplierId?: Id;
+  suggestedSupplierName?: string;
   processingLineId?: Id;
   processingNo?: string;
   requisitionLineId?: Id;
@@ -130,6 +136,7 @@ export type SheetRow = {
   [key: string]: string | number | boolean | undefined;
 };
 export interface Order {
+  productionReview?: Partial<Record<'submitted' | 'released' | 'colors' | 'packing' | 'hours' | 'instructions' | 'fabric' | 'accessory', boolean>>;
   suitChoices?: { setItemId: Id; childItemId: Id; childItemCode: string }[];
   warningLinked?: boolean;
   extensions?: Record<string, string[]>;
@@ -163,6 +170,8 @@ export interface Order {
   onlineOrderNo?: string;
   purchaseSeason?: string;
   purchaseWave?: string;
+  recheckedAt?: string;
+  factoryFinancedAt?: string;
   adjustmentReason?: string;
   adjustmentReply?: string;
   adjustmentStatus?: string;
@@ -203,6 +212,7 @@ export interface Order {
   supplierAddressId?: Id;
   payType?: string;
   bankAccountId?: Id;
+  contractTitleId?: Id;
   covenantId?: Id;
   terms?: string;
   taxRate?: string;
@@ -242,6 +252,7 @@ export interface Order {
   deliveryCompanyName?: string;
   supplierAddressName?: string;
   bankAccountName?: string;
+  contractTitleName?: string;
   covenantName?: string;
   factoryName?: string;
   brandName?: string;
@@ -301,6 +312,7 @@ export const headerKeys = [
   'supplierAddressId',
   'payType',
   'bankAccountId',
+  'contractTitleId',
   'covenantId',
   'terms',
   'taxRate',
@@ -331,6 +343,7 @@ export const headerKeys = [
   'termsEn',
 ] as const;
 export const lineKeys = [
+  'suggestedSupplierId',
   'requisitionLineId',
   'orderColorCode',
   'orderColor',
@@ -398,6 +411,8 @@ export const labels: Record<string, string> = {
   requestType: '申购类型',
   autoCloseOddments: '采购余料结案',
   requisitionClosed: '申购余料已结案',
+  suggestedSupplierId: '建议供应商',
+  cuttingPlanId: '超裁来源',
   requisitionLineId: '来源申购',
   requisitionNo: '申购单号',
   processingNo: '物料加工单号',
@@ -521,6 +536,7 @@ export const labels: Record<string, string> = {
   supplierAddressId: '供应商地址',
   payType: '付款方式',
   bankAccountId: '本方银行账号',
+  contractTitleId: '采购合同抬头',
   covenantId: '合同条款',
   terms: '条款正文',
   taxRate: '税率（%）',
@@ -561,6 +577,12 @@ export const labels: Record<string, string> = {
 export const statusNames: Record<string, string> = { DRAFT: '待审核', APPROVED: '待财审', FINANCED: '已财审', CLOSED: '已结案', CANCELLED: '已作废' };
 export const actions: Record<string, string> = {
   delete: '删除',
+  submit: '提交',
+  withdraw: '撤回提交',
+  recheck: '复审',
+  unrecheck: '撤销复审',
+  factoryFinance: '工厂财审',
+  unfactoryFinance: '撤销工厂财审',
   approve: '审核',
   reject: '拒绝',
   unapprove: '反审核',
@@ -580,11 +602,33 @@ export const transitions: Record<string, string[]> = {
 };
 export const isRequisition = (kind: Kind) => kind === 'fabricRequisition' || kind === 'accessoryRequisition';
 export const isFabric = (kind: Kind) => kind === 'fabricPurchase' || kind === 'fabricRequisition';
+export function purchaseActionAllowed(op: string, row: Order, view: (key: string) => boolean) {
+  if (op === 'recheck' || op === 'unrecheck') return view('recheckedAt') && !!row.recheckedAt === (op === 'unrecheck');
+  if (op === 'factoryFinance' || op === 'unfactoryFinance')
+    return view('factoryFinancedAt') && !!row.factoryFinancedAt === (op === 'unfactoryFinance');
+  if (op === 'reject' || op === 'unapprove') return !row.recheckedAt && !row.factoryFinancedAt;
+  return true;
+}
 export function workflow(kind: Kind) {
+  if (kind === 'fabricPurchase' || kind === 'accessoryPurchase')
+    return {
+      statusNames: { ...statusNames, SUBMITTED: '已提交' } as Record<string, string>,
+      transitions: {
+        ...transitions,
+        DRAFT: ['submit', ...transitions.DRAFT],
+        SUBMITTED: ['approve', 'reject', 'withdraw'],
+        APPROVED: ['recheck', 'unrecheck', 'factoryFinance', 'unfactoryFinance', ...transitions.APPROVED],
+      } as Record<string, string[]>,
+    };
   if (!isRequisition(kind)) return { statusNames, transitions };
   return {
-    statusNames: { DRAFT: '待审核', APPROVED: '已审核', CLOSED: '已结案', CANCELLED: '已作废' } as Record<string, string>,
-    transitions: { ...transitions, APPROVED: ['close', 'reject', 'unapprove'], FINANCED: [] } as Record<string, string[]>,
+    statusNames: { ...statusNames, SUBMITTED: '已提交', APPROVED: '已审核' } as Record<string, string>,
+    transitions: {
+      ...transitions,
+      DRAFT: ['submit', ...transitions.DRAFT],
+      SUBMITTED: ['approve', 'reject', 'withdraw'],
+      APPROVED: ['finance', 'close', 'reject', 'unapprove'],
+    } as Record<string, string[]>,
   };
 }
 type ImportRow = Record<(typeof headerKeys)[number] | (typeof lineKeys)[number] | 'groupKey', string>;
@@ -716,6 +760,7 @@ export const importColumns: (ExcelImportColumn<ImportRow> & { production?: boole
   { field: 'priceType', title: '价格类型', production: false },
   { field: 'mateSource', title: '物料来源', production: false },
   { field: 'po', title: 'PO', production: false },
+  { field: 'suggestedSupplierId', title: '建议供应商', production: false },
 ];
 // 与服务端申购模板一致，供应商结算项和采购合同不在申购环节录入。
 const purchaseOnly = new Set([
@@ -737,6 +782,7 @@ const purchaseOnly = new Set([
 ]);
 export function orderImportColumns(kind: Kind) {
   return importColumns.filter((column) => {
+    if (column.field === 'suggestedSupplierId') return isRequisition(kind);
     if (isRequisition(kind)) return column.field === 'factoryId' || (column.production !== true && !purchaseOnly.has(column.field));
     return column.field !== 'requestType' && (column.production == null || column.production === (kind === 'productionOrder'));
   });
@@ -878,6 +924,19 @@ function accessoryRequisitionApi() {
   };
 }
 
+export interface RequisitionPurchase {
+  id: Id;
+  version: number;
+  lines: { id: Id; partyId: Id; quantity: string; purchasedQuantity: string }[];
+}
+
+/** 分供应商创建采购草稿，仅传入行键、本次选择与并发校验信息。 */
+export function purchaseBySupplier(source: 'fabricRequisition' | 'accessoryRequisition', input: RequisitionPurchase) {
+  return (source === 'fabricRequisition'
+    ? postRequest('/admin/order/fabric-requisition/purchases', input)
+    : postRequest('/admin/order/accessory-requisition/purchases', input)) as unknown as Promise<ResponseModel<Id[]>>;
+}
+
 export function orderApi(kind: Kind) {
   return {
     fabricRequisition: fabricRequisitionApi,
@@ -888,6 +947,17 @@ export function orderApi(kind: Kind) {
   }[kind]();
 }
 
+export interface BomConsumption {
+  id: Id;
+  quantity?: string;
+  lossRate?: string;
+}
+export const bomAdjustmentApi = {
+  adjust: (data: { id: Id; version: number; rows: BomConsumption[] }) =>
+    putRequest('/admin/order/production-order/bom/adjustments', data) as unknown as Promise<ResponseModel<number>>,
+  refresh: (data: { id: Id; version: number }) =>
+    putRequest('/admin/order/production-order/bom/snapshots', data) as unknown as Promise<ResponseModel<number>>,
+};
 export const adjustmentApi = {
   apply: (data: object) => putRequest('/admin/order/production-order/adjustments', data),
   accept: (data: object) => putRequest('/admin/order/production-order/adjustments/accept', data),
@@ -904,10 +974,22 @@ export type AdjustmentLog = {
   newPo?: string;
   oldQuantity?: string;
   newQuantity?: string;
+  oldPrice?: string;
+  newPrice?: string;
   adjustmentReason?: string;
   reply?: string;
 };
-export const getAdjustmentHistory = (id: Id, pageNum: number, pageSize: number) =>
-  getRequest(`/admin/order/production-order/${id}/adjustments/history`, { pageNum, pageSize }) as unknown as Promise<
+export type PriceKind = 'fabricPurchase' | 'accessoryPurchase';
+export const updatePurchasePrices = (kind: PriceKind, data: object) =>
+  kind === 'fabricPurchase' ? putRequest('/admin/order/fabric-purchase/prices', data) : putRequest('/admin/order/accessory-purchase/prices', data);
+
+export function purchasePriceHistory(kind: PriceKind, id: Id, pageNum: number, pageSize: number, query?: HeaderQuery) {
+  const params = { ...query, pageNum, pageSize };
+  return (kind === 'fabricPurchase'
+    ? getRequest(`/admin/order/fabric-purchase/${id}/adjustments/history`, params)
+    : getRequest(`/admin/order/accessory-purchase/${id}/adjustments/history`, params)) as unknown as Promise<ResponseModel<PageResultModel<AdjustmentLog>>>;
+}
+export const getAdjustmentHistory = (id: Id, pageNum: number, pageSize: number, query?: HeaderQuery) =>
+  getRequest(`/admin/order/production-order/${id}/adjustments/history`, { ...query, pageNum, pageSize }) as unknown as Promise<
     ResponseModel<PageResultModel<AdjustmentLog>>
   >;

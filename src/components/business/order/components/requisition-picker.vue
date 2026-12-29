@@ -6,7 +6,9 @@
     :style="{ top: '5vh' }"
     :body-style="{ maxHeight: '72dvh', overflow: 'auto' }"
     width="min(1160px, 96vw)"
-    @cancel="close"
+    :closable="!saving"
+    :keyboard="!saving"
+    @cancel="!saving && close()"
   >
     <div class="pick">
       <a-space wrap>
@@ -28,13 +30,32 @@
         <span v-if="current?.partyName && viewHeader('partyId')">建议供应商 · {{ current.partyName }}</span>
         <span v-if="current?.deliveryDate && viewHeader('deliveryDate')">交货 · {{ current.deliveryDate }}</span>
       </a-space>
+      <a-space v-if="fixed" wrap>
+        <a-radio-group v-model:value="split" button-style="solid" :disabled="saving || uncertain">
+          <a-radio-button :value="false">编辑一张采购单</a-radio-button>
+          <a-radio-button :value="true">按供应商拆单</a-radio-button>
+        </a-radio-group>
+        <div v-if="split" class="supplier">
+          <PartnerSelect
+            kind="supplier"
+            placeholder="选择统一供应商"
+            :value="batchParty?.id"
+            :label="batchParty?.name"
+            :disabled="saving || uncertain"
+            @pick="batchParty = $event"
+          />
+        </div>
+        <a-button v-if="split" :disabled="!batchParty || !chosen.length || saving || uncertain" @click="assignBatch">应用到勾选行</a-button>
+      </a-space>
       <a-alert v-if="failure" type="error" show-icon :message="failure" />
+      <div v-else-if="split" class="hint">同一供应商合并成一张采购草稿。保存后占用本次采购量，剩余量可另选供应商。采购价按公司带价设置处理。</div>
       <div v-else class="hint">按申购行分批转入，同一行可分给不同供应商。保存采购单后才占用本次采购量。</div>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_REQUISITION"
         row-key="id"
         :columns="columns"
         :data-source="rows"
-        :loading="loading"
+        :loading="loading || saving"
         :row-selection="{ selectedRowKeys: selected, onChange: (ids: Id[]) => (selected = ids) }"
         size="small"
         bordered
@@ -42,15 +63,25 @@
         :scroll="{ y: 'min(48dvh, 460px)', x: 'max-content' }"
       >
         <template #bodyCell="{ column, record }">
+          <PartnerSelect
+            v-if="column.dataIndex === 'partyId' && split"
+            kind="supplier"
+            :value="record.partyId"
+            :label="record.partyName"
+            :disabled="saving || uncertain"
+            placeholder="选择采购供应商"
+            @pick="assign(record, $event)"
+          />
           <DecimalNumber
-            v-if="column.dataIndex === 'take'"
+            v-else-if="column.dataIndex === 'take'"
             :value="record.take"
+            :disabled="saving || uncertain"
             :min="0"
             :controls="false"
             aria-label="本次采购量"
             :status="selected.includes(record.id) && !validTransfer(record.take, record.remaining) ? 'error' : undefined"
             style="width: 100%"
-            @update:value="(v) => changeQty(record, v)"
+            @update:value="(v: string | null) => changeQty(record, v)"
           />
           <template v-else-if="['quantity', 'purchasedQuantity', 'remaining'].includes(column.dataIndex)">{{
             displayDecimal(record[column.dataIndex])
@@ -59,11 +90,21 @@
         <template #emptyText>{{ current ? '没有可转的申购明细，请核对余量、已选行和物料权限' : '请选择一张已审核的申购单' }}</template>
       </RecordTable>
       <div v-if="invalid" class="warning">本次采购量须大于零且不超过可转量。</div>
+      <div v-if="missingParty" class="warning">还有 {{ missingParty }} 条勾选明细未选择采购供应商。</div>
     </div>
     <template #footer>
       <a-space wrap class="actions">
-        <a-button @click="close">取消</a-button>
-        <a-button type="primary" :disabled="!chosen.length || invalid || loading || !allowed" @click="append">
+        <a-button :disabled="saving" @click="close">取消</a-button>
+        <a-button
+          v-if="split"
+          type="primary"
+          :loading="saving"
+          :disabled="!chosen.length || !!missingParty || invalid || loading || !allowed || uncertain"
+          @click="append"
+        >
+          保存 {{ supplierCount }} 张采购草稿（{{ chosen.length }} 行）
+        </a-button>
+        <a-button v-else type="primary" :disabled="!chosen.length || invalid || loading || !allowed" @click="append">
           {{ fixed ? '生成采购草稿' : '带入申购明细' }}（{{ chosen.length }}）
         </a-button>
       </a-space>
@@ -73,25 +114,29 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message, theme } from 'ant-design-vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
-  import { kinds, orderApi, type Kind, type Order, type Line } from '/@/api/business/order/order-api';
+  import { kinds, orderApi, purchaseBySupplier, type Kind, type Order } from '/@/api/business/order/order-api';
   import {
     canTransfer,
     transferKinds,
     transferLine,
     remainingQty,
+    splitPurchaseInput,
     validTransfer,
+    type PurchaseChoice,
     type Transfer,
   } from '/@/components/business/order/components/requisition-transfer';
 
   const props = defineProps<{ kind: Kind; draft: Order; creating: boolean }>();
-  const emit = defineEmits<{ append: [Transfer] }>();
+  const emit = defineEmits<{ append: [Transfer]; saved: [] }>();
   const user = useUserStore();
   const { token: colors } = theme.useToken();
   const { source, target } = transferKinds(props.kind);
@@ -109,10 +154,16 @@
   const current = ref<Order>();
   const options = ref<{ value: Id; label: string }[]>([]);
   const selected = ref<Id[]>([]);
-  type Choice = Line & { id: Id; remaining: string; take: string | null };
-  const rows = ref<Choice[]>([]);
+  type Supplier = { id: Id; name: string };
+  const batchParty = ref<Supplier>();
+  const split = ref(false);
+  const saving = ref(false);
+  const uncertain = ref(false);
+  const rows = ref<PurchaseChoice[]>([]);
   const chosen = computed(() => rows.value.filter((r) => selected.value.includes(r.id)));
   const invalid = computed(() => chosen.value.some((r) => !validTransfer(r.take, r.remaining)));
+  const missingParty = computed(() => (split.value ? chosen.value.filter((r) => !r.partyId).length : 0));
+  const supplierCount = computed(() => new Set(chosen.value.map((r) => r.partyId).filter(Boolean)).size);
   const columns = computed(() =>
     (
       [
@@ -128,15 +179,16 @@
         ['productionNo', '生产单号', 176],
         ['po', 'PO', 128],
         ['dueDate', '明细交期', 136],
+        ['partyId', '采购供应商', 216],
         ['take', '本次采购量', 145],
       ] as const
     )
-      .filter(([k]) => ['purchasedQuantity', 'remaining', 'take'].includes(k) || view(k))
+      .filter(([k]) => (k === 'partyId' ? split.value && allowed.value : ['purchasedQuantity', 'remaining', 'take'].includes(k) || view(k)))
       .map(([dataIndex, title, width]) => ({
         dataIndex,
         title,
         width,
-        headerQuery: dataIndex !== 'take',
+        headerQuery: !['take', 'partyId'].includes(dataIndex),
         fixed: dataIndex === 'take' ? 'right' : undefined,
       }))
   );
@@ -162,6 +214,8 @@
     selected.value = [];
     rows.value = [];
     failure.value = '';
+    batchParty.value = undefined;
+    split.value = saving.value = uncertain.value = false;
   }
   watch(allowed, (value) => {
     if (!value) close();
@@ -191,7 +245,7 @@
     const token = ++querySeq;
     searching.value = true;
     try {
-      const { data } = await api.page({ pageNum: page + 1, pageSize: PAGE_SIZE, status: 'APPROVED', keyword });
+      const { data } = await api.page({ pageNum: page + 1, pageSize: PAGE_SIZE, transferableOnly: true, keyword });
       if (!active() || querySeq !== token) return;
       page++;
       for (const r of data.list || [])
@@ -217,12 +271,13 @@
     try {
       const { data } = await api.detail(id);
       if (!active() || seq !== token) return;
-      if (data.status !== 'APPROVED' || !data.orderNo) {
+      if (!['APPROVED', 'FINANCED'].includes(data.status || '') || !data.orderNo) {
         failure.value = '请重新选择已审核的申购单';
         return;
       }
       current.value = data;
-      const entries: Choice[] = [];
+      const entries: PurchaseChoice[] = [];
+      const suggested = viewHeader('partyId') && data.partyId && data.partyName ? { partyId: data.partyId, partyName: data.partyName } : {};
       for (const row of data.lines || []) {
         const remaining = remainingQty(row);
         if (
@@ -234,9 +289,14 @@
           (!props.creating && props.draft.lines?.some((v) => v.requisitionLineId === row.id))
         )
           continue;
-        entries.push({ ...row, id: row.id, remaining, take: remaining });
+        const party =
+          user.canViewField(source + 'Line', 'suggestedSupplierId') && row.suggestedSupplierId && row.suggestedSupplierName
+            ? { partyId: row.suggestedSupplierId, partyName: row.suggestedSupplierName }
+            : suggested;
+        entries.push({ ...row, ...party, id: row.id, remaining, take: remaining });
       }
       rows.value = entries;
+      if (fixed.value && entries.some((row) => row.suggestedSupplierId && row.partyId !== data.partyId)) split.value = true;
       if (fixed.value || entries.length === 1) selected.value = entries.map((r) => r.id);
     } catch {
       if (active() && token === seq) failure.value = '读取申购明细失败，请重试';
@@ -244,12 +304,43 @@
       if (token === seq) loading.value = false;
     }
   }
-  function changeQty(row: Choice, quantity: string | null) {
+  function assign(row: PurchaseChoice, supplier?: Supplier) {
+    if (saving.value || uncertain.value || !split.value || !active()) return;
+    row.partyId = supplier?.id;
+    row.partyName = supplier?.name;
+    if (supplier && !selected.value.includes(row.id)) selected.value.push(row.id);
+  }
+  function assignBatch() {
+    if (batchParty.value) for (const row of chosen.value) assign(row, batchParty.value);
+  }
+  function changeQty(row: PurchaseChoice, quantity: string | null) {
     row.take = quantity;
     if (!selected.value.includes(row.id)) selected.value.push(row.id);
   }
-  function append() {
-    if (!active() || !current.value || loading.value || !chosen.value.length || invalid.value) return;
+  async function saveSplit(order: Order) {
+    if (!fixed.value || !props.creating || missingParty.value || saving.value || uncertain.value) return;
+    const input = splitPurchaseInput(order, chosen.value);
+    const token = seq;
+    saving.value = true;
+    try {
+      const { data } = await purchaseBySupplier(source, input);
+      if (!active() || token !== seq) return;
+      message.success('已保存 ' + data.length + ' 张采购草稿');
+      close();
+      emit('saved');
+    } catch (error) {
+      if (!active() || token !== seq) return;
+      const { code } = readSaveFailure(error);
+      if (code === 30004 || code === 30038 || code == null) {
+        uncertain.value = true;
+        failure.value = '未能确认保存结果，请先核对采购单和申购已转量，再重新选单。';
+      }
+    } finally {
+      if (token === seq) saving.value = false;
+    }
+  }
+  async function append() {
+    if (!active() || !current.value || loading.value || saving.value || uncertain.value || !chosen.value.length || invalid.value) return;
     const order = current.value;
     if (
       chosen.value.some((row) => row.sourceOrderId) &&
@@ -266,7 +357,9 @@
       user.canViewField(target, 'currencyId') &&
       (props.creating ? !order.currencyId || user.canEditField(target + 'Create', 'currencyId') : props.draft.currencyId === order.currencyId);
     try {
-      const lines = chosen.value.map((r) => transferLine(order, r, r.take!, view, write, canPrice));
+      if (split.value) return await saveSplit(order);
+      const targetParty = props.creating ? order.partyId : props.draft.partyId;
+      const lines = chosen.value.map((r) => transferLine(order, r, r.take!, view, write, canPrice, targetParty ?? null));
       emit('append', { source: order, lines });
       close();
     } catch (e) {
@@ -284,6 +377,9 @@
   }
   .hint {
     color: var(--di-secondary);
+  }
+  .supplier {
+    width: min(240px, 72vw);
   }
   .warning {
     color: v-bind('colors.colorError');

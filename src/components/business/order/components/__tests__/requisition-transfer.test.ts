@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('/@/lib/axios', () => ({}));
 import { type Line, type Order, workflow, orderImportColumns } from '/@/api/business/order/order-api';
-import { canTransfer, transferLine, remainingQty, validTransfer, transferKinds } from '/@/components/business/order/components/requisition-transfer';
+import {
+  canTransfer,
+  transferLine,
+  remainingQty,
+  validTransfer,
+  transferKinds,
+  splitPurchaseInput,
+} from '/@/components/business/order/components/requisition-transfer';
 
-const source: Order = { status: 'APPROVED', orderNo: 'RQ1001' };
+const source: Order = { status: 'APPROVED', orderNo: 'RQ1001', partyId: '6' };
 const line: Line = {
   id: '987654321000000000',
   itemId: '10',
@@ -25,10 +32,32 @@ const line: Line = {
 const yes = () => true;
 
 describe('申购转采购', () => {
+  const order = { ...source, id: '123', version: 0 };
+  const first = { ...line, id: '987654321000000000', partyId: '987654321000000002', take: '0.00000011', remaining: '0.00000012' };
+  it('逐行转采购只传版本、主键、供应商、本次数量和已转快照，不携带敏感字段或旧价', () => {
+    const second = { ...first, id: '203', partyId: '8' };
+    expect(splitPurchaseInput(order, [first, second])).toEqual({
+      id: '123',
+      version: 0,
+      lines: [
+        { id: first.id, partyId: first.partyId, quantity: '0.00000011', purchasedQuantity: '99.99999999' },
+        { id: '203', partyId: '8', quantity: '0.00000011', purchasedQuantity: '99.99999999' },
+      ],
+    });
+  });
+  it('逐行转采购要求供应商、版本和有效余量，不允许重复行、已结案行或篡改显示余量', () => {
+    expect(() => splitPurchaseInput(source, [first])).toThrow();
+    expect(() => splitPurchaseInput({ ...order, status: 'CLOSED' }, [first])).toThrow();
+    expect(() => splitPurchaseInput(order, [first, { ...first, partyId: '6' }])).toThrow();
+    for (const invalid of [{ partyId: undefined }, { purchasedQuantity: undefined }, { take: '1', remaining: '100' }, { requisitionClosed: true }])
+      expect(() => splitPurchaseInput(order, [{ ...first, ...invalid }])).toThrow();
+  });
   it('现有采购继续走财审，申购允许审核后直接结案，面辅料保持隔离', () => {
     expect(workflow('fabricPurchase').transitions.APPROVED).toContain('finance');
-    expect(workflow('fabricRequisition').transitions.APPROVED).toEqual(['close', 'reject', 'unapprove']);
-    expect(workflow('accessoryRequisition').statusNames).not.toHaveProperty('FINANCED');
+    expect(workflow('fabricRequisition').transitions.APPROVED).toEqual(['finance', 'close', 'reject', 'unapprove']);
+    expect(workflow('accessoryRequisition').statusNames.FINANCED).toBe('已财审');
+    expect(workflow('accessoryRequisition').transitions.SUBMITTED).toEqual(['approve', 'reject', 'withdraw']);
+    expect(splitPurchaseInput({ ...order, status: 'FINANCED' }, [first]).lines[0].partyId).toBe(first.partyId);
     expect(transferKinds('accessoryPurchase').source).toBe('accessoryRequisition');
     expect(transferKinds('fabricRequisition').target).toBe('fabricPurchase');
   });
@@ -37,6 +66,8 @@ describe('申购转采购', () => {
     expect(fields).toEqual(orderImportColumns('accessoryRequisition').map((c) => c.field));
     expect(fields.slice(0, 2)).toEqual(['groupKey', 'requestType']);
     expect(fields).toContain('factoryId');
+    expect(fields).toContain('suggestedSupplierId');
+    expect(orderImportColumns('fabricPurchase').map((c) => c.field)).not.toContain('suggestedSupplierId');
     expect(fields).toContain('taxRate');
     for (const key of ['covenantId', 'paymentStages', 'supplierAddressId', 'actualTaxRate', 'requisitionLineId']) expect(fields).not.toContain(key);
     expect(orderImportColumns('fabricPurchase').map((c) => c.field)).not.toContain('requestType');
@@ -76,6 +107,18 @@ describe('申购转采购', () => {
       price: '18.36',
     });
     for (const key of ['id', 'rolls', 'supplierQty', 'purchasedQuantity']) expect(result).not.toHaveProperty(key);
+  });
+  it('申购建议供应商不一致、换供应商或采购供应商未定时均不沿用原价和供应商快照', () => {
+    const row = { ...line, supplierItemCode: 'A1', unitRate: '0.5' };
+    const transfer = (party: string | null, suggestedSupplierId?: string) =>
+      transferLine(source, { ...row, suggestedSupplierId }, '0.00000001', yes, yes, true, party);
+    expect(transfer('6', '6')).toMatchObject({ supplierItemCode: 'A1', unitRate: '0.5', price: '18.36' });
+    for (const selected of [transfer('4'), transfer(null), transfer('6', '4')]) {
+      expect(selected).not.toHaveProperty('price');
+      expect(selected).not.toHaveProperty('unitRate');
+      expect(selected).not.toHaveProperty('supplierItemCode');
+      expect(selected.itemId).toBe(line.itemId);
+    }
   });
   it('不接受未审核、越量或缺少必要权限的行，币种不同不抄价', () => {
     expect(() => transferLine({ ...source, status: 'CLOSED' }, line, '0.00000001', yes, yes, true)).toThrow();

@@ -14,6 +14,7 @@
       </a-space>
     </header>
     <RecordTable
+      :table-id="TABLE_ID_CONST.ORDER_SETTLEMENT[group]"
       :columns="columns"
       :data-source="rows"
       size="small"
@@ -73,6 +74,8 @@
   import Decimal from 'decimal.js';
   import type { SettlementRow } from '/@/api/business/order/order-api';
   import { displayDecimal } from '/@/lib/decimal';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -107,7 +110,10 @@
   );
   const columns = computed(() => [
     { title: '序号', dataIndex: 'idx', width: 60, headerQuery: false },
-    ...fields.value.map((k) => ({ title: labels[k], dataIndex: k, width: k === 'remark' ? 245 : 176, headerQuery: false })),
+    ...fields.value.map((k) => ({
+      title: labels[k], dataIndex: k, width: k === 'remark' ? 245 : 176,
+      ...detailHeader(numeric.includes(k), (row: SettlementRow) => k === 'amount' ? amount(row) : Reflect.get(row, k)),
+    })),
     ...rowColumns.columns(props.group),
     ...(props.editable ? [{ title: '操作', dataIndex: 'settlementTools', width: 135, headerQuery: false }] : []),
   ]);
