@@ -122,7 +122,8 @@
             </RecordTable>
           </a-tab-pane>
           <a-tab-pane v-if="historyAllowed" key="history" tab="变更记录">
-            <a-list :data-source="logs"
+            <a-button v-if="historyFailed" @click="loadHistory">重新加载变更记录</a-button>
+            <a-list v-else :data-source="logs" :loading="historyLoading"
               ><template #renderItem="{ item }"
                 ><a-list-item>{{ item.time?.replace('T', ' ') }} {{ item.action }}</a-list-item></template
               ></a-list
@@ -143,7 +144,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, nextTick, onBeforeUnmount } from 'vue';
+  import { computed, ref, nextTick, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -198,7 +199,9 @@
     original = ref<PatternVO>(),
     draft = ref<PatternData>({}),
     tab = ref<string>();
-  const logs = ref<{ time: string; action: string }[]>([]);
+  const logs = ref<{ time: string; action: string }[]>();
+  const historyLoading = ref(false);
+  const historyFailed = ref(false);
   const busy = computed(() => saving.value || loading.value || uploading.value);
   const editable = computed(
     () =>
@@ -310,13 +313,37 @@
     draft.value.paper = files[0];
     draft.value.paperId = files[0]?.id;
   }
+  async function loadHistory() {
+    const id = original.value?.id;
+    if (!id || !isOpen.value || loading.value || tab.value !== 'history' || !historyAllowed.value || historyLoading.value || logs.value) return;
+    const token = seq;
+    const session = captureSession();
+    const current = () => token === seq && original.value?.id === id && isCurrentSession(session) && historyAllowed.value;
+    historyLoading.value = true;
+    historyFailed.value = false;
+    try {
+      const { data } = await api.history(id);
+      if (current()) logs.value = data;
+    } catch (error) {
+      if (!current()) return;
+      historyFailed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (token === seq) historyLoading.value = false;
+    }
+  }
+  watch([tab, loading, historyAllowed], () => {
+    if (!historyAllowed.value) logs.value = undefined;
+    else void loadHistory();
+  });
   function close() {
     ++seq;
     chosenNode.value = undefined;
     isOpen.value = false;
     draft.value = {};
     original.value = undefined;
-    logs.value = [];
+    logs.value = undefined;
+    historyLoading.value = historyFailed.value = false;
   }
   async function requestClose() {
     if (!isOpen.value) return true;
@@ -348,10 +375,6 @@
       const edit = row ? can('update') && row.approved === false && (!pattern || row.ieApproved === false) : can('add');
       await extra.load(row?.id, row?.version, false, row, edit);
       if (!active()) return;
-      if (row && historyAllowed.value) {
-        const result = await api.history(row.id);
-        if (active()) logs.value = result.data;
-      }
       loading.value = false;
       await nextTick();
       if (active()) panel.value?.resetChanges();

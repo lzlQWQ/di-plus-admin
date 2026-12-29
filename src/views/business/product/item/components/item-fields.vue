@@ -268,7 +268,9 @@
     () => [draft.value.id, user.permissionVersion, user.fieldPermissionMap] as const,
     () => {
       invalidate();
-      if (visibleGroups.value.some((group) => group.fields.some(isDict))) void loadOptions();
+      // 已选值需要回显名称。空白新建和没有已选值的分组等展开下拉框再加载。
+      const needsLabel = (key: Field) => isDict(key) && user.canViewField('productItem', key) && !!draft.value[key];
+      if (visibleGroups.value.some((group) => group.fields.some(needsLabel))) void loadOptions();
     },
     { immediate: true }
   );

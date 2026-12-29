@@ -82,7 +82,7 @@
     disabled:()=>locked.value,
     isOpen:()=>!!form.value?.open,
     beforeLeave:()=>form.value?.requestClose() ?? true,
-    open:row=>{void form.value?.showModal(row.id);},
+    open:row=>form.value?.showModal(row.id),
   });
   const base = computed<TableColumn[]>(()=>Object.entries(headings).filter(([key])=>view(key)).map(([dataIndex,title])=>({
     dataIndex,title,width:dataIndex==='number'||dataIndex.endsWith('Time')?184:148,headerQuery:true,
@@ -99,7 +99,7 @@
       !user.canViewField('productLabelLine','barcode') || !['barcodeApprovedFlag','disabledFlag','barcode'].every(key=>user.canViewField('productBarcode',key))) {
       return message.warning('新建需要日期、明细、规格和数量的查看及新增权限，并能查看条码与启用、审核状态');
     }
-    void form.value?.showModal();
+    return form.value?.showModal();
   }
   let sequence=0;
   async function refresh() {

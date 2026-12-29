@@ -190,7 +190,7 @@
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
-  import { computed, nextTick, ref, shallowRef } from 'vue';
+  import { computed, nextTick, ref, shallowRef, toRaw } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import SampleList from '/@/components/business/sample/list.vue';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
@@ -557,7 +557,7 @@
       design.reset(item, !original.value);
       draft.value = copying && item ? copyDraft(item, writable) : draftOf(structuredClone(item));
       if (copying) rowColumns.resetCopy(draft.value,rowGroups);
-      baseline.value = draftValue(draft.value);
+      baseline.value = draftValue(toRaw(draft.value));
       ready.value = true;
       await nextTick();
       if(notifyOpen&&item?.id&&request===seq&&design.callable('详情','click'))void design.runHook('详情',[item.id]);
@@ -655,7 +655,7 @@
         original.value = refreshed;
         design.reset(refreshed, false);
         draft.value = draftOf(structuredClone(refreshed));
-        baseline.value = draftValue(draft.value);
+        baseline.value = draftValue(toRaw(draft.value));
         await nextTick();
         panel.value?.resetChanges();
         message.success('款号已保存，款工艺路线尚有未保存修改，已为您保留当前窗口');

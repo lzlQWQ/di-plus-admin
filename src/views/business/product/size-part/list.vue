@@ -376,9 +376,9 @@
     disabled: () => locked.value,
     isOpen: () => Boolean(detailFormRef.value?.open),
     beforeLeave: async () => (detailFormRef.value ? detailFormRef.value.requestClose() : true),
-    open: async (row) => {
+    open: (row) => {
       if (!canQuery.value) return;
-      detailFormRef.value?.showDetail(row, 'basic');
+      return detailFormRef.value?.showDetail(row, 'basic');
     },
   });
 
@@ -560,7 +560,7 @@
 
   function handleOpenDetail() {
     if (!list.current || locked.value) return;
-    return detailFormRef.value?.showDetail(list.current, 'basic');
+    return list.open(list.current);
   }
 
   function handleOpenRowLogs(row: ProductSizePartVO) {
