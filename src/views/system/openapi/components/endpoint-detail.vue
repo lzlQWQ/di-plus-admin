@@ -16,7 +16,7 @@
     <p class="meta">{{ operation.description }}</p>
     <a-tabs v-model:active-key="tab" size="small" class="sections" :tab-bar-gutter="20">
       <a-tab-pane key="request" tab="请求示例" />
-      <a-tab-pane key="success" tab="成功返回" />
+      <a-tab-pane key="success" :tab="operation.deprecated ? '停用后返回' : '成功返回'" />
       <a-tab-pane key="params" tab="请求参数" />
       <a-tab-pane key="result" tab="返回与错误" />
       <a-tab-pane key="types" tab="字段模型" />

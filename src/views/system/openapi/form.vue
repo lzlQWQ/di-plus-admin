@@ -25,7 +25,8 @@
             <a-alert v-else message="需要接口文档查看权才能选择接口" type="info" />
           </a-tab-pane>
           <a-tab-pane v-if="draft.delegates" key="delegates" :tab="'代办人员 · ' + draft.delegates.length">
-            <p>指定人员须有对应业务权限，未授权代办时使用应用名记账。移除人员仅影响之后发起的请求。</p>
+            <p>代办人员须有对应业务权限。指定名单外人员时，供应商管理、其动态字段和收款账号原文接口拒绝执行，其他接口按应用身份记账。</p>
+            <p>移除人员仅影响之后发起的请求。</p>
             <a-select
               v-model:value="draft.delegates"
               mode="multiple"

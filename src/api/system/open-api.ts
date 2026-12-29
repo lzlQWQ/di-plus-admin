@@ -17,6 +17,7 @@ export type EndpointGroup = { name: string; category: string; count: number };
 export type RouteFilter = { keyword: string; verb?: string };
 export type OperationDoc = {
   description: string;
+  deprecated?: boolean;
   parameters: { name: string; in: string; required: boolean; description?: string; schema: DocSchema }[];
   requestBody?: { content: Record<string, { schema: DocSchema }> };
   responses: Record<string, { description: string; content: Record<string, { schema?: DocSchema; example?: unknown }> }>;

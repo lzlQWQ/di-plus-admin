@@ -138,7 +138,8 @@ X-App-Key: &lt;应用密钥&gt;
 X-Request-Id: erp-20261224-0001
 X-Act-As: &lt;可选，人员主键&gt;</pre
         >
-        <p>未授权代办会按应用身份执行。请核对响应头 X-Execution-Mode 和返回的业务 code。超时先凭请求 ID 查日志和实际单据，勿换号盲重试。</p>
+        <p>指定名单外人员代办时，供应商管理、其动态字段和收款账号原文接口返回 403，其他接口按应用身份执行。</p>
+        <p>请核对响应头 X-Execution-Mode 和业务 code。超时先凭请求 ID 查日志和实际单据，勿换号盲重试。</p>
       </section>
       <section v-if="guide === 'help'">
         <h4>授权与异常处理</h4>
