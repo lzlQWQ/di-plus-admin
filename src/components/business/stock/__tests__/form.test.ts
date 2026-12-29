@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   warning: vi.fn(),
   confirm: vi.fn(),
   recommend: vi.fn(),
+  settings: vi.fn(),
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
@@ -46,7 +47,7 @@ vi.mock('/@/components/business/design/inline', () => ({
     ready: { value: true },
     problem: { value: '' },
     dirty: { value: false },
-    load: vi.fn(),
+    load: api.settings,
     validate: () => true,
     attach: (value: object) => value,
   }),
@@ -185,7 +186,8 @@ function mount(kind: Kind) {
 }
 beforeEach(() => {
   api.denied.clear();
-  api.recommend.mockReset();
+  api.recommend.mockReset().mockResolvedValue(undefined);
+  api.settings.mockReset();
   vi.clearAllMocks();
 });
 afterEach(() => {
@@ -1040,6 +1042,41 @@ describe('逐卷快速录入', () => {
   });
 });
 describe('仓库候选', () => {
+  it('普通新单并行读取设置与默认仓，设置返回前不打开面板，推荐只取一次', async () => {
+    let release!: () => void;
+    api.settings.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    api.recommend.mockResolvedValueOnce({ id: '77', label: '成品仓' });
+    const { editor, panel } = mount('selfin');
+    const pending = editor.open();
+    await settle();
+    expect(api.settings).toHaveBeenCalledOnce();
+    expect(api.recommend).toHaveBeenCalledOnce();
+    expect(editor.visible).toBe(false);
+    release();
+    await pending;
+    await settle();
+    expect(api.recommend).toHaveBeenCalledOnce();
+    expect(panel().draft.warehouseId).toBe('77');
+    expect(panel().dirty).toBe(false);
+  });
+  it('新单加载设置时失去仓库权限，忽略已返回的推荐', async () => {
+    api.settings.mockImplementationOnce(async () => { api.denied.add('stockSelfinCreate.warehouseId'); });
+    api.recommend.mockResolvedValueOnce({ id: '77', label: '成品仓' });
+    const { editor, panel } = mount('selfin');
+    await editor.open();
+    await settle();
+    expect(api.recommend).toHaveBeenCalledOnce();
+    expect(panel().draft.warehouseId).toBeUndefined();
+  });
+  it('查看既有单据时不查询默认仓，也不覆盖原单的仓库', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { id: '22', version: 0, status: 'POSTED', warehouseId: '33', lines: [] } });
+    const { editor, panel } = mount('selfin');
+    await editor.open({ id: '22' });
+    await settle();
+    expect(api.recommend).not.toHaveBeenCalled();
+    expect(api.settings).toHaveBeenCalledWith('22', 0);
+    expect(panel().draft.warehouseId).toBe('33');
+  });
   it('新单按规则带入仓库，手动改选优先，推荐不产生未保存提示', async () => {
     api.recommend.mockResolvedValueOnce({ id: '9007199254740993555', label: '成品仓' });
     const { editor, root, panel } = mount('selfin');

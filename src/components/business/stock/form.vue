@@ -922,18 +922,22 @@
   const manualWarehouses = new Set<string>();
   const recommendationVersions = new Map<string, number>();
   type WarehouseKey = 'warehouseId' | 'targetWarehouseId';
-  // 只给新单空字段带入。已有仓库、批次或库位时必须主动选择，沿用换仓确认流程。
-  async function suggestWarehouse(key: WarehouseKey, materialId?: string, finished = false) {
+  function requestWarehouse(key: WarehouseKey, materialId?: string, finished = false) {
     if (kind === 'frame' || original.value || !write(key) || manualWarehouses.has(key)) return;
+    return recommendWarehouse('stock', kind, {
+      field: key,
+      ...(materialId ? { materialId } : finished ? { goods: 'finished' } : {}),
+    }).catch(() => undefined);
+  }
+  // 只给新单空字段带入。已有仓库、批次或库位时必须主动选择，沿用换仓确认流程。
+  async function suggestWarehouse(key: WarehouseKey, request: ReturnType<typeof requestWarehouse>) {
+    if (!request) return;
     const token = epoch,
       version = (recommendationVersions.get(key) ?? 0) + 1;
     recommendationVersions.set(key, version);
     delete recommendations.value[key];
     try {
-      const result = await recommendWarehouse('stock', kind, {
-        field: key,
-        ...(materialId ? { materialId } : finished ? { goods: 'finished' } : {}),
-      });
+      const result = await request;
       if (
         !result ||
         token !== epoch ||
@@ -970,7 +974,7 @@
     (product, previous) => {
       if (!visible.value || busy.value || (!product && !previous)) return;
       const key = kind === 'transfer' ? 'targetWarehouseId' : 'warehouseId';
-      void suggestWarehouse(key, product === 'finished' ? undefined : product, product === 'finished');
+      void suggestWarehouse(key, requestWarehouse(key, product === 'finished' ? undefined : product, product === 'finished'));
     }
   );
 
@@ -1440,6 +1444,10 @@
       const record = input.id ? (await api.detail(input.id)).data : undefined;
       if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
       if (input.id && (!record || record.id !== input.id)) return;
+      // 空白新单的推荐只依赖单据类型和授权。与页面设置并行查询，待草稿初始化后再回填。
+      const blank = !input.id && !input.sources && !input.sales && !(props.task && kind === 'selfin');
+      const sourceRecommendation = blank ? requestWarehouse('warehouseId', undefined, config.finishedOnly) : undefined;
+      const targetRecommendation = blank && kind === 'transfer' ? requestWarehouse('targetWarehouseId') : undefined;
       await extra.load(creating ? undefined : record?.id, creating ? undefined : record?.version);
       if (token !== epoch || !isCurrentSession(session) || !can('query')) return;
       if (!extra.ready.value || extra.problem.value) {
@@ -1477,8 +1485,8 @@
         } else if (!record) {
           if (input.sales && !(await fromSales(input.sales, token))) return;
           await Promise.all([
-            suggestWarehouse('warehouseId', undefined, config.finishedOnly),
-            kind === 'transfer' ? suggestWarehouse('targetWarehouseId') : undefined,
+            suggestWarehouse('warehouseId', input.sales ? requestWarehouse('warehouseId', undefined, config.finishedOnly) : sourceRecommendation),
+            suggestWarehouse('targetWarehouseId', targetRecommendation),
           ]);
           if (token !== epoch || !isCurrentSession(session) || !can('query') || !canTransfer()) return;
         }
