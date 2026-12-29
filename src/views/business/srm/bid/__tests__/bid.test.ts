@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createBidFileReader } from '/@/api/business/srm/bid/bid-api';
 import {
   bidAccess,
   canOperate,
@@ -16,6 +17,9 @@ import {
   type Quote,
 } from '/@/api/business/srm/bid/bid-model';
 
+const getRequest = vi.hoisted(() => vi.fn());
+vi.mock('/@/lib/axios', () => ({ getRequest, postRequest: vi.fn() }));
+
 const id = '930101234567890123';
 const bid: BidVO = { id, version: 0, status: 'OPEN' };
 const line: BidLine = { id: '2', lineStatus: 'QUOTED', roundNo: 1, lowestQuoteId: '3' };
@@ -32,6 +36,31 @@ const entry: QuoteEntry = {
   deliveryDate: '2027-01-01',
 };
 const quote: Quote = { ...entry, id: '3', lineId: '2', current: true };
+
+describe('询价图稿和报价凭证预览', () => {
+  const proof = { id: '930101234567890124', fileName: '报价.pdf' };
+  const artwork = { id: '930101234567890125', fileName: '绣花图稿.png' };
+
+  it('旧通用附件和未保存图稿沿用原预览方式，不请求单据接口', () => {
+    const reader = createBidFileReader(id);
+    expect(createBidFileReader()(artwork)).toBeUndefined();
+    expect(reader({ fileName: '缺少文件标识' })).toBeUndefined();
+    expect(reader({ ...artwork, fileUrl: '/legacy.png' })).toBeUndefined();
+    expect(reader({ ...proof, fileKey: 'private/common/proof.pdf' })).toBeUndefined();
+  });
+
+  it('每次预览都按询价和附件的原始主键读取，拒绝后不再尝试其他地址', async () => {
+    const reader = createBidFileReader(id);
+    const blob = new Blob(['image'], { type: 'image/png' });
+    getRequest.mockResolvedValueOnce({ data: blob }).mockRejectedValueOnce(new Error('无权读取'));
+    expect(reader(artwork)).toBe(reader(proof));
+    await expect(reader(artwork)?.(artwork)).resolves.toBe(blob);
+    expect(getRequest).toHaveBeenLastCalledWith(`/admin/srm/bid/${id}/files/${artwork.id}`, undefined, { responseType: 'blob' });
+    await expect(reader(proof)?.(proof)).rejects.toThrow('无权读取');
+    expect(getRequest).toHaveBeenLastCalledWith(`/admin/srm/bid/${id}/files/${proof.id}`, undefined, { responseType: 'blob' });
+    expect(getRequest).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('询价需求', () => {
   it('优先定位当前人待审行，内部刷新保留已选行，不使用撤权字段推断待审状态', () => {

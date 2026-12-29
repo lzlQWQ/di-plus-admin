@@ -140,9 +140,13 @@
               <div v-for="key in lineKeys" :key="key">
                 <dt>{{ labels[key] }}</dt>
                 <dd>
-                  <FilePreview v-if="key === 'artworkId'" :file-list="line.artwork ? [line.artwork] : []" /><template v-else>{{
-                    text(line, key)
-                  }}</template>
+                  <FilePreview
+                    v-if="key === 'artworkId'"
+                    :key="line.artwork?.id"
+                    :file-list="line.artwork ? [line.artwork] : []"
+                    :content-reader="fileReader(line.artwork)"
+                  />
+                  <template v-else>{{ text(line, key) }}</template>
                 </dd>
               </div>
             </dl>
@@ -176,7 +180,7 @@
   import { ref, shallowRef, computed, onBeforeUnmount, watch } from 'vue';
   import dayjs from 'dayjs';
   import { message } from 'ant-design-vue';
-  import { bidApi } from '/@/api/business/srm/bid/bid-api';
+  import { bidApi, createBidFileReader } from '/@/api/business/srm/bid/bid-api';
   import {
     bidAccess,
     createPayload,
@@ -223,6 +227,7 @@
   const extra = useInlineFields('srmBid'),
     rowFields = useRowColumns(extra.design);
   const doc = shallowRef<BidVO>();
+  const fileReader = computed(() => createBidFileReader(doc.value?.id));
   type NewLine = Demand & { key: string };
   const draft = ref<Omit<BidAdd, 'lines'> & { lines: NewLine[] }>({ lines: [] });
   const isOpen = ref(false),

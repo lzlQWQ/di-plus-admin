@@ -62,7 +62,12 @@
       >
         <template #bodyCell="{ column, record }">
           <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="quotes" :editable="false" />
-          <FilePreview v-else-if="column.dataIndex === 'proof'" :file-list="record.proof ? [record.proof] : []" />
+          <FilePreview
+            v-else-if="column.dataIndex === 'proof'"
+            :key="record.proof?.id"
+            :file-list="record.proof ? [record.proof] : []"
+            :content-reader="fileReader(record.proof)"
+          />
           <template v-else>
             <span>{{ cell(record, column.dataIndex) }}</span>
             <template v-if="tab === 'quotes' && column.dataIndex === 'archiveName'">
@@ -132,7 +137,12 @@
             >
               <template #bodyCell="{ column, record }">
                 <template v-if="column.dataIndex === 'field'">{{ record.field === 'proof' ? labels.proofId : labels[record.field] }}</template>
-                <FilePreview v-else-if="record.field === 'proof' && column.quote.proof" :file-list="[column.quote.proof]" />
+                <FilePreview
+                  v-else-if="record.field === 'proof' && column.quote.proof"
+                  :key="column.quote.proof.id"
+                  :file-list="[column.quote.proof]"
+                  :content-reader="fileReader(column.quote.proof)"
+                />
                 <template v-else>{{ cell(column.quote, record.field) }}</template>
               </template>
             </RecordTable>
@@ -254,7 +264,7 @@
   import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue';
   import dayjs from 'dayjs';
   import { message } from 'ant-design-vue';
-  import { bidApi } from '/@/api/business/srm/bid/bid-api';
+  import { bidApi, createBidFileReader } from '/@/api/business/srm/bid/bid-api';
   import {
     bidAccess,
     canOperate,
@@ -306,6 +316,7 @@
   import PriceEntry from '/@/views/business/srm/bid/components/price-entry.vue';
 
   const props = defineProps<{ doc: BidVO; line?: BidLine; disabled: boolean; referenceOnly?: boolean }>();
+  const fileReader = computed(() => createBidFileReader(props.doc.id));
   const emit = defineEmits<{ reload: []; blocked: [message: string] }>();
   const user = useUserStore();
   const { can, view, write, create, comparable, comparison } = bidAccess(user),
