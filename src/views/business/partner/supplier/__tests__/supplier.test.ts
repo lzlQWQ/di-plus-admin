@@ -168,6 +168,11 @@ vi.mock('/@/api/system/role-api', () => ({
   },
 }));
 
+vi.mock('/@/views/business/srm/profile/components/profile-actions.vue', () => ({
+  __esModule: true,
+  default: { name: 'ProfileActions', render: () => null },
+}));
+
 vi.mock('/@/store/modules/system/user', async () => {
   const { reactive: makeReactive } = await import('vue');
   const reactivePerm = makeReactive(permState);
@@ -741,6 +746,34 @@ describe('供应商档案管理端组件与契约测试', () => {
 
   afterEach(() => {
     unbindTabSession();
+  });
+
+  it('已准入供应商隐藏基础启停，切换未准入档案后保留原操作，撤权后不读取准入状态', async () => {
+    permState.grantedPermissions.add('srm:profile:query');
+    permState.grantedPermissions.add('srm:profile:admit');
+    permState.viewFields.add('srmProfile.archiveType');
+    permState.viewFields.add('srmProfile.admitted');
+    queryPageMock.mockResolvedValueOnce(okResponse({
+      pageNum: 1, pageSize: 10, total: 2, pages: 1,
+      list: [makeSupplier({ id: '1001', admitted: true, status: 1 }), makeSupplier({ id: '1002', admitted: false, status: 1 })],
+    }));
+    const { root, unmount } = mountComponent(SupplierList);
+    await settle();
+    const button = (label: string) => all(root).find((item) => item.type === 'a-button' && content(item).includes(label));
+    const rows = all(root).filter((item) => item.type === 'record-row');
+    (rows[0].props.onSelect as () => void)();
+    await settle();
+    expect(button('仅建档')).toBeDefined();
+    expect(button('停用未准入档案')).toBeUndefined();
+    (rows[1].props.onSelect as () => void)();
+    await settle();
+    expect(button('停用未准入档案')?.props.disabled).toBe(false);
+    permState.viewFields.delete('srmProfile.admitted');
+    permState.bump();
+    await settle();
+    expect(button('停用未准入档案')).toBeUndefined();
+    expect(button('停用')).toBeDefined();
+    unmount();
   });
 
   it('列表挂载左侧可维护供应商分类树、撤权不可恢复受限列并按当前页可见行列顺序导出', async () => {

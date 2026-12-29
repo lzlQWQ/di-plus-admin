@@ -160,6 +160,11 @@ vi.mock('ant-design-vue', async () => {
   };
 });
 
+vi.mock('/@/views/business/srm/profile/components/profile-actions.vue', () => ({
+  __esModule: true,
+  default: { name: 'ProfileActions', render: () => null },
+}));
+
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: permState.permissionsReady,
@@ -1185,6 +1190,29 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     await settle();
     expect(findNodes(roLinesRoot, (n) => n.props.class === 'required-col-mark')).toHaveLength(0);
     roLinesApp.unmount();
+  });
+
+  it('已准入加工厂与旧档混选不允许基础启停，只选旧档时仍可操作', async () => {
+    permState.permissions.add('srm:profile:query');
+    permState.permissions.add('srm:profile:admit');
+    const base = { ...SAMPLE_FACTORY, admitted: false };
+    const admitted = { ...SAMPLE_FACTORY, id: '1933058779095905002', admitted: true };
+    queryPageMock.mockResolvedValueOnce(ok({ pageNum: 1, pageSize: 10, total: 2, pages: 1, list: [base, admitted] }));
+    const root = node('root');
+    const app = createTestApp(FactoryList);
+    app.mount(root);
+    await settle();
+    const button = (label: string) => findNode(root, (item) => item.type === 'a-button' && content(item).includes(label));
+    const table = findNode(root, (item) => item.type === 'record-table');
+    const selection = table?.props.rowSelection as { onChange: (keys: string[]) => void };
+    selection.onChange([base.id, admitted.id]);
+    await settle();
+    expect(button('仅建档')).toBeDefined();
+    expect(button('停用未准入档案')).toBeUndefined();
+    selection.onChange([base.id]);
+    await settle();
+    expect(button('停用未准入档案')?.props.disabled).toBe(false);
+    app.unmount();
   });
 
   it('B02 列表页：生成客户按钮与客户码名列受操作权与字段权限双重裁剪，批量调用 genCustomer', async () => {

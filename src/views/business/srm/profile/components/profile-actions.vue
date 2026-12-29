@@ -3,17 +3,21 @@
     v-if="can('admit') && canCreate"
     type="primary"
     :disabled="disabled"
-    title="为尚无档案的供方申请准入"
+    title="为尚无档案的供方办理准入，提交后直接生效"
     @click="form?.showModal(archiveType, 'ADMIT', [])"
     >新建准入</a-button
   >
-  <a-button v-if="can('admit') && canDetail" :disabled="disabled || !!linkIssue" :title="linkIssue || '使用所选档案申请准入'" @click="run('ADMIT')"
+  <a-button
+    v-if="can('admit') && canDetail"
+    :disabled="disabled || !!linkIssue"
+    :title="linkIssue || '沿用所选档案办理准入，提交后直接生效'"
+    @click="run('ADMIT')"
     >关联准入</a-button
   >
   <a-button
     v-if="can('change') && canDetail"
     :disabled="disabled || targets.length !== 1 || needsAdmission"
-    title="请选择一家已准入单位"
+    :title="targets.length !== 1 || needsAdmission ? '请选择一家已准入单位' : '修改供方资料和供货分类，提交后直接生效'"
     @click="run('CHANGE')"
     >资料变更</a-button
   >
@@ -51,7 +55,7 @@
   const source = computed(() => (props.archiveType === 1 ? 'supplier' : 'factory'));
   const canDetail = computed(() => user.hasPermission('partner:' + source.value + ':detail'));
   const canCreate = computed(() => user.hasPermission('partner:' + source.value + ':create'));
-  const canSeeAdmission = computed(() => user.canViewField('srmProfile', 'admitted'));
+  const canSeeAdmission = computed(() => user.canViewField('srmProfile', 'archiveType') && user.canViewField('srmProfile', 'admitted'));
   const needsAdmission = computed(() => canSeeAdmission.value && props.targets.some((row) => row.admitted === false));
   const linkIssue = computed(() => {
     if (props.targets.length !== 1) return '请选择一家已有档案且未准入的单位';
@@ -61,7 +65,7 @@
       user.canViewField(props.archiveType === 1 ? 'partnerSupplier' : 'partnerFactory', 'status') &&
       row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value
     )
-      return '请先在原档案启用所选单位';
+      return '请先启用所选未准入档案';
     return '';
   });
   const can = (operation: string) =>

@@ -68,15 +68,21 @@
         <a-card size="small" :bordered="false">
           <div class="table-btn-block">
             <div class="table-operate-block">
-              <a-button v-if="canCreate" type="primary" :disabled="locked" @click="handleCreate">
-                <template #icon><PlusOutlined /></template>
-                新建
-              </a-button>
               <ProfileActions
                 v-if="userStore.hasPermission('srm:profile:query')"
                 :archive-type="1" :targets="list.targets" :disabled="locked"
                 @reload-list="requestRefresh"
               />
+              <a-button
+                v-if="canCreate"
+                :type="canAdmit ? 'default' : 'primary'"
+                :disabled="locked"
+                :title="canAdmit ? '仅建立基础档案，后续可选中档案办理关联准入' : undefined"
+                @click="handleCreate"
+              >
+                <template #icon><PlusOutlined /></template>
+                {{ canAdmit ? '仅建档' : '新建' }}
+              </a-button>
               <a-button v-if="canDetail" :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
@@ -90,13 +96,13 @@
                 下移
               </a-button>
               <a-button v-if="canSyncRates" :disabled="locked || !actionCandidates.length" @click="previewRates">同步币种汇率</a-button>
-              <a-button v-if="canEnable" :disabled="locked || !enableTargets.length" @click="handleChangeStatus(1)">
+              <a-button v-if="allowBaseStatus && canEnable" :disabled="locked || !enableTargets.length" @click="handleChangeStatus(1)">
                 <template #icon><CheckOutlined /></template>
-                启用
+                {{ canSeeAdmission ? '启用未准入档案' : '启用' }}
               </a-button>
-              <a-button v-if="canDisable" :disabled="locked || !disableTargets.length" @click="handleChangeStatus(0)">
+              <a-button v-if="allowBaseStatus && canDisable" :disabled="locked || !disableTargets.length" @click="handleChangeStatus(0)">
                 <template #icon><StopOutlined /></template>
-                停用
+                {{ canSeeAdmission ? '停用未准入档案' : '停用' }}
               </a-button>
               <a-button v-if="canApprove" :disabled="locked || !approveTargets.length" @click="handleChangeApproval(true)">
                 <template #icon><AuditOutlined /></template>
@@ -455,6 +461,10 @@
 
   const canQuery = computed(() => userStore.hasPermission('partner:supplier:query'));
   const canDetail = computed(() => userStore.hasPermission('partner:supplier:detail'));
+  const canAdmit = computed(() => userStore.hasPermission('srm:profile:query') && userStore.hasPermission('srm:profile:admit'));
+  const canSeeAdmission = computed(
+    () => userStore.hasPermission('srm:profile:query') && userStore.canViewField('srmProfile', 'archiveType') && userStore.canViewField('srmProfile', 'admitted')
+  );
   const canCreate = computed(() => userStore.hasPermission('partner:supplier:create'));
   const canOrderUp = computed(() => userStore.hasPermission('partner:supplier:up') && userStore.canEditField(RESOURCE_CODE, 'sortOrder'));
   const canOrderDown = computed(() => userStore.hasPermission('partner:supplier:down') && userStore.canEditField(RESOURCE_CODE, 'sortOrder'));
@@ -649,6 +659,8 @@
     }
   }
 
+  // 仅未准入档案走旧入口，不从混选中静默抽出部分记录。缺少准入查看权时由服务端锁内复核。
+  const allowBaseStatus = computed(() => !canSeeAdmission.value || (actionCandidates.value.length > 0 && actionCandidates.value.every((row) => row.admitted === false)));
   const enableTargets = computed(() =>
     actionCandidates.value.filter((row) => !isExternalSupplier(row) && row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value)
   );
@@ -847,12 +859,15 @@
 
   /** 批量启用或停用供应商档案（不改变审核状态） */
   function handleChangeStatus(targetStatus: number) {
+    if (!allowBaseStatus.value) return;
     const targets = targetStatus === 1 ? enableTargets.value : disableTargets.value;
     if (!targets.length || locked.value) return;
     const label = targetStatus === 1 ? '启用' : '停用';
     Modal.confirm({
       title: `确认${label}选中的 ${targets.length} 条供应商档案？`,
       onOk: async () => {
+        if (locked.value || !(targetStatus === 1 ? canEnable.value : canDisable.value)) return;
+        if (canSeeAdmission.value && targets.some((row) => row.admitted !== false)) return;
         const session = captureSession();
         busy.value = true;
         try {

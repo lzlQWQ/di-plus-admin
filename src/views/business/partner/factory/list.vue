@@ -114,34 +114,40 @@
         <a-card size="small" :bordered="false">
           <div class="table-btn-block">
             <div class="table-operate-block">
-              <a-button v-if="canCreate" type="primary" :disabled="busy" @click="handleCreate">
-                <template #icon><PlusOutlined /></template>
-                新建
-              </a-button>
               <ProfileActions
                 v-if="userStore.hasPermission('srm:profile:query')"
                 :archive-type="2" :targets="list.targets" :disabled="busy"
                 @reload-list="queryPage"
               />
+              <a-button
+                v-if="canCreate"
+                :type="canAdmit ? 'default' : 'primary'"
+                :disabled="busy"
+                :title="canAdmit ? '仅建立基础档案，后续可选中档案办理关联准入' : undefined"
+                @click="handleCreate"
+              >
+                <template #icon><PlusOutlined /></template>
+                {{ canAdmit ? '仅建档' : '新建' }}
+              </a-button>
               <a-button v-if="canDetail" :disabled="busy || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
               <a-button
-                v-if="canEnable && canEdit('status')"
+                v-if="allowBaseStatus && canEnable && canEdit('status')"
                 :disabled="busy || !enableTargets.length"
                 @click="handleChangeStatus(PARTNER_FACTORY_STATUS_ENUM.ENABLED.value)"
               >
                 <template #icon><CheckOutlined /></template>
-                启用
+                {{ canSeeAdmission ? '启用未准入档案' : '启用' }}
               </a-button>
               <a-button
-                v-if="canDisable && canEdit('status')"
+                v-if="allowBaseStatus && canDisable && canEdit('status')"
                 :disabled="busy || !disableTargets.length"
                 @click="handleChangeStatus(PARTNER_FACTORY_STATUS_ENUM.DISABLED.value)"
               >
                 <template #icon><StopOutlined /></template>
-                停用
+                {{ canSeeAdmission ? '停用未准入档案' : '停用' }}
               </a-button>
               <a-button v-if="canExtension && canEdit('extendStr1')" :disabled="busy || !list.selected.length" @click="openExtensionModal">
                 修改备用字段1
@@ -607,6 +613,10 @@
 
   const canQuery = computed(() => userStore.hasPermission('partner:factory:query'));
   const canDetail = computed(() => userStore.hasPermission('partner:factory:detail'));
+  const canAdmit = computed(() => userStore.hasPermission('srm:profile:query') && userStore.hasPermission('srm:profile:admit'));
+  const canSeeAdmission = computed(
+    () => userStore.hasPermission('srm:profile:query') && userStore.canViewField('srmProfile', 'archiveType') && userStore.canViewField('srmProfile', 'admitted')
+  );
   const canCreate = computed(() => userStore.hasPermission('partner:factory:create'));
   const canEnable = computed(() => userStore.hasPermission('partner:factory:enable'));
   const canDisable = computed(() => userStore.hasPermission('partner:factory:disable'));
@@ -678,6 +688,8 @@
     },
   });
 
+  // 仅未准入档案走旧入口，不从混选中静默抽出部分记录。缺少准入查看权时由服务端锁内复核。
+  const allowBaseStatus = computed(() => !canSeeAdmission.value || (list.selected.length > 0 && list.selected.every((row) => row.admitted === false)));
   const enableTargets = computed(() => list.selected.filter((row) => row.status === PARTNER_FACTORY_STATUS_ENUM.DISABLED.value));
 
   const disableTargets = computed(() => list.selected.filter((row) => row.status === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value));
@@ -870,6 +882,7 @@
   }
 
   function handleChangeStatus(targetStatus: number) {
+    if (!allowBaseStatus.value) return;
     const isEnable = targetStatus === PARTNER_FACTORY_STATUS_ENUM.ENABLED.value;
     const targets = isEnable ? enableTargets.value : disableTargets.value;
     if (!targets.length || actionSubmitting.value) return;
@@ -878,6 +891,8 @@
       title: `确认批量${actionLabel}加工厂？`,
       content: `即将${actionLabel} ${targets.length} 条符合前置状态的加工厂记录（不会修改其收款账户状态）。`,
       onOk: async () => {
+        if (actionSubmitting.value || !canEdit('status') || !(isEnable ? canEnable.value : canDisable.value)) return;
+        if (canSeeAdmission.value && targets.some((row) => row.admitted !== false)) return;
         actionSubmitting.value = true;
         const session = captureSession();
         try {

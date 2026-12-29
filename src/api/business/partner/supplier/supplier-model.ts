@@ -40,6 +40,8 @@ export interface PartnerSupplierQueryModel extends PageParamModel {
 /** 供应商受控输出视图模型（受字段权限裁剪，业务字段均为可选） */
 export interface PartnerSupplierVO {
   id: Id;
+  /** 列表准入状态，未授权时不返回。 */
+  admitted?: boolean | null;
   version: number;
   extensionVersion: number;
   archiveType?: number | null;

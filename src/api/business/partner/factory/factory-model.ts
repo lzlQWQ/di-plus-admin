@@ -46,6 +46,8 @@ export interface PartnerFactoryQueryDTO extends PageParamModel {
 /** 加工厂档案展示视图（所有 BigDecimal 字段严格按 string | null 建模，受控属性无查看权时省略） */
 export interface PartnerFactoryVO {
   id: Id;
+  /** 列表准入状态，未授权时不返回。 */
+  admitted?: boolean | null;
   version: number;
   extensionVersion: number;
   archiveType?: number | null;
