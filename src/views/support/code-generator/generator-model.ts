@@ -74,3 +74,7 @@ export interface GeneratorConfig {
   };
   deleteInfo?: { isSupportDelete: boolean; isPhysicallyDeleted?: boolean; deleteEnum?: string };
 }
+
+export function hasGeneratorConfig(config?: GeneratorConfig | null) {
+  return !!config?.basic && Array.isArray(config.fields) && config.fields.length > 0;
+}

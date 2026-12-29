@@ -1,7 +1,10 @@
 <!--  * 代码生成 预览代码  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <RecordPanel title="代码预览" :open="visibleFlag" @close="onClose" :dirty="false">
-    <template v-if="configLoaded">
+    <a-spin v-if="configState === 'loading'" tip="正在读取代码配置"><div class="config-loading"></div></a-spin>
+    <a-empty v-else-if="configState === 'missing'" description="请先在「详情」中保存代码配置，再预览代码" />
+    <a-empty v-else-if="configState === 'error'" description="代码配置读取失败，请关闭后重试" />
+    <template v-else-if="configState === 'ready'">
       <a-row justify="space-between" class="margin-bottom10">
         <a-radio-group v-model:value="languageType" button-style="solid" @change="onChangeLanguageType">
           <a-radio-button v-if="frontLanguage === JS_FRONT_LANGUAGE" :value="JS_FRONT_LANGUAGE">JavaScript代码</a-radio-button>
@@ -21,7 +24,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { type GeneratorTable } from '../../generator-model';
+  import { hasGeneratorConfig, type GeneratorTable } from '../../generator-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, nextTick, ref } from 'vue';
@@ -49,7 +52,7 @@
   import CopyIcon from '/@/components/framework/copy-icon/index.vue';
   // 显示
   const visibleFlag = ref(false);
-  const configLoaded = ref(false);
+  const configState = ref<'loading' | 'missing' | 'error' | 'ready'>('loading');
   let previewRequestId = 0;
   async function showModal(tableInfo: GeneratorTable) {
     if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
@@ -57,7 +60,7 @@
     tableName.value = tableInfo.tableName;
     tableComment.value = tableInfo.tableComment;
     jsonJavaFileList.value = [];
-    configLoaded.value = false;
+    configState.value = 'loading';
     frontLanguage.value = TS_FRONT_LANGUAGE;
     languageType.value = TS_FRONT_LANGUAGE;
     fileKey.value = TS_FILE_LIST[0];
@@ -68,21 +71,25 @@
       if (!visibleFlag.value || configRequestId !== previewRequestId) {
         return;
       }
+      if (!useUserStore().hasPermission('support:codeGenerator:manage')) return onClose();
+      if (!hasGeneratorConfig(configResult.data)) {
+        configState.value = 'missing';
+        return;
+      }
       jsonJavaFileList.value = collectJsonJavaFiles(configResult.data?.fields);
       frontLanguage.value = getFrontLanguage(configResult.data?.basic?.frontLanguage);
       languageType.value = frontLanguage.value;
       fileKey.value = getFrontFileList()[0];
-      configLoaded.value = true;
-      nextTick(() => {
-        onChangeTab(fileKey.value);
-      });
+      configState.value = 'ready';
+      onChangeTab(fileKey.value);
     } catch (e) {
+      if (!visibleFlag.value || configRequestId !== previewRequestId) return;
+      configState.value = 'error';
       errorReporter.captureError(e);
     }
   } // 关闭
   function onClose() {
     ++previewRequestId;
-    configLoaded.value = false;
     visibleFlag.value = false;
   } // ------------------ 表------------------
   const tableName = ref('');
@@ -164,16 +171,14 @@
     sql: sql,
   };
   function onChangeTab(tab: string) {
-    if (!configLoaded.value) {
+    if (!visibleFlag.value || configState.value !== 'ready') {
       return;
     }
     let templateFile = tab;
     let language = getLanguage();
     hljs.registerLanguage(language, languageModuleMap[language] || javascript);
     codeClass.value = 'language-' + language;
-    nextTick(() => {
-      generateCode(templateFile, tableName.value);
-    });
+    void generateCode(templateFile, tableName.value);
   }
   const sourceBlock = ref<HTMLElement>();
   const renderKey = ref(0);
@@ -202,6 +207,9 @@
   defineExpose({ showModal });
 </script>
 <style lang="less" scoped>
+  .config-loading {
+    min-height: 120px;
+  }
   .preview-title {
     font-weight: 600;
     display: flex;

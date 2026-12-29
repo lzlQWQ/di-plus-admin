@@ -6,7 +6,7 @@
         <a-form-item label="表名" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.tableNameKeywords" placeholder="请输入表名关键字" />
         </a-form-item>
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit">
               <template #icon> <SearchOutlined /> </template> 查询
@@ -37,6 +37,7 @@
           <a-button
             v-privilege="'support:codeGenerator:manage'"
             @click="list.single && download(list.single)"
+              :loading="downloading"
             :disabled="!list.single || tableLoading"
             >下载代码</a-button
           >
@@ -44,7 +45,6 @@
         <div class="table-setting-block">
           <TableOperator
             v-if="$privilege('support:codeGenerator:manage')"
-            class="margin-bottom5"
             v-model="columns"
             :table-id="TABLE_ID_CONST.SUPPORT.CODE_GENERATOR"
             :refresh="ajaxQuery"
@@ -86,7 +86,8 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { type GeneratorTable } from './generator-model';
+  import { hasGeneratorConfig, type GeneratorTable } from './generator-model';
+  import { message } from 'ant-design-vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -143,9 +144,25 @@
   function showPreview(rowData: GeneratorTable) {
     codeGeneratorPreviewModalRef.value.showModal(rowData);
   } // ------------------------- 下载 ------------------------------
-  function download(rowData: GeneratorTable) {
-    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
-    codeGeneratorApi.download(rowData.tableName);
+  const downloading = ref(false);
+  async function download(rowData: GeneratorTable) {
+    const user = useUserStore();
+    if (downloading.value || !user.hasPermission('support:codeGenerator:manage')) return;
+    downloading.value = true;
+    const seq = requestSeq;
+    try {
+      const config = await codeGeneratorApi.queryConfig(rowData.tableName);
+      if (seq !== requestSeq || list.single?.tableName !== rowData.tableName || !user.hasPermission('support:codeGenerator:manage')) return;
+      if (!hasGeneratorConfig(config.data)) {
+        message.info('请先在「详情」中保存代码配置，再下载代码');
+        return;
+      }
+      await codeGeneratorApi.download(rowData.tableName);
+    } catch (e) {
+      errorReporter.captureError(e);
+    } finally {
+      downloading.value = false;
+    }
   }
   onMounted(ajaxQuery);
   const list = useRecordList(() => tableData.value, {
