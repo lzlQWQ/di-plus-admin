@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import QuoteBatch from '../quote-batch.vue';
 import QuoteTransfer from '../quote-transfer.vue';
+import QuotePricing from '../quote-pricing.vue';
 import { invalidDecimal, previewAmount, quoteProblem, transferRows } from '../quote-actions';
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
@@ -79,10 +80,11 @@ beforeEach(() => {
   api.postRequest.mockResolvedValue({ data: ['1'] });
 });
 afterEach(() => cleanup.splice(0).forEach((fn) => fn()));
-async function mount(batch: boolean) {
-  const component: Record<string, unknown> = batch ? QuoteBatch : QuoteTransfer;
+async function mount(batch: boolean | 'pricing') {
+  const pricing = batch === 'pricing';
+  const component: Record<string, unknown> = pricing ? QuotePricing : batch ? QuoteBatch : QuoteTransfer;
   if (!component.render && component.ssrRender) {
-    const filename = fileURLToPath(new URL(batch ? '../quote-batch.vue' : '../quote-transfer.vue', import.meta.url));
+    const filename = fileURLToPath(new URL(pricing ? '../quote-pricing.vue' : batch ? '../quote-batch.vue' : '../quote-transfer.vue', import.meta.url));
     const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
     const id = 'quote-action';
     const { bindings } = compileScript(descriptor, { id });
@@ -95,15 +97,19 @@ async function mount(batch: boolean) {
     });
     component.render = new Function('Vue', compiled.code)(runtime);
   }
-  const app = renderer.createApp(component, batch ? { targets: styles, disabled: false } : { quote, disabled: false });
+  const app = renderer.createApp(component, pricing
+    ? { quote: { ...quote, status: 'DRAFT' }, disabled: false, view: (key: string) => user.canViewField('sampleQuote', key) }
+    : batch ? { targets: styles, disabled: false } : { quote, disabled: false });
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   for (const name of [
     'a-alert',
     'a-button',
     'a-checkbox',
     'a-form',
+    'a-row',
     'a-form-item',
     'a-input',
+    'a-modal',
     'a-pagination',
     'a-space',
     'a-tab-pane',
@@ -136,6 +142,28 @@ describe('款号批量报价', () => {
     expect(previewAmount({ lines: [{ quantity: '1', price: '' }] })).toBeUndefined();
     expect(invalidDecimal('1234567890123456789')).toBe(true);
     expect(invalidDecimal('0.000000001')).toBe(true);
+  });
+  it('重算工费同时要求操作、工序、计价与工费权限', async () => {
+    for (const key of ['sample:quote:applyLabor', 'sampleQuote.price', 'sampleQuote.crafts', 'sampleQuote.laborCost', 'sampleQuote.quantity']) {
+      denied.add(key);
+      expect(content((await mount('pricing')).root)).not.toContain('按工序重算工费');
+      denied.clear();
+    }
+  });
+  it('核对已保存工序的整组金额，确认时仅提交原报价主键和版本', async () => {
+    const { root } = await mount('pricing');
+    api.getRequest.mockResolvedValueOnce({ data: { ...quote, status: 'DRAFT', laborCost: '9', crafts: [{ quantity: '2.5', price: '4' }] } });
+    await click(root, '按工序重算工费');
+    expect(content(root)).toContain('原工费 9 元，1 道工序合计 10 元');
+    await click(root, '确认覆盖工费');
+    expect(api.putRequest).toHaveBeenCalledExactlyOnceWith('/admin/sample/quote/labor-cost', { id: quote.id, version: 0 });
+  });
+  it('已变更的报价阻止重算，不沿用原草稿版本', async () => {
+    const { root } = await mount('pricing');
+    api.getRequest.mockResolvedValueOnce({ data: { ...quote, status: 'DRAFT', version: 1 } });
+    await click(root, '按工序重算工费');
+    expect(notices.warning).toHaveBeenCalledWith('报价已变化，请刷新后重新选择');
+    expect(api.putRequest).not.toHaveBeenCalled();
   });
   it('无批量制单操作权或单价新增权不提供入口', async () => {
     for (const key of ['sample:quote:batchCreate', 'sampleQuoteCreate.price', 'productItem.materials']) {

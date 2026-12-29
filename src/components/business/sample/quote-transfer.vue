@@ -24,20 +24,26 @@
         <a-tab-pane key="preview" :tab="'核对所选（' + selected.length + '）'" :disabled="locked" />
       </a-tabs>
       <a-form v-if="!preview" class="query-form" :model="filters" :disabled="locked" @finish="load(1)">
-        <a-form-item v-if="!source.color" label="款色" class="query-form-item">
-          <a-input v-model:value.trim="filters.colorName" placeholder="颜色名称" allow-clear />
-        </a-form-item>
-        <a-form-item v-if="!source.size" label="款码" class="query-form-item">
-          <a-input v-model:value.trim="filters.sizeName" placeholder="尺码名称" allow-clear />
-        </a-form-item>
-        <a-form-item class="query-form-item">
-          <a-space wrap>
-            <a-button html-type="submit" :loading="loading">查询</a-button>
-            <a-button :disabled="loading" @click="reset">重置</a-button>
-            <a-button :disabled="loading || !usable.length" @click="selectPage">勾选本页可用规格</a-button>
-          </a-space>
-        </a-form-item>
+        <a-row class="query-form-row">
+          <a-form-item v-if="!source.color" label="款色" class="query-form-item">
+            <a-input v-model:value.trim="filters.colorName" placeholder="颜色名称" allow-clear />
+          </a-form-item>
+          <a-form-item v-if="!source.size" label="款码" class="query-form-item">
+            <a-input v-model:value.trim="filters.sizeName" placeholder="尺码名称" allow-clear />
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-space wrap>
+              <a-button html-type="submit" type="primary" :loading="loading">查询</a-button>
+              <a-button :disabled="loading" @click="reset">重置</a-button>
+            </a-space>
+          </a-form-item>
+        </a-row>
       </a-form>
+      <div v-if="!preview" class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button :disabled="locked || loading || !usable.length" @click="selectPage">勾选本页可用规格</a-button>
+        </div>
+      </div>
       <RecordTable
         :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_TRANSFER"
         :loading="loading"
@@ -70,7 +76,7 @@
         </template>
       </RecordTable>
       <div v-if="!preview" class="query-table-page">
-        <span>已选 {{ selected.length }} 个规格</span>
+        <span class="record-count">已选 {{ selected.length }} 个规格</span>
         <a-pagination
           :current="page"
           :page-size="size"
@@ -305,6 +311,9 @@
     display: grid;
     gap: 12px;
     grid-template-columns: minmax(0, 1fr);
+  }
+  .sheet > .table-btn-block {
+    margin-bottom: 0;
   }
   .summary {
     display: flex;

@@ -68,7 +68,7 @@ const experiments = section('experiments', '样衣实验', tables.SAMPLE_EXPERIM
 
 const quoteSections = [
   section('schemes', '币种方案', tables.SAMPLE_QUOTE_SCHEMES, 'schemeName currency exchangeRate projectQty lineRemark', 'schemeName currency exchangeRate projectQty'),
-  section('crafts', '报价工序', tables.SAMPLE_QUOTE_CRAFTS, 'operationName part hours price lineRemark', 'operationName'),
+  section('crafts', '报价工序', tables.SAMPLE_QUOTE_CRAFTS, 'operationName part hours quantity price lineRemark', 'operationName'),
   section('pictures', '特殊工艺图', tables.SAMPLE_QUOTE_PICTURES, 'photoId photoCaption lineRemark', 'photoId'),
 ];
 

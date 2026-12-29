@@ -1,4 +1,4 @@
-import { postRequest } from '/@/lib/axios';
+import { postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { DocumentRow } from './sample-api';
 
@@ -8,6 +8,7 @@ export type PriceTransfer = { quoteId: string; quoteVersion: number; skuId: stri
 type Result = Promise<ResponseModel<string[]>>;
 
 export const quoteBatchApi = {
+  applyLabor: ({ id, version }: DocumentRow) => putRequest('/admin/sample/quote/labor-cost', { id, version }),
   reprice: ({ id, version }: DocumentRow) => postRequest('/admin/sample/quote/material-repricing', { id, version }),
   copyCrafts: ({ id, version }: DocumentRow, source: DocumentRow) =>
     postRequest('/admin/sample/quote/craft-copies', { id, version, sourceId: source.id, sourceVersion: source.version }),

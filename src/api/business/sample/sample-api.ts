@@ -32,9 +32,9 @@ export const configs = {
     '评审意见',
   ],
   loan: ['样衣借还', 'date sourceId employeeId dueDate', 'pieceCode color size quantity', 'date sourceId employeeId dueDate color size quantity', '借用明细'],
-  progress: ['样板生产进度', 'date sourceId', 'nodeId employeeId quantity progress', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
-  capacity: ['样衣产能登记', 'date sourceId', 'employeeId hours quantity', 'date sourceId employeeId hours quantity', '工时与产量'],
-  wage: ['样衣工工资', 'date employeeId', 'sourceId workLineId workName quantity price', 'date employeeId workName quantity price', '计件明细'],
+  progress: ['样板生产进度', 'date sourceId', 'nodeId employeeId quantity progress workCode', 'date sourceId nodeId employeeId quantity progress', '节点进度'],
+  capacity: ['样衣产能登记', 'date sourceId', 'employeeId hours quantity workCode', 'date sourceId employeeId hours quantity', '工时与产量'],
+  wage: ['样衣工工资', 'date employeeId', 'sourceId workLineId workName quantity price workCode', 'date employeeId workName quantity price', '计件明细'],
 } as const;
 export type Kind = keyof typeof configs;
 export type Line = { id?: string; rowExtensions?: Values; [key: string]: unknown };
@@ -86,6 +86,7 @@ export const captions: Record<string, string> = {
   hours: '工时',
   workName: '工作内容',
   workLineId: '计件来源行',
+  workCode: '计件工作号',
   laborCost: '工费（元）',
   otherCost: '其他费用（元）',
   profitRate: '利润率（%）',
@@ -104,9 +105,9 @@ export const captions: Record<string, string> = {
 export const numeric = new Set(['lossRate', 'profitAmount', 'exchangeRate', 'projectQty', 'quantity', 'price', 'laborCost', 'otherCost', 'profitRate', 'hours', 'progress', 'lineAmount', 'amount']);
 export const isOption = (key: string) => (key.endsWith('Id') && !/^reviewImage[2-4]?Id$/.test(key)) || key === 'color' || key === 'size';
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
-export function exportReview(id: string, version: number) {
+export function exportReview(id: string, version: number, allReviews = false) {
   const kind: Kind = 'review';
-  return getDownload(`/admin/sample/${kind}/${id}/evidence-export`, { version });
+  return getDownload(`/admin/sample/${kind}/${id}/evidence-export`, allReviews ? { version, allReviews } : { version });
 }
 export function changes(row: Line, old: Line | undefined, keys: string[]) {
   const body: Line = {};

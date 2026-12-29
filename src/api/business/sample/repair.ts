@@ -1,4 +1,5 @@
-import { postRequest } from '/@/lib/axios';
+import { getRequest, postRequest } from '/@/lib/axios';
+import type { Id } from '/@/types/id';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { DocumentRow, Line, Option } from './sample-api';
 
@@ -42,6 +43,38 @@ interface Request {
 }
 export function previewPlan(params: Request) {
   return postRequest('/admin/sample/schedule/plans', params) as unknown as Promise<ResponseModel<PlanDates[]>>;
+}
+
+/** 已审样单的可见计划与报工对照，件数达成率不代替手工登记的生产进度。 */
+export interface ProgressRow {
+  id: Id;
+  nodeName: string;
+  employeeName: string;
+  startDate?: string;
+  endDate?: string;
+  plannedQuantity: string;
+  reportedQuantity: string;
+  lastReportDate?: string;
+  attainment?: string;
+  overdue: boolean;
+}
+
+export function trackProgress(id: Id) {
+  return getRequest(`/admin/sample/schedule/orders/${id}/progress`) as unknown as Promise<ResponseModel<ProgressRow[]>>;
+}
+
+/** 三个入口核对同一授权交集，报工、排期、人员任一来源撤权都收回跟踪。 */
+export function canTrackProgress(user: { hasPermission(code: string): boolean; canViewField(resource: string, field: string): boolean }) {
+  const required = ['status', 'sourceId', 'lines', 'nodeId', 'employeeId', 'quantity'];
+  return (
+    ['sample:progress:track', 'sample:progress:query', 'sample:schedule:query', 'sample:order:query', 'system:user:query', 'support:dict:query'].every((key) =>
+      user.hasPermission(key)
+    ) &&
+    user.canViewField('systemUser', 'realName') &&
+    ['number', 'status'].every((key) => user.canViewField('sampleOrder', key)) &&
+    [...required, 'startDate', 'endDate'].every((key) => user.canViewField('sampleSchedule', key)) &&
+    [...required, 'date'].every((key) => user.canViewField('sampleProgress', key))
+  );
 }
 
 /** 只带入重新复核过的来源与问题，目标排期不复制评审的主键、人员、敏感字段或附件。 */

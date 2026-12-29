@@ -45,14 +45,16 @@
         <a-tab-pane key="history" tab="收发流水" />
         <a-tab-pane v-if="labels" key="pieces" tab="样单逐件码" />
       </a-tabs>
-      <a-form layout="inline" class="query-form-row" @submit.prevent="load(1)">
-        <a-form-item class="query-form-item" label="逐件码">
-          <a-input v-model:value="search" :maxlength="64" allow-clear placeholder="完整码精确查询" />
-        </a-form-item>
-        <a-space>
-          <a-button type="primary" html-type="submit" :loading="loading" :disabled="saving">查询</a-button>
-          <a-button :disabled="saving" @click="reset">重置</a-button>
-        </a-space>
+      <a-form class="query-form" @submit.prevent="load(1)">
+        <a-row class="query-form-row">
+          <a-form-item class="query-form-item" label="逐件码">
+            <a-input v-model:value="search" :maxlength="64" allow-clear placeholder="完整码精确查询" />
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-button type="primary" html-type="submit" :loading="loading" :disabled="saving">查询</a-button>
+            <a-button :disabled="saving" @click="reset">重置</a-button>
+          </a-form-item>
+        </a-row>
       </a-form>
       <div class="table-btn-block">
         <div class="table-operate-block">
@@ -79,7 +81,7 @@
         @query-change="load(1)"
       />
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="pageNum"
           :page-size="pageSize"

@@ -44,7 +44,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ selected.size }} 件</span>
+        <span class="record-count">已选 {{ selected.size }} 件</span>
         <a-pagination
           :current="page"
           :page-size="size"

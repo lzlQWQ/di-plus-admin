@@ -58,6 +58,7 @@
                 />
                 <strong>{{ line.employeeName }}</strong>
                 <span>{{ line.nodeName || '产能登记' }}</span>
+                <span v-if="line.workCode">工作号 {{ line.workCode }}</span>
                 <span>{{ line.quantity }} 件</span>
                 <span v-if="line.hours">{{ line.hours }} 小时</span>
               </label>

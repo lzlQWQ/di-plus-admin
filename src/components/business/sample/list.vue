@@ -72,9 +72,25 @@
           >
           <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
           <a-button v-if="canHistory" :disabled="busy || loading || !selected || dirty" @click="showHistory">变更记录</a-button>
+          <ProgressTrack
+            v-if="kind === 'order' || kind === 'schedule' || kind === 'progress'"
+            :kind="kind"
+            :selected="selected"
+            :disabled="busy || loading || dirty || open"
+          />
           <slot v-if="view('status')" name="followup" :selected="selected" :disabled="busy || loading || selected?.status !== 'APPROVED'" />
           <slot v-if="kind === 'order' && view('materials') && view('status')" name="order" :selected="selected" :busy="busy" />
-          <a-button v-if="canExportReview" :disabled="busy || loading || !selected || dirty" @click="downloadEvidence(selected)">导出带图评审</a-button>
+          <a-dropdown v-if="canExportReview" :trigger="['click']" :disabled="busy || loading || !selected || dirty">
+            <a-button v-privilege="'sample:review:exportEvidence'" :disabled="busy || loading || !selected || dirty">导出带图评审 <DownOutlined /></a-button>
+            <template #overlay>
+              <a-menu>
+                <a-menu-item key="current" @click="downloadEvidence(selected)">仅导出选中的评审单</a-menu-item>
+                <a-menu-item v-if="canExportReviews" key="all" :disabled="selected?.status === 'VOID'" @click="downloadEvidence(selected, true)">
+                  汇总同一样品订单的评审（含草稿，不含作废）
+                </a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
           <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
           <QuotePricing
             v-if="kind === 'quote'"
@@ -110,6 +126,7 @@
         </div>
       </div>
       <RecordTable
+        :empty-hint="props.item || props.embedded ? undefined : emptyHints[kind]"
         v-bind="list.table"
         row-key="id"
         bordered
@@ -164,6 +181,8 @@
           <span v-if="kind === 'wage'">仅登记内部计件工资，不发起付款</span>
           <span v-if="kind === 'loan'">按颜色尺码或逐件码借出，逐件借出的样衣在「分次归还」扫码还样。</span>
           <span v-if="kind === 'schedule' && repairParent">返修派工按评审意见关联。保存为草稿，核对人员与日期后再审核。</span>
+          <span v-if="(kind === 'progress' || kind === 'capacity') && write('workCode')">同一份工作的进度和产能请填相同工作号。分批计薪请分别加批次后缀。</span>
+          <span v-if="kind === 'wage' && write('workCode')">手工计件可选样品订单并填写工作号防重。带入行沿用生产记录的工作号。</span>
           <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
           <span v-if="original?.returnDate">归还日期 {{ original.returnDate }}</span>
           <span v-for="key in auditKeys.filter((key: string) => view(key) && original?.[key] != null)" :key="key">{{ names[key] }} {{ display(draft, key) }}</span>
@@ -187,7 +206,9 @@
         <a-tabs v-model:activeKey="tab" size="small">
           <a-tab-pane v-if="view('lines')" key="lines" :tab="lineTitle + '（' + lines.length + '）'">
             <div class="toolbar">
-              <a-button v-if="canExportReview && original" :disabled="busy || dirty" @click="downloadEvidence(original)">导出带图评审</a-button>
+              <a-button v-if="canExportReview && original" v-privilege="'sample:review:exportEvidence'" :disabled="busy || dirty" @click="downloadEvidence(original)">
+                导出本次带图评审
+              </a-button>
               <a-button
                 v-if="write('lines')"
                 type="primary"
@@ -303,7 +324,7 @@
                     (kind === 'loan' && column.dataIndex === 'pieceCode') ||
                     column.dataIndex === 'taskCode' ||
                     (!!record.pieceCode && ['color', 'size', 'quantity'].includes(column.dataIndex)) ||
-                    (!!record.workLineId && ['sourceId', 'workName', 'quantity'].includes(column.dataIndex))
+                    (!!record.workLineId && ['sourceId', 'workName', 'quantity', 'workCode'].includes(column.dataIndex))
                   "
                   @change="(v?: string, label?: string) => change(record, column.dataIndex, v, label)"
                 />
@@ -380,7 +401,7 @@
   import { permittedColumns } from '/@/components/business/design/company-order';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { message, Modal } from 'ant-design-vue';
-  import { PlusOutlined } from '@ant-design/icons-vue';
+  import { DownOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -418,6 +439,7 @@
   import { hasPendingPieces, visibleLoanLines } from './return-batch';
   import ReviewEvidence from './review-evidence.vue';
   import SchedulePlan from './schedule-plan.vue';
+  import ProgressTrack from './progress-track.vue';
   import GroupDispatch from './group-dispatch.vue';
   import { evidenceKeys, repairSeed, type PlanDates } from '/@/api/business/sample/repair';
 
@@ -431,6 +453,11 @@
   const props = defineProps<{ kind: Kind; item?: Item; embedded?: boolean }>();
   const emit = defineEmits<{ close: [] }>();
   const kind = props.kind;
+  const emptyHints: Partial<Record<Kind, string>> = {
+    capacity: '样衣产能按样品订单登记员工工时和产量。',
+    loan: '借还记录关联样品订单，按颜色尺码或逐件码登记。',
+    wage: '样衣工计件工资可手工登记，也可从生产记录带入。',
+  };
   const criteria = ref<Line>({});
   const reference = kind === 'quote' || kind === 'order' ? 'styleId' : 'sourceId';
   const resource = ('sample' + kind[0].toUpperCase() + kind.slice(1)) as Module;
@@ -439,6 +466,7 @@
     user = useUserStore();
   const names: Record<string, string> = {
     ...captions,
+    ...(kind === 'wage' ? { workCode: '手工工作号' } : {}),
     ...(kind === 'loan' ? { dueDate: '应还日期', employeeId: '借用人', returnedQuantity: '累计归还', remainingQuantity: '尚未归还' } : {}),
     ...(kind === 'quote' ? { amount: '报价（元）' } : {}),
   };
@@ -578,6 +606,7 @@
       ['styleId', 'lines', 'pieceCode', 'color', 'size', 'quantity'].every((key) => user.canViewField('sampleOrder', key)) &&
       ['colors', 'sizes'].every((key) => user.canViewField('productItem', key))
   );
+  const canExportReviews = computed(() => canExportReview.value && view('number') && view('status'));
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
   const initial = ref(''),
@@ -649,7 +678,7 @@
   const fields = header.split(' '),
     details = detail.split(' ');
   const filterEmployee = computed(() => (fields.includes('employeeId') || details.includes('employeeId')) && view('employeeId'));
-  const hasWork = computed(() => kind === 'wage' && lines.value.some((row) => !!row.workLineId));
+  const hasWork = computed(() => kind === 'wage' && lines.value.some((row) => !!row.workLineId || (!!row.id && !!row.workCode)));
   const canBring = computed(
     () =>
       open.value &&
@@ -695,7 +724,7 @@
       .map((k) => ({
         dataIndex: k,
         title: names[k] + (required(k) ? ' *' : ''),
-        width: k === 'pieceCode' || k === 'repairLineId' ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
+        width: ['pieceCode', 'repairLineId', 'workCode'].includes(k) ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
         headerQuery: true,
         headerCompare: numeric.has(k) ? compareNumber : undefined,
       })),
@@ -791,6 +820,7 @@
     epoch = 0,
     session = captureSession();
   function canRemove(row: Line) {
+    if (row.workCode && !write('workCode')) return false;
     if (row.pieceCode && kind === 'loan') return can('scan') && write('pieceCode');
     if (row.repairLineId) return write('repairLineId');
     if (kind === 'quote' && row.lossRate != null && !write('lossRate')) return false;
@@ -926,12 +956,13 @@
       if (token === epoch) busy.value = false;
     }
   }
-  async function downloadEvidence(row?: DocumentRow) {
-    if (busy.value || dirty.value || !canExportReview.value || !row?.id || row.version == null) return;
+  async function downloadEvidence(row?: DocumentRow, allReviews = false) {
+    if (busy.value || loading.value || dirty.value || !canExportReview.value || !row?.id || row.version == null) return;
+    if (allReviews && (!canExportReviews.value || row.status === 'VOID')) return;
     const token = epoch;
     busy.value = true;
     try {
-      await exportReview(row.id, row.version);
+      await exportReview(row.id, row.version, allReviews);
     } finally {
       if (epoch === token) busy.value = false;
     }
@@ -954,7 +985,7 @@
       }
       if (!write('sourceId')) return;
       if (source === 'schedule' && (kind === 'progress' || kind === 'capacity')) {
-        const seed = scheduleSeed(data, kind);
+        const seed = scheduleSeed(data, kind, write('workCode') && user.canViewField('sampleSchedule', 'taskCode'));
         if (!seed) return message.warning('排期来源、人员或节点不可见，请核对权限');
         await start(undefined, seed);
         if (open.value) message.info('已参考排期填写计划件数，请按实际核对数量并补填' + (kind === 'progress' ? '进度' : '工时'));
@@ -1097,6 +1128,11 @@
       const result: Line[] = [];
       for (const [index, row] of lines.value.entries()) {
         const before = row.id ? old?.lines?.find((v) => v.id === row.id) : undefined;
+        if (kind === 'wage' && row.workCode && !row.sourceId && !before?.workCode) {
+          tab.value = 'lines';
+          message.warning('请为第 ' + (index + 1) + ' 行的手工工作号选择样品订单');
+          return;
+        }
         const empty = missing(row, before, details);
         if (empty) {
           tab.value = 'lines';
@@ -1172,6 +1208,8 @@
     Modal.confirm({
       title: '确认' + actions[op] + '「' + (r.number ?? title) + '」？',
       content: op === 'return' ? '本次会一次还清所有剩余件数。只归还一部分时，请进入借用明细选择「分次归还」。'
+          : op === 'sign' ? `报价 ${displayDecimal(r.amount)} 元。确认后将记录当前账号姓名和签名时间，撤销财审前须先撤签。`
+          : op === 'unsign' ? `本单由${r.signedName ?? '—'}签名。撤签后保留财审结果，变更记录可追溯。`
         : op === 'sendFactory' ? '仅登记模拟送厂时间，不向加工厂发送资料。'
         : op === 'reconsider' ? '将评审恢复为草稿并增加复议次数。修改意见后需重新审核。' : undefined,
       okText: actions[op],
@@ -1225,8 +1263,10 @@
   .filters,
   main {
     background: var(--di-surface, var(--ant-color-bg-container));
-    padding: 12px;
     min-width: 0;
+  }
+  .filters {
+    margin-bottom: 0;
   }
   .sample-list.embedded {
     height: auto;
@@ -1247,9 +1287,15 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    padding: 12px;
     min-height: 0;
     overflow: auto;
+  }
+  /* 窄屏工具栏换行时保留完整表体和分页高度，剩余内容由 main 纵向滚动。 */
+  main > .table-btn-block,
+  main > :deep(.record-table),
+  main > .query-table-page {
+    flex-shrink: 0;
   }
   main > .query-table-page {
     margin-top: auto;

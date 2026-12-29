@@ -11,12 +11,18 @@ export type ProductionSeed = {
 export type SourceKind = 'quote' | 'progress' | 'capacity';
 
 /** 手动参照已审排期填报。进度、工时须按实际另填，不继承派工单和问题行的主键。 */
-export function scheduleSeed(source: DocumentRow, target: 'progress' | 'capacity'): DocumentRow | undefined {
+export function scheduleSeed(source: DocumentRow, target: 'progress' | 'capacity', canSetWorkCode = false): DocumentRow | undefined {
   if (source.status !== 'APPROVED' || !source.sourceId || !source.sourceName || !source.lines?.length || source.lines.length > 500) return;
   const lines: Line[] = [];
-  for (const { employeeId, employeeName, quantity, nodeId, nodeName } of source.lines) {
+  for (const { employeeId, employeeName, quantity, nodeId, nodeName, taskCode } of source.lines) {
     if (!employeeId || !employeeName || !quantity || (target === 'progress' && (!nodeId || !nodeName))) return;
-    lines.push({ employeeId, employeeName, quantity, ...(target === 'progress' ? { nodeId, nodeName } : {}) });
+    lines.push({
+      employeeId,
+      employeeName,
+      quantity,
+      ...(target === 'progress' ? { nodeId, nodeName } : {}),
+      ...(canSetWorkCode && taskCode ? { workCode: taskCode } : {}),
+    });
   }
   return { sourceId: source.sourceId, sourceName: source.sourceName, lines };
 }

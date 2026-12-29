@@ -29,7 +29,7 @@
         </template>
       </template>
     </SampleList>
-    <OrderForm v-if="canProduce" ref="production" kind="productionOrder" :navigation="{}" />
+    <OrderForm v-if="canProduce" ref="production" kind="productionOrder" :navigation="{}" @saved="source?.refresh()" />
     <SampleList
       v-for="target in targets"
       :key="target"
@@ -48,19 +48,14 @@
   import SampleStock from '/@/components/business/sample/sample-stock.vue';
   import OrderForm from '../order/form.vue';
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
+  import { canTransferSample } from '/@/api/business/order/order-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { message } from 'ant-design-vue';
   const props = defineProps<{ kind: 'order' | 'schedule' }>();
   const user = useUserStore();
   const production = ref<InstanceType<typeof OrderForm>>();
   const productionBusy = ref(false);
-  const canProduce = computed(() =>
-    props.kind === 'order' &&
-    ['sample:order:transferProduction', 'sample:order:query', 'order:productionorder:query', 'order:productionorder:add'].every((p) => user.hasPermission(p)) &&
-    ['status', 'styleId', 'lines', 'color', 'size', 'quantity'].every((k) => user.canViewField('sampleOrder', k)) &&
-    user.canViewField('productionOrder', 'lines') && user.canEditField('productionOrderCreate', 'lines') &&
-    ['itemId', 'color', 'sizeName', 'quantity'].every((k) => user.canViewField('productionOrderLine', k) && user.canEditField('productionOrderLineCreate', k))
-  );
+  const canProduce = computed(() => props.kind === 'order' && canTransferSample(user));
   async function makeProduction(row: DocumentRow) {
     if (!row.id || !canProduce.value || productionBusy.value || production.value?.open) return;
     const session = captureSession();
@@ -68,17 +63,19 @@
     try {
       const { data } = await sampleApi('order').detail(row.id, true);
       if (!isCurrentSession(session) || !canProduce.value || !production.value) return;
-      if (data.id !== row.id || data.status !== 'APPROVED' || data.version !== row.version || !data.styleId || !data.lines?.length)
-        return message.warning('请核对已审核的样品订单、款号、配码及生产单新增权限');
-      const itemId = String(data.styleId);
+      if (data.productionBlocked) return message.warning('该样单已转产或由生产订单转入，请核对原生产订单。');
+      if (data.id !== row.id || data.status !== 'APPROVED' || data.version == null || data.version !== row.version ||
+          typeof data.styleId !== 'string' || typeof data.customerId !== 'string' || !data.customerName || !data.lines?.length)
+        return message.warning('请核对已审核的样品订单、客户、款号、配码及生产单新增权限');
+      const itemId = data.styleId;
       await production.value.start(undefined, false, {
+        sample: { sampleOrderId: row.id, sampleOrderVersion: data.version },
         source: { partyId: data.customerId as string | undefined, partyName: data.customerName as string | undefined, deliveryDate: data.dueDate as string | undefined },
         lines: data.lines.map((line) => ({
           itemId, itemCode: line.itemCode as string | undefined, itemName: line.itemName as string | undefined,
           color: String(line.color), sizeName: String(line.size), quantity: String(line.quantity),
         })),
       });
-      if (production.value?.open) message.info('已参照样品订单填写配码和件数，请核对生产批量与交期后保存。');
     } finally {
       productionBusy.value = false;
     }

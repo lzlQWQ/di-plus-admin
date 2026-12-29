@@ -39,6 +39,10 @@ describe('评审导出及按排期填报', () => {
     exportReview('891', 0);
     expect(getDownload).toHaveBeenCalledWith('/admin/sample/review/891/evidence-export', { version: 0 });
   });
+  it('按同一样品订单汇总评审时仅传选中单号与版本，来源由后端核验', () => {
+    exportReview('9007199254740993', 2, true);
+    expect(getDownload).toHaveBeenLastCalledWith('/admin/sample/review/9007199254740993/evidence-export', { version: 2, allReviews: true });
+  });
   it('人员、计划数量及节点可参照，保留实际工时与进度待填，不复制未授权关联值', () => {
     const row = { employeeId: '6', employeeName: '甲', quantity: '2' };
     expect(scheduleSeed(plan, 'capacity')).toEqual({ sourceId: '1', sourceName: 'YP01', lines: [row] });
@@ -46,6 +50,14 @@ describe('评审导出及按排期填报', () => {
     expect(scheduleSeed({ ...plan, lines: [row] }, 'progress')).toBeUndefined();
     expect(scheduleSeed({ ...plan, status: 'DRAFT' }, 'capacity')).toBeUndefined();
     expect(scheduleSeed({ ...plan, sourceId: undefined }, 'capacity')).toBeUndefined();
+  });
+  it('进度与产能共用排期任务条码，未授权或无条码时不推测工作号', () => {
+    const source = { ...plan, lines: [{ ...plan.lines[0], taskCode: 'YP-001-10001' }] };
+    for (const kind of ['progress', 'capacity'] as const) {
+      expect(scheduleSeed(source, kind, true)?.lines?.[0].workCode).toBe('YP-001-10001');
+      expect(scheduleSeed(source, kind, false)?.lines?.[0].workCode).toBeUndefined();
+      expect(scheduleSeed(plan, kind, true)?.lines?.[0].workCode).toBeUndefined();
+    }
   });
 });
 

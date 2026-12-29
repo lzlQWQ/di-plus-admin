@@ -95,19 +95,20 @@
           />
         </template>
       </RecordTable>
-      <a-pagination
-        v-if="!editing && total > 0"
-        :current="page"
-        :page-size="pageSize"
-        show-size-changer
-        show-quick-jumper
-        show-less-items
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        :show-total="showTableTotal"
-        :total="total"
-        :disabled="loading"
-        @change="load"
-      />
+      <div v-if="!editing && total > 0" class="query-table-page">
+        <a-pagination
+          :current="page"
+          :page-size="pageSize"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          :total="total"
+          :disabled="loading"
+          @change="load"
+        />
+      </div>
     </div>
     <template #footer>
       <a-space wrap>

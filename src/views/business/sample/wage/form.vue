@@ -19,12 +19,21 @@
         </a-space>
       </a-form-item>
       <p>整单引入该生产记录的所有计件行，每单可填不同工价。按员工合并生成工资草稿，已计薪来源不能重复使用。</p>
+      <p v-if="canPrice">公司开启版单取价后，样板进度可按同款版单计件。每个进度节点须与一个工艺节点同名，按组内动作工价之和计价。</p>
       <a-list :data-source="rows" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
         <template #renderItem="{ item }"
           ><a-list-item
             ><a-space wrap>
               <strong>{{ item.label }}</strong
-              ><span>单价（元）</span><a-input-number v-model:value="item.price" :string-mode="true" :controls="false" />
+              ><template v-if="item.patternId">
+                <span>{{ item.patternLabel }} · 按节点取价</span>
+                <a-button type="link" @click="clearPattern(item)">改为手填</a-button>
+              </template>
+              <template v-else>
+                <span>单价（元）</span>
+                <DecimalNumber v-model:value="item.price" :min="0" :precision="8" :controls="false" />
+              </template>
+              <a-button v-if="canPrice && item.kind === 'progress'" @click="openPatterns(item)">选择版单</a-button>
               <a-button type="link" danger @click="remove(item.id)">移除</a-button>
             </a-space></a-list-item
           ></template
@@ -40,13 +49,33 @@
       </div></template
     >
   </a-modal>
+  <a-modal :open="!!choosing" title="选择同款已审核版单" :mask-closable="false"
+    :body-style="{ display: 'flex', flexDirection: 'column', gap: '8px' }" @cancel="cancelChoice">
+    <a-input-search v-model:value.trim="patternCode" style="flex: none" placeholder="按版号搜索" :maxlength="48" @search="findPatterns(1)" />
+    <a-list :loading="loading" :data-source="patterns" style="min-height: 72px; overflow: auto; overflow-wrap: anywhere">
+      <template #renderItem="{ item }">
+        <a-list-item>
+          <span>{{ item.itemCode }} · {{ patternLabel(item) }}</span>
+          <a-button :disabled="loading || !item.ieApproved" @click="setPattern(item)">{{ item.ieApproved ? '选用' : '工时未审' }}</a-button>
+        </a-list-item>
+      </template>
+    </a-list>
+    <template #footer>
+      <a-pagination simple :disabled="loading" :current="page" :total="total" :page-size="PAGE_SIZE" @change="findPatterns" />
+    </template>
+  </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { sampleApi } from '/@/api/business/sample/sample-api';
-  import { wageApi, type Production } from '/@/api/business/sample/wage/wage-api';
+  import { wageApi, wageSource, type Production } from '/@/api/business/sample/wage/wage-api';
+  import { patternApi } from '/@/api/business/product/pattern/pattern-api';
+  import type { PatternVO } from '/@/api/business/product/pattern/pattern-model';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import type { Id } from '/@/types/id';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const emit = defineEmits<{ reloadList: [] }>();
@@ -55,7 +84,121 @@
     busy = ref(false),
     date = ref<string>();
   const kind = ref<Production['kind']>('progress');
-  const rows = ref<(Production & { label: string })[]>([]);
+  type Entry = Production & { label: string; patternLabel?: string };
+  const rows = ref<Entry[]>([]);
+  const canPrice = computed(
+    () =>
+      user.hasPermission('sample:wage:pattern') &&
+      user.hasPermission('product:pattern:query') &&
+      user.hasPermission('product:item:query') &&
+      user.hasPermission('sample:order:query') &&
+      user.hasPermission('support:dict:query') &&
+      user.canViewField('sampleProgress', 'nodeId') &&
+      user.canViewField('sampleOrder', 'number') &&
+      user.canViewField('sampleOrder', 'status') &&
+      user.canViewField('sampleOrder', 'styleId') &&
+      user.canViewField('productItem', 'name') &&
+      user.canViewField('productItem', 'code') &&
+      ['approved', 'ieApproved', 'itemId', 'actions', 'seconds', 'frequency', 'rate', 'rateUnit', 'node', 'price', 'patternCode', 'revision'].every(
+        (key) => user.canViewField('productPattern', key)
+      )
+  );
+  const choosing = ref<Entry>(),
+    styleId = ref<Id>(),
+    patternCode = ref('');
+  const patterns = ref<PatternVO[]>([]),
+    loading = ref(false),
+    page = ref(1),
+    total = ref(0);
+  let pickSeq = 0;
+  const patternLabel = (row: PatternVO) => '版号 ' + row.patternCode + ' · 版次 ' + row.revision;
+  function cancelChoice() {
+    ++pickSeq;
+    choosing.value = undefined;
+    patterns.value = [];
+    styleId.value = undefined;
+    loading.value = false;
+    total.value = 0;
+  }
+  function clearPattern(item: Entry) {
+    item.patternId = undefined;
+    item.patternVersion = undefined;
+    item.patternLabel = undefined;
+  }
+  function setPattern(row: PatternVO) {
+    const item = choosing.value;
+    if (!item || !canPrice.value || loading.value || !row.approved || !row.ieApproved || row.itemId !== styleId.value) return;
+    item.patternId = row.id;
+    item.patternVersion = row.version;
+    item.patternLabel = patternLabel(row);
+    item.price = undefined;
+    cancelChoice();
+  }
+  async function openPatterns(item: Entry) {
+    if (busy.value || !canPrice.value || item.kind !== 'progress') return;
+    cancelChoice();
+    choosing.value = item;
+    patternCode.value = '';
+    loading.value = true;
+    const token = ++pickSeq,
+      session = captureSession();
+    try {
+      const { data: source } = await sampleApi('progress').detail(item.id);
+      if (token !== pickSeq || !isCurrentSession(session)) return;
+      if (source.status !== 'APPROVED' || source.version !== item.version || typeof source.sourceId !== 'string') {
+        message.warning('请重新选择已审核且可查看来源的生产进度');
+        cancelChoice();
+        return;
+      }
+      const { data: order } = await sampleApi('order').detail(source.sourceId);
+      if (token !== pickSeq || !isCurrentSession(session)) return;
+      if (order.status !== 'APPROVED' || typeof order.styleId !== 'string') {
+        message.warning('请检查样品订单审核状态和款号权限');
+        cancelChoice();
+        return;
+      }
+      styleId.value = order.styleId;
+      await findPatterns(1);
+    } catch (error) {
+      if (token === pickSeq && isCurrentSession(session)) {
+        errorReporter.captureError(error);
+        cancelChoice();
+      }
+    }
+  }
+  async function findPatterns(current: number) {
+    if (!styleId.value || !canPrice.value) return;
+    const token = ++pickSeq,
+      session = captureSession();
+    patterns.value = [];
+    loading.value = true;
+    try {
+      const { data } = await patternApi('productPattern').page({
+        itemId: styleId.value,
+        approved: true,
+        patternCode: patternCode.value,
+        pageNum: current,
+        pageSize: PAGE_SIZE,
+      });
+      if (token !== pickSeq || !isCurrentSession(session)) return;
+      patterns.value = data.list;
+      page.value = current;
+      total.value = Number(data.total);
+    } catch (error) {
+      if (token === pickSeq && isCurrentSession(session)) errorReporter.captureError(error);
+    } finally {
+      if (token === pickSeq) loading.value = false;
+    }
+  }
+  watch(
+    () => user.permissionVersion,
+    () => {
+      cancelChoice();
+      rows.value = [];
+      options.value = [];
+      open.value = false;
+    }
+  );
   const options = ref<{ value: string; version: number; label: string }[]>([]);
   const available = computed(() =>
     [
@@ -74,6 +217,9 @@
     rows.value = rows.value.filter((r) => r.id !== id);
   }
   function showModal() {
+    // 同一会话内关闭后立即重开时，上一轮生产记录查询也必须失效。
+    ++seq;
+    cancelChoice();
     if (!available.value.length) {
       message.warning('请核对生产记录和员工的查看权限');
       return;
@@ -106,20 +252,28 @@
     rows.value.push({ id, version: source.version, kind: kind.value, label: source.label, price: '' });
   }
   async function save() {
-    if (!open.value || busy.value || !rows.value.length) return;
+    if (!open.value || busy.value || !rows.value.length || choosing.value) return;
+    const session = captureSession();
     busy.value = true;
     try {
-      if (!date.value || rows.value.some((r) => !r.price)) {
+      if (!date.value || rows.value.some((r) => (r.patternId ? !canPrice.value || r.kind !== 'progress' || r.patternVersion == null : !r.price))) {
         message.warning('请选择日期并逐单核准工价');
         return;
       }
-      const { data } = await wageApi.batch(
-        date.value,
-        rows.value.map(({ id, version, kind, price }) => ({ id, version, kind, price }))
-      );
+      const { data } = await wageApi.batch(date.value, rows.value.map(wageSource));
+      if (!isCurrentSession(session)) return;
       message.success('已生成 ' + data.length + ' 张工资草稿');
       open.value = false;
       emit('reloadList');
+    } catch (error) {
+      if (!isCurrentSession(session)) return;
+      errorReporter.captureError(error);
+      const e = error as { data?: { code?: number }; response?: { status?: number } };
+      if (e.data?.code === 30004 || e.data?.code === 30038 || (e.data?.code == null && e.response?.status !== 403)) {
+        message.warning('工资草稿生成结果未明，请刷新核对后再操作');
+        open.value = false;
+        emit('reloadList');
+      }
     } finally {
       busy.value = false;
     }
