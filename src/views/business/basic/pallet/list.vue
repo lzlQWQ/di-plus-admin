@@ -159,7 +159,7 @@
     isOpen: () => opened.value,
     beforeLeave: () => form.value?.requestClose() ?? true,
     open: (row) => {
-      void form.value?.showModal(row.id);
+      return form.value?.showModal(row.id);
     },
   });
   const headings = {

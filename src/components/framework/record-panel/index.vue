@@ -7,6 +7,7 @@
       v-bind="$attrs"
       class="record-panel"
       role="dialog"
+      :aria-busy="busy || undefined"
       :aria-modal="full || centered"
       :aria-label="title || '记录窗口'"
       tabindex="-1"
@@ -47,6 +48,7 @@
         <span>拉回分隔线或按 Esc 取消</span>
       </div>
       <header class="record-panel-header">
+        <span v-if="busy" class="record-panel-progress" role="progressbar" aria-label="正在处理" />
         <a-button v-if="page" type="text" :disabled="locked" @click="requestClose">
           <template #icon><ArrowLeftOutlined /></template>返回列表
         </a-button>
@@ -389,6 +391,7 @@
     flex-shrink: 0;
   }
   .record-panel-header {
+    position: relative;
     border-bottom: 1px solid var(--record-border);
     strong {
       flex: 1;
@@ -396,6 +399,23 @@
       font-size: 16px;
       overflow-wrap: anywhere;
     }
+  }
+  .record-panel-progress {
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--record-primary), transparent) no-repeat;
+    background-size: 45% 100%;
+    animation: panel-progress 1.2s ease-in-out -0.6s infinite;
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+      background-size: 100% 100%;
+    }
+  }
+  @keyframes panel-progress {
+    from { background-position-x: -85%; }
+    to { background-position-x: 185%; }
   }
   .record-panel-footer {
     justify-content: flex-start;

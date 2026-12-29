@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { nextTick, shallowRef } from 'vue';
+import { effectScope, nextTick, shallowRef } from 'vue';
+import { message } from 'ant-design-vue';
 import { fittingColumns } from '../table-space';
 import { useRecordList, runRecordBatch } from '../index';
 import { queryLocal } from '../header-query';
@@ -9,7 +10,7 @@ import { PAGE_SIZE, PAGE_SIZE_OPTIONS, applyPageSettings } from '/@/constants/co
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: { value: { colorBgContainer: '#fff', colorTextBase: '#000', colorPrimary: '#1677ff' } } }) },
   Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
-  message: { success: vi.fn(), error: vi.fn() },
+  message: { success: vi.fn(), error: vi.fn(), loading: vi.fn() },
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 
@@ -17,6 +18,63 @@ describe('统一记录交互', () => {
   const first = { id: '2135266565061345281', name: '甲' };
   const second = { id: '2135266565061345282', name: '乙' };
   const click = { detail: 1 } as MouseEvent;
+  it('双击后立即标记正在打开，重复点击只请求一次，失败后可重新打开', async () => {
+    vi.useFakeTimers();
+    const hide = vi.fn();
+    vi.mocked(message.loading).mockReturnValue(hide as unknown as ReturnType<typeof message.loading>);
+    try {
+      let reject!: (e: Error) => void;
+      const open = vi.fn().mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      const list = useRecordList(() => [first, second], { open });
+      const task = list.open(first);
+      expect(list.customRow(first)['aria-busy']).toBe(true);
+      expect(list.customRow(second)['aria-busy']).toBeUndefined();
+      list.customRow(first).onDblclick(click);
+      expect(open).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(159);
+      expect(message.loading).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(message.loading).toHaveBeenCalledOnce();
+      reject(new Error('失败'));
+      await expect(task).rejects.toThrow('失败');
+      expect(hide).toHaveBeenCalledOnce();
+      expect(list.customRow(first)['aria-busy']).toBeUndefined();
+      await list.open(first);
+      vi.runAllTimers();
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(message.loading).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('切换记录后前一次响应不能清除新提示，销毁页面释放提示', async () => {
+    vi.useFakeTimers();
+    const scope = effectScope();
+    const close = vi.fn();
+    vi.mocked(message.loading).mockReturnValue(close as unknown as ReturnType<typeof message.loading>);
+    try {
+      const finish: (() => void)[] = [];
+      const list = scope.run(() => useRecordList(() => [first, second], {
+        open: () => new Promise<void>((done) => finish.push(done)),
+      }))!;
+      const a = list.open(first);
+      vi.advanceTimersByTime(180);
+      const b = list.open(second);
+      vi.advanceTimersByTime(180);
+      finish[0]();
+      await a;
+      expect(close).toHaveBeenCalledOnce();
+      expect(list.customRow(second)['aria-busy']).toBe(true);
+      scope.stop();
+      expect(close).toHaveBeenCalledTimes(2);
+      finish[1]();
+      await b;
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+  });
   it('按可见序号交替，按字符串 ID 跟踪定位，换页清空勾选', async () => {
     const data = shallowRef([first, second]);
     const list = useRecordList(() => data.value);

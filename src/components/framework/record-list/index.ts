@@ -1,4 +1,4 @@
-import { computed, ref, shallowReactive, shallowRef, watch } from 'vue';
+import { computed, getCurrentInstance, getCurrentScope, onDeactivated, onScopeDispose, ref, shallowReactive, shallowRef, watch } from 'vue';
 import { Modal, message, theme } from 'ant-design-vue';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { provideHeaderFilters } from './header-filters';
@@ -138,10 +138,59 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     }
   });
   const isOpen = () => options.isOpen?.() || preview.value;
+  // 行内即时反馈。网络较慢时再显示文字，避免本地预览和快速请求闪动。
+  const opening = shallowRef<Key>();
+  let pending: { timer: ReturnType<typeof setTimeout>; close?: () => void } | undefined;
+  function clearOpening() {
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pending.close?.();
+    pending = undefined;
+    opening.value = undefined;
+  }
+  if (getCurrentScope()) onScopeDispose(clearOpening);
+  if (getCurrentInstance()) onDeactivated(clearOpening);
+  async function openTarget(target: T, id: Key) {
+    if (!options.open) {
+      preview.value = true;
+      return;
+    }
+    clearOpening();
+    opening.value = id;
+    const task: NonNullable<typeof pending> = {
+      timer: setTimeout(() => {
+        if (pending !== task || options.isOpen?.()) return;
+        task.close = message.loading('正在加载详情…', 0);
+      }, 160),
+    };
+    pending = task;
+    try {
+      // 大表单同步挂载可能占满首帧，先让浏览器绘制选中行，再开始挂载。
+      if (typeof requestAnimationFrame === 'function') {
+        const session = captureSession();
+        await new Promise<void>((resolve) => {
+          const frame = requestAnimationFrame(() => {
+            clearTimeout(timeout);
+            setTimeout(resolve, 0);
+          });
+          const timeout = setTimeout(() => {
+            cancelAnimationFrame(frame);
+            resolve();
+          }, 50);
+        });
+        if (task !== pending || disabled() || !isCurrentSession(session) || currentKey.value !== id || !current.value) return;
+        target = current.value;
+      }
+      await options.open(target);
+    } finally {
+      if (pending === task) clearOpening();
+    }
+  }
   async function select(row: T | undefined, explicit = false) {
     if (!row || disabled()) return;
     if (current.value === row && !explicit) return;
     const show = explicit || isOpen();
+    if (show && pending && opening.value === key(row)) return;
     if (options.beforeLeave && (show || current.value !== row)) {
       switching.value = true;
       try {
@@ -155,10 +204,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
     const target = rows.value.find((entry) => key(entry) === targetKey);
     if (!target) return;
     currentKey.value = targetKey;
-    if (show) {
-      if (options.open) await options.open(target);
-      else preview.value = true;
-    }
+    if (show) await openTarget(target, targetKey);
   }
   const open = (row = current.value) => select(row, true);
   const navigation = computed<RecordNavigation>(() => {
@@ -184,6 +230,7 @@ export function useRecordList<T extends object>(records: () => readonly T[], opt
       class: ['record-row', { 'record-row-even': index % 2 === 1 }],
       style: style.value,
       'aria-current': active || undefined,
+      'aria-busy': (opening.value !== undefined && opening.value === key(row)) || undefined,
       tabindex: active || (!current.value && index === 0) ? 0 : -1,
       onClick(event: MouseEvent) {
         if (!ignore(event) && event.detail < 2) void select(row);

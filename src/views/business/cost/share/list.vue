@@ -118,7 +118,7 @@
     isOpen: () => opened.value,
     beforeLeave: () => detail.value?.requestClose() ?? true,
     open: (row) => {
-      void detail.value?.showModal(row.id);
+      return detail.value?.showModal(row.id);
     },
   });
   const base = computed<TableColumn[]>(() => [

@@ -289,7 +289,7 @@
     disabled: () => !!blocked.value,
     open: (row) => {
       if (canTrace.value) current.value = row;
-      else void openDocument(row);
+      else return openDocument(row);
     },
     isOpen: () => !!current.value,
   });
