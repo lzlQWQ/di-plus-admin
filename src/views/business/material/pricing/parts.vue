@@ -1,12 +1,13 @@
 <template>
-  <a-modal open title="采购报价分项" :width="1150" :mask-closable="false" :closable="!saving" :keyboard="!saving" :footer="null" @cancel="close">
+  <a-modal open title="采购报价分项" :width="1150" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="close">
     <a-spin :spinning="busy">
-      <a-space wrap>
+      <div class="pricing-summary">
         <strong>{{ rule.materialName }} · {{ rule.supplierName }}</strong>
         <span>报价 {{ displayDecimal(rule.price) }} / {{ rule.unitName }}</span>
         <span v-if="total != null">分项参考合计 {{ total }}</span>
-      </a-space>
+      </div>
       <a-alert
+        class="pricing-hint"
         type="info"
         show-icon
         message="面纱、底纱按用量乘纱价计算。加工费含工序单价与计入损耗的材料费。其他项目直接填金额。保存分项不会修改采购单价。"
@@ -76,11 +77,13 @@
           />
         </template>
       </RecordTable>
+    </a-spin>
+    <template #footer>
       <a-space class="footer">
         <a-button :disabled="saving" @click="close">关闭</a-button>
         <a-button v-if="editable" type="primary" :disabled="busy || !dirty" @click="save">保存分项</a-button>
       </a-space>
-    </a-spin>
+    </template>
   </a-modal>
 </template>
 
@@ -274,9 +277,19 @@
   }
 </script>
 <style scoped>
+  .pricing-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    overflow-wrap: anywhere;
+  }
+  .pricing-hint {
+    margin-block: 12px;
+  }
   .footer {
     display: flex;
-    justify-content: flex-end;
-    margin-top: 16px;
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 </style>

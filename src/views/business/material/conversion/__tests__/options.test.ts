@@ -59,7 +59,9 @@ it('码米空差与按卷扣重独立，隐藏参数后不再提供对应公式'
   const allow = () => true;
   expect(auxiliaryModes('码', '米', allow).map((option) => option.value)).toEqual(['YARD_FACTOR', 'YARD_PERCENT']);
   expect(auxiliaryModes('码', '米', (key) => key !== 'spaceDiff')).toEqual([]);
-  expect(auxiliaryModes('公斤', '码', (key) => key !== 'paperPot').map((option) => option.value)).toEqual(['GRAM_PER_YARD']);
+  expect(auxiliaryModes('公斤', '码', (key) => key !== 'paperPot').map((option) => option.value)).toEqual(['GRAM_PER_YARD', 'INCH_YARD_KG']);
+  expect(auxiliaryModes('kg', 'yd', (key) => key !== 'fabricWidth').map((option) => option.value)).toEqual(['GRAM_PER_YARD']);
+  expect(auxiliaryModes('千克', '碼', (key) => key !== 'gramWeight')).toEqual([]);
   expect(auxiliaryModes('lbs', 'yds', (key) => key !== 'fabricWidth').map((option) => option.value)).toEqual(['GRAM_PER_YARD']);
   expect(auxiliaryModes('kg', '厘米', allow)).toEqual([]);
 });

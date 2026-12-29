@@ -1,7 +1,17 @@
 import { describe, it, expect, vi } from 'vitest';
 import { effectScope, reactive } from 'vue';
 import type { Line, Order } from '/@/api/business/order/order-api';
-import { categoryOptions, pricingAccess, pricingPatch, ruleMatch, lossMatch, purchaseMatch, canChangePrice, colorNumber } from '../rules';
+import {
+  categoryOptions,
+  pricingAccess,
+  pricingPatch,
+  ruleMatch,
+  lossMatch,
+  purchaseMatch,
+  canChangePrice,
+  colorNumber,
+  supplierColorLabels,
+} from '../rules';
 import { usePriceDefaults } from '../defaults';
 
 const permission = (denied: string[] = []) =>
@@ -46,6 +56,34 @@ describe('阶梯损耗与采购价权限', () => {
   });
 });
 describe('询报价授权', () => {
+  it('采购审核生成的报价锁定供方与物料，仅有停用授权才能主动解除草稿', () => {
+    const row = { id, version: 1, status: 'DRAFT' as const, purchaseDraft: true };
+    expect(permission().write('supplierId', row)).toBe(false);
+    expect(permission().write('materialId', row)).toBe(false);
+    expect(permission().write('price', row)).toBe(true);
+    expect(permission().canReview(row, 'disable')).toBe(true);
+    expect(permission().canReview({ ...row, purchaseDraft: false }, 'disable')).toBe(false);
+    expect(permission().canReview({ ...row, status: 'SUBMITTED' }, 'disable')).toBe(false);
+    expect(permission(['material:pricing:disable']).canReview(row, 'disable')).toBe(false);
+  });
+  it('只展示同规格同色号、同供应商的已授权供方资料', () => {
+    const row = { id, version: 1, supplierId: id, spec: '150cm', colorCode: '02', supplierColorCode: 'B01', supplierColor: '靛蓝' };
+    const query = { supplierId: id, spec: ' 150cm ', colorCode: ' 02 ' };
+    expect(supplierColorLabels(row, query, permission().view)).toEqual(['供方色号 B01', '供方颜色 靛蓝']);
+    expect(supplierColorLabels(row, query, permission(['materialPricing.supplierColor']).view)).toEqual(['供方色号 B01']);
+    expect(supplierColorLabels(row, query, permission(['partnerSupplier.name']).view)).toEqual([]);
+    for (const mismatch of [{ spec: '' }, { colorCode: '' }, { colorCode: '01' }, { supplierId: '123' }]) {
+      expect(supplierColorLabels({ ...row, ...mismatch }, query, permission().view)).toEqual([]);
+    }
+  });
+  it('刷新供方颜色同时复核草稿、来源权限和目标字段修改权', () => {
+    const row = { id, version: 1, accessoryFlag: true, status: 'DRAFT' as const, colorCode: 'B01', price: '0' };
+    expect(permission().canReview(row, 'refreshColor')).toBe(true);
+    expect(permission(['material:accessory:query']).canReview(row, 'refreshColor')).toBe(false);
+    expect(permission(['materialPricing.supplierColor.edit']).canReview(row, 'refreshColor')).toBe(false);
+    expect(permission(['materialPricing.supplierColorCode']).canReview(row, 'refreshColor')).toBe(false);
+    expect(permission(['materialPricing.spec']).canReview(row, 'refreshColor')).toBe(false);
+  });
   it('财审、同步与审批、调价权限独立，且受可行动作约束', () => {
     const row = { id, version: 1, status: 'REVIEWED' as const, reviewActions: ['finance' as const] };
     expect(permission(['material:pricing:finance']).canReview(row, 'finance')).toBe(false);

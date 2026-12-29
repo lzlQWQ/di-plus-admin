@@ -43,6 +43,7 @@ export interface PricingKey {
   version: number;
 }
 export interface MaterialPricingVO extends PricingInput, PricingKey {
+  purchaseDraft?: boolean;
   accessoryFlag?: boolean;
   materialCode?: string;
   materialName?: string;

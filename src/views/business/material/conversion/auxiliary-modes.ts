@@ -20,6 +20,7 @@ export function auxiliaryModes(purchase: string, auxiliary: string, visible: (fi
   if ((lb || kg) && yard.includes(auxiliary) && visible('gramWeight')) {
     options.push({ value: 'GRAM_PER_YARD', label: '按每码克重' });
     if (lb && visible('fabricWidth')) options.push({ value: 'INCH_ALLOWANCE', label: '磅码换算（加宽两英寸）' });
+    if (kg && visible('fabricWidth')) options.push({ value: 'INCH_YARD_KG', label: '公斤码换算（英寸系数）' });
   }
   return options;
 }

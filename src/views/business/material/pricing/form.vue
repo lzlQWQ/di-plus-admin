@@ -18,6 +18,7 @@
       <a-form v-if="isOpen && !loading" layout="vertical" :model="draft" :disabled="busy" class="pricing-form">
         <a-space wrap>
           <a-tag v-if="view('status') && draft.status">{{ pricingStates[draft.status] }}</a-tag>
+          <span v-if="view('status') && draft.purchaseDraft">采购审核引价，物料和供应商不可更换。已办理的报价请先停用，再反审采购单。</span>
           <a-radio-group v-if="!draft.id" :value="price" :disabled="busy" button-style="solid" @change="changeType">
             <a-radio-button :value="false" :disabled="!canLoss">阶梯损耗</a-radio-button>
             <a-radio-button :value="true" :disabled="!canPrice">供应商采购价</a-radio-button>
@@ -37,10 +38,13 @@
             <a-form-item :name="key" :label="pricingLabels[key]" :required="writable(key) && required(key)" :data-change-field="key">
               <template v-if="!writable(key)">
                 <div class="readonly">{{ display(key) }}</div>
-                <span v-if="editable" class="denied">【无{{ draft.id ? '修改' : '新增' }}权限】</span>
+                <span v-if="editable && draft.purchaseDraft && (key === 'materialId' || key === 'supplierId')" class="denied">采购来源锁定</span>
+                <span v-else-if="editable" class="denied">【无{{ draft.id ? '修改' : '新增' }}权限】</span>
               </template>
               <div v-else-if="key === 'materialId'" class="material-choice">
-                <a-select :value="accessory ? 'accessory' : 'fabric'" :options="kinds" :disabled="busy" aria-label="物料类别" @change="changeKind" />
+                <a-form-item-rest>
+                  <a-select :value="accessory ? 'accessory' : 'fabric'" :options="kinds" :disabled="busy" aria-label="物料类别" @change="changeKind" />
+                </a-form-item-rest>
                 <ItemPicker
                   :key="accessory ? 'accessory' : 'fabric'"
                   :kind="accessory ? 'accessoryPurchase' : 'fabricPurchase'"
@@ -106,10 +110,13 @@
                 v-else
                 v-model:value="draft[key]"
                 :options="options(key)"
-                allow-clear
-                :placeholder="key === 'unitName' ? '选择或填写单位' : '留空通用'"
-                :maxlength="key === 'unitName' ? 32 : key === 'spec' ? 128 : 64"
-              />
+              >
+                <a-input
+                  allow-clear
+                  :placeholder="key === 'unitName' ? '选择或填写单位' : '留空通用'"
+                  :maxlength="key === 'unitName' ? 32 : key === 'spec' ? 128 : 64"
+                />
+              </a-auto-complete>
             </a-form-item>
           </a-col>
         </a-row>
@@ -334,7 +341,6 @@
       const row: Partial<MaterialPricingVO> = id ? (await api.queryDetail(id)).data : {};
       if (token !== generation || !isCurrentSession(session)) return;
       if (id && (row.id !== id || row.version == null)) throw new Error('规则已变化');
-      initial.value = row;
       draft.value = { ...row };
       price.value = id ? !!row.supplierId || row.price != null : !canLoss.value && canPrice.value;
       accessory.value = row.accessoryFlag ?? !material();
@@ -345,6 +351,7 @@
         if (write('minQty', {})) draft.value.minQty = '0';
         if (write('validFrom', {})) draft.value.validFrom = dayjs().format('YYYY-MM-DD');
       }
+      initial.value = id ? row : { ...draft.value };
       await extra.load(id, row.version);
       if (token !== generation || !isCurrentSession(session)) return;
       loading.value = false;
@@ -386,7 +393,8 @@
         return;
       }
       if (!extra.validate()) return;
-      const body = extra.attach(patch.value);
+      // 新建时保留默认生效日和最小适用量，编辑只提交改动字段。
+      const body = extra.attach(old.id ? patch.value : pricingPatch(row, {}, writable));
       if (old.id && old.version != null) {
         if (!Object.keys(patch.value).length) await extra.saveOnly();
         else if ((await api.update({ ...body, id: old.id, version: old.version })).data == null) {

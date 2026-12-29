@@ -87,7 +87,6 @@
           </a-form>
 
           <div class="table-btn-block">
-            <div class="table-operate-block"></div>
             <div class="table-setting-block">
               <TableOperator
                 v-if="userStore.permissionsReady"
@@ -1450,6 +1449,8 @@
 
 <style scoped lang="less">
   .overage-control-page {
+    container: overage / inline-size;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -1462,8 +1463,15 @@
   }
   .dimension-group {
     display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
     align-items: center;
     gap: 8px;
+  }
+  .dimension-group .ant-radio-group {
+    display: flex;
+    flex-wrap: wrap;
+    row-gap: 6px;
   }
   .dimension-label {
     font-weight: 500;
@@ -1489,7 +1497,7 @@
     background: var(--ant-control-item-bg-active) !important;
     font-weight: 500;
   }
-  @media (max-width: 1080px) {
+  @container overage (max-width: 920px) {
     .overage-layout.is-supplier-mode {
       grid-template-columns: minmax(0, 1fr);
     }

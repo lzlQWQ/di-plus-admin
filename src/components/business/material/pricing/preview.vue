@@ -1,5 +1,5 @@
 <template>
-  <a-modal :open="!!source" :title="price ? '采购单价试算' : '阶梯损耗试算'" :width="760" :footer="null" destroy-on-close @cancel="close">
+  <a-modal :open="!!source" :title="price ? '采购单价试算' : '阶梯损耗试算'" :width="760" destroy-on-close @cancel="close">
     <template v-if="source">
       <a-typography-paragraph strong>{{ source.title }}</a-typography-paragraph>
       <a-form layout="vertical" :disabled="!!busy" :model="query">
@@ -46,6 +46,7 @@
         <a-result v-if="!result || (matchedValue == null && result.fixedLoss == null)" status="info" title="没有匹配的已审核规则" />
         <template v-else>
           <p v-if="result.categoryName">适用分类 {{ result.categoryName }}</p>
+          <p v-if="colorLabels.length">{{ colorLabels.join(' · ') }}</p>
           <p v-if="result.fixedLoss != null">
             固定损耗量 {{ displayDecimal(result.fixedLoss) }} {{ query.unitName }}
             <span v-if="matchedValue == null"> · 填写单耗后可折算损耗率</span>
@@ -62,9 +63,6 @@
             <span v-if="result.maxQty != null"> · 最大适用量 {{ displayDecimal(result.maxQty) }}</span>
             · {{ result.validFrom || '—' }} 至 {{ result.validTo || '长期' }}
           </p>
-          <a-button v-if="source.apply && matchedValue != null" type="primary" :disabled="!!busy || !source.allowed()" @click="apply"
-            >应用到当前明细</a-button
-          >
         </template>
       </div>
       <template v-if="history !== undefined && historyAllowed">
@@ -81,13 +79,21 @@
           :columns="columns"
           :data-source="history"
           :pagination="false"
-          :scroll="{ x: 'max-content', y: 240 }"
+          :scroll="{ x: 'max-content', y: 'clamp(110px, 35dvh, 240px)' }"
         >
           <template #bodyCell="{ column, text }"
             ><span v-if="['price', 'quantity'].includes(column.dataIndex)">{{ displayDecimal(text) }}</span></template
           >
         </RecordTable>
       </template>
+    </template>
+    <template #footer>
+      <a-space wrap>
+        <a-button @click="close">关闭</a-button>
+        <a-button v-if="source?.apply && matchedValue != null" type="primary" :disabled="!!busy || !source.allowed()" @click="apply">
+          应用到当前明细
+        </a-button>
+      </a-space>
     </template>
   </a-modal>
 </template>
@@ -106,7 +112,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
   import type { MatchQuery, MaterialPricingVO, PriceHistory } from '/@/api/business/material/pricing/pricing-model';
-  import { pricingAccess } from './rules';
+  import { pricingAccess, supplierColorLabels } from './rules';
 
   type Source = {
     title: string;
@@ -126,6 +132,9 @@
   const matchAllowed = computed(() => !!source.value && access.match(source.value.price, source.value.accessory));
   const historyAllowed = computed(() => !!source.value?.price && access.history(source.value.accessory));
   const result = ref<MaterialPricingVO | null>();
+  const colorLabels = computed(() =>
+    price.value && result.value && matchAllowed.value ? supplierColorLabels(result.value, query.value, access.view) : []
+  );
   const matchedValue = computed(() => (price.value ? result.value?.price : result.value?.lossRate));
   const history = ref<(PriceHistory & { position: number })[]>();
   const columns = ref<TableColumn[]>(

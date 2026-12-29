@@ -148,8 +148,8 @@
       const row = id ? (await api.queryDetail(id)).data : undefined;
       if (seq !== token || !isCurrentSession(session)) return;
       if (id && (row?.id !== id || row.version == null)) throw new Error('开发单已变化，请重新打开');
-      original.value = row || {};
-      draft.value = row ? { ...row } : { fillDate: dayjs().format('YYYY-MM-DD') };
+      original.value = row ?? { fillDate: dayjs().format('YYYY-MM-DD') };
+      draft.value = { ...original.value };
       await extra.load(row?.id, row?.version, false, row, edit(original.value));
     } catch (error) {
       if (seq === token && isCurrentSession(session)) {
@@ -178,7 +178,8 @@
         return;
       }
       if (!extra.validate()) return;
-      const body = extra.attach(patch.value);
+      // 新建时保留默认开单日期，编辑只提交改动字段。
+      const body = extra.attach(old.id ? patch.value : developmentPatch(row, {}, writable));
       if (old.id && old.version != null) await api.update({ ...body, id: old.id, version: old.version });
       else if (!old.id) await api.create(body);
       else return;

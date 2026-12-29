@@ -21,7 +21,7 @@
           </div>
         </a-form-item>
         <a-form-item v-if="view('supplierId')" class="query-form-item" label="供应商">
-          <div style="width: 190px">
+          <div style="width: min(190px, 100%)">
             <PartnerSelect kind="supplier" :value="query.supplierId" placeholder="全部供应商" :disabled="blocked" @pick="pickSupplier" />
           </div>
         </a-form-item>
@@ -204,7 +204,7 @@
   const user = useUserStore();
   const { can, view, material, match, history, canReview, canImport } = pricingAccess(user);
   const states = Object.entries(pricingStates).map(([value, desc]) => ({ value, desc }));
-  const statusName = (r: MaterialPricingVO) => r.status && pricingStates[r.status];
+  const statusName = (r: MaterialPricingVO) => r.status && (r.purchaseDraft ? '采购引价 · ' : '') + pricingStates[r.status];
   const rows = ref<MaterialPricingVO[]>([]),
     columns = ref<TableColumn[]>([]),
     total = ref(0);
@@ -468,7 +468,7 @@
         .map(([dataIndex, title]) => ({
           dataIndex,
           title,
-          width: ['materialName', 'supplierName', 'remark', 'createTime', 'updateTime'].includes(dataIndex) ? 210 : 135,
+          width: ['materialName', 'supplierName', 'status', 'remark', 'createTime', 'updateTime'].includes(dataIndex) ? 210 : 135,
           ellipsis: true,
           headerQuery: [
             'accessoryFlag',
@@ -506,6 +506,10 @@
   }
   .material-choice {
     display: flex;
-    width: 210px;
+    width: min(210px, 100%);
+  }
+  .material-choice > :first-child {
+    flex: 1;
+    min-width: 0;
   }
 </style>

@@ -102,8 +102,11 @@
                     label="物料分类"
                     :rules="writable('categoryId') ? [{ required: true, message: '请填写物料分类' }] : []"
                     >
+                    <a-button v-if="canChooseDirectory" type="link" class="category-mode" :disabled="busy" @click="directoryChoice = !useDirectory">
+                      {{ useDirectory ? '按物料分类选择' : '按供货分类选择' }}
+                    </a-button>
                     <SupplyCategory v-if="useDirectory" ref="supplyCategory" v-model:value="draft.categoryId"
-                      :main-name="accessory ? '辅料' : '面料'" :existing-path="originalPath"
+                      :main-name="accessory ? '辅料' : '面料'" :existing-path="draft.categoryId === original.categoryId ? originalPath : ''"
                       :editable="writable('categoryId')" :disabled="busy" :archive-id="!original.id ? archiveId : undefined" />
                     <template v-else>
                       <CategoryTreeSelect :archive="resource" material v-model:value="draft.categoryId" :disabled="!writable('categoryId') || busy" />
@@ -592,7 +595,7 @@
   const accessory = inject('accessoryArchive', false);
   const resource = accessory ? 'materialAccessory' : 'materialItem';
 
-  const props = defineProps<{ navigation?: RecordNavigation; library?: boolean; archiveId?: Id }>();
+  const props = defineProps<{ navigation?: RecordNavigation; preferDirectory?: boolean; archiveId?: Id }>();
   const supplyCategory = ref<InstanceType<typeof SupplyCategory>>();
   const supplier = ref<InstanceType<typeof MaterialSupplier>>();
   const emit = defineEmits<{ reloadList: [id?: Id, updated?: boolean] }>();
@@ -635,7 +638,11 @@
     selectionReason: supplier.value?.choice?.reason,
     selectionStamp: supplier.value?.choice?.stamp,
   }));
-  const useDirectory = computed(() => props.library || (!!props.archiveId && !original.value.id));
+  const directoryChoice = ref<boolean>();
+  watch(open, () => { directoryChoice.value = undefined; }, { flush: 'sync' });
+  const canChooseDirectory = computed(() => !props.archiveId && writable('categoryId') && view('srmCategoryName')
+    && usageUser.canViewField('materialCategory', 'name'));
+  const useDirectory = computed(() => props.archiveId ? !original.value.id : canChooseDirectory.value && (directoryChoice.value ?? props.preferDirectory));
   const originalPath = computed(() => view('srmCategoryName')
     ? [original.value.mainName, original.value.firstName, original.value.srmCategoryName].filter(Boolean).join(' / ') : '');
   const sourceFields = [
@@ -805,6 +812,10 @@
   provideRowSheet(()=>draft.value, key=>!busy.value && writable((key==='elements'?'composition':key) as Parameters<typeof writable>[0]));
 </script>
 <style scoped lang="less">
+  .category-mode {
+    padding-inline: 0;
+    margin-bottom: 8px;
+  }
   .link-label {
     line-height: 32px;
     overflow-wrap: anywhere;

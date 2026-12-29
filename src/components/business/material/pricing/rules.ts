@@ -43,6 +43,7 @@ export function pricingAccess(user: Access) {
   function write(key: keyof PricingInput, row: Partial<MaterialPricingVO>) {
     return (
       (row.id ? row.status === 'DRAFT' && view('status') && can('update') : can('add')) &&
+      !(row.purchaseDraft && (key === 'supplierId' || key === 'materialId')) &&
       (!row.id || key !== 'price' || can('adjust')) &&
       view(key) &&
       user.canEditField(resource + (row.id ? '' : 'Create'), key)
@@ -101,14 +102,33 @@ export function pricingAccess(user: Access) {
         row.status === 'DRAFT' &&
         row.price != null &&
         !!row.colorCode &&
+        row.accessoryFlag != null &&
+        match(true, row.accessoryFlag) &&
         can('refreshColor') &&
         write('supplierColor', row) &&
         write('supplierColorCode', row)
       );
-    if (action === 'disable') return can('disable') && (row.status === 'APPROVED' || row.status === 'FINANCED');
+    if (action === 'disable')
+      return can('disable') && (row.status === 'APPROVED' || row.status === 'FINANCED' || (row.status === 'DRAFT' && !!row.purchaseDraft));
     return can(action) && !!row.reviewActions?.includes(action);
   }
   return { can, view, write, material, category, match, history, canImport, canReview };
+}
+/** 明确区分通用价和同规格、同色号的供方资料。仅显示当前授权可见的列。 */
+export function supplierColorLabels(row: MaterialPricingVO, query: MatchQuery, view: (key: string) => boolean) {
+  if (
+    !query.supplierId ||
+    !query.colorCode?.trim() ||
+    !['supplierId', 'colorCode', 'spec'].every(view) ||
+    row.supplierId !== query.supplierId ||
+    row.colorCode !== query.colorCode.trim() ||
+    (row.spec || '') !== (query.spec?.trim() || '')
+  )
+    return [];
+  const labels: string[] = [];
+  if (view('supplierColorCode') && row.supplierColorCode) labels.push(`供方色号 ${row.supplierColorCode}`);
+  if (view('supplierColor') && row.supplierColor) labels.push(`供方颜色 ${row.supplierColor}`);
+  return labels;
 }
 export function categoryOptions(rows: MaterialCategoryVO[], start?: Id | null) {
   const index = new Map(rows.map((item) => [item.id, item]));

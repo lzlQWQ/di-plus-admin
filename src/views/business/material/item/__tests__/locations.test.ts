@@ -221,7 +221,51 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 货位', (reso
 
 
 describe.each(['materialItem', 'materialAccessory'] as const)('%s 供货范围', resource => {
-  it('重置保留库与供方范围，撤权清空查询草稿和已应用条件', async () => {
+  it('未获供货分类或对应节点权限时，列表与详情均隐藏供货路径，原物料分类权独立保留', async () => {
+    const page = setup(() => useCatalogTable(resource, columns));
+    const form = setup(() => useCatalogEditor(resource, fields, vi.fn()));
+    await form.showModal();
+    expect(form.view('srmCategoryName')).toBe(true);
+    for (const source of ['srm:directory:query', 'material:category:query', 'srmDirectory.mainName', 'srmDirectory.firstName',
+      'srmDirectory.name', 'srmDirectory.enabled', 'srmDirectory.materialCategoryIds']) {
+      denied.add(source);
+      expect(page.view('normalizeIssue')).toBe(false);
+      expect(page.view('srmCategoryName')).toBe(false);
+      expect(form.view('srmCategoryName')).toBe(false);
+      expect(form.view('categoryId')).toBe(true);
+      denied.delete(source);
+    }
+    expect(form.view('srmCategoryName')).toBe(true);
+  });
+  it('档案可筛选已匹配和待整理，重置回全部并保留每页条数', async () => {
+    const page = setup(() => useCatalogTable(resource, columns));
+    for (const group of [columns, libraryColumns]) {
+      expect(new Set(group.map(c => c.dataIndex)).size).toBe(group.length);
+      expect(group.map(c => c.dataIndex)).toEqual(expect.arrayContaining(['categoryId', 'normalizeIssue', 'firstName', 'srmCategoryName']));
+    }
+    const pageSize = page.query.pageSize;
+    for (const normalized of [true, false]) {
+      Object.assign(page.query, { normalized, keyword: '布', locationName: '东区', pageNum: 3 });
+      await page.search();
+      expect(api.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ normalized, keyword: '布', locationName: '东区', pageNum: 1 }));
+      expect(page.appliedQuery().normalized).toBe(normalized);
+      await page.reset();
+      expect(page.appliedQuery()).toMatchObject({ normalized: undefined, keyword: undefined, locationName: undefined, pageSize });
+    }
+  });
+  it('档案撤回整理原因查看权时移除匹配状态，保留有权查看的供货分类', async () => {
+    const page = setup(() => useCatalogTable(resource, columns));
+    Object.assign(page.query, { normalized: true, srmCategoryId: '5' });
+    await page.search();
+    denied.add(resource + '.normalizeIssue');
+    expect(page.view('normalizeIssue')).toBe(false);
+    expect(page.query.normalized).toBeUndefined();
+    expect(page.appliedQuery().normalized).toBeUndefined();
+    expect(page.appliedQuery().srmCategoryId).toBe('5');
+    denied.clear();
+    expect(page.appliedQuery().normalized).toBeUndefined();
+  });
+  it('重置保留供方范围，撤权清空查询草稿和已应用条件', async () => {
     const page = setup(() => useCatalogTable(resource, libraryColumns));
     const scope = { normalized: true, supplierId: '90071992547409995' };
     Object.assign(page.query, scope, { srmCategoryId: '6', firstName: '一级', supplierArchiveCode: 'PS2', code:'004', name:'网纱' });
@@ -232,6 +276,8 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 供货范围',
     expect(page.view('supplierArchiveCode')).toBe(false);
     expect(page.view('supplierArchiveName')).toBe(true);
     expect(page.view('normalizeIssue')).toBe(false);
+    expect(page.query.normalized).toBeUndefined();
+    expect(page.appliedQuery().normalized).toBeUndefined();
     expect(page.query.srmCategoryId).toBeUndefined();
     expect(page.appliedQuery().supplierArchiveCode).toBeUndefined();
     expect(page.appliedQuery().firstName).toBeUndefined();
@@ -242,7 +288,7 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 供货范围',
       denied.delete(source);
     }
     await page.reset();
-    expect(page.appliedQuery()).toMatchObject(scope);
+    expect(page.appliedQuery()).toMatchObject({ supplierId: scope.supplierId, normalized: undefined });
     expect(page.appliedQuery().code).toBeUndefined();
     expect(page.appliedQuery().name).toBeUndefined();
   });

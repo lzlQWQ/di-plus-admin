@@ -4,7 +4,7 @@
     v-if="allowed"
   >
     <CategoryTreeSelect
-      v-if="!library && !archiveId && wide && view('categoryId') && user.hasPermission('material:category:query')"
+      v-if="!archiveId && wide && canReadCategory"
       sidebar="物料分类"
       :archive="resource" material v-model:value="query.categoryId"
       :disabled="locked"
@@ -12,42 +12,16 @@
     />
     <a-form class="query-form" :disabled="locked" :model="query" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item v-if="library" class="query-form-item">
-          <a-radio-group v-model:value="query.normalized" button-style="solid" @change="switchLibrary">
-            <a-radio-button :value="true">规范库</a-radio-button>
-            <a-radio-button :value="false">待整理</a-radio-button>
-          </a-radio-group>
-        </a-form-item>
-        <template v-if="library || archiveId">
-          <a-form-item v-if="view('code')" label="物料编码" class="query-form-item">
-            <a-input v-model:value.trim="query.code" allow-clear style="width: 145px" />
-          </a-form-item>
-          <a-form-item v-if="view('name')" label="物料名称" class="query-form-item">
-            <a-input v-model:value.trim="query.name" allow-clear style="width: 145px" />
-          </a-form-item>
-          <a-form-item v-if="view('supplierArchiveCode') && !archiveId" label="供应商编码" class="query-form-item">
-            <a-input v-model:value.trim="query.supplierArchiveCode" allow-clear style="width: 145px" />
-          </a-form-item>
-          <a-form-item v-if="view('supplierArchiveName') && !archiveId" label="供应商名称" class="query-form-item">
-            <a-input v-model:value.trim="query.supplierArchiveName" allow-clear style="width: 160px" />
-          </a-form-item>
-          <a-form-item v-if="view('firstName')" label="一级" class="query-form-item">
-            <a-input v-model:value.trim="query.firstName" :disabled="query.normalized === false" allow-clear placeholder="一级分类" style="width: 130px"
-              @update:value="query.srmCategoryId = undefined" />
-          </a-form-item>
-          <a-form-item v-if="view('srmCategoryName')" label="二级" class="query-form-item">
-            <CategorySelect :value="query.srmCategoryId" :disabled="query.normalized === false"
-              @update:value="query.srmCategoryId = typeof $event === 'string' ? $event : undefined" :main-name="accessory ? '辅料' : '面料'" :first-name="query.firstName"
-              width="180px" include-disabled placeholder="全部分类" @change="search" />
-          </a-form-item>
-        </template>
-        <a-form-item v-else label="关键词" class="query-form-item">
+        <a-form-item v-if="!archiveId" label="关键词" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" allow-clear style="width: clamp(152px, 16cqi, 200px)" placeholder="编码 / 名称 / 成分 / 供应商" />
         </a-form-item>
-        <a-form-item v-if="(!wide || archiveId) && !library && view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
+        <a-form-item v-if="(!wide || archiveId) && canReadCategory" class="query-form-item" label="物料分类">
           <CategoryTreeSelect :archive="resource" v-model:value="query.categoryId" material width="200px" @change="search" />
         </a-form-item>
-        <a-form-item v-if="!archiveId && !library && view('locationNames')" label="货位" class="query-form-item">
+        <a-form-item v-if="!archiveId && view('normalizeIssue')" label="供货分类" class="query-form-item">
+          <BooleanSelect v-model:value="query.normalized" true-label="已匹配" false-label="待整理" placeholder="全部" @change="switchMatch" />
+        </a-form-item>
+        <a-form-item v-if="!archiveId && view('locationNames')" label="货位" class="query-form-item">
           <a-input v-model:value.trim="query.locationName" allow-clear style="width: clamp(120px, 13cqi, 180px)" placeholder="货位名称" />
         </a-form-item>
         <a-form-item v-if="view('imageIds')" label="图片" class="query-form-item">
@@ -67,13 +41,36 @@
               <template #icon><ReloadOutlined /></template>
               重置
             </a-button>
-            <a-button v-if="design.searchable.value.length || availableLinks.length" type="link" style="padding-inline: 4px"
+            <a-button v-if="design.searchable.value.length || availableLinks.length || preciseFilters.length" type="link" style="padding-inline: 4px"
               :aria-expanded="extraOpen" @click="extraOpen = !extraOpen">
               扩展筛选{{ extraCount ? ' (' + extraCount + ')' : '' }}
               <UpOutlined v-if="extraOpen" /><DownOutlined v-else />
             </a-button>
             <FilterSettings @apply="search" />
           </div>
+        </a-form-item>
+      </a-row>
+      <a-row v-if="archiveId || (extraOpen && preciseFilters.length)" class="query-form-row">
+        <a-form-item v-if="view('code')" label="物料编码" class="query-form-item">
+          <a-input v-model:value.trim="query.code" allow-clear style="width: 145px" />
+        </a-form-item>
+        <a-form-item v-if="view('name')" label="物料名称" class="query-form-item">
+          <a-input v-model:value.trim="query.name" allow-clear style="width: 145px" />
+        </a-form-item>
+        <a-form-item v-if="!archiveId && view('supplierArchiveCode')" label="供应商编码" class="query-form-item">
+          <a-input v-model:value.trim="query.supplierArchiveCode" allow-clear style="width: 145px" />
+        </a-form-item>
+        <a-form-item v-if="!archiveId && view('supplierArchiveName')" label="供应商名称" class="query-form-item">
+          <a-input v-model:value.trim="query.supplierArchiveName" allow-clear style="width: 160px" />
+        </a-form-item>
+        <a-form-item v-if="view('firstName')" label="供货一级分类" class="query-form-item">
+          <a-input v-model:value.trim="query.firstName" :disabled="query.normalized === false || locked" allow-clear placeholder="一级分类" style="width: 130px"
+            @change="query.srmCategoryId = undefined" />
+        </a-form-item>
+        <a-form-item v-if="view('srmCategoryName')" label="供货二级分类" class="query-form-item">
+          <CategorySelect :value="query.srmCategoryId" :disabled="query.normalized === false || locked"
+            @update:value="query.srmCategoryId = typeof $event === 'string' ? $event : undefined" :main-name="accessory ? '辅料' : '面料'" :first-name="query.firstName"
+            width="180px" include-disabled placeholder="全部分类" @change="search" />
         </a-form-item>
       </a-row>
       <a-row v-if="extraOpen && availableLinks.length" class="query-form-row">
@@ -121,7 +118,7 @@
             @click="openActions('merge')"
           >合并物料</a-button>
           <ArchiveImport
-            v-if="!library && (props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import'))"
+            v-if="props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import')"
             :target="resource"
             :disabled="locked"
             @success="reload"
@@ -255,7 +252,7 @@
         />
       </div>
     </a-card>
-    <CatalogForm ref="form" :library="library" :archive-id="archiveId" :navigation="list.navigation" @reload-list="onSaved" />
+    <CatalogForm ref="form" :prefer-directory="query.normalized != null" :archive-id="archiveId" :navigation="list.navigation" @reload-list="onSaved" />
     <MaterialActions ref="actions" :resource="resource" :names="names" @reload-list="saved" />
     <a-modal
       v-if="canMove"
@@ -313,7 +310,7 @@
       >
     </a-modal>
   </div>
-  <a-result v-else status="403" :title="library ? '请核对物料、供货分类和待整理原因的查看权限' : '没有查询权限'" />
+  <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
   import { defineAsyncComponent as companyComponent } from 'vue';
@@ -392,18 +389,17 @@
     pageChange,
     edit,
     view,
-  } = useCatalogTable(resource, props.library || props.archiveId ? libraryColumns : baseColumns, false, design);
+  } = useCatalogTable(resource, props.archiveId ? libraryColumns : baseColumns, false, design);
   const permission = props.accessory ? 'material:accessory:' : 'material:item:';
   const allowed = computed(() => user.hasPermission(permission + 'query')
-    && (!props.library || view('normalizeIssue'))
     && (!props.archiveId || (view('supplierArchiveName') && (!props.former || user.hasPermission(permission + 'supplierHistory')))));
   const allowCreate = computed(() => allowed.value && !props.former && user.hasPermission(permission + 'add')
-    && (!props.archiveId || (edit('supplierName') && view('srmCategoryName')))
-    && (!(props.library || props.archiveId) || user.canViewField('materialCategory', 'name')));
-  if (props.library) query.normalized = true;
+    && (!props.archiveId || (edit('supplierName') && view('srmCategoryName') && user.canViewField('materialCategory', 'name'))));
+  // 旧书签进入同一档案，按原范围打开，重置后可查全部。
+  if (props.library && view('normalizeIssue')) query.normalized = true;
   if (props.archiveId) query[props.former ? 'formerSupplierId' : 'supplierId'] = props.archiveId;
-  function switchLibrary() {
-    if (!query.normalized) {
+  function switchMatch() {
+    if (query.normalized === false) {
       query.firstName = undefined;
       query.srmCategoryId = undefined;
     }
@@ -430,7 +426,11 @@
     await form.value.showModal({ id } as CatalogRow, {}, true);
   });
   const availableLinks = computed(() => materialLinks.filter((link) => view(link.key)));
-  const extraCount = computed(() => design.activeCount.value + availableLinks.value.filter((link) => query[link.filter]).length);
+  const preciseFilters = computed(() => props.archiveId ? [] : (
+    ['code', 'name', 'supplierArchiveCode', 'supplierArchiveName', 'firstName', 'srmCategoryId'] as const
+  ).filter(key => view(key === 'srmCategoryId' ? 'srmCategoryName' : key)));
+  const extraCount = computed(() => design.activeCount.value + availableLinks.value.filter((link) => query[link.filter]).length
+    + preciseFilters.value.filter(key => query[key]).length);
   const filterItems = new Map<Id, string>();
   watch(() => view('bindItemId'), (visible) => {
     if (!visible) filterItems.clear();
@@ -456,7 +456,7 @@
   onMounted(() => { if (allowed.value) reload(); });
   const canMove = computed(
     () =>
-      !props.library && (props.accessory ? user.hasPermission('material:accessory:move') : user.hasPermission('material:item:move')) &&
+      (props.accessory ? user.hasPermission('material:accessory:move') : user.hasPermission('material:item:move')) &&
       (props.accessory ? user.hasPermission('material:accessory:update') : user.hasPermission('material:item:update')) &&
       user.hasPermission('material:category:query') &&
       edit('categoryId')

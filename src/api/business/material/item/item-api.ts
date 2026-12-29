@@ -7,7 +7,7 @@ import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { MaterialTarget, MaterialItemVO, MaterialItemInput, MaterialItemQueryDTO } from './item-model';
 
-export type AuxiliaryMode = 'NET_METRE' | 'NET_YARD' | 'YARD_FACTOR' | 'YARD_PERCENT' | 'METRE_FACTOR' | 'GRAM_PER_YARD' | 'INCH_ALLOWANCE';
+export type AuxiliaryMode = 'NET_METRE' | 'NET_YARD' | 'YARD_FACTOR' | 'YARD_PERCENT' | 'METRE_FACTOR' | 'GRAM_PER_YARD' | 'INCH_ALLOWANCE' | 'INCH_YARD_KG';
 
 /** 显式选取公式时只传单位、版本和试算模式，参数由服务端读取。 */
 interface UnitTrial {
