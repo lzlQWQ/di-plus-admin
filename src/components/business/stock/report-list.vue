@@ -1,5 +1,5 @@
 <template>
-  <section v-if="allowed" :key="revision" class="stock-report" :class="{ docked: current }">
+  <section v-if="allowed" :key="revision" class="stock-report">
     <a-form class="query-form" :model="draft" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="kind === 'warning' && view('warningStatus')" class="query-form-item">
@@ -14,6 +14,17 @@
         <a-form-item v-if="kind === 'report' && view('eventTime') && view('closing')" class="query-form-item" label="回溯库存">
           <a-date-picker :value="dates && dates[0] === dates[1] ? dates[0] : undefined" value-format="YYYY-MM-DD" placeholder="按日查期末"
             @change="asOfDate" />
+        </a-form-item>
+        <a-form-item v-if="kind === 'report' && view('eventTime')" class="query-form-item" label="截止时刻">
+          <a-time-picker
+            :value="draft.endTime"
+            :disabled="!dates"
+            value-format="HH:mm:ss"
+            format="HH:mm:ss"
+            :placeholder="dates ? '默认日末' : '先选日期'"
+            :show-now="false"
+            @change="timeChange"
+          />
         </a-form-item>
         <a-form-item v-if="view('warehouseName')" class="query-form-item" label="仓库">
           <CommonSelect v-model:value="draft.warehouseId" :type="meta.warehouse" placeholder="全部仓库" width="176px" @change="search" />
@@ -167,7 +178,7 @@
   const period = computed(() =>
     kind === 'report' && view('eventTime')
       ? applied.value.dateStart
-        ? applied.value.dateStart + ' 至 ' + applied.value.dateEnd
+        ? applied.value.dateStart + ' 至 ' + applied.value.dateEnd + (applied.value.endTime ? ' ' + applied.value.endTime + '（含该秒）' : ' 日末')
         : '全部过账日期'
       : undefined
   );
@@ -183,11 +194,15 @@
   }
   function dateChange(_: unknown, values?: (string | null)[] | null) {
     dates.value = values?.[0] && values[1] ? [values[0], values[1]] : null;
+    draft.value.endTime = undefined;
     search();
   }
   function asOfDate(_: unknown, value?: string | null) {
     // 收发存窗口先计算期初，单日窗口的期末即当天所有过账及冲销后的余额。
-    dates.value = value ? [value, value] : null;
+    dateChange(_, value ? [value, value] : null);
+  }
+  function timeChange(_: unknown, value?: string | null) {
+    draft.value.endTime = value || undefined;
     search();
   }
   function search() {
@@ -303,10 +318,6 @@
     margin-bottom: 12px;
   }
   @container (max-width:540px) {
-    .docked > .query-form,
-    .docked :deep(.table-btn-block) {
-      display: none;
-    }
     .query-form-item :deep(.ant-radio-button-wrapper) {
       padding-inline: 8px;
     }

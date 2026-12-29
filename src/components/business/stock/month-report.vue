@@ -105,7 +105,7 @@
         </template>
       </RecordTable>
       <div v-if="!failed" class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination :current="paging.pageNum" :page-size="paging.pageSize" :total="total" :disabled="locked"
           :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="page" />
       </div>

@@ -114,7 +114,7 @@ const definitions = {
   ],
   sale: [
     '成品销售出库单',
-    'date warehouseId customerId reason remark',
+    'date warehouseId customerId receiptImage reason remark',
     'sourceLineId lotId salesLineId quantity price lineRemark',
     'styleId skuId binId mpsLineId po color size unit balance available amount',
     'date warehouseId customerId lotId quantity',
@@ -194,6 +194,7 @@ export type DispatchAction = keyof typeof dispatchLabels;
 export type DispatchInput = {
   documents: { id: Id; version: number }[];
   capacity?: number;
+  combineAllocations?: boolean;
   targetWarehouseId?: Id;
   targetBinId?: Id;
 };
@@ -416,6 +417,10 @@ export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?
   const meta = configs[kind];
   if (!can(kind, 'query') || !user.canViewField(meta.resource, key)) return false;
   if (kind === 'sale' && saleResults.includes(key)) return true;
+  // 出货结算只在附属窗口展示，不加入库存原单的可写列或撤销状态标记。
+  if (kind === 'sale' && ['settlementStatus', 'settlementNumber', 'settlementAmount'].includes(key)) {
+    return can(kind, 'settlement') && canView(kind, 'customerId') && canView(kind, 'amount');
+  }
   if (kind === 'selfin' && key === 'financeApproved') return true;
   if (key === 'barcodeState') return (kind === 'otherin' || kind === 'roll') && canView(kind, 'barcode');
   if (kind === 'transfer' && ['targetColor', 'targetSpec', 'colorSeries', 'releaseTrack', 'scanCode'].includes(key)) {
@@ -533,14 +538,15 @@ export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line)
 export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
   if (kind === 'sale' && ['reverse', 'void', 'unapprove', 'delete'].includes(op)
     && saleResults.some((key) => canView(kind, key) && row?.[key] === 'true')) return false;
-  if (kind === 'selfin') {
-    if (op === 'approve' && row?.receiptImage && !can(kind, 'proofApprove')) return false;
-    if (op === 'reverse' && row?.financeApproved === 'true') return false;
-  }
+  if ((kind === 'selfin' || kind === 'sale') && row?.receiptImage && (op === 'approve' || op === 'forceapprove')
+    && (!canView(kind, 'receiptImage') || !can(kind, 'proofApprove'))) return false;
+  if (kind === 'selfin' && op === 'reverse' && row?.financeApproved === 'true') return false;
   if (!row?.id || row.version == null || !canView(kind, 'status') || !can(kind, op)) return false;
   switch (op) {
     case 'forceapprove':
-      return kind === 'transfer' && row.status === 'DRAFT' && !row.manualEditLocked && !!row.reason && canView(kind, 'reason');
+      if (row.status !== 'DRAFT' || row.manualEditLocked || !canView(kind, 'reason') || typeof row.reason !== 'string' || !row.reason.trim()) return false;
+      if (kind === 'sale') return !row.receiptLinked;
+      return kind === 'transfer' && (!row.lines || (row.lines.length > 0 && row.lines.every((line) => !!line.materialId)));
     case 'stopcode':
     case 'startcode':
       return (kind === 'otherin' || kind === 'roll') && row.status === 'POSTED' && canView(kind, 'barcodeState') &&
@@ -584,6 +590,23 @@ export function canReadFrame() {
     ['frameCode', 'warehouseId', 'status', 'lines', 'lotId', 'barcode', 'materialId'].every((key) => canView('frame', key));
 }
 
+// 按扫码顺序返回每个原码的批次组，清单不含实盘量且不写入库存。
+export async function previewStockScans(kind: 'transfer' | 'otherout' | 'count', warehouseId: Id, codes: string[], frame: boolean) {
+  const body = { warehouseId, codes };
+  if (kind === 'otherout') {
+    if (!frame) throw new Error('其他出库仅支持整框扫码');
+    return (await response<Option[][]>(postRequest('/admin/stock/otherout/frame-previews', body))).data;
+  }
+  if (kind === 'transfer') {
+    return (await response<Option[][]>(frame
+      ? postRequest('/admin/stock/transfer/frame-previews', body)
+      : postRequest('/admin/stock/transfer/scan-previews', body))).data;
+  }
+  return (await response<Option[][]>(frame
+    ? postRequest('/admin/stock/count/frame-previews', body)
+    : postRequest('/admin/stock/count/scan-previews', body))).data;
+}
+
 export const frameApi = {
   lots: (warehouseId: Id, frameCode: string) =>
     response<Option[]>(getRequest('/admin/stock/frame/lots', { warehouseId, frameCode })),
@@ -619,6 +642,12 @@ export function reviewReceipt(kind: ReceiptKind, action: ReceiptAction, records:
   return approve
     ? response<Id[]>(postRequest('/admin/cooperation/processin/reviews/financeApprove', { records }))
     : response<Id[]>(postRequest('/admin/cooperation/processin/reviews/financeReverse', { records }));
+}
+
+/** 合并办理只提交选中单据和原版本，仓库及批次由服务端从原单重读。 */
+export function transitionTransfers(op: string, rows: DocumentRow[]) {
+  const documents = rows.map(({ id, version }) => ({ id, version }));
+  return response<Id[]>(postRequest(`/admin/stock/transfer/batch-transitions/${op}`, { documents }));
 }
 
 export function stockApi(kind: Kind) {

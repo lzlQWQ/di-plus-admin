@@ -88,7 +88,7 @@
         </template>
       </RecordTable>
       <div v-if="mode !== 'trace'" class="query-table-page">
-        <span v-if="mode === 'skc'">已选 {{ list.selected.length }} 条</span><span v-else />
+        <span v-if="mode === 'skc'" class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="pageNum"
           :page-size="pageSize"

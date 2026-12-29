@@ -8,6 +8,7 @@ import { all, node, renderer, settle, click, container, content } from '/@/test-
 import { choices, difference, numberIssue, total, amount, exceeds, quotaTakes } from '../components/detail-lines';
 import Form from '/@/components/business/stock/form.vue';
 import SaleQuote from '../components/sale-quote.vue';
+import CountPicker from '../components/count-picker.vue';
 import { configs, type Kind } from '/@/api/business/stock/stock-api';
 
 const api = vi.hoisted(() => ({
@@ -95,6 +96,11 @@ vi.mock('/@/components/business/stock/components/lot-picker.vue', () => ({
   }),
 }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({
+  default: defineComponent({
+    setup: (_, { attrs }) => () => h('proof-upload', attrs),
+  }),
+}));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
   default: defineComponent({
     setup:
@@ -130,6 +136,7 @@ function renderVue(sfc: unknown, path: string) {
 }
 renderVue(Form, '../form.vue');
 renderVue(SaleQuote, '../components/sale-quote.vue');
+renderVue(CountPicker, '../components/count-picker.vue');
 
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
@@ -149,6 +156,10 @@ function mount(kind: Kind) {
     'a-menu-item',
     'a-form',
     'a-form-item',
+    'a-radio-group',
+    'a-radio-button',
+    'a-row',
+    'a-col',
     'a-input-number',
     'a-select',
     'a-date-picker',
@@ -159,10 +170,10 @@ function mount(kind: Kind) {
     app.component(
       tag,
       defineComponent({
-        setup:
-          (_, { attrs, slots }) =>
-          () =>
-            h(tag, attrs, slots.default?.()),
+        setup(_, { attrs, slots, expose }) {
+          if (tag === 'a-input' || tag === 'a-textarea') expose({ focus: vi.fn() });
+          return () => h(tag, attrs, slots.default?.());
+        },
       })
     );
   }
@@ -223,6 +234,20 @@ async function pick(root: ReturnType<typeof node>, items: object[], button?: str
   await settle();
 }
 describe('库存单据', () => {
+  it('销售出库草稿可选传一张出库凭图，撤回上传权限后不再展示上传入口', async () => {
+    const { editor, root } = mount('sale');
+    await editor.open();
+    await settle();
+    const uploader = all(root).find((el) => el.type === 'proof-upload')!;
+    expect(uploader.props['max-upload-size']).toBe(1);
+    expect(uploader.props['show-upload-btn']).toBe(true);
+    expect(all(root).some((el) => el.type === 'a-form-item' && el.props.label === '出库凭图' && !el.props.required)).toBe(true);
+    api.denied.add('support:file:upload');
+    const other = mount('sale');
+    await other.editor.open();
+    await settle();
+    expect(all(other.root).find((el) => el.type === 'proof-upload')?.props['show-upload-btn']).toBe(false);
+  });
   it('订单配货按勾选顺序截取批次余量，保留手填量，支持十位小数', () => {
     const rows = [{ ...item, available: '2' }, { ...item, take: '1' }, { ...item }, { ...item }];
     const takes = quotaTakes(rows, '3.0000000001');
@@ -391,6 +416,71 @@ describe('库存单据', () => {
     expect(api.getRequest).toHaveBeenCalledWith('/admin/stock/frame/lots', { warehouseId: '33', frameCode: '0007' });
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('重复批次'));
   });
+  it('调拨粘贴多码保留前导零与大小写，按输入顺序逐行绑定，失败不留半批', async () => {
+    const { root, panel } = await create('transfer');
+    const source = { ...item, materialType: 'fabric', available: '2.0000000001' };
+    const scanner = all(root).find((el) => el.props['aria-label'] === '入库条码')!.props;
+    const preventDefault = vi.fn();
+    scanner.onPaste({ preventDefault, clipboardData: { getData: () => '000a\r\n000A\n' } });
+    await settle();
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    const input = () => all(root).find((el) => el.type === 'a-textarea' && el.props['aria-label'] === '批量扫码')!.props;
+    api.postRequest.mockResolvedValueOnce({ data: [[source], [source]] });
+    await click(root, '扫码调拨');
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/stock/transfer/scan-previews', { warehouseId: '33', codes: ['000a', '000A'] });
+    expect(panel().draft.lines ?? []).toHaveLength(0);
+    expect(input().value).toContain('000a');
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenLastCalledWith(expect.stringContaining('清空待处理'));
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    api.postRequest.mockResolvedValueOnce({ data: [[source], [{ ...source, value: '332', available: '1' }]] });
+    await click(root, '扫码调拨');
+    await settle();
+    expect(panel().draft.lines).toMatchObject([
+      { lotId: item.value, scanCode: '000a', quantity: '2.0000000001' },
+      { lotId: '332', scanCode: '000A', quantity: '1' },
+    ]);
+    expect(input().value).toBe('');
+  });
+  it.each(['transfer', 'otherout'] as const)('%s 按多框展开，拒绝重复码及超量框，整批只查一次', async (kind) => {
+    const { root, panel } = await create(kind);
+    const toggle = (name: string) => all(root).find((el) => el.type === 'a-checkbox' && content(el).includes(name))!.props['onUpdate:checked'](true);
+    if (kind === 'transfer') toggle('按框码');
+    toggle('批量扫码');
+    await settle();
+    const scan = async (input: string) => {
+      all(root).find((el) => el.type === 'a-textarea' && el.props['aria-label'] === '批量扫码')!.props['onUpdate:value'](input);
+      await settle();
+      await click(root, kind === 'transfer' ? '扫码调拨' : '整框取批');
+      await settle();
+    };
+    await scan('A\nA');
+    await scan(Array.from({ length: 51 }, (_, i) => 'A' + i).join('\n'));
+    await scan('A\tB');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    const frameLot = { ...item, materialType: 'accessory', balance: '1', available: '1' };
+    api.postRequest.mockResolvedValueOnce({ data: [[frameLot, { ...frameLot, value: '2' }], [{ ...frameLot, value: '3' }]] });
+    await scan('F01\nF02');
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/stock/' + kind + '/frame-previews', { warehouseId: '33', codes: ['F01', 'F02'] });
+    expect(panel().draft.lines).toMatchObject([{ lotId: item.value }, { lotId: '2' }, { lotId: '3' }]);
+    expect(panel().draft.lines.map((row: { scanCode?: string }) => row.scanCode))
+      .toEqual(kind === 'transfer' ? ['框#F01', '框#F01', '框#F02'] : [undefined, undefined, undefined]);
+  });
+  it('调拨扫码查询期间撤权，整批不得带回草稿', async () => {
+    const { root, panel } = await create('transfer');
+    const scanner = all(root).find((el) => el.props['aria-label'] === '入库条码')!.props;
+    scanner['onUpdate:value']('0007');
+    api.getRequest.mockImplementationOnce(async () => {
+      api.denied.add('stock:transfer:scan');
+      return { data: [{ ...item, materialType: 'fabric' }] };
+    });
+    await scanner.onPressEnter();
+    await settle();
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/stock/transfer/options/lotId', expect.objectContaining({ materialCode: '0007' }));
+    expect(panel().draft.lines ?? []).toHaveLength(0);
+  });
   it('明确勾选发码才能提交空码，服务端生成，不重复提交客户端编号', async () => {
     const { root } = await create('frame');
     field(root, 'frameCode').onChange('0009');
@@ -455,6 +545,53 @@ describe('库存单据', () => {
     await click(root, '保存草稿');
     expect(api.warning).not.toHaveBeenCalled();
     expect(api.postRequest.mock.calls[0][1].lines).toEqual([patch]);
+  });
+  it('盘点清单从单行扫码自动切换，整批取回，已选或无效批次不部分追加', async () => {
+    const { root, panel } = await create('count');
+    await click(root, 'PDA 扫码');
+    const paste = all(root).find((el) => el.props.placeholder === '扫码后回车，可连续扫不同批次')!.props.onPaste;
+    const preventDefault = vi.fn();
+    paste({ preventDefault, clipboardData: { getData: () => '0001\t0\r\n0002\t0.0000000001' } });
+    await settle();
+    expect(preventDefault).toHaveBeenCalled();
+    const second = { ...item, value: '52', eventMark: '18' };
+    api.postRequest.mockResolvedValueOnce({ data: [[item], []] });
+    await click(root, '核对并整批带入');
+    expect(panel().draft.lines).toHaveLength(0);
+    api.postRequest.mockResolvedValueOnce({ data: [[item], [second]] });
+    await click(root, '核对并整批带入');
+    expect(api.postRequest).toHaveBeenLastCalledWith('/admin/stock/count/scan-previews', { warehouseId: '33', codes: ['0001', '0002'] });
+    expect(panel().draft.lines).toMatchObject([
+      { lotId: item.value, quantity: '0', eventMark: item.eventMark },
+      { lotId: '52', quantity: '0.0000000001', eventMark: '18' },
+    ]);
+    const area = all(root).find((el) => el.type === 'a-textarea' && el.props.rows === 6)!.props;
+    area['onUpdate:value']('0002\n0003');
+    await settle();
+    api.postRequest.mockResolvedValueOnce({ data: [[second], [{ ...item, value: '53' }]] });
+    await click(root, '核对并整批带入');
+    expect(panel().draft.lines).toHaveLength(2);
+    expect(api.warning).toHaveBeenLastCalledWith(expect.stringContaining('批次已在明细中'));
+  });
+  it('按框盘点逐框展开，任何批次重复则清单整体不写入，框号撤权后入口消失', async () => {
+    api.denied.add('stock:count:scan');
+    const { root, panel } = await create('count');
+    await click(root, 'PDA 扫码');
+    const paste = all(root).find((el) => el.props.placeholder === '扫码后回车，可连续扫不同批次')!.props.onPaste;
+    paste({ preventDefault: vi.fn(), clipboardData: { getData: () => 'F01\nF02' } });
+    await settle();
+    const second = { ...item, value: '51', eventMark: '12' };
+    api.postRequest.mockResolvedValueOnce({ data: [[item], [item, second]] });
+    await click(root, '核对并整批带入');
+    expect(panel().draft.lines).toHaveLength(0);
+    api.postRequest.mockResolvedValueOnce({ data: [[item], [second, { ...item, value: '52' }]] });
+    await click(root, '核对并整批带入');
+    expect(api.postRequest).toHaveBeenLastCalledWith('/admin/stock/count/frame-previews', { warehouseId: '33', codes: ['F01', 'F02'] });
+    expect(panel().draft.lines).toMatchObject([{ lotId: item.value }, { lotId: '51' }, { lotId: '52' }]);
+    expect(panel().draft.lines[0].quantity).toBeUndefined();
+    api.denied.add('stockFrame.frameCode');
+    const next = await create('count');
+    expect(content(next.root)).not.toContain('PDA 扫码');
   });
   it('盘点快填只填空值，保留实盘为零的行', async () => {
     const { root, panel } = await create('count');
@@ -965,7 +1102,7 @@ describe('仓库候选', () => {
     renderVue(Entry, '../components/entry-field.vue');
     const app = renderer.createApp(Entry, { kind: 'transfer', field, warehouseFilter, label: '仓库', row: {} });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const tag of ['a-select', 'a-auto-complete', 'a-date-picker', 'a-input']) app.component(tag, container(tag));
+    for (const tag of ['a-select', 'a-auto-complete', 'a-date-picker', 'a-input', 'a-checkbox']) app.component(tag, container(tag));
     const root = node('root');
     app.mount(root);
     cleanups.push(() => app.unmount());

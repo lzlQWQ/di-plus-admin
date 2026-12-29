@@ -116,6 +116,37 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 describe('库存列表交互', () => {
   it.each([
+    ['DRAFT', 'approve', '审核'],
+    ['APPROVED', 'post', '过账'],
+    ['POSTED', 'reverse', '冲销'],
+    ['APPROVED', 'void', '作废'],
+  ])('多张调拨单一起%s %s，只提交一次原单主键和版本', async (status, action, label) => {
+    const rows = [{ ...approved, status }, { ...approved, status, version: 9, id: '9007199254740993124' }];
+    mocks.page.mockResolvedValueOnce({ data: { list: rows, total: rows.length } });
+    const { root, find } = await mount();
+    find('table').rowSelection.onChange(rows.map((row) => row.id));
+    await settle();
+    await click(root, label);
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.post).toHaveBeenCalledWith('/admin/stock/transfer/batch-transitions/' + action, {
+      documents: rows.map(({ id, version }) => ({ id, version })),
+    });
+  });
+
+  it('多张调拨提交结果未明时刷新状态，不逐单重放', async () => {
+    const rows = [approved, { ...approved, id: '9007199254740993124' }];
+    mocks.page.mockResolvedValueOnce({ data: { list: rows, total: rows.length } });
+    mocks.post.mockRejectedValueOnce(new Error('连接中断'));
+    const { root, find } = await mount();
+    find('table').rowSelection.onChange(rows.map((row) => row.id));
+    await settle();
+    const before = mocks.page.mock.calls.length;
+    await click(root, '过账');
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    expect(mocks.page).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it.each([
     ['allocate', 'sale', '转销售出库'],
     ['sale', 'salereturn', '转客户退货'],
   ] as const)('%s 多选同仓同客户过账单，按目标模块授权打开新单草稿', async (kind, target, label) => {

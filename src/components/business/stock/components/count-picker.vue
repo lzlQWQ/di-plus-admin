@@ -14,22 +14,39 @@
     <a-form layout="vertical" :disabled="loading">
       <template v-if="scanning">
         <a-form-item label="扫码方式">
-          <a-radio-group v-model:value="mode" :options="modes" @change="clearCode" />
+          <a-radio-group v-model:value="mode" :options="modes" :disabled="loading || !!code.trim()" @change="clearCode" />
         </a-form-item>
-        <a-form-item v-if="mode === 'scan'" label="实盘数量（可留空后在明细填写）">
+        <a-form-item label="录入方式">
+          <a-radio-group v-model:value="batch" button-style="solid" :disabled="loading || !!code.trim()" @change="clearCode">
+            <a-radio-button :value="false">逐个扫码</a-radio-button>
+            <a-radio-button :value="true">粘贴扫码清单</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item v-if="batch" :label="mode === 'scan' ? '条码和实盘数量' : '框码清单'">
+          <a-textarea
+            ref="scanner"
+            v-model:value="code"
+            :rows="6"
+            :placeholder="mode === 'scan' ? '每行一个条码。可从表格复制条码、实盘数量两列，数量可留空或填 0。' : '每行一个框码，每次最多 50 框。'"
+            allow-clear
+            @change="feedback = ''"
+          />
+        </a-form-item>
+        <a-form-item v-if="!batch && mode === 'scan'" label="实盘数量（可留空后在明细填写）">
           <a-input v-model:value="quantity" inputmode="decimal" allow-clear :maxlength="37" placeholder="可填 0" />
         </a-form-item>
-        <a-form-item label="条码">
+        <a-form-item v-if="!batch" label="条码">
           <a-input
             ref="scanner"
             v-model:value="code"
-            :maxlength="160"
             placeholder="扫码后回车，可连续扫不同批次"
             allow-clear
+            @paste="pasteCodes"
             @press-enter.prevent="request"
           />
         </a-form-item>
         <p v-if="mode === 'scanFrame'">整框带入全部批次，逐行填写实盘数量。已在明细中的批次会阻止重复扫码。</p>
+        <p v-if="batch">本单还可带入 {{ capacity }} 行。清单有误时整批不带入。</p>
         <span role="status">{{ feedback }}</span>
       </template>
       <template v-else>
@@ -57,7 +74,7 @@
       <a-space wrap>
         <a-button :disabled="loading" @click="reset">{{ scanning ? '完成' : '取消' }}</a-button>
         <a-button :loading="loading" :disabled="disabled" :type="results ? 'default' : 'primary'" @click="request">
-          {{ scanning ? '扫码带入' : '查询全部' }}
+          {{ scanning ? (batch ? '核对并整批带入' : '扫码带入') : '查询全部' }}
         </a-button>
         <a-button v-if="results" type="primary" :disabled="disabled || !selected.length || loading" @click="collect">
           带入 {{ selected.length }} 批
@@ -71,8 +88,8 @@
   import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { countApi, type Selection } from '/@/api/business/stock/count-api';
-  import { can, canView, type Line, type Option } from '/@/api/business/stock/stock-api';
-  import { numberIssue, type LotChoice } from '/@/components/business/stock/components/detail-lines';
+  import { can, canReadFrame, canView, previewStockScans, type Line, type Option } from '/@/api/business/stock/stock-api';
+  import { numberIssue, parseCountCodes, type LotChoice } from '/@/components/business/stock/components/detail-lines';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
@@ -81,14 +98,10 @@
   const emit = defineEmits<{ append: [rows: LotChoice[]] }>();
   const user = useUserStore();
   const modes = computed(() => {
+    if (!canView('count', 'materialId')) return [];
     const options = [];
     if (can('count', 'scan')) options.push({ value: 'scan', label: '按匹或唯一码' });
-    if (
-      can('count', 'scanFrame') &&
-      can('count', 'accessory') &&
-      can('frame', 'query') &&
-      ['frameCode', 'status', 'lines', 'barcode', 'warehouseId'].every((key) => user.canViewField('stockFrame', key))
-    ) {
+    if (can('count', 'scanFrame') && can('count', 'accessory') && canReadFrame()) {
       options.push({ value: 'scanFrame', label: '按框' });
     }
     return options;
@@ -112,6 +125,7 @@
   const filters = ref<Omit<Selection, 'warehouseId'>>({});
   const open = ref(false),
     scanning = ref(false),
+    batch = ref(false),
     loading = ref(false);
   const mode = ref(''),
     quantity = ref(''),
@@ -140,6 +154,18 @@
     code.value = quantity.value = feedback.value = '';
     void nextTick(() => scanner.value?.focus());
   }
+  // 浏览器会把多行粘贴压成一条码。明确切到清单模式，不能把单行实盘量套给全部批次。
+  function pasteCodes(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData('text/plain');
+    if (!raw || !/[\t\r\n]/.test(raw)) return;
+    event.preventDefault();
+    if (loading.value || props.disabled) return;
+    if (code.value.trim() || quantity.value.trim()) return message.warning('请先处理当前条码和实盘量，再粘贴清单');
+    batch.value = true;
+    feedback.value = '';
+    code.value = raw;
+    void nextTick(() => scanner.value?.focus());
+  }
   function clearResults() {
     part.value = 0;
     results.value = undefined;
@@ -155,6 +181,7 @@
     if (props.disabled || loading.value) return;
     if (!capacity.value) return message.warning('本单已满 500 行，请新建盘点单');
     scanning.value = scan;
+    batch.value = false;
     mode.value = modes.value[0]?.value ?? '';
     open.value = true;
     clearCode();
@@ -184,23 +211,36 @@
         if (current()) results.value = rows;
         return;
       }
-      if (!code.value.trim() || !modes.value.some((item) => item.value === mode.value)) return message.warning('请扫描条码');
-      if (!frame && take) {
-        const issue = numberIssue('count', 'quantity', take);
-        if (issue) return message.warning('实盘数量' + issue);
+      if (!modes.value.some((item) => item.value === mode.value)) return;
+      feedback.value = '';
+      let rows: LotChoice[];
+      if (batch.value) {
+        const { issue, entries } = parseCountCodes(code.value, frame, capacity.value);
+        if (issue) return message.warning(issue);
+        const groups = await previewStockScans('count', props.warehouse, entries.map((entry) => entry.barcode), frame);
+        if (!current()) return;
+        if (groups.length !== entries.length || groups.some((group) => !group.length || (!frame && group.length !== 1))) {
+          return message.warning('条码与批次未全部对应，请核对清单');
+        }
+        rows = groups.flatMap((group, index) => group.map((row) => ({ ...row, take: entries[index].quantity })));
+      } else {
+        if (!code.value.trim()) return message.warning('请扫描条码');
+        if (code.value.trim().length > (frame ? 100 : 160)) return message.warning(frame ? '框码最多 100 字' : '条码最多 160 字');
+        if (!frame && take) {
+          const issue = numberIssue('count', 'quantity', take);
+          if (issue) return message.warning('实盘数量' + issue);
+        }
+        const result = await countApi.scan(props.warehouse, code.value.trim(), frame);
+        if (!current()) return;
+        if (!result.length || (!frame && result.length !== 1)) return message.warning('未找到唯一有效条码，请核对仓库、条码及权限');
+        rows = result.map((row) => ({ ...row, take: frame ? undefined : take || undefined }));
       }
-      const rows = await countApi.scan(props.warehouse, code.value.trim(), frame);
-      if (!current()) return;
-      if (!rows.length || (!frame && rows.length !== 1)) return message.warning('未找到唯一有效条码，请核对仓库、条码及权限');
       if (rows.length > capacity.value) return message.warning('超过每单 500 行，请分单盘点');
       const existing = new Set(props.lines.map((row) => row.lotId));
       if (rows.some((row) => existing.has(row.value)) || new Set(rows.map((row) => row.value)).size !== rows.length) {
         return message.warning('批次已在明细中，本次没有重复带入');
       }
-      emit(
-        'append',
-        rows.map((row) => ({ ...row, take: frame ? undefined : take || undefined }))
-      );
+      emit('append', rows);
       feedback.value = '已带入 ' + rows.length + ' 批，请在明细核对实盘数量';
       code.value = quantity.value = '';
     } catch {

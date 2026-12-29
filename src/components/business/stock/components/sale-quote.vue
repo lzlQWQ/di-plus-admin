@@ -30,19 +30,20 @@
         </template>
         <template #emptyText>暂无匹配的规格，请核对款号、颜色、尺码与来源权限</template>
       </RecordTable>
-      <a-pagination
-        v-if="!skuId && total > 0"
-        :current="page"
-        :total="total"
-        :page-size="size"
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        :show-total="showTableTotal"
-        show-size-changer
-        show-quick-jumper
-        show-less-items
-        :disabled="loading || !!fetching"
-        @change="load"
-      />
+      <div v-if="!skuId && total > 0" class="query-table-page">
+        <a-pagination
+          :current="page"
+          :total="total"
+          :page-size="size"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          :disabled="loading || !!fetching"
+          @change="load"
+        />
+      </div>
       <a-space v-if="selected" wrap>
         <span>当前单价 {{ existing ? '¥ ' + displayDecimal(current) : '未填写' }}</span>
         <strong>{{ selected.po ? '客户 PO 专价' : sources[selected.source] }} ¥ {{ displayDecimal(selected.price) }}</strong>

@@ -150,6 +150,7 @@ export function filterConditions(kind: ReportKind, input: ReportFilters, view: V
   if (kind === 'report' && input.dateStart && input.dateEnd && view('eventTime')) {
     params.dateStart = input.dateStart;
     params.dateEnd = input.dateEnd;
+    if (input.endTime) params.endTime = input.endTime;
   }
   return params;
 }

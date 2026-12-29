@@ -81,6 +81,7 @@ async function mount(kind: ReportKind) {
     'space',
     'range-picker',
     'date-picker',
+    'time-picker',
     'input',
     'button',
     'select',
@@ -452,6 +453,35 @@ describe('库存报表按仓库和字段授权', () => {
     expect(reportFields('summary', 'lots')).toEqual(expect.arrayContaining(['batch', 'lastInboundTime', 'lastOutboundTime', 'ageDays']));
     expect(reportFields('report', 'main')).not.toContain('balance');
     expect(reportFields('warning', 'lots')).not.toContain('upperQuantity');
+  });
+  it('截止秒贯穿收发存、批次、流水及导出；清空和换日回到整日', async () => {
+    const { find, root, detail } = await mount('report');
+    expect(find('time-picker').disabled).toBe(true);
+    find('date-picker').onChange(null, period.dateEnd);
+    await settle();
+    expect(find('time-picker').disabled).toBe(false);
+    const filter = { dateStart: period.dateEnd, dateEnd: period.dateEnd, endTime: '00:00:00' };
+    find('time-picker').onChange(null, filter.endTime);
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/report/page', expect.objectContaining(filter));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/report/exports', expect.objectContaining(filter));
+    await detail(0);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/report/page', expect.objectContaining({ groupKey, ...filter }));
+    await detail(1);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/report/events', expect.objectContaining({ lotId, ...filter }));
+    await click(root, '导出流水');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/report/exports', expect.objectContaining({ lotId, ...filter }));
+    find('time-picker').onChange(null, '');
+    await settle();
+    expect(mocks.get.mock.lastCall?.[1]).not.toHaveProperty('endTime');
+    find('time-picker').onChange(null, '16:30:00');
+    await settle();
+    find('range-picker').onChange(null, [period.dateStart, period.dateEnd]);
+    await settle();
+    expect(mocks.get.mock.lastCall?.[1]).not.toHaveProperty('endTime');
+    expect(filterConditions('report', filter, (key) => key !== 'eventTime')).toEqual({});
+    expect(filterConditions('summary', filter, enabled)).toEqual({});
   });
   it('仓库与期间条件沿用到分页、导出和批次，流水只能用批次主键', async () => {
     const { find, root, detail } = await mount('report');

@@ -185,6 +185,31 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
 }
 
 type RollValue = { barcode: string; quantity?: string };
+// 盘点手持机导出的两列清单按原行定位，空实盘量与明确盘空的零不同。整框不能把同一数量分摊给各批次。
+export function parseCountCodes(input: string, frame: boolean, capacity: number): { issue?: string; entries: RollValue[] } {
+  const entries: RollValue[] = [];
+  const codes = new Set<string>();
+  const reject = (issue: string) => ({ entries: [], issue });
+  for (const [index, line] of input.split(/\r\n?|\n/).entries()) {
+    if (!line.trim()) continue;
+    const cells = line.split('\t').map((value) => value.trim());
+    const [barcode, quantity] = cells;
+    const prefix = '第 ' + (index + 1) + ' 行，';
+    if (cells.length > (frame ? 1 : 2)) return reject(prefix + (frame ? '每行只填一个框码' : '只需条码和实盘数量两列'));
+    if (!barcode || barcode.length > (frame ? 100 : 160)) return reject(prefix + (frame ? '请填写 1 至 100 字的框码' : '请填写 1 至 160 字的条码'));
+    if (codes.has(barcode)) return reject(prefix + '条码重复，请核对原始清单');
+    if (frame && entries.length >= 50) return reject('每次最多带入 50 个框，请分批操作');
+    if (entries.length >= capacity) return reject('本单剩余 ' + capacity + ' 行，请分单盘点');
+    if (quantity) {
+      const issue = numberIssue('count', 'quantity', quantity);
+      if (issue) return reject(prefix + '实盘数量' + issue);
+    }
+    codes.add(barcode);
+    entries.push({ barcode, quantity: quantity ? displayDecimal(quantity) : undefined });
+  }
+  return entries.length ? { entries } : reject('请先粘贴扫码清单');
+}
+
 // 同一批次的卷号支持扫码、单列粘贴或“卷号 + 数量”两列粘贴。整批检查通过后才改表单。
 export function parseRolls(input: string, existing: Line[], reuse: boolean): { issue?: string; entries: RollValue[] } {
   const entries: RollValue[] = [];

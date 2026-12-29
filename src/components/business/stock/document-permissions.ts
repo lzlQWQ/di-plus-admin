@@ -21,7 +21,7 @@ export function canDispatch(kind: 'allocate' | 'sale', op: DispatchAction) {
   switch (op) {
     case 'ship':
     case 'pack':
-      return kind === 'allocate' && !!transferTarget(kind) && (op === 'ship' || (canView(kind, 'styleId') && canView(kind, 'color')));
+      return kind === 'allocate' && !!transferTarget(kind) && (op === 'ship' || ['styleId', 'color', 'unit'].every((key) => canView(kind, key)));
     case 'relocate':
       return kind === 'allocate' && can(kind, 'close') && canCreateStock('transfer');
     case 'receive':

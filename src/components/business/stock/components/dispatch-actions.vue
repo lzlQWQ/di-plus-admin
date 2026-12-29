@@ -22,7 +22,13 @@
         <a-form-item label="每箱件数" required>
           <a-input-number v-model:value="capacity" :min="1" :max="2147483647" :precision="0" />
         </a-form-item>
-        <p>按款号和颜色先装满箱，再将不足整箱的余件合并装入尾包。每箱生成一张出库草稿，最多 100 箱。</p>
+        <a-form-item v-if="targets.length > 1" label="分箱方式">
+          <a-checkbox v-model:checked="combineAllocations" :disabled="!!groupIssue">合并所选配货单装箱</a-checkbox>
+          <p v-if="groupIssue">合箱需同一客户、同一仓库。当前选择将逐单分箱。</p>
+          <p v-else-if="combineAllocations">所有余件须使用相同单位。同款同色的余件可跨单装满一箱，保留每张配货单的批次和来源。</p>
+          <p v-else>每张配货单单独分箱，尾包也不跨单。</p>
+        </a-form-item>
+        <p>先按款号和颜色装满箱，余件再合装尾包。每箱生成一张出库草稿，最多 100 箱。</p>
       </template>
       <template v-else-if="selected === 'relocate'">
         <a-form-item label="调入仓库" required>
@@ -50,7 +56,7 @@
   import { DownOutlined } from '@ant-design/icons-vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { canWrite, dispatchLabels, dispatchStock, type DispatchAction, type DispatchInput, type DocumentRow, type Option } from '/@/api/business/stock/stock-api';
-  import { canDispatch, dispatchEligible } from '/@/components/business/stock/document-permissions';
+  import { canDispatch, dispatchEligible, transferIssue } from '/@/components/business/stock/document-permissions';
   import EntryField from '/@/components/business/stock/components/entry-field.vue';
 
   const props = defineProps<{ kind: 'allocate' | 'sale'; rows: DocumentRow[]; disabled: boolean }>();
@@ -58,6 +64,8 @@
   const selected = ref<DispatchAction>();
   const targets = ref<DispatchInput['documents']>([]);
   const capacity = ref<number>();
+  const combineAllocations = ref(false);
+  const groupIssue = computed(() => transferIssue(props.rows));
   const target = ref<Pick<DispatchInput, 'targetWarehouseId' | 'targetBinId'> & { targetWarehouseName?: string; targetBinName?: string }>({});
   const saving = ref(false);
   const available = computed(() => (Object.keys(dispatchLabels) as DispatchAction[]).filter((op) => canDispatch(props.kind, op)));
@@ -71,6 +79,7 @@
     session = captureSession();
     targets.value = props.rows.map(({ id, version }) => ({ id: id!, version: version! }));
     capacity.value = undefined;
+    combineAllocations.value = false;
     target.value = {};
     selected.value = op;
   }
@@ -88,7 +97,10 @@
     const op = selected.value;
     if (!op || !available.value.includes(op) || !eligible(op)) return false;
     if (targets.value.length !== props.rows.length || targets.value.some((row, i) => row.id !== props.rows[i].id || row.version !== props.rows[i].version)) return false;
-    if (op === 'pack') return !!capacity.value && Number.isInteger(capacity.value) && capacity.value > 0;
+    if (op === 'pack') {
+      if (combineAllocations.value && (targets.value.length < 2 || groupIssue.value)) return false;
+      return !!capacity.value && Number.isInteger(capacity.value) && capacity.value > 0 && capacity.value <= 2147483647;
+    }
     if (op === 'relocate') return !!target.value.targetWarehouseId && !props.rows.some((row) => row.warehouseId === target.value.targetWarehouseId);
     return true;
   });
@@ -101,7 +113,10 @@
     saving.value = true;
     try {
       const input: DispatchInput = { documents: targets.value };
-      if (op === 'pack') input.capacity = capacity.value;
+      if (op === 'pack') {
+        input.capacity = capacity.value;
+        if (combineAllocations.value) input.combineAllocations = true;
+      }
       if (op === 'relocate') {
         input.targetWarehouseId = target.value.targetWarehouseId;
         if (target.value.targetBinId && canWrite('transfer', 'targetBinId', true)) input.targetBinId = target.value.targetBinId;

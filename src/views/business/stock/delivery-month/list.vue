@@ -1,19 +1,21 @@
 <template>
   <a-alert v-if="!allowed" message="请核对送货月结、面辅料送货单查询和月份查看权限" type="warning" show-icon />
   <section v-else>
-    <a-form class="query-form" layout="inline" @finish="refresh">
-      <a-form-item class="query-form-item" label="送货月份">
-        <a-date-picker v-model:value="month" picker="month" value-format="YYYY-MM" :allow-clear="false" :disabled="busy"
-          :disabled-date="future" @change="refresh" />
-      </a-form-item>
-      <a-form-item class="query-form-item">
-        <a-space>
-          <a-button type="primary" html-type="submit" :loading="loading" :disabled="saving"><SearchOutlined />查询</a-button>
-          <a-button :disabled="busy" @click="reset"><ReloadOutlined />重置</a-button>
-        </a-space>
-      </a-form-item>
+    <a-form class="query-form" @submit="refresh">
+      <a-row class="query-form-row">
+        <a-form-item class="query-form-item" label="送货月份">
+          <a-date-picker v-model:value="month" picker="month" value-format="YYYY-MM" :allow-clear="false" :disabled="busy"
+            :disabled-date="future" @change="refresh" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit" :loading="loading" :disabled="saving"><SearchOutlined />查询</a-button>
+            <a-button :disabled="busy" @click="reset"><ReloadOutlined />重置</a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
     </a-form>
-    <a-card :bordered="false">
+    <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('close')" type="primary" :disabled="!eligible('close')" @click="confirm('close')">月结</a-button>

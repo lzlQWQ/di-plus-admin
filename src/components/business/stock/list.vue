@@ -1,5 +1,5 @@
 <template>
-  <section v-if="permitted('query')" class="stock-list" :class="{ 'with-editor': editing }">
+  <section v-if="permitted('query')" class="stock-list">
     <a-form class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="view('status')" class="query-form-item">
@@ -111,6 +111,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        :empty-hint="emptyHints[kind]"
         row-key="id"
         :query="query"
         :columns="visibleColumns"
@@ -165,6 +166,7 @@
 </template>
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -207,10 +209,24 @@
   import RollLabels from '/@/components/business/stock/components/roll-labels.vue';
   import CountSheet from '/@/components/business/stock/components/count-sheet.vue';
   import DispatchActions from '/@/components/business/stock/components/dispatch-actions.vue';
-  import { saleResults } from '/@/api/business/stock/stock-api';
+  import { saleResults, transitionTransfers } from '/@/api/business/stock/stock-api';
   import { canCreateStock, canPrintRoll, transferTarget, transferIssue } from '/@/components/business/stock/document-permissions';
 
   const props = defineProps<{ kind: Kind }>();
+  const emptyHints: Partial<Record<Kind, string>> = {
+    allocate: '配货单按客户和仓库记录成品批次的预留数量',
+    factoryreject: '次品退厂单关联原外协入库的成品批次',
+    frame: '装框记录关联同仓同库位的辅料批次和唯一码',
+    salereturn: '客户退货单关联原销售出库明细和可退数量',
+    toolin: '工具入库单按仓库登记工具和入库数量',
+    toolout: '工具出库单关联本仓可用的工具批次',
+    tooltransfer: '工具调拨单记录原仓批次和调入仓库',
+    toolcount: '工具盘点单按本仓工具批次核对账面量与实盘量',
+    consumein: '易耗品入库单按仓库登记易耗品和入库数量',
+    consumeout: '易耗品出库单关联本仓可用的易耗品批次',
+    consumetransfer: '易耗品调拨单记录原仓批次和调入仓库',
+    consumecount: '易耗品盘点单按本仓批次核对账面量与实盘量',
+  };
   const kind = props.kind,
     meta = configs[kind],
     api = stockApi(kind),
@@ -339,22 +355,26 @@
     view('status')
       ? Object.keys(actions).filter(
           (op) => permitted(op) && (meta.posting || !['post', 'reverse'].includes(op)) && (kind === 'allocate' || !['close', 'reopen'].includes(op))
-            && (op !== 'forceapprove' || (kind === 'transfer' && view('reason')))
+            && (op !== 'forceapprove' || ((kind === 'transfer' || kind === 'sale') && view('reason')))
             && (kind === 'count' || !['submit', 'withdraw'].includes(op))
             && (!['startcode', 'stopcode'].includes(op) || (view('barcodeState') && user.canEditField(meta.resource, 'barcodeState')))
         )
       : []
   );
+  function transferBatch(op: string) {
+    return kind === 'transfer' && list.targets.length > 1 && ['approve', 'post', 'reverse', 'void'].includes(op);
+  }
   function canExecute(op: string) {
+    if (transferBatch(op) && list.targets.length > 50) return false;
     // 凭图审核须在详情查看本单图片，列表不可绕过。
-    if (op === 'approve' && list.targets.some((row) => row.receiptImage)) return false;
+    if ((op === 'approve' || op === 'forceapprove') && list.targets.some((row) => row.receiptImage)) return false;
     return !blocked.value && !editing.value && list.targets.length > 0 && list.targets.every((row) => allowed(kind, row, op));
   }
   const reasons: Record<string, string> = {
     submit: '盘点草稿',
     withdraw: '已提交盘点单',
     approve: kind === 'count' ? '已提交盘点单或允许直接审核的草稿' : '草稿',
-    forceapprove: '已填写原因的手工物料调拨草稿',
+    forceapprove: kind === 'sale' ? '已填写原因且非入库联动的销售出库草稿' : '已填写原因的手工物料调拨草稿',
     stopcode: '已过账且条码已启用的单据',
     startcode: '已过账且条码已停用的单据',
     unapprove: '已审核单据',
@@ -366,7 +386,9 @@
     delete: '草稿或已作废单据',
   };
   function hint(op: string) {
-    if (op === 'approve' && list.targets.some((row) => row.receiptImage)) return '请进入详情查看凭图后审核';
+    if (transferBatch(op) && list.targets.length > 50) return '一次最多选择 50 张调拨单';
+    if (transferBatch(op) && canExecute(op)) return '整批一起办理，任一单据不符合要求则全部取消';
+    if ((op === 'approve' || op === 'forceapprove') && list.targets.some((row) => row.receiptImage)) return '请进入详情查看凭图后审核';
     if (op === 'close' || op === 'reopen') return reasons[op];
     return canExecute(op) ? undefined : '请仅选择' + reasons[op];
   }
@@ -400,6 +422,42 @@
     if (!canExecute(op)) return;
     const token = generation;
     const session = captureSession();
+    if (transferBatch(op)) {
+      const selected = list.targets.map((row) => ({ ...row }));
+      const names = view('number') ? selected.slice(0, 5).map((row) => row.number).filter(Boolean).join('、') : '';
+      busy.value = true;
+      try {
+        const confirmed = await new Promise<boolean>((resolve) => {
+          Modal.confirm({
+            title: `确认一起${actions[op]} ${selected.length} 张调拨单？`,
+            content: `${names ? names + (selected.length > 5 ? '等。' : '。') : ''}任何一张办理失败，整批均不生效。各单保留独立单号和处理记录。`,
+            okText: actions[op],
+            cancelText: '取消',
+            okType: 'danger',
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+            afterClose: () => resolve(false),
+          });
+        });
+        if (!confirmed || !isCurrentSession(session)) return;
+        if (generation !== token || editing.value || selected.length !== list.targets.length ||
+            selected.some((row, i) => row.id !== list.targets[i].id || row.version !== list.targets[i].version || !allowed(kind, list.targets[i], op))) {
+          message.error('列表或权限已变化，请重新选择调拨单');
+          return;
+        }
+        try {
+          await transitionTransfers(op, selected);
+          if (isCurrentSession(session)) message.success(`已${actions[op]} ${selected.length} 张调拨单`);
+        } catch {
+          // 网络异常时不能判断整批是否已提交，刷新核对，不改用单张请求重试。
+          if (isCurrentSession(session)) message.error('本次操作未确认成功，请核对调拨单状态和处理记录后再办理');
+        }
+        if (isCurrentSession(session) && generation === token) await refresh();
+      } finally {
+        busy.value = false;
+      }
+      return;
+    }
     await runRecordBatch({
       action: actions[op],
       rows: list.targets,
@@ -625,11 +683,6 @@
     }
   }
   @container (max-width: 540px) {
-    .with-editor > .query-form,
-    .with-editor .table-btn-block,
-    .with-editor .record-count {
-      display: none;
-    }
     .query-form-item :deep(.ant-radio-button-wrapper) {
       padding-inline: 8px;
     }

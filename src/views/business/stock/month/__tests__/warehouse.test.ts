@@ -125,16 +125,22 @@ it('送货关期独立于库存仓，反结只带月份和版本', async () => {
   const target = dayjs().subtract(1, 'month').format('YYYY-MM');
   mocks.get.mockResolvedValueOnce({ data: { month: target, version: 3, closed: true, latest: target, count: 2 } });
   const app = renderer.createApp(StockDeliveryMonthList);
-  for (const name of ['alert', 'form', 'form-item', 'card', 'date-picker', 'button', 'space', 'descriptions', 'descriptions-item', 'empty'])
+  for (const name of ['alert', 'form', 'row', 'form-item', 'card', 'date-picker', 'button', 'space', 'descriptions', 'descriptions-item', 'empty'])
     app.component('a-' + name, container(name));
   const root = node('root');
   app.mount(root);
   cleanup = () => app.unmount();
   await settle();
   expect(mocks.get).toHaveBeenCalledWith('/admin/stock/delivery-month/status', { month: target });
+  const row = all(root).find((item) => item.props.class === 'query-form-row');
+  expect(row?.children.filter((item) => item.props.class === 'query-form-item')).toHaveLength(2);
+  mocks.get.mockResolvedValueOnce({ data: { month: target, version: 4, closed: true, latest: target, count: 2 } });
+  await all(root).find((item) => item.type === 'form')!.props.onSubmit();
+  await settle();
+  expect(mocks.get).toHaveBeenCalledTimes(2);
   await click(root, '反月结');
   await mocks.confirm.mock.calls[0][0].onOk();
-  expect(mocks.post).toHaveBeenCalledWith('/admin/stock/delivery-month/reversals', { month: target, version: 3 });
+  expect(mocks.post).toHaveBeenCalledWith('/admin/stock/delivery-month/reversals', { month: target, version: 4 });
 });
 
 describe.each(['finished', 'material'] as const)('月结明细全量表头 %s', (kind) => {

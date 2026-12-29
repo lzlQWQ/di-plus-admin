@@ -39,6 +39,7 @@
     <RecordTable
       v-else
       v-bind="canDrill || isFinished || notes.fields.value.length ? list.table : {}"
+      :empty-hint="emptyHint"
       row-key="id"
       :columns="columns"
       :query="paging"
@@ -69,11 +70,11 @@
       </template>
       <template #emptyText>
         <a-empty v-if="!loading" :description="emptyText" />
+        <div v-if="!loading && emptyHint" class="record-empty-hint">{{ emptyHint }}</div>
       </template>
     </RecordTable>
     <div v-if="baseColumns.length && !failed" class="query-table-page">
-      <span v-if="canDrill || isFinished || notes.fields.value.length">已选 {{ list.selected.length }} 条</span>
-      <span v-else></span>
+      <span v-if="canDrill || isFinished || notes.fields.value.length" class="record-count">已选 {{ list.selected.length }} 条</span>
       <a-pagination
         :current="paging.pageNum"
         :page-size="paging.pageSize"
@@ -125,6 +126,10 @@
   }>();
   const emit = defineEmits<{ open: [row: StockRow]; clear: [] }>();
   const { kind, level } = props;
+  const emptyHint = level !== 'main' ? undefined
+    : kind === 'tool' ? '工具台账汇总已过账的工具收发、调拨和盘点流水'
+    : kind === 'consume' ? '易耗品台账汇总已过账的易耗品收发、调拨和盘点流水'
+    : undefined;
   const isFinished = kind === 'finished' && level === 'main';
   const config = reportConfig[kind];
   const tables = TABLE_ID_CONST.BUSINESS;
@@ -250,8 +255,8 @@
     await api.saveNote({ ...first, ...(additional.length ? { additional } : {}) });
   }
   function eventQuery() {
-    const { dateStart, dateEnd } = query();
-    return { pageNum: paging.pageNum, pageSize: paging.pageSize, lotId: props.parentId!, dateStart, dateEnd };
+    const { dateStart, dateEnd, endTime } = query();
+    return { pageNum: paging.pageNum, pageSize: paging.pageSize, lotId: props.parentId!, dateStart, dateEnd, endTime };
   }
   let generation = 0;
   async function refresh() {

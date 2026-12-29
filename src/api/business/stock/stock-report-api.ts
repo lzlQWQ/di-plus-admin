@@ -27,6 +27,8 @@ export interface ReportFilters extends StockVariant {
   warningStatus?: WarningStatus | '全部';
   dateStart?: string;
   dateEnd?: string;
+  /** 收发存结束日的截止时刻，精确到秒，省略时按日末。 */
+  endTime?: string;
 }
 
 export interface PageParams {
@@ -38,7 +40,7 @@ export interface StockQuery extends ReportFilters, PageParams, HeaderQuery, Note
   groupKey?: string;
 }
 
-export interface EventQuery extends PageParams, Pick<ReportFilters, 'dateStart' | 'dateEnd'> {
+export interface EventQuery extends PageParams, Pick<ReportFilters, 'dateStart' | 'dateEnd' | 'endTime'> {
   lotId: Id;
 }
 

@@ -214,13 +214,41 @@
               <span v-if="config.stocktake && view('difference') && lines.length">盘盈 {{ gains }} 行 · 盘亏 {{ losses }} 行</span>
             </div>
           </div>
-          <a-space v-if="kind === 'transfer' && mayAppend && write('scanCode')" class="scanner" wrap>
-            <a-checkbox v-model:checked="scanFrame" :disabled="busy">按框码</a-checkbox>
-            <a-input v-model:value="scanner" allow-clear :disabled="busy || !warehouse" :maxlength="scanFrame ? 100 : 160"
-              :placeholder="!warehouse ? '请先选择调出仓' : scanFrame ? '扫描框码后回车' : '扫描入库条码后回车'" @press-enter="scanTransfer" />
-            <a-button data-design-button="扫码调拨" data-design-trigger="saved" :disabled="busy || !scanner.trim() || !warehouse"
-              @click="scanTransfer">扫码调拨</a-button>
-          </a-space>
+          <div v-if="canScanStock()" class="scanner">
+            <a-space wrap>
+              <a-checkbox v-if="kind === 'transfer' && canReadFrame()" v-model:checked="scanFrame" :disabled="busy || !!scanner.trim()">按框码</a-checkbox>
+              <a-checkbox v-model:checked="multiScan" :disabled="busy || !!scanner.trim()">批量扫码</a-checkbox>
+              <a-textarea
+                v-if="multiScan"
+                v-model:value="scanner"
+                aria-label="批量扫码"
+                :auto-size="{ minRows: 2, maxRows: 4 }"
+                :placeholder="byFrame ? '每行一个框码，最多 50 框' : '每行一个入库条码，最多 500 个'"
+                :disabled="busy || !warehouse"
+                allow-clear
+              />
+              <a-input
+                v-else
+                v-model:value="scanner"
+                allow-clear
+                :disabled="busy || !warehouse"
+                :aria-label="byFrame ? '辅料框码' : '入库条码'"
+                :placeholder="kind === 'otherout' ? '扫描辅料框码' : !warehouse ? '请先选择调出仓' : byFrame ? '扫描框码后回车' : '扫描入库条码后回车'"
+                @paste="pasteStockCodes"
+                @press-enter="appendScans"
+              />
+              <a-button
+                :data-design-button="kind === 'transfer' ? '扫码调拨' : '整框取批'"
+                data-design-trigger="saved"
+                :disabled="busy || !scanner.trim() || !warehouse"
+                @click="appendScans"
+              >{{ kind === 'transfer' ? '扫码调拨' : '整框取批' }}</a-button>
+            </a-space>
+            <p v-if="multiScan || kind === 'otherout'" class="summary">
+              {{ kind === 'transfer' ? '按可用量带入，可逐行改量。' : '按框内当前实存带入出库明细，保存后预占。' }}
+              <template v-if="multiScan">可连续扫码或粘贴一列。任一行无效，整批不带入。</template>
+            </p>
+          </div>
           <a-space v-if="kind === 'transfer' && editable && checkedRows.length && bulkKeys.length" class="scanner" wrap>
             <a-input v-for="key in bulkKeys" :key="key" v-model:value="bulkTransfer[key]" :placeholder="names[key]" :aria-label="names[key]"
               :disabled="busy" style="width: 132px" allow-clear />
@@ -243,12 +271,6 @@
               @paste="pasteToScanner"
             />
             <span class="summary">{{ kind === 'frame' ? '优先填当前空码，其余自动新增。数量请逐行核对。' : '优先填当前空卷号，其余自动新增。数量请逐卷核对。' }}</span>
-          </a-space>
-          <a-space v-if="canAppendFrame" class="scanner" wrap>
-            <a-input v-model:value="scanner" :maxlength="100" :disabled="busy || !warehouse" allow-clear
-              placeholder="扫描辅料框码" aria-label="辅料框码" @press-enter="appendFrame" />
-            <a-button :disabled="busy || !warehouse || !scanner.trim()" @click="appendFrame">整框取批</a-button>
-            <span class="summary">按框内当前实存带入出库明细，保存后预占。</span>
           </a-space>
           <p v-if="hint" class="hint">{{ hint }}</p>
           <RecordTable
@@ -438,6 +460,7 @@
     stockApi,
     canReadFrame,
     frameApi,
+    previewStockScans,
     captions,
     configs,
     canView,
@@ -496,6 +519,7 @@
   const names: Record<string, string> = { ...captions, extensions: '动态字段', lines: '明细' };
 
   names.quantity = quantityTitle(kind);
+  if (kind === 'sale') names.receiptImage = '出库凭图';
   names.sourceLineId = kind === 'sale' ? '配货单行' : '销售出库单行';
   if (kind === 'frame') names.barcode = '辅料唯一码';
   if (kind === 'otherin') names.barcode = '期初条码';
@@ -522,6 +546,10 @@
   const initial = ref('');
   const tab = ref('');
   const checked = ref<string[]>([]);
+  const scanner = ref('');
+  const scanFrame = ref(false);
+  const multiScan = ref(false);
+  const byFrame = computed(() => kind === 'otherout' || scanFrame.value);
   let epoch = 0,
     sequence = 0;
   let session = captureSession();
@@ -540,7 +568,7 @@
     if (!current || !view('receiptImage') || typeof current.receiptImage !== 'string') return [];
     return [{
       id: current.receiptImage,
-      fileName: '入库凭图',
+      fileName: names.receiptImage,
       fileType: 'image/png',
       fileUrl: typeof current.receiptPreview === 'string' ? current.receiptPreview : undefined,
     }];
@@ -561,7 +589,8 @@
   const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage(lines, checked, rowKey);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
+  const pendingScan = computed(() => (kind === 'transfer' || kind === 'otherout') && !!scanner.value.trim() && canScanStock());
+  const dirty = computed(() => visible.value && (pendingScan.value || extra.dirty.value || initial.value !== draftValue(draft.value)));
 
   const canTransfer = () => canUseSource(kind, original.value);
   const editable = computed(
@@ -1135,15 +1164,20 @@
   }
 
   const generateCodes = ref(false);
-  const scanner = ref('');
-  const scanFrame = ref(false);
   const bulkTransfer = ref<Record<string, string>>({});
   const bulkKeys = computed(() => kind !== 'transfer' ? [] : ['targetColor', 'targetSpec', 'colorSeries', 'batch'].filter(
     (key) => checkedRows.value.every((row) => row.materialId && rowWrite(row, key))
   ));
   watch([visible, warehouse, checked], () => {
     bulkTransfer.value = {};
-    if (kind === 'transfer') scanner.value = '';
+    if (kind === 'frame' || kind === 'roll') scanner.value = '';
+  });
+  watch([visible, warehouse], () => {
+    if (kind === 'transfer' || kind === 'otherout') {
+      scanner.value = '';
+      scanFrame.value = false;
+      multiScan.value = false;
+    }
   });
   function applyTransfer() {
     if (busy.value || !checkedRows.value.length) return;
@@ -1155,59 +1189,89 @@
     extra.design.queue('详情·批量换色规');
     bulkTransfer.value = {};
   }
-  const canAppendFrame = computed(() => kind === 'otherout' && mayAppend.value && canReadFrame() &&
-    write('lotId') && write('quantity') && ['available', 'balance', 'materialId'].every(view));
-  async function appendFrame() {
-    const source = warehouse.value;
-    const code = scanner.value.trim();
-    if (busy.value || !canAppendFrame.value || !source || !code || !isCurrentSession(session)) return;
-    const token = epoch;
-    busy.value = true;
-    try {
-      const { data } = await frameApi.lots(source, code);
-      if (token !== epoch || !isCurrentSession(session) || source !== warehouse.value || !canAppendFrame.value) return;
-      if (!data.length || data.length + lines.value.length > 500 ||
-          data.some((item) => !item.balance || lines.value.some((line) => line.lotId === item.value))) {
-        message.warning('请检查框内剩余量、重复批次及单据 500 行上限');
-        return;
-      }
-      insert(data.map((item) => fromLot(kind, { ...item, take: text(item.balance) },
-        (key) => canView(kind, key, item))), '整框取批');
-      scanner.value = '';
-    } finally {
-      if (token === epoch) busy.value = false;
-    }
+  function canScanStock() {
+    if (kind !== 'transfer' && kind !== 'otherout') return false;
+    return mayAppend.value && write('lotId') && write('quantity') && view('available') && view('materialId') &&
+      (!byFrame.value || canReadFrame()) && (kind === 'transfer' ? write('scanCode') : view('balance'));
   }
-  async function scanTransfer() {
+  // 单行输入框会吞掉换行符。粘贴整列时先切换为逐行核对，不能将多个码拼成一条。
+  function pasteStockCodes(event: ClipboardEvent) {
+    const raw = event.clipboardData?.getData('text/plain');
+    if (!raw || !/[\t\n\r]/.test(raw)) return;
+    event.preventDefault();
+    if (busy.value || !warehouse.value || !canScanStock()) return;
+    multiScan.value = true;
+    scanner.value = scanner.value.trim() ? scanner.value.trim() + '\n' + raw : raw;
+  }
+  async function appendScans() {
     const source = warehouse.value;
-    const code = scanner.value.trim();
-    if (!source || !code || kind !== 'transfer' || !canPick('lotId') || !write('scanCode')) return;
+    if ((kind !== 'transfer' && kind !== 'otherout') || !source || !canPick('lotId') || !canScanStock() || !isCurrentSession(session)) return;
+    const frame = byFrame.value;
+    const codes = scanner.value.split(/\r\n?|\n/).map((line) => line.trim()).filter(Boolean);
+    const limit = frame ? 50 : 500;
+    if (!codes.length || codes.length > limit || scanner.value.includes('\t')) {
+      message.warning(`请按单列录入，每行一个码，每次最多 ${limit} 个`);
+      return;
+    }
+    const invalid = codes.findIndex((code, index) => code.length > (frame ? 100 : 160) || (!frame && code.startsWith('框#')) || codes.indexOf(code) !== index);
+    if (invalid >= 0) {
+      message.warning(`第 ${invalid + 1} 个码重复、过长或扫码方式不符，请核对`);
+      return;
+    }
     const token = epoch;
     busy.value = true;
     try {
-      const barcode = scanFrame.value ? '框#' + code : code;
-      const { data } = await api.options('lotId', undefined, undefined, source, undefined, { materialCode: barcode });
-      if (token !== epoch || !isCurrentSession(session) || source !== warehouse.value || !write('scanCode')) return;
+      const labels = codes.map((code) => frame ? '框#' + code : code);
+      // 单码继续使用原选批接口，批量只发一次请求。整批通过后再写入同一份明细草稿。
+      const groups = codes.length > 1
+        ? await previewStockScans(kind, source, codes, frame)
+        : [kind === 'otherout'
+          ? (await frameApi.lots(source, codes[0])).data
+          : (await api.options('lotId', undefined, undefined, source, undefined, { materialCode: labels[0] })).data];
+      if (token !== epoch || !isCurrentSession(session) || source !== warehouse.value || frame !== byFrame.value || !canScanStock()) return;
       const granted = (key: string, row?: Line) => canView(kind, key, row);
-      const candidates = choices(kind, data, lines.value, original.value?.lines ?? [], granted);
-      if (!candidates.length || candidates.length !== data.length ||
-          candidates.some((item) => !item.materialId || lines.value.some((line) => line.lotId === item.value))) {
-        message.warning('无可用批次、批次已在明细中或来源码已停用，请核对后重扫');
+      const seen = new Set(lines.value.map((row) => row.lotId));
+      const rows: Line[] = [];
+      const items = groups.flat();
+      if (groups.length !== codes.length || lines.value.length + items.length > 500) {
+        message.warning('请核对扫码结果及单据 500 行上限');
         return;
       }
-      const rows = candidates.map((item) => ({
-        ...fromLot(kind, { ...item, take: text(item.available) }, (key) => granted(key, item)),
-        scanCode: barcode,
-      }));
-      insert(rows, '扫码调拨');
+      // 同一份草稿的原预占和新增占用只合计一次，按返回批次还原每个来源码。
+      const candidates = new Map(choices(kind, items, lines.value, original.value?.lines ?? [], granted).map((item) => [item.value, item]));
+      for (const [index, group] of groups.entries()) {
+        if (!group.length || (!frame && group.length !== 1)) {
+          message.warning(`第 ${index + 1} 个码无可用批次或已停用，请核对后重扫`);
+          return;
+        }
+        for (const { value } of group) {
+          const item = candidates.get(value);
+          if (seen.has(value)) {
+            message.warning(`第 ${index + 1} 个码包含重复批次，请核对已有明细`);
+            return;
+          }
+          if (!item?.materialId || !value || !item.available || !granted('materialId', item) ||
+              !rowWrite(item, 'lotId') || !rowWrite(item, 'quantity') || (kind === 'transfer' && !rowWrite(item, 'scanCode'))) {
+            message.warning(`第 ${index + 1} 个码请核对剩余量和物料权限`);
+            return;
+          }
+          const take = text(kind === 'transfer' ? item.available : item.balance);
+          if (!take) {
+            message.warning(`第 ${index + 1} 个码无法确认数量，请核对库存`);
+            return;
+          }
+          seen.add(item.value);
+          const row = fromLot(kind, { ...item, take }, (key) => granted(key, item));
+          if (kind === 'transfer') row.scanCode = labels[index];
+          rows.push(row);
+        }
+      }
+      insert(rows, kind === 'transfer' ? '扫码调拨' : '整框取批');
       scanner.value = '';
     } finally {
       if (token === epoch) busy.value = false;
     }
   }
-  watch(checked, () => {
-    scanner.value = '';
-  });
   function pasteRolls(source: Line, input: string, continuous = false) {
     if (
       (kind !== 'roll' && kind !== 'frame') ||
@@ -1631,6 +1695,10 @@
   async function save() {
     if (proofUploading.value) return;
     if (!editable.value || !visible.value || busy.value || !isCurrentSession(session) || (!!original.value && !dirty.value)) return;
+    if (pendingScan.value) {
+      message.warning('请先带入扫码明细或清空待处理的码');
+      return;
+    }
     const token = epoch;
     busy.value = true;
     try {
@@ -1747,6 +1815,9 @@
   }
   .scanner {
     margin-bottom: 10px;
+  }
+  .scanner > p.summary {
+    margin-top: 8px;
   }
   .choose-price {
     display: block;

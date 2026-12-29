@@ -43,6 +43,11 @@ describe('调拨批次和条码', () => {
     const draft = { id: '1', version: 1, status: 'DRAFT', reason: '核对后紧急调拨' };
     expect(allowed('transfer', draft, 'forceapprove')).toBe(true);
     expect(allowed('transfer', { ...draft, manualEditLocked: true }, 'forceapprove')).toBe(false);
+    expect(allowed('transfer', { ...draft, reason: '   ' }, 'forceapprove')).toBe(false);
+    expect(allowed('transfer', { ...draft, lines: [{ materialId: '6' }, { styleId: '12' }] }, 'forceapprove')).toBe(false);
+    access.denied.add('stock:transfer:forceapprove');
+    expect(allowed('transfer', draft, 'forceapprove')).toBe(false);
+    expect(allowed('transfer', draft, 'approve')).toBe(true);
     const posted = { ...draft, status: 'POSTED', barcodeState: 'true' };
     expect(allowed('roll', posted, 'stopcode')).toBe(true);
     expect(allowed('roll', posted, 'startcode')).toBe(false);
