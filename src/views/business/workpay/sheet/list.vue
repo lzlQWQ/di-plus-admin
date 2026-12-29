@@ -7,7 +7,7 @@
           ><a-date-picker v-model:value="query.month" picker="month" value-format="YYYY-MM"
         /></a-form-item>
         <a-form-item v-if="view('status')" class="query-form-item" label="状态"
-          ><a-select v-model:value="query.status" :options="statusOptions" placeholder="全部状态" allow-clear
+          ><a-select v-model:value="query.status" :options="statusOptions" placeholder="全部状态" allow-clear style="width: 140px"
         /></a-form-item>
         <a-form-item class="query-form-item"
           ><a-space wrap>
@@ -57,6 +57,7 @@
         </div>
       </div>
       <RecordTable
+        empty-hint="工资单按员工和月份汇总裁床、派工、质检等工票。"
         v-bind="list.table"
         row-key="id"
         bordered
@@ -292,7 +293,7 @@
   }
   main {
     background: var(--ant-color-bg-container);
-    padding: 12px 16px;
+    padding: 12px;
     border-radius: 8px;
   }
 </style>

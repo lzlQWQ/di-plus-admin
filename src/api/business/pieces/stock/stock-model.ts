@@ -10,6 +10,7 @@ export interface Query extends HeaderQuery {
   pageSize: number;
   keyword?: string;
   ticketNo?: string;
+  boxCode?: string;
   kind?: Kind;
   status?: Status;
   extensionFilter?: string;
@@ -17,6 +18,7 @@ export interface Query extends HeaderQuery {
 export interface Draft {
   ticketId?: Id;
   ticketVersion?: number;
+  boxCode?: string;
   productionLineId?: Id;
   warehouseId?: Id;
   targetWarehouseId?: Id;
@@ -25,6 +27,13 @@ export interface Draft {
   quantity?: number;
   remark?: string;
   extensions?: Values;
+}
+export interface ReceiptTicket {
+  ticketId: Id;
+  ticketVersion: number;
+  ticketNo: string;
+  boxCode: string;
+  quantity?: number;
 }
 export interface PieceVO extends Draft, Version {
   number?: string;

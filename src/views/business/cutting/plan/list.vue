@@ -23,6 +23,9 @@
           <a-button v-if="can('add')" type="primary" :disabled="busy || form?.isOpen" @click="form?.showModal()"
             ><PlusOutlined />从制单或排产转入</a-button
           >
+          <a-button v-if="can('add') && can('batch')" :disabled="busy || form?.isOpen" @click="form?.showModal(undefined, true)">
+            批量转裁剪计划
+          </a-button>
           <a-button :disabled="busy || !list.single" @click="list.single && list.open(list.single)">详情与扫码</a-button>
           <CompanyTools
             ref="company"
@@ -48,6 +51,7 @@
       <a-alert v-if="failed" type="error" show-icon message="裁剪计划加载失败，请重新查询" />
       <RecordTable
         v-else
+        empty-hint="裁剪计划由生产制单或排产记录转入。"
         v-bind="list.table"
         row-key="id"
         :columns="company?.arranged ?? columns"

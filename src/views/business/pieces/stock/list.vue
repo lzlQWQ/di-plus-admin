@@ -8,6 +8,9 @@
         <a-form-item v-if="view('ticketId')" class="query-form-item" label="工票">
           <a-input v-model:value.trim="query.ticketNo" allow-clear :maxlength="50" placeholder="扫码或输入工票号" />
         </a-form-item>
+        <a-form-item v-if="view('boxCode')" class="query-form-item" label="收货箱码">
+          <a-input v-model:value.trim="query.boxCode" allow-clear :maxlength="64" placeholder="扫码或输入完整箱码" />
+        </a-form-item>
         <a-form-item v-if="view('kind')" class="query-form-item" label="业务类型">
           <EnumSelect v-model:value="query.kind" :options="kindOptions" width="165px" placeholder="全部业务" @change="search" />
         </a-form-item>
@@ -31,6 +34,7 @@
             <template #overlay>
               <a-menu>
                 <a-menu-item v-for="kind in group.items" :key="kind" @click="create(kind)">{{ kinds[kind] }}</a-menu-item>
+                <a-menu-item v-if="group.receipt" :key="group.receipt + 'Batch'" @click="create(group.receipt, true)">按箱批量入库</a-menu-item>
               </a-menu>
             </template>
           </a-dropdown>
@@ -39,15 +43,23 @@
           <a-button
             v-for="action in actions"
             :key="action"
-            :disabled="blocked || !permittedAction(action, list.single?.status)"
+            :disabled="blocked || !!actionIssue(action, list.targets)"
+            :title="actionIssue(action, list.targets) || undefined"
             :danger="['reverse', 'void'].includes(action)"
             @click="act(action)"
-            >{{ transitions[action] }}</a-button
+            >{{ list.targets.length > 1 ? '批量' : '' }}{{ transitions[action] }}</a-button
           >
           <a-button v-if="can('stock') && view('ticketId')" :disabled="blocked || !list.single?.ticketId" @click="report('stock')"
             >工票库存与流水</a-button
           >
-          <a-button v-if="can('kits') && view('ticketId')" :disabled="blocked || !list.single?.ticketId" @click="report('kits')">半成品齐套</a-button>
+          <a-button
+            v-if="can('kits') && view('ticketId')"
+            title="请选择套装拆单的工票"
+            :loading="reporting && !reportKind"
+            :disabled="blocked || !list.single?.ticketId"
+            @click="report('kits')"
+            >半成品齐套</a-button
+          >
           <a-button v-if="can('export')" v-privilege="'pieces:stock:export'" :loading="exporting" :disabled="blocked || !applied" @click="download"
             >导出</a-button
           >
@@ -76,6 +88,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        empty-hint="专账按工票和仓库记录裁片与半成品的收发"
         row-key="id"
         :columns="company?.arranged ?? columns"
         :data-source="rows"
@@ -184,7 +197,7 @@
     statusOptions,
     kinds,
     transitions,
-    permittedAction,
+    actionIssue,
     labels,
     display,
     listKeys,
@@ -198,7 +211,7 @@
   defineOptions({ name: 'PieceStockList' });
   const user = useUserStore(),
     route = useRoute();
-  const { can, view } = pieceAccess(user);
+  const { can, view, write } = pieceAccess(user);
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE });
   const applied = shallowRef<Query>();
   const rows = ref<PieceVO[]>([]),
@@ -215,7 +228,7 @@
     reportKind = ref<'stock' | 'kits'>(),
     reportRows = ref<(PieceVO & { rowKey: string })[]>([]),
     reportColumns = ref<TableColumn[]>([]);
-  const busy = computed(() => loading.value || exporting.value || saving.value || !!form.value?.busy || !!reportKind.value);
+  const busy = computed(() => loading.value || exporting.value || saving.value || !!form.value?.busy || reporting.value || !!reportKind.value);
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const list = useRecordList<PieceVO>(() => rows.value, {
     disabled: () => busy.value,
@@ -230,6 +243,7 @@
     ['semi', 'cut']
       .map((prefix) => ({
         name: prefix === 'semi' ? '半成品' : '裁片',
+        receipt: (Object.keys(kinds) as Kind[]).find((k) => k === prefix + 'In' && can(k) && write('boxCode', true)),
         items: (Object.keys(kinds) as Kind[]).filter((k) => k.startsWith(prefix) && k !== 'cutReturn' && can(k)),
       }))
       .filter((g) => g.items.length)
@@ -243,23 +257,26 @@
       key: dataIndex,
       title: labels[dataIndex],
       ellipsis: true,
-      width: ['number', 'ticketId', 'sourceId', 'warehouseId', 'targetWarehouseId', 'remark', 'createTime', 'updateTime'].includes(dataIndex)
+      width: ['number', 'ticketId', 'boxCode', 'sourceId', 'warehouseId', 'targetWarehouseId', 'remark', 'createTime', 'updateTime'].includes(
+        dataIndex
+      )
         ? 200
         : 130,
-      headerQuery: table && ['number', 'kind', 'status', 'quantity', 'createTime'].includes(dataIndex) ? true : 'resize',
+      headerQuery: table && ['number', 'boxCode', 'kind', 'status', 'quantity', 'createTime'].includes(dataIndex) ? true : 'resize',
     }));
   }
   function setColumns(next: TableColumn[]) {
     columns.value = permittedColumns(next, (c) => keys.value.some((k) => k === c.dataIndex));
   }
-  function create(kind: Kind) {
-    if (blocked.value || !can(kind)) return;
-    void form.value?.showModal(undefined, kind, kind === 'cutReturn' ? list.single : undefined);
+  function create(kind?: Kind, batch = false) {
+    if (!kind || blocked.value || !can(kind)) return;
+    void form.value?.showModal(undefined, kind, kind === 'cutReturn' ? list.single : undefined, undefined, batch);
   }
   const base = computed(() => {
     const result: Record<string, string> = {};
     if (view('number') && query.keyword) result.keyword = query.keyword;
     if (view('ticketId') && query.ticketNo) result.ticketNo = query.ticketNo;
+    if (view('boxCode') && query.boxCode) result.boxCode = query.boxCode;
     if (view('kind') && query.kind) result.kind = query.kind;
     if (view('status') && query.status) result.status = query.status;
     return result;
@@ -305,6 +322,7 @@
   function defaults(values: Record<string, string>, extensionFilter?: string) {
     query.keyword = view('number') ? values.keyword?.slice(0, 50) : undefined;
     query.ticketNo = view('ticketId') ? values.ticketNo?.slice(0, 50) : undefined;
+    query.boxCode = view('boxCode') ? values.boxCode?.slice(0, 64) : undefined;
     query.kind = view('kind') && kindOptions.some((o) => o.value === values.kind) ? (values.kind as Kind) : undefined;
     query.status = view('status') && statusOptions.some((o) => o.value === values.status) ? (values.status as Status) : undefined;
     Object.assign(query, { headerSort: undefined, headerFilters: undefined });
@@ -325,24 +343,32 @@
     }
   }
   function act(action: Action) {
-    const row = list.single;
-    if (!row || blocked.value || !can(action) || !permittedAction(action, row.status)) return;
+    const targets = [...list.targets];
+    if (blocked.value || !can(action) || !view('status') || actionIssue(action, targets)) return;
+    const batch = targets.length > 1;
+    const subject = batch ? '所选 ' + targets.length + ' 张单据' : targets[0].number || '本单';
     const session = captureSession(),
       rev = epoch.value;
     const valid = () => rev === epoch.value && isCurrentSession(session);
     saving.value = true;
     Modal.confirm({
-      title: '确认' + transitions[action] + (row.number || '本单') + '？',
-      content: action === 'reverse' ? '将追加反向流水并终止本单。' : action === 'post' ? '过账后将更新实际库存。' : '将复核当前状态、工票和仓库。',
+      title: '确认' + transitions[action] + subject + '？',
+      content:
+        (action === 'reverse' ? '将追加反向流水并终止所选单据。' : action === 'post' ? '过账后将更新实际库存。' : '将复核当前状态、工票和仓库。') +
+        (batch ? '任一单据不符合条件，整批都不会生效。' : ''),
       okText: transitions[action],
       cancelText: '取消',
       async onOk() {
-        if (!valid() || !can(action)) return;
+        if (!valid() || !can(action) || !view('status') || actionIssue(action, targets)) return;
         try {
-          await api[action](row);
-          if (valid()) message.success('已' + transitions[action]);
+          if (batch) await api[`${action}Batch`](targets.map(({ id, version }) => ({ id, version })));
+          else await api[action](targets[0]);
+          if (valid()) message.success('已' + transitions[action] + ' ' + targets.length + ' 张单据');
         } catch (error) {
-          if (valid()) errorReporter.captureError(error);
+          if (valid()) {
+            errorReporter.captureError(error);
+            if (!(error as { data?: { code?: number } }).data?.code) message.warning('请刷新核对单据和库存流水，再决定是否重新办理');
+          }
         } finally {
           if (valid()) await reload();
         }
@@ -364,14 +390,17 @@
     if (!ticket || reporting.value || !can(kind)) return;
     const session = captureSession(),
       rev = epoch.value;
-    reportKind.value = kind;
+    // 列表没有套装拆单标识，首次查询齐套通过服务端校验后再打开面板。
+    if (kind === 'stock') reportKind.value = kind;
+    const opened = reportKind.value;
     reportRows.value = [];
     reporting.value = true;
     reportColumns.value = makeColumns((kind === 'stock' ? flowKeys : kitKeys).filter(view));
     try {
       const { data } = await api[kind](ticket);
-      if (rev === epoch.value && isCurrentSession(session) && reportKind.value === kind)
-        reportRows.value = data.map((row, i) => ({ ...row, rowKey: row.id || row.warehouseId || 'kit' + i }));
+      if (rev !== epoch.value || !isCurrentSession(session) || reportKind.value !== opened || list.single?.ticketId !== ticket) return;
+      reportRows.value = data.map((row, i) => ({ ...row, rowKey: row.id || row.warehouseId || 'kit' + i }));
+      reportKind.value = kind;
     } catch (error) {
       closeReport();
       errorReporter.captureError(error);

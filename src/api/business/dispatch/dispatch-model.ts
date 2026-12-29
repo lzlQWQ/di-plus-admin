@@ -38,7 +38,9 @@ export interface Dispatch {
   receiverName?: string;
   sentAt?: string;
   receivedAt?: string;
+  receivedQuantity?: string;
   reworkQuantity?: string;
+  repairedQuantity?: string;
   reason?: string;
   remark?: string;
   createTime?: string;

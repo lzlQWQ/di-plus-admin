@@ -5,8 +5,8 @@
     :busy="busy"
     :navigation="original ? props.navigation : undefined"
     :title="title"
-    :draft="draft"
-    :change-labels="labels"
+    :draft="batch ? { ...draft, receipts } : draft"
+    :change-labels="{ ...labels, receipts: '收货工票' }"
     :dirty="dirty"
     :tracking-ready="!loading"
     :save-changes="editable ? save : undefined"
@@ -50,6 +50,14 @@
                   :value="draft.factoryId"
                   @pick="pickFactory"
                 />
+                <a-input
+                  v-else-if="key === 'boxCode' && !original"
+                  v-model:value.trim="draft.boxCode"
+                  :maxlength="64"
+                  allow-clear
+                  placeholder="选填，扫码或录入实箱标签"
+                  @keydown.enter.prevent
+                />
                 <a-input-number
                   v-else-if="key === 'quantity' && writable(key)"
                   v-model:value="draft.quantity"
@@ -72,6 +80,59 @@
             </a-col>
           </a-row>
         </a-card>
+        <a-card v-if="batch" size="small" title="按箱收货" data-change-field="receipts">
+          <div class="table-btn-block">
+            <div class="table-operate-block">
+              <a-select
+                :value="undefined"
+                show-search
+                :filter-option="false"
+                :options="options"
+                :loading="searching"
+                :disabled="busy || receipts.length >= batchLimit"
+                style="width: min(100%, 320px)"
+                placeholder="扫码或搜索已扫码工票，选择后加入"
+                @search="find"
+                @keydown.enter.stop
+                @select="addTicket"
+              />
+              <a-button :disabled="busy || !selection.targets.length" @click="removeTickets">移除工票</a-button>
+              <span>已加入 {{ receipts.length }} / {{ batchLimit }} 张</span>
+            </div>
+          </div>
+          <RecordTable
+            v-bind="selection.table"
+            row-key="ticketId"
+            :table-id="TABLE_ID_CONST.BUSINESS.PIECE_STOCK_RECEIPTS"
+            :columns="receiptColumns"
+            :data-source="receipts"
+            :pagination="false"
+            :scroll="{ x: 'max-content' }"
+            size="small"
+            bordered
+          >
+            <template #bodyCell="{ record, column }">
+              <a-input
+                v-if="column.dataIndex === 'boxCode'"
+                v-model:value.trim="record.boxCode"
+                :maxlength="64"
+                :aria-label="record.ticketNo + ' 收货箱码'"
+                placeholder="扫描或填写箱码"
+                @keydown.enter.prevent
+              />
+              <a-input-number
+                v-else-if="column.dataIndex === 'quantity'"
+                v-model:value="record.quantity"
+                :min="1"
+                :max="99999999"
+                :precision="0"
+                :aria-label="record.ticketNo + ' 入库件数'"
+                style="width: 100%"
+                @keydown.enter.prevent
+              />
+            </template>
+          </RecordTable>
+        </a-card>
         <InlineFields :unsaved="dirty" :disabled="!editable || busy" />
       </a-form>
     </a-spin>
@@ -87,20 +148,32 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, nextTick, onBeforeUnmount } from 'vue';
-  import { message } from 'ant-design-vue';
+  import { Modal, message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
-  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import PartnerSelect from '/@/components/business/partner/reference-select.vue';
   import { pieceApi as api } from '/@/api/business/pieces/stock/stock-api';
   import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
-  import type { Draft, Kind, PieceVO } from '/@/api/business/pieces/stock/stock-model';
-  import { resource, labels, display, kinds, listKeys, pieceAccess, required, type Column } from '/@/constants/business/pieces/stock/stock-const';
+  import type { Draft, Kind, PieceVO, ReceiptTicket } from '/@/api/business/pieces/stock/stock-model';
+  import {
+    batchLimit,
+    resource,
+    labels,
+    display,
+    kinds,
+    listKeys,
+    pieceAccess,
+    required,
+    type Column,
+  } from '/@/constants/business/pieces/stock/stock-const';
 
   import type { CuttingTicket as Ticket } from '/@/api/business/cutting/plan/plan-model';
 
@@ -122,6 +195,14 @@
   const tickets = ref<Ticket[]>([]),
     storage = ref<PieceVO[]>([]);
   const busy = computed(() => loading.value || saving.value);
+  const batch = ref(false);
+  const receipts = ref<ReceiptTicket[]>([]);
+  const selection = useRecordList<ReceiptTicket>(() => receipts.value, { key: (row) => row.ticketId, disabled: () => busy.value });
+  const receiptColumns = [
+    { dataIndex: 'ticketNo', title: '工票', width: 220 },
+    { dataIndex: 'boxCode', title: '收货箱码 *', width: 210, configurable: false },
+    { dataIndex: 'quantity', title: '入库件数 *', width: 150, configurable: false },
+  ];
   const editable = computed(
     () =>
       !failed.value &&
@@ -132,15 +213,27 @@
       (original.value ? original.value.status === 'DRAFT' && can('update') : can(kind.value))
   );
   const writable = (key: Column) => editable.value && write(key, !original.value);
-  const title = computed(() => (original.value ? (editable.value ? '修改' : '查看') : '新增') + (kind.value ? kinds[kind.value] : '专账单据'));
-  const options = computed(() => tickets.value.map((t) => ({ value: t.id, label: t.number + ' · ' + t.quantity + ' 件' })));
+  const title = computed(
+    () => (original.value ? (editable.value ? '修改' : '查看') : batch.value ? '批量' : '新增') + (kind.value ? kinds[kind.value] : '专账单据')
+  );
+  const options = computed(() =>
+    tickets.value
+      .filter((t) => !receipts.value.some((r) => t.id === r.ticketId))
+      .map((t) => ({ value: t.id, label: t.number + ' · ' + t.quantity + ' 件' }))
+  );
   const warehouseOptions = computed(() => storage.value.map((w) => ({ value: w.warehouseId, label: w.warehouseName })));
   const shown = computed(() =>
-    original.value
-      ? listKeys.filter(view)
-      : listKeys.filter((k) => kind.value && view(k) && (required(kind.value).includes(k) || (k === 'remark' && write('remark', true))))
+    listKeys.filter((k) => {
+      if (!view(k)) return false;
+      if (original.value) return k !== 'boxCode' || !!original.value.boxCode;
+      if (k === 'remark') return write(k, true);
+      if (batch.value) return k === 'warehouseId';
+      if (k === 'boxCode') return (kind.value === 'cutIn' || kind.value === 'semiIn') && write(k, true);
+      return !!kind.value && required(kind.value).includes(k);
+    })
   );
   const hint = computed(() => {
+    if (batch.value) return '选择同一收货仓，逐票核对箱码和实收件数。同一箱可以有多张工票，备注和自定义字段应用于全部草稿。';
     if (kind.value === 'semiCount') return '填写实盘件数。保存后仓库有新流水须重新盘点。';
     if (kind.value === 'semiAdjust') return '增加填正数，减少填负数。请说明调整原因。';
     if (kind.value === 'cutReturn') return '按原裁片入库单红冲退仓，填写正数件数。';
@@ -156,6 +249,8 @@
     () =>
       editable.value &&
       (extra.dirty.value ||
+        receipts.value.length > 0 ||
+        !!draft.value.boxCode ||
         Object.keys(patch.value).length > 0 ||
         (!original.value &&
           !source.value &&
@@ -169,6 +264,26 @@
   }
   function pickFactory(row?: { id: Id }) {
     draft.value.factoryId = row?.id;
+  }
+  function addTicket(ticketId: Id) {
+    if (busy.value || !batch.value || !editable.value || receipts.value.length >= batchLimit) return;
+    const ticket = tickets.value.find((row) => row.id === ticketId);
+    if (!ticket || receipts.value.some((row) => row.ticketId === ticketId)) return;
+    receipts.value.push({
+      ticketId,
+      ticketVersion: ticket.version,
+      ticketNo: ticket.number,
+      boxCode: '',
+      quantity: /^[1-9]\d{0,7}$/.test(ticket.quantity) ? parseInt(ticket.quantity, 10) : undefined,
+    });
+    void find();
+  }
+  function removeTickets() {
+    if (busy.value || !batch.value) return;
+    const ids = new Set(selection.targets.map((row) => row.ticketId));
+    receipts.value = receipts.value.filter((row) => !ids.has(row.ticketId));
+    selection.clear();
+    selection.locate(undefined);
   }
   function pickTicket() {
     const ticket = tickets.value.find((t) => t.id === draft.value.ticketId);
@@ -206,6 +321,10 @@
     kind.value = undefined;
     orderLine.value = undefined;
     draft.value = {};
+    batch.value = false;
+    receipts.value = [];
+    selection.clear();
+    selection.locate(undefined);
     storage.value = [];
     tickets.value = [];
     searching.value = false;
@@ -215,8 +334,9 @@
     if (busy.value) return false;
     return panel.value?.requestClose() ?? false;
   }
-  async function showModal(id?: Id, operation?: Kind, receipt?: PieceVO, line?: Id) {
+  async function showModal(id?: Id, operation?: Kind, receipt?: PieceVO, line?: Id, byBox = false) {
     if (busy.value || isOpen.value || !can('query')) return;
+    if (byBox && (id || receipt || line || (operation !== 'cutIn' && operation !== 'semiIn') || !write('boxCode', true))) return;
     if (!id) {
       if (!operation || !can(operation)) return;
       const missing = required(operation).filter((k) => !write(k, true));
@@ -242,6 +362,7 @@
       const row = id ? (await api.detail(id)).data : undefined;
       if (!valid()) return;
       if (id && (!row || row.id !== id || row.version == null)) throw new Error('专账版本不可用');
+      batch.value = byBox;
       original.value = row;
       source.value = receipt;
       kind.value = row?.kind || operation;
@@ -270,6 +391,21 @@
       if (seq === sequence) loading.value = false;
     }
   }
+  function confirmReceipts() {
+    const count = new Set(receipts.value.map((row) => row.boxCode.trim())).size;
+    const total = receipts.value.reduce((sum, row) => sum + (row.quantity || 0), 0);
+    return new Promise<boolean>((resolve) => {
+      Modal.confirm({
+        title: `确认收货 ${count} 箱，共 ${total} 件？`,
+        content: `本次保存全部 ${receipts.value.length} 张工票，包括筛选后暂时隐藏的行。每张工票生成一张草稿，过账后才计入实存。`,
+        okText: '保存草稿',
+        cancelText: '继续核对',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+        afterClose: () => resolve(false),
+      });
+    });
+  }
   async function save() {
     if (busy.value || !editable.value || !isOpen.value || !kind.value) return false;
     saving.value = true;
@@ -279,7 +415,17 @@
       const row = original.value,
         op = kind.value,
         value = draft.value;
-      if (!row) {
+      if (batch.value) {
+        if (!value.warehouseId || !receipts.value.length || !write('boxCode', true) || required(op).some((key) => !write(key, true))) {
+          message.warning('请选择收货仓和工票，并核对收货权限');
+          return false;
+        }
+        const invalid = receipts.value.find((r) => !r.boxCode?.trim() || !r.quantity || r.quantity < 1 || !Number.isInteger(r.quantity));
+        if (invalid) {
+          message.warning('请核对工票 ' + invalid.ticketNo + ' 的箱码和入库件数');
+          return false;
+        }
+      } else if (!row) {
         const missing = required(op).filter((k) => !write(k, true) || value[k as keyof Draft] == null);
         if (missing.length || value.ticketVersion == null) {
           message.warning('请补全工票和必填信息');
@@ -291,6 +437,7 @@
         }
       }
       if (
+        !batch.value &&
         writable('quantity') &&
         (value.quantity == null ||
           !Number.isInteger(value.quantity) ||
@@ -305,9 +452,24 @@
       }
       if (!extra.validate()) return false;
       const config = extra.design.actionConfig();
-      if (!row) {
+      if (batch.value) {
+        if (op !== 'cutIn' && op !== 'semiIn') return false;
+        if (!(await confirmReceipts()) || seq !== sequence || !isCurrentSession(session) || !can(op) || !write('boxCode', true)) return false;
+        const rows = receipts.value.map(({ ticketId, ticketVersion, boxCode, quantity }) =>
+          extra.attach({
+            ticketId,
+            ticketVersion,
+            boxCode: boxCode.trim(),
+            quantity,
+            warehouseId: value.warehouseId,
+            remark: writable('remark') ? value.remark : undefined,
+          })
+        );
+        await api[`${op}Batch`](rows, config);
+      } else if (!row) {
         const data = { ...value, productionLineId: orderLine.value };
         if (!writable('remark')) delete data.remark;
+        if (!writable('boxCode') || !data.boxCode?.trim()) delete data.boxCode;
         await api[op](extra.attach(data), config);
       } else if (Object.keys(patch.value).length || extra.dirty.value) {
         await api.update(extra.attach({ ...patch.value, id: row.id, version: row.version }), config);
@@ -316,7 +478,7 @@
         return true;
       }
       if (seq !== sequence || !isCurrentSession(session)) return false;
-      message.success('专账草稿已保存');
+      message.success(batch.value ? '已生成 ' + receipts.value.length + ' 张入库草稿' : '专账草稿已保存');
       close();
       emit('reloadList');
       return true;

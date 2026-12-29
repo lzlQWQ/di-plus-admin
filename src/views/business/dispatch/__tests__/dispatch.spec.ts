@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { actions, payload, transitions, useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
+import { actions, batchProgress, payload, transitions, useDispatchAccess } from '/@/constants/business/dispatch/dispatch-const';
 import type { Dispatch } from '/@/api/business/dispatch/dispatch-model';
 
 const blocked = vi.hoisted(() => new Set<string>());
@@ -51,6 +51,30 @@ describe('派工和交接', () => {
     blocked.add('dispatchJobCreate.employeeId:edit');
     expect(auth.write('employeeId', true)).toBe(false);
     expect(auth.write('employeeId', false)).toBe(true);
+    blocked.clear();
+  });
+  it('只提交本批签收件数，未填件数沿用全部签收', () => {
+    const job = { ...row, quantity: '10.000000', receivedQuantity: '4.000000' };
+    const batch = batchProgress(job, 'receive');
+    expect(batch?.remaining).toBe('6');
+    const draft = { ...job, receiptQuantity: '3', repairQuantity: '1' };
+    expect(payload(draft, job, 'receive', (key) => key === 'quantity')).toEqual({ id: job.id, version: 3, receiptQuantity: '3' });
+    expect(payload({}, job, 'receive', () => true)).toEqual({ id: job.id, version: 3 });
+    expect(payload(draft, job, 'receive', () => false)).toEqual({ id: job.id, version: 3 });
+    blocked.add('dispatchJob.quantity');
+    expect(useDispatchAccess().allowed({ ...job, status: 'PENDING' }, 'reverse')).toBe(false);
+    blocked.clear();
+  });
+  it('分批修复量与原返工数量共用权限，不夹带累计进度', () => {
+    const job = { ...row, reworkQuantity: '8', repairedQuantity: '3' };
+    expect(batchProgress(job, 'repair')?.remaining).toBe('5');
+    expect(payload({ ...job, repairQuantity: '2' }, job, 'repair', (key) => key === 'reworkQuantity')).toEqual({
+      id: job.id,
+      version: 3,
+      repairQuantity: '2',
+    });
+    blocked.add('dispatchJob.reworkQuantity');
+    expect(useDispatchAccess().view('repairedQuantity')).toBe(false);
     blocked.clear();
   });
 });

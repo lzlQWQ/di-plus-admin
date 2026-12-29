@@ -78,6 +78,7 @@
       <a-alert v-if="failed" type="error" message="派工列表加载失败，请刷新重试" />
       <RecordTable
         v-else
+        empty-hint="派工单关联已扫码的裁剪工票、已审核工序和在职员工。"
         v-bind="list.table"
         :columns="company?.arranged ?? columns"
         :query="query"
@@ -102,7 +103,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -165,7 +166,7 @@
   const failed = ref(false);
   const loading = ref(false);
   const blocked = computed(() => loading.value || !!editor.value?.busy || !can('query'));
-  const numeric = new Set(['planQuantity', 'quantity', 'reworkQuantity']);
+  const numeric = new Set(['planQuantity', 'quantity', 'receivedQuantity', 'reworkQuantity', 'repairedQuantity']);
   const statusName = (value: Status) => statuses[value];
   const baseColumns = computed(() =>
     order.filter(view).map((dataIndex) => ({

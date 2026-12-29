@@ -1,5 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { access, changes, bundleSummary } from '/@/constants/business/cutting/plan/plan-const';
+import { access, changes, bundleSummary, batchDraft, reviewBatch } from '/@/constants/business/cutting/plan/plan-const';
+
+it('勾选后按表头筛选会先恢复全部配码，不能在有隐藏行时批量保存', () => {
+  const selected = ['A', 'B'];
+  let visible = ['A'];
+  const table = {
+    hasQuery: true,
+    reset() {
+      this.hasQuery = false;
+      visible = [...selected];
+    },
+  };
+  expect(reviewBatch()).toBe(false);
+  expect(reviewBatch(table)).toBe(false);
+  expect(visible).toEqual(selected);
+  expect(reviewBatch(table)).toBe(true);
+});
+
+it('批量转入只复制来源主键、版本、日期与可裁上限，逐行修改计划数不改变原余量', () => {
+  const source = {
+    mpsLineId: '9007199254740993',
+    scheduleId: '9007199254740994',
+    sourceVersion: 5,
+    cutDate: '2026-12-29',
+    quantity: 12,
+    mpsNumber: 'CT001',
+    itemCode: 'A',
+  };
+  const row = batchDraft(source);
+  row.quantity = 8;
+  expect(row).toEqual({
+    mpsLineId: source.mpsLineId,
+    scheduleId: source.scheduleId,
+    sourceVersion: 5,
+    cutDate: source.cutDate,
+    quantity: 8,
+    remaining: 12,
+  });
+  expect(source.quantity).toBe(12);
+});
 
 describe('裁剪工票', () => {
   it('区分新建字段、修改和工票专用操作', () => {

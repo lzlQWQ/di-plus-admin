@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { display, kinds, permittedAction, pieceAccess, required } from '/@/constants/business/pieces/stock/stock-const';
+import { actionIssue, display, kinds, permittedAction, pieceAccess, required } from '/@/constants/business/pieces/stock/stock-const';
 
 vi.mock('/@/components/business/partner/reference', () => ({ canReference: () => false }));
 describe('工票专账', () => {
@@ -19,6 +19,17 @@ describe('工票专账', () => {
     expect(permittedAction('reverse', 'REVERSED')).toBe(false);
     expect(permittedAction('approve', 'VOID')).toBe(false);
   });
+  it('按选中的工票状态与票号决定能否整批办理', () => {
+    const first = { id: '1001', ticketId: '1', status: 'APPROVED' as const, version: 0 };
+    const second = { ...first, id: '1002', ticketId: '2' };
+    expect(actionIssue('post', [first, second])).toBe('');
+    expect(actionIssue('post', [first, { ...second, status: 'DRAFT' }])).toContain('状态');
+    expect(actionIssue('void', [first, { ...second, status: 'DRAFT' }])).toBe('');
+    expect(actionIssue('post', [first, { ...second, ticketId: '1' }])).toContain('同票');
+    expect(actionIssue('post', [first, { ...second, ticketId: undefined }])).toContain('同票');
+    expect(actionIssue('post', Array(51).fill(first))).toContain('50');
+    expect(display({ boxCode: '0002' }, 'boxCode')).toBe('0002');
+  });
   it('显示来源标签不显示长主键，零件数不丢失', () => {
     expect(display({ warehouseId: '999999999999999998' }, 'warehouseId')).toBe('—');
     expect(display({ ticketNo: 'TC0001' }, 'ticketId')).toBe('TC0001');
@@ -36,6 +47,10 @@ describe('工票专账', () => {
     expect(write('quantity', true)).toBe(true);
     expect(write('quantity', false)).toBe(false);
     expect(view('factoryId')).toBe(false);
+    expect(write('boxCode', true)).toBe(true);
+    expect(write('boxCode', false)).toBe(false);
+    deny.add('boxCode');
+    expect(write('boxCode', true)).toBe(false);
     deny.add('ticketNo');
     expect(view('ticketId')).toBe(false);
     deny.add('pieces:stock:post');

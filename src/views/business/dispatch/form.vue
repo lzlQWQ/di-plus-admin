@@ -85,8 +85,18 @@
       </RecordSection>
       <RecordSection v-if="operation" :title="actions[operation]">
         <a-alert v-if="operation === 'reverse'" type="warning" show-icon :message="reverseHint" />
+        <a-alert v-else-if="batch" type="info" show-icon :message="batchHint" />
         <a-alert v-else-if="!inputs.length" type="info" show-icon :message="'确认对当前派工执行“' + actions[operation] + '”？'" />
         <a-form layout="vertical" class="grid" :model="draft">
+          <a-form-item v-if="batch && writable(batch.field)" :name="batch.key" :label="labels[batch.key]">
+            <DecimalNumber
+              v-model:value="draft[batch.key]"
+              :min="1"
+              :precision="0"
+              :disabled="busy"
+              :placeholder="'留空办理剩余 ' + batch.remaining + ' 件'"
+            />
+          </a-form-item>
           <a-form-item
             v-for="key in inputs"
             :key="key"
@@ -156,6 +166,7 @@
   import {
     actionKeys,
     actions,
+    batchProgress,
     createKeys,
     labels,
     payload,
@@ -163,7 +174,7 @@
     statuses,
     useDispatchAccess,
   } from '/@/constants/business/dispatch/dispatch-const';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -208,10 +219,17 @@
   );
   const writable = (key: string) =>
     editable.value && (!original.value || !!operation.value || !['ticketId', 'processId'].includes(key)) && write(key, !original.value);
+  const batch = computed(() => (editable.value ? batchProgress(original.value, operation.value) : undefined));
+  const batchHint = computed(() => {
+    const item = batch.value;
+    if (!item) return '';
+    const next = operation.value === 'receive' ? '全部签收后才能计件或入库。' : '全部修复后才能交接。';
+    return '剩余 ' + item.remaining + ' 件。' + (writable(item.field) ? '可分批填写，留空办理全部余量。' : '确认将办理全部余量。') + next;
+  });
   const required = (key: string) => key !== 'remark' || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const main = computed(() => createKeys.filter((key) => view(key) && (required(key) || extra.design.shown(key))));
   const facts = computed(() =>
-    ['quantity', 'onlineAt', 'offlineAt', 'receiverName', 'sentAt', 'receivedAt', 'reworkQuantity', 'reason', 'createTime', 'updateTime'].filter(
+    ['quantity', 'onlineAt', 'offlineAt', 'receiverName', 'sentAt', 'receivedQuantity', 'receivedAt', 'reworkQuantity', 'repairedQuantity', 'reason', 'createTime', 'updateTime'].filter(
       (key) => view(key) && original.value?.[key as keyof Dispatch] != null
     )
   );
@@ -220,6 +238,7 @@
       case 'RECEIVED':
         return '冲销签收后恢复为交接待收。已计件或入库时请先撤销下游引用。';
       case 'PENDING':
+        if (view('quantity') && original.value.receivedQuantity) return '将冲销本次交接的全部已签收件数，恢复为待收，接收员工保持不变。';
         return '冲销交接后清除接收员工，恢复为已下线。';
       case 'REWORK':
         return '冲销本次手工返工，恢复原下线数量。质检发起的返工须从原任务撤销。';
@@ -327,6 +346,18 @@
     try {
       const row = original.value;
       const action = operation.value;
+      const item = batch.value;
+      if (action === 'receive' || action === 'repair') {
+        if (!item) {
+          message.warning('请刷新核对待办理件数和权限');
+          return;
+        }
+        const value = draft.value[item.key];
+        if (value && (!writable(item.field) || !/^[1-9]\d*$/.test(value) || compareNumber(value, item.remaining) === 1)) {
+          message.warning('请核对数量修改权，本批须为正整数且不能超过剩余件数');
+          return;
+        }
+      }
       const missing = (action ? inputs.value : main.value.filter((key) => writable(key) && required(key))).find((key) => !draft.value[key]?.trim());
       if (missing) {
         message.warning('请填写' + labels[missing]);

@@ -21,6 +21,7 @@ export const labels = {
   kind: '业务类型',
   status: '状态',
   ticketId: '工票',
+  boxCode: '收货箱码',
   warehouseId: '仓库',
   targetWarehouseId: '调入仓',
   sourceId: '原入库单',
@@ -50,6 +51,7 @@ export const listKeys: Column[] = [
   'kind',
   'status',
   'ticketId',
+  'boxCode',
   'warehouseId',
   'targetWarehouseId',
   'sourceId',
@@ -85,6 +87,15 @@ export function permittedAction(action: Action, status?: Status) {
   if (action === 'void') return status === 'DRAFT' || status === 'APPROVED';
   if (action === 'reverse') return status === 'POSTED';
   return status === 'APPROVED';
+}
+export const batchLimit = 50;
+export function actionIssue(action: Action, rows: readonly PieceVO[]) {
+  if (!rows.length) return '请先选中单据';
+  if (rows.length > batchLimit) return '一次最多办理 ' + batchLimit + ' 张单据';
+  if (rows.some((row) => !permittedAction(action, row.status))) return '选中的单据状态不允许' + transitions[action];
+  if (rows.length > 1 && (rows.some((row) => !row.ticketId) || new Set(rows.map((row) => row.ticketId)).size !== rows.length))
+    return '批办须选不同的工票，同票单据请按业务顺序分别办理';
+  return '';
 }
 export function required(kind: Kind): Column[] {
   const keys: Column[] = ['ticketId', 'warehouseId', 'quantity'];

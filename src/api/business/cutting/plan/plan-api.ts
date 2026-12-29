@@ -21,6 +21,8 @@ export const cuttingApi = {
     return { ...result, data: result.data.map(({ ticketNo, ticketQty, ...row }): CuttingTicket => ({ ...row, number: ticketNo, quantity: ticketQty })) };
   },
   create: (data: CuttingPayload, config?: Parameters<typeof postRequest>[2]) => response<Id>(postRequest(base, data, config)),
+  createBatch: (plans: CuttingPayload[], config?: Parameters<typeof postRequest>[2]) =>
+    response<Id[]>(postRequest(`${base}/batches`, { plans }, config)),
   update: (data: CuttingPayload, config?: Parameters<typeof putRequest>[2]) => response<Id>(putRequest(base, data, config)),
   act: (action: CuttingAction, payload: TicketAction) => response<Id>(putRequest(`${base}/${action}`, payload)),
 };

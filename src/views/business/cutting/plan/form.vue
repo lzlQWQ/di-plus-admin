@@ -6,7 +6,7 @@
     :busy="busy"
     :navigation="original ? navigation : undefined"
     :title="title"
-    :draft="draft"
+    :draft="batchMode ? { ...draft, batchPlans } : draft"
     :change-labels="labels"
     :dirty="dirty"
     :tracking-ready="!loading"
@@ -30,33 +30,66 @@
                   placeholder="制单号"
                   :maxlength="100"
                   :loading="searching"
-                  :disabled="busy"
+                  :disabled="busy || hasBatch"
                   @search="loadSources"
                 />
-                <span>选择配码行或排产，自动带入日期与可裁件数</span>
+                <span v-if="batchMode">已选 {{ batchPlans.length }} / {{ maxBatchPlans }} 行，合计 {{ batchTotal }} 件</span>
+                <span v-else>选择配码行或排产，自动带入日期与可裁件数</span>
+                <a-button v-if="sourceTable?.hasQuery" type="link" :disabled="busy" @click="sourceTable.reset()">恢复全部来源</a-button>
+                <a-button v-if="hasBatch" type="link" :disabled="busy" @click="selectedRows = {}">清空已选</a-button>
               </a-space>
+              <a-alert
+                v-if="batchMode"
+                type="info"
+                show-icon
+                message="选择至少两条不同配码，每行生成一张草稿。逐行填写日期和件数，下方其余字段共用。任一行失败都不会保存。"
+              />
               <RecordTable
+                ref="sourceTable"
                 :columns="sourceColumns"
                 :table-id="TABLE_ID_CONST.BUSINESS.CUTTING_SOURCE"
                 :row-key="sourceKey"
                 :data-source="sources"
                 :loading="searching"
                 :pagination="false"
-                :scroll="{ x: 'max-content', y: 182 }"
+                :scroll="{ x: 'max-content', y: batchMode ? 278 : 182 }"
                 size="small"
                 bordered
               >
                 <template #bodyCell="{ record, column }">
-                  <a-button v-if="column.key === 'pick'" type="link" :disabled="busy" @click="pick(record)">{{
+                  <a-checkbox
+                    v-if="column.key === 'pick' && batchMode"
+                    :checked="!!selectedRows[sourceKey(record)]"
+                    :disabled="busy || (!selectedRows[sourceKey(record)] && unavailable(record))"
+                    aria-label="选择配码行"
+                    @change="toggle(record)"
+                  />
+                  <a-button v-else-if="column.key === 'pick'" type="link" :disabled="busy" @click="pick(record)">{{
                     selected && sourceKey(selected) === sourceKey(record) ? '已选' : '选择'
                   }}</a-button>
+                  <a-input-number
+                    v-else-if="column.key === 'planned' && selectedRows[sourceKey(record)]"
+                    v-model:value="selectedRows[sourceKey(record)].quantity"
+                    :precision="0"
+                    :min="1"
+                    :max="record.quantity"
+                    :disabled="busy || !writable('quantity')"
+                    aria-label="计划件数"
+                  />
+                  <a-date-picker
+                    v-else-if="column.dataIndex === 'cutDate' && selectedRows[sourceKey(record)]"
+                    v-model:value="selectedRows[sourceKey(record)].cutDate"
+                    value-format="YYYY-MM-DD"
+                    :allow-clear="false"
+                    :disabled="busy || !writable('cutDate')"
+                  />
                   <template v-else-if="column.dataIndex === 'scheduleNumber'">{{ record.scheduleNumber || '直接转入' }}</template>
                 </template>
               </RecordTable>
             </section>
             <a-form layout="vertical" :model="draft" :disabled="busy" @finish="save">
               <div class="grid">
-                <a-form-item v-for="key in editable.filter(view)" :key="key" :label="labels[key]" :required="['quantity', 'cutDate'].includes(key)">
+                <a-form-item v-for="key in visibleFields" :key="key" :label="labels[key]" :required="['quantity', 'cutDate'].includes(key)">
                   <a-date-picker
                     v-if="key === 'cutDate'"
                     v-model:value="draft.cutDate"
@@ -137,7 +170,9 @@
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy" @click="requestClose">{{ editableDraft ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editableDraft" type="primary" :loading="saving" :disabled="busy || !dirty || !extra.ready.value" @click="save">保存</a-button>
+        <a-button v-if="editableDraft" type="primary" :loading="saving" :disabled="busy || !dirty || !extra.ready.value" @click="save">
+          {{ batchMode ? '批量保存草稿' : '保存' }}
+        </a-button>
         <a-popconfirm
           v-for="action in mainActions"
           :key="action"
@@ -183,6 +218,9 @@
     cardFields,
     cardAccess,
     bundleSummary,
+    batchDraft,
+    maxBatchPlans,
+    reviewBatch,
     changes,
   } from '/@/constants/business/cutting/plan/plan-const';
 
@@ -206,23 +244,33 @@
     failed = ref(false),
     isOpen = ref(false);
   const busy = computed(() => loading.value || saving.value || searching.value);
-  const title = computed(() => (original.value ? '裁剪计划 ' + (view('number') ? original.value.number || '' : '') : '新建裁剪计划'));
+  const batchMode = ref(false);
+  const sourceTable = ref<{ hasQuery: boolean; reset: () => void }>();
+  const selectedRows = ref<Record<string, ReturnType<typeof batchDraft>>>({});
+  const batchPlans = computed(() => Object.values(selectedRows.value));
+  const hasBatch = computed(() => batchPlans.value.length > 0);
+  const batchTotal = computed(() => batchPlans.value.reduce((sum, item) => sum + (item.quantity || 0), 0));
+  const title = computed(() =>
+    original.value ? '裁剪计划 ' + (view('number') ? original.value.number || '' : '') : batchMode.value ? '批量转裁剪计划' : '新建裁剪计划'
+  );
   const editableDraft = computed(
-    () => !failed.value && !loading.value && (original.value ? can('update') && view('status') && original.value.status === 'DRAFT' : can('add'))
+    () => !failed.value && !loading.value && (original.value ? can('update') && view('status') && original.value.status === 'DRAFT' : can('add') && (!batchMode.value || can('batch')))
   );
   const writable = (key: string) => editableDraft.value && write(key, !original.value);
   const patch = computed(() => changes(draft.value, original.value, writable));
-  const dirty = computed(() => editableDraft.value && (!!Object.keys(patch.value).length || extra.dirty.value));
+  const dirty = computed(() => editableDraft.value && (hasBatch.value || !!Object.keys(patch.value).length || extra.dirty.value));
+  const visibleFields = computed(() => editable.filter((key) => view(key) && (!batchMode.value || !['quantity', 'cutDate'].includes(key))));
   const summary = computed(() => (['actualQty', 'layers', 'ratio', 'bundleSize'].every(view) ? bundleSummary(draft.value) : ''));
   const sourceLabels = computed(() => (['mpsNumber', 'scheduleNumber', 'itemCode', 'color', 'sizeName'] as const).filter(view));
   const sourceColumns = computed(() => [
+    ...(batchMode.value ? [{ key: 'pick', title: '选择', width: 68, fixed: 'left' as const }] : []),
     ...[...sourceLabels.value, 'quantity', 'cutDate'].map((dataIndex) => ({
       dataIndex,
       key: dataIndex,
       title: dataIndex === 'quantity' ? '可裁件数' : labels[dataIndex],
-      width: dataIndex.endsWith('Number') ? 200 : 125,
+      width: dataIndex.endsWith('Number') ? 200 : dataIndex === 'cutDate' && batchMode.value ? 172 : 125,
     })),
-    { key: 'pick', title: '操作', width: 76 },
+    batchMode.value ? { key: 'planned', title: '计划件数', width: 132 } : { key: 'pick', title: '操作', width: 76 },
   ]);
   const cardColumns = computed(() =>
     cardFields
@@ -240,11 +288,21 @@
     return list.filter(act);
   });
   const sourceKey = (row: CuttingSource) => row.mpsLineId + '-' + (row.scheduleId ?? '');
+  const unavailable = (row: CuttingSource) =>
+    batchPlans.value.length >= maxBatchPlans || batchPlans.value.some((item) => item.mpsLineId === row.mpsLineId);
+  function toggle(row: CuttingSource) {
+    if (busy.value || !batchMode.value || !can('batch') || !writable('mpsLineId') || (row.scheduleId && !writable('scheduleId'))) return;
+    const key = sourceKey(row);
+    if (selectedRows.value[key]) delete selectedRows.value[key];
+    else if (!unavailable(row)) selectedRows.value[key] = batchDraft(row);
+  }
   let sequence = 0;
   function close() {
     ++sequence;
     isOpen.value = false;
     original.value = undefined;
+    selectedRows.value = {};
+    batchMode.value = false;
     draft.value = {};
     sources.value = [];
     selected.value = undefined;
@@ -260,7 +318,7 @@
     return panel.value?.requestClose() ?? false;
   }
   async function loadSources() {
-    if (searching.value || !can('add')) return;
+    if (searching.value || hasBatch.value || !can('add')) return;
     searching.value = true;
     const token = sequence,
       session = captureSession();
@@ -303,8 +361,9 @@
       loading.value = false;
     }
   }
-  async function showModal(id?: Id) {
+  async function showModal(id?: Id, batch = false) {
     if (busy.value || isOpen.value || !can('query')) return;
+    if (batch && (id || !can('add') || !can('batch'))) return;
     if (!id) {
       const denied = ['mpsLineId', 'cutDate', 'quantity'].filter((k) => !write(k, true));
       if (denied.length) {
@@ -312,6 +371,7 @@
         return;
       }
     }
+    batchMode.value = batch;
     isOpen.value = true;
     await load(id);
   }
@@ -331,7 +391,7 @@
       session = captureSession();
     try {
       const row = original.value;
-      if (!row && !selected.value) {
+      if (!row && !batchMode.value && !selected.value) {
         message.warning('请选择一条制单配码或排产');
         return false;
       }
@@ -346,6 +406,21 @@
       const config = extra.design.actionConfig();
       if (row) {
         await api.update(extra.attach({ ...payload, id: row.id, version: row.version }), config);
+      } else if (batchMode.value) {
+        if (!reviewBatch(sourceTable.value)) {
+          message.warning('请在完整来源列表中核对全部勾选的配码和件数，再次点击保存');
+          return false;
+        }
+        const plans = batchPlans.value;
+        if (!can('batch') || !['mpsLineId', 'cutDate', 'quantity'].every(writable) || plans.some((line) => line.scheduleId && !writable('scheduleId'))) {
+          message.warning('请核对批量转入权限和来源填写权');
+          return false;
+        }
+        if (plans.length < 2 || plans.length > maxBatchPlans || plans.some((line) => !line.cutDate || !line.quantity || line.quantity > line.remaining)) {
+          message.warning('请至少选择两条配码并核对各行计划日期和可裁件数');
+          return false;
+        }
+        await api.createBatch(plans.map((line) => extra.attach({ ...payload, ...line })), config);
       } else {
         const source = selected.value!;
         if (!write('mpsLineId', true) || (source.scheduleId && !write('scheduleId', true))) return false;
@@ -365,7 +440,7 @@
         );
       }
       if (token !== sequence || !isCurrentSession(session)) return false;
-      message.success('已保存裁剪计划');
+      message.success(batchMode.value ? '已保存 ' + batchPlans.value.length + ' 张裁剪草稿' : '已保存裁剪计划');
       close();
       emit('reloadList');
       return true;
@@ -427,9 +502,16 @@
   .source,
   .scanner {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     margin-bottom: 14px;
     min-width: 0;
+  }
+  .source :deep(.ant-space-item),
+  .scanner :deep(.ant-space-item) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   .summary {
     margin: 6px 0 10px;

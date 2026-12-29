@@ -1,5 +1,6 @@
 import type { Action, Dispatch, Status } from '/@/api/business/dispatch/dispatch-model';
 import { useUserStore } from '/@/store/modules/system/user';
+import Decimal from 'decimal.js';
 
 export const resource = 'dispatchJob';
 export const statuses: Record<Status, string> = {
@@ -25,7 +26,7 @@ export const actions: Record<Action, string> = {
   handover: '交接送出',
   receive: '待收签收',
   rework: '发起返工',
-  repair: '完成返工',
+  repair: '登记修复',
   reverse: '冲销',
   cancel: '取消派工',
 };
@@ -53,8 +54,10 @@ export const columns = [
   'offlineAt',
   'receiverName',
   'sentAt',
+  'receivedQuantity',
   'receivedAt',
   'reworkQuantity',
+  'repairedQuantity',
   'reason',
   'remark',
   'createTime',
@@ -74,7 +77,11 @@ export const labels: Record<string, string> = {
   receiverName: '接收员工姓名',
   sentAt: '交接发出时间',
   receivedAt: '交接签收时间',
+  receivedQuantity: '累计签收件数',
+  receiptQuantity: '本批签收件数',
   reworkQuantity: '本次返工件数',
+  repairedQuantity: '本轮已修复件数',
+  repairQuantity: '本批修复件数',
   reason: '最近操作原因',
   remark: '计划备注',
   createTime: '创建时间',
@@ -90,7 +97,23 @@ export const references: Record<string, string> = {
   processName: 'processId',
   employeeName: 'employeeId',
   receiverName: 'receiverId',
+  receivedQuantity: 'quantity',
+  repairedQuantity: 'reworkQuantity',
 };
+
+// 整单操作不要求改件数。分批登记复用对应件数修改权，不向接口回传累计量。
+export function batchProgress(row?: Dispatch, action?: Action) {
+  if (!row || (action !== 'receive' && action !== 'repair')) return;
+  const receiving = action === 'receive';
+  const total = receiving ? row.quantity : row.reworkQuantity;
+  if (!total) return;
+  const done = receiving ? row.receivedQuantity : row.repairedQuantity;
+  return {
+    key: receiving ? 'receiptQuantity' : 'repairQuantity',
+    field: receiving ? 'quantity' : 'reworkQuantity',
+    remaining: new Decimal(total).minus(done ?? 0).toFixed(),
+  };
+}
 export const createKeys = ['ticketId', 'processId', 'employeeId', 'planDate', 'planQuantity', 'remark'];
 export const actionKeys: Partial<Record<Action, string[]>> = {
   online: ['scanCode'],
@@ -118,6 +141,7 @@ export function useDispatchAccess() {
     if (['online', 'offline'].includes(action) && (!view('ticketId') || !view('number'))) return false;
     if (['offline', 'supplement', 'adjust'].includes(action) && !view('planQuantity')) return false;
     if (['handover', 'receive', 'rework'].includes(action) && !view('quantity')) return false;
+    if (action === 'reverse' && ['PENDING', 'RECEIVED'].includes(row.status) && !view('quantity')) return false;
     if (action === 'receive' && !view('receiverId')) return false;
     if (action === 'repair' && !view('reworkQuantity')) return false;
     return (actionKeys[action] ?? []).every((key) => key === 'scanCode' || write(key));
@@ -128,6 +152,8 @@ export function useDispatchAccess() {
 // 按动作限定请求字段，不能回传未授权或未变化的原单属性。
 export function payload(draft: Record<string, unknown>, row: Dispatch | undefined, action: Action | undefined, writable: (key: string) => boolean) {
   const body: Record<string, unknown> = row ? { id: row.id, version: row.version } : {};
+  const batch = batchProgress(row, action);
+  if (batch && writable(batch.field) && draft[batch.key] != null && draft[batch.key] !== '') body[batch.key] = draft[batch.key];
   const keys = action ? actionKeys[action] ?? [] : row ? createKeys.slice(2) : createKeys;
   for (const key of keys) {
     if (key !== 'scanCode' && !writable(key)) continue;

@@ -1,5 +1,5 @@
 import type { useUserStore } from '/@/store/modules/system/user';
-import type { CuttingFields, CuttingAction } from '/@/api/business/cutting/plan/plan-model';
+import type { CuttingFields, CuttingAction, CuttingSource } from '/@/api/business/cutting/plan/plan-model';
 
 export const resource = 'cuttingPlan';
 export const actions: Record<CuttingAction, string> = {
@@ -43,6 +43,7 @@ export const labels: Record<string, string> = {
   remark: '备注',
   status: '计划状态',
   planId: '裁剪计划',
+  batchPlans: '批量转入的配码行',
   ticketNo: '工票号',
   ticketQty: '本扎件数',
   ticketStatus: '工票状态',
@@ -75,6 +76,21 @@ export const planFields = [
 export const cardFields = ['seq', 'ticketNo', 'ticketQty', 'ticketStatus', 'parentNo', 'reason', 'scanTime'];
 export const cardAccess = ['tickets', 'ticketStatus', 'ticketNo', 'ticketQty'];
 export const approvalFields = ['quantity', 'actualQty', 'marker', 'markerLength', 'layers', 'ratio', 'bundleSize'];
+export const maxBatchPlans = 50;
+
+// 每条来源保留选择时的版本和可裁上限，按配码去重，不能从公共输入覆盖来源。
+export function batchDraft(source: CuttingSource) {
+  const { mpsLineId, scheduleId, sourceVersion, cutDate, quantity } = source;
+  return { mpsLineId, scheduleId, sourceVersion, cutDate, quantity, remaining: quantity };
+}
+
+// 表头筛选可能暂时隐藏勾选的配码。恢复全部来源后由经办人再次核对，不在本次点击中提交。
+export function reviewBatch(table?: { hasQuery: boolean; reset: () => void }) {
+  if (!table) return false;
+  if (!table.hasQuery) return true;
+  table.reset();
+  return false;
+}
 
 type Access = Pick<ReturnType<typeof useUserStore>, 'hasPermission' | 'canViewField' | 'canEditField' | 'permissionsReady'>;
 export function access(user: Access) {
