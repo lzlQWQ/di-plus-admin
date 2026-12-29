@@ -2,22 +2,24 @@
 <template>
   <!--左侧菜单分为两部分：1、顶部logo区域，包含 logo和名称;2、下方菜单区域-->
   <!-- 1、顶部logo区域 -->
-  <div class="logo" @click="onGoHome" :style="sideMenuWidth" v-if="!collapsed">
+  <div class="logo" @click="onGoHome" v-if="!collapsed">
     <img class="logo-img" :src="config.menuLogo" alt="" />
     <div class="title">
-      <span class="website-name">{{ websiteName }}</span>
-      <span class="identity-name" v-if="identityLabel">{{ identityLabel }}</span>
+      <span class="website-name" :title="websiteName">{{ websiteName }}</span>
+      <span class="identity-name" v-if="identityLabel" :title="identityLabel">{{ identityLabel }}</span>
     </div>
   </div>
   <div class="min-logo" @click="onGoHome" v-if="collapsed"><img class="logo-img" :src="config.menuLogo" alt="" /></div>
   <!-- 2、下方菜单区域： 这里使用一个递归菜单解决 -->
-  <div class="menu-scroll" :class="{'compact-rail':collapsed}"><RecursionMenu :collapsed="collapsed" ref="menuRef" /></div>
+  <div ref="scrollArea" class="menu-scroll" :class="{ 'compact-rail': collapsed }" @transitionend="onGroupOpened">
+    <RecursionMenu :collapsed="collapsed" />
+  </div>
   <MenuSearch :collapsed="collapsed" />
 </template>
 <script setup lang="ts">
   import MenuSearch from './menu-search.vue';
-  import { computed, nextTick, ref, watch } from 'vue';
-  import { useRouter } from 'vue-router';
+  import { computed, nextTick, ref, watch, onMounted } from 'vue';
+  import { useRoute, useRouter } from 'vue-router';
   import RecursionMenu from './recursion-menu.vue';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
@@ -26,87 +28,66 @@
   const userStore = useUserStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
   const identityLabel = computed(() => userStore.departmentName || '');
-const sideMenuWidth = computed(() => 'width:' + Math.min(420, Math.max(184, config.sideMenuWidth)) + 'px');
-const props = defineProps({ collapsed: { type: Boolean, required: false, default: false } });
-const menuRef = ref();
-watch(
-    () => props.collapsed,
-    (newValue) => {
-      // 如果是展开菜单的话，重新获取更新菜单的展开项: openkeys和selectKeys
-      if (!newValue) {
-        nextTick(() => menuRef.value.updateOpenKeysAndSelectKeys());
-      }
+  const props = defineProps({ collapsed: { type: Boolean, default: false } });
+  const route = useRoute();
+  const router = useRouter();
+  const scrollArea = ref<HTMLElement>();
+  function onGroupOpened(event: TransitionEvent) {
+    if (event.propertyName === 'height' && event.target instanceof HTMLElement && event.target.querySelector('.ant-menu-item-selected')) {
+      revealCurrentPage();
     }
-  );
-const router = useRouter();
-function onGoHome() {
+  }
+  function revealCurrentPage() {
+    // 搜索或切换页签后只移动侧栏，避免把主表与表单一并滚走。
+    void nextTick(() => {
+      const area = scrollArea.value;
+      const selector = props.collapsed ? '.ant-menu-item-selected, .ant-menu-submenu-selected > .ant-menu-submenu-title' : '.ant-menu-item-selected';
+      const target = area?.querySelector(selector);
+      if (!area || !target) return;
+      const bounds = area.getBoundingClientRect();
+      const row = target.getBoundingClientRect();
+      if (row.top < bounds.top) area.scrollTop += row.top - bounds.top;
+      else if (row.bottom > bounds.bottom) area.scrollTop += row.bottom - bounds.bottom;
+    });
+  }
+  onMounted(revealCurrentPage);
+  watch([() => route.name, () => props.collapsed, () => userStore.getMenuTree], revealCurrentPage, { flush: 'post' });
+
+  function onGoHome() {
     router.push({ name: HOME_PAGE_NAME });
   }
 </script>
 <style lang="less" scoped>
-  .shadow {
-    box-shadow: 2px 0 6px rgba(0, 21, 41, 0.35);
+  .logo, .min-logo {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: @header-user-height;
+    gap: 8px;
+    padding-inline: 12px;
+    border-bottom: 1px solid var(--di-menu-border);
+    cursor: pointer;
+    color: var(--di-menu-text);
   }
-  .side-menu {
-    min-height: 100vh;
-    overflow-y: auto;
-    z-index: 10;
-    .min-logo {
-      height: @header-user-height;
-      line-height: @header-user-height;
-      padding: 0px 15px 0px 15px;
-      background-color: var(--di-menu-bg);
-      position: fixed;
-      width: 74px;
-      z-index: 21;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      .logo-img {
-        object-fit: contain;
-        width: 30px;
-        height: 30px;
-      }
+  .logo-img {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+  }
+  .title {
+    min-width: 0;
+    span {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
-    .logo {
-      height: @header-user-height;
-      line-height: @header-user-height;
-      background-color: var(--di-menu-bg);
-      padding: 0px 15px 0px 15px;
-      position: fixed;
-      z-index: 21;
-      display: flex;
-      cursor: pointer;
-      justify-content: center;
-      align-items: center;
-      .logo-img {
-        object-fit: contain;
-        width: 30px;
-        height: 30px;
-      }
-      .title {
-        color: var(--di-menu-text);
-        margin-left: 8px;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        .website-name {
-          font-size: 14px;
-          font-weight: 600;
-          line-height: 20px;
-        }
-        .identity-name {
-          font-size: 12px;
-          font-weight: 400;
-          line-height: 16px;
-          opacity: 0.75;
-        }
-      }
-    }
+    .website-name { font-size: 14px; font-weight: 600; line-height: 20px; }
+    .identity-name { font-size: 12px; line-height: 16px; color: var(--di-menu-secondary); }
   }
   .menu-scroll {
-    padding-top: @header-user-height;
-    height: calc(100dvh - 54px);
+    height: calc(100dvh - 54px - @header-user-height);
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: thin;
@@ -115,7 +96,15 @@ function onGoHome() {
 
   .compact-rail {
     :deep(.ant-menu-inline-collapsed) {
-      width: 74px;
+      width: 100%;
+      > .ant-menu-submenu-selected > .ant-menu-submenu-title {
+        background: var(--di-menu-muted);
+        box-shadow: inset 3px 0 var(--di-purple);
+        font-weight: 600;
+      }
+      &.ant-menu-dark > .ant-menu-submenu-selected > .ant-menu-submenu-title {
+        box-shadow: inset 3px 0 var(--di-yellow);
+      }
       > .ant-menu-item, > .ant-menu-submenu > .ant-menu-submenu-title {
         display: flex;
         justify-content: center;

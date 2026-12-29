@@ -3,15 +3,15 @@
   <div class="recursion-container" v-show="topMenu.children && topMenu.children.length > 0">
     <!-- 顶部顶级菜单名称 -->
     <div class="top-menu">
-      <span class="ant-menu">{{ topMenu.menuName }}</span>
+      <span :title="topMenu.menuName">{{ topMenu.menuName }}</span>
     </div>
     <!-- 次级菜单展示 -->
     <div class="bottom-menu">
-      <a-menu :selectedKeys="selectedKeys" :openKeys="openKeys" class="di-navigation" mode="inline" :inline-indent="12" @open-change="openKeys = $event">
+      <a-menu :theme="config.sideMenuTheme" :selectedKeys="selectedKeys" :openKeys="openKeys" class="di-navigation" mode="inline" :inline-indent="12" @open-change="openKeys = $event">
         <template v-for="item in topMenu.children" :key="item.id">
           <template v-if="item.visibleFlag">
             <template v-if="$lodash.isEmpty(item.children)">
-              <a-menu-item :key="item.id.toString()" @click="turnToPage(item)">
+              <a-menu-item :key="item.id" @click="turnToPage(item)">
                 <template #icon v-if="item.icon"> <component :is="$antIcons[item.icon ?? '']" /> </template> {{ item.menuName }}
               </a-menu-item>
             </template>
@@ -25,19 +25,21 @@
 <script setup lang="ts">
   import type { MenuVo } from '/@/types/user';
   import '../side-menu/navigation.less';
-  import { ref } from 'vue';
+  import { ref, onBeforeUnmount } from 'vue';
   import SubMenu from './sub-menu.vue';
   import { router } from '/@/router';
-  import _ from 'lodash';
   import menuEmitter from './side-expand-menu-mitt';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { theme } from 'ant-design-vue'; // 选中的顶级菜单
+  import { useAppConfigStore } from '/@/store/modules/system/app-config';
+  import { theme } from 'ant-design-vue';
+  const config = useAppConfigStore(); // 选中的顶级菜单
   const topMenu = ref<Partial<MenuVo>>({});
-  menuEmitter.on('selectTopMenu', onSelectTopMenu); // 监听选中顶级菜单事件
-  function onSelectTopMenu(selectedTopMenu: MenuVo) {
-    topMenu.value = selectedTopMenu;
-    if (selectedTopMenu.children && selectedTopMenu.children.length > 0) {
-      openKeys.value = _.map(selectedTopMenu.children, 'id').map((e) => e.toString());
+  menuEmitter.on('selectTopMenu', onSelectTopMenu);
+  onBeforeUnmount(() => menuEmitter.off('selectTopMenu', onSelectTopMenu)); // 监听选中顶级菜单事件
+  function onSelectTopMenu(selectedTopMenu?: MenuVo) {
+    topMenu.value = selectedTopMenu ?? {};
+    if (selectedTopMenu?.children?.length) {
+      openKeys.value = selectedTopMenu.children.filter((item) => item.children?.length).map((item) => item.id);
     } else {
       openKeys.value = [];
     }
@@ -49,12 +51,12 @@ function updateSelectKeyAndOpenKey(parentList: { name: string }[], currentSelect
     if (!parentList) {
       return;
     } //获取需要展开的menu key集合
-    openKeys.value = _.map(parentList, 'name');
+    openKeys.value = parentList.slice(1).map((parent) => parent.name);
     selectedKeys.value = [currentSelectKey];
   } // 页面跳转
   function turnToPage(route: MenuVo) {
-    useUserStore().deleteKeepAliveIncludes(route.id.toString());
-    router.push({ name: route.id.toString() });
+    useUserStore().deleteKeepAliveIncludes(route.id);
+    router.push({ name: route.id });
   }
 defineExpose({ updateSelectKeyAndOpenKey });
 const { useToken } = theme;
@@ -65,10 +67,12 @@ const { useToken } = theme;
   @color-border-secondary: v-bind('token.colorBorderSecondary');
   .recursion-container {
     height: 100%;
+    width: 0;
     background-color: @color-bg-container;
   }
-  .recursion-container { scrollbar-width: thin; }
+
   .bottom-menu {
+    scrollbar-width: thin;
     overflow: auto;
     display: flex;
     height: calc(100% - @header-user-height);
@@ -76,6 +80,13 @@ const { useToken } = theme;
   }
   .top-menu {
     overflow: hidden;
+    color: var(--di-menu-text);
+    span {
+      padding-inline: 8px;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
     display: flex;
     align-items: center;
     justify-content: center;

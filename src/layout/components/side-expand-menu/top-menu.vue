@@ -10,7 +10,7 @@
     <a-menu :selectedKeys="selectedKeys" mode="inline" class="di-navigation" :inline-indent="8" :theme="theme">
       <template v-for="item in menuTree" :key="item.id">
         <template v-if="item.visibleFlag">
-          <a-menu-item :key="item.id.toString()" @click="onSelectMenu(item)">
+          <a-menu-item :key="item.id" @click="onSelectMenu(item)">
             <template #icon> <component :is="$antIcons[item.icon ?? '']" /> </template> {{ item.menuName }}
           </a-menu-item>
         </template>
@@ -28,26 +28,24 @@
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   import { useUserStore } from '/@/store/modules/system/user';
   import menuEmitter from './side-expand-menu-mitt';
-  import { toId } from '/@/types/id';
+  import { useNavigationTree } from '../side-menu/use-menu-entries';
   const config = useAppConfigStore();
   const websiteName = computed(() => useAppConfigStore().websiteName);
 const theme = computed(() => useAppConfigStore().sideMenuTheme);
-const menuTree = computed(() => useUserStore().getMenuTree || []);
+const menuTree = useNavigationTree();
   const selectedKeys = ref<string[]>([]); // 选中菜单，页面跳转
   function onSelectMenu(menuItem: MenuVo) {
-    selectedKeys.value = [toId(menuItem.id)];
-    if (menuItem.menuType === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children?.every((e) => !e.visibleFlag))) {
-      useUserStore().deleteKeepAliveIncludes(toId(menuItem.id));
-      router.push({ name: toId(menuItem.id) });
+    selectedKeys.value = [menuItem.id];
+    if (Number(menuItem.menuType) === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children?.every((e) => !e.visibleFlag))) {
+      useUserStore().deleteKeepAliveIncludes(menuItem.id);
+      router.push({ name: menuItem.id });
     }
     menuEmitter.emit('selectTopMenu', menuItem);
   } // 更新选中的菜单
   function updateSelectKey(key: string) {
-    selectedKeys.value = [toId(key)];
-    let selectMenu = _.find(menuTree.value, (menu) => menu.id === toId(key));
-    if (selectMenu) {
-      menuEmitter.emit('selectTopMenu', selectMenu);
-    }
+    selectedKeys.value = [key];
+    let selectMenu = _.find(menuTree.value, (menu) => menu.id === key);
+    menuEmitter.emit('selectTopMenu', selectMenu);
   } //点击logo回到首页
   function onGoHome() {
     router.push({ name: HOME_PAGE_NAME });

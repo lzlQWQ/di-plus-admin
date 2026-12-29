@@ -4,12 +4,12 @@
   <a-row style="position: relative" v-show="pageTagFlag">
     <a-dropdown :trigger="['contextmenu']">
       <div class="page-tag">
-        <a-tabs style="width: 100%" type="card" :tab-position="mode" v-model:activeKey="selectedKey" size="small" @tabClick="selectTab">
+        <a-tabs style="width: 100%" type="card" tab-position="top" :active-key="selectedKey" size="small" @change="selectTab">
           <a-tab-pane v-for="item in tagNav" :key="item.menuName">
             <template #tab>
-              <span>
+              <span :title="item.menuTitle">
                 {{ item.menuTitle }}
-                <close-outlined @click.stop="closeTag(item, false)" v-if="item.menuName !== HOME_PAGE_NAME" class="page-tag-close" />
+                <CloseOutlined :title="`关闭${item.menuTitle}`" @click.stop="closeTag(item)" v-if="item.menuName !== HOME_PAGE_NAME" class="page-tag-close" />
               </span>
             </template>
           </a-tab-pane>
@@ -35,72 +35,15 @@
   </a-row>
 </template>
 <script setup lang="ts">
-  import type { UserTagNav } from '/@/types/user';
+  import { usePageTabs } from '../use-page-tabs';
   import { AppstoreOutlined, CloseOutlined } from '@ant-design/icons-vue';
-  import { computed, ref, watch } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
+  import { computed } from 'vue';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
-  import { useUserStore } from '/@/store/modules/system/user';
   import { theme } from 'ant-design-vue'; //标签页 是否显示
   const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag);
-const router = useRouter();
-const route = useRoute();
-const mode = ref('top');
-const tagNav = computed(() => useUserStore().getTagNav || []);
-const selectedKey = ref(route.name);
-watch(
-    () => route.name,
-    (newValue) => {
-      selectedKey.value = newValue;
-    },
-    { immediate: true }
-  ); //选择某个标签页
-  function selectTab(name: string) {
-    if (selectedKey.value === name) {
-      return;
-    } // 寻找tag
-    let tag = tagNav.value.find((e) => e.menuName === name);
-    if (!tag) {
-      router.push({ name: HOME_PAGE_NAME });
-      return;
-    } // router.push({ name, query: Object.assign({ _keepAlive: 1 }, tag.menuQuery) });
-    router.push({ name, query: tag.menuQuery });
-  } //通过菜单关闭
-  function closeByMenu(closeAll: boolean) {
-    let find = tagNav.value.find((e) => e.menuName === selectedKey.value);
-    if (!find || closeAll) {
-      closeTag(null, true);
-    } else {
-      closeTag(find, true);
-    }
-  } //直接关闭
-  function closeTag(item: UserTagNav | null, closeAll: boolean) {
-    // 关闭单个tag
-    if (item && !closeAll) {
-      let goName = HOME_PAGE_NAME;
-      let goQuery = undefined;
-      if (item.fromMenuName && item.fromMenuName !== item.menuName && tagNav.value.some((e) => e.menuName === item.fromMenuName)) {
-        goName = item.fromMenuName;
-        goQuery = item.fromMenuQuery;
-      } else {
-        // 查询左侧tag
-        let index = tagNav.value.findIndex((e) => e.menuName === item.menuName);
-        if (index > 0) {
-          // 查询左侧tag
-          let leftTagNav = tagNav.value[index - 1];
-          goName = leftTagNav.menuName;
-          goQuery = leftTagNav.menuQuery;
-        }
-      } // router.push({ name: goName, query: Object.assign({ _keepAlive: 1 }, goQuery) });
-      router.push({ name: goName, query: goQuery });
-    } else if (!item && closeAll) {
-      // 关闭所有tag
-      router.push({ name: HOME_PAGE_NAME });
-    } // 关闭其他tag不做处理 直接调用closeTagNav
-    useUserStore().closeTagNav(item ? item.menuName : null, closeAll);
-  }
-const { useToken } = theme;
+  const { tagNav, selectedKey, selectTab, closeTag, closeByMenu } = usePageTabs();
+  const { useToken } = theme;
   const { token } = useToken();
 
 </script>
@@ -110,23 +53,17 @@ const { useToken } = theme;
   @color-primary-bg: v-bind('token.colorPrimaryBg');
   .page-tag-operate {
     width: @page-tag-operate-width;
-    height: @page-tag-operate-width;
+    height: @page-tag-height;
+    display: grid;
+    place-items: center;
     font-size: 17px;
-    text-align: center;
-    vertical-align: middle;
-    line-height: @page-tag-operate-width;
-    padding-right: 10px;
     cursor: pointer;
     .page-tag-operate-icon {
-      width: 20px;
-      height: 20px;
-      transition: all 1s;
-      transform-origin: 10px 20px;
-    }
-    .page-tag-operate-icon:hover {
-      width: 20px;
-      height: 20px;
-      transform: rotate(360deg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
     }
   }
   .page-tag-operate:hover {
@@ -141,8 +78,8 @@ const { useToken } = theme;
     align-items: center;
     justify-content: space-between;
     min-height: @page-tag-height;
-    padding-right: 20px;
-    padding-left: 20px;
+    min-width: 0;
+    padding-inline: 10px;
     user-select: none;
     width: calc(100% - @page-tag-operate-width);
     .page-tag-close {

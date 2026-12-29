@@ -12,42 +12,36 @@
   import MenuSearch from '../side-menu/menu-search.vue';
   defineProps<{ collapsed?: boolean }>();
   import { onMounted, ref, watch } from 'vue';
-  import { useRoute } from 'vue-router';
+  import { useCurrentMenu } from '../side-menu/use-menu-entries';
   import RecursionMenu from './recursion-menu.vue';
   import TopMenu from './top-menu.vue';
-  import { useUserStore } from '/@/store/modules/system/user';
 
-  const topMenuRef = ref(); // 二级菜单引用
-  const recursionMenuRef = ref();
-  const currentRoute = useRoute(); // 根据路由更新菜单展开和选中状态
+
+  const topMenuRef = ref<InstanceType<typeof TopMenu>>();
+  const recursionMenuRef = ref<InstanceType<typeof RecursionMenu>>();
+  const active = useCurrentMenu();
   function updateSelectKeyAndOpenKey() {
-    // 第一步，根据路由 更新选中 顶级菜单
-    if (typeof currentRoute.name !== 'string') return;
-    const parentList = useUserStore().menuParentIdListMap.get(currentRoute.name) || [];
-    if (parentList.length === 0) {
-      topMenuRef.value.updateSelectKey(currentRoute.name);
-      return;
-    }
-    topMenuRef.value.updateSelectKey(parentList[0].name); //第二步，根据路由 更新 二级菜单的selectKey和openKey
-    recursionMenuRef.value.updateSelectKeyAndOpenKey(parentList, currentRoute.name);
+    const { key, parents } = active.value;
+    topMenuRef.value?.updateSelectKey(parents[0]?.name ?? key);
+    if (parents.length) recursionMenuRef.value?.updateSelectKeyAndOpenKey(parents, key);
   }
-  onMounted(updateSelectKeyAndOpenKey); //监听路由的变化，进行更新菜单展开项目
-  watch(currentRoute, () => {
-    updateSelectKeyAndOpenKey();
-  });
+  onMounted(updateSelectKeyAndOpenKey);
+  watch(active, updateSelectKeyAndOpenKey);
 </script>
 <style scoped lang="less">
   .menu-container {
     display: flex;
+    max-width: calc(100vw - 70px);
     height: calc(100dvh - 54px);
     overflow: hidden;
     .top-menu {
-      width: 112px;
+      width: 118px;
+      scrollbar-width: thin;
       overflow-y: auto;
       flex-shrink: 0;
     }
     .recursion-menu {
-      min-width: clamp(168px, 15vw, 224px);
+      min-width: min(clamp(168px, 15vw, 224px), calc(100vw - 188px));
       flex: 1;
     }
   }

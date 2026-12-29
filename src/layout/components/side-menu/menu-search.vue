@@ -1,9 +1,9 @@
 <template>
   <div class="function-search" :class="{ dark: config.sideMenuTheme === 'dark' }">
     <a-popover v-if="collapsed" placement="rightBottom" trigger="click" v-model:open="expanded" @open-change="focusIfOpen">
-      <template #content
-        ><div style="width: 240px"><SearchBox /></div
-      ></template>
+      <template #content>
+        <div style="width: min(240px, 100vw - 125px)"><SearchBox /></div>
+      </template>
       <a-button aria-label="搜索功能" title="搜索功能" type="text"><SearchOutlined /></a-button>
     </a-popover>
     <SearchBox v-else />
@@ -55,9 +55,11 @@
         value: keyword.value,
         style: { width: '100%' },
         placement: 'topLeft',
-        dropdownMatchSelectWidth: 300,
+        dropdownMatchSelectWidth: 316,
+        dropdownStyle: { maxWidth: 'calc(100vw - 24px)' },
+        // 搜索项含可换行的完整路径，按真实高度计算键盘导航及滚动。
+        virtual: false,
         options: hits.value,
-        allowClear: true,
         defaultActiveFirstOption: true,
         notFoundContent: '没有匹配的功能',
         onChange: (value: unknown) => {
@@ -68,9 +70,12 @@
         },
       },
       {
-        default: () => h(Input, { placeholder: '搜索功能', 'aria-label': '搜索功能' }, { prefix: () => h(SearchOutlined) }),
+        default: () => h(Input, { allowClear: true, placeholder: '搜索功能', 'aria-label': '搜索功能' }, { prefix: () => h(SearchOutlined) }),
         option: (item: { label: string; title: string }) =>
-          h('div', { style: 'line-height:20px;white-space:normal;overflow-wrap:anywhere' }, [h('div', item.label), h('small', { style: 'opacity:.65' }, item.title)]),
+          h('div', { style: 'line-height:20px;white-space:normal;overflow-wrap:anywhere' }, [
+            h('div', item.label),
+            item.title !== item.label && h('small', { style: 'color:var(--di-secondary)' }, item.title.slice(0, item.title.lastIndexOf(' / '))),
+          ]),
       }
     );
 </script>

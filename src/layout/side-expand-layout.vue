@@ -2,25 +2,32 @@
 <template>
   <a-layout class="admin-layout" style="min-height: 100%">
     <!-- 侧边菜单 side-menu -->
-    <a-layout-sider :id="LAYOUT_ELEMENT_IDS.menu" :theme="theme" class="side-menu" :collapsed="collapsed" :trigger="null" v-show="!fullScreenFlag">
+    <a-layout-sider :id="LAYOUT_ELEMENT_IDS.menu" :theme="theme" class="side-menu" :collapsed-width="74" :collapsed="collapsed" :trigger="null" v-show="!fullScreenFlag">
       <!-- 左侧菜单 -->
-      <SideExpandMenu :collapsed="collapsed" />
+      <SideMenu v-if="collapsed" collapsed />
+      <SideExpandMenu v-else />
     </a-layout-sider>
     <!--中间内容，一共三部分：1、顶部;2、中间内容区域;3、底部（一般是公司版权信息）;-->
     <a-layout class="admin-layout-main" :style="`height: ${windowHeight}px`" :id="LAYOUT_ELEMENT_IDS.main">
       <!-- 顶部头部信息 -->
       <a-layout-header class="layout-header" :id="LAYOUT_ELEMENT_IDS.header" v-show="!fullScreenFlag">
         <a-row justify="space-between" class="layout-header-user">
-          <a-col class="layout-header-left" :style="{ 'max-width': `calc(100% - ${rightWidth}px)` }">
-            <span class="collapsed-button">
-              <menu-unfold-outlined v-if="collapsed" class="trigger" @click="() => (collapsed = !collapsed)" />
-              <menu-fold-outlined v-else class="trigger" @click="() => (collapsed = !collapsed)" />
-            </span>
+          <a-col class="layout-header-left">
+            <button
+              type="button"
+              class="collapsed-button"
+              :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+              :aria-expanded="!collapsed"
+              @click="collapsed = !collapsed"
+            >
+              <MenuUnfoldOutlined v-if="collapsed" />
+              <MenuFoldOutlined v-else />
+            </button>
             <a-tooltip placement="bottom">
               <template #title>首页</template> <span class="home-button" @click="goHome"> <home-outlined class="trigger" /> </span>
             </a-tooltip>
             <span class="location-breadcrumb">
-              <PageTag v-if="pageTagLocation === 'top'" /> <MenuLocationBreadcrumb v-if="pageTagLocation !== 'top'" />
+              <PageTag v-if="pageTagLocation === 'top' && pageTagFlag" /> <MenuLocationBreadcrumb v-else />
             </span>
           </a-col>
           <!---用戶操作区域-->
@@ -71,10 +78,12 @@
   </a-layout>
 </template>
 <script setup lang="ts">
-  import { computed, nextTick, onMounted, ref, watch } from 'vue';
+  import { computed, onMounted, watch } from 'vue';
+  import { useSideNavigation } from './components/use-side-navigation';
   import HeaderUserSpace from './components/header-user-space/index.vue';
   import MenuLocationBreadcrumb from './components/menu-location-breadcrumb/index.vue';
   import PageTag from './components/page-tag/index.vue';
+  import SideMenu from './components/side-menu/index.vue';
   import SideExpandMenu from './components/side-expand-menu/index.vue';
   import AdminFooter from './components/admin-footer/index.vue';
   import { usePageKeepAlive } from './components/use-page-keep-alive';
@@ -88,7 +97,7 @@
   import { LAYOUT_ELEMENT_IDS } from '/@/layout/layout-const';
   import { theme as antDesignTheme } from 'ant-design-vue';
 
-const windowHeight = ref(window.innerHeight); //是否全屏
+  const { collapsed, windowHeight } = useSideNavigation(); //是否全屏
   const fullScreenFlag = computed(() => useAppConfigStore().$state.fullScreenFlag); //主题颜色
   const theme = computed(() => useAppConfigStore().sideMenuTheme); //是否显示标签页
 
@@ -96,6 +105,7 @@ const windowHeight = ref(window.innerHeight); //是否全屏
   const helpDocExpandFlag = computed(() => useAppConfigStore().$state.helpDocExpandFlag); // 是否显示页脚
   const footerFlag = computed(() => useAppConfigStore().$state.footerFlag); // 是否显示水印
   const watermarkFlag = computed(() => useAppConfigStore().$state.watermarkFlag); // 标签页位置
+  const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag);
   const pageTagLocation = computed(() => useAppConfigStore().$state.pageTagLocation); // 多余高度
   const dueHeight = computed(() => {
     let due = 40;
@@ -107,33 +117,6 @@ const windowHeight = ref(window.innerHeight); //是否全屏
     }
     return due;
   });
-watch(
-    pageTagLocation,
-    (newVal) => {
-      if (newVal === 'top') {
-        nextTick(() => {
-          sizeComputed();
-        });
-      }
-    },
-    { immediate: true }
-  );
-const rightWidth = ref(0);
-function sizeComputed() {
-    const tagParentElement = document.querySelector('.location-breadcrumb');
-const tagsElement = tagParentElement?.querySelector('.ant-tabs-nav-list');
-const parentElement = document.querySelector('.layout-header-user');
-const rightElement = document.querySelector<HTMLElement>('.layout-header-right');
-    if (!rightElement) return;
-    rightWidth.value = rightElement.offsetWidth;
-    let ro = new ResizeObserver(() => {
-      rightWidth.value = rightElement.offsetWidth + 10;
-    });
-    ro.observe(rightElement);
-    if (tagsElement) ro.observe(tagsElement);
-    if (parentElement) ro.observe(parentElement);
-  } //是否隐藏菜单
-  const collapsed = ref(false); //页面初始化的时候加载水印
   onMounted(() => {
     if (watermarkFlag.value) {
       watermark.set(LAYOUT_ELEMENT_IDS.content, useUserStore().realName);
@@ -151,9 +134,7 @@ watch(
       }
     }
   );
-  window.addEventListener('resize', function () {
-    windowHeight.value = window.innerHeight;
-  }); //回到顶部
+ //回到顶部
   const backTopTarget = () => {
     return document.getElementById(LAYOUT_ELEMENT_IDS.main);
   }; // ----------------------- keep-alive相关 -----------------------
@@ -181,14 +162,28 @@ const { useToken } = antDesignTheme;
   }
   .layout-header-user {
     height: @header-user-height;
+    flex-wrap: nowrap;
+    align-items: center;
     border-bottom: 1px solid @color-border-secondary;
   }
   .layout-header-left {
     display: flex;
+    flex: 1 1 0;
+    min-width: 0;
     height: @header-user-height;
     .collapsed-button {
-      margin-left: 10px;
-      line-height: @header-user-height;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      align-self: center;
+      flex: 0 0 32px;
+      margin-left: 5px;
+      height: 32px;
+      background: none;
+      border: none;
+      color: inherit;
+      cursor: pointer;
+      &:hover, &:focus-visible { background: var(--di-muted); }
     }
     .home-button {
       margin-left: 15px;
@@ -200,8 +195,10 @@ const { useToken } = antDesignTheme;
       background-color: @color-bg-container;
     }
     .location-breadcrumb {
-      width: calc(100% - 56px);
-      margin-left: 15px;
+      min-width: 0;
+      flex: 1 1 0;
+      overflow: hidden;
+      margin-left: 10px;
       line-height: @header-user-height;
     }
   }
@@ -209,10 +206,16 @@ const { useToken } = antDesignTheme;
     display: flex;
     height: @header-user-height;
   }
+  @media (max-width: 600px) {
+    .side-menu:not(.ant-layout-sider-collapsed) + .admin-layout-main .layout-header-right {
+      display: none;
+    }
+    .layout-header-right :deep(.header-trigger .name) { display: none; }
+  }
   .admin-layout {
-    .side-menu {
-      flex: 0 !important;
-      min-width: inherit !important;
+    .side-menu:not(.ant-layout-sider-collapsed) {
+      flex: none !important;
+      min-width: 0 !important;
       max-width: none !important;
       width: auto !important;
       &.fixed-side {

@@ -9,7 +9,7 @@
       <div class="title title-dark" v-if="sideMenuTheme === 'dark'">{{ websiteName }}</div>
     </div>
     <!-- 2、菜单区域 -->
-    <RecursionMenu ref="menuRef" />
+    <RecursionMenu />
     <!-- 3、用户操作区域 -->
     <div class="user-space">
       <div class="setting">
@@ -27,7 +27,7 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { computed, ref, watch } from 'vue';
+  import { computed, ref } from 'vue';
   import { useRouter } from 'vue-router';
   import RecursionMenu from './recursion-menu.vue';
   import { HOME_PAGE_NAME } from '/@/constants/system/home-const';
@@ -45,17 +45,6 @@ function showSetting() {
 
 const websiteName = computed(() => useAppConfigStore().websiteName);
 const sideMenuTheme = computed(() => useAppConfigStore().sideMenuTheme);
-const props = defineProps({ collapsed: { type: Boolean, required: false, default: false } });
-const menuRef = ref();
-watch(
-    () => props.collapsed,
-    (newValue) => {
-      // 如果是展开菜单的话，重新获取更新菜单的展开项: openkeys和selectKeys
-      if (!newValue) {
-        menuRef.value.updateSelectKeys();
-      }
-    }
-  );
 const router = useRouter();
 function onGoHome() {
     router.push({ name: HOME_PAGE_NAME });
@@ -127,7 +116,21 @@ const { useToken } = theme;
       }
     }
   }
+  @media (max-width: 740px) {
+    .header-main {
+      padding-left: 6px;
+      .logo { min-width: 40px; }
+      .title { display: none; }
+      .user-space {
+        min-width: 0;
+        .operate-icon { margin-left: 4px; }
+        :deep(.header-trigger .name) { display: none; }
+      }
+    }
+  }
   :deep(.ant-menu-horizontal) {
+    min-width: 0;
+    flex: 1 1 0;
     border-bottom: 0;
   }
 </style>

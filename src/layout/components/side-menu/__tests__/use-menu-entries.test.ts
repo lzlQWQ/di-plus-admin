@@ -1,8 +1,23 @@
-import { expect, it, vi } from 'vitest';
-import { searchMenuEntries, useMenuEntries } from '../use-menu-entries';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { searchMenuEntries, useCurrentMenu, useMenuEntries, useNavigationTree } from '../use-menu-entries';
+interface TestMenu {
+  id: string;
+  visibleFlag: boolean;
+  menuName?: string;
+  disabledFlag?: boolean;
+  deletedFlag?: boolean;
+  path?: string;
+  children?: TestMenu[];
+}
+
 const user = vi.hoisted(() => ({
   permissionsReady: false,
-  getMenuRouterList: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id })),
+  getMenuRouterList: [
+    ...['a', 'b', 'c', 'd', 'e'].map((id) => ({ id })),
+    { id: 'old', visibleFlag: false, menuName: '面料库（新）', path: '/business/material/fabric-library/list' },
+    { id: 'arch', visibleFlag: true, menuName: '面料档案', path: '/business/material/item/list' },
+  ],
+  getMenuParentIdListMap: new Map<string, { name: string; title: string }[]>(),
   getMenuTree: [
     {
       id: '1',
@@ -18,18 +33,88 @@ const user = vi.hoisted(() => ({
       ],
     },
     { id: '2', visibleFlag: false, children: [{ id: 'e', visibleFlag: true, path: '/business/stock/month/list' }] },
-  ],
+    { id: '3', visibleFlag: true, children: [{ id: 'z', visibleFlag: true, path: '/inaccessible' }] },
+  ] as TestMenu[],
 }));
+beforeEach(() => {
+  user.permissionsReady = false;
+});
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
+vi.mock('vue-router', () => ({ useRoute: () => ({ name: 'old', meta: { title: '面料库（新）' } }) }));
+
+it('旧书签只在可见档案存在时更新导航定位，不根据猜测补齐未授权的路径', () => {
+  expect(useCurrentMenu().value).toEqual({ key: 'old', title: '面料库（新）', parents: [] });
+  const parents = [{ name: 'm', title: '物料管理' }];
+  user.getMenuParentIdListMap.set('arch', parents);
+  expect(useCurrentMenu().value).toEqual({ key: 'arch', title: '面料档案', parents });
+  user.getMenuParentIdListMap.clear();
+});
+
+it('通过原库存管理与业务词组合检索新的分组', () => {
+  const entry = { label: '库存调拨', title: '物料管理 / 库存作业 / 库存调拨', path: '/business/stock/transfer/list' };
+  expect(searchMenuEntries([entry], '库存管理 调拨')).toEqual([entry]);
+});
+
+it('首页与搜索保留多级分组名称', () => {
+  user.permissionsReady = true;
+  user.getMenuTree.push({
+    id: 'inventory',
+    visibleFlag: true,
+    menuName: '物料管理',
+    children: [{
+      id: 'warehouse',
+      visibleFlag: true,
+      menuName: '库存作业',
+      children: [{ id: 'd', visibleFlag: true, menuName: '库存调整单', path: '/adjust' }],
+    }],
+  });
+  try {
+    expect(useMenuEntries().value.at(-1)).toMatchObject({ section: '库存作业', group: '物料管理', title: '物料管理 / 库存作业 / 库存调整单' });
+  } finally {
+    user.getMenuTree.pop();
+  }
+});
 it('首页和搜索均等待权限就绪，只列出可见、可路由且祖先可见的菜单', () => {
   expect(useMenuEntries().value).toEqual([]);
+  expect(useNavigationTree().value).toEqual([]);
   user.permissionsReady = true;
+  expect(useNavigationTree().value.map((item) => [item.id, item.children?.map((child) => child.id)])).toEqual([['1', ['a']]]);
   expect(useMenuEntries().value).toEqual([
-    { value: 'a', title: '物料管理 / 面料档案', label: '面料档案', path: '/fabric', group: '物料管理', groupId: '1' },
+    { value: 'a', title: '物料管理 / 面料档案', label: '面料档案', path: '/fabric', group: '物料管理', groupId: '1', section: '' },
   ]);
   expect(searchMenuEntries(useMenuEntries().value, '成品库存查询')).toEqual([]);
   expect(searchMenuEntries(useMenuEntries().value, '成品库存月结')).toEqual([]);
   expect(searchMenuEntries(useMenuEntries().value, '自动化开关')).toEqual([]);
+});
+
+const regrouped = [
+  ['面料档案', '/business/material/item/list', '物料管理'],
+  ['辅料档案', '/business/material/accessory/list', '物料管理'],
+  ['供应商待办', '/business/srm/review/list', '供应商管理'],
+  ['供应商迁移与对账', '/business/srm/migration/list', '供应商管理'],
+  ['评分规则', '/business/srm/rules/list', '供应商管理'],
+  ['供应商配置', '/support/srm-settings/list', '系统支撑 / 系统配置'],
+].map(([label, path, group]) => ({ label, path, title: group + ' / ' + label }));
+
+it.each([
+  ['面料库（新）', [0]],
+  ['新辅料库', [1]],
+  ['面辅料库', [0, 1]],
+  ['我的待办', [2]],
+  ['供应商迁移及异常', [3]],
+  ['评分与公司配置', [4, 5]],
+  ['业务开关', [5]],
+  ['组织与周期', [5]],
+] as const)('重组后按 %s 仍可搜索，只跳转可见的新入口', (keyword, indices) => {
+  const matches = indices.map((index) => regrouped[index]);
+  expect(searchMenuEntries(regrouped, keyword)).toEqual(matches);
+  expect(searchMenuEntries(regrouped.filter((item) => !matches.includes(item)), keyword)).toEqual([]);
+});
+
+it('精确业务名称优先于相似名称与父目录，支持全角与大小写混输', () => {
+  const items = ['BOM管理', 'bom', '版本记录'].map((label) => ({ label, title: 'BOM / ' + label, path: '/' + label }));
+  expect(searchMenuEntries(items, ' ＢｏＭ ')).toEqual([items[1], items[0], items[2]]);
+  expect(searchMenuEntries(items, '   ')).toEqual(items);
 });
 
 it.each(['公司参数', '自动化开关', '自动制单', '基础档案 按子款制单'])('搜索 %s 保留公司自动化配置的授权路径', (keyword) => {

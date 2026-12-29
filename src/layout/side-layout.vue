@@ -19,12 +19,7 @@
       <!-- 顶部头部信息 -->
       <a-layout-header class="layout-header" :id="LAYOUT_ELEMENT_IDS.header" v-show="!fullScreenFlag">
         <a-row class="layout-header-user" justify="space-between">
-          <a-col
-            class="layout-header-left"
-            :style="{
-              'max-width': `calc(100% - ${rightWidth}px)`,
-            }"
-          >
+          <a-col class="layout-header-left">
             <div class="layout-header-box">
               <button
                 type="button"
@@ -44,8 +39,8 @@
                 </span>
               </a-tooltip>
               <span class="location-breadcrumb">
-                <PageTag v-if="pageTagLocation === 'top'" />
-                <MenuLocationBreadcrumb />
+                <PageTag v-if="pageTagLocation === 'top' && pageTagFlag" />
+                <MenuLocationBreadcrumb v-else />
               </span>
             </div>
           </a-col>
@@ -107,7 +102,8 @@
 
 <script setup lang="ts">
   import { DoubleRightOutlined, DoubleLeftOutlined } from '@ant-design/icons-vue';
-  import { computed, onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue';
+  import { computed, onMounted, watch } from 'vue';
+  import { useSideNavigation } from './components/use-side-navigation';
   import { useAppConfigStore } from '../store/modules/system/app-config';
   import HeaderUserSpace from './components/header-user-space/index.vue';
   import MenuLocationBreadcrumb from './components/menu-location-breadcrumb/index.vue';
@@ -124,14 +120,10 @@
   import { LAYOUT_ELEMENT_IDS } from '/@/layout/layout-const';
   import { theme as antDesignTheme } from 'ant-design-vue';
 
-  const appConfigStore = useAppConfigStore();
-const windowHeight = ref(window.innerHeight);
+  const { collapsed, sideMenuWidth, windowHeight } = useSideNavigation();
   //是否全屏
 
   const fullScreenFlag = computed(() => useAppConfigStore().$state.fullScreenFlag);
-  //菜单宽度
-
-  const sideMenuWidth = computed(() => Math.min(420, Math.max(184, appConfigStore.sideMenuWidth)));
   //主题颜色
 
   const theme = computed(() => useAppConfigStore().sideMenuTheme);
@@ -149,6 +141,7 @@ const windowHeight = ref(window.innerHeight);
   const watermarkFlag = computed(() => useAppConfigStore().$state.watermarkFlag);
   // 标签页位置
 
+  const pageTagFlag = computed(() => useAppConfigStore().$state.pageTagFlag);
   const pageTagLocation = computed(() => useAppConfigStore().$state.pageTagLocation);
   // 多余高度
 
@@ -162,49 +155,6 @@ const windowHeight = ref(window.innerHeight);
     }
     return due;
   });
-watch(
-    pageTagLocation,
-    (newVal) => {
-      if (newVal === 'top') {
-        nextTick(() => {
-          sizeComputed();
-        });
-      }
-    },
-    {
-      immediate: true,
-    }
-  );
-const rightWidth = ref(0);
-function sizeComputed() {
-    const tagParentElement = document.querySelector('.location-breadcrumb');
-const tagsElement = tagParentElement?.querySelector('.ant-tabs-nav-list');
-const parentElement = document.querySelector('.layout-header-user');
-const rightElement = document.querySelector<HTMLElement>('.layout-header-right');
-    if (!rightElement) return;
-    rightWidth.value = rightElement.offsetWidth;
-    let ro = new ResizeObserver(() => {
-      rightWidth.value = rightElement.offsetWidth + 10;
-    });
-    ro.observe(rightElement);
-    if (tagsElement) ro.observe(tagsElement);
-    if (parentElement) ro.observe(parentElement);
-  }
-
-  //是否隐藏菜单
-
-  // 窄屏为表格、分页保留空间，返回桌面后恢复原来的侧栏状态。
-  const narrow = ref(window.innerWidth <= 600);
-  const desktopCollapsed = ref(false);
-  const mobileCollapsed = ref(true);
-  const collapsed = computed({
-    get: () => narrow.value ? mobileCollapsed.value : desktopCollapsed.value,
-    set: (value: boolean) => {
-      if (narrow.value) mobileCollapsed.value = value;
-      else desktopCollapsed.value = value;
-    },
-  });
-
   //页面初始化的时候加载水印
 
   onMounted(() => {
@@ -236,16 +186,11 @@ function goHome() {
     router.push({ name: HOME_PAGE_NAME });
   }
 
-  function resizeLayout() {
-    windowHeight.value = window.innerHeight;
-    narrow.value = window.innerWidth <= 600;
-  }
-  onMounted(() => window.addEventListener('resize', resizeLayout));
-  onBeforeUnmount(() => window.removeEventListener('resize', resizeLayout));
+
 
   // ----------------------- keep-alive相关 -----------------------
 let { route, keepAliveIncludes, iframeNotKeepAlivePageFlag, keepAliveIframePages } = usePageKeepAlive();
-const { useToken } = antDesignTheme;
+  const { useToken } = antDesignTheme;
   const { token } = useToken();
 </script>
 
@@ -268,11 +213,15 @@ const { useToken } = antDesignTheme;
 
   .layout-header-user {
     height: @header-user-height;
+    flex-wrap: nowrap;
+    align-items: center;
     border-bottom: 1px solid @color-border-secondary;
   }
 
   .layout-header-left {
     display: flex;
+    flex: 1 1 0;
+    min-width: 0;
     height: @header-user-height;
 
     .layout-header-box {
@@ -318,8 +267,10 @@ const { useToken } = antDesignTheme;
     }
 
     .location-breadcrumb {
-      width: calc(100% - 56px);
-      margin-left: 15px;
+      min-width: 0;
+      flex: 1 1 0;
+      overflow: hidden;
+      margin-left: 10px;
       line-height: @header-user-height;
     }
   }
@@ -330,13 +281,8 @@ const { useToken } = antDesignTheme;
   }
 
   @media (max-width: 600px) {
-    .layout-header-user {
-      flex-wrap: nowrap;
-      align-items: center;
-    }
-    .layout-header-left {
-      flex: 1 1 0;
-      min-width: 0;
+    .side-menu:not(.ant-layout-sider-collapsed) + .admin-layout-main .layout-header-right {
+      display: none;
     }
     .layout-header-right {
       flex: none;

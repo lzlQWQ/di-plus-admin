@@ -5,7 +5,7 @@
     <a-menu :selectedKeys="selectedKeys" mode="horizontal" :theme="config.sideMenuTheme">
       <template v-for="item in menuTree" :key="item.id">
         <template v-if="item.visibleFlag">
-          <a-menu-item :key="item.id.toString()" @click="onSelectMenu(item)">
+          <a-menu-item :key="item.id" @click="onSelectMenu(item)">
             <template #icon> <component :is="$antIcons[item.icon ?? '']" /> </template> {{ item.menuName }}
           </a-menu-item>
         </template>
@@ -16,92 +16,38 @@
 <script setup lang="ts">
   import type { MenuVo } from '/@/types/user';
   import _ from 'lodash';
-  import { computed, ref } from 'vue';
+  import { ref } from 'vue';
   import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
   import { router } from '/@/router';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { toId } from '/@/types/id';
+  import { useNavigationTree } from '../side-menu/use-menu-entries';
   import menuEmitter from './top-expand-menu-mitt';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
   const config = useAppConfigStore();
-  const menuTree = computed(() => useUserStore().getMenuTree || []);
-const props = defineProps({ collapsed: { type: Boolean, default: false } }); // 展开菜单的顶级目录名字适配，只展示两个字为好
- // 选中的顶级菜单
+  const menuTree = useNavigationTree();
   const selectedKeys = ref<string[]>([]); // 选中菜单，页面跳转
   function onSelectMenu(menuItem: MenuVo) {
-    selectedKeys.value = [toId(menuItem.id)];
-    if (menuItem.menuType === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children?.every((e) => !e.visibleFlag))) {
-      useUserStore().deleteKeepAliveIncludes(toId(menuItem.id));
-      router.push({ name: toId(menuItem.id) });
+    selectedKeys.value = [menuItem.id];
+    if (Number(menuItem.menuType) === MENU_TYPE_ENUM.MENU.value && (_.isEmpty(menuItem.children) || menuItem.children?.every((e) => !e.visibleFlag))) {
+      useUserStore().deleteKeepAliveIncludes(menuItem.id);
+      router.push({ name: menuItem.id });
     }
     menuEmitter.emit('selectTopMenu', menuItem);
   } // 更新选中的菜单
   function updateSelectKey(key: string) {
-    selectedKeys.value = [toId(key)];
-    let selectMenu = _.find(menuTree.value, (menu) => menu.id === toId(key));
-    if (selectMenu) {
-      menuEmitter.emit('selectTopMenu', selectMenu);
-    }
+    selectedKeys.value = [key];
+    let selectMenu = _.find(menuTree.value, (menu) => menu.id === key);
+    menuEmitter.emit('selectTopMenu', selectMenu);
   }
-defineExpose({ updateSelectKey }); // 动态计算当前导航宽度
-  let hasSideMenu = ref(false);
-  menuEmitter.on('sideMenuChange', (data) => {
-    hasSideMenu.value = !!data;
-  });
-const menuInfo = computed(() => {
-    let width = '100vw';
-    let right = '-100vw';
-    if (hasSideMenu.value) {
-      if (props.collapsed) {
-        width = 'calc(100vw - 80px)';
-        right = 'calc(-100vw + 80px)';
-      } else {
-        width = 'calc(100vw - 180px)';
-        right = 'calc(-100vw + 180px)';
-      }
-    }
-    return { width, right };
-  });
+  defineExpose({ updateSelectKey });
 </script>
 <style scoped lang="less">
-  .top-menu {
-    position: absolute;
-    transition:
-      all 0.2s,
-      background 0s;
-    top: 0;
-    right: v-bind('menuInfo.right');
-    width: v-bind('menuInfo.width');
-    flex-shrink: 0;
-  }
-
   .top-menu-container {
-    height: 100%;
-  }
-
-  .logo {
-    height: @header-user-height;
-    line-height: @header-user-height;
-    padding: 0 15px;
-    width: 100%;
-    z-index: 100;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    cursor: pointer;
-
-    .logo-img {
-      width: 30px;
-      height: 30px;
-    }
-
-    .title {
-      font-size: 16px;
-      font-weight: 600;
-      overflow: hidden;
-      word-wrap: break-word;
-      white-space: nowrap;
-      color: #fff;
-    }
+    position: absolute;
+    top: 0;
+    left: 100%;
+    width: calc(100vw - 100%);
+    height: 46px;
+    z-index: 20;
   }
 </style>

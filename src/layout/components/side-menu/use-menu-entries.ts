@@ -1,9 +1,21 @@
 import { computed } from 'vue';
+import { useRoute } from 'vue-router';
 import type { MenuVo } from '/@/types/user';
 import { useUserStore } from '/@/store/modules/system/user';
 
 // 衣智旧称和同页功能只参与匹配，结果仍显示当前菜单名称和完整层级。
 const legacyNames = new Map([
+  ['/business/material/item/list', '面料库(新) 新面料库 面料规范库 面料待整理 面辅料库'],
+  ['/business/material/accessory/list', '辅料库(新) 新辅料库 辅料规范库 辅料待整理 面辅料库'],
+  ['/support/srm-settings/list', '评分与公司配置 供应商业务开关 组织与周期 审批人 评估周期'],
+  ['/business/srm/rules/list', '评分与公司配置 评级规则 评分试算'],
+  ['/business/srm/profile/list', '供方准入与变更 供应商准入 加工厂准入 资料变更 清退申请'],
+  ['/business/srm/relation/list', '供货组合与交接 主供分类 维护人移交'],
+  ['/business/srm/score/list', '分类评分档案 供应商评级 评分申请 评分审批'],
+  ['/business/srm/review/list', '我的待办 半年评估 供应商评估'],
+  ['/business/srm/migration/list', '供应商迁移及异常 批次预检 迁移异常 衣智对账'],
+  ['/business/srm/bid/list', '内部询价与定标 比价 中标 换标'],
+  ['/business/srm/selection/list', '选商监控与等级分布 未选优质 等级分布'],
   ['/business/automation/list', '公司参数 自动化开关 自动制单 按子款制单'],
   ['/business/stock/finished/list', '成品库存查询'],
   ['/business/stock/month/list', '成品库存月结'],
@@ -29,34 +41,103 @@ const legacyNames = new Map([
   ['/business/supply/accessory-quality/list', '辅料检验统计 理化项目 辅料理化单'],
 ]);
 
-export function searchMenuEntries<T extends { path: string; title: string; label: string }>(entries: readonly T[], keyword: string) {
-  const words = keyword.trim().normalize('NFKC').toLowerCase().split(/\s+/);
-  return entries
-    .filter((item) => {
-      const title = item.title.normalize('NFKC').toLowerCase();
-      const legacyName = legacyNames.get(item.path);
-      return words.every((word) => title.includes(word) || legacyName?.includes(word));
-    })
-    .sort((a, b) => Number(b.label.includes(words[0])) - Number(a.label.includes(words[0])));
+function normalize(text: string) {
+  return text.normalize('NFKC').trim().toLowerCase();
 }
 
-// 首页和侧栏搜索只使用可见菜单树与可访问路由的交集。
-export function useMenuEntries() {
+export function searchMenuEntries<T extends { path: string; title: string; label: string }>(entries: readonly T[], keyword: string) {
+  const query = normalize(keyword);
+  if (!query) return [...entries];
+  const words = query.split(/\s+/);
+  // 同名页面优先于含该词的长标题和上级目录，同一优先级保留菜单顺序。
+  function rank(item: T) {
+    const name = normalize(item.label);
+    if (name === query) return 2;
+    return words.some((word) => name.includes(word)) ? 1 : 0;
+  }
+  return entries
+    .filter((item) => {
+      const title = normalize(item.title);
+      const legacyName = legacyNames.get(item.path);
+      return words.every(
+        (word) =>
+          title.includes(word) ||
+          legacyName?.includes(word) ||
+          (word === '库存管理' && /库存查询与预警|库存作业|备料与领退/.test(title))
+      );
+    })
+    .sort((a, b) => rank(b) - rank(a));
+}
+
+// 所有导航和搜索只展示有可访问页面的目录，尤其是菜单重组后只剩隐藏旧入口的目录。
+export function useNavigationTree() {
   const user = useUserStore();
   return computed(() => {
-    const result: { value: string; label: string; title: string; path: string; group: string; groupId: string }[] = [];
+    if (!user.permissionsReady) return [];
     const routes = new Set(user.getMenuRouterList.map((item) => item.id));
-    function walk(nodes: MenuVo[], parents: string[], groupId?: string) {
+    function collect(nodes: MenuVo[]): MenuVo[] {
+      const result: MenuVo[] = [];
       for (const item of nodes) {
         if (!item.visibleFlag || item.disabledFlag || item.deletedFlag) continue;
+        const children = item.children?.length ? collect(item.children) : [];
+        if (children.length) result.push({ ...item, path: routes.has(item.id) ? item.path : undefined, children });
+        else if (item.path && routes.has(item.id)) result.push({ ...item, children: undefined });
+      }
+      return result;
+    }
+    return collect(user.getMenuTree);
+  });
+}
+
+export function useMenuEntries() {
+  const tree = useNavigationTree();
+  return computed(() => {
+    const result: { value: string; label: string; title: string; path: string; group: string; groupId: string; section: string }[] = [];
+    function walk(nodes: MenuVo[], parents: string[], groupId?: string) {
+      for (const item of nodes) {
         const label = item.menuName || '';
         const chain = [...parents, label];
-        if (item.path && routes.has(item.id))
-          result.push({ value: item.id, label, title: chain.join(' / '), path: item.path, group: chain[0], groupId: groupId ?? item.id });
+        if (item.path) {
+          result.push({
+            value: item.id,
+            label,
+            title: chain.join(' / '),
+            path: item.path,
+            group: chain[0],
+            groupId: groupId ?? item.id,
+            section: parents.slice(1).join(' / '),
+          });
+        }
         if (item.children?.length) walk(item.children, chain, groupId ?? item.id);
       }
     }
-    if (user.permissionsReady) walk(user.getMenuTree, []);
+    walk(tree.value, []);
     return result;
+  });
+}
+
+// 保留旧地址的初始筛选和原权限。仅当档案本身在当前用户可见菜单中时才指向它。
+const archivePaths = new Map([
+  ['/business/material/fabric-library/list', '/business/material/item/list'],
+  ['/business/material/accessory-library/list', '/business/material/accessory/list'],
+]);
+
+export function visibleArchive(menu: MenuVo | undefined, user: ReturnType<typeof useUserStore>) {
+  if (!menu?.path || menu.visibleFlag) return;
+  const path = archivePaths.get(menu.path);
+  if (!path) return;
+  return user.getMenuRouterList.find((item) => item.path === path && item.visibleFlag && user.getMenuParentIdListMap.has(item.id));
+}
+
+export function useCurrentMenu() {
+  const route = useRoute();
+  const user = useUserStore();
+  return computed(() => {
+    const name = typeof route.name === 'string' ? route.name : '';
+    const menus = user.getMenuRouterList;
+    const current = menus.find((item) => item.id === name);
+    const active = visibleArchive(current, user) ?? current;
+    const key = active?.id ?? name;
+    return { key, title: active?.menuName ?? route.meta.title, parents: user.getMenuParentIdListMap.get(key) ?? [] };
   });
 }

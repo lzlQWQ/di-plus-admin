@@ -315,6 +315,40 @@ describe('真实用户 Store 标签导航', () => {
     expect(store.sessionGeneration).toBe(gen1 + 1);
   });
 
+  it('已授权但尚未发布的页面保留菜单位置，真实页面、外链、无权页面和未知路径不被替换', async () => {
+    const unavailable = (await import('/@/views/system/40X/unavailable.vue')).default;
+    const missing = ['node', 'period', 'workflow'].map((name, index) =>
+      createMenu({
+        id: 'missing-' + index,
+        menuName: name,
+        path: '/business/aps/' + name + '/list',
+        component: '/business/not-published/' + name + '/list.vue',
+        cacheFlag: true,
+      })
+    );
+    buildRoutes([
+      ...missing,
+      createMenu({ id: 'ready', path: '/existing', component: 'system/home/index.vue', cacheFlag: true }),
+      createMenu({ id: 'external', path: '/embed', frameFlag: true }),
+      createMenu({ id: 'revoked', path: '/revoked', disabledFlag: true }),
+    ]);
+    for (const menu of missing) {
+      const target = router.resolve({ name: menu.id });
+      expect(target.path).toBe(menu.path);
+      expect(target.meta.title).toBe(menu.menuName);
+      expect(target.meta.keepAlive).toBe(false);
+      expect(target.matched.at(-1)?.components?.default).toBe(unavailable);
+    }
+    expect(router.resolve('/existing').matched.at(-1)?.components?.default).toBeTypeOf('function');
+    expect(router.resolve('/existing').meta.keepAlive).toBe(true);
+    expect(router.resolve('/embed').meta.frameFlag).toBe(true);
+    expect(router.resolve('/embed').matched.at(-1)?.components?.default).toBeTypeOf('function');
+    expect(router.hasRoute('revoked')).toBe(false);
+    expect(router.resolve('/not-registered').name).toBe('404');
+    buildRoutes([]);
+    expect(router.hasRoute('missing-0')).toBe(false);
+  });
+
   it('跨标签存储变化时卸载旧动态路由、清空标签与页面缓存，但不删除新令牌', async () => {
     const store = useUserStore();
     const stamp1 = rotateLoginStamp();

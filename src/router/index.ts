@@ -6,6 +6,7 @@ import { routerArray } from './routers';
 import { PAGE_PATH_404, PAGE_PATH_LOGIN, HOME_PAGE_PATH } from '/@/constants/common-const';
 import { MENU_TYPE_ENUM } from '/@/constants/system/menu-const';
 import AdminLayout from '../layout/index.vue';
+import UnavailablePage from '/@/views/system/40X/unavailable.vue';
 import { useUserStore } from '/@/store/modules/system/user';
 import { localRead } from '/@/utils/local-util';
 import _ from 'lodash';
@@ -101,6 +102,9 @@ export function buildRoutes(menuRouterList?: MenuVoInput[]) {
     const menuId = e.id;
     const componentPath = e.component && e.component.startsWith('/') ? e.component : '/' + e.component;
     const relativePath = `../views${componentPath}`;
+    // 菜单可能先于页面发布。只为已授权且本版本缺组件的页面提供说明，保留原路由及外链处理。
+    const page = Object.hasOwn(modules, relativePath) ? modules[relativePath] : undefined;
+    const component = e.frameFlag ? () => import('../components/framework/iframe/iframe-index.vue') : page;
     const route: RouteRecordRaw = {
       path: e.path.startsWith('/') ? e.path : `/${e.path}`,
       name: menuId,
@@ -110,12 +114,12 @@ export function buildRoutes(menuRouterList?: MenuVoInput[]) {
         title: e.menuName,
         icon: e.icon,
         hideInMenu: !e.visibleFlag,
-        keepAlive: e.cacheFlag,
+        keepAlive: component ? e.cacheFlag : false,
         frameFlag: e.frameFlag,
         frameUrl: e.frameUrl,
         renameComponentFlag: false,
       },
-      component: e.frameFlag ? () => import('../components/framework/iframe/iframe-index.vue') : modules[relativePath],
+      component: component ?? UnavailablePage,
     };
     routerList.push(route);
     routerMap.set(menuId, route);
