@@ -702,7 +702,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     if (loading.value || !can('query')) return title + '详情';
     const key = (['code', 'shortCode', 'name'] as const).find((key) => fields.some((field) => field.key === key) && view(key) && row[key]);
     const status = view('disabledFlag') && row.disabledFlag === true ? '（停用）' : '';
-    return title + '详情' + status + (key ? ' · ' + row[key] : '');
+    return (readOnly.value ? title + '详情' : '编辑' + title) + status + (key ? ' · ' + row[key] : '');
   });
   const session = captureSession();
   const panel = shallowRef<{ requestClose: () => Promise<boolean> }>();
@@ -811,8 +811,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     }
     if (resource === 'basicCurrency' && field.key === 'standardId') return view('code') && view('name') && view('baseFlag');
     if (resource === 'basicCountry' && field.key === 'parentId') return view('name');
-    if (field.key === 'code' && (original.value.autoCode || ((resource === 'materialItem' || resource === 'materialAccessory') && original.value.id)))
-      return false;
+    // 编码来源不决定修改权，已有档案和手填旧码共用同一套字段与业务状态校验。
     if (resource === 'productColor' && original.value.approvedFlag === true) return false;
     if (!field.move || !original.value.id) return true;
     // 分类或组必填，但原关联可能因行级范围不可见，不能按空关联重设。
@@ -880,6 +879,10 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         } else if (extra && !(resource==='basicCountry' && String(data.id)==='1')) await extra.load(data.id, data.version);
         if (request !== epoch || !isCurrentSession(session)) return;
         original.value = data;
+        if ((resource === 'materialItem' || resource === 'materialAccessory') &&
+          ((view('mergedIntoId') && original.value.mergedIntoId != null) || (view('changeState') && original.value.changeState === 'PENDING'))) {
+          forceReadOnly.value = true;
+        }
         if (resource === 'basicFreight' && original.value.approvedFlag) forceReadOnly.value = true;
         if(notifyOpen && design?.callable('详情','click'))void design.runHook('详情',[data.id]);
         if (resource === 'productApplication' && (original.value.generatedFlag !== false || original.value.withdrawnFlag === undefined)) {

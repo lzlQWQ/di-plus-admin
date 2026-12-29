@@ -192,6 +192,34 @@ describe('产品基础档案', () => {
     await form.save();
     expect(api.update).toHaveBeenCalledWith({ id: row.id, version: 0, name: '深蓝' });
   });
+  it('双击自动编码记录时，只有编码修改权也能直接编辑并按原版本保存', async () => {
+    access.edit = new Set(['code']);
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, autoCode: true } });
+    const page = table();
+    const form = editor();
+    page.form.value = reactive(form);
+    await page.refresh();
+    page.list.customRow(row).onDblclick({ target: null } as MouseEvent);
+    await settle();
+    expect(form.panelTitle.value).toContain('编辑颜色');
+    expect(form.writable('code')).toBe(true);
+    expect(form.writable('name')).toBe(false);
+    Object.assign(form.draft.value, { code: ' 0007-a ', name: '只读', autoCode: false });
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: row.id, version: 0, code: '0007-a' });
+  });
+  it.each(['字段只读', '无更新权', '审核锁定', '只读预览'])('自动编码不能绕过%s', async (constraint) => {
+    access.edit = new Set(constraint === '字段只读' ? [] : ['code']);
+    if (constraint === '无更新权') access.actions.delete('product:color:update');
+    api.queryDetail.mockResolvedValueOnce({ data: { ...row, autoCode: true, approvedFlag: constraint === '审核锁定' } });
+    const form = editor();
+    await form.showModal(row, {}, constraint === '只读预览');
+    expect(form.panelTitle.value).toContain('颜色详情');
+    expect(form.writable('code')).toBe(false);
+    form.draft.value.code = '不能改写';
+    await form.save();
+    expect(api.update).not.toHaveBeenCalled();
+  });
   it('上级记录越界后保留原关联', async () => {
     api.queryDetail.mockResolvedValueOnce({ data: { ...row, categoryId: null } });
     const form = editor();
