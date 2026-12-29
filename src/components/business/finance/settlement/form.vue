@@ -1,0 +1,218 @@
+<template>
+  <a-button v-if="visible" :disabled="!ready" :loading="busy && !open" :title="ready ? undefined : '请选择一张已过账的单据'" @click="showModal">
+    {{ title }}
+  </a-button>
+  <a-modal
+    v-if="open && data"
+    :open="open"
+    :title="title + ' · ' + data.number"
+    :width="1080"
+    :mask-closable="false"
+    :keyboard="!busy"
+    :closable="!busy"
+    @cancel="close"
+  >
+    <a-alert
+      show-icon
+      type="info"
+      :message="shipping ? '勾选待结明细可合并转为一张结算单。财审、撤审和取消请选齐同一结算号全部明细。' : '净额为原金额加调整额减实耗扣费。调整后需重新财审。内部支付只登记整行金额，不对外发款。'"
+    />
+    <div class="settlement-toolbar">
+      <strong>已选 {{ selected.length }} / {{ data.rows.length }} 行</strong>
+      <a-space wrap>
+        <a-button v-if="shipping" :disabled="busy || selected.length !== 1 || !selected[0]?.number" @click="selectBatch">选齐同一结算号</a-button>
+        <a-button :disabled="busy || !selected.length" @click="select([])">清空选择</a-button>
+      </a-space>
+    </div>
+    <RecordTable
+      :table-id="shipping ? TABLE_ID_CONST.BUSINESS.SETTLEMENT_SALE : TABLE_ID_CONST.BUSINESS.SETTLEMENT_COOP"
+      row-key="lineId"
+      :columns="columns"
+      :data-source="data.rows"
+      :pagination="false"
+      :row-selection="{ selectedRowKeys: keys, onChange: select, getCheckboxProps: () => ({ disabled: busy }) }"
+      :scroll="{ x: 'max-content', y: '42vh' }"
+      size="small"
+      bordered
+    >
+      <template #bodyCell="{ column, text }">
+        <a-tag v-if="column.dataIndex === 'status'" :color="text === 'REVIEWED' ? 'green' : 'default'">{{ states[text] }}</a-tag>
+        <template v-else-if="amounts.has(column.dataIndex)">{{ text == null ? '—' : displayDecimal(text) }}</template>
+      </template>
+    </RecordTable>
+    <a-space v-if="!shipping" wrap class="settlement-entry">
+      <template v-if="writable('adjustSettlement')">
+        <span>调整额（替换原差额）</span>
+        <a-input-number v-model:value="delta" :disabled="busy || !accept('adjustSettlement')" :string-mode="true" :precision="2" placeholder="可填负数" />
+      </template>
+      <template v-if="writable('generateFee')">
+        <span>实耗来源</span>
+        <a-select
+          v-model:value="consumptionId"
+          :options="consumptions"
+          :disabled="busy || !accept('generateFee')"
+          placeholder="选择未扣费核销单"
+          show-search
+          allow-clear
+          option-filter-prop="label"
+          class="settlement-select"
+        />
+      </template>
+    </a-space>
+    <template #footer>
+      <div class="settlement-footer">
+        <a-space wrap>
+          <a-button :disabled="busy" @click="close">关闭</a-button>
+          <a-popconfirm
+            v-for="action in actions"
+            :key="action"
+            :title="confirmText(action)"
+            :disabled="!enabled(action)"
+            @confirm="submit(action)"
+          >
+            <a-button :disabled="!enabled(action)" :danger="danger.has(action)" :type="action === 'reviewSettlement' ? 'primary' : 'default'">
+              {{ labels[action] }}
+            </a-button>
+          </a-popconfirm>
+        </a-space>
+      </div>
+    </template>
+  </a-modal>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { can as stockCan, canView as stockView } from '/@/api/business/stock/stock-api';
+  import { can as coopCan, canView as coopView } from '/@/api/business/cooperation/cooperation-api';
+  import { settlementApi } from '/@/api/business/finance/settlement/settlement-api';
+  import { accepts, labels, type Action, type Group, type Input, type Settlement } from '/@/api/business/finance/settlement/settlement-model';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+
+  const props = defineProps<{ group: Group; documentRow?: { id?: Id; status?: string }; disabled: boolean }>();
+  const emit = defineEmits<{ reloadList: [] }>();
+  const user = useUserStore();
+  const shipping = computed(() => props.group === 'sale');
+  const title = computed(() => shipping.value ? '出货结算' : '结算复核');
+  const can = (op: string) => shipping.value ? stockCan('sale', op) : coopCan('settle', op);
+  const view = (key: string) => shipping.value ? stockView('sale', key) : coopView('settle', key);
+  const visible = computed(() => can('settlement') && ['number', 'status', 'lines', 'amount', 'settlementStatus', 'settlementAmount'].every(view)
+    && (shipping.value ? view('settlementNumber') : view('settlementDelta') && view('settlementFee')));
+  const ready = computed(() => visible.value && !props.disabled && !!props.documentRow?.id && props.documentRow.status === 'POSTED');
+  const open = ref(false), busy = ref(false);
+  const data = ref<Settlement>();
+  const delta = ref<string | null>(), consumptionId = ref<Id>();
+  const keys = ref<Id[]>([]);
+  const selected = computed(() => data.value?.rows.filter(row => keys.value.includes(row.lineId)) ?? []);
+  const consumptions = computed(() => data.value?.consumptions.map(item => ({ label: item.number + ' · 扣费 ' + displayDecimal(item.fee), value: item.id })) ?? []);
+  const states: Record<string, string> = { OPEN: '待结', CLOSED: '已关闭', PENDING: '待财审', REVIEWED: '已财审', PAID: '内部已支付' };
+  const amounts = new Set(['original', 'fee', 'delta', 'amount', 'payment']);
+  const danger = new Set(['cancelSettlement', 'unreviewSettlement', 'reversePayment', 'closeSettlement']);
+  const columns = computed(() => {
+    const fields = [['sequence', '原行序'], ['status', '结算状态'], ['original', '原金额']];
+    if (shipping.value) fields.push(['number', '结算号']);
+    else {
+      if (view('settlementConsumption')) fields.push(['consumption', '扣费核销单']);
+      fields.push(['fee', '实耗扣费'], ['delta', '调整额']);
+      if (view('settlementPayment')) fields.push(['payment', '内部支付额']);
+    }
+    fields.push(['amount', '结算净额']);
+    return fields.map(([dataIndex, title]) => ({ dataIndex, title, width: ['number', 'consumption'].includes(dataIndex) ? 202 : 124 }));
+  });
+  const actions = computed(() => (Object.keys(labels) as Action[]).filter(action => {
+    if (!can(action)) return false;
+    if (['paySettlement', 'reversePayment'].includes(action)) return !shipping.value && view('settlementPayment');
+    if (['adjustSettlement', 'generateFee'].includes(action)) return !shipping.value && writable(action);
+    if (['closeSettlement', 'reopenSettlement', 'transferSettlement'].includes(action)) return shipping.value;
+    return true;
+  }));
+  function writable(action: Action) {
+    const key = action === 'adjustSettlement' ? 'settlementDelta' : 'settlementConsumption';
+    const resource = selected.value[0]?.status === 'OPEN' ? 'cooperationSettleCreate' : 'cooperationSettle';
+    return can(action) && view(key) && user.canEditField(resource, key);
+  }
+  function select(ids: Id[]) {
+    if (busy.value) return;
+    keys.value = ids;
+    delta.value = undefined;
+    consumptionId.value = undefined;
+  }
+  function selectBatch() {
+    const number = selected.value[0]?.number;
+    if (number && data.value) select(data.value.rows.filter(row => row.number === number).map(row => row.lineId));
+  }
+  function accept(action: Action) {
+    return !!data.value && accepts(props.group, action, selected.value, data.value.rows);
+  }
+  function enabled(action: Action) {
+    return !busy.value && ready.value && actions.value.includes(action) && accept(action)
+      && (action !== 'adjustSettlement' || (delta.value != null && delta.value !== ''))
+      && (action !== 'generateFee' || !!consumptionId.value);
+  }
+  function confirmText(action: Action) {
+    const extra = action === 'adjustSettlement' ? '，调整额 ' + delta.value
+      : action === 'generateFee' ? '，' + consumptions.value.find(c => c.value === consumptionId.value)?.label
+      : action === 'paySettlement' ? '，仅登记内部支付，不对外发款' : '';
+    return '确认对所选 ' + selected.value.length + ' 行' + labels[action] + extra + '？';
+  }
+
+  let generation = 0;
+  function close() {
+    generation++;
+    open.value = false;
+    data.value = undefined;
+    keys.value = [];
+    delta.value = undefined;
+    consumptionId.value = undefined;
+  }
+  watch([() => props.documentRow?.id, visible, () => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], close);
+  onBeforeUnmount(close);
+  async function showModal() {
+    const id = props.documentRow?.id;
+    if (!ready.value || !id || busy.value) return;
+    const session = captureSession(), token = ++generation;
+    busy.value = true;
+    try {
+      const response = await settlementApi.detail(props.group, id);
+      if (token !== generation || !isCurrentSession(session) || !ready.value || id !== response.data.id) return;
+      data.value = response.data;
+      open.value = true;
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function submit(action: Action) {
+    const current = data.value;
+    if (!current || !enabled(action) || current.id !== props.documentRow?.id) return;
+    const session = captureSession(), token = generation;
+    busy.value = true;
+    const input: Input = { id: current.id, version: current.version, lineIds: selected.value.map(row => row.lineId) };
+    if (action === 'generateFee') {
+      input.consumptionId = consumptionId.value;
+      input.consumptionVersion = current.consumptions.find(row => row.id === consumptionId.value)?.version;
+    }
+    if (action === 'adjustSettlement') input.delta = delta.value ?? undefined;
+    try {
+      await settlementApi.submit(props.group, action, input);
+      if (token === generation && isCurrentSession(session)) message.success(labels[action] + '成功');
+    } finally {
+      busy.value = false;
+      if (token === generation && isCurrentSession(session)) {
+        close();
+        emit('reloadList');
+      }
+    }
+  }
+</script>
+
+<style scoped>
+  .settlement-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  .settlement-entry { margin-top: 16px; }
+  .settlement-select { width: min(320px, 72vw); }
+  .settlement-footer { text-align: left; }
+</style>
