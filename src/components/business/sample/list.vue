@@ -5,6 +5,9 @@
         <a-form-item v-if="view('number')" class="query-form-item" label="单号"
           ><a-input v-model:value="keyword" placeholder="搜索单据编号" allow-clear
         /></a-form-item>
+        <a-form-item v-if="kind === 'schedule' && view('taskCode')" class="query-form-item" label="任务条码">
+          <a-input v-model:value="taskCode" allow-clear placeholder="扫码后回车定位任务" :maxlength="64" />
+        </a-form-item>
         <a-form-item v-if="view('status')" class="query-form-item" label="状态"
           ><a-select v-model:value="status" allow-clear placeholder="全部状态" :options="statuses" @change="search"
         /></a-form-item>
@@ -68,7 +71,18 @@
             ><PlusOutlined />新建</a-button
           >
           <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
+          <a-button v-if="canHistory" :disabled="busy || loading || !selected || dirty" @click="showHistory">变更记录</a-button>
+          <slot v-if="view('status')" name="followup" :selected="selected" :disabled="busy || loading || selected?.status !== 'APPROVED'" />
+          <slot v-if="kind === 'order' && view('materials') && view('status')" name="order" :selected="selected" :busy="busy" />
+          <a-button v-if="canExportReview" :disabled="busy || loading || !selected || dirty" @click="downloadEvidence(selected)">导出带图评审</a-button>
           <slot v-if="kind === 'quote' && view('amount') && view('status')" name="quote" :selected="selected" :busy="busy" />
+          <QuotePricing
+            v-if="kind === 'quote'"
+            :quote="selected"
+            :disabled="busy || loading || dirty || open || list.selected.length > 1"
+            :view="view"
+            @saved="load()"
+          />
           <QuoteTransfer v-if="kind === 'quote'" :quote="selected" :disabled="busy || loading || list.selected.length > 1" />
           <a-button
             v-for="op in operations"
@@ -152,7 +166,9 @@
           <span v-if="kind === 'schedule' && repairParent">返修派工按评审意见关联。保存为草稿，核对人员与日期后再审核。</span>
           <span v-if="kind === 'quote'">报价按物料、工费与其他费用合计后加计利润</span>
           <span v-if="original?.returnDate">归还日期 {{ original.returnDate }}</span>
+          <span v-for="key in auditKeys.filter((key: string) => view(key) && original?.[key] != null)" :key="key">{{ names[key] }} {{ display(draft, key) }}</span>
           <strong v-if="view('amount') && original?.amount != null">已保存金额 ¥ {{ displayDecimal(original.amount) }}</strong>
+          <strong v-if="estimate != null">当前试算 ¥ {{ estimate }}</strong>
         </div>
         <a-form layout="vertical" class="sample-grid">
           <a-form-item v-for="key in headFields" :key="key" :label="names[key]" :required="required(key)" :data-design-field="key">
@@ -171,6 +187,7 @@
         <a-tabs v-model:activeKey="tab" size="small">
           <a-tab-pane v-if="view('lines')" key="lines" :tab="lineTitle + '（' + lines.length + '）'">
             <div class="toolbar">
+              <a-button v-if="canExportReview && original" :disabled="busy || dirty" @click="downloadEvidence(original)">导出带图评审</a-button>
               <a-button
                 v-if="write('lines')"
                 type="primary"
@@ -185,11 +202,13 @@
                 :id="parent"
                 :color-name="String(draft.color || '')"
                 :size-name="String(draft.size || '')"
+                :loss="write('lossRate')"
                 :disabled="busy"
                 :spec="write('spec')"
                 :note="write('lineRemark')"
                 :lines="lines"
                 @append="appendMaterials"
+                @refresh="refreshMaterials"
               />
               <SourcePicker v-if="canBring" :quote="kind === 'quote'" :draft="draft" :disabled="busy" :write="write" @apply="applySource" />
               <LoanPieces
@@ -216,6 +235,13 @@
                 :disabled="busy"
                 @apply="applyPlan"
               />
+              <GroupDispatch
+                v-if="kind === 'schedule' && ['lines', 'employeeId', 'nodeId', 'teamName', 'quantity', 'startDate', 'endDate'].every(write)"
+                :rows="lines"
+                :disabled="busy"
+                :repair="write('repairLineId')"
+                @apply="(next: Line[]) => { if (!busy && write('lines')) draft.lines = next }"
+              />
               <LoanReturns
                 v-if="original && (canPartialReturn || canReturnHistory)"
                 :record="original"
@@ -229,6 +255,7 @@
               <a-button v-if="lineTable?.hasQuery" @click="lineTable.reset()">清除明细筛选和排序</a-button>
             </div>
             <RecordTable
+              :table-id="TABLE_ID_CONST.SAMPLE_LINES[kind]"
               ref="lineTable"
               class="sample-scroller"
               :columns="lineColumns"
@@ -273,7 +300,8 @@
                     !write(column.dataIndex) ||
                     busy ||
                     column.dataIndex === 'workLineId' ||
-                    column.dataIndex === 'pieceCode' ||
+                    (kind === 'loan' && column.dataIndex === 'pieceCode') ||
+                    column.dataIndex === 'taskCode' ||
                     (!!record.pieceCode && ['color', 'size', 'quantity'].includes(column.dataIndex)) ||
                     (!!record.workLineId && ['sourceId', 'workName', 'quantity'].includes(column.dataIndex))
                   "
@@ -281,6 +309,19 @@
                 />
               </template>
             </RecordTable>
+          </a-tab-pane>
+          <a-tab-pane v-for="section in visibleSections" :key="section.key" :tab="section.title + '（' + sectionRows(draft, section.key).length + '）'">
+            <DetailSection
+              :kind="kind"
+              :section="section"
+              :rows="sectionRows(draft, section.key)"
+              :view="view"
+              :write="write"
+              :busy="busy"
+              :dirty="dirty"
+              @replace="(rows: Line[]) => replaceSection(section.key, rows)"
+              @upload="trackUpload"
+            />
           </a-tab-pane>
           <a-tab-pane key="notes" tab="备注与记录">
             <a-textarea
@@ -300,7 +341,7 @@
       <template #footer="{ close: leave }">
         <div class="toolbar">
           <a-button @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="editable" data-design-button="保存" type="primary" :disabled="!!original && !dirty" :loading="busy" @click="save"
+          <a-button v-if="editable" data-design-button="保存" type="primary" :disabled="uploads.size > 0 || (!!original && !dirty)" :loading="busy" @click="save"
             >保存草稿</a-button
           >
           <a-button
@@ -316,6 +357,16 @@
         </div>
       </template>
     </RecordPanel>
+    <a-modal v-if="canHistory && historyOpen" open title="变更记录 · 最近 100 次操作" :footer="null" @cancel="historyOpen = false">
+      <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
+        <template #renderItem="{ item }">
+          <a-list-item>
+            <strong>{{ item.operation }}</strong>
+            <span>{{ String(item.occurTime).replace('T', ' ') }}</span>
+          </a-list-item>
+        </template>
+      </a-list>
+    </a-modal>
   </section>
 </template>
 
@@ -342,11 +393,12 @@
   import CompanyTools from '../design/company-tools.vue';
   import RowSettings from '../design/row-settings.vue';
   import RowCell from '../design/row-cell.vue';
-  import { useRowColumns, provideRowSheet } from '../design/row-columns';
+  import { compareNumber, useRowColumns, provideRowSheet } from '../design/row-columns';
   import { useInlineFields } from '../design/inline';
   import type { Module } from '../design/modules';
   import {
     sampleApi,
+    exportReview,
     captions,
     changes,
     configs,
@@ -359,17 +411,22 @@
     type Line,
   } from '/@/api/business/sample/sample-api';
   import SampleField from './field.vue';
+  import DetailSection from './detail-section.vue';
+  import { sectionRows, sections, sectionLabels } from '/@/api/business/sample/sample-sections';
   import LoanReturns from './loan-returns.vue';
   import LoanPieces from './loan-pieces.vue';
   import { hasPendingPieces, visibleLoanLines } from './return-batch';
   import ReviewEvidence from './review-evidence.vue';
   import SchedulePlan from './schedule-plan.vue';
+  import GroupDispatch from './group-dispatch.vue';
   import { evidenceKeys, repairSeed, type PlanDates } from '/@/api/business/sample/repair';
 
   import QuoteMaterials from './quote-materials.vue';
+  import { previewAmount } from './quote-actions';
   import QuoteTransfer from './quote-transfer.vue';
+  import QuotePricing from './quote-pricing.vue';
   import SourcePicker from './source-picker.vue';
-  import { sampleVariants, type ProductionSeed } from '/@/api/business/sample/sample-drafts';
+  import { sampleVariants, scheduleSeed, type ProductionSeed } from '/@/api/business/sample/sample-drafts';
   import type { Item } from '/@/api/business/product/item/item-model';
   const props = defineProps<{ kind: Kind; item?: Item; embedded?: boolean }>();
   const emit = defineEmits<{ close: [] }>();
@@ -388,11 +445,20 @@
   const statuses = Object.entries(states)
     .filter(([key]) => kind === 'loan' || key !== 'RETURNED')
     .map(([value, label]) => ({ value, label }));
-  const actions: Record<string, string> = { approve: '审核', return: '归还', void: '作废' };
+  const auditKeys = kind === 'order' ? ['financeTime', 'sentTime'] : kind === 'quote' ? ['financeTime'] : kind === 'progress' ? ['closedTime'] : kind === 'review' ? ['revisionCount'] : [];
+  if (kind === 'quote') auditKeys.push('profitAmount', 'signedName', 'signedAt');
+  const actions: Record<string, string> = { approve: '审核', revoke: '撤审', return: '归还', void: '作废' };
+  if (kind === 'order' || kind === 'quote') Object.assign(actions, { finance: '财审', unfinance: '撤销财审' });
+  if (kind === 'quote') Object.assign(actions, { sign: '报价签名', unsign: '撤销签名' });
+  if (kind === 'progress') Object.assign(actions, { close: '关闭', reopen: '重开' });
+  if (kind === 'order') Object.assign(actions, { sendFactory: '登记送厂', cancelFactory: '撤销送厂' });
+  if (kind === 'review') actions.reconsider = '复议';
   const can = (key: string) => user.permissionsReady && user.hasPermission('sample:' + kind + ':' + key);
   function linked(key: string): boolean {
     const field = (name: string, code: string) => user.canViewField(name, code);
     switch (key) {
+      case 'factoryId':
+        return user.hasPermission('partner:factory:query') && field('partnerFactory', 'name') && field('partnerFactory', 'code');
       case 'employeeId':
         return user.hasPermission('system:user:query') && field('systemUser', 'realName');
       case 'customerId':
@@ -405,7 +471,16 @@
       case 'pointY':
       case 'annotation':
         return view('reviewImageId');
+      case 'taskCode':
+        return view('number') && view('lines');
+      case 'measureSize':
+        return view('size');
+      case 'testColor':
+        return view('sourceId') && linked('styleId') && ['styleId', 'color', 'lines'].every((key) => field('sampleOrder', key)) && field('productItem', 'colors');
       case 'pieceCode':
+        if (kind === 'review') return view('sourceId') && linked('styleId') &&
+          ['styleId', 'pieceCode', 'lines', 'quantity', 'color', 'size'].every((k) => field('sampleOrder', k)) &&
+          ['colors', 'sizes'].every((k) => field('productItem', k));
         return (
           view('sourceId') &&
           view('color') &&
@@ -452,6 +527,7 @@
     );
   }
   const keyword = ref(''),
+    taskCode = ref(''),
     status = ref<string>(),
     rows = ref<DocumentRow[]>([]);
   const query = reactive<HeaderQuery & { pageNum: number; pageSize: number; extensionFilter?: string }>({
@@ -465,9 +541,13 @@
     tab = ref('lines'),
     open = ref(false);
   defineExpose({
+    refresh: load,
     locked: computed(() => open.value || busy.value),
     openFromProduction,
     openFromReview,
+    openFromSample,
+    openOrder,
+    canReference: computed(() => props.embedded && can('query') && canCreate.value),
     canDispatch: computed(() => dispatchReady()),
   });
   const company = ref<InstanceType<typeof CompanyTools>>();
@@ -480,6 +560,24 @@
     open: openRecord,
   });
   const selected = computed(() => list.single);
+  const canHistory = computed(() => can('query') && user.hasPermission('support:dataChangeLog:query') && view('status'));
+  const historyOpen = ref(false),
+    events = ref<{ occurTime: string; operation: string }[]>([]);
+  watch([canHistory, selected], () => {
+    historyOpen.value = false;
+    events.value = [];
+  });
+  const canExportReview = computed(
+    () =>
+      kind === 'review' &&
+      can('exportEvidence') &&
+      can('query') &&
+      view('sourceId') &&
+      view('issue') &&
+      linked('styleId') &&
+      ['styleId', 'lines', 'pieceCode', 'color', 'size', 'quantity'].every((key) => user.canViewField('sampleOrder', key)) &&
+      ['colors', 'sizes'].every((key) => user.canViewField('productItem', key))
+  );
   const original = ref<DocumentRow>(),
     draft = ref<DocumentRow & { remark?: string }>({});
   const initial = ref(''),
@@ -505,9 +603,18 @@
     user.canEditField(resource + (original.value ? '' : 'Create'), k) &&
     (!['repairReviewId', 'repairLineId'].includes(k) || user.hasPermission('sample:review:dispatch'));
   const lines = computed(() => draft.value.lines ?? []);
+  const visibleSections = computed(() => sections(kind).filter((section) => view(section.key)));
+  const uploads = ref(new Set<Line>());
+  function trackUpload(row: Line, pending: boolean) {
+    if (pending) uploads.value.add(row);
+    else uploads.value.delete(row);
+  }
+  function replaceSection(key: string, rows: Line[]) {
+    if (!busy.value && write(key) && visibleSections.value.some((section) => section.key === key)) draft.value[key] = rows;
+  }
   provideRowSheet(
     () => draft.value,
-    () => write('lines'),
+    (group) => write(group),
     () => original.value
   );
   const parent = computed(() => draft.value[kind === 'loan' || kind === 'schedule' ? 'sourceId' : 'styleId'] as string | undefined);
@@ -534,6 +641,11 @@
     extra.design.queue('详情·逐件借样');
   }
   const money = kind === 'quote' || kind === 'wage';
+  const estimate = computed(() =>
+    kind === 'quote' && editable.value && dirty.value && ['amount', 'quantity', 'price', 'laborCost', 'otherCost', 'profitRate', 'lossRate'].every(view)
+      ? previewAmount(draft.value)
+      : undefined
+  );
   const fields = header.split(' '),
     details = detail.split(' ');
   const filterEmployee = computed(() => (fields.includes('employeeId') || details.includes('employeeId')) && view('employeeId'));
@@ -573,7 +685,7 @@
   );
   const canReturnHistory = computed(() => loanDetails.value && can('returnHistory') && view('returnDate') && view('returnQuantity'));
   const lineFields = computed(() =>
-    [...details, ...(money ? ['lineAmount'] : []), ...(loanDetails.value ? ['returnedQuantity', 'remainingQuantity'] : []), 'lineRemark'].filter(view)
+    [...details, ...(kind === 'schedule' ? ['taskCode'] : []), ...(money ? ['lineAmount'] : []), ...(loanDetails.value ? ['returnedQuantity', 'remainingQuantity'] : []), 'lineRemark'].filter(view)
   );
   const lineTable = ref<{ hasQuery: boolean; reset(): void }>();
   const lineColumns = computed(() => [
@@ -585,6 +697,7 @@
         title: names[k] + (required(k) ? ' *' : ''),
         width: k === 'pieceCode' || k === 'repairLineId' ? 244 : isOption(k) || ['issue', 'suggestion', 'lineRemark'].includes(k) ? 205 : 148,
         headerQuery: true,
+        headerCompare: numeric.has(k) ? compareNumber : undefined,
       })),
     ...(kind === 'review' && evidenceKeys.some(view) ? [{ title: '图片与批注', dataIndex: 'evidence', width: 205, headerQuery: false }] : []),
     ...cols.columns('lines'),
@@ -596,6 +709,7 @@
     ...fields,
     ...(money ? ['amount'] : []),
     ...(kind === 'loan' ? ['returnDate'] : []),
+    ...auditKeys,
     'remark',
     'createTime',
     'updateTime',
@@ -633,7 +747,7 @@
       key,
       dataIndex: key,
       title: names[key],
-      headerQuery: true,
+      headerQuery: !auditKeys.includes(key) && key !== 'factoryId',
       ellipsis: true,
       width: key === 'number' || key.endsWith('Id') ? 212 : key.endsWith('Time') ? 186 : 144,
     }))
@@ -642,16 +756,32 @@
     Object.keys(actions).filter(
       (k) =>
         (k !== 'return' || returnSource.value) &&
-        (k !== 'approve' || (canSaveSource.value && (kind !== 'wage' || view('amount')))) &&
+        (!['sendFactory', 'cancelFactory'].includes(k) || (view('factoryId') && view('sentTime'))) &&
+        (!['finance', 'unfinance'].includes(k) || (view('financeTime') && (kind !== 'quote' || view('amount')))) &&
+        (!['sign', 'unsign'].includes(k) || ['financeTime', 'signedAt', 'signedName', 'amount'].every(view)) &&
+        (!['close', 'reopen'].includes(k) || (view('closedTime') && view('progress'))) &&
+        (k !== 'reconsider' || (can('update') && view('revisionCount') && view('result'))) &&
+        (!['approve', 'revoke'].includes(k) || (canSaveSource.value && (kind !== 'wage' || view('amount')))) &&
         can(k) &&
         view('status')
     )
   );
-  const allowed = (r: DocumentRow | undefined, k: string) =>
-    !!r &&
-    (k === 'return'
-      ? r.status === 'APPROVED' && returnSource.value && !!r.sourceId && !hasPendingPieces(r.lines ?? []) && (!open.value || visibleLoanLines(r))
-      : r.status === 'DRAFT' || (k === 'void' && r.status === 'APPROVED' && kind !== 'loan'));
+  function allowed(r: DocumentRow | undefined, k: string) {
+    if (!r || !operations.value.includes(k)) return false;
+    if (k === 'approve') return r.status === 'DRAFT';
+    if (k === 'void' && r.status === 'DRAFT') return true;
+    if (r.status !== 'APPROVED') return false;
+    if (k === 'sendFactory' || k === 'cancelFactory') return !!r.factoryId && (k === 'sendFactory') === !r.sentTime;
+    if (r.sentTime) return false;
+    if (k === 'return') return returnSource.value && !!r.sourceId && !hasPendingPieces(r.lines ?? []) && (!open.value || visibleLoanLines(r));
+    if (k === 'sign' || k === 'unsign') return !!r.financeTime && (k === 'sign') === !r.signedAt;
+    if (k === 'finance' || k === 'unfinance') return !r.signedAt && (k === 'finance') === !r.financeTime;
+    if (k === 'close' || k === 'reopen') return (k === 'close') === !r.closedTime;
+    if (r.financeTime || r.closedTime) return false;
+    if (k === 'reconsider') return true;
+    if (k === 'revoke') return !(kind === 'loan' && r.lines?.some((row) => Number(row.returnedQuantity) > 0));
+    return k === 'void' && kind !== 'loan';
+  }
   const tint = (v: string) => (({ APPROVED: 'green', RETURNED: 'blue', DRAFT: 'gold' }) as Record<string, string>)[v];
   const display = (r: Line, key: string) =>
     numeric.has(key) ? displayDecimal(r[key]) : String(r[labelKey(key)] ?? '—').replace(/^(\d{4}-\d{2}-\d{2})T/, '$1 ');
@@ -661,8 +791,9 @@
     epoch = 0,
     session = captureSession();
   function canRemove(row: Line) {
-    if (row.pieceCode) return can('scan') && write('pieceCode');
+    if (row.pieceCode && kind === 'loan') return can('scan') && write('pieceCode');
     if (row.repairLineId) return write('repairLineId');
+    if (kind === 'quote' && row.lossRate != null && !write('lossRate')) return false;
     return kind !== 'review' || evidenceKeys.every((key) => row[key] == null || write(key));
   }
   function changeLines(row?: Line) {
@@ -681,6 +812,13 @@
     if (existing.length + items.length > 500) return message.warning('用料明细最多 500 行');
     draft.value.lines = [...existing, ...items];
     extra.design.queue('详情·带入款号用料');
+  }
+  function refreshMaterials(items: Line[]) {
+    if (busy.value || kind !== 'quote' || !open.value || !isCurrentSession(session) || !['lines', 'materialId', 'quantity', 'price', 'spec'].every(write))
+      return;
+    draft.value.lines = items;
+    extra.design.queue('详情·带入款号用料');
+    message.success('已更新草稿用量，请核对试算金额后保存');
   }
   function rowKey(r: Line) {
     if (!localKeys.has(r)) localKeys.set(r, ++serial);
@@ -705,6 +843,7 @@
   function close() {
     const notify = props.embedded && open.value;
     lineTable.value?.reset();
+    uploads.value.clear();
     ++epoch;
     open.value = false;
     original.value = undefined;
@@ -726,6 +865,7 @@
       const { data } = await api.page({
         ...query,
         keyword: view('number') ? keyword.value : undefined,
+        taskCode: kind === 'schedule' && view('taskCode') ? taskCode.value.trim() || undefined : undefined,
         status: view('status') ? status.value : undefined,
         ...(props.item ? { styleId: props.item.id } : reference && view(reference) ? { [reference]: criteria.value[reference] } : {}),
         employeeId: filterEmployee.value ? criteria.value.employeeId : undefined,
@@ -750,6 +890,7 @@
   function reset() {
     criteria.value = {};
     keyword.value = '';
+    taskCode.value = '';
     status.value = undefined;
     query.extensionFilter = undefined;
     query.headerFilters = undefined;
@@ -760,10 +901,69 @@
     if (busy.value || open.value || !can('query')) return;
     return company.value ? company.value.detail(r.id, () => start(r)) : start(r);
   }
+  async function openOrder(id: string) {
+    if (kind !== 'order' || props.embedded || props.item || !can('query') || busy.value || original.value?.id === id) return;
+    if (open.value && !(await leave())) return;
+    await openRecord({ id });
+  }
   function dispatchReady() {
     return (
       props.embedded && kind === 'schedule' && canCreate.value && can('query') && ['sourceId', 'repairReviewId', 'lines', 'repairLineId'].every(write)
     );
+  }
+  async function showHistory() {
+    const id = selected.value?.id;
+    if (!id || busy.value || loading.value || dirty.value || !canHistory.value) return;
+    const token = epoch,
+      s = captureSession();
+    busy.value = true;
+    try {
+      const { data } = await api.history(id);
+      if (token !== epoch || !isCurrentSession(s) || !canHistory.value || selected.value?.id !== id) return;
+      events.value = data;
+      historyOpen.value = true;
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
+  async function downloadEvidence(row?: DocumentRow) {
+    if (busy.value || dirty.value || !canExportReview.value || !row?.id || row.version == null) return;
+    const token = epoch;
+    busy.value = true;
+    try {
+      await exportReview(row.id, row.version);
+    } finally {
+      if (epoch === token) busy.value = false;
+    }
+  }
+  async function openFromSample(source: 'order' | 'schedule', selected: DocumentRow) {
+    if (!props.embedded || !canCreate.value || !can('query') || !selected.id || selected.status !== 'APPROVED' || busy.value || open.value) return;
+    const token = ++epoch,
+      s = captureSession();
+    busy.value = true;
+    try {
+      const { data } = await sampleApi(source).detail(selected.id, true);
+      if (token !== epoch || !isCurrentSession(s) || !canCreate.value) return;
+      if (data.id !== selected.id || data.status !== 'APPROVED' || data.version == null || data.version !== selected.version)
+        return message.warning('来源已变化，请刷新后重新选择');
+      busy.value = false;
+      if (source === 'order' && kind === 'quote') {
+        if (!data.styleId || !(await openFromProduction({ styleId: String(data.styleId), customerId: data.customerId as string | undefined })))
+          return message.warning('款号不可用，请核对款号及客户授权');
+        return;
+      }
+      if (!write('sourceId')) return;
+      if (source === 'schedule' && (kind === 'progress' || kind === 'capacity')) {
+        const seed = scheduleSeed(data, kind);
+        if (!seed) return message.warning('排期来源、人员或节点不可见，请核对权限');
+        await start(undefined, seed);
+        if (open.value) message.info('已参考排期填写计划件数，请按实际核对数量并补填' + (kind === 'progress' ? '进度' : '工时'));
+      } else if (source === 'order' && ['review', 'schedule', 'loan'].includes(kind) && data.number) {
+        await start(undefined, { sourceId: data.id, sourceName: data.number });
+      }
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
   }
   async function openFromReview(review: DocumentRow) {
     if (!dispatchReady() || !review.id || busy.value || open.value) return;
@@ -808,7 +1008,7 @@
         customer = customers?.data[0];
       if (!style) return false;
       const defaults: DocumentRow = { styleId: style.id, styleName: style.label };
-      if (kind === 'quote' && seed.productionOrderId && seed.productionOrderVersion != null) {
+      if (['quote', 'order'].includes(kind) && seed.productionOrderId && seed.productionOrderVersion != null) {
         defaults.productionOrderId = seed.productionOrderId;
         defaults.productionOrderVersion = seed.productionOrderVersion;
       }
@@ -866,6 +1066,7 @@
   }
   async function save() {
     if (!editable.value || busy.value || !isCurrentSession(session) || !extra.validate()) return;
+    if (uploads.value.size) return message.warning('请等待样衣图片上传完成');
     const old = original.value;
     const absent = missing(draft.value, old, [...fields, 'remark']);
     if (absent) {
@@ -879,7 +1080,7 @@
       return message.warning((names[issue.key] ?? issue.key) + '，' + issue.message);
     }
     const body: DocumentRow = changes(draft.value, old, [...fields, 'remark'].filter(write));
-    if (kind === 'quote' && !old?.id && draft.value.productionOrderId && draft.value.productionOrderVersion != null) {
+    if (['quote', 'order'].includes(kind) && !old?.id && draft.value.productionOrderId && draft.value.productionOrderVersion != null) {
       body.productionOrderId = draft.value.productionOrderId;
       body.productionOrderVersion = draft.value.productionOrderVersion;
     }
@@ -904,14 +1105,30 @@
         }
         result.push(changes(row, before, [...details, 'lineRemark'].filter(write)));
       }
-      const error = cols.missing(draft.value, old, () => true);
-      if (error) {
-        tab.value = 'lines';
-        message.warning(error.message);
-        return;
-      }
       cols.prepare('lines', draft.value, old, result);
       body.lines = result;
+    }
+    for (const group of visibleSections.value) {
+      const rows = sectionRows(draft.value, group.key);
+      const previous = sectionRows(old, group.key);
+      if (!write(group.key) || JSON.stringify(rows) === JSON.stringify(previous)) continue;
+      const result: Line[] = [];
+      for (const [index, row] of rows.entries()) {
+        const before = row.id ? previous.find((v) => v.id === row.id) : undefined;
+        const empty = group.required.find((key) => write(key) && !String(row[key] ?? '').trim());
+        if (empty) {
+          tab.value = group.key;
+          return message.warning('请填写' + group.title + '第 ' + (index + 1) + ' 行的' + sectionLabels[empty]);
+        }
+        result.push(changes(row, before, group.keys.filter(write)));
+      }
+      cols.prepare(group.key, draft.value, old, result);
+      body[group.key] = result;
+    }
+    const error = cols.missing(draft.value, old, write);
+    if (error) {
+      tab.value = error.group;
+      return message.warning(error.message);
     }
     const token = epoch;
     busy.value = true;
@@ -954,7 +1171,9 @@
     }
     Modal.confirm({
       title: '确认' + actions[op] + '「' + (r.number ?? title) + '」？',
-      content: op === 'return' ? '本次会一次还清所有剩余件数。只归还一部分时，请进入借用明细选择「分次归还」。' : undefined,
+      content: op === 'return' ? '本次会一次还清所有剩余件数。只归还一部分时，请进入借用明细选择「分次归还」。'
+        : op === 'sendFactory' ? '仅登记模拟送厂时间，不向加工厂发送资料。'
+        : op === 'reconsider' ? '将评审恢复为草稿并增加复议次数。修改意见后需重新审核。' : undefined,
       okText: actions[op],
       cancelText: '取消',
       okType: op === 'void' ? 'danger' : 'primary',

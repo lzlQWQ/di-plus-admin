@@ -41,7 +41,7 @@
                   >{{ captions[k] }} {{ picked[k] }}</span
                 >
               </div>
-              <div v-for="line in picked.lines?.filter((r) => r.materialName)" :key="line.id" class="source-line">
+              <div v-for="line in picked.lines?.filter((r: Line) => r.materialName)" :key="line.id" class="source-line">
                 <strong>{{ line.materialName }}</strong>
                 <span>{{ line.spec || '通用' }}</span>
                 <span v-if="line.quantity != null">用量 {{ line.quantity }}</span>
@@ -54,7 +54,7 @@
                 <a-checkbox
                   :disabled="!!selected.length && selected[0].employeeId !== line.employeeId"
                   :checked="selected.includes(line)"
-                  @change="selected = $event.target.checked ? [...selected, line] : selected.filter((r) => r !== line)"
+                  @change="selected = $event.target.checked ? [...selected, line] : selected.filter((r: Line) => r !== line)"
                 />
                 <strong>{{ line.employeeName }}</strong>
                 <span>{{ line.nodeName || '产能登记' }}</span>

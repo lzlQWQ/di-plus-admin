@@ -48,6 +48,29 @@ function mount(component: typeof ReviewEvidence | typeof SchedulePlan | typeof S
 }
 
 describe('返修操作', () => {
+  it('补图可以独立授权，换副图不清除主图批注，并等待所有上传结束再应用', async () => {
+    const row = { reviewImageId: '123', annotation: '不可见', reviewImage2Id: '12', reviewImage2: { id: '12' } };
+    const onApply = vi.fn();
+    const permission = (key: string) => ['reviewImage2Id', 'reviewImage4Id'].includes(key);
+    const { root } = mount(ReviewEvidence, { row, disabled: false, write: permission, view: permission, onApply });
+    await click(root, '编辑批注');
+    const photos = all(root).filter((item) => item.type === 'photo');
+    expect(photos).toHaveLength(2);
+    expect(content(root)).not.toContain('不可见');
+    expect(content(root)).not.toContain('评审图片3');
+    photos[0].props.onPending(true);
+    photos[1].props.onPending(true);
+    photos[0].props.onChange({ id: '14' });
+    photos[0].props.onPending(false);
+    await settle();
+    expect(all(root).find((item) => item.props.onClick && content(item) === '应用到明细')?.props.disabled).toBe(true);
+    expect(onApply).not.toHaveBeenCalled();
+    photos[1].props.onPending(false);
+    await settle();
+    await click(root, '应用到明细');
+    expect(onApply).toHaveBeenCalledWith({ reviewImage2Id: '14', reviewImage2: { id: '14' } });
+    expect(row.reviewImage2Id).toBe('12');
+  });
   it('点击图片记录百分比，应用前不会改原明细', async () => {
     const row = { reviewImageId: '123', reviewImage: { id: '123', fileUrl: 'example.jpg' } };
     const onApply = vi.fn();

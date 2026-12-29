@@ -1,4 +1,4 @@
-import { getRequest, postRequest, putRequest } from '/@/lib/axios';
+import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Values } from '/@/components/business/design/page-design';
 
@@ -6,13 +6,13 @@ export const configs = {
   quote: [
     '报价单',
     'date styleId customerId color size laborCost otherCost profitRate',
-    'materialId spec quantity price',
+    'materialId spec quantity lossRate price',
     'date styleId materialId quantity price',
     '用料明细',
   ],
   order: [
     '样品订单',
-    'date styleId customerId sampleType dueDate',
+    'date styleId customerId sampleType dueDate factoryId',
     'color size quantity',
     'date styleId customerId dueDate sampleType color size quantity',
     '款色与尺码',
@@ -20,14 +20,14 @@ export const configs = {
   schedule: [
     '样板排期',
     'date sourceId repairReviewId',
-    'repairLineId employeeId nodeId startDate endDate quantity',
+    'repairLineId teamName employeeId nodeId startDate endDate quantity',
     'date sourceId employeeId nodeId startDate endDate quantity',
     '排期明细',
   ],
   review: [
     '样衣评审',
     'date sourceId employeeId result',
-    'part issue suggestion reviewImageId pointX pointY annotation',
+    'pieceCode part issue suggestion reviewImageId reviewImage2Id reviewImage3Id reviewImage4Id pointX pointY annotation',
     'date sourceId employeeId result part issue',
     '评审意见',
   ],
@@ -60,6 +60,13 @@ export const captions: Record<string, string> = {
   color: '颜色',
   size: '尺码',
   nodeId: '节点',
+  teamName: '派工组',
+  taskCode: '任务条码',
+  financeTime: '财审时间',
+  factoryId: '样品加工厂',
+  sentTime: '模拟送厂时间',
+  revisionCount: '复议次数',
+  closedTime: '关闭时间',
   startDate: '开始日期',
   endDate: '完成日期',
   progress: '进度（%）',
@@ -67,6 +74,9 @@ export const captions: Record<string, string> = {
   issue: '评审问题',
   suggestion: '改进建议',
   reviewImageId: '评审图片',
+  reviewImage2Id: '评审图片2',
+  reviewImage3Id: '评审图片3',
+  reviewImage4Id: '评审图片4',
   pointX: '横向位置（%）',
   pointY: '纵向位置（%）',
   annotation: '批注',
@@ -79,6 +89,10 @@ export const captions: Record<string, string> = {
   laborCost: '工费（元）',
   otherCost: '其他费用（元）',
   profitRate: '利润率（%）',
+  lossRate: '追加损耗率（%）',
+  signedAt: '签名时间',
+  signedName: '签名人',
+  profitAmount: '利润额（元）',
   amount: '合计（元）',
   returnDate: '归还日期',
   remark: '备注',
@@ -87,9 +101,13 @@ export const captions: Record<string, string> = {
   updateTime: '更新时间',
   lines: '明细',
 };
-export const numeric = new Set(['quantity', 'price', 'laborCost', 'otherCost', 'profitRate', 'hours', 'progress', 'lineAmount', 'amount']);
-export const isOption = (key: string) => (key.endsWith('Id') && key !== 'reviewImageId') || key === 'color' || key === 'size';
+export const numeric = new Set(['lossRate', 'profitAmount', 'exchangeRate', 'projectQty', 'quantity', 'price', 'laborCost', 'otherCost', 'profitRate', 'hours', 'progress', 'lineAmount', 'amount']);
+export const isOption = (key: string) => (key.endsWith('Id') && !/^reviewImage[2-4]?Id$/.test(key)) || key === 'color' || key === 'size';
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
+export function exportReview(id: string, version: number) {
+  const kind: Kind = 'review';
+  return getDownload(`/admin/sample/${kind}/${id}/evidence-export`, { version });
+}
 export function changes(row: Line, old: Line | undefined, keys: string[]) {
   const body: Line = {};
   for (const key of keys) {
@@ -102,6 +120,7 @@ const response = <T>(req: unknown) => req as Promise<ResponseModel<T>>;
 export function sampleApi(kind: Kind) {
   return {
     page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/sample/${kind}/page`, params)),
+    history: (id: string) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/sample/${kind}/${id}/history`)),
     detail: (id: string, forTransfer: boolean | 'price' = false) =>
       response<DocumentRow>(
         getRequest(`/admin/sample/${kind}/${id}`, forTransfer === 'price' ? { forPriceTransfer: true } : forTransfer ? { forTransfer } : undefined)

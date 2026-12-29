@@ -12,6 +12,7 @@
         <span v-else>按明细顺序依次安排，自然日计时。应用前请核对新日期。</span>
       </div>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_PLAN"
         :columns="columns"
         :data-source="rows"
         row-key="seq"
@@ -20,17 +21,17 @@
         size="small"
         bordered
       >
-        <template #bodyCell="{ column, record, index }">
+        <template #bodyCell="{ column, record }">
           <a-input-number
             v-if="column.dataIndex === 'days'"
-            v-model:value="days[index]"
+            v-model:value="days[record.seq - 1]"
             :disabled="loading"
             :aria-label="'第 ' + record.seq + ' 行工期'"
             :min="1"
             :max="365"
             :precision="0"
           />
-          <span v-else-if="column.dataIndex === 'planned'" class="planned">{{ period(proposed[index]) }}</span>
+          <span v-else-if="column.dataIndex === 'planned'" class="planned">{{ record.planned }}</span>
           <span v-else>{{ record[column.dataIndex] || '—' }}</span>
         </template>
       </RecordTable>
@@ -46,6 +47,7 @@
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -55,13 +57,13 @@
   const props = defineProps<{ draft: DocumentRow; disabled: boolean }>();
   const emit = defineEmits<{ apply: [dates: PlanDates[]] }>();
   const columns = [
-    { title: '行', dataIndex: 'seq', width: 48 },
+    { title: '行', dataIndex: 'seq', width: 48, headerQuery: false },
     { title: '节点', dataIndex: 'nodeName', width: 112 },
     { title: '人员', dataIndex: 'employeeName', width: 112 },
-    { title: '工期（天）', dataIndex: 'days', width: 116 },
+    { title: '工期（天）', dataIndex: 'days', width: 116, configurable: false },
     { title: '原计划', dataIndex: 'current', width: 208 },
     { title: '试排结果', dataIndex: 'planned', width: 208 },
-  ].map((column) => ({ ...column, headerQuery: false }));
+  ];
   const open = ref(false),
     loading = ref(false),
     start = ref('');
@@ -72,6 +74,8 @@
   const rows = computed(() =>
     (props.draft.lines ?? []).map((row, index) => ({
       seq: index + 1,
+      days: days.value[index],
+      planned: period(proposed.value[index]),
       nodeName: row.nodeName,
       employeeName: row.employeeName,
       current: period({ startDate: row.startDate, endDate: row.endDate }),

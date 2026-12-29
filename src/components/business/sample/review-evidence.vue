@@ -28,9 +28,9 @@
           :editable="canChangeImage"
           :width="70"
           @change="setImage"
-          @pending="uploading = $event"
+          @pending="setPending('reviewImageId', $event)"
         />
-        <span v-if="canMark">点选图片标记问题位置，也可以直接填写百分比。</span>
+        <span v-if="canMark">点选主图标记问题位置，也可以直接填写百分比。批注仅关联主图。</span>
         <div v-if="view('pointX') || view('pointY')" class="coordinates">
           <label v-if="view('pointX')">横向（%）<a-input v-model:value="x" inputmode="decimal" :disabled="!canSet('pointX')" /></label>
           <label v-if="view('pointY')">纵向（%）<a-input v-model:value="y" inputmode="decimal" :disabled="!canSet('pointY')" /></label>
@@ -40,6 +40,18 @@
           批注
           <a-textarea v-model:value="note" :maxlength="300" :rows="4" :disabled="!canSet('annotation')" show-count />
         </label>
+      </div>
+      <div v-if="visibleExtras.length" class="extra-photos">
+        <div v-for="key in visibleExtras" :key="key">
+          <div>{{ captions[key] }}</div>
+          <ProductPhoto
+            :file="supplements[key]"
+            :editable="editable && write(key)"
+            :width="80"
+            @change="setExtra(key, $event)"
+            @pending="setPending(key, $event)"
+          />
+        </div>
       </div>
     </div>
     <template #footer>
@@ -54,14 +66,18 @@
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import { getPreviewUrl, type UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { evidenceError, evidenceKeys, percent, validCoordinate } from '/@/api/business/sample/repair';
-  import type { Line } from '/@/api/business/sample/sample-api';
+  import { evidenceError, evidenceKeys, extraPhotos, primaryEvidence, percent, validCoordinate } from '/@/api/business/sample/repair';
+  import { captions, type Line } from '/@/api/business/sample/sample-api';
 
   const props = defineProps<{ row: Line; view: (key: string) => boolean; write: (key: string) => boolean; disabled: boolean }>();
   const emit = defineEmits<{ apply: [patch: Line] }>();
   const open = ref(false),
-    uploading = ref(false),
+    pending = ref(new Set<string>()),
+    uploading = computed(() => pending.value.size > 0),
     failed = ref(false);
+  const visibleExtras = computed(() => extraPhotos.filter(props.view));
+  const supplements = ref<Record<string, UploadPreviewFile | undefined>>({});
+  const originalExtra = (key: string) => props.row[key.slice(0, -2)] as UploadPreviewFile | undefined;
   const x = ref(''),
     y = ref(''),
     note = ref(''),
@@ -78,12 +94,23 @@
   let session = captureSession();
   function begin() {
     session = captureSession();
-    failed.value = uploading.value = false;
+    failed.value = false;
+    pending.value.clear();
+    supplements.value = Object.fromEntries(visibleExtras.value.map((key) => [key, originalExtra(key)]));
     file.value = existing.value;
     x.value = props.view('pointX') ? String(props.row.pointX ?? '') : '';
     y.value = props.view('pointY') ? String(props.row.pointY ?? '') : '';
     note.value = props.view('annotation') ? String(props.row.annotation ?? '') : '';
     open.value = true;
+  }
+  function setPending(key: string, busy: boolean) {
+    if (busy) pending.value.add(key);
+    else pending.value.delete(key);
+  }
+  function setExtra(key: string, next?: UploadPreviewFile) {
+    if (!open.value || !isCurrentSession(session) || !visibleExtras.value.includes(key) || !editable.value || !props.write(key)) return;
+    if (next && !next.id) return message.warning('上传结果缺少文件编号，请重新上传');
+    supplements.value[key] = next;
   }
   function setImage(next?: UploadPreviewFile) {
     if (!isCurrentSession(session) || !canChangeImage.value) return;
@@ -103,11 +130,17 @@
   function commit() {
     if (uploading.value || !editable.value || !isCurrentSession(session)) return;
     const nextId = file.value === existing.value ? props.row.reviewImageId : file.value?.id;
-    if (evidenceKeys.every(props.view)) {
+    if (primaryEvidence.every(props.view)) {
       const error = evidenceError(!!nextId, x.value, y.value, note.value);
       if (error) return message.warning(error);
     }
     const patch: Line = {};
+    for (const key of visibleExtras.value) {
+      const photo = supplements.value[key];
+      if (!props.write(key) || photo === originalExtra(key) || photo?.id === props.row[key]) continue;
+      patch[key] = photo?.id;
+      patch[key.slice(0, -2)] = photo;
+    }
     if (props.write('reviewImageId') && nextId !== props.row.reviewImageId) {
       patch.reviewImageId = nextId;
       patch.reviewImage = file.value;
@@ -146,6 +179,12 @@
     padding: 10px 0 20px;
     max-height: 68dvh;
     overflow: auto;
+  }
+  .extra-photos {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 20px;
   }
   .stage {
     flex: 2 1 320px;

@@ -1,7 +1,7 @@
 <template>
-  <SampleList kind="order" />
+  <SampleWorkspace kind="order" />
 </template>
 <script setup lang="ts">
-  import SampleList from '/@/components/business/sample/list.vue';
+  import SampleWorkspace from '/@/components/business/sample/sample-workspace.vue';
   defineOptions({ name: 'SampleOrderList' });
 </script>

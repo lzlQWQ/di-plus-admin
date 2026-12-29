@@ -11,7 +11,7 @@
     :placeholder="parent ? '选择或搜索' : field === 'repairReviewId' ? '先选样品订单' : '先选返修评审'"
     :disabled="!parent"
     remote-search
-    @option-change="(id, text) => emit('change', id, text)"
+    @option-change="(id?: string, text?: string) => emit('change', id, text)"
   />
   <a-select
     v-else-if="isOption(field)"
