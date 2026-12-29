@@ -9,14 +9,18 @@ import { techSheetApi } from './item-tech-api';
 type Result = Promise<ResponseModel<Sheet>>;
 export const measureApi = {
   ...techSheetApi<Group>(),
-  approve: (itemId: Id, group: 'grade' | 'fill', version: number, sessionSnapshot: SessionSnapshot) =>
-    (group === 'grade'
-      ? postRequest(`/admin/product/item/${itemId}/tech/grade/approve`, { version }, { sessionSnapshot })
-      : postRequest(`/admin/product/item/${itemId}/tech/fill/approve`, { version }, { sessionSnapshot })) as unknown as Result,
-  revoke: (itemId: Id, group: 'grade' | 'fill', version: number, sessionSnapshot: SessionSnapshot) =>
-    (group === 'grade'
-      ? postRequest(`/admin/product/item/${itemId}/tech/grade/revoke`, { version }, { sessionSnapshot })
-      : postRequest(`/admin/product/item/${itemId}/tech/fill/revoke`, { version }, { sessionSnapshot })) as unknown as Result,
+  approve: (itemId: Id, group: Exclude<Group, 'fitting'>, version: number, sessionSnapshot: SessionSnapshot) =>
+    (group === 'customer'
+      ? postRequest(`/admin/product/item/${itemId}/tech/customer/approve`, { version }, { sessionSnapshot })
+      : group === 'grade'
+        ? postRequest(`/admin/product/item/${itemId}/tech/grade/approve`, { version }, { sessionSnapshot })
+        : postRequest(`/admin/product/item/${itemId}/tech/fill/approve`, { version }, { sessionSnapshot })) as unknown as Result,
+  revoke: (itemId: Id, group: Exclude<Group, 'fitting'>, version: number, sessionSnapshot: SessionSnapshot) =>
+    (group === 'customer'
+      ? postRequest(`/admin/product/item/${itemId}/tech/customer/revoke`, { version }, { sessionSnapshot })
+      : group === 'grade'
+        ? postRequest(`/admin/product/item/${itemId}/tech/grade/revoke`, { version }, { sessionSnapshot })
+        : postRequest(`/admin/product/item/${itemId}/tech/fill/revoke`, { version }, { sessionSnapshot })) as unknown as Result,
 };
 type ExcelLine = Record<string, string>;
 type ImportResult = Promise<ResponseModel<ExcelImportResultVO<ExcelLine>>>;

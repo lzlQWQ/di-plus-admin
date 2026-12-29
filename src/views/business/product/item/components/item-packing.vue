@@ -93,6 +93,7 @@
     </div>
     <div ref="host" class="grid">
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ITEM_PACK_PREVIEW"
         v-if="matrixMode && original"
         key="matrix"
         size="small"
@@ -104,6 +105,7 @@
         :scroll="scroll"
       />
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ITEM_PACK_LINES"
         v-if="original && !matrixMode"
         key="detail"
         ref="table"
@@ -193,6 +195,7 @@
   import { techOptions } from '/@/api/business/product/item/item-tech-model';
   import type { Item } from '/@/api/business/product/item/item-model';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { useDesign } from '/@/components/business/design/page-design';

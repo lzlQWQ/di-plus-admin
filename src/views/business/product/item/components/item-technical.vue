@@ -75,6 +75,7 @@
       <FileUpload
         :default-file-list="model.attachmentFiles || []"
         :disabled="!edit('attachments')"
+        :show-upload-btn="edit('attachments') && user.hasPermission('support:file:upload')"
         :max-upload-size="20"
         :max-size="20"
         multiple

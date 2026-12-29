@@ -4,7 +4,7 @@ import type { UploadPreviewFile } from '/@/components/support/file-upload/file-p
 import { displayDecimal } from '/@/lib/decimal';
 import type { Item } from './item-model';
 
-export const labels = { grade: '尺寸推码', fitting: '定制量体', fill: '充绒' };
+export const labels = { grade: '尺寸推码', fitting: '定制量体', customer: '客户尺寸', fill: '充绒' };
 export type Group = keyof typeof labels;
 export const groups = Object.keys(labels) as Group[];
 export const sectionKey = (group: Group) => 'tech' + group[0].toUpperCase() + group.slice(1);
@@ -25,6 +25,7 @@ const keys = {
     'remark',
   ],
   fitting: ['personName', 'personCode', 'departmentName', 'name', 'measureUnit', 'measureValue', 'remark'],
+  customer: ['personName', 'personCode', 'departmentName', 'internalCutNo', 'matchNo', 'deptNo', 'cutNo', 'sex', 'deploy', 'name', 'sizeText', 'remark'],
   fill: ['name', 'styleSize', 'fillArea', 'fillRate', 'fillWeight', 'picture', 'remark'],
 } as const;
 export type Field = (typeof keys)[Group][number];
@@ -46,6 +47,13 @@ const definitions: Record<Field, { title: string; required?: boolean; max?: numb
   personName: { title: '姓名', required: true, max: 80 },
   personCode: { title: '工号', max: 80 },
   departmentName: { title: '部门', max: 100 },
+  internalCutNo: { title: '内部裁剪号', required: true, max: 50 },
+  matchNo: { title: '配套号', max: 50 },
+  deptNo: { title: '部门号', max: 50 },
+  cutNo: { title: '裁剪号', max: 50 },
+  sex: { title: '性别', max: 4 },
+  deploy: { title: '配置', max: 50 },
+  sizeText: { title: '客户尺寸原文', required: true, max: 50 },
   fillArea: { title: '版面积', required: true, numeric: true },
   fillRate: { title: '充绒系数', required: true, numeric: true },
   fillWeight: { title: '充绒量（克）', numeric: true, width: 200 },
@@ -90,7 +98,7 @@ type Access = Pick<
 export function measureAccess(user: Access, group: Group) {
   const resource = 'productItemTech' + sectionKey(group).slice(4);
   const granted = (op: string) => user.permissionsReady && user.hasPermission('product:item:' + op);
-  const query = granted('query') && granted('techQuery');
+  const query = granted('query') && granted('techQuery') && (group !== 'customer' || user.canViewField('productItem', 'measurements'));
   const view = (key: Field) =>
     query &&
     keys[group].some((field) => field === key) &&
@@ -145,6 +153,23 @@ export function duplicateSize(rows: Line[]) {
   return rows.findIndex((row) => {
     if (!row.name?.trim() || !row.styleSize) return false;
     const key = cellKey(row);
+    if (cells.has(key)) return true;
+    cells.add(key);
+    return false;
+  });
+}
+/** 每个内部裁剪号按本款部位录入一次，多个款码的同一部位只提供一个选项。 */
+export function customerPositions(source: Item['measurements']) {
+  return [...new Set((source ?? []).map((row) => row.position?.trim()).filter((value): value is string => !!value))].map((value) => ({
+    value,
+    label: value,
+  }));
+}
+export function duplicateCustomer(rows: Line[]) {
+  const cells = new Set<string>();
+  return rows.findIndex((row) => {
+    if (!row.internalCutNo?.trim() || !row.name?.trim()) return false;
+    const key = JSON.stringify([row.internalCutNo.trim(), row.name.trim()]);
     if (cells.has(key)) return true;
     cells.add(key);
     return false;

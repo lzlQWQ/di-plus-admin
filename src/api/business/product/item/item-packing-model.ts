@@ -169,7 +169,8 @@ export function boxMatrix(rows: BoxRow[]) {
   const columns = [
     { key: 'schemeName', dataIndex: 'schemeName', title: '包装模板', width: 185 },
     { key: 'name', dataIndex: 'name', title: '箱型', width: 150 },
-    ...sizes.map((size, index) => ({ key: 'size' + index, dataIndex: 'size' + index, title: size || '全码', width: 120 })),
+    // 下标取决于当前款号，不能把这张单的尺码偏好应用到另一款的同一位置。
+    ...sizes.map((size, index) => ({ key: 'size' + index, dataIndex: 'size' + index, title: size || '全码', width: 120, configurable: false })),
   ];
   const groups = new Map<string, Record<string, string>>();
   for (const row of rows) {

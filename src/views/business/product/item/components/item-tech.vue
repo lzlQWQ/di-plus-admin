@@ -68,6 +68,24 @@
         <a-button :loading="loading" :disabled="saving" @click="reload">刷新</a-button>
       </a-space>
     </div>
+    <div v-if="batchPapers" class="copy-source">
+      <span>按文件名匹配纸样编号。仅补空位，未匹配时新增草稿，保存前请核对分类。</span>
+      <FileUpload
+        v-for="slot in paperSlots"
+        :key="slot.key"
+        :data-design-button="slot.title"
+        :disabled="posting || blocked || stale || copying || reviewing || prompting"
+        :max-upload-size="20"
+        :max-size="20"
+        :accept="slot.key === 'picture' ? '.jpg,.jpeg,.png,.webp' : ''"
+        multiple
+        single-slot
+        list-type="text"
+        :button-text="slot.title"
+        @pending="pending"
+        @uploaded="matchPaper(slot.key, $event)"
+      />
+    </div>
     <div class="copy-source" v-if="canCopyOther && copyOpen && !approved">
       <span>来源款号</span>
       <div class="tech-picker">
@@ -99,10 +117,14 @@
     <div v-else class="tech-caption">
       <span>{{ approved ? '已审核的资料需先撤审才能修改' : techTitles[group] + '单独保存' }}</span>
       <span v-if="group === 'consumption'">款色和款码至少选一项。选中用料行后，可按本款颜色或尺码批量补齐。</span>
+      <span v-if="group === 'paper'">保存后可独立审核。已被图样引用的纸样须先解除关联才能撤审。</span>
+      <span v-if="group === 'pattern' && rights.view('paperId')">可关联本款已审核的纸样。</span>
+      <span v-if="group === 'wash'">同一洗唛可按图示顺序添加多行。</span>
       <span v-if="!rights.save" class="denied">无修改权限</span>
     </div>
     <div ref="host" class="tech-grid">
       <RecordTable
+        :table-id="TABLE_ID_CONST.ITEM_TECH[group]"
         v-if="original"
         ref="table"
         :key="section"
@@ -127,9 +149,28 @@
               @pending="pending"
               @change="setPicture(row, $event)"
             />
+            <FileUpload
+              v-else-if="column.kind === 'file'"
+              :default-file-list="row.paperFileInfo ? [row.paperFileInfo] : []"
+              :disabled="!editable || !canWrite(row, column.key)"
+              :show-upload-btn="canWrite(row, column.key) && user.hasPermission('support:file:upload') && !row.paperFileInfo"
+              :max-upload-size="1"
+              :max-size="20"
+              list-type="text"
+              button-text="上传纸样"
+              @pending="pending"
+              @change="setPaperFile(row, $event)"
+            />
             <span v-else-if="!canWrite(row, column.key) || !rights.save || item.disabledFlag" class="tech-text">{{
               localValue(row, column.key) || '—'
             }}</span>
+            <a-date-picker
+              v-else-if="column.kind === 'date'"
+              v-model:value="row.paperDate"
+              value-format="YYYY-MM-DD"
+              :aria-label="column.title"
+              :disabled="!editable"
+            />
             <a-select
               v-else-if="column.kind === 'select'"
               show-search
@@ -204,12 +245,14 @@
   } from '/@/api/business/product/item/item-tech-model';
   import type { Item } from '/@/api/business/product/item/item-model';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { useDesign } from '/@/components/business/design/page-design';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -244,7 +287,8 @@
     copyOpen = ref(false),
     pictures = ref(false);
   const picked = ref<{ id: string; label: string }>();
-  const reviewable = computed(() => group.value === 'pack' || group.value === 'fee');
+  const paperOptions = shallowRef<{ value: string; label: string }[]>([]);
+  const reviewable = computed(() => group.value === 'pack' || group.value === 'fee' || group.value === 'paper');
   const approved = computed(() => reviewable.value && rights.value.statusVisible && original.value?.approvedFlag === true);
   const unlocked = computed(() => !reviewable.value || (rights.value.statusVisible && original.value?.approvedFlag === false));
   const mayReview = computed(() => !!original.value && (approved.value ? rights.value.revoke : unlocked.value && rights.value.approve));
@@ -295,6 +339,10 @@
       if (!data.rows.length) return message.info('来源款号没有可带入的' + label.value);
       const next = data.rows.map((row) => {
         const copy = copyRow(row);
+        // 不将来源款号的纸样主键及原件绑定到目标款号。
+        delete copy.paperId;
+        delete copy.paperFile;
+        delete copy.paperFileInfo;
         if (!copyFiles.value || !pictures.value) {
           delete copy.picture;
           delete copy.pictureFile;
@@ -315,7 +363,10 @@
   // 洗唛记录国家地区名称快照。每次打开一组资料按需读取一次，手录历史文字不依赖地区库。
   const countrySource = computed(
     () =>
-      group.value === 'wash' && rights.value.view('country') && user.hasPermission('basic:country:query') && user.canViewField('basicCountry', 'name')
+      (group.value === 'wash' || group.value === 'customs') &&
+      rights.value.view('country') &&
+      user.hasPermission('basic:country:query') &&
+      user.canViewField('basicCountry', 'name')
   );
   const countries = shallowRef<{ value: string }[]>([]);
   const filterCountry = (text: string, option?: { value?: unknown }) =>
@@ -427,6 +478,7 @@
     };
   });
   function options(row: TechRow, key: TechKey) {
+    if (key === 'paperId') return paperOptions.value;
     if (key === 'materialLineId') return choices.value.materialLineId;
     if (key === 'colorNumber' || key === 'specName') return row.materialLineId ? choices.value.linked.get(row.materialLineId)?.[key] ?? [] : [];
     if (key === 'styleColor' || key === 'styleSize') {
@@ -440,7 +492,7 @@
     return options(row, key).find((option) => option.value === row[key])?.value;
   }
   function selectHint(row: TechRow, key: TechKey) {
-    if (row[key]) return key === 'materialLineId' ? '来源不可见' : row[key];
+    if (row[key]) return key === 'materialLineId' || key === 'paperId' ? '来源不可见' : row[key];
     if (options(row, key).length) return '请选择';
     return !row.materialLineId && ['specName', 'colorNumber'].includes(key) ? '先选用料' : '暂无可选项';
   }
@@ -450,8 +502,9 @@
     const value = row[key];
     if (!value) return '';
     if (key === 'picture') return row.pictureFile?.fileName || '图片';
+    if (key === 'paperFile') return row.paperFileInfo?.fileName || '原文件不可用';
     const match = options(row, key).find((option) => option.value === value);
-    return match?.label || (key === 'materialLineId' ? '来源不可见' : value);
+    return match?.label || (key === 'materialLineId' || key === 'paperId' ? '来源不可见' : value);
   }
   function setSelection(row: TechRow, key: TechKey, value?: string) {
     if (!editable.value || !canWrite(row, key) || row[key] === value) return;
@@ -470,6 +523,44 @@
   function pending(start: boolean) {
     uploads.value = Math.max(0, uploads.value + (start ? 1 : -1));
   }
+  const paperSlots = computed(() =>
+    (
+      [
+        { key: 'paperFile', title: '批量上传纸样原件' },
+        { key: 'picture', title: '批量上传纸样图片' },
+      ] as const
+    ).filter(({ key }) => rights.value.write(key, true) || rights.value.write(key, false))
+  );
+  const batchPapers = computed(
+    () =>
+      group.value === 'paper' &&
+      !!original.value &&
+      unlocked.value &&
+      !props.item.disabledFlag &&
+      rights.value.view('code') &&
+      user.hasPermission('support:file:upload') &&
+      user.hasPermission('product:item:paperBatch') &&
+      !!paperSlots.value.length
+  );
+  function matchPaper(key: 'paperFile' | 'picture', file: UploadPreviewFile) {
+    if (!file.id || !batchPapers.value || props.blocked || posting.value || stale.value) return;
+    const code = (file.fileName || file.name || '').replace(/\.[^.]+$/, '').trim();
+    if (!code || code.length > 80) return message.warning('请使用不超过 80 个字符的纸样编号作为文件名');
+    const matches = rows.value.filter((row) => row.code?.trim() === code);
+    if (matches.length > 1) return message.warning('纸样编号重复，文件未绑定，请先整理纸样');
+    const row = matches[0] || { code, name: code };
+    if (!canWrite(row, key) || (!matches.length && !canAdd.value)) return message.warning('当前没有该纸样的填写权限，文件未绑定');
+    if (row[key]) return message.warning('已有同编号的原件或图片，文件未覆盖');
+    row[key] = file.id;
+    if (key === 'picture') row.pictureFile = file;
+    else row.paperFileInfo = file;
+    if (!matches.length) void append([row]);
+  }
+  function setPaperFile(row: TechRow, files: UploadPreviewFile[]) {
+    if (group.value !== 'paper' || !canWrite(row, 'paperFile') || !rows.value.includes(row) || stale.value || props.blocked || posting.value) return;
+    row.paperFileInfo = files[0];
+    row.paperFile = files[0]?.id ?? null;
+  }
   function setPicture(row: TechRow, file?: UploadPreviewFile) {
     if (!canWrite(row, 'picture') || !rows.value.includes(row) || stale.value || props.blocked || posting.value) return;
     row.picture = file?.id ?? null;
@@ -482,6 +573,8 @@
     }
     if (copy.picture && copyFiles.value) copy.pictureFile = source.pictureFile;
     else delete copy.picture;
+    // 复制草稿不可继承原件，新增引用必须重新选择获准文件。
+    delete copy.paperFile;
     dynamic.copy(section.value, source, copy);
     return copy;
   }
@@ -577,7 +670,7 @@
   function apply(sheet: TechSheet) {
     rows.value = sheet.rows.map((row) => {
       const copy = { ...row };
-      for (const key of ['quantity', 'lossRate', 'price'] as const) if (copy[key] != null) copy[key] = displayDecimal(copy[key]);
+      for (const key of ['quantity', 'lossRate', 'price', 'tagRate'] as const) if (copy[key] != null) copy[key] = displayDecimal(copy[key]);
       return copy;
     });
     // 金额比较使用同一显示精度，不因服务端补尾零产生虚假修改。
@@ -599,11 +692,22 @@
     copyOpen.value = false;
     countryRequest = 0;
     countries.value = [];
+    paperOptions.value = [];
     stale.value = false;
     if (!rights.value.visible) return;
     loading.value = true;
     try {
-      const { data } = await itemTechApi.read(props.item.id, group.value, session);
+      const [sheet, papers] = await Promise.all([
+        itemTechApi.read(props.item.id, group.value, session),
+        group.value === 'pattern' && rights.value.view('paperId') ? itemTechApi.read(props.item.id, 'paper', session) : undefined,
+      ]);
+      if (seq !== request || !isCurrentSession(session)) return;
+      if (papers?.data.approvedFlag && rights.value.view('paperId')) {
+        paperOptions.value = papers.data.rows.flatMap((row) =>
+          row.id && row.name && row.code ? [{ value: row.id, label: row.code + ' · ' + row.name }] : []
+        );
+      }
+      const data = sheet.data;
       if (seq === request && isCurrentSession(session)) apply(data);
     } catch (error) {
       if (seq === request && !isStaleSessionError(error)) errorReporter.captureError(error);
@@ -616,7 +720,7 @@
       before = original.value;
     if (
       !before ||
-      (current !== 'pack' && current !== 'fee') ||
+      (current !== 'pack' && current !== 'fee' && current !== 'paper') ||
       !mayReview.value ||
       busy.value ||
       dirty.value ||
@@ -679,6 +783,14 @@
           message.warning('第 ' + (index + 1) + ' 行，' + issue);
           return false;
         }
+      }
+      if (
+        group.value === 'paper' &&
+        !user.hasPermission('product:item:paperBatch') &&
+        patches.value.filter((row) => row.picture || row.paperFile).length > 1
+      ) {
+        message.warning('一次为多行绑定文件需要纸样批量上传权限');
+        return false;
       }
       const issue = dynamic.missing(draft.value, initial.value, (key) => key === section.value);
       if (issue) {

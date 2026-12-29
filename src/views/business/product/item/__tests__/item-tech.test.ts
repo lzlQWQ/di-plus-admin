@@ -48,9 +48,46 @@ describe('款号配色、包装、洗唛及费用', () => {
     });
     expect(techRights(technical, 'wash').approve).toBe(false);
   });
+  it('纸样审核和来源字段均须授权，图样不可越组提交原件', () => {
+    expect(techRights({ ...technical, hasPermission: (code) => !code.endsWith('paperApprove') }, 'paper')).toMatchObject({
+      approve: false,
+      revoke: true,
+    });
+    const restricted = { ...technical, canViewField: (resource: string, field: string) => resource !== 'productItemTechPaper' || field !== 'code' };
+    expect(techRights(restricted, 'pattern').view('paperId')).toBe(false);
+    expect(techRights(technical, 'pattern').view('paperFile')).toBe(false);
+    expect(techPatch('pattern', { paperId: longId, paperFile: '123' }, undefined, allow)).toEqual({ paperId: longId });
+  });
+  it('包装按整件配发，报关税号保留前导零，洗唛成分不可越权提交', () => {
+    const pack = { name: '套包', schemeName: '春季', styleColor: '14', issueQty: '1.2' };
+    expect(techIssue('standard', pack, allow)).toContain('整数');
+    expect(techIssue('standard', { ...pack, issueQty: '0' }, allow)).toBeUndefined();
+    expect(techIssue('standard', { ...pack, issueQty: null }, allow)).toBeUndefined();
+    expect(canAddTech('customs', (key) => key !== 'customsUnit')).toBe(false);
+    expect(techPatch('customs', { code: '0001', tagRate: '0.100000' }, undefined, allow)).toEqual({ code: '0001', tagRate: '0.1' });
+    expect(techPatch('wash', { washSymbol: '阴干', composition: '全棉' }, undefined, (k) => k !== 'composition')).toEqual({ washSymbol: '阴干' });
+  });
   it('组字段、动态列和权限互相独立', () => {
-    expect(techGroups.map(techSection)).toEqual(['techConsumption', 'techPack', 'techWash', 'techFee']);
-    expect(techGroups.map(techResource)).toEqual(['productItemTechConsumption', 'productItemTechPack', 'productItemTechWash', 'productItemTechFee']);
+    expect(techGroups.map(techSection)).toEqual([
+      'techConsumption',
+      'techPack',
+      'techWash',
+      'techFee',
+      'techStandard',
+      'techCustoms',
+      'techPaper',
+      'techPattern',
+    ]);
+    expect(techGroups.map(techResource)).toEqual([
+      'productItemTechConsumption',
+      'productItemTechPack',
+      'productItemTechWash',
+      'productItemTechFee',
+      'productItemTechStandard',
+      'productItemTechCustoms',
+      'productItemTechPaper',
+      'productItemTechPattern',
+    ]);
     for (const key of ['product:item:query', 'product:item:techQuery']) {
       const rights = techRights({ ...technical, hasPermission: (permission) => permission !== key }, 'pack');
       expect(rights.visible).toBe(false);

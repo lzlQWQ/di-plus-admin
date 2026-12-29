@@ -23,12 +23,16 @@ export function techSheetApi<K extends keyof Sheets>() {
 type Result = Promise<ResponseModel<TechSheet>>;
 export const itemTechApi = {
   ...techSheetApi<TechGroup>(),
-  approve: (itemId: Id, group: 'pack' | 'fee', version: number, sessionSnapshot: SessionSnapshot) =>
-    (group === 'pack'
+  approve: (itemId: Id, group: 'pack' | 'fee' | 'paper', version: number, sessionSnapshot: SessionSnapshot) =>
+    (group === 'paper'
+      ? postRequest(`/admin/product/item/${itemId}/tech/paper/approve`, { version }, { sessionSnapshot })
+      : group === 'pack'
       ? postRequest(`/admin/product/item/${itemId}/tech/pack/approve`, { version }, { sessionSnapshot })
       : postRequest(`/admin/product/item/${itemId}/tech/fee/approve`, { version }, { sessionSnapshot })) as unknown as Result,
-  revoke: (itemId: Id, group: 'pack' | 'fee', version: number, sessionSnapshot: SessionSnapshot) =>
-    (group === 'pack'
+  revoke: (itemId: Id, group: 'pack' | 'fee' | 'paper', version: number, sessionSnapshot: SessionSnapshot) =>
+    (group === 'paper'
+      ? postRequest(`/admin/product/item/${itemId}/tech/paper/revoke`, { version }, { sessionSnapshot })
+      : group === 'pack'
       ? postRequest(`/admin/product/item/${itemId}/tech/pack/revoke`, { version }, { sessionSnapshot })
       : postRequest(`/admin/product/item/${itemId}/tech/fee/revoke`, { version }, { sessionSnapshot })) as unknown as Result,
 };

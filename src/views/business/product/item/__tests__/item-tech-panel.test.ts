@@ -47,6 +47,7 @@ vi.mock('ant-design-vue', () => ({
 }));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row-settings' }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: 'tech-file' }));
 vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'tech-photo' }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: 'item-picker' }));
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => {
@@ -96,6 +97,10 @@ const stylesheet: Record<TechGroup, TechSheet> = {
   consumption: { version: 3, rows: [{ id: '1', materialLineId: '7', styleColor: 'B', quantity: '1.50000000' }] },
   pack: { version: 5, approvedFlag: false, rows: [] },
   wash: { version: 8, rows: [] },
+  standard: { version: 0, rows: [] },
+  customs: { version: 0, rows: [] },
+  paper: { version: 1, approvedFlag: true, rows: [{ id: '200', code: 'ZY01', name: '前片' }] },
+  pattern: { version: 1, rows: [{ id: '201', code: 'TY01', name: '前片图样', paperId: '200' }] },
   fee: { version: 9, approvedFlag: false, rows: [{ id: '4', name: '运费', price: '12.3400' }] },
 };
 
@@ -124,6 +129,7 @@ async function mount() {
     'a-tabs',
     'a-tab-pane',
     'a-input',
+    'a-date-picker',
     'a-select',
     'a-space',
     'a-alert',
@@ -154,6 +160,38 @@ beforeEach(() => {
   mocks.save.mockImplementation(async (_id: string, key: TechGroup) => ({ data: stylesheet[key] }));
 });
 describe('款号技术资料交互', () => {
+  it('纸样多文件按编号合并原件和图片，重复文件不会覆盖', async () => {
+    const { app, tab, find, root, input } = await mount();
+    mocks.read.mockResolvedValueOnce({ data: { version: 2, approvedFlag: false, rows: [] } });
+    await tab('paper');
+    const [files, images] = find('tech-file');
+    files.props.onUploaded({ id: '11', fileName: 'ZY01.pdf' });
+    await settle();
+    images.props.onUploaded({ id: '12', fileName: 'ZY01.jpg' });
+    files.props.onUploaded({ id: '13', fileName: 'ZY01.dxf' });
+    await settle();
+    expect(find('row')).toHaveLength(1);
+    await input('纸样分类 *', '春季');
+    await click(root, '保存纸样');
+    expect(mocks.save).toHaveBeenCalledWith(
+      '123',
+      'paper',
+      {
+        version: 2,
+        rows: [{ code: 'ZY01', name: 'ZY01', schemeName: '春季', paperFile: '11', picture: '12' }],
+      },
+      {}
+    );
+    app.unmount();
+  });
+  it('图样只带入本款已审纸样的编号和名称', async () => {
+    const { app, tab, find } = await mount();
+    await tab('pattern');
+    const select = find('a-select').find((field) => field.props['aria-label'] === '关联纸样');
+    expect(select?.props.options).toEqual([{ value: '200', label: 'ZY01 · 前片' }]);
+    expect(select?.props.value).toBe('200');
+    app.unmount();
+  });
   it('移除已保存的行先确认，只在本组保存后提交空明细', async () => {
     const { app, tab, root, find } = await mount();
     await tab('fee');

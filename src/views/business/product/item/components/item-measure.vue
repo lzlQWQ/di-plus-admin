@@ -116,7 +116,9 @@
       @success="load"
       :guidance="
         '按当前款号及分组版本校验。保留导出行的主键，新增行留空。空白不改，#清空# 清除可选值，未列行不删除。图片和动态列单独维护。' +
-        (group === 'fill' ? '' : '已有行不能通过 Excel 更换单位，请在页面「换算单位」后保存并重新导出。')
+        (group === 'customer'
+          ? '按内部裁剪号与部位逐行填写，尺寸原文按文本保留。'
+          : group === 'fill' ? '' : '已有行不能通过 Excel 更换单位，请在页面「换算单位」后保存并重新导出。')
       "
     />
     <a-alert v-if="stale" type="warning" show-icon message="保存结果待核对，请刷新本页，确认最新资料后再操作。" />
@@ -130,17 +132,20 @@
       message="审核状态不可见，本页仅可查看。"
     />
 
+    <a-alert v-else-if="noSource && group === 'customer'" type="info" show-icon message="请先在本款「尺寸表」中添加并保存部位。" />
     <a-alert v-else-if="noSource" type="info" show-icon message="请先在「款色与款码」中添加并保存启用款码。" />
     <div v-else class="tech-caption">
       <span>{{ approved ? '撤审后才能修改' : label + '单独保存' }}</span>
       <span v-if="!rights.save" class="denied">无修改权限</span>
       <span v-else-if="group === 'grade' && canGrade && !approved">每个部位选一行基码。向前减、向后加，目标码档差优先。平码填 0。</span>
       <span v-else-if="group === 'fitting'">同一人多个部位可复制所选行后修改部位。</span>
+      <span v-else-if="group === 'customer'">同一人共用内部裁剪号。每个部位填一行，可复制人员信息，尺寸按客户原文填写。</span>
       <span v-else-if="group === 'fill' && rights.view('fillWeight')">充绒量（克） = 版面积 × 充绒系数</span>
       <span v-if="group !== 'fill' && rights.view('measureUnit')">切换单位自动换算，保留至多 4 位小数。</span>
     </div>
     <div ref="host" class="tech-grid">
       <RecordTable
+        :table-id="TABLE_ID_CONST.ITEM_MEASURE[group]"
         v-if="original"
         ref="table"
         :key="section"
@@ -189,6 +194,17 @@
               :disabled="!editable"
               @update:value="changeUnit([row], $event)"
             />
+            <a-select
+              v-else-if="group === 'customer' && column.key === 'name'"
+              :aria-label="column.title"
+              show-search
+              option-filter-prop="label"
+              :options="positions"
+              :value="row.name || undefined"
+              placeholder="选择本款部位"
+              :disabled="!editable || !positions.length"
+              @update:value="row.name = $event"
+            />
             <ArchiveText
               v-else-if="column.key === 'name'"
               kind="part"
@@ -233,6 +249,8 @@
 
   import {
     fields,
+    customerPositions,
+    duplicateCustomer,
     importFields,
     lineIssue,
     linePatch,
@@ -254,6 +272,7 @@
   import ArchiveText from '/@/components/business/archive-text.vue';
   import type { Item } from '/@/api/business/product/item/item-model';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { confirmChanges } from '/@/components/framework/record-panel/changes';
   import { useDesign } from '/@/components/business/design/page-design';
@@ -303,7 +322,8 @@
 
   const canAdd = computed(() => rights.value.add);
   const sizes = computed(() => (rights.value.view('styleSize') ? sizesOf(props.item) : []));
-  const noSource = computed(() => group.value !== 'fitting' && canAdd.value && !sizes.value.length);
+  const positions = computed(() => group.value === 'customer' && rights.value.view('name') ? customerPositions(props.item.measurements) : []);
+  const noSource = computed(() => canAdd.value && (group.value === 'customer' ? !positions.value.length : group.value !== 'fitting' && !sizes.value.length));
   const canBring = computed(() => group.value === 'grade' && canAdd.value && user.canViewField('productItem', 'measurements'));
   async function bring() {
     if (!choosing.value || !sourceUnit.value) return;
@@ -398,7 +418,7 @@
     return row[key] || '';
   }
   function changeUnit(targets: Line[], unit: string) {
-    if (!editable.value || group.value === 'fill') return;
+    if (!editable.value || group.value === 'fill' || group.value === 'customer') return;
     const current = group.value;
     try {
       const plans = targets.map((row) => convertLine(current, row, unit, (key) => canWrite(row, key)));
@@ -484,6 +504,11 @@
     const copy = linePatch(group.value, source, undefined, (key) => canWrite({ ...source, id: undefined }, key));
 
     if (copy.styleSize && !sizes.value.some((s) => s.value === copy.styleSize)) delete copy.styleSize;
+    if (group.value === 'customer') {
+      delete copy.name;
+      delete copy.sizeText;
+      delete copy.remark;
+    }
     if (copy.picture && user.hasPermission('support:file:upload')) copy.pictureFile = source.pictureFile;
     else delete copy.picture;
     dynamic.copy(section.value, source, copy);
@@ -500,7 +525,7 @@
   }
   function add(source?: Line) {
     if (!editable.value || !canAdd.value || noSource.value) return;
-    return append([source ? copyRow(source) : group.value === 'fill' ? {} : { measureUnit: 'cm' }]);
+    return append([source ? copyRow(source) : group.value === 'fill' || group.value === 'customer' ? {} : { measureUnit: 'cm' }]);
   }
   function remove() {
     if (!editable.value || !removable.value) return;
@@ -637,11 +662,13 @@
     const seq = ++request,
       session = captureSession();
     try {
-      const repeated = group.value !== 'fitting' && rights.value.view('name') && rights.value.view('styleSize') ? duplicateSize(rows.value) : -1;
+      const repeated = group.value === 'customer' && rights.value.view('name') && rights.value.view('internalCutNo')
+        ? duplicateCustomer(rows.value)
+        : rights.value.view('name') && rights.value.view('styleSize') ? duplicateSize(rows.value) : -1;
       if (repeated >= 0) {
         table.value?.reset();
         list.locate(rowKey(rows.value[repeated]));
-        message.warning('第 ' + (repeated + 1) + ' 行的部位和款码重复');
+        message.warning('第 ' + (repeated + 1) + ' 行的部位和' + (group.value === 'customer' ? '内部裁剪号' : '款码') + '重复');
         return false;
       }
       for (const [index, row] of rows.value.entries()) {

@@ -4,6 +4,8 @@ import {
   gradePlan,
   missingMeasurements,
   duplicateSize,
+  customerPositions,
+  duplicateCustomer,
   importFields,
   lineIssue,
   linePatch,
@@ -17,6 +19,32 @@ const granted = () => true;
 const base: Line = { id: '18', name: '胸围', measureUnit: 'cm', styleSize: 'M', measureValue: '51.5', stepBefore: '0.8', stepAfter: '1.2' };
 const codes = ['S', 'M', 'L', 'XL'];
 describe('款号独立尺寸资料', () => {
+  it('客户尺寸按内部裁剪号、部位去重，保留原始文本，禁止串入推码字段', () => {
+    const line = { personName: '示例', internalCutNo: '001', name: '腰围', sizeText: ' 35 1/2 英寸 ', measureValue: '12' };
+    expect(customerPositions([{ position: '腰围 ', length: '34' }, { position: '腰围', length: '32' }])).toEqual([{ value: '腰围', label: '腰围' }]);
+    expect(duplicateCustomer([line, { ...line, internalCutNo: '002' }])).toBe(-1);
+    expect(duplicateCustomer([line, { ...line, name: '腰围 ' }])).toBe(1);
+    expect(lineIssue('customer', { ...line, internalCutNo: '' }, granted)).toContain('内部裁剪号');
+    expect(linePatch('customer', line, undefined, granted)).toEqual({ personName: '示例', internalCutNo: '001', name: '腰围', sizeText: '35 1/2 英寸' });
+    expect(importFields('customer', (key) => key !== 'sex').map((c) => c.title)).toEqual([
+      '技术分组', '分组版本', '姓名', '工号', '部门', '内部裁剪号', '配套号', '部门号', '裁剪号', '配置', '部位', '客户尺寸原文', '备注',
+    ]);
+  });
+  it('客户尺寸审核与撤审独立，来源字段撤权隐藏整组，只读列不可跟随复制', () => {
+    const access = {
+      permissionsReady: true,
+      hasPermission: (code: string) => code !== 'product:item:customerRevoke',
+      canViewField: granted,
+      canEditField: (_: string, key: string) => key !== 'sex',
+    };
+    const rights = measureAccess(access, 'customer');
+    expect(rights.approve).toBe(true);
+    expect(rights.revoke).toBe(false);
+    expect(rights.remove).toBe(false);
+    expect(rights.write('sex', true)).toBe(false);
+    expect(measureAccess({ ...access, canViewField: (_, key) => key !== 'measurements' }, 'customer').visible).toBe(false);
+    expect(measureAccess({ ...access, canViewField: (_, key) => key !== 'sizeText' }, 'customer').approve).toBe(false);
+  });
   it('导入呈现遵循工作簿顺序、可见权与独立图片维护', () => {
     expect(importFields('grade', (key) => key !== 'customerValue').map((c) => c.title)).toEqual([
       '技术分组',
