@@ -76,7 +76,7 @@
     const price = displayDecimal(source.purchasePrice);
     return source.purchaseUnit && user.canViewField('materialItem', 'purchaseUnitId') ? price + ' / ' + source.purchaseUnit : price;
   });
-  const editable = computed(() => !props.readonly && view('images') && user.canEditField('productItem', 'images'));
+  const editable = computed(() => !props.readonly && !draft.value.imagesApprovedFlag && view('images') && user.canEditField('productItem', 'images'));
   const slots = computed(() => {
     const images = draft.value.images;
     return ITEM_IMAGES.flatMap(({ type, title, limit }) => {

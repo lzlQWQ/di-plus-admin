@@ -24,6 +24,9 @@
         <a-form-item v-if="expanded" class="query-form-item" label="类型"
           ><BooleanSelect v-model:value="query.setFlag" true-label="套装" false-label="普通款" placeholder="全部"
         /></a-form-item>
+        <a-form-item v-if="expanded && view('volume')" class="query-form-item" label="款号体积">
+          <BooleanSelect v-model:value="query.hasVolume" true-label="已填写" false-label="未填写" placeholder="全部" />
+        </a-form-item>
         <a-form-item v-if="expanded && view('factories') && canReference('factory')" label="指定加工厂" class="query-form-item">
           <PartnerSelect
             kind="factory"
@@ -70,6 +73,7 @@
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" @click="edit()" :disabled="locked"><PlusOutlined />新建</a-button>
           <a-button v-if="can('add')" :disabled="locked || !list.single" @click="copy">复制新增</a-button>
+          <ItemFlow :targets="list.targets" :disabled="locked || failed" @changed="load" />
           <QuoteBatch v-if="user.hasPermission('sample:quote:batchCreate')" :targets="list.targets" :disabled="locked" />
           <a-button
             v-if="
@@ -84,12 +88,13 @@
           >
           <a-button
             v-if="
-              can('update') && user.hasPermission('product:item:pictures') && user.hasPermission('support:file:upload') && (canImages || canColors)
+              can('update') && user.hasPermission('support:file:upload') && imageOptions.length
             "
             :disabled="locked || !list.targets.length"
             @click="batch(true)"
-            >批量导图</a-button
+            >批量导入图档</a-button
           >
+          <a-button v-if="canWriteVolume" :disabled="locked || !list.targets.length" @click="openVolumes">批量填写体积</a-button>
           <a-button v-if="user.hasPermission('product:item:export')" :disabled="locked || failed" @click="download">导出</a-button>
           <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="locked || !list.single" @click="logs">变更记录</a-button>
           <ArchiveImport v-if="user.hasPermission('product:item:import')" target="productItem" :disabled="locked" @success="load" />
@@ -100,6 +105,7 @@
           </template>
           <a-button v-if="can('delete')" danger :disabled="locked || !list.targets.length" @click="change('delete')">删除</a-button>
 
+          <DispatchPreview action="itemSend" resource="productItem" :record="list.single" :disabled="locked || failed" />
           <CompanyTools :targets="list.targets" @changed="load" ref="companyTools" module="productItem" :columns="columns" :rows="rows" />
         </div>
         <div class="table-setting-block">
@@ -136,12 +142,15 @@
                 {{ factory.factoryCode }} · {{ factory.factoryName }}<span v-if="factory.factoryItemCode">（{{ factory.factoryItemCode }}）</span>
               </div>
             </template>
-            <template v-else-if="column.dataIndex?.endsWith('Price')">{{ displayDecimal(text) }}</template>
+            <template v-else-if="column.dataIndex?.endsWith('Price') || column.dataIndex === 'volume'">{{ displayDecimal(text) }}</template>
             <template v-else-if="['createByName', 'updateByName'].includes(column.dataIndex)">{{ text || '—' }}</template>
             <template v-else-if="column.dataIndex === 'setFlag' && typeof text === 'boolean'"
               ><a-tag :color="text ? 'blue' : undefined">{{ text ? '套装' : '普通款' }}</a-tag></template
             >
             <template v-else-if="column.dataIndex === 'splitBrandFlag' && typeof text === 'boolean'">{{ text ? '分品牌' : '不分品牌' }}</template>
+            <template v-else-if="column.dataIndex === 'designFlag'">{{ text ? '设计款' : '正式款' }}</template>
+            <template v-else-if="column.dataIndex === 'approvedFlag'">{{ text ? '已审核' : '未审核' }}</template>
+            <template v-else-if="column.dataIndex === 'quoteSubmittedFlag'">{{ text ? '已送审' : '未送审' }}</template>
             <template v-else-if="column.dataIndex === 'disabledFlag' && typeof text === 'boolean'">
               <a-tag :color="text ? 'default' : 'green'">{{ text ? '停用' : '启用' }}</a-tag>
             </template>
@@ -161,9 +170,20 @@
           />
         </div>
       </template>
+      <a-modal v-if="canWriteVolume" :open="!!volumeRows.length" title="批量填写款号体积" ok-text="保存变更"
+        :mask-closable="false" :confirm-loading="busy" :ok-button-props="{ disabled: !volumeChanges.length }"
+        @cancel="closeVolumes" @ok="saveVolumes">
+        <p>最多四位小数，零表示已填写。只保存有变化的值，留空不修改。</p>
+        <a-form layout="vertical" style="max-height: 54vh; overflow-y: auto">
+          <a-form-item v-for="row in volumeRows" :key="row.id" :label="row.label">
+            <a-input v-model:value.trim="row.value" inputmode="decimal" maxlength="19" :disabled="busy" allow-clear
+              :status="row.value && !validVolume(row.value) ? 'error' : undefined" placeholder="请输入非负体积" />
+          </a-form-item>
+        </a-form>
+      </a-modal>
       <a-modal
         v-model:open="batchOpen"
-        :title="pictures ? '批量导入款式图与款色图' : '批量移动分类'"
+        :title="pictures ? '批量导入款式图、款色图和技术附件' : '批量移动分类'"
         :width="pictures ? 780 : 500"
         :mask-closable="false"
         :closable="!busy && !pending"
@@ -171,14 +191,14 @@
         destroy-on-close
       >
         <template v-if="pictures">
-          <p>先选择文件，再逐张核对目标款号和用途。同一款的正面、背面或同一款色已有图片时，会替换原图。</p>
+          <p>逐项核对目标款号和用途。正面、背面和同一款色图替换原图，技术附件追加到该款，每款最多 20 个。</p>
           <FileUpload
             multiple
-            accept=".jpg,.jpeg,.png,.webp"
+            :accept="canAttachments ? '' : '.jpg,.jpeg,.png,.webp'"
             :disabled="busy"
             :max-upload-size="100"
             list-type="text"
-            button-text="选择图片"
+            button-text="选择文件"
             @pending="pending += $event ? 1 : -1"
             @change="pictureList"
           />
@@ -214,6 +234,7 @@
 </template>
 
 <script setup lang="ts">
+  import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -252,6 +273,7 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemForm from './form.vue';
+  import ItemFlow from '/@/views/business/product/item/components/item-flow.vue';
   import QuoteBatch from '/@/components/business/sample/quote-batch.vue';
 
   import { message } from 'ant-design-vue';
@@ -271,10 +293,12 @@
     pending = ref(0),
     targets = ref<Item[]>([]);
   const files = ref<{ fileId: Id; id?: Id; type: number; color?: string; name: string }[]>([]);
-  const canImages = computed(() => user.canEditField('productItem', 'images'));
-  const canColors = computed(() => user.canEditField('productItem', 'colors'));
+  const canImages = computed(() => user.hasPermission('product:item:pictures') && user.canViewField('productItem', 'images') && user.canEditField('productItem', 'images'));
+  const canColors = computed(() => user.hasPermission('product:item:pictures') && user.canViewField('productItem', 'colors') && user.canEditField('productItem', 'colors'));
+  const canAttachments = computed(() => user.hasPermission('product:item:importAttachments') && user.canViewField('productItem', 'attachments') && user.canEditField('productItem', 'attachments'));
   const imageOptions = computed(() =>
-    ['正面', '背面', '其他', '款色图'].map((label, i) => ({ label, value: i + 1 })).filter((v) => (v.value === 4 ? canColors.value : canImages.value))
+    ['正面', '背面', '其他', '款色图', '技术附件'].map((label, i) => ({ label, value: i + 1 }))
+      .filter((v) => v.value === 5 ? canAttachments.value : v.value === 4 ? canColors.value : canImages.value)
   );
   function pictureList(rows: UploadPreviewFile[]) {
     files.value = rows.flatMap((file) => {
@@ -283,7 +307,8 @@
       if (previous) return [previous];
       const name = file.fileName || file.name || file.id;
       const target = targets.value.length === 1 ? targets.value[0] : targets.value.find((t) => t.code === name.replace(/\.[^.]+$/, ''));
-      return [{ fileId: file.id, id: target?.id, name, type: canImages.value ? 3 : 4 }];
+      const image = /\.(jpe?g|png|webp)$/i.test(name);
+      return [{ fileId: file.id, id: target?.id, name, type: canAttachments.value && (!image || (!canColors.value && !canImages.value)) ? 5 : canImages.value ? 3 : 4 }];
     });
   }
   async function copy() {
@@ -333,7 +358,7 @@
         );
       else return;
       batchOpen.value = false;
-      message.success(pictures.value ? '图片已导入' : '分类已更新');
+      message.success(pictures.value ? '图档已导入' : '分类已更新');
       await load();
     } catch (e) {
       errorReporter.captureError(e);
@@ -350,6 +375,46 @@
       status: user.hasPermission('product:item:status'),
     })[key];
   const view = (key: string) => user.canViewField('productItem', key);
+  const canWriteVolume = computed(() => can('query') && can('update') && view('volume') &&
+    (view('code') || view('name')) && user.canEditField('productItem', 'volume'));
+  const volumeRows = ref<{ id: Id; version: number; label: string; old: string; value: string }[]>([]);
+  const volumeChanges = computed(() => volumeRows.value.filter((row) => row.value && row.value !== row.old));
+  const validVolume = (value: string) => /^\d{1,14}(?:\.\d{1,4})?$/.test(value);
+  function closeVolumes() {
+    if (!busy.value) volumeRows.value = [];
+  }
+  watch(() => [canWriteVolume.value, view('code'), view('name')], () => { volumeRows.value = []; });
+  watch(() => view('volume'), (visible) => {
+    if (visible) return;
+    delete query.value.hasVolume;
+    if (applied.value?.hasVolume != null) search();
+  });
+  async function openVolumes() {
+    if (locked.value || !(await leave()) || !canWriteVolume.value) return;
+    if (list.targets.length > 500) return message.warning('一次最多选择 500 个款号');
+    volumeRows.value = list.targets.map((row) => {
+      const value = row.volume == null ? '' : String(row.volume);
+      const label = [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ');
+      return { id: row.id, version: row.version, label, value, old: value };
+    });
+  }
+  async function saveVolumes() {
+    if (!canWriteVolume.value || busy.value || !volumeChanges.value.length) return;
+    if (volumeChanges.value.some((row) => !validVolume(row.value))) return message.warning('请输入非负体积，最多 14 位整数和 4 位小数');
+    const session = captureSession();
+    busy.value = true;
+    try {
+      await itemApi.volumes(volumeChanges.value.map(({ id, version, value }) => ({ id, version, volume: value })));
+      if (!isCurrentSession(session)) return;
+      volumeRows.value = [];
+      message.success('款号体积已保存');
+      await load();
+    } catch (error) {
+      if (isCurrentSession(session)) errorReporter.captureError(error);
+    } finally {
+      busy.value = false;
+    }
+  }
   const canStatus = () => can('status') && user.canEditField('productItem', 'disabledFlag');
   const form = ref<InstanceType<typeof ItemForm>>();
   const query = ref<ItemQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
@@ -387,10 +452,14 @@
       { title: '类型', dataIndex: 'setFlag', width: 82 },
       { title: '规格规则', dataIndex: 'splitBrandFlag', width: 92 },
       ...(canReference('factory') ? [{ title: '指定加工厂 / 工厂款号', dataIndex: 'factories', width: 230, headerQuery: false }] : []),
+      { title: '款号阶段', dataIndex: 'designFlag', width: 105, headerQuery: false },
+      { title: '款号审核', dataIndex: 'approvedFlag', width: 105, headerQuery: false },
+      { title: '报价送审', dataIndex: 'quoteSubmittedFlag', width: 105, headerQuery: false },
       { title: '设计款号', dataIndex: 'designNo', width: 108 },
       { title: '年份', dataIndex: 'productYear', width: 64 },
       { title: '吊牌价（元）', dataIndex: 'tagPrice', width: 112 },
       { title: '出货价（元）', dataIndex: 'outPrice', width: 112 },
+      { title: '款号体积', dataIndex: 'volume', width: 112 },
       { title: '状态', dataIndex: 'disabledFlag', width: 84 },
       { title: '创建人', dataIndex: 'createByName', width: 128 },
       { title: '更新人', dataIndex: 'updateByName', width: 128 },
@@ -410,7 +479,7 @@
     saved.value = visible.value;
     if (!design.schema.value) rows.value = [];
   });
-  const locked = computed(() => batchOpen.value || loading.value || busy.value || !!form.value?.locked);
+  const locked = computed(() => !!volumeRows.value.length || batchOpen.value || loading.value || busy.value || !!form.value?.locked);
   const leave = () => form.value?.beforeLeave() ?? true;
   import { useUsageLink } from '/@/components/business/product/usage-link';
   useUsageLink('productItem', () => loading.value, async (id) => {
@@ -450,6 +519,7 @@
     try {
       const request = JSON.parse(JSON.stringify(query.value));
       if (!barcodeVisible.value) delete request.barcode;
+      if (!view('volume')) delete request.hasVolume;
       const { data } = await itemApi.page(request);
       if (current !== seq || !isCurrentSession(session)) return;
       applied.value = request;

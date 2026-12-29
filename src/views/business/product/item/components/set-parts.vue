@@ -8,13 +8,13 @@
       </a-space>
     </template>
     <p v-if="!readonly && !editable" class="denied">【无修改权限】</p>
-    <a-alert v-if="!readonly" message="每套只选一个主件。保存后到规格页维护内建子款，逐个套装规格指定子规格。" type="info" show-icon />
+    <a-alert v-if="!readonly" message="每套只选一个主件。保存后可并排对比或打开子款，再到货品规格维护套装对照。" type="info" show-icon />
     <a-empty v-if="!draft.parts.length" description="暂无组成" />
     <a-row v-for="(part, i) in draft.parts" :key="part.id || part.childItemId || i" :gutter="[12, 8]" class="part" align="middle">
       <a-col :xs="24" :lg="11">
         <a-space v-if="part.childItemId" wrap>
           <a-tag>{{ part.ownerSetId ? '内建子款' : '独立款' }}</a-tag>
-          <span>{{ [part.childCode, part.childName].filter(Boolean).join(' · ') || part.childItemId }}</span>
+          <span>{{ [user.canViewField('productItem', 'code') && part.childCode, user.canViewField('productItem', 'name') && part.childName].filter(Boolean).join(' · ') || '子款' }}</span>
         </a-space>
         <a-space v-else>
           <a-input

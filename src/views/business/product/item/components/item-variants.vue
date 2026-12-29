@@ -13,7 +13,7 @@
           <a-button data-design-button="带入颜色" :loading="pending" :disabled="!colorIds.length" @click="addColors">带入颜色</a-button>
         </div>
         <a-button data-design-button="添加款色" type="primary" @click="draft.colors.push({ code: '', name: '', sortOrder: draft.colors.length + 1 })">添加款色</a-button>
-        <a-button data-design-button="款色·移除所选" danger :disabled="!colorList.targets.length || colorList.targets.some((row) => linked(row.id, 'color'))" @click="removeColor"
+        <a-button data-design-button="款色·移除所选" danger :disabled="!canRemoveColors" @click="removeColor"
           >移除所选</a-button
         >
       </template>
@@ -27,6 +27,7 @@
     <p v-if="!readonly && !edit('colors')" class="denied">【无修改权限】</p>
     <div v-if="draft.colors.length" ref="colorPane" class="variant">
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ITEM_COLORS"
         ref="colorTable"
         size="small"
         bordered
@@ -109,7 +110,7 @@
           >带入组内尺码</a-button
         >
         <a-button data-design-button="添加款码" type="primary" @click="draft.sizes.push({ code: '', name: '', sortOrder: draft.sizes.length + 1 })">添加款码</a-button>
-        <a-button data-design-button="款码·移除所选" danger :disabled="!sizeList.targets.length || sizeList.targets.some((row) => linked(row.id, 'size'))" @click="removeSize"
+        <a-button data-design-button="款码·移除所选" danger :disabled="!canRemoveSizes" @click="removeSize"
           >移除所选</a-button
         >
       </template>
@@ -120,6 +121,7 @@
     <p v-if="!readonly && !edit('sizes')" class="denied">【无修改权限】</p>
     <div v-if="draft.sizes.length" ref="sizePane" class="variant">
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ITEM_SIZES"
         ref="sizeTable"
         size="small"
         bordered
@@ -214,6 +216,7 @@
   import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import { fittingColumns } from '/@/components/framework/record-list/table-space';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPreview from '/@/components/framework/record-list/record-preview.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -345,6 +348,8 @@
   const status = (key: string, resource: string) => edit(key) && edit('disabledFlag', resource) && user.hasPermission('product:item:status');
   const linked = (id: string | undefined, type: 'color' | 'size') =>
     !!id && draft.value.skus?.some((s) => (type === 'color' ? s.itemColorId : s.itemSizeId) === id);
+  const canRemoveColors = computed(() => colorList.targets.length > 0 && !colorList.targets.some((row: ItemColor) => linked(row.id, 'color')));
+  const canRemoveSizes = computed(() => sizeList.targets.length > 0 && !sizeList.targets.some((row: Draft['sizes'][number]) => linked(row.id, 'size')));
   const colorFields = {
     nameEn: '英文名',
     nameTw: '繁体中文名',

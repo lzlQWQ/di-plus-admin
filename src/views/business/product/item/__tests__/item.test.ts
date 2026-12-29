@@ -128,6 +128,7 @@ describe('款号编辑契约', () => {
           specName: '50cm',
           styleSize: 'S',
           quantity: '2.5',
+          confirmation: { confirmed: true, confirmedByName: '历史确认人' },
           snapshot: { name: '拉链', accessory: true },
         },
       ],
@@ -136,10 +137,12 @@ describe('款号编辑契约', () => {
     expect(copy.id).toBeUndefined();
     expect(copy.code).toBeUndefined();
     expect(copy.materials[0].id).toBeUndefined();
+    expect(copy.materials[0].confirmation).toBeUndefined();
     expect(source.materials[0].id).toBe('20');
     const input = buildItemInput(copy, undefined, allow, false);
     expect(input.materials).toEqual([expect.objectContaining({ fromLineId: '20', specName: '50cm', styleSize: 'S' })]);
     expect(JSON.stringify(input)).not.toContain('snapshot');
+    expect(JSON.stringify(input)).not.toContain('confirmation');
     expect(copyDraft(source, (key) => key !== 'materials').materials).toEqual([]);
   });
   it('只提交来源标识和款号自有值，快照由服务端复制', () => {
@@ -148,6 +151,15 @@ describe('款号编辑契约', () => {
     const body = buildItemInput(draft, undefined, allow, false);
     expect(body.materials).toEqual([{ materialId: '8', sourceVersion: 3, usageName: '领口' }]);
     expect(buildItemInput(draft, undefined, (key) => key !== 'materials', false)).not.toHaveProperty('materials');
+  });
+  it('清空已存替代色时明确提交空值，无修改权时不提交该字段', () => {
+    const existing = { ...item, materials: [{ id: '13', materialId: '8', sourceVersion: 3, colorNumber: '红', confirmation: { alternateColor: '蓝' } }] };
+    const draft = draftOf(existing);
+    expect(draft.materials[0].alternateColor).toBe('蓝');
+    draft.materials[0].alternateColor = undefined;
+    expect(buildItemInput(draft, existing, allow, false).materials).toEqual([expect.objectContaining({ alternateColor: null })]);
+    const data = buildItemInput(draft, existing, (key) => key !== 'alternateColor', false);
+    expect(JSON.stringify(data)).not.toContain('alternateColor');
   });
   it('新建可留空或录入旧款号，自动款号只读', () => {
     const draft = draftOf();

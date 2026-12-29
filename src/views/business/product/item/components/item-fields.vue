@@ -102,7 +102,7 @@
               </template>
               <a-input-number
                 :formatter="decimalInput"
-                v-else-if="key.endsWith('Price') || key === 'productionMinutes'"
+                v-else-if="key.endsWith('Price') || key === 'productionMinutes' || key === 'volume'"
                 :value="textValue(key)"
                 string-mode
                 :precision="4"

@@ -5,6 +5,7 @@ import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 
 export interface ItemQuery extends PageParamModel {
+  hasVolume?: boolean;
   extensionFilter?: string;
   keyword?: string;
   barcode?: string;
@@ -176,6 +177,7 @@ export interface ItemFields {
   processingPrice?: string;
   developmentPrice?: string;
   bulkPrice?: string;
+  volume?: string;
 }
 export interface ProductOption {
   field: keyof typeof import('/@/constants/business/product/item/item-const').PRODUCT_DICT;
@@ -187,6 +189,8 @@ export interface ProductOption {
 export type OptionInput = Pick<ProductOption, 'field' | 'dataValue' | 'dataLabel'> & Partial<Pick<Identity, 'id' | 'ownerSetId'>>;
 
 export interface StyleMaterial {
+  confirmation?: { confirmed?: boolean; confirmedByName?: string; confirmedAt?: string; approved?: boolean; approvedAt?: string; approvedByName?: string; alternateColor?: string };
+  alternateColor?: string;
   id?: Id;
   fromLineId?: Id;
   specName?: string;
@@ -217,6 +221,12 @@ export interface StyleMaterial {
   };
 }
 export interface Item extends ItemFields, Identity {
+  readonly approvedFlag?: boolean;
+  readonly designFlag?: boolean;
+  readonly quoteSubmittedFlag?: boolean;
+  attachmentsApprovedFlag?: boolean;
+  imagesApprovedFlag?: boolean;
+  partsApprovedFlag?: boolean;
   extensions?: Record<string,string[]>;
   createBy?: Id;
   updateBy?: Id;
@@ -300,6 +310,7 @@ export const fieldNames = {
   processingPrice: '指定加工单价',
   developmentPrice: '开发核价',
   bulkPrice: '大货核价',
+  volume: '款号体积',
 } satisfies Record<keyof ItemFields, string>;
 
 export type FieldCheck = (field: string, resource?: string) => boolean;
@@ -315,7 +326,7 @@ export function draftOf(item?: Item): Draft {
     crafts: item?.crafts ?? [],
     operations: item?.operations ?? [],
     attachments: item?.attachments ?? [],
-    materials: item?.materials ?? [],
+    materials: item?.materials?.map((row) => ({ ...row, alternateColor: row.confirmation?.alternateColor ?? row.alternateColor })) ?? [],
     factories: item?.factories ?? [],
     brands: item?.brands ?? [],
     customers: item?.customers ?? [],
@@ -346,6 +357,13 @@ export function copyDraft(source: Item, writable: FieldCheck): Draft {
     }
   }
   if (!writable('attachments')) delete copy.attachmentFiles;
+  delete copy.partsApprovedFlag;
+  delete copy.imagesApprovedFlag;
+  delete copy.attachmentsApprovedFlag;
+  for (const row of copy.materials) {
+    delete row.confirmation;
+    if (!writable('alternateColor', 'productMaterialConfirmation')) delete row.alternateColor;
+  }
   for (const row of [...copy.colors, ...copy.sizes, ...copy.brands, ...copy.images, ...copy.parts, ...copy.materials]) {
     delete row.id;
     if ('version' in row) delete row.version;
@@ -413,11 +431,16 @@ function details(draft: Draft, edit: FieldCheck, canStatus: boolean, original?: 
         quantity,
         fromLineId,
         specName,
+        alternateColor,
+        confirmation,
         colorNumber,
         styleSize,
         styleColor,
         lossRate,
       }) => ({
+        ...((alternateColor || confirmation?.alternateColor) && edit('alternateColor', 'productMaterialConfirmation')
+          ? { alternateColor: alternateColor || null }
+          : {}),
         fromLineId,
         specName,
         colorNumber,
@@ -565,4 +588,20 @@ export function usageTotals(rows: StyleMaterial[], pieces: number) {
     result.set(key, entry);
   }
   return Array.from(result.values(), ({ amount, ...entry }) => ({ ...entry, gross: displayUsage(amount) }));
+}
+
+export interface ItemFlowInput {
+  rows: Identity[];
+  source?: Identity;
+  customerId?: Id;
+  colorIds?: Id[];
+}
+
+/** 来源必须来自本次选中款号，其他显式选中行才是目标。 */
+export function flowInput(rows: Item[], sourceId?: Id): ItemFlowInput {
+  const source = sourceId ? rows.find(row => row.id === sourceId) : undefined;
+  if (sourceId && !source) throw new Error('请重新选择来源款');
+  const targets = rows.filter(row => row.id !== sourceId).map(row => ({id: row.id, version: row.version}));
+  if (!targets.length || new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('请选择不重复的目标款号');
+  return { rows: targets, ...(source ? { source: { id: source.id, version: source.version } } : {}) };
 }

@@ -30,6 +30,7 @@ export const itemGroups: { section: string; title: string; fields: Field[] }[] =
     fields: [
       'productionType',
       'productionMinutes',
+      'volume',
       'technologistId',
       'markerMakerId',
       'patternMakerId',

@@ -5,7 +5,7 @@
     :open="open"
     :title="title"
     :busy="locked"
-    :navigation="original && !original.ownerSetId ? navigation : undefined"
+    :navigation="original && !returnSet ? navigation : undefined"
     :dirty="dirty"
     :draft="draft"
     :change-labels="labels"
@@ -15,8 +15,8 @@
     @locate-change="locate"
     @close="close"
   >
-    <template v-if="original?.ownerSetId" #extra>
-      <a-button :disabled="locked" @click="navigate(original.ownerSetId)">返回套装</a-button>
+    <template v-if="returnSet" #extra>
+      <a-button :disabled="locked" @click="backToSet">返回套装</a-button>
     </template>
     <a-spin :spinning="loading">
       <div v-if="ready" ref="editor" class="item-editor">
@@ -67,6 +67,8 @@
               :colors="draft.colors"
               :sizes="draft.sizes"
               v-model="draft.materials"
+              :confirmation-blocked="!original || locked || stale || dirty || original.disabledFlag === true"
+              @confirm-material="confirmMaterial"
               :readonly="readonly || locked || stale || !edit('materials')"
             />
           </a-tab-pane>
@@ -99,13 +101,14 @@
             <ItemRelations v-model="draft" :readonly="readonly || locked || stale" />
           </a-tab-pane>
           <a-tab-pane v-if="view('parts') && (draft.setFlag || draft.parts.length)" key="parts" tab="套装组成">
-            <SetParts v-model="draft" :readonly="readonly || locked || stale" />
+            <SetParts v-model="draft" :readonly="readonly || locked || stale || !!original?.partsApprovedFlag" />
+            <SuitComparison v-if="original && tab === 'parts'" :item="original" :draft-parts="draft.parts" :blocked="locked || stale" @navigate="navigate" />
           </a-tab-pane>
           <a-tab-pane v-if="view('images')" key="images" tab="款图">
             <div ref="photoHost" class="photo-host"></div>
           </a-tab-pane>
           <a-tab-pane v-for="section in techSections" :key="section.key" :tab="section.title">
-            <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale" @pending="pendingPhoto" />
+            <ItemTechnical :fields="section.fields" v-model="draft" :readonly="readonly || busy || stale || (section.key === 'attachments' && !!original?.attachmentsApprovedFlag)" @pending="pendingPhoto" />
           </a-tab-pane>
           <a-tab-pane v-if="original && !original.ownerSetId && measureVisible()" key="measure" tab="尺寸与充绒">
             <ItemMeasure ref="measurePanel" :key="original.id" :item="original" :blocked="dirty || stale || busy || !!uploads" />
@@ -121,6 +124,10 @@
           </a-tab-pane>
           <a-tab-pane v-for="link in linkedSheets" :key="link" :tab="link === 'quote' ? '报价单' : '样品订单'">
             <SampleList ref="samplePanels" v-if="original && tab === link" :key="link + original.id" :kind="link" :item="original">
+              <template #order="{ selected, busy: sheetBusy }">
+                <a-button v-if="canCopySample" :disabled="locked || dirty || stale || sheetBusy || selected?.status !== 'APPROVED'"
+                  data-design-button="回拷样单用料" @click="selected && previewSample(selected)">回拷样单用料</a-button>
+              </template>
               <template #quote="{ selected, busy: sheetBusy }">
                 <a-button v-for="field in priceTargets" :key="field" :disabled="locked || sheetBusy || selected?.status !== 'APPROVED' || selected?.amount == null"
                   @click="selected && usePrice(selected,field)">带入{{fieldNames[field]}}</a-button>
@@ -134,7 +141,25 @@
       </div>
       <a-result v-else-if="!loading" status="warning" title="款号资料已变更或无法加载，请重新打开核对" />
     </a-spin>
+    <a-modal :open="!!sampleSource" title="回拷已审样单用料" :confirm-loading="busy" :ok-button-props="{disabled: !sampleLines.length || sampleLines.length > 200}"
+      :mask-closable="false" ok-text="回拷并保存款号" @cancel="sampleSource = undefined" @ok="copySample">
+      <a-space direction="vertical" class="source-list">
+        <span>选择要带入当前款号的用料，保存后按款号规则处理确认和分码。</span>
+        <a-checkbox :checked="sampleLines.length === sampleSource?.options.length" :indeterminate="!!sampleLines.length && sampleLines.length !== sampleSource?.options.length"
+          @change="toggleSampleLines">全选（已选 {{ sampleLines.length }} 行）</a-checkbox>
+        <a-checkbox-group v-model:value="sampleLines" class="source-items">
+          <a-checkbox v-for="option in sampleSource?.options" :key="option.value" :value="option.value">{{ option.label }}</a-checkbox>
+        </a-checkbox-group>
+        <a-checkbox v-model:checked="replaceExisting">覆盖同物料、同规格、同部位行的单耗、损耗和备注</a-checkbox>
+        <a-checkbox v-model:checked="clearLoss">清空本次回拷的损耗率</a-checkbox>
+      </a-space>
+    </a-modal>
     <template #footer="{ close: requestClose }">
+      <a-space v-if="review" wrap>
+        <a-tag :color="review.approved ? 'green' : 'default'">{{ review.title }}{{ review.approved ? '已审核' : '待审核' }}</a-tag>
+        <a-button v-if="review.permitted" :disabled="locked || stale || dirty || original?.disabledFlag || !review.count"
+          :data-design-button="review.label" @click="reviewSection">{{ review.label }}</a-button>
+      </a-space>
       <a-space>
         <a-button :disabled="locked" @click="requestClose()">关闭</a-button>
         <a-button
@@ -144,7 +169,7 @@
           :disabled="locked || stale || (!!original && !dirty)"
           data-design-button="保存"
           @click="save"
-          >保存</a-button
+          >{{ original?.approvedFlag ? '强制修改已审款号' : '保存' }}</a-button
         >
         <DesignTools :snapshot="() => JSON.stringify(draft)" v-if="ready" :anchors="anchors" :id="original?.id" :disabled="dirty || stale || locked || hasTechChanges" />
       </a-space>
@@ -190,6 +215,7 @@
   import { canReference } from '/@/components/business/partner/reference';
   import StyleMaterials from '/@/views/business/product/item/components/style-materials.vue';
   import SetParts from './components/set-parts.vue';
+  import SuitComparison from './components/suit-comparison.vue';
   import ItemRoutePanel from '/@/views/business/product/item-route/components/item-route-panel.vue';
 
   const emit = defineEmits<{ reloadList: [] }>();
@@ -251,6 +277,54 @@
     return (['quote', 'order'] as const).filter(kind =>
       user.hasPermission('sample:' + kind + ':query') && user.canViewField(kind === 'quote' ? 'sampleQuote' : 'sampleOrder', 'styleId'));
   });
+  const canCopySample = computed(() => original.value && !original.value.ownerSetId && !original.value.disabledFlag &&
+    !original.value.approvedFlag && !original.value.quoteSubmittedFlag &&
+    view('materials') && edit('materials') && user.hasPermission('product:item:importSample') && user.hasPermission('product:item:update') &&
+    user.hasPermission('sample:order:query') && ['styleId', 'materials', 'status', 'materialId', 'spec', 'quantity', 'usageName', 'lossRate', 'lineRemark']
+      .every((key) => user.canViewField('sampleOrder', key)));
+  const sampleSource = shallowRef<{ target: Item; id: string; version: number; options: { value: string; label: string }[] }>();
+  const sampleLines = ref<string[]>([]);
+  const replaceExisting = ref(false);
+  const clearLoss = ref(false);
+  function toggleSampleLines() {
+    const options = sampleSource.value?.options || [];
+    sampleLines.value = options.length === sampleLines.value.length ? [] : options.map((row) => row.value);
+  }
+  async function previewSample(source: DocumentRow) {
+    const current = original.value;
+    const request = captureSession();
+    if (!current || !source.id || !canCopySample.value || locked.value || dirty.value || stale.value) return;
+    busy.value = true;
+    try {
+      const { data } = await sampleApi('order').detail(source.id);
+      if (!isCurrentSession(request) || current !== original.value || !open.value || !canCopySample.value) return;
+      if (data.id !== source.id || data.styleId !== current.id || data.status !== 'APPROVED' || data.version == null || data.version !== source.version) {
+        message.warning('样单已变化或不属于当前款号，请重新选择');
+        return;
+      }
+      const options = Array.isArray(data.materials) ? data.materials.flatMap((row, index) =>
+        row.id && row.materialId && row.quantity != null
+          ? [{ value: String(row.id), label: [index + 1, row.materialName, row.spec, row.usageName, '用量 ' + row.quantity,
+            row.lossRate != null && '损耗 ' + row.lossRate + '%', row.lineRemark].filter(Boolean).join(' · ') }] : []) : [];
+      if (!options.length) return message.info('此样单没有可回拷的用料');
+      sampleSource.value = { target: current, id: source.id, version: data.version, options };
+      sampleLines.value = [];
+      replaceExisting.value = false;
+      clearLoss.value = false;
+    } catch (error) {
+      if (isCurrentSession(request) && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function copySample() {
+    const selected = sampleSource.value;
+    if (!selected || !canCopySample.value || selected.target !== original.value || !sampleLines.value.length || sampleLines.value.length > 200) return;
+    const lineIds = [...sampleLines.value];
+    sampleSource.value = undefined;
+    await changeState((row) => itemApi.copySample({ id: row.id, version: row.version, sampleId: selected.id, sampleVersion: selected.version,
+      lineIds, replaceExisting: replaceExisting.value, clearLoss: clearLoss.value }), '样单用料已回拷');
+  }
   const priceTargets = computed(() => (['developmentPrice', 'bulkPrice'] as const)
     .filter(key => !readonly.value && !stale.value && view(key) && edit(key) && design.shown(key)));
   function usePrice(row: DocumentRow, key: 'developmentPrice' | 'bulkPrice') {
@@ -345,16 +419,82 @@
     if (!dirty.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
-  async function navigate(id: string, ownerSetId?: string) {
-    if (await beforeLeave()) await showModal({ id, ownerSetId });
+  // 独立款的返回路径只用于导航，不作为归属传给服务端。
+  const fromSet = ref<{ id: string; section: string }>();
+  const returnSet = computed(() => fromSet.value?.id || original.value?.ownerSetId);
+  async function navigate(id: string, ownerSetId?: string, section?: 'attachments') {
+    const current = original.value;
+    if (!current || !view('parts') || !current.parts?.some((part) =>
+      part.childItemId === id && (part.ownerSetId ?? undefined) === ownerSetId)) return;
+    const origin = { id: current.id, section: tab.value };
+    if (!(await beforeLeave())) return;
+    await showModal({ id, ownerSetId });
+    if (ready.value && original.value?.id === id) {
+      fromSet.value = origin;
+      if (section && view(section)) tab.value = section;
+    }
+  }
+  async function backToSet() {
+    const id = returnSet.value;
+    const section = fromSet.value?.section ?? 'parts';
+    if (!id || !(await beforeLeave())) return;
+    await showModal({ id });
+    if (ready.value && original.value?.id === id && view(section)) tab.value = section;
+  }
+  const review = computed(() => {
+    const group = tab.value;
+    const row = original.value;
+    if ((group !== 'images' && group !== 'parts' && group !== 'attachments') || !row || !view(group)) return;
+    const flag = `${group}ApprovedFlag` as const;
+    if (!view(flag) || row[flag] == null) return;
+    const approved = row[flag];
+    const title = ({ images: '款图', parts: '套装组成', attachments: '技术附件' })[group];
+    const command = `${group}${approved ? 'Revoke' : 'Approve'}` as const;
+    const label = title + (approved ? '撤审' : '审核');
+    return { title, approved, command, label, count: row[group]?.length, permitted: edit(group) &&
+      user.hasPermission('product:item:query') && user.hasPermission('product:item:' + command) };
+  });
+  async function reviewSection() {
+    const target = review.value;
+    if (target?.permitted && target.count) await changeState((row) => itemApi[target.command](identity(row)), target.label + '成功');
+  }
+  async function confirmMaterial(lineIds: string[], confirm: boolean, reviewing = false) {
+    if (!lineIds.length) return;
+    const command = reviewing ? (confirm ? itemApi.materialApprove : itemApi.materialRevoke)
+      : (confirm ? itemApi.confirmMaterial : itemApi.unconfirmMaterial);
+    await changeState((row) => command(row, lineIds),
+      reviewing ? (confirm ? '用料已审核' : '用料已撤审') : (confirm ? '用料已确认' : '已撤回用料确认'));
+  }
+  async function changeState(action: (row: Item) => Promise<unknown>, success: string) {
+    const current = original.value;
+    if (!current || current.disabledFlag || dirty.value || locked.value || stale.value || !isCurrentSession(session)) return;
+    busy.value = true;
+    try {
+      await action(current);
+      if (!isCurrentSession(session) || current !== original.value) return;
+      message.success(success);
+      busy.value = false;
+      await refresh();
+    } catch (error) {
+      if (!isCurrentSession(session) || isStaleSessionError(error)) return;
+      const { code } = readSaveFailure(error);
+      if (!code || code === 30038 || code === 30004) stale.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      busy.value = false;
+    }
   }
   async function refresh() {
     if (!original.value || dirty.value) return;
     const current = original.value.id;
     const active = tab.value;
+    const origin = fromSet.value;
     emit('reloadList');
     await showModal(original.value);
-    if (ready.value && current === original.value?.id && active === 'skus' && view('skus')) tab.value = active;
+    if (ready.value && current === original.value?.id) {
+      fromSet.value = origin;
+      if (['skus', 'materials', 'parts', 'images', 'attachments'].includes(active) && view(active)) tab.value = active;
+    }
   }
   const factoryEditable = computed(() => !readonly.value && !locked.value && !stale.value && edit('factories'));
   const tab = ref('base');
@@ -372,6 +512,7 @@
   function allowed() {
     return original.value
       ? user.hasPermission('product:item:query') && user.hasPermission('product:item:update')
+          && !original.value.quoteSubmittedFlag && (!original.value.approvedFlag || user.hasPermission('product:item:force'))
       : user.hasPermission('product:item:add');
   }
   function close() {
@@ -381,6 +522,8 @@
     ready.value = false;
     draft.value = draftOf();
     original.value = undefined;
+    sampleSource.value = undefined;
+    fromSet.value = undefined;
   }
   async function showModal(row?: Pick<Identity, 'id' | 'ownerSetId'>, copying = false,notifyOpen=false) {
     if (locked.value || (row && !user.hasPermission('product:item:query'))) return;
@@ -398,6 +541,8 @@
     stale.value = false;
     ready.value = false;
     loading.value = !!row;
+    sampleSource.value = undefined;
+    fromSet.value = undefined;
     tab.value = 'base';
     try {
       const item = row ? (await itemApi.detail(row.id, row.ownerSetId)).data : undefined;
@@ -492,7 +637,8 @@
         return;
       }
       const config=design.actionConfig();
-      if (original.value) await itemApi.update(input,...(config?[config] as const:[]));
+      if (original.value?.approvedFlag) await itemApi.force(input, ...(config ? [config] as const : []));
+      else if (original.value) await itemApi.update(input,...(config?[config] as const:[]));
       else await itemApi.create(input,...(config?[config] as const:[]));
       if (!isCurrentSession(session)) return;
       emit('reloadList');
@@ -510,6 +656,13 @@
         return;
       }
       message.success('款号已保存');
+      const origin = fromSet.value;
+      if (origin) {
+        busy.value = false;
+        await showModal({ id: origin.id });
+        if (ready.value && original.value?.id === origin.id && view(origin.section)) tab.value = origin.section;
+        return;
+      }
       open.value = false;
       ready.value = false;
     } catch (error) {
@@ -642,4 +795,6 @@
     padding: 0;
     gap: 8px;
   }
+  .source-list { width: 100%; }
+  .source-items { display: grid; gap: 8px; max-height: 36vh; overflow: auto; }
 </style>
