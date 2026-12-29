@@ -3,9 +3,9 @@ import { reactive, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import List from '../list.vue';
 
-const api = vi.hoisted(() => ({ page: vi.fn(), put: vi.fn(), success: vi.fn(), current: true }));
+const api = vi.hoisted(() => ({ page: vi.fn(), put: vi.fn(), post: vi.fn(), success: vi.fn(), current: true }));
 const denied = reactive(new Set<string>());
-vi.mock('/@/lib/axios', () => ({ getRequest: api.page, putRequest: api.put }));
+vi.mock('/@/lib/axios', () => ({ getRequest: api.page, putRequest: api.put, postRequest: api.post }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => api.current }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -93,6 +93,7 @@ beforeEach(() => {
   api.current = true;
   api.page.mockReset().mockImplementation(async () => page());
   api.put.mockReset().mockResolvedValue({ data: id });
+  api.post.mockReset().mockResolvedValue({ data: id });
 });
 afterEach(() => cleanup?.());
 
@@ -119,6 +120,30 @@ describe('整张订单物料计划审核', () => {
     expect(button('生成申购单')?.disabled).toBe(false);
     expect(button('直接采购')?.disabled).toBe(false);
     expect(button('库存抵扣')?.disabled).toBe(false);
+  });
+
+  it('补抵余料按选中配码提交原版本，连点不会重放，撤销自动抵扣权即隐藏', async () => {
+    api.page.mockImplementation(async () => {
+      const result = page(true, true, 4);
+      Object.assign(result.data.list[0].lines[0], { sourceOrderVersion: 4, approved: true });
+      return result;
+    });
+    const { root, find, button, selectDemand } = await mount();
+    expect(button('匹配余料')?.disabled).toBe(true);
+    await selectDemand();
+    await click(root, '匹配余料');
+    const confirm = find('modal')!.onOk;
+    await Promise.all([confirm(), confirm()]);
+    await settle();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith('/admin/order/material-plan/reservations', {
+      id, version: 4, rows: [{ sourceBomId: '2', sourceLineId: '1' }],
+    });
+    expect(api.put).not.toHaveBeenCalled();
+    denied.add('order:materialplan:autoHold');
+    denied.add('order:materialplan:autoTransit');
+    await settle();
+    expect(button('匹配余料')).toBeUndefined();
   });
 
   it('逐行确认、审核和撤审只提交所选行，每步使用刷新后的版本', async () => {

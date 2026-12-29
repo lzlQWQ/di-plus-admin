@@ -1,5 +1,5 @@
 <template>
-  <section v-if="canQuery" class="plan" :class="{ 'show-detail': details && orders.current, 'is-editing': busy }">
+  <section v-if="canQuery" class="plan" :class="{ 'show-detail': details && orders.current }">
     <a-form class="query-form" :disabled="busy" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="query.orderId" class="query-form-item">
@@ -136,6 +136,7 @@
       </template>
       <p v-if="command.action === 'approve'">系统会按公司配置依次抵扣库存、在途量，再按未覆盖量生成采购单。任一步失败将一并撤回本次审核。</p>
       <p v-else-if="command.action === 'confirm'">确认备料后仍需审核，确认本身不占用库存和在途量。</p>
+      <p v-else-if="command.action === 'reserve'">按公司启用的抵扣规则，先匹配可用库存，再匹配在途余量。仅对匹配成功的数量生成抵扣单，按配置审核。剩余需求可继续办理，本次不会生成采购单。</p>
       <p v-else>请先释放申购、采购、物料加工、领料、库存及在途抵扣的有效占用。</p>
     </a-modal>
   </section>
@@ -221,7 +222,7 @@
       details.value = true;
     },
   });
-  const reviewTitle = { approve: '审核计划', unapprove: '撤审计划', confirm: '确认备料', unconfirm: '取消确认备料' };
+  const reviewTitle = { approve: '审核计划', unapprove: '撤审计划', confirm: '确认备料', unconfirm: '取消确认备料', reserve: '匹配余料' };
   const review = computed(() => planReview(canQuery.value ? orders.current : undefined, user, canLines.value));
   function permitted(target: Command) {
     return target.rows ? review.value.rowActions.includes(target.action) : review.value.action === target.action;
@@ -476,11 +477,6 @@
     .back {
       display: inline-flex;
       align-items: center;
-    }
-  }
-  @container (max-width:540px) {
-    .is-editing .query-form {
-      display: none;
     }
   }
 </style>

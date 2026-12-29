@@ -38,6 +38,15 @@ const part = {
 };
 const yes = () => true;
 describe('订单物料计划', () => {
+  it('已审赠量按同一 BOM 精确汇总，失权不补零，也不增加可采购数量', () => {
+    const first = { ...row, deliveryGiftQty: '1.0000000001' };
+    const second = { ...part, deliveryGiftQty: '0.0000000002' };
+    const [total] = groupDemand([first, second]);
+    expect(total.deliveryGiftQty).toBe('1.0000000003');
+    expect(total.remainingQty).toBe(part.remainingQty);
+    expect(groupDemand([first, part])[0].deliveryGiftQty).toBeUndefined();
+    expect(transferLine(total, yes, yes)).not.toHaveProperty('deliveryGiftQty');
+  });
   it('按生产订单分页，面料条件 false 与未选分开', () => {
     const params = { orderId: row.sourceOrderId, pageSize: 10, pageNum: 1, accessoryFlag: false, po: '春季,增补' };
     void queryPlan(params);

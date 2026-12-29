@@ -27,7 +27,7 @@ export interface PlanOrder {
   lines?: PlanLine[];
 }
 
-export type PlanAction = 'approve' | 'unapprove' | 'confirm' | 'unconfirm';
+export type PlanAction = 'approve' | 'unapprove' | 'confirm' | 'unconfirm' | 'reserve';
 export interface PlanSelection {
   sourceBomId: Id;
   sourceLineId: Id;
@@ -74,6 +74,15 @@ export function planReview(
     && ['po', 'quantity', 'color', 'colorCode', 'sizeName'].every((key) => user.canViewField('productionOrderLine', key))) {
     if (required && !approved && user.hasPermission('order:materialplan:approve')) rowActions.push('approve');
     if ((approved || partial) && user.hasPermission('order:materialplan:unapprove')) rowActions.push('unapprove');
+    const canMatch = (['Hold', 'Transit'] as const).some((source) =>
+      user.hasPermission('order:materialplan:auto' + source) &&
+      ['query', 'add', 'transfer'].every((op) => user.hasPermission('supply:' + source.toLowerCase() + ':' + op)));
+    if ((!required || approved || partial) && canMatch && user.hasPermission('order:materialplan:transfer') &&
+        user.hasPermission('order:productionorder:transfer') && user.canViewField('productionOrder', 'orderDate') &&
+        ['itemId', 'itemName', 'sourceOrderNo', 'accessoryFlag', 'spec', 'color', 'colorCode', 'unitName', 'pendingQty',
+          'purchasedQty', 'remainingQty', 'offsetQty', 'purchaseClosed'].every((key) => user.canViewField('materialPlanLine', key))) {
+      rowActions.push('reserve');
+    }
     if (typeof confirm === 'boolean' && user.canViewField('materialPlanLine', 'confirmed')) {
       if (required && confirm && user.hasPermission('order:materialplan:confirm')) rowActions.push('confirm');
       if ((confirm || order.lines?.some((line) => line.confirmed)) && user.hasPermission('order:materialplan:unconfirm')) rowActions.push('unconfirm');
@@ -88,6 +97,7 @@ export function selectedForReview(order: PlanOrder, action: PlanAction, lines: P
     if (line.sourceOrderId !== order.id || line.sourceOrderVersion !== order.version || !line.sourceBomId ||
       line.sourceLineIds?.length !== 1 || !line.sourceLineIds[0]) return false;
     if (action === 'unapprove') return line.approved === true;
+    if (action === 'reserve') return (order.approvalRequired === false || order.approved === true || line.approved === true) && hasDemand(line);
     if (line.approved !== false) return false;
     if (action === 'approve') return !order.confirmationRequired || line.confirmed === true;
     return line.confirmed === (action === 'unconfirm');
@@ -121,6 +131,7 @@ export interface PlanLine {
   plannedQty?: string;
   pendingQty?: string;
   purchasedQty?: string;
+  deliveryGiftQty?: string;
   offsetQty?: string;
   issuedQty?: string;
   remainingQty?: string;
@@ -151,7 +162,7 @@ export function groupDemand(lines: PlanLine[]) {
     for (const key of ['po', 'orderColor', 'orderColorCode', 'orderSize'] as const) {
       row[key] = [...new Set(parts.map((part) => part[key]).filter(Boolean))].join(',') || undefined;
     }
-    for (const key of ['orderQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'offsetQty', 'issuedQty', 'remainingQty'] as const) {
+    for (const key of ['orderQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'deliveryGiftQty', 'offsetQty', 'issuedQty', 'remainingQty'] as const) {
       row[key] = parts.some((p) => p[key] == null) ? undefined : parts.reduce((acc, p) => acc.plus(p[key]!), new Quantity(0)).toFixed();
     }
     return row;

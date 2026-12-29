@@ -1,4 +1,4 @@
-import { getRequest, putRequest } from '/@/lib/axios';
+import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { Id } from '/@/types/id';
@@ -15,6 +15,7 @@ export function reviewPlan(action: PlanAction, id: Id, version: number, rows?: P
     unapprove: () => putRequest('/admin/order/material-plan/unapprove', command),
     confirm: () => putRequest('/admin/order/material-plan/confirm', command),
     unconfirm: () => putRequest('/admin/order/material-plan/unconfirm', command),
+    reserve: () => postRequest('/admin/order/material-plan/reservations', command),
   };
   return routes[action]() as unknown as Promise<ResponseModel<Id>>;
 }

@@ -107,7 +107,7 @@
   import { displayDecimal } from '/@/lib/decimal';
   const props = defineProps<{ lines: PlanLine[]; loading: boolean; refresh: () => void; transferWarning: string; order: PlanOrder; review: ReturnType<typeof planReview> }>();
   const emit = defineEmits<{ busy: [value: boolean]; saved: []; review: [action: PlanAction, lines: PlanLine[]] }>();
-  const actionTitle = { approve: '审核选中行', unapprove: '撤审选中行', confirm: '确认备料', unconfirm: '取消确认备料' };
+  const actionTitle = { approve: '审核选中行', unapprove: '撤审选中行', confirm: '确认备料', unconfirm: '取消确认备料', reserve: '匹配余料' };
   const user = useUserStore();
   const grouped = ref(false),
     openOnly = ref(false),
@@ -148,7 +148,7 @@
   const view = (key: string) => user.canViewField('materialPlanLine', key) && (!sources[key] || user.canViewField(...sources[key]));
   const confirmation = ref<'all' | boolean>('all');
   const canFilterConfirmation = computed(() => view('confirmed') && (props.review.confirm || props.lines.some((row) => row.confirmed)));
-  const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'offsetQty', 'issuedQty', 'orderQty', 'singleQty', 'lossRate']);
+  const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'deliveryGiftQty', 'offsetQty', 'issuedQty', 'orderQty', 'singleQty', 'lossRate']);
   const definitions = [
     ['itemCode', '物料编码', 128],
     ['itemName', '物料名称', 126],
@@ -169,6 +169,7 @@
     ['plannedQty', '毛需求', 118],
     ['pendingQty', '待转申购', 128],
     ['purchasedQty', '采购占用', 128],
+    ['deliveryGiftQty', '已审送货赠量', 142],
     ['offsetQty', '库存及在途抵扣', 145],
     ['issuedQty', '净领料', 120],
     ['orderQty', '件数', 110],
@@ -180,7 +181,7 @@
   ] as const;
   const allowed = computed(() =>
     definitions
-      .filter(([key]) => view(key))
+      .filter(([key]) => view(key) && (key !== 'deliveryGiftQty' || props.lines.some((line) => line.deliveryGiftQty != null)))
       .map(([dataIndex, title, width]) => ({
         dataIndex,
         title,
