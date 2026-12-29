@@ -224,7 +224,7 @@
     { title: '符号', dataIndex: 'symbol', width: 100, ellipsis: true },
     { title: '本位币', dataIndex: 'baseFlag', width: 112 },
     { title: '默认币种', dataIndex: 'defaultFlag', width: 110 },
-    { title: '所属本位币', dataIndex: 'standardName', width: 186, ellipsis: true },
+    { title: '汇率所属本位币', dataIndex: 'standardName', width: 186, ellipsis: true },
     { title: '汇率', dataIndex: 'exchangeRate', width: 155 },
     { title: '生效日期', dataIndex: 'beginDate', width: 155 },
     { title: '截止日期', dataIndex: 'endDate', width: 155 },
