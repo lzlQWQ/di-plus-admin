@@ -97,7 +97,18 @@
         <a-card v-if="!creating && view('projects')" size="small" :bordered="false" class="projects">
           <a-tabs :active-key="tab" @change="switchTab">
             <a-tab-pane key="update" tab="制造项目">
-              <RowSettings group="projects" :disabled="busy || dirty" />
+              <a-space wrap>
+                <a-button v-if="canAccumulate" :disabled="busy || dirty" @click="toggleAllocations">
+                  {{ allocations ? '收起月末归集' : '查看月末归集' }}
+                </a-button>
+                <RowSettings group="projects" :disabled="busy || dirty" />
+              </a-space>
+              <a-alert
+                v-if="canAccumulate && allocations"
+                type="info"
+                show-icon
+                :message="`截至 ${sheet.date?.slice(0, 7)} 月末，按当前权限汇总同一制单、同一核算版本的有效结转。累计额含本月，独立项目不跨单合并。`"
+              />
               <RecordTable
                 row-key="id"
                 size="small"
@@ -105,7 +116,7 @@
                 :columns="columns"
                 :table-id="TABLE_ID_CONST.BUSINESS.COST_SHARE_PROJECT"
                 :pagination="false"
-                :data-source="sheet.projects || []"
+                :data-source="projectRows"
                 :scroll="{ x: 'max-content' }"
               >
                 <template #bodyCell="{ column, text, record }">
@@ -228,6 +239,8 @@
   import {
     headings,
     projectHeadings,
+    allocationHeadings,
+    withAllocations,
     actions,
     states,
     allowed,
@@ -268,6 +281,21 @@
   const canMps = computed(
     () => lineAdd('mpsId') && lineView('number') && access.allowed() && ['number', 'confirmed', 'totalQuantity', 'totalAmount'].every(access.view)
   );
+  const allocations = ref<Project[]>();
+  const canAccumulate = computed(
+    () =>
+      sheet.value.status === 'POSTED' &&
+      sheet.value.projects?.some((row) => row.mpsId) &&
+      user.hasPermission('cost:share:query') &&
+      access.allowed() &&
+      ['date', 'status', 'projects', 'expense', 'adjustment', 'amount', 'byQuantity'].every(view) &&
+      ['mpsId', 'number', 'quantity', 'cost', 'allocated'].every(lineView) &&
+      (lineView('monthAllocated') || lineView('cumulativeAllocated'))
+  );
+  const projectRows = computed(() => {
+    const rows = sheet.value.projects ?? [];
+    return canAccumulate.value && allocations.value ? withAllocations(rows, allocations.value) : rows;
+  });
   const canWage = computed(
     () =>
       edit('wageId') &&
@@ -293,17 +321,19 @@
     () => original.value
   );
   const button = computed(() => (creating.value ? '生成待摊单' : actions[tab.value]));
-  const columns = computed(() => [
-    ...Object.entries(projectHeadings)
-      .filter(([key]) => lineView(key))
+  const columns = computed(() => {
+    const { number, ...remaining } = projectHeadings;
+    const visible = canAccumulate.value && allocations.value ? { number, ...allocationHeadings, ...remaining } : projectHeadings;
+    const fixedColumns = Object.entries(visible)
+      .filter(([key]) => lineView(key) && (key !== 'cumulativeUnitCost' || (lineView('unitCost') && lineView('cumulativeAllocated'))))
       .map(([dataIndex, title]) => ({
         dataIndex,
         title,
-        width: ['number', 'project'].includes(dataIndex) ? 180 : 146,
+        width: ['number', 'project', 'cumulativeAllocated'].includes(dataIndex) ? 180 : 146,
         align: ['number', 'project'].includes(dataIndex) ? undefined : ('right' as const),
-      })),
-    ...rowFields.columns('projects'),
-  ]);
+      }));
+    return [...fixedColumns, ...rowFields.columns('projects')];
+  });
   const labels = {
     ...headings,
     projects: '项目动态字段',
@@ -370,6 +400,25 @@
       if (isCurrentSession(session) && token === orderSeq) orders.value = [];
     }
   }
+  async function toggleAllocations() {
+    const id = sheet.value.id;
+    if (busy.value || !ready.value || !canAccumulate.value || !id) return;
+    if (allocations.value) {
+      allocations.value = undefined;
+      return;
+    }
+    const token = sequence,
+      session = captureSession();
+    busy.value = true;
+    try {
+      const { data } = await costShareApi.allocations(id);
+      if (isCurrentSession(session) && token === sequence && canAccumulate.value && opened.value) allocations.value = data;
+    } catch {
+      if (isCurrentSession(session) && token === sequence) message.error('无法读取月末归集，请核对结转状态及关联单据权限');
+    } finally {
+      if (token === sequence) busy.value = false;
+    }
+  }
   async function showModal(id?: Id) {
     if (busy.value || !user.hasPermission('cost:share:query')) return;
     const token = ++sequence,
@@ -385,6 +434,7 @@
     stale.value = false;
     collapsed.value = false;
     sheet.value = {};
+    allocations.value = undefined;
     original.value = {};
     tab.value = 'update';
     item.value = {};

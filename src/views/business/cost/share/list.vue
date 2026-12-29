@@ -39,6 +39,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        empty-hint="分摊项目可选已确认核算的制单，也可使用独立制造项目"
         row-key="id"
         bordered
         size="small"
@@ -61,7 +62,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="paging.pageNum"
           :page-size="paging.pageSize"

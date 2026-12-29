@@ -1,7 +1,22 @@
 import { describe, it, expect } from 'vitest';
-import { allowed, newProject } from '/@/api/business/cost/share/share-model';
+import { allowed, newProject, withAllocations } from '/@/api/business/cost/share/share-model';
 
 describe('成本分摊', () => {
+  it('只按同一项目与制单合并累计值，原金额、动态列与独立项目保持不变', () => {
+    const row = { id: '9007199254740993', mpsId: '3', allocated: '1.00', rowExtensions: { note: ['保留'] } };
+    const independent = { id: '4', project: '独立项目' };
+    const result = withAllocations(
+      [row, independent],
+      [
+        { id: '4', mpsId: '3', cumulativeAllocated: '7.00' },
+        { id: row.id, mpsId: '3', allocated: '2.00', cumulativeAllocated: '9007199254740993.01' },
+      ]
+    );
+    expect(result[0]).toMatchObject({ ...row, cumulativeAllocated: '9007199254740993.01' });
+    expect(result[1]).toBe(independent);
+    expect(row).not.toHaveProperty('cumulativeAllocated');
+    expect(withAllocations([row], [{ id: row.id, mpsId: '9', cumulativeAllocated: '2.00' }])[0]).toBe(row);
+  });
   it('已过账仅能冲销，终态或缺少状态不可再写', () => {
     expect(allowed('POSTED')).toEqual(['reverse']);
     expect(allowed('APPROVED')).toEqual(['revoke', 'post']);

@@ -22,7 +22,7 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <a-card class="query-table-container" :bordered="false">
+    <a-card class="query-table-container" size="small" :bordered="false">
       <a-space v-if="result" wrap class="summary">
         <strong>{{ result.warehouseName }} · {{ result.book }} · {{ result.month }}</strong>
         <a-tag :color="result.stockClosed ? 'green' : 'orange'">{{ result.stockClosed ? '数量已结' : '数量未结' }}</a-tag>
@@ -36,13 +36,14 @@
             </div>
             <span v-else>暂无操作</span>
           </template>
-          <a-button size="small">操作记录</a-button>
+          <a-button>操作记录</a-button>
         </a-popover>
       </a-space>
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
-          <a-button v-if="can('adjust') && editable" :disabled="!writable" @click="adjust">月调价</a-button>
+          <a-button v-if="can('adjust') && editable" :disabled="!writable" @click="adjust(false)">月调价</a-button>
+          <a-button v-if="can('adjust') && editable && view('inboundAmount')" :disabled="!canRecordCost" @click="adjust(true)">核定入库成本</a-button>
           <a-button v-for="action in actions" :key="action" :disabled="!operable" :loading="saving === action"
             :danger="['force','reopen','revoke','unlock'].includes(action)" @click="confirm(action)">{{ labels[action] }}</a-button>
           <a-button v-if="can('export')" v-privilege="'finance:monthCost:export'" :disabled="blocked || !result?.total"
@@ -66,7 +67,7 @@
         <template #emptyText><a-empty v-if="!loading" :description="applied ? '当前条件下暂无批次' : '选择仓库后查看批次成本'" /></template>
       </RecordTable>
       <div v-if="!failed" class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination :current="paging.pageNum" :page-size="paging.pageSize" :total="result?.total || 0" :disabled="blocked"
           :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="page" />
       </div>
@@ -74,7 +75,7 @@
         <template #value="{ value, column }">{{ numeric(column.dataIndex || '') ? displayDecimal(value) : value || '—' }}</template>
       </RecordPreview>
     </a-card>
-    <PriceForm ref="form" :writable="writable" @reload-list="refresh" />
+    <PriceForm ref="form" :writable="writable" :can-record-cost="canRecordCost" @reload-list="refresh" />
   </section>
 </template>
 
@@ -97,7 +98,7 @@
   import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -107,10 +108,13 @@
   const user = useUserStore();
   const can = (action: string) => user.permissionsReady && user.hasPermission('finance:monthCost:' + action);
   const see = (resource: string, ...keys: string[]) => keys.every((key) => user.canViewField(resource, key));
-  function view(key: string) {
+  function view(key: string): boolean {
     if (key === 'amount' && !see('financeMonthCost', 'price', 'closing')) return false;
     if (key === 'openingAmount' && !see('financeMonthCost', 'price', 'opening')) return false;
     if (key === 'difference' && !see('financeMonthCost', 'price', 'opening', 'closing', 'openingAmount', 'amount')) return false;
+    if (key === 'inboundAmount' && !see('financeMonthCost', 'price', 'inbound')) return false;
+    if (key === 'weightedPrice' && !see('financeMonthCost', 'price', 'inbound', 'inboundAmount', 'opening', 'openingAmount')) return false;
+    if (key === 'weightedOutboundAmount' && (!view('weightedPrice') || !see('financeMonthCost', 'outbound'))) return false;
     return see('financeMonthCost', key);
   }
   const books = computed(() => {
@@ -142,9 +146,12 @@
   const failed = ref(false);
   const busy = computed(() => !!saving.value || exporting.value);
   const blocked = computed(() => !result.value || busy.value || loading.value);
-  const titles: Record<string, string> = {
+  const coreTitles = {
     itemCode: '货品编码', batch: '批号', opening: '期初数量', inbound: '入库数量', outbound: '出库数量',
     closing: '期末数量', openingAmount: '期初金额', price: '月成本单价', amount: '期末金额', difference: '调价差额',
+  };
+  const titles: Record<string, string> = {
+    ...coreTitles, inboundAmount: '入库成本金额', weightedPrice: '月加权单价', weightedOutboundAmount: '加权出库金额',
   };
   const numeric = (key: string) => !!titles[key] && !['itemCode', 'batch'].includes(key);
   const notes = useReportNote('financeMonthCost', () => !!books.value.length);
@@ -160,9 +167,12 @@
   const rows = computed(() => (result.value?.list || []).map((row) => ({ ...row, ...notes.values(row) })));
   const list = useRecordList<CostRow>(() => rows.value, { disabled: () => blocked.value });
   const editable = computed(() => ['未盘点', '草稿'].includes(result.value?.status || ''));
-  const operable = computed(() => !blocked.value && !!result.value?.stockClosed && !!result.value.canOperate && Object.keys(titles).every(view));
+  const operable = computed(() => !blocked.value && !!result.value?.stockClosed && !!result.value.canOperate && Object.keys(coreTitles).every(view));
   const writable = computed(() => can('adjust') && editable.value && operable.value && !!list.single &&
     user.canEditField(list.single.price == null ? 'financeMonthCostCreate' : 'financeMonthCost', 'price'));
+  const canRecordCost = computed(() => can('adjust') && editable.value && operable.value && view('inboundAmount') && !!list.single &&
+    compareNumber(list.single.inbound, 0) === 1 &&
+    user.canEditField(list.single.inboundAmount == null ? 'financeMonthCostCreate' : 'financeMonthCost', 'inboundAmount'));
   const labels: Record<Action, string> = {
     approve: '盘点审核', revoke: '撤销审核', close: '金额月结', reopen: '反月结', lock: '锁期', unlock: '解锁', force: '强制反月结',
   };
@@ -235,9 +245,10 @@
     if (!applied.value || !result.value) throw new Error('请先查询盘点月份');
     return { ...applied.value, version: result.value.version, stockVersion: result.value.stockVersion };
   }
-  function adjust() {
-    if (!writable.value || !list.single || !result.value) return;
-    form.value?.showModal(change(), list.single, result.value.warehouseName);
+  function adjust(inbound: boolean) {
+    if (!(inbound ? canRecordCost.value : writable.value) || !list.single || !result.value) return;
+    const row = { ...list.single, weightedPrice: view('weightedPrice') ? list.single.weightedPrice : undefined };
+    form.value?.showModal(change(), row, result.value.warehouseName, inbound);
   }
   async function saveNote(body: NoteValue) {
     if (blocked.value || !editable.value || !result.value?.canOperate || !list.single?.note) throw new Error('请选择可维护的批次');

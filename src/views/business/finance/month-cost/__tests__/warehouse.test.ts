@@ -4,10 +4,10 @@ import type { CostPage } from '/@/api/business/finance/month-cost/month-cost-mod
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import CostList from '/@/views/business/finance/month-cost/list.vue';
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
+  get: vi.fn(), put: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
   denied: new Set<string>(), current: true,
 }));
-vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, putRequest: vi.fn(), postRequest: mocks.post, getDownload: mocks.download }));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, putRequest: mocks.put, postRequest: mocks.post, getDownload: mocks.download }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.current }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -115,5 +115,43 @@ describe('成本盘点与金额月结', () => {
     mocks.current = false;
     await mocks.confirm.mock.calls[0][0].onOk();
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+  it('入库成本撤权时加权列和入口消失，原盘点审核仍可执行', async () => {
+    mocks.denied.add('financeMonthCost.inboundAmount');
+    const { query, button, find } = await mount();
+    await query();
+    expect(button('核定入库成本')).toBeUndefined();
+    expect(find('table').columns.map((item: { dataIndex: string }) => item.dataIndex))
+      .toEqual(['itemCode', 'batch', 'opening', 'inbound', 'outbound', 'closing', 'openingAmount', 'price', 'amount', 'difference']);
+    expect(button('盘点审核')?.disabled).toBe(false);
+  });
+  it('核定入库成本使用字符串批次和金额，不提交原月单价和衍生单价', async () => {
+    mocks.get.mockResolvedValue(response({ list: [{ ...lot, inbound: '0.00000010', price: '1.02', weightedPrice: '3.1234' }] }));
+    const { root, query, find } = await mount();
+    await query();
+    find('table').rowSelection.onChange([lot.id]);
+    await settle();
+    await click(root, '核定入库成本');
+    expect(find('input-number').precision).toBe(2);
+    find('input-number')['onUpdate:value']('90071992547409937.05');
+    await settle();
+    await click(root, '保存入库成本');
+    expect(mocks.put).toHaveBeenCalledWith(api + '/prices', {
+      book: 'finished', warehouseId, month, version: 4, stockVersion: 9,
+      prices: [{ lotId: lot.id, inboundAmount: '90071992547409937.05' }],
+    });
+  });
+  it('核定金额后需明确填入单价并保存，才提交本批次调价', async () => {
+    mocks.get.mockResolvedValue(response({ list: [{ ...lot, inboundAmount: '138.00', price: '1.02', weightedPrice: '3.1234' }] }));
+    const { root, query, find } = await mount();
+    await query();
+    find('table').rowSelection.onChange([lot.id]);
+    await settle();
+    await click(root, '月调价');
+    expect(find('input-number').value).toBe('1.02');
+    await click(root, '填入单价');
+    expect(mocks.put).not.toHaveBeenCalled();
+    await click(root, '保存调价');
+    expect(mocks.put).toHaveBeenCalledWith(api + '/prices', expect.objectContaining({ prices: [{ lotId: lot.id, price: '3.1234' }] }));
   });
 });

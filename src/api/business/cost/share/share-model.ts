@@ -22,6 +22,11 @@ export const projectHeadings = {
   quote: '报价单价',
   variance: '单件成本减报价',
 };
+export const allocationHeadings = {
+  monthAllocated: '本月分摊合计',
+  cumulativeAllocated: '截至月末累计分摊',
+  cumulativeUnitCost: '归集后单价',
+};
 export const states = { DRAFT: '待摊', APPROVED: '已审核', POSTED: '已结转', REVERSED: '已冲销', CANCELLED: '已作废' };
 export const actions = {
   update: '保存',
@@ -36,7 +41,11 @@ export const actions = {
 };
 export type Action = keyof typeof actions;
 export type Query = HeaderQuery & { pageNum: number; pageSize: number; number?: string; status?: string; extensionFilter?: string };
-export type Project = Partial<Record<keyof typeof projectHeadings, string>> & { id?: Id; mpsId?: Id; rowExtensions?: Values };
+export type Project = Partial<Record<keyof typeof projectHeadings | keyof typeof allocationHeadings, string>> & {
+  id?: Id;
+  mpsId?: Id;
+  rowExtensions?: Values;
+};
 export type Sheet = Partial<Record<Exclude<keyof typeof headings, 'status'>, string>> & {
   id: Id;
   version: number;
@@ -71,4 +80,15 @@ export function newProject(row: Project, fromMps: boolean, quote: boolean): Proj
   const selected: Project = fromMps ? { mpsId: row.mpsId } : { project: row.project?.trim(), quantity: row.quantity, cost: row.cost };
   if (quote && row.quote != null) selected.quote = row.quote;
   return selected;
+}
+
+// 以原项目行键及制单双重核对。累计结果只供展示，不能覆盖本单分摊额或参与编辑。
+export function withAllocations(projects: Project[], allocations: Project[]): Project[] {
+  const byId = new Map(allocations.map((row) => [row.id, row]));
+  return projects.map((row) => {
+    const allocation = row.id && byId.get(row.id);
+    if (!row.mpsId || !allocation || row.mpsId !== allocation.mpsId) return row;
+    const { monthAllocated, cumulativeAllocated, cumulativeUnitCost } = allocation;
+    return { ...row, monthAllocated, cumulativeAllocated, cumulativeUnitCost };
+  });
 }

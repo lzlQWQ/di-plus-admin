@@ -25,6 +25,9 @@ export interface CostRow extends NoteRow {
   price?: string;
   amount?: string;
   difference?: string;
+  inboundAmount?: string;
+  weightedPrice?: string;
+  weightedOutboundAmount?: string;
 }
 export interface CostPage {
   book: string;
@@ -41,8 +44,5 @@ export interface CostPage {
   totalDifference?: string;
   history?: { time: string; operation: string }[];
 }
-export interface Price {
-  lotId: Id;
-  price: string;
-}
+export type Price = { lotId: Id } & ({ price: string; inboundAmount?: string } | { price?: string; inboundAmount: string });
 export type Action = 'approve' | 'revoke' | 'close' | 'reopen' | 'lock' | 'unlock' | 'force';
