@@ -35,6 +35,7 @@
         <a-alert v-if="failed" type="error" show-icon message="批次读取失败，请重新查询。" />
         <a-alert v-else-if="lots.length >= 100" type="info" show-icon message="单次最多返回 100 批，可输入关键字缩小范围。" />
         <RecordTable
+          :table-id="TABLE_ID_CONST.NOTICE_PICK[kind]"
           :key="lineId"
           row-key="value"
           size="small"
@@ -55,6 +56,15 @@
               placeholder="未分配"
               @update:value="edit(record.value, $event)"
             />
+            <a-input
+              v-else-if="column.tag"
+              :aria-label="column.title"
+              :value="record[column.dataIndex]"
+              :maxlength="64"
+              :disabled="busy || loading || failed || !record.quantity"
+              :placeholder="column.dataIndex === 'scanCode' ? '扫描批号' : '先输入数量'"
+              @update:value="tag(record.value, column.dataIndex, $event)"
+            />
             <span v-else>{{ column.dataIndex === 'label' ? text : displayDecimal(text) }}</span>
           </template>
           <template #emptyText>{{ loading ? '正在读取批次' : '未找到可用批次，请核对发料仓和库存' }}</template>
@@ -62,6 +72,7 @@
       </template>
     </template>
     <RecordTable
+      :table-id="TABLE_ID_CONST.NOTICE_HISTORY[kind]"
       v-else-if="historyColumns.length"
       row-key="key"
       size="small"
@@ -87,15 +98,17 @@
   import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { noticeApi } from '/@/api/business/notice/notice-api';
-  import type { Kind, Notice, NoticeOption, AllocationInput } from '/@/api/business/notice/notice-model';
+  import type { Kind, Notice, NoticeOption, AllocationInput, LotTag } from '/@/api/business/notice/notice-model';
   import { allocationPlan, fillLine } from './allocation-plan';
-  import { useAccess } from './access';
+  import { useAccess, lotTags, titles } from './access';
 
   const props = defineProps<{ kind: Kind; notice: Notice; busy: boolean }>();
-  const { allowed, view, source, canViewTarget } = useAccess(props.kind);
+  const { allowed, view, write, source, canViewTarget } = useAccess(props.kind);
   const editable = computed(() => view('allocations') && allowed(props.notice, 'allocate'));
   const canPick = computed(() => editable.value && ['lines', 'demand', 'quantity', 'remaining', 'lotId', 'allocatedQuantity'].every(view));
   const lines = computed(() => (view('lines') ? props.notice.lines ?? [] : []));
@@ -104,8 +117,10 @@
       { field: 'demand', dataIndex: 'demandLabel', title: '来源行', width: 220 },
       { field: 'materialId', dataIndex: 'materialIdLabel', title: '物料', width: 200 },
       { field: 'lotId', dataIndex: 'lotIdLabel', title: '库存批次', width: 240 },
-      { field: 'allocatedQuantity', dataIndex: 'allocatedQuantity', title: '配库数量', width: 145, align: 'right' },
+      { field: 'allocatedQuantity', dataIndex: 'allocatedQuantity', title: '配库数量', width: 145, align: 'right',
+        ...detailHeader(true, (row: object) => Reflect.get(row, 'allocatedQuantity')) },
       { field: 'unit', dataIndex: 'unit', title: '单位', width: 100 },
+      ...lotTags.map(field => ({ field, dataIndex: field, title: titles[field], width: 150 })),
       { field: 'targetId', dataIndex: 'targetIdLabel', title: '领料单号', width: 210 },
     ].filter(
       ({ field }) =>
@@ -122,6 +137,7 @@
         materialIdLabel: line?.materialIdLabel,
         unit: line?.unit,
         lotIdLabel: row.lotIdLabel,
+        ...Object.fromEntries(lotTags.filter(view).map(key => [key, row[key]])),
         allocatedQuantity: row.allocatedQuantity,
         targetIdLabel: canViewTarget(props.notice.sourceType) ? row.targetIdLabel : undefined,
         targetLink:
@@ -138,12 +154,13 @@
     });
   });
 
-  const pickColumns = [
-    { dataIndex: 'label', title: '库存批次', width: 230, headerQuery: 'resize' },
-    { dataIndex: 'remaining', title: '可用量', width: 126, align: 'right', headerQuery: 'resize' },
-    { dataIndex: 'others', title: '其他行已配', width: 135, align: 'right', headerQuery: 'resize' },
-    { dataIndex: 'quantity', title: '本次分配', width: 164, headerQuery: 'resize' },
-  ];
+  const pickColumns = computed(() => [
+    { dataIndex: 'label', title: '库存批次', width: 230 },
+    { dataIndex: 'remaining', title: '可用量', width: 126, align: 'right' },
+    { dataIndex: 'others', title: '其他行已配', width: 135, align: 'right' },
+    { dataIndex: 'quantity', title: '本次分配', width: 164, configurable: false },
+    ...lotTags.filter(key => write(key, true)).map(key => ({ dataIndex: key, title: titles[key], width: 160, tag: true })),
+  ].map(column => ({ ...column, ...detailHeader(['quantity','remaining','others'].includes(column.dataIndex), (row: object) => Reflect.get(row, column.dataIndex)) })));
   const manual = ref(false);
   const lineId = ref<Id>('');
   const keyword = ref('');
@@ -187,6 +204,7 @@
       limits.value
     ).used;
     return [...ids].map((value) => ({
+      ...entries.value.find(row => row.lineId === lineId.value && row.lotId === value),
       value,
       label: labels.value.get(value) || '—',
       remaining: limits.value.get(value),
@@ -272,6 +290,11 @@
       if (index < 0) entries.value.push({ lineId: lineId.value, lotId, quantity });
       else entries.value[index].quantity = quantity;
     } else if (index >= 0) entries.value.splice(index, 1);
+  }
+  function tag(id: Id, key: LotTag, value: string) {
+    if (!write(key, true) || props.busy || loading.value || failed.value) return;
+    const entry = entries.value.find(row => row.lineId === lineId.value && row.lotId === id);
+    if (entry) entry[key] = value.trim() || undefined;
   }
   function clear() {
     if (!props.busy && manual.value && canPick.value) entries.value = entries.value.filter((row) => row.lineId !== lineId.value);

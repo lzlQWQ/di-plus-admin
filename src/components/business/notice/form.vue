@@ -24,9 +24,15 @@
           </a-button>
         </template>
         <div v-show="!collapsed">
-          <p v-if="view('targetId') && original?.allotNumbers?.length">
+          <p v-if="canViewAllot() && original?.allotNumbers?.length">
             关联调拨单 {{ original.allotNumbers.join('、') }}，请在库存调拨单中核对过账状态。
           </p>
+          <p v-if="view('applicationId') && original?.applicationIdLabel">
+            原领料申请
+            <a-button type="link" :disabled="locked" @click="openParent">{{ original.applicationIdLabel }}</a-button>
+          </p>
+          <p v-if="view('countId') && original?.countIdLabel">余料盘点单 {{ original.countIdLabel }}</p>
+          <p v-if="view('forceReason') && original?.forceReason">强制出库原因 {{ original.forceReason }}</p>
           <a-form :model="draft" class="header-grid" layout="vertical">
             <a-form-item
               v-for="key in mainFields"
@@ -120,13 +126,14 @@
                 ? '请核对来源单、剩余用量的查看权及明细填写权'
                 : !draft.sourceId
                 ? '先选择来源单，再带入需要领用的明细。'
-                : '保存草稿占用来源需求。分批领用时，请按本次用量填写，多次开单。'
+                : '保存草稿即登记领料申请。需要分批领用时，在出库计划中拆批审核，余量保留在原申请。'
             }}
           </p>
           <p v-else-if="status === 'APPROVED' && available.includes('allocate')" class="hint">
             在「配库明细」中自动分配或按批次拆分数量。配库只预占可用库存。
           </p>
           <RecordTable
+            :table-id="TABLE_ID_CONST.NOTICE_LINES[kind]"
             :row-key="rowKey"
             :columns="columns"
             ref="detailTable"
@@ -198,6 +205,47 @@
           :notice="original"
           :busy="busy"
         />
+        <a-form v-if="tab === 'plan' && original" :model="plan" layout="vertical">
+          <template v-if="available.includes('split')">
+            <p class="hint">拆出一批后，本申请保留待审余量。最后一批直接审核本单。</p>
+            <div class="header-grid">
+              <a-form-item label="申请明细" required>
+                <a-select v-model:value="plan.splitLineId" :disabled="locked" :options="planLines" placeholder="选择待拆批的申请行" />
+              </a-form-item>
+              <a-form-item label="本批数量" required>
+                <DecimalNumber v-model:value="plan.splitQuantity" :disabled="locked" :controls="false" />
+              </a-form-item>
+              <a-form-item label="计划出库日期" required>
+                <a-date-picker v-model:value="plan.planDate" :disabled="locked" value-format="YYYY-MM-DD" />
+              </a-form-item>
+            </div>
+          </template>
+          <a-form-item v-if="available.includes('forceOut')" required label="强制出库原因">
+            <a-textarea v-model:value="plan.forceReason" :maxlength="200" :disabled="locked" :rows="3" placeholder="提交后须由另一人复核" />
+          </a-form-item>
+          <template v-if="available.includes('countResidue')">
+            <p class="hint">按库存批次录入实际剩余量。未填写的批次不转盘点，实盘为零请填 0。</p>
+            <div class="header-grid">
+              <a-form-item v-for="lot in residueLots" :key="lot.id" :label="lot.label">
+                <DecimalNumber v-model:value="residues[lot.id]" :disabled="locked" :controls="false" />
+              </a-form-item>
+            </div>
+          </template>
+        </a-form>
+        <div v-if="shown('issueImages')" v-show="tab === 'images'">
+          <FileUpload
+            :key="original?.id || 'new'"
+            :default-file-list="draft.issueFiles || []"
+            multiple
+            accept=".jpg,.jpeg,.png,.webp"
+            :max-upload-size="9"
+            button-text="添加图片"
+            :disabled="busy || !write('issueImages') || !user.hasPermission('support:file:upload') || !imagesComplete"
+            @pending="uploading = $event"
+            @change="changeImages"
+          />
+          <p v-if="!imagesComplete">部分原图不可用，已保留关联。</p>
+        </div>
         <a-form v-if="tab === 'remark' && shown('remark')" :model="draft" layout="vertical">
           <a-form-item label="备注" name="remark" data-design-field="remark" :required="write('remark') && required('remark')">
             <a-textarea v-model:value="draft.remark" :rows="4" :maxlength="500" :disabled="busy || !write('remark')" aria-label="备注" />
@@ -211,7 +259,7 @@
       <div class="notice-actions">
         <a-space wrap>
           <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
-          <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
+          <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="locked || planDirty || (!!original && !dirty)" @click="save"
             >保存草稿</a-button
           >
           <a-button
@@ -221,8 +269,8 @@
             :type="['allocate', 'transfer', 'approve'].includes(op) ? 'primary' : 'default'"
             :data-design-button="actions[op]"
             :data-design-key="actions[op]"
-            :disabled="locked || (dirty && op !== 'allocate')"
-            :title="dirty && op !== 'allocate' ? '请先保存或放弃更改' : effects[op]"
+            :disabled="locked || blocked(op)"
+            :title="blocked(op) ? '请先保存或放弃更改' : effects[op]"
             @click="transition(op)"
             >{{ actions[op] }}</a-button
           >
@@ -247,6 +295,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -265,7 +314,9 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
   import { noticeApi } from '/@/api/business/notice/notice-api';
-  import type { Action, Kind, Line, Notice, Source } from '/@/api/business/notice/notice-model';
+  import type { Action, Kind, Line, Notice, Source, IssuePlan } from '/@/api/business/notice/notice-model';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import {
     actions,
     operations,
@@ -291,7 +342,7 @@
   const api = noticeApi(kind);
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
-  const { meta, can, view, write: canWrite, missing, allowed, hasSources, availableSources, source, canChoose, mayUseDemand } = useAccess(kind);
+  const { meta, can, view, write: canWrite, missing, allowed, hasSources, availableSources, source, canChoose, mayUseDemand, canViewAllot } = useAccess(kind);
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(meta.resource);
   const rows = useRowColumns(extra.design);
@@ -303,7 +354,8 @@
     original = ref<Notice>();
   const picking = ref(false);
   const allocation = ref<InstanceType<typeof AllocationPanel>>();
-  const locked = computed(() => busy.value || picking.value);
+  const uploading = ref(false);
+  const locked = computed(() => busy.value || picking.value || uploading.value);
   const showAllocation = computed(
     () => !!original.value && view('allocations') && (allowed(original.value, 'allocate') || !!original.value.allocations?.length)
   );
@@ -325,8 +377,30 @@
     if (!busy.value && write('lines')) checked.value = keys;
   }
   const selected = computed(() => lines.value.filter((row) => checked.value.includes(rowKey(row))));
-  const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (allocation.value?.dirty || extra.dirty.value || initial.value !== draftValue(draft.value)));
+  const plan = ref<IssuePlan>({});
+  const residues = ref<Record<Id, string | null>>({});
+  const planOps: Action[] = ['split', 'forceOut', 'countResidue'];
+  const planLines = computed(() => (original.value?.lines ?? []).filter(line => line.id && line.demandLabel && line.quantity)
+    .map(line => ({ value: line.id, label: line.demandLabel + ' · 待审 ' + displayDecimal(line.quantity) })));
+  const residueLots = computed(() => {
+    const labels = new Map<Id, string>();
+    for (const item of original.value?.allocations ?? []) {
+      if (item.lotId && item.lotIdLabel && item.targetId) labels.set(item.lotId, item.lotIdLabel);
+    }
+    return Array.from(labels, ([id, label]) => ({ id, label }));
+  });
+  const planDirty = computed(() => Object.values(plan.value).some(Boolean) || Object.values(residues.value).some(value => value != null && value !== ''));
+  const tracked = computed(() => ({ ...draft.value, plan: plan.value, residues: residues.value, extensions: extra.design.values.value }));
+  const formDirty = computed(() => extra.dirty.value || initial.value !== draftValue(draft.value));
+  const dirty = computed(() => visible.value && (allocation.value?.dirty || planDirty.value || formDirty.value));
+  const blocked = (op: Action) => formDirty.value || (!!allocation.value?.dirty && op !== 'allocate') || (planDirty.value && !planOps.includes(op));
+  const imagesComplete = computed(() => (draft.value.issueImages?.split(',').filter(Boolean) ?? []).every(id =>
+    draft.value.issueFiles?.some(file => file.id === id)));
+  function changeImages(files: UploadPreviewFile[]) {
+    if (!write('issueImages') || busy.value || !imagesComplete.value || files.length > 9 || files.some(file => !file.id)) return;
+    draft.value.issueImages = files.map(file => file.id).join(',');
+    draft.value.issueFiles = files;
+  }
   const title = computed(
     () => meta.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
   );
@@ -347,6 +421,8 @@
   );
   const tabs = computed(() => [
     ...(view('lines') ? [{ key: 'lines', title: '单据明细（' + lines.value.length + '）' }] : []),
+    ...(planOps.some(op => available.value.includes(op)) ? [{ key: 'plan', title: status.value === 'TRANSFERRED' ? '实盘余料' : '出库计划' }] : []),
+    ...(shown('issueImages') ? [{ key: 'images', title: '出库图片' }] : []),
     ...(showAllocation.value
       ? [{ key: 'allocations', title: '配库明细' + (original.value?.allocations?.length ? '（' + original.value.allocations.length + '）' : '') }]
       : []),
@@ -506,6 +582,9 @@
     busy.value = false;
     original.value = undefined;
     draft.value = {};
+    plan.value = {};
+    residues.value = {};
+    uploading.value = false;
     checked.value = [];
     collapsed.value = false;
     tab.value = 'lines';
@@ -515,7 +594,7 @@
     if (locked.value || confirm) return false;
     return !visible.value || !!(await panel.value?.requestClose());
   }
-  async function showModal(id?: Id, copy = false, allocate = false, from?: { sourceId: Id; mpsId: Id; active: () => boolean }) {
+  async function showModal(id?: Id, copy = false, allocate = false, from?: { sourceId: Id; mpsId?: Id; warehouseId?: Id; active: () => boolean }) {
     if (locked.value || !can('query') || (visible.value && !(await requestClose()))) return;
     if (visible.value || busy.value || !can('query')) return;
     const creating = !id || copy;
@@ -551,17 +630,21 @@
         draft.value = { date: dayjs().format('YYYY-MM-DD'), sourceType: availableSources().find(mayUseDemand), lines: [] };
         if (from) {
           // 只接收路由里的主键。来源关系、可见标签和最新可选状态从服务端重新取得。
-          if (!valid() || !write('mpsId') || !mayUseDemand('plan')) return message.warning('请核对生产来源及制单填写权限');
-          const { sourceId, mpsId } = from;
-          const [orders, batches] = await Promise.all([
+          const { sourceId, mpsId, warehouseId } = from;
+          const mayOpen = () => valid() && mayUseDemand('plan') && (!mpsId || write('mpsId')) && (!warehouseId || write('warehouseId'));
+          if (!mayOpen()) return message.warning('请核对生产来源、发料仓及制单填写权限');
+          const [orders, batches, warehouses] = await Promise.all([
             api.options({ field: 'sourceId', sourceType: 'plan', sourceId }),
-            api.options({ field: 'mpsId', sourceType: 'plan', sourceId }),
+            mpsId ? api.options({ field: 'mpsId', sourceType: 'plan', sourceId }) : undefined,
+            warehouseId ? api.options({ field: 'warehouseId', warehouseId }) : undefined,
           ]);
-          if (!valid() || !write('mpsId') || !mayUseDemand('plan')) return;
+          if (!mayOpen()) return;
           const order = orders.data.find((option) => option.value === sourceId);
-          const batch = batches.data.find((option) => option.value === mpsId);
-          if (!order?.label || !batch?.label) return message.warning('生产订单或制单已不可选，请刷新制单后重试');
-          Object.assign(draft.value, { sourceType: 'plan', sourceId, sourceIdLabel: order.label, mpsId, mpsIdLabel: batch.label });
+          const batch = batches?.data.find((option) => option.value === mpsId);
+          const warehouse = warehouses?.data.find((option) => option.value === warehouseId);
+          if (!order?.label || (mpsId && !batch?.label) || (warehouseId && !warehouse?.label)) return message.warning('生产订单、制单或仓库已不可选');
+          Object.assign(draft.value, { sourceType: 'plan', sourceId, sourceIdLabel: order.label, mpsId, mpsIdLabel: batch?.label,
+            warehouseId, warehouseIdLabel: warehouse?.label });
         }
         if (record) {
           for (const key of headers.filter(write)) {
@@ -603,6 +686,7 @@
     const issue = mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
     if (issue) return warn(issue.key, issue.message);
     const patch: Record<string, unknown> = changed(draft.value, old, headers.filter(write));
+    if (write('issueImages')) Object.assign(patch, changed(draft.value, old, ['issueImages']));
     if (draft.value.date && draft.value.dueDate && draft.value.date > draft.value.dueDate) return warn('dueDate', '需料日期不能早于开单日期');
     if (write('lines') && (!old || draftValue(lines.value) !== draftValue(old.lines))) {
       if (!lines.value.length || lines.value.length > 500) return warn('lines', '请填写 1 至 500 行明细', 0);
@@ -661,7 +745,7 @@
     }
   }
   async function save() {
-    if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
+    if (!editable.value || locked.value || planDirty.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
     busy.value = true;
     try {
@@ -684,9 +768,37 @@
       if (token === epoch) busy.value = false;
     }
   }
+  async function openParent() {
+    const id = original.value?.applicationId;
+    if (id && !locked.value && view('applicationId') && view('number')) await showModal(id);
+  }
   function transition(op: Action) {
     const row = original.value;
-    if (!row || !allowed(row, op) || (op !== 'allocate' && dirty.value) || locked.value) return;
+    if (!row || !allowed(row, op) || blocked(op) || locked.value) return;
+    if (planOps.includes(op) && tab.value !== 'plan') {
+      tab.value = 'plan';
+      return;
+    }
+    const details: IssuePlan = {};
+    if (op === 'split') {
+      const { splitLineId, splitQuantity, planDate } = plan.value;
+      const line = row.lines?.find(item => item.id === splitLineId);
+      if (!line?.quantity || !splitLineId || !planDate) return message.warning('请选择申请行和计划出库日期');
+      const problem = quantityIssue(splitQuantity, line.quantity);
+      if (problem || displayDecimal(splitQuantity) === displayDecimal(line.quantity)) return message.warning(problem || '最后一批请直接审核原申请');
+      Object.assign(details, { splitLineId, splitQuantity, planDate });
+    } else if (op === 'forceOut') {
+      details.forceReason = plan.value.forceReason?.trim();
+      if (!details.forceReason) return message.warning('请填写强制出库原因');
+    } else if (op === 'countResidue') {
+      details.residues = residueLots.value.flatMap(({ id }) => {
+        const quantity = residues.value[id];
+        return quantity != null && quantity !== '' ? [{ lotId: id, quantity }] : [];
+      });
+      if (!details.residues.length || details.residues.some(item => !/^\d{1,16}(?:\.\d{1,8})?$/.test(item.quantity))) {
+        return message.warning('请至少录入一批有效的实盘余量');
+      }
+    }
     if (op === 'allocate' && tab.value !== 'allocations') {
       tab.value = 'allocations';
       return;
@@ -699,16 +811,20 @@
     ask(
       '确认' + name + '「' + title.value + '」？' + effects[op],
       async () => {
-        if (!allowed(row, op) || (op !== 'allocate' && dirty.value)) return;
+        if (!allowed(row, op) || blocked(op) || token !== epoch || !isCurrentSession(session)) return;
         busy.value = true;
         try {
-          await api.transition(op, row, inputs);
+          const result = await api.transition(op, row, inputs, details);
           if (token !== epoch || !isCurrentSession(session)) return;
-            if (op === 'autoAllot') message.success('已生成调拨单，请核对调拨过账状态后再审核领料通知');
-            else message.success(op === 'transfer' ? '已生成领料草稿，请在对应领料单中审核、过账' : '已' + name);
+          if (op === 'autoAllot') message.success('已生成调拨单，请核对调拨过账状态后再审核领料通知');
+          else if (op === 'countResidue') message.success('已生成余料盘点草稿，请在库存盘点单核对');
+          else message.success(['transfer','forceReview','autoIssue'].includes(op) ? '已生成领料草稿，请在对应领料单中审核、过账' : '已' + name);
           reset();
           emit('reloadList');
-            if (op === 'allocate' || op === 'transfer' || op === 'autoAllot') await showModal(row.id, false, true);
+          if (op === 'split' || op === 'undoSplit') await showModal(result.data);
+          else if (['allocate','transfer','autoAllot','forceOut','undoForce','forceReview','autoIssue','countResidue'].includes(op)) {
+            await showModal(row.id, false, true);
+          }
         } catch (error) {
           if (token === epoch && isCurrentSession(session)) writeFailed(error);
         } finally {

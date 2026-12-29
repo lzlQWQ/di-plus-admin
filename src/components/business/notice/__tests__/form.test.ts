@@ -94,6 +94,7 @@ vi.mock('/@/components/system/common-select/index.vue', () => ({
   }),
 }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: container('file-upload') }));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
   default: defineComponent({
     setup:
@@ -209,6 +210,36 @@ const record = {
   lines: [line],
 };
 describe('领料通知操作', () => {
+  it('分批审核保留稳定行键、数量精度和计划日期，完成后读取新单', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record }).mockResolvedValueOnce({ data: { ...record, id: '109', status: 'APPROVED', applicationId: id } });
+    api.postRequest.mockResolvedValueOnce({ data: '109' });
+    api.confirm.mockImplementation(() => ({ destroy: vi.fn() }));
+    await editor.showModal(id);
+    await settle();
+    await click(root, '拆批审核');
+    Object.assign(panel().draft.plan, { splitLineId: line.id, splitQuantity: '1.00000001', planDate: '2026-12-29' });
+    await settle();
+    await click(root, '拆批审核');
+    await api.confirm.mock.calls[0][0].onOk();
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/transitions/split', {
+      id, version: 0, splitLineId: line.id, splitQuantity: '1.00000001', planDate: '2026-12-29',
+    });
+    expect(panel().draft.id).toBe('109');
+    expect(panel().draft.plan).toEqual({});
+  });
+  it('生产任务可以只带订单和仓库，复核后进入草稿，不主动选择制单', async () => {
+    const { editor, panel } = mount();
+    api.getRequest
+      .mockResolvedValueOnce({ data: [{ value: '12', label: 'MO01' }] })
+      .mockResolvedValueOnce({ data: [{ value: '45', label: '仓库甲' }] });
+    await editor.showModal(undefined, false, false, { sourceId: '12', warehouseId: '45', active: () => true });
+    await settle();
+    expect(panel().draft).toMatchObject({ sourceId: '12', sourceIdLabel: 'MO01', warehouseId: '45', warehouseIdLabel: '仓库甲' });
+    expect(panel().draft.mpsId).toBeUndefined();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
   it('从已审制单跳转时复核来源和制单关系，仅带入授权标签', async () => {
     const { editor, panel } = mount();
     api.getRequest

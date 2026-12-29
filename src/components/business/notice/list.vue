@@ -203,6 +203,7 @@
   import {
     actions,
     operations as allOperations,
+    issueActions,
     colors,
     fromStatus,
     states,
@@ -330,7 +331,7 @@
     await editor.value?.showModal(row?.id, !!row);
   }
 
-  const operations = computed(() => allOperations.filter((op) => authorized(op)));
+  const operations = computed(() => allOperations.filter((op) => !issueActions.includes(op) && authorized(op)));
   function canExecute(op: Action) {
     return (
       !blocked.value &&

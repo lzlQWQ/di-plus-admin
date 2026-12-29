@@ -4,7 +4,17 @@ import type { HeaderQuery } from '/@/components/framework/record-list/header-que
 
 export type Kind = 'fabric' | 'accessory';
 export type Source = 'plan' | 'process' | 'material';
-export type Action = 'autoAllot' | 'approve' | 'unapprove' | 'allocate' | 'release' | 'transfer' | 'void' | 'delete';
+export type IssueAction = 'split' | 'undoSplit' | 'autoIssue' | 'forceOut' | 'forceReview' | 'undoForce' | 'countResidue';
+export type Action = IssueAction | 'autoAllot' | 'approve' | 'unapprove' | 'allocate' | 'release' | 'transfer' | 'void' | 'delete';
+export interface IssuePlan {
+  splitLineId?: Id;
+  splitQuantity?: string;
+  planDate?: string | null;
+  forceReason?: string;
+  residues?: { lotId: Id; quantity: string }[];
+}
+export type LotTag = 'dyeLot' | 'caseCode' | 'groupCode' | 'rollCode' | 'frameCode' | 'scanCode';
+type LotTags = Partial<Record<LotTag, string>>;
 export type Reference = 'sourceId' | 'mpsId' | 'warehouseId' | 'demand' | 'lotId';
 export type NoticeImport = Record<string, string>;
 
@@ -28,12 +38,12 @@ export interface Line extends Material {
   lineRemark?: string;
   rowExtensions?: Values;
 }
-export interface AllocationInput {
+export interface AllocationInput extends LotTags {
   lineId: Id;
   lotId: Id;
   quantity: string;
 }
-export interface Allocation {
+export interface Allocation extends LotTags {
   lineId: Id;
   lotId?: Id;
   lotIdLabel?: string;
@@ -49,6 +59,13 @@ interface References {
   warehouseId?: Id;
 }
 export interface Notice extends References {
+  applicationId?: Id;
+  applicationIdLabel?: string;
+  countId?: Id;
+  countIdLabel?: string;
+  issueImages?: string;
+  issueFiles?: import('/@/components/support/file-upload/file-preview').UploadPreviewFile[];
+  forceReason?: string;
   id: Id;
   version: number;
   number?: string;

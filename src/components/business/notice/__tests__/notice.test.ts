@@ -43,6 +43,28 @@ describe('领料通知权限与单据状态', () => {
       }
     }
   });
+  it('通知详情按调拨单字段核对关联单号，不要求同时能查领料单', () => {
+    const { canViewAllot, view } = useAccess('fabric');
+    for (const permission of ['supply:issue:query', 'cooperation:fabricpick:query', 'cooperation:fabricissue:query']) {
+      mocks.denied.add(permission);
+    }
+    expect(view('targetId')).toBe(false);
+    expect(canViewAllot()).toBe(true);
+    for (const permission of ['stock:transfer:query', 'stockTransfer.number', 'stockTransfer.status', 'stockTransfer.targetWarehouseId',
+      'stockTransfer.warehouseId', 'noticeFabric.allocations', 'noticeFabric.targetId', 'noticeFabric.sourceId', 'noticeFabric.warehouseId']) {
+      mocks.denied.add(permission);
+      expect(canViewAllot()).toBe(false);
+      mocks.denied.delete(permission);
+    }
+  });
+  it('可用量撤权后禁止智能调拨、配库与转单，仍允许取消配库', () => {
+    const { allowed } = useAccess('accessory');
+    mocks.denied.add('supplyInbound.available');
+    expect(allowed({ ...row, sourceType: 'plan', status: 'DRAFT' }, 'autoAllot')).toBe(false);
+    expect(allowed(row, 'allocate')).toBe(false);
+    expect(allowed({ ...row, status: 'ALLOCATED' }, 'transfer')).toBe(false);
+    expect(allowed({ ...row, status: 'ALLOCATED' }, 'release')).toBe(true);
+  });
   it('来源用量失效仍可释放整单占用，但撤销仓库或来源权后禁止操作', () => {
     const { allowed } = useAccess('fabric');
     const expired = { ...row, status: 'ALLOCATED', lines: [{ id: '88' }] };

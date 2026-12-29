@@ -13,6 +13,7 @@
       <span>已在通知中的来源行不可重复选择</span>
     </div>
     <RecordTable
+      :table-id="TABLE_ID_CONST.NOTICE_DEMAND[kind]"
       row-key="value"
       size="small"
       bordered
@@ -46,6 +47,8 @@
   import { message } from 'ant-design-vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { noticeApi } from '/@/api/business/notice/notice-api';
   import type { Kind, Notice, NoticeOption, Line } from '/@/api/business/notice/notice-model';
@@ -68,7 +71,7 @@
       dataIndex: key === 'demand' ? 'label' : labelKey(key),
       title: titles[key],
       width: key === 'demand' ? 300 : key === 'materialId' ? 225 : 136,
-      headerQuery: 'resize',
+      ...detailHeader(key === 'remaining', (row: NoticeOption) => Reflect.get(row, key === 'demand' ? 'label' : labelKey(key))),
     }))
   );
   function checkbox(row: NoticeOption) {
