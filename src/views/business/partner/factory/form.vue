@@ -24,7 +24,7 @@
         v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
         ref="primaryRelation" :key="original.id" :archive-id="original.id"
       />
-      <a-tabs v-model:activeKey="activeTab" :destroy-inactive-tab-pane="false">
+      <a-tabs v-model:activeKey="activeTab" :class="{ 'partner-archive-tabs': !!original?.id }" :destroy-inactive-tab-pane="false">
         <a-tab-pane key="basic" tab="基本信息">
           <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
           <a-alert v-if="loadFailed" type="error" show-icon message="加工厂详情加载失败，请关闭重试或刷新列表" style="margin-bottom: 12px" />

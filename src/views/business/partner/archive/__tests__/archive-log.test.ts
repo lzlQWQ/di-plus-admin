@@ -8,6 +8,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => ({
   default: (await import('/@/test-utils/renderer')).container('record-panel'),
 }));
 
+import { applyPageSettings, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,6 +131,29 @@ afterEach(() => {
 });
 
 describe('往来单位档案受控日志组件', () => {
+  it('已打开的变更日志保留仍可用的条数，失效后按新默认值重新查询', async () => {
+    const previous = { defaultSize: PAGE_SIZE, options: PAGE_SIZE_OPTIONS.map(Number) };
+    const factoryId: Id = '1933058779095904256';
+    const app = renderer.createApp(ArchiveLog, { archiveType: 'factory', archiveId: factoryId });
+    registerAntStubs(app);
+    queryLogsMock.mockResolvedValue(buildResponse([]));
+    try {
+      applyPageSettings({ defaultSize: 20, options: [20, 100] });
+      app.mount(node('root'));
+      await settle();
+      applyPageSettings({ defaultSize: 50, options: [20, 50] });
+      await settle();
+      expect(queryLogsMock).toHaveBeenCalledTimes(1);
+      expect(queryLogsMock).toHaveBeenCalledWith('factory', factoryId, expect.objectContaining({ pageSize: 20 }));
+      applyPageSettings({ defaultSize: 50, options: [50] });
+      await settle();
+      expect(queryLogsMock).toHaveBeenLastCalledWith('factory', factoryId, expect.objectContaining({ pageNum: 1, pageSize: 50 }));
+    } finally {
+      app.unmount();
+      applyPageSettings(previous);
+    }
+  });
+
   it('按固定身份与长整型字符串 ID 注入受控日志接口，不触发通用日志 API', async () => {
     const factoryId: Id = '1933058779095904256';
     queryLogsMock.mockResolvedValue(

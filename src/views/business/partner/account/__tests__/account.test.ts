@@ -434,6 +434,36 @@ afterEach(() => {
 });
 
 describe('往来单位收款账户与银行目录前端组件', () => {
+  it('新建银行时暂时关闭选择层，取消后恢复同一页且不发起保存', async () => {
+    grantedPermissions.add('partner:bank:query');
+    grantedPermissions.add('partner:bank:create');
+    grantAllBankFields();
+    bankQueryPageMock.mockResolvedValue(okResponse({
+      list: [{ id: '2002', version: 1, bankName: '测试分行' }], total: 1, pageNum: 1, pageSize: 20,
+    }));
+    const app = renderer.createApp(BankList, { mode: 'select' });
+    registerStubs(app);
+    const root = node('root');
+    const picker = app.mount(root) as unknown as { showModal: () => Promise<void> };
+    unmount = () => app.unmount();
+    await picker.showModal();
+    await settle();
+    const has = (name: string) => all(root).some((el) => el.type === name);
+    const click = (label: string) => all(root).find((el) => el.type === 'a-button' && content(el).includes(label))!.props.onClick();
+    expect(has('a-modal')).toBe(true);
+    await click('新建');
+    await settle();
+    expect(has('record-panel')).toBe(true);
+    expect(has('a-modal')).toBe(false);
+    await click('取消');
+    await settle();
+    expect(has('record-panel')).toBe(false);
+    expect(has('a-modal')).toBe(true);
+    expect(all(root).filter((el) => el.type === 'tr')).toHaveLength(1);
+    expect(bankQueryPageMock).toHaveBeenCalledTimes(1);
+    expect(bankCreateMock).not.toHaveBeenCalled();
+  });
+
   it('按固定身份隔离权限，仅授工厂账户查询权打开供应商页签拒绝请求', async () => {
     grantedPermissions.add('partner:factory:accountQuery');
     grantAllAccountFields(true);

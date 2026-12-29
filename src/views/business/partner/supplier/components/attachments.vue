@@ -10,35 +10,33 @@
     <a-result v-else-if="!canQuery" status="403" title="没有供应商附件列表查看权限" />
     <template v-else>
       <div class="attachment-audit-bar">
-        <a-space wrap>
+        <div class="audit-status">
           <span>附件审核状态：</span>
           <a-tag :color="isFilesApproved ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.color : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.color">
             {{ isFilesApproved ? PARTNER_SUPPLIER_AUDIT_STATE_ENUM.CHECKED.desc : PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.desc }}
           </a-tag>
           <span v-if="isFilesApproved && filesName" class="audit-meta">审核人：{{ filesName }}</span>
           <span v-if="isFilesApproved && filesTime" class="audit-meta">审核时间：{{ filesTime }}</span>
-        </a-space>
-        <a-space wrap>
-          <a-button
-            v-if="canApproveFiles && !isFilesApproved"
-            type="primary"
-            :loading="auditing"
-            :disabled="locked || !persistedRowCount"
-            @click="handleAuditFiles(true)"
-          >
-            <template #icon><CheckCircleOutlined /></template>
-            审核附件
-          </a-button>
-          <a-button
-            v-if="canRevokeFiles && isFilesApproved"
-            :loading="auditing"
-            :disabled="locked"
-            @click="handleAuditFiles(false)"
-          >
-            <template #icon><RollbackOutlined /></template>
-            撤销附件审核
-          </a-button>
-        </a-space>
+        </div>
+        <a-button
+          v-if="canApproveFiles && !isFilesApproved"
+          type="primary"
+          :loading="auditing"
+          :disabled="locked || !persistedRowCount"
+          @click="handleAuditFiles(true)"
+        >
+          <template #icon><CheckCircleOutlined /></template>
+          审核附件
+        </a-button>
+        <a-button
+          v-if="canRevokeFiles && isFilesApproved"
+          :loading="auditing"
+          :disabled="locked"
+          @click="handleAuditFiles(false)"
+        >
+          <template #icon><RollbackOutlined /></template>
+          撤销附件审核
+        </a-button>
       </div>
 
       <a-alert
@@ -711,13 +709,26 @@
     gap: 12px;
     padding: 8px 12px;
     margin-bottom: 12px;
-    background: #fafafa;
-    border: 1px solid #f0f0f0;
+    background: var(--di-canvas);
+    border: 1px solid var(--di-line);
     border-radius: 6px;
   }
 
+  .audit-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .attachment-audit-bar > .ant-btn {
+    margin-inline-start: auto;
+  }
+
   .audit-meta {
-    color: rgba(0, 0, 0, 0.65);
+    color: var(--di-secondary);
     font-size: 13px;
   }
 
@@ -729,7 +740,7 @@
   }
 
   .record-total {
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--di-secondary);
     font-size: 13px;
   }
 

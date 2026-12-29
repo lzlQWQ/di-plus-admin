@@ -5,9 +5,10 @@
   * @since 2026-12-23
 -->
 <template>
+  <!-- 新建面板打开时让出遮罩和焦点。保留选择器实例，关闭新建后回到原筛选和分页。 -->
   <a-modal
     v-if="mode === 'select'"
-    :open="modalOpen"
+    :open="modalOpen && !formRef?.open"
     title="选择银行目录"
     width="min(960px, 92vw)"
     :mask-closable="false"
@@ -106,7 +107,6 @@
       </div>
     </template>
 
-    <BankForm ref="formRef" @reload-list="handleSaved" />
   </a-modal>
 
   <div v-else class="partner-bank-panel">
@@ -192,10 +192,10 @@
           />
         </div>
       </a-card>
-      <BankForm ref="formRef" @reload-list="handleSaved" />
     </template>
     <a-result v-else status="403" title="没有银行目录查询权限" />
   </div>
+  <BankForm v-if="canQuery" ref="formRef" @reload-list="handleSaved" />
 </template>
 
 <script setup lang="ts">

@@ -1,7 +1,7 @@
 <template>
   <a-select
     v-if="allowed"
-    :value="options.some((o) => o.value === value) ? value : undefined"
+    :value="displayValue"
     :options="options"
     :placeholder="placeholder"
     :loading="loading"
@@ -52,6 +52,7 @@
     if (props.value && label && !result.some((o) => o.value === props.value)) result.unshift({ value: props.value, label, disabled: false });
     return result;
   });
+  const displayValue = computed(() => (options.value.some((option) => option.value === props.value) ? props.value : undefined));
   let ticket = 0;
   let timer: ReturnType<typeof setTimeout>;
   let keyword = '';

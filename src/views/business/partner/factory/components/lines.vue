@@ -758,7 +758,7 @@
   }
 
   .record-total {
-    color: rgba(0, 0, 0, 0.45);
+    color: var(--di-secondary);
     font-size: 13px;
   }
 

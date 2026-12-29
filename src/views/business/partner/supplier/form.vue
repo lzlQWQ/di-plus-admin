@@ -28,7 +28,7 @@
         v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
         ref="primaryRelation" :key="original.id" :archive-id="original.id"
       />
-      <a-tabs v-if="open" v-model:active-key="activeTab">
+      <a-tabs v-if="open" v-model:active-key="activeTab" :class="{ 'partner-archive-tabs': !!original?.id }">
         <a-tab-pane key="basic" tab="基本信息">
           <a-form class="partner-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
             <div class="form-section-card">
