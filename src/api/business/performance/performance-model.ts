@@ -3,7 +3,8 @@ import type { PageParamModel } from '/@/api/base-model/page-param-model';
 
 export type Domain = 'rule' | 'account';
 export type Resource = 'performanceRule' | 'performanceAccount';
-export type Mode = 'add' | 'generate' | 'close' | 'update';
+export type Mode = 'add' | 'generate' | 'close' | 'update' | 'batchAdd' | 'batchGenerate';
+export const batchLimit = 100;
 export type Tab = 'page' | 'pending' | 'deleted';
 export type Command = 'approve' | 'unapprove' | 'remove' | 'reopen';
 export const actions = { approve: '审核', unapprove: '撤审', remove: '删除', reopen: '恢复' };
@@ -14,6 +15,7 @@ export interface Query extends PageParamModel {
   keyword?: string;
   kind?: Kind;
   period?: string | null;
+  bonusTerm?: number | null;
   status?: keyof typeof states;
   extensionFilter?: string;
 }
@@ -35,6 +37,7 @@ export interface Row {
   employeeId?: Id;
   position?: string;
   period?: string;
+  bonusTerm?: number;
   hours?: string;
   grade?: string;
   baseAmount?: string;
@@ -81,6 +84,7 @@ export const labels = {
   employeeId: '员工',
   position: '岗位',
   period: '核算月份',
+  bonusTerm: '奖励期次',
   hours: '款号工时（小时）',
   grade: '绩效等级',
   baseAmount: '绩效基数',
@@ -128,6 +132,7 @@ export const types = {
   employeeId: 'L',
   position: '80',
   period: '7',
+  bonusTerm: 'I',
   hours: 'H',
   grade: '40',
   baseAmount: 'M',
@@ -184,6 +189,7 @@ export const columns: Record<Domain, Field[]> = {
     'employeeId',
     'position',
     'period',
+    'bonusTerm',
     'hours',
     'grade',
     'baseAmount',
@@ -237,7 +243,7 @@ export const columns: Record<Domain, Field[]> = {
   ],
 };
 export const headerKeys: Record<Domain, string[]> = {
-  account: ['number', 'kind', 'period', 'actualAmount', 'status', 'remark', 'createTime', 'productionNo', 'adjustRate', 'completedAt'],
+  account: ['number', 'kind', 'period', 'bonusTerm', 'actualAmount', 'status', 'remark', 'createTime', 'productionNo', 'adjustRate', 'completedAt'],
   rule: ['kind', 'position', 'grade', 'minHours', 'maxHours', 'baseAmount', 'firstMoney', 'nextMoney', 'status', 'remark', 'createTime', 'enabled'],
 };
 export const visibleValues = (key: string, value: unknown) => {
@@ -274,7 +280,7 @@ const bonusFields: Field[] = [
 export function writeKeys(kind: Kind | 'CLOSE', create: boolean): Field[] {
   if (kind === 'TASK') return create ? [...required.TASK, 'adjustRate', 'remark'] : ['adjustRate', 'remark'];
   if (kind === 'CLOSE') return create ? required.CLOSE : [];
-  if (kind === 'BONUS') return create ? [...required.BONUS, ...bonusFields] : bonusFields;
+  if (kind === 'BONUS') return create ? [...required.BONUS, 'bonusTerm', ...bonusFields] : bonusFields;
   return [...required[kind].filter((k) => create || k !== 'kind'), 'remark'];
 }
 export function patch(kind: Kind | 'CLOSE', draft: Partial<Row>, old: Row | undefined, write: (k: Field) => boolean) {
@@ -287,6 +293,11 @@ export function patch(kind: Kind | 'CLOSE', draft: Partial<Row>, old: Row | unde
     body[key] = current == null || current === '' ? null : current;
   }
   return body;
+}
+export function batchRows(body: Record<string, unknown>, employees: Id[], tasks: Row[]) {
+  return tasks.length
+    ? tasks.map(({ id, version }) => ({ ...body, taskId: id, taskVersion: version }))
+    : employees.map((employeeId) => ({ ...body, employeeId }));
 }
 export function allowed(domain: Domain, action: Command, state?: Row['status']) {
   return (

@@ -18,6 +18,9 @@
         <a-form-item v-if="!pending && domain === 'account' && view('period')" class="query-form-item">
           <a-date-picker v-model:value="query.period" picker="month" value-format="YYYY-MM" placeholder="核算月份" />
         </a-form-item>
+        <a-form-item v-if="!pending && domain === 'account' && view('bonusTerm')" class="query-form-item" label="奖励期次">
+          <a-input-number v-model:value="query.bonusTerm" :min="1" :max="2147483647" :precision="0" placeholder="全部" />
+        </a-form-item>
         <a-form-item v-if="!pending && view('kind')" class="query-form-item">
           <a-radio-group v-model:value="query.kind" button-style="solid" @change="search">
             <a-radio-button v-for="key in categories" :key="key" :value="key">{{ kinds[key] }}</a-radio-button>
@@ -47,11 +50,20 @@
         <div class="table-operate-block">
           <template v-if="pending">
             <a-button v-if="can('generate')" type="primary" :disabled="blocked || !list.single" @click="openSource('generate')">生成绩效</a-button>
+            <a-button
+              v-if="can('generate') && can('batchGenerate')"
+              :disabled="blocked || !list.targets.length || list.targets.length > batchLimit"
+              @click="editor?.showModal('batchGenerate', list.targets[0], list.targets)"
+              >批量生成绩效</a-button
+            >
             <a-button v-if="can('close')" :disabled="blocked || !list.single" @click="openSource('close')">关单</a-button>
           </template>
           <template v-else-if="tab === 'page'">
             <a-button v-if="can('add')" type="primary" :disabled="blocked" @click="editor?.showModal('add')"
               ><PlusOutlined />{{ domain === 'rule' ? '新建' : '新增额外奖励' }}</a-button
+            >
+            <a-button v-if="domain === 'account' && can('add') && can('batchAdd')" :disabled="blocked" @click="editor?.showModal('batchAdd')"
+              >批量登记奖励</a-button
             >
             <a-button :disabled="busy || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
             <a-button
@@ -62,6 +74,7 @@
               @click="confirm = key"
               >{{ actions[key] }}</a-button
             >
+            <a-button v-if="canBatchApprove" :disabled="blocked || !batchApprovable" @click="confirm = 'batchApprove'">批量审核</a-button>
             <a-button v-if="can('history') && view('status')" :disabled="blocked || !list.single" @click="history">变更记录</a-button>
             <a-button
               v-if="can('export')"
@@ -73,7 +86,7 @@
             >
             <CompanyTools ref="company" :module="resource" :columns="shown" :rows="rows" inline-values :unsaved="blocked" @changed="refresh" />
           </template>
-          <span v-else>已删除的核算单仅供追溯，原任务或奖励月份可重新核算。</span>
+          <span v-else>已删除的核算单仅供追溯，原任务或奖励期次可重新核算。</span>
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -110,7 +123,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -128,7 +141,7 @@
     <PerformanceForm ref="editor" :domain="domain" :navigation="list.navigation" @reload-list="refresh" />
     <a-modal
       :open="!!confirm"
-      :title="confirm && actions[confirm]"
+      :title="confirm === 'batchApprove' ? '批量审核' : confirm && actions[confirm]"
       :confirm-loading="working"
       :closable="!working"
       :mask-closable="false"
@@ -136,7 +149,10 @@
       @cancel="confirm = undefined"
       @ok="execute"
     >
-      <p>确认{{ confirm && actions[confirm] }}当前选中的记录？</p>
+      <p v-if="confirm === 'batchApprove'">
+        确认审核选中的 {{ list.targets.length }} 张草稿？任一张无法审核，整批保持原状。审核后可计入工资月结，不会发起付款。
+      </p>
+      <p v-else>确认{{ confirm && actions[confirm] }}当前选中的记录？</p>
       <p v-if="confirm === 'remove'">删除后会释放占用，历史单据可在删除日志查看。</p>
       <p v-else-if="confirm === 'reopen'">恢复后节点重新进入待核算列表。</p>
       <p v-else-if="confirm === 'approve' && domain === 'account'">审核后金额可计入员工工资月结。</p>
@@ -175,6 +191,7 @@
   import {
     actions,
     aliases,
+    batchLimit,
     allowed,
     columns,
     headerKeys,
@@ -218,7 +235,7 @@
     applied = ref<Query>();
   const events = ref<Event[]>([]),
     historyOpen = ref(false),
-    confirm = ref<Command>();
+    confirm = ref<Command | 'batchApprove'>();
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE });
   const pending = computed(() => tab.value === 'pending');
   const busy = computed(() => working.value || loading.value || !!editor.value?.busy || !can('query'));
@@ -233,19 +250,25 @@
     isOpen: () => editing.value,
     beforeLeave: async () => !editing.value || !!(await editor.value?.requestClose()),
   });
+  const canBatchApprove = computed(() => domain === 'account' && can('approve') && can('batchApprove') && view('status') && view('actualAmount'));
+  const batchApprovable = computed(
+    () =>
+      canBatchApprove.value &&
+      list.targets.length > 0 &&
+      list.targets.length <= batchLimit &&
+      list.targets.every((row) => allowed(domain, 'approve', row.status))
+  );
   const base = computed(() => {
     if (pending.value)
       return ['number', 'title', 'productionNo', 'completedAt']
         .filter((key) => user.canViewField('orderTask', key === 'productionNo' ? 'productionId' : key))
         .map((key) => ({ title: key === 'number' ? '任务单号' : labels[key as 'title'], dataIndex: key, width: 190, headerQuery: true }));
-    return columns[domain]
-      .filter(view)
-      .map((key) => ({
-        title: labels[key],
-        dataIndex: aliases[key] ?? key,
-        width: key === 'remark' ? 240 : 166,
-        headerQuery: headerKeys[domain].includes(key) ? true : 'resize',
-      }));
+    return columns[domain].filter(view).map((key) => ({
+      title: labels[key],
+      dataIndex: aliases[key] ?? key,
+      width: key === 'remark' ? 240 : 166,
+      headerQuery: headerKeys[domain].includes(key) ? true : 'resize',
+    }));
   });
   const baseKeys = computed(() => new Set<string>(base.value.map((c) => c.dataIndex)));
   const shown = ref([...base.value]);
@@ -258,12 +281,20 @@
     if (drop) query.headerSort = undefined;
     if (drop || prior !== query.headerFilters?.length) search();
   }
-  const defaults = computed(() => ({ keyword: query.keyword ?? '', kind: query.kind ?? '', status: query.status ?? '', period: query.period ?? '' }));
+  const defaults = computed(() => ({
+    keyword: query.keyword ?? '',
+    kind: query.kind ?? '',
+    status: query.status ?? '',
+    period: query.period ?? '',
+    bonusTerm: query.bonusTerm == null ? '' : String(query.bonusTerm),
+  }));
   function applyDefaults(values: Record<string, string>) {
     query.keyword = view(domain === 'account' ? 'number' : 'position') ? values.keyword : undefined;
     query.kind = view('kind') ? categories.find((k) => k === values.kind) : undefined;
     query.status = view('status') ? statuses.find((k) => k === values.status) : undefined;
     query.period = domain === 'account' && view('period') ? values.period : undefined;
+    const term = Number(values.bonusTerm);
+    query.bonusTerm = domain === 'account' && view('bonusTerm') && Number.isInteger(term) && term > 0 && term <= 2147483647 ? term : undefined;
     query.headerFilters = undefined;
     query.headerSort = undefined;
     search();
@@ -335,11 +366,18 @@
     const op = confirm.value,
       row = list.single,
       session = captureSession();
-    if (blocked.value || !row || !op || !can(op) || !allowed(domain, op, row.status)) return;
+    if (blocked.value || !op || !can(op)) return;
     working.value = true;
     try {
-      await api.change(op, row);
-      if (isCurrentSession(session)) message.success('已' + actions[op]);
+      if (op === 'batchApprove') {
+        if (!batchApprovable.value) return;
+        const { data } = await api.approveBatch(list.targets);
+        if (isCurrentSession(session)) message.success('已审核 ' + data.length + ' 张核算单');
+      } else {
+        if (!row || !allowed(domain, op, row.status)) return;
+        await api.change(op, row);
+        if (isCurrentSession(session)) message.success('已' + actions[op]);
+      }
     } catch {
       if (isCurrentSession(session)) message.warning('请核对处理结果后再操作');
     } finally {

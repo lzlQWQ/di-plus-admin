@@ -27,7 +27,15 @@ export function performanceApi(domain: Domain) {
       ),
     exportExcel: (query: Query) =>
       domain === 'account' ? getDownload('/admin/performance/account/exports', query) : getDownload('/admin/performance/rule/exports', query),
-    save: (mode: Mode, body: Record<string, unknown>, config?: Parameters<typeof postRequest>[2]) =>
+    approveBatch: (rows: Row[]) =>
+      result<Id[]>(putRequest('/admin/performance/account/approval-batches', { rows: rows.map(({ id, version }) => ({ id, version })) })),
+    saveBatch: (mode: 'batchAdd' | 'batchGenerate', rows: Record<string, unknown>[], config?: Parameters<typeof postRequest>[2]) =>
+      result<Id[]>(
+        mode === 'batchAdd'
+          ? postRequest('/admin/performance/account/bonus-batches', { rows }, config)
+          : postRequest('/admin/performance/account/generation-batches', { rows }, config)
+      ),
+    save: (mode: Exclude<Mode, 'batchAdd' | 'batchGenerate'>, body: Record<string, unknown>, config?: Parameters<typeof postRequest>[2]) =>
       result<Id>(
         mode === 'generate'
           ? postRequest('/admin/performance/account/generations', body, config)
