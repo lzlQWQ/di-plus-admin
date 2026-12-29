@@ -136,6 +136,7 @@
 
   const props = defineProps<{
     target?: TrackRow;
+    milestoneName?: string;
     split: boolean;
     navigation: RecordNavigation;
     fields?: Visible[];
@@ -313,7 +314,7 @@
     if (!orderId || !rights.allowed()) return;
     loading.value = true;
     try {
-      const { data } = await trackApi.detail(orderId);
+      const { data } = await trackApi.detail(orderId, view('nodeName') ? props.milestoneName : undefined);
       if (!active()) return;
       if (!data || data.orderId !== orderId) {
         failed.value = true;

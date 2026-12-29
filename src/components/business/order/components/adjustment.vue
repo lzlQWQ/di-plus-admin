@@ -48,18 +48,18 @@
           ><template v-if="column.dataIndex.endsWith('Quantity') || column.dataIndex.endsWith('Price')">{{ displayDecimal(text) }}</template></template
         >
       </RecordTable>
-      <a-pagination
-        v-if="total > PAGE_SIZE || logSize !== PAGE_SIZE"
-        class="query-table-page"
-        :total="total"
-        :current="pageNum"
-        :page-size="logSize"
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        :show-total="showTableTotal"
-        show-size-changer
-        show-quick-jumper
-        @change="history"
-      />
+      <div v-if="total > PAGE_SIZE || logSize !== PAGE_SIZE" class="query-table-page">
+        <a-pagination
+          :total="total"
+          :current="pageNum"
+          :page-size="logSize"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+          @change="history"
+        />
+      </div>
     </a-modal>
     <a-alert
       v-if="order.adjustmentReason"
@@ -133,18 +133,18 @@
         }}</template>
       </template>
     </RecordTable>
-    <a-pagination
-      v-if="hasPages"
-      class="query-table-page"
-      :total="matched.length"
-      :current="page"
-      :page-size="size"
-      :page-size-options="PAGE_SIZE_OPTIONS"
-      :show-total="showTableTotal"
-      show-size-changer
-      show-quick-jumper
-      @change="switchPage"
-    />
+    <div v-if="hasPages" class="query-table-page">
+      <a-pagination
+        :total="matched.length"
+        :current="page"
+        :page-size="size"
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal"
+        show-size-changer
+        show-quick-jumper
+        @change="switchPage"
+      />
+    </div>
     <template v-if="mayApply || mayReject || mayAccept">
       <a-textarea
         v-if="mayApply || mayReject"

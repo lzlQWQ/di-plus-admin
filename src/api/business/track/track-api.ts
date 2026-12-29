@@ -8,6 +8,7 @@ import type { TrackQuery, TrackRow } from './track-model';
 export const trackApi = {
   saveNote: (body: NoteValue & { id: Id; orderId: Id }) => putRequest('/admin/order/track/notes', body),
   page: (params: TrackQuery) => getRequest('/admin/order/track/page', params) as unknown as Promise<ResponseModel<PageResultModel<TrackRow>>>,
-  detail: (id: Id) => getRequest(`/admin/order/track/${id}`) as unknown as Promise<ResponseModel<TrackRow>>,
+  detail: (id: Id, milestoneName?: string) =>
+    getRequest(`/admin/order/track/${id}`, milestoneName ? { milestoneName } : undefined) as unknown as Promise<ResponseModel<TrackRow>>,
   exportExcel: (params: TrackQuery) => getDownload('/admin/order/track/exports', params),
 };

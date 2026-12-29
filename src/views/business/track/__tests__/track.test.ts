@@ -315,6 +315,32 @@ it('结案订单不提供物料计划，可按来源订单定位排产', async (
   denied.add('supplySchedule.productionId');
   expect(rights.schedule()).toBe(false);
 });
+it('按历史节点追踪时，明细和导出跟随已查询名称，逾期筛选不混用订单交期', async () => {
+  const { root, find } = await mount();
+  const name = all(root).find((item) => item.props['aria-label'] === '跟踪节点')!;
+  const overdue = all(root).find((item) => item.type === 'a-checkbox' && content(item) === '仅节点逾期未完')!;
+  name.props['onUpdate:value']('  裁剪 ');
+  overdue.props['onUpdate:checked'](true);
+  overdue.props.onChange();
+  await settle();
+  expect(api.page.mock.lastCall?.[0]).toMatchObject({ milestoneName: '裁剪', milestoneLate: true, overdue: undefined });
+  name.props['onUpdate:value']('缝制');
+  await click(root, '导出');
+  expect(api.exportExcel.mock.lastCall?.[0]).toMatchObject({ milestoneName: '裁剪', milestoneLate: true });
+  await find('a').props.onClick({ stopPropagation: vi.fn() });
+  await settle();
+  expect(api.detail).toHaveBeenCalledWith(orderId, '裁剪');
+});
+
+it('节点名称和逾期条件分别校验来源字段，失权后不回传', () => {
+  const query = { pageNum: 1, pageSize: 20, milestoneName: '裁剪', milestoneLate: false };
+  expect(queryFor(query, access(user).view)).toMatchObject(query);
+  denied.add('productionOrderMilestone.plannedDate');
+  expect(queryFor(query, access(user).view)).toMatchObject({ milestoneName: '裁剪', milestoneLate: undefined });
+  denied.add('productionOrderMilestone.actualDate');
+  expect(queryFor(query, access(user).view)).toMatchObject({ milestoneName: undefined, milestoneLate: undefined });
+});
+
 it('分色分码以单头读取详情，并按生产行反查 PO，不将缺权当缺料', async () => {
   const { root, find, mode } = await mount();
   expect(content(root)).toContain('12.3%');
@@ -323,7 +349,7 @@ it('分色分码以单头读取详情，并按生产行反查 PO，不将缺权�
   expect(api.page.mock.lastCall?.[0].split).toBe(true);
   await find('a').props.onClick({ stopPropagation: vi.fn() });
   await settle();
-  expect(api.detail).toHaveBeenCalledWith(orderId);
+  expect(api.detail).toHaveBeenCalledWith(orderId, undefined);
   const panel = find('panel');
   expect(content(panel)).toContain('海外');
   find('a-tabs').props['onUpdate:activeKey']('materials');

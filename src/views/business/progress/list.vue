@@ -1,5 +1,5 @@
 <template>
-  <section v-if="rights.allowed()" :key="sessionKey" class="progress" :class="{ docked: selected.length }">
+  <section v-if="rights.allowed()" :key="sessionKey" class="progress">
     <a-form class="query-form" :model="draft" :disabled="busy || !!selected.length" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="orderId" class="query-form-item">
@@ -121,7 +121,7 @@
         <template #emptyText>暂无符合条件的已审核采购明细</template>
       </RecordTable>
       <div v-if="base.length && !failed" class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="paging.pageNum"
           :page-size="paging.pageSize"
@@ -587,10 +587,6 @@
     width: min(240px, 100%);
   }
   @container (max-width:540px) {
-    .docked > .query-form,
-    .docked .table-btn-block {
-      display: none;
-    }
     .hint {
       display: none;
     }

@@ -4,12 +4,10 @@
     :options="options"
     :disabled="disabled"
     :filter-option="filter"
-    :placeholder="placeholder"
     :dropdown-match-select-width="280"
-    allow-clear
     @update:value="change"
   >
-    <a-input :maxlength="maxlength" :aria-label="placeholder" :title="value" />
+    <a-input allow-clear :placeholder="placeholder" :maxlength="maxlength" :aria-label="placeholder" :title="value" />
   </a-auto-complete>
 </template>
 <script setup lang="ts">

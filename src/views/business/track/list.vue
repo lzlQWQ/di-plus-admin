@@ -1,5 +1,5 @@
 <template>
-  <section v-if="rights.allowed()" :key="sessionKey" class="track" :class="{ docked: target }">
+  <section v-if="rights.allowed()" :key="sessionKey" class="track">
     <a-form class="query-form" :model="draft" :disabled="!!target" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="orderId" class="query-form-item">
@@ -28,7 +28,13 @@
           <BooleanSelect v-model:value="draft.completed" placeholder="全部" true-label="已完工" false-label="未完工" @change="changeFinished" />
         </a-form-item>
         <a-form-item v-if="view('overdue')" class="query-form-item">
-          <a-checkbox v-model:checked="draft.overdue" @change="changeOverdue">仅逾期未完</a-checkbox>
+          <a-checkbox v-model:checked="draft.overdue" @change="changeOverdue">仅订单逾期未完</a-checkbox>
+        </a-form-item>
+        <a-form-item v-if="view('nodeName')" class="query-form-item" label="跟踪节点">
+          <a-input v-model:value.trim="draft.milestoneName" placeholder="输入全名，留空查当前节点" aria-label="跟踪节点" :maxlength="100" allow-clear />
+        </a-form-item>
+        <a-form-item v-if="view('nodeState')" class="query-form-item">
+          <a-checkbox v-model:checked="draft.milestoneLate" @change="search">仅节点逾期未完</a-checkbox>
         </a-form-item>
         <SourceFilter ref="extensions" module="productionOrder" :value="draft.extensionFilter" @apply="setSource" />
         <a-form-item class="query-form-item">
@@ -110,7 +116,7 @@
         <template #emptyText>暂无符合条件的已审核订单</template>
       </RecordTable>
       <div v-if="base.length && !failed" class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="paging.pageNum"
           :page-size="paging.pageSize"
@@ -127,6 +133,7 @@
     </a-card>
     <TrackDetail
       :target="target"
+      :milestone-name="applied?.milestoneName"
       :navigation="list.navigation"
       :split="split"
       :fields="extensions?.fields"
@@ -306,6 +313,7 @@
         factoryId: factory.value?.id,
         orderId: orderId.value,
         overdue: draft.value.overdue || undefined,
+        milestoneLate: draft.value.milestoneLate || undefined,
         dateStart: dates.value?.[0],
         dateEnd: dates.value?.[1],
       },
@@ -450,8 +458,6 @@
     background: var(--di-link);
   }
   @container (max-width:560px) {
-    .docked > .query-form,
-    .docked .table-btn-block,
     .note {
       display: none;
     }

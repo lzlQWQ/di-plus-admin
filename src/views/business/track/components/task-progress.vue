@@ -1,12 +1,14 @@
 <template>
   <div class="table-btn-block">
-    <div class="table-operate-block">
-      <a-checkbox v-if="view('overdue')" v-model:checked="query.overdue" @change="search">仅逾期未完</a-checkbox>
-      <a-form class="query-form" :model="query">
+    <a-form class="table-operate-block query-form" :model="query">
+      <a-row class="query-form-row">
+        <a-form-item v-if="view('overdue')" class="query-form-item">
+          <a-checkbox v-model:checked="query.overdue" @change="search">仅逾期未完</a-checkbox>
+        </a-form-item>
         <SourceFilter ref="extensions" module="orderTask" :value="query.extensionFilter" @apply="source" />
-      </a-form>
+      </a-row>
       <span>按当前订单查看有权办理或查阅的任务</span>
-    </div>
+    </a-form>
     <div class="table-setting-block">
       <TableOperator
         :key="columnKey"
@@ -139,3 +141,16 @@
     ++sequence;
   });
 </script>
+<style scoped>
+  .table-operate-block.query-form {
+    margin: 0;
+    padding: 0;
+  }
+  .query-form-row {
+    min-width: 0;
+    row-gap: 8px;
+  }
+  .query-form-row :deep(.query-form-item) {
+    margin-block: 0;
+  }
+</style>

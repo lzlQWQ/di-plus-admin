@@ -43,6 +43,17 @@ describe('生产子表带入合并', () => {
     expect(sheetPayload('productionBom', [{ ...line, id: '5' }], [old], grant)).toEqual([{ id: '5', childItemId: null }]);
     expect(sheetPayload('productionBom', [{ ...line, id: '5' }], [old], (_, k) => k !== 'childItemId')).toEqual([{ id: '5' }]);
   });
+  it('按套装子款带入时同料不跨子款覆盖，新增缺归属授权不能退成主件', () => {
+    const row = { itemId: 'A', childItemId: 'X', materialId: 'M', quantity: '1' };
+    const other = { ...row, childItemId: 'Y', id: '1' };
+    const main = { ...row, childItemId: undefined, id: '2' };
+    const current = { ...row, id: '3' };
+    const next = { ...row, quantity: '1.25' };
+    const result = mergeSheet('productionBom', [other, main, current], [next], grant, grant);
+    expect(result.rows).toEqual([other, main, { ...next, id: '3' }]);
+    expect(result.retained).toBe(2);
+    expect(() => mergeSheet('productionBom', [other], [next], (_, field) => field !== 'childItemId', grant)).toThrow('标识字段权限');
+  });
   it('匹配尺寸保留主键、备注、未授权和原资料未提供的字段，保留手工补充行', () => {
     const old = [
       { itemId: '1', id: '9007199254740994', position: '袖口', sizeCode: 'S', value: '33', tolerance: '2', remark: '手工', method: '内量' },

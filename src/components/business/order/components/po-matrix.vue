@@ -22,8 +22,8 @@
             ><ArrowDownOutlined />下移</a-button
           >
         </a-space-compact>
-        <a-button v-if="canSize" :disabled="locked || !removableSize" data-design-button="配码·移除尺码" data-design-trigger="saved" @click="removeSize">移除尺码</a-button>
-        <a-button danger :disabled="locked || !selected || !writable(selected, 'quantity')" data-design-button="配码·删除PO" data-design-trigger="saved" @click="remove">删除 PO</a-button>
+        <a-button v-if="canSize && !fixedVariants" :disabled="locked || !removableSize" data-design-button="配码·移除尺码" data-design-trigger="saved" @click="removeSize">移除尺码</a-button>
+        <a-button v-if="!fixedVariants" danger :disabled="locked || !selected || !writable(selected, 'quantity')" data-design-button="配码·删除PO" data-design-trigger="saved" @click="remove">删除 PO</a-button>
         </template>
       </a-space>
     </header>
@@ -94,6 +94,14 @@
           aria-label="PO"
           placeholder="PO 号"
           @update:value="setField(group, 'po', $event)"
+        />
+        <a-input
+          v-else-if="column.key === 'colorNameEn'"
+          :value="group.lines[0].colorNameEn"
+          :disabled="locked"
+          :maxlength="180"
+          aria-label="英文颜色"
+          @update:value="setField(group, 'colorNameEn', $event)"
         />
         <VariantInput
           v-else-if="column.key === 'color' || column.key === 'colorCode'"
@@ -196,6 +204,7 @@
     busy: boolean;
     editable: boolean;
     canAdd: boolean;
+    fixedVariants?: boolean;
     canPick: boolean;
     deliveryDate?: string | null;
     lineView: (key: string) => boolean;
@@ -324,6 +333,7 @@
       { title: 'PO', key: 'po', width: 158 },
       { title: '色号', key: 'colorCode', width: 124 },
       { title: '颜色', key: 'color', width: 133 },
+      { title: '英文颜色', key: 'colorNameEn', width: 164 },
       ...rowColumns.columns('poRows'),
       ...(props.lineView('quantity')
         ? sizes.value.map((sizeKey, sizeIndex) => ({ title: sizeKey || '未分码', sizeKey, sizeIndex, key: 'size' + sizeIndex, width: 96 }))
@@ -345,7 +355,7 @@
   function writable(group: PoGroup, key: string) {
     return props.editable && props.lineView(key) && group.lines.every((l) => props.lineWrite(key, l));
   }
-  function setField(group: PoGroup, key: 'po' | 'color' | 'colorCode' | 'dueDate' | 'price', v: string | null | undefined) {
+  function setField(group: PoGroup, key: 'po' | 'color' | 'colorCode' | 'colorNameEn' | 'dueDate' | 'price', v: string | null | undefined) {
     if (locked.value || !writable(group, key)) return;
     for (const line of group.lines) {
       if (key === 'color' || key === 'colorCode') changeVariant(line, key, v ?? undefined, catalogOf(group), props.lineWrite);
@@ -362,7 +372,7 @@
     if (l.itemId === id) return;
     if (l.itemId) {
       // 原款的配比、客户色及色号不能跟随新款。通用 PO、交期和件数由用户保留。
-      for (const field of ['colorCode', 'customerColor', 'customerColorCode', 'ratio', 'ratioQty'] as const) {
+      for (const field of ['colorCode', 'customerColor', 'customerColorCode', 'colorNameEn', 'ratio', 'ratioQty'] as const) {
         if (props.lineWrite(field, l)) l[field] = undefined;
       }
     }
@@ -544,7 +554,7 @@
     const field = cell.dataset.poField!;
     const col = cell.querySelector<HTMLElement>('[data-size-index]')?.dataset.sizeIndex;
     if (e.key === 'F10' && !props.canAdd) return;
-    if (e.key !== 'F10' && col === undefined && (e.key !== 'F4' || !['po', 'color', 'colorCode', 'dueDate', 'price'].includes(field))) return;
+    if (e.key !== 'F10' && col === undefined && (e.key !== 'F4' || !['po', 'color', 'colorCode', 'colorNameEn', 'dueDate', 'price'].includes(field))) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
@@ -560,7 +570,7 @@
         });
         confirmOverwrite('复制到 ' + edits.length + ' 个数量格？', changed, () => submit(edits));
       } else {
-        const k = field as 'po' | 'color' | 'colorCode' | 'dueDate' | 'price';
+        const k = field as 'po' | 'color' | 'colorCode' | 'colorNameEn' | 'dueDate' | 'price';
         const targets = groups.value.slice(row + 1);
         if (!targets.length) throw new Error('已是末行');
         if (!writable(g, k) || targets.some((target) => !writable(target, k))) throw new Error('目标列中有只读行，未复制');
@@ -576,6 +586,7 @@
     }
   }
   function confirmRemove(lines: Line[], title: string, button: string) {
+    if (props.fixedVariants) return;
     if (!props.editable || locked.value || !lines.length || !lines.every((l) => props.lineWrite('quantity', l)))
       return message.warning('无权移除此行数量');
     const session = captureSession();

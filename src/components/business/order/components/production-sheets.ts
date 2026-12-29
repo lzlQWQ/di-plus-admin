@@ -159,7 +159,9 @@ const matchFields: Record<Sheet, string[]> = {
 const normalized = (v: unknown) => (typeof v === 'string' ? v.trim() || null : v ?? null);
 export function mergeSheet(sheet: Sheet, existing: SheetRow[], incoming: SheetRow[], allow: Grant, view: Grant) {
   const { resource, fields } = sheets[sheet];
-  const identity = matchFields[sheet];
+  // 指明子款的来源不能按主件匹配，也不能在新增时因字段撤权丢失子款身份。
+  const identity = sheet === 'productionBom' && incoming.some(row => row.childItemId)
+    ? [...matchFields[sheet], 'childItemId'] : matchFields[sheet];
   if (existing.length && identity.some((k) => !view(resource, k))) throw new Error('缺少匹配字段查看权限，无法安全更新原有行');
   const key = (r: SheetRow) => JSON.stringify(identity.map((k) => normalized(r[k])));
   const candidates = new Map<string, SheetRow[]>();

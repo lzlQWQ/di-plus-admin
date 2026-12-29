@@ -1,5 +1,5 @@
 <template>
-  <div v-if="can('query')" class="order-list" :class="{ 'with-editor': editor?.open || purchaseEditor?.open }">
+  <div v-if="can('query')" class="order-list">
     <a-form class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item class="query-form-item" v-if="view('status')">
@@ -297,6 +297,7 @@
       lineView('color') && '颜色',
       lineView('colorCode') && '色号',
       production && lineView('customerColor') && '客户颜色',
+      production && lineView('colorNameEn') && '英文颜色',
       lineView(production ? 'customerColorCode' : 'supplierColorCode') && (production ? '客户色号' : '供应商色号'),
     ]
       .filter(Boolean)
@@ -681,14 +682,6 @@
   .order-list {
     min-width: 0;
     container-type: inline-size;
-  }
-  /* 侧栏已展开时保留列表供切单，避免操作区挤掉全部行。 */
-  @container (max-width: 540px) {
-    .with-editor > .query-form,
-    .with-editor .table-btn-block,
-    .with-editor .record-count {
-      display: none;
-    }
   }
   .query-form-item :deep(.ant-picker-range) {
     max-width: min(254px, 100%);

@@ -28,6 +28,10 @@
         :message="reverseUncertain ? '提交结果未确认，请关闭后核对生产订单和制单。' : '请填写客户、唯一外部单号和单款配码。提交将同时新建并审核生产订单与制单。已有订单请从订单下达。'" />
       <a-alert v-if="processingUncertain" show-icon type="warning" message="提交结果未确认，请关闭并核对采购单和加工进度，再决定是否重新办理。" />
       <a-alert v-else-if="processingSource && editable && !processingWritable" show-icon type="warning" message="加工来源或转采购权限不足，单头和明细业务字段只读。" />
+      <a-alert v-if="sampleSource" show-icon :type="sampleUncertain ? 'warning' : 'info'"
+        :message="sampleUncertain ? '提交结果未确认，请关闭并刷新样品订单，核对生产单后再操作。'
+          : sampleSeed ? '样单转产 · 客户、款号和配码已锁定。请核对生产批量与交期，保存草稿即占用样单。'
+            : '样单转产 · 客户、款号和配码已锁定。删除或作废生产草稿后可重新转产。'" />
       <a-alert v-if="warningSource" show-icon :type="warningUncertain ? 'warning' : 'info'"
         :message="warningUncertain ? '提交结果未确认，请关闭并刷新转单历史，核对采购单后再操作。' : '库存预警转采购 · 仓库、物料、颜色、色号、规格、单位和采购数量已锁定。'" />
       <a-alert
@@ -68,7 +72,7 @@
             :required="required.includes(field) || configured(field)"
             :class="{ wide: ['deliveryAddress', 'takeAddress', 'productionRemark', 'packingRemark'].includes(field) }"
           >
-            <a-input v-if="sources[field] && (!available(field) || !write(field))" :value="snapshot(field)" disabled placeholder="—" />
+            <a-input v-if="sources[field] && (!available(field) || !write(field) || (sampleSource && field === 'partyId'))" :value="snapshot(field)" disabled placeholder="—" />
             <a-checkbox
               v-else-if="field === 'autoCloseOddments'"
               v-model:checked="draft.autoCloseOddments"
@@ -131,20 +135,20 @@
               :value="draft[field]"
               :options="dictOptions(choiceCodes[field])"
               :disabled="!write(field) || (field === 'sizeUnit' && !!draft.sizeUnit && !!draft.measurements?.length)"
-              allow-clear
               :filter-option="filterChoice"
-              placeholder="选择或填写"
               @update:value="set(field, $event)"
-            />
+            >
+              <a-input allow-clear placeholder="选择或填写" />
+            </a-auto-complete>
             <a-auto-complete
               v-else-if="field === 'payType'"
               :value="draft.payType"
               :options="dictOptions(supplierDict.PAY_TYPE)"
               :disabled="!write(field)"
-              placeholder="选择常用项或填写历史名称"
-              allow-clear
               @update:value="set(field, $event)"
-            />
+            >
+              <a-input allow-clear placeholder="选择常用项或填写历史名称" />
+            </a-auto-complete>
             <a-auto-complete
               v-else-if="['yearName', 'season', 'purchaseSeason', 'wave', 'purchaseWave'].includes(field)"
               :value="draft[field]"
@@ -168,12 +172,12 @@
               v-else-if="field === 'taxRate'"
               :value="draft.taxRate"
               :disabled="!write(field)"
-              allow-clear
               :options="taxChoices"
               :filter-option="filterChoice"
-              placeholder="选择或填写税率"
               @update:value="set(field, $event)"
-            />
+            >
+              <a-input allow-clear placeholder="选择或填写税率" />
+            </a-auto-complete>
             <DecimalNumber
               v-else-if="field === 'exchangeRate' || field === 'actualTaxRate'"
               v-model:value="draft[field]"
@@ -277,14 +281,25 @@
         </div>
         <div v-else-if="processingSource" class="source-hint">已关联物料加工单。按采购单位填写本次采购量，保存后占用加工用料额度。</div>
         <div v-else-if="boundCount" class="source-hint">已关联申购 {{ boundCount }} 行。物料、规格及来源已锁定，可调整本次采购量和交期。</div>
-        <a-modal v-if="open && textOpen && canReadProductionText" open title="从 PDF 文字带入生产配码" ok-text="写入草稿"
-          :ok-button-props="{disabled: busy || !textPlan.result}" :width="730" :mask-closable="false"
-          @cancel="clearProductionText" @ok="applyText">
-          <a-alert show-icon type="info" message="请先在订单中选择款号。只粘贴可复制的表格文字，不上传文件，不识别扫描件。已有明细未匹配时保留。" />
-          <p>复制表头和数据，列间使用制表符、两个以上空格、竖线或 ^ 分隔。支持每行一个尺码或多尺码列。</p>
-          <a-textarea v-model:value="orderText" :maxlength="120000" :rows="9" placeholder="PO Number | Style | Color | S | M | L | Total&#10;A01 | DEMO-KH-01 | 蓝 | 2 | 4 | 2 | 8" />
-          <a-checkbox v-model:checked="replaceText">允许更新相同款号、PO、颜色和尺码的数量</a-checkbox>
-          <a-alert v-if="orderText.trim()" show-icon :type="textPlan.result ? 'success' : 'warning'" :message="textPlan.message" />
+        <a-modal v-if="open && textOpen && canReadProductionText" open title="从 PDF 文字带入生产配码"
+          :width="730" :mask-closable="false" @cancel="clearProductionText">
+          <a-space direction="vertical" :size="12" style="width: 100%">
+            <a-alert show-icon type="info" message="先在订单中选择款号，再粘贴 PDF 的表头和明细。仅在本机解析文字，扫描件请先转为文字。" />
+            <span>支持每行一个尺码或多个尺码列。用制表符、竖线、^ 或连续空格分列。PO、款号可逐行填写，也可在表头前各写一行，如“PO：A01”。</span>
+            <span v-if="write('productionRemark') || write('packingRemark')">可在表头前逐行粘贴“生产要求：…”“包装要求：…”或“说明1：…”至“说明10：…”。已有说明不会被覆盖。</span>
+            <a-textarea v-model:value="orderText" :maxlength="120000" :rows="8" aria-label="订单表格文字"
+              :placeholder="lineWrite('colorNameEn', {}) ? 'PO | Style | Color | 英文颜色 | S | M | Total\nA01 | DEMO-KH-01 | 藏蓝 | Navy Blue | 2 | 4 | 6' : 'PO | Style | Color | S | M | Total\nA01 | DEMO-KH-01 | 藏蓝 | 2 | 4 | 6'" />
+            <a-checkbox v-model:checked="replaceText">更新相同款号、PO、颜色和尺码的数量，保留未匹配明细</a-checkbox>
+            <a-alert v-if="orderText.trim()" show-icon :type="textPlan.result ? 'success' : 'warning'" :message="textPlan.message" />
+          </a-space>
+          <template #footer>
+            <div style="text-align: left">
+              <a-space>
+                <a-button @click="clearProductionText">取消</a-button>
+                <a-button type="primary" :disabled="busy || !textPlan.result" @click="applyText">写入草稿</a-button>
+              </a-space>
+            </div>
+          </template>
         </a-modal>
         <PoMatrix
           @saved-action="design.queue"
@@ -294,9 +309,10 @@
           :busy="busy"
           :editable="write('lines')"
           :can-add="canAdd"
-          :can-pick="canPick"
+          :can-pick="canPick && !sampleSource"
+          :fixed-variants="sampleSource"
           :line-view="lineView"
-          :line-write="lineWrite"
+          :line-write="matrixWrite"
           :duplicate="duplicate"
           :pick="pick"
           :describe="describe"
@@ -342,7 +358,7 @@
               <template v-else-if="column.dataIndex === 'srmSupply'">{{ supplyDetails.get(line) || '—' }}</template>
               <template v-else-if="column.dataIndex === 'tools'">
                 <a-space :size="8">
-                  <a-button v-if="production && !line.id" type="link" size="small" :disabled="!canAdd || busy || !line.itemId" data-design-trigger="saved" data-design-button="明细·配码" @click="matrix(line)"
+                  <a-button v-if="production && !sampleSource && !line.id" type="link" size="small" :disabled="!canAdd || busy || !line.itemId" data-design-trigger="saved" data-design-button="明细·配码" @click="matrix(line)"
                     >配码</a-button
                   >
                   <a-button
@@ -369,7 +385,7 @@
                     data-design-button="明细·复制" data-design-trigger="saved" @click="add(line)"
                     >复制</a-button
                   >
-                  <a-button danger type="text" size="small" :disabled="busy || (!!line.id && !lineWrite('quantity', line))" data-design-button="明细·移除" data-design-trigger="saved" @click="remove(line)"
+                  <a-button v-if="!sampleSource" danger type="text" size="small" :disabled="busy || (!!line.id && !lineWrite('quantity', line))" data-design-button="明细·移除" data-design-trigger="saved" @click="remove(line)"
                     >移除</a-button
                   >
                 </a-space>
@@ -699,6 +715,9 @@
   import Decimal from 'decimal.js';
   import {
     orderApi,
+    canTransferSample,
+    transferSampleOrder,
+    type SampleOrigin,
     kinds,
     actions,
     workflow,
@@ -864,8 +883,12 @@
   const warningSeed = ref<WarningPurchase[]>();
   const warningUncertain = ref(false);
   const warningSource = computed(() => purchase && !!(warningSeed.value || draft.value.warningLinked));
-  const fixedSource = computed(() => warningSource.value || processingSource.value);
+  const sampleSeed = ref<SampleOrigin>();
+  const sampleUncertain = ref(false);
+  const sampleSource = computed(() => production && !!(sampleSeed.value || draft.value.sampleLinked));
+  const fixedSource = computed(() => warningSource.value || processingSource.value || sampleSource.value);
   const sourceLocked = (line: Line, key: string) =>
+    (sampleSource.value && ['itemId', 'color', 'colorCode', 'sizeName'].includes(key)) ||
     (fixedSource.value && ['itemId', 'unitName', 'productionNo'].includes(key)) ||
     (warningSource.value && ['quantity', 'color', 'colorCode', 'spec'].includes(key)) ||
     (processingSource.value && ['spec', 'processingNo'].includes(key)) ||
@@ -901,7 +924,7 @@
     body.value?.closest('.record-panel-body')?.scrollTo(0, 0);
   });
   const lineView = (k: string) => user.canViewField(props.kind + 'Line', k);
-  const editable = computed(() => !reverseUncertain.value && !warningUncertain.value && !processingUncertain.value && can('query') &&
+  const editable = computed(() => !sampleUncertain.value && !reverseUncertain.value && !warningUncertain.value && !processingUncertain.value && can('query') &&
     !(production && draft.value.productionReview?.submitted) && (draft.value.id ? draft.value.status === 'DRAFT' && can('update') : can('add')));
   const inlineLimit = 5;
   const extraFields = computed(() => design.fields.value.filter(f => design.shown(f.field.code) && (draft.value.id || f.create)));
@@ -928,6 +951,7 @@
   const canAdjust = (row: Line) => !purchase || canChangePrice(row, pricing.can('adjust'));
   const lineWrite = (k: string, row: Line) => write('lines') && lineView(k) && user.canEditField(props.kind + 'Line' + (row.id ? '' : 'Create'), k)
     && (k !== 'price' || canAdjust(row));
+  const matrixWrite = (key: string, line: Line) => lineWrite(key, line) && !(sampleSource.value && sourceLocked(line, key));
   const priceWritable = (line: Line) => lineWrite('price', line) && !sourceLocked(line, 'price');
   const showPrice = computed(() => purchase && view('lines') && ['partyId', 'currencyId', 'orderDate'].every(view) &&
     ['itemId', 'unitName', 'quantity', 'price', 'spec', 'colorCode'].every(lineView) &&
@@ -1013,15 +1037,19 @@
           rowColumns.copy('poRows',base,copy);
           return copy;
         },
-      },poFieldCodes());
-      return { result, message:'共 '+result.count+' 条配码，'+result.total+' 件，更新 '+result.updated+' 条已有数量。请在保存前核对单价、交期和色号。' };
+      }, poFieldCodes(), { draft: draft.value, write });
+      const notes = [result.notes.productionRemark && '生产要求', result.notes.packingRemark && '包装要求'].filter(Boolean);
+      return { result, message:'共 '+result.count+' 条配码，'+result.total+' 件，更新 '+result.updated+' 条已有数量。'
+        + (notes.length ? '同时带入' + notes.join('、') + '。' : '') + '保存前请核对单价、交期和色号。' };
     } catch(error) {
       return { result:undefined,message:(error as Error).message };
     }
   });
   function applyText(){
     if (busy.value || !textOpen.value || !canReadProductionText.value || !textPlan.value.result || !openingSession || !isCurrentSession(openingSession)) return;
-    draft.value.lines=textPlan.value.result.output;
+    const { output, notes } = textPlan.value.result;
+    draft.value.lines = output;
+    Object.assign(draft.value, notes);
     design.queue('详情·从 PDF 文字带入');
     clearProductionText();
   }
@@ -1088,7 +1116,7 @@
       message.warning((e as Error).message);
     }
   }
-  const canAdd = computed(() => canPick.value && lineWrite('quantity', {}) && lineWrite('itemId', {}));
+  const canAdd = computed(() => !sampleSource.value && canPick.value && lineWrite('quantity', {}) && lineWrite('itemId', {}));
   const operations = computed(() =>
     (draft.value.adjustmentStatus === 'PENDING' ? [] : transitions[draft.value.status || ''] || []).filter(
       (k) => can(k) && purchaseActionAllowed(k, draft.value, view) && (k !== 'reject' || user.canEditField(props.kind, 'reason'))
@@ -1236,6 +1264,7 @@
                 'sizeName',
                 'customerColorCode',
                 'customerColor',
+                'colorNameEn',
                 'channel',
                 'costPrice',
                 'processingPrice',
@@ -1360,6 +1389,7 @@
     po: production ? 120 : 500,
     customerColorCode: 100,
     customerColor: 180,
+    colorNameEn: 180,
     colorCode: 100,
     countryName: 160,
     loadPort: 160,
@@ -1566,7 +1596,7 @@
           ? 216
           : k === 'po'
           ? 170
-          : ['color', 'colorCode', 'spec'].includes(k)
+          : ['color', 'colorCode', 'colorNameEn', 'spec'].includes(k)
           ? 132
           : 114,
         headerValue: (line: Line) => lineText(line, k),
@@ -1604,7 +1634,7 @@
     return value?.toString() || '—';
   }
   function remove(line: Line) {
-    if (warningSource.value) return;
+    if (warningSource.value || sampleSource.value) return;
     const list = draft.value.lines;
     if (!list || !write('lines')) return;
     const pos = list.indexOf(line);
@@ -2157,6 +2187,7 @@
       'colorCode',
       'customerColorCode',
       'customerColor',
+      'colorNameEn',
       'supplierColorCode',
       'supplierItemCode',
       'width',
@@ -2401,10 +2432,13 @@
     ] as const)
       if (write(key) && source[key]) draft.value[key] = source[key];
   }
-  async function start(row?: Order, copy = false, seed?: { lines: Line[]; source?: Order }, sandbox = false) {
+  async function start(row?: Order, copy = false, seed?: { lines: Line[]; source?: Order; sample?: SampleOrigin }, sandbox = false) {
     if (sandbox && (!production || !copy || !row?.id || !can('sandboxImport') || !can('import'))) return;
     if (busy.value || !can('query') || ((!row || copy) && !can('add'))) return;
     if (props.reverseMps && (!production || row || copy || seed || !props.canReverseMps?.())) return;
+    if (seed?.sample && (!production || row || copy || !canTransferSample(user))) return;
+    sampleSeed.value = seed?.sample;
+    sampleUncertain.value = false;
     reverseUncertain.value = false;
     if (!row || copy) {
       if (!canPick.value)
@@ -2443,6 +2477,8 @@
           return message.warning('新建采购需要选商、供应商编码和名称、物料分类、供货分类、合作状态及等级查看权限。');
         srm.value = data;
       }
+      if (copy && production && source.sampleLinked)
+        return message.warning('样单转产订单不可直接复制。请从样品订单发起转产或新建独立生产订单。');
       if (copy && purchase && source.warningLinked)
         return message.warning('预警采购请回库存预警重新测算。独立需求请另建采购单。');
       if (copy && purchase && source.lines?.some((line) => line.processingLineId || line.processingNo))
@@ -2504,6 +2540,7 @@
         if (seed) {
           if (warningSeed.value) draft.value.warehouse = warningSeed.value[0].warehouseName;
           if (seed.source) applySource(seed.source);
+          if (seed.sample && !draft.value.partyId) return message.warning('无法带入样品客户，请检查档案与权限。');
           draft.value.lines = seed.lines.map((line) => {
             const copy = duplicate(line);
             if (purchase && line.processingLineId && lineWrite('processingLineId', copy)) {
@@ -2556,6 +2593,8 @@
     processingLimits.value.clear();
     warningSeed.value = undefined;
     warningUncertain.value = false;
+    sampleSeed.value = undefined;
+    sampleUncertain.value = false;
     attachments.value = [];
   }
   async function leave() {
@@ -2741,6 +2780,9 @@
       if (props.reverseMps) {
         if (!production || update || fixedSource.value || !props.canReverseMps?.()) return message.warning('独立制单授权或来源已变化，请重新核对');
         await props.reverseMps(input, config);
+      } else if (sampleSeed.value) {
+        if (!production || update || !canTransferSample(user)) return message.warning('样单转产权限已变化，请重新核对');
+        await transferSampleOrder(sampleSeed.value, input, config);
       } else if (warningSeed.value) {
         if (update || !warningSeed.value.every((row) => canCreateWarning(user, props.kind, row))) return message.warning('预警转采购权限已变化，请重新测算');
         const [first, ...additional] = warningSeed.value;
@@ -2748,15 +2790,16 @@
       } else if (config) await api.save(input, update, config);
       else await api.save(input, update);
       if (token !== generation || !isCurrentSession(session)) return;
-      message.success('保存成功');
+      message.success(sampleSeed.value ? '已生成生产订单草稿，可到生产订单列表核对。' : '保存成功');
       close();
       emit('saved');
     } catch (error) {
-      if ((props.reverseMps || warningSeed.value || processingSource.value) && token === generation && isCurrentSession(session)) {
+      if ((props.reverseMps || sampleSeed.value || warningSeed.value || processingSource.value) && token === generation && isCurrentSession(session)) {
         const { code } = readSaveFailure(error);
         const status = (error as { response?: { status?: number } })?.response?.status;
         if (code === 30004 || code === 30038 || (code == null && status !== 403)) {
           if (props.reverseMps) reverseUncertain.value = true;
+          else if (sampleSeed.value) sampleUncertain.value = true;
           else if (processingSource.value) processingUncertain.value = true;
           else warningUncertain.value = true;
         }

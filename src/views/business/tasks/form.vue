@@ -76,7 +76,7 @@
     </RecordSection>
     <RecordSection v-if="original && auditFields.length" title="办理记录">
       <a-descriptions bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
-        <a-descriptions-item v-for="key in auditFields" :key="key" :label="labels[key]" :span="['result', 'cancelReason'].includes(key) ? 2 : 1">
+        <a-descriptions-item v-for="key in auditFields" :key="key" :label="labels[key]">
           <span class="readonly">{{ original[displayKey[key] ?? key] ?? '—' }}</span>
         </a-descriptions-item>
       </a-descriptions>

@@ -27,9 +27,10 @@ const row = (id: string, sizeName = 'S', extra: Partial<Line> = {}): Line => ({
 });
 describe('生产订单横向配码', () => {
   it('换色清除档案色号和客户、供应商颜色，保留价格和无权覆盖的字段', () => {
-    const line = row('1', 'S', { colorCode: 'C', customerColor: '客户蓝', customerColorCode: 'B', supplierColorCode: 'S' });
+    const line = row('1', 'S', { colorCode: 'C', customerColor: '客户蓝', colorNameEn: 'Navy', customerColorCode: 'B', supplierColorCode: 'S' });
     clearColorSnapshot(line, (k) => k !== 'supplierColorCode');
     expect([line.colorCode, line.customerColor, line.customerColorCode]).toEqual([undefined, undefined, undefined]);
+    expect(line.colorNameEn).toBeUndefined();
     expect([line.price, line.supplierColorCode]).toEqual(['0.00000011', 'S']);
   });
   it('待审申请不拆散当前相同 PO 的不同尺码，生效后按新 PO 分行', () => {
@@ -57,6 +58,7 @@ describe('生产订单横向配码', () => {
     { processingPrice: '6' },
     { note: '备注' },
     { customerColorCode: '蓝-1' },
+    { colorNameEn: 'Navy Blue' },
   ])('属性差异 %s 不合并', (diff) => {
     expect(groupLines([row('1'), row('2', 'M', diff)], true)).toHaveLength(2);
   });

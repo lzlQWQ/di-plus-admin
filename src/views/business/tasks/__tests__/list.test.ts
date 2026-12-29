@@ -15,6 +15,7 @@ const mock = vi.hoisted(() => ({
   orders: vi.fn(),
   orderSource: vi.fn(),
   batch: vi.fn(),
+  approval: vi.fn(),
   exportExcel: vi.fn(),
   open: vi.fn(),
   push: vi.fn(),
@@ -23,7 +24,7 @@ const mock = vi.hoisted(() => ({
   denied: new Set<string>(),
 }));
 vi.mock('vue-router', () => ({ useRoute: () => mock.route, useRouter: () => ({ replace: mock.replace, push: mock.push }) }));
-vi.mock('/@/api/business/tasks/tasks-api', () => ({ taskApi: { page: mock.page, exportExcel: mock.exportExcel, batch: mock.batch } }));
+vi.mock('/@/api/business/tasks/tasks-api', () => ({ taskApi: { page: mock.page, exportExcel: mock.exportExcel, batch: mock.batch, approval: mock.approval } }));
 vi.mock('/@/api/business/order/order-api', () => ({
   kinds: {
     productionOrder: { title: '生产订单' },
@@ -32,6 +33,7 @@ vi.mock('/@/api/business/order/order-api', () => ({
     fabricRequisition: { title: '面料申购单' },
     accessoryRequisition: { title: '辅料申购单' },
   },
+  workflow: () => ({ statusNames: { APPROVED: '待财审', CLOSED: '已结案' } }),
   orderApi: (kind: string) => {
     mock.orderSource(kind);
     return { page: mock.orders };
@@ -69,6 +71,13 @@ vi.mock('/@/components/business/design/filter-settings.vue', () => ({ default: c
 vi.mock('/@/components/business/design/field-filters.vue', () => ({ default: container('filters') }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ default: container('company') }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('source') }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup(_, { slots }) {
+      return () => h('panel', [...(slots.default?.() || []), ...(slots.footer?.({ close: vi.fn() }) || [])]);
+    },
+  }),
+}));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 vi.mock('../form.vue', () => ({
@@ -174,6 +183,7 @@ describe('订单任务列表', () => {
   });
   it('无指派权时不请求来源候选；消息按主键定位且不带入筛选', async () => {
     mock.denied.add('order:task:assign');
+    mock.denied.add('order:task:approval');
     for (const kind of ['productionorder', 'fabricpurchase', 'accessorypurchase', 'fabricrequisition', 'accessoryrequisition'])
       mock.denied.add('order:' + kind + ':approve');
     mock.route.query = { taskId: id };
@@ -264,6 +274,43 @@ describe('订单任务列表', () => {
     await settle();
     await click(root, '打开原单');
     expect(mock.push).toHaveBeenCalledWith({ path: '/business/order/fabric-purchase/list', query: { usageId: id } });
+  });
+  it('没有原单审核权也可查阅本人已结案抄送，抄送列表不进入办理模式', async () => {
+    mock.denied.add('order:productionorder:approve');
+    mock.denied.add('order:fabricpurchase:query');
+    mock.orders.mockResolvedValue({ data: { list: [{ id, version: 2, orderNo: 'MO1', status: 'CLOSED' }], total: 1 } });
+    mock.approval.mockResolvedValue({ data: { version: 2, revision: 1, pending: true, records: [{ revision: 1, action: 'COPY' }] } });
+    const { root, find } = await mount();
+    find('tabs')['onUpdate:activeKey']('copies');
+    await settle();
+    expect(mock.orderSource).toHaveBeenLastCalledWith('productionOrder');
+    expect(find('select').options).toHaveLength(4);
+    const scope = mock.orders.mock.lastCall?.[0];
+    expect(scope.copiedToMe).toBe(true);
+    expect(scope.approvalOnly).toBeUndefined();
+    expect(scope.status).toBeUndefined();
+    find('table').rowSelection.onChange([id]);
+    await settle();
+    await click(root, '打开原单');
+    expect(mock.push).toHaveBeenCalledWith({ path: '/business/order/production-order/list', query: { usageId: id } });
+    await click(root, '查看审批记录');
+    expect(mock.approval).toHaveBeenCalledWith(id);
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    expect(content(panel)).toContain('已抄送');
+    expect(content(panel)).not.toContain('同意');
+    expect(content(panel)).not.toContain('驳回');
+    expect(find('select').disabled).toBe(true);
+  });
+  it('无审批记录权限不能发起抄送查询，待办仍按原单授权过滤', async () => {
+    mock.denied.add('tradeApproval.action');
+    const { find } = await mount();
+    find('tabs')['onUpdate:activeKey']('copies');
+    await settle();
+    expect(mock.orders).not.toHaveBeenCalled();
+    find('tabs')['onUpdate:activeKey']('approval');
+    await settle();
+    expect(mock.orders).toHaveBeenLastCalledWith(expect.objectContaining({ approvalOnly: true }));
+    expect(mock.orders.mock.lastCall?.[0].copiedToMe).toBeUndefined();
   });
   it('审批待办限定可审核草稿，原单跳转不直接执行审核', async () => {
     const { root, find } = await mount();

@@ -1,10 +1,18 @@
 <template>
   <section v-if="can('query')" :key="sessionKey" class="task-list">
-    <a-tabs v-if="approvals().length" v-model:active-key="tab" size="small">
-      <a-tab-pane key="tasks" tab="订单任务" />
-      <a-tab-pane key="approval" tab="审批待办" :disabled="blocked || editing" />
+    <a-tabs v-if="approvals().length || copies().length" v-model:active-key="tab" size="small">
+      <a-tab-pane key="tasks" tab="订单任务" :disabled="approvalList?.editing" />
+      <a-tab-pane v-if="approvals().length" key="approval" tab="审批待办" :disabled="blocked || editing" />
+      <a-tab-pane v-if="copies().length" key="copies" tab="抄送我的" :disabled="blocked || editing" />
     </a-tabs>
-    <TaskApproval v-if="tab === 'approval' && source" :key="source" :kind="source" @change="chosenSource = $event" />
+    <TaskApproval
+      v-if="tab !== 'tasks' && source"
+      ref="approvalList"
+      :key="tab + ':' + source"
+      :kind="source"
+      :copied="tab === 'copies'"
+      @change="chosenSource = $event"
+    />
     <template v-else>
       <a-form class="query-form" :model="query" :disabled="editing" @finish="search">
         <a-row class="query-form-row">
@@ -137,7 +145,7 @@
           <template #emptyText>暂无符合条件的订单任务</template>
         </RecordTable>
         <div class="query-table-page">
-          <span>已选 {{ list.selected.length }} 条</span>
+          <span class="record-count">已选 {{ list.selected.length }} 条</span>
           <a-pagination
             :current="query.pageNum"
             :page-size="query.pageSize"
@@ -172,13 +180,13 @@
         </a-form-item>
       </a-modal>
       <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
-        <a-list :data-source="events" size="small" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
-          <template #renderItem="{ item }"
-            ><a-list-item
-              ><strong>{{ item.operation }}</strong
-              ><span>{{ item.occurTime }}</span></a-list-item
-            ></template
-          >
+        <a-list class="history-events" :data-source="events" size="small" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
+          <template #renderItem="{ item }">
+            <a-list-item>
+              <strong>{{ item.operation }}</strong>
+              <span class="event-time">{{ item.occurTime }}</span>
+            </a-list-item>
+          </template>
         </a-list>
       </a-modal>
     </template>
@@ -239,10 +247,14 @@
     route = useRoute();
   const user = useUserStore(),
     rights = taskAccess(user),
-    { can, view, approvals } = rights;
+    { can, view, approvals, copies } = rights;
+  const approvalList = ref<InstanceType<typeof TaskApproval>>();
   const tab = ref('tasks');
   const chosenSource = ref<Kind>();
-  const source = computed(() => (chosenSource.value && rights.approval(chosenSource.value) ? chosenSource.value : approvals()[0]));
+  const source = computed(() => {
+    const options = tab.value === 'copies' ? copies() : approvals();
+    return chosenSource.value && options.includes(chosenSource.value) ? chosenSource.value : options[0];
+  });
   const sessionKey = ref(0);
   const { searchable, activeCount, filters, schema } = provideDesign('orderTask', true);
   const expanded = ref(false);
@@ -292,7 +304,7 @@
   const batch = ref<BatchAction>(),
     batchRows = ref<Task[]>([]),
     result = ref('');
-  const editing = computed(() => !!editor.value?.visible || !!batch.value || !!stock.value?.active);
+  const editing = computed(() => !!editor.value?.visible || !!batch.value || !!stock.value?.active || !!approvalList.value?.editing);
   const blocked = computed(() => loading.value || working.value || !!batch.value || !!editor.value?.busy || !!stock.value?.active || !can('query'));
   const list = useRecordList<Task>(() => rows.value, {
     disabled: () => blocked.value,
@@ -533,7 +545,7 @@
         session = captureSession();
       if (await router.replace({ path: taskPath, query: { ...route.query, taskId: undefined, productionId: undefined }, hash: route.hash })) return;
       if (!isCurrentSession(session) || route.path !== taskPath || !can('query')) return;
-      if (editing.value || editor.value?.busy) return message.info('请先关闭已打开的任务');
+      if (editing.value || editor.value?.busy) return message.info('请先关闭已打开的任务或审批记录');
       tab.value = 'tasks';
       if (id) await openId(id);
       else if (productionId && view('productionId')) {

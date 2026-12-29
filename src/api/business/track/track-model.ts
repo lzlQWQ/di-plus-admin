@@ -26,7 +26,7 @@ export const titles = {
   orderCount: '订单数',
   itemCount: '款数',
   factoryDueDate: '工厂交期',
-  nodeName: '当前节点',
+  nodeName: '跟踪节点',
   plannedDate: '节点计划日期',
   actualDate: '节点完成日期',
   nodeState: '节点进度',
@@ -86,6 +86,8 @@ export interface TrackQuery extends HeaderQuery, NoteQuery {
   ready?: boolean;
   completed?: boolean;
   overdue?: boolean;
+  milestoneName?: string;
+  milestoneLate?: boolean;
   dateStart?: string;
   dateEnd?: string;
   extensionFilter?: string;
@@ -242,6 +244,8 @@ export function queryFor(input: TrackQuery, view: (key: string) => boolean, sour
     ready: view('ready') ? input.ready : undefined,
     completed: view('completed') ? input.completed : undefined,
     overdue: view('overdue') ? input.overdue : undefined,
+    milestoneName: view('nodeName') ? input.milestoneName?.trim() || undefined : undefined,
+    milestoneLate: view('nodeState') ? input.milestoneLate : undefined,
     dateStart: view('dueDate') ? input.dateStart : undefined,
     dateEnd: view('dueDate') ? input.dateEnd : undefined,
     extensionFilter: input.extensionFilter,

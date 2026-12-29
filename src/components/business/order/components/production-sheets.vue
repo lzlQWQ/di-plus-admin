@@ -20,6 +20,15 @@
           <a-button :loading="loading" :disabled="!styleId || !versionId || busy" data-design-trigger="saved" :data-design-button="def.title + '·按版本带入'" @click="pullVersion">按版本带入</a-button>
         </template>
         <a-button v-if="canPull" :disabled="!styleId || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved" :data-design-button="def.title + '·从款号带入'" @click="pull">从款号带入</a-button>
+        <a-space-compact v-if="canPullChild && styleId">
+          <a-select v-model:value="sourceChild" allow-clear show-search option-filter-prop="label"
+            placeholder="选择领料子款" style="width:min(180px,45vw)" :disabled="busy || loading"
+            :loading="loadingChildren.has(styleId)" :options="children.get(styleId) || []"
+            :not-found-content="loadingChildren.has(styleId) ? '正在读取套装组成' : '当前款号没有可选子款'"
+            @dropdown-visible-change="openChildSources" />
+          <a-button :disabled="!sourceChild || busy" :loading="loading" data-design-trigger="saved"
+            :data-design-button="def.title + '·从款号带入'" @click="pullChild">带入子款用料</a-button>
+        </a-space-compact>
         <a-space-compact v-if="canSameStyle">
           <a-input v-model:value.trim="sourceNo" placeholder="同款已审生产单号" :maxlength="100" style="width: 175px" :disabled="busy || loading" />
           <a-button :disabled="!styleId || !sourceNo || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved"
@@ -148,10 +157,10 @@
           :options="options(record, column.dataIndex)"
           v-model:value="record[column.dataIndex]"
           :disabled="busy"
-          allow-clear
-          :placeholder="'选或填' + column.title"
           @focus="loadMaterial(record, column.dataIndex)"
-        />
+        >
+          <a-input allow-clear :placeholder="'选或填' + column.title" />
+        </a-auto-complete>
         <a-input
           v-else
           v-model:value="record[column.dataIndex]"
@@ -231,6 +240,7 @@
     if (row.accessoryFlag == null) return !!row.id && !!(review?.fabric || review?.accessory);
     return !!(row.accessoryFlag ? review?.accessory : review?.fabric);
   };
+  const materialResource = (r: SheetRow) => (r.accessoryFlag ? 'materialAccessory' : 'materialItem');
   const canAddMaterial = (accessoryFlag: boolean) => !frozenMaterial({ accessoryFlag }) && canMaterial({ accessoryFlag });
   const writable = (key: string, row: SheetRow) => props.editable && !frozenMaterial(row) && allow(def.value.resource + (row.id ? '' : 'Create'), key);
   const canItem = computed(() => visible('itemId') && visible('itemCode'));
@@ -335,9 +345,18 @@
     [visible('materialCode') && r.materialCode, visible('materialName') && r.materialName].filter(Boolean).join(' · ');
   // 优先使用本单冻结的组成。新增款号或旧单未留快照时，同款共用一次档案查询。
   const children = reactive(new Map<string, ReturnType<typeof bomChildren>>());
+  const sourceChild = ref<string>();
+  const canPullChild = computed(() => canPull.value && props.group === 'productionBom' && writable('childItemId', {})
+    && ['colors', 'sizes', 'disabledFlag'].every(key => user.canViewField('productItem', key))
+    && ['quantity', 'styleColor', 'styleSize', 'specName', 'colorNumber', 'usageName'].every(visible));
+  watch([styleId, canPullChild], () => { sourceChild.value = undefined; });
+  function openChildSources(open: boolean) {
+    if (open && styleId.value && canPullChild.value) void loadChildren({ itemId: styleId.value });
+  }
   const loadingChildren = reactive(new Set<string>());
   let childGeneration = 0;
   watch([() => user.permissionVersion, () => user.fieldPermissionMap, () => user.loginStamp, () => props.order], () => {
+    sourceChild.value = undefined;
     childGeneration++;
     children.clear();
     loadingChildren.clear();
@@ -375,7 +394,6 @@
     row.childItemId = part?.value;
     row.childItemCode = part?.label;
   }
-  const materialResource = (r: SheetRow) => (r.accessoryFlag ? 'materialAccessory' : 'materialItem');
   const pricingPreview = ref<InstanceType<typeof PricingPreview>>();
   const pricing = pricingAccess(user);
   const canMatchLoss = (row: SheetRow) => props.group === 'productionBom' && user.canViewField('productionOrder', 'orderDate') &&
@@ -510,13 +528,19 @@
     if (rows.some(frozenMaterial)) return message.warning('带入内容包含已审核类别，请先撤审对应面料或辅料用料');
     if (!rows.length) return message.warning('当前没有可带入的资料');
     const group = props.group;
-    const matches = (r: SheetRow) => group === 'milestones' || r.itemId === item;
+    // 子款带入只比对同一套装、同一领料子款，原有整套与其他子件用料不参与覆盖。
+    const child = group === 'productionBom' ? rows[0].childItemId : undefined;
+    const matches = (r: SheetRow) =>
+      group === 'milestones' || (r.itemId === item && (group !== 'productionBom' || (r.childItemId || undefined) === child));
+    if (group === 'productionBom' && !visible('childItemId') && props.rows.some(r => r.itemId === item))
+      return message.warning('请先确认已有用料的子款查看权限，避免跨子款更新');
     const eligible = () =>
       active &&
       isCurrentSession(session) &&
       canAdd.value &&
       !props.busy &&
       props.group === group &&
+      (!child || (canPullChild.value && sourceChild.value === child)) &&
       (!source || (canSameStyle.value && sourceNo.value === source)) &&
       (!item || (styleId.value === item && canPull.value && !sizeWarning.value)) &&
       rows.every((r) => matches(r) && (group !== 'productionBom' || (!!r.materialId && canMaterial(r))));
@@ -533,6 +557,7 @@
     Modal.confirm({
       title: '确认' + (item ? '带入' : '重排') + def.value.title + '？',
       content:
+        (child ? '领料子款 ' + childLabel(rows[0]) + '，单耗已按当前档案的每套件数换算。请核对组成及订单色码。' : '') +
         (source ? '来源为 ' + source + '。不带入原价、跟单备注及子款领料行。' : '') +
         '本次新增 ' +
         change.added +
@@ -612,6 +637,22 @@
       if (group === 'productionBom' && props.rows.some(r => r.itemId === item && (!visible('childItemId') || r.childItemId)))
         return message.warning('已有用料的子款归属不明确，请逐行核对，避免跨子款更新');
       propose(rows, item, '从同款单带入', number);
+    } finally {
+      loading.value = false;
+    }
+  }
+  async function pullChild() {
+    const item = styleId.value, child = sourceChild.value;
+    if (!item || !child || props.busy || loading.value || !canPullChild.value || !isCurrentSession(session)) return;
+    if (!children.get(item)?.some(part => part.value === child)) return message.warning('请重新选择该套装的子款');
+    const seq = childGeneration;
+    loading.value = true;
+    try {
+      const { data } = await fetchOrderSheets(item, child);
+      if (!active || !isCurrentSession(session) || seq !== childGeneration || item !== styleId.value || child !== sourceChild.value || !canPullChild.value) return;
+      const rows = data.productionBom || [];
+      if (rows.some(line => line.itemId !== item || line.childItemId !== child)) return message.warning('用料归属已变化，请重新核对套装');
+      propose(rows, item);
     } finally {
       loading.value = false;
     }

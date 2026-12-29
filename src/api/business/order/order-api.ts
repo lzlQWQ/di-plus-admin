@@ -8,11 +8,30 @@ import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 
 export type ProductionTarget = 'quote' | 'order' | 'cooperation' | 'Schedule' | 'Outsource' | 'Extra';
+export type SampleOrigin = { sampleOrderId: Id; sampleOrderVersion: number };
+
+export function canTransferSample(user: {
+  hasPermission: (permission: string) => boolean;
+  canViewField: (resource: string, key: string) => boolean;
+  canEditField: (resource: string, key: string) => boolean;
+}) {
+  const writable = (resource: string, key: string) => user.canViewField(resource, key) && user.canEditField(resource + 'Create', key);
+  return ['sample:order:transferProduction', 'sample:order:query', 'order:productionorder:query', 'order:productionorder:add',
+    'customer:archive:query', 'product:item:query'].every((p) => user.hasPermission(p)) &&
+    ['status', 'styleId', 'customerId', 'lines', 'color', 'size', 'quantity'].every((k) => user.canViewField('sampleOrder', k)) &&
+    ['code', 'name', 'colors', 'sizes'].every((k) => user.canViewField('productItem', k)) && user.canViewField('customer', 'name') &&
+    ['lines', 'partyId'].every((key) => writable('productionOrder', key)) &&
+    ['itemId', 'color', 'sizeName', 'quantity'].every((key) => writable('productionOrderLine', key));
+}
+
+export function transferSampleOrder(origin: SampleOrigin, order: object, config?: { params: { pageActions: string } }) {
+  return postRequest('/admin/order/production-order/sample-transfers', order, { params: { ...config?.params, ...origin } });
+}
 export const previewProductionTransfer = (id: Id, version: number, target: ProductionTarget) =>
   getRequest(`/admin/order/production-order/${id}/transfer-preview`, { version, target }) as unknown as Promise<ResponseModel<Order>>;
 
-export const fetchOrderSheets = (itemId: string) =>
-  getRequest('/admin/order/production-order/snapshots', { itemId }) as unknown as Promise<
+export const fetchOrderSheets = (itemId: string, childItemId?: Id) =>
+  getRequest('/admin/order/production-order/snapshots', { itemId, childItemId }) as unknown as Promise<
     ResponseModel<Pick<Order, 'productionBom' | 'measurements'>>
   >;
 export interface Line {
@@ -61,6 +80,7 @@ export interface Line {
   po?: string;
   customerColorCode?: string;
   customerColor?: string;
+  colorNameEn?: string;
   colorCode?: string;
   countryName?: string;
   loadPort?: string;
@@ -139,6 +159,7 @@ export interface Order {
   productionReview?: Partial<Record<'submitted' | 'released' | 'colors' | 'packing' | 'hours' | 'instructions' | 'fabric' | 'accessory', boolean>>;
   suitChoices?: { setItemId: Id; childItemId: Id; childItemCode: string }[];
   warningLinked?: boolean;
+  sampleLinked?: boolean;
   extensions?: Record<string, string[]>;
   requestType?: 'ORDER' | 'SUPPLEMENT' | 'INDEPENDENT';
   autoCloseOddments?: boolean;
@@ -371,6 +392,7 @@ export const lineKeys = [
   'po',
   'customerColorCode',
   'customerColor',
+  'colorNameEn',
   'colorCode',
   'countryName',
   'loadPort',
@@ -482,6 +504,7 @@ export const labels: Record<string, string> = {
   po: 'PO',
   customerColorCode: '客户色号',
   customerColor: '客户颜色',
+  colorNameEn: '英文颜色',
   colorCode: '色号',
   countryName: '国家地区',
   loadPort: '装运港',
@@ -745,6 +768,7 @@ export const importColumns: (ExcelImportColumn<ImportRow> & { production?: boole
   { field: 'plannedOfflineDate', title: '最晚下线日期', production: true },
   { field: 'sizeUnit', title: '尺寸单位', production: true },
   { field: 'periodName', title: '生产周期方案', production: true },
+  { field: 'colorNameEn', title: '英文颜色', production: true },
   { field: 'paymentStages', title: '付款期数', production: false },
   { field: 'orderColorCode', title: '成衣色号', production: false },
   { field: 'orderColor', title: '成衣颜色', production: false },

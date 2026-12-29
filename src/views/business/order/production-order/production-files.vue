@@ -168,8 +168,17 @@
     justify-content: space-between;
     gap: 12px;
   }
+  header > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  header > :last-child {
+    flex-shrink: 0;
+  }
   p {
     margin-bottom: 4px;
+    white-space: pre-wrap;
   }
   .lines {
     display: table;

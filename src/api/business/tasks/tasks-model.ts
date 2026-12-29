@@ -126,6 +126,8 @@ export function taskAccess(user: Rights) {
     user.canViewField(kind, 'status') &&
     user.canViewField(kind, 'orderNo');
   const approvals = () => approvalKinds.filter(approval);
+  // 收件人可以仅有审批记录查看权，不能把原单审核权作为查看抄送的前提。
+  const copies = () => approvalKinds.filter((kind) => approvalAccess(user, kind).visible());
   function view(key: Field): boolean {
     if (!can('query') || !user.canViewField('orderTask', key)) return false;
     if (key === 'productionId') return ['orderNo', 'status', 'adjustmentStatus'].every(order);
@@ -157,7 +159,7 @@ export function taskAccess(user: Rights) {
     }
     return manage(row) && (op !== 'remind' || !!row.assigneeId);
   };
-  return { can, view, write, approval, approvals, canSelect, create, edit, authorized, allowed };
+  return { can, view, write, approval, approvals, copies, canSelect, create, edit, authorized, allowed };
 }
 export function approvalAccess(user: Rights, kind: Kind) {
   const can = (op: string) => user.permissionsReady && user.hasPermission('order:task:' + op);

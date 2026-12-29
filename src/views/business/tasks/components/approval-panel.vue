@@ -10,9 +10,10 @@
   >
     <a-alert v-if="blocked" type="warning" message="请关闭窗口，刷新原单和审批记录后再办理。" show-icon />
     <template v-else-if="history">
-      <a-alert v-if="history.retryable" type="warning" message="上次审核写回失败。请先核对原单，重试时仍会重新检查全部权限和联动条件。" show-icon />
+      <a-alert v-if="readonly" type="info" message="抄送仅供查阅。如需办理，请在审批待办或原单中操作。" show-icon />
+      <a-alert v-else-if="history.retryable" type="warning" message="上次审核写回失败。请先核对原单，重试时仍会重新检查全部权限和联动条件。" show-icon />
       <a-alert v-else-if="history.restartable" type="info" message="审批已驳回。重启后重新进入审批，不会直接通过审核。" show-icon />
-      <a-form layout="vertical" :disabled="busy" :model="{ opinion, copyUserId }">
+      <a-form v-if="!readonly" layout="vertical" :disabled="busy" :model="{ opinion, copyUserId }">
         <a-form-item v-if="showOpinion" label="审批意见（驳回时必填）">
           <a-textarea v-model:value="opinion" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 6 }" />
         </a-form-item>
@@ -23,7 +24,7 @@
           </a-space>
         </a-form-item>
       </a-form>
-      <p v-if="history.pending">同意将执行原单审核及已启用的联动，驳回将退回草稿。请先核对原单。</p>
+      <p v-if="!readonly && history.pending">同意将执行原单审核及已启用的联动，驳回将退回草稿。请先核对原单。</p>
       <a-divider orientation="left">最近 100 次审批操作</a-divider>
       <a-empty v-if="!history.records.length" description="暂无审批记录" />
       <a-timeline v-else>
@@ -37,7 +38,7 @@
     </template>
     <template #footer="{ close }">
       <a-space wrap>
-        <a-button :disabled="busy" @click="close">取消</a-button>
+        <a-button :disabled="busy" @click="close">{{ readonly ? '关闭' : '取消' }}</a-button>
         <a-button
           v-for="op in buttons"
           :key="op"
@@ -62,7 +63,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
 
-  const props = defineProps<{ kind: Kind }>();
+  const props = defineProps<{ kind: Kind; readonly?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
   const rights = computed(() => approvalAccess(user, props.kind));
@@ -74,7 +75,9 @@
   const copyUserId = ref<Id>();
   const labels: Record<string, string> = { APPROVE: '已同意', REJECT: '已驳回', RESTART: '已重启', FAILED: '审核写回失败', RETRY: '重试成功', COPY: '已抄送' };
   const color = (action: string) => ['APPROVE', 'RETRY'].includes(action) ? 'green' : ['FAILED', 'REJECT'].includes(action) ? 'red' : 'blue';
-  const buttons = computed(() => (Object.keys(decisions) as Decision[]).filter((op) => op !== 'copy' && rights.value.allowed(op, history.value)));
+  const buttons = computed(() =>
+    props.readonly ? [] : (Object.keys(decisions) as Decision[]).filter((op) => op !== 'copy' && rights.value.allowed(op, history.value))
+  );
   const showOpinion = computed(() => rights.value.write('opinion') && buttons.value.some((op) => op === 'approve' || op === 'reject'));
   let generation = 0;
   function clear() {
@@ -104,7 +107,7 @@
     }
   }
   async function submit(op: Decision) {
-    if (busy.value || blocked.value || !row.value?.id || !history.value || !rights.value.allowed(op, history.value)) return;
+    if (props.readonly || busy.value || blocked.value || !row.value?.id || !history.value || !rights.value.allowed(op, history.value)) return;
     const session = captureSession(), token = generation;
     const text = opinion.value.trim();
     if ((op === 'reject' && !text) || (op === 'copy' ? !copyUserId.value || !!text : !!copyUserId.value)) return;
@@ -133,7 +136,7 @@
   }
   watch([() => props.kind, () => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => rights.value.visible()], clear);
   onBeforeUnmount(clear);
-  defineExpose({ showModal });
+  defineExpose({ showModal, active: computed(() => !!row.value) });
 </script>
 <style scoped>
   .opinion { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,7 +1,7 @@
 <template>
   <a-button v-if="canOpen" type="link" size="small" :disabled="busy" @click="open">档案带入</a-button>
   <a-button v-if="canAddress" type="link" size="small" :disabled="busy || loading" @click="offerAddress()">带入地址条款</a-button>
-  <a-modal v-if="visible" :open="visible" :width="720" :title="fromAddress ? '从供应商地址带入合同条款' : '从档案带入单头'" :footer="null" @cancel="close">
+  <a-modal v-if="visible" :open="visible" :width="720" :title="fromAddress ? '从供应商地址带入合同条款' : '从档案带入单头'" @cancel="close">
     <div class="fill">
       <a-select v-if="styles.length > 1" v-model:value="styleId" :options="styles" allow-clear :placeholder="production ? '选择本单款号' : '选择本单物料以查看其供应商'" @change="load" />
       <a-typography-text type="secondary">默认只补空白。勾选已有值后可替换，保存单据时生效。</a-typography-text>
@@ -17,13 +17,15 @@
         </div>
         <a-empty v-else :description="loading ? '正在核对来源' : '没有可带入的差异，请核对来源资料和权限'" />
       </a-spin>
+    </div>
+    <template #footer>
       <a-space wrap>
         <a-button @click="close">取消</a-button>
         <a-button type="primary" :disabled="loading || busy || !selected.length" @click="apply">
           {{ replacing ? '确认替换并带入' : '带入所选' }}（{{ selected.length }}）
         </a-button>
       </a-space>
-    </div>
+    </template>
   </a-modal>
 </template>
 

@@ -5,12 +5,10 @@
     :options="choices"
     :filter-option="filter"
     :dropdown-match-select-width="260"
-    :placeholder="title"
-    allow-clear
     @focus="$emit('focus')"
     @update:value="change"
   >
-    <a-input :aria-label="title" :maxlength="limit" />
+    <a-input allow-clear :placeholder="title" :aria-label="title" :maxlength="limit" />
   </a-auto-complete>
 </template>
 

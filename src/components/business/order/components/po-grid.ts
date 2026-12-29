@@ -123,7 +123,7 @@ export function changeVariant(
   if (field === 'color' || field === 'colorCode') {
     if (field === 'color' && ((prior !== value && (prior || found)) || (found && line.colorCode !== found.code))) clearColorSnapshot(line, write);
     if (field === 'colorCode' && prior !== value) {
-      for (const k of ['customerColor', 'customerColorCode', 'supplierColorCode', 'supplierColor'] as const) if (write(k, line)) line[k] = undefined;
+      for (const k of ['customerColor', 'customerColorCode', 'colorNameEn', 'supplierColorCode', 'supplierColor'] as const) if (write(k, line)) line[k] = undefined;
       if (prior && options.some((o) => o.raw === prior) && write('color', line)) line.color = undefined;
     }
     if (found) {
@@ -160,7 +160,7 @@ export function defaultVariants(line: Line, catalog: ArchiveVariant, write: Writ
 }
 
 export function clearColorSnapshot(line: Line, write: (key: string, line: Line) => boolean) {
-  for (const key of ['colorCode', 'customerColor', 'customerColorCode', 'supplierColorCode', 'supplierColor'] as const) {
+  for (const key of ['colorCode', 'customerColor', 'customerColorCode', 'colorNameEn', 'supplierColorCode', 'supplierColor'] as const) {
     if (write(key, line)) line[key] = undefined;
   }
 }

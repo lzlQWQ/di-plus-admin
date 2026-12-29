@@ -169,6 +169,7 @@ export function printContent(order: Order, view: View) {
     ['itemName', '款名'],
     ['colorCode', '色号'],
     ['color', '颜色'],
+    ['colorNameEn', '英文颜色'],
     ['sizeName', '尺码'],
     ['quantity', '数量'],
     ['unitName', '单位'],

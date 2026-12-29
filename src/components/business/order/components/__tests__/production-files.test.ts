@@ -27,11 +27,13 @@ describe('生产订单文件', () => {
       id: '8004',
       status: 'DRAFT',
       partyName: '客户私有',
-      lines: [{ itemCode: '隐藏款', quantity: '5', price: '779' }],
+      lines: [{ itemCode: '隐藏款', colorNameEn: 'Navy Blue', quantity: '5', price: '779' }],
     };
     const sheet = printContent(order, (_, k) => !['partyId', 'itemId'].includes(k));
     expect(sheet?.number).toBe('PO-26');
     expect(sheet?.rows[0]).toContain('5');
+    expect(sheet?.rows[0]).toContain('Navy Blue');
+    expect(JSON.stringify(printContent(order, (_, k) => k !== 'colorNameEn'))).not.toContain('Navy Blue');
     expect(JSON.stringify(sheet)).not.toMatch(/8004|779|隐藏款|客户私有/);
     expect(printContent(order, (_, k) => k !== 'lines')?.rows).toEqual([]);
     expect(printContent(order, (_, k) => k !== 'orderNo')).toBeUndefined();
