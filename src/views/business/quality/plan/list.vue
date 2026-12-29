@@ -277,7 +277,7 @@
     defaults({});
   }
   function copyTier(row: PlanFields) {
-    if (can('add')) void form.value?.showModal(undefined, true, row);
+    if (can('add')) return form.value?.showModal(undefined, true, row);
   }
   async function download() {
     if (blocked.value || !applied.value || !can('export')) return;

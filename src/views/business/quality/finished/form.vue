@@ -346,7 +346,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, inject, onBeforeUnmount, ref, toRaw, watch } from 'vue';
   import { routerKey } from 'vue-router';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
@@ -797,7 +797,7 @@
       draft.value = record ? JSON.parse(JSON.stringify(record)) : { ...preview, date, badQty: '0' };
       files.value = view('defectImages') ? record?.defectFiles ?? [] : [];
       tab.value = tabs.value[0]?.key ?? 'defect';
-      initial.value = draftValue(draft.value);
+      initial.value = draftValue(toRaw(draft.value));
       visible.value = true;
     } catch {
       if (valid(token)) reset();

@@ -20,7 +20,9 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" :disabled="busy || !canCreate" @click="create"> <PlusOutlined />新建 </a-button>
+          <a-button v-if="can('add')" type="primary" :loading="opening === 'new'" :disabled="busy || !canCreate" @click="create">
+            <PlusOutlined />新建
+          </a-button>
           <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
           <a-button v-if="kind === 'design' && showAllocation" :disabled="busy || opened || !selected" @click="openAllocation">企划分配</a-button>
           <a-button
@@ -56,7 +58,7 @@
         row-key="id"
         size="small"
         bordered
-        :loading="busy"
+        :loading="busy && !opening"
         :columns="company?.arranged ?? tableColumns"
         :data-source="records"
         :query="query"
@@ -210,6 +212,7 @@
   const records = ref<Project[]>([]);
   const total = ref(0);
   const busy = ref(false);
+  const opening = ref<'new' | 'detail'>();
   const opened = ref(false);
   const query = reactive<ProjectQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const panel = ref<InstanceType<typeof ProjectForm>>();
@@ -223,9 +226,7 @@
     disabled: () => busy.value,
     beforeLeave: leave,
     isOpen: () => opened.value,
-    open: async (row) => {
-      await panel.value?.showModal(row.id);
-    },
+    open: (row) => showForm(row.id),
   });
   const selected = computed(() => list.single);
   const events = ref<{ operation: string; occurTime: string }[]>([]);
@@ -393,8 +394,19 @@
       busy.value = false;
     }
   }
+  async function showForm(id?: string) {
+    if (busy.value || (id ? !can('query') : !can('add') || !canCreate.value)) return;
+    busy.value = true;
+    opening.value = id ? 'detail' : 'new';
+    try {
+      await panel.value?.showModal(id);
+    } finally {
+      opening.value = undefined;
+      busy.value = false;
+    }
+  }
   async function create() {
-    if (!busy.value && (await leave())) await panel.value?.showModal();
+    if (!busy.value && (await leave())) return showForm();
   }
   async function load() {
     if (busy.value || !can('query')) return;

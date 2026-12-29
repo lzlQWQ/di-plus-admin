@@ -177,7 +177,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
+  import { computed, ref, shallowRef, onBeforeUnmount, toRaw } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -358,7 +358,8 @@
     }
   }
   async function showModal(id?: Id, print = false) {
-    if (locked.value || !can('query') || !(await requestClose())) return;
+    if (locked.value || !can('query') || (isOpen.value && !(await requestClose()))) return;
+    if (locked.value || isOpen.value || !can('query')) return;
     reset();
     printing.value = print;
     if (!id && (!writable('sourceId', true) || !writable('sourceType', true) || !view('status'))) {
@@ -382,7 +383,7 @@
         message.warning(extra.problem.value || '页面设置更新中，请重新打开');
         return;
       }
-      initial.value = draftValue(draft.value);
+      initial.value = draftValue(toRaw(draft.value));
       isOpen.value = true;
     } catch (error) {
       errorReporter.captureError(error);

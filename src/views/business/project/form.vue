@@ -331,14 +331,15 @@
       const record = id ? await api.detail(id) : undefined;
       if (!isCurrentSession(session)) return;
       original.value = record;
-      draft.value = record ? JSON.parse(JSON.stringify(record)) : { lines: [{}] };
-      for (const row of draft.value.lines ?? []) {
+      const next: Partial<Project> = record ? JSON.parse(JSON.stringify(record)) : { lines: [{}] };
+      for (const row of next.lines ?? []) {
         row.styleName = row.styleIdLabel;
         row.materialName = row.materialIdLabel;
       }
+      draft.value = next;
       await extra.load(record?.id, record?.version, false, record, editable.value);
       if (!isCurrentSession(session)) return;
-      start.value = JSON.stringify(draft.value);
+      start.value = JSON.stringify(next);
       collapsed.value = false;
       open.value = true;
       ready.value = true;

@@ -312,7 +312,7 @@
   function acceptSample(source: { sampleId: string; sampleLineId: string }) {
     if (!sampleChoosing.value || !sampleTransfer() || mpsId.value || parentId.value || (sampleId.value && source.sampleId !== sampleId.value)) return;
     sampleChoosing.value = false;
-    void editor.value?.showModal(undefined, source);
+    return editor.value?.showModal(undefined, source);
   }
   async function create() {
     const session = captureSession();
@@ -327,12 +327,12 @@
   function accept(order: Execution, lines: Line[]) {
     if (!choosing.value || !transfer() || (mpsId.value && order.id !== mpsId.value) || lines.length !== 1 || !lines[0].id) return;
     choosing.value = false;
-    void editor.value?.showModal(undefined, { mpsId: order.id, mpsLineId: lines[0].id });
+    return editor.value?.showModal(undefined, { mpsId: order.id, mpsLineId: lines[0].id });
   }
   function startRecheck() {
     const row = list.single;
     if (!row || blocked.value || editing.value || !recheck(row)) return;
-    void editor.value?.startRecheck(row);
+    return editor.value?.startRecheck(row);
   }
   function clearSource() {
     if (!blocked.value && !editing.value) void router.replace({ path });

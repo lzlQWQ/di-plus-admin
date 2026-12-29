@@ -65,6 +65,7 @@
           <a-button
             v-if="can('add')"
             type="primary"
+            :loading="creating"
             :disabled="busy || !canCreate"
             :title="canCreate ? undefined : '请核对单据状态、必填项及来源权限'"
             @click="start()"
@@ -566,6 +567,7 @@
   const total = ref(0),
     loading = ref(false),
     busy = ref(false),
+    creating = ref(false),
     tab = ref('lines'),
     open = ref(false);
   defineExpose({
@@ -878,6 +880,7 @@
     open.value = false;
     original.value = undefined;
     draft.value = {};
+    creating.value = false;
     busy.value = false;
     if (notify) emit('close');
   }
@@ -1066,6 +1069,7 @@
     const token = ++epoch,
       s = captureSession();
     busy.value = true;
+    creating.value = !r;
     try {
       const record = r?.id ? (await api.detail(r.id)).data : undefined;
       if (token !== epoch || !isCurrentSession(s)) return;
@@ -1077,19 +1081,21 @@
       if (token !== epoch || !isCurrentSession(s)) return;
       session = s;
       original.value = record;
-      draft.value = record
-        ? JSON.parse(JSON.stringify(record))
+      // 详情的深拷贝与初始基线使用同一份序列化结果，新建的来源默认值仍计为待保存修改。
+      const snapshot = record && JSON.stringify(record);
+      draft.value = snapshot
+        ? JSON.parse(snapshot)
         : { date: write('date') ? dayjs().format('YYYY-MM-DD') : undefined, lines: write('lines') ? [{}] : [] };
       if (!record && props.item && write('styleId')) {
         draft.value.styleId = props.item.id;
         draft.value.styleName = [props.item.code, props.item.name].join(' · ');
       }
-      initial.value = JSON.stringify(draft.value);
+      initial.value = snapshot ?? JSON.stringify(draft.value);
       if (!record && defaults) Object.assign(draft.value, defaults);
       tab.value = view('lines') ? 'lines' : 'notes';
       open.value = true;
     } finally {
-      if (token === epoch) busy.value = false;
+      if (token === epoch) creating.value = busy.value = false;
     }
   }
   function missing(r: Line, old: Line | undefined, keys: string[]) {
