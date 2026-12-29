@@ -55,6 +55,12 @@ describe('受控来源表', () => {
     expect(parseSource(text + '\n' + identity, cols).issue).toContain('500');
     expect(parseSource(common + '\n' + identity.replace('12-27', '02-31'), cols).issue).toContain('时间');
   });
+  it('中文合作状态按现有枚举准确转换，未知的来源原文仍交给预检', () => {
+    const rows = ['正式合作', 'PAUSED', '待核对'].map((state) => identity + '\t' + state);
+    const { lines } = parseSource(common + '\t原合作状态\n' + rows.join('\n'), inputColumns('RELATION', all));
+    expect(lines.map((line) => line.cooperationState)).toEqual(['FORMAL', 'PAUSED', '待核对']);
+    expect(lines.map((line) => sourceText(line, 'cooperationState'))).toEqual(['正式合作', '暂停合作', '待核对']);
+  });
 });
 describe('按批次确认及只读对账', () => {
   const batch = { id: target, version: 0, totalCount: 3, successCount: 1, skipCount: 2, failCount: 0, batchNo: 'S-1' };

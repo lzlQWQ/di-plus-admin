@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ReviewList from '/@/views/business/srm/review/list.vue';
 import ReviewForm from '/@/views/business/srm/review/form.vue';
+import Retry from '/@/views/business/srm/incident/components/retry.vue';
 import type { ReviewTask } from '/@/api/business/srm/review/review-model';
 
 const mocks = vi.hoisted(() => ({
+  retry: vi.fn(),
   page: vi.fn(),
   detail: vi.fn(),
   batch: vi.fn(),
@@ -29,6 +31,7 @@ vi.mock('@ant-design/icons-vue', () => ({ ReloadOutlined: () => null, SearchOutl
 vi.mock('/@/api/business/srm/review/review-api', () => ({
   reviewApi: { queryPage: mocks.page, queryDetail: mocks.detail, batchKeep: mocks.batch, keep: mocks.keep, scan: mocks.scan },
 }));
+vi.mock('/@/lib/axios', () => ({ postRequest: mocks.retry, getRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: (error: unknown) => error }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -78,7 +81,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
         h(
           'table',
           ctx.attrs,
-          (ctx.attrs['data-source'] as ReviewTask[]).map((record) => ctx.slots.bodyCell?.({ column: { key: 'actions' }, record }))
+          (ctx.attrs['data-source'] as ReviewTask[]).length ? [] : ctx.slots.emptyText?.()
         );
     },
   }),
@@ -93,7 +96,7 @@ vi.mock('/@/views/business/srm/score/form.vue', () => ({
 }));
 
 // Vitest 的服务端构建缺少浏览器 render，在内存渲染器上编译原始模板。
-for (const [name, view] of Object.entries({ list: ReviewList, form: ReviewForm })) {
+for (const [name, view] of Object.entries({ list: ReviewList, form: ReviewForm, '../incident/components/retry': Retry })) {
   const component = view as unknown as Record<string, unknown>;
   if (component.render || !component.ssrRender) continue;
   const filename = fileURLToPath(new URL('../' + name + '.vue', import.meta.url));
@@ -125,6 +128,7 @@ async function mount(props = {}) {
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'form',
+    'empty',
     'row',
     'form-item',
     'button',
@@ -161,6 +165,26 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('评估任务交互', () => {
+  it('异常中心只重发一个待处理任务，不触发全公司补扫，超时刷新核对', async () => {
+    mocks.page.mockResolvedValue({ data: { list: [{ ...task, noticeFailed: true }], total: 1 } });
+    mocks.retry.mockRejectedValue({ code: 30004 });
+    const { root, find, select } = await mount({ incident: 'noticeFailed' });
+    expect(content(root)).not.toContain('补建任务并重发提醒');
+    expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ noticeFailed: true, status: 'PENDING' }));
+    select([task.id]);
+    await settle();
+    const confirm = find('popconfirm').onConfirm;
+    await Promise.all([confirm(), confirm()]);
+    expect(mocks.retry).toHaveBeenCalledExactlyOnceWith('/admin/srm/review/retries', { id: task.id, version: task.version });
+    expect(mocks.scan).not.toHaveBeenCalled();
+    expect(mocks.warning).toHaveBeenCalledWith('请求结果未知，请刷新核对后再操作');
+    expect(mocks.page).toHaveBeenCalledTimes(2);
+  });
+  it('异常中心缺少来源权限时不回退全量查询', async () => {
+    mocks.denied.add('srm:review:exceptions');
+    await mount({ incident: 'unclaimed' });
+    expect(mocks.page).not.toHaveBeenCalled();
+  });
   it('嵌入页缺少父记录查看权时不会改查全部任务', async () => {
     mocks.denied.add('relationId');
     const { find } = await mount({ relationId: task.relationId });
@@ -183,7 +207,7 @@ describe('评估任务交互', () => {
   });
   it('保留父档范围，额外条件可重置，嵌入页没有公司补扫', async () => {
     const { root, find } = await mount({ archiveId: '90071992547409919' });
-    expect(content(root)).not.toContain('补扫');
+    expect(content(root)).not.toContain('补建任务并重发提醒');
     await find('filters').onApplyDefaults({ kind: 'FIRST', overdue: 'false' }, '{"field":["0"]}');
     expect(mocks.page).toHaveBeenLastCalledWith(
       expect.objectContaining({ archiveId: '90071992547409919', kind: 'FIRST', overdue: false, extensionFilter: '{"field":["0"]}' })
@@ -193,13 +217,35 @@ describe('评估任务交互', () => {
       expect.objectContaining({ archiveId: '90071992547409919', kind: undefined, overdue: undefined, extensionFilter: undefined })
     );
   });
-  it('从待评分发起指定组合与中心的评估，不触发保持', async () => {
-    const { button } = await mount();
+  it('待评分通过工具栏发起指定组合与中心的评估，未选和多选均不能误操作', async () => {
+    const { button, select, find } = await mount();
     expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ status: 'PENDING' }));
-    await button('发起评估').onClick({ stopPropagation: () => {} });
+    expect(button('发起评估').disabled).toBe(true);
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ key: 'actions' }));
+    select([task.id, first.id]);
+    await settle();
+    expect(button('发起评估').disabled).toBe(true);
+    await button('发起评估').onClick();
+    expect(mocks.score).not.toHaveBeenCalled();
+    select([task.id]);
+    await settle();
+    expect(button('发起评估').disabled).toBe(false);
+    await button('发起评估').onClick();
     await settle();
     expect(mocks.score).toHaveBeenCalledWith(task.relationId, 'DEV');
     expect(mocks.keep).not.toHaveBeenCalled();
+  });
+  it('空待办、无匹配结果和无异常分别提示，未逾期条件也计入筛选', async () => {
+    mocks.page.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { find, root } = await mount();
+    expect(find('empty').description).toContain('全部评估');
+    await find('filters').onApplyDefaults({ overdue: 'false' });
+    await settle();
+    expect(find('empty').description).toContain('重置');
+    await click(root, '重置');
+    await find('tabs').onChange('exception');
+    await settle();
+    expect(find('empty').description).toContain('待认领');
   });
   it('批量确认前检查数量与依据，提交锁防连点，混选按原行展示成功和失败', async () => {
     const { root, select, find, button } = await mount();

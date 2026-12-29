@@ -3,7 +3,7 @@
     <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="view('batchNo')" label="来源批次号" class="query-form-item">
-          <a-input v-model:value.trim="query.batchNo" allow-clear :maxlength="64" />
+          <a-input v-model:value.trim="query.batchNo" allow-clear placeholder="输入来源批次号" :maxlength="64" />
         </a-form-item>
         <a-form-item v-if="view('sourceSystem')" label="来源系统" class="query-form-item">
           <EnumSelect v-model:value="query.sourceSystem" enum-name="SRM_MIGRATION_SOURCE_ENUM" width="128px" placeholder="全部" />
@@ -22,9 +22,9 @@
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
-            <QuickFilter :module="resource" :value="query.extensionFilter" @apply="filterFields" />
             <a-button type="primary" html-type="submit">查询</a-button>
             <a-button @click="reset">重置</a-button>
+            <QuickFilter :module="resource" :value="query.extensionFilter" @apply="filterFields" />
           </a-space>
         </a-form-item>
       </a-row>
@@ -32,7 +32,7 @@
     <main>
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('precheck')" type="primary" :disabled="busy || form?.open" @click="form?.showModal()"
+          <a-button v-if="!failedOnly && can('precheck')" type="primary" :disabled="busy || form?.open" @click="form?.showModal()"
             ><PlusOutlined />新建预检</a-button
           >
           <a-button
@@ -76,11 +76,12 @@
         :scroll="{ x: 'max-content' }"
         @query-change="search"
       >
-        <template #bodyCell="{ column, text }">
-          <EnumTag v-if="column.dataIndex === 'state'" enum-name="SRM_MIGRATION_STATE_ENUM" :value="text" />
+        <template #bodyCell="{ column, text, record }">
+          <a v-if="column.dataIndex === 'batchNo' && text" href="#" @click.prevent.stop="list.open(record)">{{ text }}</a>
+          <EnumTag v-else-if="column.dataIndex === 'state'" enum-name="SRM_MIGRATION_STATE_ENUM" :value="text" />
           <EnumTag v-else-if="column.dataIndex === 'sourceSystem'" enum-name="SRM_MIGRATION_SOURCE_ENUM" :value="text" />
           <EnumTag v-else-if="column.dataIndex === 'objectType'" enum-name="SRM_MIGRATION_OBJECT_ENUM" :value="text" />
-          <a-tag v-else-if="column.dataIndex === 'failCount' && text > 0" color="error">{{ text }}</a-tag>
+          <a-tag v-else-if="column.dataIndex === 'failCount' && text > 0" color="error">{{ text }} 行异常</a-tag>
           <template v-else-if="column.dataIndex === 'cutoffTime' || column.dataIndex === 'createTime'">{{ text?.replace('T', ' ') || '—' }}</template>
         </template>
       </RecordTable>
@@ -126,16 +127,19 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
   import MigrationForm from '/@/views/business/srm/migration/form.vue';
+  import { canReadIncident } from '/@/api/business/srm/incident/incident-model';
 
   defineOptions({ name: 'SrmMigrationList' });
   const user = useUserStore();
   const session = captureSession();
   const can = (action: string) => user.permissionsReady && user.hasPermission('srm:migration:' + action);
   const view = (key: string) => user.canViewField(resource, key);
-  const available = computed(() => can('query') && isCurrentSession(session));
+  const props = defineProps<{ failedOnly?: boolean }>();
+  const available = computed(() => can('query') && isCurrentSession(session) && (!props.failedOnly || canReadIncident('migration')));
   const signature = computed(() =>
     [
       available.value,
+      props.failedOnly,
       ...['precheck', 'reconcile', 'resolve', 'retry', 'import', 'exempt'].map(can),
       ...[...Object.keys(batchLabels), ...Object.keys(sourceLabels), ...Object.keys(lineLabels), 'lines'].flatMap((key) => [
         view(key),
@@ -172,7 +176,7 @@
     busy.value = available.value;
     if (!available.value) return;
     try {
-      const { data } = await migrationApi.page({ ...query.value });
+      const { data } = await migrationApi.page({ ...query.value, failedOnly: props.failedOnly || undefined });
       if (token !== sequence || !isCurrentSession(session)) return;
       rows.value = data.list;
       total.value = data.total;
@@ -222,6 +226,7 @@
     },
     { immediate: true }
   );
+  defineExpose({ requestClose: () => form.value?.requestClose() ?? true });
 </script>
 <style scoped>
   .migration,

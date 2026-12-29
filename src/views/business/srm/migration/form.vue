@@ -23,14 +23,19 @@
               <a-input v-model:value="draft.batchNo" :maxlength="64" placeholder="字母、数字、点、下划线或短横线" />
             </a-form-item>
             <a-form-item label="来源系统" name="sourceSystem" required>
-              <EnumSelect v-model:value="draft.sourceSystem" enum-name="SRM_MIGRATION_SOURCE_ENUM" :disabled="saving" />
+              <EnumSelect
+                v-model:value="draft.sourceSystem"
+                enum-name="SRM_MIGRATION_SOURCE_ENUM"
+                :disabled="saving || hasSourceData"
+                @change="sourceChanged"
+              />
             </a-form-item>
             <a-form-item label="对象类型" name="objectType" required>
               <EnumSelect
                 v-model:value="draft.objectType"
                 enum-name="SRM_MIGRATION_OBJECT_ENUM"
-                :disabled="saving"
-                :hidden-option="can('reconcile') ? [] : ['RECONCILE']"
+                :disabled="saving || hasSourceData"
+                :hidden-option="can('reconcile') && draft.sourceSystem === 'YIZHI' ? [] : ['RECONCILE']"
               />
             </a-form-item>
             <a-form-item label="增量截止时间" name="cutoffTime" required>
@@ -46,9 +51,7 @@
           <a-empty v-if="!draft.objectType" description="选择对象类型后可复制对应表头" />
           <template v-else>
             <a-alert show-icon type="info" :message="guidance[draft.objectType]" />
-            <p v-if="hasCooperationState">
-              合作状态填英文代码。待考察 OBSERVING，打样中 SAMPLING，试单中 TRIAL，正式 FORMAL，限制 LIMITED，暂停 PAUSED，淘汰 ELIMINATED。
-            </p>
+            <p v-if="hasCooperationState">合作状态可填待考察、打样中、试单中、正式合作、限制合作、暂停合作或已淘汰，也可保留原英文代码。</p>
             <p>将表头复制到表格，按文本格式填好后连同表头粘贴，每批最多 500 行。时间格式为 YYYY-MM-DD HH:mm:ss，标记填是或否。凭据只填编号。</p>
             <div class="header-hint">{{ header.split('\t').join(' · ') }}</div>
             <a-textarea
@@ -62,6 +65,7 @@
             />
             <a-alert v-if="draft.lines && parsed.issue" type="error" show-icon :message="parsed.issue" />
             <p v-else-if="parsed.lines.length">已识别 {{ parsed.lines.length }} 行。登记后逐行核对差异，确认前不会变更业务资料。</p>
+            <p v-if="hasSourceData">如需切换来源系统或对象类型，请先清空已粘贴的数据，避免将同一批资料登记到其他来源。</p>
           </template>
         </RecordSection>
       </template>
@@ -90,7 +94,7 @@
       <InlineFields v-if="creating || !collapsed" :disabled="!creating || saving" :unsaved="dirty" />
       <RecordSection v-if="batch && view('lines') && lineColumns.length" title="逐行核对" child>
         <a-tabs v-model:active-key="tab" @change="resetDetails">
-          <a-tab-pane key="all" tab="全部差异" />
+          <a-tab-pane key="all" tab="全部记录" />
           <a-tab-pane v-if="view('result')" key="failed" tab="异常清单" />
           <a-tab-pane v-if="view('result')" key="skipped" tab="已跳过" />
           <a-tab-pane v-if="reconcile && view('pendingSync')" key="pending" tab="待同步" />
@@ -260,6 +264,10 @@
   const creating = ref(false);
   const justCreated = ref(false);
   const draft = ref<Omit<BatchFields, 'cutoffTime'> & { cutoffTime?: string | null; lines?: string }>({});
+  const hasSourceData = computed(() => !!draft.value.lines?.trim());
+  function sourceChanged() {
+    if (draft.value.sourceSystem !== 'YIZHI' && draft.value.objectType === 'RECONCILE') draft.value.objectType = undefined;
+  }
   const dirty = computed(
     () =>
       creating.value &&

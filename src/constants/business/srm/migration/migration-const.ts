@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import { SRM_RELATION_STATE_ENUM } from '/@/constants/business/srm/relation/relation-const';
 import type { Batch, MigrationObject, ScoreKey, SourceLine } from '/@/api/business/srm/migration/migration-model';
 
 export const resource = 'srmMigration';
@@ -164,6 +165,9 @@ export function parseSource(text: string, columns: InputColumn[]): { lines: Sour
       } else if (key === 'unreadable' || key === 'wholeOnly' || key === 'primaryFlag') {
         if (!['是', '否', '0', '1'].includes(value)) return fail('第 ' + i + ' 条的“' + label + '”请填是、否、1 或 0。');
         line[key] = value === '是' || value === '1';
+      } else if (key === 'cooperationState') {
+        // 已登记的中文名称对应唯一状态。其他来源原文保留，由预检报告差异。
+        line.cooperationState = Object.values(SRM_RELATION_STATE_ENUM).find((item) => item.desc === value)?.value ?? value;
       } else if (key !== 'scores') line[key] = value;
     }
     // 缺项、不可读、重复仍交给预检登记，保留行号和批次总量。
@@ -174,6 +178,7 @@ export function parseSource(text: string, columns: InputColumn[]): { lines: Sour
 
 export function sourceText(source: SourceLine | undefined, key: SourceKey) {
   const value = source?.[key];
+  if (key === 'cooperationState') return Object.values(SRM_RELATION_STATE_ENUM).find((item) => item.value === value)?.desc ?? value;
   if (typeof value === 'boolean') return value ? '是' : '否';
   if (value && typeof value === 'object')
     return (Object.keys(scoreLabels) as ScoreKey[])

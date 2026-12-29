@@ -75,4 +75,5 @@ export type MigrationQuery = HeaderQuery &
     pageNum: number;
     pageSize: number;
     extensionFilter?: string;
+    failedOnly?: boolean;
   };

@@ -1,6 +1,6 @@
 <template>
   <section v-if="can('query')" class="reviews">
-    <a-tabs v-if="!embedded" :active-key="tab" @change="switchTab">
+    <a-tabs v-if="!embedded && !incident" :active-key="tab" @change="switchTab">
       <a-tab-pane v-if="view('status')" key="pending" tab="待评分" />
       <a-tab-pane v-if="approvals.length" key="approval" tab="待审批" />
       <a-tab-pane v-if="transferAccess" key="transfer" tab="待接手" />
@@ -23,15 +23,15 @@
       </a-alert>
       <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
         <a-row class="query-form-row">
-          <a-form-item v-if="tab === 'exception'" label="异常" class="query-form-item">
+          <a-form-item v-if="tab === 'exception' && !incident" label="异常" class="query-form-item">
             <a-radio-group :value="exception" button-style="solid" @change="switchException($event.target.value)">
               <a-radio-button v-for="key in exceptions" :key="key" :value="key">{{ labels[key] }}</a-radio-button>
             </a-radio-group>
           </a-form-item>
-          <a-form-item v-if="view('kind')" label="类型" class="query-form-item">
+          <a-form-item v-if="view('kind')" label="评估类型" class="query-form-item">
             <EnumSelect v-model:value="query.kind" enum-name="SRM_REVIEW_KIND_ENUM" width="130px" placeholder="全部类型" />
           </a-form-item>
-          <a-form-item v-if="view('center')" label="中心" class="query-form-item">
+          <a-form-item v-if="view('center')" label="评估中心" class="query-form-item">
             <EnumSelect v-model:value="query.center" enum-name="SRM_REVIEW_CENTER_ENUM" width="142px" placeholder="全部中心" />
           </a-form-item>
           <a-form-item v-if="view('status') && tab === 'all'" label="状态" class="query-form-item">
@@ -52,29 +52,49 @@
       <a-card size="small" :bordered="false">
         <div class="table-btn-block">
           <div class="table-operate-block">
+            <a-button :disabled="busy || !list.single" :title="selectionHint" @click="list.single && list.open(list.single)">详情</a-button>
+            <IncidentRetry
+              v-if="incident"
+              :kind="incident"
+              :row="list.single"
+              :disabled="busy || !!form?.isOpen || !!scoreForm?.isOpen"
+              @busy="scanning = $event"
+              @reload-list="reload"
+            />
+            <a-button v-if="!incident && score()" type="primary" :title="scoreHint" :disabled="busy || !!scoreHint" @click="startScore">发起评估</a-button>
             <a-button
-              :disabled="busy || !list.single"
-              :title="list.single ? undefined : '请选择一条任务'"
-              @click="list.single && list.open(list.single)"
-              >详情</a-button
+              v-if="!incident && keep(false) && !batchVisible"
+              :title="keepHint"
+              :disabled="busy || !!keepHint"
+              @click="list.single && !keepHint && list.open(list.single)"
             >
+              保持原评分
+            </a-button>
             <a-button
-              v-if="batchVisible"
+              v-if="!incident && batchVisible"
               type="primary"
               :title="batchIssue(list.selected)"
               :disabled="busy || !!batchIssue(list.selected)"
               @click="startBatch"
               >批量保持原评分（{{ list.selected.length }}）</a-button
             >
+            <a-button
+              v-if="source()"
+              :disabled="busy || !list.single?.applicationId"
+              :title="selectionHint || (!list.single?.applicationId ? '该任务没有可查看的评分申请' : '')"
+              @click="list.single?.applicationId && openSource(list.single.applicationId)"
+            >
+              查看评分申请
+            </a-button>
             <a-popconfirm
-              v-if="can('scan') && !embedded"
-              title="补扫本公司评估任务并重试站内提醒？"
-              ok-text="补扫"
+              v-if="can('scan') && !embedded && !incident"
+              title="检查全公司应评任务，补建缺失的任务并重发失败的站内提醒？"
+              ok-text="确认执行"
               cancel-text="取消"
               :disabled="busy"
               @confirm="scan"
             >
-              <a-button :disabled="busy" :loading="scanning">补扫与重试提醒</a-button>
+              <a-button :disabled="busy" :loading="scanning">补建任务并重发提醒</a-button>
             </a-popconfirm>
             <CompanyTools
               ref="company"
@@ -106,7 +126,7 @@
           :custom-row="list.customRow"
           :row-selection="selection"
           row-key="id"
-          :columns="tableColumns"
+          :columns="company?.arranged ?? columns"
           :data-source="rows"
           :query="query"
           :loading="loading"
@@ -116,29 +136,11 @@
           bordered
           @query-change="search"
         >
+          <template #emptyText>
+            <a-empty v-if="!loading" :description="emptyHint" />
+          </template>
           <template #bodyCell="{ record, column }">
-            <div v-if="column.key === 'actions'" class="task-actions">
-              <a-button
-                v-if="score()"
-                type="link"
-                :title="scoreIssue(record)"
-                :disabled="busy || !!scoreIssue(record)"
-                @click.stop="startScore(record)"
-                >发起评估</a-button
-              >
-              <a-button
-                v-if="can('keep')"
-                type="link"
-                :title="keepIssue(record)"
-                :disabled="busy || !!keepIssue(record)"
-                @click.stop="list.open(record)"
-                >保持原评分</a-button
-              >
-              <a-button v-if="source() && record.applicationId" type="link" :disabled="busy" @click.stop="openSource(record.applicationId)"
-                >查看申请</a-button
-              >
-            </div>
-            <EnumTag v-else-if="column.dataIndex === 'center'" enum-name="SRM_REVIEW_CENTER_ENUM" :value="record.center" />
+            <EnumTag v-if="column.dataIndex === 'center'" enum-name="SRM_REVIEW_CENTER_ENUM" :value="record.center" />
             <EnumTag v-else-if="column.dataIndex === 'kind'" enum-name="SRM_REVIEW_KIND_ENUM" :value="record.kind" />
             <EnumTag v-else-if="column.dataIndex === 'status'" enum-name="SRM_REVIEW_STATUS_ENUM" :value="record.status" />
             <a-tag v-else-if="column.dataIndex === 'overdue' && record.overdue" color="red">已逾期</a-tag>
@@ -190,6 +192,8 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { reviewApi } from '/@/api/business/srm/review/review-api';
+  import { canReadIncident, type TaskIncident } from '/@/api/business/srm/incident/incident-model';
+  import IncidentRetry from '/@/views/business/srm/incident/components/retry.vue';
   import type { ReviewQuery, ReviewTask } from '/@/api/business/srm/review/review-model';
   import enums, { reviewAccess, batchIssue, fields, headerFields, display, labels, resource } from '/@/constants/business/srm/review/review-const';
   import ReviewForm from '/@/views/business/srm/review/form.vue';
@@ -199,7 +203,7 @@
   const RelationList = defineAsyncComponent(() => import('/@/views/business/srm/relation/list.vue'));
   const ProfileList = defineAsyncComponent(() => import('/@/views/business/srm/profile/list.vue'));
   defineOptions({ name: 'SrmReviewList' });
-  const props = defineProps<{ archiveId?: Id; relationId?: Id }>();
+  const props = defineProps<{ archiveId?: Id; relationId?: Id; incident?: TaskIncident }>();
   const user = useUserStore();
   const { can, view, score, source, keep, keepIssue } = reviewAccess(user);
   const router = useRouter();
@@ -208,6 +212,7 @@
   const routeId = ref<Id>();
   const scopeDenied = computed(
     () =>
+      (!!props.incident && !canReadIncident(props.incident)) ||
       (props.archiveId !== undefined && !view('archiveId')) ||
       ((props.relationId !== undefined || routeId.value !== undefined) && !view('relationId'))
   );
@@ -257,20 +262,14 @@
     },
   });
   const selection = computed(() => ({ ...list.table.rowSelection, fixed: true }));
-  const tableColumns = computed(() => {
-    const arranged = company.value?.arranged ?? columns.value;
-    return score() || can('keep') || source()
-      ? [
-          ...arranged,
-          {
-            key: 'actions',
-            title: '办理',
-            fixed: 'right',
-            width: 124,
-            headerQuery: false,
-          },
-        ]
-      : arranged;
+  const selectionHint = computed(() => (list.single ? '' : '请选择一条评估任务'));
+  const scoreHint = computed(() => (list.single ? scoreIssue(list.single) : selectionHint.value));
+  const keepHint = computed(() => (list.single ? keepIssue(list.single) : selectionHint.value));
+  const emptyHint = computed(() => {
+    if (Object.keys(base.value).length || query.headerFilters?.length || query.extensionFilter) return '未找到符合条件的任务，请调整筛选条件或重置';
+    if (tab.value === 'exception') return exception.value === 'noticeFailed' ? '暂无提醒发送失败的任务' : '暂无待认领的任务';
+    if (tab.value === 'pending') return '暂无待评分任务，可在「全部评估」查看历史记录';
+    return '暂无可查看的评估任务';
   });
   const batchVisible = computed(() => keep(true) && list.selected.length > 1 && list.selected.every((row) => row.status === 'PENDING'));
   function setColumns(next: TableColumn[]) {
@@ -292,9 +291,10 @@
     if (view('inApproval') && row.inApproval) return '本中心评分已在审';
     return row.canScore === true ? '' : '请核对待评状态和本中心评分授权';
   }
-  async function startScore(row: ReviewTask) {
-    if (scoreIssue(row) || !(await requestClose())) return;
-    const latest = rows.value.find((item) => item.id === row.id);
+  async function startScore() {
+    const row = list.single;
+    if (!row || scoreIssue(row) || !(await requestClose()) || list.single?.id !== row.id) return;
+    const latest = list.single;
     if (!latest?.relationId || !latest.center || scoreIssue(latest)) return;
     list.locate(latest.id);
     await scoreForm.value?.showModal(latest.relationId, latest.center);
@@ -313,7 +313,10 @@
     try {
       const params: ReviewQuery = { ...query, archiveId: props.archiveId, relationId: props.relationId ?? routeId.value };
       if (tab.value === 'pending' || (tab.value === 'exception' && view('status'))) params.status = 'PENDING';
-      if (tab.value === 'exception' && exception.value && exceptions.value.includes(exception.value)) params[exception.value] = true;
+      if (tab.value === 'exception') {
+        if (!exception.value || !exceptions.value.includes(exception.value)) return;
+        params[exception.value] = true;
+      }
       const { data } = await reviewApi.queryPage(params);
       if (sequence !== ticket || !isCurrentSession(session)) return;
       const lastPage = Math.max(1, Math.ceil(data.total / query.pageSize));
@@ -339,6 +342,7 @@
     const revision = epoch.value;
     if (
       embedded.value ||
+      props.incident ||
       !can('scan') ||
       !(await requestClose()) ||
       !isCurrentSession(session) ||
@@ -441,6 +445,7 @@
       can('query'),
       visible.value.join(),
       scopeDenied.value,
+      props.incident,
       props.archiveId,
       props.relationId,
       routeId.value,
@@ -451,9 +456,9 @@
       rows.value = [];
       total.value = 0;
       loading.value = false;
-      tab.value = embedded.value || routeId.value || !view('status') ? 'all' : 'pending';
+      tab.value = props.incident ? 'exception' : embedded.value || routeId.value || !view('status') ? 'all' : 'pending';
       approval.value = approvals.value[0];
-      exception.value = exceptions.value[0];
+      exception.value = props.incident ?? exceptions.value[0];
       columns.value = visible.value.map((dataIndex) => ({
         dataIndex,
         key: dataIndex,
@@ -491,12 +496,30 @@
   .sub-nav {
     margin-bottom: 12px;
   }
-  .task-actions {
-    display: grid;
-    justify-items: center;
+  /* 窄栏两列显示短下拉，查询操作仍独占一行。 */
+  @container query (min-width: 280px) and (max-width: 560px) {
+    .reviews .query-form-row > .query-form-item:has(.ant-select) {
+      flex: 1 1 calc(50% - 4px);
+    }
+    .reviews .query-form-item:has(.ant-select) :deep(.ant-form-item-row) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-auto-rows: max-content;
+    }
+    .reviews .query-form-item:has(.ant-select) :deep(.ant-form-item-control) {
+      min-height: 32px;
+      max-width: 100%;
+    }
+    .reviews .query-form-item:has(.ant-select) :deep(.ant-form-item-label) {
+      flex: auto;
+      max-width: none;
+      text-align: start;
+      padding-bottom: 2px;
+    }
   }
-  .task-actions :deep(.ant-btn) {
-    padding: 0 4px;
-    height: 25px;
+  @container (max-width: 420px) {
+    .reviews .table-operate-block :deep(.ant-btn) {
+      padding-inline: 8px;
+    }
   }
 </style>

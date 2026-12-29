@@ -113,6 +113,27 @@ describe('批次详情授权和状态流转', () => {
     expect(by('tab-pane').map((item) => item.props.tab)).toContain('待同步');
     expect(api.importBatch).not.toHaveBeenCalled();
   });
+  it('旧衣智对账只在对应来源下可选，粘贴数据后不能误切来源或对象', async () => {
+    const { by } = await mount();
+    const source = () => by('enum')[0].props;
+    const object = () => by('enum')[1].props;
+    expect(object()['hidden-option']).toContain('RECONCILE');
+    source()['onUpdate:value']('YIZHI');
+    object()['onUpdate:value']('RECONCILE');
+    await settle();
+    expect(object()['hidden-option']).toEqual([]);
+    by('textarea')[0].props['onUpdate:value']('源业务键');
+    await settle();
+    expect(source().disabled).toBe(true);
+    expect(object().disabled).toBe(true);
+    by('textarea')[0].props['onUpdate:value']('');
+    await settle();
+    source()['onUpdate:value']('WEAVER');
+    source().onChange('WEAVER');
+    await settle();
+    expect(object().value).toBeUndefined();
+    expect(object()['hidden-option']).toContain('RECONCILE');
+  });
   it('异常清单按可见原因分组，切换筛选保留原行键', async () => {
     const other = { ...failed, id: '112', difference: '缺少源编号或更新时间' };
     const { root, by } = await mount({ ...saved, lines: [...saved.lines, other], failCount: 2 });
