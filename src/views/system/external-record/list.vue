@@ -24,18 +24,22 @@
           <a-form-item class="query-form-item" label="来源状态">
             <BooleanSelect v-model:value="query.withdrawn" true-label="已撤回" false-label="有效" placeholder="全部" :width="118" />
           </a-form-item>
-          <a-form-item v-if="view('appId')" class="query-form-item" label="来源应用">
+          <a-form-item v-if="expanded && view('appId')" class="query-form-item" label="来源应用">
             <a-input v-model:value="query.appId" placeholder="完整应用 ID" :maxlength="40" allow-clear />
           </a-form-item>
-          <a-form-item v-if="view('externalId')" class="query-form-item" label="外部主键">
+          <a-form-item v-if="expanded && view('externalId')" class="query-form-item" label="外部主键">
             <a-input v-model:value="query.externalId" placeholder="完整外部记录键" :maxlength="100" allow-clear />
           </a-form-item>
-          <a-form-item v-if="view('referenceNo')" class="query-form-item" label="关联单号">
+          <a-form-item v-if="expanded && view('referenceNo')" class="query-form-item" label="关联单号">
             <a-input v-model:value="query.referenceNo" placeholder="完整关联单号" :maxlength="100" allow-clear />
           </a-form-item>
           <a-form-item class="query-form-item">
             <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
+            <a-button v-if="exactFields.length" type="link" :aria-expanded="expanded" class="extra-toggle" @click="expanded = !expanded">
+              {{ expanded ? '收起' : '更多' }}{{ !expanded && activeFilters ? ' (' + activeFilters + ')' : '' }}
+              <UpOutlined v-if="expanded" /><DownOutlined v-else />
+            </a-button>
           </a-form-item>
         </a-row>
       </a-form>
@@ -101,7 +105,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-  import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
+  import { DownOutlined, ReloadOutlined, SearchOutlined, UpOutlined } from '@ant-design/icons-vue';
   import { externalRecordApi } from '/@/api/system/external-record-api';
   import type { ExternalModule, ExternalRecord, ExternalRecordQuery } from '/@/api/system/external-record-model';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
@@ -149,6 +153,9 @@
   const loading = ref(false);
   const pageError = ref(false);
   const query = ref<ExternalRecordQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const expanded = ref(false);
+  const exactFields = computed(() => (['appId', 'externalId', 'referenceNo'] as const).filter(view));
+  const activeFilters = computed(() => exactFields.value.filter((field) => query.value[field]?.trim()).length);
   const rows = shallowRef<ExternalRecord[]>([]);
   const total = ref(0);
   const detailId = ref<Id>();
@@ -241,6 +248,9 @@
 <style scoped lang="less">
   .external-records {
     min-width: 0;
+  }
+  .extra-toggle {
+    padding-inline: 3px;
   }
   .scope-note {
     color: var(--di-secondary);

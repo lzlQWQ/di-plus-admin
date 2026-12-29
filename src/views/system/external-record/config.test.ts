@@ -97,6 +97,21 @@ describe('管理端外部已办记录', () => {
     expect(nodes('grid')).toHaveLength(0);
     app.unmount();
   });
+  it('收起精确条件仍显示生效数量，重置清除计数，未授权时不显示展开入口', async () => {
+    const { app, root, nodes, grid } = await mount();
+    expect(nodes('a-input')).toHaveLength(1);
+    await click(root, '更多');
+    expect(nodes('a-input')).toHaveLength(4);
+    grid().query.externalId = 'DEMO-TEST';
+    await click(root, '收起');
+    expect(content(root)).toContain('更多 (1)');
+    await click(root, '重置');
+    expect(content(root)).not.toContain('更多 (1)');
+    for (const key of ['appId', 'externalId', 'referenceNo']) state.hidden.add(key);
+    await settle();
+    expect(content(root)).not.toContain('更多');
+    app.unmount();
+  });
   it('仅查询已授权模块，保留有效状态 false，重置清除精确条件和表头筛选', async () => {
     const { app, root, nodes, grid } = await mount();
     expect(nodes('a-select')[0].props.options).toEqual(modules);
@@ -168,6 +183,7 @@ describe('管理端外部已办记录', () => {
     await settle();
     expect(nodes('record-panel')).toHaveLength(0);
     expect(grid().columns.some((col: { dataIndex: string }) => state.hidden.has(col.dataIndex))).toBe(false);
+    await click(root, '更多');
     expect(nodes('a-input').map((input) => input.props.placeholder)).toEqual(['完整外部记录键', '完整关联单号']);
     await open();
     expect(content(root)).not.toContain(first.title);
