@@ -83,7 +83,7 @@
                 <template #icon><PlusOutlined /></template>
                 {{ canAdmit ? '仅建档' : '新建' }}
               </a-button>
-              <a-button v-if="canDetail" :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button v-if="canDetail" :disabled="locked || !list.single" @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -485,7 +485,7 @@
   const locked = computed(() => !mounted || loading.value || busy.value || Boolean(formRef.value?.saving));
 
   const BASE_COLUMNS: SupplierColumn[] = [
-    { title: '编码', dataIndex: 'code', width: 150 },
+    { title: '编码', dataIndex: 'code', width: 210, ellipsis: true },
     { title: '外部编码', dataIndex: 'externalCode', width: 130 },
     { title: '名称', dataIndex: 'name', width: 200, ellipsis: true },
     { title: '简称', dataIndex: 'shortName', width: 140, ellipsis: true },
@@ -820,8 +820,8 @@
   }
 
   function handleOpenDetail() {
-    if (!list.current) return;
-    return formRef.value?.openDetail(list.current.id);
+    if (!canDetail.value || locked.value || !list.single) return;
+    return list.open(list.single);
   }
 
   /** 本页相邻两行上移/下移调序 */

@@ -48,7 +48,7 @@ export const categoryApi = {
     return postRequest('/admin/partner/supplier/category', data) as unknown as Promise<ResponseModel<Id>>;
   },
 
-  /** 编辑分类节点属性（不修改分类类型、编码与上级） */
+  /** 编辑分类节点属性，分类身份和上级不能通过普通编辑修改。 */
   update: (type: PartnerArchiveType, data: PartnerCategoryUpdateDTO): Promise<ResponseModel<void>> => {
     if (type === 'factory') {
       return putRequest('/admin/partner/factory/category', data) as unknown as Promise<ResponseModel<void>>;

@@ -90,7 +90,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="handleOpenDetail">
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">
             <template #icon><EyeOutlined /></template>
             详情
           </a-button>
@@ -474,8 +474,8 @@
   }
 
   async function handleOpenDetail() {
-    if (!list.current) return;
-    await list.open(list.current);
+    if (locked.value || !list.single) return;
+    await list.open(list.single);
   }
 
   async function handleFormReload(savedId?: Id) {

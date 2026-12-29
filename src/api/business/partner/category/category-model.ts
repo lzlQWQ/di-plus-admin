@@ -60,10 +60,11 @@ export interface PartnerCategoryAddDTO {
   sortOrder?: number | null;
 }
 
-/** 往来单位分类编辑请求参数（编辑不改分类类型、编码与上级） */
+/** 往来单位分类编辑请求参数，编码按当前分类权限增量提交。 */
 export interface PartnerCategoryUpdateDTO {
   id: Id;
   version: number;
+  code?: string;
   name?: string | null;
   nameTw?: string | null;
   nameEn?: string | null;

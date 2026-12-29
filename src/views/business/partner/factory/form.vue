@@ -43,7 +43,8 @@
                       allow-clear
                       :placeholder="original ? '请输入加工厂编码' : '留空自动生成 PF 编号'"
                     />
-                    <p v-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
+                    <p v-if="customerCodeLocked" class="field-readonly-tip">修改关联客户编码需要客户档案编辑权和编码修改权</p>
+                    <p v-else-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
                   </a-form-item>
                 </a-col>
 
@@ -1420,7 +1421,13 @@
   const canViewApsNodeName = computed(() => userStore.canViewField('apsNode', 'name'));
   const hasRoleManagePermission = () => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
+  // 保留现有绑定时改码将同步客户。关联状态不可见时不推断，由保存端在锁内复核。
+  const customerCodeLocked = computed(() =>
+    canView('isGenCustomer') && original.value?.isGenCustomer === 1 && draft.value.isGenCustomer === 1 &&
+    (!userStore.hasPermission('customer:archive:update') || !userStore.canEditField('customer', 'code'))
+  );
   const canEdit = (field: FactoryEditableField) =>
+    !(field === 'code' && customerCodeLocked.value) &&
     !(original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) &&
     userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerFactoryCreate' : RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
   const canViewContact = (field: string) => userStore.canViewField(RESOURCE_CODE, field);

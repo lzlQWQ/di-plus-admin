@@ -49,7 +49,12 @@
         </a-col>
 
         <a-col v-if="view('code')" :xs="24" :md="12">
-          <a-form-item label="分类编码" name="code" data-change-field="code">
+          <a-form-item
+            label="分类编码"
+            name="code"
+            data-change-field="code"
+            :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写分类编码' }] : []"
+          >
             <a-input
               v-model:value="draft.code"
               :disabled="!writable('code')"
@@ -57,7 +62,7 @@
               allow-clear
               :placeholder="original.id ? '' : edit('code') ? '留空自动生成，可填写旧编码' : '保存时自动生成'"
             />
-            <div v-if="!original.id && !edit('code')" class="field-readonly-tip">【无修改权限】</div>
+            <div v-if="!edit('code')" class="field-readonly-tip">【无修改权限】</div>
           </a-form-item>
         </a-col>
 
@@ -234,7 +239,7 @@
   const formFieldSpecs = computed<Array<{ key: EditableFieldKey; title: string; createRequired?: boolean; createOnly?: boolean }>>(() => {
     const base: Array<{ key: EditableFieldKey; title: string; createRequired?: boolean; createOnly?: boolean }> = [
       { key: 'parentId', title: '上级分类', createOnly: true },
-      { key: 'code', title: '分类编码', createOnly: true },
+      { key: 'code', title: '分类编码' },
       { key: 'name', title: '分类名称', createRequired: true },
       { key: 'sortOrder', title: '同级排序号' },
       { key: 'erpMappingId', title: 'ERP 分类标识' },
@@ -264,8 +269,8 @@
     if (!can('query')) return false;
     if (original.value.id) {
       if (externalReadOnly.value || !can('update')) return false;
-      // 编辑不改分类编码与上级分类（上级变更通过独立移动操作完成）
-      if (key === 'code' || key === 'parentId') return false;
+      // 上级变更通过独立移动操作完成。
+      if (key === 'parentId') return false;
       return edit(key);
     }
     return can('create') && edit(key);

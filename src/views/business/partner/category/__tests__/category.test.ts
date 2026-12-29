@@ -205,8 +205,13 @@ ensureClientRender(FactoryType as Record<string, any>, '../../factory/components
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
   app.config.warnHandler = () => {};
   app.provide(ssrContextKey, { modules: new Set() });
+  app.component('a-form', VueRuntime.defineComponent({
+    setup(_, { slots, expose, attrs }) {
+      expose({ validateFields: async () => {} });
+      return () => VueRuntime.h('a-form', attrs, slots.default?.());
+    },
+  }));
   for (const name of [
-    'a-form',
     'a-row',
     'a-col',
     'a-form-item',
@@ -553,7 +558,8 @@ describe('往来单位分类与加工类型', () => {
     expect(messageWarningMock).toHaveBeenCalledWith('缺少必填字段修改权限：加工类型名称');
   });
 
-  it('新增只要求分类名称修改权，缺编码修改权时留空由系统发号，已有编码只读', async () => {
+  it('新增只要求分类名称修改权，留空由系统发号，已有编码按当前分类的修改权编辑', async () => {
+    getRequestMock.mockResolvedValue({ code: 0, ok: true, data: { fields: [], layout: {} } });
     putRequestMock.mockResolvedValue({ code: 0, ok: true });
     const rows: PartnerCategoryVO[] = [
       { id: '6001', version: 3, parentId: null, code: 'F-01', name: '原分类', sortOrder: 1, erpMappingId: 'ERP1' },
@@ -585,13 +591,23 @@ describe('往来单位分类与加工类型', () => {
     expect(codeInput?.props.disabled).toBe(true);
     expect(codeInput?.props.value).toBeUndefined();
 
-    // 2. 编辑时保留 name 可改、收回 sortOrder 修改权（仍可查看），应渲染【无修改权限】
+    await vm.showModal(rows[0]);
+    await settle();
+    expect(all(root).find((el) => el.type === 'a-input' && el.props.value === 'F-01')?.props.disabled).toBe(true);
+
+    // 2. 只改编码，保留前导零、大小写以及主键版本。
     userState.editFields.add('partnerFactoryCategory:code');
     userState.editFields.delete('partnerFactoryCategory:sortOrder');
     await vm.showModal(rows[0]);
     await settle();
     expect(vm.open).toBe(true);
     expect(content(root)).toContain('【无修改权限】');
-    expect(all(root).find((el) => el.type === 'a-input' && el.props.value === 'F-01')?.props.disabled).toBe(true);
+    const existing = all(root).find((el) => el.type === 'a-input' && el.props.value === 'F-01');
+    expect(existing?.props.disabled).toBe(false);
+    existing!.props['onUpdate:value'](' 00-xY ');
+    await settle();
+    await all(root).find((el) => el.type === 'a-button' && content(el).trim() === '保存')!.props.onClick();
+    await settle();
+    expect(putRequestMock).toHaveBeenCalledWith('/admin/partner/factory/category', { id: '6001', version: 3, code: '00-xY' });
   });
 });

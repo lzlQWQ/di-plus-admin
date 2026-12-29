@@ -30,7 +30,7 @@
       />
       <a-tabs v-if="open" v-model:active-key="activeTab" :class="{ 'partner-archive-tabs': !!original?.id }">
         <a-tab-pane key="basic" tab="基本信息">
-          <a-form class="partner-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
+          <a-form class="partner-form" :class="{ 'readonly-archive': formReadonly }" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
             <div class="form-section-card">
               <div class="form-section-title">基础信息</div>
             <a-row :gutter="16">
@@ -47,7 +47,8 @@
                     allow-clear
                     :placeholder="original ? '请输入供应商编码' : '留空由系统自动生成 PS 编码'"
                   />
-                  <p v-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
+                  <p v-if="admitted" class="field-hint">准入后编码固定</p>
+                  <p v-else-if="isFieldReadonly('code')" class="field-readonly-tip">【无修改权限】</p>
                 </a-form-item>
               </a-col>
 
@@ -70,13 +71,24 @@
                   name="supplierType"
                   :rules="canEdit('supplierType') ? [{ required: true, message: '请选择供货类型' }] : []"
                 >
-                  <a-select
-                    v-model:value="draft.supplierType"
-                    :disabled="isFieldReadonly('supplierType') || saving"
-                    :options="supplierTypeOptions"
-                    placeholder="请选择供货类型"
-                  />
-                  <p v-if="isFieldReadonly('supplierType')" class="field-readonly-tip">【无修改权限】</p>
+                  <div class="supply-type">
+                    <a-select
+                      v-model:value="draft.supplierType"
+                      :disabled="isFieldReadonly('supplierType') || saving"
+                      :options="supplierTypeOptions"
+                      placeholder="请选择供货类型"
+                    />
+                    <a-button
+                      v-if="canChangeSupplyType"
+                      :disabled="!profileForm || dirty || saving || detailLoading || submitBlocked"
+                      title="在资料变更中调整供货类型并核对供货分类"
+                      @click="changeSupplyType"
+                    >变更供货类型</a-button>
+                  </div>
+                  <p v-if="canChangeSupplyType && dirty" class="field-hint">请先保存当前修改，再变更供货类型</p>
+                  <p v-else-if="isFieldReadonly('supplierType') && !canChangeSupplyType" class="field-readonly-tip">
+                    {{ admitted ? '已准入，需供货类型和资料变更权限' : '【无修改权限】' }}
+                  </p>
                 </a-form-item>
               </a-col>
 
@@ -1045,6 +1057,7 @@
         :archive-editable="!formReadonly"
         @select-bank-name="handlePickedBankName"
       />
+      <ProfileForm v-if="canChangeSupplyType" ref="profileForm" @reload-list="refreshSupplyType" />
     </a-spin>
 
     <template #footer>
@@ -1238,6 +1251,8 @@
   const ArchiveScores = defineAsyncComponent(() => import('/@/views/business/srm/score/components/archive-scores.vue'));
   const ArchiveReviews = defineAsyncComponent(() => import('/@/views/business/srm/review/list.vue'));
   const ArchiveChanges = defineAsyncComponent(() => import('/@/views/business/srm/profile/list.vue'));
+  const ProfileForm = defineAsyncComponent(() => import('/@/views/business/srm/profile/form.vue'));
+  const profileForm = ref<InstanceType<typeof ProfileForm>>();
   const userStore = useUserStore();
   const canViewSupplyItems = computed(() => userStore.hasPermission('partner:supplier:query') && canView('name') && (
     (userStore.hasPermission('material:item:query') && userStore.canViewField('materialItem', 'supplierName')) ||
@@ -1380,6 +1395,28 @@
     if (!original.value) return !canCreate.value;
     return !canUpdate.value || isExternal.value || isNormalApproved.value;
   });
+  const admitted = computed(() =>
+    original.value?.admitted === true && userStore.hasPermission('srm:profile:query') &&
+    userStore.canViewField('srmProfile', 'archiveType') && userStore.canViewField('srmProfile', 'admitted')
+  );
+  const canChangeSupplyType = computed(() =>
+    admitted.value && !formReadonly.value && canDetail.value && userStore.hasPermission('partner:supplier:query') &&
+    userStore.hasPermission('srm:profile:change') && canView('supplierType') && userStore.canEditField(RESOURCE_CODE, 'supplierType') &&
+    userStore.canViewField('srmProfile', 'supplyType') && userStore.canEditField('srmProfile', 'supplyType')
+  );
+
+  // 已准入的类型和供货分类共用同一份变更申请，不能拆为两次独立保存。
+  async function changeSupplyType() {
+    if (!original.value || !canChangeSupplyType.value || dirty.value || saving.value || detailLoading.value || submitBlocked.value) return;
+    await profileForm.value?.showModal(1, 'CHANGE', [original.value.id]);
+  }
+
+  async function refreshSupplyType() {
+    emit('reloadList');
+    if (!open.value || !original.value || !canDetail.value || dirty.value || profileForm.value?.open) return;
+    await openDetail(original.value.id);
+    await primaryRelation.value?.refresh();
+  }
 
   const canLoadRoleOptions = computed(() => canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleQueryPermission.value);
   const { roleOptions, rolesLoading, loadRoles, resetRoles } = useArchiveRoleOptions(open, () => canLoadRoleOptions.value);
@@ -1393,6 +1430,7 @@
     if (!original.value) return '';
     if (isExternal.value) return '外企业下发供应商禁止在本地编辑基本资料或付款方式';
     if (isNormalApproved.value) return '供应商已审核，基本资料与付款方式已锁定；请先撤销普通审核后再修改';
+    if (!canUpdate.value) return '当前账号无供应商修改权限，基本资料仅供查看';
     return '';
   });
 
@@ -1429,6 +1467,7 @@
   }
 
   function canEdit(field: string): boolean {
+    if (admitted.value && (field === 'code' || field === 'supplierType')) return false;
     if (field === 'voucherSubjectId' && (!canView(field) || !subjectSource.value)) return false;
     const separateCreate = field === 'covenantId' || field === 'voucherSubjectId';
     return !formReadonly.value && userStore.canEditField(separateCreate && !original.value ? 'partnerSupplierCreate' : RESOURCE_CODE, field);
@@ -1447,7 +1486,7 @@
   );
   function isFieldReadonly(field: string): boolean {
     if (original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) return true;
-    return !formReadonly.value && !userStore.canEditField(RESOURCE_CODE, field);
+    return !canEdit(field);
   }
 
   function canEditNameField(field: string): boolean {
@@ -1825,7 +1864,7 @@
       afterVal: PartnerSupplierAddDTO[K],
       requireRename = false
     ) => {
-      if (!userStore.canEditField(RESOURCE_CODE, String(field))) return;
+      if (!canEdit(field)) return;
       if (requireRename && !canRename.value) return;
       if (JSON.stringify(beforeVal ?? null) !== JSON.stringify(afterVal ?? null)) {
         const diffTarget: PartnerSupplierAddDTO = payload;
@@ -1983,6 +2022,7 @@
 
   async function requestClose(): Promise<boolean> {
     if (saving.value) return false;
+    if (profileForm.value?.open && !(await profileForm.value.requestClose())) return false;
     if (accountManageRef.value && !(await accountManageRef.value.requestClose())) {
       return false;
     }
@@ -2029,6 +2069,27 @@
 
 <style scoped lang="less">
   @import '../archive/form-sections.less';
+
+  .supply-type {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .supply-type :deep(.ant-select) {
+    flex: 1 1 104px;
+    min-width: 0;
+  }
+
+  .field-hint {
+    margin: 4px 0 0;
+    color: var(--di-secondary);
+    font-size: 12px;
+  }
+
+  .readonly-archive .field-readonly-tip {
+    display: none;
+  }
 
   .bank-picker-group {
     display: flex;

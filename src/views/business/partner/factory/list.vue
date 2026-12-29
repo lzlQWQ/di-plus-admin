@@ -129,7 +129,7 @@
                 <template #icon><PlusOutlined /></template>
                 {{ canAdmit ? '仅建档' : '新建' }}
               </a-button>
-              <a-button v-if="canDetail" :disabled="busy || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+              <a-button v-if="canDetail" :disabled="busy || !list.single" @click="companyTools ? companyTools.detail(list.single?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
@@ -444,7 +444,7 @@
   const OUTSOURCE_FILTER_PARAMS = { onlyEnabled: false };
 
   const ALL_COLUMNS: FactoryColumnDef[] = [
-    { title: '编码', dataIndex: 'code', width: 150, permField: 'code' },
+    { title: '编码', dataIndex: 'code', width: 210, permField: 'code', ellipsis: true },
     { title: '外部编码', dataIndex: 'externalCode', width: 130, permField: 'externalCode' },
     { title: '名称', dataIndex: 'name', width: 180, ellipsis: true, permField: 'name' },
     { title: '简称', dataIndex: 'shortName', width: 140, ellipsis: true, permField: 'shortName' },
@@ -875,10 +875,8 @@
   }
 
   async function handleOpenDetail() {
-    if (busy.value || !list.current) return;
-    const ok = formRef.value ? await formRef.value.requestClose() : true;
-    if (!ok) return;
-    await formRef.value?.showDetail(list.current.id, false);
+    if (!canDetail.value || busy.value || !list.single) return;
+    await list.open(list.single);
   }
 
   function handleChangeStatus(targetStatus: number) {

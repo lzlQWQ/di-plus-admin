@@ -28,6 +28,21 @@ import SupplierPayTypes from '../components/pay-types.vue';
 import SupplierAttachments from '../components/attachments.vue';
 import ArchiveImport from '../components/archive-import.vue';
 
+const showProfile = vi.hoisted(() => vi.fn());
+vi.mock('/@/views/business/srm/profile/form.vue', async () => {
+  const { defineComponent: component, h: render } = await import('vue');
+  return {
+    __esModule: true,
+    default: component({
+      emits: ['reloadList'],
+      setup(_, { expose, emit }) {
+        expose({ open: false, showModal: showProfile });
+        return () => render('profile-editor', { onSaved: () => emit('reloadList') });
+      },
+    }),
+  };
+});
+
 const {
   queryConfigurationMock,
   queryPageMock,
@@ -746,6 +761,64 @@ describe('供应商档案管理端组件与契约测试', () => {
 
   afterEach(() => {
     unbindTabSession();
+  });
+
+  it('仅勾选一行即可打开该行详情，勾选优先于其他当前行', async () => {
+    const { root, unmount } = mountComponent(SupplierList);
+    await settle();
+    const rows = all(root).filter((item) => item.type === 'record-row');
+    (rows[0].props.onClick as () => void)();
+    await settle();
+    (rows[1].props.onSelect as () => void)();
+    await settle();
+    const button = all(root).find((item) => item.type === 'a-button' && content(item).trim() === '详情');
+    expect(button?.props.disabled).toBe(false);
+    await (button!.props.onClick as () => Promise<void>)();
+    await settle();
+    expect(queryDetailMock).toHaveBeenCalledWith(rows[1].props.rowId);
+    unmount();
+  });
+
+  it('已准入供货类型走资料变更，保存后重读，撤销字段权后不能再次办理，未准入保留直接编辑', async () => {
+    permState.grantedPermissions.add('srm:profile:query');
+    permState.grantedPermissions.add('srm:profile:change');
+    ['archiveType', 'admitted', 'supplyType'].forEach((field) => permState.viewFields.add('srmProfile.' + field));
+    permState.editFields.add('srmProfile.supplyType');
+    const detail = makeSupplier({ admitted: true });
+    queryDetailMock.mockResolvedValue(okResponse(detail));
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    const load = vm.openDetail as (id: Id) => Promise<void>;
+    await load(detail.id);
+    await vi.dynamicImportSettled();
+    await settle();
+    const change = () => all(root).find((item) => item.type === 'a-button' && content(item).trim() === '变更供货类型');
+    const type = () => all(root).find((item) => item.type === 'a-select' && item.props.placeholder === '请选择供货类型');
+    expect(type()?.props.disabled).toBe(true);
+    expect(change()?.props.disabled).toBe(false);
+    const trigger = change()!.props.onClick as () => Promise<void>;
+    await trigger();
+    expect(showProfile).toHaveBeenCalledWith(1, 'CHANGE', [detail.id]);
+    expect(updateMock).not.toHaveBeenCalled();
+    queryDetailMock.mockResolvedValue(okResponse({ ...detail, supplierType: 2 }));
+    (all(root).find((item) => item.type === 'profile-editor')!.props.onSaved as () => void)();
+    await settle();
+    expect(type()?.props.value).toBe(2);
+    permState.editFields.delete('srmProfile.supplyType');
+    permState.bump();
+    await settle();
+    expect(change()).toBeUndefined();
+    await trigger();
+    expect(showProfile).toHaveBeenCalledTimes(1);
+    queryDetailMock.mockResolvedValue(okResponse({ ...detail, admitted: false }));
+    await load(detail.id);
+    await settle();
+    expect(type()?.props.disabled).toBe(false);
+    permState.grantedPermissions.delete('partner:supplier:update');
+    permState.bump();
+    await settle();
+    expect(type()?.props.disabled).toBe(true);
+    expect(all(root).find((item) => item.type === 'a-input' && item.props.value === detail.contactName)?.props.disabled).toBe(true);
+    unmount();
   });
 
   it('已准入供应商隐藏基础启停，切换未准入档案后保留原操作，撤权后不读取准入状态', async () => {

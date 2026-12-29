@@ -1207,10 +1207,12 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     const selection = table?.props.rowSelection as { onChange: (keys: string[]) => void };
     selection.onChange([base.id, admitted.id]);
     await settle();
+    expect(button('详情')?.props.disabled).toBe(true);
     expect(button('仅建档')).toBeDefined();
     expect(button('停用未准入档案')).toBeUndefined();
     selection.onChange([base.id]);
     await settle();
+    expect(button('详情')?.props.disabled).toBe(false);
     expect(button('停用未准入档案')?.props.disabled).toBe(false);
     app.unmount();
   });
@@ -1300,10 +1302,14 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     expect(switchNode).toBeDefined();
     expect(switchNode?.props.checked).toBe(true);
     expect(switchNode?.props.disabled).toBe(false);
+    const codeInput = () => findNode(fullRoot, (item) => item.type === 'a-input' && item.props.value === boundFactory.code);
+    expect(codeInput()?.props.disabled).toBe(true);
+    expect(content(fullRoot)).toContain('修改关联客户编码需要客户档案编辑权和编码修改权');
 
     // 切换取消生成客户并保存，仅提交定位版本与 isGenCustomer: 0
     fullExposed.draft.isGenCustomer = 0;
     await settle();
+    expect(codeInput()?.props.disabled).toBe(false);
     await fullExposed.handleSave();
     expect(updateMock).toHaveBeenCalledTimes(1);
     expect(updateMock.mock.calls[0][0]).toEqual({
