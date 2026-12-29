@@ -1,13 +1,15 @@
 <template>
   <RecordPanel
+    ref="panel"
+    :navigation="navigation"
     :open="true"
-    :initial-dock-width="960"
+    :initial-dock-width="grant ? 960 : undefined"
     :title="grant ? '接口授权 · ' + title : row ? '应用详情 · ' + title : '新建应用'"
-    :busy="busy"
+    :busy="busy || !!secret"
     :draft="draft"
     :tracking-ready="ready"
     :change-labels="appLabels"
-    :save-changes="save"
+    :save-changes="writable ? save : undefined"
     @close="leave"
   >
     <div class="content" v-if="ready">
@@ -16,11 +18,12 @@
           <a-radio-group v-if="view('level')" v-model:value="draft.level" :disabled="!write('level')" button-style="solid">
             <a-radio-button value="READ">只读 · GET</a-radio-button><a-radio-button value="WRITE">允许读写</a-radio-button>
           </a-radio-group>
-          <a-tag v-if="diff.length" color="processing">{{ diff.length }} 项配置待保存</a-tag>
+          <a-tag v-if="changes.length" color="processing">{{ changes.length }} 项变更待保存</a-tag>
         </div>
         <a-tabs>
-          <a-tab-pane v-if="draft.routes" key="routes" :tab="'可调用接口 · ' + draft.routes.length">
-            <p>接口选择与专用账号权限同时生效。只读应用的写接口不会执行。</p>
+          <a-tab-pane v-if="draft.routes" key="routes" :tab="'接口授权 · ' + draft.routes.length">
+            <p>按接口选择可调用的操作。字段和数据范围请在用户管理中配置专用账号的角色或个人授权。只读应用仅允许 GET。</p>
+            <a-alert v-if="inactiveWrites" type="warning" show-icon :message="`已选的 ${inactiveWrites} 个非 GET 接口在只读级别下不能调用。改为读写后会同时生效，请先核对选择。`" />
             <EndpointList v-if="can('catalog')" v-model="draft.routes" :disabled="!write('routes')" />
             <a-alert v-else message="需要接口文档查看权才能选择接口" type="info" />
           </a-tab-pane>
@@ -60,8 +63,8 @@
           <span v-if="diff.length">请先保存配置</span>
         </div>
         <a-form layout="vertical" class="settings">
-          <a-form-item v-if="!row" label="应用名称" required
-            ><a-input v-model:value="draft.name" :maxlength="40" placeholder="如 ERP 采购同步"
+          <a-form-item v-if="!row && view('name')" label="应用名称" required
+            ><a-input v-model:value="draft.name" :disabled="!write('name')" :maxlength="40" placeholder="如 ERP 采购同步"
           /></a-form-item>
           <a-form-item
             v-for="key in nums.filter(view)"
@@ -86,7 +89,7 @@
     <template #footer="{ close }">
       <a-space
         ><a-button :disabled="busy" @click="close">关闭</a-button>
-        <a-button v-if="!row || grant || can('update')" type="primary" :disabled="!ready || (!diff.length && !!row)" :loading="busy" @click="save"
+        <a-button v-if="writable" type="primary" :disabled="!ready || (!diff.length && !!row)" :loading="busy" @click="save"
           >保存</a-button
         ></a-space
       >
@@ -106,18 +109,24 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
   import EndpointList from './components/endpoint-list.vue';
   import { platform, appLabels, actions, type AppRow, type Grants } from '/@/api/system/open-api';
-  const props = defineProps<{ row?: AppRow; grant: boolean }>();
+  const props = defineProps<{ row?: AppRow; grant: boolean; navigation?: RecordNavigation }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  defineExpose({ requestClose: () => panel.value?.requestClose() });
   const emit = defineEmits(['saved', 'close']);
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op);
   const view = (k: string) => user.canViewField(props.row ? 'openApp' : 'openAppCreate', k);
   const write = (k: string) =>
-    view(k) && user.canEditField(props.row ? 'openApp' : 'openAppCreate', k) && can(!props.row ? 'add' : props.grant ? 'grant' : 'update');
+    view(k) &&
+    user.canEditField(props.row ? 'openApp' : 'openAppCreate', k) &&
+    can(!props.row ? 'add' : props.grant ? 'grant' : 'update') &&
+    (k !== 'routes' || can('catalog'));
   const nums = ['rpm', 'successDays', 'failureDays'] as const;
   const info = ['name', 'appId', 'account', 'enabled', 'keyTime', 'created', 'updated'].filter(view);
-  const title = props.row?.name || props.row?.appId || '应用';
+  const title = (view('name') && props.row?.name) || (view('appId') && props.row?.appId) || '应用';
   const ready = ref(false),
     busy = ref(false),
     secret = ref(''),
@@ -128,6 +137,8 @@
   type Draft = { name?: string; level?: string; rpm?: number; successDays?: number; failureDays?: number; routes?: string[]; delegates?: string[] };
   const draft = ref<Draft>({}),
     base = ref<Draft>({});
+  const writable = computed(() => !props.row ? write('name') : Object.keys(draft.value).some(write));
+  const inactiveWrites = computed(() => draft.value.level === 'READ' ? draft.value.routes?.filter((route) => !route.startsWith('GET ')).length : 0);
   const ops = computed(() =>
     [
       ...(view('keyTime') ? [props.row?.keyTime ? 'rotate' : 'issue'] : []),
@@ -154,10 +165,19 @@
     let value: Draft = {};
     if (!r) value = { name: '', rpm: 60, successDays: 7, failureDays: 30 };
     else if (props.grant) {
-      const { data } = await platform.grants(r.id);
-      if (!current()) return;
-      people.value = data.people || [];
-      value = { level: r.level, routes: data.routes?.sort(), delegates: data.delegates?.sort() };
+      try {
+        const { data } = await platform.grants(r.id);
+        if (!current()) return;
+        if (view('level')) value.level = r.level;
+        if (view('routes') && data.routes) value.routes = [...data.routes].sort();
+        if (view('delegates') && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName') && data.delegates) {
+          people.value = data.people || [];
+          value.delegates = [...data.delegates].sort();
+        }
+      } catch {
+        if (current()) leave();
+        return;
+      }
     } else for (const k of nums) if (view(k)) value[k] = r[k] as number;
     draft.value = value;
     base.value = JSON.parse(JSON.stringify(value));
@@ -172,7 +192,7 @@
     leave();
   }
   async function save() {
-    if (busy.value || !ready.value || !current()) return false;
+    if (busy.value || !ready.value || !current() || !writable.value || !!secret.value || (props.row && !diff.value.length)) return false;
     busy.value = true;
     try {
       const r = props.row;

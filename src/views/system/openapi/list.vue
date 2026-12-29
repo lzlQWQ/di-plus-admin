@@ -10,7 +10,7 @@
       <a-radio-button value="auth">认证与防重</a-radio-button>
       <a-radio-button value="help">授权与异常处理</a-radio-button>
     </a-radio-group>
-    <div v-if="tab === 'apps'" class="work">
+    <div v-if="tab === 'apps' && can('query')" class="work">
       <div class="query-form">
         <div class="query-form-row live-filters">
           <a-input v-if="appView('name') || appView('appId')" v-model:value="keyword" placeholder="应用名称 / 应用 ID" allow-clear class="search" />
@@ -19,7 +19,10 @@
       </div>
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add') && user.canEditField('openAppCreate', 'name')" type="primary" @click="start()">新建应用</a-button>
+          <a-button v-if="canCreate" type="primary" :disabled="!!editing" @click="start()">新建应用</a-button>
+          <a-button :disabled="!selected || !!editing" @click="list.open()">详情</a-button>
+          <a-button v-if="can('grant')" :disabled="!selected || !!editing" @click="selected && start(selected, true)">授权</a-button>
+          <a-button v-if="can('logs')" :disabled="!selected || !!editing" @click="selected && showLogs(selected)">日志</a-button>
         </div>
         <div class="table-setting-block">
           <TableOperator
@@ -38,7 +41,9 @@
         bordered
         row-key="id"
         :key="columnKey"
-        :columns="[...columns, actions]"
+        :columns="columns"
+        :custom-row="list.customRow"
+        @rows-change="displayRows = $event"
         :local-value="displayField"
         :data-source="filtered"
         :pagination="false"
@@ -46,14 +51,7 @@
         :scroll="{ x: 'max-content', y: 'max(220px, calc(100dvh - 320px))' }"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'actions'">
-            <a-space wrap>
-              <a-button size="small" type="link" @click="start(record)">详情</a-button>
-              <a-button v-if="can('grant')" type="link" size="small" @click="start(record, true)">授权</a-button>
-              <a-button v-if="can('logs')" type="link" size="small" @click="showLogs(record)">日志</a-button>
-            </a-space>
-          </template>
-          <a-tag v-else-if="column.key === 'enabled'" :color="record.enabled ? 'success' : 'default'">{{
+          <a-tag v-if="column.key === 'enabled'" :color="record.enabled ? 'success' : 'default'">{{
             record.enabled ? '已启用' : '已停用'
           }}</a-tag>
           <template v-else-if="column.key === 'level'">{{ record.level === 'WRITE' ? '读写' : '只读' }}</template>
@@ -144,7 +142,7 @@
         />
       </div>
     </div>
-    <div v-else-if="tab === 'docs'" class="work manual">
+    <div v-else-if="tab === 'docs' && can('catalog')" class="work manual">
       <EndpointList v-show="guide === 'list'" fill />
       <section v-if="guide === 'auth'">
         <h4>首次调用</h4>
@@ -167,11 +165,19 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
         等待限流窗口结束。成功和失败的日志分别按应用设置清理。
       </section>
     </div>
-    <Form v-if="editing" :row="editing.row" :grant="editing.grant" @close="editing = undefined" @saved="load" />
+    <Form
+      v-if="editing"
+      ref="editor"
+      :row="editing.row"
+      :grant="editing.grant"
+      :navigation="editing.row && !editing.grant && tab === 'apps' ? list.navigation : undefined"
+      @close="editing = undefined"
+      @saved="load"
+    />
   </section>
 </template>
 <script setup lang="ts">
-  import { ref, computed, reactive, watch, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, shallowRef, computed, reactive, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
@@ -180,6 +186,7 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
   import EndpointList from './components/endpoint-list.vue';
   import Form from './form.vue';
 
@@ -234,7 +241,22 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
       .filter(appView)
       .map((k) => column(k, appLabels)),
   );
-  const actions = { key: 'actions', title: '操作', width: 188, fixed: 'right', headerQuery: false };
+  const canCreate = computed(() => can('add') && user.canEditField('openAppCreate', 'name'));
+  const displayRows = shallowRef<AppRow[]>([]);
+  const editor = ref<InstanceType<typeof Form>>();
+  const locked = () => loading.value || tab.value !== 'apps' || !can('query') || (!!editing.value && (!editing.value.row || editing.value.grant));
+  const list = useRecordList(() => displayRows.value, {
+    disabled: locked,
+    isOpen: () => !!editing.value?.row,
+    open: (row) => start(row),
+    beforeLeave: async (next) => {
+      if (!editing.value) return true;
+      if (editing.value.row?.id === next.id || !(await editor.value?.requestClose())) return false;
+      await nextTick();
+      return !editing.value;
+    },
+  });
+  const selected = computed(() => locked() ? undefined : list.current);
   const columns = ref(appDefaults.value);
   const columnKey = computed(() => appDefaults.value.map((col) => col.dataIndex).join(','));
   watch(columnKey, () => {
@@ -313,6 +335,7 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     clearLogFilters();
   }
   function showLogs(row: AppRow) {
+    if (editing.value || !can('logs') || !isCurrentSession(session)) return;
     tab.value = 'logs';
     clearLogFilters(row.id);
   }
@@ -324,9 +347,22 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     queryForm.headerSort = undefined;
     queryLogs();
   }
-  async function start(row?: AppRow, grant = false) {
-    if (isCurrentSession(session)) editing.value = { row, grant };
+  function start(row?: AppRow, grant = false) {
+    if (editing.value || !isCurrentSession(session) || !can('query') || tab.value !== 'apps') return;
+    if (row ? loading.value || (grant && !can('grant')) : !canCreate.value) return;
+    editing.value = { row, grant };
   }
+  watch(() => [user.permissionsReady, user.permissionVersion], () => {
+    ++epoch;
+    editing.value = undefined;
+    app.value = undefined;
+    rows.value = [];
+    logs.value = [];
+    total.value = 0;
+    displayRows.value = [];
+    tab.value = can('query') ? 'apps' : can('logs') ? 'logs' : 'docs';
+    void refresh();
+  });
   onMounted(refresh);
   onBeforeUnmount(() => epoch++);
 </script>

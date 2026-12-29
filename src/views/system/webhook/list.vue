@@ -14,6 +14,17 @@
             <a-button v-if="can('add') && allowedModules.length" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
               ><PlusOutlined />新建 Webhook</a-button
             >
+            <a-button :disabled="!selected" @click="list.open()">详情</a-button>
+            <a-button v-if="can('logs')" :disabled="!selected" @click="selected && (log = selected)">投递日志</a-button>
+            <a-popconfirm
+              v-if="can('status')"
+              :key="selected?.id"
+              :disabled="!selected"
+              :title="selected?.disabled ? '重新启用此配置？' : '停用后将取消待发送的通知，继续吗？'"
+              @confirm="selected && toggle(selected)"
+            >
+              <a-button :disabled="!selected" :danger="!!selected && !selected.disabled">{{ !selected ? '启停' : selected.disabled ? '启用' : '停用' }}</a-button>
+            </a-popconfirm>
           </div>
           <div class="table-setting-block">
             <TableOperator
@@ -32,7 +43,9 @@
           bordered
           row-key="id"
           :key="columnKey"
-          :columns="[...columns, actions]"
+          :columns="columns"
+          :custom-row="list.customRow"
+          @rows-change="displayRows = $event"
           :local-value="displayField"
           :data-source="filtered"
           :loading="busy"
@@ -40,25 +53,12 @@
           :pagination="false"
         >
           <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'archive'">{{ archives.find((a) => a.value === record.resource)?.label }}</template>
+            <template v-if="column.key === 'archive'">{{ displayField(record, 'resource') }}</template>
             <a-badge
               v-else-if="column.key === 'status'"
               :status="record.disabled ? 'default' : 'success'"
               :text="record.disabled ? '停用' : '启用'"
             />
-            <template v-else-if="column.key === 'actions'">
-              <a-space>
-                <a-button size="small" @click="editor?.show(record)">详情</a-button>
-                <a-button v-if="can('logs')" size="small" @click="log = record">投递日志</a-button>
-                <a-popconfirm
-                  v-if="can('status')"
-                  :title="record.disabled ? '重新启用此配置？' : '停用后将取消待发送的通知，继续吗？'"
-                  @confirm="toggle(record)"
-                >
-                  <a-button size="small" :danger="!record.disabled">{{ record.disabled ? '启用' : '停用' }}</a-button>
-                </a-popconfirm>
-              </a-space>
-            </template>
             <template v-else>{{ record[column.dataIndex] }}</template>
           </template>
         </RecordTable>
@@ -66,13 +66,13 @@
       <a-tab-pane v-if="can('logs')" key="logs" tab="投递日志"><DeliveryLog v-if="tab === 'logs'" /></a-tab-pane>
     </a-tabs>
     <HookForm ref="editor" @saved="load" />
-    <a-drawer v-if="log" open :title="log.name + ' · 投递日志'" :width="'min(720px,100vw)'" @close="log = undefined"
+    <a-drawer v-if="log" open :title="log.name ? log.name + ' · 投递日志' : '投递日志'" :width="'min(720px,100vw)'" @close="log = undefined"
       ><DeliveryLog :id="log.id"
     /></a-drawer>
   </section>
 </template>
 <script setup lang="ts">
-  import { ref, computed, watch } from 'vue';
+  import { ref, computed, watch, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -98,13 +98,20 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
   const appDefaults = computed(() => [
     ...(options.value?.view.includes('category') ? [{ key: 'category', dataIndex: 'category', title: '分类', width: 180 }] : []),
     ...(options.value?.view.includes('name') ? [{ key: 'name', dataIndex: 'name', title: '配置名称', width: 240 }] : []),
     { key: 'archive', dataIndex: 'resource', title: '业务模块', width: 160 },
     { key: 'status', dataIndex: 'disabledFlag', title: '状态', width: 96 },
   ]);
-  const actions = { key: 'actions', title: '操作', width: 240, fixed: 'right', headerQuery: false };
+  const displayRows = shallowRef<Hook[]>([]);
+  const locked = () => busy.value || tab.value !== 'list' || !can('query') || !!editor.value?.open || !!log.value;
+  const list = useRecordList(() => displayRows.value, {
+    disabled: locked,
+    open: (row) => editor.value?.show(row),
+  });
+  const selected = computed(() => locked() ? undefined : list.current);
   const columns = ref(appDefaults.value);
   const columnKey = computed(() => appDefaults.value.map((col) => col.dataIndex).join(','));
   watch(columnKey, () => {
@@ -148,18 +155,22 @@
     }
   }
   async function toggle(row: Hook) {
+    if (!can('status') || selected.value !== row) return;
+    const session = captureSession();
+    busy.value = true;
     try {
       await hooksApi.status(row);
     } catch {
-      message.warning('启停未确认，请核对最新状态');
+      if (isCurrentSession(session)) message.warning('启停未确认，请核对最新状态');
     } finally {
-      await load();
+      if (isCurrentSession(session)) await load();
     }
   }
   watch(
     () => [user.permissionsReady, user.permissionVersion],
     () => {
       options.value = undefined;
+      displayRows.value = [];
       log.value = undefined;
       tab.value = can('query') ? 'list' : 'logs';
       void load();

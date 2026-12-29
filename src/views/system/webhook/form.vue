@@ -91,7 +91,7 @@
     <template #footer
       ><a-space wrap
         ><a-button :disabled="busy" @click="close">取消</a-button>
-        <a-button v-if="writable" type="primary" :loading="busy" :disabled="!options" @click="save">{{ fixed ? '保存并选用' : '保存' }}</a-button>
+        <a-button v-if="hasWritableField" type="primary" :loading="busy" :disabled="!!current && unchanged" @click="save">{{ fixed ? '保存并选用' : '保存' }}</a-button>
         <span v-if="fixed">保存配置后，仍需发布页面使新绑定生效。</span></a-space
       ></template
     >
@@ -132,6 +132,7 @@
   const writable = computed(() => user.hasPermission('system:webhook:' + (current.value ? 'update' : 'add')));
   const see = (k: string) => !!options.value?.view.includes(k);
   const can = (k: string) => writable.value && see(k) && !!options.value?.[current.value ? 'edit' : 'add'].includes(k);
+  const hasWritableField = computed(() => ['name', 'category', 'address', 'headers', 'mapping'].some(can));
   const categories = computed(() => [...new Set(options.value?.items.flatMap((i) => (i.category ? [i.category] : [])))].map((value) => ({ value })));
   const match = (text: string, option: { value: string }) => option.value.toLowerCase().includes(text.toLowerCase());
   const batch = ref(false);
@@ -146,8 +147,9 @@
     () => options.value?.sources.filter((s) => s.path !== 'records' && !s.path.includes('.') && s.type === 'ARRAY') ?? []
   );
   const snapshot = () => JSON.stringify([name.value, category.value, address.value, headers.value, mapping.value, resource.value]);
-  let baseline = '',
-    seq = 0;
+  const baseline = ref('');
+  const unchanged = computed(() => baseline.value === snapshot());
+  let seq = 0;
   function clear() {
     ++seq;
     open.value = false;
@@ -156,11 +158,11 @@
     mapping.value = [];
     options.value = undefined;
     current.value = undefined;
-    baseline = '';
+    baseline.value = '';
   }
   function close() {
     if (!busy.value) {
-      if (baseline !== snapshot()) Modal.confirm({ title: '放弃未保存的配置？', onOk: clear });
+      if (!unchanged.value) Modal.confirm({ title: '放弃未保存的配置？', onOk: clear });
       else clear();
     }
   }
@@ -195,7 +197,7 @@
       name.value = detail?.name ?? '';
       headers.value = detail?.headers?.map((key) => ({ key, value: '' })) ?? [];
       mapping.value = detail?.mapping ?? template(opts.sources);
-      baseline = snapshot();
+      baseline.value = snapshot();
     } catch {
       if (request === seq) clear();
     } finally {
@@ -203,7 +205,7 @@
     }
   }
   async function save() {
-    if (busy.value || !writable.value) return;
+    if (busy.value || !hasWritableField.value || (current.value && unchanged.value)) return;
     if (!current.value && !['name', 'category', 'address', 'mapping'].every(can)) return message.warning('缺少必需字段的查看或新增权限');
     if ((can('name') && !name.value.trim()) || (can('category') && !category.value.trim()) || (!current.value && !address.value.trim())) {
       tab.value = 'request';
@@ -241,7 +243,7 @@
       busy.value = false;
     }
   }
-  defineExpose({ show });
+  defineExpose({ show, open });
 </script>
 <style scoped>
   .hook-form {
