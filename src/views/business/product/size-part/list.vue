@@ -182,6 +182,7 @@
           <a-tree-select
             v-model:value="moveTargetCategoryId"
             :tree-data="moveCategoryTreeOptions"
+            v-bind="treeScrollProps(moveCategoryTreeOptions)"
             tree-default-expand-all
             show-search
             tree-node-filter-prop="title"
@@ -202,6 +203,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();

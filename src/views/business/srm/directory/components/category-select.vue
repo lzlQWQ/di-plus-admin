@@ -2,6 +2,7 @@
   <a-tree-select
     :value="displayed"
     :tree-data="tree"
+    v-bind="treeScrollProps(tree)"
     :multiple="multiple"
     :disabled="disabled || !allowed || busy || failed"
     :placeholder="allowed ? placeholder : '无供货分类查看权限'"
@@ -18,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, shallowRef, watch } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';

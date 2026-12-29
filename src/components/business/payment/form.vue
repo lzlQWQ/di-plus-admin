@@ -53,6 +53,7 @@
                 tree-default-expand-all
                 allow-clear
                 :tree-data="tree"
+                v-bind="treeScrollProps(tree)"
                 placeholder="根分类"
               />
               <a-input-number v-else-if="key === 'sortOrder'" v-model:value="draft.sortOrder" :min="0" :precision="0" :max="2147483647" />
@@ -117,6 +118,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';

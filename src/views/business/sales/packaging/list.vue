@@ -6,6 +6,7 @@
           <a-tree-select
             v-model:value="treeValue"
             :tree-data="tree"
+            v-bind="treeScrollProps(tree, 'collapsed')"
             allow-clear
             show-search
             tree-node-filter-prop="title"
@@ -162,6 +163,7 @@
           <a-tree-select
             v-model:value="targetKey"
             :tree-data="targetTree"
+            v-bind="treeScrollProps(targetTree, 'collapsed')"
             tree-node-filter-prop="title"
             show-search
             allow-clear
@@ -188,6 +190,7 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, reactive, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';

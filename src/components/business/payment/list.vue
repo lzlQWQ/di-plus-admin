@@ -8,7 +8,8 @@
             multiple
             tree-default-expand-all
             allow-clear
-            :tree-data="categoryTree(categories)"
+            :tree-data="paymentTree"
+            v-bind="treeScrollProps(paymentTree)"
             style="width: 240px"
             placeholder="选择一组或多组方式"
             @dropdown-visible-change="loadGroups"
@@ -120,6 +121,7 @@
   <a-result v-else status="403" title="请检查查询权限" />
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, shallowRef, reactive, watch } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -153,6 +155,7 @@
   const query = reactive<PaymentQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const rows = ref<PaymentRow[]>([]);
   const categories = ref<PaymentRow[]>([]);
+  const paymentTree = computed(() => categoryTree(categories.value));
   const showGroups = computed(() => resource === 'basicPayMethod' && ['name', 'category', 'parentId'].every(view));
   let groupSeq = 0;
   async function loadGroups(visible: boolean) {

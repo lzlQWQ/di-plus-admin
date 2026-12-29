@@ -60,6 +60,7 @@
                   <a-tree-select
                     v-model:value="draft.parentId"
                     :tree-data="parentTreeOptions"
+                    v-bind="treeScrollProps(parentTreeOptions)"
                     :disabled="isParentDisabled || saving"
                     tree-default-expand-all
                     show-search
@@ -239,6 +240,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';

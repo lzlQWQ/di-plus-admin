@@ -50,6 +50,18 @@ async function mount(props: object = {}) {
 }
 
 describe('跨页面选择供货分类', () => {
+  it('面辅料同时选中时，小树使用实际行高滚动，大树保留虚拟滚动', async () => {
+    const other = { ...fabric, id: '9', firstName: '梭织面料', name: '全棉斜纹' };
+    queryList.mockResolvedValueOnce({ data: [fabric, trim, other] });
+    const { tree } = await mount({ mainName: '原料厂', multiple: true, value: [fabric.id, trim.id] });
+    expect(tree().value).toEqual([fabric.id, trim.id]);
+    expect(tree().virtual).toBe(false);
+    cleanup();
+    queryList.mockResolvedValueOnce({ data: Array.from({ length: 200 }, (_, i) => ({ ...fabric, id: `row-${i}`, name: `面料${i}` })) });
+    const large = await mount({ mainName: '原料厂', multiple: true });
+    expect(large.tree().virtual).toBe(true);
+  });
+
   it('只接受当前身份下的规范二级 ID，拒绝父项、加工厂、停用项和排除项', async () => {
     queryList.mockResolvedValue({ data: [fabric, trim, factory, { ...fabric, id: '4', enabled: false }] });
     const { tree, change, update } = await mount({ mainName: '原料厂', multiple: true, excludeIds: [trim.id], value: [fabric.id, trim.id] });

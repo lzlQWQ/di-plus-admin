@@ -28,6 +28,7 @@
         <a-tree-select
           v-model:value="parentId"
           :tree-data="choices"
+          v-bind="treeScrollProps(choices, 'simple')"
           tree-data-simple-mode
           allow-clear
           tree-node-filter-prop="title"
@@ -46,6 +47,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { ref, computed, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';

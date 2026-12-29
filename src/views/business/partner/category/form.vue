@@ -35,6 +35,7 @@
             <a-tree-select
               v-model:value="draft.parentId"
               :tree-data="parentTreeData"
+              v-bind="treeScrollProps(parentTreeData)"
               :disabled="!writable('parentId')"
               allow-clear
               show-search
@@ -161,6 +162,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';

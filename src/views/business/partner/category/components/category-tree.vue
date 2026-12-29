@@ -111,6 +111,7 @@
           <a-tree-select
             v-model:value="moveParentId"
             :tree-data="moveParentTree"
+            v-bind="treeScrollProps(moveParentTree)"
             :disabled="moveSubmitting"
             allow-clear
             show-search
@@ -133,6 +134,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined } from '@ant-design/icons-vue';

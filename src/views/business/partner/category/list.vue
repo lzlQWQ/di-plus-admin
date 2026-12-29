@@ -140,6 +140,7 @@
           <a-tree-select
             v-model:value="moveParentId"
             :tree-data="moveParentTree"
+            v-bind="treeScrollProps(moveParentTree)"
             :disabled="moveSubmitting"
             allow-clear
             show-search
@@ -162,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
   const extensionFilter = filterRef<string>();

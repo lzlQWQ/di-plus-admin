@@ -25,6 +25,7 @@
     :multiple="multiple"
     :value="treeValue"
     :tree-data="nodes"
+    v-bind="treeScrollProps(nodes)"
     :placeholder="awaitingLabel ? historicalLabel || '—' : placeholder"
     :loading="loading"
     :disabled="disabled || !can('query') || loading || failed"
@@ -38,6 +39,7 @@
   <a-button type="link" v-if="!sidebar && failed" @click="load">分类加载失败，点击重试</a-button>
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { computed, onMounted, ref, shallowRef } from 'vue';
   import { useCatalogAccess } from '../catalog';

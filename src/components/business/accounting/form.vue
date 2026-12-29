@@ -40,6 +40,7 @@
                 v-if="write(key)"
                 v-model:value="draft[key]"
                 :tree-data="tree"
+                v-bind="treeScrollProps(tree, 'simple')"
                 tree-data-simple-mode
                 tree-node-filter-prop="title"
                 show-search
@@ -56,6 +57,7 @@
                 v-if="write('adjustmentId')"
                 v-model:value="draft.adjustmentId"
                 :tree-data="tree"
+                v-bind="treeScrollProps(tree, 'simple')"
                 tree-data-simple-mode
                 tree-node-filter-prop="title"
                 show-search
@@ -129,6 +131,7 @@
               v-model:value="record.subjectId"
               :disabled="busy"
               :tree-data="tree"
+              v-bind="treeScrollProps(tree, 'simple')"
               tree-data-simple-mode
               tree-node-filter-prop="title"
               show-search
@@ -217,6 +220,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, reactive, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';

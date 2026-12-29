@@ -49,6 +49,7 @@
                     v-if="canQueryCategory"
                     v-model:value="draft.categoryId"
                     :tree-data="categoryTreeOptions"
+                    v-bind="treeScrollProps(categoryTreeOptions)"
                     :disabled="isFieldReadonly('categoryId') || saving"
                     tree-default-expand-all
                     show-search
@@ -466,6 +467,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import Decimal from 'decimal.js';

@@ -13,6 +13,7 @@
       show-search
       tree-node-filter-prop="title"
       :tree-data="options"
+      v-bind="treeScrollProps(options, 'collapsed')"
       :disabled="busy"
       placeholder="选择有操作权限的仓库"
     />
@@ -26,6 +27,7 @@
   <StockForm v-if="receipt" ref="form" kind="selfin" :task="receipt" @saved="done" />
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue';
   import { useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';

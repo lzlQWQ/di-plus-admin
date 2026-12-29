@@ -79,6 +79,7 @@
                       <a-tree-select
                         :value="undefined"
                         :tree-data="skills"
+                        v-bind="treeScrollProps(skills)"
                         :disabled="saving"
                         show-search
                         tree-node-filter-prop="value"
@@ -206,6 +207,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Id } from '/@/types/id';

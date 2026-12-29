@@ -127,6 +127,7 @@
                       tree-default-expand-all
                       tree-node-filter-prop="title"
                       :tree-data="categoryTreeOptions"
+                      v-bind="treeScrollProps(categoryTreeOptions)"
                       :disabled="isFieldReadonly('categoryIds') || saving || !categoryTreeOptions.length"
                       placeholder="请选择加工厂分类（可多选）"
                       style="width: 100%"
@@ -1100,6 +1101,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { supplierCodeIssue } from '/@/api/business/srm/profile/profile-model';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';

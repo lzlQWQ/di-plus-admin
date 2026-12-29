@@ -128,6 +128,7 @@
                   <a-tree-select
                     v-model:value="draft.categoryIds"
                     :tree-data="categoryTreeOptions"
+                    v-bind="treeScrollProps(categoryTreeOptions)"
                     :disabled="isFieldReadonly('categoryIds') || saving"
                     multiple
                     allow-clear
@@ -1066,6 +1067,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { supplierCodeIssue } from '/@/api/business/srm/profile/profile-model';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';

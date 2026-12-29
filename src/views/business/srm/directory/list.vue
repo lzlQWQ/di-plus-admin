@@ -23,6 +23,7 @@
           <a-tree-select
             :value="selected"
             :tree-data="tree.nodes"
+            v-bind="treeScrollProps(tree.nodes)"
             :loading="treeBusy"
             allow-clear
             show-search
@@ -149,6 +150,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, reactive, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';

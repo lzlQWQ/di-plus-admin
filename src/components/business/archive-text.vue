@@ -37,6 +37,7 @@
         v-if="source === 'basicWarehouse' && sources.includes(source)"
         v-model:value="id"
         :tree-data="warehouseTree"
+        v-bind="treeScrollProps(warehouseTree)"
         :tree-data-simple-mode="{ id: 'value', pId: 'parentId' }"
         :loading="loading"
         :disabled="loading"
@@ -61,6 +62,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { SearchOutlined } from '@ant-design/icons-vue';

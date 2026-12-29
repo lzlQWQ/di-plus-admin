@@ -1,7 +1,7 @@
 <!--  * 菜单 树形 下拉选择框  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-tree-select
-    v-bind="$attrs"
+    v-bind="{ ...treeScrollProps(treeData), ...$attrs }"
     :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
     :value="visibleIds"
     :tree-data="treeData"
@@ -21,6 +21,7 @@
   <span v-else-if="!loading && hiddenIds.length">部分原关联菜单不可用，保存时将保留。</span>
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { computed, onMounted, shallowRef, ref } from 'vue';
   import _ from 'lodash';

@@ -9,6 +9,7 @@
     :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
     :value="selectValue"
     :tree-data="filteredTreeData"
+    v-bind="treeScrollProps(filteredTreeData)"
     :field-names="{ label: 'departmentName', value: 'id', children: 'children' }"
     :multiple="multiple"
     :allow-clear="allowClear"
@@ -26,6 +27,7 @@
 </template>
 
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { computed, onMounted, ref, watch } from 'vue';
   import { departmentApi, type DepartmentOptionVO, type DepartmentVO } from '/@/api/system/department-api';

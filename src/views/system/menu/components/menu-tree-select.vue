@@ -4,6 +4,7 @@
     :dropdown-match-select-width="TREE_SELECT_POPUP_WIDTH"
     :value="props.value"
     :treeData="treeData"
+    v-bind="treeScrollProps(treeData)"
     :fieldNames="{ label: 'menuName', key: 'id', value: 'id' }"
     show-search
     style="width: 100%"
@@ -16,6 +17,7 @@
   />
 </template>
 <script setup lang="ts">
+  import { treeScrollProps } from '/@/utils/tree-select';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { onMounted, ref } from 'vue';
   import { menuApi } from '/@/api/system/menu-api';
