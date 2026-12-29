@@ -1,5 +1,5 @@
 <template>
-  <div v-if="active">
+  <div v-if="active" class="supplier-materials">
     <a-tabs :active-key="active.key" @change="switchView">
       <a-tab-pane v-for="view in views" :key="view.key" :tab="view.label" />
     </a-tabs>
@@ -73,3 +73,19 @@
     if (views.value.some((view) => view.key === key)) selected.value = key;
   }
 </script>
+
+<style scoped lang="less">
+  @media (max-height: 820px) {
+    .supplier-materials {
+      > .ant-tabs :deep(.ant-tabs-nav) {
+        margin-bottom: 4px;
+      }
+      > .ant-tabs :deep(.ant-tabs-tab) {
+        padding-block: 6px;
+      }
+      > p {
+        margin: 0 0 4px;
+      }
+    }
+  }
+</style>
