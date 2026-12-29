@@ -230,7 +230,7 @@
           </a-form-item>
         </a-form>
         <InlineFields :unsaved="dirty" v-if="!stock" :disabled="busy || !editable" />
-        <SourceFields v-else-if="current" module="supplyInventory" :id="current.id" />
+        <SourceFields v-else-if="current?.canReadInboundExtensions === true && can('query')" module="supplyInventory" :id="current.id" />
         <a-descriptions v-if="!stock && summary.length && !dirty" size="small" bordered :column="2">
           <a-descriptions-item v-for="key in summary" :key="key" :label="names[key]">{{ display(current!, key) }}</a-descriptions-item>
         </a-descriptions>

@@ -33,7 +33,7 @@ vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({ dirty: ref(false), load: vi.fn(), design: { schema: ref(), shown: () => true } }),
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
-vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: container('source-fields') }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
   __esModule: true,
   default: defineComponent({
@@ -53,9 +53,9 @@ vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: conta
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
-  default: defineComponent({ setup(_props, { attrs, expose }) {
+  default: defineComponent({ setup(_props, { attrs, expose, slots }) {
     expose({ requestClose: () => true });
-    return () => h('panel', attrs);
+    return () => h('panel', attrs, attrs.open && String(attrs.title).startsWith('库存台账') ? slots.default?.() : undefined);
   } }),
 }));
 
@@ -347,6 +347,23 @@ describe('供应列表和库存台账', () => {
     const { props } = await mount('Inbound', true);
     expect(props('a-result').status).toBe('403');
     expect(api.getRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['采购批次', true, true, true],
+    ['内部批次', undefined, true, false],
+    ['采购查询权已撤回', true, false, false],
+  ] as const)('库存台账打开%s时按详情授权决定是否加载入库扩展', async (_, flag, query, visible) => {
+    if (!query) api.denied.add('supply:inbound:query');
+    const { props, root } = await mount('Inbound', true);
+    api.getRequest.mockResolvedValueOnce({ data: { list: [{ id: row.id, canReadInboundExtensions: flag }], total: 1 } });
+    props('table').rowSelection.onChange([row.id]);
+    await settle();
+    await click(root, '详情');
+    expect(props('panel').open).toBe(true);
+    const source = all(root).find((item) => item.type === 'source-fields');
+    if (visible) expect(source?.props).toMatchObject({ module: 'supplyInventory', id: row.id });
+    else expect(source).toBeUndefined();
   });
 
   it('多选不能直接审核或查看详情，单选详情使用原始长整型文本并显示页内位置', async () => {

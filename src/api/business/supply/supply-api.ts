@@ -47,6 +47,7 @@ export type SupplyRow = {
   number: string;
   history?: Record<string, string>[];
   movements?: Record<string, string>[];
+  canReadInboundExtensions?: boolean;
   revision?: Record<string, string>[];
   [key: string]: unknown;
 };
