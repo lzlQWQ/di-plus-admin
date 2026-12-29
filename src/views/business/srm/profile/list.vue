@@ -32,11 +32,13 @@
           </a-form-item>
         </template>
         <template v-else>
-          <a-form-item v-if="view('status') && !pending" label="审批状态" class="query-form-item">
-            <EnumSelect v-model:value="query.status" enum-name="SRM_PROFILE_STATUS_ENUM" width="125px" placeholder="全部" />
+          <a-form-item v-if="view('status') && !pending" label="办理状态" class="query-form-item">
+            <EnumSelect v-model:value="query.status" enum-name="SRM_PROFILE_STATUS_ENUM" width="125px" placeholder="全部" :disabled="query.mine" />
           </a-form-item>
           <a-form-item v-if="!pending" class="query-form-item">
-            <a-checkbox v-model:checked="query.mine">仅待我审批</a-checkbox>
+            <a-checkbox v-model:checked="query.mine" @change="query.status = query.mine && view('status') ? 'PENDING' : undefined"
+              >仅待我审批</a-checkbox
+            >
           </a-form-item>
         </template>
         <a-form-item class="query-form-item">
@@ -107,7 +109,12 @@
             <a v-if="canDetail && record[column.dataIndex]" @click.stop="list.open(record)">{{ record[column.dataIndex] }}</a>
             <template v-else>{{ record[column.dataIndex] || '—' }}</template>
           </TextEllipsis>
-          <EnumTag v-else-if="enums[column.dataIndex]" :value="record[column.dataIndex]" :enum-name="enums[column.dataIndex]" />
+          <template v-else-if="enums[column.dataIndex]">
+            <EnumTag :value="record[column.dataIndex]" :enum-name="enums[column.dataIndex]" />
+            <div v-if="column.dataIndex === 'stage' && view('stage') && view('status') && record.status === 'PENDING' && supplySignProgress(record)">
+              {{ supplySignProgress(record) }}
+            </div>
+          </template>
           <template v-else-if="column.dataIndex === 'admitted'">{{ record.admitted == null ? '—' : record.admitted ? '已准入' : '未准入' }}</template>
           <template v-else-if="column.dataIndex === 'exited'">{{ record.exited == null ? '—' : record.exited ? '已清退' : '未清退' }}</template>
           <template v-else-if="column.dataIndex === 'archiveName'">{{ record.proposed?.name || record.previous?.name || '—' }}</template>
@@ -135,7 +142,7 @@
 <script setup lang="ts">
   import { computed, ref, shallowRef, watch } from 'vue';
   import { profileApi } from '/@/api/business/srm/profile/profile-api';
-  import type { Application, Profile, ArchiveType, ProfileQuery } from '/@/api/business/srm/profile/profile-model';
+  import { supplySignProgress, type Application, type Profile, type ArchiveType, type ProfileQuery } from '/@/api/business/srm/profile/profile-model';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
@@ -184,8 +191,8 @@
           number: '申请单号',
           archiveName: '档案全称',
           action: '申请类型',
-          status: '审批状态',
-          stage: '审批节点',
+          status: '办理状态',
+          stage: '流程节点',
           reason: '申请原因',
           createByName: '申请人',
           approverName: '审批人',

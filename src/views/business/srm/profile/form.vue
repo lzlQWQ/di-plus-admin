@@ -10,47 +10,65 @@
     :draft="tracked"
     :change-labels="labels"
     :save-changes="isRequest && !blocked ? submit : undefined"
-    save-label="提交申请"
+    :save-label="submitLabel"
     @close="close"
   >
-    <a-spin :spinning="loading">
-      <template v-if="blocked">
+    <a-spin :spinning="loading" :tip="mode === 'APPLICATION' ? '正在读取申请记录' : '正在读取供方资料'">
+      <div v-if="loading" class="profile-loading" />
+      <template v-else-if="blocked">
         <a-alert type="warning" :message="blocked" show-icon />
         <template v-if="results.length && targets.length > 1">
           <div v-for="(item, i) in targets" :key="item.id" class="impact">{{ i + 1 }}. {{ identity(item) }} · {{ results[i] || '未执行' }}</div>
         </template>
       </template>
-      <template v-else-if="!loading && open">
+      <div v-else-if="open" class="profile-body">
         <a-alert v-if="approvalWarning" type="warning" show-icon :message="approvalWarning" />
         <a-alert v-if="archiveReadonly" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
         <template v-if="application">
+          <div v-if="workflowHint" class="workflow" role="status">{{ workflowHint }}</div>
           <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2, lg: 3 }">
             <a-descriptions-item v-if="changeView('number')" label="申请单号">{{ application.number }}</a-descriptions-item>
             <a-descriptions-item v-if="changeView('action')" label="申请类型"
               ><EnumTag enum-name="SRM_PROFILE_ACTION_ENUM" :value="application.action"
             /></a-descriptions-item>
-            <a-descriptions-item v-if="changeView('status')" label="审批状态"
+            <a-descriptions-item v-if="changeView('status')" label="办理状态"
               ><EnumTag enum-name="SRM_PROFILE_STATUS_ENUM" :value="application.status"
             /></a-descriptions-item>
-            <a-descriptions-item v-if="changeView('stage')" label="审批节点"
+            <a-descriptions-item v-if="changeView('stage')" label="流程节点"
               ><EnumTag enum-name="SRM_PROFILE_STAGE_ENUM" :value="application.stage"
             /></a-descriptions-item>
             <a-descriptions-item v-if="changeView('createByName')" label="申请人">{{ application.createByName || '—' }}</a-descriptions-item>
-            <a-descriptions-item v-if="changeView('approverName')" label="当前审批人">{{ application.approverName || '—' }}</a-descriptions-item>
+            <a-descriptions-item v-if="changeView('approverName') && application.approverName" label="当前审批人">{{
+              application.approverName
+            }}</a-descriptions-item>
             <a-descriptions-item v-if="changeView('createTime')" label="申请时间">{{ application.createTime }}</a-descriptions-item>
+          </a-descriptions>
+          <a-descriptions
+            v-if="changeView('reason') || (changeView('opinion') && application.opinion) || (application.attachment && changeView('attachmentId') && has('proof'))"
+            size="small"
+            bordered
+            :column="1"
+          >
             <a-descriptions-item v-if="changeView('reason')" label="原因">{{ application.reason }}</a-descriptions-item>
-            <a-descriptions-item v-if="changeView('opinion')" label="审批意见">{{ application.opinion || '—' }}</a-descriptions-item>
+            <a-descriptions-item v-if="changeView('opinion') && application.opinion" label="审批意见">{{
+              application.opinion
+            }}</a-descriptions-item>
             <a-descriptions-item v-if="application.attachment && changeView('attachmentId') && has('proof')" label="附件">
               <FilePreview :file-list="[application.attachment]" />
             </a-descriptions-item>
           </a-descriptions>
-          <ProfileSnapshot :archive-type="kind" :previous="application.previous" :proposed="application.proposed" compare />
-          <ProfileFields resource="srmProfileChange" :record="application" :editable="false" />
           <a-form v-if="canDecide" :model="formModel" layout="vertical">
             <a-form-item label="本次审批意见" required name="opinion">
-              <a-textarea v-model:value="opinion" :maxlength="1000" :disabled="saving" :rows="2" />
+              <a-textarea v-model:value="opinion" :maxlength="1000" :disabled="saving" :rows="2" placeholder="请核对下方变更内容并填写审批意见" />
             </a-form-item>
           </a-form>
+          <ArchivedFinance
+            v-if="!archiveReadonly && changeView('status') && application.status === 'APPROVED'"
+            :key="application.id"
+            :application="application"
+          />
+          <ProfileSnapshot :archive-type="kind" :previous="application.previous" :proposed="application.proposed" compare />
+          <ProfileFields resource="srmProfileChange" :record="application" :editable="false" />
         </template>
         <template v-else-if="mode === 'DETAIL'">
           <ProfileSnapshot :archive-type="kind" :proposed="current" />
@@ -69,10 +87,20 @@
         </template>
         <a-form v-else-if="!archiveReadonly" :model="formModel" layout="vertical" :disabled="saving" class="profile-request">
           <template v-if="statusMode">
+            <div class="workflow" role="status">
+              <strong>整档{{ statusLabel }}</strong>
+              <span>发起 → 供应链总监会签 → 设计总监审批 → 生效</span>
+              <span v-if="adminTrial">开发环境可在「准入与变更申请」勾选「仅待我审批」，逐步办理本人发起的申请。</span>
+            </div>
             <a-alert
               type="warning"
               show-icon
-              :message="'所选 ' + targets.length + ' 家将逐家提交整档申请。请核对未结采购、欠款及待审批事项，清退不会删除历史结算。'"
+              :message="
+                '所选 ' +
+                targets.length +
+                ' 家将分别生成整档申请。请核对未结采购、欠款及待审批事项。' +
+                (mode === 'EXIT' ? '清退将停用档案，保留历史结算。' : '')
+              "
             />
             <div v-for="(row, i) in targets" :key="row.id" class="impact">
               <strong>{{ i + 1 }}. {{ identity(row) }}</strong>
@@ -97,6 +125,11 @@
             </div>
           </template>
           <template v-else>
+            <div class="workflow" role="status">
+              <strong>{{ mode === 'ADMIT' ? '供方准入' : '资料变更' }}</strong>
+              <span>提交 → 校验通过 → 归档生效</span>
+              <span>无需审批，请在提交前核对信息。</span>
+            </div>
             <a-alert
               v-if="current"
               show-icon
@@ -104,14 +137,10 @@
               :message="
                 identity(current) + (view('relationCount') && current.relationCount != null ? ' · 影响 ' + current.relationCount + ' 个组合' : '')
               "
-              :description="
-                mode === 'ADMIT'
-                  ? '沿用已有档案。请核对开票资料和主要分类。准入依次由第一总监、第二总监、财务审核人审批。'
-                  : '审批通过后变更生效。基本资料和联系人请到原档案维护，分类调整请到供货组合与交接办理。'
-              "
+              :description="mode === 'ADMIT' ? '沿用已有档案，请核对开票资料和主要分类。' : '基本资料和联系人请到原档案维护。'"
             />
-            <a-alert v-else type="info" show-icon message="填写全称后可查重，已有档案请在列表选中后点击「关联准入」。准入依次由第一总监、第二总监、财务审核人审批。" />
-            <a-tabs v-if="groups.length" v-model:active-key="tab">
+            <a-alert v-else type="info" show-icon message="填写全称后可查重。已有档案请在列表选中后点击「关联准入」。" />
+            <a-tabs v-if="groups.length || showCategories" v-model:active-key="tab">
               <a-tab-pane v-for="group in groups" :key="group.key" :tab="group.title" force-render>
                 <div class="profile-grid">
                   <div v-for="field in group.fields" :key="field" :class="{ wide: long(field) }">
@@ -129,9 +158,10 @@
                         v-model:value="draft[field]"
                         :min="0"
                         :max="100"
-                        :disabled="!editable(field) || saving"
+                        :disabled="!editable(field) || saving || noInvoice"
                         style="width: 100%"
                       />
+                      <span v-else-if="field === 'processCraft' && !manualCraft" class="craft-value">{{ craftPreview }}</span>
                       <CommonSelect
                         v-else-if="(field === 'ownerId' || field === 'introducerId') && editable(field)"
                         type="user"
@@ -172,17 +202,14 @@
                         :maxlength="field === 'code' ? undefined : limits[field] ?? 100"
                         :placeholder="field === 'code' ? '留空自动生成' : field === 'website' ? 'https://' : undefined"
                       />
-                      <div v-if="!editable(field) && field !== 'supplyType'" class="field-readonly-tip">【无修改权限】</div>
+                      <div v-if="!editable(field) && field !== 'supplyType' && (field !== 'processCraft' || manualCraft)" class="field-readonly-tip">
+                        【无修改权限】
+                      </div>
                       <div v-if="mode === 'CHANGE' && edited(field)" class="previous">原值 {{ previousValue(field) }}</div>
                     </a-form-item>
                   </div>
                 </div>
-                <a-alert
-                  v-if="group.key === 'billing' && invoiceConflict"
-                  type="warning"
-                  show-icon
-                  message="开票能力和票种或税点存在冲突，请财务核实。"
-                />
+                <a-alert v-if="group.key === 'billing' && invoiceConflict" type="warning" show-icon :message="invoiceConflict" />
                 <template v-if="group.key === 'data' && isNew">
                   <a-button :loading="checking" :disabled="saving" @click="checkExisting">检索已有档案</a-button>
                   <a-alert v-if="checked && !matches.length" type="success" show-icon message="在有权查看的档案内未查到匹配项" />
@@ -195,9 +222,14 @@
                   </template>
                 </template>
               </a-tab-pane>
-              <a-tab-pane v-if="mode === 'ADMIT'" key="categories" tab="供货分类" force-render>
-                <a-button v-if="!draft.supplyType" type="link" @click="tab = 'data'">请先到「供方资料」选择供货类型</a-button>
-                <a-form-item label="供货分类" name="categoryIds" :rules="[{ required: true, type: 'array', min: 1, message: '请选择供货分类' }]">
+              <a-tab-pane v-if="showCategories" key="categories" tab="供货分类" force-render>
+                <a-button v-if="!draft.supplyType && mode === 'ADMIT'" type="link" @click="tab = 'data'">请先到「供方资料」选择供货类型</a-button>
+                <a-form-item
+                  v-if="mode === 'ADMIT'"
+                  label="供货分类"
+                  name="categoryIds"
+                  :rules="[{ required: true, type: 'array', min: 1, message: '请选择供货分类' }]"
+                >
                   <CategorySelect
                     :value="categoryIds"
                     multiple
@@ -207,20 +239,64 @@
                     @change="selectCategories"
                   />
                 </a-form-item>
-                <a-form-item label="主要分类（仅选一项）" required name="primaryCategoryId">
+                <template v-else>
+                  <a-alert v-if="categoryIssue" type="warning" show-icon :message="categoryIssue" />
+                  <a-checkbox v-else v-model:checked="adjustCategories" :disabled="saving || categoriesChanged">变更供货分类</a-checkbox>
+                  <a-form-item
+                    v-if="adjustCategories && (canChangeCategory('add') || canChangeCategory('restore'))"
+                    label="新增或恢复分类"
+                    name="categoryIds"
+                  >
+                    <CategorySelect
+                      :value="[]"
+                      multiple
+                      :exclude-ids="categoryIds"
+                      :main-name="mainName"
+                      placeholder="选择二级分类，已解除的分类将恢复"
+                      :disabled="saving"
+                      @change="addCategories"
+                    />
+                  </a-form-item>
+                </template>
+                <template v-if="mode === 'ADMIT' && kind === 2 && view('processCraft')">
+                  <div class="craft-value" role="status">
+                    <strong>加工工艺</strong> {{ craftPreview }}
+                    <a-button v-if="craftFailed" type="link" @click="loadCrafts">重新读取</a-button>
+                    <a-button v-if="manualCraft" type="link" @click="tab = 'data'">到供方资料填写</a-button>
+                  </div>
+                </template>
+                <div v-if="mode === 'CHANGE' && !adjustCategories" class="primary-options">
+                  <div v-for="item in selected" :key="item.id">{{ item.path }} <strong v-if="item.id === primaryCategoryId">（主要）</strong></div>
+                </div>
+                <a-form-item v-else label="主要分类（仅选一项）" :required="canSetPrimary" name="primaryCategoryId">
                   <span v-if="!selected.length" class="previous">选择供货分类后，在此指定主要分类</span>
-                  <a-radio-group v-model:value="primaryCategoryId" :disabled="saving" class="primary-options">
-                    <a-radio v-for="item in selected" :key="item.id" :value="item.id">{{
-                      [item.mainName, item.firstName, item.name].filter(Boolean).join(' / ')
-                    }}</a-radio>
+                  <a-radio-group v-model:value="primaryCategoryId" :disabled="saving || !canSetPrimary" class="primary-options">
+                    <div v-for="item in selected" :key="item.id" class="category-row">
+                      <a-radio :value="item.id">{{ item.path }}</a-radio>
+                      <template v-if="mode === 'CHANGE'">
+                        <span v-if="!originalIds.includes(item.id)">{{ isRestore(item.id) ? '将恢复' : '将新增' }}</span>
+                        <a-button v-if="canRemove(item.id)" type="link" danger :disabled="saving" @click="removeCategory(item.id)">{{
+                          originalIds.includes(item.id) ? '解除' : '取消添加'
+                        }}</a-button>
+                      </template>
+                    </div>
                   </a-radio-group>
                 </a-form-item>
+                <div v-if="mode === 'CHANGE' && categoriesChanged" class="category-summary">
+                  <span v-for="item in removed" :key="item.id">将解除 {{ item.path }}</span>
+                  <span v-if="primaryCategoryId !== current?.primaryCategoryId">主要分类已调整，请核对后提交。</span>
+                  <a-button :disabled="saving" @click="resetCategories">撤销分类调整</a-button>
+                </div>
               </a-tab-pane>
             </a-tabs>
             <ProfileFields ref="profileExtra" resource="srmProfile" :record="mode === 'CHANGE' ? current : undefined" editable :disabled="saving" />
           </template>
           <a-form-item label="申请原因" name="reason" required
-            ><a-textarea v-model:value="reason" :maxlength="1000" :rows="2" placeholder="请说明本次申请的原因，供审批人核对"
+            ><a-textarea
+              v-model:value="reason"
+              :maxlength="1000"
+              :rows="2"
+              :placeholder="statusMode ? '请说明本次申请的原因，供审批人核对' : '请填写本次办理原因，随记录归档'"
           /></a-form-item>
           <a-form-item v-if="canAttach && targets.length <= 1" label="申请附件" name="attachmentId">
             <FileUpload
@@ -236,15 +312,13 @@
           </a-form-item>
           <ProfileFields ref="changeExtra" resource="srmProfileChange" editable :disabled="saving" />
         </a-form>
-      </template>
+      </div>
     </a-spin>
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy" @click="requestClose">取消</a-button>
         <template v-if="!blocked && !loading">
-          <a-button v-if="isRequest" type="primary" :loading="saving" :disabled="busy" @click="submit()"
-            >提交{{ targets.length > 1 ? ' ' + targets.length + ' 家' : '' }}申请</a-button
-          >
+          <a-button v-if="isRequest" type="primary" :loading="saving" :disabled="busy" @click="submit()">{{ submitLabel }}</a-button>
           <span v-if="pendingUploads.size" role="status">正在上传 {{ pendingUploads.size }} 份附件，请稍候</span>
           <a-button v-if="canUpdate" type="primary" :loading="saving" :disabled="!profileExtra?.dirty" @click="submit()">保存</a-button>
           <a-popconfirm v-if="canWithdraw" title="确认撤回这份申请？" @confirm="submit('WITHDRAW')"
@@ -265,11 +339,12 @@
   import { message } from 'ant-design-vue';
   import { profileApi } from '/@/api/business/srm/profile/profile-api';
   import { rulesApi } from '/@/api/business/srm/rules/rules-api';
-  import { canViewSetting, settingLabels } from '/@/api/business/srm/rules/rules-model';
+  import { canViewSetting } from '/@/api/business/srm/rules/rules-model';
   import {
     archiveLabels,
     fieldLabels,
     profilePatch,
+    supplySignProgress,
     checkedWebsite,
     admissionIssue,
     type Profile,
@@ -282,6 +357,7 @@
     type Field,
   } from '/@/api/business/srm/profile/profile-model';
   import type { DirectoryVO } from '/@/api/business/srm/directory/directory-model';
+  import { directoryApi } from '/@/api/business/srm/directory/directory-api';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
@@ -293,6 +369,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
   import ProfileFields from '/@/views/business/srm/profile/components/profile-fields.vue';
+  import ArchivedFinance from '/@/views/business/srm/profile/components/archived-finance.vue';
   import ProfileSnapshot from '/@/views/business/srm/profile/components/profile-snapshot.vue';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import { SRM_PROFILE_ACTION_ENUM, SRM_PROFILE_ABILITY_ENUM, SRM_PROFILE_KIND_ENUM } from '/@/constants/business/srm/profile/profile-const';
@@ -317,7 +394,7 @@
     saving = ref(false),
     checking = ref(false);
   const pendingUploads = reactive(new Set<string>());
-  const busy = computed(() => loading.value || saving.value || checking.value || pendingUploads.size > 0);
+  const busy = computed(() => loading.value || saving.value || checking.value || pendingUploads.size > 0 || craftLoading.value);
   function setPending(key: string, pending: boolean) {
     if (pending) pendingUploads.add(key);
     else pendingUploads.delete(key);
@@ -336,7 +413,9 @@
   const current = computed(() => targets.value[0]);
   const draft = ref<Fields>({});
   const original = shallowRef<Fields>({});
-  const selected = shallowRef<DirectoryVO[]>([]);
+  type Category = { id: Id; path: string };
+  const selected = shallowRef<Category[]>([]);
+  const adjustCategories = ref(false);
   const categoryIds = computed(() => selected.value.map((item) => item.id));
   const primaryCategoryId = ref<Id>();
   // 控件更新后 FormItem 会在同一事件中取值校验，直接引用各字段，避免读到上一次渲染的快照。
@@ -346,8 +425,14 @@
   const checked = ref(false),
     confirmed = ref(false);
   const isRequest = computed(() => !archiveReadonly.value && mode.value !== 'APPLICATION' && mode.value !== 'DETAIL');
-  const isNew = computed(() => mode.value === 'ADMIT' && !current.value);
+  const isNew = ref(false);
   const statusMode = computed(() => ['ENABLE', 'DISABLE', 'EXIT'].includes(mode.value));
+  const statusLabel = computed(() => (mode.value === 'DETAIL' || mode.value === 'APPLICATION' ? '' : SRM_PROFILE_ACTION_ENUM[mode.value].desc));
+  const submitLabel = computed(() => {
+    if (mode.value === 'ADMIT') return '提交准入并生效';
+    if (mode.value === 'CHANGE') return '提交变更并生效';
+    return targets.value.length > 1 ? '提交 ' + targets.value.length + ' 家申请' : '提交申请';
+  });
   const labels = {
     ...fieldLabels,
     opinion: '审批意见',
@@ -375,7 +460,8 @@
     if (mode.value === 'APPLICATION')
       return subject + '申请详情' + (changeView('number') && application.value?.number ? ' · ' + application.value.number : '');
     if (mode.value === 'DETAIL') return subject + '供货资料' + (current.value ? ' · ' + identity(current.value) : '');
-    if (mode.value === 'ADMIT') return subject + (current.value ? '关联准入' : '新建准入');
+    if (mode.value === 'ADMIT') return subject + (isNew.value ? '新建准入' : '关联准入');
+    if (mode.value === 'CHANGE') return subject + '资料变更';
     return subject + SRM_PROFILE_ACTION_ENUM[mode.value].desc + '申请';
   });
   const source = computed(() => (kind.value === 1 ? 'partnerSupplier' : 'partnerFactory'));
@@ -388,7 +474,14 @@
   const createEdit = (field: string) => view(field) && user.canEditField('srmProfileCreate', field);
   const canAttach = computed(() => requestEdit('attachmentId') && has('proof') && user.hasPermission('support:file:upload'));
   const canUpdate = computed(() => !archiveReadonly.value && mode.value === 'DETAIL' && !!current.value?.version && has('change'));
-  const canWithdraw = computed(() => !archiveReadonly.value && application.value?.canWithdraw === true && has('withdraw'));
+  const canWithdraw = computed(
+    () =>
+      !archiveReadonly.value &&
+      application.value?.canWithdraw === true &&
+      application.value.status === 'PENDING' &&
+      changeView('status') &&
+      has('withdraw')
+  );
   const canDecide = computed(
     () =>
       !archiveReadonly.value &&
@@ -396,23 +489,41 @@
       ['action', 'reason', 'stage', 'status'].every(changeView) &&
       partner('detail') &&
       !!application.value.stage &&
+      application.value.stage !== 'ARCHIVE' &&
+      application.value.status === 'PENDING' &&
       has(application.value.stage === 'FINANCE' ? 'finance' : 'approve') &&
       user.canEditField('srmProfileChange', 'opinion')
   );
+  const workflowHint = computed(() => {
+    const row = application.value;
+    if (!row || !['action', 'status', 'stage'].every(changeView)) return '';
+    if (row.stage === 'ARCHIVE' && row.status === 'APPROVED') return '本次办理已归档，资料已生效。';
+    if (row.status !== 'PENDING') return '';
+    if (row.stage === 'FINANCE') return '历史申请待财务复核，复核通过后生效。';
+    if (row.stage === 'DIRECTOR1') {
+      const progress = supplySignProgress(row);
+      if (progress) return `供应链总监会签（${progress}）。全部同意后转交设计总监，任一人退回或驳回即结束本次申请。`;
+      return '当前由供应链总监审批，通过后转交设计总监。';
+    }
+    if (row.stage === 'DIRECTOR2') return row.action === 'ADMIT' ? '历史准入申请待设计总监审批。' : '当前由设计总监审批，通过后生效。';
+    return '';
+  });
   const mainName = computed(() =>
     kind.value === 2 ? '加工厂' : draft.value.supplyType === 'FABRIC' ? '面料' : draft.value.supplyType === 'TRIM' ? '辅料' : '原料厂'
   );
-  const invoiceConflict = computed(
-    () =>
-      (draft.value.invoiceAbility === 'YES' && draft.value.invoiceKind === 'NONE') ||
-      (draft.value.invoiceAbility === 'NO' &&
-        ((!!draft.value.invoiceKind && draft.value.invoiceKind !== 'NONE') ||
-          [draft.value.actualRate, draft.value.invoiceRate].some((rate) => rate && /[1-9]/.test(rate))))
-  );
+  const invoiceConflict = computed(() => {
+    const { invoiceAbility, invoiceKind, actualRate, invoiceRate } = draft.value;
+    if (invoiceAbility === 'YES' && invoiceKind === 'NONE') return '已选择可开票，请核对发票类型。';
+    if (invoiceAbility === 'NO' && ((invoiceKind && invoiceKind !== 'NONE') || [actualRate, invoiceRate].some((rate) => rate && /[1-9]/.test(rate))))
+      return '不可开票时，发票类型应为无或留空，税率和税点不能大于零。';
+    return '';
+  });
+  const noInvoice = computed(() => mode.value === 'ADMIT' && draft.value.invoiceKind === 'NONE');
   const fields = computed(() =>
     (Object.keys(fieldLabels) as Field[]).filter((key) => {
       if (key in archiveLabels) return isNew.value && sourceView(key);
-      if (key === 'supplyType' && kind.value === 1 && !sourceView('supplierType')) return false;
+      if (key === 'development') return false;
+      if (key === 'supplyType' && (kind.value === 2 || !sourceView('supplierType'))) return false;
       if (kind.value === 1 && ['processType', 'processCraft'].includes(key)) return false;
       if (['introducerId', 'ownerId'].includes(key) && !user.canViewField('systemUser', 'realName')) return false;
       if (['licenseFileId', 'invoiceFileId'].includes(key) && !has('proof')) return false;
@@ -422,7 +533,7 @@
   function groupOf(field: Field) {
     if (['enterpriseTaxNumber', 'invoiceAbility', 'invoiceKind', 'invoiceRate', 'actualRate', 'licenseFileId', 'invoiceFileId'].includes(field))
       return 'billing';
-    if (['development', 'sourceProcess', 'externalId', 'introducerId', 'ownerId'].includes(field)) return 'cooperation';
+    if (['sourceProcess', 'externalId', 'introducerId', 'ownerId'].includes(field)) return 'cooperation';
     return 'data';
   }
   const groups = computed(() =>
@@ -447,17 +558,17 @@
     creditCode: 64,
     website: 512,
     enterpriseTaxNumber: 64,
-    development: 1000,
     sourceProcess: 120,
     externalId: 120,
     processType: 120,
   };
-  const long = (field: Field) => ['address', 'remark', 'development', 'processCraft'].includes(field);
+  const long = (field: Field) => ['address', 'remark', 'processCraft'].includes(field);
   function editable(field: Field) {
     if (!fields.value.includes(field)) return false;
     if (field in archiveLabels) return user.canEditField(source.value, field);
     if (['ownerId', 'introducerId'].includes(field) && !user.hasPermission('system:user:query')) return false;
     if (field === 'supplyType' && (!isNew.value || kind.value === 2)) return false;
+    if (field === 'processCraft' && !manualCraft.value) return false;
     if (['licenseFileId', 'invoiceFileId'].includes(field) && !user.hasPermission('support:file:upload')) return false;
     return mode.value === 'ADMIT' ? createEdit(field) : mode.value === 'CHANGE' && user.canEditField('srmProfile', field);
   }
@@ -468,7 +579,10 @@
       if (kind.value === 1) keys.push('supplyType');
       else keys.push('shortName', 'email', 'contactName', 'contactPhone', 'address');
     }
-    if (kind.value === 2) keys.push('processType', 'processCraft');
+    if (kind.value === 2) {
+      keys.push('processType');
+      if (manualCraft.value) keys.push('processCraft');
+    }
     return keys.filter((key) => mode.value === 'ADMIT' || editable(key));
   });
   function permissionIssue(action: Mode, newRecord: boolean) {
@@ -480,7 +594,7 @@
       return '缺少申请权限或申请类型、原因填写权';
     if (action === 'ADMIT') {
       if (newRecord && !['code', 'name', 'shortName'].every(sourceView)) return '准入查重需要原档编码、全称和简称查看权限';
-      if (!view('supplyType') || (newRecord && !createEdit('supplyType')) || (kind.value === 1 && !sourceView('supplierType')))
+      if (kind.value === 1 && (!view('supplyType') || (newRecord && !createEdit('supplyType')) || !sourceView('supplierType')))
         return '缺少供货类型权限';
       if (newRecord && (!partner('create') || (kind.value === 1 && !user.canEditField(source.value, 'supplierType'))))
         return '缺少原档案创建或供货类型填写权限';
@@ -509,14 +623,147 @@
       primaryCategoryId.value = undefined;
     }
     draft.value[field] = value;
+    if (field === 'invoiceKind' && noInvoice.value) {
+      for (const rate of ['invoiceRate', 'actualRate'] as const) if (editable(rate)) draft.value[rate] = '0';
+    }
   }
-  function selectCategories(_value: unknown, items: DirectoryVO[]) {
-    if (items.some((item) => (kind.value === 1 ? !['面料', '辅料'].includes(item.mainName ?? '') : item.mainName !== '加工厂'))) {
-      message.warning('供货分类与档案身份不一致');
+  const showCategories = computed(
+    () =>
+      mode.value === 'ADMIT' ||
+      (mode.value === 'CHANGE' &&
+        kind.value === 1 &&
+        view('categoryIds') &&
+        view('primaryCategoryId') &&
+        user.hasPermission('srm:relation:query') &&
+        user.hasPermission('srm:directory:query') &&
+        ['archiveId', 'categoryId', 'enabled', 'primaryFlag'].every((key) => user.canViewField('srmRelation', key)) &&
+        ['mainName', 'firstName', 'name'].every((key) => user.canViewField('srmDirectory', key)))
+  );
+  const originalIds = computed(() => current.value?.categoryIds ?? []);
+  const baseline = computed(() => originalIds.value.map((id, i) => ({ id, path: current.value?.categoryPaths?.[i] ?? '' })));
+  const categoryIssue = computed(() => {
+    const row = current.value;
+    if (!showCategories.value || mode.value !== 'CHANGE') return '';
+    if (!['categoryIds', 'primaryCategoryId'].every((key) => user.canEditField('srmProfile', key)))
+      return '供货分类仅可查看，缺少分类或主要分类修改权限。';
+    if (!draft.value.supplyType || !user.canViewField('srmDirectory', 'enabled')) return '请核对供货类型和分类启停状态查看权限。';
+    if (!['add', 'restore', 'remove', 'primary'].some((action) => user.hasPermission('srm:relation:' + action))) return '当前仅有供货分类查看权限。';
+    if (
+      !row?.categoryVersions ||
+      !row.categoryIds ||
+      !row.categoryPaths ||
+      row.categoryIds.length !== row.categoryPaths.length ||
+      baseline.value.some((item) => !item.path || row.categoryVersions?.[item.id] == null)
+    )
+      return '未取得完整供货组合，暂不可调整分类。其他资料仍可修改。';
+    return '';
+  });
+  function canChangeCategory(operation: 'add' | 'restore' | 'remove' | 'primary') {
+    const field = operation === 'add' ? 'categoryId' : operation === 'primary' ? 'primaryFlag' : 'enabled';
+    return (
+      mode.value === 'CHANGE' &&
+      showCategories.value &&
+      !categoryIssue.value &&
+      user.hasPermission('srm:relation:' + operation) &&
+      user.canEditField('srmRelation', field)
+    );
+  }
+  const canSetPrimary = computed(() => mode.value === 'ADMIT' || canChangeCategory('primary'));
+  const isRestore = (id: Id) => !originalIds.value.includes(id) && current.value?.categoryVersions?.[id] != null;
+  const canRemove = (id: Id) =>
+    !originalIds.value.includes(id) || (canChangeCategory('remove') && (id !== current.value?.primaryCategoryId || canSetPrimary.value));
+  const removed = computed(() => baseline.value.filter((item) => !categoryIds.value.includes(item.id)));
+  const categoriesChanged = computed(
+    () =>
+      mode.value === 'CHANGE' &&
+      (primaryCategoryId.value !== current.value?.primaryCategoryId ||
+        removed.value.length > 0 ||
+        categoryIds.value.some((id) => !originalIds.value.includes(id)))
+  );
+  function resetCategories() {
+    selected.value = baseline.value;
+    primaryCategoryId.value = current.value?.primaryCategoryId;
+  }
+  function categoryRows(items: DirectoryVO[]) {
+    if (items.some((item) => (mainName.value === '原料厂' ? !['面料', '辅料'].includes(item.mainName ?? '') : mainName.value !== item.mainName))) {
+      message.warning('供货分类与档案供货类型不一致');
       return;
     }
-    selected.value = items;
+    return items.map((item) => ({ id: item.id, path: [item.mainName, item.firstName, item.name].filter(Boolean).join(' / ') }));
+  }
+  function selectCategories(_value: unknown, items: DirectoryVO[]) {
+    const rows = categoryRows(items);
+    if (!rows || mode.value !== 'ADMIT' || saving.value) return;
+    selected.value = rows;
+    if (kind.value === 2) void loadCrafts();
     if (!items.some((item) => item.id === primaryCategoryId.value)) primaryCategoryId.value = undefined;
+  }
+  // 目录列表不返回工艺名称。仅在加工厂准入时读取已选分类的详情，已读取的项在当前表单内复用。
+  const crafts = reactive(new Map<Id, string[] | 'pending' | 'failed'>());
+  const canReadCrafts = computed(
+    () =>
+      kind.value === 2 &&
+      mode.value === 'ADMIT' &&
+      view('processCraft') &&
+      user.hasPermission('srm:directory:query') &&
+      user.canViewField('srmDirectory', 'craftIds') &&
+      user.hasPermission('product:craft:query') &&
+      user.canViewField('productCraft', 'name')
+  );
+  const craftLoading = computed(() => canReadCrafts.value && categoryIds.value.some((id) => crafts.get(id) === 'pending'));
+  const craftFailed = computed(() => canReadCrafts.value && categoryIds.value.some((id) => crafts.get(id) === 'failed'));
+  const mappedCraft = computed(() => {
+    if (!canReadCrafts.value) return '';
+    const names = categoryIds.value.flatMap((id) => {
+      const items = crafts.get(id);
+      return Array.isArray(items) ? items : [];
+    });
+    return [...new Set(names)].join('、');
+  });
+  const manualCraft = computed(
+    () => canReadCrafts.value && categoryIds.value.length > 0 && !mappedCraft.value && !craftLoading.value && !craftFailed.value
+  );
+  const craftPreview = computed(() => {
+    if (mode.value !== 'ADMIT') return current.value?.processCraft || '—';
+    if (!canReadCrafts.value) return '无权查看分类关联的工艺';
+    if (!selected.value.length) return '选择供货分类后自动带出';
+    if (craftLoading.value) return '正在读取分类工艺…';
+    if (craftFailed.value) return '分类工艺读取失败，请在供货分类页签重新读取';
+    return mappedCraft.value || draft.value.processCraft || '当前分类未关联工艺，请填写加工工艺';
+  });
+  async function loadCrafts() {
+    if (!canReadCrafts.value || !open.value || saving.value) return;
+    const token = seq;
+    const missing = categoryIds.value.filter((id) => !crafts.has(id) || crafts.get(id) === 'failed');
+    await Promise.all(
+      missing.map(async (id) => {
+        crafts.set(id, 'pending');
+        try {
+          const { data } = await directoryApi.queryDetail(id);
+          if (!valid(token) || !canReadCrafts.value) return;
+          const names = data.craftNames?.filter(Boolean) ?? [];
+          crafts.set(id, data.id === id && Array.isArray(data.craftIds) && names.length === data.craftIds.length ? names : 'failed');
+        } catch {
+          if (valid(token)) crafts.set(id, 'failed');
+        }
+      })
+    );
+  }
+  // 变更仅追加明确选中的行。选择器过滤掉的停用分类仍保留，不能随本次选择被隐式解除。
+  function addCategories(_value: unknown, items: DirectoryVO[]) {
+    const rows = categoryRows(items);
+    if (!rows || saving.value || mode.value !== 'CHANGE' || !adjustCategories.value) return;
+    const incoming = rows.filter((item) => !categoryIds.value.includes(item.id));
+    if (incoming.some((item) => !originalIds.value.includes(item.id) && !canChangeCategory(isRestore(item.id) ? 'restore' : 'add'))) {
+      message.warning('请核对新增或恢复供货组合的操作及字段权限');
+      return;
+    }
+    selected.value = [...selected.value, ...incoming];
+  }
+  function removeCategory(id: Id) {
+    if (saving.value || !canRemove(id)) return;
+    selected.value = selected.value.filter((item) => item.id !== id);
+    if (primaryCategoryId.value === id) primaryCategoryId.value = undefined;
   }
   function setFile(field: Field, list: UploadPreviewFile[]) {
     files.value[field] = list;
@@ -542,24 +789,23 @@
     lookup = 0;
   let session = captureSession();
   const approvalWarning = ref('');
+  const adminTrial = ref(false);
   // 只校验本人可见的设置。空值也可能来自人员范围裁剪，提交时由服务端按最新配置复核。
-  async function checkAdmission(token: number) {
-    const keys = ['firstDirectorId', 'secondDirectorId', 'financeId'] as const;
-    if (!user.hasPermission('srm:rules:query') || !keys.every((key) => canViewSetting(user, key))) return;
+  async function checkStatusApproval(token: number) {
+    // 供应链总监优先按岗位会签，不能用备用审批人是否为空推断此节点无法办理。
+    if (!user.hasPermission('srm:rules:query') || !canViewSetting(user, 'secondDirectorId')) return;
     try {
       const { data } = await rulesApi.settings();
       if (!valid(token)) return;
-      const missing = keys.filter((key) => !data[key]);
-      const location = '请在「系统支撑 → 系统配置 → 供应商配置 → 组织与周期」核对';
-      if (missing.length) {
-        approvalWarning.value = '准入审批人未设置或不可见，' + location + missing.map((key) => settingLabels[key]).join('、') + '。';
-      } else if (new Set(keys.map((key) => data[key])).size !== keys.length) {
-        approvalWarning.value = '准入需要三位不同的审批人，' + location + '审批与交接。';
-      } else if (keys.some((key) => data[key] === user.id)) {
-        approvalWarning.value = '申请人不能审批自己的准入申请，请由其他经办人提交。';
+      adminTrial.value = data.adminTrial === true;
+      if (adminTrial.value) return;
+      if (!data.secondDirectorId) {
+        approvalWarning.value = '设计总监未设置或不可见，请在「系统支撑 → 系统配置 → 供应商配置 → 组织与周期」核对。';
+      } else if (data.secondDirectorId === user.id) {
+        approvalWarning.value = '申请人不能审批自己的整档申请，请由其他经办人提交。';
       }
     } catch {
-      if (valid(token)) approvalWarning.value = '未能提前核对准入审批人，提交时会再次校验。';
+      if (valid(token)) approvalWarning.value = '未能提前核对整档审批人，提交时会再次校验。';
     }
   }
   function valid(token: number) {
@@ -578,6 +824,7 @@
     draft.value = {};
     original.value = {};
     files.value = {};
+    crafts.clear();
     matches.value = [];
   }
   onBeforeUnmount(close);
@@ -604,7 +851,9 @@
     const token = ++seq;
     kind.value = type;
     mode.value = action;
+    isNew.value = action === 'ADMIT' && ids.length === 0;
     approvalWarning.value = '';
+    adminTrial.value = false;
     targets.value = [];
     application.value = undefined;
     blocked.value = '';
@@ -613,6 +862,8 @@
     attachmentId.value = undefined;
     batchFiles.value = {};
     selected.value = [];
+    adjustCategories.value = false;
+    crafts.clear();
     primaryCategoryId.value = undefined;
     tab.value = 'data';
     results.value = [];
@@ -625,7 +876,7 @@
     }
     loading.value = true;
     open.value = true;
-    if (action === 'ADMIT') void checkAdmission(token);
+    if (statusMode.value) void checkStatusApproval(token);
     try {
       if (action === 'APPLICATION') {
         const result = await profileApi.change(ids[0]);
@@ -651,7 +902,7 @@
           blocked.value = '档案已停用，请先在原档案启用后再申请准入';
           return;
         }
-        if (row && action === 'ADMIT' && !row.supplyType) {
+        if (row && action === 'ADMIT' && kind.value === 1 && !row.supplyType) {
           blocked.value = '原档案缺少可见的供货类型，请先核对原档案';
           return;
         }
@@ -663,10 +914,24 @@
           blocked.value = statusMode.value ? '所选单位包含未准入档案。未准入单位请在原档案办理启停。' : '请先办理准入';
           return;
         }
-        tab.value = groups.value[0]?.key ?? 'data';
+        if (statusMode.value) {
+          const invalid = records.find(
+            (record) =>
+              (action === 'EXIT' && view('exited') && record.exited) ||
+              (sourceView('status') &&
+                ((action === 'ENABLE' && record.status === PARTNER_SUPPLIER_STATUS_ENUM.ENABLED.value) ||
+                  (action === 'DISABLE' && record.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value)))
+          );
+          if (invalid) {
+            blocked.value = identity(invalid) + ' 已' + statusLabel.value + '，请重新选择档案。';
+            return;
+          }
+        }
+        tab.value = groups.value[0]?.key ?? (showCategories.value ? 'categories' : 'data');
+        if (action === 'CHANGE') resetCategories();
         const initial: Fields = {};
         for (const field of fields.value) initial[field] = row?.[field] ?? undefined;
-        if (kind.value === 2 && view('supplyType')) initial.supplyType = 'FACTORY';
+        if (kind.value === 2) initial.supplyType = 'FACTORY';
         original.value = initial;
         draft.value = { ...initial };
         files.value = { licenseFileId: row?.licenseFile ? [row.licenseFile] : [], invoiceFileId: row?.invoiceFile ? [row.invoiceFile] : [] };
@@ -737,6 +1002,11 @@
       return;
     }
     const patch = profilePatch(draft.value, original.value, editable);
+    if (invoiceConflict.value && (action === 'ADMIT' || ['invoiceAbility', 'invoiceKind', 'invoiceRate', 'actualRate'].some((key) => key in patch))) {
+      tab.value = 'billing';
+      message.warning(invoiceConflict.value);
+      return;
+    }
     if (patch.website && !checkedWebsite(patch.website)) {
       tab.value = 'data';
       message.warning('请填写不含账号密码的 HTTP 或 HTTPS 网址');
@@ -749,6 +1019,11 @@
     }
     if (action === 'ADMIT') {
       body.invoiceAbility = draft.value.invoiceAbility;
+      if (craftFailed.value) {
+        tab.value = 'categories';
+        message.warning('请重新读取分类工艺后提交');
+        return;
+      }
       const problem = admissionIssue(isNew.value ? draft.value.code : undefined, categoryIds.value, primaryCategoryId.value);
       if (problem) {
         tab.value = problem.startsWith('编码') ? 'data' : 'categories';
@@ -771,7 +1046,24 @@
       }
       body.categoryIds = categoryIds.value;
       body.primaryCategoryId = primaryCategoryId.value;
-      if (createEdit('supplyType') && draft.value.supplyType) body.supplyType = draft.value.supplyType;
+      if (kind.value === 1 && createEdit('supplyType') && draft.value.supplyType) body.supplyType = draft.value.supplyType;
+    } else if (categoriesChanged.value) {
+      const error = admissionIssue(undefined, categoryIds.value, primaryCategoryId.value);
+      const invalid =
+        !showCategories.value ||
+        categoryIssue.value ||
+        !current.value?.categoryVersions ||
+        (primaryCategoryId.value !== current.value.primaryCategoryId && !canSetPrimary.value) ||
+        removed.value.some((item) => !canRemove(item.id)) ||
+        categoryIds.value.some((id) => !originalIds.value.includes(id) && !canChangeCategory(isRestore(id) ? 'restore' : 'add'));
+      if (error || invalid) {
+        tab.value = 'categories';
+        message.warning(error || '分类数据或权限已变化，请重新核对后办理');
+        return;
+      }
+      body.categoryIds = categoryIds.value;
+      body.primaryCategoryId = primaryCategoryId.value;
+      body.categoryVersions = current.value?.categoryVersions;
     } else if (!Object.keys(patch).length && !profileExtra.value.dirty) {
       message.info('请先修改供方资料');
       return;
@@ -821,7 +1113,15 @@
         }
       }
       if (!valid(token)) return;
-      message.success(isRequest.value ? '已提交 ' + written + ' 家申请' : '操作成功');
+      message.success(
+        mode.value === 'ADMIT'
+          ? '准入已生效'
+          : mode.value === 'CHANGE'
+          ? '资料变更已生效'
+          : statusMode.value
+          ? '已提交 ' + written + ' 家申请，等待供应链总监会签'
+          : '操作成功'
+      );
       close();
       emit('reloadList');
     } catch (error) {
@@ -849,6 +1149,53 @@
   }
 </script>
 <style scoped>
+  .profile-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--record-section-gap);
+    overflow-wrap: anywhere;
+  }
+  .profile-body > * {
+    min-width: 0;
+  }
+  .profile-body :deep(.ant-form-item) {
+    margin-bottom: 0;
+  }
+  .profile-loading {
+    min-height: 200px;
+  }
+  .workflow,
+  .category-row,
+  .category-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: center;
+  }
+  .workflow {
+    border-inline-start: 3px solid var(--di-link);
+    padding-inline-start: 12px;
+  }
+  .workflow span + span {
+    color: var(--di-secondary);
+  }
+  .category-row {
+    padding-block: 4px;
+    border-bottom: 1px solid var(--di-line);
+  }
+  .category-row :deep(.ant-radio-wrapper) {
+    flex: 1 1 180px;
+    min-width: 0;
+    white-space: normal;
+  }
+  .category-summary {
+    color: var(--di-secondary);
+  }
+  .craft-value {
+    display: inline-block;
+    padding-block: 5px;
+    overflow-wrap: anywhere;
+  }
   .profile-request,
   .impact {
     display: flex;
@@ -861,9 +1208,6 @@
     flex-direction: column;
     align-items: stretch;
     gap: var(--record-section-gap);
-  }
-  .profile-request :deep(.ant-form-item) {
-    margin-bottom: 0;
   }
   .profile-grid {
     display: grid;

@@ -29,9 +29,10 @@ export const SRM_PROFILE_STATUS_ENUM = {
   WITHDRAWN: { value: 'WITHDRAWN', desc: '已撤回' },
 } as const;
 export const SRM_PROFILE_STAGE_ENUM = {
-  DIRECTOR1: { value: 'DIRECTOR1', desc: '第一位总监' },
-  DIRECTOR2: { value: 'DIRECTOR2', desc: '第二位总监' },
+  DIRECTOR1: { value: 'DIRECTOR1', desc: '供应链总监' },
+  DIRECTOR2: { value: 'DIRECTOR2', desc: '设计总监' },
   FINANCE: { value: 'FINANCE', desc: '财务复核' },
+  ARCHIVE: { value: 'ARCHIVE', desc: '已归档', color: 'success' },
 } as const;
 export default {
   SRM_PROFILE_ACTION_ENUM,

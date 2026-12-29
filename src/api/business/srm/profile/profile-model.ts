@@ -73,6 +73,8 @@ export interface Profile extends Common, Fields {
   pendingChangeCount?: number;
   categoryIds?: Id[];
   categoryPaths?: string[];
+  /** 详情读取时的全部组合版本，包含已解除组合。 */
+  categoryVersions?: Record<Id, number>;
   primaryCategoryId?: Id;
   primaryCategoryPath?: string;
   licenseFile?: UploadPreviewFile;
@@ -86,6 +88,8 @@ export interface Application extends Common {
   action?: Action;
   status?: keyof typeof SRM_PROFILE_STATUS_ENUM;
   stage?: keyof typeof SRM_PROFILE_STAGE_ENUM;
+  supplyDirectorCount?: number;
+  pendingSupplyDirectorCount?: number;
   reason?: string;
   opinion?: string;
   attachmentId?: Id;
@@ -106,8 +110,17 @@ export interface ApplicationDTO extends Fields {
   attachmentId?: Id;
   categoryIds?: Id[];
   primaryCategoryId?: Id;
+  categoryVersions?: Record<Id, number>;
   profileExtensions?: Values;
   extensions?: Values;
+}
+
+/** 仅多人会签时显示待签人数，缺少计数不推测已签或待签。 */
+export function supplySignProgress(row: Application) {
+  const total = row.supplyDirectorCount;
+  const pending = row.pendingSupplyDirectorCount;
+  if (row.stage !== 'DIRECTOR1' || !total || total <= 1 || pending == null || pending < 0 || pending > total) return '';
+  return `待签 ${pending} / 共 ${total}`;
 }
 
 export function profilePatch(current: Fields, initial: Fields, editable: (field: Field) => boolean): Fields {
