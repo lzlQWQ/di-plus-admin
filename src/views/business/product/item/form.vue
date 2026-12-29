@@ -29,7 +29,7 @@
               <a-button v-if="view('images')" :disabled="locked" @click="changeTab('images')">查看款图</a-button>
             </div>
             <a-alert
-              v-if="view('skus') && draft.skus?.length"
+              v-if="!stale && !editNotice && view('skus') && draft.skus?.length"
               show-icon
               type="info"
               message="已生成规格，类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
@@ -525,8 +525,8 @@
       if (row.ownerSetId || row.disabledFlag) return '已审核的内建款或停用款不能强制修改。';
       if (!user.hasPermission('product:item:force')) return '款号已审核，请先撤审再修改。';
     }
-    return view('code') && edit('code') && draft.value.code?.trim() !== row.code
-      ? '更正款号将保留原有规格、已生成的条码和历史单据快照。'
+    return view('code') && edit('code') && view('skus') && row.skus?.length
+      ? '已生成规格，类型、品牌规则和尺码组已锁定。更正款号保留原条码和历史单据快照。默认价格保存后可更新未审核规格。'
       : '';
   });
   function allowed() {
