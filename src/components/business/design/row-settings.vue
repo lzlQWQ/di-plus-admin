@@ -22,7 +22,7 @@
   </span>
 </template>
 <script setup lang="ts">
-  import { ref, computed, inject } from 'vue';
+  import { ref, computed, inject, onBeforeUnmount } from 'vue';
   import { TableOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { designKey, rowLabel } from './page-design';
@@ -37,20 +37,22 @@
   import { getDownload,postRequest } from '/@/lib/axios';
   import { captureSession,isCurrentSession } from '/@/lib/session-response';
   import { modules } from './modules';
-  import { sheetKey, type DetailRow } from './row-columns';
+  import { mayEditCell, sheetKey, type DetailRow } from './row-columns';
   import type { Values } from './page-design';
   const propsGroup=computed(()=>props.group==='poRows'?'lines':props.group);
   const context=inject(sheetKey,undefined);
   const id=computed(()=>context && Reflect.get(context.current(),'id'));
   const meta=design && modules[design.resource];
   const canDownload=computed(()=>meta && user.hasPermission(meta.permission+':export'));
-  const canUpload=computed(()=>meta && context?.writable(propsGroup.value) && user.hasPermission(meta.permission+':import') && fields.value.some(v=>v.edit));
-  const excel = computed(() => context && fields.value.length && id.value && (canDownload.value || canUpload.value));
+  const active = computed(() => fields.value.filter(v => v.field.active));
+  const canUpload=computed(()=>meta && context?.writable(propsGroup.value) && user.hasPermission(meta.permission+':import') && active.value.some(v=>v.edit));
+  const excel = computed(() => context && active.value.length && id.value && (canDownload.value || canUpload.value));
   const file=ref<HTMLInputElement>(), busy=ref(false);
   const base=()=>{
     // 供应链接口以枚举名区分单据，页面路由使用短横线。
     const path = design?.resource === 'supplyFabricQuality' ? '/admin/supply/FabricQuality'
       : design?.resource === 'supplyAccessoryQuality' ? '/admin/supply/AccessoryQuality'
+      : design?.resource === 'financeVoucher' ? '/admin/accounting/voucher'
       : meta!.path.replace('/business/', '/admin/').replace(/\/list$/, '');
     return path + '/' + id.value + '/row-fields/';
   };
@@ -65,29 +67,48 @@
     return query;
   }
   function download() {
+    if (!excel.value || props.disabled || !canDownload.value) return;
     return getDownload(base()+'export',sheetParams());
   }
+  let sequence = 0;
+  onBeforeUnmount(() => { sequence++; });
   async function upload() {
     const saved=context?.current(),session=captureSession(),section=props.group, group=propsGroup.value;
     const selected=file.value?.files?.[0];
     if (file.value) file.value.value='';
-    if(!selected || !saved || busy.value || !canUpload.value) return;
+    if(!selected || !saved || busy.value || !excel.value || props.disabled || !canUpload.value) return;
+    const ticket = ++sequence;
+    const rows: DetailRow[] = [...(Reflect.get(saved, group) ?? [])];
+    const snapshot = () => JSON.stringify([
+      id.value, Reflect.get(saved, 'version'), design?.schema.value?.revision, sheetParams(), Reflect.get(saved, group),
+      props.poGroups?.map(lines => lines.map(line => rows.indexOf(line))),
+    ]);
+    const before = snapshot();
+    const valid = () => {
+      if (ticket !== sequence || !isCurrentSession(session) || saved !== context?.current() || section !== props.group ||
+          props.disabled || !excel.value || !canUpload.value || before !== snapshot()) return false;
+      const current = Reflect.get(saved, group) ?? [];
+      return rows.every((row, index) => current[index] === row);
+    };
     const form=new FormData();
     form.append('file',selected);
     busy.value=true;
     try {
       const {data}=await postRequest(base()+'import?'+new URLSearchParams(sheetParams()),form);
-      const valid=()=>isCurrentSession(session) && saved===context?.current() && section===props.group && canUpload.value;
-      if(!valid()) return;
-      const before=JSON.stringify(Reflect.get(saved,group));
-      const rows:DetailRow[]=Reflect.get(saved,group) ?? [];
+      if (!valid()) {
+        if (ticket === sequence && isCurrentSession(session)) message.warning('草稿或权限已变化，请重新导入');
+        return;
+      }
       const patches=Object.entries(data as Record<string, Values>).filter(([,v])=>Object.keys(v).length);
       if (!patches.length) return message.info('没有可导入的值');
       let entries=patches.map(([key,patch])=>({row:rows.find(r=>String(group==='factories'?r.factoryId:r.id)===key),patch}));
       if(entries.some(x=>!x.row)) return message.warning('明细已变化，请重新打开后再导入');
-      if (section==='poRows' && props.poGroups) {
+      if (section==='poRows') {
+        const groups = props.poGroups;
+        if (!groups || entries.some(({row}) => !row || !groups.some(lines => lines.includes(row))))
+          return message.warning('PO 配码已变化，请重新导入');
         const next:typeof entries=[];
-        for (const lines of props.poGroups) {
+        for (const lines of groups) {
           const changes:Values={};
           for (const {row,patch} of entries) {
             if (!row || !lines.includes(row)) continue;
@@ -103,10 +124,19 @@
         if (!next.length) return message.info('没有变化');
         entries=next;
       }
+      const permitted = () => {
+        const fieldsByCode = new Map(active.value.map(item => [item.field.code, item]));
+        return entries.every(({ row, patch }) => row && rows.includes(row) && Object.keys(patch).every(code => {
+          const field = fieldsByCode.get(code);
+          return field && mayEditCell(row, field, group, context?.original?.());
+        }));
+      };
+      if (!permitted()) return message.warning('明细列权限已变化，请重新导入');
       Modal.confirm({title:'将 '+entries.length+' 条明细填入草稿？',content:'空白保留，#清空 会移除原值。请核对后保存单据。',okText:'填入草稿',
         onOk:()=>{
-          if(!valid() || before!==JSON.stringify(Reflect.get(saved,group))) return message.warning('草稿已变化，请重新导入');
-          entries.forEach(({row,patch})=>{row!.rowExtensions={...row!.rowExtensions,...patch};});
+          if(!valid() || !permitted()) return message.warning('草稿或权限已变化，请重新导入');
+          sequence++;
+          entries.forEach(({row,patch})=>{row!.rowExtensions={...row!.rowExtensions,...structuredClone(patch)};});
           message.success('已填入草稿，保存后生效');
         },
       });

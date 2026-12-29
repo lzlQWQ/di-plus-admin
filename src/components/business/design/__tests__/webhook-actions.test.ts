@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { provideDesign, markDetailOpened, openBusinessDetail, webhookPath, webhookPermission, listButtonTrigger, rowLabel } from '../page-design';
-import { designRights, modules, workspaceRights, type Module } from '../modules';
+import { designRights, extensionOnly, modules, workspaceRights, type Module } from '../modules';
 import { systemFields, systemFieldOptions } from '../required-fields';
 import { archives, template } from '/@/views/system/webhook/hooks';
 import { detailButtonTrigger } from '../detail-pick';
@@ -54,6 +54,22 @@ describe('业务页面 Webhook', () => {
     expect(listButtonTrigger('supplyFabricQuality', '批量检验')).toBe('inspectionBatch');
     expect(listButtonTrigger('supplyAccessoryQuality', '批量检验')).toBe('inspectionBatch');
     expect(listButtonTrigger('supplyInbound', '批量检验')).toBeUndefined();
+    expect(listButtonTrigger('supplyFabricQuality', '批量审核')).toBe('inspectionApprovalBatch');
+    expect(listButtonTrigger('supplyAccessoryQuality', '批量审核')).toBe('inspectionApprovalBatch');
+    expect(listButtonTrigger('supplyInbound', '批量审核')).toBeUndefined();
+    expect(listButtonTrigger('cooperationProcess', '批量保存草稿')).toBe('allocationBatch');
+    expect(listButtonTrigger('cooperationMaterial', '批量保存草稿')).toBeUndefined();
+    expect(systemFields('supplyHold')).toEqual(['number', 'bizDate', 'sourceId', 'demand', 'quantity']);
+    expect(systemFields('supplyTransit')).toEqual(['number', 'bizDate', 'purchaseId', 'demand', 'quantity']);
+    expect(listButtonTrigger('supplyFabricQuality', '提交')).toBe('submit');
+    expect(listButtonTrigger('supplyAccessoryQuality', '撤回')).toBe('unsubmit');
+    for (const key of ['supplyHold', 'supplyTransit'] as const) {
+      expect(listButtonTrigger(key, '批量保存')).toBe('reservationBatch');
+      expect(listButtonTrigger(key, '批量审核')).toBe('reservationApprove');
+      expect(listButtonTrigger(key, '批量作废')).toBe('reservationVoid');
+      expect(listButtonTrigger(key, '批量冲销')).toBe('reservationReverse');
+      expect(listButtonTrigger(key, '加入本批')).toBeUndefined();
+    }
     expect(listButtonTrigger('stockAllocate', '关闭余量')).toBe('close');
     expect(listButtonTrigger('stockAllocate', '恢复余量')).toBe('reopen');
     expect(listButtonTrigger('stockSale', '关闭余量')).toBeUndefined();
@@ -63,7 +79,7 @@ describe('业务页面 Webhook', () => {
       .toEqual(['配色分码', '包装', '洗唛', '其他费用']);
   });
   it('外协按资源分别授权，来源、仓库和业务必填列不可隐藏', () => {
-    const resources = (Object.keys(modules) as Module[]).filter((key) => key.startsWith('cooperation'));
+    const resources = (Object.keys(modules) as Module[]).filter((key) => key.startsWith('cooperation') && !extensionOnly(key));
     expect(resources).toHaveLength(16);
     const permissions = new Set(['cooperation:buy:query', 'design:cooperationBuy:edit', 'design:cooperationBuy:rows']);
     for (const resource of resources) {
@@ -125,7 +141,7 @@ describe('业务页面 Webhook', () => {
   it('制单、领料通知及日历共享布局但按资源独立发布，系统必填保持锁定', () => {
     const cases = [
       ['orderTask', 'tasks', 'order:task', ['number', 'productionId', 'title', 'assigneeId', 'dueDate']],
-      ['finishedInspection', 'quality/finished', 'quality:finished', ['number', 'date', 'mpsId', 'mpsLineId', 'batchQty', 'inspectionQty', 'badQty', 'lines']],
+      ['finishedInspection', 'quality/finished', 'quality:finished', ['number', 'date', 'batchQty', 'inspectionQty', 'badQty', 'lines']],
       ['materialPricing', 'material/pricing', 'material:pricing', ['materialId', 'unitName', 'minQty', 'validFrom']],
       ['qualityPlan', 'quality/plan', 'quality:plan', ['name', 'kind', 'effectiveDate']],
       ['mpsOrder', 'mps/order', 'mps:order', ['number', 'date', 'productionId', 'dueDate', 'lines']],
@@ -157,6 +173,7 @@ describe('业务页面 Webhook', () => {
     expect(rowLabel('supplyAccessoryQuality', 'tests')).toBe('理化明细');
     for (const [resource, key, trigger] of [
       ['orderTask', '改派', 'assign'], ['orderTask', '接收', 'receive'], ['orderTask', '完成', 'complete'],
+      ['orderTask', '设置办理仓库', 'warehouse'],
       ['orderTask', '撤销', 'cancel'], ['orderTask', '催办', 'remind'], ['qualityPlan', '复制换版', 'copy'],
       ['finishedInspection', '复检', 'recheck'], ['finishedInspection', '审核', 'approve'], ['finishedInspection', '反审核', 'unapprove'],
       ['finishedInspection', '作废', 'void'], ['materialPricing', '停用', 'disable'], ['qualityPlan', '发布', 'publish'],
@@ -237,12 +254,40 @@ describe('业务页面 Webhook', () => {
       expect(systemFields(resource)).toEqual(['number', 'bizDate', 'sourceId', 'quantity', 'rejected', 'inspectorId', 'inspectionType']);
     }
   });
+  it('销售选行与样衣撤审仅匹配本单据的已登记动作', () => {
+    for (const [label, trigger] of Object.entries({
+      提交: 'submit', 撤回: 'withdraw', 财审: 'finance', 撤销财审: 'unfinance',
+      按款财审: 'financeStyle', 按款撤销财审: 'unfinanceStyle',
+      按款审核: 'approveStyle', 按款撤审: 'unapproveStyle', 关闭明细: 'closeLine', 恢复明细: 'reopenLine',
+    })) {
+      expect(listButtonTrigger('salesOrder', label)).toBe(trigger);
+      expect(listButtonTrigger('sampleOrder', label)).toBe(['finance', 'unfinance'].includes(trigger) ? trigger : undefined);
+    }
+    expect(listButtonTrigger('salesOrder', '撤审')).toBeUndefined();
+    expect(listButtonTrigger('sampleProgress', '关闭')).toBe('close');
+    expect(listButtonTrigger('sampleOrder', '登记送厂')).toBe('sendFactory');
+    expect(listButtonTrigger('sampleQuote', '撤销签名')).toBe('unsign');
+    expect(listButtonTrigger('sampleReview', '复议')).toBe('reconsider');
+    expect(listButtonTrigger('qualityPlan', '批量换版')).toBe('copyBatch');
+    expect(listButtonTrigger('fabricPurchase', '复审')).toBe('purchaseRecheck');
+    expect(listButtonTrigger('accessoryPurchase', '审后调价')).toBe('reprice');
+    expect(listButtonTrigger('fabricRequisition', '财审')).toBe('finance');
+    expect(listButtonTrigger('accessoryRequisition', '复审')).toBeUndefined();
+    for (const key of (Object.keys(modules) as Module[]).filter((key) => key.startsWith('sample'))) {
+      expect(listButtonTrigger(key, '撤审')).toBe('revoke');
+    }
+  });
   it('动态工作簿分别检查查询、修改、导入、转单、状态和来源导出', () => {
     const except = (...denied: string[]) => ({
       permissionsReady: true,
       hasPermission: (point: string) => !denied.includes(point),
       canViewField: (res: string, field: string) => !denied.includes(res + '.' + field),
     });
+    for (const key of ['stockFinishedNote', 'qualityPhysical', 'financeLedgerNote'] as const) {
+      expect(extensionOnly(key)).toBe(true);
+      expect(workspaceRights(key, except())).toEqual({ query: true, export: false, update: false, import: false });
+      expect(workspaceRights(key, except(modules[key].permission + ':query')).query).toBe(false);
+    }
     for (const key of ['productBarcode', 'productPrice'] as const) {
       expect(modules[key].source).toBe('productItem');
       expect(workspaceRights(key, except())).toEqual({ query: true, export: true, update: false, import: false });
@@ -290,7 +335,14 @@ describe('业务页面 Webhook', () => {
       expect(workspaceRights('orderTask', except(part)).export).toBe(false);
     }
     for (const part of ['finishedInspection.mpsLineId', 'mps:order:query', 'mpsOrder.number', 'productItem.code']) {
-      expect(workspaceRights('finishedInspection', except(part)).query).toBe(false);
+      expect(workspaceRights('finishedInspection', except('sample:order:query', part)).query).toBe(false);
+    }
+    expect(workspaceRights('finishedInspection', except('mps:order:query')).import).toBe(true);
+    expect(workspaceRights('finishedInspection', except('sample:order:query')).import).toBe(true);
+    for (const part of ['finishedInspection.sampleId', 'finishedInspection.sampleLineId', 'sample:order:query',
+      'sampleOrder.number', 'sampleOrder.status', 'sampleOrder.lines', 'sampleOrder.quantity', 'sampleOrder.styleId',
+      'product:item:query', 'productItem.code', 'productItem.name']) {
+      expect(workspaceRights('finishedInspection', except('mps:order:query', part)).query).toBe(false);
     }
     expect(workspaceRights('workday', except('workday.day'))).toEqual({ query: false, export: false, update: false, import: false });
     expect(workspaceRights('workday', except('basic:workday:generate')).import).toBe(true);
@@ -304,6 +356,15 @@ describe('业务页面 Webhook', () => {
       expect(workspaceRights(key, except(prefix + ':transfer')).import).toBe(false);
       expect(workspaceRights(key, except(key + '.status')).update).toBe(false);
     }
+    for (const part of ['basic:warehouse:query', 'basicWarehouse.name', 'basicWarehouse.code']) {
+      expect(workspaceRights('basicWarehouseRule', except(part)).update).toBe(false);
+    }
+    for (const key of ['supplySubject', 'supplyBom', 'supplyRate', 'sampleOrder', 'cooperationProcess', 'cooperationMaterial',
+      'cooperationBuy', 'supplyReceipt', 'supplyTransit', 'supplyInbound', 'cooperationProcessin', 'cooperationSettle'] as const) {
+      const linked = ['supplyReceipt', 'supplyTransit', 'supplyInbound', 'cooperationProcessin', 'cooperationSettle'].includes(key);
+      expect(workspaceRights(key, except(key + '.status')).update).toBe(false);
+      expect(workspaceRights(key, except(modules[key].permission + ':transfer')).import).toBe(!linked);
+    }
     for (const key of ['financeAdvance', 'stockFactoryreject', 'stockSalereturn', 'stockAllocate', 'supplyFabricQuality', 'supplyAccessoryQuality'] as const) {
       const prefix = modules[key].permission;
       expect(workspaceRights(key, except()).import).toBe(true);
@@ -315,7 +376,7 @@ describe('业务页面 Webhook', () => {
     }
   });
   it('每个可设计的主记录自动进入配置目录，来源视图没有独立授权', () => {
-    const resources = (Object.keys(modules) as Module[]).filter((resource) => modules[resource].source === resource);
+    const resources = (Object.keys(modules) as Module[]).filter((resource) => modules[resource].source === resource && !extensionOnly(resource));
     expect(archives.map((entry) => entry.value)).toEqual(resources);
     expect(resources).not.toContain('materialPlan');
     expect(resources).not.toContain('supplyInventory');

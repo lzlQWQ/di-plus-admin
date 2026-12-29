@@ -1,5 +1,11 @@
 <template>
   <div ref="root" class="company-tools">
+    <PrintPreview
+      v-if="!draft && !projection && !embedded && targets"
+      :module="resource"
+      :ids="printIds"
+      :disabled="unsaved"
+    />
     <a-button v-if="showWorkspace && !draft" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
     <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
       ><template #icon><EditOutlined /></template>{{ designName }}</a-button
@@ -148,6 +154,7 @@
   import { provideDesign, openBusinessDetail, listButtonTrigger, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
+  import PrintPreview from '/@/components/business/print/print-preview.vue';
   import Binding from '/@/views/system/webhook/binding.vue';
   import {paintLabel} from './detail-pick';
   const buttonOpen=ref(false);
@@ -166,6 +173,7 @@
   const user = useUserStore();
   const parent = inject(designKey, null);
   const resource = props.module;
+  const printIds = computed(() => props.targets?.map(row => row.id ?? '') ?? []);
   const meta = modules[resource];
   const opening = ref(false);
   let requestNo = 0;

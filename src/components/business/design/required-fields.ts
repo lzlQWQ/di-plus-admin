@@ -21,6 +21,8 @@ export function systemFields(resource: string) {
     case 'materialItem':
     case 'materialAccessory':
       return ['code', 'name', 'categoryId', 'purchaseUnitId', 'processUnitId'];
+    case 'stockTooltransfer':
+    case 'stockConsumetransfer':
     case 'stockTransfer':
       return ['number', 'date', 'warehouseId', 'targetWarehouseId', 'lines'];
     case 'stockAdjust':
@@ -31,6 +33,13 @@ export function systemFields(resource: string) {
     case 'stockSalereturn':
     case 'stockSale':
       return ['number', 'date', 'warehouseId', 'customerId', 'lines'];
+    case 'stockToolin':
+    case 'stockToolout':
+    case 'stockToolcount':
+    case 'stockConsumein':
+    case 'stockConsumeout':
+    case 'stockConsumecount':
+    case 'stockFrame':
     case 'stockCount':
     case 'stockOtherin':
     case 'stockOtherout':
@@ -43,6 +52,7 @@ export function systemFields(resource: string) {
     case 'financePayableexpense':
     case 'financeReceivableopening':
     case 'financeReceivableadjust':
+    case 'financeReceivableexpense':
     case 'financeReceivablestatement':
     case 'financePayablestatement':
       return ['number', 'date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'lines'];
@@ -54,7 +64,8 @@ export function systemFields(resource: string) {
     case 'orderTask':
       return ['number', 'productionId', 'title', 'assigneeId', 'dueDate'];
     case 'finishedInspection':
-      return ['number', 'date', 'mpsId', 'mpsLineId', 'batchQty', 'inspectionQty', 'badQty', 'lines'];
+      // 制单或样单及对应配码由送检表单按当前来源校验。
+      return ['number', 'date', 'batchQty', 'inspectionQty', 'badQty', 'lines'];
     case 'materialPricing':
       return ['materialId', 'unitName', 'minQty', 'validFrom'];
     case 'qualityPlan':
@@ -64,10 +75,17 @@ export function systemFields(resource: string) {
     case 'noticeFabric':
     case 'noticeAccessory':
       return ['number', 'date', 'sourceType', 'sourceId', 'warehouseId', 'lines'];
+    case 'costShare':
+      return ['number', 'date', 'subject', 'expense', 'projects'];
+    case 'cuttingPlan':
+      return ['number', 'mpsLineId', 'cutDate', 'quantity'];
     case 'salesOrder':
       return ['number', 'date', 'customerId', 'dueDate', 'lines'];
     case 'supplySchedule':
       return ['number', 'bizDate', 'productionId', 'factoryId', 'lineId', 'capacity', 'quantity'];
+    case 'supplyHold':
+    case 'supplyTransit':
+      return ['number', 'bizDate', resource === 'supplyHold' ? 'sourceId' : 'purchaseId', 'demand', 'quantity'];
     case 'supplyFabricDelivery':
     case 'supplyAccessoryDelivery':
       return ['number', 'bizDate', 'purchaseId', 'batch', 'quantity'];
@@ -129,7 +147,7 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
   const payout = resource === 'financePayout' || resource === 'financePrepayment';
   const labels: Record<string, string> = {
     day: '日期', kind: '日期类型', productionId: '生产订单', sourceType: '来源类型',
-    name: '名称', business: '业务类型', warehouseId: resource === 'stockTransfer' ? '调出仓库' : notice ? '发料仓' : '仓库',
+    name: '名称', business: '业务类型', warehouseId: ['stockTransfer', 'stockTooltransfer', 'stockConsumetransfer'].includes(resource) ? '调出仓库' : notice ? '发料仓' : '仓库',
     number: inspection ? '检验单号' : delivery ? '送货单号' : '单据编号',
     date: finance || notice || resource === 'mpsOrder' || resource === 'salesOrder' ? '开单日期' : '业务日期',
     targetWarehouseId: '调入仓库', reason: '原因', lines: finance ? '单据明细' : '明细',
@@ -140,10 +158,13 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',
     partyId: resource === 'productionOrder' ? '客户' : '供应商', orderDate: '开单日期', deliveryDate: '交货日期',
     ...(resource === 'orderTask' ? { number: '任务单号', title: '任务名称', assigneeId: '责任人', dueDate: '截止日期' } : {}),
-    ...(resource === 'finishedInspection' ? { number: '检验单号', date: '送检日期', mpsId: '生产制单', mpsLineId: '制单明细', batchQty: '送检件数', inspectionQty: '实检件数', badQty: '不良件数', lines: '检验项目' } : {}),
+    ...(resource === 'finishedInspection' ? { number: '检验单号', date: '送检日期', batchQty: '送检件数', inspectionQty: '实检件数', badQty: '不良件数', lines: '检验项目' } : {}),
     ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),
     ...(resource === 'qualityPlan' ? { kind: '方案类型', effectiveDate: '生效日期' } : {}),
     ...(resource === 'supplySchedule' ? { bizDate: '排产日期', productionId: '生产明细', lineId: '生产线', capacity: '日产能', quantity: '排产数量' } : {}),
+    ...(resource === 'costShare' ? { subject: '分摊项目', expense: '费用', projects: '制造项目' } : {}),
+    ...(resource === 'cuttingPlan' ? { number: '裁剪计划号', mpsLineId: '制单配码行', cutDate: '计划裁剪日', quantity: '计划件数' } : {}),
+    ...(['supplyHold', 'supplyTransit'].includes(resource) ? { bizDate: '抵扣日期', sourceId: '库存来源', demand: '需求明细', quantity: '抵扣数量' } : {}),
   };
   return systemFields(resource).map((value) => ({
     value,

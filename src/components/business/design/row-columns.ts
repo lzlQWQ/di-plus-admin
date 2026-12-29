@@ -1,5 +1,5 @@
 import { inject, provide, type InjectionKey } from 'vue';
-import Decimal from 'decimal.js';
+import { compareNumber } from '/@/lib/decimal';
 import { designKey, changedValues, extensionLabel, fieldIssue, rowLabel, type Values, type Visible } from './page-design';
 
 export type DetailRow = { id?: string; factoryId?: string; rowExtensions?: Values };
@@ -14,10 +14,7 @@ export function groupFields(fields: Visible[], group: string) {
   return fields.filter(f => f.field.active && f.field.anchor === 'rows.' + group);
 }
 
-export function compareNumber(left: unknown, right: unknown) {
-  const numeric = (v: unknown): v is string => typeof v === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(v);
-  return numeric(left) && numeric(right) ? new Decimal(left).cmp(right) : undefined;
-}
+export { compareNumber };
 
 export function mayEditCell(row:DetailRow, field:Visible, group:string, original?:object) {
   const existing = group === 'factories'

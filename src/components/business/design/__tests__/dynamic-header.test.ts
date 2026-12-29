@@ -28,6 +28,12 @@ vi.mock('/@/components/framework/record-list/record-header.vue', () => ({
     setup: (_, { attrs, slots }) => () => h('heading', attrs, slots.filter?.()),
   }),
 }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({
+  default: defineComponent({
+    inheritAttrs: false,
+    setup: (_, { attrs }) => () => h('settings', attrs),
+  }),
+}));
 
 for (const [file, component] of [['workspace', Workspace], ['field-filters', FieldFilters]] as const) {
   const client = component as unknown as Record<string, unknown>;
@@ -63,6 +69,7 @@ function mount(render: () => ReturnType<typeof h>) {
     },
   });
   app.provide(ssrContextKey, { modules: new Set() });
+  app.config.globalProperties.$privilege = (permission: string) => permission === 'support:tableColumn:query';
   app.component('a-button', container('button'));
   for (const name of ['a-form', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination']) app.component(name, container(name));
   app.component('a-table', defineComponent({
@@ -75,6 +82,57 @@ function mount(render: () => ReturnType<typeof h>) {
 }
 
 describe('业务动态表头', () => {
+  it('明细偏好仅处理当前授权列，新增列和必填、操作列保留，切换表号清除上张表的偏好', async () => {
+    const id = ref(31502);
+    const required = { dataIndex: 'quantity', title: '数量 *' };
+    const remove = { dataIndex: 'remove', title: '操作', headerQuery: false };
+    const fixed = { dataIndex: 'name', title: '名称' };
+    const dynamic = { dataIndex: 'ext_amount', title: '单价', headerValue: () => '采购价' };
+    const current = shallowRef<object[]>([required, fixed, dynamic, remove]);
+    const view = mount(() => h(RecordTable, { columns: current.value, dataSource: rows, tableId: id.value }));
+    await vi.waitFor(() => expect(view.get('settings')).toBeDefined());
+    const keys = () => view.get('table')!.columns.map((c: {dataIndex:string}) => c.dataIndex);
+    expect(view.get('settings')!.modelValue.map((c: {dataIndex:string}) => c.dataIndex)).toEqual(['name', 'ext_amount']);
+    view.get('settings')!.onPreferences([
+      { columnKey: 'name', showFlag: false, sort: 2 }, { columnKey: 'quantity', showFlag: false, sort: 3 },
+      { columnKey: 'ext_amount', showFlag: true, sort: 1, width: 248 }, { columnKey: 'secret', showFlag: true, sort: 4 },
+    ]);
+    await settle();
+    expect(keys()).toEqual(['quantity', 'ext_amount', 'remove']);
+    expect(view.get('table')!.columns[1]).toMatchObject({ width: 248, headerValue: dynamic.headerValue });
+    expect(view.get('settings')!.modelValue).toEqual([
+      expect.objectContaining({ dataIndex: 'ext_amount', width: 248, showFlag: true }),
+      expect.objectContaining({ dataIndex: 'name', showFlag: false }),
+    ]);
+    current.value = [required, fixed, { dataIndex: 'added', title: '补充' }, remove];
+    await settle();
+    expect(keys()).toEqual(['quantity', 'added', 'remove']);
+    current.value = [fixed, remove];
+    await settle();
+    expect(view.get('table')).toBeUndefined();
+    expect(view.get('settings')!.modelValue).toEqual([expect.objectContaining({ dataIndex: 'name', showFlag: false })]);
+    id.value++;
+    await settle();
+    expect(keys()).toEqual(['name', 'remove']);
+    view.unmount();
+  });
+
+  it('服务端列被收回只移除该列排序和筛选，保留查询区提供的其他字段并只重新查询一次', async () => {
+    const columns = shallowRef([{ dataIndex: 'number' }, { dataIndex: 'private' }]);
+    const query = { headerSort: { field: 'private', asc: true }, headerFilters: [
+      { field: 'private', value: '1' }, { field: 'department', value: '采购部' },
+    ] };
+    const onQueryChange = vi.fn();
+    const view = mount(() => h(RecordTable, { columns: columns.value, dataSource: rows, query, onQueryChange }));
+    columns.value = [columns.value[0]];
+    await settle();
+    expect(query.headerSort).toBeUndefined();
+    expect(query.headerFilters).toEqual([{ field: 'department', value: '采购部' }]);
+    expect(onQueryChange).toHaveBeenCalledOnce();
+    expect(view.get('table')!.dataSource).toEqual(rows);
+    view.unmount();
+  });
+
   it('工作簿业务记录和动态字段联查第一页，操作列只调宽，关闭工作簿后不破坏父级筛选', async () => {
     read.mockResolvedValue({ data: { rows, total: 70 } });
     const show = ref(true);
@@ -135,6 +193,35 @@ describe('业务动态表头', () => {
     await settle();
     expect(data()[0]).toBe(rows[1]);
     expect(rows.map(r => r.id)).toEqual(['1', '2']);
+    view.unmount();
+  });
+
+  it('服务端来源列可排序并保留原字段筛选器，仅排序列不会生成文本筛选', async () => {
+    const query = ref<{ headerSort?: { field: string; asc: boolean } }>({});
+    const apply = vi.fn();
+    const Filter = defineComponent({
+      setup() {
+        useExtensionFilter('customer', ref([field('owner', 'USER')]), () => ({}), apply);
+        return () => null;
+      },
+    });
+    const view = mount(() => h('div', [
+      h(Filter),
+      h(RecordTable, { query: query.value, columns: [
+        { dataIndex: 'owner', headerQuery: true, headerFilterGroup: 'customer' },
+        { dataIndex: 'onlySort', headerQuery: 'sort' },
+      ], dataSource: rows }),
+    ]));
+    await settle();
+    const owner = view.get('heading', 'owner')!;
+    expect(owner.customFilter).toBe(true);
+    expect(owner.resizeOnly).toBe(false);
+    owner.onSort();
+    await settle();
+    expect(query.value.headerSort).toEqual({ field: 'owner', asc: true });
+    view.get('extra')!.onApply(['@me']);
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ owner: ['@me'] }, expect.any(Function));
+    expect(view.get('heading', 'onlySort')!.customFilter).toBe(true);
     view.unmount();
   });
 

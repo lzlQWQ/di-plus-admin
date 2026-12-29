@@ -252,6 +252,71 @@ export const modules = {
   financeReceipt: { title: '收款单', path: '/business/finance/receipt/list', permission: 'finance:receipt', source: 'financeReceipt' },
   financePayout: { title: '付款单', path: '/business/finance/payout/list', permission: 'finance:payout', source: 'financePayout' },
   financePrepayment: { title: '预付款单', path: '/business/finance/prepayment/list', permission: 'finance:prepayment', source: 'financePrepayment' },
+  attendanceRecord: { title: '考勤与人事', path: '/business/attendance/record/list', permission: 'attendance:record', source: 'attendanceRecord', extensionOnly: true },
+  attendanceRule: { title: '考勤规则', path: '/business/attendance/rule/list', permission: 'attendance:rule', source: 'attendanceRule', extensionOnly: true },
+  basicAgreement: { title: '往来框架协议', path: '/business/basic/agreement/list', permission: 'basic:agreement', source: 'basicAgreement', extensionOnly: true },
+  basicCapacity: { title: '工厂产能计划', path: '/business/basic/capacity/list', permission: 'basic:capacity', source: 'basicCapacity', extensionOnly: true },
+  basicContractParty: { title: '合同主体', path: '/business/basic/contract-party/list', permission: 'basic:contractParty', source: 'basicContractParty', extensionOnly: true },
+  basicContractTitle: { title: '合同抬头', path: '/business/basic/contract-title/list', permission: 'basic:contractTitle', source: 'basicContractTitle', extensionOnly: true },
+  basicFreight: { title: '分段运价', path: '/business/basic/freight/list', permission: 'basic:freight', source: 'basicFreight', extensionOnly: true },
+  basicPallet: { title: '托盘档案', path: '/business/basic/pallet/list', permission: 'basic:pallet', source: 'basicPallet', extensionOnly: true },
+  basicPayMethod: { title: '付款方式', path: '/business/basic/pay-method/list', permission: 'basic:payMethod', source: 'basicPayMethod', extensionOnly: true },
+  basicPurpose: { title: '结算用途', path: '/business/basic/purpose/list', permission: 'basic:purpose', source: 'basicPurpose', extensionOnly: true },
+  basicTrade: { title: '港口与进出口费用', path: '/business/basic/trade/list', permission: 'basic:trade', source: 'basicTrade', extensionOnly: true },
+  bidProject: { title: '招投标项目', path: '/business/project/bid/list', permission: 'project:bid', source: 'bidProject', extensionOnly: true },
+  cooperationOutsideNote: { title: '外协在外库存台账备注', path: '/business/cooperation/outside/list', permission: 'cooperation:outside', source: 'cooperationOutsideNote', extensionOnly: true },
+  costShare: { title: '成本分摊', path: '/business/cost/share/list', permission: 'cost:share', source: 'costShare', extensionOnly: true },
+  cuttingPlan: { title: '裁剪计划与工票', path: '/business/cutting/plan/list', permission: 'cutting:plan', source: 'cuttingPlan', extensionOnly: true },
+  designTask: { title: '设计师任务', path: '/business/project/design/list', permission: 'project:design', source: 'designTask', extensionOnly: true },
+  dispatchJob: { title: '工序派工', path: '/business/dispatch/list', permission: 'dispatch:job', source: 'dispatchJob', extensionOnly: true },
+  financeBook: { title: '财务账套', path: '/business/finance/book/list', permission: 'finance:book', source: 'financeBook', extensionOnly: true },
+  financeLedgerNote: { title: '往来台账与季度对账备注', path: '/business/finance/ledger/list', permission: 'finance:ledger', source: 'financeLedgerNote', extensionOnly: true },
+  financeMonthCost: { title: '成本盘点与金额月结', path: '/business/finance/month-cost/list', permission: 'finance:monthCost', source: 'financeMonthCost', extensionOnly: true },
+  financeReceivableexpense: { title: '应收异常费用单', path: '/business/finance/receivableexpense/list', permission: 'finance:receivableexpense', source: 'financeReceivableexpense' },
+  financeTemplate: { title: '制证模板', path: '/business/finance/template/list', permission: 'finance:template', source: 'financeTemplate', extensionOnly: true },
+  financeTradeFee: { title: '进出口发票与费用申请', path: '/business/finance/tradefee/list', permission: 'finance:tradefee', source: 'financeTradeFee', extensionOnly: true },
+  financeVoucher: { title: '记账凭证', path: '/business/finance/voucher/list', permission: 'finance:voucher', source: 'financeVoucher', extensionOnly: true },
+  materialDevelopment: { title: '面料开发单', path: '/business/material/development/list', permission: 'material:development', source: 'materialDevelopment', extensionOnly: true },
+  mpsCostNote: { title: '制单成本核算备注', path: '/business/cost/list', permission: 'mps:cost', source: 'mpsCostNote', extensionOnly: true },
+  orderCustom: { title: '定制单与生产通知', path: '/business/order/custom/list', permission: 'order:custom', source: 'orderCustom', extensionOnly: true },
+  orderTrackNote: { title: '生产订单进度分码备注', path: '/business/track/list', permission: 'order:track', source: 'orderTrackNote', extensionOnly: true },
+  partnerAccountChange: { title: '收款账户变更', path: '/business/partner/account-change/list', permission: 'partner:accountChange', source: 'partnerAccountChange', extensionOnly: true },
+  performanceAccount: { title: '绩效与额外奖励', path: '/business/performance/account/list', permission: 'performance:account', source: 'performanceAccount', extensionOnly: true },
+  performanceRule: { title: '岗位绩效与工龄奖', path: '/business/performance/rule/list', permission: 'performance:rule', source: 'performanceRule', extensionOnly: true },
+  personnelCapacity: { title: '班组日人力', path: '/business/personnel/capacity/list', permission: 'personnel:capacity', source: 'personnelCapacity', extensionOnly: true },
+  personnelEmployee: { title: '业务员工', path: '/business/personnel/employee/list', permission: 'personnel:employee', source: 'personnelEmployee', extensionOnly: true },
+  personnelTeam: { title: '生产班组', path: '/business/personnel/team/list', permission: 'personnel:team', source: 'personnelTeam', extensionOnly: true },
+  pieceStock: { title: '裁片与半成品专账', path: '/business/pieces/stock/list', permission: 'pieces:stock', source: 'pieceStock', extensionOnly: true },
+  productApplication: { title: '款号申请', path: '/business/product/application/list', permission: 'product:application', source: 'productApplication', extensionOnly: true },
+  productCraftBank: { title: '工艺库', path: '/business/product/craft-bank/list', permission: 'product:craftBank', source: 'productCraftBank', extensionOnly: true },
+  productPattern: { title: '版单与版型', path: '/business/product/pattern/list', permission: 'product:pattern', source: 'productPattern', extensionOnly: true },
+  purchaseProgressNote: { title: '采购明细进度备注', path: '/business/progress/list', permission: 'order:purchaseprogress', source: 'purchaseProgressNote', extensionOnly: true },
+  qualityCriterion: { title: '检验项目与工艺不良', path: '/business/quality/criterion/list', permission: 'quality:criterion', source: 'qualityCriterion', extensionOnly: true },
+  qualityPhysical: { title: '理化待转与物测单', path: '/business/quality/physical/list', permission: 'quality:physical', source: 'qualityPhysical', extensionOnly: true },
+  qualityWorkshop: { title: '车间质检任务', path: '/business/quality/workshop/list', permission: 'quality:workshop', source: 'qualityWorkshop', extensionOnly: true },
+  salesPackaging: { title: '客户包装与短溢', path: '/business/sales/packaging/list', permission: 'sales:packaging', source: 'salesPackaging', extensionOnly: true },
+  stockConsumecount: { title: '易耗品盘点单', path: '/business/stock/consumecount/list', permission: 'stock:consumecount', source: 'stockConsumecount' },
+  stockConsumein: { title: '易耗品入库单', path: '/business/stock/consumein/list', permission: 'stock:consumein', source: 'stockConsumein' },
+  stockConsumeout: { title: '易耗品出库单', path: '/business/stock/consumeout/list', permission: 'stock:consumeout', source: 'stockConsumeout' },
+  stockConsumetransfer: { title: '易耗品调拨单', path: '/business/stock/consumetransfer/list', permission: 'stock:consumetransfer', source: 'stockConsumetransfer' },
+  stockFinishedNote: { title: '成品库存台账备注', path: '/business/stock/finished/list', permission: 'stock:finished', source: 'stockFinishedNote', extensionOnly: true },
+  stockFrame: { title: '辅料唯一码与装框', path: '/business/stock/frame/list', permission: 'stock:frame', source: 'stockFrame' },
+  stockIncoming: { title: '客供来料加工', path: '/business/stock/incoming/list', permission: 'stock:incoming', source: 'stockIncoming', extensionOnly: true },
+  stockMaterialMonthNote: { title: '物料月结批次备注', path: '/business/stock/material-month/list', permission: 'stock:materialMonth', source: 'stockMaterialMonthNote', extensionOnly: true },
+  stockMonthNote: { title: '成品月结批次备注', path: '/business/stock/month/list', permission: 'stock:month', source: 'stockMonthNote', extensionOnly: true },
+  stockPacking: { title: '成品装箱与稽查', path: '/business/stock/packing/list', permission: 'stock:packing', source: 'stockPacking', extensionOnly: true },
+  stockReportNote: { title: '收发存批次备注', path: '/business/stock/report/list', permission: 'stock:report', source: 'stockReportNote', extensionOnly: true },
+  stockSummaryNote: { title: '库存汇总批次备注', path: '/business/stock/summary/list', permission: 'stock:summary', source: 'stockSummaryNote', extensionOnly: true },
+  stockToolcount: { title: '工具盘点单', path: '/business/stock/toolcount/list', permission: 'stock:toolcount', source: 'stockToolcount' },
+  stockToolin: { title: '工具入库单', path: '/business/stock/toolin/list', permission: 'stock:toolin', source: 'stockToolin' },
+  stockToolout: { title: '工具出库单', path: '/business/stock/toolout/list', permission: 'stock:toolout', source: 'stockToolout' },
+  stockTooltransfer: { title: '工具调拨单', path: '/business/stock/tooltransfer/list', permission: 'stock:tooltransfer', source: 'stockTooltransfer' },
+  stockTransport: { title: '预约与装运', path: '/business/stock/transport/list', permission: 'stock:transport', source: 'stockTransport', extensionOnly: true },
+  stockWarningNote: { title: '库存预警批次备注', path: '/business/stock/warning/list', permission: 'stock:warning', source: 'stockWarningNote', extensionOnly: true },
+  workpaySheet: { title: '工票计件与工资月结', path: '/business/workpay/sheet/list', permission: 'workpay:sheet', source: 'workpaySheet', extensionOnly: true },
+  productLabel: { title: '条码打印单', path: '/business/product/label/list', permission: 'product:label', source: 'productLabel', extensionOnly: true },
+  productPriceRatio: { title: '价格系数', path: '/business/product/price-ratio/list', permission: 'product:priceRatio', source: 'productPriceRatio', extensionOnly: true },
+  productSizeTranslate: { title: '码制翻译', path: '/business/product/size-translate/list', permission: 'product:sizeTranslate', source: 'productSizeTranslate', extensionOnly: true },
   materialControl: {
     title: '物料超数控制',
     path: '/business/material/overage-control/list',
@@ -260,6 +325,10 @@ export const modules = {
   },
 } as const;
 export type Module = keyof typeof modules;
+/** 仅从原业务读取扩展值，通用设计结构按页面查询权加载。 */
+export function extensionOnly(resource: Module) {
+  return Object.hasOwn(modules[resource], 'extensionOnly');
+}
 export type SourceModule = { [K in Module]: (typeof modules)[K]['source'] extends K ? never : K }[Module];
 
 type UserAccess = { permissionsReady: boolean; hasPermission: (code: string) => boolean };
@@ -280,6 +349,9 @@ export function canCreateRecord(resource: Module, user: UserAccess) {
 }
 
 function sourceWritable(resource: Module, user: FieldAccess) {
+  if (resource === 'basicWarehouseRule') {
+    return user.hasPermission('basic:warehouse:query') && user.canViewField('basicWarehouse', 'code') && user.canViewField('basicWarehouse', 'name');
+  }
   if (isDelivery(resource)) return deliverySourceWritable(user, resource === 'supplyFabricDelivery' ? 'FabricDelivery' : 'AccessoryDelivery');
   if (resource === 'mpsOrder') {
     return user.canViewField(resource, 'productionId') && user.hasPermission('order:productionorder:query') &&
@@ -289,6 +361,18 @@ function sourceWritable(resource: Module, user: FieldAccess) {
   return true;
 }
 
+/** 送检来源二选一，工作簿只展示业务接口按实际来源复核过的单据。 */
+function inspectionSourceVisible(user: FieldAccess) {
+  if (!user.hasPermission('product:item:query') || !user.canViewField('productItem', 'code')) return false;
+  const fromMps = user.hasPermission('mps:order:query') &&
+    ['mpsId', 'mpsLineId'].every((field) => user.canViewField('finishedInspection', field)) &&
+    ['number', 'lines', 'productionLineId'].every((field) => user.canViewField('mpsOrder', field)) &&
+    user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', 'itemId');
+  return fromMps || user.hasPermission('sample:order:query') && user.canViewField('productItem', 'name') &&
+    ['sampleId', 'sampleLineId'].every((field) => user.canViewField('finishedInspection', field)) &&
+    ['number', 'status', 'lines', 'quantity', 'styleId'].every((field) => user.canViewField('sampleOrder', field));
+}
+
 export function workspaceRights(resource: Module, user: FieldAccess) {
   const meta = modules[resource];
   const source = modules[meta.source];
@@ -296,20 +380,20 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
   const query = user.permissionsReady && user.hasPermission(source.permission + ':query') &&
     (resource !== 'orderTask' || user.canViewField(resource, 'productionId') && user.hasPermission('order:productionorder:query') &&
       ['orderNo', 'status', 'adjustmentStatus'].every((field) => user.canViewField('productionOrder', field))) &&
-    (resource !== 'finishedInspection' || user.hasPermission('mps:order:query') &&
-      ['mpsId', 'mpsLineId'].every((field) => user.canViewField(resource, field)) &&
-      ['number', 'lines', 'productionLineId'].every((field) => user.canViewField('mpsOrder', field)) &&
-      user.canViewField('productionOrder', 'lines') && user.canViewField('productionOrderLine', 'itemId') &&
-      user.hasPermission('product:item:query') && user.canViewField('productItem', 'code')) &&
+    (resource !== 'finishedInspection' || inspectionSourceVisible(user)) &&
     (resource !== 'workday' || user.canViewField(resource, 'day')) &&
     (resource === 'supplyInventory' ? user.hasPermission('supply:inbound:inventory') : can('query')) &&
     (meta.source !== 'productItem' || resource === 'productItem' || user.canViewField('productItem', 'skus'));
-  const inspection = resource === 'supplyFabricQuality' || resource === 'supplyAccessoryQuality';
-  // 工作簿批改与原单共用制单来源及状态保护。各行是否已锁排由原单服务判定。
-  const execution = ['supplySchedule', 'supplyProgress', 'supplyOutsource', 'supplyAccept', 'supplyIssue', 'supplyExtra', 'supplyRefund'].includes(resource);
-  const checkStatus = ['orderTask', 'materialPricing', 'finishedInspection'].includes(resource) || execution || inspection || isDelivery(resource) || isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
+  if (extensionOnly(resource)) return { query, update: false, import: false, export: false };
+  // 工作簿沿用 PageRecords 的状态限制。来源、仓库和锁定状态仍逐单复核。
+  const supply = resource.startsWith('supply') && resource !== 'supplyInventory';
+  const cooperation = resource.startsWith('cooperation');
+  const checkStatus = ['orderTask', 'materialPricing', 'finishedInspection'].includes(resource) || supply || cooperation || resource.startsWith('sample') ||
+    isNotice(resource) || resource === 'mpsOrder' || resource === 'salesOrder' ||
     resource.startsWith('finance') || resource.startsWith('stock');
-  const transfer = execution || inspection || isDelivery(resource) || ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
+  const transfer = supply && !['supplySubject', 'supplyBom', 'supplyRate'].includes(resource) ||
+    cooperation && !['cooperationBuy', 'cooperationProcess', 'cooperationMaterial'].includes(resource) ||
+    ['stockFactoryreject', 'stockSalereturn', 'stockSelfin'].includes(resource);
   const financialSource = isStatement(resource) || resource === 'financeReceipt' || resource === 'financePayout' || resource === 'financePrepayment';
   const update = query && sourceWritable(resource, user) && meta.source === resource && can(resource === 'productItemRoute' ? 'save' : 'update') &&
     (resource !== 'qualityPlan' || user.canViewField(resource, 'published')) &&
@@ -323,7 +407,7 @@ export function workspaceRights(resource: Module, user: FieldAccess) {
 }
 
 export function canReadFieldHistory(resource: Module, user: FieldAccess) {
-  return modules[resource].source === resource && workspaceRights(resource, user).query &&
+  return !extensionOnly(resource) && modules[resource].source === resource && workspaceRights(resource, user).query &&
     user.hasPermission('support:dataChangeLog:query') && user.hasPermission('support:dataChangeLog:detail');
 }
 

@@ -1,7 +1,6 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue';
 import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
-import { displayDecimal } from '/@/lib/decimal';
-import { compareNumber } from './row-columns';
+import { compareNumber, displayDecimal } from '/@/lib/decimal';
 
 // 取单元格实际可见值。编码和条码始终按文本处理。
 export function detailHeader<T>(numeric: boolean, read: (row: T) => unknown) {

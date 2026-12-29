@@ -3,21 +3,25 @@ import { message } from 'ant-design-vue';
 import { getRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { useUserStore } from '/@/store/modules/system/user';
-import { canCreateRecord, modules, type Module } from './modules';
-import { fieldIssue, provideDesign, type Values } from './page-design';
+import { canCreateRecord, extensionOnly, modules, type Module } from './modules';
+import { changedValues, fieldIssue, provideDesign, type Values } from './page-design';
 
-interface Entry {
+interface Detail {
   id: string;
   version: number;
-  editable: boolean;
   extensions?: Values;
+}
+interface Entry extends Detail {
+  editable: boolean;
 }
 const inlineKey: InjectionKey<ReturnType<typeof useInlineFields>> = Symbol('inline-record');
 export const useInlineRecord = () => inject(inlineKey)!;
 
 export function useInlineFields(resource: Module) {
   const design = provideDesign(resource, true);
-  const { schema, fields, creating, patch, values, initial, shown } = design;
+  const { schema, fields, creating, values, initial, shown } = design;
+  const fromDetail = extensionOnly(resource);
+  const canWrite = ref(false);
   const user = useUserStore();
   const base = '/admin/pageFields/' + resource;
   const ready = ref(false);
@@ -26,24 +30,31 @@ export function useInlineFields(resource: Module) {
   const record = ref<Entry>();
   const recordId = ref<string>();
   const section = ref<HTMLElement>();
-  const visible = computed(() => fields.value.filter(({ field }) => shown(field.code)));
+  const visible = computed(() => fields.value.filter(({ field }) => (!fromDetail || field.active) && shown(field.code)));
+  const patch = fromDetail ? computed(() => changedValues(visible.value, values.value, initial.value, creating.value)) : design.patch;
+  const allowed = computed(() => {
+    if (fromDetail) return design.access.value.query && canWrite.value;
+    return creating.value ? canCreateRecord(resource, user) : record.value?.editable === true;
+  });
   const writable = computed(
     () =>
       ready.value &&
       !problem.value &&
       modules[resource].source === resource &&
-      (creating.value ? canCreateRecord(resource, user) : record.value?.editable === true) &&
+      allowed.value &&
       visible.value.some((f) => (creating.value ? f.create : f.edit))
   );
   const dirty = computed(() => (writable.value || !!problem.value) && Object.keys(patch.value).length > 0);
   let seq = 0;
-  let active: { id?: string; version?: number; copy: boolean } | undefined;
+  let active: { id?: string; version?: number; copy: boolean; detail?: Detail; editable?: boolean } | undefined;
 
-  async function load(id?: unknown, version?: unknown, copy = false) {
+  // 独立业务只复用字段定义，详情、状态及操作权由原单提供。
+  async function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
     const token = ++seq;
     const session = captureSession();
-    const key = id == null ? undefined : String(id);
-    active = { id: key, version: version == null ? undefined : Number(version), copy };
+    const key = id == null ? undefined : typeof id === 'string' ? id : String(id);
+    active = { id: key, version: version == null ? undefined : Number(version), copy, detail, editable };
+    canWrite.value = false;
     ready.value = false;
     problem.value = '';
     invalid.value = '';
@@ -53,18 +64,40 @@ export function useInlineFields(resource: Module) {
     try {
       if (!schema.value && user.permissionsReady && user.hasPermission(modules[resource].permission + ':query')) await design.refresh();
       if (token !== seq || !isCurrentSession(session)) return;
-      if (key && fields.value.length) {
-        const response = (await getRequest(base + '/page', { ids: key, size: 1 })) as unknown as { data: { rows: Entry[] } };
-        if (token !== seq || !isCurrentSession(session)) return;
-        const row = response.data.rows[0];
-        if (!row || String(row.id) !== key || (active.version != null && Number(row.version) !== active.version)) {
+      if (fromDetail) {
+        if (!design.access.value.query || !schema.value) {
+          problem.value = '未取得动态字段权限或设置，请重新打开详情';
+          return;
+        }
+        if ((id != null || detail || copy) && (!key || !detail || detail.id !== key || detail.version == null || detail.version !== active.version)) {
+          problem.value = '业务详情已变化或不可访问，请重新打开详情';
+          return;
+        }
+        canWrite.value = editable ?? ((!key || copy) && canCreateRecord(resource, user));
+      }
+      if (key && (fromDetail || fields.value.length)) {
+        let row: Entry | undefined;
+        if (fromDetail && detail) {
+          const extensions: Values = {};
+          for (const { field } of visible.value) {
+            const value = detail.extensions?.[field.code];
+            if (value) extensions[field.code] = [...value];
+          }
+          row = { id: key, version: detail.version, editable: canWrite.value, extensions };
+        } else if (!fromDetail) {
+          const response = (await getRequest(base + '/page', { ids: key, size: 1 })) as unknown as { data: { rows: Entry[] } };
+          if (token !== seq || !isCurrentSession(session)) return;
+          row = response.data.rows[0];
+        }
+        if (!row || row.id !== key || (active.version != null && Number(row.version) !== active.version)) {
           problem.value = '扩展资料已变化或不可访问，请重新打开详情';
           return;
         }
         if (copy) {
           // 仅复制可见且有新增权限的字段，不把来源记录作为编辑目标。
+          const source = row.extensions;
           const extensions = Object.fromEntries(visible.value.filter((f) => f.create)
-            .map(({ field }) => [field.code, row.extensions?.[field.code] ?? []]));
+            .map(({ field }) => [field.code, source?.[field.code] ?? []]));
           design.reset({ id: key, extensions }, true);
         } else {
           record.value = row;
@@ -84,15 +117,30 @@ export function useInlineFields(resource: Module) {
       seq++;
       ready.value = false;
       record.value = undefined;
-    } else if (active && (old || (!ready.value && seq > 1)) && now.revision !== old?.revision) {
+      if (fromDetail && active) {
+        active = undefined;
+        recordId.value = undefined;
+        problem.value = '权限已变化，请重新打开业务详情';
+      }
+    } else if (active && (old || (!fromDetail && !ready.value && seq > 1)) && now.revision !== old?.revision) {
       if (ready.value && Object.keys(patch.value).length) {
         problem.value = '页面设置已变化，请重新打开详情后再编辑';
-      } else void load(active.id, active.version, active.copy);
+      } else void load(active.id, active.version, active.copy, active.detail, active.editable);
     }
   });
+  function detailIssue() {
+    if (!ready.value || problem.value || !design.access.value.query || (!writable.value && Object.keys(patch.value).length)) {
+      return problem.value || '动态字段状态已变化，请重新打开业务详情';
+    }
+  }
   function validate() {
     if (!ready.value || problem.value) {
       message.warning(problem.value || '请等待动态字段加载完成');
+      return false;
+    }
+    const issue = fromDetail && detailIssue();
+    if (issue) {
+      message.warning(issue);
       return false;
     }
     const missing = writable.value && fieldIssue(visible.value, values.value, initial.value, creating.value);
@@ -107,9 +155,21 @@ export function useInlineFields(resource: Module) {
     return false;
   }
   function attach<T>(body: T) {
+    if (fromDetail) {
+      const issue = detailIssue();
+      if (issue) throw new Error(issue);
+      // 即使调用方用原详情构造请求，也不能回传未授权、只读或未修改的值。
+      const payload = { ...body } as T & { extensions?: Values };
+      delete payload.extensions;
+      return dirty.value ? { ...payload, extensions: patch.value } : payload;
+    }
     return dirty.value ? { ...body, extensions: patch.value } : body;
   }
   async function saveOnly() {
+    if (fromDetail) {
+      message.warning('请在原业务详情中一并保存动态字段');
+      throw new Error('请在原业务详情中一并保存动态字段');
+    }
     if (!dirty.value || !record.value || !validate()) throw new Error('动态字段状态已变化，请刷新后重试');
     const { id, version } = record.value;
     await putRequest(base + '/values', { id, version, revision: schema.value?.revision, values: patch.value });

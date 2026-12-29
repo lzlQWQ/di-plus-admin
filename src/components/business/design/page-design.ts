@@ -11,14 +11,40 @@ const detailTitles: Record<string,string> = {
   tests:'理化明细',rolls:'逐卷检验',flaws:'疵点明细',revision:'版本用料',movements:'库存流水',history:'处理记录',contacts:'联系人',locations:'货位',rates:'汇率',addresses:'地址',
   files:'文件',attachments:'附件',items:'明细',products:'产品',details:'明细',lines:'明细',
   routes:'款工艺路线',poRows:'PO 配码',productionBom:'订单 BOM',measurements:'尺寸',ratioPlans:'配比方案',milestones:'周期节点',
-  adjustmentCrafts:'工序计价',adjustmentTerms:'付款分期',
+  adjustmentCrafts:'工序计价',adjustmentTerms:'付款分期',adjustmentFees:'合同费用',
   installments:'分期付款',expenses:'其他费用',colors:'款色',sizes:'款码',factories:'指定加工厂',materials:'面辅料',
   brands:'品牌',parts:'套装组成',crafts:'工艺',operations:'工序',customers:'客户',specs:'规格',units:'辅助单位',
   seasons:'年份季节',elements:'成分',attributes:'扩展属性',risks:'风险评估',
   techConsumption:'配色分码',techPack:'包装',techWash:'洗唛',techFee:'其他费用',
+  techStandard:'标准包装',techCustoms:'报关资料',techPaper:'纸样',techPattern:'图样',techCustomer:'客户尺寸',
   techGrade:'尺寸推码',techFitting:'定制量体',techFill:'充绒',techBox:'箱规',
 };
+// 同名数组在不同档案含义不同，优先使用当前单据的标题。
+const sectionTitles: Record<string, Record<string, string>> = {
+  sampleOrder: { lines: '款色与尺码', materials: '样单用料', crafts: '工序', measurements: '客户尺寸', packaging: '包装', pictures: '样衣图档' },
+  sampleReview: { lines: '评审意见', experiments: '样衣实验' },
+  sampleQuote: { schemes: '币种方案', crafts: '报价工序', pictures: '特殊工艺图' },
+  materialPricing: { parts: '报价分项' },
+  salesOrder: { lines: '销售明细', costs: '销售物料与费用' },
+  qualityPhysical: { tests: '检测明细' },
+  workpaySheet: { items: '工资工票' },
+  stockPacking: { boxes: '箱贴明细' },
+  stockFrame: { lines: '辅料唯一码明细' },
+  basicPallet: { lines: '托盘明细' },
+  productLabel: { lines: '打印明细' },
+  salesPackaging: { lines: '包装物' },
+  stockTransport: { lines: '装运货品' },
+  financeVoucher: { lines: '分录' },
+  costShare: { projects: '制造项目' },
+  orderCustom: { lines: '定制与通知明细' },
+  designTask: { lines: '设计师任务明细' },
+  bidProject: { lines: '招投标项目明细' },
+  productPattern: { actions: '工艺动作', sizes: '部位尺码比例' },
+  productCraftBank: { actions: '工艺动作' },
+};
 export function rowLabel(resource:string, group:string) {
+  const label = sectionTitles[resource]?.[group];
+  if (label) return label;
   if (resource==='sampleLoan' && group==='returns') return '归还记录';
   if (resource==='productItem' && group==='skus') return '货品规格';
   if (resource==='productItem' && group==='mappings') return '套装规格对照';
@@ -26,7 +52,6 @@ export function rowLabel(resource:string, group:string) {
   if (resource==='partnerSupplier' && group==='payTypes') return '付款方式';
   if (resource==='partnerSupplier' && group==='attachments') return '附件列表';
   if (resource==='customer' && group==='addresses') return '收货地址';
-  if (resource==='salesOrder' && group==='lines') return '销售明细';
   if (resource==='finishedInspection' && group==='lines') return '检验项目';
   if (resource==='mpsOrder' && group==='lines') return '制单明细';
   if (resource==='mpsOrder' && group==='steps') return '制单工序';
@@ -122,12 +147,22 @@ const listActions: Record<string, string> = {
 const archiveActions: Record<string, string> = {
   批量移动分类: 'updateCategory', 同步款号: 'updateReferences', 批量导图: 'updatePictures',
 };
+const salesActions: Record<string, string> = {
+  提交: 'submit', 撤回: 'withdraw', 财审: 'finance', 撤销财审: 'unfinance',
+  按款财审: 'financeStyle', 按款撤销财审: 'unfinanceStyle',
+  手工转生产: 'produce',
+  按款审核: 'approveStyle', 按款撤审: 'unapproveStyle', 关闭明细: 'closeLine', 恢复明细: 'reopenLine',
+};
+const purchaseActions: Record<string, string> = {
+  提交: 'submit', 撤回: 'withdraw', 复审: 'purchaseRecheck', 撤销复审: 'unrecheck',
+  工厂财审: 'factoryFinance', 撤销工厂财审: 'unfactoryFinance', 审后调价: 'reprice',
+};
 
 const documentActions: Partial<Record<Module, Record<string, string>>> = {
-  orderTask: { 改派: 'assign', 接收: 'receive', 完成: 'complete', 撤销: 'cancel', 催办: 'remind' },
+  orderTask: { 改派: 'assign', 接收: 'receive', 完成: 'complete', 撤销: 'cancel', 催办: 'remind', 设置办理仓库: 'warehouse' },
   finishedInspection: { 复检: 'recheck', 审核: 'approve', 反审核: 'unapprove', 作废: 'void' },
   materialPricing: { 审核: 'approve', 停用: 'disable' },
-  qualityPlan: { 发布: 'publish', 复制换版: 'copy' },
+  qualityPlan: { 发布: 'publish', 复制换版: 'copy', 批量换版: 'copyBatch' },
 };
 
 // 依据业务原始按钮名选择触发时机。来源页和不支持的操作不提供绑定。
@@ -140,6 +175,7 @@ export function listButtonTrigger(resource: Module, key: string) {
   if (actions && !['新建', '详情', '列表·独立发送'].includes(key)) return Object.hasOwn(actions, key) ? actions[key] : undefined;
   if (Object.hasOwn(listActions, key)) return listActions[key];
   if (Object.hasOwn(paths, resource)) return Object.hasOwn(archiveActions, key) ? archiveActions[key] : undefined;
+  if (resource === 'cooperationProcess' && key === '批量保存草稿') return 'allocationBatch';
   if (resource === 'cooperationProcess' || resource === 'cooperationMaterial') {
     if (key === '提交调整') return 'adjust';
     if (key === '审核通过') return 'approveAdjustment';
@@ -154,6 +190,9 @@ export function listButtonTrigger(resource: Module, key: string) {
     if (key === '锁排') return 'lock';
     if (key === '解锁') return 'unlock';
     if (key === '顺延') return 'shift';
+    if (key === '排产甘特') return 'move';
+    if (key === '分组下达') return 'releaseGroup';
+    if (key === '分组冲销') return 'reverseGroup';
     if (key === '作废') return 'void';
     if (key === '冲销') return 'reverse';
   }
@@ -163,6 +202,35 @@ export function listButtonTrigger(resource: Module, key: string) {
     if (key === '转领料') return 'transfer';
   }
   if (key === '批量检验' && inspection) return 'inspectionBatch';
+  if (resource === 'supplyHold' || resource === 'supplyTransit') {
+    if (key === '批量保存') return 'reservationBatch';
+    if (key === '批量审核') return 'reservationApprove';
+    if (key === '批量作废') return 'reservationVoid';
+    if (key === '批量冲销') return 'reservationReverse';
+    if (key === '作废') return 'void';
+    if (key === '冲销') return 'reverse';
+  }
+  if (key === '批量审核' && inspection) return 'inspectionApprovalBatch';
+  if (key === '提交' && inspection) return 'submit';
+  if (key === '撤回' && inspection) return 'unsubmit';
+  if (resource === 'salesOrder' && Object.hasOwn(salesActions, key)) return salesActions[key];
+  if ((resource === 'fabricPurchase' || resource === 'accessoryPurchase') && Object.hasOwn(purchaseActions, key)) return purchaseActions[key];
+  if (key === '撤审' && resource.startsWith('sample')) return 'revoke';
+  if (resource === 'sampleOrder' || resource === 'sampleQuote' || resource === 'fabricRequisition' || resource === 'accessoryRequisition') {
+    if (key === '财审') return 'finance';
+    if (key === '撤销财审') return 'unfinance';
+  }
+  if (resource === 'fabricRequisition' || resource === 'accessoryRequisition') {
+    if (key === '提交') return 'submit';
+    if (key === '撤回') return 'withdraw';
+  }
+  if (resource === 'sampleQuote' && key === '报价签名') return 'sign';
+  if (resource === 'sampleQuote' && key === '撤销签名') return 'unsign';
+  if (resource === 'sampleOrder' && key === '登记送厂') return 'sendFactory';
+  if (resource === 'sampleOrder' && key === '撤销送厂') return 'cancelFactory';
+  if (resource === 'sampleReview' && key === '复议') return 'reconsider';
+  if (resource === 'sampleProgress' && key === '关闭') return 'close';
+  if (resource === 'sampleProgress' && key === '重开') return 'reopen';
   if (key === '批量送货' && isDelivery(resource)) return 'deliveryBatch';
   if (resource === 'stockAllocate' || resource === 'salesOrder') {
     if (key === '关闭余量') return 'close';

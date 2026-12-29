@@ -26,7 +26,9 @@
   import { modules, type Module } from '/@/components/business/design/modules';
   const props = defineProps<{ module: Module; value?: string }>();
   const emit = defineEmits<{ apply: [value?: string] }>();
-  const { searchable, fields, schema, filters, columns, display } = provideDesign(props.module, true);
+  const { searchable, fields, schema, filters, columns: published, display } = provideDesign(props.module, true);
+  // 已发布布局仍可能保留早期 inList 标记，来源表格以公司隐藏设置为准。
+  const columns = computed(() => published.value.filter((c) => !schema.value?.appearance.hidden.includes(c.dataIndex)));
   const open = ref(false);
   const pending = ref<string>();
   const current = () => JSON.parse(props.value || '{}');
