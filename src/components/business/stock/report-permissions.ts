@@ -33,11 +33,21 @@ export function useStockVariantAccess() {
 export function useReportAccess(kind: ReportKind) {
   const user = useUserStore();
   const seeVariant = useStockVariantAccess();
+  const dedicated = kind === 'tool' || kind === 'consume';
   const see = (resource: string, ...keys: string[]) => keys.every((key) => user.canViewField(resource, key));
   const reference = (permission: string, resource: string, ...keys: string[]) => user.hasPermission(permission + ':query') && see(resource, ...keys);
   const permitted = computed(() => user.permissionsReady && user.hasPermission('stock:' + kind + ':query'));
   const categories = computed<Category[]>(() => {
     const choices: Category[] = [];
+    if (dedicated) {
+      if (
+        reference('material:category', 'materialCategory', 'kindId') &&
+        reference('material:accessory', 'materialAccessory', 'code', 'name', 'categoryId') &&
+        user.hasPermission('supply:inbound:inventory') &&
+        see('supplyInbound', 'warehouseId', 'materialId', 'batch')
+      ) choices.push('辅料');
+      return choices;
+    }
     if (
       (kind !== 'warning' || see('stockSafety', 'styleId')) &&
       reference('product:item', 'productItem', 'code', 'name') &&
@@ -80,12 +90,17 @@ export function useReportAccess(kind: ReportKind) {
     }
     if (style) {
       if (kind !== 'finished' && finishedFields.has(key) && !see(source, key)) return false;
+      if (key === 'materialBarcode') return false;
       if (key === 'color' || key === 'size') return see('productItem', key + 's');
       if (key === 'ageDays') return see(source, 'lastInboundTime');
       return true;
     }
     const resource = category === '面料' ? 'materialItem' : 'materialAccessory';
     if (key === 'binName') return see(source, 'binId');
+    if (key === 'materialBarcode') {
+      return see(resource, 'barcodes', 'colors', 'specifications') && see(source, 'color', 'spec') &&
+        see('stockSafety', 'materialBarcode', 'color', 'spec') && see('stockWarning', 'color', 'spec');
+    }
     if (key === 'spec') return see(source, 'spec') && see(resource, 'specifications');
     if (key === 'color') return see(source, 'color') && see(resource, 'colors');
     if (key === 'unit') return see(source, 'unit') && see(resource, 'purchaseUnitId');
@@ -93,12 +108,13 @@ export function useReportAccess(kind: ReportKind) {
   }
   const view = (key: ReportField, category?: Category): boolean => {
     if (!allowed.value || !see(reportConfig[kind].resource, key)) return false;
+    if (dedicated && (isSkuField(key) || key === 'po' || key === 'size' || key === 'mpsNo')) return false;
     if (key === 'binName' && !reference('basic:location', 'basicLocation', 'code', 'name')) return false;
     if (key === 'reserved' && !(view('balance', category) && view('available', category))) return false;
     if (key === 'ageDays' && !view('lastInboundTime', category)) return false;
     if (kind === 'warning') {
       if (key === 'lowerQuantity' && !see('stockSafety', 'quantity')) return false;
-      if ((key === 'upperQuantity' || key === 'unit') && !see('stockSafety', key)) return false;
+      if (['upperQuantity', 'unit', 'color', 'spec'].includes(key) && !see('stockSafety', key)) return false;
       if (key === 'warningStatus' && !(view('available', category) && view('lowerQuantity', category) && view('upperQuantity', category)))
         return false;
     }

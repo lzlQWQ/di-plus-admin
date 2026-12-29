@@ -16,9 +16,9 @@ vi.mock('/@/components/business/order/form.vue', () => ({
       const open = ref(false);
       context.expose({
         open,
-        startWarning(source: WarningPurchase) {
+        startWarning(...args: [WarningPurchase, WarningPurchase[]?]) {
           open.value = true;
-          purchase.start(source);
+          purchase.start(...args);
         },
       });
       return () => (open.value ? h('button', { onClick: () => (open.value = false) }, '关闭采购') : null);
@@ -48,6 +48,7 @@ vi.mock('@ant-design/icons-vue', () => ({
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('warehouse') }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     inheritAttrs: false,
@@ -73,14 +74,17 @@ async function mount(kind: ReportKind) {
     'alert',
     'spin',
     'radio-group',
+    'radio',
     'radio-button',
     'card',
     'row',
     'space',
     'range-picker',
+    'date-picker',
     'input',
     'button',
     'select',
+    'select-option',
     'checkbox',
     'pagination',
     'tab-pane',
@@ -111,6 +115,42 @@ beforeEach(() => {
     .mockImplementation(async (url: string, params: { groupKey?: string }) => data(url.includes('finished') || params.groupKey ? lotId : groupKey));
 });
 afterEach(() => cleanup?.());
+describe('成品库存款色与批次', () => {
+  it('沿用台账条件取款色，批次下钻传递当前可见分组键', async () => {
+    const { root, detail } = await mount('finished');
+    mocks.get.mockResolvedValueOnce(data(groupKey));
+    await click(root, 'SKC 看板');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/finished/skc', expect.objectContaining({ pageNum: 1 }));
+    const index = all(root).filter((n) => n.type === 'table').findIndex((n) => n.props['data-source'][0].id === groupKey);
+    expect(index).toBeGreaterThanOrEqual(0);
+    await detail(index);
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/finished/skc/lots', expect.objectContaining({ groupKey }));
+    await click(root, '返回款色');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/finished/skc', expect.objectContaining({ pageNum: 1 }));
+  });
+  it('撤销操作或修改权时隐藏风险操作，同时保留原台账', async () => {
+    mocks.denied.add('stock:finished:skc');
+    mocks.denied.add('stockFinished.newBatch');
+    mocks.denied.add('stockAdjustCreate.quantity');
+    const { root } = await mount('finished');
+    expect(content(root)).not.toContain('SKC 看板');
+    expect(content(root)).not.toContain('批量改批');
+    expect(content(root)).not.toContain('合并批次');
+    expect(content(root)).toContain('占用与追溯');
+  });
+  it('批次确认前再次核量，选择后实存已变则拒绝继续', async () => {
+    const row = { id: lotId, batch: 'A1', warehouseName: '成品仓', itemCode: 'X1', balance: '10', reserved: '0', available: '10' };
+    mocks.get.mockResolvedValueOnce({ data: { list: [row], total: 1 } });
+    const { root, find } = await mount('finished');
+    find('table').rowSelection.onChange([lotId]);
+    await settle();
+    mocks.get.mockResolvedValueOnce({ data: [{ id: lotId, batch: 'A1', eventMark: '2', revision: '0', balance: '9' }] });
+    await click(root, '批量改批');
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/stock/finished/snapshots', { ids: lotId });
+    expect(find('alert').type).toBe('error');
+    expect(all(root).find((n) => n.type === 'button' && content(n).trim() === '确认改批')?.props.disabled).toBe(true);
+  });
+});
 describe('库存预警转采购', () => {
   const source: WarningPurchase = {
     id: groupKey,
@@ -137,7 +177,7 @@ describe('库存预警转采购', () => {
     await settle();
     return view;
   }
-  it('只允许单选面辅料，打开采购后重新测算，额度用完只读历史', async () => {
+  it('禁止勾选成品，打开采购后重新测算，额度用完只读历史', async () => {
     const { root, find } = await select();
     const choose = async (ids: string[]) => {
       find('table').rowSelection.onChange(ids);
@@ -158,6 +198,26 @@ describe('库存预警转采购', () => {
     expect(content(root)).not.toContain('新建面料采购单');
     expect(find('table')['data-source']).toEqual(source.purchaseHistory);
     expect(mocks.get).toHaveBeenCalledTimes(3);
+  });
+  it('同仓同物料按颜色规格合并，顺序不受勾选先后影响，保留动态字段操作', async () => {
+    const first = { ...source, color: '蓝', spec: '60' };
+    const next = { ...source, id: lotId, color: '蓝', spec: '70' };
+    mocks.get.mockResolvedValueOnce({ data: { list: [first, next], total: 2 } });
+    const { root, find } = await mount('warning');
+    find('table').rowSelection.onChange([lotId, groupKey]);
+    await settle();
+    mocks.get.mockResolvedValueOnce({ data: first }).mockResolvedValueOnce({ data: next });
+    await click(root, '预警转采购');
+    expect(content(root)).toContain('合并 2 条预警');
+    await vi.waitFor(() => expect(all(root).find((n) => content(n).trim() === '新建面料采购单' && n.type === 'button')?.props.disabled).toBe(false));
+    await click(root, '新建面料采购单');
+    expect(purchase.start).toHaveBeenCalledWith(first, [next]);
+    const input = { warehouse: first.warehouseName, lines: [warningLine(first), warningLine(next)] };
+    expect(input.lines.map((line) => [line.color, line.spec])).toEqual([['蓝', '60'], ['蓝', '70']]);
+    await warningPurchaseApi.save(first, input, { params: { pageActions: '保存' } }, [next]);
+    expect(purchase.post).toHaveBeenLastCalledWith('/admin/order/fabric-purchase/warnings/' + groupKey, input, {
+      params: { pageActions: '保存', additionalIds: lotId },
+    });
   });
   it.each([
     'stock:warning:purchase',
@@ -184,6 +244,9 @@ describe('库存预警转采购', () => {
     const rights = { hasPermission: () => true, canViewField: () => true, canEditField: () => true };
     expect(canCreateWarning(rights, 'accessoryPurchase', source)).toBe(false);
     expect(canCreateWarning({ ...rights, canEditField: (_, key) => key !== 'warehouse' }, 'fabricPurchase', source)).toBe(false);
+    const mapped = { ...source, color: 'NV', spec: '60', materialBarcode: 'BC01' };
+    expect(warningLine(mapped)).toMatchObject({ color: 'NV', colorCode: 'NV', spec: '60' });
+    expect(canCreateWarning({ ...rights, canEditField: (_, key) => key !== 'colorCode' }, 'fabricPurchase', mapped)).toBe(false);
     const small = { ...source, suggestedQuantity: '0.00000001' };
     expect(canCreateWarning(rights, 'fabricPurchase', small)).toBe(true);
     expect(warningLine(small)).toEqual({ itemId: lotId, itemCode: '0002', itemName: '测试面料', unitName: '米', quantity: '0.00000001' });
@@ -196,6 +259,34 @@ describe('库存预警转采购', () => {
   });
 });
 describe('库存报表按仓库和字段授权', () => {
+  it.each(['finished', 'summary', 'report', 'warning'] as const)('%s 报表只接收本来源授权列，数字零、排序及导出条件不丢失', async (kind) => {
+    const key = 'productItem_ext_101';
+    const unsearchable = 'productItem_ext_102';
+    mocks.denied.add('productItem.ext_103');
+    const extensionColumns = [key, unsearchable, 'productItem_ext_103', 'materialItem_ext_104'].map((name) => ({
+      key: name, title: '档案列' + name, searchable: name !== unsearchable, numeric: true,
+    }));
+    const extensions = { [key]: '0', [unsearchable]: '2', productItem_ext_103: '隐藏', materialItem_ext_104: '其他档案', id: '伪造主键' };
+    mocks.get.mockResolvedValue({ data: { extensionColumns, list: [{ id: lotId, category: '成品', itemCode: 'A', extensions }], total: 1 } });
+    const { root, find } = await mount(kind);
+    const table = find('table');
+    expect(table.columns).toContainEqual(expect.objectContaining({ dataIndex: key, headerQuery: true }));
+    expect(table.columns).toContainEqual(expect.objectContaining({ dataIndex: unsearchable, headerQuery: 'sort' }));
+    expect(table.columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'productItem_ext_103' }));
+    expect(table['data-source'][0]).toEqual({ id: lotId, category: '成品', itemCode: 'A', [key]: '0', [unsearchable]: '2' });
+    const headers = { headerFilters: [{ field: key, value: '0' }], headerSort: { field: key, asc: true } };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/stock/' + kind + '/exports', expect.objectContaining(headers));
+    if (kind === 'finished') return;
+    find('select')['onUpdate:value']('面料');
+    find('select').onChange();
+    await settle();
+    expect(mocks.get.mock.calls.at(-1)?.[1]).not.toHaveProperty('headerSort');
+    expect(mocks.get.mock.calls.at(-1)?.[1]).not.toHaveProperty('headerFilters');
+  });
   it.each(kinds)('%s 表头条件重回第一页，翻页与导出共用已执行查询，重置清除表头', async (kind) => {
     const { root, find } = await mount(kind);
     find('pagination').onChange(2, 20);
@@ -294,7 +385,10 @@ describe('库存报表按仓库和字段授权', () => {
     const fields = { brandName: '松野', subItemName: '印花', subItemCode: '0003' };
     expect(filterConditions('warning', fields, enabled)).toEqual({});
     const { root, find, detail } = await mount('warning');
-    expect(content(root)).not.toContain('更多筛选');
+    await click(root, '更多筛选');
+    const labels = all(root).filter((n) => n.type === 'input').map((n) => n.props['aria-label']);
+    expect(labels).toEqual(expect.arrayContaining(['颜色', '规格']));
+    expect(labels.join()).not.toMatch(/品牌|子款/);
     await detail(0);
     for (const key of Object.keys(fields)) {
       expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
@@ -332,7 +426,7 @@ describe('库存报表按仓库和字段授权', () => {
     const filter = { brandName: '松野', subItemCode: '003', subItemName: '印花' };
     expect(filterConditions('summary', filter, (key) => key === 'subItemName')).toEqual({ subItemName: '印花' });
   });
-  it('收发存按过账时间，预警不按颜色过滤商品，可见范围外的条件不发往后端', () => {
+  it('收发存按过账时间，预警按安全规则颜色和物料规格过滤，可见范围外的条件不发往后端', () => {
     const input: ReportFilters = {
       keyword: '  蓝 ',
       warehouseId,
@@ -345,7 +439,8 @@ describe('库存报表按仓库和字段授权', () => {
       category: '成品',
       warningStatus: '低于下限',
     };
-    expect(filterConditions('warning', input, enabled)).toEqual({ keyword: '蓝', warehouseId, category: '成品', warningStatus: '低于下限' });
+    expect(filterConditions('warning', input, enabled)).toEqual({ keyword: '蓝', warehouseId, category: '成品', color: '蓝', warningStatus: '低于下限' });
+    expect(filterConditions('warning', { ...input, category: '面料' }, enabled)).toMatchObject({ color: '蓝', spec: '60' });
     expect(filterConditions('report', input, (k) => ['warehouseName', 'eventTime', 'closing', 'batch'].includes(k))).toEqual({
       ...period,
       warehouseId,

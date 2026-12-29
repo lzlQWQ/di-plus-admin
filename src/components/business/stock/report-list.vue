@@ -11,6 +11,10 @@
         <a-form-item v-if="kind === 'report' && view('eventTime')" class="query-form-item" label="过账日期">
           <a-range-picker v-model:value="dates" value-format="YYYY-MM-DD" :presets="presets" @open-change="updatePresets" @change="dateChange" />
         </a-form-item>
+        <a-form-item v-if="kind === 'report' && view('eventTime') && view('closing')" class="query-form-item" label="回溯库存">
+          <a-date-picker :value="dates && dates[0] === dates[1] ? dates[0] : undefined" value-format="YYYY-MM-DD" placeholder="按日查期末"
+            @change="asOfDate" />
+        </a-form-item>
         <a-form-item v-if="view('warehouseName')" class="query-form-item" label="仓库">
           <CommonSelect v-model:value="draft.warehouseId" :type="meta.warehouse" placeholder="全部仓库" width="176px" @change="search" />
         </a-form-item>
@@ -170,6 +174,7 @@
   const note = computed(() => {
     if (kind === 'report') return [period.value, '按过账时间统计，冲销按变动方向计入'].filter(Boolean).join(' · ');
     if (kind === 'warning') return '以可用量对比已审核的安全库存上下限';
+    if (kind === 'tool' || kind === 'consume') return '按仓库、物料、颜色、规格和单位汇总，打开详情可查看批次与流水';
     return kind === 'finished' ? '按成品批次查看实存、占用及可用量' : '按仓库、商品、货品规格、PO 及单位汇总';
   });
 
@@ -178,6 +183,11 @@
   }
   function dateChange(_: unknown, values?: (string | null)[] | null) {
     dates.value = values?.[0] && values[1] ? [values[0], values[1]] : null;
+    search();
+  }
+  function asOfDate(_: unknown, value?: string | null) {
+    // 收发存窗口先计算期初，单日窗口的期末即当天所有过账及冲销后的余额。
+    dates.value = value ? [value, value] : null;
     search();
   }
   function search() {

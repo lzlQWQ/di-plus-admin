@@ -1,10 +1,11 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
-import { getDownload, getRequest } from '/@/lib/axios';
+import { getDownload, getRequest, putRequest } from '/@/lib/axios';
+import type { NoteQuery, NoteRow, NoteValue } from '/@/components/business/report-note/notes';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
 
-export type ReportKind = 'finished' | 'summary' | 'report' | 'warning';
+export type ReportKind = 'tool' | 'consume' | 'finished' | 'summary' | 'report' | 'warning';
 export type Category = '成品' | '面料' | '辅料';
 export type WarningStatus = '低于下限' | '高于上限' | '正常';
 
@@ -33,7 +34,7 @@ export interface PageParams {
   pageSize: number;
 }
 
-export interface StockQuery extends ReportFilters, PageParams, HeaderQuery {
+export interface StockQuery extends ReportFilters, PageParams, HeaderQuery, NoteQuery {
   groupKey?: string;
 }
 
@@ -49,6 +50,7 @@ export interface StockRow extends StockVariant {
   category?: Category;
   itemCode?: string;
   itemName?: string;
+  materialBarcode?: string;
   unit?: string;
   mpsNo?: string;
   po?: string;
@@ -80,15 +82,25 @@ export interface StockEvent {
   runningBalance?: string;
 }
 
+export interface ArchiveColumn {
+  key: string;
+  title: string;
+  searchable: boolean;
+  numeric: boolean;
+}
+
 export interface StockPage<Row> {
-  list: Row[];
+  list: (Row & NoteRow & { extensions?: Record<string, string> })[];
   total: number;
+  extensionColumns?: ArchiveColumn[];
 }
 
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
 export function stockReportApi(kind: ReportKind) {
   return {
     page: (params: StockQuery) => response<StockPage<StockRow>>(getRequest(`/admin/stock/${kind}/page`, params)),
+    saveNote: (body: NoteValue & { lotId: Id; groupKey?: Id; additional?: (NoteValue & { lotId: Id })[] }) =>
+      putRequest(`/admin/stock/${kind}/notes`, body),
     events: (params: EventQuery) => response<StockPage<StockEvent>>(getRequest(`/admin/stock/${kind}/events`, params)),
     warehouses: (keyword?: string) => response<SelectOption[]>(getRequest(`/admin/stock/${kind}/options/warehouseId`, { keyword })),
     exportExcel: (params: StockQuery | EventQuery) => getDownload(`/admin/stock/${kind}/exports`, params),

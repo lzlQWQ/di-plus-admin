@@ -3,6 +3,8 @@ import type { ReportKind, ReportFilters, StockRow, StockEvent, StockVariant, Cat
 
 const tables = TABLE_ID_CONST.BUSINESS;
 export const reportConfig = {
+  tool: { title: '工具库存台账', resource: 'stockTool', tableId: tables.STOCK_TOOL, warehouse: 'stockToolWarehouse' },
+  consume: { title: '易耗品库存台账', resource: 'stockConsume', tableId: tables.STOCK_CONSUME, warehouse: 'stockConsumeWarehouse' },
   finished: { title: '成品库存台账', resource: 'stockFinished', tableId: tables.STOCK_FINISHED, warehouse: 'stockFinishedWarehouse' },
   summary: { title: '库存汇总', resource: 'stockSummary', tableId: tables.STOCK_SUMMARY, warehouse: 'stockSummaryWarehouse' },
   report: { title: '收发存报表', resource: 'stockReport', tableId: tables.STOCK_REPORT, warehouse: 'stockReportWarehouse' },
@@ -23,6 +25,7 @@ export const titles = {
   color: '颜色',
   size: '尺码',
   spec: '规格',
+  materialBarcode: '物料规格条码',
   binName: '货位',
   batch: '批号 / 条码',
   balance: '实存',
@@ -67,6 +70,7 @@ const widths: Partial<Record<ReportField, number>> = {
   unit: 96,
   category: 98,
   color: 112,
+  materialBarcode: 180,
   size: 98,
   ageDays: 118,
   eventTime: 196,
@@ -78,8 +82,11 @@ const widths: Partial<Record<ReportField, number>> = {
 /** 汇总和批次的字段集不同。预警按商品对比上下限，不能给各批次分别套用整仓阈值。 */
 export function reportFields(kind: ReportKind, level: ReportLevel): ReportField[] {
   if (level === 'events') return ['eventTime', 'actionName', 'delta', 'runningBalance'];
+  if (kind === 'tool' || kind === 'consume') {
+    return level === 'lots' ? ['batch', 'binName', ...quantity, 'unit', ...age] : [...identity, 'color', 'spec', ...quantity, 'unit'];
+  }
   if (kind === 'warning' && level === 'main') {
-    return ['warningStatus', ...identity, 'available', ...threshold, 'unit', 'balance', 'reserved', 'category'];
+    return ['warningStatus', ...identity, 'materialBarcode', 'color', 'spec', 'available', ...threshold, 'unit', 'balance', 'reserved', 'category'];
   }
   const lots = level === 'lots' || kind === 'finished';
   const fields: ReportField[] = lots ? ['batch', 'binName'] : [];
@@ -108,7 +115,7 @@ export function columnsFor(kind: ReportKind, level: ReportLevel, view: Visible) 
 }
 
 export function variantFields(kind: ReportKind, view: Visible, category?: Category) {
-  if (kind === 'warning') return [];
+  if (kind === 'warning') return variant.filter((key) => (key === 'color' || (key === 'spec' && category !== '成品')) && view(key));
   return [...variant, ...skuFields].filter((key) => (!isSkuField(key) || !category || category === '成品') && view(key));
 }
 
@@ -130,14 +137,14 @@ export function filterConditions(kind: ReportKind, input: ReportFilters, view: V
   if (input.warehouseId && view('warehouseName')) params.warehouseId = input.warehouseId;
   if (input.category && kind !== 'finished' && view('category')) params.category = input.category;
   if (input.keyword?.trim() && keywordFields(kind, view, params.category).length) params.keyword = input.keyword.trim();
+  for (const key of variantFields(kind, view, params.category)) {
+    if (input[key]?.trim()) params[key] = input[key].trim();
+  }
   if (kind === 'warning') {
     // 无预警状态权时不能通过“仅预警”隐式推断状态。
     if (!view('warningStatus')) params.warningStatus = '全部';
     else if (input.warningStatus) params.warningStatus = input.warningStatus;
     return params;
-  }
-  for (const key of variantFields(kind, view, params.category)) {
-    if (input[key]?.trim()) params[key] = input[key].trim();
   }
   if (input.hideZero && view(kind === 'report' ? 'closing' : 'balance')) params.hideZero = true;
   if (kind === 'report' && input.dateStart && input.dateEnd && view('eventTime')) {

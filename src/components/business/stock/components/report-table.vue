@@ -13,9 +13,13 @@
           @click="exportExcel"
           ><DownloadOutlined />{{ level === 'events' ? '导出流水' : level === 'lots' ? '导出批次' : '导出' }}</a-button
         >
-        <WarningPurchasePanel v-if="kind === 'warning' && level === 'main'" :row="loading ? undefined : list.single" />
+        <WarningPurchasePanel v-if="kind === 'warning' && level === 'main'" :rows="loading ? [] : list.targets" />
+        <FinishedLots v-if="isFinished" :rows="loading ? [] : list.targets" :query="query" @reload-list="refresh" />
         <slot name="actions" />
         <span v-if="note" class="grid-note">{{ note }}</span>
+        <ReportNote v-if="notes.active.value" :notes="notes" :row="list.single" :save="saveNote"
+          :batch="batch" :save-batch="isFinished ? saveBatch : undefined"
+          :disabled="loading || exporting" @saved="refresh" />
       </div>
       <div class="table-setting-block">
         <TableOperator
@@ -34,7 +38,7 @@
     <a-empty v-else-if="!columns.length" description="所有列已隐藏，请在列设置中恢复" />
     <RecordTable
       v-else
-      v-bind="canDrill ? list.table : {}"
+      v-bind="canDrill || isFinished || notes.fields.value.length ? list.table : {}"
       row-key="id"
       :columns="columns"
       :query="paging"
@@ -68,7 +72,7 @@
       </template>
     </RecordTable>
     <div v-if="baseColumns.length && !failed" class="query-table-page">
-      <span v-if="canDrill">已选 {{ list.selected.length }} 条</span>
+      <span v-if="canDrill || isFinished || notes.fields.value.length">已选 {{ list.selected.length }} 条</span>
       <span v-else></span>
       <a-pagination
         :current="paging.pageNum"
@@ -100,10 +104,15 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
-  import { stockReportApi, type ReportKind, type ReportFilters, type StockRow, type StockEvent } from '/@/api/business/stock/stock-report-api';
+  import { permittedColumns } from '../../design/company-order';
+  import { stockReportApi, type ArchiveColumn, type ReportKind, type ReportFilters, type StockRow, type StockEvent } from '/@/api/business/stock/stock-report-api';
+  import { archiveColumns, archiveSource, archiveValues } from '../archive-columns';
+  import ReportNote from '/@/components/business/report-note/index.vue';
+  import { useReportNote, type NoteChange, type NoteRow, type NoteValue } from '/@/components/business/report-note/notes';
   import { reportConfig, columnsFor, filterConditions, reportFields, type ReportLevel } from '../report-fields';
   import { useReportAccess } from '../report-permissions';
   import WarningPurchasePanel from './warning-purchase-panel.vue';
+  import FinishedLots from '/@/components/business/stock/components/finished-lots.vue';
 
   const props = defineProps<{
     kind: ReportKind;
@@ -116,6 +125,7 @@
   }>();
   const emit = defineEmits<{ open: [row: StockRow]; clear: [] }>();
   const { kind, level } = props;
+  const isFinished = kind === 'finished' && level === 'main';
   const config = reportConfig[kind];
   const tables = TABLE_ID_CONST.BUSINESS;
   const tableId =
@@ -123,16 +133,31 @@
       ? tables.STOCK_EVENTS
       : level === 'main' || kind === 'finished'
       ? config.tableId
-      : { warning: tables.STOCK_WARNING_LOTS, report: tables.STOCK_REPORT_LOTS, summary: tables.STOCK_SUMMARY_LOTS }[kind];
+      : {
+          tool: tables.STOCK_TOOL_LOTS,
+          consume: tables.STOCK_CONSUME_LOTS,
+          warning: tables.STOCK_WARNING_LOTS,
+          report: tables.STOCK_REPORT_LOTS,
+          summary: tables.STOCK_SUMMARY_LOTS,
+        }[kind];
   const user = useUserStore();
   const api = stockReportApi(kind);
   const { allowed, view, sourceView } = useReportAccess(kind);
   const canExport = computed(() => allowed.value && user.hasPermission('stock:' + kind + ':export'));
-  const baseColumns = computed(() => columnsFor(kind, level, (key) => sourceView(key, props.category)));
-  const columnKey = computed(() => baseColumns.value.map((c) => c.dataIndex).join(','));
+  const fixedColumns = computed(() => columnsFor(kind, level, (key) => sourceView(key, props.category)));
+  const archives = ref<ArchiveColumn[]>([]);
+  const sourceColumns = computed(() => archiveColumns(archives.value, (resource, code, category) =>
+    level !== 'events' && sourceView('itemCode', category) && sourceView('itemName', category) &&
+    (kind === 'finished' || sourceView('category', category)) && user.canViewField(resource, code), props.category));
+  const notes = useReportNote(config.resource === 'stockTool' || config.resource === 'stockConsume' ? undefined : `${config.resource}Note`, () =>
+    (level === 'lots' || kind === 'finished' && level === 'main') &&
+    (['warehouseName', 'batch', 'itemCode', 'itemName'] as const).every(key => sourceView(key, props.category)));
+  const baseColumns = computed(() => [...fixedColumns.value, ...sourceColumns.value, ...notes.columns.value]);
+  const fixedKey = computed(() => fixedColumns.value.map((c) => c.dataIndex).join(','));
+  const columnKey = computed(() => JSON.stringify([fixedKey.value, sourceColumns.value, notes.columns.value]));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => baseColumns.value.some((base) => base.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => baseColumns.value.some((base) => base.dataIndex === c.dataIndex));
   }
   const nextLevel = level === 'main' && kind !== 'finished' ? 'lots' : 'events';
   const canDrill = computed(
@@ -154,21 +179,30 @@
     return /^(?!0$)\d/.test(number) ? '+' + number : number;
   }
 
-  const rows = ref<(StockRow & StockEvent)[]>([]);
+  const rows = ref<(StockRow & StockEvent & NoteRow)[]>([]);
   const paging = reactive<{ pageNum: number; pageSize: number } & HeaderQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const loading = ref(false),
     exporting = ref(false),
     failed = ref(false),
     total = ref(0);
   const list = useRecordList(() => rows.value, {
-    disabled: () => loading.value || !canDrill.value,
-    open: (row) => emit('open', row),
+    disabled: () => loading.value || !(canDrill.value || isFinished || notes.fields.value.length),
+    open: (row) => { if (canDrill.value) emit('open', row); },
     isOpen: () => !!props.expanded,
   });
   const navigation = computed(() => list.navigation);
+  const batch = computed(() => {
+    if (!isFinished || list.targets.length <= 1 || list.targets.some((row) => !row.note)) return undefined;
+    return list.targets.map((row) => ({
+      id: row.id,
+      note: row.note!,
+      label: [row.warehouseName, row.itemCode, row.color, row.size, row.batch].filter(Boolean).join(' · '),
+    }));
+  });
   defineExpose({ navigation, loading, resetHeaders });
 
   function resetHeaders() {
+    notes.reset();
     delete paging.headerFilters;
     delete paging.headerSort;
   }
@@ -177,6 +211,12 @@
     void refresh();
   }
   function pageParams() {
+    // 查询和导出均在序列化前移除其他类别的条件，不依赖 Vue 监听器触发顺序。
+    const keep = (key: string) => !archiveSource(key) || !!archiveSource(key, props.category);
+    if (paging.headerFilters?.some(({ field }) => !keep(field))) {
+      paging.headerFilters = paging.headerFilters.filter(({ field }) => keep(field));
+    }
+    if (paging.headerSort && !keep(paging.headerSort.field)) delete paging.headerSort;
     const { pageNum, pageSize, headerFilters, headerSort } = paging;
     return {
       pageNum,
@@ -191,11 +231,24 @@
     paging.pageSize = size;
     void refresh();
   }
-  const query = () => ({
+  const query = () => notes.params({
     ...filterConditions(kind, props.filters, view),
     ...pageParams(),
     ...(level === 'lots' ? { groupKey: props.parentId } : {}),
   });
+  async function saveNote(body: NoteValue) {
+    const row = list.single;
+    if (!row?.note || !notes.active.value || loading.value || exporting.value) throw new Error('请选择有效的库存批次');
+    await api.saveNote({ lotId: row.id, ...(level === 'lots' ? { groupKey: props.parentId } : {}), ...body });
+  }
+  async function saveBatch(changes: NoteChange[]) {
+    if (!batch.value || !notes.active.value || loading.value || exporting.value || !changes.length ||
+      changes.some((c) => !batch.value?.some((row) => row.id === c.id && row.note.version === c.version))) {
+      throw new Error('请选择有效的成品批次');
+    }
+    const [first, ...additional] = changes.map(({ id, version, extensions }) => ({ lotId: id, version, extensions }));
+    await api.saveNote({ ...first, ...(additional.length ? { additional } : {}) });
+  }
   function eventQuery() {
     const { dateStart, dateEnd } = query();
     return { pageNum: paging.pageNum, pageSize: paging.pageSize, lotId: props.parentId!, dateStart, dateEnd };
@@ -226,10 +279,15 @@
         await refresh();
         return;
       }
-      rows.value = data.list;
+      archives.value = level === 'events' ? [] : data.extensionColumns || [];
+      rows.value = data.list.map(({ extensions, ...row }) => ({
+        ...row,
+        ...archiveValues(sourceColumns.value, { extensions, category: (row as StockRow).category }),
+      }));
     } catch {
       if (!current()) return;
       failed.value = true;
+      archives.value = [];
       rows.value = [];
       total.value = 0;
       errorReporter.captureError(new Error(config.title + '加载失败'));
@@ -251,23 +309,23 @@
     }
   }
 
-  watch(columnKey, () => {
-    resetHeaders();
-    setColumns(baseColumns.value);
-  }, { immediate: true });
+  watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
   // 用户隐藏列或来源撤权后，不再携带无法看到和清除的条件。
   watch(columns, (next) => {
     const visible = new Set(next.map((column) => column.dataIndex));
     const retained = paging.headerFilters?.filter(({ field }) => visible.has(field));
     const clearSort = paging.headerSort && !visible.has(paging.headerSort.field);
-    if (retained?.length === paging.headerFilters?.length && !clearSort) return;
+    if (!notes.retain(visible) && retained?.length === paging.headerFilters?.length && !clearSort) return;
     paging.headerFilters = retained;
     if (clearSort) delete paging.headerSort;
     search();
   });
-  watch(() => props.parentId, resetHeaders);
+  watch([fixedKey, () => props.parentId, () => user.permissionVersion, () => user.loginStamp], () => {
+    archives.value = [];
+    resetHeaders();
+  });
   watch(
-    [allowed, columnKey, () => props.filters, () => props.parentId],
+    [allowed, fixedKey, () => props.filters, () => props.parentId, () => user.permissionVersion, () => user.loginStamp],
     () => {
       rows.value = [];
       total.value = 0;
