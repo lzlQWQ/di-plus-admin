@@ -349,7 +349,7 @@ describe('表单写入', () => {
     expect(state.accessory).not.toHaveBeenCalled();
     expect(instance.value.open).toBe(false);
   });
-  it('换调入仓库清除原库位，自动编码和未修改的受限值不进入请求', async () => {
+  it('换调入仓库清除原库位，有修改权时可一并更改自动编码', async () => {
     warehouse.queryDetail.mockResolvedValueOnce({
       data: { id: '3', version: 3, warehouseInId: '2', locationInId: '20', code: '023', autoCode: true },
     });
@@ -363,7 +363,31 @@ describe('表单写入', () => {
     expect(location.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ warehouseId: '3', enabled: true }));
     panel().draft.code = '123';
     await click(root, '保存');
-    expect(warehouse.update).toHaveBeenCalledWith({ id: '3', version: 3, warehouseInId: '3', locationInId: null });
+    expect(warehouse.update).toHaveBeenCalledWith({ id: '3', version: 3, code: '123', warehouseInId: '3', locationInId: null });
+  });
+  it('仅能查看编码时，其他资料变更不提交编码或来源', async () => {
+    state.denied.add('basicWarehouse.code.edit');
+    warehouse.queryDetail.mockResolvedValueOnce({ data: { id: '3', version: 3, code: '023', autoCode: true, name: '总仓' } });
+    const { instance, root, panel } = await mount(WarehouseForm, { parents: stores });
+    await instance.value.showModal('3');
+    await settle();
+    panel().draft.code = '123';
+    panel().draft.name = '南仓';
+    await click(root, '保存');
+    expect(warehouse.update).toHaveBeenCalledWith({ id: '3', version: 3, name: '南仓' });
+  });
+  it.each(['basic:location:update', 'basicLocation.code.edit', ''])('库位自动码的编辑取决于操作和字段权，未授予项 %s', async (denied) => {
+    if (denied) state.denied.add(denied);
+    location.queryDetail.mockResolvedValueOnce({ data: { id: '20', version: 6, code: 'A023', autoCode: true, name: '东侧' } });
+    const { instance, root, panel } = await mount(LocationForm);
+    await instance.value.showModal('20', '2');
+    await settle();
+    const item = elements(root, 'form-item').find((entry) => entry.props.name === 'code')!;
+    expect(elements(item, 'input')[0].props.disabled).toBe(!!denied);
+    if (denied) return;
+    panel().draft.code = ' 002a ';
+    await click(root, '保存');
+    expect(location.update).toHaveBeenCalledWith({ id: '20', version: 6, code: '002a' });
   });
   it('校验前加锁，继续新增沿用仓库，保留零且不加载越权辅料', async () => {
     state.denied.add('material:accessory:query');

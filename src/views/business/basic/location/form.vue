@@ -133,7 +133,7 @@
   const readOnly = computed(() => !can(original.value ? 'update' : 'add'));
   const hasEdit = (field: Field) => !readOnly.value && user.canEditField('basicLocation', field);
   function writable(field: Field) {
-    return view(field) && hasEdit(field) && field !== 'warehouseId' && !(field === 'code' && original.value?.autoCode);
+    return view(field) && hasEdit(field) && field !== 'warehouseId';
   }
   function hasLabel(resource: string) {
     return user.canViewField(resource, 'name') || user.canViewField(resource, 'code');

@@ -45,7 +45,7 @@ export type PalletHistory = { occurTime: string; operation: string };
 export function palletChanges(current: Partial<Pallet>, before: Partial<Pallet>, writable: (key: string) => boolean): PalletInput {
   const result: PalletInput = {};
   for (const key of ['code', 'name', 'warehouseId', 'locationId', 'remark'] as const) {
-    if (!writable(key) || (key === 'code' && before.autoCode)) continue;
+    if (!writable(key)) continue;
     const next = current[key]?.trim() || null,
       initial = before[key]?.trim() || null;
     if (next !== initial) Object.assign(result, { [key]: next });

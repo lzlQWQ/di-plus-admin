@@ -8,8 +8,11 @@ describe('托盘主档差异', () => {
       locationId: null,
     });
   });
-  it('系统编码不回写，旧码保留前导零和大小写', () => {
-    expect(palletChanges({ code: 'A' }, { code: 'B', autoCode: true }, () => true)).toEqual({});
+  it('有修改权可改自动码，旧码保留前导零和大小写', () => {
+    const before = { code: 'B', autoCode: true };
+    expect(palletChanges({ code: 'A' }, before, () => true)).toEqual({ code: 'A' });
+    expect(palletChanges({ code: 'A' }, before, () => false)).toEqual({});
+    expect(palletChanges({ code: 'B' }, before, () => true)).toEqual({});
     expect(palletChanges({ code: ' 002a ' }, {}, () => true)).toEqual({ code: '002a' });
   });
   it('去除无意义空白并忽略数量和审计属性', () => {

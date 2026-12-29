@@ -30,7 +30,7 @@
                 <a-input
                   v-model:value="sheet.code"
                   :maxlength="50"
-                  :disabled="!edit('code') || sheet.autoCode || loadingBox"
+                  :disabled="!edit('code') || loadingBox"
                   placeholder="留空自动发号，也可录入旧编码"
                 />
               </a-form-item>
