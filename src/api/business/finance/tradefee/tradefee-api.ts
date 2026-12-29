@@ -1,5 +1,6 @@
 import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
+import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { FeeQuery, FeeSource, FeeRow, FeeReview, FeePatch, Review } from './tradefee-model';
 
@@ -24,6 +25,14 @@ const reviews = {
 };
 
 export const tradeFeeApi = {
+  upload: (file: File, documentId?: Id) => {
+    const body = new FormData();
+    body.append('file', file);
+    return data<UploadPreviewFile>(postRequest('/admin/finance/tradefee/attachments/uploads', body, { params: { documentId } }));
+  },
+  preview: (fileId: Id, documentId?: Id) =>
+    getRequest(`/admin/finance/tradefee/attachments/files/${fileId}`, { documentId }, { responseType: 'blob' }).then((result) => result.data as Blob),
+  download: (fileId: Id, documentId?: Id) => getDownload(`/admin/finance/tradefee/attachments/files/${fileId}`, { documentId, download: true }),
   page: (params: FeeQuery) => data<{ list: FeeRow[]; total: number }>(getRequest('/admin/finance/tradefee/page', params)),
   detail: (id: Id) => data<FeeRow>(getRequest(`/admin/finance/tradefee/${id}`)),
   sources: (kind: string, keyword: string) => data<FeeSource[]>(getRequest('/admin/finance/tradefee/sources', { kind, keyword })),

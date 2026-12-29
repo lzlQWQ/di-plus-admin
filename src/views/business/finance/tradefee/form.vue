@@ -3,7 +3,7 @@
     ref="panel"
     :open="visible"
     :title="draft.number || '进出口发票与费用申请'"
-    :busy="busy"
+    :busy="busy || uploading"
     :navigation="old ? props.navigation : undefined"
     :dirty="dirty"
     :draft="{ ...draft, extensions: extra.design.values.value }"
@@ -17,7 +17,7 @@
         <template #meta
           ><a-tag v-if="view('status') && draft.status" color="processing">{{ draft.status }}</a-tag></template
         >
-        <a-form layout="vertical" :model="draft" :disabled="busy">
+        <a-form layout="vertical" :model="draft" :disabled="busy || uploading">
           <a-row :gutter="16">
             <a-col v-if="view('kind')" :xs="24" :md="12" :xl="8">
               <a-form-item label="业务类型" required>
@@ -26,7 +26,30 @@
                 </a-select>
               </a-form-item>
             </a-col>
-            <a-col v-if="(draft.kind !== '费用申请' || canWorkshop) && view('sourceNumber') && view('sourceId')" :xs="24" :md="12" :xl="8">
+            <a-col v-if="invoice && !old && can('source') && write('sourceLineId')" :xs="24" :md="12" :xl="8">
+              <a-form-item label="开票方式">
+                <a-radio-group :value="!!draft.invoiceLines" @change="changeInvoiceMode">
+                  <a-radio-button :value="false">单行开票</a-radio-button>
+                  <a-radio-button :value="true">多行合票</a-radio-button>
+                </a-radio-group>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="canAllocate" :xs="24" :md="12" :xl="8">
+              <a-form-item label="费用归属">
+                <a-radio-group :value="!!draft.allocations" @change="changeMode">
+                  <a-radio-button :value="false">单批入库</a-radio-button>
+                  <a-radio-button :value="true" :disabled="!!draft.attachments?.length">多批按体积分摊</a-radio-button>
+                </a-radio-group>
+              </a-form-item>
+            </a-col>
+            <a-col
+              v-if="
+                !draft.invoiceLines && !draft.allocations && (draft.kind !== '费用申请' || canWorkshop) && view('sourceNumber') && view('sourceId')
+              "
+              :xs="24"
+              :md="12"
+              :xl="8"
+            >
               <a-form-item
                 :label="invoice ? '销售出库单' : draft.kind === '费用申请' ? '车间检验任务' : '采购入库单'"
                 :required="draft.kind !== '费用申请'"
@@ -44,9 +67,50 @@
                 </a-input-group>
               </a-form-item>
             </a-col>
-            <a-col v-if="view('goods') && draft.kind !== '费用申请'" :xs="24" :md="12" :xl="8"
+            <a-col v-if="!draft.invoiceLines && !draft.allocations && view('goods') && draft.kind !== '费用申请'" :xs="24" :md="12" :xl="8"
               ><a-form-item label="货品或批次">{{ draft.goods || '—' }}</a-form-item></a-col
             >
+            <a-col
+              v-if="
+                invoice && draft.invoiceLines && view('sourceLineId') && view('goods') && view('sourceNumber') && view('quantity') && view('price')
+              "
+              :span="24"
+            >
+              <a-form-item label="合票货品" required>
+                <a-space v-if="!old && write('sourceLineId') && can('source')" wrap>
+                  <a-button :disabled="draft.invoiceLines.length >= 50" @click="openSource">添加出库货品</a-button>
+                  <span>选择同一出库单下 2 至 50 行同单位、同价货品，使用统一申报价。</span>
+                </a-space>
+                <a-row v-for="(row, index) in draft.invoiceLines" :key="row.sourceLineId" align="middle" :gutter="[12, 8]" class="batch">
+                  <a-col :xs="24" :md="14">{{ row.sourceNumber }} · {{ row.goods }}</a-col>
+                  <a-col :xs="16" :md="7">{{ displayDecimal(row.quantity) }} {{ row.unit }} × {{ displayDecimal(row.price) }}</a-col>
+                  <a-col v-if="!old" :xs="8" :md="3"><a-button type="link" danger @click="removeInvoiceLine(index)">移除</a-button></a-col>
+                </a-row>
+              </a-form-item>
+            </a-col>
+            <template v-if="draft.allocations || draft.allocationNumber || draft.voyage">
+              <a-col v-if="view('voyage')" :xs="24" :md="12" :xl="8">
+                <a-form-item label="船名航次或航班" required>
+                  <a-input v-if="canAllocate" v-model:value.trim="draft.voyage" :maxlength="100" />
+                  <span v-else>{{ draft.voyage || '—' }}</span>
+                </a-form-item>
+              </a-col>
+              <a-col v-if="view('departurePortId')" :xs="24" :md="12" :xl="8">
+                <a-form-item label="起运港" required>
+                  <CommonSelect v-if="canAllocate" v-model:value="draft.departurePortId" type="basicTrade" :params="{ tradeKind: '港口' }" />
+                  <span v-else>{{ draft.departurePortName || '—' }}</span>
+                </a-form-item>
+              </a-col>
+              <a-col v-if="view('arrivalPortId')" :xs="24" :md="12" :xl="8">
+                <a-form-item label="到达港" required>
+                  <CommonSelect v-if="canAllocate" v-model:value="draft.arrivalPortId" type="basicTrade" :params="{ tradeKind: '港口' }" />
+                  <span v-else>{{ draft.arrivalPortName || '—' }}</span>
+                </a-form-item>
+              </a-col>
+              <a-col v-if="draft.allocationNumber && view('allocationNumber')" :xs="24" :md="12" :xl="8">
+                <a-form-item label="分摊批号">{{ draft.allocationNumber }}</a-form-item>
+              </a-col>
+            </template>
             <a-col v-for="key in info" :key="key" :xs="12" :md="8" :xl="6">
               <a-form-item :label="labels[key]">{{ displayDecimal(draft[key]) }}</a-form-item>
             </a-col>
@@ -72,6 +136,7 @@
                   v-if="write('feeId') && canFee"
                   v-model:value="draft.feeId"
                   type="basicTrade"
+                  :params="{ tradeKind: feeLabel }"
                   allow-clear
                   :historical-labels="old?.feeId && old.feeName ? { [old.feeId]: old.feeName } : {}"
                   :placeholder="'请选择' + feeLabel"
@@ -80,7 +145,7 @@
               </a-form-item>
             </a-col>
             <a-col v-if="view('feeAmount')" :xs="24" :md="12" :xl="8">
-              <a-form-item :required="!invoice || !!draft.feeId" label="费用金额">
+              <a-form-item :required="!invoice || !!draft.feeId" :label="draft.allocations ? '分摊前总额' : '费用金额'">
                 <a-input-number
                   v-model:value="draft.feeAmount"
                   :disabled="!write('feeAmount') || !canFee"
@@ -100,6 +165,52 @@
                   :disabled="!write('voucher')"
                   :placeholder="draft.kind === '费用申请' ? '确认申请前请填写凭证编号' : '凭证编号'"
               /></a-form-item>
+            </a-col>
+            <a-col v-if="draft.allocations && canAllocate" :span="24">
+              <a-form-item label="分摊批次" required>
+                <a-space wrap>
+                  <a-button :disabled="draft.allocations.length >= 50" @click="openSource">添加入库批次</a-button>
+                  <span>选择 2 至 50 批，按体积比例生成独立费用单。保存后可逐单补充凭据。</span>
+                </a-space>
+                <a-row v-for="(row, index) in draft.allocations" :key="row.sourceId" align="middle" :gutter="[12, 8]" class="batch">
+                  <a-col :xs="24" :md="9">{{ row.sourceNumber }} · {{ row.goods }}</a-col>
+                  <a-col :xs="24" :md="9">
+                    <a-input-number
+                      v-model:value="row.volume"
+                      :min="0"
+                      :precision="6"
+                      :string-mode="true"
+                      class="full"
+                      addon-after="立方米"
+                      :aria-label="row.sourceNumber + ' 体积'"
+                    />
+                  </a-col>
+                  <a-col :xs="16" :md="4">分摊额 {{ displayDecimal(shares.get(row.sourceId)) }}</a-col>
+                  <a-col :xs="8" :md="2"><a-button type="link" danger @click="draft.allocations.splice(index, 1)">移除</a-button></a-col>
+                </a-row>
+              </a-form-item>
+            </a-col>
+            <a-col v-if="!draft.allocations && view('attachments')" :span="24">
+              <a-form-item label="凭据附件">
+                <a-space wrap>
+                  <div v-for="file in draft.attachments" :key="file.id">
+                    <FilePreview :file-list="[file]" :content-reader="preview" />
+                    <a-button type="link" @click="download(file)">下载</a-button>
+                    <a-button v-if="write('attachments')" type="link" danger @click="remove(file)">移除</a-button>
+                  </div>
+                  <FileUpload
+                    v-if="write('attachments') && user.hasPermission('support:file:upload') && (draft.attachments?.length ?? 0) < 10"
+                    single-slot
+                    list-type="text"
+                    :upload-handler="upload"
+                    accept=".jpg,.jpeg,.png,.webp"
+                    :max-size="10"
+                    :max-upload-size="1"
+                    :disabled="busy || uploading"
+                    button-text="上传凭据图片"
+                  />
+                </a-space>
+              </a-form-item>
             </a-col>
             <a-col v-if="view('remark')" :xs="24">
               <a-form-item label="事由" :required="draft.kind === '费用申请'"
@@ -123,11 +234,11 @@
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy" @click="requestClose">取消</a-button>
-        <a-button v-if="editable" type="primary" :disabled="!!old && !dirty" :loading="busy" @click="save">保存</a-button>
+        <a-button v-if="editable" type="primary" :disabled="uploading || (!!old && !dirty)" :loading="busy" @click="save">保存</a-button>
         <a-button
           v-for="action in operations"
           :key="action"
-          :disabled="busy || dirty"
+          :disabled="busy || uploading || dirty"
           :danger="['void', 'reject'].includes(action)"
           @click="openReview(action)"
           >{{ actions[action] }}</a-button
@@ -138,6 +249,8 @@
       v-model:open="sourceOpen"
       :title="invoice ? '待开票出库货品' : draft.kind === '费用申请' ? '已确认或已出结果的车间检验' : '已过账采购入库批次'"
       :width="900"
+      centered
+      :body-style="{ maxHeight: 'calc(90dvh - 82px)', overflow: 'auto' }"
       :footer="null"
     >
       <div class="table-btn-block">
@@ -173,7 +286,7 @@
         :row-key="invoice ? 'sourceLineId' : 'sourceId'"
         :loading="searching"
         :pagination="false"
-        :scroll="{ x: 'max-content', y: 360 }"
+        :scroll="{ x: 'max-content', y: 'clamp(110px, 90dvh - 270px, 360px)' }"
         size="small"
         bordered
       >
@@ -252,6 +365,10 @@
   import { displayDecimal, decimalInput } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { mainViolation } from '/@/components/business/design/value-rule';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import FilePreview from '/@/components/support/file-preview/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { evidenceIssue } from '/@/api/business/finance/finance-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -268,6 +385,8 @@
     actions,
     labels,
     patch,
+    previewAllocation,
+    combinedQuantity,
     type Review,
     type FeeRow,
     type FeeSource,
@@ -279,6 +398,7 @@
   const user = useUserStore();
   const extra = useInlineFields('financeTradeFee');
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const uploading = ref(false);
   const visible = ref(false),
     busy = ref(false),
     searching = ref(false),
@@ -317,7 +437,18 @@
     editable.value &&
     view(key) &&
     user.canEditField(old.value ? 'financeTradeFee' : 'financeTradeFeeCreate', key) &&
+    (!old.value?.allocationNumber || !['feeId', 'feeAmount'].includes(key)) &&
     (key !== 'declarePrice' || !old.value || can('refresh'));
+  const canAllocate = computed(
+    () =>
+      !old.value &&
+      draft.value.kind === '进口费用' &&
+      can('source') &&
+      canFee.value &&
+      ['sourceId', 'voyage', 'departurePortId', 'arrivalPortId', 'volume', 'feeId', 'feeAmount'].every(write) &&
+      ['totalVolume', 'allocationNumber', 'allocationTotal', 'number', 'sourceNumber', 'goods', 'quantity'].every(view)
+  );
+  const shares = computed(() => previewAllocation(draft.value));
   const allowedKinds = computed(() =>
     old.value
       ? [old.value.kind ?? '']
@@ -335,7 +466,13 @@
   );
   const invoice = computed(() => draft.value.kind === '出口发票');
   const info = computed(() =>
-    (['quantity', 'price', 'amount'] as const).filter((k) => view(k) && (invoice.value || (k === 'quantity' && !!draft.value.sourceId)))
+    (['quantity', 'price', 'amount', 'volume', 'totalVolume', 'allocationTotal'] as const).filter(
+      (k) =>
+        view(k) &&
+        (['volume', 'totalVolume', 'allocationTotal'].includes(k)
+          ? draft.value[k] != null
+          : invoice.value || (k === 'quantity' && !!draft.value.sourceId))
+    )
   );
   const feeLabel = computed(() => (invoice.value ? '出口费用' : draft.value.kind === '进口费用' ? '进口费用' : '外贸费用'));
   const transferAccess = computed(
@@ -371,9 +508,70 @@
   let session = captureSession(),
     epoch = 0,
     lookupToken = 0;
+  function changeInvoiceMode() {
+    if (!invoice.value || old.value || uploading.value || !write('sourceLineId')) return;
+    const { kind, feeId, feeAmount, voucher, remark, attachments, invoiceLines } = draft.value;
+    draft.value = { kind, feeId, feeAmount, voucher, remark, attachments, invoiceLines: invoiceLines ? undefined : [] };
+  }
+  function removeInvoiceLine(index: number) {
+    const items = draft.value.invoiceLines;
+    if (!items || old.value || !write('sourceLineId')) return;
+    items.splice(index, 1);
+    draft.value.quantity = items.length ? combinedQuantity(items) : undefined;
+    if (!items.length) {
+      Object.assign(draft.value, { sourceId: undefined, sourceVersion: undefined, price: undefined, declarePrice: undefined });
+    }
+  }
+  function changeMode() {
+    if (!canAllocate.value || uploading.value) return;
+    const { kind, feeId, feeAmount, voucher, remark, attachments, allocations } = draft.value;
+    if (attachments?.length) return;
+    draft.value = { kind, feeId, feeAmount, voucher, remark, allocations: allocations ? undefined : [] };
+  }
+  async function upload(file: File) {
+    if (
+      !visible.value ||
+      uploading.value ||
+      busy.value ||
+      !write('attachments') ||
+      !isCurrentSession(session) ||
+      !user.hasPermission('support:file:upload')
+    )
+      return;
+    const issue = evidenceIssue(file);
+    if (issue) {
+      message.warning(issue);
+      return;
+    }
+    const token = epoch;
+    uploading.value = true;
+    try {
+      const saved = await api.upload(file, old.value?.id);
+      if (token !== epoch || !isCurrentSession(session) || !write('attachments')) return;
+      if (!saved?.id) throw new Error('上传结果缺少文件标识');
+      draft.value.attachments = [...(draft.value.attachments ?? []), saved];
+    } finally {
+      if (token === epoch) uploading.value = false;
+    }
+  }
+  function allowedFile(file: UploadPreviewFile) {
+    return visible.value && isCurrentSession(session) && view('attachments') && draft.value.attachments?.some((item) => item.id === file.id);
+  }
+  async function preview(file: UploadPreviewFile) {
+    if (!file.id || !allowedFile(file)) throw new Error('请重新打开凭据');
+    return api.preview(file.id, old.value?.id);
+  }
+  async function download(file: UploadPreviewFile) {
+    if (file.id && allowedFile(file)) await api.download(file.id, old.value?.id);
+  }
+  function remove(file: UploadPreviewFile) {
+    if (!busy.value && !uploading.value && write('attachments') && allowedFile(file)) {
+      draft.value.attachments = draft.value.attachments?.filter((item) => item.id !== file.id);
+    }
+  }
   function changeKind(kind: string) {
     if (old.value || !allowedKinds.value.includes(kind)) return;
-    draft.value = { kind, remark: draft.value.remark, voucher: draft.value.voucher };
+    draft.value = { kind, remark: draft.value.remark, voucher: draft.value.voucher, attachments: draft.value.attachments };
     candidates.value = [];
   }
   function close() {
@@ -381,6 +579,7 @@
     ++lookupToken;
     visible.value = false;
     busy.value = false;
+    uploading.value = false;
     sourceOpen.value = false;
     review.value = undefined;
     candidates.value = [];
@@ -470,6 +669,40 @@
   }
   function selectSource(row: FeeSource) {
     if (!can('source') || !write('sourceId') || !isCurrentSession(session)) return;
+    if (draft.value.allocations) {
+      if (!canAllocate.value || draft.value.allocations.length >= 50) return;
+      if (draft.value.allocations.some((item) => item.sourceId === row.sourceId)) {
+        message.warning('该批次已加入分摊');
+        return;
+      }
+      draft.value.allocations.push({ ...row });
+      sourceOpen.value = false;
+      return;
+    }
+    if (invoice.value && draft.value.invoiceLines) {
+      const items = draft.value.invoiceLines;
+      if (!write('sourceLineId') || !row.sourceLineId || items.length >= 50) return;
+      if (
+        !row.unit ||
+        !row.price ||
+        items.some(
+          (item) =>
+            item.sourceLineId === row.sourceLineId ||
+            item.sourceId !== row.sourceId ||
+            item.unit !== row.unit ||
+            displayDecimal(item.price) !== displayDecimal(row.price)
+        )
+      ) {
+        message.warning('请选择同一出库单、同单位、同价且未重复的货品行，并核对出库单位权限');
+        return;
+      }
+      if (!items.length)
+        Object.assign(draft.value, { sourceId: row.sourceId, sourceVersion: row.sourceVersion, price: row.price, declarePrice: row.price });
+      items.push({ ...row });
+      draft.value.quantity = combinedQuantity(items);
+      sourceOpen.value = false;
+      return;
+    }
     Object.assign(draft.value, row, { declarePrice: invoice.value && view('declarePrice') ? row.price : undefined });
     sourceOpen.value = false;
   }
@@ -509,12 +742,30 @@
     }
   }
   async function save() {
-    if (!editable.value || busy.value || !visible.value || !isCurrentSession(session)) return;
+    if (!editable.value || busy.value || uploading.value || !visible.value || !isCurrentSession(session)) return;
     const token = epoch;
     busy.value = true;
     try {
       if (!extra.validate()) return;
-      if (!old.value && draft.value.kind !== '费用申请' && !draft.value.sourceId) {
+      if (draft.value.invoiceLines && !old.value && (draft.value.invoiceLines.length < 2 || !write('sourceLineId'))) {
+        message.warning('请至少添加两行货品后再合票');
+        return;
+      }
+      if (draft.value.allocations) {
+        const { voyage, departurePortId, arrivalPortId, allocations } = draft.value;
+        if (!canAllocate.value || !voyage?.trim() || !departurePortId || !arrivalPortId || departurePortId === arrivalPortId) {
+          message.warning('请核对分摊权限、船名航次及两个不同的港口');
+          return;
+        }
+        if (allocations.length < 2 || allocations.some((row) => !row.volume || !/[1-9]/.test(row.volume))) {
+          message.warning('请选择至少两个入库批次，并逐批填写正数体积');
+          return;
+        }
+        if (!shares.value.size || [...shares.value.values()].includes('0.00')) {
+          message.warning('请核对分摊前总额和各批体积，每批分摊金额须至少为一分');
+          return;
+        }
+      } else if (!old.value && draft.value.kind !== '费用申请' && !draft.value.sourceId) {
         message.warning('请先选择来源');
         return;
       }
@@ -535,7 +786,7 @@
         return;
       }
       if (token !== epoch || !isCurrentSession(session)) return;
-      message.success('已保存');
+      message.success(draft.value.allocations ? '已按体积分摊生成 ' + draft.value.allocations.length + ' 张费用单' : '已保存');
       close();
       emit('reloadList');
     } finally {
@@ -552,6 +803,9 @@
   defineExpose({ visible, busy, showModal, requestClose });
 </script>
 <style scoped>
+  .batch {
+    margin-top: 12px;
+  }
   .trade-sheet {
     display: grid;
     gap: var(--record-section-gap);

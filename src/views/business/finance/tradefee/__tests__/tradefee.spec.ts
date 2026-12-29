@@ -1,7 +1,73 @@
 import { describe, expect, it } from 'vitest';
-import { available, patch } from '/@/api/business/finance/tradefee/tradefee-model';
+import { available, combinedQuantity, patch, previewAllocation } from '/@/api/business/finance/tradefee/tradefee-model';
 
 describe('进出口发票和费用申请', () => {
+  it('合票保留精确数量，仅传单头和授权来源行，禁止回传价格快照和标签', () => {
+    const invoiceLines = ['9007199254740996', '9007199254740997'].map((sourceLineId) => ({
+      sourceId: '7',
+      sourceVersion: 1,
+      sourceLineId,
+      quantity: '0.123456',
+      goods: '示例',
+      sourceNumber: '出库',
+      price: '5.00',
+      unit: '件',
+    }));
+    const draft = { kind: '出口发票', sourceId: '7', sourceVersion: 1, invoiceLines };
+    expect(combinedQuantity(invoiceLines)).toBe('0.246912');
+    expect(patch(draft, undefined, () => true)).toEqual({
+      kind: '出口发票',
+      sourceId: '7',
+      sourceVersion: 1,
+      sourceLineIds: ['9007199254740996', '9007199254740997'],
+    });
+    expect(patch(draft, undefined, (key) => key !== 'sourceLineId')).not.toHaveProperty('sourceLineIds');
+  });
+  it('分摊试算按入库主键顺序分配尾差，长主键和原始录入顺序不变', () => {
+    const ids = ['9007199254740997', '9007199254740996', '99'];
+    const allocations = ids.map((sourceId) => ({ sourceId, sourceVersion: 1, quantity: '1', goods: '样例', sourceNumber: '入库', volume: '1' }));
+    const shares = previewAllocation({ feeAmount: '10.00', allocations });
+    expect(ids.map((id) => shares.get(id))).toEqual(['3.33', '3.34', '3.33']);
+    expect(allocations.map((row) => row.sourceId)).toEqual(ids);
+    expect(previewAllocation({ feeAmount: '-20', allocations }).size).toBe(0);
+  });
+  it('凭据变更仅传 ID，未变更和无权时省略，清空时显式传空数组', () => {
+    const old = { id: '15', version: 2, attachments: [{ id: '9007199254740995', fileName: '报账.png' }] };
+    const fresh = { ...old, attachments: [...old.attachments, { id: '9007199254740996', fileName: '运单.jpg' }] };
+    expect(patch(old, old, () => true)).toEqual({ id: old.id, version: old.version });
+    expect(patch(fresh, old, (key) => key !== 'attachments')).not.toHaveProperty('attachments');
+    expect(patch(fresh, old, () => true).attachments).toEqual(['9007199254740995', '9007199254740996']);
+    expect(patch({ ...old, attachments: [] }, old, () => true).attachments).toEqual([]);
+  });
+  it('按方分摊只传入库来源、版本、体积和航次，不回传标签、单批费用或附件', () => {
+    const draft = {
+      kind: '进口费用',
+      allocations: ['51', '52'].map((sourceId) => ({
+        sourceId,
+        sourceVersion: 1,
+        quantity: '10',
+        goods: '示例',
+        sourceNumber: '入库',
+        volume: '1.234567',
+      })),
+      voyage: 'V-03',
+      departurePortId: '21',
+      arrivalPortId: '22',
+      feeId: '35',
+      feeAmount: '10.00',
+      attachments: [{ id: '99' }],
+    };
+    expect(patch(draft, undefined, () => true)).toEqual({
+      kind: '进口费用',
+      voyage: 'V-03',
+      departurePortId: '21',
+      arrivalPortId: '22',
+      feeId: '35',
+      feeAmount: '10.00',
+      allocations: ['51', '52'].map((sourceId) => ({ sourceId, sourceVersion: 1, volume: '1.234567' })),
+    });
+    expect(patch(draft, undefined, (key) => key !== 'volume')).not.toHaveProperty('allocations');
+  });
   it('质检任务选源需要新增授权，未选时仍可独立申请', () => {
     const task = { kind: '费用申请', sourceId: '34', sourceVersion: 1 };
     expect(patch(task, undefined, () => true)).toEqual(task);

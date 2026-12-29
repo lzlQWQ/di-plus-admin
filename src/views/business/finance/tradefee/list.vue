@@ -73,6 +73,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        :empty-hint="emptyHints[applied?.kind || '']"
         row-key="id"
         :query="query"
         :columns="company?.arranged ?? columns"
@@ -87,7 +88,9 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status'" :color="colors[text]">{{ text }}</a-tag>
-          <span v-else-if="numeric.has(column.dataIndex)">{{ displayDecimal(text) }}</span>
+          <span v-else-if="numeric.has(column.dataIndex) || ['volume', 'totalVolume', 'allocationTotal'].includes(column.dataIndex)">{{
+            displayDecimal(text)
+          }}</span>
           <span v-else-if="column.dataIndex === 'verified'">{{ record.kind === '出口发票' && text != null ? (text ? '是' : '否') : '—' }}</span>
         </template>
       </RecordTable>
@@ -109,10 +112,13 @@
     </a-card>
     <TradeFeeForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
     <a-modal v-model:open="historyOpen" title="变更记录 · 最近 100 次操作" :footer="null">
-      <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
-        <template #renderItem="{ item }"
-          ><a-list-item>{{ item.operation }} {{ item.occurTime }}</a-list-item></template
-        >
+      <a-list class="history-events" :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
+        <template #renderItem="{ item }">
+          <a-list-item>
+            <strong>{{ item.operation }}</strong>
+            <span class="event-time">{{ item.occurTime }}</span>
+          </a-list-item>
+        </template>
       </a-list>
     </a-modal>
   </section>
@@ -145,6 +151,12 @@
   const expanded = ref(false);
   const query = reactive<FeeQuery>({ pageNum: 1, pageSize: PAGE_SIZE, kind: '' });
   const applied = ref<FeeQuery>();
+  const emptyHints: Record<string, string> = {
+    '': '可按出口发票、进口费用或费用申请分类查询',
+    出口发票: '待开票来源为已过账且未被占用的销售出库货品行',
+    进口费用: '进口费用按采购入库批次和费用项目核对',
+    费用申请: '外贸费用可关联已确认或已出结果的车间检验任务',
+  };
   const rows = ref<FeeRow[]>([]);
   const total = ref(0);
   const loading = ref(false),
@@ -173,7 +185,7 @@
   const headers = new Set(['number', 'kind', 'status', 'remark', 'createTime', 'updateTime']);
   const base = computed(() =>
     Object.keys(labels)
-      .filter((key) => !key.endsWith('Id') && view(key))
+      .filter((key) => !key.endsWith('Id') && !['attachments', 'allocations', 'invoiceLines'].includes(key) && view(key))
       .map((key) => ({
         title: labels[key],
         dataIndex: key,

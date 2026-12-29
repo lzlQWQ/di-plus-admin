@@ -1,4 +1,6 @@
+import Decimal from 'decimal.js';
 import type { Id } from '/@/types/id';
+import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
@@ -18,6 +20,7 @@ export interface FeeSource {
   goods: string;
   quantity: string;
   price?: string;
+  unit?: string;
 }
 export interface FeeRow extends Partial<FeeSource> {
   id: Id;
@@ -32,6 +35,19 @@ export interface FeeRow extends Partial<FeeSource> {
   feeName?: string;
   feeAmount?: string;
   voucher?: string;
+  attachments?: UploadPreviewFile[];
+  sourceLineIds?: Id[];
+  invoiceLines?: FeeSource[];
+  voyage?: string;
+  departurePortId?: Id;
+  departurePortName?: string;
+  arrivalPortId?: Id;
+  arrivalPortName?: string;
+  volume?: string;
+  totalVolume?: string;
+  allocationNumber?: string;
+  allocationTotal?: string;
+  allocations?: (FeeSource & { volume?: string })[];
   remark?: string;
   reason?: string;
   expenseId?: Id;
@@ -47,7 +63,10 @@ export interface FeeReview {
   subjectId?: Id;
   exchangeRate?: string;
 }
-export type FeePatch = Partial<FeeRow>;
+export type FeePatch = Omit<Partial<FeeRow>, 'attachments' | 'allocations'> & {
+  attachments?: Id[];
+  allocations?: { sourceId: Id; sourceVersion: number; volume?: string }[];
+};
 export const kinds = ['出口发票', '进口费用', '费用申请'];
 export const statuses = ['草稿', '已提交', '已审核', '已财审', '已确认', '已退回', '已作废'];
 export const labels: Record<string, string> = {
@@ -67,6 +86,16 @@ export const labels: Record<string, string> = {
   feeName: '费用名称',
   feeAmount: '费用金额',
   voucher: '凭证编号',
+  attachments: '凭据附件',
+  voyage: '船名航次或航班',
+  departurePortId: '起运港',
+  arrivalPortId: '到达港',
+  allocationNumber: '分摊批号',
+  volume: '本批体积（立方米）',
+  totalVolume: '总体积（立方米）',
+  allocationTotal: '分摊前总额',
+  allocations: '分摊批次',
+  invoiceLines: '合票货品',
   remark: '事由',
   reason: '退回原因',
   expenseId: '关联异常费用',
@@ -113,20 +142,56 @@ export function available(row: Partial<FeeRow>): Review[] {
   }
 }
 
+// 与服务端按入库键升序累计计费一致。只读试算值不参与提交。
+const AllocationDecimal = Decimal.clone({ precision: 48, rounding: Decimal.ROUND_HALF_UP });
+export function combinedQuantity(items: FeeSource[]) {
+  return items.reduce((sum, row) => sum.plus(row.quantity), new AllocationDecimal(0)).toFixed();
+}
+
+export function previewAllocation(draft: Partial<FeeRow>) {
+  const result = new Map<Id, string>();
+  const rows = draft.allocations;
+  if (!rows || rows.length < 2 || !draft.feeAmount || !/^\d{1,12}(?:\.\d{1,2})?$/.test(draft.feeAmount)) return result;
+  if (rows.some((row) => !row.volume || !/^\d{1,12}(?:\.\d{1,6})?$/.test(row.volume) || !/[1-9]/.test(row.volume))) return result;
+  const ordered = [...rows].sort((a, b) => a.sourceId.length - b.sourceId.length || a.sourceId.localeCompare(b.sourceId));
+  const volume = ordered.reduce((sum, row) => sum.plus(row.volume!), new AllocationDecimal(0));
+  let cumulative = new AllocationDecimal(0);
+  let allocated = new AllocationDecimal(0);
+  for (const row of ordered) {
+    cumulative = cumulative.plus(row.volume!);
+    const target = cumulative.times(draft.feeAmount).dividedBy(volume).toDecimalPlaces(2);
+    result.set(row.sourceId, target.minus(allocated).toFixed(2));
+    allocated = target;
+  }
+  return result;
+}
+
 export function patch(draft: Partial<FeeRow>, old: FeeRow | undefined, write: (key: string) => boolean): FeePatch {
   const next: FeePatch = old ? { id: old.id, version: old.version } : {};
   if (!old && write('kind')) {
     next.kind = draft.kind;
-    if (draft.sourceId && write('sourceId')) {
+    if (draft.kind === '进口费用' && draft.allocations && ['sourceId', 'volume', 'voyage', 'departurePortId', 'arrivalPortId'].every(write)) {
+      next.voyage = draft.voyage?.trim();
+      next.departurePortId = draft.departurePortId;
+      next.arrivalPortId = draft.arrivalPortId;
+      next.allocations = draft.allocations.map(({ sourceId, sourceVersion, volume }) => ({ sourceId, sourceVersion, volume }));
+    } else if (draft.sourceId && write('sourceId')) {
       next.sourceId = draft.sourceId;
       next.sourceVersion = draft.sourceVersion;
-      if (draft.kind === '出口发票' && write('sourceLineId')) next.sourceLineId = draft.sourceLineId;
+      if (draft.kind === '出口发票' && write('sourceLineId')) {
+        if (draft.invoiceLines) next.sourceLineIds = draft.invoiceLines.flatMap((item) => (item.sourceLineId ? [item.sourceLineId] : []));
+        else next.sourceLineId = draft.sourceLineId;
+      }
     }
   }
   for (const key of ['declarePrice', 'feeId', 'feeAmount', 'voucher', 'remark'] as const) {
     if (!write(key) || (key === 'declarePrice' && draft.kind !== '出口发票')) continue;
     const value = draft[key]?.trim() ?? '';
     if (value !== (old?.[key]?.trim() ?? '')) next[key] = value;
+  }
+  if (!draft.allocations && write('attachments') && draft.attachments) {
+    const ids = draft.attachments.flatMap((item) => (item.id ? [item.id] : []));
+    if (ids.join(',') !== (old?.attachments ?? []).map((item) => item.id).join(',')) next.attachments = ids;
   }
   return next;
 }
