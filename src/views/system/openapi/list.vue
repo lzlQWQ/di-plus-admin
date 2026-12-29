@@ -11,19 +11,27 @@
       <a-radio-button value="help">授权与异常处理</a-radio-button>
     </a-radio-group>
     <div v-if="tab === 'apps'" class="work">
-      <div class="tools">
-        <a-input v-if="appView('name') || appView('appId')" v-model:value="keyword" placeholder="应用名称 / 应用 ID" allow-clear class="search" />
-        <a-select v-if="appView('enabled')" v-model:value="active" :options="states" allow-clear placeholder="全部状态" class="select" />
-        <a-button v-if="can('add') && user.canEditField('openAppCreate', 'name')" type="primary" @click="start()">新建应用</a-button>
-        <TableOperator
-          v-if="appDefaults.length"
-          :key="columnKey"
-          :model-value="appDefaults"
-          :refresh="load"
-          :table-id="TABLE_ID_CONST.SYSTEM.OPEN_APP"
-          @update:model-value="columns = $event"
-        />
-        <a-button v-else :loading="loading" @click="load">刷新</a-button>
+      <div class="query-form">
+        <div class="query-form-row live-filters">
+          <a-input v-if="appView('name') || appView('appId')" v-model:value="keyword" placeholder="应用名称 / 应用 ID" allow-clear class="search" />
+          <a-select v-if="appView('enabled')" v-model:value="active" :options="states" allow-clear placeholder="全部状态" class="select" />
+        </div>
+      </div>
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="can('add') && user.canEditField('openAppCreate', 'name')" type="primary" @click="start()">新建应用</a-button>
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            v-if="appDefaults.length"
+            :key="columnKey"
+            :model-value="appDefaults"
+            :refresh="load"
+            :table-id="TABLE_ID_CONST.SYSTEM.OPEN_APP"
+            @update:model-value="columns = $event"
+          />
+          <a-button v-else :loading="loading" @click="load">刷新</a-button>
+        </div>
       </div>
       <RecordTable
         size="small"
@@ -56,39 +64,48 @@
       </RecordTable>
       <p class="hint">新应用默认停用。先为专用账号分配业务权限，再选接口、签发密钥并启用。</p>
     </div>
+    <a-alert
+      v-else-if="tab === 'logs' && !pageSizeOptions.length"
+      type="warning"
+      show-icon
+      message="调用日志每页最多显示 100 条，请联系管理员在分页设置中添加不超过 100 条的选项。"
+    />
     <div v-else-if="tab === 'logs'" class="work">
-      <div class="tools">
-        <a-select
-          v-if="can('query')"
-          v-model:value="app"
-          :options="choices"
-          placeholder="全部应用"
-          class="search"
-          allow-clear
-          show-search
-          option-filter-prop="label"
-        />
-        <a-input v-if="logView('requestId')" v-model:value="rid" placeholder="完整请求 ID" allow-clear class="search" @press-enter="queryLogs" />
-        <a-select
-          v-if="logView('success')"
-          v-model:value="success"
-          :options="[
-            { label: '成功', value: 1 },
-            { label: '失败 / 未确认', value: 0 },
-          ]"
-          placeholder="全部结果"
-          class="select"
-          allow-clear
-        />
-        <a-button type="primary" @click="queryLogs">查询</a-button><a-button @click="reset">重置</a-button>
-        <TableOperator
-          v-if="logDefaults.length"
-          :key="logColumnKey"
-          :model-value="logDefaults"
-          :refresh="fetchLogs"
-          :table-id="TABLE_ID_CONST.SYSTEM.OPEN_CALL"
-          @update:model-value="logColumns = $event"
-        />
+      <div class="table-btn-block">
+        <div class="query-form-row live-filters">
+          <a-select
+            v-if="can('query')"
+            v-model:value="app"
+            :options="choices"
+            placeholder="全部应用"
+            class="search"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+          />
+          <a-input v-if="logView('requestId')" v-model:value="rid" placeholder="完整请求 ID" allow-clear class="search" @press-enter="queryLogs" />
+          <a-select
+            v-if="logView('success')"
+            v-model:value="success"
+            :options="[
+              { label: '成功', value: 1 },
+              { label: '失败 / 未确认', value: 0 },
+            ]"
+            placeholder="全部结果"
+            class="select"
+            allow-clear
+          />
+          <a-button type="primary" @click="queryLogs">查询</a-button><a-button @click="reset">重置</a-button>
+        </div>
+        <div v-if="logDefaults.length" class="table-setting-block">
+          <TableOperator
+            :key="logColumnKey"
+            :model-value="logDefaults"
+            :refresh="fetchLogs"
+            :table-id="TABLE_ID_CONST.SYSTEM.OPEN_CALL"
+            @update:model-value="logColumns = $event"
+          />
+        </div>
       </div>
       <RecordTable
         size="small"
@@ -113,16 +130,19 @@
           <template v-else>{{ record[column.key] ?? '—' }}</template>
         </template>
       </RecordTable>
-      <a-pagination
-        v-model:current="queryForm.pageNum"
-        v-model:page-size="queryForm.pageSize"
-        :page-size-options="pageSizeOptions"
-        show-quick-jumper
-        :total="total"
-        :show-total="showTableTotal"
-        show-size-changer
-        @change="fetchLogs"
-      />
+      <div class="query-table-page">
+        <a-pagination
+          v-model:current="queryForm.pageNum"
+          v-model:page-size="queryForm.pageSize"
+          :page-size-options="pageSizeOptions"
+          show-less-items
+          show-quick-jumper
+          :total="total"
+          :show-total="showTableTotal"
+          show-size-changer
+          @change="fetchLogs"
+        />
+      </div>
     </div>
     <div v-else-if="tab === 'docs'" class="work manual">
       <EndpointList v-show="guide === 'list'" fill />
@@ -180,8 +200,8 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     success = ref<number>(),
     total = ref(0);
   // 调用日志沿用服务端每页最多 100 条的限制。
-  const pageSizeOptions = computed(() => [...new Set(PAGE_SIZE_OPTIONS.map((value) => String(Math.min(Number(value), 100))))]);
-  const queryForm = reactive<HeaderQuery & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: Math.min(PAGE_SIZE, 100) });
+  const pageSizeOptions = computed(() => PAGE_SIZE_OPTIONS.filter((value) => Number(value) <= 100));
+  const queryForm = reactive<HeaderQuery & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: PAGE_SIZE });
   const states = [
     { label: '已启用', value: 1 },
     { label: '已停用', value: 0 },
@@ -254,6 +274,16 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
         if (id === epoch && isCurrentSession(session)) rows.value = r.data;
       }
       if (kind === 'logs' && can('logs')) {
+        const sizes = pageSizeOptions.value;
+        if (!sizes.length) {
+          logs.value = [];
+          total.value = 0;
+          return;
+        }
+        if (!sizes.includes(String(queryForm.pageSize))) {
+          queryForm.pageSize = sizes.includes(String(PAGE_SIZE)) ? PAGE_SIZE : Number(sizes[sizes.length - 1]);
+          queryForm.pageNum = 1;
+        }
         const r = await platform.logs({
           ...queryForm,
           app: app.value,
@@ -272,8 +302,10 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   const load = () => fetchData('apps'),
     fetchLogs = () => fetchData('logs'),
     refresh = () => fetchData(tab.value);
+  watch(pageSizeOptions, (sizes, previous) => {
+    if (tab.value === 'logs' && (!previous.length || !sizes.includes(String(queryForm.pageSize)))) queryLogs();
+  });
   function queryLogs() {
-    queryForm.pageSize = Math.min(queryForm.pageSize, 100);
     queryForm.pageNum = 1;
     fetchLogs();
   }
@@ -309,7 +341,6 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   .work {
     display: flex;
     flex-direction: column;
-    gap: 14px;
     min-width: 0;
   }
   .docs-hub {
@@ -352,29 +383,25 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
     line-height: 1.75;
     overflow-wrap: anywhere;
   }
-  .tools {
+  .live-filters {
     display: flex;
-    gap: 8px;
+    align-items: center;
+    min-width: 0;
     flex-wrap: wrap;
+    gap: 8px;
   }
-  .tools .table-tool-actions {
-    margin-inline-start: auto;
-    align-self: center;
+  .query-form:has(.live-filters > *) {
+    margin-bottom: 12px;
   }
   .search {
     width: min(290px, 100%);
   }
   .select {
-    width: 155px;
+    width: min(155px, 100%);
   }
   .hint {
+    margin-top: 14px;
     opacity: 0.72;
-  }
-  .ant-pagination {
-    align-self: flex-end;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
   }
   pre {
     padding: 12px 16px;

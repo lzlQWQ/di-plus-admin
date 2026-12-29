@@ -2,22 +2,30 @@
   <section class="hook-page">
     <a-tabs v-model:active-key="tab">
       <a-tab-pane v-if="can('query')" key="list" tab="Webhook 配置">
-        <div class="bar">
-          <a-input-search v-model:value="search" placeholder="搜索配置、分类" allow-clear />
-          <a-select v-model:value="category" :options="groups" show-search option-filter-prop="label" />
-          <a-select show-search option-filter-prop="label" v-model:value="archive" :options="[{ value: '', label: '全部模块' }, ...allowedModules]" />
-          <a-button v-if="can('add') && allowedModules.length" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
-            ><PlusOutlined />新建 Webhook</a-button
-          >
-          <TableOperator
-            v-if="options"
-            :key="columnKey"
-            :model-value="appDefaults"
-            :refresh="load"
-            :table-id="TABLE_ID_CONST.SYSTEM.WEBHOOK"
-            @update:model-value="columns = $event"
-          />
-          <a-button v-else :loading="busy" @click="load">刷新</a-button>
+        <div class="query-form">
+          <div class="query-form-row live-filters">
+            <a-input-search v-model:value="search" placeholder="搜索配置、分类" allow-clear />
+            <a-select v-model:value="category" :options="groups" show-search option-filter-prop="label" />
+            <a-select show-search option-filter-prop="label" v-model:value="archive" :options="[{ value: '', label: '全部模块' }, ...allowedModules]" />
+          </div>
+        </div>
+        <div class="table-btn-block">
+          <div class="table-operate-block">
+            <a-button v-if="can('add') && allowedModules.length" type="primary" @click="editor?.show(undefined, undefined, archive || undefined)"
+              ><PlusOutlined />新建 Webhook</a-button
+            >
+          </div>
+          <div class="table-setting-block">
+            <TableOperator
+              v-if="options"
+              :key="columnKey"
+              :model-value="appDefaults"
+              :refresh="load"
+              :table-id="TABLE_ID_CONST.SYSTEM.WEBHOOK"
+              @update:model-value="columns = $event"
+            />
+            <a-button v-else :loading="busy" @click="load">刷新</a-button>
+          </div>
         </div>
         <RecordTable
           size="small"
@@ -166,21 +174,19 @@
     height: 100%;
     overflow: auto;
   }
-  .bar {
+  .live-filters {
     display: flex;
-    gap: 10px;
     align-items: center;
     flex-wrap: wrap;
-    margin-bottom: 16px;
+    gap: 8px;
+    margin-bottom: 12px;
   }
-  .bar .ant-input-search {
+  .live-filters .ant-input-search {
     flex: 1 1 210px;
+    min-width: 0;
     max-width: 360px;
   }
-  .bar .ant-select {
-    min-width: 160px;
-  }
-  .bar .table-tool-actions {
-    margin-inline-start: auto;
+  .live-filters .ant-select {
+    width: min(200px, 100%);
   }
 </style>

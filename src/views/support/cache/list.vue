@@ -1,14 +1,7 @@
 <!--  * 缓存  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-card size="small" :bordered="false" :hoverable="true">
-    <a-alert>
-      <template v-slot:message> <h4>缓存 介绍：</h4> </template>
-      <template v-slot:description>
-        <pre>
-简介：DiPlus管理平台使用的是SpringCache进行管理缓存，SpringCache有多种实现方式，本项目默认采用的是caffeine。Caffeine ：- Caffeine是一个进程内部缓存框架，使用了Java 8最新的[StampedLock]乐观锁技术，极大提高缓存并发吞吐量，一个高性能的 Java 缓存库，被称为最快缓存。其他：· 对于分布式、集群等应用实现方式可以改为 Redis、CouchBase等</pre
-        >
-      </template>
-    </a-alert>
+    <a-alert class="margin-bottom10" type="info" show-icon message="选择缓存后可查看详情或获取全部键。清除前请核对缓存名称和影响范围。" />
     <a-row class="table-btn-block">
       <div class="table-operate-block">
         <a-button v-privilege="'support:cache:keys'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
@@ -32,7 +25,6 @@
       @rows-change="displayedRows = $event"
       size="small"
       bordered
-      class="margin-top10"
       :data-source="tableData"
       :columns="columns"
       row-key="key"

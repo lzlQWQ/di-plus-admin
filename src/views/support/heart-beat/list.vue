@@ -1,14 +1,7 @@
 <!--  * 心跳记录  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-card size="small" :bordered="false" :hoverable="true">
-    <a-alert>
-      <template v-slot:message> <h4>心跳服务 心跳服务介绍：</h4> </template>
-      <template v-slot:description>
-        <pre>
-简介：心跳服务 是心跳服务，用于监测Java应用的状态等其他信息。原理：Java后端会在项目启动的时候开启一个线程，每隔一段时间将该应用的IP、进程号更新到数据库heart_beat_record表中。用途：1）在各个环境（无论开发、测试、生产）能统一看到所有启动的服务列表；2）检测Java应用是否存活；3）当某些业务只允许有一个服务启动的时候，用于排查是否别人也启动的服务；4） ※强烈推荐※</pre
-        >
-      </template>
-    </a-alert>
+    <a-alert class="margin-bottom10" type="info" show-icon message="按关键字和心跳时间查找服务实例，核对最近一次上报时间，排查服务中断或重复启动。" />
     <a-form @submit="onSearch()" v-privilege="'support:heartBeat:query'" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="关键字" class="query-form-item">
@@ -17,7 +10,7 @@
         <a-form-item label="心跳时间" class="query-form-item">
           <a-range-picker @change="changeCreateDate" v-model:value="createDateRange" :presets="defaultChooseTimeRange" style="width: 240px" />
         </a-form-item>
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit">
               <template #icon> <SearchOutlined /> </template> 查询
@@ -36,7 +29,6 @@
       <div class="table-setting-block">
         <TableOperator
           v-if="$privilege('support:heartBeat:query')"
-          class="margin-bottom5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.HEART_BEAT"
           :refresh="ajaxQuery"
@@ -49,7 +41,6 @@
       size="small"
       bordered
       :loading="tableLoading"
-      class="margin-top10"
       :data-source="tableData"
       :columns="columns"
       :row-key="$idRowKey"

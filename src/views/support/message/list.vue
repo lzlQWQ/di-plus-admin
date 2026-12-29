@@ -21,7 +21,7 @@
           </template>
           查询
         </a-button>
-        <a-button @click="resetQuery" class="margin-left10">
+        <a-button @click="resetQuery">
           <template #icon>
             <ReloadOutlined />
           </template>

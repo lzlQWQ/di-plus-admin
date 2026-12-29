@@ -12,7 +12,7 @@
         <a-form-item label="禁用" class="query-form-item">
           <EnumSelect width="120px" enum-name="FLAG_NUMBER_ENUM" v-model:value="queryForm.disabledFlag" />
         </a-form-item>
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit">
               <template #icon> <SearchOutlined /> </template> 查询
@@ -20,10 +20,10 @@
             <a-button @click="resetQuery">
               <template #icon> <ReloadOutlined /> </template> 重置
             </a-button>
+            <a-button @click="moreQueryConditionFlag = !moreQueryConditionFlag">
+              <template #icon> <MoreOutlined /> </template> {{ moreQueryConditionFlag ? '收起' : '展开' }}
+            </a-button>
           </a-space>
-          <a-button class="margin-left20" @click="moreQueryConditionFlag = !moreQueryConditionFlag">
-            <template #icon> <MoreOutlined /> </template> {{ moreQueryConditionFlag ? '收起' : '展开' }}
-          </a-button>
         </a-form-item>
       </a-row>
       <a-row class="query-form-row" v-show="moreQueryConditionFlag">

@@ -2,15 +2,15 @@
 <template>
   <RecordPanel @close="close" :navigation="navigation" v-model:open="detailVisible" title="数据变更详情" :dirty="false">
     <a-spin v-if="loading" />
-    <a-descriptions v-else-if="detailRecord" bordered :column="2" size="small">
-      <a-descriptions-item v-if="detailRecord.targetDataName" label="目标名称" :span="2">{{ detailRecord.targetDataName }}</a-descriptions-item>
+    <a-descriptions v-else-if="detailRecord" bordered :column="{ xs: 1, sm: 1, md: 2 }" size="small">
+      <a-descriptions-item v-if="detailRecord.targetDataName" label="目标名称">{{ detailRecord.targetDataName }}</a-descriptions-item>
       <a-descriptions-item label="目标数据ID">{{ detailRecord.targetDataId || '-' }}</a-descriptions-item>
       <a-descriptions-item v-if="useUserStore().administratorFlag && detailRecord.detailUserId" label="操作人 ID">{{ detailRecord.detailUserId }}</a-descriptions-item>
       <a-descriptions-item label="操作者">{{ detailRecord.operatorUserName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="操作">{{
         detailRecord.operation || (detailRecord.changeAction ? ACTION_LABELS[detailRecord.changeAction] : '') || '-'
       }}</a-descriptions-item>
-      <a-descriptions-item label="发生时间" :span="2">{{ detailRecord.occurTime || detailRecord.createTime || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="发生时间">{{ detailRecord.occurTime || detailRecord.createTime || '-' }}</a-descriptions-item>
     </a-descriptions>
     <a-row v-if="detailFields.length" class="table-btn-block"
       ><div class="table-operate-block"><a-button :disabled="!list.current" @click="list.open()">详情</a-button></div></a-row

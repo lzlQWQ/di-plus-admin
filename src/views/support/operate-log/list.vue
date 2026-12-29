@@ -21,7 +21,7 @@
           <a-radio-button :value="false">失败</a-radio-button>
         </a-radio-group>
       </a-form-item>
-      <a-form-item class="query-form-item margin-left10">
+      <a-form-item class="query-form-item">
         <a-space wrap>
           <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询

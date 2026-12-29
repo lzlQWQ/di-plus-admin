@@ -18,7 +18,6 @@
       size="small"
       bordered
       :row-key="rowKey"
-      class="margin-top10"
       :data-source="tableData"
       :local-value="resultValue"
       :columns="columns"

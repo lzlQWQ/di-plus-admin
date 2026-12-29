@@ -2,10 +2,10 @@
 <template>
   <a-form @submit="onSearch()" v-privilege="'support:feedback:query'" class="query-form">
     <a-row class="query-form-row">
-      <a-form-item label="关键字" class="query-form-item" style="margin-right: 20px">
+      <a-form-item label="关键字" class="query-form-item">
         <a-input style="width: 240px" v-model:value.trim="queryForm.searchWord" placeholder="反馈内容/创建人" />
       </a-form-item>
-      <a-form-item label="创建日期" class="query-form-item" style="margin-right: 20px">
+      <a-form-item label="创建日期" class="query-form-item">
         <a-range-picker
           v-model:value="chooseTimeRange"
           @change="changeCreateDate"

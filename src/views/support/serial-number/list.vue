@@ -1,19 +1,7 @@
 <!--  * 单号  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-card size="small" :bordered="false" :hoverable="true">
-    <a-alert>
-      <template v-slot:message> <h4>SerialNumber 单号生成器介绍：</h4> </template>
-      <template v-slot:description>
-        <pre>
-简介：SerialNumber是一个可以根据不同的日期、规则生成一系列特别单号的功能，比如订单号、合同号、采购单号等等。原理：内部有三种实现方式： 1) 基于内存锁实现 （不支持分布式和集群）；  2) 基于redis锁实现 ；  3) 基于Mysql 锁
-for update 实现- 支持随机生成和查询生成记录- 支持动态配置</pre
-        >
-        <div style="color: red">
-          系统默认使用“内存锁”类型，若修改，请将后端代码 @Service
-          注解加到对应的实现类上：SerialNumberInternService、SerialNumberMysqlService、SerialNumberRedisService
-        </div>
-      </template>
-    </a-alert>
+    <a-alert class="margin-bottom10" type="info" show-icon message="选择单号定义后可查看详情和生成记录。点击“生成”并确认后将实际取号。" />
     <a-row class="table-btn-block"
       ><div class="table-operate-block">
         <a-button v-privilege="'support:serialNumber:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
@@ -24,7 +12,6 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
       <div class="table-setting-block">
         <TableOperator
           v-if="user.hasPermission('support:serialNumber:query')"
-          class="margin-bottom5 margin-top5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.SERIAL_NUMBER"
           :refresh="ajaxQuery"
@@ -36,7 +23,6 @@ for update 实现- 支持随机生成和查询生成记录- 支持动态配置</
       size="small"
       :loading="tableLoading"
       bordered
-      class="margin-top10"
       :data-source="tableData"
       :columns="columns"
       :row-key="$idRowKey"

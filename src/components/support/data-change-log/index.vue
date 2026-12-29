@@ -5,15 +5,13 @@
       <a-form-item label="关键字" class="query-form-item">
         <a-input style="width: 300px" v-model:value="queryForm.keywords" placeholder="变更内容" />
       </a-form-item>
-      <a-form-item class="query-form-item margin-left10">
-        <a-button-group>
-          <a-button type="primary" @click="onSearch">
-            <template #icon> <SearchOutlined /> </template> 查询
-          </a-button>
-          <a-button @click="onReload">
-            <template #icon> <ReloadOutlined /> </template> 重置
-          </a-button>
-        </a-button-group>
+      <a-form-item class="query-form-item">
+        <a-button type="primary" @click="onSearch">
+          <template #icon> <SearchOutlined /> </template> 查询
+        </a-button>
+        <a-button @click="onReload">
+          <template #icon> <ReloadOutlined /> </template> 重置
+        </a-button>
       </a-form-item>
     </a-row>
   </a-form>
@@ -157,6 +155,14 @@
       }
     }
   } // ========= 定义 watch 监听 ===============
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (PAGE_SIZE_OPTIONS.includes(String(queryForm.pageSize))) return;
+      queryForm.pageSize = PAGE_SIZE;
+      if (props.targetDataId) onSearch();
+    }
+  );
   watch(
     () => [props.targetDataId, props.businessType] as const,
     ([targetId]) => {

@@ -6,7 +6,7 @@
         <a-form-item label="关键字" class="query-form-item" style="width: 280px">
           <a-input v-model:value="queryForm.keywords" placeholder="姓名/IP/设备" />
         </a-form-item>
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit">
               <template #icon> <SearchOutlined /> </template> 查询

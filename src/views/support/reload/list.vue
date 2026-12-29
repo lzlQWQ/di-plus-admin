@@ -1,14 +1,7 @@
 <!--  * reload  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-card size="small" :bordered="false" :hoverable="true">
-    <a-alert>
-      <template v-slot:message> <h4>热加载服务介绍：</h4> </template>
-      <template v-slot:description>
-        <pre>
-简介：Reload是一个可以在不重启进程的情况下动态重新加载配置或者执行某些预先设置的代码。原理：- Java后端会在项目启动的时候开启一个Daemon线程，这个Daemon线程会每隔几秒轮询reload_item表的状态。- 如果【状态标识】与【上次状态标识】比较发生变化，会将参数传入Reload实现类，进行自定义操作。用途：· 用于刷新内存中的缓存· 用于执行某些后门代码· 用于进行Java热加载（前提是类结构不发生变化）· 其他不能重启服务的应用</pre
-        >
-      </template>
-    </a-alert>
+    <a-alert class="margin-bottom10" type="info" show-icon message="选中一项后可执行热加载，无需重启服务。执行前请核对参数，执行后可在详情中查看结果。" />
     <a-row class="table-btn-block"
       ><div class="table-operate-block">
         <a-button v-privilege="'support:reload:query'" :disabled="!list.current || tableLoading" @click="list.open()">详情</a-button>
@@ -17,7 +10,6 @@
       <div class="table-setting-block">
         <TableOperator
           v-if="user.hasPermission('support:reload:query')"
-          class="margin-bottom5 margin-top5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.RELOAD"
           :refresh="ajaxQuery"
@@ -28,7 +20,6 @@
       @rows-change="displayedRows = $event"
       size="small"
       bordered
-      class="margin-top10"
       :data-source="tableData"
       :loading="tableLoading"
       :columns="columns"

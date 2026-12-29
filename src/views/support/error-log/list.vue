@@ -73,16 +73,16 @@
   </a-card>
   <RecordPanel :navigation="list.navigation" @close="closeDetail" v-model:open="detailOpen" title="错误日志详情" :dirty="false">
     <a-spin v-if="detailLoading" />
-    <a-descriptions v-else-if="detail" bordered size="small" :column="2">
+    <a-descriptions v-else-if="detail" bordered size="small" :column="1">
       <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
       <a-descriptions-item v-if="userStore.administratorFlag && detail.detailUserId" label="用户 ID">{{ detail.detailUserId }}</a-descriptions-item>
       <a-descriptions-item label="用户名称">{{ detail.userName || '-' }}</a-descriptions-item>
       <a-descriptions-item label="接口">{{ detail.url || '-' }}</a-descriptions-item>
       <a-descriptions-item label="错误码">{{ detail.responseCode || '-' }}</a-descriptions-item>
-      <a-descriptions-item label="错误消息" :span="2">{{ detail.responseMessage || '-' }}</a-descriptions-item>
-      <a-descriptions-item v-if="detail.exceptionClass" label="异常类" :span="2">{{ detail.exceptionClass }}</a-descriptions-item>
-      <a-descriptions-item v-if="detail.stackTrace && userStore.hasPermission('support:errorLog:stack')" label="异常堆栈" :span="2">
+      <a-descriptions-item label="错误消息">{{ detail.responseMessage || '-' }}</a-descriptions-item>
+      <a-descriptions-item v-if="detail.exceptionClass" label="异常类">{{ detail.exceptionClass }}</a-descriptions-item>
+      <a-descriptions-item v-if="detail.stackTrace && userStore.hasPermission('support:errorLog:stack')" label="异常堆栈">
         <pre class="stack">{{ detail.stackTrace }}</pre>
       </a-descriptions-item>
     </a-descriptions>

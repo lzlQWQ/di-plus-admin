@@ -1,14 +1,6 @@
 <!--  * 三级等保配置  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-alert closable>
-    <template v-slot:message> <h4>三级等保：</h4> </template>
-    <template v-slot:description>
-      <pre>
-  1.三级等保是中国国家等级保护认证中的最高级别认证，该认证包含了五个等级保护安全技术要求和五个安全管理要求，共涉及测评分类73类，要求非常严格。  2.三级等保是地市级以上国家机关、重要企事业单位需要达成的认证，在金融行业中，可以看作是除了银行机构以外最高级别的信息安全等级保护。  3.具体要求请依据公司安全规范文档执行。</pre
-      >
-    </template>
-  </a-alert>
-  <br />
+  <a-alert class="margin-bottom10" closable type="info" show-icon message="请按公司安全规范核对配置，修改前确认适用范围。" />
   <!---------- 三级等保配置表单 begin ----------->
   <a-card title="三级等保配置" v-if="user.hasPermission('support:protect:query')">
     <template #extra>
@@ -34,23 +26,18 @@
         :disabled="!writable || busy"
         :rules="rules"
         ref="formRef"
-        style="width: 100%"
-        :label-col="{ span: 6 }"
-        :wrapper-col="{ span: 18 }"
+        layout="vertical"
         autocomplete="off"
-        class="query-form"
       >
         <a-form-item
           label="配置双因子登录模式"
           name="twoFactorLoginEnabled"
-          class="query-form-item"
           extra="在用户登录时，需要同时提供用户名和密码以及其他形式的身份验证信息，例如短信验证码等"
         >
           <a-switch v-model:checked="form.twoFactorLoginEnabled" checked-children="开启 " un-checked-children="关闭 " />
         </a-form-item>
         <a-form-item
           label="最大连续登录失败次数"
-          class="query-form-item"
           extra="连续登录失败超过一定次数，则需要锁定；默认5次；0则不锁定；"
           name="loginFailMaxTimes"
         >
@@ -59,7 +46,6 @@
         <a-form-item
           name="loginFailLockMinutes"
           label="连续登录失败锁定分钟"
-          class="query-form-item"
           extra="连续登录失败锁定的时间；默认30分钟，0则不锁定"
         >
           <a-input-number :min="0" v-model:value="form.loginFailLockMinutes" placeholder="连续登录失败锁定时分钟" addon-after="分钟" />
@@ -67,7 +53,6 @@
         <a-form-item
           name="loginActiveTimeoutMinutes"
           label="登录后无操作自动退出的分钟"
-          class="query-form-item"
           extra="如：登录1小时没操作自动退出当前登录状态；默认30分钟"
         >
           <a-input-number :min="-1" v-model:value="form.loginActiveTimeoutMinutes" placeholder="登录后无操作自动退出的分钟" addon-after="分钟" />
@@ -75,18 +60,16 @@
         <a-form-item
           label="开启密码复杂度"
           name="passwordComplexityEnabled"
-          class="query-form-item"
           extra="密码长度为8-20位且必须包含字母、数字、特殊符号（如：@#$%^&*()_+-=）等三种字符"
         >
           <a-switch v-model:checked="form.passwordComplexityEnabled" checked-children="开启 " un-checked-children="关闭 " />
         </a-form-item>
-        <a-form-item name="regularChangePasswordMonths" label="定期修改密码时间间隔" class="query-form-item" extra="定期修改密码时间间隔，默认3个月">
+        <a-form-item name="regularChangePasswordMonths" label="定期修改密码时间间隔" extra="定期修改密码时间间隔，默认3个月">
           <a-input-number :min="-1" :max="6" v-model:value="form.regularChangePasswordMonths" placeholder="定期修改密码时间间隔" addon-after="月" />
         </a-form-item>
         <a-form-item
           name="regularChangePasswordNotAllowRepeatTimes"
           label="定期修改密码不允许重复次数"
-          class="query-form-item"
           extra="定期修改密码不允许重复次数，默认：3次以内密码不能相同"
         >
           <a-input-number
@@ -100,15 +83,13 @@
         <a-form-item
           label="文件安全检测"
           name="fileDetectFlag"
-          class="query-form-item"
           extra="对文件类型、恶意文件进行检测；（具体请看后端： SecurityFileService 类 checkFile 方法 ）"
         >
           <a-switch v-model:checked="form.fileDetectFlag" checked-children="开启 " un-checked-children="关闭 " />
         </a-form-item>
-        <a-form-item name="maxUploadFileSizeMb" label="上传文件大小限制" class="query-form-item" extra="上传文件大小限制，默认 50 mb ( 0 表示不限制)">
+        <a-form-item name="maxUploadFileSizeMb" label="上传文件大小限制" extra="上传文件大小限制，默认 50 mb ( 0 表示不限制)">
           <a-input-number :min="0" v-model:value="form.maxUploadFileSizeMb" placeholder="上传文件大小限制" addon-after="mb(兆)" />
         </a-form-item>
-        <br />
       </a-form>
       <template #footer="{ close }">
         <a-space wrap>

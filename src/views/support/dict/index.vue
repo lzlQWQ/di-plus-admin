@@ -8,7 +8,7 @@
       <a-form-item label="状态" class="query-form-item">
         <BooleanSelect v-model:value="queryForm.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" />
       </a-form-item>
-      <a-form-item class="query-form-item margin-left10">
+      <a-form-item class="query-form-item">
         <a-space wrap>
           <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
@@ -50,7 +50,6 @@
       <div class="table-setting-block">
         <TableOperator
           v-if="user.hasPermission('support:dict:query')"
-          class="margin-bottom5"
           v-model="columns"
           :tableId="TABLE_ID_CONST.SUPPORT.DICT"
           :refresh="ajaxQuery"

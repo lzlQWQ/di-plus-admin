@@ -1,17 +1,10 @@
 <!--  * 数据脱敏  *  * @author lzl  * @date 2026-08-19-->
 <template>
   <a-card size="small" :bordered="false" :hoverable="true">
-    <a-alert>
-      <template v-slot:message> <h4>数据脱敏 Data Masking介绍：</h4> </template>
-      <template v-slot:description>
-        <pre>
-简介：《信息安全技术 网络安全等级保护基本要求》明确规定，二级以上保护则需要对敏感数据进行脱敏处理。原理：数据脱敏是指对某些敏感信息通过脱敏规则进行数据的变形，实现敏感隐私数据的可靠保护。举例：在不违反系统规则条件下，身份证号、手机号、卡号、客户号等个人信息都需要进行数据脱敏。使用方式：1）脱敏注解 @DataMasking ，支持数据类型如：用户ID、手机号、密码、地址、银行卡、车牌号等；2）脱敏工具类： DataMaskingUtil ；</pre
-        >
-      </template>
-    </a-alert>
+    <a-alert class="margin-bottom10" type="info" show-icon message="查看手机号、身份证、银行卡等字段的脱敏示例，核对各类信息的显示效果。" />
     <a-form v-privilege="'support:dataMasking:query'" class="query-form">
       <a-row class="query-form-row">
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-button-group>
             <a-button type="primary" @click="onSearch">
               <template #icon> <SearchOutlined /> </template> 查询
@@ -36,7 +29,6 @@
       bordered
       :scroll="{ x: 1100 }"
       :loading="tableLoading"
-      class="margin-top10"
       :data-source="tableData"
       :columns="columns"
       :pagination="false"

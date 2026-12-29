@@ -6,7 +6,7 @@
         <a-form-item label="参数Key" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.configKey" placeholder="请输入key" />
         </a-form-item>
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-space wrap>
             <a-button type="primary" html-type="submit" v-privilege="'support:config:query'">
               <template #icon> <SearchOutlined /> </template> 查询

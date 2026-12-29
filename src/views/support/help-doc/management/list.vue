@@ -1,12 +1,12 @@
 <!--  * 帮助文档 管理  *   * @author lzl  * @date 2026-08-19-->
 <template>
-  <div class="height100">
-    <a-row :gutter="16" class="height100">
-      <a-col :xs="24" :lg="6"> <HelpDocCatalogTree ref="helpDocCatalogTreeRef" /> </a-col>
-      <a-col :xs="24" :lg="18" class="height100">
-        <div class="help-doc-box height100"><HelpDocList :helpDocCatalogId="selectedHelpDocCatalogId" /></div>
-      </a-col>
-    </a-row>
+  <div class="help-doc-workspace">
+    <div class="help-doc-layout">
+      <HelpDocCatalogTree ref="helpDocCatalogTreeRef" class="catalog" />
+      <div class="help-doc-box">
+        <HelpDocList :help-doc-catalog-id="selectedHelpDocCatalogId" />
+      </div>
+    </div>
   </div>
 </template>
 <script setup lang="ts">
@@ -24,15 +24,26 @@
   });
 </script>
 <style scoped lang="less">
-  .height100 {
-    height: 100%;
+  .help-doc-workspace {
+    container: help-doc / inline-size;
   }
-  .help-doc-box {
-    display: flex;
-    flex-direction: column;
-    .user {
-      flex-grow: 2;
-      margin-top: 10px;
+  .help-doc-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    gap: 16px;
+    > * { min-width: 0; }
+  }
+  .catalog :deep(.sort-flag-row) {
+    margin-bottom: 0 !important;
+  }
+  @container help-doc (max-width: 767px) {
+    .help-doc-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .catalog :deep(.tree) {
+      height: auto;
+      max-height: clamp(120px, 22dvh, 240px);
+      overflow-y: auto;
     }
   }
 </style>

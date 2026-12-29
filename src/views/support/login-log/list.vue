@@ -11,7 +11,7 @@
       <a-form-item label="时间" class="query-form-item">
         <a-range-picker v-model:value="createDateRange" :presets="defaultChooseTimeRange" style="width: 240px" @change="changeCreateDate" />
       </a-form-item>
-      <a-form-item class="query-form-item margin-left10">
+      <a-form-item class="query-form-item">
         <a-space wrap>
           <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询
@@ -85,7 +85,7 @@
   </a-card>
   <RecordPanel :navigation="list.navigation" @close="closeDetail" v-model:open="detailOpen" title="登录日志详情" :dirty="false">
     <a-spin v-if="detailLoading" />
-    <a-descriptions v-else-if="detail" bordered size="small" :column="2">
+    <a-descriptions v-else-if="detail" bordered size="small" :column="1">
       <a-descriptions-item label="请求标识">{{ detail.requestId || '-' }}</a-descriptions-item>
       <a-descriptions-item label="发生时间">{{ detail.occurTime || detail.createTime || '-' }}</a-descriptions-item>
       <a-descriptions-item label="登录账号">{{ detail.loginName || '-' }}</a-descriptions-item>
@@ -96,8 +96,8 @@
       <a-descriptions-item label="IP 地区">{{ detail.loginIpRegion || '-' }}</a-descriptions-item>
       <a-descriptions-item label="失败码">{{ detail.failureCode || '-' }}</a-descriptions-item>
       <a-descriptions-item label="结果">{{ detail.loginResult }}</a-descriptions-item>
-      <a-descriptions-item label="User-Agent" :span="2">{{ detail.userAgent || '-' }}</a-descriptions-item>
-      <a-descriptions-item label="备注" :span="2">{{ detail.remark || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="User-Agent">{{ detail.userAgent || '-' }}</a-descriptions-item>
+      <a-descriptions-item label="备注">{{ detail.remark || '-' }}</a-descriptions-item>
     </a-descriptions>
   </RecordPanel>
 </template>
