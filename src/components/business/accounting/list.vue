@@ -52,6 +52,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        :empty-hint="emptyHints[kind]"
         row-key="id"
         :query="query"
         :columns="company?.arranged ?? columns"
@@ -75,7 +76,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span
+        <span class="record-count">已选 {{ list.selected.length }} 条</span
         ><a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -145,6 +146,11 @@
   } from '/@/api/business/finance/accounting/accounting-model';
 
   const { kind } = defineProps<{ kind: Kind }>();
+  const emptyHints: Record<Kind, string> = {
+    book: '可按账套编号和启停状态查询财务账套',
+    template: '制证模板使用已启用的账套和已审核的借贷科目',
+    voucher: '模板制证可选已过账往来单或已结转成本分摊单',
+  };
   const user = useUserStore(),
     meta = pages[kind];
   provideDesign(meta.resource, true);

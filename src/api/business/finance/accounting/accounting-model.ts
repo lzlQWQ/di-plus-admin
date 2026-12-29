@@ -34,6 +34,10 @@ export type Entry = {
   debitName?: string;
   creditId?: Id;
   creditName?: string;
+  adjustmentId?: Id;
+  adjustmentName?: string;
+  sourceNumbers?: string[];
+  sources?: Pick<Origin, 'id' | 'version'>[];
   sourceType?: string;
   sourceId?: Id;
   sourceNumber?: string;
@@ -87,6 +91,8 @@ export const labels: Record<string, string> = {
   externalNo: '外来凭证号',
   debitId: '借方科目',
   creditId: '贷方科目',
+  adjustmentId: '调价差额科目',
+  sources: '合并原单',
   subjectId: '科目',
   debit: '借方',
   credit: '贷方',
@@ -128,6 +134,19 @@ export const allowed: Record<string, string[]> = {
   DISABLED: ['enable'],
   ENABLED: ['disable'],
 };
+
+export function sourceIssue(selected: Origin[], next: Origin) {
+  if (!next.number || !next.date) return '请核对原单编号和业务日期查看权';
+  if (selected.some((item) => item.id === next.id)) return '原单已经选入';
+  if (selected.length >= 100) return '一次至多选择 100 张原单';
+  if (selected.length && selected[0].date !== next.date) return '合并制证须选择同一业务日期的原单';
+  return '';
+}
+
+export function sourcePayload(rows: Origin[]): Partial<Entry> {
+  if (rows.length === 1) return { sourceId: rows[0].id, sourceVersion: rows[0].version };
+  return { sources: rows.map(({ id, version }) => ({ id, version })) };
+}
 
 export function linePatch(lines: Line[], previous: Line[], writable: (key: string) => boolean) {
   const old = new Map(previous.map((row) => [row.id, row]));

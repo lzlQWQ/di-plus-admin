@@ -47,6 +47,23 @@
               />
               <span v-else>{{ key === 'debitId' ? draft.debitName : draft.creditName }}</span>
             </a-form-item>
+            <a-form-item
+              v-if="(draft.sourceType === 'payablestatement' || draft.adjustmentId) && view('adjustmentId')"
+              label="调价差额科目"
+              extra="应付对账可按原价和差额拆分，留空按应付总额制证。"
+            >
+              <a-tree-select
+                v-if="write('adjustmentId')"
+                v-model:value="draft.adjustmentId"
+                :tree-data="tree"
+                tree-data-simple-mode
+                tree-node-filter-prop="title"
+                show-search
+                allow-clear
+                placeholder="选择与借贷双方不同的科目"
+              />
+              <span v-else>{{ draft.adjustmentName || '未拆分' }}</span>
+            </a-form-item>
           </template>
           <template v-if="kind === 'voucher'">
             <a-form-item v-if="generated && view('templateId')" label="制证模板" required>
@@ -55,11 +72,15 @@
               >
             </a-form-item>
             <a-form-item v-if="generated && view('sourceId')" :label="sourceNames[draft.sourceType ?? ''] || '来源单据'" required>
-              <a-input :value="draft.sourceNumber" readonly
-                ><template #suffix
-                  ><a-button v-if="mode === 'generate'" size="small" :disabled="!draft.templateId" @click="pick('source')">选择</a-button></template
-                ></a-input
-              >
+              <a-space wrap>
+                <a-button v-if="mode === 'generate'" :disabled="!draft.templateId" @click="pick('source')">选择原单</a-button>
+                <span v-if="draft.sourceNumbers?.length">已选 {{ draft.sourceNumbers.length }} 张</span>
+              </a-space>
+              <div class="source-list">
+                <a-tag v-for="(number, index) in draft.sourceNumbers ?? (draft.sourceNumber ? [draft.sourceNumber] : [])" :key="index">{{
+                  number
+                }}</a-tag>
+              </div>
             </a-form-item>
             <a-form-item v-if="view('date') && mode !== 'generate'" label="记账日期" required
               ><a-date-picker v-model:value="draft.date" :disabled="generated || !write('date')" value-format="YYYY-MM-DD"
@@ -76,7 +97,12 @@
         <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
       </a-form>
     </RecordSection>
-    <a-alert v-if="mode === 'generate'" type="info" show-icon message="取已过账原单的业务日期和本币金额。负数将对调借贷科目，保存后生成草稿。" />
+    <a-alert
+      v-if="mode === 'generate'"
+      type="info"
+      show-icon
+      message="同一业务日可合并最多 100 张原单。按原单逐笔取本币金额，负数反向，合计不超过 200 条分录。"
+    />
     <a-alert v-if="draft.failure" type="warning" :message="draft.failure" />
     <RecordSection v-if="kind === 'voucher' && mode !== 'generate' && view('lines')" title="凭证分录">
       <div class="table-btn-block">
@@ -139,7 +165,13 @@
       ></template
     >
   </RecordPanel>
-  <RecordPanel :open="!!picker" title="选择来源" :busy="searching" :dirty="false" @close="picker = undefined">
+  <RecordPanel
+    :open="!!picker"
+    :title="picker === 'source' ? '选择原单' : picker === 'book' ? '选择账套' : '选择制证模板'"
+    :busy="searching"
+    :dirty="false"
+    @close="picker = undefined"
+  >
     <a-form class="query-form" :model="selection" @finish="loadOrigins(1)">
       <a-space
         ><a-input v-model:value="selection.keyword" placeholder="输入编号" allow-clear /><a-button
@@ -150,6 +182,9 @@
         ></a-space
       >
     </a-form>
+    <div v-if="picker === 'source' && pending.length" class="source-list">
+      <a-tag v-for="row in pending" :key="row.id" closable @close.prevent="toggleSource(row)">{{ row.number }}</a-tag>
+    </div>
     <RecordTable
       :table-id="pickerTable"
       row-key="id"
@@ -161,13 +196,23 @@
       bordered
     >
       <template #bodyCell="{ column, record }"
-        ><a-button v-if="column.dataIndex === 'choose'" size="small" type="link" :disabled="searching" @click="choose(record)"
-          >选用</a-button
-        ></template
+        ><a-button v-if="column.dataIndex === 'choose'" size="small" type="link" :disabled="searching" @click="choose(record)">{{
+          picker !== 'source' ? '选用' : isPicked(record) ? '移除' : '选入'
+        }}</a-button></template
       >
     </RecordTable>
-    <a-pagination :current="selection.pageNum" :total="selection.total" :page-size="PAGE_SIZE" :show-size-changer="false" @change="loadOrigins" />
-    <template #footer><a-button @click="picker = undefined">取消</a-button></template>
+    <div class="query-table-page">
+      <a-pagination :current="selection.pageNum" :total="selection.total" :page-size="PAGE_SIZE" :show-size-changer="false" @change="loadOrigins" />
+    </div>
+    <template #footer>
+      <a-space wrap>
+        <a-button @click="picker = undefined">取消</a-button>
+        <a-button v-if="picker === 'source'" type="primary" :disabled="searching || !pending.length" @click="confirmSources">
+          确定选入 {{ pending.length }} 张
+        </a-button>
+        <span v-if="picker === 'source' && pending.length">业务日期 {{ pending[0].date }}</span>
+      </a-space>
+    </template>
   </RecordPanel>
 </template>
 
@@ -175,6 +220,7 @@
   import { computed, ref, reactive, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -197,6 +243,8 @@
     states,
     sourceNames,
     linePatch,
+    sourceIssue,
+    sourcePayload,
     type Entry,
     type Kind,
     type Line,
@@ -234,7 +282,8 @@
   const write = (key: string) => editable.value && view(key) && user.canEditField(meta.resource + (original.value ? '' : 'Create'), key);
   const lineWrite = (key: string) => write('lines') && write(key) && (!generated.value || key === 'memo');
   const canAppend = computed(() => ['subjectId', 'debit', 'credit'].every(lineWrite));
-  const dirty = computed(() => extra.dirty.value || JSON.stringify(draft.value) !== JSON.stringify(original.value ?? {}));
+  const initial = ref('');
+  const dirty = computed(() => visible.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
   provideRowSheet(
     () => draft.value,
     () => write('lines') && !busy.value,
@@ -250,7 +299,9 @@
   const picker = ref<'book' | 'template' | 'source'>(),
     searching = ref(false),
     selection = reactive({ pageNum: 1, keyword: '', total: 0 }),
-    origins = ref<Origin[]>([]);
+    origins = ref<Origin[]>([]),
+    pending = ref<Origin[]>([]),
+    selected = ref<Origin[]>([]);
   const pickerTable = computed(() =>
     picker.value === 'book'
       ? TABLE_ID_CONST.BUSINESS.ACCOUNTING_BOOK_PICKER
@@ -291,6 +342,8 @@
     draft.value.lines = draft.value.lines?.filter((item) => rowKey(item) !== rowKey(row));
   }
   function pick(type: typeof picker.value) {
+    if (searching.value || busy.value) return;
+    pending.value = type === 'source' ? [...selected.value] : [];
     picker.value = type;
     selection.keyword = '';
     origins.value = [];
@@ -336,6 +389,25 @@
       searching.value = false;
     }
   }
+  function isPicked(row: Origin) {
+    return pending.value.some((item) => item.id === row.id);
+  }
+  function toggleSource(row: Origin) {
+    const index = pending.value.findIndex((item) => item.id === row.id);
+    if (index >= 0) {
+      pending.value.splice(index, 1);
+      return;
+    }
+    const issue = sourceIssue(pending.value, row);
+    if (issue) return message.warning(issue);
+    pending.value.push(row);
+  }
+  function confirmSources() {
+    if (picker.value !== 'source' || searching.value || !pending.value.length || !isCurrentSession(session)) return;
+    selected.value = [...pending.value];
+    draft.value.sourceNumbers = selected.value.map((item) => item.number!);
+    picker.value = undefined;
+  }
   function choose(row: Origin) {
     if (!isCurrentSession(session)) return;
     if (picker.value === 'book') Object.assign(draft.value, { bookId: row.id, bookName: row.name });
@@ -344,7 +416,9 @@
         message.warning('请核对模板来源类型及其查看权限');
         return;
       }
+      selected.value = [];
       Object.assign(draft.value, {
+        sourceNumbers: undefined,
         templateId: row.id,
         templateName: row.name,
         templateVersion: row.version,
@@ -354,7 +428,7 @@
         sourceVersion: undefined,
       });
     }
-    if (picker.value === 'source') Object.assign(draft.value, { sourceId: row.id, sourceNumber: row.number, sourceVersion: row.version });
+    if (picker.value === 'source') return toggleSource(row);
     picker.value = undefined;
   }
   function close() {
@@ -362,8 +436,12 @@
     visible.value = false;
     picker.value = undefined;
     draft.value = {};
+    initial.value = '';
     original.value = undefined;
     subjects.value = [];
+    pending.value = [];
+    selected.value = [];
+    origins.value = [];
   }
   async function requestClose() {
     return !visible.value || !!(await panel.value?.requestClose());
@@ -377,6 +455,8 @@
     try {
       const row = id ? (await api.detail(kind, id)).data : undefined;
       if (token !== epoch || !isCurrentSession(session)) return;
+      selected.value = [];
+      pending.value = [];
       original.value = row;
       draft.value = row ? JSON.parse(JSON.stringify(row)) : {};
       if (!row) {
@@ -400,7 +480,7 @@
           return;
         }
       }
-      if ((kind === 'template' && subjectKeys.some(write)) || (kind === 'voucher' && lineWrite('subjectId'))) {
+      if ((kind === 'template' && (subjectKeys.some(write) || write('adjustmentId'))) || (kind === 'voucher' && lineWrite('subjectId'))) {
         const { data } = await api.subjects();
         if (token !== epoch || !isCurrentSession(session)) return;
         subjects.value = data;
@@ -411,6 +491,7 @@
         append();
         append();
       }
+      initial.value = draftValue(draft.value);
       collapsed.value = false;
       visible.value = true;
     } catch (e) {
@@ -431,13 +512,20 @@
         if (key === 'sourceType' && kind !== 'template') continue;
         if (write(key) && row[key] !== old?.[key]) body[key] = row[key];
       }
-      if (mode.value === 'generate')
+      if (kind === 'template' && write('adjustmentId') && row.adjustmentId !== old?.adjustmentId) {
+        body.adjustmentId = row.adjustmentId || '0';
+      }
+      if (mode.value === 'generate') {
+        if (!row.templateId || !selected.value.length) {
+          message.warning('请先选择制证模板和原单');
+          return;
+        }
         Object.assign(body, {
           templateId: row.templateId,
           templateVersion: row.templateVersion,
-          sourceId: row.sourceId,
-          sourceVersion: row.sourceVersion,
+          ...sourcePayload(selected.value),
         });
+      }
       if (row.lines && write('lines') && JSON.stringify(row.lines) !== JSON.stringify(old?.lines)) {
         const issue = dynamic.missing(row, old, () => write('lines'));
         if (issue) {
@@ -462,6 +550,14 @@
   defineExpose({ showModal, requestClose, busy, visible });
 </script>
 <style scoped>
+  .source-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 128px;
+    overflow-y: auto;
+    margin: 8px 0;
+  }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
