@@ -106,6 +106,7 @@ function mount(archiveId?: string, listProps?: { pending?: boolean; archiveId?: 
     'a-alert',
     'a-radio',
     'a-radio-group',
+    'a-tag',
     'a-descriptions',
     'a-descriptions-item',
     'a-popconfirm',
@@ -565,6 +566,8 @@ describe('供方准入与资料变更', () => {
     await settle();
     expect(content(root)).toContain('将恢复');
     expect(content(root)).toContain('将新增');
+    // 单选组本身字号为零。变更提示使用自带字号的标签，避免裸文本不可见。
+    expect(all(root).filter((n) => n.type === 'a-tag').map(content)).toEqual(['将恢复', '将新增']);
     expect(content(root)).toContain('将解除');
     all(root)
       .find((n) => n.type === 'a-radio-group')!

@@ -274,7 +274,7 @@
                     <div v-for="item in selected" :key="item.id" class="category-row">
                       <a-radio :value="item.id">{{ item.path }}</a-radio>
                       <template v-if="mode === 'CHANGE'">
-                        <span v-if="!originalIds.includes(item.id)">{{ isRestore(item.id) ? '将恢复' : '将新增' }}</span>
+                        <a-tag v-if="!originalIds.includes(item.id)" color="processing">{{ isRestore(item.id) ? '将恢复' : '将新增' }}</a-tag>
                         <a-button v-if="canRemove(item.id)" type="link" danger :disabled="saving" @click="removeCategory(item.id)">{{
                           originalIds.includes(item.id) ? '解除' : '取消添加'
                         }}</a-button>
