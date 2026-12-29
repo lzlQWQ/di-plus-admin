@@ -26,13 +26,13 @@
         <div data-ignore-buttons style="display: contents">
           <QuickFilter module="processCategory" :value="extensionFilter" @apply="doFilter" />
         </div>
-        <a-button v-if="selectedId" :disabled="disabled || busy" @click="handleSelectAll">全部</a-button>
+        <a-button :disabled="!selectedId || disabled || busy" @click="handleSelectAll">全部</a-button>
       </div>
     </div>
 
-    <div v-if="selectedNode && hasNodeActions" class="process-category-tree__node-actions">
-      <a-button v-if="canCreate && canEdit('parentId')" :disabled="disabled || busy" @click="openCreate(true)">加下级</a-button>
-      <a-button v-if="canUpdate" :disabled="disabled || busy" @click="hookTools ? hookTools.detail(selectedId, openEdit) : openEdit()">编辑</a-button>
+    <div class="process-category-tree__node-actions">
+      <a-button v-if="canCreate && canEdit('parentId')" :disabled="!selectedNode || disabled || busy" @click="openCreate(true)">加下级</a-button>
+      <a-button :disabled="!selectedNode || disabled || busy || loading" @click="openDetail()">详情</a-button>
       <a-button
         v-if="canSort"
         :disabled="disabled || busy || !canMoveOrder('UP')"
@@ -49,8 +49,8 @@
       >
         下移
       </a-button>
-      <a-button v-if="canMove" :disabled="disabled || busy" @click="openMoveModal">移动</a-button>
-      <a-button v-if="canDelete" danger :disabled="disabled || busy" @click="handleDelete">删除</a-button>
+      <a-button v-if="canMove" :disabled="!selectedNode || disabled || busy" @click="openMoveModal">移动</a-button>
+      <a-button v-if="canDelete" danger :disabled="!selectedNode || disabled || busy" @click="handleDelete">删除</a-button>
     </div>
 
     <div class="process-category-tree__body">
@@ -67,6 +67,7 @@
           :checked-keys="hookIds" @check="checkHooks"
           :selected-keys="selectedId ? [selectedId] : []"
           @select="handleTreeSelect"
+          @dblclick="openTreeNode"
         />
         <a-empty v-else-if="!loading" description="暂无工序分类" />
       </a-spin>
@@ -151,12 +152,10 @@
 
   const canQuery = computed(() => userStore.hasPermission('process:category:query'));
   const canCreate = computed(() => userStore.hasPermission('process:category:create'));
-  const canUpdate = computed(() => userStore.hasPermission('process:category:update'));
   const canDelete = computed(() => userStore.hasPermission('process:category:delete'));
   const canSort = computed(() => userStore.hasPermission('process:category:sort') && canEdit('sortOrder'));
   const canMove = computed(() => userStore.hasPermission('process:category:move') && canEdit('parentId'));
 
-  const hasNodeActions = computed(() => canCreate.value || canUpdate.value || canSort.value || canMove.value || canDelete.value);
 
   const keyword = ref('');
   const extensionFilter = ref<string>();
@@ -308,9 +307,16 @@
     await categoryFormRef.value?.showCreate(parentId);
   }
 
-  async function openEdit() {
-    if (!canUpdate.value || busy.value || !selectedNode.value) return;
-    await categoryFormRef.value?.showDetail(selectedNode.value.id);
+  function openTreeNode(_event: MouseEvent, node: { key: string | number }) {
+    if (node.key === props.selectedId) openDetail();
+  }
+
+  function openDetail() {
+    if (!canQuery.value || props.disabled || busy.value || loading.value || categoryFormRef.value?.open) return;
+    const target = selectedNode.value;
+    if (!target) return;
+    const open = () => categoryFormRef.value?.showDetail(target.id);
+    return hookTools.value?.detail ? hookTools.value.detail(target.id, open) : open();
   }
 
   async function handleMoveOrder(direction: ProcessOrderDirection) {

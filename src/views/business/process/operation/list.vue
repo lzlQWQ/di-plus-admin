@@ -11,7 +11,7 @@
         <ProcessCategoryTree
           ref="categoryTreeRef"
           :selected-id="query.categoryId"
-          :disabled="locked"
+          :disabled="operating || exportingScope !== null || formRef?.open"
           @select="handleSelectCategory"
           @tree-change="handleCategoryTreeChange"
         />

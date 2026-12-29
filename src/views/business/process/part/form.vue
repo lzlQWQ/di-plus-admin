@@ -381,7 +381,6 @@
   const canQueryOperation = computed(() => userStore.hasPermission('process:operation:query'));
 
   const savedId = computed(() => original.value?.id);
-  const isAutoCodeLocked = computed(() => Boolean(original.value && original.value.autoCode === 1));
   const hasVisibleIntlField = computed(() => ['nameEn', 'nameTw', 'nameVi', 'nameJa'].some((f) => canView(f)));
   const isDisabledDefaultOp = computed(
     () => Boolean(original.value?.defaultOperationId && original.value?.defaultOperationStatus === PROCESS_ENABLE_STATUS_ENUM.DISABLED.value)
@@ -393,7 +392,6 @@
     if (!canView(field) || !canEdit(field)) return false;
     if (field === 'partType' && original.value) return false;
     if (field === 'parentId' && original.value && !canMovePerm.value) return false;
-    if (field === 'code' && isAutoCodeLocked.value) return false;
     if (field === 'defaultOperationId' && !canQueryOperation.value) return false;
     return true;
   }
@@ -423,7 +421,6 @@
   const codeReadonlyTip = computed(() => {
     if (!canView('code')) return '';
     if (!canEdit('code')) return '【无修改权限】';
-    if (isAutoCodeLocked.value) return '自动生成编码已锁定，不可修改';
     return '';
   });
 

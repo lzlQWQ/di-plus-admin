@@ -655,6 +655,26 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     unbindTabSession();
   });
 
+  it.each([true, false])('双击已选分类按编辑权限 %s 打开，读取对应节点且未授权时禁用编码', async (writable) => {
+    permState.administratorFlag = false;
+    if (!writable) permState.permissions.delete('process:category:update');
+    const current = SAMPLE_CATEGORY_TREE[0];
+    categoryApiMock.queryDetail.mockResolvedValueOnce(ok(current));
+    const root = node('root');
+    const app = createTestApp({ render: () => h(ProcessCategoryTree, { selectedId: current.id }) });
+    app.mount(root);
+    try {
+      await settle();
+      const tree = findNode(root, (item) => item.type === 'a-tree')!;
+      tree.props.onDblclick({}, { key: current.id });
+      await settle();
+      expect(categoryApiMock.queryDetail).toHaveBeenCalledWith(current.id);
+      expect(findNode(root, (item) => item.props.placeholder === '请输入分类编码')?.props.disabled).toBe(!writable);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('分类动态筛选保留命中父链，禁用同级排序，清空恢复整树', async () => {
     const tree = [{ id: '1', name: '前片', children: [{ id: '2', name: '合肩' }, { id: '3', name: '上袖' }] }];
     categoryApiMock.queryTree.mockResolvedValue({ data: tree });
@@ -686,7 +706,7 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     }
   });
 
-  it('工序组档案：四态权限裁剪列防恢复、新建缺 name 改权阻断、自动编码锁定与差异提交/主动清空', async () => {
+  it('工序组档案：四态权限裁剪列防恢复、新建缺 name 改权阻断、按字段权限改自动编码与差异提交/主动清空', async () => {
     permState.permissionsReady = false;
     let listExposed: { columns: Array<{ dataIndex: string }>; query: Record<string, unknown>; canMoveCurrent: (d: 'UP' | 'DOWN') => boolean } | null = null;
     const listRoot = node('root');
@@ -748,18 +768,19 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     expect(formExposed!.open).toBe(false);
     expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('名称'));
 
-    // 编辑详情：只读 name 显示【无修改权限】、autoCode=1 锁定 code、主动清空 remark 提交 null 且仅含差异字段
+    // 编辑详情：只读 name 显示【无修改权限】、有权修改 autoCode=1 的 code、主动清空 remark 提交 null 且仅含差异字段
     await formExposed!.showDetail(SAMPLE_GROUP_1.id);
     await settle();
     expect(content(formRoot)).toContain('【无修改权限】');
-    expect(content(formRoot)).toContain('自动生成编码已锁定');
+    expect(findNode(formRoot, (item) => item.props.placeholder === '请输入工序组编码')?.props.disabled).toBe(false);
 
-    formExposed!.draft.code = 'HACK_CODE';
+    formExposed!.draft.code = '00PG-保留';
     formExposed!.draft.remark = '   ';
     await formExposed!.handleSave();
     expect(groupApiMock.update).toHaveBeenCalledWith({
       id: SAMPLE_GROUP_1.id,
       version: SAMPLE_GROUP_1.version,
+      code: '00PG-保留',
       remark: null,
     });
   });
@@ -1153,11 +1174,12 @@ describe('T4 工序档案管理端 4 页面单元测试', () => {
     expect(catFormExposed!.open).toBe(false);
     permState.readonlyFields.clear();
 
-    // 打开详情，确认自动编码提示与回显
+    // 无编码修改权时，系统生成的编码只读回显。
+    permState.readonlyFields.add('processCategory.code');
     await catFormExposed!.showDetail('1933058779095909101');
     await settle();
     expect(catFormExposed!.open).toBe(true);
     expect(catFormExposed!.draft.name).toBe('上装工序');
-    expect(content(catRoot)).toContain('自动生成编码已锁定');
+    expect(findNode(catRoot, (item) => item.props.value === 'PC01')?.props.disabled).toBe(true);
   });
 });

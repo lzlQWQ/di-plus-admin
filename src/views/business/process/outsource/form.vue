@@ -439,7 +439,6 @@
   const canQueryOperation = computed(() => userStore.hasPermission('process:operation:query'));
 
   const savedId = computed(() => original.value?.id);
-  const isAutoCodeLocked = computed(() => Boolean(original.value && original.value.autoCode === 1));
   const isFabricType = computed(() => draft.value.outsourceType === PROCESS_OUTSOURCE_TYPE_ENUM.FABRIC.value);
   const isOutsourceMainType = computed(() => draft.value.outsourceType === PROCESS_OUTSOURCE_TYPE_ENUM.OUTSOURCE.value);
   const isSpecialBusiness = computed(() => draft.value.businessType === PROCESS_OUTSOURCE_BUSINESS_TYPE_ENUM.SPECIAL_PROCESS.value);
@@ -449,7 +448,6 @@
     if (!original.value && !canCreatePerm.value) return false;
     if (!canView(field) || !canEdit(field)) return false;
     if (field === 'outsourceType' && original.value) return false;
-    if (field === 'code' && isAutoCodeLocked.value) return false;
     if (field === 'sendType' && isFabricType.value) return false;
     if (field === 'isOutsourceCut' && !isOutsourceMainType.value) return false;
     if (field === 'groupIds' && !canQueryGroup.value) return false;
@@ -480,7 +478,6 @@
   const codeReadonlyTip = computed(() => {
     if (!canView('code')) return '';
     if (!canEdit('code')) return '【无修改权限】';
-    if (isAutoCodeLocked.value) return '自动生成编码已锁定，不可修改';
     return '';
   });
 

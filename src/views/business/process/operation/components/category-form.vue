@@ -332,13 +332,11 @@
   const canQueryProductItem = computed(() => userStore.hasPermission('product:item:query'));
 
   const savedId = computed(() => original.value?.id);
-  const isAutoCodeLocked = computed(() => Boolean(original.value && original.value.autoCode === 1));
 
   function isWritableField(field: CategoryEditableField): boolean {
     if (original.value && !canUpdatePerm.value) return false;
     if (!original.value && !canCreatePerm.value) return false;
     if (!canView(field) || !canEdit(field)) return false;
-    if (field === 'code' && isAutoCodeLocked.value) return false;
     if (field === 'parentId' && original.value && !canMovePerm.value) return false;
     if (field === 'departmentIds' && !canQueryDept.value) return false;
     if (field === 'itemCategoryIds' && !canQueryProductCategory.value) return false;
@@ -362,7 +360,6 @@
   const codeReadonlyTip = computed(() => {
     if (!canView('code')) return '';
     if (!canEdit('code')) return '【无修改权限】';
-    if (isAutoCodeLocked.value) return '自动生成编码已锁定，不可修改';
     return '';
   });
 
