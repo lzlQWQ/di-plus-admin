@@ -1,0 +1,354 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    :open="isOpen"
+    :navigation="navigation"
+    :title="(original ? '查看 / 编辑' : '新建') + (pattern ? '版单与版型' : '工艺库')"
+    :busy="busy"
+    :dirty="dirty"
+    :draft="draft"
+    :save-changes="editable ? save : undefined"
+    :change-labels="labels"
+    :dialog-width="1160"
+    @close="close"
+  >
+    <a-spin :spinning="loading">
+      <a-form v-if="isOpen && !loading" layout="vertical" :model="draft" class="pattern-form" :disabled="busy" @finish="save">
+        <a-alert v-if="original && !editable" type="info" message="当前资料只读。已审版单须先撤审，工时已审时还须撤审工时。" />
+        <a-collapse v-model:active-key="opened">
+          <a-collapse-panel key="main" header="基本资料">
+            <a-row :gutter="16">
+              <a-col v-for="key in main.filter(view)" :key="key" :xs="24" :sm="12" :md="8">
+                <a-form-item :label="labels[key]" :required="required.includes(key)" :data-change-field="key">
+                  <ItemPicker
+                    v-if="key === 'itemId' && writable(key)"
+                    :value="draft.itemId"
+                    :label="draft.itemCode"
+                    kind="productionOrder"
+                    show-code
+                    :show-name="false"
+                    :disabled="busy"
+                    @pick="pick"
+                  />
+                  <a-input v-else-if="key === 'itemId'" :value="draft.itemCode" disabled />
+                  <FileUpload
+                    v-else-if="key === 'paperId'"
+                    :default-file-list="draft.paper ? [draft.paper] : []"
+                    :show-upload-btn="writable(key) && user.hasPermission('support:file:upload') && !draft.paper"
+                    :disabled="!writable(key)"
+                    :max-upload-size="1"
+                    :max-size="20"
+                    list-type="text"
+                    button-text="上传样板"
+                    @pending="uploading = $event"
+                    @change="paper"
+                  />
+                  <a-textarea v-else-if="key === 'remark'" v-model:value="draft.remark" :maxlength="500" :disabled="!writable(key)" />
+                  <a-input
+                    v-else
+                    v-model:value.trim="draft[key]"
+                    :placeholder="key === 'patternCode' ? '公司启用自动版号时可留空' : ''"
+                    :maxlength="key === 'patternCode' || key === 'revision' ? 48 : 80"
+                    :disabled="!writable(key)"
+                  />
+                </a-form-item>
+              </a-col>
+            </a-row>
+            <InlineFields :unsaved="dirty" :disabled="!editable || busy" />
+          </a-collapse-panel>
+        </a-collapse>
+        <a-tabs v-if="visibleGroups.length || historyAllowed" v-model:active-key="tab">
+          <a-tab-pane v-for="group in visibleGroups" :key="group" :tab="labels[group]">
+            <a-space wrap class="toolbar">
+              <a-button v-if="canAppend(group)" :disabled="busy" @click="add(group)">新增行</a-button>
+              <RowSettings :group="group" :disabled="busy" />
+              <span v-if="group === 'actions'">标准秒数按单次秒数 × 频次计算，工价按所选单位换算。保存后重新打开查看结果。</span>
+            </a-space>
+            <RecordTable
+              :row-key="rowKey"
+              :table-id="tableId(group)"
+              :columns="lineColumns(group)"
+              :data-source="draft[group] ?? []"
+              :pagination="false"
+              :scroll="{ x: 'max-content' }"
+              size="small"
+              bordered
+            >
+              <template #bodyCell="{ record, column }">
+                <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" :group="group" :editable="writable(group) && !busy" />
+                <a-button v-else-if="column.key === 'remove'" type="link" danger @click="remove(group, record)">删除</a-button>
+                <span v-else-if="!writable(group) || !writable(column.key) || computedKeys.includes(column.key)">{{
+                  column.key === 'rateUnit' ? unitLabel(record.rateUnit) : record[column.key]
+                }}</span>
+                <DecimalNumber
+                  v-else-if="decimals.includes(column.key)"
+                  v-model:value="record[column.key]"
+                  :min="0"
+                  :precision="5"
+                  style="width: 100%"
+                />
+                <EnumSelect v-else-if="column.key === 'rateUnit'" v-model:value="record.rateUnit" :options="units" :disabled="busy" />
+                <a-input v-else v-model:value="record[column.key]" :maxlength="80" />
+              </template>
+            </RecordTable>
+          </a-tab-pane>
+          <a-tab-pane v-if="historyAllowed" key="history" tab="变更记录">
+            <a-list :data-source="logs"
+              ><template #renderItem="{ item }"
+                ><a-list-item>{{ item.time?.replace('T', ' ') }} {{ item.action }}</a-list-item></template
+              ></a-list
+            >
+          </a-tab-pane>
+        </a-tabs>
+        <ArchiveSummary v-if="summary.length" :fields="summary" />
+      </a-form>
+    </a-spin>
+    <template #footer
+      ><a-space>
+        <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="editable" data-design-button="保存" type="primary" :loading="saving" :disabled="busy || !extra.ready.value" @click="save"
+          >保存</a-button
+        >
+      </a-space></template
+    >
+  </RecordPanel>
+</template>
+<script setup lang="ts">
+  import { computed, ref, nextTick, onBeforeUnmount } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import type { Id } from '/@/types/id';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import ItemPicker from '/@/components/business/order/item-picker.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
+  import { patternApi } from '/@/api/business/product/pattern/pattern-api';
+  import type { PatternResource, PatternVO, PatternData, Group, Line } from '/@/api/business/product/pattern/pattern-model';
+  import {
+    access,
+    labels,
+    columns,
+    groups,
+    main,
+    audit,
+    display,
+    computedKeys,
+    decimals,
+    units,
+    changes,
+    uncertain,
+  } from '/@/constants/business/product/pattern/pattern-const';
+  const props = defineProps<{ resource: PatternResource; navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ reloadList: [] }>();
+  const user = useUserStore(),
+    api = patternApi(props.resource),
+    pattern = props.resource === 'productPattern';
+  const { can, view, write } = access(props.resource, user);
+  const extra = useInlineFields(props.resource),
+    rows = useRowColumns(extra.design);
+  const panel = ref<InstanceType<typeof RecordPanel>>(),
+    isOpen = ref(false),
+    saving = ref(false),
+    loading = ref(false),
+    uploading = ref(false);
+  const opened = ref(['main']),
+    original = ref<PatternVO>(),
+    draft = ref<PatternData>({}),
+    tab = ref<string>();
+  const logs = ref<{ time: string; action: string }[]>([]);
+  const busy = computed(() => saving.value || loading.value || uploading.value);
+  const editable = computed(
+    () =>
+      isOpen.value &&
+      !loading.value &&
+      (original.value ? can('update') && original.value.approved === false && (!pattern || original.value.ieApproved === false) : can('add'))
+  );
+  const writable = (key: string) => editable.value && write(key, !original.value);
+  const required = pattern ? ['name', 'itemId', 'revision'] : ['name'];
+  const visibleGroups = computed(() => groups.filter(view));
+  const historyAllowed = computed(() => !!original.value && can('history'));
+  const summary = computed(() =>
+    original.value ? audit.filter(view).map((key) => ({ key, title: labels[key], text: display(original.value!, key) ?? '—' })) : []
+  );
+  const patch = computed(() => changes(draft.value, original.value, writable, rows.patch));
+  const dirty = computed(() => editable.value && (!!Object.keys(patch.value).length || extra.dirty.value));
+  provideRowSheet(
+    () => draft.value,
+    writable,
+    () => original.value
+  );
+  const unitLabel = (key: string) => units.find((x) => x.value === key)?.desc;
+  const tableId = (group: Group) =>
+    !pattern
+      ? TABLE_ID_CONST.BUSINESS.PRODUCT_CRAFT_BANK_ACTIONS
+      : group === 'actions'
+      ? TABLE_ID_CONST.BUSINESS.PRODUCT_PATTERN_ACTIONS
+      : TABLE_ID_CONST.BUSINESS.PRODUCT_PATTERN_SIZES;
+  const rowKey = (row: Line) => row.id ?? row.localKey!;
+  const canAppend = (group: Group) => writable(group) && columns[group].every((key) => computedKeys.includes(key) || writable(key));
+  function lineColumns(group: Group) {
+    return [
+      ...columns[group].filter(view).map((key) => ({ key, dataIndex: key, title: labels[key], width: 145 })),
+      ...rows.columns(group),
+      ...(canAppend(group) ? [{ key: 'remove', dataIndex: 'remove', title: '操作', width: 88 }] : []),
+    ];
+  }
+  let seq = 0,
+    local = 0;
+  function add(group: Group) {
+    if (!canAppend(group)) return;
+    const lines = (draft.value[group] ??= []);
+    if (lines.length >= 200) {
+      message.warning('每组最多 200 行');
+      return;
+    }
+    lines.push({ localKey: 'draft-' + ++local });
+  }
+  function remove(group: Group, row: Line) {
+    if (canAppend(group)) draft.value[group] = draft.value[group]?.filter((r) => rowKey(r) !== rowKey(row));
+  }
+  function pick(id: Id, code: string) {
+    draft.value.itemId = id;
+    draft.value.itemCode = code;
+  }
+  function paper(files: UploadPreviewFile[]) {
+    if (!writable('paperId')) return;
+    draft.value.paper = files[0];
+    draft.value.paperId = files[0]?.id;
+  }
+  function close() {
+    ++seq;
+    isOpen.value = false;
+    draft.value = {};
+    original.value = undefined;
+    logs.value = [];
+  }
+  async function requestClose() {
+    if (!isOpen.value) return true;
+    if (busy.value) return false;
+    return panel.value?.requestClose() ?? false;
+  }
+  async function showModal(id?: Id) {
+    if (busy.value || isOpen.value || !can('query')) return;
+    if (!id) {
+      const missing = required.filter((key) => !write(key, true));
+      if (missing.length) {
+        message.warning('缺少新增填写权：' + missing.map((k) => labels[k]).join('、'));
+        return;
+      }
+    }
+    const token = ++seq,
+      session = captureSession(),
+      active = () => token === seq && isCurrentSession(session);
+    loading.value = true;
+    isOpen.value = true;
+    opened.value = ['main'];
+    try {
+      const row = id ? (await api.detail(id)).data : undefined;
+      if (!active()) return;
+      original.value = row;
+      draft.value = row ? JSON.parse(JSON.stringify(row)) : { actions: [], sizes: [] };
+      tab.value = visibleGroups.value[0] ?? 'history';
+      const edit = row ? can('update') && row.approved === false && (!pattern || row.ieApproved === false) : can('add');
+      await extra.load(row?.id, row?.version, false, row, edit);
+      if (!active()) return;
+      if (row && historyAllowed.value) {
+        const result = await api.history(row.id);
+        if (active()) logs.value = result.data;
+      }
+      loading.value = false;
+      await nextTick();
+      if (active()) panel.value?.resetChanges();
+    } catch (error) {
+      if (active()) {
+        errorReporter.captureError(error);
+        close();
+      }
+    } finally {
+      loading.value = false;
+    }
+  }
+  async function save() {
+    if (!editable.value || busy.value) return false;
+    saving.value = true;
+    const session = captureSession(),
+      token = seq;
+    try {
+      const missing = required.find((k) => !Reflect.get(draft.value, k) && writable(k));
+      if (missing) {
+        opened.value = ['main'];
+        message.warning('请填写' + labels[missing]);
+        return false;
+      }
+      for (const g of visibleGroups.value) {
+        const invalid = draft.value[g]?.findIndex((row) =>
+          columns[g].some((key) => !computedKeys.includes(key) && writable(key) && writable(g) && (row[key] == null || !row[key]?.trim()))
+        );
+        if (invalid != null && invalid >= 0) {
+          tab.value = g;
+          message.warning(labels[g] + '第 ' + (invalid + 1) + ' 行未填写完整');
+          return false;
+        }
+      }
+      const problem = rows.missing(draft.value, original.value, writable);
+      if (problem) {
+        tab.value = problem.group;
+        message.warning(problem.message);
+        return false;
+      }
+      if (!extra.validate()) return false;
+      const before = original.value;
+      if (!dirty.value && before) {
+        message.info('没有需要保存的修改');
+        return true;
+      }
+      const config = extra.design.actionConfig();
+      if (before) await api.update(extra.attach({ ...patch.value, id: before.id, version: before.version }), config);
+      else await api.create(extra.attach(patch.value), config);
+      if (token !== seq || !isCurrentSession(session)) return false;
+      message.success('已保存');
+      close();
+      emit('reloadList');
+      return true;
+    } catch (error) {
+      if (token === seq && isCurrentSession(session)) {
+        errorReporter.captureError(error);
+        if (uncertain(error)) {
+          message.warning('保存结果未明，请刷新核对后再操作');
+          close();
+          emit('reloadList');
+        }
+      }
+      return false;
+    } finally {
+      saving.value = false;
+    }
+  }
+  onBeforeUnmount(() => {
+    ++seq;
+  });
+  defineExpose({ showModal, requestClose, isOpen, busy, dirty });
+</script>
+<style scoped>
+  .pattern-form {
+    display: grid;
+    gap: var(--record-section-gap, 16px);
+    min-width: 0;
+  }
+  .toolbar {
+    margin-bottom: 12px;
+  }
+</style>
