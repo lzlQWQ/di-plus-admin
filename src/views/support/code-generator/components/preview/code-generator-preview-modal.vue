@@ -12,7 +12,7 @@
           <a-radio-button :value="LANGUAGE_LIST[2]">Java代码</a-radio-button>
           <a-radio-button :value="LANGUAGE_LIST[3]">SQL代码</a-radio-button>
         </a-radio-group>
-        <a-button v-privilege="'support:codeGenerator:manage'" type="primary" @click="download"><strong>下载代码</strong></a-button>
+        <a-button v-privilege="'support:codeGenerator:manage'" type="primary" :loading="downloading" @click="download"><strong>下载代码</strong></a-button>
       </a-row>
       <a-tabs v-model:activeKey="fileKey" size="small" @change="onChangeTab"> <a-tab-pane v-for="item in tabList" :key="item" :tab="item" /> </a-tabs>
       <div v-if="resultCode" class="preview-title">
@@ -24,7 +24,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { hasGeneratorConfig, type GeneratorTable } from '../../generator-model';
+  import { hasGeneratorConfig, useGeneratorAccess, type GeneratorTable } from '../../generator-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { computed, nextTick, ref } from 'vue';
@@ -54,11 +54,13 @@
   const visibleFlag = ref(false);
   const configState = ref<'loading' | 'missing' | 'error' | 'ready'>('loading');
   let previewRequestId = 0;
+  const downloading = ref(false);
+  const canManage = useGeneratorAccess(useUserStore(), onClose);
+  const current = (id: number) => id === previewRequestId && visibleFlag.value && canManage();
   async function showModal(tableInfo: GeneratorTable) {
-    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
+    if (!canManage()) return;
     const configRequestId = ++previewRequestId;
     tableName.value = tableInfo.tableName;
-    tableComment.value = tableInfo.tableComment;
     jsonJavaFileList.value = [];
     configState.value = 'loading';
     frontLanguage.value = TS_FRONT_LANGUAGE;
@@ -68,10 +70,7 @@
     visibleFlag.value = true;
     try {
       const configResult = await codeGeneratorApi.queryConfig(tableInfo.tableName);
-      if (!visibleFlag.value || configRequestId !== previewRequestId) {
-        return;
-      }
-      if (!useUserStore().hasPermission('support:codeGenerator:manage')) return onClose();
+      if (!current(configRequestId)) return;
       if (!hasGeneratorConfig(configResult.data)) {
         configState.value = 'missing';
         return;
@@ -83,7 +82,7 @@
       configState.value = 'ready';
       onChangeTab(fileKey.value);
     } catch (e) {
-      if (!visibleFlag.value || configRequestId !== previewRequestId) return;
+      if (!current(configRequestId)) return;
       configState.value = 'error';
       errorReporter.captureError(e);
     }
@@ -91,9 +90,13 @@
   function onClose() {
     ++previewRequestId;
     visibleFlag.value = false;
+    configState.value = 'loading';
+    tableName.value = '';
+    resultCode.value = '';
+    jsonJavaFileList.value = [];
   } // ------------------ 表------------------
   const tableName = ref('');
-  const tableComment = ref(''); // ------------------ 标签页 ------------------
+  // ------------------ 标签页 ------------------
   const JS_FRONT_LANGUAGE = CODE_FRONT_LANGUAGE_ENUM.JS.value;
   const TS_FRONT_LANGUAGE = CODE_FRONT_LANGUAGE_ENUM.TS.value;
   const frontLanguage = ref(TS_FRONT_LANGUAGE);
@@ -159,9 +162,17 @@
     }
     onChangeTab(fileKey.value);
   } // ------------------ 下载代码 ------------------
-  function download() {
-    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
-    codeGeneratorApi.download(tableName.value);
+  async function download() {
+    if (downloading.value || configState.value !== 'ready' || !visibleFlag.value || !canManage()) return;
+    const table = tableName.value;
+    downloading.value = true;
+    try {
+      await codeGeneratorApi.download(table);
+    } catch (e) {
+      if (visibleFlag.value && table === tableName.value && canManage()) errorReporter.captureError(e);
+    } finally {
+      downloading.value = false;
+    }
   } // ------------------ 查询代码 ------------------
   const codeClass = ref('language-javascript');
   const languageModuleMap: Record<string, typeof javascript> = {
@@ -171,37 +182,32 @@
     sql: sql,
   };
   function onChangeTab(tab: string) {
-    if (!visibleFlag.value || configState.value !== 'ready') {
-      return;
-    }
-    let templateFile = tab;
-    let language = getLanguage();
+    if (!visibleFlag.value || configState.value !== 'ready' || !canManage() || !tabList.value.includes(tab)) return;
+    fileKey.value = tab;
+    const language = getLanguage();
     hljs.registerLanguage(language, languageModuleMap[language] || javascript);
     codeClass.value = 'language-' + language;
-    void generateCode(templateFile, tableName.value);
+    void generateCode(tab, tableName.value);
   }
   const sourceBlock = ref<HTMLElement>();
   const renderKey = ref(0);
   const resultCode = ref('');
   async function generateCode(templateFile: string, tableName: string) {
-    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
     const requestId = ++previewRequestId;
     resultCode.value = '';
     try {
-      let result = await codeGeneratorApi.preview({ templateFile, tableName });
-      if (!visibleFlag.value || requestId !== previewRequestId) {
-        return;
-      }
+      const result = await codeGeneratorApi.preview({ templateFile, tableName });
+      if (!current(requestId)) return;
       resultCode.value = result.data;
       // 高亮库会改写代码节点。即使两个模板内容相同，也要从本次的原文重新渲染。
       renderKey.value = requestId;
       await nextTick();
       const block = sourceBlock.value;
-      if (!visibleFlag.value || requestId !== previewRequestId || !block || !resultCode.value) return;
+      if (!current(requestId) || !block || !resultCode.value) return;
       hljs.highlightElement(block);
       lineNumbersBlock(block);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (current(requestId)) errorReporter.captureError(e);
     }
   }
   defineExpose({ showModal });

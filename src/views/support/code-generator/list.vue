@@ -1,7 +1,7 @@
 <!--  * 代码生成 列表  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <div>
-    <a-form @submit="onSearch()" v-privilege="'support:codeGenerator:manage'" class="query-form">
+  <div v-if="canManage()">
+    <a-form :model="queryForm" @finish="onSearch" v-privilege="'support:codeGenerator:manage'" class="query-form">
       <a-row class="query-form-row">
         <a-form-item label="表名" class="query-form-item">
           <a-input style="width: 300px" v-model:value="queryForm.tableNameKeywords" placeholder="请输入表名关键字" />
@@ -37,7 +37,7 @@
           <a-button
             v-privilege="'support:codeGenerator:manage'"
             @click="list.single && download(list.single)"
-              :loading="downloading"
+            :loading="downloading"
             :disabled="!list.single || tableLoading"
             >下载代码</a-button
           >
@@ -86,7 +86,7 @@
   </div>
 </template>
 <script setup lang="ts">
-  import { hasGeneratorConfig, type GeneratorTable } from './generator-model';
+  import { hasGeneratorConfig, useGeneratorAccess, type GeneratorTable } from './generator-model';
   import { message } from 'ant-design-vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -119,60 +119,69 @@
     ajaxQuery();
   }
   let requestSeq = 0;
+  const canManage = useGeneratorAccess(useUserStore(), () => {
+    requestSeq++;
+    tableLoading.value = false;
+    tableData.value = [];
+    total.value = 0;
+    Object.assign(queryForm, queryFormState, { headerFilters: [], headerSort: undefined });
+  });
   async function ajaxQuery() {
-    if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
+    if (!canManage()) return;
     const seq = ++requestSeq;
     try {
       tableLoading.value = true;
-      let responseModel = await codeGeneratorApi.queryPage(queryForm);
-      if (seq !== requestSeq) return;
-      if (!useUserStore().hasPermission('support:codeGenerator:manage')) return;
+      const responseModel = await codeGeneratorApi.queryPage({ ...queryForm });
+      if (seq !== requestSeq || !canManage()) return;
       const list = responseModel.data.list;
       total.value = responseModel.data.total;
       tableData.value = list;
     } catch (e) {
-      if (seq === requestSeq) errorReporter.captureError(e);
+      if (seq !== requestSeq || !canManage()) return;
+      total.value = 0;
+      tableData.value = [];
+      errorReporter.captureError(e);
     } finally {
       if (seq === requestSeq) tableLoading.value = false;
     }
   } // ------------------------- 表单操作 弹窗 ------------------------------
   const codeGeneratorTableConfigFormRef = ref();
   function showConfig(rowData: GeneratorTable) {
-    return codeGeneratorTableConfigFormRef.value.showModal(rowData);
+    if (canManage()) return codeGeneratorTableConfigFormRef.value?.showModal(rowData);
   } // ------------------------- 预览 弹窗 ------------------------------
   const codeGeneratorPreviewModalRef = ref();
   function showPreview(rowData: GeneratorTable) {
-    codeGeneratorPreviewModalRef.value.showModal(rowData);
+    if (canManage()) return codeGeneratorPreviewModalRef.value?.showModal(rowData);
   } // ------------------------- 下载 ------------------------------
   const downloading = ref(false);
   async function download(rowData: GeneratorTable) {
-    const user = useUserStore();
-    if (downloading.value || !user.hasPermission('support:codeGenerator:manage')) return;
+    if (downloading.value || tableLoading.value || !canManage()) return;
     downloading.value = true;
     const seq = requestSeq;
     try {
       const config = await codeGeneratorApi.queryConfig(rowData.tableName);
-      if (seq !== requestSeq || list.single?.tableName !== rowData.tableName || !user.hasPermission('support:codeGenerator:manage')) return;
+      if (seq !== requestSeq || list.single?.tableName !== rowData.tableName || !canManage()) return;
       if (!hasGeneratorConfig(config.data)) {
         message.info('请先在「详情」中保存代码配置，再下载代码');
         return;
       }
       await codeGeneratorApi.download(rowData.tableName);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (seq === requestSeq && canManage()) errorReporter.captureError(e);
     } finally {
       downloading.value = false;
     }
   }
   onMounted(ajaxQuery);
+  watch(canManage, (allowed) => {
+    if (allowed) void ajaxQuery();
+  });
   const list = useRecordList(() => tableData.value, {
     key: (row) => row.tableName,
-    disabled: () => tableLoading.value,
+    disabled: () => tableLoading.value || !canManage(),
     isOpen: () => !!codeGeneratorTableConfigFormRef.value?.visible,
     beforeLeave: () => codeGeneratorTableConfigFormRef.value?.requestClose() ?? true,
-    open: (row) => {
-      if (useUserStore().hasPermission('support:codeGenerator:manage')) return showConfig(row);
-    },
+    open: showConfig,
   });
   watch(
     () => list.current,

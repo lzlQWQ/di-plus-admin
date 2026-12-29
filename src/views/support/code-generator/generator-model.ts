@@ -1,4 +1,5 @@
-import { inject } from 'vue';
+import { inject, onBeforeUnmount, watch } from 'vue';
+import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import type { JsonFieldConfig } from './code-generator-util';
 
 export interface GeneratorTable {
@@ -77,4 +78,19 @@ export interface GeneratorConfig {
 
 export function hasGeneratorConfig(config?: GeneratorConfig | null) {
   return !!config?.basic && Array.isArray(config.fields) && config.fields.length > 0;
+}
+
+// 生成器包含表结构和源码。页面存活期间只接受打开该页面的登录会话。
+export function useGeneratorAccess(user: { hasPermission: (code: string) => boolean }, reset: () => void) {
+  const session = captureSession();
+  let mounted = true;
+  const canManage = () => mounted && isCurrentSession(session) && user.hasPermission('support:codeGenerator:manage');
+  watch(canManage, (allowed) => {
+    if (!allowed) reset();
+  }, { flush: 'sync' });
+  onBeforeUnmount(() => {
+    mounted = false;
+    reset();
+  });
+  return canManage;
 }
