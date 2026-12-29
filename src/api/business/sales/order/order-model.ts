@@ -2,8 +2,37 @@ import type { Id } from '/@/types/id';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
-export type Action = 'approve' | 'unapprove' | 'close' | 'reopen' | 'void';
-export type Reference = 'customerId' | 'skuId';
+export type Action = 'approve' | 'unapprove' | 'close' | 'reopen' | 'void' | 'submit' | 'withdraw' | 'finance' | 'unfinance';
+export type LineAction = 'approveStyle' | 'unapproveStyle' | 'financeStyle' | 'unfinanceStyle' | 'closeLine' | 'reopenLine';
+export type Reference = 'customerId' | 'skuId' | 'costMaterialId';
+export interface SalesCost {
+  id?: Id;
+  costMaterialId?: Id;
+  costMaterialName?: string;
+  costItem?: string;
+  costQuantity?: string;
+  costPrice?: string;
+  costAmount?: string;
+  costRemark?: string;
+  rowExtensions?: Values;
+}
+export interface SalesDelivery {
+  id: Id;
+  documentId: Id;
+  salesLineId: Id;
+  kind: 'allocate' | 'sale' | 'salereturn';
+  date?: string;
+  number: string;
+  warehouseName: string;
+  quantity: string;
+  status: string;
+}
+export interface ProductionLink {
+  id: Id;
+  orderNo: string;
+  status: string;
+  lineIds: Id[];
+}
 export type SalesImport = Record<string, string>;
 
 export interface SalesLine {
@@ -23,15 +52,20 @@ export interface SalesLine {
   amount?: string;
   used?: string;
   available?: string;
+  styleApproved?: string;
+  styleFinanceApproved?: string;
+  lineClosed?: string;
   lineRemark?: string;
   rowExtensions?: Values;
 }
 
 export interface SalesOrder {
+  subItems?: { id: Id; salesLineId: Id; parent: string; child: string; quantity: string }[];
   id: Id;
   version: number;
   number?: string;
   status?: string;
+  financeApproved?: string;
   date?: string | null;
   customerId?: Id;
   customerName?: string;
@@ -44,6 +78,9 @@ export interface SalesOrder {
   updateTime?: string;
   extensions?: Values;
   lines?: SalesLine[];
+  costs?: SalesCost[];
+  costTotal?: string;
+  estimatedProfit?: string;
 }
 
 export interface Query extends HeaderQuery {

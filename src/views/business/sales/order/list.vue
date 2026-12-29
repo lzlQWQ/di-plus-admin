@@ -58,6 +58,7 @@
             @click="editor?.transfer(list.single)"
             >转配货</a-button
           >
+          <PackagingHint :order-id="list.single?.id" :disabled="blocked || editing || !list.single" />
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
           <a-button v-if="canImport" v-privilege="meta.permission + 'import'" :disabled="blocked || editing" :loading="opening" @click="openImport"
             >导入</a-button
@@ -103,6 +104,7 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="colors[text]">{{ states[text] }}</a-tag>
+          <span v-else-if="column.dataIndex === 'financeApproved'">{{ reviewLabel('financeApproved', text) }}</span>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
           <template v-else-if="auditKeys.includes(column.dataIndex)">{{ auditTime(text) }}</template>
           <template v-else-if="baseKeys.has(column.dataIndex)">{{ text || '—' }}</template>
@@ -176,6 +178,7 @@
   import type { SalesImport, SalesOrder, Query, Action } from '/@/api/business/sales/order/order-model';
   import {
     actions,
+    reviewLabel,
     operations as allOperations,
     colors,
     fromStatus,
@@ -191,6 +194,7 @@
   } from './access';
   import { canAllocateSales } from '/@/components/business/stock/document-permissions';
   import SalesForm from './form.vue';
+  import PackagingHint from '/@/views/business/sales/packaging/components/packaging-hint.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
   import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
@@ -315,7 +319,7 @@
     });
   }
 
-  const order = ['number', 'status', 'customerId', 'shop', 'date', 'dueDate', 'totalQuantity', 'totalAmount', 'remark', ...auditKeys];
+  const order = ['number', 'status', 'financeApproved', 'customerId', 'shop', 'date', 'dueDate', 'totalQuantity', 'totalAmount', 'remark', ...auditKeys];
   const widths: Record<string, number> = { number: 220, status: 108, date: 132, dueDate: 132, remark: 220 };
   const baseColumns = computed(() =>
     order

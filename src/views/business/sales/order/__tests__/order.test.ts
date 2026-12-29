@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '../form.vue';
-import { amounts, numberIssue, useSalesAccess, quotaIds } from '../access';
+import { amounts, costSummary, deliveryTotals, numberIssue, useSalesAccess, quotaIds } from '../access';
 import { salesApi } from '/@/api/business/sales/order/order-api';
 
 const api = vi.hoisted(() => ({
@@ -145,6 +145,7 @@ function mount() {
     'a-tag',
     'a-radio',
     'a-alert',
+    'a-empty',
     'a-tabs',
     'a-tab-pane',
     'a-input',
@@ -187,7 +188,11 @@ afterEach(() => {
 });
 
 const id = '9007199254740993123';
-vi.mock('/@/components/business/stock/document-permissions', () => ({ canAllocateSales: () => !api.denied.has('stock:allocate:add') }));
+vi.mock('/@/components/business/stock/document-permissions', () => ({
+  canAllocateSales: () => !api.denied.has('stock:allocate:add'),
+  canQuoteSale: () => !api.denied.has('product:customerPrice:quote'),
+}));
+vi.mock('/@/components/business/stock/components/sale-quote.vue', () => ({ default: container('sale-quote') }));
 vi.mock('/@/components/business/stock/form.vue', () => ({
   default: defineComponent({
     setup(_props, { expose }) {
@@ -223,6 +228,54 @@ const record = {
   lines: [line],
 };
 describe('销售订单', () => {
+  it('销售成本按行舍入，利润允许负数，隐藏原价不暴露利润', () => {
+    expect(costSummary([], '100')).toEqual({});
+    expect(costSummary([{ costQuantity: '1.2', costPrice: '11' }], '10')).toEqual({ costTotal: '13.2', estimatedProfit: '-3.2' });
+    expect(costSummary([{ costQuantity: '1.2' }], '100')).toEqual({});
+    const access = useSalesAccess();
+    expect(access.write('costItem', true)).toBe(true);
+    expect(access.write('estimatedProfit', true)).toBe(false);
+    api.denied.add('salesOrder.costPrice');
+    expect(access.view('costAmount')).toBe(false);
+    expect(access.view('estimatedProfit')).toBe(false);
+  });
+  it('交付净额排除配货、草稿和已冲销，扣减已过账退货', () => {
+    expect(deliveryTotals([
+      { kind: 'allocate', status: 'POSTED', quantity: '8' }, { kind: 'sale', status: 'DRAFT', quantity: '4' },
+      { kind: 'sale', status: 'POSTED', quantity: '2.1' }, { kind: 'sale', status: 'REVERSED', quantity: '6' },
+      { kind: 'salereturn', status: 'POSTED', quantity: '0.2' },
+    ])).toEqual({ out: '2.1', returned: '0.2', net: '1.9' });
+  });
+  it('仅改费用时提交该组授权差异，不提交计算值及销售数量', async () => {
+    const { editor, root, panel } = mount();
+    const costs = [{ id: '71', costItem: '印花', costQuantity: '4', costPrice: '1', costAmount: '4' }];
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, costs } });
+    await editor.showModal(id);
+    await settle();
+    panel().draft.costs[0].costPrice = '2';
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.putRequest).toHaveBeenCalledWith(base, { id, version: 0, costs: [{ id: '71', costPrice: '2' }] }, undefined);
+  });
+  it('按款审核复核整单审核权，仅提交行主键，财审后不直接反审', async () => {
+    const rights = useSalesAccess();
+    const submitted = { ...record, status: 'SUBMITTED' };
+    expect(rights.mayReview(submitted, 'approveStyle')).toBe(true);
+    expect(rights.mayReview(submitted, 'closeLine')).toBe(false);
+    expect(rights.allowed(submitted, 'withdraw')).toBe(true);
+    expect(rights.allowed({ ...submitted, lines: [{ ...line, styleApproved: 'true' }] }, 'approve')).toBe(false);
+    const approved = { ...record, status: 'APPROVED', financeApproved: 'true' };
+    expect(rights.allowed(approved, 'finance')).toBe(false);
+    expect(rights.allowed(approved, 'unfinance')).toBe(true);
+    expect(rights.allowed(approved, 'unapprove')).toBe(false);
+    api.denied.add('sales:order:approve');
+    expect(rights.mayReview(submitted, 'approveStyle')).toBe(false);
+    api.denied.add('salesOrder.lineClosed');
+    expect(rights.mayReview(approved, 'closeLine')).toBe(false);
+    expect(rights.allowed(approved, 'transfer')).toBe(false);
+    await salesApi.review('approveStyle', submitted, [line.id]);
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/approveStyle', { id, version: 0, lineIds: [line.id] });
+  });
   it('按十进制计算预览，留空单价按零计算，禁止负数及多余精度', () => {
     expect(
       amounts([
@@ -397,7 +450,49 @@ describe('销售订单', () => {
     await click(root, '转配货');
     expect(api.allocate).toHaveBeenCalledWith({ sales: { salesOrderId: id, version: 0, lineIds: ['21'] } });
   });
-  it('只有草稿可审核，单据动作仅提交主键和版本', async () => {
+  it('销售草稿按原规格、客户、PO 和日期选价，来源变化后拒绝覆盖旧价', async () => {
+    const { editor, root, panel } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: record })
+      .mockResolvedValueOnce({ data: [{ id: line.skuId, itemId: '45', color: '白色', size: 'M' }] });
+    await editor.showModal(id);
+    await settle();
+    const table = all(root).find((item) => item.type === 'table')!.props;
+    (table.rowSelection || table['row-selection']).onChange([line.id]);
+    await settle();
+    await click(root, '选用销售价格');
+    const quote = all(root).find((item) => item.type === 'sale-quote')!.props;
+    expect(quote).toMatchObject({ skuId: line.skuId, itemId: '45', po: line.po, customerId: record.customerId, effectiveDate: record.date });
+    panel().draft.lines[0].po = '另一批';
+    quote.onApply('8');
+    expect(panel().draft.lines[0].price).toBe(line.price);
+  });
+  it('已审单按款财审只带所选行主键，完成后重载原单', async () => {
+    const target = { ...record, status: 'APPROVED', lines: [{ ...line, styleFinanceApproved: 'false' }] };
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: target }).mockResolvedValueOnce({ data: { ...target, version: 1 } });
+    api.confirm.mockReturnValue({ destroy: vi.fn() });
+    await editor.showModal(id);
+    await settle();
+    const table = all(root).find((item) => item.type === 'table')!.props;
+    (table.rowSelection || table['row-selection']).onChange([line.id]);
+    await settle();
+    await click(root, '按款财审');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.postRequest).toHaveBeenCalledWith(base + '/financeStyle', { id, version: 0, lineIds: [line.id] });
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+  });
+  it('销售转产跟踪只展开与该生产单绑定的可见行', async () => {
+    const { editor, root } = mount();
+    api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'APPROVED' } })
+      .mockResolvedValueOnce({ data: [{ id: '61', orderNo: 'P-LINK', status: 'APPROVED', lineIds: [line.id] }] });
+    await editor.showModal(id);
+    await settle();
+    await click(root, '关联生产单');
+    expect(content(root)).toContain('P-LINK');
+    expect(content(root)).toContain('交付进度与齐料');
+    expect(content(root)).toContain('订单数量 2');
+  });
+  it('草稿可整单审核，单据动作仅提交主键和版本', async () => {
     const { editor, root } = mount();
     api.getRequest.mockResolvedValueOnce({ data: record });
     api.confirm.mockReturnValue({ destroy: vi.fn() });

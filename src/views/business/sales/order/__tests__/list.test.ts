@@ -57,6 +57,7 @@ vi.mock('../form.vue', () => ({
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 
+vi.mock('/@/views/business/sales/packaging/components/packaging-hint.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/stock/document-permissions', () => ({ canAllocateSales: () => true }));
 vi.mock('/@/components/business/product/usage-link', () => ({ useUsageLink: vi.fn() }));
 const component = List as unknown as Record<string, unknown>;
@@ -126,7 +127,8 @@ describe('销售列表', () => {
   it('表头条件与主查询共同生效，分页、导出保留已执行的筛选排序，重置清空', async () => {
     const { root, find } = await mount();
     const columns = find('table').columns;
-    expect(columns).toHaveLength(11);
+    expect(columns).toHaveLength(12);
+    expect(columns).toContainEqual(expect.objectContaining({ dataIndex: 'financeApproved', title: '财审状态' }));
     expect(columns.every((column: { headerQuery: boolean }) => column.headerQuery === true)).toBe(true);
     find('pagination').onChange(2, 20);
     await settle();

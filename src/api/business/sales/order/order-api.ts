@@ -2,7 +2,7 @@ import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
 import type { ExcelImportApi, ExcelImportColumn, ExcelImportResultVO } from '/@/components/support/excel-import/types';
-import type { Action, Query, Reference, SalesImport, SalesLine, SalesOrder } from './order-model';
+import type { Action, LineAction, ProductionLink, Query, Reference, SalesDelivery, SalesImport, SalesLine, SalesOrder } from './order-model';
 
 const base = '/admin/sales/order';
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
@@ -24,14 +24,18 @@ export const salesApi = {
   page: (params: Query) => response<{ list: SalesOrder[]; total: number }>(getRequest(`${base}/page`, params)),
   detail: (id: Id) => response<SalesOrder>(getRequest(`${base}/${id}`)),
   quotas: (id: Id) => response<SalesLine[]>(getRequest(`${base}/${id}/quotas`)),
-  production: (id: Id) => response<{ id: Id; orderNo: string; status: string }[]>(getRequest(`${base}/${id}/production`)),
+  production: (id: Id) => response<ProductionLink[]>(getRequest(`${base}/${id}/production`)),
+  delivery: (id: Id) => response<SalesDelivery[]>(getRequest(`${base}/${id}/delivery`)),
+  produce: ({ id, version }: SalesOrder) => response<Id>(postRequest(`${base}/produce`, { id, version })),
   adjust: ({ id, version }: SalesOrder, lineId: Id, key: 'quantity' | 'price', value: string) =>
     response<Id>(putRequest(`${base}/adjust`, { id, version, lineId, [key]: value })),
   options: (field: Reference, keyword?: string, id?: Id) =>
-    response<{ id: Id; label: string }[]>(getRequest(`${base}/${field}/options`, { keyword, id })),
+    response<{ id: Id; label: string; itemId?: Id; color?: string; size?: string }[]>(getRequest(`${base}/${field}/options`, { keyword, id })),
   save: (body: Record<string, unknown>, config?: Parameters<typeof postRequest>[2]) =>
     response<Id>(body.id ? putRequest(base, body, config) : postRequest(base, body, config)),
   transition: (op: Action, { id, version }: SalesOrder) => response<Id>(postRequest(`${base}/transitions/${op}`, { id, version })),
+  review: (op: LineAction, { id, version }: SalesOrder, lineIds: Id[]) =>
+    response<Id>(postRequest(`${base}/${op}`, { id, version, lineIds })),
   importer,
   history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`${base}/${id}/history`)),
   columns: () => response<ExcelImportColumn<SalesImport>[]>(getRequest(`${base}/import-columns`)),
