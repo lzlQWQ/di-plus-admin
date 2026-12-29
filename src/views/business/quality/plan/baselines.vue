@@ -54,6 +54,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -77,7 +78,7 @@
     visibleRows.value = value;
   }
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => tiers.some((key) => key === c.dataIndex && view(key)));
+    columns.value = permittedColumns(next, (c) => tiers.some((key) => key === c.dataIndex && view(key)));
   }
   let request = 0;
   function close() {

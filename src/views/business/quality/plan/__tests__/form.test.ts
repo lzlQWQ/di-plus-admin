@@ -28,6 +28,7 @@ vi.mock('/@/components/business/design/inline', () => ({
 }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/product/category-tree-select/index.vue', () => ({ default: container('category') }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('customer') }));
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: container('enum') }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('amount') }));
@@ -136,6 +137,28 @@ describe('品质方案表单', () => {
     const body = api.create.mock.calls[0][0];
     expect(body).toMatchObject({ effectiveDate: '2027-01-01', customerId: source.customerId });
     for (const k of ['id', 'published', 'version', 'customerName']) expect(body).not.toHaveProperty(k);
+  });
+  it('成品方案复制保留品牌和分类，历史名称不参与提交', async () => {
+    const { root, view, draft } = await mount(true);
+    const scoped = { ...source, kind: 'FINISHED', brandId: '9007199254742123', brandName: '春日', categoryId: '9007199254742124', categoryName: '童装' };
+    api.detail.mockResolvedValue({ data: scoped });
+    await view.showModal(source.id, true);
+    const picker = all(root).find((el) => el.type === 'category')!;
+    expect(picker.props['historical-label']).toBe('童装');
+    draft().effectiveDate = '2027-01-01';
+    await click(root, '保存');
+    const body = api.create.mock.calls[0][0];
+    expect(body).toMatchObject({ brandId: scoped.brandId, categoryId: scoped.categoryId });
+    expect(body).not.toHaveProperty('brandName');
+    expect(body).not.toHaveProperty('categoryName');
+  });
+  it('缺少品牌新增权时阻止复制为不限品牌的成品方案', async () => {
+    denied.add('qualityPlanCreate.brandId.edit');
+    const { view } = await mount(true);
+    api.detail.mockResolvedValue({ data: { ...source, kind: 'FINISHED', brandId: '111' } });
+    await view.showModal(source.id, true);
+    expect(view.isOpen).toBe(false);
+    expect(api.create).not.toHaveBeenCalled();
   });
   it('无客户来源权限不可把专用方案复制成全局方案', async () => {
     denied.add('customer:archive:query');

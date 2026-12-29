@@ -47,6 +47,28 @@ describe('品质参数与抽检版本', () => {
     expect(display({ tolerance: '0.000000' }, 'tolerance')).toBe('0');
     expect(display({}, 'published')).toBe('—');
   });
+  it('成品范围同时检查来源权限和读写权，离开成品时只能显式清空可写项', () => {
+    const scoped = { ...fabric, kind: 'FINISHED' as const, brandId: '78', categoryId: '54' };
+    for (const p of ['product:category:query', 'productCategory.name', 'qualityPlan.categoryId']) {
+      expect(rights(p).view('categoryId')).toBe(false);
+    }
+    for (const p of ['product:brand:query', 'productBrand.name', 'qualityPlan.brandId']) {
+      expect(rights(p).write('brandId', false)).toBe(false);
+    }
+    expect(changes(fabric, scoped, yes)).toEqual({ kind: 'FABRIC', brandId: null, categoryId: null });
+    expect(issue(fabric, scoped, yes, (key) => key !== 'brandId')).toContain('适用品牌');
+    expect(display({ brandId: '78', brandName: '春日' }, 'brandId')).toBe('春日');
+    expect(display({ categoryId: '54' }, 'categoryId')).toBe('—');
+  });
+  it('按类型区分物料分类与款号分类，校验抽检方式、数量及比例', () => {
+    const rate = { ...fabric, minQty: '0', maxQty: '30', inspectionMethod: 'RATE', inspectionRate: '10', materialCategoryId: '23' };
+    expect(issue(rate, undefined, yes, yes)).toBeUndefined();
+    expect(issue({ ...rate, inspectionRate: '101' }, undefined, yes, yes)).toContain('抽检率');
+    expect(issue({ ...rate, minQty: '31' }, undefined, yes, yes)).toContain('截止数量');
+    expect(changes({ ...rate, kind: 'FINISHED' }, rate, yes)).toMatchObject({ materialCategoryId: null, inspectionRate: null });
+    expect(rights('materialCategory.name').view('materialCategoryId')).toBe(false);
+    expect(rights('materialCategory.kindId').write('materialCategoryId', true)).toBe(false);
+  });
   it('发布权限独立，状态隐藏或已发布均不可执行', () => {
     const row = { ...key, ...fabric, published: false };
     expect(rights('quality:plan:update').publishable(row)).toBe(true);

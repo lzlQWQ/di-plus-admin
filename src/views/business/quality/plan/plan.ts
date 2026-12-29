@@ -11,8 +11,11 @@ export const quantities = ['firstQty', 'lastQty', 'sampleQty', 'acceptLimit', 'r
 export const tiers = ['samplingLevel', 'qualityLevel', ...quantities] as const;
 export const audit = ['createBy', 'createTime', 'updateBy', 'updateTime'] as const;
 export type Field = keyof PlanFields;
-export const editable = ['name', 'kind', 'effectiveDate', 'customerId', 'requirement', 'tolerance', ...tiers] as const;
-export const fields = ['name', 'kind', 'published', 'effectiveDate', 'customerId', 'requirement', 'tolerance', ...tiers, ...audit] as const;
+export const materialFields = ['materialCategoryId', 'minQty', 'maxQty', 'inspectionMethod', 'inspectionRate', 'fixedQty', 'flawStandard', 'sortOrder'] as const;
+export const methods: Record<string, string> = { FULL: '全检', RATE: '比例抽检', FIXED: '定额抽检', AQL: 'AQL 抽检' };
+export const methodOptions = Object.entries(methods).map(([value, desc]) => ({ value, desc }));
+export const editable = ['name', 'kind', 'effectiveDate', 'customerId', 'brandId', 'categoryId', ...materialFields, 'requirement', 'tolerance', ...tiers] as const;
+export const fields = ['name', 'kind', 'published', 'effectiveDate', 'customerId', 'brandId', 'categoryId', ...materialFields, 'requirement', 'tolerance', ...tiers, ...audit] as const;
 export type Column = (typeof fields)[number];
 export const labels: Record<Column, string> = {
   name: '方案名称',
@@ -20,6 +23,16 @@ export const labels: Record<Column, string> = {
   effectiveDate: '生效日期',
   published: '发布状态',
   customerId: '适用客户',
+  brandId: '适用品牌',
+  categoryId: '款号分类',
+  materialCategoryId: '物料分类',
+  minQty: '起始数量',
+  maxQty: '截止数量',
+  inspectionMethod: '建议检验方式',
+  inspectionRate: '抽检率（%）',
+  fixedQty: '定额抽检数',
+  flawStandard: '疵点标准',
+  sortOrder: '排序号',
   requirement: '检验要求',
   tolerance: '色差容限',
   samplingLevel: '检验水平',
@@ -37,6 +50,11 @@ export const labels: Record<Column, string> = {
 export function display(row: Partial<QualityPlanVO>, key: Column) {
   if (key === 'kind') return (row.kind && kinds[row.kind]) || '—';
   if (key === 'published') return row.published === true ? '已发布' : row.published === false ? '草稿' : '—';
+  if (key === 'materialCategoryId') return row.materialCategoryName || '—';
+  if (key === 'inspectionMethod') return row.inspectionMethod ? methods[row.inspectionMethod] || '—' : '—';
+  if (['minQty', 'maxQty', 'fixedQty', 'inspectionRate'].includes(key)) return row[key] == null ? '—' : displayDecimal(row[key]);
+  if (key === 'brandId') return row.brandName || '—';
+  if (key === 'categoryId') return row.categoryName || '—';
   if (key === 'customerId') return row.customerName || '—';
   if (key === 'createBy' || key === 'updateBy') return row[key === 'createBy' ? 'createByName' : 'updateByName'] || '—';
   if (key === 'tolerance') return row.tolerance == null ? '—' : displayDecimal(row.tolerance);
@@ -50,9 +68,14 @@ export function planAccess(user: Access) {
   const view = (key: string) =>
     can('query') &&
     user.canViewField(resource, key) &&
+    (key !== 'materialCategoryId' || (user.hasPermission('material:category:query') && user.canViewField('materialCategory', 'name'))) &&
+    (key !== 'brandId' || (user.hasPermission('product:brand:query') && user.canViewField('productBrand', 'name'))) &&
+    (key !== 'categoryId' || (user.hasPermission('product:category:query') && user.canViewField('productCategory', 'name'))) &&
     (key !== 'customerId' || (user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name')));
   const write = (key: Field, adding: boolean) =>
-    can(adding ? 'add' : 'update') && view(key) && user.canEditField(adding ? 'qualityPlanCreate' : resource, key);
+    can(adding ? 'add' : 'update') && view(key) &&
+    (key !== 'materialCategoryId' || (user.canViewField('materialCategory', 'kindId') && user.canViewField('materialCategory', 'disabledFlag'))) &&
+    user.canEditField(adding ? 'qualityPlanCreate' : resource, key);
   const publishable = (row?: QualityPlanVO) => can('publish') && view('published') && row?.published === false && !!row.id && row.version != null;
   return { can, view, write, publishable };
 }
@@ -61,6 +84,8 @@ export function mandatory(kind?: PlanKind): Field[] {
   return ['name', 'kind', 'effectiveDate', ...(kind === 'AQL' ? tiers : kind ? ['requirement' as const] : [])];
 }
 export function applies(field: Field, kind?: PlanKind) {
+  if (materialFields.some((k) => k === field)) return kind === 'FABRIC' || kind === 'ACCESSORY';
+  if (field === 'brandId' || field === 'categoryId') return kind === 'FINISHED';
   if (field === 'customerId' || field === 'tolerance') return kind !== 'AQL';
   if (quantities.some((k) => field === k)) return kind === 'AQL';
   return true;
@@ -85,13 +110,25 @@ export function issue(draft: PlanFields, source: PlanFields | undefined, view: (
     if (view(key) && normalized(draft[key]) == null) return '请填写' + labels[key];
   }
   if (!kind || !kinds[kind]) return '请选择方案类型';
-  if (source && (source.kind === 'AQL') !== (kind === 'AQL')) {
+  if (source && source.kind !== kind) {
     for (const key of editable)
-      if (!applies(key, kind) && (!view(key) || (source[key] != null && !write(key))))
+      if (applies(key, source.kind) && !applies(key, kind) && (!view(key) || (source[key] != null && !write(key))))
         return '切换类型需要核对并清空「' + labels[key] + '」，当前权限不足';
   }
   if (view('qualityLevel') && view('samplingLevel') && !!draft.qualityLevel !== !!draft.samplingLevel)
     return '检验水平与接收质量限需同时填写或同时清空';
+  if (kind === 'FABRIC' || kind === 'ACCESSORY') {
+    const method = draft.inspectionMethod;
+    if (view('maxQty') && view('minQty') && draft.maxQty && (!draft.minQty || Number(draft.maxQty) < Number(draft.minQty))) return '截止数量不能低于起始数量';
+    if (view('inspectionMethod')) {
+      if (method === 'RATE' && view('inspectionRate') && !(Number(draft.inspectionRate) > 0 && Number(draft.inspectionRate) <= 100)) return '抽检率须大于零且不超过 100%';
+      if (method === 'FIXED' && view('fixedQty') && !(Number(draft.fixedQty) > 0)) return '请填写定额抽检数';
+      if (method !== 'FIXED' && draft.fixedQty != null) return '非定额抽检请清空定额抽检数';
+      if (method !== 'RATE' && draft.inspectionRate != null) return '非比例抽检请清空抽检率';
+      if (method === 'AQL' && (kind !== 'ACCESSORY' || (view('samplingLevel') && !draft.samplingLevel))) return 'AQL 仅适用于辅料，请填写检验水平与接收质量限';
+      if (method && method !== 'AQL' && (draft.samplingLevel || draft.qualityLevel)) return '全检、比例和定额抽检请清空 AQL 等级';
+    }
+  }
   if (kind !== 'AQL') {
     if (view('tolerance') && draft.tolerance != null && !/^\d{1,8}(?:\.\d{1,6})?$/.test(draft.tolerance))
       return '色差容限须为非负数，整数最多 8 位，小数最多 6 位';

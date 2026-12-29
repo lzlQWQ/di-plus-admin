@@ -11,6 +11,22 @@
         <a-form-item v-if="view('customerId')" class="query-form-item" label="适用客户"
           ><CommonSelect v-model:value="query.customerId" type="customer" width="190px" placeholder="全部客户" :disabled="busy" @change="search"
         /></a-form-item>
+        <a-form-item v-if="view('brandId')" class="query-form-item" label="适用品牌"
+          ><CommonSelect v-model:value="query.brandId" type="productBrand" width="170px" placeholder="全部品牌" :disabled="busy" @change="search"
+        /></a-form-item>
+        <a-form-item v-if="view('categoryId')" class="query-form-item" label="款号分类"
+          ><CategoryTreeSelect v-model:value="query.categoryId" width="180px" placeholder="全部分类" :disabled="busy" @change="search"
+        /></a-form-item>
+        <a-form-item v-if="view('materialCategoryId')" class="query-form-item" label="物料分类">
+          <CategoryTreeSelect
+            v-model:value="query.materialCategoryId"
+            material
+            width="175px"
+            placeholder="全部物料分类"
+            :disabled="busy"
+            @change="search"
+          />
+        </a-form-item>
         <a-form-item v-if="view('published')" class="query-form-item" label="发布状态"
           ><BooleanSelect v-model:value="query.published" true-label="已发布" false-label="草稿" placeholder="全部状态" @change="search"
         /></a-form-item>
@@ -34,9 +50,16 @@
             @click="list.single && form?.showModal(list.single.id, true)"
             >复制换版</a-button
           >
+          <a-button
+            v-if="write('customerId', true) && write('effectiveDate', true) && view('kind') && view('published')"
+            :disabled="blocked || !list.selected.length || list.selected.length > 50 || list.selected.some((r) => !r.published || r.kind === 'AQL')"
+            @click="copies?.show(list.selected)"
+            >批量换版</a-button
+          >
           <a-button v-if="can('publish') && view('published')" :disabled="blocked || !publishable(list.single)" :loading="publishing" @click="publish"
             >发布</a-button
           >
+          <a-button v-if="['kind', 'published', 'effectiveDate'].every(view)" :disabled="blocked" @click="preview?.show(query)">送检日试算</a-button>
           <a-button v-if="tiers.every(view)" :disabled="blocked" @click="baselines?.show()">旧版档位</a-button>
           <a-button v-if="can('export')" v-privilege="'quality:plan:export'" :loading="exporting" :disabled="blocked || !applied" @click="download"
             >导出</a-button
@@ -102,6 +125,8 @@
       </div>
     </a-card>
     <PlanForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @saved="saved" />
+    <PlanCopy ref="copies" :key="'copy' + epoch" @saved="saved" />
+    <PlanPreview ref="preview" :key="'preview' + epoch" />
     <Baselines ref="baselines" :key="'tiers' + epoch" @copy="copyTier" />
   </section>
 </template>
@@ -121,6 +146,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
@@ -128,11 +154,13 @@
   import type { QualityPlanVO, PlanQuery, PlanKind, PlanFields } from '/@/api/business/quality/plan/plan-model';
   import { resource, planAccess, kindOptions, fields, tiers, labels, display, uncertain } from './plan';
   import PlanForm from './form.vue';
+  import PlanCopy from './copy.vue';
+  import PlanPreview from './preview.vue';
   import Baselines from './baselines.vue';
 
   defineOptions({ name: 'QualityPlanList' });
   const user = useUserStore(),
-    { can, view, publishable } = planAccess(user);
+    { can, view, write, publishable } = planAccess(user);
   const query = reactive<PlanQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const applied = shallowRef<PlanQuery>();
   const rows = ref<QualityPlanVO[]>([]),
@@ -140,13 +168,24 @@
     total = ref(0);
   const form = shallowRef<InstanceType<typeof PlanForm>>();
   const company = shallowRef<InstanceType<typeof CompanyTools>>();
+  const copies = shallowRef<InstanceType<typeof PlanCopy>>();
+  const preview = shallowRef<InstanceType<typeof PlanPreview>>();
   const baselines = shallowRef<InstanceType<typeof Baselines>>();
   const loading = ref(false),
     failed = ref(false),
     exporting = ref(false),
     publishing = ref(false),
     epoch = ref(0);
-  const busy = computed(() => loading.value || exporting.value || publishing.value || !!form.value?.busy || !!baselines.value?.visible);
+  const busy = computed(
+    () =>
+      loading.value ||
+      exporting.value ||
+      publishing.value ||
+      !!form.value?.busy ||
+      !!copies.value?.visible ||
+      !!preview.value?.visible ||
+      !!baselines.value?.visible
+  );
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const list = useRecordList<QualityPlanVO>(() => rows.value, {
     disabled: () => busy.value,
@@ -180,6 +219,9 @@
       kind: base.value.kind as PlanKind | undefined,
       published: view('published') ? query.published : undefined,
       customerId: view('customerId') ? query.customerId : undefined,
+      brandId: view('brandId') ? query.brandId : undefined,
+      categoryId: view('categoryId') ? query.categoryId : undefined,
+      materialCategoryId: view('materialCategoryId') ? query.materialCategoryId : undefined,
       extensionFilter: query.extensionFilter,
       headerSort: query.headerSort,
       headerFilters: query.headerFilters,
@@ -218,7 +260,14 @@
     void search();
   }
   function defaults(values: Record<string, string>, extensionFilter?: string) {
-    Object.assign(query, { customerId: undefined, headerFilters: undefined, headerSort: undefined });
+    Object.assign(query, {
+      customerId: undefined,
+      brandId: undefined,
+      categoryId: undefined,
+      materialCategoryId: undefined,
+      headerFilters: undefined,
+      headerSort: undefined,
+    });
     query.keyword = view('name') ? values.keyword?.slice(0, 80) : undefined;
     query.kind = view('kind') && kindOptions.some((o) => o.value === values.kind) ? (values.kind as PlanKind) : undefined;
     query.published = view('published') && ['true', 'false'].includes(values.published) ? values.published === 'true' : undefined;
@@ -286,7 +335,14 @@
         key: dataIndex,
         dataIndex,
         ellipsis: true,
-        width: dataIndex === 'requirement' ? 310 : ['name', 'customerId'].includes(dataIndex) ? 205 : dataIndex.endsWith('Time') ? 185 : 135,
+        width:
+          dataIndex === 'requirement'
+            ? 310
+            : ['name', 'customerId', 'categoryId', 'brandId'].includes(dataIndex)
+            ? 205
+            : dataIndex.endsWith('Time')
+            ? 185
+            : 135,
         headerQuery: ['name', 'kind', 'effectiveDate', 'published'].includes(dataIndex) ? true : 'resize',
       }));
       Object.assign(query, {
@@ -294,6 +350,9 @@
         keyword: undefined,
         kind: undefined,
         customerId: undefined,
+        brandId: undefined,
+        categoryId: undefined,
+        materialCategoryId: undefined,
         published: undefined,
         extensionFilter: undefined,
         headerSort: undefined,

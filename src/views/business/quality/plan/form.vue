@@ -62,6 +62,70 @@
                   />
                   <a-input v-else disabled :value="original?.customerName || '—'" />
                 </template>
+                <template v-else-if="key === 'brandId'">
+                  <CommonSelect
+                    v-if="writable(key)"
+                    v-model:value="draft.brandId"
+                    :historical-labels="brandLabels"
+                    type="productBrand"
+                    placeholder="留空表示不限品牌"
+                    :disabled="busy"
+                  />
+                  <a-input v-else disabled :value="original?.brandName || '—'" />
+                </template>
+                <template v-else-if="key === 'categoryId'">
+                  <CategoryTreeSelect
+                    v-if="writable(key)"
+                    v-model:value="draft.categoryId"
+                    :historical-label="categoryLabel"
+                    placeholder="含下级分类，留空表示不限分类"
+                    :disabled="busy"
+                  />
+                  <a-input v-else disabled :value="original?.categoryName || '—'" />
+                </template>
+                <template v-else-if="key === 'materialCategoryId'">
+                  <CategoryTreeSelect
+                    v-if="writable(key)"
+                    :key="draft.kind"
+                    v-model:value="draft.materialCategoryId"
+                    material
+                    :archive="draft.kind === 'FABRIC' ? 'materialItem' : 'materialAccessory'"
+                    :historical-label="materialLabel"
+                    placeholder="留空作为默认分类"
+                    :disabled="busy"
+                  />
+                  <a-input v-else disabled :value="original?.materialCategoryName || '—'" />
+                </template>
+                <EnumSelect
+                  v-else-if="key === 'inspectionMethod'"
+                  :value="draft.inspectionMethod ?? undefined"
+                  :disabled="!writable(key)"
+                  :options="methodOptions.filter((o) => draft.kind === 'ACCESSORY' || o.value !== 'AQL')"
+                  @update:value="draft.inspectionMethod = $event"
+                />
+                <DecimalNumber
+                  v-else-if="key === 'minQty' || key === 'maxQty' || key === 'inspectionRate' || key === 'fixedQty'"
+                  v-model:value="draft[key]"
+                  :min="0"
+                  :disabled="!writable(key)"
+                  style="width: 100%"
+                  :placeholder="
+                    key === 'maxQty'
+                      ? '留空表示不限上限'
+                      : key === 'minQty'
+                      ? '留空作为默认批量'
+                      : key === 'inspectionRate'
+                      ? '例如 10 表示 10%'
+                      : '请输入定额'
+                  "
+                />
+                <a-input
+                  v-else-if="key === 'flawStandard'"
+                  v-model:value="draft.flawStandard"
+                  :maxlength="100"
+                  :disabled="!writable(key)"
+                  placeholder="选填疵点判定标准"
+                />
                 <a-textarea
                   v-else-if="key === 'requirement'"
                   v-model:value="draft.requirement"
@@ -144,6 +208,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
@@ -156,6 +221,8 @@
     planAccess,
     labels,
     kindOptions,
+    methodOptions,
+    materialFields,
     levels,
     limits,
     mandatory,
@@ -184,6 +251,9 @@
   const original = ref<QualityPlanVO>(),
     draft = ref<PlanFields>({});
   const customerLabels = ref<Record<Id, string>>({});
+  const brandLabels = ref<Record<Id, string>>({});
+  const categoryLabel = ref('');
+  const materialLabel = ref('');
   const busy = computed(() => loading.value || saving.value);
   const editableDraft = computed(
     () =>
@@ -209,7 +279,8 @@
   const dirty = computed(() => editableDraft.value && (!!Object.keys(patch.value).length || extra.dirty.value));
   const groups = computed(() => {
     const schema: { title: string; keys: Field[] }[] = [
-      { title: '适用范围', keys: ['name', 'kind', 'effectiveDate', 'customerId', 'tolerance', 'requirement'] },
+      { title: '适用范围', keys: ['name', 'kind', 'effectiveDate', 'customerId', 'brandId', 'categoryId', 'tolerance', 'requirement'] },
+      { title: '面辅料抽检建议', keys: [...materialFields] },
       { title: '抽检设置', keys: [...tiers] },
     ];
     return schema
@@ -255,6 +326,9 @@
     draft.value = {};
     original.value = undefined;
     customerLabels.value = {};
+    brandLabels.value = {};
+    categoryLabel.value = '';
+    materialLabel.value = '';
   }
   async function requestClose() {
     if (!isOpen.value) return true;
@@ -284,6 +358,23 @@
           close();
           return;
         }
+        if (copy && row && (row.kind === 'FABRIC' || row.kind === 'ACCESSORY')) {
+          const denied = materialFields.find((key) => !view(key) || (row[key] != null && !write(key, true)));
+          if (denied) {
+            message.warning('无法保留原' + labels[denied] + '，请检查查看和新增权限');
+            close();
+            return;
+          }
+        }
+        if (copy && row?.kind === 'FINISHED') {
+          for (const key of ['brandId', 'categoryId'] as const) {
+            if (!view(key) || (row[key] && !write(key, true))) {
+              message.warning('无法保留原' + labels[key] + '，请检查来源、查看和新增权限');
+              close();
+              return;
+            }
+          }
+        }
         if (copy && row && row.kind !== 'AQL' && (!view('customerId') || (!!row.customerId && !write('customerId', true)))) {
           message.warning('无法保留原适用客户，请检查客户查看和新增权限');
           close();
@@ -298,6 +389,9 @@
           if (source[key] != null) Object.assign(draft.value, { [key]: source[key] });
         }
       }
+      brandLabels.value = view('brandId') && row?.brandId && row.brandName ? { [row.brandId]: row.brandName } : {};
+      materialLabel.value = view('materialCategoryId') ? row?.materialCategoryName || '' : '';
+      categoryLabel.value = view('categoryId') ? row?.categoryName || '' : '';
       customerLabels.value = view('customerId') && row?.customerId && row.customerName ? { [row.customerId]: row.customerName } : {};
       await extra.load(row?.id, row?.version, copy && !!row);
       if (!valid()) return;

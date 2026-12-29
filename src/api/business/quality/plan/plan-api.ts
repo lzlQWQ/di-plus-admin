@@ -16,5 +16,6 @@ export const qualityPlanApi = {
   exportExcel: (params: PlanQuery) => getDownload(`${base}/exports`, params) as Promise<void>,
   create: (data: PlanPayload, config?: Parameters<typeof postRequest>[2]) => response<Id>(postRequest(base, data, config)),
   update: (data: PlanVersion & PlanPayload, config?: Parameters<typeof putRequest>[2]) => response<Id>(putRequest(base, data, config)),
+  copies: (data: { rows: PlanVersion[]; customerId: Id; effectiveDate: string }) => response<Id[]>(postRequest(`${base}/copies`, data)),
   publish: ({ id, version }: PlanVersion) => response<Id>(putRequest(`${base}/publications`, { id, version })),
 };
