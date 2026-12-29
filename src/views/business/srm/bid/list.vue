@@ -1,0 +1,251 @@
+<template>
+  <div v-if="can('query')">
+    <a-form class="query-form" :model="query" :disabled="loading" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-if="view('bidNo') || view('teamName')" class="query-form-item" label="关键词">
+          <a-input v-model:value.trim="query.keyword" :maxlength="100" placeholder="询价单号或组别" allow-clear />
+        </a-form-item>
+        <a-form-item v-if="view('status')" class="query-form-item" label="状态">
+          <EnumSelect v-model:value="query.status" width="120px" enum-name="SRM_BID_STATUS_ENUM" placeholder="全部" />
+        </a-form-item>
+        <a-form-item v-if="view('urgent')" class="query-form-item">
+          <a-checkbox :checked="query.urgent" @change="query.urgent = $event.target.checked || undefined">仅看 6 小时内截止</a-checkbox>
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit"
+              ><template #icon><SearchOutlined /></template>查询</a-button
+            >
+            <a-button @click="reset"
+              ><template #icon><ReloadOutlined /></template>重置</a-button
+            >
+            <QuickFilter module="srmBid" :value="query.extensionFilter" :base="baseFilters" @apply="filter" @apply-defaults="applyDefaults" />
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="can('add')" type="primary" :disabled="loading" @click="create"
+            ><template #icon><PlusOutlined /></template>新建</a-button
+          >
+          <a-button :disabled="!list.single || loading" @click="list.open(list.single)"
+            ><template #icon><EyeOutlined /></template>详情</a-button
+          >
+          <CompanyTools ref="tools" module="srmBid" :columns="columns" :targets="list.targets" :rows="rows" inline-values />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            :key="signature"
+            :model-value="columns"
+            :table-id="TABLE_ID_CONST.SRM.BID"
+            :refresh="refresh"
+            @update:model-value="updateColumns"
+          />
+        </div>
+      </div>
+      <a-alert v-if="failed" type="error" message="询价记录读取失败，请刷新重试" show-icon />
+      <RecordTable
+        v-else
+        v-bind="list.table"
+        :columns="tools?.arranged ?? columns"
+        :data-source="rows"
+        :loading="loading"
+        :query="query"
+        :scroll="{ x: 'max-content' }"
+        :pagination="false"
+        row-key="id"
+        size="small"
+        bordered
+        @query-change="search"
+      >
+        <template #bodyCell="{ column, record }">
+          <a-button v-if="column.dataIndex === 'bidNo'" type="link" @click="list.open(record)">{{ record.bidNo }}</a-button>
+          <a-tag v-else-if="column.dataIndex === 'status' && record.status">{{ statusText(record) }}</a-tag>
+          <template v-else-if="column.dataIndex === 'urgent'">
+            <a-tag v-if="record.urgent === true" color="warning">6 小时内截止</a-tag>
+            <span v-else>{{ record.urgent === false ? '否' : '—' }}</span>
+          </template>
+          <template v-else-if="column.dataIndex === 'needSample'">{{ record.needSample == null ? '—' : record.needSample ? '是' : '否' }}</template>
+        </template>
+      </RecordTable>
+      <div v-if="!failed" class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          :show-total="showTableTotal"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          show-size-changer
+          show-less-items
+          show-quick-jumper
+          @change="page"
+        />
+      </div>
+    </a-card>
+    <BidForm ref="editor" :navigation="list.navigation" @reload-list="load" />
+  </div>
+  <a-result v-else status="403" title="没有内部询价查询权限" />
+</template>
+<script setup lang="ts">
+  import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { SearchOutlined, ReloadOutlined, PlusOutlined, EyeOutlined } from '@ant-design/icons-vue';
+  import { bidApi } from '/@/api/business/srm/bid/bid-api';
+  import { bidAccess, type BidVO, type BidQuery } from '/@/api/business/srm/bid/bid-model';
+  import { labels, SRM_BID_STATUS_ENUM } from '/@/constants/business/srm/bid/bid-const';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import BidForm from '/@/views/business/srm/bid/form.vue';
+
+  const user = useUserStore();
+  const { can, view } = bidAccess(user);
+  const tools = shallowRef<InstanceType<typeof CompanyTools>>();
+  const editor = shallowRef<InstanceType<typeof BidForm>>();
+  const query = ref<BidQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const rows = shallowRef<BidVO[]>([]);
+  const loading = ref(false),
+    failed = ref(false),
+    total = ref(0);
+  let token = 0;
+  const list = useRecordList(() => rows.value, {
+    disabled: () => loading.value || !can('query'),
+    isOpen: () => !!editor.value?.isOpen,
+    beforeLeave: () => leave(),
+    open: (r) => (tools.value ? tools.value.detail(r.id, () => editor.value?.showModal(r.id)) : editor.value?.showModal(r.id)),
+  });
+  const leave = () => editor.value?.requestClose() ?? true;
+  const fields = [
+    'bidNo',
+    'status',
+    'urgent',
+    'deadline',
+    'sampleNo',
+    'styleCode',
+    'styleName',
+    'designerName',
+    'teamName',
+    'processNo',
+    'needSample',
+    'sampleDate',
+    'createTime',
+    'description',
+  ];
+  const allowed = computed(() => fields.filter(view));
+  const signature = computed(() => allowed.value.join(','));
+  const columns = ref<{ title: string; dataIndex: string; width: number }[]>([]);
+  const statusText = (row: BidVO) => (row.status ? SRM_BID_STATUS_ENUM[row.status]?.desc : '—');
+  function updateColumns(next: typeof columns.value) {
+    columns.value = permittedColumns(next, (c) => allowed.value.includes(c.dataIndex));
+  }
+  async function create() {
+    if (can('add') && (await leave())) await editor.value?.showModal();
+  }
+  async function search() {
+    if (!(await leave())) return;
+    query.value.pageNum = 1;
+    await load();
+  }
+  const baseFilters = computed(() => {
+    const params: Record<string, string> = {};
+    if ((view('bidNo') || view('teamName')) && query.value.keyword) params.keyword = query.value.keyword;
+    if (view('urgent') && query.value.urgent) params.urgent = 'true';
+    if (view('status') && query.value.status) params.status = query.value.status;
+    return params;
+  });
+  async function applyDefaults(base: Record<string, string>, extensionFilter?: string) {
+    if (!(await leave())) return;
+    query.value = {
+      pageNum: 1,
+      pageSize: query.value.pageSize,
+      extensionFilter,
+      keyword: view('bidNo') || view('teamName') ? base.keyword : undefined,
+      status: view('status') ? Object.values(SRM_BID_STATUS_ENUM).find((s) => s.value === base.status)?.value : undefined,
+      urgent: (view('urgent') && base.urgent === 'true') || undefined,
+    };
+    await load();
+  }
+  async function filter(value?: string) {
+    if (!(await leave())) return;
+    query.value.extensionFilter = value;
+    await search();
+  }
+  async function reset() {
+    if (!(await leave())) return;
+    query.value = { pageSize: query.value.pageSize, pageNum: 1 };
+    await load();
+  }
+  async function page(pageNum: number, pageSize: number) {
+    if (!(await leave())) return;
+    Object.assign(query.value, { pageNum, pageSize });
+    await load();
+  }
+  async function refresh() {
+    if (await leave()) await load();
+  }
+  async function load() {
+    const seq = ++token,
+      session = captureSession();
+    if (!can('query')) return;
+    loading.value = true;
+    failed.value = false;
+    list.clear();
+    try {
+      const { data } = await bidApi.page({ ...query.value });
+      if (seq !== token || !isCurrentSession(session)) return;
+      rows.value = data.list;
+      total.value = Number(data.total);
+    } catch (error) {
+      if (seq !== token || !isCurrentSession(session)) return;
+      rows.value = [];
+      total.value = 0;
+      failed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (seq === token) loading.value = false;
+    }
+  }
+  watch(
+    [() => user.fieldPermissions, () => can('query'), signature],
+    () => {
+      token++;
+      editor.value?.invalidate();
+      loading.value = false;
+      rows.value = [];
+      total.value = 0;
+      columns.value = allowed.value.map((dataIndex) => ({
+        dataIndex,
+        title: labels[dataIndex],
+        headerQuery: ['bidNo', 'teamName', 'processNo', 'description', 'needSample', 'sampleDate', 'deadline', 'status', 'createTime'].includes(
+          dataIndex
+        )
+          ? undefined
+          : 'resize',
+        width: ['deadline', 'createTime', 'bidNo', 'sampleNo', 'styleName', 'description'].includes(dataIndex) ? 185 : 125,
+      }));
+      query.value = { pageNum: 1, pageSize: query.value.pageSize };
+      if (can('query')) void load();
+    },
+    { immediate: true }
+  );
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (!PAGE_SIZE_OPTIONS.includes(String(query.value.pageSize))) void page(1, PAGE_SIZE);
+    }
+  );
+  onBeforeUnmount(() => {
+    token++;
+  });
+</script>

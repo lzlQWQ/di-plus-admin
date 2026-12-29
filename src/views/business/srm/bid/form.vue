@@ -1,0 +1,447 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    :open="isOpen"
+    :title="title"
+    :busy="busy"
+    :navigation="doc ? navigation : undefined"
+    :draft="tracked"
+    :dirty="doc ? false : undefined"
+    :tracking-ready="!loading && ready"
+    :change-labels="labels"
+    :save-changes="canSave ? save : undefined"
+    @close="invalidate"
+  >
+    <a-spin :spinning="loading">
+      <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
+      <div v-if="isOpen && ready" class="sections">
+        <RecordSection class="block" title="询价需求">
+          <template #meta>
+            <a-tag v-if="view('status') && doc?.status">{{ SRM_BID_STATUS_ENUM[doc.status]?.desc }}</a-tag>
+            <a-tag v-if="view('urgent') && doc?.urgent" color="warning">6 小时内截止</a-tag>
+            <a-button v-if="doc" type="link" @click="collapsed = !collapsed">{{ collapsed ? '展开' : '收起' }}</a-button>
+          </template>
+          <div v-show="!collapsed">
+            <a-form v-if="!doc" layout="vertical" :model="draft" class="grid" :disabled="busy">
+              <a-form-item v-if="view('sampleId')" label="样品订单" name="sampleId" required class="wide">
+                <a-button :disabled="!create('sampleId') || busy" @click="samplePicker = true">{{ sampleLabel || '选择已审样单' }}</a-button>
+              </a-form-item>
+              <a-form-item v-if="view('designerId')" name="designerId" label="设计师" required>
+                <CommonSelect v-if="create('designerId')" v-model:value="draft.designerId" type="user" :disabled="busy" />
+              </a-form-item>
+              <a-form-item v-if="view('teamName')" name="teamName" label="组别" required
+                ><a-input v-model:value.trim="draft.teamName" :maxlength="100"
+              /></a-form-item>
+              <a-form-item v-if="view('processNo')" name="processNo" label="工序序号" required
+                ><a-input v-model:value.trim="draft.processNo" :maxlength="60"
+              /></a-form-item>
+              <a-form-item v-if="view('deadline')" name="deadline" label="报价截止" required
+                ><a-date-picker v-model:value="draft.deadline" show-time value-format="YYYY-MM-DD HH:mm:ss"
+              /></a-form-item>
+              <a-form-item v-if="view('needSample')" name="needSample" label="需要出样" required
+                ><BooleanSelect v-model:value="draft.needSample" :disabled="busy" @change="draft.sampleDate = undefined"
+              /></a-form-item>
+              <a-form-item v-if="draft.needSample && view('sampleDate')" name="sampleDate" label="需样日" required
+                ><a-date-picker v-model:value="draft.sampleDate" :disabled="!create('sampleDate')" value-format="YYYY-MM-DD" /><span
+                  v-if="!create('sampleDate')"
+                  class="denied"
+                  >【无新增权限】</span
+                ></a-form-item
+              >
+              <a-form-item v-if="view('description')" name="description" label="需求说明" class="wide"
+                ><a-textarea v-model:value="draft.description" :disabled="!create('description')" :maxlength="500" :rows="2" /><span
+                  v-if="!create('description')"
+                  class="denied"
+                  >【无新增权限】</span
+                ></a-form-item
+              >
+            </a-form>
+            <dl v-else class="grid">
+              <div v-for="key in headKeys.filter(view)" :key="key">
+                <dt>{{ labels[key] }}</dt>
+                <dd>{{ text(doc, key) }}</dd>
+              </div>
+            </dl>
+            <InlineFields :projection-only="referenceOnly" :disabled="!!doc || busy || !canSave" :unsaved="panel?.dirty" />
+          </div>
+        </RecordSection>
+        <RecordSection
+          v-if="view('lines')"
+          class="block"
+          title="需求明细"
+          :hint="doc ? '切换需求行查看对应分配、报价与审批' : '需求行随主单一起保存'"
+        >
+          <template #meta>
+            <a-button v-if="!doc && create('lines')" :disabled="busy || draft.lines.length >= 200" @click="addLine">新增需求行</a-button>
+            <a-button v-if="!doc && draft.lines.length > 1" danger :disabled="busy" @click="removeLine">删除当前行</a-button>
+            <RowSettings v-if="!referenceOnly" group="lines" :disabled="busy || !!panel?.dirty" />
+          </template>
+          <a-tabs v-if="displayLines.length" v-model:active-key="selected">
+            <a-tab-pane v-for="(line, index) in displayLines" :key="line.key" :disabled="busy" :tab="lineLabel(line, index)" />
+          </a-tabs>
+          <a-empty v-else description="暂无可见需求行" />
+          <a-form v-if="!doc && entry" :key="selected" layout="vertical" :model="entry" :disabled="busy" class="grid" data-change-field="lines">
+            <a-form-item name="kind" label="工艺类型" required>
+              <EnumSelect
+                v-model:value="entry.kind"
+                enum-name="SRM_BID_KIND_ENUM"
+                :hidden-option="hiddenKinds"
+                :disabled="busy"
+                @change="resetKind"
+              />
+            </a-form-item>
+            <a-form-item name="categoryId" label="供货分类" required>
+              <CategorySelect v-if="create('categoryId')" v-model:value="entry.categoryId" :disabled="busy" />
+            </a-form-item>
+            <a-form-item name="quantity" label="数量" required
+              ><DecimalNumber v-model:value="entry.quantity" :controls="false" :min="0"
+            /></a-form-item>
+            <a-form-item name="unitName" :label="entry.kind === 'TRIM' ? '长度单位' : '单位'" required
+              ><a-input v-model:value.trim="entry.unitName" :maxlength="32"
+            /></a-form-item>
+            <template v-if="entry.kind === 'EMBROIDERY' && editableKind('EMBROIDERY')">
+              <a-form-item name="part" label="绣花部位" required><a-input v-model:value.trim="entry.part" :maxlength="128" /></a-form-item>
+              <a-form-item name="stitches" label="针数" required
+                ><a-input-number v-model:value="entry.stitches" :min="1" :precision="0" :max="2147483647"
+              /></a-form-item>
+              <a-form-item name="artworkId" label="对应图稿" required>
+                <FileUpload
+                  :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
+                  :disabled="busy"
+                  :default-file-list="entry.artwork ? [entry.artwork] : []"
+                  :max-upload-size="1"
+                  :max-size="10"
+                  accept=".png,.jpg,.jpeg,.webp"
+                  list-type="text"
+                  @pending="uploading = $event"
+                  @change="artwork"
+                />
+              </a-form-item>
+            </template>
+            <template v-else-if="entry.kind === 'METAL' && editableKind('METAL')">
+              <a-form-item name="spec" label="规格" required><a-input v-model:value.trim="entry.spec" :maxlength="128" /></a-form-item>
+              <a-form-item name="material" label="材质" required><a-input v-model:value.trim="entry.material" :maxlength="128" /></a-form-item>
+              <a-form-item name="mold" label="模具" required><a-input v-model:value.trim="entry.mold" :maxlength="128" /></a-form-item>
+            </template>
+            <template v-else-if="entry.kind === 'TRIM' && editableKind('TRIM')">
+              <a-form-item name="width" label="宽度" required><DecimalNumber v-model:value="entry.width" :controls="false" :min="0" /></a-form-item>
+              <a-form-item name="technique" label="工艺" required><a-input v-model:value.trim="entry.technique" :maxlength="128" /></a-form-item>
+            </template>
+            <RowFields group="lines" :row="entry" :editable="!busy && create('lines')" />
+          </a-form>
+          <template v-else-if="doc && line">
+            <dl class="grid">
+              <div v-for="key in lineKeys" :key="key">
+                <dt>{{ labels[key] }}</dt>
+                <dd>
+                  <FilePreview v-if="key === 'artworkId'" :file-list="line.artwork ? [line.artwork] : []" /><template v-else>{{
+                    text(line, key)
+                  }}</template>
+                </dd>
+              </div>
+            </dl>
+            <RowFields group="lines" :row="line" :editable="false" />
+          </template>
+        </RecordSection>
+        <BidWorkflow
+          v-if="doc"
+          :key="selected"
+          class="block"
+          :doc="doc"
+          :reference-only="referenceOnly"
+          :line="line"
+          :disabled="busy || !!blocked || !extra.ready.value || !!extra.problem.value"
+          @reload="reload"
+          @blocked="uncertain"
+        />
+      </div>
+    </a-spin>
+    <template #footer>
+      <a-space wrap
+        ><a-button :disabled="busy" @click="requestClose">{{ doc ? '关闭' : '取消' }}</a-button>
+        <a-button v-if="canSave" type="primary" :loading="saving" :disabled="busy" @click="save">保存</a-button>
+        <HookRows v-if="doc && !referenceOnly" :id="doc.id" :disabled="busy || !!blocked" />
+      </a-space>
+    </template>
+  </RecordPanel>
+  <DocumentPicker v-if="samplePicker && create('sampleId')" @cancel="samplePicker = false" @pick="pickSample" />
+</template>
+<script setup lang="ts">
+  import { ref, shallowRef, computed, onBeforeUnmount, watch } from 'vue';
+  import dayjs from 'dayjs';
+  import { message } from 'ant-design-vue';
+  import { bidApi } from '/@/api/business/srm/bid/bid-api';
+  import {
+    bidAccess,
+    createPayload,
+    missingField,
+    validateDemand,
+    type BidVO,
+    type BidLine,
+    type Demand,
+    type BidAdd,
+    type Kind,
+  } from '/@/api/business/srm/bid/bid-model';
+  import { labels, requiredHeader, processFields, SRM_BID_STATUS_ENUM, SRM_BID_KIND_ENUM, lineStates } from '/@/constants/business/srm/bid/bid-const';
+  import type { Id } from '/@/types/id';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import FilePreview from '/@/components/support/file-preview/index.vue';
+  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import { useRowColumns } from '/@/components/business/design/row-columns';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowFields from '/@/components/business/design/row-fields.vue';
+  import HookRows from '/@/components/business/design/hook-rows.vue';
+  import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
+  import DocumentPicker from '/@/views/business/srm/bid/components/document-picker.vue';
+  import BidWorkflow from '/@/views/business/srm/bid/components/bid-workflow.vue';
+
+  const props = defineProps<{ navigation?: RecordNavigation; referenceOnly?: boolean }>();
+  const emit = defineEmits<{ reloadList: [] }>();
+  const user = useUserStore();
+  const { view, can, create, missingCreation, editableKind } = bidAccess(user);
+  const panel = shallowRef<InstanceType<typeof RecordPanel>>();
+  const extra = useInlineFields('srmBid'),
+    rowFields = useRowColumns(extra.design);
+  const doc = shallowRef<BidVO>();
+  type NewLine = Demand & { key: string };
+  const draft = ref<Omit<BidAdd, 'lines'> & { lines: NewLine[] }>({ lines: [] });
+  const isOpen = ref(false),
+    loading = ref(false),
+    saving = ref(false),
+    uploading = ref(false),
+    ready = ref(false),
+    collapsed = ref(false);
+  const samplePicker = ref(false),
+    sampleLabel = ref(''),
+    blocked = ref(''),
+    selected = ref('');
+  const busy = computed(() => loading.value || saving.value || uploading.value);
+  const canSave = computed(() => !props.referenceOnly && isOpen.value && ready.value && !doc.value && !blocked.value && can('add'));
+  const tracked = computed(() => (doc.value ? {} : { ...draft.value, extensions: extra.patch.value }));
+  const title = computed(() =>
+    doc.value ? ['内部询价', view('bidNo') && doc.value.bidNo].filter(Boolean).join(' · ') : loading.value ? '内部询价' : '新建询价需求'
+  );
+  const hiddenKinds = computed(() => Object.keys(processFields).filter((k) => !editableKind(k as Kind)));
+  const headKeys = [
+    'sampleNo',
+    'styleCode',
+    'styleName',
+    'designerName',
+    'teamName',
+    'processNo',
+    'needSample',
+    'sampleDate',
+    'deadline',
+    'createByName',
+    'createTime',
+    'description',
+  ];
+  const displayLines = computed(() => (doc.value ? (doc.value.lines ?? []).map((row) => ({ ...row, key: row.id })) : draft.value.lines));
+  const entry = computed(() => draft.value.lines.find((r) => r.key === selected.value));
+  const line = computed(() => (view('lines') ? doc.value?.lines?.find((r) => r.id === selected.value) : undefined));
+  const lineKeys = computed(() =>
+    [
+      'categoryName',
+      'quantity',
+      'unitName',
+      ...(view('kind') && line.value?.kind ? processFields[line.value.kind] : []),
+      'deadline',
+      'roundNo',
+    ].filter(view)
+  );
+  function text(row: object, key: string) {
+    const v = Reflect.get(row, key);
+    return ['width', 'quantity'].includes(key) ? displayDecimal(v) : v == null ? '—' : typeof v === 'boolean' ? (v ? '是' : '否') : v;
+  }
+  function lineLabel(row: Demand & Partial<BidLine>, index: number) {
+    return [
+      '第 ' + (index + 1) + ' 行',
+      view('kind') && row.kind && SRM_BID_KIND_ENUM[row.kind]?.desc,
+      view('lineStatus') && row.lineStatus && lineStates[row.lineStatus],
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  function pickSample(id: Id, name: string) {
+    if (!create('sampleId') || busy.value) return;
+    draft.value.sampleId = id;
+    sampleLabel.value = name;
+    samplePicker.value = false;
+  }
+  function artwork(files: UploadPreviewFile[]) {
+    if (!entry.value || !create('artworkId')) return;
+    entry.value.artwork = files[0];
+    entry.value.artworkId = files[0]?.id;
+  }
+  function resetKind() {
+    if (!entry.value) return;
+    for (const k of [...Object.values(processFields).flat(), 'artwork', 'categoryId']) Reflect.deleteProperty(entry.value, k);
+  }
+  let localKey = 0;
+  function addLine() {
+    const key = 'draft-' + ++localKey;
+    draft.value.lines.push({ key });
+    selected.value = key;
+  }
+  function removeLine() {
+    draft.value.lines = draft.value.lines.filter((r) => r.key !== selected.value);
+    selected.value = draft.value.lines[0]?.key;
+  }
+  let token = 0,
+    session = captureSession();
+  function invalidate() {
+    token++;
+    isOpen.value = false;
+    ready.value = false;
+    loading.value = saving.value = uploading.value = false;
+    doc.value = undefined;
+    draft.value = { lines: [] };
+    samplePicker.value = false;
+    sampleLabel.value = '';
+    selected.value = '';
+    blocked.value = '';
+  }
+  const requestClose = () => panel.value?.requestClose() ?? Promise.resolve(true);
+  async function showModal(id?: Id, focus?: Id) {
+    if (!can('query') || (!id && (props.referenceOnly || !can('add')))) return;
+    if (!id) {
+      const missing = missingCreation();
+      if (hiddenKinds.value.length === 3) missing.push('至少一种工艺的完整填写权限');
+      if (missing.length) return message.warning('缺少新增或来源权限，请核对' + missing.join('、'));
+    }
+    if (isOpen.value && !focus && !(await requestClose())) return;
+    invalidate();
+    const seq = ++token;
+    session = captureSession();
+    isOpen.value = true;
+    loading.value = true;
+    collapsed.value = false;
+    try {
+      const record = id ? (await bidApi.detail(id)).data : undefined;
+      if (seq !== token || !isCurrentSession(session)) return;
+      if (id && record?.id !== id) throw new Error('询价记录已变化');
+      doc.value = record;
+      if (record) selected.value = record.lines?.find((r) => r.id === focus)?.id ?? record.lines?.[0]?.id ?? '';
+      else addLine();
+      await extra.load(record?.id, record?.version, false, record, !record && can('add'));
+      if (seq !== token || !isCurrentSession(session)) return;
+      ready.value = true;
+    } catch (error) {
+      if (seq !== token || !isCurrentSession(session)) return;
+      blocked.value = '询价记录读取失败，请关闭后重试';
+      errorReporter.captureError(error);
+    } finally {
+      if (seq === token) loading.value = false;
+    }
+  }
+  function reload() {
+    const id = doc.value?.id,
+      focus = selected.value;
+    emit('reloadList');
+    if (id) void showModal(id, focus);
+  }
+  function uncertain(warning: string) {
+    blocked.value = warning;
+    emit('reloadList');
+  }
+  async function save() {
+    if (!canSave.value || busy.value || !isCurrentSession(session)) return;
+    const seq = token;
+    saving.value = true;
+    try {
+      const data = createPayload(draft.value, create);
+      const issue = missingField(data, [...requiredHeader, ...(data.needSample ? ['sampleDate'] : [])]);
+      if (issue) return message.warning(issue);
+      if (!data.deadline || !dayjs(data.deadline).isAfter(dayjs())) return message.warning('报价截止时间须晚于当前时间');
+      if (!data.lines.length) return message.warning('请至少添加一行需求');
+      if (!extra.validate()) return;
+      for (const [index, detail] of data.lines.entries()) {
+        const row = draft.value.lines[index];
+        const error = validateDemand(detail) ?? rowFields.missing({ lines: [row] }, undefined, (g) => g === 'lines')?.message;
+        if (error) {
+          selected.value = row.key;
+          return message.warning('第 ' + (index + 1) + ' 行，' + error);
+        }
+        rowFields.patch('lines', row, undefined, detail);
+      }
+      if (seq !== token || !canSave.value || !isCurrentSession(session)) return;
+      await bidApi.add(extra.attach(data), extra.design.actionConfig());
+      if (seq !== token || !isCurrentSession(session)) return;
+      message.success('询价需求已保存');
+      invalidate();
+      emit('reloadList');
+    } catch (error) {
+      if (seq !== token || !isCurrentSession(session)) return;
+      errorReporter.captureError(error);
+      const { code } = readSaveFailure(error);
+      if (!code || code === 30004) uncertain('请求结果未知，请关闭窗口并刷新核对后再操作');
+      else if ([30002, 30005, 30038].includes(code)) uncertain('数据或权限已变化，请关闭后重新查询');
+    } finally {
+      if (seq === token) saving.value = false;
+    }
+  }
+  watch([() => user.fieldPermissions, () => props.referenceOnly], invalidate);
+  onBeforeUnmount(invalidate);
+  defineExpose({ showModal, isOpen, requestClose, invalidate });
+</script>
+<style scoped>
+  .sections {
+    display: grid;
+    gap: var(--record-section-gap);
+    background: var(--di-canvas);
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .block {
+    padding: var(--record-section-gap);
+    border-radius: var(--ant-border-radius-lg, 8px);
+    background: var(--di-surface);
+    min-width: 0;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+    gap: 8px 16px;
+    overflow-wrap: anywhere;
+  }
+  .wide {
+    grid-column: 1/-1;
+  }
+  .grid :deep(.ant-form-item) {
+    margin-bottom: 8px;
+    min-width: 0;
+  }
+  .grid :deep(.ant-input-number),
+  .grid :deep(.ant-picker) {
+    width: 100%;
+  }
+  .grid :deep(.ant-btn) {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+  }
+  .denied {
+    color: var(--ant-color-error);
+  }
+  dt {
+    color: var(--di-secondary);
+    font-size: 13px;
+  }
+  dd {
+    margin: 4px 0 8px;
+  }
+</style>
