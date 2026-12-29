@@ -252,6 +252,7 @@ afterEach(() => {
   userState.permissionsReady = true;
   userState.viewFields.add('partnerFactoryType:remark');
   userState.editFields.add('partnerFactoryType:name');
+  userState.editFields.add('partnerFactoryCategory:name');
   userState.editFields.add('partnerFactoryCategory:code');
   userState.editFields.add('partnerFactoryCategory:sortOrder');
   unbindTabSession();
@@ -334,6 +335,54 @@ describe('往来单位分类与加工类型', () => {
       name: '特种洗水',
     });
     expect(deleteRequestMock).toHaveBeenCalledWith('/admin/partner/factory/type', { id: '99', originalName: '特种洗水' });
+  });
+
+  it.each(['supplier', 'factory'])('%s 分类详情优先唯一勾选行，多选禁用按钮，双击仍以所在行为准', async (kind) => {
+    routeState.path = '/business/partner/' + kind + '-category/list';
+    const categories = [
+      { id: '101', version: 1, code: 'L-01', name: '本地类别', sortOrder: 0 },
+      { id: '102', version: 1, code: 'E-01', name: '上级下发', sourceTenantId: '200', sortOrder: 1 },
+    ];
+    getRequestMock.mockImplementation(async (url: string) => ({
+      code: 0,
+      ok: true,
+      data: url.endsWith('/tree') ? categories : { useIntl: false, importEnabled: false },
+    }));
+    const app = renderer.createApp(CategoryList);
+    registerAntStubs(app);
+    const root = node('root');
+    app.mount(root);
+    unmount = () => app.unmount();
+    await settle();
+    const table = all(root).find((item) => item.type === 'record-table')!.props;
+    const rows = table['data-source'] ?? table.dataSource;
+    const button = (text: string) => all(root).find((item) => item.type === 'a-button' && content(item).trim() === text);
+    const local = rows.find((item: PartnerCategoryVO) => item.id === '101');
+    const rowEvent = { target: { closest: () => null }, detail: 1 };
+    table.customRow(local).onClick(rowEvent);
+    await settle();
+    expect(button('详情')?.props.disabled).toBe(false);
+    table.rowSelection.onChange(['101', '102']);
+    await settle();
+    expect(button('详情')?.props.disabled).toBe(true);
+    await button('详情')!.props.onClick();
+    expect(all(root).some((item) => item.type === 'record-panel')).toBe(false);
+
+    table.rowSelection.onChange(['102']);
+    await settle();
+    expect(button('详情')?.props.disabled).toBe(false);
+    await button('详情')!.props.onClick();
+    await settle();
+    expect(all(root).some((item) => item.type === 'a-alert' && item.props.message?.includes('外部企业下发'))).toBe(true);
+    expect(button('保存')).toBeUndefined();
+    expect(button('删除')?.props.disabled).toBe(true);
+
+    table.customRow(local).onDblclick(rowEvent);
+    await settle();
+    expect(all(root).some((item) => item.type === 'a-input' && item.props.value === '本地类别')).toBe(true);
+    expect(button('保存')).toBeDefined();
+    expect(postRequestMock).not.toHaveBeenCalled();
+    expect(putRequestMock).not.toHaveBeenCalled();
   });
 
   it('独立分类列表页按固定路由绑定身份与 TABLE_ID，无分类导入按钮，且按多语言开关裁剪译名列', async () => {

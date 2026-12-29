@@ -35,7 +35,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="openDetail">详情</a-button>
           <a-button
             v-if="can('create') && edit('parentId')"
             :disabled="locked || !list.single"
@@ -487,6 +487,13 @@
       }
     });
     return pendingRefresh;
+  }
+
+  function openDetail() {
+    const target = list.single;
+    if (locked.value || !target) return;
+    const open = () => list.open(target);
+    return companyTools.value ? companyTools.value.detail(target.id, open) : open();
   }
 
   async function openCreate(parentId?: Id) {
