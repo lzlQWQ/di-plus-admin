@@ -45,9 +45,11 @@ export interface UserVO {
   departmentId?: Id;
   departmentName?: string;
   realName?: string;
+  realNameManaged?: boolean;
   nickname?: string;
   avatar?: string;
   username?: string;
+  usernameManaged?: boolean;
   phone?: string;
   email?: string;
   gender?: number;

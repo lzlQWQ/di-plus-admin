@@ -21,7 +21,8 @@
     <a-form ref="formRef" :disabled="!writable || submitting" :model="form" :rules="rules" layout="vertical">
       <a-form-item v-if="canView('realName')" label="姓名" name="realName">
         <a-input v-model:value.trim="form.realName" :disabled="isReadonly('realName') || submitting" placeholder="请输入姓名" />
-        <p v-if="isReadonly('realName')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="realNameManaged" class="hint">姓名由开放平台维护</p>
+        <p v-else-if="isReadonly('realName')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('phone')" label="手机号" name="phone">
@@ -44,7 +45,8 @@
       <a-form-item v-if="canView('username')" label="登录名" name="username">
         <a-input v-model:value.trim="form.username" :disabled="isReadonly('username') || submitting" placeholder="请输入登录名" />
         <p v-if="!form.id" class="hint">初始密码默认为：随机</p>
-        <p v-if="isReadonly('username')" class="field-readonly-tip">【无修改权限】</p>
+        <p v-if="usernameManaged" class="hint">登录账号由开放平台维护</p>
+        <p v-else-if="isReadonly('username')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
       <a-form-item v-if="canView('email')" label="邮箱" name="email">
@@ -209,6 +211,8 @@
   const userStore = useUserStore();
   const visible = ref(false);
   const administrator = ref<boolean>();
+  const usernameManaged = ref(false);
+  const realNameManaged = ref(false);
   const submitting = ref(false);
   const roleList = ref<RoleOptionItem[]>([]);
   const formRef = ref<FormInstance>();
@@ -219,6 +223,7 @@
   }
 
   function canEdit(fieldCode: string): boolean {
+    if ((fieldCode === 'username' && usernameManaged.value) || (fieldCode === 'realName' && realNameManaged.value)) return false;
     return writable.value && canView(fieldCode) && userStore.canEditField(SYSTEM_USER_RESOURCE, fieldCode);
   }
 
@@ -315,7 +320,8 @@
       ];
     }
     if (canEdit('phone')) {
-      activeRules.phone = [phoneRule()];
+      // 专用账号可能未设置手机号。仅允许保留原有空值，新建及已有号码仍必填。
+      activeRules.phone = [phoneRule(!form.id || Boolean(initialValues.value.phone))];
     }
     if (canEdit('departmentId')) {
       activeRules.departmentId = [{ required: true, message: '请选择所属部门' }];
@@ -371,6 +377,8 @@
   }
 
   function applyRowToForm(rowData?: UserVO) {
+    usernameManaged.value = canView('username') && rowData?.usernameManaged === true;
+    realNameManaged.value = canView('realName') && rowData?.realNameManaged === true;
     administrator.value = canView('administratorFlag') ? rowData?.administratorFlag : undefined;
     const isCreate = !rowData;
     Object.assign(form, createDefaults(isCreate));
@@ -406,7 +414,7 @@
     }
     if (canView('phone')) {
       form.phone = rowData.phone ?? undefined;
-      initialValues.value.phone = normalizePhone(rowData.phone);
+      initialValues.value.phone = normalizePhone(rowData.phone) || undefined;
     }
     if (canView('roleIdList')) {
       const roleIds = normalizeUniqueIds(rowData.roleIdList);
@@ -519,7 +527,7 @@
       }
     }
     if (canEdit('phone')) {
-      const next = normalizePhone(form.phone);
+      const next = normalizePhone(form.phone) || undefined;
       if (next !== undefined && next !== initialValues.value.phone) {
         payload.phone = next;
       }
@@ -590,7 +598,7 @@
     let loadingShown = false;
     try {
       if (canEdit('phone')) {
-        form.phone = normalizePhone(form.phone || '');
+        form.phone = normalizePhone(form.phone) || undefined;
       }
       try {
         await formRef.value?.validate();

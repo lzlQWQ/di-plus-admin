@@ -590,6 +590,48 @@ describe('员工 API 与表单字段权限、差异提交与防重', () => {
     });
   });
 
+  it('专号登录名和姓名由平台维护，未填手机号也能独立修改角色', async () => {
+    vi.mocked(putRequest).mockResolvedValue({ data: null } as never);
+    const { root, instance } = await mountUserForm();
+    const dedicated = {
+      ...sampleUser,
+      username: 'api' + 'f'.repeat(32),
+      usernameManaged: true,
+      realName: '甲'.repeat(40) + '（API）',
+      realNameManaged: true,
+      phone: undefined,
+    };
+    await instance.showDrawer(dedicated);
+    await settle();
+    const form = all(root).find((item) => item.type === 'form')!;
+    for (const field of ['realName', 'username'] as const) {
+      expect(all(root).find((item) => item.type === 'a-input' && item.props.value === dedicated[field])?.props.disabled).toBe(true);
+      expect(form.props.rules[field]).toBeUndefined();
+      form.props.model[field] = '不应提交';
+    }
+    form.props.model.roleIdList = ['31'];
+    form.props.model.phone = '错误手机号';
+    await settle();
+    await click(root, '保存');
+    expect(putRequest).not.toHaveBeenCalled();
+    form.props.model.phone = '';
+    await settle();
+    await click(root, '保存');
+    expect(putRequest).toHaveBeenCalledTimes(1);
+    expect(putRequest).toHaveBeenCalledWith('/admin/user', { id: dedicated.id, roleIdList: ['31'] });
+
+    await instance.showDrawer(sampleUser);
+    await settle();
+    const ordinary = all(root).find((item) => item.type === 'form')!;
+    expect(ordinary.props.rules.username).toContainEqual(expect.objectContaining({ max: 30 }));
+    expect(ordinary.props.rules.realName).toContainEqual(expect.objectContaining({ max: 30 }));
+    ordinary.props.model.phone = '';
+    ordinary.props.model.roleIdList = [];
+    await settle();
+    await click(root, '保存');
+    expect(putRequest).toHaveBeenCalledTimes(1);
+  });
+
   it('编辑主动清空邮箱、职务、备注发 null，清空角色发 []，仅重排角色不发请求', async () => {
     vi.mocked(putRequest).mockResolvedValue({ data: null } as never);
     // 去掉 system:role:query 验证员工编辑按员工编辑权拉角色候选
