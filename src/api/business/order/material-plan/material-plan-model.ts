@@ -22,10 +22,16 @@ export interface PlanOrder {
   deliveryDate?: string;
   approvalRequired?: boolean;
   approved?: boolean;
+  partialApproved?: boolean;
+  confirmationRequired?: boolean;
   lines?: PlanLine[];
 }
 
-export type PlanAction = 'approve' | 'unapprove';
+export type PlanAction = 'approve' | 'unapprove' | 'confirm' | 'unconfirm';
+export interface PlanSelection {
+  sourceBomId: Id;
+  sourceLineId: Id;
+}
 
 export function planReview(
   order: PlanOrder | undefined,
@@ -54,10 +60,39 @@ export function planReview(
   // 免审公司不要求新增字段授权。无法查看公司要求时保留原手工入口，转单仍由后端重验。
   if (canSeeRequirement && typeof required !== 'boolean') {
     transferWarning = '计划审核要求未加载，请刷新核对。';
-  } else if (required === true && approved !== true) {
-    transferWarning = approved === false ? '请先审核整张物料计划，再生成申购单或直接采购。' : '请检查物料计划审核状态查看权限。';
+  } else if (required === true && approved !== true && !(approved === false && order?.partialApproved && user.canViewField('materialPlan', 'partialApproved'))) {
+    transferWarning = approved === false ? '请先审核相应需求行，再生成申购单或直接采购。' : '请检查物料计划审核状态查看权限。';
   }
-  return { required, approved, action, transferWarning };
+  const partial = user.canViewField('materialPlan', 'partialApproved') && approved === false && order?.partialApproved === true;
+  const confirm = user.canViewField('materialPlan', 'confirmationRequired') ? order?.confirmationRequired : undefined;
+  const rowActions: PlanAction[] = [];
+  if (order?.version != null && canSeeLines && typeof required === 'boolean' && typeof approved === 'boolean'
+    && user.canViewField('materialPlan', 'partialApproved') && user.canViewField('materialPlanLine', 'approved')
+    && user.canViewField('materialPlanLine', 'plannedQty')
+    && ['colors', 'sizes'].every((key) => user.canViewField('productItem', key))
+    && ['quantity', 'lossRate'].every((key) => user.canViewField('productionOrderBom', key))
+    && ['po', 'quantity', 'color', 'colorCode', 'sizeName'].every((key) => user.canViewField('productionOrderLine', key))) {
+    if (required && !approved && user.hasPermission('order:materialplan:approve')) rowActions.push('approve');
+    if ((approved || partial) && user.hasPermission('order:materialplan:unapprove')) rowActions.push('unapprove');
+    if (typeof confirm === 'boolean' && user.canViewField('materialPlanLine', 'confirmed')) {
+      if (required && confirm && user.hasPermission('order:materialplan:confirm')) rowActions.push('confirm');
+      if ((confirm || order.lines?.some((line) => line.confirmed)) && user.hasPermission('order:materialplan:unconfirm')) rowActions.push('unconfirm');
+    }
+  }
+  return { required, approved, action, transferWarning, partial, confirm, rowActions };
+}
+
+/** 只允许提交完整、同版本且符合目标状态的配码行，不传汇总行。 */
+export function selectedForReview(order: PlanOrder, action: PlanAction, lines: PlanLine[]): PlanSelection[] | undefined {
+  if (!lines.length || lines.length > 500 || !lines.every((line) => {
+    if (line.sourceOrderId !== order.id || line.sourceOrderVersion !== order.version || !line.sourceBomId ||
+      line.sourceLineIds?.length !== 1 || !line.sourceLineIds[0]) return false;
+    if (action === 'unapprove') return line.approved === true;
+    if (line.approved !== false) return false;
+    if (action === 'approve') return !order.confirmationRequired || line.confirmed === true;
+    return line.confirmed === (action === 'unconfirm');
+  })) return;
+  return lines.map((line) => ({ sourceBomId: line.sourceBomId, sourceLineId: line.sourceLineIds[0] }));
 }
 
 export interface PlanLine {
@@ -90,6 +125,10 @@ export interface PlanLine {
   issuedQty?: string;
   remainingQty?: string;
   purchaseClosed?: boolean;
+  approved?: boolean;
+  confirmed?: boolean;
+  mateSource?: string;
+  spareFlag?: boolean;
 }
 
 const Quantity = Decimal.clone({ precision: 60 });
@@ -107,6 +146,8 @@ export function groupDemand(lines: PlanLine[]) {
   return Array.from(groups.values(), (parts) => {
     const row: PlanLine = { ...parts[0], sourceLineIds: parts.flatMap((p) => p.sourceLineIds) };
     if (parts.some((part) => part.purchaseClosed !== row.purchaseClosed)) row.purchaseClosed = undefined;
+    if (parts.some((part) => part.approved !== row.approved)) row.approved = undefined;
+    if (parts.some((part) => part.confirmed !== row.confirmed)) row.confirmed = undefined;
     for (const key of ['po', 'orderColor', 'orderColorCode', 'orderSize'] as const) {
       row[key] = [...new Set(parts.map((part) => part[key]).filter(Boolean))].join(',') || undefined;
     }

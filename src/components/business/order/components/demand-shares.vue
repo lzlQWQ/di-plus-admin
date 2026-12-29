@@ -15,6 +15,7 @@
     </a-space>
     <a-alert v-if="failed" type="warning" message="无法读取生产订单明细，请核对权限或稍后重试。" show-icon />
     <RecordTable
+      :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_DEMAND"
       v-else
       row-key="key"
       :data-source="shares"
@@ -38,6 +39,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { displayDecimal } from '/@/lib/decimal';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { Id } from '/@/types/id';
 

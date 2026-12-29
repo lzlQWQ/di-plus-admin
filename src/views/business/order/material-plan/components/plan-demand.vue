@@ -6,6 +6,20 @@
         <a-radio-button :value="true">按 BOM 汇总</a-radio-button>
       </a-radio-group>
       <a-checkbox v-if="view('remainingQty')" v-model:checked="openOnly" :disabled="blocked">仅看未覆盖</a-checkbox>
+      <a-radio-group v-if="canFilterConfirmation" v-model:value="confirmation" :disabled="blocked" button-style="solid">
+        <a-radio-button value="all">全部备料</a-radio-button>
+        <a-radio-button :value="false">未确认</a-radio-button>
+        <a-radio-button :value="true">已确认</a-radio-button>
+      </a-radio-group>
+      <template v-if="!grouped">
+        <a-button
+          v-for="action in review.rowActions"
+          :key="action"
+          :disabled="blocked || !selectedForReview(order, action, list.selected)"
+          :danger="action.startsWith('un')"
+          @click="emit('review', action, list.selected)"
+        >{{ actionTitle[action] }}</a-button>
+      </template>
       <a-button v-if="hasAction('Requisition')" type="primary" :disabled="blocked || !ready('Requisition')" @click="create('Requisition')"
         >生成申购单</a-button
       >
@@ -32,6 +46,7 @@
       <span v-else-if="hasAction('Purchase') || hasAction('Requisition')">选中同类物料，可按未覆盖量分批制单。</span>
       <span v-if="supplyTargets.length">在需求明细中单选一行办理抵扣或领料。已覆盖的需求也可领料。</span>
       <span v-else>库存与在途按确认抵扣量计入。</span>
+      <span v-if="!grouped && review.rowActions.length">按列筛选备料和审核状态，同一状态每次最多办理 500 行。</span>
     </div>
   </div>
   <RecordTable
@@ -53,12 +68,14 @@
     <template #bodyCell="{ column, text, record }">
       <a-tag v-if="column.dataIndex === 'accessoryFlag' && text != null" :color="text ? 'blue' : 'purple'">{{ text ? '辅料' : '面料' }}</a-tag>
       <a-tag v-else-if="column.dataIndex === 'purchaseClosed' && text != null" :color="text ? 'green' : 'default'">{{ text ? '已结案' : '未结案' }}</a-tag>
+      <a-tag v-else-if="['approved', 'confirmed'].includes(column.dataIndex) && text != null" :color="text ? 'green' : 'orange'">{{ localValue(record, column.dataIndex) }}</a-tag>
+      <span v-else-if="column.dataIndex === 'spareFlag'">{{ localValue(record, column.dataIndex) || '—' }}</span>
       <strong v-else-if="column.dataIndex === 'remainingQty'" :class="hasDemand(record) ? 'pending' : 'covered'">{{ displayDecimal(text) }}</strong>
       <span v-else-if="numbers.has(column.dataIndex)" class="quantity">{{ displayDecimal(text) }}</span>
       <template v-else>{{ text ?? '—' }}</template>
     </template>
     <template #emptyText>{{
-      !lines.length ? '未找到可用需求，请检查订单 BOM、物料权限和筛选条件' : !displayed.length ? '没有未覆盖的需求' : '当前列筛选无结果'
+      !lines.length ? '未找到可用需求，请检查订单 BOM、物料权限和筛选条件' : !displayed.length ? '没有符合当前条件的需求' : '当前列筛选无结果'
     }}</template>
   </RecordTable>
   <a-empty v-else description="请检查计划明细权限与列设置" />
@@ -74,7 +91,7 @@
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
   import Decimal from 'decimal.js';
   import { message } from 'ant-design-vue';
-  import { type PlanLine, groupDemand, hasDemand, transferLine } from '/@/api/business/order/material-plan/material-plan-model';
+  import { type PlanAction, type PlanOrder, type PlanLine, groupDemand, hasDemand, transferLine, selectedForReview, type planReview } from '/@/api/business/order/material-plan/material-plan-model';
   import { kinds, isRequisition, type Kind } from '/@/api/business/order/order-api';
   import OrderForm from '/@/components/business/order/form.vue';
   import SupplyList from '/@/components/business/supply/list.vue';
@@ -83,12 +100,14 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
-  const props = defineProps<{ lines: PlanLine[]; loading: boolean; refresh: () => void; transferWarning: string }>();
-  const emit = defineEmits<{ busy: [value: boolean]; saved: [] }>();
+  const props = defineProps<{ lines: PlanLine[]; loading: boolean; refresh: () => void; transferWarning: string; order: PlanOrder; review: ReturnType<typeof planReview> }>();
+  const emit = defineEmits<{ busy: [value: boolean]; saved: []; review: [action: PlanAction, lines: PlanLine[]] }>();
+  const actionTitle = { approve: '审核选中行', unapprove: '撤审选中行', confirm: '确认备料', unconfirm: '取消确认备料' };
   const user = useUserStore();
   const grouped = ref(false),
     openOnly = ref(false),
@@ -104,6 +123,9 @@
   watch(editing, (value) => emit('busy', value), { flush: 'sync' });
   onBeforeUnmount(() => emit('busy', false));
   const sources: Record<string, [string, string]> = {
+    approved: ['materialPlan', 'approved'],
+    mateSource: ['productionOrderBom', 'mateSource'],
+    spareFlag: ['productionOrderBom', 'spareFlag'],
     sourceOrderNo: ['productionOrder', 'orderNo'],
     itemId: ['productionOrderBom', 'materialId'],
     itemCode: ['productionOrderBom', 'materialCode'],
@@ -124,6 +146,8 @@
     orderColorCode: ['productionOrderLine', 'colorCode'],
   };
   const view = (key: string) => user.canViewField('materialPlanLine', key) && (!sources[key] || user.canViewField(...sources[key]));
+  const confirmation = ref<'all' | boolean>('all');
+  const canFilterConfirmation = computed(() => view('confirmed') && (props.review.confirm || props.lines.some((row) => row.confirmed)));
   const numbers = new Set(['remainingQty', 'plannedQty', 'pendingQty', 'purchasedQty', 'offsetQty', 'issuedQty', 'orderQty', 'singleQty', 'lossRate']);
   const definitions = [
     ['itemCode', '物料编码', 128],
@@ -132,6 +156,10 @@
     ['orderColor', '款色', 100],
     ['orderSize', '尺码', 88],
     ['remainingQty', '未覆盖', 117],
+    ['approved', '行审核', 104],
+    ['confirmed', '备料确认', 108],
+    ['spareFlag', '是否备料', 108],
+    ['mateSource', '物料来源', 108],
     ['purchaseClosed', '采购余料', 116],
     ['unitName', '单位', 84],
     ['accessoryFlag', '类别', 100],
@@ -170,7 +198,7 @@
     list.locate(undefined);
   });
   function setColumns(next: typeof columns.value) {
-    const revised = next.filter((c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
+    const revised = permittedColumns(next, (c) => allowed.value.some((a) => a.dataIndex === c.dataIndex));
     if (columns.value.some((c) => !revised.some((a) => a.dataIndex === c.dataIndex))) table.value?.reset();
     columns.value = revised;
   }
@@ -179,6 +207,9 @@
     const value = row[key as keyof PlanLine];
     if (key === 'accessoryFlag') return value == null ? '' : value ? '辅料' : '面料';
     if (key === 'purchaseClosed') return value == null ? '' : value ? '已结案' : '未结案';
+    if (key === 'approved') return value == null ? '' : value ? '已审核' : '未审核';
+    if (key === 'confirmed') return value == null ? '' : value ? '已确认' : '未确认';
+    if (key === 'spareFlag') return value == null ? '' : value ? '是' : '否';
     return numbers.has(key) ? displayDecimal(value) : value;
   }
   const included = computed(() => {
@@ -189,7 +220,9 @@
       }
       return row;
     });
-    return openOnly.value && view('remainingQty') ? permitted.filter(hasDemand) : permitted;
+    const filtered = canFilterConfirmation.value && confirmation.value !== 'all'
+      ? permitted.filter((row) => row.confirmed === confirmation.value) : permitted;
+    return openOnly.value && view('remainingQty') ? filtered.filter(hasDemand) : filtered;
   });
   const displayed = computed(() => (grouped.value ? groupDemand(included.value) : included.value));
   const visible = ref<PlanLine[]>([]);
@@ -200,17 +233,18 @@
   const selection = computed(() => ({
     ...list.table.rowSelection,
     getCheckboxProps: (row: PlanLine) => ({
-      disabled: blocked.value || (view('remainingQty') && !hasDemand(row) && (grouped.value || !supplyTargets.value.includes('Issue'))),
+      disabled: blocked.value || (view('remainingQty') && !hasDemand(row) && (grouped.value || (!props.review.rowActions.length && !supplyTargets.value.includes('Issue')))),
     }),
   }));
   const selected = computed(() => list.targets);
+  const unapproved = computed(() => props.review.required === true && props.review.approved !== true && selected.value.some((line) => line.approved !== true));
   const supplyTargets = computed(() => {
     if (!user.permissionsReady || !['order:materialplan:query', 'order:materialplan:transfer', 'order:productionorder:query'].every((key) => user.hasPermission(key)) ||
       !['sourceOrderNo', 'itemId', 'itemName', 'plannedQty', 'remainingQty'].every(view)) return [];
     return planTargets.filter((kind) => hasSupplyTarget(user, kind));
   });
   function supplyReady(kind: PlanTarget) {
-    return supplyTargets.value.includes(kind) && !!planOrigin(selected.value, grouped.value) && (kind === 'Issue' || hasDemand(selected.value[0]));
+    return !unapproved.value && supplyTargets.value.includes(kind) && !!planOrigin(selected.value, grouped.value) && (kind === 'Issue' || hasDemand(selected.value[0]));
   }
   function finishSupply() {
     supplyKind.value = undefined;
@@ -270,6 +304,7 @@
     const rows = selected.value;
     if (!hasAction('Purchase') && !hasAction('Requisition')) return '';
     if (props.transferWarning) return props.transferWarning;
+    if (unapproved.value) return '所选需求包含未审核或无权查看的行，请切换到需求明细核对。';
     if (!rows.length) return '';
     if (
       !['sourceOrderNo', 'itemId', 'accessoryFlag', 'plannedQty', 'remainingQty', 'unitName', 'po'].every(view) ||

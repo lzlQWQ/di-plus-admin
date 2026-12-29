@@ -87,13 +87,15 @@
             <small v-if="canDate && orders.current?.deliveryDate">交货 {{ orders.current.deliveryDate }}</small>
             <a-tag v-if="review.required === false">计划免审</a-tag>
             <a-tag v-if="review.approved === true" color="green">计划已审核</a-tag>
+            <a-tag v-else-if="review.partial" color="blue">计划部分审核</a-tag>
             <a-tag v-else-if="review.required === true" color="orange">{{ review.approved === false ? '计划待审核' : '计划需审核' }}</a-tag>
+            <a-tag v-if="review.confirm && review.required">审核前须确认备料</a-tag>
             <a-button
               v-if="review.action"
               :disabled="busy || loading || fetchingLines"
               :loading="submitting"
               :danger="review.action === 'unapprove'"
-              @click="openReview"
+              @click="openReview()"
             >{{ reviewTitle[review.action] }}</a-button
             >
           </div>
@@ -105,7 +107,10 @@
           :lines="orders.current.lines || []"
           :loading="loading || fetchingLines || !!command || submitting"
           :transfer-warning="review.transferWarning"
+          :order="orders.current"
+          :review="review"
           :refresh="reload"
+          @review="openReview"
           @busy="setBusy"
           @saved="afterSave"
         />
@@ -116,18 +121,22 @@
       </a-card>
     </div>
     <a-modal
-      v-if="command && command.action === review.action"
+      v-if="command && permitted(command)"
       open
       :title="reviewTitle[command.action]"
       :confirm-loading="submitting"
-      :ok-button-props="{ danger: command.action === 'unapprove' }"
+      :ok-button-props="{ danger: command.action.startsWith('un') }"
       @cancel="!submitting && (command = undefined)"
       @ok="submitReview"
     >
-      <p>确认{{ command.action === 'approve' ? '审核' : '撤审' }}生产单「{{ orders.current?.orderNo }}」的整张物料计划？</p>
-      <p>操作范围包括未勾选和被筛选隐藏的需求。</p>
+      <p v-if="command.rows">对生产单「{{ orders.current?.orderNo }}」选中的 {{ command.rows.length }} 条需求执行「{{ reviewTitle[command.action] }}」？</p>
+      <template v-else>
+        <p>确认{{ command.action === 'approve' ? '审核' : '撤审' }}生产单「{{ orders.current?.orderNo }}」的整张物料计划？</p>
+        <p>操作范围包括未勾选和被筛选隐藏的需求。</p>
+      </template>
       <p v-if="command.action === 'approve'">系统会按公司配置依次抵扣库存、在途量，再按未覆盖量生成采购单。任一步失败将一并撤回本次审核。</p>
-      <p v-else>请先释放申购、采购、库存及在途抵扣的有效占用。</p>
+      <p v-else-if="command.action === 'confirm'">确认备料后仍需审核，确认本身不占用库存和在途量。</p>
+      <p v-else>请先释放申购、采购、物料加工、领料、库存及在途抵扣的有效占用。</p>
     </a-modal>
   </section>
   <a-result v-else status="403" title="请检查物料计划与生产订单查询权，以及单号和生产状态查看权" />
@@ -140,7 +149,7 @@
   import { message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, LeftOutlined } from '@ant-design/icons-vue';
   import { queryPlan, reviewPlan } from '/@/api/business/order/material-plan/material-plan-api';
-  import { planReview, type PlanAction, type PlanOrder, type PlanQuery } from '/@/api/business/order/material-plan/material-plan-model';
+  import { planReview, selectedForReview, type PlanAction, type PlanLine, type PlanOrder, type PlanQuery, type PlanSelection } from '/@/api/business/order/material-plan/material-plan-model';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -198,7 +207,8 @@
     editing = ref(false),
     submitting = ref(false),
     details = ref(false);
-  const command = shallowRef<{ action: PlanAction; id: PlanOrder['id']; version: number; session: ReturnType<typeof captureSession> }>();
+  type Command = { action: PlanAction; id: PlanOrder['id']; version: number; session: ReturnType<typeof captureSession>; rows?: PlanSelection[] };
+  const command = shallowRef<Command>();
   const busy = computed(() => editing.value || !!command.value || submitting.value);
   function setBusy(value: boolean) {
     editing.value = value;
@@ -211,13 +221,17 @@
       details.value = true;
     },
   });
-  const reviewTitle = { approve: '审核计划', unapprove: '撤审计划' };
+  const reviewTitle = { approve: '审核计划', unapprove: '撤审计划', confirm: '确认备料', unconfirm: '取消确认备料' };
   const review = computed(() => planReview(canQuery.value ? orders.current : undefined, user, canLines.value));
-  function openReview() {
+  function permitted(target: Command) {
+    return target.rows ? review.value.rowActions.includes(target.action) : review.value.action === target.action;
+  }
+  function openReview(action: PlanAction | undefined = review.value.action, lines?: PlanLine[]) {
     const order = orders.current;
-    const action = review.value.action;
     if (!active || busy.value || loading.value || fetchingLines.value || !action || order?.version == null) return;
-    command.value = { action, id: order.id, version: order.version, session: captureSession() };
+    const rows = lines && selectedForReview(order, action, lines);
+    if (lines && (!rows || !review.value.rowActions.includes(action))) return;
+    command.value = { action, id: order.id, version: order.version, session: captureSession(), rows };
   }
   async function submitReview() {
     const target = command.value;
@@ -232,14 +246,14 @@
       !isCurrentSession(session) ||
       order?.id !== id ||
       order.version !== version ||
-      review.value.action !== action
+      !permitted(target)
     ) {
       command.value = undefined;
       return;
     }
     submitting.value = true;
     try {
-      await reviewPlan(action, id, version);
+      await reviewPlan(action, id, version, target.rows);
       if (active && isCurrentSession(session) && command.value === target) message.success(reviewTitle[action] + '成功');
     } catch {
       // 公共请求层提示业务错误或结果未知，只刷新核对状态，不重发写请求。
@@ -253,8 +267,8 @@
     }
   }
   watch(
-    () => review.value.action,
-    () => (command.value = undefined)
+    () => command.value && permitted(command.value),
+    (valid) => { if (valid === false) command.value = undefined; }
   );
   function orderRow(row: PlanOrder, index: number) {
     const attrs = orders.customRow(row, index);
@@ -306,6 +320,8 @@
         order.version = detail.version;
         order.approvalRequired = detail.approvalRequired;
         order.approved = detail.approved;
+        order.partialApproved = detail.partialApproved;
+        order.confirmationRequired = detail.confirmationRequired;
         order.lines = detail.lines || [];
       } catch {
         if (token === detailGeneration && isCurrentSession(session)) failed.value = true;

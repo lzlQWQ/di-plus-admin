@@ -97,7 +97,7 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('整张订单物料计划审核', () => {
-  it('查看明细时更新版本，限制申购直采但允许抵扣，审核一次后刷新放行', async () => {
+  it('查看明细时更新版本，同步限制申购、直采和抵扣，审核一次后刷新放行', async () => {
     api.page
       .mockResolvedValueOnce(page(false, true, 0))
       .mockResolvedValueOnce(page(false, true, 1))
@@ -106,7 +106,7 @@ describe('整张订单物料计划审核', () => {
     await selectDemand();
     expect(button('生成申购单')?.disabled).toBe(true);
     expect(button('直接采购')?.disabled).toBe(true);
-    expect(button('库存抵扣')?.disabled).toBe(false);
+    expect(button('库存抵扣')?.disabled).toBe(true);
     await click(root, '审核计划');
     expect(content(root)).toContain('整张物料计划');
     const confirm = find('modal')!.onOk;
@@ -118,6 +118,74 @@ describe('整张订单物料计划审核', () => {
     await selectDemand();
     expect(button('生成申购单')?.disabled).toBe(false);
     expect(button('直接采购')?.disabled).toBe(false);
+    expect(button('库存抵扣')?.disabled).toBe(false);
+  });
+
+  it('逐行确认、审核和撤审只提交所选行，每步使用刷新后的版本', async () => {
+    let version = 3;
+    api.page.mockImplementation(async () => {
+      const result = page(false, true, version);
+      const order = result.data.list[0];
+      Object.assign(order, { partialApproved: version === 5, confirmationRequired: true });
+      Object.assign(order.lines[0], { sourceOrderVersion: version, approved: version === 5, confirmed: version >= 4 });
+      return result;
+    });
+    api.put.mockImplementation(async () => { version++; return { data: id }; });
+    const { root, find, button, selectDemand } = await mount();
+    for (const [label, action] of [['确认备料', 'confirm'], ['审核选中行', 'approve'], ['撤审选中行', 'unapprove'], ['取消确认备料', 'unconfirm']]) {
+      await selectDemand();
+      const current = version;
+      expect(button('直接采购')?.disabled).toBe(version !== 5);
+      if (version === 3) expect(button('审核选中行')?.disabled).toBe(true);
+      if (version === 5) expect(content(root)).toContain('计划部分审核');
+      expect(button(label)?.disabled).toBe(false);
+      await click(root, label);
+      expect(content(root)).toContain('选中的 1 条需求');
+      await find('modal')!.onOk();
+      await settle();
+      expect(api.put).toHaveBeenLastCalledWith('/admin/order/material-plan/' + action, {
+        id, version: current, rows: [{ sourceBomId: '2', sourceLineId: '1' }],
+      });
+    }
+  });
+
+  it('无确认状态查看权限时隐藏确认操作和字段', async () => {
+    denied.add('materialPlanLine.confirmed');
+    api.page.mockImplementation(async () => {
+      const result = page();
+      Object.assign(result.data.list[0], { confirmationRequired: true });
+      Object.assign(result.data.list[0].lines[0], { sourceOrderVersion: 0, approved: false, confirmed: true });
+      return result;
+    });
+    const { button, selectDemand, root } = await mount();
+    await selectDemand();
+    expect(button('确认备料')).toBeUndefined();
+    expect(button('取消确认备料')).toBeUndefined();
+    expect(button('审核选中行')?.disabled).toBe(true);
+    const table = all(root).find((el) => el.type === 'table' && el.props['row-selection'])!.props;
+    expect(table.columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'confirmed' }));
+  });
+
+  it('备料筛选在同一订单的全部明细中生效，勾选后才允许确认', async () => {
+    api.page.mockImplementation(async () => {
+      const result = page();
+      const order = result.data.list[0];
+      Object.assign(order, { confirmationRequired: true });
+      Object.assign(order.lines[0], { sourceOrderVersion: 0, approved: false, confirmed: false });
+      order.lines.push(Object.assign({}, order.lines[0], { sourceLineIds: ['2'], confirmed: true }));
+      return result;
+    });
+    const { root, button } = await mount();
+    const radio = all(root).find((el) => el.type === 'radio-group' && content(el).includes('全部备料'))!.props;
+    const table = () => all(root).find((el) => el.type === 'table' && el.props['row-selection'])!.props;
+    expect(button('确认备料')?.disabled).toBe(true);
+    expect(table()['data-source']).toHaveLength(2);
+    radio['onUpdate:value'](false);
+    await settle();
+    expect(table()['data-source'].map((row: { sourceLineIds: string[] }) => row.sourceLineIds)).toEqual([['1']]);
+    radio['onUpdate:value'](true);
+    await settle();
+    expect(table()['data-source'].map((row: { sourceLineIds: string[] }) => row.sourceLineIds)).toEqual([['2']]);
   });
 
   it('免审时保留历史撤审，失败后重新查询且不重放', async () => {
