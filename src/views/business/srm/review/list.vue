@@ -510,7 +510,7 @@
     margin-bottom: 12px;
   }
   /* 窄栏两列显示短下拉，查询操作仍独占一行。 */
-  @container query (min-width: 280px) and (max-width: 560px) {
+  @container query (min-width: 244px) and (max-width: 560px) {
     .reviews .query-form-row > .query-form-item:has(.ant-select) {
       flex: 1 1 calc(50% - 4px);
     }
@@ -531,6 +531,7 @@
     }
   }
   @container (max-width: 420px) {
+    .reviews .query-form-item :deep(.ant-btn),
     .reviews .table-operate-block :deep(.ant-btn) {
       padding-inline: 8px;
     }
