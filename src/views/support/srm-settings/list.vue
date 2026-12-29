@@ -17,6 +17,13 @@
                   {{ group.editable ? '设置' : '查看' }}{{ group.title }}
                 </a-button>
               </template>
+              <a-alert v-if="!group.switches && admissionHint" class="approval-hint" type="warning" show-icon :message="admissionHint">
+                <template v-if="canSetApproval" #action>
+                  <a-button size="small" :disabled="editor?.open || loading" @click="editor?.showModal(false, '审批与交接')">
+                    设置准入审批人
+                  </a-button>
+                </template>
+              </a-alert>
               <ArchiveSummary :fields="group.fields" />
             </RecordSection>
           </a-card>
@@ -64,6 +71,23 @@
   );
   const signature = computed(() => visible.value.flatMap((section) => section.keys).join(','));
   const labels = { ...settingLabels, ...switchLabels };
+  const approvalKeys = ['firstDirectorId', 'secondDirectorId', 'financeId'] as const;
+  const canEditGroup = (switches: boolean) =>
+    user.hasPermission(switches ? 'srm:rules:switch' : 'srm:rules:settings') &&
+    user.canViewField('srmRules', 'reason') && user.canEditField('srmRules', 'reason');
+  const canSetApproval = computed(() => canEditGroup(false) && approvalKeys.some((key) => user.canEditField('srmRules', key)));
+  const admissionHint = computed(() => {
+    const row = current.value;
+    if (!row || !approvalKeys.every((key) => canViewSetting(user, key))) return '';
+    const missing = approvalKeys.filter((key) => !row[key]);
+    if (missing.length) {
+      // 已保存配置中不可见的人员也会返回空值，不能将其断定为未指定。
+      const state = row.version === 0 ? '尚未设置' : '未设置或当前不可见';
+      return `供方准入需要三位不同的审批人。${missing.map((key) => labels[key]).join('、')}${state}，请在「审批与交接」中核对。`;
+    }
+    if (new Set(approvalKeys.map((key) => row[key])).size < 3) return '准入审批人有重复。请在「审批与交接」中指定两位不同的总监和独立的财务审核人。';
+    return '';
+  });
   function describe(key: Key) {
     const value = current.value?.[key];
     if (value == null) return '—';
@@ -80,10 +104,7 @@
       title,
       switches,
       hint,
-      editable:
-        user.hasPermission(switches ? 'srm:rules:switch' : 'srm:rules:settings') &&
-        user.canEditField('srmRules', 'reason') &&
-        keys.some((key) => user.canEditField('srmRules', key)),
+      editable: canEditGroup(switches) && keys.some((key) => user.canEditField('srmRules', key)),
       fields: keys.map((key) => ({ key, title: labels[key], text: describe(key) })),
     }))
   );
@@ -129,5 +150,13 @@
   }
   .settings-content {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr));
+  }
+  .approval-hint {
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .approval-hint :deep(.ant-alert-content) {
+    flex-basis: min(100%, 260px);
   }
 </style>

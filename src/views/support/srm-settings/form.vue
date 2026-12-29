@@ -14,12 +14,14 @@
     <a-spin :spinning="loading">
       <a-form v-if="!loading && open" :model="draft" layout="vertical" :disabled="saving">
         <RecordSection :title="tab" :hint="hints[tab]">
+          <a-alert v-if="tab === '审批与交接' && approvalNotice" class="approval-notice" type="warning" show-icon :message="approvalNotice" />
           <div class="settings-grid">
             <a-form-item v-for="key in visible" :key="key" :name="key" :label="labels[key]">
               <BooleanSelect
                 v-if="isSwitch(key)"
                 v-model:value="draft[key]"
                 :width="148"
+                :allow-clear="false"
                 :disabled="!writable(key) || saving"
                 :true-label="key === 'strict' ? '强制校验' : '启用'"
                 :false-label="key === 'strict' ? '仅提示' : '关闭'"
@@ -33,6 +35,7 @@
               <BooleanSelect
                 v-else-if="key === 'devIncludeChildren' || key === 'supplyIncludeChildren'"
                 v-model:value="draft[key]"
+                :allow-clear="false"
                 :disabled="!writable(key) || saving"
               />
               <EnumSelect
@@ -47,7 +50,14 @@
                 placeholder="1 至 180 天"
                 :disabled="!writable(key) || saving"
               />
-              <CommonSelect v-else type="user" v-model:value="draft[key]" :multiple="key.endsWith('Ids')" :disabled="!writable(key) || saving" />
+              <CommonSelect
+                v-else
+                type="user"
+                v-model:value="draft[key]"
+                :placeholder="'请选择' + labels[key]"
+                :multiple="key.endsWith('Ids')"
+                :disabled="!writable(key) || saving"
+              />
               <template v-if="!writable(key)" #extra><span class="locked">无修改权限</span></template>
             </a-form-item>
           </div>
@@ -134,13 +144,13 @@
     合作与对账: ['relationDual', 'reconciliation'],
   };
   const hints: Record<string, string> = {
-    评分中心: '实际部门、中心配置和评分授权同时满足时才可评分。部门与评分员须配套设置。',
-    审批与交接: '评分由实际部门负责人审批。合作双审需指定两位不同的总监，不能由申请人自审。',
+    评分中心: '按中心选择部门及其评分人。评分人须在所选范围内，由其实际部门负责人审批，不能自审。',
+    审批与交接: '准入依次由第一总监、第二总监、财务审核人审批。启用、停用和清退由两位总监审批，资料变更仅由财务审核。审批人不能是申请人。',
     评估周期: '周期与期限须同时设置或同时清空。首次评估须人工评分，初始化分值不能完成首评。',
     物料与采购: '仅提示模式仍会拦截越权、无供货关系、暂停和淘汰的组合。关闭入口不回改历史选商。',
     内部询价: '先启用内部询价，再按需启用提醒或转草稿。定标时须选定目标并确认，草稿仍须审核。',
     评估与提醒: '批量保持依赖保持原评分。首评、在审及无历史评分均不可保持。',
-    合作与对账: '合作双审需先配置两位审核人。对账只核对差异，不写入原系统。',
+    合作与对账: '合作状态双审仅控制供货组合的状态变更，关闭后准入仍需两位总监和财务审核。对账只核对差异，不写入原系统。',
   };
   const user = useUserStore();
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
@@ -180,9 +190,21 @@
     can(switches.value ? 'switch' : 'settings') &&
     view(key) &&
     user.canEditField('srmRules', key) &&
+    view('reason') &&
     user.canEditField('srmRules', 'reason');
   const maySave = computed(() => Object.values(groups.value).flat().some(writable));
   const patch = computed(() => settingsPatch(original.value, draft.value, switches.value, writable));
+  const approvalNotice = computed(() => {
+    if (!view('firstDirectorId') || !view('secondDirectorId')) return '';
+    const { firstDirectorId, secondDirectorId, financeId } = draft.value;
+    if (firstDirectorId && firstDirectorId === secondDirectorId) return '第一总监和第二总监不能是同一人。';
+    if (!!firstDirectorId !== !!secondDirectorId) return '请同时设置两位总监或同时清空。人员不可见时请联系管理员核对。';
+    if (!firstDirectorId) return '办理准入、启停或清退前，请指定两位不同的总监。';
+    if (!view('financeId')) return '';
+    if (!financeId) return '办理准入或资料变更前，请核对财务审核人。';
+    if (financeId === firstDirectorId || financeId === secondDirectorId) return '财务审核人与总监重复。可保存此设置，但办理准入须由三位不同人员审批。';
+    return '';
+  });
   let session = captureSession();
   let sequence = 0;
   function close() {
@@ -208,10 +230,10 @@
     }
   );
   onBeforeUnmount(close);
-  async function showModal(isSwitches: boolean) {
+  async function showModal(isSwitches: boolean, preferredTab?: string) {
     if (busy.value || open.value || !can('query')) return;
     switches.value = isSwitches;
-    tab.value = tabs.value[0] ?? '';
+    tab.value = preferredTab && tabs.value.includes(preferredTab) ? preferredTab : tabs.value[0] ?? '';
     if (!tab.value) return message.warning('没有可查看的配置项或关联人员姓名权限');
     session = captureSession();
     const ticket = ++sequence;
@@ -236,7 +258,25 @@
     try {
       const body = patch.value;
       if (!body) return message.warning('请先修改配置');
+      // 已保存但不可见的节点也会以空值返回。旧版空节点由服务端核对，不能强制要求补齐未授权字段。
+      if (('firstDirectorId' in body || 'secondDirectorId' in body) && writable('firstDirectorId') && writable('secondDirectorId')) {
+        const { firstDirectorId, secondDirectorId } = draft.value;
+        const incomplete = !!firstDirectorId !== !!secondDirectorId;
+        const introduced = original.value.version === 0 || (firstDirectorId ? 'secondDirectorId' : 'firstDirectorId') in body;
+        if ((incomplete && introduced) || (firstDirectorId && firstDirectorId === secondDirectorId)) {
+          tab.value = '审批与交接';
+          return message.warning(approvalNotice.value);
+        }
+      }
       if (!body.reason) return message.warning('请填写本次变更原因');
+      if (
+        ('reviewMode' in body || 'reviewDueDays' in body) &&
+        writable('reviewMode') && writable('reviewDueDays') &&
+        !!draft.value.reviewMode !== (draft.value.reviewDueDays != null)
+      ) {
+        tab.value = '评估周期';
+        return message.warning('请同时设置评估周期和评估期限，或同时清空');
+      }
       if (
         'reviewDueDays' in body &&
         draft.value.reviewDueDays != null &&
@@ -279,6 +319,13 @@
   }
   .settings-grid :deep(.ant-form-item) {
     min-width: 0;
+  }
+  .settings-grid :deep(.ant-select),
+  .settings-grid :deep(.ant-input-number) {
+    width: 100% !important;
+  }
+  .approval-notice {
+    margin-bottom: 12px;
   }
   .locked {
     color: var(--record-danger);

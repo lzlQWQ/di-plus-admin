@@ -119,6 +119,74 @@ beforeEach(() => {
 afterEach(() => dispose.splice(0).forEach((fn) => fn()));
 
 describe('系统支撑中的供应商配置', () => {
+  it('空配置直达准入审批，校验两个独立节点，保存三位审核人并刷新状态', async () => {
+    api.settings.mockResolvedValue({ data: { version: 0 } });
+    const { root } = mount('page');
+    await settle();
+    expect(all(root).find((item) => item.type === 'a-alert')?.props.message).toContain('第一总监、第二总监、财务审核人尚未设置');
+    await click(root, '设置准入审批人');
+    expect(content(root)).toContain('资料变更仅由财务审核');
+    expect(all(root).filter((item) => item.type === 'people-select').map((item) => item.props.placeholder)).toEqual([
+      '请选择第一总监', '请选择第二总监', '请选择财务审核人', '请选择接手人',
+    ]);
+    update(root, 'people-select', id);
+    await settle();
+    await click(root, '保存');
+    expect(api.warn).toHaveBeenLastCalledWith(expect.stringContaining('同时设置两位总监'));
+    update(root, 'people-select', id, 1);
+    await settle();
+    await click(root, '保存');
+    expect(api.warn).toHaveBeenLastCalledWith(expect.stringContaining('不能是同一人'));
+    expect(api.updateSettings).not.toHaveBeenCalled();
+    update(root, 'people-select', '3', 1);
+    update(root, 'people-select', '3', 2);
+    await settle();
+    expect(all(root).some((item) => item.type === 'a-alert' && item.props.message.includes('财务审核人与总监重复'))).toBe(true);
+    update(root, 'people-select', '4', 2);
+    update(root, 'a-textarea', ' 新配置 ');
+    const approvers = { firstDirectorId: id, secondDirectorId: '3', financeId: '4' };
+    api.settings.mockResolvedValueOnce({ data: { ...approvers, version: 1 } });
+    await settle();
+    await click(root, '保存');
+    expect(api.updateSettings).toHaveBeenCalledOnce();
+    expect(api.updateSettings.mock.calls[0][0]).toEqual({ ...approvers, version: 0, reason: '新配置' });
+    expect(content(root)).not.toContain('设置准入审批人');
+    expect(content(root)).not.toContain(id);
+  });
+  it('仅修改周期时不要求总监和财务，隐藏的人员不校验、不提示、不提交', async () => {
+    denied.add('systemUser.realName');
+    const { root } = mount('page');
+    await settle();
+    expect(content(root)).not.toContain('设置准入审批人');
+    await click(root, '设置组织与周期');
+    const tabs = all(root).find((item) => item.type === 'tabs')!;
+    expect(tabs.props.tabs).not.toContain('审批与交接');
+    tabs.props['onUpdate:modelValue']('评估周期');
+    await settle();
+    update(root, 'a-input-number', 20);
+    update(root, 'a-textarea', '调整评估期限');
+    await settle();
+    await click(root, '保存');
+    expect(api.updateSettings.mock.calls[0][0]).toEqual({ id, version: 2, reason: '调整评估期限', reviewDueDays: 20 });
+  });
+  it('组织设置分开保存两个部门和评分员，人员主键不转换为数字', async () => {
+    api.settings.mockResolvedValue({ data: { version: 0, devScorerIds: [], supplyScorerIds: [] } });
+    const { root, form } = mount(true);
+    await form.showModal(false);
+    await settle();
+    expect(all(root).filter((item) => item.type === 'department-select').every((item) => item.props.source === 'options')).toBe(true);
+    expect(all(root).filter((item) => item.type === 'people-select').every((item) => item.props.multiple)).toBe(true);
+    update(root, 'department-select', '10');
+    update(root, 'department-select', '11', 1);
+    update(root, 'people-select', [id]);
+    update(root, 'people-select', ['4'], 1);
+    update(root, 'a-textarea', '配置评分人');
+    await settle();
+    await click(root, '保存');
+    expect(api.updateSettings.mock.calls[0][0]).toEqual({
+      version: 0, reason: '配置评分人', devDepartmentId: '10', supplyDepartmentId: '11', devScorerIds: [id], supplyScorerIds: ['4'],
+    });
+  });
   it('查看当前设置，修改开关后重新加载，隐藏人员主键', async () => {
     const { root } = mount('page');
     await settle();
