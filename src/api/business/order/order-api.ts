@@ -924,10 +924,16 @@ function accessoryRequisitionApi() {
   };
 }
 
+export interface PurchaseSelection {
+  selectionStamp?: string;
+  selectionConfirmed?: boolean;
+  selectionReason?: string;
+}
+
 export interface RequisitionPurchase {
   id: Id;
   version: number;
-  lines: { id: Id; partyId: Id; quantity: string; purchasedQuantity: string }[];
+  lines: (PurchaseSelection & { id: Id; partyId: Id; quantity: string; purchasedQuantity: string })[];
 }
 
 /** 分供应商创建采购草稿，仅传入行键、本次选择与并发校验信息。 */

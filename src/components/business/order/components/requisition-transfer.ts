@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
-import { isFabric, kinds, type Kind, type Line, type Order, type RequisitionPurchase } from '/@/api/business/order/order-api';
+import { isFabric, kinds, type Kind, type Line, type Order, type PurchaseSelection, type RequisitionPurchase } from '/@/api/business/order/order-api';
+import type { SupplierChoice } from '/@/api/business/srm/selection/selection-model';
 import type { Id } from '/@/types/id';
 
 type Rights = {
@@ -53,7 +54,43 @@ export function validTransfer(quantity?: string | null, remaining?: string) {
   return !!quantity && !!remaining && new Quantity(quantity).gt(0) && new Quantity(quantity).lte(remaining);
 }
 
-export type PurchaseChoice = Line & { id: Id; remaining: string; take: string | null; partyId?: Id; partyName?: string };
+export type PurchaseChoice = Line & {
+  id: Id;
+  remaining: string;
+  take: string | null;
+  partyId?: Id;
+  partyName?: string;
+  selection?: PurchaseSelection;
+  grade?: string;
+};
+
+export function selectionFields(choice: SupplierChoice, write: (key: string) => boolean): PurchaseSelection {
+  if (choice.warning && choice.confirmed && !write('selectionConfirmed')) throw new Error('缺少低等级供应商确认权限');
+  if (choice.limited && (!choice.reason?.trim() || !write('selectionReason'))) throw new Error('请核对限制合作选用原因及填写权限');
+  return {
+    selectionStamp: choice.stamp,
+    ...(choice.warning && choice.confirmed ? { selectionConfirmed: true } : {}),
+    ...(choice.limited ? { selectionReason: choice.reason?.trim() } : {}),
+  };
+}
+
+/** 同一物料可以来自不同申购行，按本次勾选顺序逐行绑定，禁止用物料 ID 去重。 */
+export function assignSelection(rows: PurchaseChoice[], choice: SupplierChoice, write: (key: string) => boolean) {
+  const fields = selectionFields(choice, write);
+  if (choice.lines.length !== rows.length || rows.some((r, i) => r.itemId !== choice.lines[i].itemId || !choice.lines[i].stamp))
+    throw new Error('申购行或供货范围已改变，请重新选择供应商');
+  rows.forEach((row, i) => {
+    const line = choice.lines[i];
+    row.partyId = choice.archiveId;
+    row.partyName = choice.name;
+    row.grade = line.grade === 'UNRATED' ? '未定级' : line.grade + ' 级';
+    row.selection = {
+      selectionStamp: line.stamp,
+      ...(line.state === 'FORMAL' && !['S', 'A', 'B'].includes(line.grade) && fields.selectionConfirmed ? { selectionConfirmed: true } : {}),
+      ...(line.state === 'LIMITED' ? { selectionReason: fields.selectionReason } : {}),
+    };
+  });
+}
 
 /** 限定提交内容，物料、价格、来源和余量在后端重新核实。 */
 export function splitPurchaseInput(order: Order, chosen: PurchaseChoice[]): RequisitionPurchase {
@@ -65,7 +102,7 @@ export function splitPurchaseInput(order: Order, chosen: PurchaseChoice[]): Requ
     if (seen.has(row.id) || !row.take || row.purchasedQuantity == null || !validTransfer(row.take, remainingQty(row)))
       throw new Error('申购明细重复或采购量无效，请核对后重试');
     seen.add(row.id);
-    return { id: row.id, partyId: row.partyId, quantity: row.take, purchasedQuantity: row.purchasedQuantity };
+    return { id: row.id, partyId: row.partyId, quantity: row.take, purchasedQuantity: row.purchasedQuantity, ...row.selection };
   });
   return { id: order.id, version: order.version, lines };
 }

@@ -15,13 +15,13 @@
   />
 </template>
 <script setup lang="ts">
-  import { computed, ref, onBeforeUnmount } from 'vue';
+  import { computed, ref, onBeforeUnmount, watch } from 'vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
   import { isFabric, type Kind } from '/@/api/business/order/order-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  const props = defineProps<{ kind: Kind; showCode: boolean; showName: boolean; value?: string; label?: string; disabled: boolean }>();
+  const props = defineProps<{ kind: Kind; showCode: boolean; showName: boolean; value?: string; label?: string; disabled: boolean; supplyArchiveId?: string }>();
   const emit = defineEmits<{ pick: [id: string, code: string, name: string] }>();
   const rows = ref<{ value: string; label: string; code: string; name: string }[]>([]),
     loading = ref(false);
@@ -44,7 +44,7 @@
       const { data } =
         props.kind === 'productionOrder'
           ? await itemApi.page(params)
-          : await (isFabric(props.kind) ? materialItemApi : materialAccessoryApi).queryPage(params);
+          : await (isFabric(props.kind) ? materialItemApi : materialAccessoryApi).queryPage({ ...params, supplyArchiveId: props.supplyArchiveId });
       if (token !== seq || !isCurrentSession(session)) return;
       const next = (data.list || [])
         .filter((r) => r.code && r.name)
@@ -99,6 +99,10 @@
     const selected = rows.value.find((o) => o.value === id);
     if (selected) emit('pick', id, selected.code, selected.name);
   }
+  watch(() => props.supplyArchiveId, () => {
+    opened(false);
+    rows.value = [];
+  });
   onBeforeUnmount(() => {
     seq++;
     clearTimeout(timer);

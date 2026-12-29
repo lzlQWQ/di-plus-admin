@@ -1,7 +1,7 @@
 <template>
   <section :data-change-field="group" class="settlement">
     <header>
-      <RowSettings :group="group" />
+      <RowSettings v-if="!referenceOnly" :group="group" />
       <strong>{{ expense ? '其它费用' : '分期付款' }} · {{ rows.length }} 行</strong>
       <a-space wrap>
         <span v-if="visible('amount')"
@@ -83,7 +83,7 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import { useRowColumns } from '/@/components/business/design/row-columns';
   const rowColumns = useRowColumns();
-  const props = defineProps<{ rows: SettlementRow[]; group: 'expenses' | 'installments'; resource: string; editable: boolean; total?: string }>();
+  const props = defineProps<{ rows: SettlementRow[]; group: 'expenses' | 'installments'; resource: string; editable: boolean; total?: string; referenceOnly?: boolean }>();
   const emit = defineEmits<{ 'update:rows': [rows: SettlementRow[]]; savedAction: [key: string] }>();
   const user = useUserStore(),
     Money = Decimal.clone({ precision: 56 });

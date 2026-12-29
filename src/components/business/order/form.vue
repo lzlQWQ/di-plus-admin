@@ -4,7 +4,7 @@
     :initial-dock-width="1024"
     :open="open"
     :title="reverseMps ? '独立制单并生成生产订单' : draft.id ? meta.title + ' · ' + (draft.orderNo || '详情') : '新建' + meta.title"
-    :draft="{ ...draft, extensions: extensionValues, adjustmentDraft: adjustDraft }"
+    :draft="{ ...draft, extensions: extensionValues, adjustmentDraft: adjustDraft, reviewedSupplier: reviewed?.stamp }"
     :change-labels="{
       ...labels,
       productionBom: '订单 BOM',
@@ -13,6 +13,7 @@
       milestones: '周期节点',
       adjustmentDraft: purchase ? '审后调价' : 'PO 调整',
       extensions: '动态字段',
+      reviewedSupplier: '采购选商复核',
     }"
     :busy="busy"
     :navigation="draft.id ? navigation : undefined"
@@ -79,6 +80,12 @@
               v-model:value="draft.requestType"
               :disabled="!write(field)"
             />
+            <div v-else-if="field === 'partyId' && srm" class="supplier-choice">
+              <a-button :disabled="!maySelect || busy" :title="draft.partyName" @click="openSuppliers()">
+                {{ draft.partyName || '按供货范围选择' }}
+              </a-button>
+              <a-button v-if="draft.partyId" type="link" :disabled="busy" @click="selectPartner('partyId')">清空</a-button>
+            </div>
             <PartnerSelect
               v-else-if="field === 'factoryId' || (field === 'partyId' && !production)"
               :kind="field === 'partyId' ? 'supplier' : 'factory'"
@@ -192,6 +199,15 @@
             </a-form-item>
           </template>
         </a-form>
+        <a-alert v-if="block === 'main' && srm && editable && selectionMessage" show-icon
+          :type="selectionConflict || priceChange || !maySelect ? 'warning' : 'info'" :message="selectionMessage">
+          <template #action>
+            <a-space wrap>
+              <a-button v-if="purchase && maySelect && draft.partyId" size="small" :disabled="busy" @click="openSuppliers(undefined, true)">复核当前供应商</a-button>
+              <a-button v-if="maySelect && write('partyId')" size="small" :disabled="busy" @click="openSuppliers()">查看候选</a-button>
+            </a-space>
+          </template>
+        </a-alert>
         <a-tabs v-if="block === 'main'" v-model:active-key="tab" class="order-tabs" :tab-bar-gutter="16">
           <template #rightExtra>
             <a-button v-if="canReadProductionText" v-privilege="'order:productionorder:import'" :disabled="busy"
@@ -219,6 +235,7 @@
           <a-tab-pane v-if="extraFields.length > inlineLimit" key="extensions" :tab="'动态字段 · ' + extraFields.length" />
           <a-tab-pane v-if="production && view('lines') && visibleLine.length" key="vertical" tab="纵向明细" />
           <a-tab-pane v-if="view('lines') && visibleLine.length" key="summary" tab="汇总数据" />
+          <a-tab-pane v-if="canReadHistory" key="selectionHistory" tab="选商记录" />
           <a-tab-pane v-if="hasShares" key="shares" tab="需求分摊" />
           <a-tab-pane v-if="purchase && view('installments')" key="installments" tab="分期付款" />
           <a-tab-pane v-if="purchase && view('expenses')" key="expenses" tab="其它费用" />
@@ -294,7 +311,7 @@
             <a-radio-group v-model:value="lineGroup" button-style="solid" class="line-groups">
               <a-radio-button v-for="group in enabledGroups" :key="group.key" :value="group.key">{{ group.title }}</a-radio-button>
             </a-radio-group>
-            <RowSettings group="lines" :disabled="busy" />
+            <RowSettings v-if="!referenceOnly" group="lines" :disabled="busy" />
             <a-space wrap v-if="editable && write('lines')">
               <a-button v-if="!production && lineGroup === 'supply' && lineView('unitRate')" :disabled="busy" @click="convertSupplier">{{
                 requisition ? '按申购量换算' : '按采购量换算'
@@ -322,6 +339,7 @@
             <template #bodyCell="{ column, record: line, index }">
               <RowCell v-if="column.dynamic" group="lines" :item="column.dynamic" :rows="[line]" :editable="write('lines') && !busy" />
               <template v-else-if="column.dataIndex === 'position'">{{ index + 1 }}</template>
+              <template v-else-if="column.dataIndex === 'srmSupply'">{{ supplyDetails.get(line) || '—' }}</template>
               <template v-else-if="column.dataIndex === 'tools'">
                 <a-space :size="8">
                   <a-button v-if="production && !line.id" type="link" size="small" :disabled="!canAdd || busy || !line.itemId" data-design-trigger="saved" data-design-button="明细·配码" @click="matrix(line)"
@@ -361,8 +379,14 @@
               <template v-else-if="column.dataIndex === 'requisitionClosed'">{{ line.requisitionClosed ? '是' : '否' }}</template>
               <template v-else-if="column.dataIndex === 'cuttingPlanId'">{{ line.cuttingPlanNo || '—' }}</template>
               <template v-else-if="column.dataIndex === 'suggestedSupplierId'">
+                <div v-if="srm && lineWrite('suggestedSupplierId', line) && available('partyId')" class="supplier-choice">
+                  <a-button :disabled="!maySelect || busy" :title="line.suggestedSupplierName" @click="openSuppliers(line)">
+                    {{ line.suggestedSupplierName || '默认用单头供应商' }}
+                  </a-button>
+                  <a-button v-if="line.suggestedSupplierId" type="link" :disabled="busy" @click="suggestSupplier(line)">清空</a-button>
+                </div>
                 <PartnerSelect
-                  v-if="lineWrite('suggestedSupplierId', line) && available('partyId')"
+                  v-else-if="lineWrite('suggestedSupplierId', line) && available('partyId')"
                   kind="supplier"
                   :value="line.suggestedSupplierId"
                   :label="line.suggestedSupplierName"
@@ -404,6 +428,7 @@
                 <ItemPicker
                   v-else-if="column.dataIndex === 'itemId'"
                   :kind="kind"
+                  :supply-archive-id="srm && maySelect ? supplyParty(line) : undefined"
                   :value="line.itemId"
                   :label="itemLabel(line)"
                   :disabled="busy || !canPick"
@@ -483,6 +508,7 @@
       />
       <DemandShares v-if="tab === 'shares' && hasShares" :rows="initial.lines || []" :line-view="lineView" />
       <OrderSummary v-if="tab === 'summary'" :rows="draft.lines || []" :production="production" :line-view="lineView" :view="view" />
+      <SelectionReport v-if="canReadHistory && tab === 'selectionHistory'" :key="draft.id" embedded :params="historyParams" />
       <Adjustment
         v-if="open && (production || purchase) && draft.id && (draft.status === 'APPROVED' || draft.adjustmentStatus) && view('lines') && view('adjustmentStatus')"
         :key="draft.id"
@@ -519,6 +545,7 @@
       />
       <Settlement
         @saved-action="design.queue"
+        :reference-only="referenceOnly"
         v-if="tab === 'expenses' || tab === 'installments'"
         :key="tab"
         :group="tab"
@@ -590,13 +617,13 @@
           data-design-button="保存" @click="save"
           >{{ reverseMps ? '确认审核制单及生产订单' : '保存' }}</a-button
         >
-        <template v-if="design.rights.value.fields || design.rights.value.required || design.rights.value.layout">
+        <template v-if="!referenceOnly && (design.rights.value.fields || design.rights.value.required || design.rights.value.layout)">
           <a-button type="dashed" :disabled="busy || !design.schema.value" @click="fieldEditor?.openEditor()">字段管理</a-button>
         </template>
-        <DesignTools ref="fieldEditor"
+        <DesignTools v-if="!referenceOnly" ref="fieldEditor"
           :id="draft.id" :disabled="busy || !!panel?.dirty" :anchors="[{ value: 'record', label: '单头 · 动态字段' }]" />
         <a-button
-          v-if="requisition && ['APPROVED', 'FINANCED'].includes(draft.status || '') && canTransfer(kind, user)"
+          v-if="!referenceOnly && requisition && ['APPROVED', 'FINANCED'].includes(draft.status || '') && canTransfer(kind, user)"
           type="primary"
           :disabled="busy"
           @click="emit('transfer', draft)"
@@ -604,7 +631,7 @@
           转采购单
         </a-button>
         <TransferDialog
-          v-if="open && draft.id && !requisition"
+          v-if="!referenceOnly && open && draft.id && !requisition"
           ref="transferDialog"
           :kind="kind"
           :source="draft"
@@ -627,7 +654,8 @@
     </template>
   </RecordPanel>
   <PricingPreview v-if="purchase && open && showPrice" ref="pricingPreview" />
-  <RequisitionPicker v-if="purchase && !fixedSource" ref="picker" :kind="kind" :draft="draft" :creating="!open" @append="appendTransfer" @saved="emit('saved')" />
+  <RequisitionPicker v-if="!referenceOnly && purchase && !fixedSource" ref="picker" :kind="kind" :draft="draft" :creating="!open" @append="appendTransfer" @saved="emit('saved')" />
+  <SupplierPicker v-if="open && srm && maySelect" ref="suppliers" @select="applySupplier" />
   <a-modal v-model:open="showMatrix" title="按颜色和尺码配量" width="min(960px,94vw)" ok-text="带入明细" @ok="applyMatrix">
     <RecordTable
       class="line-grid"
@@ -692,9 +720,14 @@
   import { usePriceDefaults } from '/@/components/business/material/pricing/defaults';
   import { materialPricingApi } from '/@/api/business/material/pricing/pricing-api';
   import RequisitionPicker from '/@/components/business/order/components/requisition-picker.vue';
+  import SupplierPicker from '/@/components/business/srm/supplier-picker.vue';
+  import { selectionApi } from '/@/api/business/srm/selection/selection-api';
+  import { canReadReport, canSelect, gradeLabel, stateLabel, type SelectionQuery, type SupplierChoice } from '/@/api/business/srm/selection/selection-model';
+  import SelectionReport from '/@/views/business/srm/selection/components/report-table.vue';
   import TransferDialog from '/@/components/business/order/components/transfer-dialog.vue';
   import {
     canTransfer,
+    selectionFields,
     sourceKeys as bindingKeys,
     boundFields,
     remainingQty,
@@ -766,6 +799,7 @@
   import { useRowColumns } from '/@/components/business/design/row-columns';
   const props = defineProps<{
     kind: Kind;
+    referenceOnly?: boolean;
     navigation?: RecordNavigation;
     reverseMps?: (input: Record<string, unknown>, config?: { params: { pageActions: string } }) => Promise<unknown>;
     canReverseMps?: () => boolean;
@@ -813,7 +847,8 @@
   let openingSession: ReturnType<typeof captureSession> | undefined;
   const draft = ref<Order>({}),
     attachments = ref<UploadPreviewFile[]>([]);
-  const can = (op: string) => user.hasPermission(meta.perm + ':' + op);
+  // 供货物料页签只读回查原单。即使本人有采购办理权，也只能在原采购入口操作。
+  const can = (op: string) => (!props.referenceOnly || op === 'query') && user.hasPermission(meta.perm + ':' + op);
   const view = (k: string) => user.canViewField(props.kind, k);
   const fromOrderOnly = computed(() => requisition && view('requestType') && draft.value.requestType === 'ORDER');
   const boundCount = computed(() =>
@@ -1511,6 +1546,10 @@
   });
   const lineColumns = computed(() => [
     { title: '行', dataIndex: 'position', width: 48, headerQuery: false },
+    ...(srm.value && maySelect.value && supplyDetails.value.size ? [{
+      title: '供货分类 · 等级 / 状态', dataIndex: 'srmSupply', width: 230,
+      headerValue: (line: Line) => supplyDetails.value.get(line) || '',
+    }] : []),
     ...visibleLine.value.map((k) => ({
       title: (k === 'itemId' ? (production ? '款号 · 款名' : '编码 · 物料名称') : labels[k]) + (['itemId', 'quantity'].includes(k) ? ' *' : ''),
       dataIndex: k,
@@ -1726,6 +1765,7 @@
   // 只自动替换由当前地址带入且用户尚未编辑的派生值。
   const brought = new Map<string, { source: string; value: unknown }>();
   function canFill(key: string) {
+    if (srm.value && key === 'partyId') return false;
     if (warningSource.value && key === 'warehouse') return false;
     return write(key) && (!sources[key] || available(key));
   }
@@ -1754,6 +1794,179 @@
       if (k === 'payType') defaultTerms();
     }
   }
+  const srm = ref(false);
+  const canReadHistory = computed(() => purchase && open.value && !!draft.value.id && can('query') && canPick.value &&
+    ['partyId', 'orderNo', 'lines'].every(view) && ['itemId', 'itemCode', 'itemName'].every(lineView) &&
+    user.canViewField(isFabric(props.kind) ? 'materialItem' : 'materialAccessory', 'categoryId') &&
+    canReadReport('HISTORY', undefined, 'PURCHASE'));
+  const historyParams = computed<SelectionQuery>(() => ({
+    report: 'HISTORY', scene: 'PURCHASE', sourceId: draft.value.id, pageNum: 1, pageSize: PAGE_SIZE,
+  }));
+  const suppliers = ref<InstanceType<typeof SupplierPicker>>();
+  const canReview = computed(() => canSelect('PURCHASE') &&
+    user.canViewField(isFabric(props.kind) ? 'materialItem' : 'materialAccessory', 'categoryId'));
+  const maySelect = computed(() => srm.value && editable.value && canReview.value &&
+    view('lines') && lineView('itemId') && canPick.value &&
+    (view('partyId') || (requisition && lineView('suggestedSupplierId'))));
+  const supplyParty = (line: Line) =>
+    (requisition && lineView('suggestedSupplierId') && line.suggestedSupplierId) || (view('partyId') ? draft.value.partyId : undefined);
+  const supplyDetails = ref(new Map<Line, string>());
+  const reviewed = ref<SupplierChoice>();
+  const reviewedPrices = ref<string[]>([]);
+  const prices = computed(() => purchase && maySelect.value && lineView('price')
+    ? (draft.value.lines ?? []).map(r => r.price == null ? '未取价' : displayDecimal(r.price)) : []);
+  const priceChange = computed(() => {
+    if (!reviewed.value) return '';
+    const changes = prices.value.flatMap((price, i) => price === reviewedPrices.value[i] ? [] :
+      ['第 ' + (i + 1) + ' 行 ' + reviewedPrices.value[i] + ' → ' + price]);
+    return changes.length ? '选商后单价有变化，请复核当前供应商。' + changes.join('，') : '';
+  });
+  const selectionConflict = ref('');
+  const suggestion = ref('');
+  const checking = ref(false);
+  const selectionMessage = computed(() => {
+    if (!maySelect.value) return '缺少选商、物料分类或来源字段查看权限，请核对授权。';
+    if (checking.value) return '正在核对各行可供范围…';
+    if (selectionConflict.value) return selectionConflict.value;
+    if (priceChange.value) return priceChange.value;
+    if (requisition) return '行建议优先于单头建议，转采购时须复核供应商。';
+    if (!draft.value.partyId) return suggestion.value || '可先选供应商限定物料范围，或先添加物料再按交集选商。';
+    if (!draft.value.lines?.some(r => r.itemId)) return '已限定可供物料范围，添加明细后请复核供应商。';
+    if (!reviewed.value) return '请复核当前供应商，确认各行等级、合作状态及价格后保存。';
+    return '已复核各行供货范围及等级。' + (reviewed.value.limited ? '本次含限制合作。' : '');
+  });
+  const scope = computed(() => open.value && maySelect.value ? JSON.stringify([
+    user.permissionVersion, view('partyId') && draft.value.partyId,
+    draft.value.lines?.map(r => [r.itemId, supplyParty(r)]),
+  ]) : '');
+  let picking: { scope: string; line?: Line; archiveId?: string } | undefined;
+  function openSuppliers(line?: Line, verify = false) {
+    if (!scope.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return;
+    if (line ? !requisition || !lineWrite('suggestedSupplierId', line) : !verify && !write('partyId')) return;
+    const rows = line ? [line] : draft.value.lines?.filter(r => !requisition || !lineView('suggestedSupplierId') || !r.suggestedSupplierId);
+    const itemIds = rows?.map(r => r.itemId).filter(Boolean).join(',');
+    const archiveId = verify ? draft.value.partyId : undefined;
+    if (verify && !archiveId) return;
+    picking = { scope: scope.value, line, archiveId };
+    suppliers.value?.showModal({
+      scene: 'PURCHASE', itemIds: itemIds || undefined, archiveId,
+      canConfirm: write('selectionConfirmed'), canReason: write('selectionReason'), suggestOnly: requisition || !itemIds,
+    });
+  }
+  function applySupplier(choice: SupplierChoice) {
+    if (!picking || picking.scope !== scope.value || !scope.value || busy.value || !openingSession || !isCurrentSession(openingSession)) return;
+    const { line, archiveId } = picking;
+    picking = undefined;
+    const selected = { id: choice.archiveId, name: choice.name };
+    if (line) {
+      if (draft.value.lines?.includes(line)) suggestSupplier(line, selected);
+      return;
+    }
+    if (archiveId) {
+      if (choice.archiveId !== archiveId || draft.value.partyId !== archiveId) return;
+    } else if (write('partyId')) selectPartner('partyId', selected);
+    else return;
+    if (purchase && draft.value.lines?.some(r => r.itemId)) {
+      useCandidate(choice);
+    }
+  }
+  function useCandidate(choice: SupplierChoice) {
+    const rows = draft.value.lines?.filter(r => r.itemId) ?? [];
+    if (choice.lines.length !== rows.length || rows.some((r, i) => choice.lines[i].itemId !== r.itemId)) {
+      reviewed.value = undefined;
+      return;
+    }
+    reviewed.value = choice;
+    reviewedPrices.value = prices.value;
+    selectionConflict.value = '';
+    supplyDetails.value = new Map(rows.map((r, i) => [r, supplyText(choice.lines[i])]));
+  }
+  function supplyText(line: SupplierChoice['lines'][number]) {
+    return [line.categoryName, gradeLabel(line.grade), stateLabel(line.state),
+      user.canViewField('srmScore', 'gradeReason') && line.explanation].filter(Boolean).join(' · ');
+  }
+  async function verifySupplier(choice: SupplierChoice) {
+    const key = scope.value;
+    const session = openingSession;
+    const current = () => session && isCurrentSession(session) && scope.value === key && reviewed.value === choice;
+    pending.value++;
+    try {
+      const { data } = await selectionApi.candidates({
+        scene: 'PURCHASE', archiveId: choice.archiveId, itemIds: choice.lines.map(l => l.itemId).join(','),
+      });
+      if (!current()) return false;
+      const latest = data.candidates.find(c => c.archiveId === choice.archiveId);
+      if (data.enabled && latest?.stamp === choice.stamp) return true;
+      const changes = latest?.lines.flatMap((line, i) => {
+        const before = choice.lines[i];
+        if (before?.stamp === line.stamp) return [];
+        return ['第 ' + (i + 1) + ' 行 ' + (before ? supplyText(before) : '—') + ' → ' + supplyText(line)];
+      });
+      selectionConflict.value = (changes?.join('；') || data.conflicts?.join('；') || '选商依据已变化') + '，请复核供应商。';
+      reviewed.value = undefined;
+      supplyDetails.value.clear();
+      return false;
+    } catch {
+      if (current()) selectionConflict.value = '未能核对最新供货状态，请重新复核供应商。';
+      return false;
+    } finally {
+      pending.value--;
+    }
+  }
+  watch(scope, (key, _, cleanup) => {
+    const session = openingSession;
+    let stale = false;
+    const current = () => !stale && key === scope.value && session && isCurrentSession(session);
+    checking.value = false;
+    reviewed.value = undefined;
+    reviewedPrices.value = [];
+    supplyDetails.value.clear();
+    suggestion.value = selectionConflict.value = '';
+    if (!key) return;
+    const groups = new Map<string | undefined, Line[]>();
+    for (const row of draft.value.lines ?? []) {
+      const id = supplyParty(row);
+      if (!row.itemId || (requisition && !id)) continue;
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id)!.push(row);
+    }
+    if (!groups.size) return;
+    checking.value = true;
+    const timer = setTimeout(async () => {
+      try {
+        for (const [archiveId, rows] of groups) {
+          if (!current()) return;
+          const { data } = await selectionApi.candidates({ scene: 'PURCHASE', archiveId, itemIds: rows.map(r => r.itemId).join(',') });
+          if (!current()) return;
+          const match = archiveId ? data.candidates.find(c => c.archiveId === archiveId) : undefined;
+          if (!data.enabled) {
+            selectionConflict.value = '选商配置已变更，请重新打开单据。';
+            return;
+          }
+          if (!data.candidates.length || (archiveId && !match)) {
+            const numbers = rows.map(r => (draft.value.lines?.indexOf(r) ?? -1) + 1).join('、');
+            const reason = data.conflicts?.join('；') || '没有共同可供的供应商';
+            selectionConflict.value = '原单第 ' + numbers + ' 行，请按本组顺序核对。' + reason +
+              (requisition ? '。请更换行建议或清空建议。' : '。请更换供方或分组开单，申购可返回选择“按供应商拆单”。');
+            rows.forEach(r => supplyDetails.value.set(r, '需核对可供范围'));
+          } else if (match) {
+            rows.forEach((r, i) => supplyDetails.value.set(r, supplyText(match.lines[i])));
+          } else {
+            suggestion.value = data.candidates.length === 1 ? '仅 ' + data.candidates[0].name + ' 可供全部明细，请确认后选择。'
+              : '共有 ' + data.candidates.length + ' 家可供全部明细，请按交集选商。';
+          }
+        }
+      } catch {
+        if (current()) selectionConflict.value = '核对供货范围失败，请重新选商并核对权限。';
+      } finally {
+        if (current()) checking.value = false;
+      }
+    }, 180);
+    cleanup(() => {
+      stale = true;
+      clearTimeout(timer);
+    });
+  }, { flush: 'sync' });
   function suggestSupplier(line: Line, selection?: { id: string; name: string }) {
     if (!requisition || busy.value || !lineWrite('suggestedSupplierId', line) || !available('partyId')) return;
     line.suggestedSupplierId = selection?.id;
@@ -2218,9 +2431,18 @@
     brought.clear();
     autoTerm = undefined;
     terms.value = [];
+    srm.value = false;
+    picking = undefined;
     try {
       const source: Order = row?.id ? (await (sandbox ? sandboxSource(row.id) : api.detail(row.id))).data : {};
       if (token !== generation || !isCurrentSession(session)) return;
+      if (!production && (copy || !source.id || (source.status === 'DRAFT' && can('update')))) {
+        const { data } = await selectionApi.status('PURCHASE');
+        if (token !== generation || !isCurrentSession(session)) return;
+        if (data && purchase && (!source.id || copy) && !canReview.value)
+          return message.warning('新建采购需要选商、供应商编码和名称、物料分类、供货分类、合作状态及等级查看权限。');
+        srm.value = data;
+      }
       if (copy && purchase && source.warningLinked)
         return message.warning('预警采购请回库存预警重新测算。独立需求请另建采购单。');
       if (copy && purchase && source.lines?.some((line) => line.processingLineId || line.processingNo))
@@ -2322,6 +2544,8 @@
     priceDefaults.clear();
     generation++;
     open.value = false;
+    srm.value = false;
+    picking = undefined;
     showMatrix.value = false;
     draft.value = {};
     design.reset({}, false);
@@ -2421,7 +2645,7 @@
     }
     // 只改单头扩展时，不要求用户补录旧单的 PO、结算资料或历史明细。
     const input = payload();
-    if (row.id && input.extensions && Object.keys(input).length === 3) return persist(input, true);
+    if (row.id && input.extensions && Object.keys(input).length === 3 && !reviewed.value) return persist(input, true);
     const invalid = (s: string) => {
       tab.value = 'main';
       collapsed.value = false;
@@ -2488,6 +2712,19 @@
         return message.warning(sheets[k].title + '第 ' + (index + 1) + ' 行缺少必要信息');
       }
     }
+    if (srm.value && (purchase || row.partyId || row.lines?.some(r => r.suggestedSupplierId))) {
+      if (!maySelect.value || checking.value || selectionConflict.value || priceChange.value) return invalid(selectionMessage.value);
+      if (purchase) {
+        const choice = reviewed.value;
+        if (!choice || choice.archiveId !== row.partyId) return invalid('请点击“复核当前供应商”，核对供货范围和等级后保存。');
+        if (!await verifySupplier(choice) || row !== draft.value || busy.value || !editable.value || priceChange.value) return;
+        try {
+          Object.assign(input, selectionFields(choice, write));
+        } catch (error) {
+          return invalid((error as Error).message);
+        }
+      }
+    }
     if (row.id && Object.keys(input).length === 2) {
       message.info('没有可保存的修改');
       return;
@@ -2535,6 +2772,16 @@
   provideRowSheet(()=>draft.value, key=>!busy.value && write(key));
 </script>
 <style scoped lang="less">
+  .supplier-choice {
+    display: flex;
+    gap: 8px;
+    button:first-child {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
   .source-hint {
     color: var(--di-secondary);
     background: var(--di-canvas);

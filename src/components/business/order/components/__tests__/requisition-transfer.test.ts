@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('/@/lib/axios', () => ({}));
 import { type Line, type Order, workflow, orderImportColumns } from '/@/api/business/order/order-api';
 import {
+  assignSelection,
   canTransfer,
   transferLine,
   remainingQty,
   validTransfer,
   transferKinds,
   splitPurchaseInput,
+  selectionFields,
 } from '/@/components/business/order/components/requisition-transfer';
 
 const source: Order = { status: 'APPROVED', orderNo: 'RQ1001', partyId: '6' };
@@ -34,6 +36,34 @@ const yes = () => true;
 describe('申购转采购', () => {
   const order = { ...source, id: '123', version: 0 };
   const first = { ...line, id: '987654321000000000', partyId: '987654321000000002', take: '0.00000011', remaining: '0.00000012' };
+  const basis = {
+    lineNo: 1, itemId: '10', categoryId: '15', mainName: '面料', firstName: '针织', categoryName: '网纱',
+    grade: 'C', state: 'FORMAL', stamp: 'line-1',
+  };
+  const selection = {
+    archiveId: '999999999999999999', name: '甲', code: 'PS1', grade: 'C', limited: true, warning: true,
+    confirmed: true, reason: '  已核对产能  ', stamp: 'all',
+    lines: [basis, { ...basis, lineNo: 2, itemId: '11', state: 'LIMITED', grade: 'A', stamp: 'line-2' }],
+  };
+  it('单头按全单复核，拆单按行分开低等级确认、限制选用理由和版本', () => {
+    expect(selectionFields(selection, yes)).toEqual({ selectionStamp: 'all', selectionConfirmed: true, selectionReason: '已核对产能' });
+    const rows = [{ ...first }, { ...first, id: '3', itemId: '11' }];
+    assignSelection(rows, selection, yes);
+    const saved = splitPurchaseInput(order, rows);
+    expect(saved.lines[0]).toMatchObject({ id: first.id, partyId: selection.archiveId, selectionConfirmed: true, selectionStamp: 'line-1' });
+    expect(saved.lines[1]).toMatchObject({ id: '3', partyId: selection.archiveId, selectionReason: '已核对产能', selectionStamp: 'line-2' });
+    expect(saved.lines[0]).not.toHaveProperty('selectionReason');
+    expect(saved.lines[1]).not.toHaveProperty('selectionConfirmed');
+  });
+  it('两个来源行选择同一物料仍按源行提交，未授权、空原因和物料替换均不局部修改', () => {
+    const rows = [{ ...first }, { ...first, id: '3' }];
+    for (const field of ['selectionConfirmed', 'selectionReason']) expect(() => assignSelection(rows, selection, k => k !== field)).toThrow('权限');
+    expect(() => assignSelection(rows, { ...selection, reason: '  ' }, yes)).toThrow('原因');
+    expect(() => assignSelection(rows, selection, yes)).toThrow('重新选择');
+    expect(rows[0].partyId).toBe(first.partyId);
+    assignSelection(rows, { ...selection, limited: false, lines: [basis, { ...basis, lineNo: 2 }] }, yes);
+    expect(splitPurchaseInput(order, rows).lines.map(r => [r.id, r.selectionStamp])).toEqual([[first.id, 'line-1'], ['3', 'line-1']]);
+  });
   it('逐行转采购只传版本、主键、供应商、本次数量和已转快照，不携带敏感字段或旧价', () => {
     const second = { ...first, id: '203', partyId: '8' };
     expect(splitPurchaseInput(order, [first, second])).toEqual({
