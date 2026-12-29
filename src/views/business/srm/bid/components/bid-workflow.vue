@@ -8,7 +8,7 @@
         <a-button v-if="allowed('assign')" :disabled="disabled || expired" type="primary" @click="chooseSupplier">分配供方</a-button>
         <a-button v-if="allowed('reopen')" :disabled="disabled" @click="start('reopen')">申请重报</a-button>
         <a-button v-if="allowed('transfer') && priceAllowed" :disabled="disabled" type="primary" @click="start('transfer')">转采购价草稿</a-button>
-        <a-button v-if="allowed('transfer') && cooperationAllowed" :disabled="disabled" @click="start('transfer', true)">关联外协加工单</a-button>
+        <a-button v-if="cooperationAllowed" :disabled="disabled" @click="start('transfer', true)">关联外协加工单</a-button>
       </a-space>
     </template>
     <div class="summary">
@@ -255,6 +255,7 @@
       v-if="processPicker && cooperationAllowed"
       process
       :factory-id="winner?.archiveId"
+      :required-process="requiredProcess"
       @cancel="processPicker = false"
       @pick="pickProcess"
     />
@@ -503,13 +504,42 @@
       if (action.value === 'approve') draft.value.confirmed = undefined;
     }
   });
+  const requiredProcess = computed<'ANY' | 'EMBROIDERY' | undefined>(() => {
+    if (!view('kind')) return undefined;
+    switch (props.line?.kind) {
+      case 'EMBROIDERY':
+        return 'EMBROIDERY';
+      case 'METAL':
+      case 'TRIM':
+        return 'ANY';
+      default:
+        return undefined;
+    }
+  });
   const cooperationAllowed = computed(
     () =>
+      props.line?.canLinkCooperation === true &&
+      allowed('transfer') &&
       write('cooperationId') &&
       !!winner.value?.archiveId &&
-      view('kind') &&
-      (props.line?.kind !== 'EMBROIDERY' || user.canViewField('processOutsource', 'businessType')) &&
+      !!requiredProcess.value &&
+      (requiredProcess.value !== 'EMBROIDERY' || user.canViewField('processOutsource', 'businessType')) &&
       ['number', 'status', 'factoryId', 'processId'].every((k) => canView('process', k))
+  );
+  // 已选加工单只适用于本次定标。换行、换标或撤权后不能沿用旧选择和确认。
+  watch(
+    [
+      () => props.doc.id,
+      () => props.doc.version,
+      () => props.line?.id,
+      () => props.line?.awardId,
+      () => winner.value?.archiveId,
+      requiredProcess,
+      cooperationAllowed,
+    ],
+    () => {
+      if (action.value === 'transfer' && cooperation.value && !submitting.value) cancel();
+    }
   );
   function allowed(op: Action) {
     if (props.referenceOnly || !can(op) || !view('status') || !canOperate(props.doc, op, props.line)) return false;
@@ -671,6 +701,7 @@
   let active = true;
   function start(op: Action, outsource = false) {
     if (props.disabled || action.value || !allowed(op) || !isCurrentSession(session)) return;
+    if (outsource && !cooperationAllowed.value) return;
     if ((op === 'withdraw' && !availableAssignment.value) || (op === 'quote' && !canQuote.value)) return;
     if ((op === 'award' && !canApplyAward.value) || (op === 'change' && !availableQuote.value)) return;
     if (op === 'assign' || op === 'quote' || op === 'withdraw') {
@@ -713,7 +744,7 @@
     draft.value = { archiveId: choice.archiveId, confirmed: choice.confirmed, reason: write('reason') ? choice.reason : undefined };
   }
   function pickProcess(id: Id, name: string) {
-    if (!cooperationAllowed.value || !isCurrentSession(session)) return;
+    if (!active || !processPicker.value || props.disabled || !cooperationAllowed.value || !isCurrentSession(session)) return;
     draft.value.cooperationId = id;
     processLabel.value = name;
     processPicker.value = false;

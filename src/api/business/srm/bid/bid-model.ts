@@ -55,6 +55,8 @@ export interface BidLine extends Demand {
   awardId?: Id;
   pricingId?: Id;
   cooperationId?: Id;
+  /** 由服务端按中标供方类型、授权和转出状态确认。 */
+  canLinkCooperation?: boolean;
   lowestQuoteId?: Id;
   pendingId?: Id;
 }

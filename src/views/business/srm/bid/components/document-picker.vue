@@ -1,7 +1,7 @@
 <template>
   <a-modal
     :open="true"
-    :title="process ? '选择已审外协加工单' : '选择已审样品订单'"
+    :title="process ? (requiredProcess === 'EMBROIDERY' ? '选择已审外协加工单（仅绣花工序）' : '选择已审外协加工单') : '选择已审样品订单'"
     :mask-closable="false"
     width="min(760px,96vw)"
     @cancel="emit('cancel')"
@@ -67,13 +67,18 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { message } from 'ant-design-vue';
   import { errorReporter } from '/@/lib/error-reporter';
-  const props = defineProps<{ process?: boolean; factoryId?: Id }>();
+  const props = defineProps<{ process?: boolean; factoryId?: Id; requiredProcess?: 'ANY' | 'EMBROIDERY' }>();
   const emit = defineEmits<{ cancel: []; pick: [id: Id, label: string] }>();
   const user = useUserStore();
-  const { view, create, write } = bidAccess(user);
+  const { view, create, write, can } = bidAccess(user);
   const allowed = computed(() =>
     props.process
-      ? !!props.factoryId && write('cooperationId') && ['number', 'status', 'factoryId', 'processId'].every((k) => canView('process', k))
+      ? !!props.factoryId &&
+        can('transfer') &&
+        view('kind') &&
+        write('cooperationId') &&
+        (props.requiredProcess === 'ANY' || (props.requiredProcess === 'EMBROIDERY' && user.canViewField('processOutsource', 'businessType'))) &&
+        ['number', 'status', 'factoryId', 'processId'].every((k) => canView('process', k))
       : create('sampleId')
   );
   const columns = computed(() =>
@@ -104,6 +109,7 @@
   const session = captureSession();
   function choose(row?: DocumentRow) {
     if (!allowed.value || loading.value || !row?.id || !row.number || row.status !== 'APPROVED' || !isCurrentSession(session)) return;
+    if (!rows.value.includes(row)) return;
     if (props.process && (!row.processId || row.factoryId !== props.factoryId)) {
       message.warning('请选择同工厂且已设置工序的加工单');
       return;
@@ -119,11 +125,10 @@
     loading.value = true;
     failed.value = false;
     try {
-      const { data } = await (props.process ? cooperationApi('process') : sampleApi('order')).page({
-        ...query.value,
-        status: 'APPROVED',
-        factoryId: props.process ? props.factoryId : undefined,
-      });
+      const params = { ...query.value, status: 'APPROVED' };
+      const { data } = await (props.process
+        ? cooperationApi('process').page({ ...params, factoryId: props.factoryId, requiredProcess: props.requiredProcess })
+        : sampleApi('order').page(params));
       if (token !== seq || !allowed.value || !isCurrentSession(session)) return;
       rows.value = data.list;
       total.value = Number(data.total);
@@ -154,14 +159,14 @@
       if (!PAGE_SIZE_OPTIONS.includes(String(query.value.pageSize))) page(1, PAGE_SIZE);
     }
   );
-  watch(allowed, (permitted) => {
+  watch([allowed, () => props.factoryId, () => props.requiredProcess], ([permitted]) => {
     if (!permitted) {
       seq++;
       list.locate(undefined);
       rows.value = [];
       total.value = 0;
       emit('cancel');
-    }
+    } else reset();
   });
   onMounted(load);
   onBeforeUnmount(() => {

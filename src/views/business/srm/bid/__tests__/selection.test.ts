@@ -6,7 +6,7 @@ import { renderer, node, container, all, click, content, settle } from '/@/test-
 import type { BidVO, BidLine, Quote } from '/@/api/business/srm/bid/bid-model';
 import BidWorkflow from '/@/views/business/srm/bid/components/bid-workflow.vue';
 
-const { post, warning } = vi.hoisted(() => ({ post: vi.fn(), warning: vi.fn() }));
+const { post, warning, processPage } = vi.hoisted(() => ({ post: vi.fn(), warning: vi.fn(), processPage: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ postRequest: post }));
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
 vi.mock('ant-design-vue', () => ({ message: { warning, success: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
@@ -30,7 +30,7 @@ vi.mock('/@/components/business/srm/supplier-picker.vue', () => ({
     },
   }),
 }));
-vi.mock('/@/views/business/srm/bid/components/document-picker.vue', () => ({ default: () => null }));
+vi.mock('/@/api/business/sample/sample-api', () => ({ sampleApi: vi.fn() }));
 vi.mock('/@/views/business/srm/bid/components/price-entry.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
@@ -46,7 +46,7 @@ vi.mock('/@/views/business/srm/evidence/form.vue', () => ({ default: () => null 
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/support/file-preview/index.vue', () => ({ default: () => null }));
-vi.mock('/@/api/business/cooperation/cooperation-api', () => ({ canView: () => true }));
+vi.mock('/@/api/business/cooperation/cooperation-api', () => ({ canView: () => true, cooperationApi: () => ({ page: processPage }) }));
 vi.mock('/@/api/business/srm/selection/selection-model', () => ({
   canSelect: () => true,
   stateLabel: (s: string) => s,
@@ -85,6 +85,9 @@ const doc: BidVO = {
   events: [{ id: '70', lineId: '21', action: 'CHANGE', canApprove: true, quoteId: '32', oldQuoteId: '33' }],
 };
 const line: BidLine = { id: '21', lineStatus: 'QUOTED', lowestQuoteId: '33', roundNo: 1 };
+const awarded: BidLine = { ...line, kind: 'EMBROIDERY', lineStatus: 'AWARDED', awardId: q.id, canLinkCooperation: true };
+const awardedDoc = { ...doc, quotes: [{ ...q, archiveId: '91' }] };
+const processOrder = { id: '975310012345678912', number: '外协样例', factoryId: '91', processId: '92', status: 'APPROVED' };
 let unmount: (() => void) | undefined;
 function mount(current: BidLine, record = doc, referenceOnly = false) {
   const root = node('root');
@@ -114,6 +117,9 @@ function mount(current: BidLine, record = doc, referenceOnly = false) {
     })
   );
   for (const tag of [
+    'modal',
+    'row',
+    'pagination',
     'button',
     'tabs',
     'tab-pane',
@@ -149,6 +155,7 @@ function mount(current: BidLine, record = doc, referenceOnly = false) {
 }
 beforeEach(() => {
   denied.clear();
+  processPage.mockReset().mockResolvedValue({ data: { list: [processOrder], total: 1 } });
   post.mockReset().mockResolvedValue({ data: '9' });
   warning.mockReset();
 });
@@ -157,6 +164,101 @@ afterEach(() => {
   unmount = undefined;
 });
 describe('询价办理窗口', () => {
+  it('供应商中标或旧响应缺少可关联标识时，保留转价，隐藏外协入口', async () => {
+    const current = reactive({ ...awarded, canLinkCooperation: false });
+    const { root } = mount(current, awardedDoc);
+    expect(content(root)).toContain('转采购价草稿');
+    expect(content(root)).not.toContain('关联外协加工单');
+    Reflect.deleteProperty(current, 'canLinkCooperation');
+    await settle();
+    expect(content(root)).not.toContain('关联外协加工单');
+    current.canLinkCooperation = true;
+    current.kind = undefined;
+    await settle();
+    expect(content(root)).not.toContain('关联外协加工单');
+    current.kind = 'EMBROIDERY';
+    await settle();
+    expect(content(root)).toContain('关联外协加工单');
+    for (const field of ['srmBid.kind', 'srmBid.cooperationId', 'processOutsource.businessType', 'srm:bid:transfer']) {
+      denied.add(field);
+      await settle();
+      expect(content(root)).not.toContain('关联外协加工单');
+      denied.delete(field);
+    }
+  });
+  it('绣花只查同工厂已审核绣花加工单，翻页保留工艺，拒绝异厂或无工序行', async () => {
+    const { root, find } = mount(awarded, awardedDoc);
+    await click(root, '关联外协加工单');
+    await click(root, '选择已审核加工单');
+    expect(find('modal').props.title).toContain('仅绣花工序');
+    const filter = { factoryId: '91', status: 'APPROVED', requiredProcess: 'EMBROIDERY' };
+    expect(processPage).toHaveBeenCalledWith(expect.objectContaining({ ...filter, pageNum: 1 }));
+    const list = [{ ...processOrder, id: '1', factoryId: '12' }, { ...processOrder, id: '2', processId: undefined }, processOrder];
+    processPage.mockResolvedValueOnce({ data: { list, total: 23 } });
+    find('pagination').props.onChange(2, 20);
+    await settle();
+    expect(processPage).toHaveBeenLastCalledWith(expect.objectContaining({ ...filter, pageNum: 2, pageSize: 20 }));
+    const grid = all(find('modal')).find((item) => item.type === 'grid')!;
+    for (const row of grid.props['data-source']) {
+      grid.props['custom-row'](row).onDblclick({ target: {} });
+      await settle();
+    }
+    expect(warning).toHaveBeenCalledTimes(2);
+    expect(find('modal')).toBeUndefined();
+    find('form').props.model.confirmed = true;
+    await click(root, '确认关联外协加工单');
+    expect(post).toHaveBeenCalledWith('/admin/srm/bid/transfer', {
+      id: doc.id,
+      version: 0,
+      lineId: line.id,
+      confirmed: true,
+      cooperationId: processOrder.id,
+    });
+  });
+  it('其他工艺要求有工序，切换工艺后关闭旧选择，不接收迟到的加工单', async () => {
+    const current = reactive<BidLine>({ ...awarded, kind: 'METAL' });
+    const { root, find } = mount(current, awardedDoc);
+    let finish!: () => void;
+    processPage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { list: [{ ...processOrder, id: 'old' }], total: 1 } });
+        })
+    );
+    await click(root, '关联外协加工单');
+    await click(root, '选择已审核加工单');
+    expect(processPage).toHaveBeenCalledWith(expect.objectContaining({ requiredProcess: 'ANY', factoryId: '91', status: 'APPROVED' }));
+    current.kind = 'EMBROIDERY';
+    await settle();
+    expect(find('modal')).toBeUndefined();
+    await click(root, '关联外协加工单');
+    await click(root, '选择已审核加工单');
+    finish();
+    await settle();
+    expect(find('modal').props.title).toContain('仅绣花工序');
+    const grid = all(find('modal')).find((item) => item.type === 'grid')!;
+    expect(grid.props['data-source']).toEqual([processOrder]);
+    denied.add('srmBid.cooperationId');
+    await settle();
+    expect(find('modal')).toBeUndefined();
+    expect(find('panel')).toBeUndefined();
+    expect(post).not.toHaveBeenCalled();
+  });
+  it('切换需求行后丢弃旧加工单及确认，不可提交至新行', async () => {
+    const current = reactive<BidLine>({ ...awarded, kind: 'TRIM' });
+    const { root, find } = mount(current, awardedDoc);
+    await click(root, '关联外协加工单');
+    await click(root, '选择已审核加工单');
+    const grid = all(find('modal')).find((item) => item.type === 'grid')!;
+    grid.props['custom-row'](grid.props['data-source'][0]).onDblclick({ target: {} });
+    await settle();
+    expect(content(root)).toContain(processOrder.number);
+    current.id = '22';
+    await settle();
+    expect(find('panel')).toBeUndefined();
+    expect(content(root)).not.toContain(processOrder.number);
+    expect(post).not.toHaveBeenCalled();
+  });
   it('按需求行状态定位审批、比价或分配，已报价时默认展示比价', async () => {
     const { find, root } = mount(line);
     expect(find('tabs').props['active-key']).toBe('quotes');
