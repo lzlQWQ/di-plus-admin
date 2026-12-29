@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { decimalControlValue, decimalInput, displayDecimal } from '../decimal';
+import { compareNumber, decimalControlValue, decimalInput, displayDecimal } from '../decimal';
 
 describe('高精度数值展示', () => {
+  it('按真实数值比较负数、数字和超长小数，不将空值或文本回退为零', () => {
+    expect(compareNumber('-1.09', '-1.2')).toBe(1);
+    expect(compareNumber('9007199254740993.0000000001', '9007199254740993.0000000002')).toBe(-1);
+    expect(compareNumber('0.100', 0.1)).toBe(0);
+    for (const blank of [null, undefined, '—', '不可见', '0件', '']) expect(compareNumber(blank, 0)).toBeUndefined();
+  });
   it.each([
     ['1000.0000000000', '1000'],
     ['0.00000011', '0.00000011'],

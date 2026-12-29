@@ -7,6 +7,7 @@ import TableOperator from '../index.vue';
 import TableColumnModal from '../table-column-modal.vue';
 import { tableColumnApi } from '/@/api/support/table-column-api';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+import { permittedColumns } from '/@/components/business/design/company-order';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 
 vi.mock('/@/api/support/table-column-api', () => ({ tableColumnApi: { queryColumns: vi.fn(), update: vi.fn(), delete: vi.fn() } }));
@@ -65,6 +66,7 @@ async function mount(actions: string[], tableId: number | null = 10, standalone 
   await settle();
   return {
     root,
+    instance,
     props,
     permissions,
     changes,
@@ -84,6 +86,38 @@ async function mount(actions: string[], tableId: number | null = 10, standalone 
 }
 
 describe('表格列设置权限', () => {
+  it('前次查询迟到不能覆盖本次列，旧确认和重复点击不得跨表写回', async () => {
+    const view = await mount(['query', 'update', 'delete'], 10, true);
+    let finish!: (data: any) => void;
+    vi.mocked(tableColumnApi.queryColumns).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await view.open();
+    view.instance.show([{ ...columns()[0], dataIndex: 'other' }], 20);
+    await settle();
+    await click(view.root, '恢复默认');
+    view.instance.show([{ ...columns()[0], dataIndex: 'current' }], 30);
+    await settle();
+    finish({ data: '' });
+    await settle();
+    const table = all(view.root).find((item) => item.type === 'table')!;
+    expect(table.props.dataSource.map((item: { columnKey: string }) => item.columnKey)).toEqual(['current']);
+    table.props.rowSelection.onChange(['other']);
+    await settle();
+    expect(table.props.rowSelection.selectedRowKeys).toEqual([]);
+    vi.mocked(Modal.confirm).mock.lastCall![0].onOk!();
+    expect(tableColumnApi.delete).not.toHaveBeenCalled();
+    const save = all(view.root).find((item) => content(item).trim() === '保存' && item.props.onClick)!.props.onClick;
+    await Promise.all([save(), save()]);
+    expect(tableColumnApi.update).toHaveBeenCalledOnce();
+    expect(tableColumnApi.update).toHaveBeenCalledWith(expect.objectContaining({ tableId: 30 }));
+  });
+
+  it('列设置读取失败时禁用写回，避免默认列覆盖个人设置', async () => {
+    const view = await mount(['query', 'update'], 10, true);
+    vi.mocked(tableColumnApi.queryColumns).mockRejectedValueOnce(new Error('读取失败'));
+    await view.open();
+    expect(view.hasButton('保存')).toBe(false);
+    expect(tableColumnApi.update).not.toHaveBeenCalled();
+  });
   it('拖动仅按数据行排序，忽略测量行，不能穿过固定列', async () => {
     const lines = ['number', 'name', 'status', 'fixed', 'date'].map((key) => ({
       title: key, dataIndex: key, fixed: key === 'fixed',
@@ -113,6 +147,11 @@ describe('表格列设置权限', () => {
   it.each([
     [TABLE_ID_CONST.BUSINESS.COOPERATION_PROCESSING_PICK, 'warehouseId', 'stockId'],
     [TABLE_ID_CONST.BUSINESS.MPS_COST_LINES, 'name', 'amount'],
+    [TABLE_ID_CONST.BUSINESS.ORDER_ADJUSTMENT_LINES, 'po', 'quantity'],
+    [TABLE_ID_CONST.BUSINESS.ORDER_ADJUSTMENT_LOG, 'time', 'oldPo'],
+    [TABLE_ID_CONST.BUSINESS.SUPPLY_FABRIC_DELIVERY_BATCH, 'remark', 'batch'],
+    [TABLE_ID_CONST.BUSINESS.SUPPLY_ACCESSORY_DELIVERY_BATCH, 'remark', 'batch'],
+    [TABLE_ID_CONST.BUSINESS.PRODUCT_MATERIAL_PREVIEW, 'name', 'gross'],
     [TABLE_ID_CONST.ARCHIVE_USAGE.salesOrder, 'code', 'quantity'],
     [TABLE_ID_CONST.BUSINESS.SKU_CUSTOMER_PRICE_PICKER, 'itemCode', 'barcode'],
     [TABLE_ID_CONST.BUSINESS.SKU_TIER_PRICE_PICKER, 'colorName', 'sizeName'],
@@ -138,6 +177,39 @@ describe('表格列设置权限', () => {
     const reopened = await mount(['query'], tableId, false, initial);
     expect(tableColumnApi.queryColumns).toHaveBeenLastCalledWith(tableId);
     expect(reopened.changes).toHaveBeenLastCalledWith([expect.objectContaining({ dataIndex: first, width: 230 })]);
+  });
+
+  it('切表后的旧查询不得覆盖当前表偏好，查询期间撤权列不得回流', async () => {
+    let finish!: (data: any) => void;
+    vi.mocked(tableColumnApi.queryColumns).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = await mount(['query']);
+    view.props.tableId = 11;
+    view.props.modelValue = [columns()[0]];
+    await settle();
+    expect(view.changes).toHaveBeenCalledOnce();
+    expect(view.changes).toHaveBeenLastCalledWith([expect.objectContaining({ dataIndex: 'name' })]);
+    finish({ data: '[{"columnKey":"name","showFlag":false,"sort":1}]' });
+    await settle();
+    expect(view.changes).toHaveBeenCalledOnce();
+    await view.open();
+    const table = all(view.root).find(item => item.type === 'table')!;
+    expect(table.props.dataSource.map((row: { columnKey: string }) => row.columnKey)).toEqual(['name']);
+  });
+
+  it('同表权限变更后读取最新列和新增列，个人隐藏列仍可重新选择', async () => {
+    let finish!: (data: any) => void;
+    vi.mocked(tableColumnApi.queryColumns).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = await mount(['query']);
+    view.props.modelValue = [columns()[1], { dataIndex: 'added', title: '新增' }];
+    await settle();
+    finish({ data: '[{"columnKey":"status","showFlag":false,"sort":1}]' });
+    await settle();
+    expect(view.changes).toHaveBeenLastCalledWith([expect.objectContaining({ dataIndex: 'added' })]);
+    view.props.modelValue = view.changes.mock.lastCall![0];
+    await settle();
+    await view.open();
+    const table = all(view.root).find(item => item.type === 'table')!;
+    expect(table.props.dataSource.map((row: { columnKey: string }) => row.columnKey)).toEqual(['status', 'added']);
   });
 
   it('持久化列配置未授权时隐藏设置入口，保留全屏和刷新，不发查询', async () => {
@@ -200,6 +272,26 @@ describe('表格列设置权限', () => {
       ],
     });
     expect(view.changes).toHaveBeenCalled();
+  });
+
+  it('仅有更新权限，隐藏全部后仍能重新勾选未撤权列，不依赖查询和删除', async () => {
+    const view = await mount(['update']);
+    const table = () => all(view.root).find(item => item.type === 'table')!;
+    await view.open();
+    table().props.rowSelection.onChange([]);
+    await click(view.root, '保存');
+    const empty: ReturnType<typeof columns> = view.changes.mock.lastCall![0];
+    expect(empty).toEqual([]);
+    view.props.modelValue = permittedColumns(empty, c => c.dataIndex !== 'status');
+    await settle();
+    await view.open();
+    expect(table().props.dataSource.map((c: {columnKey: string}) => c.columnKey)).toEqual(['name']);
+    expect(table().props.rowSelection.selectedRowKeys).toEqual([]);
+    table().props.rowSelection.onChange(['name']);
+    await click(view.root, '保存');
+    expect(view.changes).toHaveBeenLastCalledWith([expect.objectContaining({ dataIndex: 'name' })]);
+    expect(tableColumnApi.queryColumns).not.toHaveBeenCalled();
+    expect(tableColumnApi.delete).not.toHaveBeenCalled();
   });
 
   it('只有删除权限也能恢复默认，不要求查询或更新权限', async () => {

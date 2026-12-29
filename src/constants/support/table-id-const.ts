@@ -49,6 +49,228 @@ export const TABLE_ID_CONST = {
   /** 生成页按模块和目录登记表号，例如 'sample/sample-record'。 */
   GENERATED: {} as Partial<Record<string, number>>,
 
+  /** 嵌入式表格。不同业务的明细、选择器及快照独立保存列设置。 */
+  MPS_PICK: {
+    lines: 31500,
+    steps: 31501,
+  },
+  MPS_SHEET: {
+    lines: 31502,
+    steps: 31503,
+    materials: 31504,
+    measurements: 31505,
+    crafts: 31506,
+    routes: 31507,
+    packs: 31508,
+  },
+  ITEM_MEASURE: {
+    grade: 31509,
+    fitting: 31510,
+    fill: 31511,
+    customer: 31635, // 客户尺寸
+  },
+  ITEM_TECH: {
+    consumption: 31512,
+    pack: 31513,
+    wash: 31514,
+    fee: 31515,
+    standard: 31636, // 标准包装
+    customs: 31637, // 报关资料
+    paper: 31638, // 纸样
+    pattern: 31639, // 图样
+  },
+  ADJUST_LINES: {
+    process: 31516,
+    material: 31517,
+  },
+  ADJUST_CRAFTS: {
+    process: 31518,
+    material: 31519,
+  },
+  ADJUST_FEES: {
+    process: 31640,
+    material: 31641,
+  },
+  ADJUST_TERMS: {
+    process: 31520,
+    material: 31521,
+  },
+  COOPERATION_LINES: {
+    buy: 31522,
+    buyin: 31523,
+    buyreturn: 31524,
+    process: 31525,
+    fabricpick: 31526,
+    accessorypick: 31527,
+    processin: 31528,
+    processreturn: 31529,
+    settle: 31530,
+    material: 31531,
+    fabricissue: 31532,
+    accessoryissue: 31533,
+    fabricin: 31534,
+    accessoryin: 31535,
+    refund: 31536,
+    consume: 31537,
+  },
+  FINANCE_LINES: {
+    receivableexpense: 31661,
+    payableopening: 31538,
+    payableadjust: 31539,
+    payableexpense: 31540,
+    receivableopening: 31541,
+    advance: 31542,
+    prepayment: 31543,
+    receivableadjust: 31544,
+    receivablestatement: 31545,
+    payablestatement: 31546,
+    receipt: 31547,
+    payout: 31548,
+  },
+  MPS_SOURCE: {
+    order: 31549,
+    single: 31550,
+    multiple: 31551,
+  },
+  NOTICE_PICK: {
+    fabric: 31552,
+    accessory: 31553,
+  },
+  NOTICE_HISTORY: {
+    fabric: 31554,
+    accessory: 31555,
+  },
+  NOTICE_DEMAND: {
+    fabric: 31556,
+    accessory: 31557,
+  },
+  NOTICE_LINES: {
+    fabric: 31558,
+    accessory: 31559,
+  },
+  ORDER_SHEET: {
+    productionBom: 31560,
+    measurements: 31561,
+    ratioPlans: 31562,
+    milestones: 31563,
+  },
+  ORDER_SETTLEMENT: {
+    expenses: 31564,
+    installments: 31565,
+  },
+  ORDER_LINES: {
+    fabricRequisition: 31566,
+    accessoryRequisition: 31567,
+    fabricPurchase: 31568,
+    accessoryPurchase: 31569,
+    productionOrder: 31570,
+  },
+  SAMPLE_LINES: {
+    quote: 31571,
+    order: 31572,
+    schedule: 31573,
+    review: 31574,
+    loan: 31575,
+    progress: 31576,
+    capacity: 31577,
+    wage: 31578,
+  },
+  STOCK_LINES: {
+    frame: 31667,
+    toolin: 31650,
+    toolout: 31651,
+    tooltransfer: 31652,
+    toolcount: 31653,
+    consumein: 31654,
+    consumeout: 31655,
+    consumetransfer: 31656,
+    consumecount: 31657,
+    transfer: 31579,
+    count: 31580,
+    adjust: 31581,
+    otherin: 31582,
+    otherout: 31583,
+    sale: 31584,
+    roll: 31585,
+    safety: 31586,
+    selfin: 31587,
+    factoryreject: 31588,
+    allocate: 31589,
+    salereturn: 31590,
+  },
+  INSPECTION_BATCH: {
+    FabricQuality: 31591,
+    AccessoryQuality: 31592,
+  },
+  INSPECTION_RECEIPTS: {
+    FabricQuality: 31593,
+    AccessoryQuality: 31594,
+  },
+  FABRIC_INSPECTION: {
+    rolls: 31595,
+    flaws: 31596,
+    tests: 31597,
+  },
+  ACCESSORY_INSPECTION: {
+    rolls: 31598,
+    flaws: 31599,
+    tests: 31600,
+  },
+  INSPECTION_HISTORY: {
+    FabricQuality: 31601,
+    AccessoryQuality: 31602,
+  },
+  EMBEDDED: {
+    MPS_SUIT: 31603,
+    ITEM_PACK_PREVIEW: 31604,
+    ITEM_PACK_LINES: 31605,
+    ITEM_COLORS: 31606,
+    ITEM_SIZES: 31607,
+    FINISHED_LINES: 31608,
+    SALES_LINES: 31609,
+    CAPACITY_CALENDAR: 31610,
+    CAPACITY_DAYS: 31611,
+    COOPERATION_SOURCE: 31612,
+    FINANCE_MATCH: 31613,
+    FINANCE_CANDIDATES: 31614,
+    FINANCE_SOURCE: 31615,
+    ORDER_BOM: 31616,
+    ORDER_DEMAND: 31617,
+    ORDER_SUMMARY: 31618,
+    ORDER_REQUISITION: 31619,
+    ORDER_TRANSFER: 31620,
+    SAMPLE_PIECES: 31621,
+    SAMPLE_RETURNS: 31622,
+    SAMPLE_QUOTES: 31623,
+    SAMPLE_TRANSFER: 31624,
+    SAMPLE_PLAN: 31625,
+    STOCK_LOT: 31626,
+    STOCK_SALE_QUOTE: 31627,
+    INSPECTION_LINKS: 31628,
+    SUPPLY_REVISION: 31629,
+    SUPPLY_MOVEMENTS: 31630,
+    SUPPLY_HISTORY: 31631,
+    COOPERATION_PROCESS_BOM: 31632,
+    COOPERATION_MATERIAL_BOM: 31633,
+    SAMPLE_RETURN_HISTORY: 31634,
+    SAMPLE_MATERIALS: 31642,
+    SAMPLE_CRAFTS: 31643,
+    SAMPLE_MEASUREMENTS: 31644,
+    SAMPLE_PACKAGING: 31645,
+    SAMPLE_PICTURES: 31646,
+    SAMPLE_EXPERIMENTS: 31647,
+    SALES_ORDER_COST: 31648,
+    SALES_ORDER_DELIVERY: 31649,
+    STOCK_FINISHED_SKC: 31658,
+    STOCK_FINISHED_SKC_LOTS: 31659,
+    STOCK_FINISHED_TRACE: 31660,
+    SAMPLE_QUOTE_SCHEMES: 31662,
+    SAMPLE_QUOTE_CRAFTS: 31663,
+    SAMPLE_QUOTE_PICTURES: 31664,
+    SAMPLE_STOCK: 31665,
+    ORDER_HOLD_LOTS: 31666,
+  },
+
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */
   ARCHIVE_USAGE: {
     productionOrder: 31222,
@@ -103,6 +325,11 @@ export const TABLE_ID_CONST = {
     PRODUCT_STANDARD: 30029, // 执行标准
     BASIC_WAREHOUSE: 31301, // 仓库档案
     BASIC_LOCATION: 31302, // 库位档案
+    ORDER_ADJUSTMENT_LINES: 31401, // 订单调整明细
+    ORDER_ADJUSTMENT_LOG: 31402, // 订单调整历史
+    SUPPLY_FABRIC_DELIVERY_BATCH: 31403, // 面料批量送货
+    SUPPLY_ACCESSORY_DELIVERY_BATCH: 31404, // 辅料批量送货
+    PRODUCT_MATERIAL_PREVIEW: 31405, // 款号用料试算
     BASIC_WAREHOUSE_RULE: 30038, // 默认仓库规则
     BASIC_COMPANY: 30020, // 公司档案
     PRODUCT_BRAND: 30003, // 品牌档案
@@ -200,25 +427,134 @@ export const TABLE_ID_CONST = {
     PURCHASE_PROGRESS: 30974, // 采购明细进度表
     PURCHASE_PROGRESS_SOURCE: 30975, // 采购明细来源分摊
     PURCHASE_PROGRESS_HISTORY: 30976, // 采购进度历史
+    PURCHASE_PRICE_LOG: 31416, // 采购调价历史
+    PURCHASE_PRICE_LINES: 31417, // 采购调价明细
     STOCK_MATERIAL_MONTH: 30977, // 物料月结报表
     WORKDAY: 30978, // 年月周工作日历
     ORDER_TRACK: 30979, // 订单进度汇总
     ORDER_TRACK_LINE: 30980, // 订单分色分码进度
     ORDER_TRACK_DETAIL: 30981, // 单张订单的分色分码明细
     ORDER_TRACK_MATERIAL: 30982, // 齐料明细
+    ORDER_TRACK_TASK: 31414, // 生产订单进度 · 订单任务
+    ORDER_TRACK_FACTORY: 31415, // 生产订单进度 · 加工厂汇总
     SUPPLY_SCHEDULE: 30983, // 生产排产
     FINANCE_LEDGER: 30984, // 往来台账
+    FINANCE_LEDGER_DOCUMENT: 31711, // 往来台账 · 单据分组
+    FINANCE_LEDGER_OPEN: 31712, // 往来台账 · 未结构成
+    FINANCE_LEDGER_SEASON: 31713, // 往来台账 · 季节对账
+    PRODUCT_PRICE_RATIO: 31714, // 价格系数
+    PRODUCT_SIZE_TRANSLATE: 31715, // 码制翻译
+    STOCK_TOOL_LOTS: 31716, // 工具台账批次
+    STOCK_CONSUME_LOTS: 31717, // 易耗品台账批次
+    SALES_PACKAGING_LINES: 31718, // 多行包装物
+    ACCOUNTING_BOOK_PICKER: 31719, // 账套选择
+    ACCOUNTING_TEMPLATE_PICKER: 31720, // 制证模板选择
+    ACCOUNTING_SOURCE_PICKER: 31721, // 记账凭证来源选择
     FINANCE_BALANCE: 30985, // 往来余额表
     FINANCE_QUARTER: 30986, // 季度对账
     FINANCE_TURNOVER: 30987, // 应收应付发生额
     MPS_COST: 30988, // 制单成本核算
     ORDER_TASK: 31000, // 订单任务
     ORDER_TASK_APPROVAL: 31001, // 审批待办
+    ORDER_TASK_FABRIC_PURCHASE_APPROVAL: 31410, // 面料采购审批待办
+    ORDER_TASK_ACCESSORY_PURCHASE_APPROVAL: 31411, // 辅料采购审批待办
+    ORDER_TASK_FABRIC_REQUISITION_APPROVAL: 31412, // 面料申购审批待办
+    ORDER_TASK_ACCESSORY_REQUISITION_APPROVAL: 31413, // 辅料申购审批待办
     FINISHED_INSPECTION: 31010, // 成品检验单
     COOPERATION_MATERIAL_BOM_PICKER: 31030, // 物料加工选择用料
     COOPERATION_MATERIAL_PROGRESS: 31031, // 物料加工进度
     MATERIAL_PRICING: 31040, // 阶梯损耗与采购价
     MATERIAL_PRICING_HISTORY: 31041, // 历史采购价
+    MATERIAL_PRICING_PARTS: 31418, // 采购报价分项
+    QUALITY_PHYSICAL: 31419, // 理化单
+    QUALITY_PHYSICAL_SOURCE: 31420, // 理化单来源选择
+    QUALITY_PHYSICAL_LINES: 31421, // 理化检验项目
+    ATTENDANCE_RULE: 31422, // 考勤规则
+    ATTENDANCE_RECORD: 31423, // 考勤业务
+    ATTENDANCE_SUMMARY: 31424, // 日月考勤
+    QUALITY_CRITERION: 31425, // 检验项目与工艺不良
+    BASIC_FREIGHT: 31426, // 分段运价
+    BASIC_TRADE: 31427, // 港口与进出口费用
+    PERFORMANCE_RULE: 31428, // 岗位绩效与工龄奖
+    PERFORMANCE_RECORD: 31429, // 绩效与额外奖励
+    PERFORMANCE_TASK: 31430, // 待核算任务
+    BASIC_PURPOSE: 31431, // 结算用途
+    BASIC_PAY_METHOD: 31432, // 付款方式
+    PARTNER_ACCOUNT_CHANGE: 31433, // 收款账户变更
+    QUALITY_WORKSHOP: 31434, // 车间质检任务
+    QUALITY_WORKSHOP_SUMMARY: 31435, // 车间质检制单汇总
+    SALES_PACKAGING: 31436, // 客户包装与短溢
+    PERSONNEL_EMPLOYEE: 31437, // 员工
+    PERSONNEL_TEAM: 31438, // 班组
+    PERSONNEL_CAPACITY: 31439, // 人力
+    WORKPAY_SHEET: 31440, // 工票计件与工资月结
+    WORKPAY_ITEMS: 31441, // 工票工资明细
+    CUTTING: 31442, // 裁剪计划
+    CUTTING_LINES: 31443, // 工票明细
+    CUTTING_SOURCE: 31444, // 裁剪来源选择
+    BASIC_CONTRACT_PARTY: 31445, // 合同主体
+    BASIC_CONTRACT_TITLE: 31446, // 合同抬头
+    BASIC_AGREEMENT: 31447, // 往来框架协议
+    BASIC_CAPACITY: 31448, // 月度产能
+    DISPATCH_JOB: 31449, // 工序派工
+    STOCK_TOOLIN: 31450, // 工具入库
+    STOCK_TOOLOUT: 31451, // 工具出库
+    STOCK_TOOLTRANSFER: 31452, // 工具调拨
+    STOCK_TOOLCOUNT: 31453, // 工具盘点
+    STOCK_CONSUMEIN: 31454, // 易耗品入库
+    STOCK_CONSUMEOUT: 31455, // 易耗品出库
+    STOCK_CONSUMETRANSFER: 31456, // 易耗品调拨
+    STOCK_CONSUMECOUNT: 31457, // 易耗品盘点
+    STOCK_TOOL: 31458, // 工具
+    STOCK_CONSUME: 31459, // 易耗品
+    STOCK_FRAME: 31460, // 辅料唯一码与装框
+    PIECE_STOCK: 31461, // 单件库存单据
+    PIECE_STOCK_FLOW: 31462, // 单件库存流水
+    PIECE_STOCK_KITS: 31463, // 单件库存齐套
+    STOCK_INCOMING: 31464, // 客供来料加工
+    STOCK_PACKING: 31465, // 装箱单
+    STOCK_PACKING_LABELS: 31466, // 箱贴
+    STOCK_PACKING_CODES: 31467, // 单件码
+    TRADE_FEE: 31468, // 进出口发票与费用申请
+    TRADE_FEE_SOURCE: 31469, // 费用申请来源
+    STOCK_TRANSPORT: 31470, // 预约与装运
+    STOCK_TRANSPORT_LINES: 31471, // 装运货品
+    FINANCE_RECEIVABLEEXPENSE: 31472, // 应收异常费用单
+    FINANCE_ADVANCE_POOL: 31473, // 预收款待收来源
+    STOCK_MOVEMENT: 31474, // 收发单据分析
+    PRODUCT_PATTERN: 31475, // 版单与版型
+    PRODUCT_CRAFT_BANK: 31476, // 工艺库
+    PRODUCT_PATTERN_SIZES: 31477, // 版单尺寸
+    PRODUCT_PATTERN_ACTIONS: 31478, // 版单操作记录
+    PRODUCT_CRAFT_BANK_ACTIONS: 31479, // 工艺库操作记录
+    SETTLEMENT_SALE: 31480, // 成品出货结算
+    SETTLEMENT_COOP: 31481, // 外协结算复核
+    PRODUCT_APPLICATION: 31482, // 款式申请
+    ACCOUNTING_BOOK: 31483, // 账套
+    ACCOUNTING_TEMPLATE: 31484, // 制证模板
+    ACCOUNTING_VOUCHER: 31485, // 记账凭证
+    ACCOUNTING_LINES: 31486, // 凭证明细
+    ACCOUNTING_SUBJECT_TREE: 31487, // 科目层级
+    COST_SHARE: 31488, // 成本分摊
+    COST_SHARE_PROJECT: 31489, // 分摊项目
+    FINANCE_MONTH_COST: 31490, // 成本盘点与金额月结
+    PRINT_WORKBENCH: 31491, // 打印工作台
+    ORDER_CUSTOM: 31492, // 定制与通知
+    ORDER_CUSTOM_LINE: 31493, // 定制明细
+    ORDER_CUSTOM_SOURCE: 31494, // 定制销售来源
+    SALES_ORDER_SUBITEM: 31495, // 销售子款明细
+    MATERIAL_DEVELOPMENT: 31496, // 面料开发单
+    DESIGN_TASK: 31700, // 设计任务
+    DESIGN_TASK_LINE: 31701, // 设计任务明细
+    BID_PROJECT: 31702, // 投标项目
+    BID_PROJECT_LINE: 31703, // 投标项目明细
+    BASIC_PALLET: 31704, // 托盘
+    BASIC_PALLET_LINES: 31705, // 托盘明细
+    BASIC_PALLET_REPORT: 31706, // 仓位报表
+    PRODUCT_LABEL: 31707, // 条码打印单
+    PRODUCT_LABEL_LINES: 31708, // 打印明细
+    PRODUCT_LABEL_PREVIEW: 31709, // 模拟预览
+    PRODUCT_LABEL_PICKER: 31710, // 条码选择
     STOCK_WARNING_PURCHASE: 31050, // 库存预警转单历史
     QUALITY_PLAN: 31060, // 品质参数与抽检方案
     QUALITY_BASELINE: 31061, // 抽检档位

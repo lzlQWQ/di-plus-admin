@@ -7,7 +7,7 @@
     :busy="submitLoading"
     :draft="{ columns: tableData, visibleKeys: selectedRowKeyList }"
     :change-labels="{ columns: '列顺序及宽度', visibleKeys: '显示列' }"
-    :save-changes="tableId && privilege('support:tableColumn:update') ? save : undefined"
+    :save-changes="ready && tableId && privilege('support:tableColumn:update') ? save : undefined"
     @close="hide"
   >
     <div data-change-field="columns">
@@ -18,6 +18,7 @@
       <a-space class="margin-bottom10">
         <a-button :disabled="!movable || index <= 0" @click="up(index)">上移</a-button>
         <a-button :disabled="!movable || index === tableData.length - 1" @click="down(index)">下移</a-button>
+        <a-button v-if="headerQuery.headerSort || headerQuery.headerFilters?.length" @click="clearQuery">清除查排</a-button>
       </a-space>
       <RecordTable
         :query="headerQuery"
@@ -42,6 +43,7 @@
           <template v-if="column.dataIndex === 'width'">
             <a-input-number
               v-model:value="record.width"
+              :disabled="submitLoading"
               :min="82"
               :max="1600"
               style="width: 90px; margin-left: 10px; margin-right: 3px"
@@ -54,12 +56,13 @@
     </div>
     <template #footer="{ close: requestClose }">
       <a-button key="back" @click="requestClose()">取消</a-button>
-      <a-button v-if="tableId && privilege('support:tableColumn:update')" key="submit" type="primary" :loading="submitLoading" @click="save"
+      <a-button v-if="tableId && privilege('support:tableColumn:update')" key="submit" type="primary" :disabled="!ready" :loading="submitLoading" @click="save()"
         >保存</a-button
       >
       <a-button
         v-if="tableId && privilege('support:tableColumn:delete')"
-        key="back"
+        key="reset"
+        :disabled="!ready"
         :loading="submitLoading"
         @click="reset"
         danger
@@ -89,27 +92,30 @@
   const tableId = ref<number | null>(null);
   const ready = ref(false);
   const visible = ref(false); //显示
-  function show(columns: TableColumn[], showTableId: number | null) {
-    if (!showTableId || !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
+  let sequence = 0;
+  function clearQuery() {
     headerQuery.headerFilters = [];
     headerQuery.headerSort = undefined;
+  }
+  function show(columns: TableColumn[], showTableId: number | null) {
+    if (submitLoading.value || !showTableId || !['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))) return;
+    stopDrag();
+    clearQuery();
+    tableData.value = [];
+    selectedRowKeyList.value = [];
     active.value = undefined;
     tableId.value = showTableId;
     ready.value = false;
     visible.value = true;
-    void getUserTableColumns(tableId.value, _.cloneDeep(columns)).finally(() => {
-      ready.value = visible.value;
-    });
+    void getUserTableColumns(tableId.value, _.cloneDeep(columns), ++sequence);
   } //隐藏
   function hide() {
+    sequence++;
+    ready.value = false;
     visible.value = false;
     stopDrag();
   }
-  const saveFlag = ref(false); //获取用户的列数据
-  async function getUserTableColumns(tableId: number | null, columns: TableColumn[]) {
-    if (!tableId) {
-      return;
-    }
+  async function getUserTableColumns(id: number, columns: TableColumn[], ticket: number) {
     let userTableColumnArray = columns.map((column, index) => ({
       columnKey: column.dataIndex,
       sort: index + 1,
@@ -119,34 +125,30 @@
     if (privilege('support:tableColumn:query')) {
       Loading.show();
       try {
-        let res = await tableColumnApi.queryColumns(tableId);
+        const res = await tableColumnApi.queryColumns(id);
+        if (ticket !== sequence) return;
+        if (!privilege('support:tableColumn:query')) return hide();
         if (res.data) {
-          try {
-            userTableColumnArray = JSON.parse(res.data);
-          } catch (e1) {
-            errorReporter.captureError(e1);
-          }
+          const saved = JSON.parse(res.data);
+          if (!Array.isArray(saved) || saved.some((item) => typeof item?.columnKey !== 'string')) throw new Error('列设置格式错误');
+          userTableColumnArray = saved;
         }
       } catch (e) {
+        if (ticket !== sequence) return;
         errorReporter.captureError(e);
+        hide();
+        return;
       } finally {
         Loading.hide();
       }
     } //根据前端列和后端列构建新的列数据
-    let obj = mergeColumn(columns, userTableColumnArray);
+    const obj = mergeColumn(columns, userTableColumnArray);
     tableData.value = obj.newColumns;
-    saveFlag.value = obj.saveFlag; //将已经显示的展示出来
-    selectedRowKeyList.value = [];
-    for (const item of tableData.value) {
-      if (item.showFlag) {
-        selectedRowKeyList.value.push(item.columnKey);
-      }
-    }
-    if (saveFlag.value) {
-      save(false);
-    }
+    selectedRowKeyList.value = obj.newColumns.filter((item) => item.showFlag).map((item) => item.columnKey);
+    ready.value = true;
+    if (obj.saveFlag) void save(false);
     nextTick(() => {
-      initDrag();
+      if (ticket === sequence) initDrag();
     });
   } // --------------------- 表格渲染 --------------------------------
   const active = ref<string>();
@@ -182,7 +184,7 @@
     sortable?.destroy();
     sortable = undefined;
   }
-  onBeforeUnmount(stopDrag);
+  onBeforeUnmount(hide);
   function canMove(from: number, to: number) {
     if (!visible.value || submitLoading.value || headerQuery.headerSort || headerQuery.headerFilters?.length) return false;
     if (!tableData.value[from] || !tableData.value[to] || from === to) return false;
@@ -241,39 +243,44 @@
   } // ----------- table 批量操作 start -----------
   const selectedRowKeyList = ref<string[]>([]);
   function onSelectChange(keyArray: string[]) {
+    if (!ready.value || submitLoading.value) return;
     const visibleKeys = new Set(shown.value.map((c) => c.columnKey));
-    selectedRowKeyList.value = [...new Set([...selectedRowKeyList.value.filter((key) => !visibleKeys.has(key)), ...keyArray])];
+    selectedRowKeyList.value = [...new Set([
+      ...selectedRowKeyList.value.filter((key) => !visibleKeys.has(key)),
+      ...keyArray.filter((key) => visibleKeys.has(key)),
+    ])];
   } // -------------------------提交表单【恢复默认、保存、取消】 ------------------------
   const submitLoading = ref(false); //重置
   function reset() {
-    if (!tableId.value || !privilege('support:tableColumn:delete')) return;
+    if (!ready.value || submitLoading.value || !tableId.value || !privilege('support:tableColumn:delete')) return;
+    const ticket = sequence;
     Modal.confirm({
       title: '确定要恢复默认吗？',
       content: '确定恢复默认后，该信息将不可恢复',
       okText: '确定恢复',
       okType: 'danger',
-      onOk() {
-        (async () => {
-          if (!tableId.value || !privilege('support:tableColumn:delete')) return;
-          submitLoading.value = true;
-          try {
-            await tableColumnApi.delete(tableId.value);
-            message.success('恢复默认成功');
-            emit('change', []);
-            hide();
-          } catch (e) {
-            errorReporter.captureError(e);
-          } finally {
-            submitLoading.value = false;
-          }
-        })();
+      async onOk() {
+        if (ticket !== sequence || submitLoading.value || !tableId.value || !privilege('support:tableColumn:delete')) return;
+        submitLoading.value = true;
+        try {
+          await tableColumnApi.delete(tableId.value);
+          if (ticket !== sequence || !privilege('support:tableColumn:delete')) return;
+          message.success('恢复默认成功');
+          emit('change', []);
+          hide();
+        } catch (e) {
+          errorReporter.captureError(e);
+        } finally {
+          submitLoading.value = false;
+        }
       },
       cancelText: '取消',
       onCancel() {},
     });
   } //保存
   async function save(closeFlag = true) {
-    if (!tableId.value || !privilege('support:tableColumn:update')) return;
+    if (!ready.value || submitLoading.value || !tableId.value || !privilege('support:tableColumn:update')) return;
+    const ticket = sequence;
     submitLoading.value = true;
     try {
       let columnList: SavedColumn[] = [];
@@ -288,6 +295,7 @@
       }
       columnList = _.sortBy(columnList, (e) => e.sort);
       await tableColumnApi.update({ tableId: tableId.value, columnList });
+      if (ticket !== sequence || !privilege('support:tableColumn:update')) return;
       emit('change', columnList);
       if (closeFlag) {
         message.success('保存成功');

@@ -1,3 +1,13 @@
+import Decimal from 'decimal.js';
+
+// 只在明确的数值列使用，保持高精度字符串排序，空白沿用表头的文本回退。
+export function compareNumber(left: unknown, right: unknown) {
+  const numeric = (value: unknown): value is string | number => typeof value === 'number'
+    ? Number.isFinite(value)
+    : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value);
+  return numeric(left) && numeric(right) ? new Decimal(left).cmp(right) : undefined;
+}
+
 // 仅用于明确的数值字段。保留高精度原文，不经浮点转换、舍入或科学计数法。
 export function displayDecimal(value: unknown): string {
   if (value == null || value === '') return '—';

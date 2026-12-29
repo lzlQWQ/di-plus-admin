@@ -11,26 +11,26 @@
         <template #icon><fullscreen-exit-outlined /></template>
       </a-button>
     </a-tooltip>
-    <a-tooltip title="刷新">
+    <a-tooltip v-if="refresh" title="刷新">
       <a-button type="text" @click="props.refresh" size="small">
         <template #icon><redo-outlined /></template>
       </a-button>
     </a-tooltip>
-    <a-tooltip v-if="canConfigureColumns" title="列设置">
-      <a-button type="text" @click="showModal" size="small">
+    <a-tooltip v-if="canConfigureColumns" :title="embedded ? '个人列设置' : '列设置'">
+      <a-button type="text" @click="showModal" size="small" aria-label="个人列设置">
         <template #icon><setting-outlined /></template>
       </a-button>
     </a-tooltip>
-    <TableColumnModal ref="tableColumnModal" @change="updateColumn" />
+    <TableColumnModal :key="modalKey" ref="tableColumnModal" @change="updateColumn" />
   </span>
 </template>
 <script setup lang="ts">
   import _ from 'lodash';
   import { tableColumnApi } from '/@/api/support/table-column-api';
-  import { computed, getCurrentInstance, onMounted, ref, watch, reactive, type PropType } from 'vue';
+  import { computed, getCurrentInstance, onBeforeUnmount, ref, watch, type PropType } from 'vue';
   import TableColumnModal from './table-column-modal.vue';
   import { message } from 'ant-design-vue';
-  import { extraColumns, rememberDefaults } from '/@/components/business/design/company-order';
+  import { designColumns, extraColumns, rememberDefaults } from '/@/components/business/design/company-order';
   import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
@@ -38,48 +38,37 @@
     showFullscreen: { type: Boolean, default: true },
     // 表格列数组
     modelValue: { type: Array as PropType<TableColumn[]>, default: () => [] }, // 刷新表格函数
-    refresh: { type: Function, required: true }, // 表格id
-    tableId: { type: Number as PropType<number | null>, require: true },
+    refresh: Function,
+    tableId: Number as PropType<number | null>,
+    embedded: Boolean,
   });
   const privilege: (value: string) => boolean = getCurrentInstance()!.appContext.config.globalProperties.$privilege;
   const canConfigureColumns = computed(
     () => !!props.tableId && ['query', 'update', 'delete'].some((action) => privilege(`support:tableColumn:${action}`))
   );
-  const emit = defineEmits(['update:modelValue']); // 原始表格列数据（复制一份最原始的columns集合，以供后续各个地方使用）
-  let originalColumn = reactive(_.cloneDeep(props.modelValue)); // 存储最新的列数据
-  let newColumn = reactive(_.cloneDeep(props.modelValue)); // 用于监听表格拖拽后新的列数据
-  watch(
-    () => props.modelValue,
-    (value) => {
-      newColumn.forEach((item) => {
-        value.forEach((itemNewColumns) => {
-          if (item.dataIndex === itemNewColumns.dataIndex) {
-            Object.assign(item, itemNewColumns);
-          }
-        });
-      });
-    },
-    { deep: true }
-  );
-  onMounted(buildUserTableColumns); //构建用户的数据列
+  const emit = defineEmits(['update:modelValue', 'preferences']);
+  // 始终从当前授权列恢复个人隐藏列。挂载时的副本可能属于上一张单据或已被撤权。
+  function currentColumns() {
+    const visible = new Map(props.modelValue.map(c => [c.dataIndex, c]));
+    return (designColumns(props.modelValue) as readonly TableColumn[]).map(c => ({
+      ...c, ...(visible.get(c.dataIndex) ?? { showFlag: false }),
+    }));
+  }
+  let sequence = 0;
+  onBeforeUnmount(() => { sequence++; });
   async function buildUserTableColumns() {
-    if (!props.tableId || !privilege('support:tableColumn:query')) {
-      return;
-    }
-    let userTableColumnArray: SavedColumn[] = [];
+    const ticket = ++sequence;
+    const id = props.tableId;
+    if (!id || !privilege('support:tableColumn:query')) return;
     try {
-      let res = await tableColumnApi.queryColumns(props.tableId);
-      if (res.data) {
-        try {
-          userTableColumnArray = JSON.parse(res.data);
-        } catch (e1) {
-          errorReporter.captureError(e1);
-        }
-      }
+      const res = await tableColumnApi.queryColumns(id);
+      if (ticket !== sequence || id !== props.tableId || !privilege('support:tableColumn:query')) return;
+      const saved = res.data ? JSON.parse(res.data) : [];
+      if (!Array.isArray(saved) || saved.some(item => typeof item?.columnKey !== 'string')) throw new Error('列设置格式错误');
+      updateColumn(saved);
     } catch (e) {
-      errorReporter.captureError(e);
+      if (ticket === sequence) errorReporter.captureError(e);
     }
-    updateColumn(userTableColumnArray);
   } // ----------------- 全屏 -------------------
   const fullScreenFlag = ref(false);
   function onFullScreen() {
@@ -157,28 +146,28 @@
     }
   } // ----------------- 弹窗 修改表格列 -------------------
   const tableColumnModal = ref();
+  // 已打开的弹窗不能继续提交另一张表或已撤权的列。
+  const modalKey = computed(() => {
+    const keys = [...designColumns(props.modelValue), ...extraColumns(props.modelValue)]
+      .map(column => Reflect.get(column, 'dataIndex')).sort();
+    return JSON.stringify([props.tableId, keys]);
+  });
   function showModal() {
     if (!canConfigureColumns.value) return;
+    const newColumn = currentColumns();
     const existing = new Set(newColumn.map(c => c.dataIndex));
     const extras = extraColumns(props.modelValue).filter(c => !existing.has(c.dataIndex));
     tableColumnModal.value.show([...newColumn, ...extras], props.tableId);
   } // 将弹窗修改的列数据，赋值给原表格 列数组
   function updateColumn(changeColumnArray: SavedColumn[]) {
-    let obj: ReturnType<typeof mergeColumn>; // 如果为空数组代表恢复默认，使用原始表格数据
-    //合并列
-    if (_.isEmpty(changeColumnArray)) {
-      obj = mergeColumn(_.cloneDeep(originalColumn), changeColumnArray);
-    } else {
-      obj = mergeColumn(_.cloneDeep(newColumn), changeColumnArray);
+    sequence++;
+    if (props.embedded) {
+      emit('preferences', changeColumnArray);
+      return;
     }
-    const newColumns = obj.newColumns;
-    newColumn.forEach((item) => {
-      obj.newColumns.forEach((itemNewColumns) => {
-        if (item.dataIndex === itemNewColumns.dataIndex) {
-          Object.assign(item, itemNewColumns);
-        }
-      });
-    });
+    const originalColumn = designColumns(props.modelValue) as readonly TableColumn[];
+    const source = changeColumnArray.length ? currentColumns() : [...originalColumn];
+    const { newColumns } = mergeColumn(_.cloneDeep(source), changeColumnArray);
     emit(
       'update:modelValue',
       rememberDefaults(
@@ -190,16 +179,6 @@
         Array.isArray(changeColumnArray) ? changeColumnArray : []
       )
     );
-  } // ========= 定义 watch 监听 ===============
-  watch(
-    () => props.tableId,
-    (e) => {
-      if (e) {
-        originalColumn = _.cloneDeep(props.modelValue);
-        newColumn = _.cloneDeep(props.modelValue);
-        buildUserTableColumns();
-      }
-    },
-    { immediate: false }
-  );
+  }
+  watch(() => props.tableId, buildUserTableColumns, { immediate: true });
 </script>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, resolveComponent, watch, type PropType } from 'vue';
+  import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, reactive, ref, resolveComponent, shallowRef, watch, type PropType } from 'vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { theme } from 'ant-design-vue';
   import { queryLocal, type HeaderQuery } from './header-query';
@@ -7,12 +7,16 @@
   import RecordHeader from './record-header.vue';
   import { observeTableSpace, selectionColumnWidth } from './table-space';
   import './record-table.less';
+  import { mergeColumn, type SavedColumn, type TableColumn } from '/@/components/support/table-operator/table-column-merge';
+
+  // 列设置弹窗本身也使用 RecordTable。只为登记了个人偏好的明细按需加载。
+  const TableOperator = defineAsyncComponent(() => import('/@/components/support/table-operator/index.vue').then(module => module.default));
 
   type Column = {
     companySelect?: () => void;
     companySelected?: boolean;
     companyDisplay?: (row: object) => string;
-    headerQuery?: boolean | 'resize' | 'filter';
+    headerQuery?: boolean | 'resize' | 'filter' | 'sort';
     headerFilterGroup?: string;
     headerFilterField?: string;
     headerValue?: (row: object) => string;
@@ -23,13 +27,26 @@
     title?: unknown;
     width?: number | string;
     children?: Column[];
+    fixed?: unknown;
+    configurable?: boolean;
+    dynamic?: { field?: { required?: boolean } };
   };
   const fieldOf = (column: Column) => column.headerQuery === false ? '' : column.dataIndex || column.key || '';
+  const controls = new Set(['idx', 'index', 'position', 'seq', 'actions', 'tools', 'remove', 'take', 'choice', 'picked', 'settlementTools']);
+  function settingsKey(column: Column) {
+    const key = column.dataIndex || column.key;
+    // 结构列、录入必填列和操作不参与隐藏或换序。
+    if (!key || typeof key !== 'string' || controls.has(key) || column.children || column.fixed || column.configurable === false ||
+        column.dynamic?.field?.required || typeof column.title !== 'string' || !column.title ||
+        /\*\s*$|^操作$/.test(column.title)) return '';
+    return key;
+  }
   export default defineComponent({
     name: 'RecordTable',
     inheritAttrs: false,
     props: {
       columns: { type: Array as PropType<readonly object[]>, default: () => [] },
+      tableId: Number,
       dataSource: { type: Array as PropType<readonly object[]>, default: () => [] },
       query: Object,
       localPage: Object as PropType<{ current: number; pageSize: number }>,
@@ -45,8 +62,46 @@
       const query = computed<HeaderQuery>(() => props.query || local);
       const headerFilters = useHeaderFilters();
       const widths = reactive<Record<string, number>>({});
+      const privilege = getCurrentInstance()!.appContext.config.globalProperties.$privilege;
+      const saved = shallowRef<SavedColumn[]>([]);
+      const settings = computed(() => {
+        if (!props.tableId || !['query', 'update', 'delete'].some(action => privilege?.('support:tableColumn:' + action))) return [];
+        const items: TableColumn[] = [];
+        for (const column of props.columns as Column[]) {
+          const dataIndex = settingsKey(column);
+          if (dataIndex) items.push({ dataIndex, title: String(column.title), width: Number(column.width) || undefined });
+        }
+        return items;
+      });
+      // 仅有修改权的用户也须看到本次已保存的勾选、顺序和列宽。
+      const preferences = computed(() =>
+        mergeColumn(settings.value.map(column => ({ ...column })), saved.value).newColumns
+      );
+      watch(() => props.tableId, () => {
+        saved.value = [];
+        for (const key of Object.keys(widths)) delete widths[key];
+        if (local.headerSort || local.headerFilters?.length) {
+          local.headerSort = undefined;
+          local.headerFilters = [];
+          if (!props.query) emit('queryChange');
+        }
+      });
+      const visible = computed(() => {
+        const input = props.columns as Column[];
+        if (!saved.value.length || !settings.value.length) return input;
+        const source = new Map(input.map(c => [settingsKey(c), c]));
+        const newColumns = preferences.value;
+        let slot = 0;
+        return input.flatMap(column => {
+          if (!settingsKey(column)) return [column];
+          const pref = newColumns[slot++];
+          if (!pref.showFlag) return [];
+          const original = source.get(pref.dataIndex)!;
+          return [{ ...original, width: pref.width ?? original.width, personalOrder: true }];
+        });
+      });
       const columns = computed(() =>
-        (props.columns as Column[]).map((column) => {
+        visible.value.map((column) => {
           const field = fieldOf(column);
           if (!field || column.children) return column;
           return {
@@ -60,7 +115,7 @@
           };
         })
       );
-      watch(() => props.columns as Column[], (next, previous) => {
+      watch(visible, (next, previous) => {
         if (!Object.keys(widths).length) return;
         const before = new Map(previous.map(column => [fieldOf(column), column.width]));
         const after = new Map(next.map(column => [fieldOf(column), column.width]));
@@ -79,7 +134,7 @@
       );
       // 只有完整的本地数据集才按列取值。服务端分页绝不在当前页二次筛选。
       const localColumns = computed(() => new Map(
-        (props.columns as Column[]).filter(c => fieldOf(c) && (c.headerValue || c.headerQuery !== 'resize')).map(c => [fieldOf(c), c])
+        visible.value.filter(c => fieldOf(c) && (c.headerQuery !== 'resize' || (!props.query && c.headerValue))).map(c => [fieldOf(c), c])
       ));
       const filtered = computed(() => {
         if (props.query) return props.dataSource;
@@ -92,8 +147,15 @@
       });
       watch(localColumns, (next, previous) => {
         const removed = (key: string) => previous.has(key) && !next.has(key);
-        if (local.headerSort && removed(local.headerSort.field)) local.headerSort = undefined;
-        if (local.headerFilters?.some(f => removed(f.field))) local.headerFilters = local.headerFilters.filter(f => !removed(f.field));
+        const active = query.value;
+        const sorted = active.headerSort?.field;
+        const clearSort = sorted && (removed(sorted) || (previous.has(sorted) && next.get(sorted)?.headerQuery === 'filter'));
+        const staleFilter = (key: string) => removed(key) || (previous.has(key) && next.get(key)?.headerQuery === 'sort');
+        const clearFilters = active.headerFilters?.some(f => staleFilter(f.field));
+        if (!clearSort && !clearFilters) return;
+        if (clearSort) active.headerSort = undefined;
+        if (clearFilters) active.headerFilters = active.headerFilters!.filter(f => !staleFilter(f.field));
+        emit('queryChange');
       });
       watch(() => props.query ? undefined : [...filtered.value], (value, prior) => {
         if (!value || (prior && value.length === prior.length && value.every((item, index) => item === prior[index]))) return;
@@ -143,6 +205,8 @@
             title: typeof data.column.title === 'string' ? data.column.title : field,
             field,
             filterOnly: data.column.headerQuery === 'filter',
+            // 允许服务端按授权来源列排序，同时保留原有字典、人员及日期筛选器。
+            customFilter: data.column.headerQuery === 'sort' || (!!props.query && !!group && data.column.headerQuery === true),
             resizeOnly: data.column.headerQuery === 'resize' && (!!props.query || !data.column.headerValue),
             ascending,
             filter,
@@ -162,29 +226,25 @@
           },
           {
             default: () => original,
-            filter: () => group && headerFilters?.get(group)?.(data.column.headerFilterField ?? field, !!attrs.loading, () => emit('queryChange')),
+            filter: () => data.column.headerQuery !== 'sort' && group
+              && headerFilters?.get(group)?.(data.column.headerFilterField ?? field, !!attrs.loading, () => emit('queryChange')),
           }
         );
       }
       // Ant 的 scroll.y 只限制表体。把剩余高度留给表格外壳，末页不足一屏时分页位置保持不变。
       const bodyHeight = ref<number>();
-      let stop: (() => void) | undefined;
-      let tableRef: { $el: HTMLElement } | null;
-      onMounted(() => {
-        if (typeof ResizeObserver === 'undefined' || !tableRef?.$el?.closest) return;
-        stop = observeTableSpace(tableRef.$el, (height) => {
-          bodyHeight.value = height;
-        });
-      });
-      onBeforeUnmount(() => stop?.());
-      return () =>
-        h(
+      const tableRef = shallowRef<{ $el: HTMLElement } | null>(null);
+      watch(tableRef, (instance, _, cleanup) => {
+        if (typeof ResizeObserver === 'undefined' || !instance?.$el?.closest) return;
+        const stop = observeTableSpace(instance.$el, height => { bodyHeight.value = height; });
+        if (stop) cleanup(stop);
+      }, { flush: 'post' });
+      return () => {
+        const grid = h(
           table,
           {
             ...attrs,
-            ref: (component: unknown) => {
-              tableRef = component as typeof tableRef;
-            },
+            ref: tableRef,
             class: ['record-table', attrs.class],
             style: [
               attrs.style,
@@ -211,6 +271,21 @@
             } : {}),
           }
         );
+        if (!props.tableId) return grid;
+        if (!settings.value.length) return [null, grid];
+        const tools = h('div', { class: 'table-btn-block' }, [
+          h('div', { class: 'table-setting-block' }, [
+            h(TableOperator, {
+              key: props.tableId, tableId: props.tableId, embedded: true, showFullscreen: false,
+              modelValue: preferences.value,
+              onPreferences: (preferences: SavedColumn[]) => { saved.value = preferences; },
+            }),
+          ]),
+        ]);
+        // 所有数据列都被隐藏时仍保留齿轮，避免单独显示移除按钮或擅自还原个人偏好。
+        const hasData = visible.value.some(c => !controls.has(c.dataIndex || c.key || ''));
+        return [tools, hasData ? grid : h('div', { role: 'status' }, '所有列已隐藏，请在列设置中重新勾选')];
+      };
     },
   });
 </script><style scoped>

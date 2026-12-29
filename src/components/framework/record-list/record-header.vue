@@ -18,7 +18,7 @@
       <SortDescendingOutlined v-else-if="ascending === false" />
       <SwapOutlined v-else :rotate="90" />
     </button>
-    <slot v-if="resizeOnly" name="filter" />
+    <slot v-if="resizeOnly || customFilter" name="filter" />
     <a-popover v-else v-model:open="open" trigger="click" placement="bottomRight" @open-change="toggle">
       <template #content>
         <form class="record-filter-form" @submit.prevent="apply(draft)">
@@ -63,7 +63,16 @@
   import { computed, nextTick, ref } from 'vue';
   import { FilterFilled, SortAscendingOutlined, SortDescendingOutlined, SwapOutlined } from '@ant-design/icons-vue';
   import { headerLabels } from './header-query';
-  const props = defineProps<{ title: string; field: string; filter?: string; ascending?: boolean | null; disabled?: boolean; resizeOnly?: boolean; filterOnly?: boolean }>();
+  const props = defineProps<{
+    title: string;
+    field: string;
+    filter?: string;
+    ascending?: boolean | null;
+    disabled?: boolean;
+    resizeOnly?: boolean;
+    filterOnly?: boolean;
+    customFilter?: boolean;
+  }>();
   const emit = defineEmits(['filter', 'sort', 'resize']);
   const open = ref(false);
   const draft = ref('');
