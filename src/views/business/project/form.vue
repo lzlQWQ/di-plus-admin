@@ -23,7 +23,7 @@
           </template>
           <a-form v-show="!collapsed" :model="draft" layout="vertical" :disabled="busy">
             <a-row :gutter="16">
-              <a-col v-for="key in headers.filter(shown)" :key="key" :xs="24" :md="['remark', 'fileId'].includes(key) ? 24 : 12">
+              <a-col v-for="key in formHeaders.filter(shown)" :key="key" :xs="24" :md="['remark', 'fileId'].includes(key) ? 24 : 12">
                 <a-form-item :label="key === 'name' ? title + '名称' : labels[key]" :name="key" :required="mandatory.includes(key)">
                   <FileUpload
                     v-if="key === 'fileId'"
@@ -41,27 +41,50 @@
                     type="user"
                     v-model:value="draft.employeeId"
                     :historical-labels="historical(key)"
-                    @option-change="(_, label) => (draft.employeeIdLabel = label)"
+                    @option-change="(_: string | undefined, label?: string) => (draft.employeeIdLabel = label)"
                   />
                   <CommonSelect
                     v-else-if="key === 'customerId'"
                     type="customer"
                     v-model:value="draft.customerId"
                     :historical-labels="historical(key)"
-                    @option-change="(_, label) => (draft.customerIdLabel = label)"
+                    @option-change="(_: string | undefined, label?: string) => (draft.customerIdLabel = label)"
                   />
                   <a-date-picker v-else-if="key === 'dueDate'" v-model:value="draft.dueDate" value-format="YYYY-MM-DD" class="full" />
+                  <a-switch
+                    v-else-if="key === 'closingRequired'"
+                    v-model:checked="draft.closingRequired"
+                    checked-children="是"
+                    un-checked-children="否"
+                  />
+                  <a-input-number
+                    v-else-if="key === 'depositAmount'"
+                    v-model:value="draft.depositAmount"
+                    class="full"
+                    :min="0"
+                    :precision="2"
+                    :string-mode="true"
+                    placeholder="无保证金可留空。有保证金时归档须核对结算"
+                  />
                   <a-textarea v-else-if="key === 'remark'" v-model:value="draft.remark" :maxlength="500" :rows="2" />
                   <a-input v-else v-model:value="draft.name" :maxlength="160" />
                 </a-form-item>
               </a-col>
             </a-row>
             <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
-            <a-descriptions v-if="draft.opinion || draft.passed != null" size="small" :column="1">
+            <a-descriptions v-if="draft.opinion || draft.passed != null || draft.specialReason || draft.contractNo" size="small" :column="1">
+              <a-descriptions-item v-if="view('specialReason') && draft.specialReason" label="立项特批原因">{{
+                draft.specialReason
+              }}</a-descriptions-item>
               <a-descriptions-item v-if="draft.passed != null" label="结果">{{
-                kind === 'design' ? (draft.passed ? '通过' : '未通过') : draft.passed ? '中标' : '未中标'
+                kind === 'design' ? (draft.passed ? '通过' : '未通过') : bidResult(draft)
               }}</a-descriptions-item>
               <a-descriptions-item v-if="draft.opinion" label="最近意见">{{ draft.opinion }}</a-descriptions-item>
+              <a-descriptions-item v-if="draft.contractNo && view('contractNo')" label="合同编号">{{ draft.contractNo }}</a-descriptions-item>
+              <a-descriptions-item v-if="draft.deliveryDate && view('deliveryDate')" label="交货日">{{ draft.deliveryDate }}</a-descriptions-item>
+              <a-descriptions-item v-if="draft.contractAmount != null && view('contractAmount')" label="合同合计">{{
+                displayDecimal(draft.contractAmount)
+              }}</a-descriptions-item>
             </a-descriptions>
           </a-form>
         </a-card>
@@ -127,6 +150,27 @@
                 </template>
               </RecordTable>
             </a-tab-pane>
+            <a-tab-pane v-if="kind === 'bid' && view('depositReturns') && draft.depositReturns?.length" key="returns" tab="保证金退回">
+              <p v-if="view('returnedAmount') && draft.returnedAmount != null">已退合计 {{ displayDecimal(draft.returnedAmount) }}</p>
+              <RecordTable
+                row-key="position"
+                size="small"
+                :data-source="draft.depositReturns"
+                :columns="returnColumns"
+                :pagination="false"
+                :scroll="{ x: 'max-content', y: 320 }"
+                bordered
+              >
+                <template #bodyCell="{ column, record }">
+                  <span v-if="column.dataIndex === 'amount'">{{ displayDecimal(record.amount) }}</span>
+                  <a-tag v-else-if="column.dataIndex === 'reversed'">{{ record.reversed ? '已撤销' : '有效' }}</a-tag>
+                  <template v-else-if="column.dataIndex === 'attachment'">
+                    <FileUpload v-if="record.attachment" disabled :default-file-list="[record.attachment]" :max-upload-size="1" />
+                    <span v-else>—</span>
+                  </template>
+                </template>
+              </RecordTable>
+            </a-tab-pane>
           </a-tabs>
         </a-card>
         <a-descriptions v-if="original?.createTime || original?.updateTime" :column="1" size="small">
@@ -165,7 +209,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import { projectApi } from '/@/api/business/project/project-api';
-  import { columns, headers, labels, patch, stages, type Kind, type Project, type Row } from '/@/api/business/project/project-model';
+  import { bidResult, columns, headers, labels, patch, stages, type Kind, type Project, type Row } from '/@/api/business/project/project-model';
 
   const { kind, navigation } = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
   const emit = defineEmits(['reloadList', 'open', 'close']);
@@ -178,7 +222,8 @@
   const lineTable = kind === 'design' ? TABLE_ID_CONST.BUSINESS.DESIGN_TASK_LINE : TABLE_ID_CONST.BUSINESS.BID_PROJECT_LINE;
   const mandatory = ['name', 'customerId', 'employeeId', 'dueDate'];
   const keys = columns(kind);
-  const numbers = ['quantity', 'consumption', 'price', 'bidPrice', 'amount'];
+  const formHeaders = kind === 'bid' ? [...headers, 'closingRequired', 'depositAmount'] : headers;
+  const numbers = ['quantity', 'consumption', 'price', 'bidPrice', 'amount', 'orderPrice', 'orderAmount', 'depositAmount'];
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const draft = ref<Partial<Project>>({});
   const original = ref<Project>();
@@ -200,7 +245,25 @@
   const write = (key: string) => editable.value && view(key) && user.canEditField(resource + (original.value ? '' : 'Create'), key);
   const lineEditable = (key: string) => !busy.value && write('lines') && keys.includes(key) && write(key);
   const canRemove = (row: Row) => !row.id || keys.every(write);
+  const returnColumns = computed(() => [
+    { title: '序号', dataIndex: 'position', width: 72 },
+    { title: '退回日期', dataIndex: 'returnDate', width: 150 },
+    { title: '退回金额', dataIndex: 'amount', width: 150, headerCompare: compareNumber },
+    { title: '状态', dataIndex: 'reversed', width: 120, headerQuery: false },
+    ...(view('fileId') ? [{ title: '退回凭据', dataIndex: 'attachment', width: 240, headerQuery: false }] : []),
+  ]);
   const lineColumns = computed(() => [
+    ...(kind === 'design' ? ['series', 'designerId'].filter(view).map((key) => ({ title: labels[key], dataIndex: key, width: 152 })) : []),
+    ...(kind === 'bid' && ['AWARDED', 'ARCHIVED'].includes(original.value?.status ?? '')
+      ? [
+          ...(view('passed') ? [{ title: '标段结果', dataIndex: 'passed', width: 112 }] : []),
+          ...(view('opinion') ? [{ title: '标段说明', dataIndex: 'opinion', width: 200 }] : []),
+          ...(view('passed') && view('orderPrice') ? [{ title: '合同单价', dataIndex: 'orderPrice', width: 132, headerCompare: compareNumber }] : []),
+          ...(view('passed') && view('quantity') && view('orderPrice') && view('orderAmount')
+            ? [{ title: '合同金额', dataIndex: 'orderAmount', width: 150, headerCompare: compareNumber }]
+            : []),
+        ]
+      : []),
     ...[...keys, ...(kind === 'bid' && view('quantity') && view('bidPrice') ? ['amount'] : []), 'targetId'].filter(view).map((key) => ({
       title: labels[key] + (keys.includes(key) && !['styleId', 'lineRemark'].includes(key) ? ' *' : ''),
       dataIndex: key,
@@ -227,6 +290,8 @@
     return typeof id === 'string' && typeof label === 'string' ? { [id]: label } : undefined;
   }
   function display(row: Row, key: string) {
+    if (key === 'closingRequired') return row.closingRequired ? '是' : '否';
+    if (key === 'passed') return row.passed == null ? '—' : row.passed ? '中标' : '未中标';
     if (numbers.includes(key)) return displayDecimal(row[key] as string | number | undefined);
     return String(row[key.endsWith('Id') ? key + 'Label' : key] ?? '—');
   }
@@ -299,7 +364,7 @@
           message.warning('请填写' + labels[key]);
           return;
         }
-      const body: Partial<Project> = { ...patch(data, original.value, headers, write), version: original.value?.version };
+      const body: Partial<Project> = { ...patch(data, original.value, formHeaders, write), version: original.value?.version };
       if (write('lines')) {
         if (!data.lines?.length) {
           message.warning('至少保留一行明细');

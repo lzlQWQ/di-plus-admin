@@ -6,7 +6,7 @@
           <a-input v-model:value="query.name" placeholder="输入名称" allow-clear />
         </a-form-item>
         <a-form-item v-if="view('status')" label="状态" class="query-form-item">
-          <a-select v-model:value="query.status" :options="statuses" allow-clear placeholder="全部状态" />
+          <a-select v-model:value="query.status" :options="statuses" allow-clear placeholder="全部状态" style="width: 140px" />
         </a-form-item>
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -17,73 +17,90 @@
         </a-form-item>
       </a-row>
     </a-form>
-    <div class="table-btn-block">
-      <div class="table-operate-block">
-        <a-button v-if="can('add')" type="primary" :disabled="busy || !canCreate" @click="create"> <PlusOutlined />新建 </a-button>
-        <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
-        <a-button
-          v-for="op in buttons"
-          :key="op"
-          :danger="['reverse', 'cancel', 'reject'].includes(op)"
-          :disabled="busy || opened"
-          @click="choose(op)"
-        >
-          {{ caption(op) }}
-        </a-button>
-        <a-button v-if="user.hasPermission('support:dataChangeLog:query') && view('status')" :disabled="busy || !selected" @click="history"
-          >变更记录</a-button
-        >
-        <a-button v-if="can('export')" :disabled="busy" @click="download">导出</a-button>
-        <CompanyTools
-          ref="company"
-          :module="resource"
-          inline-values
-          :columns="tableColumns"
-          :rows="records"
-          :targets="list.targets"
-          :unsaved="opened"
-          @changed="reset"
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="can('add')" type="primary" :disabled="busy || !canCreate" @click="create"> <PlusOutlined />新建 </a-button>
+          <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
+          <a-button v-if="kind === 'design' && showAllocation" :disabled="busy || opened || !selected" @click="openAllocation">企划分配</a-button>
+          <a-button
+            v-for="op in buttons"
+            :key="op"
+            :danger="['reverse', 'cancel', 'reject'].includes(op)"
+            :disabled="busy || opened"
+            @click="choose(op)"
+          >
+            {{ caption(op) }}
+          </a-button>
+          <a-button v-if="user.hasPermission('support:dataChangeLog:query') && view('status')" :disabled="busy || !selected" @click="history"
+            >变更记录</a-button
+          >
+          <a-button v-if="can('export')" :disabled="busy" @click="download">导出</a-button>
+          <CompanyTools
+            ref="company"
+            :module="resource"
+            inline-values
+            :columns="tableColumns"
+            :rows="records"
+            :targets="list.targets"
+            :unsaved="opened"
+            @changed="reset"
+          />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator :table-id="tableId" :model-value="tableColumns" :refresh="load" @update:model-value="updateColumns" />
+        </div>
+      </div>
+      <RecordTable
+        v-bind="list.table"
+        row-key="id"
+        size="small"
+        bordered
+        :loading="busy"
+        :columns="company?.arranged ?? tableColumns"
+        :data-source="records"
+        :query="query"
+        :pagination="false"
+        :scroll="{ x: 'max-content' }"
+        @query-change="search"
+      >
+        <template #bodyCell="{ column, record }">
+          <a-button v-if="column.dataIndex === 'number'" type="link" @click.stop="list.open(record)">{{ record.number }}</a-button>
+          <a-tag v-else-if="column.dataIndex === 'status'">{{ stages[record.status] }}</a-tag>
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          show-size-changer
+          show-quick-jumper
+          :show-total="showTableTotal"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :disabled="busy"
+          @change="paginate"
         />
       </div>
-      <div class="table-setting-block">
-        <TableOperator :table-id="tableId" :model-value="tableColumns" :refresh="load" @update:model-value="updateColumns" />
-      </div>
-    </div>
-    <RecordTable
-      v-bind="list.table"
-      row-key="id"
-      size="small"
-      bordered
-      :loading="busy"
-      :columns="company?.arranged ?? tableColumns"
-      :data-source="records"
-      :query="query"
-      :pagination="false"
-      :scroll="{ x: 'max-content' }"
-      @query-change="search"
-    >
-      <template #bodyCell="{ column, record }">
-        <a-button v-if="column.dataIndex === 'number'" type="link" @click.stop="list.open(record)">{{ record.number }}</a-button>
-        <a-tag v-else-if="column.dataIndex === 'status'">{{ stages[record.status] }}</a-tag>
-      </template>
-    </RecordTable>
-    <div class="query-table-page">
-      <span>已选 {{ list.selected.length }} 条</span>
-      <a-pagination
-        :current="query.pageNum"
-        :page-size="query.pageSize"
-        :total="total"
-        show-size-changer
-        show-quick-jumper
-        :show-total="showTableTotal"
-        :page-size-options="PAGE_SIZE_OPTIONS"
-        :disabled="busy"
-        @change="paginate"
-      />
-    </div>
+    </a-card>
     <ProjectForm ref="panel" :kind="kind" :navigation="list.navigation" @open="opened = true" @close="opened = false" @reload-list="load" />
-    <a-modal :open="!!pending" :title="caption(pending)" :closable="!busy" :mask-closable="false" @cancel="!busy && (pending = '')">
+    <BidClosing v-if="kind === 'bid'" ref="closing" :allowed="buttons" @reload-list="load" />
+    <DesignAllocation v-if="kind === 'design' && showAllocation" ref="allocation" @reload-list="load" />
+    <a-modal
+      :open="!!pending"
+      :title="caption(pending)"
+      :width="byLine ? 'min(960px, 94vw)' : undefined"
+      :closable="!busy"
+      :mask-closable="false"
+      @cancel="!busy && (pending = '')"
+    >
       <p>{{ selected?.number }} {{ selected?.name }}</p>
+      <a-alert
+        v-if="pending === 'revoke' && selected?.status === 'AWARDED'"
+        type="warning"
+        message="撤审将清除中标结果和已登记合同。如已登记保证金退回，请先逐笔撤销。"
+      />
       <a-alert v-if="pending === 'reverse'" type="warning" message="撤销会作废本单生成的所有草稿。已审核的目标单需先撤审。" />
       <a-alert v-if="pending === 'item'" type="info" message="每个未关联款号的明细将新建一款。请在款号档案完善款色和尺码后再生成样品订单。" />
       <a-alert
@@ -91,23 +108,45 @@
         type="info"
         :message="kind === 'design' ? '每行生成一张样品订单草稿。' : '每行按单件用量和材料单价生成一张报价草稿。'"
       />
-      <a-form layout="vertical">
-        <a-form-item v-if="decision" label="结果" required>
+      <a-form layout="vertical" :disabled="busy">
+        <a-form-item v-if="byLine" label="各标段结果" required>
+          <a-space wrap class="award-tools">
+            <a-button @click="fillAwards(true)">全部中标</a-button>
+            <a-button @click="fillAwards(false)">全部未中标</a-button>
+            <span>已登记 {{ awardCount }} / {{ awardRows.length }} 个标段</span>
+          </a-space>
+          <RecordTable
+            row-key="id"
+            :columns="awardColumns"
+            :data-source="awardRows"
+            :pagination="false"
+            :scroll="{ x: 'max-content', y: 'min(42vh, 400px)' }"
+            bordered
+            size="small"
+          >
+            <template #bodyCell="{ column, record }">
+              <a-radio-group v-if="column.dataIndex === 'passed'" v-model:value="record.passed">
+                <a-radio :value="true">中标</a-radio>
+                <a-radio :value="false">未中标</a-radio>
+              </a-radio-group>
+              <a-input v-else-if="column.dataIndex === 'opinion'" v-model:value="record.opinion" placeholder="选填本标段说明" :maxlength="500" />
+            </template>
+          </RecordTable>
+        </a-form-item>
+        <a-form-item v-else-if="decision" label="结果" required>
           <a-radio-group v-model:value="passed">
             <a-radio :value="true">{{ kind === 'design' ? '通过' : '中标' }}</a-radio>
             <a-radio :value="false">{{ kind === 'design' ? '未通过' : '未中标' }}</a-radio>
           </a-radio-group>
         </a-form-item>
-        <a-form-item v-if="comment" label="意见" required>
+        <a-form-item v-if="comment" :label="pending === 'special' ? '立项特批原因' : byLine ? '项目结果说明' : '意见'" required>
           <a-textarea v-model:value="opinion" :maxlength="500" :rows="3" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space class="footer">
           <a-button :disabled="busy" @click="pending = ''">取消</a-button>
-          <a-button type="primary" :loading="busy" :disabled="(comment && !opinion.trim()) || (decision && passed === undefined)" @click="act"
-            >确定</a-button
-          >
+          <a-button type="primary" :loading="busy" :disabled="incomplete" @click="act">确定</a-button>
         </a-space>
       </template>
     </a-modal>
@@ -136,8 +175,21 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { projectApi } from '/@/api/business/project/project-api';
-  import { available, columns, labels, operations, stages, type ProjectQuery, type Project, type Kind } from '/@/api/business/project/project-model';
+  import {
+    available,
+    awardPayload,
+    columns,
+    labels,
+    operations,
+    stages,
+    type ProjectQuery,
+    type Project,
+    type Kind,
+    type Row,
+  } from '/@/api/business/project/project-model';
   import ProjectForm from '/@/views/business/project/form.vue';
+  import BidClosing from '/@/views/business/project/components/bid-closing.vue';
+  import DesignAllocation from '/@/views/business/project/components/design-allocation.vue';
 
   const { kind } = defineProps<{ kind: Kind }>();
   const resource = kind === 'design' ? 'designTask' : 'bidProject';
@@ -161,6 +213,10 @@
   const opened = ref(false);
   const query = reactive<ProjectQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const panel = ref<InstanceType<typeof ProjectForm>>();
+  const closing = ref<InstanceType<typeof BidClosing>>();
+  const allocation = ref<InstanceType<typeof DesignAllocation>>();
+  const showAllocation = computed(() => kind === 'design' && can('query') && ['lines', 'itemName', 'series', 'designerId', 'status'].every(view));
+  const edit = (key: string) => view(key) && user.canEditField(resource, key);
   const company = ref<InstanceType<typeof CompanyTools>>();
   const leave = () => panel.value?.requestClose() ?? true;
   const list = useRecordList<Project>(() => records.value, {
@@ -193,7 +249,26 @@
   const passed = ref<boolean>();
   const opinion = ref('');
   const decision = computed(() => ['award', 'review'].includes(pending.value));
-  const comment = computed(() => decision.value || pending.value === 'reject');
+  const comment = computed(() => decision.value || ['reject', 'special'].includes(pending.value));
+  const awardRows = ref<Row[]>([]);
+  const awardCount = computed(() => awardRows.value.filter((row) => row.passed !== undefined).length);
+  const byLine = computed(() => pending.value === 'award' && awardRows.value.length > 0);
+  const awards = computed(() => (byLine.value ? awardPayload(awardRows.value) : undefined));
+  const incomplete = computed(
+    () => (comment.value && !opinion.value.trim()) || (decision.value && (byLine.value ? !awards.value : passed.value === undefined))
+  );
+  const awardColumns = computed(() => [
+    { title: '标段', dataIndex: 'seq', width: 66, headerQuery: false },
+    ...(view('itemName') ? [{ title: '款名', dataIndex: 'itemName', width: 180 }] : []),
+    ...(view('targetId') ? [{ title: '关联报价', dataIndex: 'targetIdLabel', width: 196 }] : []),
+    ...(view('quantity') ? [{ title: '件数', dataIndex: 'quantity', width: 92 }] : []),
+    { title: '结果 *', dataIndex: 'passed', width: 192, headerQuery: false },
+    { title: '说明', dataIndex: 'opinion', width: 220, headerQuery: false },
+  ]);
+  function fillAwards(value: boolean) {
+    if (busy.value) return;
+    awardRows.value.forEach((row) => (row.passed = value));
+  }
   const buttons = computed(() =>
     available(kind, selected.value?.status).filter((op) => {
       if (!can(op) || !view('lines') || !view('status')) return false;
@@ -203,19 +278,79 @@
       if (op === 'transfer' || op === 'reverse')
         return view('targetId') && user.hasPermission(target + 'query') && user.hasPermission(target + (op === 'transfer' ? 'add' : 'void'));
       if (op === 'review' || op === 'award') return view('passed') && view('opinion');
+      if (op === 'special') return view('specialReason');
+      if (op === 'contract')
+        return (
+          selected.value?.passed === true &&
+          view('passed') &&
+          view('quantity') &&
+          view('styleId') &&
+          ['contractNo', 'deliveryDate', 'orderPrice', 'lines'].every(edit)
+        );
+      if (op === 'deposit' || op === 'reverseDeposit') {
+        return (
+          view('passed') &&
+          view('depositAmount') &&
+          edit('depositReturns') &&
+          (op === 'reverseDeposit' || (view('fileId') && user.hasPermission('support:file:upload')))
+        );
+      }
       return op !== 'reject' || view('opinion');
     })
   );
   const caption = (op: string) => (op === 'transfer' ? (kind === 'design' ? '生成样品订单' : '生成报价单') : operations[op]);
-  const choose = (op: string) => {
-    if (!busy.value && buttons.value.includes(op)) {
-      passed.value = undefined;
-      opinion.value = '';
-      pending.value = op;
+  async function openAllocation() {
+    if (busy.value || opened.value || !selected.value || !showAllocation.value) return;
+    const project = selected.value;
+    const session = captureSession();
+    busy.value = true;
+    try {
+      const detail = await api.detail(project.id);
+      if (!isCurrentSession(session) || !showAllocation.value || selected.value?.id !== project.id) return;
+      if (detail.version !== project.version || !detail.lines?.length) {
+        message.warning('任务已变化或明细不可见，请刷新后再试');
+        return;
+      }
+      allocation.value?.showModal(detail);
+    } finally {
+      busy.value = false;
     }
-  };
+  }
+  async function choose(op: string) {
+    const project = selected.value;
+    if (busy.value || !project || !buttons.value.includes(op)) return;
+    awardRows.value = [];
+    if (['award', 'contract', 'deposit', 'reverseDeposit'].includes(op)) {
+      const session = captureSession();
+      busy.value = true;
+      try {
+        const detail = await api.detail(project.id);
+        if (!isCurrentSession(session) || selected.value?.id !== project.id || !buttons.value.includes(op)) return;
+        if (detail.version !== project.version || detail.status !== project.status || !detail.lines?.length) {
+          message.warning('项目已变化或明细不可见，请刷新后重新选择');
+          return;
+        }
+        if (op !== 'award') {
+          closing.value?.showModal(op, detail);
+          return;
+        }
+        awardRows.value = detail.lines.map(({ id, itemName, targetIdLabel, quantity }, index) => ({
+          id,
+          itemName,
+          targetIdLabel,
+          quantity,
+          seq: index + 1,
+        }));
+      } finally {
+        busy.value = false;
+      }
+    }
+    passed.value = undefined;
+    opinion.value = '';
+    pending.value = op;
+  }
   async function act() {
-    if (busy.value || !selected.value || !buttons.value.includes(pending.value)) return;
+    if (busy.value || incomplete.value || !selected.value || !buttons.value.includes(pending.value)) return;
     busy.value = true;
     const session = captureSession();
     const { id, version } = selected.value;
@@ -224,7 +359,8 @@
         id,
         version,
         opinion: comment.value ? opinion.value.trim() : undefined,
-        passed: decision.value ? passed.value : undefined,
+        passed: decision.value && !byLine.value ? passed.value : undefined,
+        awards: awards.value,
       });
       if (!isCurrentSession(session)) return;
       message.success('操作成功');
@@ -301,5 +437,8 @@
   .footer {
     display: flex;
     justify-content: flex-start;
+  }
+  .award-tools {
+    margin-bottom: 12px;
   }
 </style>

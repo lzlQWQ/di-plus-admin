@@ -12,6 +12,8 @@ const designApi = {
     data<string>(body.id ? putRequest('/admin/project/design', body, config) : postRequest('/admin/project/design', body, config)),
   transition(operation: string, body: Partial<Project>) {
     switch (operation) {
+      case 'allocate':
+        return data<string>(putRequest('/admin/project/design/allocations', body));
       case 'submit':
         return data<string>(putRequest('/admin/project/design/submit', body));
       case 'withdraw':
@@ -55,6 +57,14 @@ const bidApi = {
         return data<string>(putRequest('/admin/project/bid/withdraw', body));
       case 'approve':
         return data<string>(putRequest('/admin/project/bid/approve', body));
+      case 'special':
+        return data<string>(putRequest('/admin/project/bid/special-approval', body));
+      case 'contract':
+        return data<string>(putRequest('/admin/project/bid/contract', body));
+      case 'deposit':
+        return data<string>(postRequest('/admin/project/bid/deposit-returns', body));
+      case 'reverseDeposit':
+        return data<string>(putRequest('/admin/project/bid/deposit-returns/reversal', body));
       case 'reject':
         return data<string>(putRequest('/admin/project/bid/reject', body));
       case 'revoke':
