@@ -135,14 +135,16 @@ export const columns = [
 export const decimals = new Set(['quantity', 'price', 'amount', 'reserved', 'used', 'available', 'returnReserved', 'returned']);
 export const editableBoard = ['customerId', 'warehouseId', 'processId', 'customerItem', 'unit', 'contractNo', 'processRemark', 'part', 'price'];
 export const receiptFields = ['barcode', 'colorCode', 'sizeCode'];
-export const fieldsFor = (kind?: IncomingKind) => [
-  ...(kind === 'BOARD' ? editableBoard : kind === 'RECEIPT' ? receiptFields : []),
+export const fieldsFor = (kind?: IncomingKind, direct = false) => [
+  ...(kind === 'BOARD' || (kind === 'RECEIPT' && direct) ? editableBoard : []),
+  ...(kind === 'RECEIPT' ? receiptFields : []),
   'date',
   'quantity',
   'remark',
 ];
-export const requiredFor = (kind?: IncomingKind) => [
-  ...(kind === 'BOARD' ? ['customerId', 'warehouseId', 'customerItem', 'unit', 'price'] : ['sourceId']),
+export const requiredFor = (kind?: IncomingKind, direct = false) => [
+  ...(kind === 'BOARD' || (kind === 'RECEIPT' && direct) ? ['customerId', 'warehouseId', 'customerItem', 'unit', 'price'] : ['sourceId']),
+  ...(kind === 'RECEIPT' && direct ? ['processId', 'processRemark'] : []),
   ...(kind === 'RECEIPT' ? ['barcode'] : []),
   'date',
   'quantity',
@@ -150,6 +152,10 @@ export const requiredFor = (kind?: IncomingKind) => [
 export const targets = { receive: 'RECEIPT', ship: 'SHIPMENT', return: 'RETURN', settle: 'SETTLEMENT' } as const;
 export const writes = { approve: '审核', unapprove: '撤审', post: '过账', reverse: '冲销', cancel: '作废' } as const;
 export type Transfer = keyof typeof targets;
+export type CreateAction = Transfer | 'directReceive';
+export function isDirectReceipt(row: Partial<IncomingRow>, view: (key: string) => boolean) {
+  return row.kind === 'RECEIPT' && view('sourceId') && view('boardId') && !row.sourceId && !row.boardId;
+}
 export type Transition = keyof typeof writes;
 export const transfers: Record<IncomingKind, Transfer[]> = {
   BOARD: ['receive'],
@@ -169,9 +175,9 @@ export const transitions: Record<IncomingStatus, Transition[]> = {
 export function targetKind(op: Transfer, source?: IncomingKind): IncomingKind {
   return op === 'settle' && source === 'RETURN' ? 'CREDIT' : targets[op];
 }
-export function draftPatch(draft: Partial<IncomingRow>, original: Partial<IncomingRow>, canWrite: (key: string) => boolean) {
+export function draftPatch(draft: Partial<IncomingRow>, original: Partial<IncomingRow>, canWrite: (key: string) => boolean, direct = false) {
   const result: Record<string, unknown> = {};
-  for (const field of fieldsFor(draft.kind)) {
+  for (const field of fieldsFor(draft.kind, direct)) {
     const key = field as keyof IncomingRow;
     if (!canWrite(field)) continue;
     const value = draft[key] ?? null;

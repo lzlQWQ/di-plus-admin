@@ -39,13 +39,14 @@
             @click="queue(item.kind)"
             >{{ item.label }}</a-button
           >
-          <a-button v-if="view('number') && view('boardNumber') && view('boardId')" :disabled="!list.single" @click="trace">按板追溯</a-button>
+          <a-button v-if="view('number') && view('boardNumber') && view('boardId')" :disabled="!traceBoardId" @click="trace">按板追溯</a-button>
           <a-tag v-if="query.boardId" closable @close="reset">当前板及全部关联单</a-tag>
         </a-space>
       </div>
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="can('add')" type="primary" :disabled="blocked" @click="create()">做板</a-button>
+          <a-button v-if="can('directReceive')" :disabled="blocked" @click="create('directReceive')">直接收货</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-for="op in nextDocs" :key="op" :disabled="blocked" @click="create(op)">
             {{ kindLabels[targetKind(op, list.single?.kind)] }}
@@ -89,9 +90,9 @@
         :query="query"
         @query-change="search"
       >
-        <template #bodyCell="{ column, text }">
+        <template #bodyCell="{ column, text, record }">
           <a-tag v-if="column.dataIndex === 'status'">{{ stateName(text) }}</a-tag>
-          <span v-else-if="column.dataIndex === 'kind'">{{ kindName(text) }}</span>
+          <span v-else-if="column.dataIndex === 'kind'">{{ isDirectReceipt(record, view) ? '直接收货' : kindName(text) }}</span>
           <span v-else-if="decimals.has(column.dataIndex)">{{ displayDecimal(text) }}</span>
         </template>
       </RecordTable>
@@ -144,7 +145,8 @@
     type IncomingQuery,
     type IncomingRow,
     type Transition,
-    type Transfer,
+    isDirectReceipt,
+    type CreateAction,
   } from '/@/api/business/stock/incoming/incoming-model';
   import IncomingForm from './form.vue';
 
@@ -191,9 +193,11 @@
   async function leave() {
     return !editor.value?.open || !!(await editor.value.requestClose());
   }
-  async function create(op?: Transfer) {
-    if (blocked.value || !can(op ?? 'add') || (op && !nextDocs.value.includes(op)) || !(await leave())) return;
-    await editor.value?.showModal(op ? list.single : undefined, op);
+  async function create(op?: CreateAction) {
+    const session = captureSession();
+    const row = op && op !== 'directReceive' ? list.single : undefined;
+    if (blocked.value || !can(op ?? 'add') || (op && op !== 'directReceive' && !nextDocs.value.includes(op)) || !(await leave())) return;
+    if (isCurrentSession(session)) await editor.value?.showModal(row, op);
   }
   let ticket = 0;
   async function refresh() {
@@ -242,12 +246,12 @@
     query.pending = true;
     search();
   }
-  function trace() {
+  const traceBoardId = computed(() => {
     const row = list.single;
-    if (!row) return;
-    const boardId = row.boardId ?? (row.kind === 'BOARD' ? row.id : undefined);
-    if (!boardId) return;
-    resetTrace(boardId);
+    return row?.boardId ?? (row?.kind === 'BOARD' ? row.id : undefined);
+  });
+  function trace() {
+    if (traceBoardId.value) resetTrace(traceBoardId.value);
   }
   function resetTrace(boardId: IncomingRow['id']) {
     Object.assign(query, {

@@ -16,6 +16,12 @@
   >
     <RecordSection title="来料信息">
       <a-alert v-if="source" type="info" show-icon :message="sourceMessage" />
+      <a-alert
+        v-else-if="direct"
+        type="info"
+        show-icon
+        message="直接收货不占用做板计划。已有做板单请从「待收」选单收货。"
+      />
       <a-form :model="draft" layout="vertical" class="incoming-grid">
         <a-form-item v-for="key in shown" :key="key" :label="labels[key]" :required="required.includes(key)" :data-change-field="key">
           <CommonSelect
@@ -55,9 +61,11 @@
         <a-descriptions-item v-for="entry in summary" :key="entry.field" :label="labels[entry.field]">{{ entry.value }}</a-descriptions-item>
       </a-descriptions>
     </RecordSection>
-    <RecordSection v-if="progress.length" title="做板进度 · 过账及冲销后净额">
+    <RecordSection v-if="progress.length" :title="direct ? '直收批次进度 · 过账及冲销后净额' : '做板进度 · 过账及冲销后净额'">
       <a-descriptions size="small" :column="{ xs: 1, sm: 2, md: 3 }" bordered>
-        <a-descriptions-item v-for="field in progress" :key="field" :label="labels[field]">{{ displayDecimal(original[field]) }}</a-descriptions-item>
+        <a-descriptions-item v-for="field in progress" :key="field" :label="direct ? labels[field].replace('本板', '本批') : labels[field]">{{
+          displayDecimal(original[field])
+        }}</a-descriptions-item>
       </a-descriptions>
     </RecordSection>
     <InlineFields :unsaved="dirty" :disabled="busy || !editable" />
@@ -97,7 +105,8 @@
     draftPatch,
     transfers,
     type IncomingRow,
-    type Transfer,
+    isDirectReceipt,
+    type CreateAction,
   } from '/@/api/business/stock/incoming/incoming-model';
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
@@ -111,11 +120,12 @@
   const totals = ['totalReceipt', 'totalShipment', 'totalReturn', 'stockBalance', 'settledFee'] as const;
   const progress = computed(() => totals.filter((key) => view(key) && original.value[key] != null));
   const draft = ref<Partial<IncomingRow> & Record<string, any>>({});
-  const operation = ref<Transfer>();
+  const operation = ref<CreateAction>();
+  const direct = computed(() => (original.value.id ? isDirectReceipt(original.value, view) : operation.value === 'directReceive'));
   const busy = ref(false);
   const open = ref(false);
   const lengths: Record<string, number> = { unit: 20, part: 60, sizeCode: 60, colorCode: 60, barcode: 100 };
-  const title = computed(() => (draft.value.kind ? '来料加工 · ' + kindLabels[draft.value.kind] : '客供来料加工'));
+  const title = computed(() => (draft.value.kind ? '来料加工 · ' + (direct.value ? '直接收货' : kindLabels[draft.value.kind]) : '客供来料加工'));
   const sourceMessage = computed(() => {
     const row = source.value;
     if (!row) return '';
@@ -137,8 +147,8 @@
     return editable.value && user.canEditField(original.value.id ? 'stockIncoming' : 'stockIncomingCreate', key);
   }
   const required = computed(() => {
-    const fixed = requiredFor(draft.value.kind);
-    const applicable = fieldsFor(draft.value.kind);
+    const fixed = requiredFor(draft.value.kind, direct.value);
+    const applicable = fieldsFor(draft.value.kind, direct.value);
     const extraKeys = extra.design.schema.value?.appearance.requiredFields ?? [];
     return [
       ...new Set([
@@ -148,7 +158,7 @@
     ];
   });
   const shown = computed(() =>
-    fieldsFor(draft.value.kind).filter((key) => writable(key) && (required.value.includes(key) || extra.design.shown(key)))
+    fieldsFor(draft.value.kind, direct.value).filter((key) => writable(key) && (required.value.includes(key) || extra.design.shown(key)))
   );
   const summary = computed(() => {
     if (!original.value.id) return [];
@@ -184,25 +194,25 @@
   async function requestClose() {
     return !open.value || !!(await panel.value?.requestClose());
   }
-  async function showModal(row?: IncomingRow, op?: Transfer) {
-    if (busy.value || !can('query') || !(await requestClose())) return;
-    busy.value = true;
+  async function showModal(row?: IncomingRow, op?: CreateAction) {
     const session = captureSession();
+    if (busy.value || !can('query') || (op && !can(op)) || !(await requestClose()) || !isCurrentSession(session)) return;
+    busy.value = true;
     try {
       const data = row ? (await incomingApi.queryDetail(row.id)).data : undefined;
       if (!isCurrentSession(session)) return;
       operation.value = op;
-      source.value = op ? data : undefined;
+      source.value = op && op !== 'directReceive' ? data : undefined;
       original.value = op ? {} : data ?? {};
-      if (op && (!data?.kind || data.status !== 'POSTED' || !transfers[data.kind].includes(op))) {
+      if (op && op !== 'directReceive' && (!data?.kind || data.status !== 'POSTED' || !transfers[data.kind].includes(op))) {
         message.warning('来源状态已变更，请刷新后核对');
         return;
       }
       draft.value = original.value.id
         ? { ...original.value }
-        : { kind: op ? targetKind(op, data?.kind) : 'BOARD', date: dayjs().format('YYYY-MM-DD') };
+        : { kind: op === 'directReceive' ? 'RECEIPT' : op ? targetKind(op, data?.kind) : 'BOARD', date: dayjs().format('YYYY-MM-DD') };
       if (!original.value.id) {
-        const missing = requiredFor(draft.value.kind).filter((key) => !writable(key));
+        const missing = requiredFor(draft.value.kind, direct.value).filter((key) => !writable(key));
         if (missing.length) {
           message.warning('缺少新增填写权限 ' + missing.map((key) => labels[key]).join('、'));
           return;
@@ -223,6 +233,7 @@
   }
   async function save() {
     if (busy.value || !editable.value || !open.value) return false;
+    const session = captureSession();
     busy.value = true;
     try {
       if (!extra.validate()) return false;
@@ -231,7 +242,7 @@
         message.warning(issue.message);
         return false;
       }
-      const values = draftPatch(draft.value, original.value, writable);
+      const values = draftPatch(draft.value, original.value, writable, direct.value);
       const missing = required.value.filter((key) => key !== 'sourceId' && writable(key) && !String(draft.value[key] ?? '').trim());
       if (missing.length) {
         message.warning('请填写 ' + missing.map((key) => labels[key]).join('、'));
@@ -244,11 +255,18 @@
       }
       if (old.id) {
         await incomingApi.update(extra.attach({ ...values, id: old.id, version: old.version }));
-      } else if (operation.value && source.value) {
+      } else if (operation.value === 'directReceive') {
+        await incomingApi.directReceive(extra.attach(values));
+      } else if (operation.value) {
+        if (!source.value) {
+          message.warning('来源已失效，请重新选单');
+          return false;
+        }
         await incomingApi[operation.value](extra.attach({ ...values, sourceId: source.value.id, sourceVersion: source.value.version }));
       } else {
         await incomingApi.add(extra.attach(values));
       }
+      if (!isCurrentSession(session)) return false;
       message.success('草稿已保存');
       close();
       emit('reloadList');

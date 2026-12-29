@@ -1,7 +1,27 @@
 import { describe, it, expect } from 'vitest';
-import { draftPatch, targetKind, transfers, transitions, requiredFor } from '/@/api/business/stock/incoming/incoming-model';
+import { draftPatch, isDirectReceipt, targetKind, transfers, transitions, requiredFor } from '/@/api/business/stock/incoming/incoming-model';
 
 describe('客供来料加工', () => {
+  it('直接收货不传做板来源，必须填写工序、工艺说明和批次条码', () => {
+    const direct = requiredFor('RECEIPT', true);
+    expect(direct).toEqual(expect.arrayContaining(['customerId', 'processId', 'processRemark', 'barcode', 'price']));
+    expect(direct).not.toContain('sourceId');
+    const patch = draftPatch(
+      { kind: 'RECEIPT', customerId: '905', processId: '806', processRemark: '锁边', barcode: '00006', price: '0', sourceId: '99', boardId: '78' },
+      {},
+      () => true,
+      true
+    );
+    expect(patch).toEqual({ customerId: '905', processId: '806', processRemark: '锁边', barcode: '00006', price: '0' });
+  });
+  it('来源被隐藏时不能将按板收货误作直收', () => {
+    expect(isDirectReceipt({ kind: 'RECEIPT' }, () => true)).toBe(true);
+    expect(isDirectReceipt({ kind: 'RECEIPT' }, (key) => key !== 'sourceId')).toBe(false);
+    expect(isDirectReceipt({ kind: 'RECEIPT' }, (key) => key !== 'boardId')).toBe(false);
+    expect(isDirectReceipt({ kind: 'RECEIPT', sourceId: '123' }, () => true)).toBe(false);
+    expect(isDirectReceipt({ kind: 'RECEIPT', boardId: '123' }, () => true)).toBe(false);
+    expect(isDirectReceipt({ kind: 'BOARD' }, () => true)).toBe(false);
+  });
   it('发货可以退回或结算，退回自动形成抵减单', () => {
     expect(transfers.SHIPMENT).toEqual(['return', 'settle']);
     expect(targetKind('settle', 'RETURN')).toBe('CREDIT');

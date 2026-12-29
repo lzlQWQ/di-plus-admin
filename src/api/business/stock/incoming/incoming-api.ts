@@ -12,6 +12,7 @@ export const incomingApi = {
   queryOptions: (keyword?: string) => getRequest('/admin/stock/incoming/options', { keyword }) as unknown as Response<SelectOption[]>,
   exportExcel: (query: IncomingQuery) => getDownload('/admin/stock/incoming/exports', query),
   add: (body: object) => postRequest('/admin/stock/incoming', body) as unknown as Response<Id>,
+  directReceive: (body: object) => postRequest('/admin/stock/incoming/direct-receipts', body) as unknown as Response<Id>,
   update: (body: object) => putRequest('/admin/stock/incoming', body) as unknown as Response<Id>,
   receive: (body: object) => postRequest('/admin/stock/incoming/receipts', body) as unknown as Response<Id>,
   ship: (body: object) => postRequest('/admin/stock/incoming/shipments', body) as unknown as Response<Id>,
