@@ -50,6 +50,9 @@ export function canCreateWarning(user: Rights, kind: Kind, source: WarningPurcha
     user.canViewField('partnerSupplier', 'name') &&
     ['partyId', 'orderDate', 'deliveryDate', 'warehouse', 'lines'].every((key) => create(kind, key)) &&
     ['itemId', 'quantity', 'unitName'].every((key) => create(kind + 'Line', key)) &&
+    (!source.color || (create(kind + 'Line', 'color') && user.canViewField(kind + 'Line', 'colorCode'))) &&
+    (!source.spec || create(kind + 'Line', 'spec')) &&
+    (!source.materialBarcode || !source.color || create(kind + 'Line', 'colorCode')) &&
     !!source.itemId &&
     !!source.unit &&
     !!source.warehouseName &&
@@ -59,5 +62,14 @@ export function canCreateWarning(user: Rights, kind: Kind, source: WarningPurcha
 }
 
 export function warningLine(source: WarningPurchase): Line {
-  return { itemId: source.itemId, itemCode: source.itemCode, itemName: source.itemName, unitName: source.unit, quantity: source.suggestedQuantity };
+  return {
+    itemId: source.itemId,
+    itemCode: source.itemCode,
+    itemName: source.itemName,
+    unitName: source.unit,
+    quantity: source.suggestedQuantity,
+    ...(source.color ? { color: source.color } : {}),
+    ...(source.spec ? { spec: source.spec } : {}),
+    ...(source.materialBarcode && source.color ? { colorCode: source.color } : {}),
+  };
 }

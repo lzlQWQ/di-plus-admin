@@ -4,12 +4,14 @@
       <a-space wrap>
         <strong>{{ customerName || '当前客户' }}</strong>
         <span>业务日期 {{ effectiveDate }}</span>
+        <a-tag v-if="po?.trim() && rights.view('po')">PO {{ po.trim() }}</a-tag>
         <a-tag>{{ colorName }} · {{ sizeName }}</a-tag>
         <a-button :disabled="loading || !!fetching" @click="reset">重置筛选</a-button>
       </a-space>
-      <div class="note">点击规格行查价。按业务日期依次查找已审核且有效的客户授权价、等级价和常规价。只更新当前明细。</div>
+      <div class="note">点击规格行查价。按业务日期依次查找已审核且有效的{{ po?.trim() ? '当前 PO 专价、' : '' }}客户授权价、等级价和常规价。只更新当前明细。</div>
       <a-alert v-if="failed" type="error" show-icon message="读取规格失败，请重试" />
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_SALE_QUOTE"
         size="small"
         bordered
         row-key="skuId"
@@ -43,7 +45,7 @@
       />
       <a-space v-if="selected" wrap>
         <span>当前单价 {{ existing ? '¥ ' + displayDecimal(current) : '未填写' }}</span>
-        <strong>{{ sources[selected.source] }} ¥ {{ displayDecimal(selected.price) }}</strong>
+        <strong>{{ selected.po ? '客户 PO 专价' : sources[selected.source] }} ¥ {{ displayDecimal(selected.price) }}</strong>
         <span v-if="existing" class="note">确认替换后才会修改原单价。</span>
       </a-space>
       <a-alert v-if="unavailable" type="warning" show-icon message="规格已变化或未取得可用价格，原单价保持不变。请刷新后重新选择。" />
@@ -63,6 +65,7 @@
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { customerPriceApi, type PriceQuote, type PriceSku } from '/@/api/business/product/price/customer-price-api';
@@ -82,6 +85,7 @@
     customerName?: string;
     effectiveDate: string;
     current?: string;
+    po?: string;
   }>();
   const emit = defineEmits<{ close: []; apply: [price: string] }>();
   const sources = { customer: '客户授权价', tier: '等级价', regular: '常规价' };
@@ -104,7 +108,7 @@
   const session = captureSession();
   let alive = true;
   onBeforeUnmount(() => (alive = false));
-  const active = () => alive && isCurrentSession(session) && canQuoteSale();
+  const active = () => alive && isCurrentSession(session) && canQuoteSale() && (!props.po?.trim() || rights.view('po'));
   const selection = computed(() => ({
     type: 'radio' as const,
     selectedRowKeys: fetching.value ? [fetching.value] : selected.value ? [selected.value.skuId] : [],
@@ -175,10 +179,12 @@
     fetching.value = skuId;
     unavailable.value = false;
     try {
-      const { data } = await customerPriceApi.quote({ skuId, skuVersion, customerId: props.customerId, effectiveDate: props.effectiveDate });
+      const po = props.po?.trim();
+      const { data } = await customerPriceApi.quote({ skuId, skuVersion, customerId: props.customerId, effectiveDate: props.effectiveDate, ...(po ? { po } : {}) });
       if (!active()) return;
       if (
         data?.skuId !== skuId ||
+        (data.po != null && (data.po !== po || data.source !== 'customer')) ||
         data.skuVersion !== skuVersion ||
         !Object.hasOwn(sources, data.source) ||
         typeof data.price !== 'string' ||
@@ -196,7 +202,7 @@
     if (active() && selected.value && !loading.value && !fetching.value) emit('apply', displayDecimal(selected.value.price));
   }
   watch(
-    () => [user.permissionVersion, props.itemId, props.skuId, props.colorName, props.sizeName, props.customerId, props.effectiveDate],
+    () => [user.permissionVersion, props.itemId, props.skuId, props.colorName, props.sizeName, props.customerId, props.po, props.effectiveDate, props.current],
     () => {
       alive = false;
       rows.value = [];

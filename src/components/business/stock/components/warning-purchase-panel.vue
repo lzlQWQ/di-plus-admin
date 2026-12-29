@@ -1,13 +1,20 @@
 <template>
-  <a-button v-if="visible" :disabled="!!selection || !eligible(row)" title="选择一条面料或辅料预警，测算补货量并核对转单历史" @click="show">
+  <a-button v-if="visible" :disabled="!!selection || !eligible(rows)" title="选择同仓的面料或辅料预警，最多 50 条，合并为一张采购草稿" @click="show">
     预警转采购
   </a-button>
   <RecordPanel v-if="selection" :open="true" title="预警转采购" :dirty="false" :busy="locked" :initial-dock-width="820" @close="close">
     <a-spin v-if="loading" tip="正在核对库存和采购占用" />
     <a-alert v-else-if="!preview" type="error" show-icon message="无法读取预警测算。请核对仓库、物料及采购单权限，或重新查询。" />
     <template v-else>
+      <template v-if="previews.length > 1">
+        <div class="selection-title">合并 {{ previews.length }} 条预警，选中一行可查看测算和转单历史</div>
+        <a-select v-model:value="active" class="selection-picker" aria-label="切换预警明细" :disabled="locked" :options="previewOptions" />
+        <a-alert v-if="!allPositive" type="warning" show-icon message="部分预警无需补货，请关闭并仅勾选仍需补货的行。" />
+      </template>
       <div class="identity">{{ preview.itemCode }} · {{ preview.itemName }}</div>
       <div>{{ preview.category }} · {{ preview.warehouseName }} · 单位 {{ preview.unit }}</div>
+      <div v-if="preview.materialBarcode">物料规格条码 {{ preview.materialBarcode }}</div>
+      <div v-if="preview.color || preview.spec">颜色 {{ preview.color || '全部' }} · 规格 {{ preview.spec || '全部' }}</div>
       <dl class="quantities">
         <div v-for="(title, key) in quantities" :key="key">
           <dt>{{ title }}</dt>
@@ -73,21 +80,50 @@
   import { warningKind, canMeasureWarning, canCreateWarning } from '../warning-purchase';
 
   const OrderForm = defineAsyncComponent(() => import('/@/components/business/order/form.vue').then((module) => module.default));
-  const props = defineProps<{ row?: StockRow }>();
+  const props = defineProps<{ rows: StockRow[] }>();
   const user = useUserStore();
   const { sourceView } = useReportAccess('warning');
   const visible = computed(() => canMeasureWarning(user, '面料', sourceView) || canMeasureWarning(user, '辅料', sourceView));
-  const eligible = (row?: StockRow) =>
-    !!row?.id && (row.category === '面料' || row.category === '辅料') && canMeasureWarning(user, row.category, sourceView);
-  const selection = ref<StockRow>();
-  const preview = ref<WarningPurchase>();
+  const eligible = (rows: StockRow[]) =>
+    rows.length > 0 &&
+    rows.length <= 50 &&
+    rows.every(
+      (row) =>
+        !!row.id &&
+        row.category === rows[0].category &&
+        row.warehouseName === rows[0].warehouseName &&
+        (row.category === '面料' || row.category === '辅料') &&
+        canMeasureWarning(user, row.category, sourceView) &&
+        (!row.color ||
+          (sourceView('color', row.category) &&
+            user.canViewField(warningKind(row.category) + 'Line', 'color') &&
+            user.canViewField(warningKind(row.category) + 'Line', 'colorCode'))) &&
+        (!row.spec || (sourceView('spec', row.category) && user.canViewField(warningKind(row.category) + 'Line', 'spec')))
+    );
+  const selection = ref<StockRow[]>();
+  const previews = ref<WarningPurchase[]>([]);
+  const active = ref(0);
+  const previewOptions = computed(() =>
+    previews.value.map((entry, index) => ({
+      value: index,
+      label: [index + 1 + '. ' + entry.itemCode, entry.itemName, entry.color, entry.spec, '建议 ' + displayDecimal(entry.suggestedQuantity) + ' ' + entry.unit]
+        .filter(Boolean)
+        .join(' · '),
+    }))
+  );
+  const preview = computed(() => previews.value[active.value]);
   const loading = ref(false);
   const starting = ref(false);
   const form = ref<InstanceType<typeof OrderForm>>();
   const locked = computed(() => starting.value || !!form.value?.open);
   const positive = computed(() => !!preview.value?.suggestedQuantity && new Decimal(preview.value.suggestedQuantity).gt(0));
+  const allPositive = computed(() => previews.value.every((entry) => new Decimal(entry.suggestedQuantity).gt(0)));
   const canCreate = computed(
-    () => !!preview.value && eligible(selection.value) && canCreateWarning(user, warningKind(preview.value.category), preview.value)
+    () =>
+      !!selection.value &&
+      eligible(selection.value) &&
+      previews.value.length === selection.value.length &&
+      previews.value.every((entry) => canCreateWarning(user, warningKind(entry.category), entry))
   );
   const quantities = {
     balance: '实存',
@@ -106,22 +142,32 @@
   const columns = ref<TableColumn[]>(historyColumns());
   let generation = 0;
   function show() {
-    if (selection.value || !eligible(props.row)) return;
-    selection.value = props.row;
+    if (selection.value || !eligible(props.rows)) return;
+    selection.value = [...props.rows];
     void reload();
   }
   async function reload() {
-    const row = selection.value;
-    if (!row || !eligible(row) || locked.value || loading.value) return;
+    const rows = selection.value;
+    if (!rows || !eligible(rows) || locked.value || loading.value) return;
     const session = captureSession();
     const token = ++generation;
     loading.value = true;
     columns.value = historyColumns();
-    preview.value = undefined;
+    previews.value = [];
+    active.value = 0;
     try {
-      const { data } = await warningPurchaseApi.preview(row.id);
-      if (generation !== token || !isCurrentSession(session) || !eligible(row)) return;
-      if (data?.id === row.id && data.category === row.category) preview.value = data;
+      // 小批次测算，任何一行失败均不得将其余行作为完整选择转出。
+      const results: WarningPurchase[] = [];
+      for (let i = 0; i < rows.length; i += 5) {
+        const batch = await Promise.all(rows.slice(i, i + 5).map((row) => warningPurchaseApi.preview(row.id)));
+        if (generation !== token || !isCurrentSession(session) || !eligible(rows)) return;
+        for (const { data } of batch) {
+          const row = rows[results.length];
+          if (data?.id !== row.id || data.category !== row.category || (results.length && data.warehouseName !== results[0].warehouseName)) return;
+          results.push(data);
+        }
+      }
+      previews.value = results;
     } catch {
       // 保持空白，禁止在测算失败后使用旧额度。
     } finally {
@@ -132,7 +178,9 @@
     if (!preview.value || !canCreate.value || locked.value || !form.value) return;
     starting.value = true;
     try {
-      await form.value.startWarning(preview.value);
+      const [first, ...additional] = previews.value;
+      if (additional.length) await form.value.startWarning(first, additional);
+      else await form.value.startWarning(first);
     } finally {
       starting.value = false;
     }
@@ -148,12 +196,19 @@
     generation++;
     loading.value = false;
     selection.value = undefined;
-    preview.value = undefined;
+    previews.value = [];
   }
   onBeforeUnmount(close);
 </script>
 
 <style scoped>
+  .selection-title {
+    margin-bottom: 6px;
+  }
+  .selection-picker {
+    width: 100%;
+    margin-bottom: 12px;
+  }
   .identity {
     font-size: 16px;
     font-weight: 600;

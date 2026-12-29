@@ -139,6 +139,7 @@ function mount(kind: Kind) {
   app.component('a-alert', container('alert'));
   for (const tag of [
     'a-button',
+    'a-checkbox',
     'a-space',
     'a-tag',
     'a-tabs',
@@ -356,12 +357,70 @@ describe('库存单据', () => {
     expect(api.warning).toHaveBeenCalled();
     expect(api.postRequest).not.toHaveBeenCalled();
   });
+  it('安全库存按授权物料规格条码带入色号和规格，不提交派生条码或卷号', async () => {
+    const { root, panel } = await create('safety');
+    await click(root, '添加明细');
+    field(root, 'materialId').onChange(item.materialId, { label: item.materialName, materialType: 'fabric', unit: item.unit });
+    field(root, 'quantity').onChange('10');
+    await settle();
+    field(root, 'materialBarcode').onChange('BAD', { materialId: '5', colorCode: 'X', spec: '70' });
+    expect(panel().draft.lines[0].materialBarcode).toBeUndefined();
+    field(root, 'materialBarcode').onChange('BC01', { materialId: item.materialId, colorCode: 'NV', spec: '60' });
+    await settle();
+    expect(panel().draft.lines[0]).toMatchObject({ materialBarcode: 'BC01', color: 'NV', spec: '60' });
+    field(root, 'spec').onChange('61');
+    await settle();
+    expect(panel().draft.lines[0].materialBarcode).toBeUndefined();
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([{ materialId: item.materialId, quantity: '10', color: 'NV', spec: '61' }]);
+  });
+  it('其他出库按框取批，保留逐批数量，重复扫码不得追加', async () => {
+    const { root, panel } = await create('otherout');
+    const options = [
+      { ...item, materialType: 'accessory', balance: '2.0000000001', available: '2.0000000001' },
+      { ...item, materialType: 'accessory', value: '332', balance: '3', available: '3' },
+    ];
+    for (let i = 0; i < 2; i++) {
+      api.getRequest.mockResolvedValueOnce({ data: options });
+      const scanner = all(root).find((el) => el.type === 'a-input' && el.props.placeholder === '扫描辅料框码')!.props;
+      scanner['onUpdate:value']('0007');
+      scanner.onPressEnter();
+      await settle();
+      expect(panel().draft.lines).toMatchObject([{ lotId: item.value, quantity: '2.0000000001' }, { lotId: '332', quantity: '3' }]);
+    }
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/stock/frame/lots', { warehouseId: '33', frameCode: '0007' });
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('重复批次'));
+  });
+  it('明确勾选发码才能提交空码，服务端生成，不重复提交客户端编号', async () => {
+    const { root } = await create('frame');
+    field(root, 'frameCode').onChange('0009');
+    await pick(root, [{ ...item, materialType: 'accessory', take: '2.7' }]);
+    await settle();
+    const checkbox = all(root).find((el) => el.type === 'a-checkbox' && content(el).includes('批量发码'))!;
+    checkbox.props['onUpdate:checked'](true);
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.warning).not.toHaveBeenCalled();
+    expect(api.postRequest.mock.calls[0][1]).toMatchObject({
+      frameCode: '0009', generateCodes: true, lines: [{ lotId: item.value, quantity: '2.7' }],
+    });
+  });
+  it('缺少发码权限时隐藏入口且空码不能保存', async () => {
+    api.denied.add('stock:frame:generate');
+    const { root } = await create('frame');
+    await pick(root, [{ ...item, materialType: 'accessory', take: '2.7' }]);
+    await settle();
+    expect(content(root)).not.toContain('批量发码');
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('唯一码'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
   it.each(kinds)('%s 新增只提交授权的业务数据，批次快照只向盘点提交', async (kind) => {
     const { root, panel } = await create(kind);
     const values: Record<string, string> = { reason: '复核', customerId: '2', factoryId: '75', targetWarehouseId: '34' };
     for (const key of configs[kind].headers) if (values[key]) field(root, key).onChange(values[key]);
     await settle();
-    const quantity = kind === 'count' || kind === 'safety' ? '0' : kind === 'adjust' ? '-2.0000000001' : '3.1';
+    const quantity = configs[kind].stocktake || kind === 'safety' ? '0' : kind === 'adjust' ? '-2.0000000001' : '3.1';
     const patch: Record<string, string> = { quantity };
     if (kind === 'selfin') {
       await pick(root, [{ value: item.value, label: 'JG-01', styleId: '100', styleName: '风衣', color: '蓝', unit: '件', take: quantity }]);
@@ -380,11 +439,11 @@ describe('库存单据', () => {
     } else if (configs[kind].pick) {
       await pick(root, [{ ...(configs[kind].finishedOnly ? { ...sourceItem, value: item.value } : item), take: quantity }]);
       patch.lotId = item.value;
-      if (kind === 'roll') {
+      if (kind === 'roll' || kind === 'frame') {
         field(root, 'barcode').onChange('R1');
         patch.barcode = 'R1';
       }
-      if (kind === 'count') patch.eventMark = item.eventMark;
+      if (configs[kind].stocktake) patch.eventMark = item.eventMark;
     } else {
       await click(root, '添加明细');
       field(root, 'materialId').onChange(item.materialId, { label: item.materialName, unit: item.unit });

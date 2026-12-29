@@ -53,6 +53,7 @@
       >
       <a-alert v-if="failed" :message="'读取' + sourceName + '失败，已保留勾选。请重新查询。'" type="error" show-icon />
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_LOT"
         :loading="loading"
         row-key="value"
         :columns="columns"
@@ -102,16 +103,20 @@
   import { ref, computed, nextTick, onBeforeUnmount, watch } from 'vue';
   import { canScanStock } from '../document-permissions';
   import { message } from 'ant-design-vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { stockApi, captions, can, canView, canViewRemainder, configs, type Kind, type Line } from '/@/api/business/stock/stock-api';
   import { displayDecimal } from '/@/lib/decimal';
+  import { taskApi } from '/@/api/business/tasks/tasks-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { quotaTakes, choices, quantityTitle, exceeds, numberIssue, type LotChoice } from '/@/components/business/stock/components/detail-lines';
   const props = defineProps<{
     kind: Kind;
     warehouse: string;
     warehouseName?: string;
+    task?: { id: string; version: number; warehouseId: string };
     documentId?: string;
     sourceLine?: boolean;
     skuId?: string;
@@ -130,7 +135,7 @@
   const sourceName = sourceLine ? (props.kind === 'sale' ? '配货单' : '销售出库单') : selfin ? '报工单' : '批次';
   const title = sourceLine ? '选择已过账' + sourceName : selfin ? '选择已审核生产报工' : props.kind === 'factoryreject' ? '选择原厂入库批次' : '选择库存批次';
   const availableTitle = sourceLine ? (props.kind === 'sale' ? '可出库量' : '可退量') : selfin ? '可入库量' : '可用量';
-  const count = props.kind === 'count',
+  const count = configs[props.kind].stocktake,
     signed = props.kind === 'adjust';
   const view = (key: string, row?: Line) =>
     sourceLine && key === 'available' ? canViewRemainder(props.kind) : canView(props.kind, key, row, sourceLine);
@@ -168,22 +173,22 @@
       dataIndex: sourceLine ? 'sourceLineName' : selfin ? 'label' : 'lotName',
       title: sourceLine ? sourceName + '行' : captions[sourceKey],
       width: selfin || sourceLine ? 220 : 175,
-      headerQuery: false,
     },
-    { dataIndex: 'product', title: configs[props.kind].finishedOnly ? '款号与配码' : '商品与规格', width: 242, headerQuery: false },
+    { dataIndex: 'product', title: configs[props.kind].finishedOnly ? '款号与配码' : '商品与规格', width: 242,
+      headerValue: (row: Line) => [productName(row), variants(row)].filter(Boolean).join(' ') },
     ...(view('mpsLineId') && rows.value.some((r) => r.mpsLineName)
-      ? [{ dataIndex: 'mpsLineName', title: '制单号', width: 185, headerQuery: false }]
+      ? [{ dataIndex: 'mpsLineName', title: '制单号', width: 185 }]
       : []),
-    ...(sourceLine && view('lotId') ? [{ dataIndex: 'lotName', title: '原批次', width: 160, headerQuery: false }] : []),
+    ...(sourceLine && view('lotId') ? [{ dataIndex: 'lotName', title: '原批次', width: 160 }] : []),
     ...['binId', 'unit', sourceLine ? 'price' : 'balance', 'available']
       .filter((k) => configs[props.kind].derived.includes(k) && view(k))
       .map((k) => ({
         dataIndex: k.replace(/Id$/, 'Name'),
         title: k === 'available' ? availableTitle : captions[k],
         width: k.endsWith('Id') ? 180 : 108,
-        headerQuery: false,
+        ...detailHeader(['price', 'balance', 'available'].includes(k), (row: Line) => row[k.replace(/Id$/, 'Name')]),
       })),
-    { dataIndex: 'take', title: quantityTitle(props.kind), width: 148, fixed: 'right', headerQuery: false },
+    { dataIndex: 'take', title: quantityTitle(props.kind), width: 148, fixed: 'right', ...detailHeader(true, (row: Line) => row.take) },
   ]);
   function productName(row: Line) {
     const key = row.styleId ? 'styleId' : 'materialId';
@@ -218,9 +223,12 @@
     try {
       const parent = selfin ? props.documentId : props.skuId || props.partyId;
       if (barcode && !canScanSku.value) return;
-      const { data: options } = await stockApi(props.kind).options(
-        sourceKey, barcode ? undefined : keyword, parent, props.warehouse, sourceLine ? props.documentId : undefined, barcode ? { barcode: keyword } : undefined
-      );
+      // 任务转入只查询该生产单的报工，重查仍复核在办任务版本与原仓。
+      const options = selfin && props.task
+        ? (await taskApi.receipt(props.task.id, props.task.version, keyword)).data.reports
+        : (await stockApi(props.kind).options(
+            sourceKey, barcode ? undefined : keyword, parent, props.warehouse, sourceLine ? props.documentId : undefined, barcode ? { barcode: keyword } : undefined
+          )).data;
       if (token !== epoch || !isCurrentSession(session) || !canPick() || (barcode && !canScanSku.value)) return;
       const data = props.skuId ? options.filter((item) => item.skuId === props.skuId && (!props.salesPo || props.salesPo === item.po)) : options;
       const prior = new Map(selected.value.map((r) => [r.value, r]));

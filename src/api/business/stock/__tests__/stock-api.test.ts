@@ -36,18 +36,26 @@ const kinds = Object.keys(configs) as Kind[];
 const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
 
 describe('库存单据 API 与 Excel', () => {
-  it('十二类单据、报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
+  it('库存单据、报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
     const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
-    expect(ids).toHaveLength(23);
+    const documents = Object.keys(TABLE_ID_CONST.STOCK_LINES);
+    const reports = [
+      'FINISHED', 'SUMMARY', 'REPORT', 'WARNING', 'EVENTS', 'SUMMARY_LOTS', 'REPORT_LOTS', 'WARNING_LOTS',
+      'MONTH', 'MATERIAL_MONTH', 'WARNING_PURCHASE', 'TOOL', 'CONSUME', 'TOOL_LOTS', 'CONSUME_LOTS', 'INCOMING',
+      'PACKING', 'PACKING_LABELS', 'PACKING_CODES', 'TRANSPORT', 'TRANSPORT_LINES', 'MOVEMENT',
+    ];
+    expect(ids.map(([key]) => key).sort()).toEqual([...documents, ...reports].map(key => 'STOCK_' + key.toUpperCase()).sort());
     expect(ids).toContainEqual(['STOCK_WARNING_PURCHASE', 31050]);
     expect(ids).toContainEqual(['STOCK_MONTH', 30741]);
     expect(ids).toContainEqual(['STOCK_MATERIAL_MONTH', 30977]);
     for (const [, id] of ids) expect(Object.values(TABLE_ID_CONST.BUSINESS).filter((x) => x === id)).toHaveLength(1);
-    expect(kinds).toHaveLength(12);
-    expect(new Set(kinds.map((kind) => configs[kind].tableId)).size).toBe(12);
+    expect([...kinds].sort()).toEqual(documents.sort());
+    expect(new Set(kinds.map(kind => configs[kind].tableId)).size).toBe(kinds.length);
     for (const kind of kinds) {
       const { title, resource, permission, headers, columns, derived, required } = configs[kind];
       expect(ids).toContainEqual(['STOCK_' + kind.toUpperCase(), configs[kind].tableId]);
+      expect(TABLE_ID_CONST.STOCK_LINES[kind]).toBeGreaterThan(0);
+      expect(TABLE_ID_CONST.STOCK_LINES[kind]).not.toBe(configs[kind].tableId);
       expect(modules[resource]).toEqual({ title, path: '/business/stock/' + kind + '/list', source: resource, permission: 'stock:' + kind });
       expect(permission).toBe(modules[resource].permission + ':');
       expect(systemFields(resource)).toEqual(expect.arrayContaining(['lines', 'number', ...headers.filter((key) => required.includes(key))]));

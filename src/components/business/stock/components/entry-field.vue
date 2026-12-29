@@ -1,7 +1,10 @@
 <template>
-  <span v-if="readonly" class="reading">{{ display }}</span>
+  <span v-if="readonly" class="reading">{{ field === 'releaseTrack' && value === 'true' ? '释放' : display }}</span>
+  <a-checkbox v-else-if="field === 'releaseTrack'" :checked="value === 'true'" :aria-label="label" @change="set(value === 'true' ? undefined : 'true')">
+    释放
+  </a-checkbox>
   <a-select
-    v-else-if="field.endsWith('Id')"
+    v-else-if="field.endsWith('Id') || field === 'materialBarcode'"
     :value="value"
     :options="choices"
     :aria-label="label"
@@ -10,7 +13,7 @@
     :loading="loading"
     :filter-option="false"
     :dropdown-match-select-width="false"
-    allow-clear
+    :allow-clear="field !== 'materialBarcode'"
     show-search
     @dropdown-visible-change="opened"
     @search="search"
@@ -42,11 +45,12 @@
     v-else-if="field === 'barcode'"
     :value="value"
     :aria-label="label"
-    placeholder="扫码或粘贴卷号"
+    :placeholder="kind === 'frame' ? '扫码或粘贴唯一码' : '扫码或粘贴卷号'"
     allow-clear
     @update:value="set"
     @paste="paste"
   />
+  <a-input v-else-if="field === 'frameCode'" :value="value" :aria-label="label" :maxlength="100" placeholder="扫码装框，留空只登记唯一码" allow-clear @update:value="set" />
   <a-input v-else :value="value" :aria-label="label" allow-clear @update:value="set" />
 </template>
 <script setup lang="ts">
@@ -73,6 +77,7 @@
   const display = computed(() => (numeric.has(props.field) ? displayDecimal(value.value) : text(props.row[labelKey(props.field)]) || '—'));
   const isBin = computed(() => ['binId', 'targetBinId'].includes(props.field));
   const missingContext = computed(() => {
+    if (props.field === 'materialBarcode' && !props.row.materialId) return '请先选择面辅料';
     if (isBin.value && !props.warehouse) return '请先选择仓库';
     if (props.field === 'skuId' && !props.row.styleId) return '请先选择款号';
     if (props.field === 'salesLineId') {
@@ -96,7 +101,7 @@
   }
   function paste(event: ClipboardEvent) {
     const content = event.clipboardData?.getData('text/plain');
-    if (content && /[\t\n\r]/.test(content)) {
+    if ((props.kind === 'roll' || props.kind === 'frame') && content && /[\t\n\r]/.test(content)) {
       event.preventDefault();
       emit('rolls', content);
     }
@@ -137,6 +142,21 @@
 
     loading.value = true;
     try {
+      if (props.kind === 'safety' && props.field === 'materialBarcode') {
+        const materialId = text(props.row.materialId);
+        if (!materialId) return;
+        const { materialItemApi, materialAccessoryApi } = await import('/@/api/business/material/item/item-api');
+        if (token !== epoch || !isCurrentSession(session)) return;
+        const api = props.row.materialType === 'accessory' ? materialAccessoryApi : materialItemApi;
+        const { data } = await api.barcodes(materialId);
+        if (token !== epoch || !isCurrentSession(session)) return;
+        const term = keyword.trim().toLowerCase();
+        items.value = (data || [])
+          .filter((entry) => entry.materialId === materialId)
+          .map((entry) => ({ ...entry, value: entry.barcode, label: [entry.barcode, entry.colorCode, entry.spec].filter(Boolean).join(' · ') }))
+          .filter((entry) => entry.label.toLowerCase().includes(term));
+        return;
+      }
       // 列表包含只读仓库，单据录入只能选择有操作授权的仓库。
       const field = props.warehouseFilter && props.field === 'warehouseId' ? 'warehouseFilter' : props.field;
       const skuId = field === 'salesLineId' ? text(props.row.skuId) : undefined;

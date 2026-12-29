@@ -163,7 +163,7 @@ describe('库存列表交互', () => {
     }
   });
   it.each([
-    ['factoryreject', 'factoryName', false],
+    ['factoryreject', 'factoryName', true],
     ['allocate', 'customerName', false],
     ['salereturn', 'customerName', true],
   ] as const)('%s 列表展示授权往来单位与金额，过账保留原始版本', async (kind, party, priced) => {

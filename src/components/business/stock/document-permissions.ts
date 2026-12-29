@@ -1,4 +1,4 @@
-import { can, canView, canViewRemainder, canWrite, configs, type Kind, type DocumentRow } from '/@/api/business/stock/stock-api';
+import { can, canView, canViewRemainder, canWrite, configs, type Kind, type DocumentRow, type DispatchAction } from '/@/api/business/stock/stock-api';
 import { useUserStore } from '/@/store/modules/system/user';
 import { skuAccess } from '/@/components/business/product/sku/access';
 import { customerPriceAccess } from '/@/components/business/product/sku/customer-price-access';
@@ -13,6 +13,31 @@ export function canCreateStock(kind: Kind) {
 
 export function canAllocateSales() {
   return canCreateStock('allocate') && canWrite('allocate', 'salesLineId', true);
+}
+
+// 批量操作不继承单据普通编辑权，目标单据另按新增及转入字段复核。
+export function canDispatch(kind: 'allocate' | 'sale', op: DispatchAction) {
+  if (!can(kind, op) || !['status', 'warehouseId', 'customerId', 'lotId', 'lines', 'quantity'].every((key) => canView(kind, key))) return false;
+  switch (op) {
+    case 'ship':
+    case 'pack':
+      return kind === 'allocate' && !!transferTarget(kind) && (op === 'ship' || (canView(kind, 'styleId') && canView(kind, 'color')));
+    case 'relocate':
+      return kind === 'allocate' && can(kind, 'close') && canCreateStock('transfer');
+    case 'receive':
+    case 'undoReceive':
+      return kind === 'sale' && canView(kind, 'received');
+    default:
+      return kind === 'sale' && ['priceApproved', 'financeApproved', 'price', 'amount', 'totalAmount'].every((key) => canView(kind, key));
+  }
+}
+
+export function dispatchEligible(op: DispatchAction, row: DocumentRow) {
+  if (!row.id || row.version == null) return false;
+  if (op === 'receive' || op === 'undoReceive') return row.status === 'POSTED' && row.received === (op === 'receive' ? 'false' : 'true');
+  if (op === 'ship' || op === 'pack' || op === 'relocate') return row.status === 'POSTED';
+  if (row.status !== 'POSTED' && row.status !== 'APPROVED') return false;
+  return row.priceApproved === (op === 'priceReview' ? 'false' : 'true') && row.financeApproved === (op === 'undoFinanceReview' ? 'true' : 'false');
 }
 
 export function canPrintRoll() {
@@ -34,6 +59,7 @@ export function transferIssue(rows: DocumentRow[]) {
 }
 
 export function canScanStock(kind: Kind) {
+  if (kind === 'count' && !can(kind, 'scan')) return false;
   if (!configs[kind].pick || !['lotId', 'styleId', 'skuId', 'color', 'size'].every((key) => canView(kind, key))) return false;
   const user = useUserStore();
   if (!['color', 'size'].every((key) => user.canViewField('stockFinished', key))) return false;

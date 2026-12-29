@@ -8,10 +8,74 @@ import { useUserStore } from '/@/store/modules/system/user';
 
 // 与 StockKind 保持同序。显示名称可调整，权限名和个人列设置 ID 不随顺序变化。
 const definitions = {
+  toolin: [
+    '工具入库单',
+    'date warehouseId reason remark',
+    'materialId binId color spec batch quantity price lineRemark',
+    'unit amount',
+    'date warehouseId materialId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_TOOLIN,
+  ],
+  toolout: [
+    '工具出库单',
+    'date warehouseId reason remark',
+    'lotId quantity price lineRemark',
+    'materialId binId color spec unit balance available amount',
+    'date warehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_TOOLOUT,
+  ],
+  tooltransfer: [
+    '工具调拨单',
+    'date warehouseId targetWarehouseId reason remark',
+    'lotId targetBinId batch quantity lineRemark',
+    'materialId binId color spec unit balance available',
+    'date warehouseId targetWarehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_TOOLTRANSFER,
+  ],
+  toolcount: [
+    '工具盘点单',
+    'date warehouseId reason remark',
+    'lotId quantity lineRemark',
+    'materialId binId color spec unit balance available bookQuantity difference',
+    'date warehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_TOOLCOUNT,
+  ],
+  consumein: [
+    '易耗品入库单',
+    'date warehouseId reason remark',
+    'materialId binId color spec batch quantity price lineRemark',
+    'unit amount',
+    'date warehouseId materialId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_CONSUMEIN,
+  ],
+  consumeout: [
+    '易耗品出库单',
+    'date warehouseId reason remark',
+    'lotId quantity price lineRemark',
+    'materialId binId color spec unit balance available amount',
+    'date warehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_CONSUMEOUT,
+  ],
+  consumetransfer: [
+    '易耗品调拨单',
+    'date warehouseId targetWarehouseId reason remark',
+    'lotId targetBinId batch quantity lineRemark',
+    'materialId binId color spec unit balance available',
+    'date warehouseId targetWarehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_CONSUMETRANSFER,
+  ],
+  consumecount: [
+    '易耗品盘点单',
+    'date warehouseId reason remark',
+    'lotId quantity lineRemark',
+    'materialId binId color spec unit balance available bookQuantity difference',
+    'date warehouseId lotId quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_CONSUMECOUNT,
+  ],
   transfer: [
     '库存调拨单',
     'date warehouseId targetWarehouseId reason remark',
-    'lotId targetBinId batch quantity lineRemark',
+    'lotId targetBinId batch targetColor targetSpec colorSeries releaseTrack scanCode quantity lineRemark',
     'materialId styleId skuId binId mpsLineId po color size spec unit balance available',
     'date warehouseId targetWarehouseId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_TRANSFER,
@@ -35,7 +99,7 @@ const definitions = {
   otherin: [
     '其他入库单',
     'date warehouseId reason remark',
-    'materialId styleId skuId binId po color size spec batch quantity price lineRemark',
+    'materialId styleId skuId binId po color size spec batch barcode quantity price lineRemark',
     'unit amount',
     'date warehouseId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_OTHERIN,
@@ -56,6 +120,14 @@ const definitions = {
     'date warehouseId customerId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SALE,
   ],
+  frame: [
+    '辅料唯一码与装框',
+    'date warehouseId frameCode reason remark',
+    'lotId barcode quantity lineRemark',
+    'materialId binId color spec unit balance available',
+    'date warehouseId lotId barcode quantity',
+    TABLE_ID_CONST.BUSINESS.STOCK_FRAME,
+  ],
   roll: [
     '面料卷匹登记',
     'date warehouseId reason remark',
@@ -67,15 +139,15 @@ const definitions = {
   safety: [
     '安全库存设置',
     'date warehouseId reason remark',
-    'materialId styleId quantity upperQuantity lineRemark',
-    'unit',
+    'materialId styleId color spec quantity upperQuantity lineRemark',
+    'unit materialBarcode',
     'date warehouseId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SAFETY,
   ],
   selfin: [
     '自制成品入库单',
-    'date warehouseId remark',
-    'progressId skuId binId batch quantity lineRemark',
+    'date warehouseId customerId receiptImage remark',
+    'progressId dispatchId skuId binId batch quantity rollCount lineRemark',
     'styleId mpsLineId po color size unit available',
     'date warehouseId progressId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_SELFIN,
@@ -83,8 +155,8 @@ const definitions = {
   factoryreject: [
     '成品次品退厂单',
     'date warehouseId factoryId reason remark',
-    'lotId quantity lineRemark',
-    'styleId skuId binId mpsLineId po color size unit balance available',
+    'lotId quantity price lineRemark',
+    'styleId skuId binId mpsLineId po color size unit balance available amount',
     'date warehouseId factoryId lotId quantity',
     TABLE_ID_CONST.BUSINESS.STOCK_FACTORYREJECT,
   ],
@@ -106,6 +178,25 @@ const definitions = {
   ],
 } as const;
 export type Kind = keyof typeof definitions;
+export const saleResults = ['priceApproved', 'financeApproved', 'received'];
+export const dispatchLabels = {
+  ship: '批量转出',
+  pack: '按箱转出',
+  relocate: '跨仓调拨',
+  priceReview: '审价',
+  undoPriceReview: '撤销审价',
+  financeReview: '财审',
+  undoFinanceReview: '撤销财审',
+  receive: '收货确认',
+  undoReceive: '撤销收货确认',
+};
+export type DispatchAction = keyof typeof dispatchLabels;
+export type DispatchInput = {
+  documents: { id: Id; version: number }[];
+  capacity?: number;
+  targetWarehouseId?: Id;
+  targetBinId?: Id;
+};
 const kinds = Object.keys(definitions) as Kind[];
 const readonlyHeaders = ['number', 'status', 'totalQuantity', 'createByName', 'createTime', 'updateByName', 'updateTime'];
 function config(kind: Kind) {
@@ -120,6 +211,9 @@ function config(kind: Kind) {
     headers: headers.split(' '),
     columns: writableColumns,
     required: required.split(' '),
+    ledger: kind.startsWith('tool') ? 'stockTool' : kind.startsWith('consume') ? 'stockConsume' : undefined,
+    stocktake: kind.endsWith('count'),
+    warehouseTransfer: kind.endsWith('transfer'),
     posting: kind !== 'safety',
     pick: writableColumns.includes('lotId'),
     sourceKey: ['lotId', 'progressId', 'sourceLineId'].find((key) => writableColumns.includes(key)),
@@ -130,9 +224,14 @@ export const configs = Object.fromEntries(kinds.map((kind) => [kind, config(kind
 export type Line = { id?: Id; rowExtensions?: Values; [key: string]: unknown };
 export type DocumentRow = Line & { version?: number; number?: string; status?: string; manualEditLocked?: boolean; lines?: Line[]; extensions?: Values };
 export type Option = { value: string; label: string; [key: string]: unknown };
-export const states: Record<string, string> = { DRAFT: '草稿', APPROVED: '已审核', POSTED: '已过账', CLOSED: '已关闭', VOID: '已作废' };
+export const states: Record<string, string> = { DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', POSTED: '已过账', CLOSED: '已关闭', VOID: '已作废' };
 export const actions: Record<string, string> = {
+  submit: '提交盘点',
+  withdraw: '撤回盘点',
   approve: '审核',
+  forceapprove: '强制审核',
+  stopcode: '停用条码',
+  startcode: '启用条码',
   unapprove: '反审核',
   post: '过账',
   close: '关闭余量',
@@ -142,6 +241,9 @@ export const actions: Record<string, string> = {
   delete: '删除',
 };
 export const captions: Record<string, string> = {
+  priceApproved: '已审价',
+  financeApproved: '已财审',
+  received: '已收货',
   number: '单据编号',
   status: '状态',
   date: '业务日期',
@@ -164,7 +266,15 @@ export const captions: Record<string, string> = {
   salesLineId: '销售订单行',
   materialId: '面辅料',
   batch: '新批号',
+  frameCode: '辅料框码',
   barcode: '卷号',
+  targetColor: '调入颜色',
+  targetSpec: '调入规格',
+  colorSeries: '调入色系',
+  releaseTrack: '释放跟单',
+  scanCode: '调拨来源码',
+  barcodeState: '条码状态',
+  materialBarcode: '物料规格条码',
   unit: '单位',
   upperQuantity: '库存上限',
   bookQuantity: '账面数量',
@@ -176,6 +286,9 @@ export const captions: Record<string, string> = {
   size: '尺码',
   spec: '规格',
   quantity: '数量',
+  receiptImage: '入库凭图',
+  rollCount: '实收匹数',
+  dispatchId: '签收交接单',
   price: '单价（元）',
   amount: '金额（元）',
   available: '可用数量',
@@ -186,6 +299,7 @@ export const captions: Record<string, string> = {
   updateTime: '更新时间',
 };
 export const numeric = new Set([
+  'rollCount',
   'bookQuantity',
   'difference',
   'balance',
@@ -252,9 +366,20 @@ function canReadSourceLine(kind: 'sale' | 'salereturn') {
 
 // 混合商品列表按可授权的来源决定是否显示列。单元格再按当前商品校验，具体记录范围由服务端核准。
 function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
+  if (kind === 'count' && finished && !can(kind, 'finished')) return false;
   const user = useUserStore();
   const meta = configs[kind];
-  if (finished ? kind === 'roll' || row?.materialId : meta.finishedOnly || row?.styleId) return false;
+  if (meta.ledger) {
+    if (finished || row?.materialType === 'fabric' || !reference('material:category', 'materialCategory', 'kindId')) return false;
+    if (!reference('material:accessory', 'materialAccessory', 'code', 'name', 'categoryId')) return false;
+    if (meta.pick) {
+      const permission = meta.ledger === 'stockTool' ? 'stock:tool' : 'stock:consume';
+      if (!reference(permission, meta.ledger, 'warehouseName', 'itemCode', 'itemName', 'batch')) return false;
+      const sourceKey = key === 'bookQuantity' || key === 'difference' ? 'balance' : key === 'binId' ? 'binName' : key;
+      if (sourceKey && !user.canViewField(meta.ledger, sourceKey)) return false;
+    }
+  }
+  if (finished ? kind === 'roll' || kind === 'frame' || row?.materialId : meta.finishedOnly || row?.styleId) return false;
   if (!user.canViewField(meta.resource, finished ? 'styleId' : 'materialId')) return false;
   if (meta.pick || kind === 'salereturn') {
     const ledgerField = key === 'bookQuantity' || key === 'difference' ? 'balance' : finished && key === 'binId' ? 'binName' : key;
@@ -278,8 +403,9 @@ function hasSource(kind: Kind, finished: boolean, row?: Line, key?: string) {
   const source = key === 'color' ? 'colors' : key === 'spec' ? 'specifications' : key === 'unit' ? 'purchaseUnitId' : undefined;
   const fields = source ? ['code', 'name', source] : ['code', 'name'];
   return (
-    (row?.materialType !== 'accessory' && reference('material:item', 'materialItem', ...fields)) ||
-    (kind !== 'roll' && row?.materialType !== 'fabric' && reference('material:accessory', 'materialAccessory', ...fields))
+    (!meta.ledger && kind !== 'frame' && row?.materialType !== 'accessory' && (!['transfer', 'count'].includes(kind) || can(kind, 'fabric')) && reference('material:item', 'materialItem', ...fields)) ||
+    (kind !== 'roll' && row?.materialType !== 'fabric' && (!['transfer', 'count'].includes(kind) || can(kind, 'accessory')) &&
+      reference('material:accessory', 'materialAccessory', ...fields))
   );
 }
 
@@ -289,6 +415,13 @@ export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?
   const user = useUserStore();
   const meta = configs[kind];
   if (!can(kind, 'query') || !user.canViewField(meta.resource, key)) return false;
+  if (kind === 'sale' && saleResults.includes(key)) return true;
+  if (kind === 'selfin' && key === 'financeApproved') return true;
+  if (key === 'barcodeState') return (kind === 'otherin' || kind === 'roll') && canView(kind, 'barcode');
+  if (kind === 'transfer' && ['targetColor', 'targetSpec', 'colorSeries', 'releaseTrack', 'scanCode'].includes(key)) {
+    if (!canView(kind, 'materialId', row) || !canView(kind, 'lotId', row)) return false;
+    if (key === 'targetColor' || key === 'targetSpec') return canView(kind, key === 'targetColor' ? 'color' : 'spec', row);
+  }
   const line = meta.columns.includes(key) || meta.derived.includes(key);
   if (line && !user.canViewField(meta.resource, 'lines')) return false;
   if (!line && key !== 'lines' && key !== 'totalAmount' && !meta.headers.includes(key) && !readonlyHeaders.includes(key)) return false;
@@ -303,6 +436,7 @@ export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?
   }
   if (kind === 'selfin') {
     if (key === 'progressId') return user.canViewField(meta.resource, 'styleId') && canReadProgress();
+    if (key === 'dispatchId') return reference('dispatch:job', 'dispatchJob', 'status', 'number') && canView(kind, 'progressId', row);
     if (meta.derived.includes(key) && !canView(kind, 'progressId', row)) return false;
     if (['po', 'color', 'size'].includes(key) && !user.canViewField('productionOrderLine', key === 'size' ? 'sizeName' : key)) return false;
   }
@@ -348,6 +482,11 @@ export function canView(kind: Kind, key: string, row?: Line, sourceLine = !!row?
         reference('product:barcode', 'productBarcode', 'itemId', 'itemColorId', 'itemSizeId');
     case 'styleId':
       return hasSource(kind, true);
+    case 'materialBarcode':
+      return kind === 'safety' && !row?.styleId &&
+        ['materialId', 'color', 'spec'].every((field) => canView(kind, field, row)) &&
+        ((row?.materialType !== 'accessory' && reference('material:item', 'materialItem', 'code', 'name', 'barcodes', 'colors', 'specifications')) ||
+          (row?.materialType !== 'fabric' && reference('material:accessory', 'materialAccessory', 'code', 'name', 'barcodes', 'colors', 'specifications')));
     case 'materialId':
       return hasSource(kind, false);
     case 'lotId':
@@ -372,6 +511,15 @@ export function canUseSource(kind: Kind, document?: DocumentRow) {
   return true;
 }
 export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line) {
+  if (kind === 'factoryreject' && key === 'price' && !can(kind, 'price')) return false;
+  if (kind === 'transfer') {
+    if (['targetColor', 'targetSpec'].includes(key) && !can(kind, 'reclassify')) return false;
+    if (key === 'colorSeries' && !can(kind, 'color')) return false;
+    if (key === 'releaseTrack' && !can(kind, 'release')) return false;
+    if (key === 'scanCode' && !can(kind, 'scan')) return false;
+  }
+  if (kind === 'frame' && key === 'frameCode' && !can(kind, 'pack') && (creating || !can(kind, 'unpack'))) return false;
+  if (kind === 'otherin' && key === 'barcode' && (!can(kind, 'opening') || !canView(kind, 'batch'))) return false;
   const meta = configs[kind];
   if (!canUseSource(kind)) return false;
   if (key === 'salesLineId' && (!can(kind, 'transfer') || !useUserStore().hasPermission('sales:order:transfer'))) return false;
@@ -383,16 +531,33 @@ export function canWrite(kind: Kind, key: string, creating: boolean, row?: Line)
   return user.canEditField(resource, key) && (!meta.columns.includes(key) || user.canEditField(resource, 'lines'));
 }
 export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
+  if (kind === 'sale' && ['reverse', 'void', 'unapprove', 'delete'].includes(op)
+    && saleResults.some((key) => canView(kind, key) && row?.[key] === 'true')) return false;
+  if (kind === 'selfin') {
+    if (op === 'approve' && row?.receiptImage && !can(kind, 'proofApprove')) return false;
+    if (op === 'reverse' && row?.financeApproved === 'true') return false;
+  }
   if (!row?.id || row.version == null || !canView(kind, 'status') || !can(kind, op)) return false;
   switch (op) {
+    case 'forceapprove':
+      return kind === 'transfer' && row.status === 'DRAFT' && !row.manualEditLocked && !!row.reason && canView(kind, 'reason');
+    case 'stopcode':
+    case 'startcode':
+      return (kind === 'otherin' || kind === 'roll') && row.status === 'POSTED' && canView(kind, 'barcodeState') &&
+        useUserStore().canEditField(configs[kind].resource, 'barcodeState') && row.barcodeState === (op === 'stopcode' ? 'true' : 'false');
+    case 'submit':
+      return kind === 'count' && row.status === 'DRAFT';
+    case 'withdraw':
+      return kind === 'count' && row.status === 'SUBMITTED';
     case 'approve':
-      return row.status === 'DRAFT';
+      return kind === 'count' ? row.status === 'SUBMITTED' || (row.status === 'DRAFT' && !row.submitRequired) : row.status === 'DRAFT';
     case 'unapprove':
-      return row.status === 'APPROVED' && !row.manualEditLocked;
+      return row.status === 'APPROVED' && (kind === 'adjust' || !row.manualEditLocked);
     case 'void':
       return row.status === 'DRAFT' || row.status === 'APPROVED';
     case 'delete':
-      return row.status === 'DRAFT' || row.status === 'VOID';
+      if (kind === 'count' && row.manualEditLocked) return false;
+      return !row.receiptLinked && !(kind === 'adjust' && row.manualEditLocked) && (row.status === 'DRAFT' || row.status === 'VOID');
     case 'post':
       return configs[kind].posting && row.status === 'APPROVED';
     case 'close':
@@ -407,13 +572,63 @@ export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
 }
 
 const response = <T>(req: unknown) => req as Promise<ResponseModel<T>>;
+export function dispatchStock(op: DispatchAction, input: DispatchInput) {
+  if (op === 'ship') return response<Id[]>(postRequest('/admin/stock/allocate/shipments', input));
+  if (op === 'pack') return response<Id[]>(postRequest('/admin/stock/allocate/packages', input));
+  if (op === 'relocate') return response<Id[]>(postRequest('/admin/stock/allocate/transfers', input));
+  return response<Id[]>(postRequest(`/admin/stock/sale/reviews/${op}`, input));
+}
+
+export function canReadFrame() {
+  return can('frame', 'query') &&
+    ['frameCode', 'warehouseId', 'status', 'lines', 'lotId', 'barcode', 'materialId'].every((key) => canView('frame', key));
+}
+
+export const frameApi = {
+  lots: (warehouseId: Id, frameCode: string) =>
+    response<Option[]>(getRequest('/admin/stock/frame/lots', { warehouseId, frameCode })),
+  pack: ({ id, version }: DocumentRow, frameCode: string) =>
+    response<string>(putRequest('/admin/stock/frame/bindings', { id, version, frameCode })),
+  unpack: ({ id, version }: DocumentRow) =>
+    response<string>(putRequest('/admin/stock/frame/releases', { id, version })),
+};
+
+export type ReceiptKind = 'selfin' | 'buyin' | 'processin';
+export type ReceiptAction = 'financeApprove' | 'financeReverse';
+
+// 仅传目标主键和版本，禁止将列表缓存中的金额、附件或审计字段回写。
+export function receiptRecords(rows: DocumentRow[], action: ReceiptAction) {
+  const expected = action === 'financeApprove' ? 'false' : 'true';
+  if (!rows.length || rows.length > 100 || new Set(rows.map((row) => row.id)).size !== rows.length) return [];
+  if (rows.some((row) => !row.id || row.version == null || row.status !== 'POSTED' || row.financeApproved !== expected)) return [];
+  return rows.map((row) => ({ id: row.id!, version: row.version! }));
+}
+
+export function reviewReceipt(kind: ReceiptKind, action: ReceiptAction, records: ReturnType<typeof receiptRecords>) {
+  const approve = action === 'financeApprove';
+  if (kind === 'selfin') {
+    return approve
+      ? response<Id[]>(postRequest('/admin/stock/selfin/reviews/financeApprove', { records }))
+      : response<Id[]>(postRequest('/admin/stock/selfin/reviews/financeReverse', { records }));
+  }
+  if (kind === 'buyin') {
+    return approve
+      ? response<Id[]>(postRequest('/admin/cooperation/buyin/reviews/financeApprove', { records }))
+      : response<Id[]>(postRequest('/admin/cooperation/buyin/reviews/financeReverse', { records }));
+  }
+  return approve
+    ? response<Id[]>(postRequest('/admin/cooperation/processin/reviews/financeApprove', { records }))
+    : response<Id[]>(postRequest('/admin/cooperation/processin/reviews/financeReverse', { records }));
+}
+
 export function stockApi(kind: Kind) {
   return {
     page: (params: object) => response<{ list: DocumentRow[]; total: number }>(getRequest(`/admin/stock/${kind}/page`, params)),
     detail: (id: Id, print = false) =>
       response<DocumentRow>(print ? getRequest(`/admin/stock/${kind}/${id}`, { print: true }) : getRequest(`/admin/stock/${kind}/${id}`)),
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/stock/${kind}/${id}/history`)),
-    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id, filter?: { barcode: string } | { sourceDocumentIds: string } | { skuId: string }) =>
+    options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, documentId?: Id,
+      filter?: { barcode: string } | { materialCode: string } | { sourceDocumentIds: string } | { skuId: string }) =>
       response<Option[]>(getRequest(`/admin/stock/${kind}/options/${field}`, { keyword, parent, warehouseId, documentId, ...filter })),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/stock/${kind}`, body, config) : postRequest(`/admin/stock/${kind}`, body, config)),

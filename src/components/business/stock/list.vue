@@ -45,6 +45,13 @@
           <a-button v-if="canCreate" type="primary" :disabled="blocked" @click="create()"><PlusOutlined />新建</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-if="canCreate" :disabled="blocked || !list.single" @click="create(list.single)">复制新增</a-button>
+          <ReceiptReview
+            v-if="kind === 'selfin'"
+            :kind="kind"
+            :rows="list.targets"
+            :disabled="blocked || editing"
+            @saved="refresh"
+          />
           <a-button
             v-if="target"
             :disabled="blocked || editing || !!transferIssue(list.targets)"
@@ -52,7 +59,22 @@
             @click="transfer(list.targets)"
             >{{ target.label }}</a-button
           >
+          <a-space v-if="frameAction">
+            <a-input v-if="frameAction === 'pack'" v-model:value="frameCode" aria-label="待装辅料框码" :maxlength="100"
+              :disabled="blocked || editing" placeholder="扫描辅料框码" allow-clear @press-enter="bindFrame" />
+            <a-button :disabled="blocked || editing || (frameAction === 'pack' && !frameCode.trim())" @click="bindFrame">
+              {{ frameAction === 'pack' ? '装框' : '清框' }}
+            </a-button>
+          </a-space>
           <RollLabels v-if="kind === 'roll' && canPrintRoll()" :document-row="list.single" :disabled="blocked || editing" />
+          <CountSheet v-if="kind === 'count'" :document-row="list.single" :disabled="blocked || editing" @saved="refresh" />
+          <DispatchActions
+            v-if="kind === 'allocate' || kind === 'sale'"
+            :kind="kind"
+            :rows="list.targets"
+            :disabled="blocked || editing"
+            @saved="refresh"
+          />
           <a-button
             v-for="op in operations"
             :key="op"
@@ -62,6 +84,13 @@
             @click="execute(op)"
             >{{ actions[op] }}</a-button
           >
+          <SettlementForm
+            v-if="kind === 'sale'"
+            group="sale"
+            :document-row="list.single"
+            :disabled="blocked || editing"
+            @reload-list="refresh"
+          />
           <a-button v-if="view('status')" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
           <StockExcel v-if="applied" :kind="kind" :query="applied" :disabled="blocked || editing" @success="search" />
           <CompanyTools
@@ -96,6 +125,7 @@
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="statusColors[text]">{{ states[text] }}</a-tag>
+          <span v-else-if="saleResults.includes(column.dataIndex)">{{ text === 'true' ? '是' : text === 'false' ? '否' : '—' }}</span>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
           <template v-else-if="baseKeys.has(column.dataIndex)">{{ text || '—' }}</template>
         </template>
@@ -141,6 +171,7 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
+  import SettlementForm from '/@/components/business/finance/settlement/form.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -152,6 +183,8 @@
   import { provideDesign } from '/@/components/business/design/page-design';
   import {
     stockApi,
+    canReadFrame,
+    frameApi,
     canView,
     can,
     allowed,
@@ -169,8 +202,12 @@
   import StockForm from '/@/components/business/stock/form.vue';
   import StockExcel from '/@/components/business/stock/StockExcel.vue';
   import EntryField from '/@/components/business/stock/components/entry-field.vue';
+  import ReceiptReview from '/@/components/business/stock/components/receipt-review.vue';
 
   import RollLabels from '/@/components/business/stock/components/roll-labels.vue';
+  import CountSheet from '/@/components/business/stock/components/count-sheet.vue';
+  import DispatchActions from '/@/components/business/stock/components/dispatch-actions.vue';
+  import { saleResults } from '/@/api/business/stock/stock-api';
   import { canCreateStock, canPrintRoll, transferTarget, transferIssue } from '/@/components/business/stock/document-permissions';
 
   const props = defineProps<{ kind: Kind }>();
@@ -183,7 +220,9 @@
   const canCreate = computed(() => canCreateStock(kind));
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
-  const statuses = Object.keys(states).filter((s) => (meta.posting || s !== 'POSTED') && (kind === 'allocate' || s !== 'CLOSED'));
+  const statuses = Object.keys(states).filter(
+    (s) => (meta.posting || s !== 'POSTED') && (kind === 'allocate' || s !== 'CLOSED') && (kind === 'count' || s !== 'SUBMITTED')
+  );
   const statusColors: Record<string, string> = { DRAFT: 'gold', APPROVED: 'processing', POSTED: 'success', VOID: 'default' };
   const query = reactive({
     pageNum: 1,
@@ -197,7 +236,7 @@
   const dates = ref<[string, string] | null>();
   const criteria = ref<Line>({});
   function fieldTitle(field: string) {
-    if (kind === 'transfer' && field === 'warehouseId') return '调出仓库';
+    if (configs[kind].warehouseTransfer && field === 'warehouseId') return '调出仓库';
     if (kind === 'salereturn' && field === 'warehouseId') return '原出库仓库';
     if (field === 'totalQuantity')
       return ({ safety: '下限合计', count: '实盘合计', adjust: '调整合计' } as Record<string, string>)[kind] ?? captions[field];
@@ -300,14 +339,24 @@
     view('status')
       ? Object.keys(actions).filter(
           (op) => permitted(op) && (meta.posting || !['post', 'reverse'].includes(op)) && (kind === 'allocate' || !['close', 'reopen'].includes(op))
+            && (op !== 'forceapprove' || (kind === 'transfer' && view('reason')))
+            && (kind === 'count' || !['submit', 'withdraw'].includes(op))
+            && (!['startcode', 'stopcode'].includes(op) || (view('barcodeState') && user.canEditField(meta.resource, 'barcodeState')))
         )
       : []
   );
   function canExecute(op: string) {
+    // 凭图审核须在详情查看本单图片，列表不可绕过。
+    if (op === 'approve' && list.targets.some((row) => row.receiptImage)) return false;
     return !blocked.value && !editing.value && list.targets.length > 0 && list.targets.every((row) => allowed(kind, row, op));
   }
   const reasons: Record<string, string> = {
-    approve: '草稿',
+    submit: '盘点草稿',
+    withdraw: '已提交盘点单',
+    approve: kind === 'count' ? '已提交盘点单或允许直接审核的草稿' : '草稿',
+    forceapprove: '已填写原因的手工物料调拨草稿',
+    stopcode: '已过账且条码已启用的单据',
+    startcode: '已过账且条码已停用的单据',
     unapprove: '已审核单据',
     post: '已审核单据',
     reverse: '已过账单据',
@@ -317,8 +366,35 @@
     delete: '草稿或已作废单据',
   };
   function hint(op: string) {
+    if (op === 'approve' && list.targets.some((row) => row.receiptImage)) return '请进入详情查看凭图后审核';
     if (op === 'close' || op === 'reopen') return reasons[op];
     return canExecute(op) ? undefined : '请仅选择' + reasons[op];
+  }
+  const frameCode = ref('');
+  const frameAction = computed(() => {
+    const row = list.single;
+    if (kind !== 'frame' || !row?.id || row.status !== 'POSTED' || !canReadFrame() ||
+        !useUserStore().canEditField('stockFrame', 'frameCode')) return;
+    const op = row.frameCode ? 'unpack' : 'pack';
+    return permitted(op) ? op : undefined;
+  });
+  watch(() => list.single?.id, () => { frameCode.value = ''; });
+  async function bindFrame() {
+    const op = frameAction.value, targetRow = list.single, code = frameCode.value.trim();
+    if (!op || !targetRow || blocked.value || editing.value || (op === 'pack' && !code)) return;
+    const token = generation, session = captureSession();
+    await runRecordBatch({
+      action: op === 'pack' ? '装框' : '清框',
+      rows: [targetRow],
+      busy,
+      label: (row) => (view('number') && row.number) || meta.title,
+      execute: (row) => {
+        if (generation !== token || !isCurrentSession(session) || list.single?.id !== row.id || frameAction.value !== op)
+          throw new Error('列表或权限已变化');
+        return op === 'pack' ? frameApi.pack(row, code) : frameApi.unpack(row);
+      },
+      refresh,
+    });
   }
   async function execute(op: string) {
     if (!canExecute(op)) return;
@@ -360,8 +436,10 @@
   }
 
   const order = [
+    ...(kind === 'selfin' ? ['financeApproved'] : []),
     'number',
     'status',
+    ...(kind === 'sale' ? saleResults : []),
     'date',
     'warehouseId',
     'targetWarehouseId',
@@ -369,6 +447,7 @@
     'factoryId',
     'totalQuantity',
     'totalAmount',
+    'frameCode',
     'reason',
     'remark',
     'createByName',
@@ -380,7 +459,7 @@
   function applicable(field: string) {
     if (field === 'totalAmount') return meta.derived.includes('amount');
     if (field === 'totalQuantity') return view('unit');
-    if (field.endsWith('Id') || field === 'reason' || field === 'remark') return meta.headers.includes(field);
+    if (field.endsWith('Id') || field === 'frameCode' || field === 'reason' || field === 'remark') return meta.headers.includes(field);
     return true;
   }
   const baseColumns = computed(() =>

@@ -32,9 +32,18 @@ export function total(rows: Line[], read: (row: Line) => unknown) {
 }
 export function quantityTitle(kind: Kind) {
   return {
+    toolin: '入库量',
+    toolout: '出库量',
+    tooltransfer: '调拨量',
+    toolcount: '实盘数',
+    consumein: '入库量',
+    consumeout: '出库量',
+    consumetransfer: '调拨量',
+    consumecount: '实盘数',
     count: '实盘数',
     adjust: '调整量（±）',
     safety: '下限',
+    frame: '登记数量',
     roll: '本卷数量',
     transfer: '调拨量',
     otherin: '入库量',
@@ -51,7 +60,7 @@ export function numberIssue(kind: Kind, key: string, value: unknown) {
   if (!/^-?\d{1,26}(?:\.\d{1,10})?$/.test(v)) return '最多 26 位整数、10 位小数';
   const n = new Exact(v);
   if (key === 'quantity' && kind === 'adjust') return n.isZero() ? '不能为零，正数调增、负数调减' : undefined;
-  if (key === 'quantity' && !['count', 'safety'].includes(kind)) return n.lte(0) ? '必须大于零' : undefined;
+  if (key === 'quantity' && !kind.endsWith('count') && kind !== 'safety') return n.lte(0) ? '必须大于零' : undefined;
   if (n.lt(0)) return '不能为负数';
 }
 export function reversedBounds(row: Line) {
@@ -70,7 +79,7 @@ export function choices(
   sourceLine = kind === 'salereturn'
 ): LotChoice[] {
   const pending = new Map<string, Decimal>();
-  const count = kind === 'count',
+  const count = kind.endsWith('count'),
     signed = kind === 'adjust';
   function reserve(lines: Line[], sign: number) {
     for (const row of lines) {
@@ -155,7 +164,7 @@ export function fromLot(kind: Kind, source: LotChoice, visible: (key: string) =>
     row.lotId = source.value;
     row.lotName = source.lotName || source.label;
   }
-  if (kind === 'count') {
+  if (kind.endsWith('count')) {
     row.eventMark = source.eventMark;
     if (visible('bookQuantity') && visible('balance')) row.bookQuantity = source.balance;
   }
