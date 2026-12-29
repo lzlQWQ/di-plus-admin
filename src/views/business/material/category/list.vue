@@ -39,7 +39,8 @@
           <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
           <a-button
             v-if="user.hasPermission('material:category:add') && edit('parentId')"
-            :disabled="locked || !list.single"
+            :disabled="locked || !list.single || !!list.single.disabledFlag"
+            :title="list.single?.disabledFlag ? '停用的分类不能新增下级' : undefined"
             @click="create({ parentId: list.single?.id, kindId: list.single?.kindId })"
             >新增下级</a-button
           >

@@ -3,7 +3,7 @@ import { h, reactive } from 'vue';
 import type { FormInstance } from 'ant-design-vue';
 import { renderer, node, settle } from '/@/test-utils/renderer';
 import { changes, writableMaterialRows, useCatalogEditor, useCatalogTable, type CatalogRow, type FieldSpec } from '../catalog';
-import { buildTree, filterCategories } from '../category-tree-select/tree';
+import { buildTree, filterCategories, selectableCategory } from '/@/components/business/product/category-tree-select/tree';
 
 const api = vi.hoisted(() => ({
   queryDetail: vi.fn(),
@@ -116,6 +116,28 @@ afterEach(() => {
 });
 
 describe('产品基础档案', () => {
+  it('编辑分类时不能选自身、后代、失效的历史环或停用分支，允许合法父子和同级引用', () => {
+    const rows = [
+      { ...row, id: 'A', parentId: null },
+      { ...row, id: 'B', parentId: 'A' },
+      { ...row, id: 'C', parentId: 'B' },
+      { ...row, id: 'D', parentId: 'C' },
+      { ...row, id: 'E', parentId: 'A' },
+      { ...row, id: 'F', parentId: 'G' },
+      { ...row, id: 'G', parentId: 'F' },
+      { ...row, id: 'H', parentId: 'G' },
+      { ...row, id: 'I', parentId: 'I' },
+      { ...row, id: 'J', parentId: null, disabled: true },
+      { ...row, id: 'K', parentId: 'J' },
+      { ...row, id: 'L', parentId: 'K' },
+    ];
+    for (const candidates of [rows, rows.filter((r) => r.id !== 'B')]) {
+      const tree = buildTree(candidates, (r) => r.id, true, 'B');
+      expect(rows.filter((r) => selectableCategory(tree, r.id)).map((r) => r.id)).toEqual(['A', 'E']);
+      expect(filterCategories(tree, 'L')).toMatchObject([{ id: 'J', children: [{ id: 'K', disabled: true, children: [{ id: 'L', disabled: true }] }] }]);
+    }
+    expect(selectableCategory(buildTree(rows, (r) => r.id, true), 'D')).toBe(true);
+  });
   it('分类树在父节点不可见时保留可见子分类，禁止移入自身和后代', () => {
     const rows = [
       { ...row, id: 'child', parentId: 'parent' },

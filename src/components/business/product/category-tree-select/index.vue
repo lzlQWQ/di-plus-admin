@@ -42,7 +42,7 @@
   import { useCatalogAccess } from '../catalog';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { buildTree, filterCategories } from './tree';
+  import { buildTree, filterCategories, selectableCategory } from '/@/components/business/product/category-tree-select/tree';
   import type { ProductCategoryVO } from '/@/api/business/product/category/category-model';
   import type { Id } from '/@/types/id';
 
@@ -101,6 +101,7 @@
   const failed = ref(false);
   function change(id: Id | undefined) {
     if (props.disabled || !can('query')) return;
+    if (id && (loading.value || failed.value || !selectableCategory(nodes.value, id))) return;
     emit('update:value', id);
     emit('change', id);
   }

@@ -41,7 +41,7 @@ import type { MaterialCategoryVO } from '/@/api/business/material/category/categ
 import { materialConversionApi } from '/@/api/business/material/conversion/conversion-api';
 import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
 import { materialItemApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
-import type { MaterialItemVO, MaterialItemQueryDTO } from '/@/api/business/material/item/item-model';
+import type { MaterialItemVO, MaterialItemQueryDTO, MaterialItemInput } from '/@/api/business/material/item/item-model';
 import { canReadMaterialLink, materialLinks } from '/@/constants/business/material/item/item-const';
 import { productApplicationApi } from '/@/api/business/product/application/application-api';
 import type { ProductApplicationVO } from '/@/api/business/product/application/application-model';
@@ -200,6 +200,19 @@ export function useCatalogAccess(resource: CatalogResource) {
       if (field === 'categoryId' && !(user.hasPermission('material:category:query') && ['code', 'name'].every(k => user.canViewField('materialCategory', k)))) return false;
       if (field === 'departmentId' && !user.hasPermission('system:department:query')) return false;
     }
+    if (resource === 'materialItem' || resource === 'materialAccessory') {
+      if (key === 'supplierArchiveCode' || key === 'supplierArchiveName') {
+        return user.canViewField(resource, 'supplierName') && user.hasPermission('partner:supplier:query')
+          && user.canViewField('partnerSupplier', 'name') && user.canViewField('partnerSupplier', key === 'supplierArchiveCode' ? 'code' : 'name');
+      }
+      if (['mainName', 'firstName', 'srmCategoryName', 'normalizeIssue'].includes(key)) {
+        return user.canViewField(resource, 'categoryId') && user.hasPermission('material:category:query')
+          && (user.canViewField('materialCategory', 'name') || user.canViewField('materialCategory', 'code'))
+          && user.hasPermission('srm:directory:query')
+          && ['mainName', 'firstName', 'name', 'materialCategoryIds', 'enabled'].every(field => user.canViewField('srmDirectory', field))
+          && (key !== 'normalizeIssue' || user.canViewField(resource, key));
+      }
+    }
     if ((resource === 'materialItem' || resource === 'materialAccessory') && (key === 'locations' || key === 'locationNames')) {
       return user.canViewField(resource, 'locations') && user.canViewField(resource, 'locationId')
         && user.hasPermission('basic:warehouse:query') && user.hasPermission('basic:location:query') && user.canViewField('basicLocation', 'name');
@@ -268,6 +281,17 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
         }
       }, { flush: 'sync' });
     }
+    for (const [field, filter] of [
+      ['code', 'code'], ['name', 'name'], ['firstName', 'firstName'], ['srmCategoryName', 'srmCategoryId'],
+      ['supplierArchiveCode', 'supplierArchiveCode'], ['supplierArchiveName', 'supplierArchiveName'],
+    ] as const) {
+      watch(() => view(field), visible => {
+        if (!visible) {
+          delete query[filter];
+          delete applied[filter];
+        }
+      }, { flush: 'sync' });
+    }
     watch(() => view('locationNames'), (visible) => {
       if (!visible) {
         delete query.locationName;
@@ -301,6 +325,10 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       if (resource === 'basicWarehouseRule' && ['departmentName', 'categoryName', 'warehouseName', 'createByName', 'updateByName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
       if (['basicDeliveryCategory','basicDeliveryCompany','partnerSupplierAddress'].includes(resource) && ['supplierName','categoryName','countryName','parentName'].includes(column.dataIndex)) return {...column,headerQuery:false};
       if (column.dataIndex === 'defaultFlag' || column.dataIndex === 'standardName' || column.dataIndex === 'currencyName' || column.dataIndex === 'settleCurrencyName') return { ...column, headerQuery: false };
+      if (['materialItem', 'materialAccessory'].includes(resource)
+        && ['mainName', 'firstName', 'srmCategoryName', 'normalizeIssue', 'supplierArchiveCode', 'supplierArchiveName'].includes(column.dataIndex)) {
+        return { ...column, headerQuery: false };
+      }
       if (column.dataIndex === 'locationNames') return { ...column, headerQuery: false };
       if (column.dataIndex === 'supplierName' && !canReference('supplier')) return { ...column, headerQuery: false };
       if (column.dataIndex in catalogOptions) {
@@ -439,7 +467,8 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       keyword: undefined,
       extensionFilter: undefined,
       ...(resource === 'materialItem' || resource === 'materialAccessory'
-        ? { locationName: undefined, customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined } : {}),
+        ? { code: undefined, name: undefined, firstName: undefined, srmCategoryId: undefined, supplierArchiveCode: undefined,
+          supplierArchiveName: undefined, locationName: undefined, customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined } : {}),
       ...(resource === 'basicDeliveryAddress' ? { defaultFlag: undefined } : {}),
       ...(resource === 'basicTrade' ? { parentId: undefined } : {}),
       bankName: undefined,
@@ -633,7 +662,9 @@ export function writableMaterialRows(input: Values, existing: boolean, editable:
   }
 }
 
-export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void, design?: ReturnType<typeof provideDesign>) {
+export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[], reload: (id?: Id, updated?: boolean) => void,
+  design?: ReturnType<typeof provideDesign>,
+  materialSelection?: () => Pick<MaterialItemInput, 'srmCategoryId' | 'selectionConfirmed' | 'selectionReason' | 'selectionStamp'>) {
   const rowColumns=useRowColumns();
   const rowGroups=['specs','units','seasons','elements','attributes','risks'];
 
@@ -927,6 +958,12 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       const body = extra ? extra.attach(changeset) : changeset;
       if (design && Object.keys(design.patch.value).length) Object.assign(body,{extensions:design.patch.value});
       if (resource === 'materialItem' || resource === 'materialAccessory') {
+        const material = materialSelection?.();
+        if (material && body.categoryId && material.srmCategoryId) Object.assign(body, { srmCategoryId: material.srmCategoryId });
+        if (material?.selectionStamp && (body.categoryId || body.supplierId) && draft.value.supplierId && writable('supplierName')) {
+          const { selectionConfirmed, selectionReason, selectionStamp } = material;
+          Object.assign(body, { selectionConfirmed, selectionReason, selectionStamp });
+        }
         writableMaterialRows(body, !!id, (key) => {
           if (key === 'locationSpecName' && !view('specifications')) return false;
           if (key === 'locationColorCode' && !view('colors')) return false;
