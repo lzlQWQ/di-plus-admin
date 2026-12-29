@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AllocationInput, Line } from '/@/api/business/notice/notice-model';
-import { allocationPlan, fillLine } from '../allocation-plan';
+import { allocationPlan, fillLine, scanLine } from '../allocation-plan';
 
 const lineA = '9007199254740992';
 const lineB = '9007199254740993';
@@ -17,6 +17,24 @@ const row = (lineId: string, lotId: string, quantity: string) => ({ lineId, lotI
 const plan = (entries: AllocationInput[], source: Line[] = lines) => allocationPlan(source, entries, limits);
 
 describe('领料通知按批次分配', () => {
+  it('按扫码顺序扣除跨行预占，再截取最后一批，保留批号原文', () => {
+    const entered = [row(lineA, 'A', '6')];
+    const options = [{ ...lots[0], label: '001x' }, { ...lots[1], label: '001X' }];
+    expect(scanLine('001x\r\n001X\n', lineB, options, plan(entered), entered).added).toEqual([
+      { ...row(lineB, 'A', '4'), scanCode: '001x' },
+      { ...row(lineB, 'B', '3'), scanCode: '001X' },
+    ]);
+    expect(entered).toEqual([row(lineA, 'A', '6')]);
+  });
+  it('重复、无法识别、同码多批或超出待配量均不追加部分明细', () => {
+    for (const text of ['甲\n乙', '乙\n丙', '乙\n乙', '甲\t乙', '乙\n' + 'x'.repeat(65)]) {
+      expect(scanLine(text, lineA, lots, plan([]), [])).toEqual({ added: [], issue: expect.any(String) });
+    }
+    const ambiguous = [lots[0], { ...lots[1], label: '甲' }];
+    expect(scanLine('甲', lineA, ambiguous, plan([]), []).added).toEqual([]);
+    const selected = [row(lineA, 'A', '1')];
+    expect(scanLine('甲', lineA, lots, plan(selected), selected).added).toEqual([]);
+  });
   it('合并不同明细使用的同一批次，不能各自拿到整批库存', () => {
     const result = plan([row(lineA, 'A', '6'), row(lineB, 'A', '7')]);
     expect(result.issue).toMatchObject({ lineId: lineB, reason: expect.stringContaining('跨行') });

@@ -272,6 +272,7 @@ describe('加工审核与自动单据', () => {
     await settle();
     expect(field('stockId').warehouse).toBe('3');
     expect(field('stockId').row.materialId).toBe('22');
+    expect(field('stockId').row.sourceLineId).toBe(raw.sourceLineId);
     field('stockId').onChange('9', { label: 'B', available: '2' });
     field('warehouseId', 1).onChange('5', { label: '另仓' });
     expect(field('stockId').row.stockId).toBe('9');

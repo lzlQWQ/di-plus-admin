@@ -55,7 +55,6 @@
       </template>
     </RecordTable>
     <div v-if="!failed" class="query-table-page">
-      <span></span>
       <a-pagination
         :current="paging.pageNum"
         :page-size="paging.pageSize"

@@ -615,6 +615,9 @@
     if (sourced.value && !source.value) return '请先选择' + sourceTitle + '，再按可用量带入明细。';
     if (kind === 'refund') return '退料与核销共用领料余额。过账后退回原仓库、原批次。';
     if (kind === 'consume') return '实耗与损耗合计冲减在外余额，不再扣减仓库库存。仅登记损耗时，实耗填 0。';
+    if (kind === 'fabricissue' || kind === 'accessoryissue') {
+      return '按采购单位领料，跨批次可复制行并拆分数量。专供批次仅限对应原料行，不能直接或间接领回本单产出。';
+    }
     if (config.pick) return '按采购单位录入数量。选择仓库后按明细分配库存批次，跨批次可复制行并拆分数量。';
     if (sourced.value) return '保存草稿后占用来源额度。可分批带入，每次只填写本次数量。';
     return '';

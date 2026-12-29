@@ -3,7 +3,7 @@
     <template v-if="editable">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-radio-group v-model:value="manual" button-style="solid" aria-label="配库方式" :disabled="busy">
+          <a-radio-group v-model:value="manual" button-style="solid" aria-label="配库方式" :disabled="busy || pendingScan">
             <a-radio-button :value="false">自动配库</a-radio-button>
             <a-radio-button v-if="canPick" :value="true">手工选批</a-radio-button>
           </a-radio-group>
@@ -16,7 +16,7 @@
       </template>
       <template v-else-if="canPick">
         <div class="pick">
-          <a-select v-model:value="lineId" :options="lineOptions" :disabled="busy" aria-label="通知明细" option-filter-prop="label" show-search />
+          <a-select v-model:value="lineId" :options="lineOptions" :disabled="busy || pendingScan" aria-label="通知明细" option-filter-prop="label" show-search />
           <span v-if="current">
             通知 {{ displayDecimal(current.quantity) }} · 已配 {{ plan.totals.get(lineId)?.toFixed() ?? '0' }}
             <strong>{{ difference }}</strong>
@@ -27,10 +27,25 @@
           <a-input v-model:value.trim="keyword" :maxlength="100" :disabled="busy" allow-clear placeholder="批次关键字" aria-label="批次关键字" />
           <a-button html-type="submit" :disabled="busy" :loading="loading"><SearchOutlined />查询</a-button>
           <a-button :disabled="busy || loading" @click="resetSearch">重置</a-button>
-          <a-button :disabled="busy || loading || failed || !lots.length" @click="fill">补齐本行</a-button>
+          <a-button :disabled="busy || loading || failed || !lots.length || pendingScan" @click="fill">补齐本行</a-button>
           <a-button :disabled="busy || loading || !selected.size" @click="clear">清空本行</a-button>
+          <a-checkbox v-if="write('scanCode', true)" v-model:checked="scanning" :disabled="busy || pendingScan">批量扫码</a-checkbox>
         </a-form>
-        <p class="note">补齐只使用查询结果中未填写的批次，保留已填数量。已选批次随查询保留，清空数量即可取消。</p>
+        <template v-if="scanning && write('scanCode', true)">
+          <div class="search">
+            <a-textarea
+              v-model:value="codes"
+              :disabled="busy"
+              :auto-size="{ minRows: 2, maxRows: 4 }"
+              aria-label="待配批号"
+              placeholder="每行一个批号，可连续扫码或粘贴一列"
+              allow-clear
+            />
+            <a-button :disabled="busy || loading || failed || !pendingScan" @click="scan">按扫码顺序配库</a-button>
+          </div>
+          <p class="note">仅在当前查询结果中精确匹配。按可用量依次分配，最后一批最多取待配量。批号重复或无法匹配时整批保留待核对。</p>
+        </template>
+        <p v-else class="note">补齐只使用查询结果中未填写的批次，保留已填数量。已选批次随查询保留，清空数量即可取消。</p>
         <p v-if="plan.issue && entries.length" class="review" role="status">{{ issueText }}</p>
         <a-alert v-if="failed" type="error" show-icon message="批次读取失败，请重新查询。" />
         <a-alert v-else-if="lots.length >= 100" type="info" show-icon message="单次最多返回 100 批，可输入关键字缩小范围。" />
@@ -104,7 +119,7 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { noticeApi } from '/@/api/business/notice/notice-api';
   import type { Kind, Notice, NoticeOption, AllocationInput, LotTag } from '/@/api/business/notice/notice-model';
-  import { allocationPlan, fillLine } from './allocation-plan';
+  import { allocationPlan, fillLine, scanLine } from './allocation-plan';
   import { useAccess, lotTags, titles } from './access';
 
   const props = defineProps<{ kind: Kind; notice: Notice; busy: boolean }>();
@@ -162,6 +177,9 @@
     ...lotTags.filter(key => write(key, true)).map(key => ({ dataIndex: key, title: titles[key], width: 160, tag: true })),
   ].map(column => ({ ...column, ...detailHeader(['quantity','remaining','others'].includes(column.dataIndex), (row: object) => Reflect.get(row, column.dataIndex)) })));
   const manual = ref(false);
+  const scanning = ref(false);
+  const codes = ref('');
+  const pendingScan = computed(() => scanning.value && write('scanCode', true) && !!codes.value.trim());
   const lineId = ref<Id>('');
   const keyword = ref('');
   const entries = ref<AllocationInput[]>([]);
@@ -219,6 +237,8 @@
     [() => props.notice.id, () => props.notice.version, canPick],
     () => {
       generation++;
+      scanning.value = false;
+      codes.value = '';
       manual.value = false;
       entries.value = [];
       labels.value.clear();
@@ -305,9 +325,20 @@
     if (added.length) entries.value.push(...added);
     else message.info('暂无可追加的批次，请核对待配量或调整已填数量');
   }
+  function scan() {
+    if (props.busy || !canPick.value || !manual.value || !pendingScan.value || loading.value || failed.value) return;
+    const result = scanLine(codes.value, lineId.value, lots.value, plan.value, entries.value);
+    if (result.issue) return message.warning(result.issue);
+    entries.value.push(...result.added);
+    codes.value = '';
+  }
   function submit(): AllocationInput[] | undefined | false {
     if (!editable.value) return false;
     if (!manual.value) return undefined;
+    if (pendingScan.value) {
+      message.warning('请先按扫码顺序配库或清空待配批号');
+      return false;
+    }
     if (!canPick.value || loading.value || failed.value) {
       message.warning('请先确认批次可用量');
       return false;
@@ -318,9 +349,13 @@
       message.warning(issueText.value);
       return false;
     }
+    if (entries.value.some((row) => lotTags.some((tag) => row[tag] != null && !write(tag, true)))) {
+      message.warning('配库标识的填写权限已变化，请重新选批');
+      return false;
+    }
     return entries.value.map((row) => ({ ...row }));
   }
-  defineExpose({ dirty: computed(() => entries.value.length > 0), submit });
+  defineExpose({ dirty: computed(() => entries.value.length > 0 || pendingScan.value), submit });
 </script>
 <style scoped>
   .allocation {
@@ -348,7 +383,8 @@
   .search {
     gap: 8px;
   }
-  .search .ant-input-affix-wrapper {
+  .search .ant-input-affix-wrapper,
+  .search .ant-input-textarea {
     flex: 1 1 160px;
     min-width: 0;
   }

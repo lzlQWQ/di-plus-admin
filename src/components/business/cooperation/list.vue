@@ -1,5 +1,5 @@
 <template>
-  <section v-if="permitted('query')" class="cooperation-list" :class="{ 'with-editor': editing }">
+  <section v-if="permitted('query')" class="cooperation-list">
     <a-form class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
         <a-form-item v-if="view('status')" class="query-form-item">
@@ -606,11 +606,6 @@
     }
   }
   @container (max-width: 540px) {
-    .with-editor > .query-form,
-    .with-editor .table-btn-block,
-    .with-editor .record-count {
-      display: none;
-    }
     .query-form-item :deep(.ant-radio-button-wrapper) {
       padding-inline: 8px;
     }

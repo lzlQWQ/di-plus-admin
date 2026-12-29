@@ -30,15 +30,15 @@
     v-else-if="['color', 'size'].includes(field)"
     :value="value"
     :aria-label="label"
-    :placeholder="row.styleId ? '选择或填写' : '手工填写'"
     :options="choices"
     :filter-option="false"
-    allow-clear
     @focus="opened(true)"
     @blur="opened(false)"
     @search="search"
     @update:value="set"
-  />
+  >
+    <a-input allow-clear :placeholder="row.styleId ? '选择或填写' : '手工填写'" />
+  </a-auto-complete>
   <a-date-picker v-else-if="field === 'date' || field.endsWith('Date')" :value="value" value-format="YYYY-MM-DD" :aria-label="label" @change="set" />
   <DecimalNumber v-else-if="numeric.has(field)" :value="value" :min="0" :controls="false" :aria-label="label" @update:value="set" />
   <a-input v-else :value="value" :aria-label="label" allow-clear @update:value="set" />

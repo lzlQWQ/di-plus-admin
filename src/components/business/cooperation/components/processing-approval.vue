@@ -26,7 +26,7 @@
       <template v-if="issue">
         <div>
           <p>加工领料 · {{ result(plan.approveOut, plan.postOut) }}</p>
-          <span class="note">按原料类别和仓库分别生成领料单。暂不领用的行留空。同一用料需分仓或分批时，选中该行后点「拆分批次」。</span>
+          <span class="note">按原料类别和仓库分别生成领料单。暂不领用的行留空。分仓或分批时，选中该行后点「拆分批次」。其他用料的专供批次和会形成循环加工的批次不可选。</span>
         </div>
         <div class="table-btn-block">
           <div class="table-operate-block">
@@ -95,18 +95,18 @@
             <template v-else>{{ cell(record, column.dataIndex) }}</template>
           </template>
         </RecordTable>
-        <a-pagination
-          v-if="hasPages"
-          class="query-table-page"
-          :total="matched.length"
-          :current="page"
-          :page-size="size"
-          :page-size-options="PAGE_SIZE_OPTIONS"
-          :show-total="showTableTotal"
-          show-size-changer
-          show-quick-jumper
-          @change="switchPage"
-        />
+        <div v-if="hasPages" class="query-table-page">
+          <a-pagination
+            :total="matched.length"
+            :current="page"
+            :page-size="size"
+            :page-size-options="PAGE_SIZE_OPTIONS"
+            :show-total="showTableTotal"
+            show-size-changer
+            show-quick-jumper
+            @change="switchPage"
+          />
+        </div>
       </template>
     </a-space>
     <template #footer>

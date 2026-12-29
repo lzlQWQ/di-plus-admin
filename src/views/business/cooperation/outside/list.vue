@@ -1,5 +1,5 @@
 <template>
-  <section v-if="permitted" class="outside" :class="{ docked: current || editor?.visible }">
+  <section v-if="permitted" class="outside">
     <a-alert v-if="!sources.length" type="warning" show-icon message="暂无可查看的领料来源，请核对领料单、加工单及相关档案的权限" />
     <template v-else>
       <a-form :model="draft" class="query-form" @finish="search">
@@ -114,7 +114,7 @@
           <template #emptyText><a-empty v-if="!loading" description="当前条件下暂无已过账的领料明细" /></template>
         </RecordTable>
         <div v-if="baseColumns.length && !failed" class="query-table-page">
-          <span>已选 {{ list.selected.length }} 条</span>
+          <span class="record-count">已选 {{ list.selected.length }} 条</span>
           <a-pagination
             :current="paging.pageNum"
             :page-size="paging.pageSize"
@@ -461,11 +461,5 @@
   .hint {
     color: var(--di-secondary);
     font-size: 13px;
-  }
-  @container (max-width:540px) {
-    .docked > .query-form,
-    .docked .table-btn-block {
-      display: none;
-    }
   }
 </style>

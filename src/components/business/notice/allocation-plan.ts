@@ -74,3 +74,30 @@ export function fillLine(lineId: Id, candidates: NoticeOption[], plan: ReturnTyp
   }
   return added;
 }
+
+// 仅匹配当前需求行有权选取的批号，整列成功后才交给调用方追加。相同批号对应多个货位时不能替用户猜选。
+export function scanLine(
+  input: string,
+  lineId: Id,
+  candidates: NoticeOption[],
+  plan: ReturnType<typeof allocationPlan>,
+  entries: AllocationInput[]
+): { added: AllocationInput[]; issue?: string } {
+  const codes = input.split(/\r\n?|\n/).map((value) => value.trim()).filter(Boolean);
+  if (input.includes('\t') || !codes.length || codes.length > 100) return { added: [], issue: '请粘贴一列批号，每次最多 100 个' };
+  const selected = new Set(entries.filter((entry) => entry.lineId === lineId).map((entry) => entry.lotId));
+  const ordered: NoticeOption[] = [];
+  for (const [index, code] of codes.entries()) {
+    const matches = candidates.filter((lot) => lot.label === code);
+    if (code.length > 64 || matches.length !== 1 || selected.has(matches[0].value)) {
+      return { added: [], issue: `第 ${index + 1} 个批号重复、超过 64 字或无法在当前结果中唯一匹配` };
+    }
+    selected.add(matches[0].value);
+    ordered.push(matches[0]);
+  }
+  const added = fillLine(lineId, ordered, plan, entries);
+  if (added.length !== codes.length || added.length + entries.length > 2000) {
+    return { added: [], issue: '部分批次无可用量、已超出待配量或整单超过 2000 条分配，请核对后重扫' };
+  }
+  return { added: added.map((entry, index) => ({ ...entry, scanCode: codes[index] })) };
+}

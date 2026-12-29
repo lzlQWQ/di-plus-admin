@@ -32,12 +32,12 @@
     </RecordTable>
     <template #footer>
       <div class="toolbar">
-        <span>已选 {{ keys.length }} 行<span v-if="view('remaining')"> · 默认带入可通知数量，可逐行调整</span></span>
         <a-space wrap>
-          <a-button v-if="keys.length" type="link" @click="chosen.clear()">清空选择</a-button>
           <a-button @click="emit('close')">取消</a-button>
           <a-button type="primary" :disabled="loading || failed || !keys.length" @click="confirm">带入所选</a-button>
+          <a-button v-if="keys.length" type="link" @click="chosen.clear()">清空选择</a-button>
         </a-space>
+        <span>已选 {{ keys.length }} 行<span v-if="view('remaining')"> · 默认带入可通知数量，可逐行调整</span></span>
       </div>
     </template>
   </a-modal>
