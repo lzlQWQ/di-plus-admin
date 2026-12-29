@@ -59,6 +59,7 @@ export function actionIssue(user: Access, action: RelationAction, row?: Relation
   if (row.enabled == null || !user.canViewField('srmRelation', 'enabled')) return '无法核对关联状态';
   if (action === 'RESTORE') return row.enabled ? '只能恢复已解除的关联' : '';
   if (!row.enabled) return '请先恢复关联';
+  if (action === 'STATE' && row.ownerId && row.ownerId !== user.id && !row.adminTrial) return '仅当前分类维护人可发起合作状态变更';
   if (action === 'PRIMARY' && row.primaryFlag !== false) return '请选中其他分类';
   if (action === 'REMOVE' && (row.primaryFlag == null || !user.canViewField('srmRelation', 'primaryFlag'))) return '无法核对主要分类';
   if (action === 'TRANSFER') {
@@ -68,6 +69,17 @@ export function actionIssue(user: Access, action: RelationAction, row?: Relation
     }
   }
   return '';
+}
+
+export function canPromote(user: Access, row: RelationVO) {
+  return (
+    row.enabled === true &&
+    row.primaryFlag === false &&
+    canAct(user, 'PRIMARY') &&
+    user.canViewField('srmRelation', 'primaryFlag') &&
+    user.canEditField('srmRelation', 'primaryFlag') &&
+    user.canEditField('srmRelationChangeCreate', 'replacementId')
+  );
 }
 
 export function canDecide(user: Access, row: RelationChangeVO) {
@@ -81,6 +93,7 @@ export function canDecide(user: Access, row: RelationChangeVO) {
     canReference(user) &&
     ['action', 'status', 'archiveId', 'categoryIds', 'reason'].every((key) => user.canViewField('srmRelationChange', key)) &&
     (row.action !== 'STATE' || user.canViewField('srmRelationChange', 'targetState')) &&
+    (!row.replacementId || (user.canViewField('srmRelationChange', 'replacementId') && user.canViewField('srmRelation', 'primaryFlag'))) &&
     (row.action !== 'TRANSFER' || user.canViewField('srmRelationChange', 'targetOwnerId')) &&
     user.canEditField('srmRelationChange', 'opinion')
   );
@@ -90,6 +103,7 @@ export interface ChangeDraft {
   reason?: string;
   categoryIds?: Id[];
   targetState?: RelationState;
+  promotePrimary?: boolean;
   targetOwnerId?: Id;
   replacementId?: Id;
   attachmentId?: Id;
@@ -125,10 +139,15 @@ export function buildChange(user: Access, action: RelationAction, row: RelationV
       return '解除主要分类时必须同时指定同档其他有效分类';
     body.replacementId = draft.replacementId;
   } else if (action === 'STATE') {
-    if (!draft.targetState || draft.targetState === row.cooperationState) return '请选择不同的目标状态';
-    body.targetState = draft.targetState;
+    const target = draft.targetState ?? (draft.promotePrimary ? row.cooperationState : undefined);
+    if (!target || (!draft.promotePrimary && target === row.cooperationState)) return '请选择不同的目标状态';
+    body.targetState = target;
+    if (draft.promotePrimary) {
+      if (!canPromote(user, row)) return '无法同时设为主要分类，请检查分类属性和切主权限';
+      body.replacementId = row.id;
+    }
   } else if (action === 'TRANSFER') {
-    if (!draft.targetOwnerId || draft.targetOwnerId === row.ownerId || draft.targetOwnerId === user.id) return '请选择其他接手人';
+    if (!draft.targetOwnerId || draft.targetOwnerId === row.ownerId || (draft.targetOwnerId === user.id && !row.adminTrial)) return '请选择其他接手人';
     body.targetOwnerId = draft.targetOwnerId;
   } else if (action === 'RESTORE' && !draft.confirmed) return '请先核对历史值并确认恢复';
   return body;

@@ -35,6 +35,7 @@ export interface Versioned {
   extensions?: Record<string, string[]>;
 }
 interface ArchiveRow extends Versioned {
+  adminTrial?: boolean;
   archiveId?: Id;
   archiveName?: string;
   categoryId?: Id;

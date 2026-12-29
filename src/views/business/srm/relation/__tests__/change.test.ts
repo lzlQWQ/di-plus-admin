@@ -61,6 +61,36 @@ describe('组合变更与交接', () => {
       version: 0,
     });
   });
+  it('状态变更限定本分类维护人，开发演练可发起但不能跳过操作权限', () => {
+    const assigned = { ...primary, ownerId: '29' };
+    expect(actionIssue(grants(), 'STATE', assigned)).toContain('当前分类维护人');
+    expect(actionIssue(grants(), 'STATE', { ...assigned, adminTrial: true })).toBe('');
+    expect(actionIssue(grants('srm:relation:state'), 'STATE', { ...assigned, adminTrial: true })).toContain('操作权限');
+  });
+  it('合作状态仅在明确申请时同时转主，目标只能是当前其他分类，不能越权或盲审', () => {
+    const form = { reason: '恢复合作', targetState: 'FORMAL', promotePrimary: true, replacementId: '999' } as const;
+    expect(buildChange(grants(), 'STATE', other, form, [])).toEqual({
+      action: 'STATE',
+      archiveId: other.archiveId,
+      relationId: other.id,
+      replacementId: other.id,
+      version: 0,
+      reason: form.reason,
+      targetState: 'FORMAL',
+    });
+    for (const permission of ['srm:relation:primary', 'srmRelation.primaryFlag', 'srmRelationChangeCreate.replacementId']) {
+      expect(buildChange(grants(permission), 'STATE', other, form, [])).toContain('切主权限');
+    }
+    expect(buildChange(grants(), 'STATE', primary, form, [])).toContain('切主权限');
+    expect(buildChange(grants(), 'STATE', other, { reason: '仅切主', promotePrimary: true }, [])).toMatchObject({
+      replacementId: other.id,
+      targetState: other.cooperationState,
+    });
+    const pending = { id: '5', version: 0, action: 'STATE', status: 'PENDING', canDecide: true, replacementId: other.id } as const;
+    expect(canDecide(grants(), pending)).toBe(true);
+    expect(canDecide(grants('srmRelationChange.replacementId'), pending)).toBe(false);
+    expect(canDecide(grants('srmRelation.primaryFlag'), pending)).toBe(false);
+  });
   it('状态变更只发送本次必要字段，撤权后不夹带附件', () => {
     expect(buildChange(grants(), 'STATE', primary, { ...draft, targetState: 'PAUSED' }, [])).toContain('不同');
     expect(
@@ -103,6 +133,21 @@ describe('组合变更与交接', () => {
     expect(putRequest).toHaveBeenLastCalledWith('/admin/srm/relation/acceptance', input, {});
     relationApi.decide(input, {});
     expect(putRequest).toHaveBeenLastCalledWith('/admin/srm/relation/decision', input, {});
+  });
+  it('开发演练允许接手其他维护人的组合，仍核对代发权限并且不向后端提交演练标识', () => {
+    const assigned = { ...primary, ownerId: '28' };
+    const transfer = { reason: '交接演练', targetOwnerId: '15' };
+    expect(buildChange(grants(), 'TRANSFER', assigned, transfer, [])).toContain('其他接手人');
+    const trial = { ...assigned, adminTrial: true };
+    expect(buildChange(grants('srm:relation:delegate'), 'TRANSFER', trial, transfer, [])).toContain('主管代发');
+    expect(buildChange(grants(), 'TRANSFER', trial, transfer, [])).toEqual({
+      ...transfer,
+      action: 'TRANSFER',
+      archiveId: trial.archiveId,
+      relationId: trial.id,
+      version: 0,
+    });
+    expect(buildChange(grants(), 'TRANSFER', trial, { ...transfer, targetOwnerId: trial.ownerId }, [])).toContain('其他接手人');
   });
   it('查看附件按申请定位，不发送文件键', async () => {
     const data = new Blob(['test'], { type: 'application/pdf' });

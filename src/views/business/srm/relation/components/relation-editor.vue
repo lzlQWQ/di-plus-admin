@@ -13,9 +13,10 @@
     :save-changes="canSave && !uploading ? save : undefined"
     @close="close"
   >
-    <a-spin :spinning="loading">
-      <a-alert v-if="failed" type="error" :message="failed" show-icon />
-      <div v-else-if="!loading" class="basic-form">
+    <a-spin :spinning="loading" :tip="loading ? '正在加载' + title : undefined">
+      <div v-if="loading" class="relation-loading" role="status" :aria-label="'正在加载' + title" />
+      <a-alert v-else-if="failed" type="error" :message="failed" show-icon />
+      <div v-else class="basic-form">
         <a-descriptions v-if="row" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
           <a-descriptions-item v-if="view('archiveId')" label="供方">{{
             [canReference(user, archiveType, true) && row.archiveCode, row.archiveName].filter(Boolean).join(' · ') || '—'
@@ -64,9 +65,12 @@
           <a-descriptions-item v-if="changeView('targetOwnerId') && names && change.targetOwnerName" label="接手人">{{
             change.targetOwnerName
           }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('replacementId') && change.replacementPath" label="替代主要分类">{{
-            change.replacementPath
-          }}</a-descriptions-item>
+          <a-descriptions-item
+            v-if="changeView('replacementId') && change.replacementPath"
+            :label="change.action === 'STATE' ? '同时申请转为主要分类' : '替代主要分类'"
+          >
+            {{ change.replacementPath }}
+          </a-descriptions-item>
           <a-descriptions-item v-if="changeView('approverId') && names" label="处理人">{{ change.approverName || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('impact')" label="业务影响">{{ change.impact || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('reason')" label="申请原因">{{ change.reason || '—' }}</a-descriptions-item>
@@ -86,19 +90,24 @@
               :disabled="saving"
             />
           </a-form-item>
-          <a-form-item v-if="action === 'STATE'" label="目标状态" name="targetState" required>
+          <a-form-item v-if="action === 'STATE'" label="目标状态" name="targetState" :required="!draft.promotePrimary || !row.cooperationState">
             <EnumSelect
               v-model:value="draft.targetState"
               enum-name="SRM_RELATION_STATE_ENUM"
-              :disabled-option="[row.cooperationState]"
+              :disabled-option="draft.promotePrimary ? [] : [row.cooperationState]"
+              :placeholder="draft.promotePrimary && row.cooperationState ? '留空保持当前合作状态' : '请选择目标状态'"
               :disabled="saving"
             />
+          </a-form-item>
+          <a-form-item v-if="action === 'STATE' && canPromote(user, row)" label="供货属性" name="promotePrimary">
+            <a-checkbox v-model:checked="draft.promotePrimary">同时设为主要分类</a-checkbox>
+            <div v-if="draft.promotePrimary" class="promotion-hint">目标状态可保持不变。审批通过后，原主要分类转为其他分类。仅切换主次时保留各分类评分。</div>
           </a-form-item>
           <a-form-item v-if="action === 'TRANSFER'" label="接手人" name="targetOwnerId" required>
             <CommonSelect
               v-model:value="draft.targetOwnerId"
               type="user"
-              :exclude-values="row.ownerId ? [row.ownerId, user.id] : [user.id]"
+              :exclude-values="excludedOwners"
               :disabled="saving"
             />
           </a-form-item>
@@ -143,7 +152,7 @@
         <a-form v-if="mayDecide" layout="vertical" :model="draft" :disabled="saving">
           <a-form-item label="处理结果" name="decision" required>
             <a-radio-group v-model:value="draft.decision">
-              <a-radio value="APPROVED">{{ change?.action === 'TRANSFER' ? '同意接手' : '批准' }}</a-radio>
+              <a-radio value="APPROVED">{{ change?.action === 'TRANSFER' ? (change.adminTrial ? '确认移交' : '同意接手') : '批准' }}</a-radio>
               <a-radio value="RETURNED">退回</a-radio>
               <a-radio value="REJECTED">驳回</a-radio>
             </a-radio-group>
@@ -188,6 +197,7 @@
     actionIssue,
     buildChange,
     canDecide,
+    canPromote,
     canReference,
     canSeePath,
     canSeeGrade,
@@ -239,6 +249,7 @@
     categoryIds: '追加分类',
     replacementId: '替代主要分类',
     targetState: '目标状态',
+    promotePrimary: '同时设为主要分类',
     targetOwnerId: '接手人',
     reason: '申请原因',
     confirmed: '恢复确认',
@@ -258,7 +269,8 @@
     () => !!row.value && (action ? !actionIssue(user, action, row.value) : user.hasPermission('srm:relation:update') && row.value.enabled === true)
   );
   const canSave = computed(() => !loading.value && !failed.value && (mayDecide.value || (editable.value && (!!action || extra.writable.value))));
-  const saveLabel = action ? '提交申请' : props.mode === 'CHANGE' ? '提交处理结果' : '保存';
+  const immediate = action && !['STATE', 'TRANSFER'].includes(action);
+  const saveLabel = action ? (immediate ? '确认变更' : '提交申请') : props.mode === 'CHANGE' ? '提交处理结果' : '保存';
   const canUpload = computed(() => user.hasPermission('support:file:upload') && user.canEditField('srmRelationChangeCreate', 'attachmentId'));
   function setFiles(next: UploadPreviewFile[]) {
     if (!current() || !canUpload.value) return;
@@ -282,6 +294,11 @@
   );
   const noReplacement = computed(() => action === 'REMOVE' && row.value?.primaryFlag && !candidates.value.length);
   const delegated = computed(() => action === 'TRANSFER' && row.value?.ownerId !== user.id);
+  const excludedOwners = computed(() => {
+    const ids: Id[] = row.value?.ownerId ? [row.value.ownerId] : [];
+    if (!row.value?.adminTrial) ids.push(user.id);
+    return ids;
+  });
   const stateImpact = {
     ELIMINATED: '已淘汰的组合不能新增选用，十项评分将归零，未决改分终止。其他分类不受影响。',
     PAUSED: '暂停后不能新增选用，冻结未结评估并保留已有分数。旧单履约另行核对。',
@@ -291,26 +308,42 @@
   const state = computed(() => draft.value.targetState ?? change.value?.targetState);
   const warning = computed(() => action === 'REMOVE' || action === 'RESTORE' || ['ELIMINATED', 'PAUSED', 'LIMITED'].includes(state.value ?? ''));
   const hint = computed(() => {
-    const target = state.value;
-    if (target && Object.hasOwn(stateImpact, target)) return stateImpact[target as keyof typeof stateImpact];
-    if (mayDecide.value && change.value?.action === 'TRANSFER') return '同意后，你将成为该分类的维护人，并接手未完成的评估任务。';
+    const prior = row.value?.cooperationState ?? change.value?.previousState;
+    const target = prior === state.value ? undefined : state.value;
+    const impact = target && Object.hasOwn(stateImpact, target) ? stateImpact[target as keyof typeof stateImpact] : '';
+    if (mayDecide.value && change.value?.action === 'TRANSFER') {
+      return change.value.adminTrial
+        ? '开发环境演练。确认后，该分类和未完成的评估任务将实际转给所选接手人。'
+        : '同意后，你将成为该分类的维护人，并接手未完成的评估任务。';
+    }
     switch (action) {
       case 'ADD':
-        return '一次最多追加 50 个分类，审批通过后列为其他分类。已解除的分类请从历史组合恢复。';
+        return '确认后立即追加为其他分类，每次最多 50 个。已解除的分类请从历史组合恢复。';
       case 'PRIMARY':
-        return '原主要分类将自动转为其他分类，各分类保留自己的评分与等级。';
+        return '确认后立即切换主要分类。原主要分类转为其他分类，各分类保留自己的评分与等级。';
       case 'REMOVE':
-        return '审批通过后停止该分类的新关联，保留历史。请检查在途、未结审批和物料引用。';
+        return '确认后立即停止该分类的新关联，保留历史。请检查在途、未结审批和物料引用。';
       case 'RESTORE':
-        return '请核对解除前的合作状态与等级，重新关联须按当前规则复核。';
+        return '确认后立即恢复该分类的历史组合和评分，等级按当前规则重新计算。';
       case 'TRANSFER':
+        if (row.value?.adminTrial) return '开发环境演练。提交后由你在「变更与审批」确认接手，确认后将实际更换维护人并移交未完成的评估任务。';
         return delegated.value
           ? '仅原维护人离职时可代为发起。接手人在「供应商待办」同意后，该分类及未完成的评估任务一并移交。'
           : '接手人在「供应商待办」同意后，该分类及未完成的评估任务一并移交。';
       case 'STATE':
-        return '正式合作或限制、暂停、淘汰及其恢复需要负责人审批，其他授权变更提交后可能立即生效。';
+        return (row.value?.adminTrial ? '开发环境演练。提交后由你在「变更与审批」办理审批。' : '由发起人所在部门的负责人审批。两中心指定审批人发起时，由本人审批。') + impact;
       default:
-        return '';
+        if (
+          change.value?.action === 'STATE' &&
+          change.value.replacementPath &&
+          !target &&
+          changeView('replacementId') &&
+          changeView('previousState') &&
+          changeView('targetState')
+        ) {
+          return '本次仅切换主要分类，保留各分类原评分和合作状态。';
+        }
+        return (mayDecide.value && change.value?.adminTrial ? '开发环境演练。批准后将实际更新该分类的合作状态。' : '') + impact;
     }
   });
   async function load() {
@@ -331,17 +364,15 @@
             failed.value = issue;
             return;
           }
-          if (data.archiveId && (action === 'ADD' || (action === 'REMOVE' && data.primaryFlag))) {
-            const result = await relationApi.archive(data.archiveId);
-            if (!current()) return;
-            siblings.value = result.data.filter((s) => s.archiveId === data.archiveId);
-          }
-          if (changeView('impact') && ['STATE', 'REMOVE', 'RESTORE'].includes(action)) {
-            const result = await relationApi.impact(data.id);
-            if (!current()) return;
-            impact.value = result.data.impact || '';
-          }
-          await extra.load(undefined, undefined, false, undefined, editable.value);
+          // 本次动作的来源权限已核验，同档候选、业务影响和扩展字段可以并行读取。
+          const [archive, usage] = await Promise.all([
+            data.archiveId && (action === 'ADD' || (action === 'REMOVE' && data.primaryFlag)) ? relationApi.archive(data.archiveId) : undefined,
+            changeView('impact') && ['STATE', 'REMOVE', 'RESTORE'].includes(action) ? relationApi.impact(data.id) : undefined,
+            extra.load(undefined, undefined, false, undefined, editable.value),
+          ]);
+          if (!current()) return;
+          if (archive) siblings.value = archive.data.filter((s) => s.archiveId === data.archiveId);
+          impact.value = usage?.data.impact || '';
         } else await extra.load(data.id, data.version, false, data, editable.value);
       }
     } catch (error) {
@@ -387,16 +418,21 @@
         }
       } else return;
       if (!current()) return;
-      message.success(withdrawing ? '已撤回' : action ? '已提交，请在变更与审批中查看结果' : request ? '已处理' : '已保存');
-      await close();
+      if (withdrawing) message.success('已撤回');
+      else if (immediate) message.success('分类变更已生效');
+      else if (action) message.success(item?.adminTrial ? '已提交，请到「变更与审批」勾选「待我处理」继续办理' : '已提交，请在变更与审批中查看结果');
+      else message.success(request ? '已处理' : '已保存');
+      // close 会卸载当前编辑器，卸载之后发出的重载事件不会再送到父表。
       emit('reloadList');
+      await close();
     } catch (error) {
       if (!current() || isStaleSessionError(error)) return;
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
       if (code == null || code === 30004 || code === 30038 || code === 30039) {
-        await close();
+        message.warning('处理结果待核实，请刷新「变更与审批」确认后再操作');
         emit('reloadList');
+        await close();
       }
     } finally {
       saving.value = false;
@@ -409,6 +445,13 @@
 </script>
 
 <style scoped lang="less">
+  .relation-loading {
+    min-height: 160px;
+  }
+  .promotion-hint {
+    margin-top: 4px;
+    color: var(--ant-color-text-secondary);
+  }
   .basic-form {
     overflow-wrap: anywhere;
   }

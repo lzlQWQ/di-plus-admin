@@ -174,9 +174,26 @@ describe('嵌入供货组合', () => {
     expect(api.accept).not.toHaveBeenCalled();
     denied.clear();
     await settle();
+    const before = api.changes.mock.calls.length;
     await click(root, '提交处理结果');
     expect(api.accept).toHaveBeenCalledExactlyOnceWith({ id: '53', version: 1, decision: 'APPROVED', opinion: '接受交接' }, expect.anything());
     expect(api.decide).not.toHaveBeenCalled();
     expect(content(root)).not.toContain('同意接手');
+    expect(api.changes.mock.calls.length).toBe(before + 1);
+    expect(api.changes).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true, action: 'TRANSFER' }));
+  });
+  it('本人演练的接手节点明确显示真实影响，服务端未授权时不显示提交按钮', async () => {
+    const root = await mount({ mine: true, transfers: true });
+    api.change.mockResolvedValueOnce({ data: { ...task, adminTrial: true } });
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([task.id]);
+    await settle();
+    await click(root, '详情与处理');
+    await settle();
+    expect(content(root)).toContain('确认移交');
+    expect(content(root)).not.toContain('同意接手');
+    expect(all(root).find((item) => item.type === 'alert')?.props.message).toContain('实际转给所选接手人');
+    denied.add('srm:relation:accept');
+    await settle();
+    expect(content(root)).not.toContain('提交处理结果');
   });
 });
