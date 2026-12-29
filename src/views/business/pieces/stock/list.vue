@@ -1,0 +1,418 @@
+<template>
+  <section v-if="can('query')" class="piece-list">
+    <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-if="view('number')" class="query-form-item" label="单号">
+          <a-input v-model:value.trim="query.keyword" allow-clear :maxlength="50" placeholder="输入专账单号" />
+        </a-form-item>
+        <a-form-item v-if="view('ticketId')" class="query-form-item" label="工票">
+          <a-input v-model:value.trim="query.ticketNo" allow-clear :maxlength="50" placeholder="扫码或输入工票号" />
+        </a-form-item>
+        <a-form-item v-if="view('kind')" class="query-form-item" label="业务类型">
+          <EnumSelect v-model:value="query.kind" :options="kindOptions" width="165px" placeholder="全部业务" @change="search" />
+        </a-form-item>
+        <a-form-item v-if="view('status')" class="query-form-item" label="状态">
+          <EnumSelect v-model:value="query.status" :options="statusOptions" width="140px" placeholder="全部状态" @change="search" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
+            <a-button @click="reset"><ReloadOutlined />重置</a-button>
+            <QuickFilter :key="epoch" :module="resource" :base="base" :value="query.extensionFilter" @apply="filter" @apply-defaults="defaults" />
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-dropdown v-for="group in groups" :key="group.name" :disabled="blocked">
+            <a-button type="primary"><PlusOutlined />{{ group.name }}<DownOutlined /></a-button>
+            <template #overlay>
+              <a-menu>
+                <a-menu-item v-for="kind in group.items" :key="kind" @click="create(kind)">{{ kinds[kind] }}</a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
+          <a-button :disabled="blocked || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
+          <a-button v-if="can('cutReturn')" :disabled="blocked || !returnable" @click="create('cutReturn')">裁片红单退仓</a-button>
+          <a-button
+            v-for="action in actions"
+            :key="action"
+            :disabled="blocked || !permittedAction(action, list.single?.status)"
+            :danger="['reverse', 'void'].includes(action)"
+            @click="act(action)"
+            >{{ transitions[action] }}</a-button
+          >
+          <a-button v-if="can('stock') && view('ticketId')" :disabled="blocked || !list.single?.ticketId" @click="report('stock')"
+            >工票库存与流水</a-button
+          >
+          <a-button v-if="can('kits') && view('ticketId')" :disabled="blocked || !list.single?.ticketId" @click="report('kits')">半成品齐套</a-button>
+          <a-button v-if="can('export')" v-privilege="'pieces:stock:export'" :loading="exporting" :disabled="blocked || !applied" @click="download"
+            >导出</a-button
+          >
+          <CompanyTools
+            ref="company"
+            :key="epoch"
+            :module="resource"
+            :columns="columns"
+            :rows="rows"
+            :targets="list.targets"
+            :unsaved="!!form?.dirty"
+            @changed="refresh"
+          />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            :key="epoch"
+            :model-value="columns"
+            :table-id="TABLE_ID_CONST.BUSINESS.PIECE_STOCK"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+          />
+        </div>
+      </div>
+      <a-alert v-if="failed" message="专账加载失败，请重新查询" type="error" show-icon />
+      <RecordTable
+        v-else
+        v-bind="list.table"
+        row-key="id"
+        :columns="company?.arranged ?? columns"
+        :data-source="rows"
+        :query="query"
+        :loading="loading"
+        :pagination="false"
+        :scroll="{ x: 'max-content' }"
+        size="small"
+        bordered
+        @query-change="search"
+      >
+        <template #bodyCell="{ record, column }">
+          <a v-if="column.dataIndex === 'number' && record.number" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
+          <a-tag
+            v-else-if="column.dataIndex === 'status'"
+            :color="record.status === 'POSTED' ? 'green' : record.status === 'DRAFT' ? 'gold' : 'default'"
+            >{{ display(record, 'status') }}</a-tag
+          >
+          <template v-else-if="listKeys.includes(column.dataIndex)">{{ display(record, column.dataIndex) }}</template>
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          :disabled="busy"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          @change="page"
+        />
+      </div>
+    </a-card>
+    <PieceForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="refresh" />
+    <RecordPanel
+      :open="!!reportKind"
+      :title="reportKind === 'stock' ? '工票库存与流水' : '半成品齐套'"
+      :dirty="false"
+      :busy="reporting"
+      @close="closeReport"
+    >
+      <a-spin :spinning="reporting">
+        <a-card :title="list.single?.ticketNo" size="small">
+          <div class="table-btn-block">
+            <div class="table-operate-block">
+              <span v-if="reportKind === 'kits'">同生产配码下可齐套 {{ reportRows[0]?.kitQty ?? '—' }} 套</span>
+              <span v-else>各仓实存扣除待出库预占后为可用件数</span>
+            </div>
+            <div class="table-setting-block">
+              <TableOperator
+                v-if="reportKind"
+                :key="reportKind"
+                v-model="reportColumns"
+                :table-id="reportKind === 'stock' ? TABLE_ID_CONST.BUSINESS.PIECE_STOCK_FLOW : TABLE_ID_CONST.BUSINESS.PIECE_STOCK_KITS"
+                :refresh="refreshReport"
+              />
+            </div>
+          </div>
+          <RecordTable
+            row-key="rowKey"
+            :columns="reportColumns"
+            :data-source="reportRows"
+            :pagination="false"
+            :scroll="{ x: 'max-content' }"
+            size="small"
+            bordered
+          >
+            <template #bodyCell="{ record, column }">{{ display(record, column.dataIndex) }}</template>
+          </RecordTable>
+        </a-card>
+      </a-spin>
+      <template #footer><a-button @click="closeReport">关闭</a-button></template>
+    </RecordPanel>
+  </section>
+  <a-empty v-else description="请核对专账、工票、仓库及仓库名称、编码和类型查看权限" />
+</template>
+<script setup lang="ts">
+  import { computed, ref, reactive, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue';
+  import { useRoute } from 'vue-router';
+  import { Modal, message } from 'ant-design-vue';
+  import { SearchOutlined, ReloadOutlined, PlusOutlined, DownOutlined } from '@ant-design/icons-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import { pieceApi as api } from '/@/api/business/pieces/stock/stock-api';
+  import type { PieceVO, Query, Kind, Status } from '/@/api/business/pieces/stock/stock-model';
+  import {
+    resource,
+    pieceAccess,
+    kindOptions,
+    statusOptions,
+    kinds,
+    transitions,
+    permittedAction,
+    labels,
+    display,
+    listKeys,
+    flowKeys,
+    kitKeys,
+    type Action,
+    type Column,
+  } from '/@/constants/business/pieces/stock/stock-const';
+  import PieceForm from './form.vue';
+
+  defineOptions({ name: 'PieceStockList' });
+  const user = useUserStore(),
+    route = useRoute();
+  const { can, view } = pieceAccess(user);
+  const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const applied = shallowRef<Query>();
+  const rows = ref<PieceVO[]>([]),
+    columns = ref<TableColumn[]>([]),
+    total = ref(0);
+  const form = shallowRef<InstanceType<typeof PieceForm>>(),
+    company = shallowRef<InstanceType<typeof CompanyTools>>();
+  const loading = ref(false),
+    failed = ref(false),
+    exporting = ref(false),
+    saving = ref(false),
+    epoch = ref(0);
+  const reporting = ref(false),
+    reportKind = ref<'stock' | 'kits'>(),
+    reportRows = ref<(PieceVO & { rowKey: string })[]>([]),
+    reportColumns = ref<TableColumn[]>([]);
+  const busy = computed(() => loading.value || exporting.value || saving.value || !!form.value?.busy || !!reportKind.value);
+  const blocked = computed(() => busy.value || !!form.value?.isOpen);
+  const list = useRecordList<PieceVO>(() => rows.value, {
+    disabled: () => busy.value,
+    isOpen: () => !!form.value?.isOpen,
+    beforeLeave: () => form.value?.requestClose() ?? true,
+    open: (row) => {
+      const show = () => form.value?.showModal(row.id);
+      return company.value ? company.value.detail(row.id, show) : show();
+    },
+  });
+  const groups = computed(() =>
+    ['semi', 'cut']
+      .map((prefix) => ({
+        name: prefix === 'semi' ? '半成品' : '裁片',
+        items: (Object.keys(kinds) as Kind[]).filter((k) => k.startsWith(prefix) && k !== 'cutReturn' && can(k)),
+      }))
+      .filter((g) => g.items.length)
+  );
+  const actions = computed(() => (Object.keys(transitions) as Action[]).filter((k) => can(k) && view('status')));
+  const returnable = computed(() => list.single?.status === 'POSTED' && list.single?.kind === 'cutIn' && !!list.single.ticketId);
+  const keys = computed(() => listKeys.filter(view));
+  function makeColumns(keys: Column[], table = false): TableColumn[] {
+    return keys.map((dataIndex) => ({
+      dataIndex,
+      key: dataIndex,
+      title: labels[dataIndex],
+      ellipsis: true,
+      width: ['number', 'ticketId', 'sourceId', 'warehouseId', 'targetWarehouseId', 'remark', 'createTime', 'updateTime'].includes(dataIndex)
+        ? 200
+        : 130,
+      headerQuery: table && ['number', 'kind', 'status', 'quantity', 'createTime'].includes(dataIndex) ? true : 'resize',
+    }));
+  }
+  function setColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (c) => keys.value.some((k) => k === c.dataIndex));
+  }
+  function create(kind: Kind) {
+    if (blocked.value || !can(kind)) return;
+    void form.value?.showModal(undefined, kind, kind === 'cutReturn' ? list.single : undefined);
+  }
+  const base = computed(() => {
+    const result: Record<string, string> = {};
+    if (view('number') && query.keyword) result.keyword = query.keyword;
+    if (view('ticketId') && query.ticketNo) result.ticketNo = query.ticketNo;
+    if (view('kind') && query.kind) result.kind = query.kind;
+    if (view('status') && query.status) result.status = query.status;
+    return result;
+  });
+  let request = 0;
+  async function reload() {
+    if (!can('query')) return;
+    const token = ++request,
+      session = captureSession();
+    const params: Query = { ...query };
+    applied.value = undefined;
+    list.clear();
+    list.locate(undefined);
+    loading.value = true;
+    failed.value = false;
+    try {
+      const { data } = await api.page(params);
+      if (token !== request || !isCurrentSession(session)) return;
+      rows.value = data.list;
+      total.value = Number(data.total);
+      applied.value = params;
+    } catch (error) {
+      if (token !== request || !isCurrentSession(session)) return;
+      failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      errorReporter.captureError(error);
+    } finally {
+      if (token === request) loading.value = false;
+    }
+  }
+  async function page(pageNum: number, pageSize: number) {
+    if (saving.value || exporting.value || !((await form.value?.requestClose()) ?? true)) return;
+    Object.assign(query, { pageNum, pageSize });
+    await reload();
+  }
+  const refresh = () => page(query.pageNum, query.pageSize);
+  const search = () => page(1, query.pageSize);
+  function filter(value?: string) {
+    query.extensionFilter = value;
+    void search();
+  }
+  function defaults(values: Record<string, string>, extensionFilter?: string) {
+    query.keyword = view('number') ? values.keyword?.slice(0, 50) : undefined;
+    query.ticketNo = view('ticketId') ? values.ticketNo?.slice(0, 50) : undefined;
+    query.kind = view('kind') && kindOptions.some((o) => o.value === values.kind) ? (values.kind as Kind) : undefined;
+    query.status = view('status') && statusOptions.some((o) => o.value === values.status) ? (values.status as Status) : undefined;
+    Object.assign(query, { headerSort: undefined, headerFilters: undefined });
+    filter(extensionFilter);
+  }
+  function reset() {
+    defaults({});
+  }
+  async function download() {
+    if (blocked.value || !applied.value || !can('export')) return;
+    exporting.value = true;
+    try {
+      await api.exportExcel({ ...applied.value, pageNum: 1 });
+    } catch (error) {
+      errorReporter.captureError(error);
+    } finally {
+      exporting.value = false;
+    }
+  }
+  function act(action: Action) {
+    const row = list.single;
+    if (!row || blocked.value || !can(action) || !permittedAction(action, row.status)) return;
+    const session = captureSession(),
+      rev = epoch.value;
+    const valid = () => rev === epoch.value && isCurrentSession(session);
+    saving.value = true;
+    Modal.confirm({
+      title: '确认' + transitions[action] + (row.number || '本单') + '？',
+      content: action === 'reverse' ? '将追加反向流水并终止本单。' : action === 'post' ? '过账后将更新实际库存。' : '将复核当前状态、工票和仓库。',
+      okText: transitions[action],
+      cancelText: '取消',
+      async onOk() {
+        if (!valid() || !can(action)) return;
+        try {
+          await api[action](row);
+          if (valid()) message.success('已' + transitions[action]);
+        } catch (error) {
+          if (valid()) errorReporter.captureError(error);
+        } finally {
+          if (valid()) await reload();
+        }
+      },
+      afterClose() {
+        saving.value = false;
+      },
+    });
+  }
+  function closeReport() {
+    reportKind.value = undefined;
+    reportRows.value = [];
+  }
+  function refreshReport() {
+    if (reportKind.value) void report(reportKind.value);
+  }
+  async function report(kind: 'stock' | 'kits') {
+    const ticket = list.single?.ticketId;
+    if (!ticket || reporting.value || !can(kind)) return;
+    const session = captureSession(),
+      rev = epoch.value;
+    reportKind.value = kind;
+    reportRows.value = [];
+    reporting.value = true;
+    reportColumns.value = makeColumns((kind === 'stock' ? flowKeys : kitKeys).filter(view));
+    try {
+      const { data } = await api[kind](ticket);
+      if (rev === epoch.value && isCurrentSession(session) && reportKind.value === kind)
+        reportRows.value = data.map((row, i) => ({ ...row, rowKey: row.id || row.warehouseId || 'kit' + i }));
+    } catch (error) {
+      closeReport();
+      errorReporter.captureError(error);
+    } finally {
+      reporting.value = false;
+    }
+  }
+  watch(
+    () => [user.permissionVersion, user.fieldPermissionMap, can('query'), keys.value.join(',')],
+    () => {
+      ++request;
+      ++epoch.value;
+      closeReport();
+      rows.value = [];
+      total.value = 0;
+      list.clear();
+      columns.value = makeColumns(keys.value, true);
+      loading.value = false;
+      applied.value = undefined;
+      reset();
+    },
+    { immediate: true }
+  );
+  watch(
+    () => [route.path, route.query.productionLineId, can('semiOut')],
+    async () => {
+      const key = route.query.productionLineId;
+      if (route.path !== '/business/pieces/stock/list' || typeof key !== 'string' || !/^\d+$/.test(key) || !can('semiOut')) return;
+      await nextTick();
+      if (await form.value?.requestClose()) await form.value?.showModal(undefined, 'semiOut', undefined, key);
+    },
+    { immediate: true }
+  );
+  onBeforeUnmount(() => {
+    ++request;
+    ++epoch.value;
+  });
+</script>
+<style scoped>
+  .piece-list {
+    min-width: 0;
+    container-type: inline-size;
+  }
+</style>
