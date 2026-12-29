@@ -6,12 +6,14 @@ import { inspectionAccess, inspectionChanges, inspectionDisplay, inspectionIssue
 import InspectionForm from '/@/components/business/supply/inspection/form.vue';
 import InspectionList from '/@/components/business/supply/inspection/list.vue';
 import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
+import { inspectionPaper } from '../print-inspection';
 
 const api = vi.hoisted(() => ({
   getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), warning: vi.fn(), confirm: vi.fn(),
-  denied: new Set<string>(), readonly: new Set<string>(), current: true, saveOnly: vi.fn(), dynamic: false, labColumns: false,
+  denied: new Set<string>(), readonly: new Set<string>(), current: true, saveOnly: vi.fn(), dynamic: false, labColumns: false, upload: vi.fn(),
 }));
 vi.mock('/@/lib/axios', () => api);
+vi.mock('/@/api/support/file-api', () => ({ fileApi: { upload: api.upload } }));
 vi.mock('/@/lib/session-response', () => ({captureSession: () => ({}), isCurrentSession: () => api.current}));
 vi.mock('/@/lib/error-reporter', () => ({errorReporter: {captureError: vi.fn()}}));
 vi.mock('ant-design-vue', () => ({
@@ -101,6 +103,63 @@ beforeEach(() => {
 afterEach(() => unmount?.());
 
 describe('送货前检与分项质检', () => {
+  it('疵点行拍照同时关联本单与当前行，图片键不进入打印内容', async () => {
+    const { vm, root, draft } = await mount('FabricQuality');
+    await vm.showModal();
+    await click(root, '新增疵点');
+    await settle();
+    const capture = all(root).find(item => item.type === 'input' && item.props.capture === 'environment')!;
+    const trigger = (name: string) => capture.props.onChange({
+      target: { files: [new File(['abc'], name, { type: 'image/jpeg' })] },
+    });
+    trigger('不支持.gif');
+    expect(api.upload).not.toHaveBeenCalled();
+    const id = '9007199254740993088';
+    api.upload.mockResolvedValue({ data: { id, fileName: '样本.jpg' } });
+    trigger('样本.jpg');
+    await settle();
+    expect(api.upload).toHaveBeenCalledOnce();
+    expect(draft().defectImages).toBe(id);
+    expect(JSON.parse(draft().flaws)[0].flawImages).toBe(id);
+    const access = inspectionAccess('FabricQuality');
+    const paper = inspectionPaper({ ...row, ...draft() }, 'FabricQuality', access, access.view, []);
+    expect(JSON.stringify(paper)).not.toContain(id);
+    expect(JSON.stringify(paper)).toContain('1 张');
+    api.denied.add('support:file:upload');
+    trigger('样本.jpg');
+    expect(api.upload).toHaveBeenCalledOnce();
+  });
+  it('打印重新核对导出权限与版本，版本变化不打印旧数据', async () => {
+    const { vm, root } = await mount('AccessoryQuality');
+    await vm.showModal(row);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, version: 6 } });
+    await click(root, '打印检验单');
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/supply/AccessoryQuality/' + row.id, { print: true });
+    expect(api.warning).toHaveBeenCalledWith('单据已变化，请重新打开后打印');
+    api.denied.add('supply:accessoryquality:export');
+    api.getRequest.mockClear();
+    await click(root, '打印检验单');
+    expect(api.getRequest).not.toHaveBeenCalled();
+  });
+  it.each(['FabricQuality', 'AccessoryQuality'] as const)('%s 勾选检验单按一批审核，只发送原主键版本', async kind => {
+    const other = { ...row, id: '9007199254740993011', version: 0 };
+    api.getRequest.mockResolvedValue({ data: { list: [row, other], total: 2 } });
+    const { root, props } = await mount(kind, true);
+    props('table').rowSelection.onChange([row.id, other.id]);
+    await settle();
+    await click(root, '批量审核');
+    const dialog = api.confirm.mock.calls[0][0];
+    api.denied.add('supply:' + kind.toLowerCase() + ':approve');
+    await dialog.onOk();
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.denied.clear();
+    await dialog.onOk();
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/supply/' + kind + '/inspection-approvals', {
+      rows: [{ id: row.id, version: 5 }, { id: other.id, version: 0 }],
+    });
+  });
+
   it.each(['FabricQuality', 'AccessoryQuality'] as const)('%s 已提交锁定编辑，撤回和审核各自授权', kind => {
     const access = inspectionAccess(kind);
     expect(access.operations(row)).toEqual(['approve', 'void']);
@@ -424,7 +483,107 @@ describe('按送检日锁定方案和抽样档位', () => {
     await click(root,'保存');
     expect(JSON.parse(api.putRequest.mock.calls[0][1].values.tests)).toEqual([lab]);
   });
-  it('仅客户或日期变化后预览方案，拒绝回写旧请求，点击后按新日期试算', async () => {
+  it('面辅料比例按十进制计算，定额不超过批量，AQL 不使用手工比例', async () => {
+    const { suggestedSample } = await import('../plan-preview');
+    expect(suggestedSample('315.000001', { inspectionMethod: 'RATE', inspectionRate: '12.5' })).toBe('39.375000125');
+    expect(suggestedSample('0.0000000001', { inspectionMethod: 'RATE', inspectionRate: '1' })).toBe('0.0000000001');
+    expect(suggestedSample('50', { inspectionMethod: 'FIXED', fixedQty: '95' })).toBe('50');
+    expect(suggestedSample('50', { inspectionMethod: 'AQL', inspectionRate: '5' })).toBeUndefined();
+  });
+  it('只撤本单方案主键查看权时可看历史名称，但不能查询或预填动态建议', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      api.denied.add('supplyAccessoryQuality.qualityPlanId');
+      api.getRequest.mockResolvedValueOnce({ data: { ...row, qualityPlanName: '历史方案' } })
+        .mockResolvedValueOnce({ data: { id: '9007199254740993991', name: '新方案', inspectionMethod: 'RATE', inspectionRate: '10', samplingLevel: 'III', qualityLevel: '1.5' } });
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      expect(content(root)).toContain('历史方案');
+      draft().bizDate = '2026-12-29';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(api.getRequest).toHaveBeenCalledTimes(1);
+      expect(content(root)).not.toContain('带入抽样级别');
+      expect(content(root)).not.toContain('带入建议数量');
+      await click(root, '保存');
+      expect(api.putRequest.mock.calls[0][1]).not.toHaveProperty('expectedPlanId');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('预填后再撤本单方案主键查看权，不能省略版本提交旧建议', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      api.getRequest.mockResolvedValueOnce({ data: { id: '9007199254740993991', name: '预览方案', inspectionMethod: 'RATE', inspectionRate: '10' } });
+      draft().bizDate = '2026-12-29';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      await click(root, '带入建议数量');
+      expect(draft().sampleQuantity).toBe('10');
+      api.denied.add('supplyAccessoryQuality.qualityPlanId');
+      await click(root, '保存');
+      expect(api.putRequest).not.toHaveBeenCalled();
+      expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('方案权限'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('预填比例抽检后再换日期须核对新版本，提交新版本主键和已确认的实际数量', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      const nextId = '9007199254740993992';
+      api.getRequest.mockResolvedValueOnce({ data: { id: '9007199254740993991', name: '方案甲', inspectionMethod: 'RATE', inspectionRate: '10' } })
+        .mockResolvedValueOnce({ data: { id: nextId, name: '方案乙', inspectionMethod: 'RATE', inspectionRate: '20' } });
+      draft().bizDate = '2026-12-29';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      await click(root, '带入建议数量');
+      draft().bizDate = '2026-12-30';
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(content(root)).toContain('方案乙');
+      await click(root, '保存');
+      expect(api.putRequest).not.toHaveBeenCalled();
+      await click(root, '已核对新方案');
+      await click(root, '保存');
+      expect(api.putRequest.mock.calls[0][1]).toMatchObject({ expectedPlanId: nextId, values: { sampleQuantity: '10', bizDate: '2026-12-30' } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('同物料换来源时带上空版本，保存冲突后须核对新方案再提交', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      api.getRequest.mockResolvedValueOnce({ data: { ...row, qualityPlanName: '原版' } });
+      const { vm, root, draft } = await mount('AccessoryQuality');
+      await vm.showModal(row);
+      const next = '9007199254740993124';
+      api.getRequest.mockResolvedValueOnce({ data: null });
+      draft().sourceId = next;
+      await settle();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(content(root)).toContain('送检日无适用的已发布方案');
+      api.putRequest.mockRejectedValueOnce({ data: { code: 30001 } });
+      api.getRequest.mockResolvedValueOnce({ data: { id: '9007199254740993801', name: '新生效方案' } });
+      await click(root, '保存');
+      expect(api.putRequest.mock.calls[0][1].expectedPlanId).toBe('0');
+      await vi.advanceTimersByTimeAsync(300);
+      await settle();
+      expect(content(root)).toContain('新生效方案');
+      await click(root, '保存');
+      expect(api.putRequest).toHaveBeenCalledTimes(1);
+      await click(root, '已核对新方案');
+      await click(root, '保存');
+      expect(api.putRequest.mock.calls[1][1].expectedPlanId).toBe('9007199254740993801');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('客户或日期变化后预览方案，拒绝回写旧请求，点击后按新日期试算', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const customerId = '9007199254740993137';
@@ -443,9 +602,9 @@ describe('按送检日锁定方案和抽样档位', () => {
       await vi.advanceTimersByTimeAsync(300);
       expect(content(root)).not.toContain('原检验方案');
       expect(api.getRequest).toHaveBeenLastCalledWith('/admin/quality/plan/matches', {
-        kind: 'ACCESSORY', customerId, inspectionDate: row.bizDate,
+        kind: 'ACCESSORY', customerId, inspectionDate: row.bizDate, quantity: '100',
       });
-      api.getRequest.mockResolvedValueOnce({ data: { name: '新版', effectiveDate: '2026-12-29', samplingLevel: 'III', qualityLevel: '1.5' } });
+      api.getRequest.mockResolvedValueOnce({ data: { id: '9007199254740993991', name: '新版', effectiveDate: '2026-12-29', samplingLevel: 'III', qualityLevel: '1.5' } });
       draft().bizDate = '2026-12-29';
       await settle();
       await vi.advanceTimersByTimeAsync(300);
@@ -462,7 +621,7 @@ describe('按送检日锁定方案和抽样档位', () => {
       });
       await click(root, '保存');
       expect(api.putRequest).toHaveBeenCalledWith('/admin/supply/AccessoryQuality', {
-        id: row.id, version: row.version, values: {
+        id: row.id, version: row.version, expectedPlanId: '9007199254740993991', values: {
           samplingLevel: 'III', qualityLevel: '1.5', qualityCustomerId: customerId, bizDate: '2026-12-29', remark: '只改备注',
         },
       }, undefined);

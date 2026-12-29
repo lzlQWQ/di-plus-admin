@@ -66,6 +66,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -85,7 +86,7 @@
   const columns = ref<TableColumn[]>(Object.entries(headings).filter(([key]) => statisticVisible(key)).map(([dataIndex, title]) =>
     ({ dataIndex, title, width: dataIndex === 'bizDate' ? 156 : 128 })));
   function changeColumns(next: TableColumn[]) {
-    columns.value = next.filter(({ dataIndex }) => statisticVisible(dataIndex));
+    columns.value = permittedColumns(next, ({ dataIndex }) => statisticVisible(dataIndex));
   }
   const rows = ref<InspectionStatistics[]>([]);
   const query = reactive<{ range?: [string, string] | null }>({});

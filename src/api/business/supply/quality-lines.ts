@@ -6,17 +6,20 @@ export const inspectionGroups = ['rolls', 'flaws', 'tests'] as const;
 export type InspectionGroup = typeof inspectionGroups[number];
 export const isInspectionGroup = (key: string): key is InspectionGroup => inspectionGroups.some((group) => group === key);
 export type InspectionLine = Record<string, string> & DetailRow;
-export const lotFields = ['dyeLot', 'shade', 'deltaE'];
+export const unitFields = ['supplierUnit', 'rollRate', 'rateMode', 'inputUnit', 'supplierMeasured'];
+export const levelFields = ['levelValues', 'levelAccepted', 'levelActual'];
+const observationFields = ['inspectionLevel', 'colorLight', 'edgeDifference', 'endDifference', 'skew', 'handFeel'];
+export const lotFields = ['dyeLot', 'shade', 'deltaE', ...unitFields, ...observationFields];
 
 export const requiredLineKeys = {
   rolls: ['rollNo', 'rollQuantity', 'rollRejected'],
   flaws: ['flawName', 'flawQuantity'],
-  tests: ['testName', 'testValue'],
+  tests: ['testName'],
 };
 
 export function lineKeys(kind: InspectionKind, group: InspectionGroup) {
-  if (group === 'rolls') return kind === 'FabricQuality' ? ['rollNo', 'dyeLot', 'shade', 'deltaE', 'rollQuantity', 'rollRejected'] : [];
-  if (group === 'tests') return ['testName', 'testUnit', 'testMin', 'testMax', 'testValue', 'testResult'];
+  if (group === 'rolls') return kind === 'FabricQuality' ? ['rollNo', 'dyeLot', 'shade', 'deltaE', 'rollQuantity', 'rollRejected', ...unitFields, ...observationFields] : [];
+  if (group === 'tests') return ['testName', 'testUnit', 'testMin', 'testMax', 'testValue', ...levelFields, 'testResult'];
   return [...(kind === 'FabricQuality' ? ['flawRollNo'] : []), 'flawName', 'flawPosition', 'flawPoints', 'flawQuantity', 'flawImages'];
 }
 
@@ -49,17 +52,19 @@ export function replaceable(
   const keys = lineKeys(kind, group).filter((key) => key !== 'testResult');
   const rows = inspectionLines(original);
   if (!keys.length || !rows || !requiredLineKeys[group].every(write)) return false;
-  if (group === 'tests' && !write('testMin') && !write('testMax')) return false;
+  if (group === 'tests' && !(write('testValue') && (write('testMin') || write('testMax'))) && !levelFields.every(write)) return false;
   if (!rows.length) return true;
   const keysPresent = rows.filter(row => row.id !== undefined);
   // 旧卷匹与疵点可能没有行键，允许正常补录。已分配的行键不能为空、重复或被转换为浮点数。
   if (group === 'tests' && keysPresent.length !== rows.length) return false;
   if (keysPresent.some(row => !row.id || !/^[1-9]\d*$/.test(row.id)) || new Set(keysPresent.map(row => row.id)).size !== keysPresent.length) return false;
-  return keys.every(view) && rows.every((row) => Object.entries(row).every(([key, value]) =>
+  // 新增的可选列无默认授权，已有卷匹没有实测值时仍可编辑；后端按原有非空列复核替换权限。
+  const optional = [...unitFields, ...observationFields, ...levelFields];
+  return keys.every(key => optional.includes(key) || view(key)) && rows.every((row) => Object.entries(row).every(([key, value]) =>
     key === 'id' || key === 'rowExtensions' || (group === 'tests' && key === 'testResult') || (keys.includes(key) && (!value || write(key)))));
 }
 
-const Amount = Decimal.clone({ precision: 32 });
+const Amount = Decimal.clone({ precision: 64 });
 const quantity = (text?: string) => (text && /^\d{1,14}(\.\d{1,10})?$/.test(text) ? new Amount(text) : undefined);
 const measurement = (text?: string) => (text && /^-?\d{1,14}(\.\d{1,10})?$/.test(text) ? new Amount(text) : undefined);
 
@@ -68,8 +73,50 @@ export function exceedsTolerance(deltaE?: string, tolerance?: string) {
   return !!limit && !!quantity(deltaE)?.gt(limit);
 }
 
+/** 只生成空白卷匹的初始实检数，最后一卷吸收十位小数尾差。不按比例分摊实测不良。 */
+export function generateRolls(draft: InspectionDraft, prefix: string, count: string, sourceRoll?: string) {
+  const total = quantity(draft.inspectionType === 'SAMPLE' ? draft.sampleQuantity ?? '' : draft.quantity ?? '');
+  if (draft.inspectionType === 'EXEMPT' || !total?.gt(0)) return { error: '请先填写本次实检量' };
+  if (!/^[1-9]\d{0,2}$/.test(count) || Number(count) > 200) return { error: '请输入 1 至 200 的整数卷数' };
+  if (sourceRoll && count !== '1') return { error: '指定了送货卷号时只可生成一卷' };
+  if (!sourceRoll && (!prefix.trim() || prefix.trim().length > 61)) return { error: '卷号前缀应为 1 至 61 字' };
+  const each = total.div(count).toDecimalPlaces(10, Decimal.ROUND_DOWN);
+  if (each.isZero()) return { error: '实检量太小，请减少卷数' };
+  return { rows: Array.from({ length: Number(count) }, (_, index) => ({
+    rollNo: sourceRoll || prefix.trim() + String(index + 1).padStart(3, '0'),
+    rollQuantity: (index + 1 === Number(count) ? total.minus(each.times(index)) : each).toFixed(),
+    rollRejected: '0',
+  })) };
+}
+
+/** 旧衣智按供应商到物料的方向保存换算率，反向录入时使用逆运算。 */
+export function convertedRoll(row: InspectionLine) {
+  const supplier = row.inputUnit === 'SUPPLIER';
+  const input = quantity(supplier ? row.supplierMeasured : row.rollQuantity);
+  const rate = quantity(row.rollRate);
+  if ((!supplier && row.inputUnit !== 'MATERIAL') || !['0', '1'].includes(row.rateMode) || !input?.gt(0) || !rate?.gt(0)) return;
+  const value = (supplier === (row.rateMode === '0') ? input.times(rate) : input.div(rate)).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  if (!value.gt(0) || !quantity(value.toFixed())) return;
+  return { key: supplier ? 'rollQuantity' : 'supplierMeasured', value: value.toFixed() };
+}
+
+export function levelChoices(raw?: string) {
+  if (!raw || raw.length > 300) return [];
+  const values = raw.split(/[,，]/).map(value => value.trim());
+  return values.length > 20 || new Set(values).size !== values.length || values.some(value => !value || value.length > 32) ? [] : values;
+}
+
+function levelVerdict(row: InspectionLine) {
+  if (row.testMin || row.testMax || row.testValue) return;
+  const domain = levelChoices(row.levelValues);
+  const accepted = levelChoices(row.levelAccepted);
+  if (!domain.includes(row.levelActual) || !accepted.length || !accepted.every(value => domain.includes(value))) return;
+  return accepted.includes(row.levelActual) ? '合格' : '不合格';
+}
+
 export function testVerdict(row: InspectionLine) {
   if (row.testResult) return row.testResult;
+  if (levelFields.some(key => row[key])) return levelVerdict(row);
   const actual = measurement(row.testValue);
   const min = measurement(row.testMin);
   const max = measurement(row.testMax);
@@ -98,6 +145,12 @@ export function linesIssue(kind: InspectionKind, draft: InspectionDraft, write: 
       const rejected = quantity(row.rollRejected);
       if (!total?.gt(0)) return { key, message: prefix + '实检量须为正数' };
       if (!rejected || rejected.gt(total)) return { key, message: prefix + '不合格数须在零和实检量之间' };
+      if (observationFields.some(field => row[field]?.length > 64)) return { key, message: prefix + '等级与外观实测各限 64 字' };
+      if (unitFields.some(field => row[field])) {
+        const expected = convertedRoll(row);
+        if (!row.supplierUnit?.trim() || row.supplierUnit.length > 20 || !expected || !quantity(row[expected.key])?.eq(expected.value))
+          return { key, message: prefix + '请核对供应商单位、录入单位、方向、换算率及两种实检量' };
+      }
       checked = checked.plus(total);
       failed = failed.plus(rejected);
     }
@@ -118,6 +171,10 @@ export function linesIssue(kind: InspectionKind, draft: InspectionDraft, write: 
       if (projects.has(row.testName.trim())) return { key, message: prefix + '项目重复，请核对名称' };
       projects.add(row.testName.trim());
       if (row.testUnit?.length > 20) return { key, message: prefix + '单位最多 20 字' };
+      if (levelFields.some(field => row[field])) {
+        if (!levelVerdict(row)) return { key, message: prefix + '级别项目仅填写值域、合格级别及实测级别，级别须取自值域' };
+        continue;
+      }
       if (!measurement(row.testValue)) return { key, message: prefix + '请填写有效的实测值' };
       if (!row.testMin && !row.testMax) return { key, message: prefix + '请至少填写一个限值' };
       const min = measurement(row.testMin);

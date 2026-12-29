@@ -3,7 +3,7 @@
     <template #meta>
       <a-button :disabled="disabled || rows.length >= 50" @click="open">选择收货单</a-button>
     </template>
-    <RecordTable :columns="columns" :data-source="rows" :row-key="rowKey" :scroll="{ x: 'max-content' }" size="small" bordered :pagination="false">
+    <RecordTable :table-id="TABLE_ID_CONST.INSPECTION_BATCH[kind]" :columns="columns" :data-source="rows" :row-key="rowKey" :scroll="{ x: 'max-content' }" size="small" bordered :pagination="false">
       <template #bodyCell="{ column, record, index }">
         <template v-if="column.key === 'sourceId'">
           {{ index + 1 }} · {{ record.source.label }}
@@ -53,6 +53,7 @@
           <span>本次已选 {{ selected.length }} 张</span>
         </a-space>
         <RecordTable
+          :table-id="TABLE_ID_CONST.INSPECTION_RECEIPTS[kind]"
           :columns="receiptColumns"
           :data-source="choices"
           :row-selection="selection"
@@ -85,10 +86,12 @@
   import { inspectionAccess, inspectionLabels, limit, type InspectionKind, type BatchInspection } from '/@/api/business/supply/quality-model';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { SUPPLY_INSPECTION_TYPE_ENUM } from '/@/constants/business/supply/quality/quality-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
 
@@ -108,9 +111,20 @@
     [
       ...['sourceId', 'inspectionType', 'quantity', 'sampleQuantity', 'rejected', 'defect']
         .filter(props.write)
-        .map((key) => ({ key, dataIndex: key, title: inspectionLabels[key], width: key === 'sourceId' ? 250 : key === 'defect' ? 180 : 128 })),
-      { key: 'remove', title: '操作', width: 72 },
-    ].map((column) => ({ ...column, headerQuery: 'resize' }))
+          .map((key) => ({
+            key, dataIndex: key, title: inspectionLabels[key], width: key === 'sourceId' ? 250 : key === 'defect' ? 180 : 128,
+            headerValue: (record: BatchInspection) => {
+              if (key === 'sourceId') return record.source.label;
+              const value = record.values[key];
+              if (key === 'inspectionType') return Object.values(SUPPLY_INSPECTION_TYPE_ENUM).find(option => option.value === value)?.desc ?? '—';
+              if (key === 'defect') return value;
+              if (key === 'sampleQuantity' && record.values.inspectionType !== 'SAMPLE') return '—';
+              return displayDecimal(value);
+            },
+            headerCompare: ['quantity', 'sampleQuantity', 'rejected'].includes(key) ? compareNumber : undefined,
+          })),
+        { key: 'remove', title: '操作', width: 72, headerQuery: false },
+      ]
   );
   function disabledMethods(row: BatchInspection) {
     return [...(!props.write('sampleQuantity') ? ['SAMPLE'] : []), ...(!canExempt() || !row.source.exempt ? ['EXEMPT'] : [])];
@@ -129,8 +143,10 @@
   }
   const receiptColumns = computed(() => [
     { key: 'label', dataIndex: 'label', title: '已审核收货单', width: 320 },
-    { key: 'remaining', dataIndex: 'remaining', title: '剩余可检', width: 136 },
-    ...(canExempt() ? [{ key: 'exempt', dataIndex: 'exempt', title: '检验要求', width: 108 }] : []),
+    { key: 'remaining', dataIndex: 'remaining', title: '剩余可检', width: 136,
+      headerValue: (row: BatchInspection['source']) => displayDecimal(row.remaining), headerCompare: compareNumber },
+    ...(canExempt() ? [{ key: 'exempt', dataIndex: 'exempt', title: '检验要求', width: 108,
+      headerValue: (row: BatchInspection['source']) => row.exempt ? '可免检' : '需检验' }] : []),
   ]);
   const selecting = ref(false);
   const selected = ref<InspectionSource[]>([]);

@@ -22,7 +22,7 @@
                 current.result
               }}</a-tag>
             </template>
-            <a-form ref="form" :model="draft" layout="vertical" class="inspection-fields" :disabled="busy">
+            <a-form ref="form" :model="draft" layout="vertical" class="inspection-fields" :disabled="busy || capturing">
               <a-form-item
                 v-for="key in fields"
                 :key="key"
@@ -38,7 +38,7 @@
                   accept=".jpg,.jpeg,.png,.webp"
                   :max-upload-size="9"
                   button-text="添加图片"
-                  :disabled="busy || !write(key) || !imagesComplete"
+                  :disabled="busy || capturing || !write(key) || !imagesComplete"
                   @pending="uploading = $event"
                   @change="changeFiles"
                 />
@@ -116,7 +116,11 @@
                 </template>
               </a-form-item>
             </a-form>
-            <div v-if="planInfo.length || matching || planFailed || unmatched || recommendation" class="aql-rule">
+            <div v-if="changedVersion || planInfo.length || matching || planFailed || unmatched || recommendation || advice" class="aql-rule">
+              <a-space v-if="changedVersion" wrap>
+                <a-typography-text type="warning">适用方案已变化，请核对检验要求、抽样级别和实际抽检数量。</a-typography-text>
+                <a-button size="small" :disabled="busy" @click="confirmVersion">已核对新方案</a-button>
+              </a-space>
               <a-space v-if="planFailed" wrap>
                 <a-typography-text type="warning">检验方案预览失败，请核对检验日期和客户。</a-typography-text>
                 <a-button size="small" :disabled="busy" @click="retryPlan++">重试</a-button>
@@ -127,6 +131,15 @@
                 <a-descriptions-item v-for="field in planInfo" :key="field.key" :span="field.key === 'qualityRequirement' ? 2 : 1" :label="names[field.key]">
                   <span class="value">{{ field.key === 'qualityTolerance' ? displayDecimal(field.value) : field.value }}</span>
                 </a-descriptions-item>
+                <a-descriptions-item v-if="advice?.method" label="建议检验方式">
+                  <a-space wrap>
+                    <span>{{ advice.method }}</span>
+                    <span v-if="advice.sample">建议抽检数量 {{ advice.sample }}</span>
+                    <a-button v-if="advice.sample && write('sampleQuantity') && draft.inspectionType === 'SAMPLE'" size="small"
+                      :disabled="busy" @click="applySuggestedQuantity">带入建议数量</a-button>
+                  </a-space>
+                </a-descriptions-item>
+                <a-descriptions-item v-if="advice?.standard" label="疵点标准">{{ advice.standard }}</a-descriptions-item>
                 <a-descriptions-item v-if="recommendation" label="建议抽样">
                   <a-space wrap>
                     水平 {{ recommendation.samplingLevel }} · AQL {{ recommendation.qualityLevel }}
@@ -167,6 +180,7 @@
           </a-checkbox>
           <InspectionLines :kind="kind" :group="group" :draft="draft" :current="current" :files="files" :busy="busy || uploading"
             :editable="editable" :write="write" :roll-number="sourceRoll" :tolerance="tolerance" :unsaved="dirty" :sheet-rows="sheet[group]"
+            :can-capture="group === 'flaws' && canCapture()" @photo="captureFlaw"
             @change="changeRows(group, $event)" />
         </a-tab-pane>
         <a-tab-pane v-if="current && view('number') && view('status')" key="links" tab="检验追溯">
@@ -174,13 +188,14 @@
           <a-alert v-else-if="dirty" message="保存修改后查看关联记录" type="info" show-icon />
         </a-tab-pane>
         <a-tab-pane v-if="history.length" key="history" tab="处理记录">
-          <RecordTable :columns="historyColumns" :data-source="history" row-key="key" bordered size="small" :pagination="false" />
+          <RecordTable :table-id="TABLE_ID_CONST.INSPECTION_HISTORY[kind]" :columns="historyColumns" :data-source="history" row-key="key" bordered size="small" :pagination="false" />
         </a-tab-pane>
       </a-tabs>
     </div>
     <template #footer="{ close: leave }">
       <a-space wrap>
         <a-button :disabled="busy || uploading" @click="leave">{{ canSave ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="canPrint()" :disabled="busy || uploading || dirty" @click="printSaved">打印检验单</a-button>
         <a-button
           v-if="canSave"
           type="primary"
@@ -213,10 +228,13 @@
   import { inspectionGroups, inspectionLines, isInspectionGroup, replaceable, type InspectionGroup } from '/@/api/business/supply/quality-lines';
   import { usePlanPreview } from './plan-preview';
   import { useInspectionSheet } from './test-sheet';
+  import { printInspection } from './print-inspection';
   import InspectionLines from '/@/components/business/supply/inspection/components/line-table.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import FileUpload from '/@/components/support/file-upload/index.vue';
+  import { fileApi } from '/@/api/support/file-api';
+  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
   import InspectionLinks from './links.vue';
   import BatchRows from './batch-rows.vue';
   import { actions } from '/@/api/business/supply/supply-meta';
@@ -242,6 +260,7 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
@@ -331,6 +350,7 @@
     });
   });
   const uploading = ref(false);
+  const capturing = ref(false);
   const resolving = ref(false);
   const imagesComplete = computed(() =>
     (draft.value.defectImages || '')
@@ -342,6 +362,33 @@
     if (!write('defectImages') || busy.value || !imagesComplete.value || !list.every((file) => file.id) || list.length > 9) return;
     files.value = [...list];
     draft.value.defectImages = list.map((file) => file.id).join(',');
+  }
+  function canCapture() {
+    return open.value && !batch.value && !busy.value && imagesComplete.value && files.value.length < 9
+      && write('defectImages') && write('flaws') && access.lineWrite('flaws', 'flawImages', current.value)
+      && user.hasPermission('support:file:upload');
+  }
+  /** 平板相机或文件选择仅新增本单的缺陷图，上传过程中不能切换单据或移动疵点。 */
+  async function captureFlaw(row: (typeof sheet.value.flaws)[number], image: File) {
+    const token = epoch;
+    if (!valid(token) || !canCapture() || uploading.value || !sheet.value.flaws.includes(row)) return;
+    if (!/\.(jpe?g|png|webp)$/i.test(image.name) || !/^image\/(jpeg|png|webp)$/.test(image.type)
+      || !image.size || image.size >= 10 * 1024 * 1024) return message.warning('请选用小于 10 MB 的 JPG、PNG 或 WebP 图片');
+    const data = new FormData();
+    data.append('file', image);
+    capturing.value = uploading.value = true;
+    try {
+      const { data: file } = await fileApi.upload(data, FILE_FOLDER_TYPE_ENUM.COMMON.value);
+      if (!valid(token) || !canCapture() || !sheet.value.flaws.includes(row)) return;
+      if (!file?.id || typeof file.id !== 'string') throw new Error('缺陷图片上传失败，请重试');
+      uploading.value = false;
+      if (!files.value.some(item => item.id === file.id)) changeFiles([...files.value, file]);
+      row.flawImages = [...new Set([...(row.flawImages || '').split(',').filter(Boolean), file.id])].join(',');
+    } catch (error) {
+      if (valid(token)) failed(error);
+    } finally {
+      if (token === epoch) capturing.value = uploading.value = false;
+    }
   }
   const disabledTypes = computed(() => [
     ...(!access.write('sampleQuantity', current.value) || !extra.design.shown('sampleQuantity') && initial.value.inspectionType !== 'SAMPLE' ? ['SAMPLE'] : []),
@@ -396,8 +443,9 @@
   const extra = useInlineFields(resource);
   const { sheet, resetSheet, changeRows, validateRows, prepareRows } =
     useInspectionSheet(extra, open, draft, write, () => busy.value || uploading.value);
-  const { planInfo, tolerance, lockedPlan, matching, unmatched, planFailed, retryPlan, recommendation, canApplyLevels, applyLevels } =
-    usePlanPreview(kind, open, draft, initial, current, shown, write);
+  const { planInfo, advice, tolerance, lockedPlan, expectedPlanId, checkingPlan, changedVersion, reloadPreview, confirmVersion,
+    matching, unmatched, planFailed, retryPlan, recommendation, canApplyLevels, applyLevels, applySuggestedQuantity, canSavePreview } =
+    usePlanPreview(kind, open, draft, initial, current, shown, write, source);
   const editable = computed(() => access.editable(current.value));
   const canSave = computed(() => editable.value && (!batch.value || can('batch')) && (meta.write.some(write) || extra.writable.value));
   const title = computed(() => meta.title + ' · ' + (current.value ? (view('number') && current.value.number) || '详情' : '新建'));
@@ -491,6 +539,23 @@
   let session = captureSession();
   let confirm: ReturnType<typeof Modal.confirm> | undefined;
   const valid = (token: number) => token === epoch && isCurrentSession(session) && can('query');
+  const canPrint = () => !!current.value && can('query') && can('export') && view('number') && view('status');
+  async function printSaved() {
+    const token = epoch;
+    const row = current.value;
+    if (!row || !valid(token) || !canPrint() || busy.value || uploading.value || dirty.value) return;
+    busy.value = true;
+    try {
+      const { data } = await api.inspectionPrint(row.id);
+      if (!valid(token) || !canPrint() || dirty.value) return;
+      if (data.id !== row.id || data.version !== row.version) return message.warning('单据已变化，请重新打开后打印');
+      printInspection(data, kind, access, shown, extra.design.rowFields.value);
+    } catch (error) {
+      if (valid(token)) failed(error);
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+  }
   function close() {
     const notify = props.embedded && (open.value || busy.value);
     ++epoch;
@@ -507,7 +572,7 @@
     files.value = [];
     batchRows.value = [];
     source.value = undefined;
-    uploading.value = resolving.value = batch.value = false;
+    capturing.value = uploading.value = resolving.value = batch.value = false;
     if (notify) emit('close');
   }
   function requestClose() {
@@ -672,7 +737,26 @@
         if (!extra.dirty.value) return;
         await extra.saveOnly();
       } else {
-        await api.save(extra.attach({ id: current.value?.id, version: current.value?.version, values }), extra.design.actionConfig());
+        if (changedVersion.value) {
+          message.warning('请先核对新方案和实际抽检数量');
+          return;
+        }
+        if (checkingPlan.value) {
+          message.warning(planFailed.value ? '请重试检验方案预览后再保存' : '检验方案正在重新匹配，请核对后再保存');
+          return;
+        }
+        if (!canSavePreview()) {
+          message.warning('方案权限或匹配条件已变化，请重新打开检验单并核对抽检建议');
+          return;
+        }
+        const expected = expectedPlanId.value;
+        try {
+          await api.save(extra.attach({ id: current.value?.id, version: current.value?.version, values,
+            ...(expected != null ? { expectedPlanId: expected } : {}) }), extra.design.actionConfig());
+        } catch (error) {
+          if (valid(token) && expected != null) reloadPreview(expected);
+          throw error;
+        }
       }
       if (!valid(token)) return;
       message.success('已保存检验单草稿');
@@ -695,6 +779,7 @@
         submit: '提交后锁定检验内容，撤回后方可编辑。',
         unsubmit: '撤回后可修改草稿，再次提交时重新计算扣分判定。',
         approve: '审核后锁定检验数据。按公司设置，可能自动生成入库或退货单，并执行审核、过账。',
+          shortageCount: '请确认已量完整卷。将以该卷实测量创建库存盘点草稿，审核、过账请到库存盘点办理。',
         reverse: '冲销会同步撤销本次自动生成的退货单。请先撤销其他有效下游单据。',
         void: '作废后释放已占用的收货数量。',
       } as Record<string, string>)[op],

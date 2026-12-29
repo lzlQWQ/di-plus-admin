@@ -28,6 +28,8 @@
         <div class="table-operate-block">
           <a-button v-if="editable()" type="primary" :disabled="locked || form?.open" @click="form?.showModal()"><PlusOutlined />新建</a-button>
           <a-button v-if="editable() && can('batch') && access.write('sourceId')" :disabled="locked || form?.open" @click="form?.showModal(undefined, undefined, true)">批量检验</a-button>
+          <a-button v-if="can('batch') && can('approve') && view('status')" :disabled="locked || form?.open || !canApproveSelection"
+            title="勾选 1 至 50 张可审核的检验单" @click="approveSelection">批量审核</a-button>
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-if="access.canStatistics()" :disabled="locked || form?.open" @click="showStatistics">检验统计</a-button>
           <a-button v-for="op in available" :key="op" :danger="!['approve', 'submit'].includes(op)" :disabled="locked || form?.open || !operations(list.single).includes(op)"
@@ -61,6 +63,7 @@
 </template>
 <script setup lang="ts">
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { supplyApi, type SupplyRow, type InspectionFilters } from '/@/api/business/supply/supply-api';
   import { isInspectionGroup } from '/@/api/business/supply/quality-lines';
@@ -97,7 +100,8 @@
   const failed = ref(false);
   const loading = ref(false);
   const statistics = ref<InspectionFilters>();
-  const locked = computed(() => loading.value || !!form.value?.busy || !!statistics.value);
+  const approving = ref(false);
+  const locked = computed(() => approving.value || loading.value || !!form.value?.busy || !!statistics.value);
   import { useUsageLink } from '/@/components/business/product/usage-link';
   useUsageLink(resource, () => loading.value, async (id) => {
     if (locked.value || form.value?.open || !form.value || !can('query')) return false;
@@ -110,7 +114,7 @@
   const available = computed(() => {
     if (!view('status')) return [];
     const submission = view('submitted') && rows.value.some(row => row.submitted && row.status === 'DRAFT');
-    return [...(submission ? ['submit', 'unsubmit'] : []), 'approve', 'void', 'reverse'].filter(can);
+    return [...(submission ? ['submit', 'unsubmit'] : []), 'approve', 'void', 'reverse', ...(access.canCount() ? ['shortageCount'] : [])].filter(can);
   });
   const list = useRecordList<SupplyRow>(() => rows.value, {
     disabled: () => locked.value,
@@ -121,6 +125,40 @@
       return company.value ? company.value.detail(row.id, show) : show();
     },
   });
+  const canApproveSelection = computed(() => list.selected.length > 0 && list.selected.length <= 50
+    && list.selected.every(row => operations(row).includes('approve')));
+  let approval: ReturnType<typeof Modal.confirm> | undefined;
+  function approveSelection() {
+    if (locked.value || approval || form.value?.open || !can('batch') || !canApproveSelection.value) return;
+    const selected = list.selected.map(({ id, version }) => ({ id, version }));
+    const session = captureSession();
+    const ticket = request;
+    approval = Modal.confirm({
+      title: '审核勾选的 ' + selected.length + ' 张检验单？',
+      content: '按公司设置，可能同时生成入库或退货单并执行审核、过账。任一单据失败，整批回滚。',
+      okText: '批量审核',
+      cancelText: '取消',
+      async onOk() {
+        if (!isCurrentSession(session) || ticket !== request || locked.value || form.value?.open || !can('batch')
+          || selected.length !== list.selected.length || !selected.every(({ id, version }, index) => {
+            const row = list.selected[index];
+            return row?.id === id && row.version === version && operations(row).includes('approve');
+          })) return;
+        approving.value = true;
+        try {
+          await api.approveInspections(selected);
+          if (!isCurrentSession(session) || ticket !== request) return;
+          message.success('已审核 ' + selected.length + ' 张检验单');
+          await refresh();
+        } catch (error) {
+          if (isCurrentSession(session) && ticket === request) errorReporter.captureError(error);
+        } finally {
+          approving.value = false;
+        }
+      },
+      afterClose() { approval = undefined; },
+    });
+  }
   function reason(op: string) {
     if (form.value?.open) return '请在详情中操作';
     if (!list.single) return '请选择一张检验单';
@@ -129,6 +167,7 @@
       if (op === 'unsubmit') return '仅已提交草稿可撤回';
       if (op === 'approve' && list.single.submitted === '未提交') return '请先提交检验单';
     }
+    if (op === 'shortageCount') return operations(list.single).includes(op) ? '' : '请选择已审核且未转盘点的整卷入库全检单';
     return operations(list.single).includes(op) ? '' : op === 'reverse' ? '仅已审核单据可冲销' : '仅草稿可' + actions[op];
   }
 
@@ -235,7 +274,10 @@
     query.pageSize = PAGE_SIZE;
     search();
   });
-  onBeforeUnmount(() => ++request);
+  onBeforeUnmount(() => {
+    ++request;
+    approval?.destroy();
+  });
 </script>
 <style scoped>
   .inspection-list { min-width: 0; container-type: inline-size; }

@@ -8,6 +8,7 @@
     </a-space>
     <a-alert v-if="failed" type="error" show-icon message="关联记录加载失败，请刷新重试" />
     <RecordTable
+      :table-id="TABLE_ID_CONST.EMBEDDED.INSPECTION_LINKS"
       v-else
       :columns="columns"
       :data-source="rows"
@@ -42,6 +43,8 @@
   import { supplyApi, type InspectionLink, type SupplyOrigin } from '/@/api/business/supply/supply-api';
   import { configs, states } from '/@/api/business/supply/supply-meta';
   import { inspectionAccess } from '/@/api/business/supply/quality-model';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
 
   type Target = { kind: string; id?: string; title?: string; quantity?: string };
@@ -79,7 +82,15 @@
         available: ['FabricDelivery', 'AccessoryDelivery'].includes(props.kind) ? '可收 / 可检' : '可检 / 可入库', returnable: '可退货' })
         .filter(([key]) => rows.value.some((row) => row[key as keyof InspectionLink] != null))
         .map(([key, title]) => ({ key, title, width: 134 })),
-    ].map((column) => ({ ...column, dataIndex: column.key, headerQuery: 'resize' }))
+    ].map(column => ({
+      ...column, dataIndex: column.key,
+      ...detailHeader(!['status', 'kind', 'number'].includes(column.key), (row: InspectionLink) => {
+        if (column.key === 'kind') return [configs[row.kind]?.title, isSelf(row) && '本单'].filter(Boolean).join(' ');
+        if (column.key === 'status') return row.status && states[row.status] || '—';
+        if (column.key === 'number') return row.number || (!props.readonly && !isSelf(row) ? '查看详情' : '—');
+        return Reflect.get(row, column.key);
+      }),
+    }))
   );
   const targets = computed<Target[]>(() => {
     const row = current.value;

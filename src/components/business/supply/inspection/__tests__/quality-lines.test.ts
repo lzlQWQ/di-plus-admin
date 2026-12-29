@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { exceedsTolerance, inspectionLines, linesIssue, replaceable, testVerdict } from '/@/api/business/supply/quality-lines';
+import { convertedRoll, exceedsTolerance, generateRolls, inspectionLines, linesIssue, replaceable, testVerdict } from '/@/api/business/supply/quality-lines';
 
 const roll = { rollNo: 'A', rollQuantity: '99999999999998.9999999999', rollRejected: '0.0000000001' };
 const second = { rollNo: 'B', rollQuantity: '0.0000000002', rollRejected: '0' };
@@ -17,6 +17,38 @@ const all = () => true;
 const check = (changes: Partial<typeof draft>) => linesIssue('FabricQuality', { ...draft, ...changes }, all);
 
 describe('逐卷检验与疵点明细', () => {
+  it('双向录入按四位小数换算，只有计算侧可四舍五入', () => {
+    const item = { rollQuantity: '20', supplierMeasured: '6.6667', rollRate: '3', inputUnit: 'MATERIAL', rateMode: '0' };
+    expect(convertedRoll(item)).toEqual({ key: 'supplierMeasured', value: '6.6667' });
+    expect(convertedRoll({ ...item, inputUnit: 'SUPPLIER' })).toEqual({ key: 'rollQuantity', value: '20.0001' });
+    expect(convertedRoll({ ...item, rateMode: '1' })).toEqual({ key: 'supplierMeasured', value: '60' });
+    expect(convertedRoll({ ...item, inputUnit: 'SUPPLIER', rateMode: '1', supplierMeasured: '60' }))
+      .toEqual({ key: 'rollQuantity', value: '20' });
+    expect(convertedRoll({ ...item, rollRate: '0' })).toBeUndefined();
+  });
+  it('级别与数值项目互斥，实测和合格级别均取自本项目的值域', () => {
+    const item = { testName: '色牢度', levelValues: 'A,B，C', levelAccepted: 'A, B', levelActual: 'B' };
+    expect(testVerdict(item)).toBe('合格');
+    expect(testVerdict({ ...item, levelActual: 'C' })).toBe('不合格');
+    const changes: Record<string, string>[] = [{ testMin: '1' }, { levelValues: 'A,B,B' }, { levelActual: 'D' }, { levelAccepted: 'A,D' }];
+    for (const change of changes) {
+      const invalid = { ...item, ...change };
+      expect(testVerdict(invalid)).toBeUndefined();
+      expect(linesIssue('AccessoryQuality', { tests: JSON.stringify([invalid]) }, all)?.key).toBe('tests');
+    }
+  });
+  it('卷匹生成采用实抽量，最后一卷吸收尾差，指定送货卷号不能拆卷', () => {
+    const sample = { ...draft, sampleQuantity: '1' };
+    expect(generateRolls(sample, 'A-', '3').rows).toEqual([
+      { rollNo: 'A-001', rollQuantity: '0.3333333333', rollRejected: '0' },
+      { rollNo: 'A-002', rollQuantity: '0.3333333333', rollRejected: '0' },
+      { rollNo: 'A-003', rollQuantity: '0.3333333334', rollRejected: '0' },
+    ]);
+    expect(generateRolls(sample, 'A-', '2', 'R6').rows).toBeUndefined();
+    expect(generateRolls(sample, 'A-', '1', 'R6').rows?.[0].rollNo).toBe('R6');
+    expect(generateRolls(sample, 'A-', '201').rows).toBeUndefined();
+    expect(generateRolls({ ...sample, sampleQuantity: '0.0000000001' }, 'A-', '2').rows).toBeUndefined();
+  });
   it('旧卷和疵点可补录，重复、非法或数值型行键只能查看', () => {
     for (const group of ['rolls', 'flaws'] as const) {
       const line = group === 'rolls' ? roll : flaw;
@@ -90,7 +122,8 @@ describe('面料色差与面辅料理化项目', () => {
     expect(replaceable('FabricQuality', 'tests', tests, all, key => key !== 'testResult')).toBe(true);
     expect(replaceable('FabricQuality', 'tests', JSON.stringify([lab]), all, all)).toBe(false);
     expect(replaceable('FabricQuality', 'tests', tests, key => key !== 'testValue', all)).toBe(false);
-    expect(replaceable('AccessoryQuality', 'tests', undefined, all, key => !['testMin', 'testMax'].includes(key))).toBe(false);
+    expect(replaceable('AccessoryQuality', 'tests', undefined, all, key => !['testMin', 'testMax', 'levelActual'].includes(key))).toBe(false);
+    expect(replaceable('AccessoryQuality', 'tests', undefined, all, key => ['testName','levelValues','levelAccepted','levelActual'].includes(key))).toBe(true);
     expect(replaceable('AccessoryQuality', 'tests', undefined, all, key => key !== 'testMax')).toBe(true);
   });
 });

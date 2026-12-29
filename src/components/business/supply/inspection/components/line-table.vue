@@ -4,14 +4,33 @@
       <a-space wrap :size="8">
         <span>{{ rows.length }} / {{ limited ? 1 : 200 }}</span>
         <RowSettings :group="group" :disabled="busy || unsaved || !valid" />
+        <a-button v-if="canGenerate" :disabled="!mayAdd" @click="generating = !generating">
+          {{ generating ? '取消生成' : '生成卷匹' }}
+        </a-button>
+        <CriterionPicker
+          v-if="canPick"
+          :kind="group === 'tests' ? 'ITEM' : 'BAD'"
+          with-levels
+          :disabled="!mayAdd"
+          @pick="pickCriterion"
+        />
         <a-button v-if="write(group)" :disabled="!mayAdd" type="primary" @click="add">
           {{ group === 'rolls' ? '新增卷匹' : group === 'tests' ? '新增理化项目' : '新增疵点' }}
         </a-button>
       </a-space>
     </template>
+    <a-space v-if="generating && canGenerate" wrap>
+      <template v-if="!rollNumber">
+        <label>卷号前缀 <a-input v-model:value="rollPrefix" :maxlength="61" :disabled="busy" /></label>
+        <label>卷数 <a-input v-model:value="rollCount" inputmode="numeric" :maxlength="3" :disabled="busy" /></label>
+      </template>
+      <span>实检量按卷均分，末卷补尾差。请按实测调整每卷数量和不良数。</span>
+      <a-button type="primary" :disabled="!mayAdd" @click="createRolls">确认生成</a-button>
+    </a-space>
     <a-alert v-if="!valid" type="warning" show-icon message="明细格式异常，已保留历史记录，请联系管理员。" />
     <a-typography-text v-else-if="editable && !write(group)" type="danger">【无修改权限】请核对整组及明细列权限。</a-typography-text>
     <RecordTable
+      :table-id="kind === 'FabricQuality' ? TABLE_ID_CONST.FABRIC_INSPECTION[group] : TABLE_ID_CONST.ACCESSORY_INSPECTION[group]"
       v-if="valid && columns.length"
       :columns="columns"
       :data-source="rows"
@@ -38,6 +57,17 @@
           {{ cellText(record.row, column.key) }}
           <a-typography-text v-if="write(group)" type="danger">【无修改权限】</a-typography-text>
         </template>
+        <template v-else-if="convertedKey(record.row) === column.key">
+          {{ displayDecimal(record.row[column.key]) || '—' }}
+        </template>
+        <EnumSelect
+          v-else-if="column.key === 'inputUnit' || column.key === 'rateMode' || column.key === 'levelActual'"
+          :value="record.row[column.key] || undefined"
+          :options="choices(record.row, column.key)"
+          :placeholder="column.key === 'levelActual' ? '先填值域' : '请选择'"
+          :disabled="busy"
+          @change="edit(record.index, column.key, $event)"
+        />
         <EnumSelect
           v-else-if="column.key === 'flawRollNo' || column.key === 'flawPoints'"
           :value="record.row[column.key]"
@@ -47,6 +77,11 @@
           @change="edit(record.index, column.key, $event)"
         />
         <template v-else-if="column.key === 'flawImages'">
+          <label v-if="canCapture" class="flaw-camera">
+            拍照或添加图片
+            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+              :disabled="busy" @change="takePhoto(record.row, $event)" />
+          </label>
           <a-checkbox-group
             :value="imageIds(record.row)"
             :options="images"
@@ -74,7 +109,7 @@
         <a-input
           v-else
           :value="record.row[column.key]"
-          :maxlength="column.key === 'flawPosition' ? 100 : column.key === 'testUnit' ? 20 : 64"
+          :maxlength="column.key === 'flawPosition' ? 100 : ['testUnit', 'supplierUnit'].includes(column.key) ? 20 : levelFields.includes(column.key) ? 300 : 64"
           :disabled="busy"
           :aria-label="column.title"
           @update:value="edit(record.index, column.key, $event)"
@@ -93,8 +128,10 @@
   </RecordSection>
 </template>
 <script setup lang="ts">
-  import { computed } from 'vue';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { computed, ref } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { convertedRoll, generateRolls, levelChoices, levelFields, unitFields } from '/@/api/business/supply/quality-lines';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import Decimal from 'decimal.js';
   import { inspectionAccess, inspectionResultColor, inspectionLabels as names, type InspectionKind, type InspectionDraft } from '/@/api/business/supply/quality-model';
   import { exceedsTolerance, inspectionLines, lineKeys, lotFields, requiredLineKeys, testVerdict, type InspectionGroup, type InspectionLine } from '/@/api/business/supply/quality-lines';
@@ -103,10 +140,14 @@
   import { useRowColumns } from '/@/components/business/design/row-columns';
   import type { SupplyRow } from '/@/api/business/supply/supply-api';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import CriterionPicker from '/@/views/business/quality/criterion/components/criterion-picker.vue';
+  import { levelText } from '/@/constants/business/quality/criterion/criterion-const';
+  import type { QualityCriterionVO } from '/@/api/business/quality/criterion/criterion-model';
 
   const props = defineProps<{
     kind: InspectionKind;
@@ -121,10 +162,17 @@
     tolerance?: string;
     unsaved: boolean;
     sheetRows: InspectionLine[];
+    canCapture?: boolean;
   }>();
-  const emit = defineEmits<{ change: [value: InspectionLine[]] }>();
+  const emit = defineEmits<{ change: [value: InspectionLine[]]; photo: [row: InspectionLine, image: File] }>();
+  function takePhoto(row: InspectionLine, event: Event) {
+    const input = event.target as HTMLInputElement;
+    const image = input.files?.[0];
+    input.value = '';
+    if (image && props.canCapture && !props.busy && writable('flawImages')) emit('photo', row, image);
+  }
   const access = inspectionAccess(props.kind);
-  const numeric = ['rollQuantity', 'rollRejected', 'flawQuantity', 'deltaE', 'testMin', 'testMax', 'testValue'];
+  const numeric = ['rollQuantity', 'rollRejected', 'rollRate', 'supplierMeasured', 'flawQuantity', 'deltaE', 'testMin', 'testMax', 'testValue'];
   const exempt = computed(() => props.draft.inspectionType === 'EXEMPT');
   const dynamic = useRowColumns();
   const lines = computed(() => {
@@ -136,12 +184,25 @@
     row, index, key: row.id || row.draftKey || 'legacy-' + index, rowExtensions: row.rowExtensions,
   })) || []);
   const lotCount = computed(() => new Set(rows.value.map(({ row }) => row.dyeLot?.trim()).filter(Boolean)).size);
-  const verdict = (row: InspectionLine) => props.current && props.current.tests === props.draft.tests ? row.testResult : testVerdict(row);
+  const verdict = (row: InspectionLine) => {
+    const keys = levelFields.some(key => row[key]) ? levelFields : ['testMin', 'testMax', 'testValue'];
+    if (!keys.every(visible)) return;
+    return props.current && props.current.tests === props.draft.tests ? row.testResult : testVerdict(row);
+  };
   const visible = (key: string) => access.lineView(props.group, key);
   const allowed = computed(() =>
     new Set(props.write(props.group) ? lineKeys(props.kind, props.group).filter(key => access.lineWrite(props.group, key, props.current)) : [])
   );
   const writable = (key: string) => allowed.value.has(key) && (!['shade', 'deltaE'].includes(key) || allowed.value.has('dyeLot'));
+  function choices(row: InspectionLine, key: string) {
+    if (key === 'inputUnit') return [{ value: 'MATERIAL', desc: '物料单位' }, { value: 'SUPPLIER', desc: '供应商单位' }];
+    if (key === 'rateMode') return [{ value: '0', desc: '乘换算率' }, { value: '1', desc: '除换算率' }];
+    return levelChoices(row.levelValues).map(value => ({ value, desc: value }));
+  }
+  function convertedKey(row: InspectionLine) {
+    if (props.group !== 'rolls' || !unitFields.every(writable)) return;
+    return row.inputUnit === 'MATERIAL' ? 'supplierMeasured' : row.inputUnit === 'SUPPLIER' ? 'rollQuantity' : undefined;
+  }
   const points = ['0', '1', '2', '3', '4'].map((value) => ({ value, desc: value + ' 分' }));
   const rolls = computed(() =>
     access.lineView('rolls', 'rollNo')
@@ -165,10 +226,25 @@
   const limited = computed(() => props.group === 'rolls' && visible('rollNo') && !!props.rollNumber);
   const noRollAccess = computed(() => props.group === 'flaws' && rolls.value.length > 0 && !writable('flawRollNo'));
   const mayAdd = computed(() => !props.busy && valid.value && !exempt.value && !noRollAccess.value && rows.value.length < (limited.value ? 1 : 200));
+  const generating = ref(false);
+  const rollPrefix = ref('R');
+  const rollCount = ref('1');
+  const canGenerate = computed(() => props.group === 'rolls' && !rows.value.length && props.write('rolls')
+    && requiredLineKeys.rolls.every(writable) && access.view('inspectionType')
+    && access.view(props.draft.inspectionType === 'SAMPLE' ? 'sampleQuantity' : 'quantity'));
+  function createRolls() {
+    if (!canGenerate.value || !mayAdd.value) return;
+    const result = generateRolls(props.draft, rollPrefix.value, props.rollNumber ? '1' : rollCount.value, props.rollNumber);
+    if (!result.rows) return message.warning(result.error);
+    change(result.rows.map(row => Object.assign(newLine(), row)));
+    generating.value = false;
+  }
   const hint = computed(() => {
     if (exempt.value) return '免检无需登记明细。';
     if (props.group === 'tests' && rows.value.some(({row}) => !row.id && !row.draftKey)) return '历史理化记录缺少行标识，整组仅供查看。';
-    if (props.group === 'tests') return '项目名称不可重复，至少填一个限值。实测值等于限值时合格。';
+    if (props.group === 'tests') return levelFields.every(visible)
+      ? '数值项目至少填一个限值。级别项目留空数值列，用逗号分隔值域和合格级别，例如值域 A,B,C，合格级别 A,B。'
+      : '项目名称不可重复，至少填一个限值。实测值等于限值时合格。';
     if (limited.value) return '本次仅可登记送货卷号 ' + props.rollNumber + '。填写色差或色组时须填缸号。';
     if (noRollAccess.value && props.write(props.group)) return '已登记卷匹，请先取得所属卷号填写权限。';
     if (props.group === 'rolls') return '各卷实检量与不合格数之和须与检验信息一致。填写色差或色组时须填缸号。';
@@ -180,14 +256,16 @@
       .filter(
         (key) =>
           (key !== 'flawRollNo' || rolls.value.length || rows.value.some((item) => item.row.flawRollNo)) &&
-          (key !== 'flawImages' || images.value.length || rows.value.some((item) => item.row.flawImages))
+          (key !== 'flawImages' || props.canCapture || images.value.length || rows.value.some((item) => item.row.flawImages))
       );
     const extensions = dynamic.columns(props.group);
     return fields.length || extensions.length
       ? [
           { key: 'index', dataIndex: 'index', title: '序号', width: 66, headerQuery: 'resize' },
           ...fields.map((key) => ({
-            key, dataIndex: key, headerQuery: 'resize',
+            key, dataIndex: key,
+            headerValue: (record: { row: InspectionLine }) => cellText(record.row, key),
+            headerCompare: numeric.includes(key) ? compareNumber : undefined,
             title: names[key] + (requiredLineKeys[props.group].includes(key) || key === 'flawRollNo' ? ' *' : ''),
             width: key === 'flawImages' ? 264 : key === 'flawPoints' ? 128 : 174,
           })),
@@ -201,6 +279,8 @@
     return rows.value.reduce((sum, { row }) => (/^\d+(\.\d+)?$/.test(row[key]) ? sum.plus(row[key]) : sum), new Amount(0)).toFixed();
   }
   function cellText(row: InspectionLine, key: string) {
+    if (key === 'testResult') return verdict(row) || '—';
+    if (key === 'rateMode' || key === 'inputUnit') return choices(row, key).find(item => item.value === row[key])?.desc || '—';
     if (key === 'flawImages')
       return (
         imageIds(row)
@@ -233,8 +313,8 @@
     if (!lines.value || !mayAdd.value || !props.write(props.group)) return;
     const copy = newLine();
     const keys = {
-      tests: ['testUnit', 'testMin', 'testMax'],
-      rolls: ['dyeLot', 'shade'],
+      tests: ['testUnit', 'testMin', 'testMax', 'levelValues', 'levelAccepted'],
+      rolls: ['dyeLot', 'shade', 'supplierUnit', 'rollRate', 'rateMode', 'inputUnit'],
       flaws: ['flawRollNo', 'flawName', 'flawPoints'],
     };
     for (const key of keys[props.group]) if (writable(key) && source[key]) copy[key] = source[key];
@@ -247,6 +327,21 @@
     next.splice(index + offset, 0, next.splice(index, 1)[0]);
     change(next);
   }
+  const canPick = computed(() => props.group !== 'rolls' && props.write(props.group) && requiredLineKeys[props.group].every(writable));
+  function pickCriterion(source: QualityCriterionVO, levels: QualityCriterionVO[]) {
+    if (!canPick.value || !mayAdd.value || !lines.value || !source.name) return;
+    const row = newLine();
+    if (props.group === 'tests' && source.kind === 'ITEM') {
+      if (lines.value.some(item => item.testName?.trim() === source.name)) return message.warning('本次检验已有同名项目');
+      if (levels.length && !levelFields.every(writable)) return message.warning('请先取得级别值域、合格级别和实测值的填写权限');
+      const text = levelText(levels);
+      if (!text) return message.warning('请先核对该项目的值域并指定合格级别');
+      Object.assign(row, { testName: source.name }, text);
+    } else if (props.group === 'flaws' && source.kind === 'BAD') {
+      row.flawName = source.name;
+    } else return;
+    change([...lines.value, row]);
+  }
   function add() {
     if (!lines.value || !mayAdd.value) return;
     change([...lines.value, newLine()]);
@@ -256,10 +351,38 @@
   }
   function edit(index: number, key: string, value?: string | number | null) {
     if (!lines.value || !writable(key)) return;
-    change(lines.value.map((row, i) => (i === index ? { ...row, [key]: String(value ?? '') } : row)));
+    change(lines.value.map((row, i) => {
+      if (i !== index || convertedKey(row) === key) return row;
+      const next: InspectionLine = Object.assign({}, row, { [key]: String(value ?? '') });
+      if (props.group === 'rolls' && unitFields.every(writable) && writable('rollQuantity')
+        && [...unitFields, 'rollQuantity'].includes(key)) {
+        const converted = convertedRoll(next);
+        if (converted) next[converted.key] = converted.value;
+        else if (convertedKey(next)) next[convertedKey(next)!] = '';
+      }
+      if (key === 'levelValues' && writable('levelActual') && !levelChoices(next.levelValues).includes(next.levelActual))
+        next.levelActual = '';
+      return next;
+    }));
   }
 </script>
 <style scoped>
+  .flaw-camera {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    min-height: 40px;
+    color: var(--ant-color-primary);
+    cursor: pointer;
+  }
+  .flaw-camera input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    width: 100%;
+    cursor: pointer;
+  }
+  .flaw-camera:focus-within { outline: 2px solid currentColor; }
   .ant-input-number {
     width: 100%;
   }

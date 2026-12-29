@@ -25,6 +25,20 @@ export const inspectionLabels: Record<string, string> = {
   dyeLot: '缸号',
   shade: '色组',
   deltaE: '色差 ΔE',
+  supplierUnit: '供应商单位',
+  rollRate: '卷换算率',
+  rateMode: '供应商转物料方向',
+  inputUnit: '卷录入单位',
+  supplierMeasured: '供应商实检量',
+  inspectionLevel: '检验等级',
+  colorLight: '色光',
+  edgeDifference: '中边差',
+  endDifference: '头尾差',
+  skew: '纬斜',
+  handFeel: '手感',
+  levelValues: '级别值域',
+  levelAccepted: '合格级别',
+  levelActual: '实测级别',
   testName: '理化项目',
   testUnit: '单位',
   testMin: '下限',
@@ -152,7 +166,8 @@ export function inspectionAccess(kind: InspectionKind) {
     user.canEditField(resource + (row ? '' : 'Create'), key);
   const lineView = (group: InspectionGroup, column: string) => view(group) &&
     lineKeys(kind, group).includes(column) && fields(resource, column) && (column !== 'flawImages' || view('defectImages')) &&
-    (column !== 'testResult' || fields(resource, 'testMin', 'testMax', 'testValue'));
+    (column !== 'testResult' || fields(resource, 'testMin', 'testMax', 'testValue')
+      || fields(resource, 'levelValues', 'levelAccepted', 'levelActual'));
   const lineWrite = (group: InspectionGroup, column: string, row?: SupplyRow) =>
     column !== 'testResult' && lineView(group, column) && write(group, row) && user.canEditField(resource + (row ? '' : 'Create'), column);
   const canStatistics = () => can('statistics') && ['bizDate', 'status', 'inspectionType', 'result', 'rejected'].every(view);
@@ -160,15 +175,23 @@ export function inspectionAccess(kind: InspectionKind) {
     if (!canStatistics()) return false;
     if (field === 'dyeLots') return fabric && lineView('rolls', 'dyeLot');
     if (field === 'testedItems') return lineView('tests', 'testName');
-    if (field === 'failedItems') return lineView('tests', 'testName') && lineView('tests', 'testResult');
+    if (field === 'failedItems') return lineView('tests', 'testName') && lineView('tests', 'testResult')
+      && fields(resource, 'testMin', 'testMax', 'testValue', 'levelValues', 'levelAccepted', 'levelActual');
     return ['bizDate', 'batches', 'failedBatches', 'exemptBatches'].includes(field);
   }
   function viewWarehouse() {
     return user.hasPermission('basic:warehouse:query') && fields('basicWarehouse', 'name', 'code');
   }
+  const canCount = () => fabric && can('shortageCount') && sourceAllowed('INBOUND')
+    && fields(resource, 'countNumber', 'sourceId', 'sourceType', 'inspectionType', 'quantity', 'bizDate', 'warehouseId', 'rolls', 'rollNo', 'rollQuantity')
+    && fields('supplyInbound', 'materialBarcode', 'quantity', 'warehouseId', 'balance', 'available', 'materialId')
+    && ['stock:count:query', 'stock:count:add', 'stock:count:fabric'].every(key => user.hasPermission(key));
   function operations(row?: SupplyRow) {
     if (!row || !view('status')) return [];
     let options = nextActions(meta, row.status);
+    if (row.status === 'APPROVED' && row.sourceType === 'INBOUND' && row.inspectionType === 'FULL' && !row.countNumber && canCount()) {
+      options = [...options, 'shortageCount'];
+    }
     // 管理员停用提交后，已提交草稿仍可撤回。历史普通草稿没有提交状态。
     if (row.status === 'DRAFT' && view('submitted')) {
       if (row.submitted === '已提交') options = ['unsubmit', 'approve'];
@@ -176,7 +199,7 @@ export function inspectionAccess(kind: InspectionKind) {
     }
     return options.filter(op => can(op) && (!['approve', 'submit'].includes(op) || row.inspectionType !== 'EXEMPT' || canExempt()));
   }
-  return { user, resource, meta, can, canExempt, canReadPlan, canStatistics, statisticVisible, view, viewForSource, editable, write, lineView, lineWrite, operations, sourceAllowed } as const;
+  return { user, resource, meta, can, canCount, canExempt, canReadPlan, canStatistics, statisticVisible, view, viewForSource, editable, write, lineView, lineWrite, operations, sourceAllowed } as const;
 }
 
 export function inspectionValue(key: string, draft: InspectionDraft) {
