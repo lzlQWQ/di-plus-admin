@@ -10,6 +10,7 @@ import {
   type ExpenseImage,
   type Action,
   type FinanceDocument,
+  type InvoicePart,
   type ReceivableAction,
   type Kind,
   type Line,
@@ -53,6 +54,26 @@ export const receivableActions: Record<ReceivableAction, string> = {
   invoiceRevoke: '撤销发票审核',
   invoiceClear: '撤销开票',
 };
+// 所有计算使用原币十进制文本，前导零只属于票号，不参与金额格式化。
+export function invoiceBreakdown(parts: InvoicePart[], total?: string) {
+  const amount = new Decimal(total || '0').abs();
+  const numbers = new Set<string>();
+  let sum = new Decimal(0);
+  let error = '';
+  for (const part of parts) {
+    const number = part.invoiceNo.trim();
+    if (!number || number.length > 64 || number.includes('、')) error ||= '请填写每张发票号码，分票号码中不能含顿号';
+    if (numbers.has(number)) error ||= '同一单据的发票号码不能重复';
+    numbers.add(number);
+    if (!part.invoiceAmount || !/^\d{1,15}(?:\.\d{1,2})?$/.test(part.invoiceAmount) || !new Decimal(part.invoiceAmount).isPositive()
+      || new Decimal(part.invoiceAmount).isZero()) error ||= '发票金额须大于零，最多保留两位小数';
+    else sum = sum.plus(part.invoiceAmount);
+  }
+  if (parts.length < 2 || parts.length > 20) error ||= '分票须填写 2 至 20 张';
+  if (!sum.eq(amount)) error ||= '分票金额之和须等于原币合计绝对值';
+  return { sum: sum.toFixed(2), remaining: amount.minus(sum).toFixed(2), error };
+}
+
 export function canReviewReceivable(row: FinanceDocument, key: ReceivableAction) {
   if (!row.id || row.version == null || !row.partnerId || !row.currencyId || !row.totalAmount || !row.baseAmount) return false;
   if (!key.startsWith('invoice')) {
@@ -200,7 +221,7 @@ export function config(kind: Kind) {
   if (account) required.push('accountId');
   if (linked) required.push(...originKeys);
   if (!opening && !account && !linked) required.push('reason');
-  const reviewKeys: string[] = ({"payableadjust": ["submitTime"], "payableexpense": ["submitTime", "financeApproveTime"], "payablestatement": ["submitTime", "financeApproveTime", "managerApproveTime", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "prepayment": ["submitTime", "financeApproveTime", "managerApproveTime", "cashierApproveTime", "dueDate", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "payout": ["submitTime", "financeApproveTime", "cashierApproveTime", "dueDate", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "receivablestatement": ["financeApproveTime", "invoiceNo", "invoiceApproveTime"], "advance": ["financeApproveTime", "invoiceNo", "invoiceApproveTime"], "receipt": ["financeApproveTime"], "receivableexpense": ["financeApproveTime"]} as Partial<Record<Kind,string[]>>)[kind] ?? [];
+  const reviewKeys: string[] = ({"payableadjust": ["submitTime"], "payableexpense": ["submitTime", "financeApproveTime"], "payablestatement": ["submitTime", "financeApproveTime", "managerApproveTime", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "prepayment": ["submitTime", "financeApproveTime", "managerApproveTime", "cashierApproveTime", "dueDate", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "payout": ["submitTime", "financeApproveTime", "cashierApproveTime", "dueDate", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "receivablestatement": ["financeApproveTime", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "advance": ["financeApproveTime", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "receipt": ["financeApproveTime"], "receivableexpense": ["financeApproveTime"]} as Partial<Record<Kind,string[]>>)[kind] ?? [];
   const headers = [
     'date',
     'partnerType',

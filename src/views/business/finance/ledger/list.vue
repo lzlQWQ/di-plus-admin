@@ -1,5 +1,5 @@
 <template>
-  <section v-if="visibleViews.length && sources.length" :key="epoch" class="ledger" :class="{ docked: preview?.visible }">
+  <section v-if="visibleViews.length && sources.length" :key="epoch" class="ledger">
     <a-form class="query-form" :model="draft" :disabled="busy" @finish="search">
       <a-row v-if="origin" class="query-form-row">
         <a-form-item class="query-form-item">
@@ -17,7 +17,7 @@
             <a-radio-button v-if="payable" :value="true">应付</a-radio-button>
           </a-radio-group>
         </a-form-item>
-        <a-form-item class="query-form-item" label="记账期间">
+        <a-form-item class="query-form-item" :label="view === 'OPEN' ? '原单记账期间' : '记账期间'">
           <a-range-picker
             v-model:value="dates"
             :disabled="busy || !!origin"
@@ -25,6 +25,16 @@
             :presets="periods"
             @open-change="updatePeriods"
             @change="dateChanged"
+          />
+        </a-form-item>
+        <a-form-item v-if="view === 'OPEN'" class="query-form-item" label="核算时点">
+          <a-date-picker
+            v-model:value="draft.openAsOf"
+            show-time
+            value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="留空按当前核算"
+            aria-label="核算时点（上海时间）"
+            @change="search"
           />
         </a-form-item>
         <template v-if="!origin">
@@ -149,7 +159,7 @@
         <template #emptyText>{{ emptyText }}</template>
       </RecordTable>
       <div v-if="!failed && applied" class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="paging.pageNum"
           :page-size="paging.pageSize"
@@ -246,7 +256,7 @@
         DETAIL: '按记账时间计算余额，冲销另列。选择来源类型可筛选动态字段',
         QUARTER: '按记账日自然季度对账，首尾季度只统计所选期间，与款号季节无关',
         DOCUMENT: '按原单汇总记账和冲销，期初含所选期间之前的流水，可打开原单',
-        OPEN: '按原单过账日筛选。当前未结额为原单净额减已结抵扣额，计入已过账收付款和已确认核销，未扣草稿',
+        OPEN: `按原单过账日筛选，扣除${applied.value?.openAsOf ? '截至 ' + applied.value.openAsOf + '（上海时间）' : '当前'}有效的收付款和核销，未扣草稿`,
         SEASON: '按过账时对账行的款号季节分列。历史未留存或无明确款号的金额单列，冲销沿用过账季节',
       })[view.value]
   );
@@ -398,6 +408,7 @@
     if (busy.value || origin.value || !visibleViews.value.includes(key)) return;
     notes.reset();
     view.value = key;
+    draft.value.openAsOf = undefined;
     if (draft.value.kind && !rights.forView(key, draft.value.kind)) draft.value.kind = undefined;
     paging.headerFilters = [];
     paging.headerSort = undefined;
@@ -414,7 +425,7 @@
   }
   function search() {
     if (preview.value?.visible || preview.value?.busy || exporting.value) return;
-    const issue = periodIssue(dates.value?.[0], dates.value?.[1]);
+    const issue = periodIssue(dates.value?.[0], dates.value?.[1], view.value === 'OPEN' ? draft.value.openAsOf : undefined);
     if (issue || !dates.value) {
       generation++;
       loading.value = false;
@@ -566,9 +577,7 @@
     font-weight: 600;
   }
   @container (max-width:560px) {
-    .hint,
-    .docked .query-form,
-    .docked .table-btn-block {
+    .hint {
       display: none;
     }
   }

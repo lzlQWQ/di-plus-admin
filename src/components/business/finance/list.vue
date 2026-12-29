@@ -159,6 +159,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        :empty-hint="emptyHints[kind]"
         row-key="id"
         :query="query"
         :columns="company?.arranged ?? columns"
@@ -340,6 +341,20 @@
   import { errorReporter } from '/@/lib/error-reporter';
 
   const props = defineProps<{ kind: Kind }>();
+  const emptyHints: Record<Kind, string> = {
+    payableopening: '同一供应商或加工厂、同一币种只能有一笔已过账期初',
+    payableadjust: '应付调增记正数，调减记负数，每行注明原因',
+    payableexpense: '补运费和质量扣款可分别按正负金额核对',
+    receivableopening: '同一客户、同一币种只能有一笔已过账期初',
+    advance: '销售订单分期预收可在待预收池核对剩余额度',
+    prepayment: '预付额度按采购单或加工单核算，草稿也占用额度',
+    receivableadjust: '客户应收调增记正数，调减记负数，每行注明原因',
+    receivableexpense: '客户异常费用可按往来单位和业务日期核对',
+    receivablestatement: '对账来源为同一客户已过账的销售出库和退货明细',
+    payablestatement: '对账来源为已过账且有剩余额度的应付或外协结算',
+    receipt: '收款来源须已过账、同客户同币种且有可用余额',
+    payout: '付款来源须已过账、同往来方同币种且有可用余额',
+  };
   const kind = props.kind;
   const user = useUserStore();
   const api = financeApi(kind);

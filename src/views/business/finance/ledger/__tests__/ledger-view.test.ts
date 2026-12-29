@@ -126,6 +126,7 @@ async function mount() {
     'select-option',
     'checkbox',
     'range-picker',
+    'date-picker',
     'card',
     'tabs',
     'tab-pane',
@@ -162,6 +163,28 @@ it('余额→台账→原单全程只读，返回汇总恢复原页码及对象'
   expect(last().partnerId).toBeUndefined();
   expect(find('table').props.customRow(sample)['aria-current']).toBeUndefined();
   expect(find('table').props.customRow(find('table').props['data-source'][0])['aria-current']).toBe(true);
+});
+it('未结核算时点进入导出，切换视图和重置后清除', async () => {
+  const { find, last, root } = await mount();
+  find('a-tabs').props.onChange('OPEN');
+  await settle();
+  const time = last().startDate + ' 10:20:30';
+  const select = async () => {
+    find('a-date-picker').props['onUpdate:value'](time);
+    find('a-date-picker').props.onChange(time);
+    await settle();
+    expect(last().openAsOf).toBe(time);
+  };
+  await select();
+  await click(root, '导出');
+  expect(api.exportExcel).toHaveBeenCalledWith(last());
+  await click(root, '重置');
+  expect(last().openAsOf).toBeUndefined();
+  await select();
+  find('a-tabs').props.onChange('BALANCE');
+  await settle();
+  expect(last().openAsOf).toBeUndefined();
+  expect(find('a-date-picker')).toBeUndefined();
 });
 it('往来明细读取来源动态列，重排和导出一致，季度对账清除来源值', async () => {
   const { root, find, last } = await mount();

@@ -32,6 +32,15 @@ const input: LedgerQuery = {
   headerSort: { field: 'closing', asc: false },
 };
 
+it('核算时点仅传给未结构成，保留秒和记录授权', () => {
+  const openAsOf = '2026-03-18 13:12:11';
+  expect(requestFor({ ...input, view: 'OPEN', openAsOf }, rights)?.openAsOf).toBe(openAsOf);
+  expect(requestFor({ ...input, openAsOf }, rights)?.openAsOf).toBeUndefined();
+  expect(requestFor({ ...input, view: 'OPEN', openAsOf: '2025-11-18 23:59:59' }, rights)).toBeUndefined();
+  denied.add('financeLedger.settledAmount');
+  expect(requestFor({ ...input, view: 'OPEN', openAsOf }, rights)).toBeUndefined();
+});
+
 it('单据、未结和季节分开授权，不能将其他汇总直接下钻为整个账户', () => {
   expect(ledgerColumns('DOCUMENT', rights).map((c) => c.dataIndex)).toContain('number');
   expect(ledgerColumns('SEASON', rights).map((c) => c.dataIndex)).toContain('season');

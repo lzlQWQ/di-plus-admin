@@ -6,6 +6,7 @@ import { systemFields } from '/@/components/business/design/required-fields';
 import { financeApi, type Kind } from '/@/api/business/finance/finance-api';
 import {
   auditTime,
+  invoiceBreakdown,
   config,
   amounts,
   numberIssue,
@@ -45,6 +46,29 @@ beforeEach(() => {
 });
 
 describe('财务复核与来源操作的固定路径', () => {
+  it('分票只提交单据定位和分票数据，不推断或混用单票字段', async () => {
+    const invoiceParts = [
+      { invoiceNo: '001', invoiceAmount: '0.01' },
+      { invoiceNo: '002', invoiceAmount: '999999999999999.98' },
+    ];
+    const row = { id: '9007199254740993', version: 5 };
+    const total = '-999999999999999.99';
+    expect(invoiceBreakdown(invoiceParts, total)).toEqual({ sum: '999999999999999.99', remaining: '0.00', error: '' });
+    expect(invoiceBreakdown(invoiceParts, '1.00').error).toContain('合计');
+    expect(invoiceBreakdown([invoiceParts[0], { ...invoiceParts[1], invoiceNo: ' 001 ' }], total).error).toContain('重复');
+    expect(invoiceBreakdown([invoiceParts[0], { ...invoiceParts[1], invoiceNo: 'A、B' }], total).error).toContain('顿号');
+    await financeApi('receivablestatement').reviewReceivable('invoice', [row], undefined, invoiceParts);
+    expect(putRequest).toHaveBeenLastCalledWith('/admin/finance/receivablestatement/invoice', { documents: [row], invoiceParts });
+    await financeApi('payablestatement').review('invoice', { ...row, invoiceParts });
+    expect(putRequest).toHaveBeenLastCalledWith('/admin/finance/payablestatement/reviews/invoice', { ...row, invoiceParts });
+  });
+  it('应收独立授予票面金额，不能绕过明细金额查看权', () => {
+    const { view } = useFinanceAccess('receivablestatement');
+    expect(view('invoiceAmount')).toBe(true);
+    user.denied.add('financeReceivablestatement.amount');
+    expect(view('invoiceAmount')).toBe(false);
+    expect(view('invoiceNo')).toBe(true);
+  });
   it('预收审核只提交单据主键和版本，关闭与恢复分别授权', async () => {
     const service = financeApi('advance');
     const origin = {
@@ -56,6 +80,9 @@ describe('财务复核与来源操作的固定路径', () => {
       totalAmount: '300',
       closed: false,
       poolVersion: 0,
+      reservedAmount: '0',
+      remainingAmount: '300.00',
+      installmentCount: 0,
     };
     await service.reviewReceivable('financeApprove', [origin]);
     expect(putRequest).toHaveBeenCalledWith('/admin/finance/advance/financeApprove', {

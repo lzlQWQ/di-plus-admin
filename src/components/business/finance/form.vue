@@ -32,8 +32,12 @@
               <a-form-item label="来源销售单">
                 <a-input disabled :value="draft.advanceSalesName" />
               </a-form-item>
+              <a-form-item v-if="draft.advanceRemaining && view('totalAmount')" label="本期可预收上限">
+                <a-input disabled :value="displayDecimal(draft.advanceRemaining)" />
+              </a-form-item>
               <a-form-item v-if="view('contractNo')" label="客户合同号" :required="canEditContract">
-                <a-input v-model:value.trim="draft.contractNo" :disabled="!canEditContract || locked" :maxlength="80" placeholder="填写原合同编号" />
+                <a-input v-model:value.trim="draft.contractNo" :disabled="!canEditContract || locked || linkedContract" :maxlength="80" placeholder="填写原合同编号" />
+                <span v-if="linkedContract">沿用同一销售单的合同号</span>
               </a-form-item>
             </template>
             <a-form-item
@@ -116,7 +120,7 @@
               >
             </a-form-item>
           </a-form>
-          <span v-if="contextLocked && editable" class="hint">如需更换往来对象或币种，请先移除已选来源。</span>
+          <span v-if="contextLocked && editable" class="hint">{{ kind === 'payableexpense' ? '更换供应商或币种前，请移除本次带入的运费行。' : '如需更换往来对象或币种，请先移除已选来源。' }}</span>
           <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" :projection-only="previewOnly" />
         </div>
       </RecordSection>
@@ -492,6 +496,7 @@
     actions,
     operations,
     amounts,
+    matchIssue,
     numberIssue,
     valuesChanged,
     labelKey,
@@ -536,7 +541,11 @@
   const locked = computed(() => busy.value || !!uploading.value);
   const selectionEpoch = ref(0);
   const lines = computed(() => draft.value.lines ?? []);
-  const contextLocked = computed(() => meta.linked && (lines.value.length > 0 || !view('lines')));
+  // 同一草稿中，已按报价试算的行与所选供应商、币种绑定。删除带入行后恢复选择。
+  const estimatedLines = ref(new Set<Line>());
+  const contextLocked = computed(() =>
+    meta.linked ? lines.value.length > 0 || !view('lines') : kind === 'payableexpense' && lines.value.some((row) => estimatedLines.value.has(row))
+  );
   const prior = computed(() => new Map(original.value?.lines?.map((row) => [row.id, row])));
   const checked = ref<Id[]>([]);
   const initial = ref('');
@@ -612,6 +621,10 @@
     const row = original.value;
     if (!row) return [];
     return [...meta.reviewKeys, ...auditKeys].filter((key) => view(key)).map((key) => {
+      if (key === 'invoiceNo' && row.invoiceParts?.length && view('invoiceAmount')) {
+        const text = row.invoiceParts.map((part) => part.invoiceNo + '（' + displayDecimal(part.invoiceAmount) + '）').join('、');
+        return { key, title: '分票明细', text };
+      }
       const value = Reflect.get(row, key);
       const text = key.endsWith('Time') ? auditTime(value) : key === 'invoiceAmount' ? displayDecimal(value) : value || '—';
       return { key, title: titles[key], text };
@@ -695,7 +708,7 @@
     if (meta.linked && draft.value.partnerId === id) pickedPartner.value = label;
   }
   function rememberCurrency(id?: Id, label?: string) {
-    if (meta.linked && draft.value.currencyId === id) pickedCurrency.value = label;
+    if ((meta.linked || kind === 'payableexpense') && draft.value.currencyId === id) pickedCurrency.value = label;
   }
   function changeType(type: string) {
     if (
@@ -905,6 +918,7 @@
     const result: Line = {};
     for (const key of lineKeys.filter(write)) if (row[key] != null) result[key] = row[key];
     if (result.subjectId) result.subjectName = row.subjectName;
+    if (estimatedLines.value.has(row)) estimatedLines.value.add(result);
     rows.copy('lines', row, result);
     return result;
   }
@@ -952,6 +966,7 @@
     const values = { amount, reason: '运费' };
     if (index < 0) (draft.value.lines ??= []).push(values);
     else Object.assign(lines.value[index], values);
+    estimatedLines.value.add(lines.value[index < 0 ? lines.value.length - 1 : index]);
     checked.value = [];
     extra.design.queue('详情·添加明细');
   }
@@ -987,9 +1002,11 @@
     visible.value = false;
     busy.value = false;
     original.value = undefined;
+    linkedContract.value = false;
     subjectLabels.value = {};
     pickedPartner.value = undefined;
     pickedCurrency.value = undefined;
+    estimatedLines.value.clear();
     uploading.value = undefined;
     downloading.value = undefined;
     draft.value = {};
@@ -1002,6 +1019,7 @@
     if (locked.value || confirm) return false;
     return !visible.value || !!(await panel.value?.requestClose());
   }
+  const linkedContract = ref(false);
   const canEditContract = computed(
     () => editable.value && view('contractNo') && user.canEditField(meta.resource + (original.value ? '' : 'Create'), 'contractNo')
   );
@@ -1033,6 +1051,7 @@
         return;
       }
       original.value = creating ? undefined : record;
+      linkedContract.value = !!sale?.installmentCount;
       if (record && !creating) draft.value = JSON.parse(JSON.stringify(record));
       else {
         const partnerType = meta.linked ? partners().find((partner) => meta.originTypes.some((type) => canPick(type, partner, true))) : partners()[0];
@@ -1059,10 +1078,13 @@
             advanceSalesId: sale.id,
             advanceSalesName: sale.number,
             advanceSalesVersion: sale.version,
+            advancePoolVersion: sale.poolVersion,
+            advanceRemaining: sale.remainingAmount,
+            contractNo: sale.contractNo ?? undefined,
             partnerId: sale.customerId,
             partnerName: sale.customerName,
             exchangeRate: '1',
-            lines: [{ amount: sale.totalAmount }],
+            lines: [{ amount: sale.remainingAmount }],
           });
         }
       }
@@ -1109,6 +1131,7 @@
           return warn('advanceSalesId', '请检查待预收来源及合同号权限');
         patch.advanceSalesId = draft.value.advanceSalesId;
         patch.advanceSalesVersion = draft.value.advanceSalesVersion;
+        patch.advancePoolVersion = draft.value.advancePoolVersion;
       }
       if (canEditContract.value && (!old || old.contractNo !== draft.value.contractNo)) {
         if (!draft.value.contractNo?.trim()) return warn('contractNo', '请填写客户合同号');
@@ -1170,6 +1193,10 @@
         patch.lines = submitted;
     }
     if (view('amount') && totals.value.totalAmount === '0.00') return warn('lines', '原币合计不能为零', 0);
+    if (!old && draft.value.advanceSalesId && totals.value.totalAmount) {
+      const limitIssue = matchIssue(totals.value.totalAmount, draft.value.advanceRemaining);
+      if (limitIssue) return warn('lines', limitIssue, 0);
+    }
     if (view('amount') && view('exchangeRate') && /^-?0\.00$/.test(totals.value.baseAmount ?? ''))
       return warn('exchangeRate', '折算本币后金额为零，请检查汇率和明细金额');
     if (old) {

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Review from '/@/components/business/finance/payable-review.vue';
-import { useFinanceAccess } from '/@/api/business/finance/finance-model';
+import { payableLabels, useFinanceAccess } from '/@/api/business/finance/finance-model';
 import type { FinanceDocument } from '/@/api/business/finance/finance-api';
 
 const mocks = vi.hoisted(() => ({ update: vi.fn(), denied: new Set<string>() }));
@@ -90,6 +90,19 @@ describe('应付审批交互', () => {
     expect(content(root)).not.toContain('登记发票');
     expect(all(root).some((x) => content(x) === '主管审批')).toBe(false);
     expect(content(root)).toContain('财审');
+  });
+  it.each(['invoiceNo', 'invoiceAmount'])('撤销 %s 查看权后隐藏登记、票审和撤审', async (key) => {
+    mocks.denied.add(key);
+    const root = await mount({ ...row, status: 'APPROVED', invoiceNo: '01、02', invoiceSplit: true });
+    expect(content(root)).toContain('财审');
+    for (const label of [payableLabels.invoice, payableLabels.invoiceCheck, payableLabels.invoiceUndo]) {
+      expect(all(root).some((entry) => entry.type === 'menu-item' && content(entry) === label)).toBe(false);
+    }
+  });
+  it('来源金额裁剪导致分票明细缺失时禁用审票', async () => {
+    const root = await mount({ ...row, status: 'APPROVED', invoiceNo: '01、02', invoiceSplit: true });
+    const check = all(root).find((entry) => entry.type === 'menu-item' && content(entry) === payableLabels.invoiceCheck);
+    expect(check?.props.disabled).toBe(true);
   });
   it('采购付款申请只发已保存的版本，明确确认后执行', async () => {
     const root = await mount(row);

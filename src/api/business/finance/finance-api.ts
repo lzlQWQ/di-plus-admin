@@ -64,6 +64,10 @@ export interface AdvanceSource {
   totalAmount: string;
   closed: boolean;
   poolVersion: number;
+  reservedAmount: string;
+  remainingAmount: string;
+  installmentCount: number;
+  contractNo?: string | null;
 }
 export type ReceivableAction = 'reject' | 'financeApprove' | 'financeRevoke' | 'invoice' | 'invoiceApprove' | 'invoiceRevoke' | 'invoiceClear';
 export type FinanceImport = Record<string, string>;
@@ -86,6 +90,10 @@ export interface Line extends Partial<Origin> {
   reason?: string;
   rowExtensions?: Values;
 }
+export interface InvoicePart {
+  invoiceNo: string;
+  invoiceAmount: string | null;
+}
 export interface FinanceDocument extends Partial<Record<ExpenseLink | ExpenseImage, Id>> {
   submitTime?: string;
   financeApproveTime?: string;
@@ -94,6 +102,8 @@ export interface FinanceDocument extends Partial<Record<ExpenseLink | ExpenseIma
   cashierApproveTime?: string;
   invoiceNo?: string;
   invoiceAmount?: string;
+  invoiceSplit?: boolean;
+  invoiceParts?: InvoicePart[];
   invoiceApproveTime?: string;
   dueDate?: string;
   fabricPurchaseName?: string;
@@ -122,6 +132,8 @@ export interface FinanceDocument extends Partial<Record<ExpenseLink | ExpenseIma
   advanceSalesId?: Id;
   advanceSalesName?: string;
   advanceSalesVersion?: number;
+  advancePoolVersion?: number;
+  advanceRemaining?: string;
   contractNo?: string;
   remark?: string;
   totalAmount?: string;
@@ -369,8 +381,11 @@ export function financeApi(kind: Kind) {
     },
   };
   return {
-    reviewReceivable: (action: ReceivableAction, rows: FinanceDocument[], invoiceNo?: string) =>
-      response<{ count: number }>(submitReview(kind, action, { documents: rows.map(({ id, version }) => ({ id, version })), invoiceNo })),
+    reviewReceivable: (action: ReceivableAction, rows: FinanceDocument[], invoiceNo?: string, invoiceParts?: InvoicePart[]) =>
+      response<{ count: number }>(submitReview(kind, action, {
+        documents: rows.map(({ id, version }) => ({ id, version })),
+        ...(invoiceParts ? { invoiceParts } : { invoiceNo }),
+      })),
     advancePool: (keyword: string) => response<AdvanceSource[]>(getRequest('/admin/finance/advance/pool', { keyword })),
     changeAdvancePool: ({ id, version, poolVersion, closed }: AdvanceSource) => {
       const body = { id, version, poolVersion };

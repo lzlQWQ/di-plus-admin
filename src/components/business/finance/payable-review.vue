@@ -29,11 +29,18 @@
         <a-date-picker v-model:value="draft.dueDate" value-format="YYYY-MM-DD" :disabled="saving" placeholder="不填保留原到期日" />
       </a-form-item>
       <template v-if="action === 'invoice'">
-        <a-form-item label="发票号码" name="invoiceNo"><a-input v-model:value="draft.invoiceNo" :maxlength="64" :disabled="saving" /></a-form-item>
-        <a-form-item label="发票金额" name="invoiceAmount"
-          ><DecimalNumber v-model:value="draft.invoiceAmount" :controls="false" :disabled="saving"
-        /></a-form-item>
-        <p>金额须与原币合计绝对值一致。清空两项可撤回尚未审核的发票。</p>
+        <InvoiceParts v-model:rows="draft.invoiceParts" :total="targets[0]?.totalAmount" :disabled="saving" allow-split payable />
+        <p v-if="draft.invoiceParts.length === 1">金额须等于原币合计绝对值。清空两项可撤回尚未审核的发票。</p>
+        <a-button v-else-if="targets[0]?.invoiceNo" :disabled="saving" @click="draft.invoiceParts = [{ invoiceNo: '', invoiceAmount: null }]">
+          清空全部发票
+        </a-button>
+      </template>
+      <template v-if="action === 'invoiceCheck' || action === 'invoiceUndo'">
+        <div v-for="row in targets" :key="row.id">
+          <strong>{{ row.number }} · {{ displayDecimal(row.invoiceAmount) }}</strong>
+          <p v-for="part in row.invoiceParts" :key="part.invoiceNo">{{ part.invoiceNo }} · {{ displayDecimal(part.invoiceAmount) }}</p>
+          <p v-if="!row.invoiceParts">{{ row.invoiceNo }}</p>
+        </div>
       </template>
       <template v-if="action === 'price'">
         <a-form-item
@@ -59,8 +66,9 @@
   import { computed, ref, watch } from 'vue';
   import { DownOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
-  import { financeApi, type FinanceDocument, type Kind, type Line, type PayableAction } from '/@/api/business/finance/finance-api';
-  import { payableLabels, payableOperations, useFinanceAccess } from '/@/api/business/finance/finance-model';
+  import { financeApi, type FinanceDocument, type Kind, type Line, type PayableAction, type InvoicePart } from '/@/api/business/finance/finance-api';
+  import { invoiceBreakdown, payableLabels, payableOperations, useFinanceAccess } from '/@/api/business/finance/finance-model';
+  import InvoiceParts from '/@/components/business/finance/components/invoice-parts.vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
@@ -73,7 +81,7 @@
   const { can, view, meta, sourcesVisible } = useFinanceAccess(props.kind);
   const action = ref<PayableAction>();
   const saving = ref(false);
-  const draft = ref<{ dueDate?: string | null; invoiceNo?: string; invoiceAmount?: string | null; prices: (string | undefined | null)[] }>({ prices: [] });
+  const draft = ref<{ dueDate?: string | null; invoiceParts: InvoicePart[]; prices: (string | undefined | null)[] }>({ prices: [], invoiceParts: [] });
   const fields: Partial<Record<PayableAction, string>> = {
     submit: 'submitTime',
     withdraw: 'submitTime',
@@ -123,6 +131,7 @@
         return row.status === 'DRAFT' && !!row.submitTime === (op === 'withdraw') && (op !== 'purchaseRequest' || row.partnerType === 'SUPPLIER');
       }
       if (row.status !== 'APPROVED') return false;
+      if (op.startsWith('invoice') && row.invoiceSplit && !row.invoiceParts?.length) return false;
       if (op === 'invoice') return !row.invoiceApproveTime && !row.financeApproveTime;
       if (op === 'invoiceCheck' || op === 'invoiceUndo')
         return !!row.invoiceNo && !row.financeApproveTime && !!row.invoiceApproveTime === (op === 'invoiceUndo');
@@ -148,8 +157,8 @@
     const row = props.targets[0];
     draft.value = {
       prices: props.lines?.map((line) => line.amount) ?? [],
-      invoiceNo: op === 'invoice' ? row.invoiceNo : undefined,
-      invoiceAmount: op === 'invoice' ? row.invoiceAmount ?? row.totalAmount?.replace(/^-/, '') : undefined,
+      invoiceParts: op !== 'invoice' ? [] : row.invoiceParts?.map((part) => ({ ...part })) ??
+        [{ invoiceNo: row.invoiceNo ?? '', invoiceAmount: row.invoiceAmount ?? row.totalAmount?.replace(/^-/, '') ?? null }],
     };
     action.value = op;
   }
@@ -162,10 +171,17 @@
       let body: Record<string, unknown> = { items };
       if (dateVisible.value && draft.value.dueDate) body.dueDate = draft.value.dueDate;
       if (op === 'invoice') {
-        const invoiceNo = draft.value.invoiceNo?.trim() ?? '';
-        const invoiceAmount = draft.value.invoiceAmount || null;
-        if (!!invoiceNo !== !!invoiceAmount) return message.warning('发票号码和金额请同时填写或清空');
-        body = { ...items[0], invoiceNo, invoiceAmount };
+        const invoiceParts = draft.value.invoiceParts;
+        if (invoiceParts.length > 1) {
+          const { error } = invoiceBreakdown(invoiceParts, props.targets[0].totalAmount);
+          if (error) return message.warning(error);
+          body = { ...items[0], invoiceParts };
+        } else {
+          const invoiceNo = invoiceParts[0].invoiceNo.trim();
+          const invoiceAmount = invoiceParts[0].invoiceAmount || null;
+          if (!!invoiceNo !== !!invoiceAmount) return message.warning('发票号码和金额请同时填写或清空');
+          body = { ...items[0], invoiceNo, invoiceAmount };
+        }
       }
       if (props.lines) {
         const lines = props.lines.map((line, index) => ({ id: line.id, ...(op === 'price' ? { amount: draft.value.prices[index] } : {}) }));

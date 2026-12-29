@@ -35,7 +35,7 @@ const labels = {
   ...identity,
   season: '过账季节',
   settledAmount: '已结抵扣额',
-  unsettledAmount: '当前未结额',
+  unsettledAmount: '未结额',
   quarter: '季度',
   kind: '来源类型',
   number: '财务单号',
@@ -49,6 +49,7 @@ export interface LedgerQuery extends HeaderQuery, NoteQuery {
   view: LedgerView;
   startDate: string;
   endDate: string;
+  openAsOf?: string;
   pageNum: number;
   pageSize: number;
   payable?: boolean;
@@ -181,10 +182,11 @@ export function formatLedger(key: string, value: unknown) {
   if (key === 'entryTime') return auditTime(String(value));
   return String(value);
 }
-export function periodIssue(start?: string, end?: string) {
+export function periodIssue(start?: string, end?: string, openAsOf?: string) {
   if (!start || !end) return '请选择记账期间';
   if (start > end) return '记账开始日期不能晚于结束日期';
   if (dayjs(end).isAfter(dayjs(start).add(5, 'year'))) return '记账期间最长为 5 年';
+  if (openAsOf && openAsOf.slice(0, 10) < start) return '核算时点不能早于记账起始日';
 }
 export function drilldown(row: LedgerRow, query: LedgerQuery, access: Access): LedgerQuery | undefined {
   if (
@@ -232,7 +234,7 @@ export function requestFor(
   sourceColumns: readonly { dataIndex: string; headerFilterGroup?: string }[] = []
 ): LedgerQuery | undefined {
   const { view, kind, partnerId, partnerType, startDate, endDate } = query;
-  if (!access.allowed(view) || periodIssue(startDate, endDate)) return;
+  if (!access.allowed(view) || periodIssue(startDate, endDate, view === 'OPEN' ? query.openAsOf : undefined)) return;
   if (partnerId && (!access.field('partnerId') || !partnerType)) return;
   if (kind && (!access.field('kind') || !access.forView(view, kind))) return;
   if (query.extensionFilter && (view !== 'DETAIL' || !kind || !access.detail(kind))) return;
@@ -251,6 +253,7 @@ export function requestFor(
     currencyCode: query.currencyCode?.trim() || undefined,
   };
   if (query.extensionFilter) result.extensionFilter = query.extensionFilter;
+  if (view === 'OPEN' && query.openAsOf) result.openAsOf = query.openAsOf;
   if (view === 'DETAIL' && query.noteFilter) result.noteFilter = query.noteFilter;
   if (view === 'DETAIL' && query.noteSort && query.noteAsc != null && !query.headerSort) {
     result.noteSort = query.noteSort;

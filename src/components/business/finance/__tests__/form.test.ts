@@ -141,6 +141,7 @@ function mount(kind: Kind, previewOnly = false) {
     'a-tag',
     'a-radio',
     'a-radio-group',
+    'a-checkbox',
     'a-alert',
     'a-tabs',
     'a-tab-pane',
@@ -497,22 +498,60 @@ describe('财务单据草稿', () => {
     field('币种')['onUpdate:value']('31');
     await settle();
     await click(root, '匹配运费');
-    const input = { supplierId: id, transportId: '81', depart: '甲', destination: '乙', qty: 3, date: '2026-12-29', unit: '箱' };
+    const input = { supplierId: id, currencyId: '31', transportId: '81', depart: '甲', destination: '乙', qty: 3, date: '2026-12-29', unit: '箱' };
     for (const [key, value] of Object.entries({ 运输方式: '81', 出发地: '甲', 目的地: '乙', 计费数量: 3, 发运日期: input.date, 计价单位: '箱' }))
       field(key)['onUpdate:value'](value);
     await settle();
-    api.getRequest.mockResolvedValueOnce({ data: { supplierId: id, transportId: '81', price: '0.335' } });
+    const quote = { supplierId: id, transportId: '81', price: '0.335' };
+    api.getRequest.mockResolvedValueOnce({ data: { ...quote, currencyId: '32', currencyName: 'USD · 美元' } });
+    await click(root, '试算运费');
+    expect(api.warning).toHaveBeenLastCalledWith('请核对报价币种与单据币种');
+    expect(panel().draft.lines[0].amount).toBeUndefined();
+    api.getRequest.mockResolvedValueOnce({ data: { ...quote, currencyId: '31', currencyName: 'CNY · 人民币' } });
     await click(root, '试算运费');
     expect(api.getRequest).toHaveBeenCalledWith('/admin/basic/freight/matches', input);
     expect(panel().draft.lines[0].amount).toBeUndefined();
     await click(root, '带入运费');
     expect(panel().draft.lines[0]).toMatchObject({ amount: '1.01', reason: '运费' });
+    expect(field('币种').disabled).toBe(true);
+    expect(field('往来对象').disabled).toBe(true);
     expect(api.postRequest).not.toHaveBeenCalled();
     api.denied.add('basicFreight.price');
     const denied = mount('payableexpense');
     await denied.editor.showModal();
     await settle();
     expect(content(denied.root)).not.toContain('匹配运费');
+  });
+
+  it('未标币种的旧报价需要人工确认，重新试算后清除确认', async () => {
+    const { editor, root, panel } = mount('payableexpense');
+    await editor.showModal();
+    await settle();
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('往来对象')['onUpdate:value'](id);
+    field('币种')['onUpdate:value']('31');
+    (field('币种').onOptionChange ?? field('币种')['onOption-change'])('31', 'CNY · 人民币');
+    await settle();
+    await click(root, '匹配运费');
+    for (const [key, value] of Object.entries({ 运输方式: '81', 出发地: '甲', 目的地: '乙', 计费数量: 2, 发运日期: '2026-12-29', 计价单位: '箱' }))
+      field(key)['onUpdate:value'](value);
+    const quote = { data: { supplierId: id, transportId: '81', price: '10.56' } };
+    api.getRequest.mockResolvedValueOnce(quote).mockResolvedValueOnce(quote);
+    await settle();
+    await click(root, '试算运费');
+    const apply = () => all(root).find((el) => el.type === 'a-button' && content(el).trim() === '带入运费')!.props;
+    expect(apply().disabled).toBe(true);
+    expect(content(root)).toContain('CNY · 人民币');
+    field('确认报价币种')['onUpdate:checked'](true);
+    await settle();
+    expect(apply().disabled).toBe(false);
+    await click(root, '试算运费');
+    expect(apply().disabled).toBe(true);
+    field('确认报价币种')['onUpdate:checked'](true);
+    await settle();
+    await click(root, '带入运费');
+    expect(panel().draft.lines[0].amount).toBe('21.12');
+    expect(api.postRequest).not.toHaveBeenCalled();
   });
 
   it('应付异常费用支持减款，零金额与任一行缺少费用原因时均不提交', async () => {
@@ -548,6 +587,52 @@ describe('财务单据草稿', () => {
       }),
       undefined
     );
+  });
+  it('销售多期预收沿用合同，按剩余额度校验并携带来源版本', async () => {
+    const { editor, root, panel } = mount('advance');
+    await editor.showModal(undefined, false, {
+      id,
+      version: 3,
+      number: 'XS-001',
+      customerId: '61',
+      customerName: '示例客户',
+      totalAmount: '100.001',
+      reservedAmount: '70.05',
+      remainingAmount: '29.95',
+      installmentCount: 2,
+      contractNo: '000174',
+      closed: false,
+      poolVersion: 6,
+    });
+    await settle();
+    const draft = panel().draft;
+    expect(draft.contractNo).toBe('000174');
+    expect(draft.lines[0].amount).toBe('29.95');
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('币种')['onUpdate:value']('31');
+    field('收款账户')['onUpdate:value']('38');
+    draft.lines[0].subjectId = '201';
+    draft.lines[0].amount = '29.96';
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenLastCalledWith(expect.stringContaining('超出本次可用额度 29.95'));
+    expect(api.postRequest).not.toHaveBeenCalled();
+    draft.lines[0].amount = '29.95';
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(
+      '/admin/finance/advance',
+      expect.objectContaining({
+        advanceSalesId: id,
+        advanceSalesVersion: 3,
+        advancePoolVersion: 6,
+        contractNo: '000174',
+        partnerId: '61',
+        lines: [{ subjectId: '201', amount: '29.95' }],
+      }),
+      undefined
+    );
+    expect(api.postRequest.mock.calls[0][1]).not.toHaveProperty('advanceRemaining');
   });
   it('预收款负数仍需拦截', async () => {
     api.getRequest.mockResolvedValueOnce({ data: record });
