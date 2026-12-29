@@ -155,3 +155,96 @@ it('原有工作簿资源保留按版本读取与独立保存能力', async () =
   expect(read).toHaveBeenCalledWith('/admin/pageFields/qualityPlan/page', { ids: row.id, size: 1 });
   expect(write).toHaveBeenCalledWith('/admin/pageFields/qualityPlan/values', { id: row.id, version: 0, revision: 1, values: { edit: ['新值'] } });
 });
+
+it('字段定义未到时快速切换档案，最后一次打开要等自己的记录加载完成', async () => {
+  let resolveSchema!: (value: unknown) => void;
+  let resolveEntry!: (value: unknown) => void;
+  const schema = new Promise((resolve) => (resolveSchema = resolve));
+  const entry = new Promise((resolve) => (resolveEntry = resolve));
+  read.mockImplementation((url: string) => (url.endsWith('/extensions') ? schema : entry));
+  const extra = await setup('productBrand');
+  const first = extra.load('1', 3);
+  let done = false;
+  const second = extra.load(row.id, row.version).then(() => (done = true));
+  resolveSchema({ data: { revision, fields: [field('edit')] } });
+  await first;
+  await nextTick();
+  expect(done).toBe(false);
+  expect(extra.ready.value).toBe(false);
+  expect(read.mock.calls.filter(([url]) => url.endsWith('/page'))).toEqual([
+    ['/admin/pageFields/productBrand/page', { ids: row.id, size: 1 }],
+  ]);
+  resolveEntry({ data: { rows: [{ ...row, editable: true }] } });
+  await second;
+  expect(extra.ready.value).toBe(true);
+  expect(extra.dirty.value).toBe(false);
+  expect(extra.problem.value).toBe('');
+  expect(extra.recordId.value).toBe(row.id);
+});
+
+it('工作簿撤权后不自动重读旧记录，也不接受撤权前发出的迟到响应', async () => {
+  const extra = await setup('productBrand');
+  let resolveEntry!: (value: unknown) => void;
+  read.mockReturnValueOnce(new Promise((resolve) => (resolveEntry = resolve)));
+  const opening = extra.load(row.id, row.version);
+  user.permissionsReady = false;
+  await nextTick();
+  user.permissionsReady = true;
+  await nextTick();
+  resolveEntry({ data: { rows: [{ ...row, editable: true }] } });
+  await opening;
+  await nextTick();
+  expect(read.mock.calls.filter(([url]) => url.endsWith('/page'))).toHaveLength(1);
+  expect(extra.recordId.value).toBeUndefined();
+  expect(extra.design.values.value).toEqual({});
+  expect(extra.ready.value).toBe(false);
+  expect(extra.problem.value).toContain('权限');
+  await extra.load(row.id, row.version);
+  expect(extra.ready.value).toBe(true);
+  expect(extra.problem.value).toBe('');
+});
+
+it('首次加载定义期间撤权，旧定义返回时不能误判为无扩展字段的正常详情', async () => {
+  let resolveSchema!: (value: unknown) => void;
+  const schema = new Promise((resolve) => (resolveSchema = resolve));
+  read.mockReturnValue(schema);
+  const extra = await setup('productBrand');
+  const opening = extra.load(row.id, row.version);
+  user.permissionsReady = false;
+  await nextTick();
+  resolveSchema({ data: { revision, fields: [field('edit')] } });
+  await opening;
+  expect(extra.problem.value).toContain('权限');
+  expect(extra.validate()).toBe(false);
+  expect(extra.recordId.value).toBeUndefined();
+});
+
+it('卸载时遗留的空响应不再给已关闭的详情回写警告', async () => {
+  const extra = await setup('productBrand');
+  let finish!: (value: unknown) => void;
+  read.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  const opening = extra.load(row.id, row.version);
+  unmount();
+  unmount = vi.fn();
+  finish({ data: { rows: [] } });
+  await opening;
+  expect(extra.ready.value).toBe(false);
+  expect(extra.problem.value).toBe('');
+});
+
+it.each([
+  { rows: [], reason: '查看权限' },
+  { rows: [{ ...row, id: '2' }], reason: '记录不符' },
+  { rows: [{ ...row, version: 1 }], reason: '版本' },
+  { rows: [{ ...row, version: null }], reason: '版本' },
+])('工作簿异常响应提示 $reason 并阻止保存', async ({ rows, reason }) => {
+  const extra = await setup('productBrand');
+  read.mockResolvedValueOnce({ data: { rows } });
+  await extra.load(row.id, row.version);
+  expect(extra.problem.value).toContain(reason);
+  expect(extra.ready.value).toBe(false);
+  expect(extra.dirty.value).toBe(false);
+  expect(extra.validate()).toBe(false);
+  await expect(extra.saveOnly()).rejects.toThrow();
+  expect(write).not.toHaveBeenCalled();
+});

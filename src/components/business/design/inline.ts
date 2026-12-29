@@ -1,4 +1,4 @@
-import { computed, inject, nextTick, provide, ref, watch, type InjectionKey } from 'vue';
+import { computed, inject, nextTick, onScopeDispose, provide, ref, watch, type InjectionKey } from 'vue';
 import { message } from 'ant-design-vue';
 import { getRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -47,6 +47,10 @@ export function useInlineFields(resource: Module) {
   const dirty = computed(() => (writable.value || !!problem.value) && Object.keys(patch.value).length > 0);
   let seq = 0;
   let active: { id?: string; version?: number; copy: boolean; detail?: Detail; editable?: boolean } | undefined;
+  onScopeDispose(() => {
+    seq++;
+    active = undefined;
+  });
 
   // 独立业务只复用字段定义，详情、状态及操作权由原单提供。
   async function load(id?: unknown, version?: unknown, copy = false, detail?: Detail, editable?: boolean) {
@@ -62,7 +66,8 @@ export function useInlineFields(resource: Module) {
     recordId.value = undefined;
     design.reset({}, copy || !key);
     try {
-      if (!schema.value && user.permissionsReady && user.hasPermission(modules[resource].permission + ':query')) await design.refresh();
+      // 字段定义首次到达时由本次打开继续加载。库存台账等来源的查询权限由设计组件统一判断。
+      if (!schema.value && user.permissionsReady) await design.refresh();
       if (token !== seq || !isCurrentSession(session)) return;
       if (fromDetail) {
         if (!design.access.value.query || !schema.value) {
@@ -89,8 +94,16 @@ export function useInlineFields(resource: Module) {
           if (token !== seq || !isCurrentSession(session)) return;
           row = response.data.rows[0];
         }
-        if (!row || row.id !== key || (active.version != null && Number(row.version) !== active.version)) {
-          problem.value = '扩展资料已变化或不可访问，请重新打开详情';
+        if (!row) {
+          problem.value = '未查到该记录的动态字段，请刷新列表并核对查看权限';
+          return;
+        }
+        if (row.id !== key) {
+          problem.value = '动态字段与当前记录不符，请刷新列表后重新打开详情';
+          return;
+        }
+        if (active.version != null && (row.version == null || Number(row.version) !== active.version)) {
+          problem.value = '扩展资料已变化，详情与动态字段的版本不一致，请刷新列表后重新打开详情';
           return;
         }
         if (copy) {
@@ -112,17 +125,18 @@ export function useInlineFields(resource: Module) {
       if (token === seq && isCurrentSession(session)) problem.value = '动态字段加载失败，请重新打开详情';
     }
   }
-  watch(schema, (now, old) => {
+  // 首次取得定义前撤权时，schema 前后都可能为空。同步监听与 provideDesign 相同的授权来源。
+  watch([schema, () => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap], ([now], [old]) => {
     if (!now) {
       seq++;
       ready.value = false;
       record.value = undefined;
-      if (fromDetail && active) {
+      if (active) {
         active = undefined;
         recordId.value = undefined;
         problem.value = '权限已变化，请重新打开业务详情';
       }
-    } else if (active && (old || (!fromDetail && !ready.value && seq > 1)) && now.revision !== old?.revision) {
+    } else if (active && old && now.revision !== old.revision) {
       if (ready.value && Object.keys(patch.value).length) {
         problem.value = '页面设置已变化，请重新打开详情后再编辑';
       } else void load(active.id, active.version, active.copy, active.detail, active.editable);

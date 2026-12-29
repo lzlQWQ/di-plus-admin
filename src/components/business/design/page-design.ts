@@ -388,8 +388,11 @@ export function provideDesign(resource: Resource, workspace = false) {
     filters.value = firstLoad ? structuredClone(defaults.value.values)
       : activePreset({pins:[], values:filters.value},searchable.value).values;
   }
+  // 按授权值逐项比较。权限依赖重算但实际值未变时，不清空当前详情和未提交的动态字段。
+  const canLoad = computed(() => workspace ? mayLoadSchema.value
+    : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)));
   watch(
-    () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap] as const,
+    [() => user.permissionsReady, () => user.permissionVersion, () => user.fieldPermissionMap, canLoad],
     () => {
       version++;
       fields.value = [];
@@ -398,10 +401,7 @@ export function provideDesign(resource: Resource, workspace = false) {
       initial.value = {};
       filters.value = {};
       designing.value = false;
-      if (
-        user.permissionsReady &&
-        (workspace ? mayLoadSchema.value : ['query', 'add'].some((op) => user.hasPermission(modules[resource].permission + ':' + op)))
-      )
+      if (user.permissionsReady && canLoad.value)
         void refresh().catch(() => {
           if (user.permissionsReady && !schema.value) message.warning('扩展字段加载失败，请刷新页面重试');
         });
