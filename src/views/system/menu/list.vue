@@ -48,15 +48,14 @@
             <a-button :disabled="tableLoading || busy" @click="collapse">收起目录</a-button>
             <a-button :disabled="tableLoading || busy" @click="expand">展开目录</a-button>
             <a-select
-              v-if="current"
               aria-label="移至目录"
               :value="undefined"
               style="width: 170px"
               show-search
               option-filter-prop="label"
-              :disabled="!sortable"
+              :disabled="!current || !sortable"
               placeholder="移至目录末尾"
-              :options="destinations"
+              :options="current ? destinations : []"
               @select="moveTo"
             />
             <a-button :disabled="!history.length || busy" @click="undo"
