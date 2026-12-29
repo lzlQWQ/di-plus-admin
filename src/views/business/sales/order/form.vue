@@ -823,8 +823,11 @@
     const ids = selected.value.map((line) => line.id!);
     const token = epoch;
     const scope = op.endsWith('Style') ? '所选行所属款的全部明细（含筛选外的颜色、尺码和 PO）' : '所选的 ' + ids.length + ' 条明细';
-    ask('确认对' + scope + '执行' + lineActions[op] + '？', async () => {
-      if (!canReview(op) || dirty.value || !isCurrentSession(session)) return;
+    const hint = op === 'closeLine' ? '如公司已启用结案调拨，未发配货将转为调拨草稿。'
+      : op === 'reopenLine' ? '将一并作废结案生成的未处理调拨草稿，恢复配货占用。' : '';
+    ask('确认对' + scope + '执行' + lineActions[op] + '？' + hint, async () => {
+      if (!canReview(op) || dirty.value || !isCurrentSession(session) || ids.length !== selected.value.length ||
+        ids.some((id, index) => id !== selected.value[index].id)) return;
       busy.value = true;
       try {
         await api.review(op, row, ids);

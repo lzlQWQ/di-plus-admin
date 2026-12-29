@@ -60,6 +60,7 @@
           >
           <PackagingHint :order-id="list.single?.id" :disabled="blocked || editing || !list.single" />
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
+          <SalesPieceCodes :order="list.single" :disabled="blocked || editing" @reload-list="refresh" />
           <a-button v-if="canImport" v-privilege="meta.permission + 'import'" :disabled="blocked || editing" :loading="opening" @click="openImport"
             >导入</a-button
           >
@@ -194,6 +195,7 @@
   } from './access';
   import { canAllocateSales } from '/@/components/business/stock/document-permissions';
   import SalesForm from './form.vue';
+  import SalesPieceCodes from '/@/views/business/sales/order/components/piece-codes.vue';
   import PackagingHint from '/@/views/business/sales/packaging/components/packaging-hint.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';

@@ -21,6 +21,9 @@ const importer: ExcelImportApi<SalesImport> = {
 };
 
 export const salesApi = {
+  issueCodes: ({ id, version }: SalesOrder) => response<Id>(postRequest('/admin/sales/order/issue-codes', { id, version })),
+  discardCodes: ({ id, version }: SalesOrder) => response<Id>(postRequest('/admin/sales/order/discard-codes', { id, version })),
+  pieceCodes: (id: Id) => response<{ seq: number; sku: string; pieceCode: string }[]>(getRequest(`${base}/${id}/piece-codes`)),
   page: (params: Query) => response<{ list: SalesOrder[]; total: number }>(getRequest(`${base}/page`, params)),
   detail: (id: Id) => response<SalesOrder>(getRequest(`${base}/${id}`)),
   quotas: (id: Id) => response<SalesLine[]>(getRequest(`${base}/${id}/quotas`)),

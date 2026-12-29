@@ -131,7 +131,9 @@
         </RecordTable>
         <MaterialPicker ref="picker" @confirm="picked" />
       </RecordSection>
-      <InlineFields v-show="tab === 'main'" :disabled="!editable || busy" :unsaved="dirty || busy" />
+      <div v-show="tab === 'main'" class="main-fields">
+        <InlineFields :disabled="!editable || busy" :unsaved="dirty || busy" />
+      </div>
       <ArchiveSummary :fields="summary" />
     </div>
     <template #footer="{ close }">
@@ -378,6 +380,9 @@
     display: grid;
     gap: var(--record-section-gap);
     min-width: 0;
+  }
+  .main-fields {
+    display: contents;
   }
   .fields {
     display: grid;

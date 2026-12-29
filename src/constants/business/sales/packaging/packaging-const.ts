@@ -2,8 +2,15 @@ import Decimal from 'decimal.js';
 import { displayDecimal } from '/@/lib/decimal';
 import { useUserStore } from '/@/store/modules/system/user';
 import type { Packaging } from '/@/api/business/sales/packaging/packaging-model';
+import type { Visible } from '/@/components/business/design/page-design';
 
 export const resource = 'salesPackaging';
+
+/** 历史只显示本版留存且当前可见的方案字段。包装物列按行单独展示。 */
+export function historyFields(row: Packaging, fields: Visible[]) {
+  return fields.filter(({ field }) => field.active && !field.anchor.startsWith('rows.') && row.extensions?.[field.code]?.length);
+}
+
 export const titles: Record<string, string> = {
   code: '方案编码',
   materialTotal: '每箱包装物合计',

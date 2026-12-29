@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { changes, tolerance, display, schemeTree, lineChanges } from '/@/constants/business/sales/packaging/packaging-const';
+import { changes, tolerance, display, schemeTree, lineChanges, historyFields } from '/@/constants/business/sales/packaging/packaging-const';
+import type { Visible } from '/@/components/business/design/page-design';
 import type { Packaging } from '/@/api/business/sales/packaging/packaging-model';
 
 describe('包装方案', () => {
@@ -12,6 +13,19 @@ describe('包装方案', () => {
     remark: 'A',
     upLimit: '3',
   };
+  it('按版本展示获权的主表动态值，保留零值且不把包装物字段放入方案', () => {
+    const column = (code: string, anchor = 'name', active = true): Visible => ({
+      field: { code, name: '限额', anchor, active, kind: 'NUMBER', inList: false, searchable: false },
+      create: false,
+      edit: false,
+      options: [],
+    });
+    const fields = [column('a'), column('b', 'rows.lines'), column('c', 'name', false), column('d')];
+    const version = { ...row, extensions: { a: ['0'], b: ['2'], c: ['3'], revoked: ['4'] } };
+    expect(historyFields(version, fields)).toEqual([fields[0]]);
+    expect(historyFields(row, fields)).toEqual([]);
+    expect(historyFields(version, [])).toEqual([]);
+  });
   it('同名客户不能混成一个分组，通用方案独立展示', () => {
     const nodes = schemeTree([
       { ...row, name: '公版' },

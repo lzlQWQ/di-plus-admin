@@ -58,6 +58,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 
 vi.mock('/@/views/business/sales/packaging/components/packaging-hint.vue', () => ({ default: () => null }));
+vi.mock('/@/views/business/sales/order/components/piece-codes.vue', () => ({ default: container('piece-codes') }));
 vi.mock('/@/components/business/stock/document-permissions', () => ({ canAllocateSales: () => true }));
 vi.mock('/@/components/business/product/usage-link', () => ({ useUsageLink: vi.fn() }));
 const component = List as unknown as Record<string, unknown>;

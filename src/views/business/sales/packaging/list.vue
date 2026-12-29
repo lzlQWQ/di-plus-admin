@@ -103,7 +103,7 @@
         </template>
       </RecordTable>
       <div v-if="!failed" class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -131,6 +131,9 @@
             <a-descriptions-item v-for="key in historicalFields(row)" :key="key" :label="titles[key]">{{
               display(key, row[key])
             }}</a-descriptions-item>
+            <a-descriptions-item v-for="entry in historyFields(row, fields)" :key="entry.field.code" :label="entry.field.name">
+              {{ extensionLabel(entry, row.extensions) }}
+            </a-descriptions-item>
           </a-descriptions>
           <a-list v-if="row.lines?.length" :data-source="row.lines" size="small">
             <template #renderItem="{ item }">
@@ -153,7 +156,7 @@
         </a-collapse-panel>
       </a-collapse>
     </a-modal>
-    <a-modal v-if="source" open title="复制包装方案" :footer="null" :closable="!busy" :mask-closable="false" @cancel="source = undefined">
+    <a-modal v-if="source" open title="复制包装方案" :closable="!busy" :mask-closable="false" @cancel="source = undefined">
       <a-form layout="vertical">
         <a-form-item v-if="can('update') && edit('lines') && view('disabledFlag')" label="替换已有方案的包装物">
           <a-tree-select
@@ -172,13 +175,15 @@
           ><CommonSelect type="customer" v-model:value="customerId" placeholder="留空为通用方案" :disabled="busy"
         /></a-form-item>
       </a-form>
-      <a-space
-        ><a-button :disabled="busy" @click="source = undefined">取消</a-button
-        ><a-popconfirm v-if="target" title="确认替换目标方案的全部包装物？" @confirm="saveCopy"
-          ><a-button danger :loading="busy">替换包装物</a-button></a-popconfirm
-        >
-        <a-button v-else type="primary" :disabled="!name || !!targetKey" :loading="busy" @click="saveCopy">复制为停用方案</a-button></a-space
-      >
+      <template #footer>
+        <a-space wrap>
+          <a-button :disabled="busy" @click="source = undefined">取消</a-button>
+          <a-popconfirm v-if="target" title="确认替换目标方案的全部包装物？" @confirm="saveCopy">
+            <a-button danger :loading="busy">替换包装物</a-button>
+          </a-popconfirm>
+          <a-button v-else type="primary" :disabled="!name || !!targetKey" :loading="busy" @click="saveCopy">复制为停用方案</a-button>
+        </a-space>
+      </template>
     </a-modal>
   </section>
 </template>
@@ -204,6 +209,7 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import {
     resource,
+    historyFields,
     schemeTree,
     titles,
     display,
@@ -220,7 +226,7 @@
 
   const user = useUserStore();
   const { can, view, edit } = usePackagingAccess();
-  const { searchable, activeCount, filters, rowFields } = provideDesign(resource, true);
+  const { searchable, activeCount, filters, fields, rowFields } = provideDesign(resource, true);
   const historyColumns = computed(() => groupFields(rowFields.value, 'lines'));
   const expanded = ref(false),
     loading = ref(false),
