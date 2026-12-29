@@ -85,6 +85,7 @@ export interface SkuInput extends BarcodeDetails {
 }
 
 export interface SkuOption extends SkuInput, Partial<SkuIdentity> {
+  previousPrices?: (Pick<SkuInput, 'tagPrice' | 'outPrice' | 'costPrice' | 'effectiveFrom' | 'effectiveTo'> & { changeTime: string })[];
   extensions?: Values;
   combinationEditable?: boolean;
   itemCode?: string;

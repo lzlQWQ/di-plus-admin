@@ -42,6 +42,8 @@
             <template #icon><PlusOutlined /></template>新建
           </a-button>
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button v-if="canBatch" :disabled="locked || !list.targets.length" @click="openBatchPrices">批量调价</a-button>
+          <a-button v-if="canQuote" :disabled="locked || !list.single" @click="openQuote">派工计价</a-button>
           <a-button v-for="action in visibleActions" :key="action" :disabled="locked || !selected(action).length" @click="batch(action)">
             {{ actions[action] }}
           </a-button>
@@ -71,6 +73,8 @@
           show-size-changer show-quick-jumper show-less-items @change="pageChange" />
       </div>
     </a-card>
+    <BatchPrices v-if="batchRows.length" :rows="batchRows" @close="batchRows = []" @reload-list="refresh" />
+    <DispatchCharge v-if="quoteRow && canQuote" :row="quoteRow" :label="label(quoteRow)" @close="quoteRow = undefined" />
     <SkuForm ref="form" :module="module" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="需要本页查询权、款号查询权和货品规格查看权" />
@@ -86,6 +90,8 @@
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { actions, skuAccess } from '/@/components/business/product/sku/access';
   import { useUsageLink } from '/@/components/business/product/usage-link';
+  import BatchPrices from '/@/components/business/product/sku/components/batch-prices.vue';
+  import DispatchCharge from '/@/components/business/product/sku/components/dispatch-charge.vue';
   import SkuForm from '/@/components/business/product/sku/form.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
@@ -106,7 +112,7 @@
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
   const { module, activate } = defineProps<{ module: SkuModule; activate?: () => Promise<boolean> }>();
   const user = useUserStore();
-  const { can, view, label, price, prefix, missing, eligible, allowed } = skuAccess(module, user);
+  const { can, view, label, price, prefix, missing, eligible, allowed, write, locked: rowLock } = skuAccess(module, user);
   const api = price ? productPriceApi : productBarcodeApi;
   const tableId = price ? TABLE_ID_CONST.BUSINESS.PRODUCT_PRICE : TABLE_ID_CONST.BUSINESS.PRODUCT_BARCODE;
   const searchKeys = computed(() => filters.filter(view));
@@ -138,8 +144,16 @@
   const busy = ref(false);
   const exporting = ref(false);
   const asking = ref(false);
+  const batchRows = shallowRef<SkuRecord[]>([]);
+  const quoteRow = shallowRef<SkuRecord>();
+  const canQuote = computed(() => price && can('query') && ['product:priceRatio:query', 'product:priceRatio:quote', 'basic:warehouse:query', 'product:category:query']
+    .every((key) => user.hasPermission(key)) && view('outPrice') && view('itemId') && view('priceApprovedFlag') && view('disabledFlag') && periods.every(view)
+    && ['multiple', 'state', 'warehouseId', 'categoryId', 'dispatchType', 'effectiveDate', 'minQty', 'maxQty', 'basePrice', 'adjustPrice', 'amount', 'quantity', 'skuId']
+      .every((field) => user.canViewField('productPriceRatio', field)) && user.canViewField('basicWarehouse', 'name') && user.canViewField('productCategory', 'name')
+    && user.canViewField('productItem', 'categoryId') && user.canViewField('productItem', 'disabledFlag'));
+  const canBatch = computed(() => price && can('query') && can('batchUpdate') && amounts.some((key) => write(key, false)));
   const form = shallowRef<InstanceType<typeof SkuForm>>();
-  const locked = computed(() => !can('query') || loading.value || asking.value || busy.value || exporting.value || !!form.value?.saving);
+  const locked = computed(() => !!quoteRow.value || batchRows.value.length > 0 || !can('query') || loading.value || asking.value || busy.value || exporting.value || !!form.value?.saving);
   const query = ref<SkuQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   let applied: SkuQuery = { ...query.value };
   let sequence = 0;
@@ -242,6 +256,19 @@
     list.clear();
     await form.value?.showModal();
   }
+  async function openQuote() {
+    if (!canQuote.value || !(await leave())) return;
+    if (list.single && rows.value.includes(list.single)) quoteRow.value = list.single;
+  }
+  async function openBatchPrices() {
+    if (!canBatch.value || !(await leave())) return;
+    const selected = list.targets;
+    if (!selected.length || selected.length > 100) return message.warning('请勾选 1 至 100 个同款规格');
+    if (selected.some((row) => !row.itemId || row.itemId !== selected[0].itemId || rowLock(row) || !rows.value.includes(row))) {
+      return message.warning('请仅选择同款未审核的规格，并检查款色码及子款权限');
+    }
+    batchRows.value = [...selected];
+  }
   function selected(action: SkuAction) {
     return list.targets.filter((row) => eligible(row, action));
   }
@@ -271,6 +298,8 @@
   }
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), signature], () => {
     sequence++;
+    batchRows.value = [];
+    quoteRow.value = undefined;
     rows.value = [];
     total.value = 0;
     loading.value = false;

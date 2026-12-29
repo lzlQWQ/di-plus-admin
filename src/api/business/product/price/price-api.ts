@@ -13,6 +13,8 @@ export const productPriceApi = {
   candidates: (query: CandidateQuery) => getRequest('/admin/product/price/candidates', query) as unknown as Result<PageResultModel<SkuOption>>,
   create: (body: SkuInput & SkuIdentity) => postRequest('/admin/product/price', body) as unknown as Result<Id>,
   update: (body: SkuInput & SkuIdentity) => putRequest('/admin/product/price', body) as unknown as Result,
+  batch: (body: Pick<SkuInput, 'tagPrice' | 'outPrice' | 'costPrice'> & { itemId: Id; targets: SkuIdentity[] }) =>
+    putRequest('/admin/product/price/batch', body) as unknown as Result,
   approve: (body: SkuIdentity) => putRequest('/admin/product/price/approval', body),
   revoke: (body: SkuIdentity) => putRequest('/admin/product/price/revocation', body),
 };

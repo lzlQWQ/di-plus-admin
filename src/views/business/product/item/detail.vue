@@ -4,10 +4,10 @@
       <div v-if="view('parts') && item.parts?.length" class="sku-line">
         <span>套装组成</span>
         <template v-for="part in item.parts" :key="part.id">
-          <a-button v-if="part.ownerSetId === item.id && part.childItemId" :disabled="locked" @click="emit('navigate', part.childItemId, item.id)">
-            {{ childName(part) }} × {{ part.quantity }}
+          <a-button v-if="part.childItemId && (!part.ownerSetId || part.ownerSetId === item.id) && user.hasPermission('product:item:query')" :disabled="locked" @click="emit('navigate', part.childItemId, part.ownerSetId ?? undefined)">
+            {{ childName(part) }} × {{ part.quantity }} · {{ part.ownerSetId ? '内建子款' : '独立款' }}
           </a-button>
-          <a-tag v-else>{{ childName(part) }} × {{ part.quantity }} · 独立款</a-tag>
+          <a-tag v-else>{{ childName(part) }} × {{ part.quantity }}</a-tag>
         </template>
       </div>
       <div class="sku-summary" :class="{ compact: dimensions.every((group) => group.items.length <= 4) }" aria-label="规格概览">
@@ -277,7 +277,7 @@
   import EnableSwitch from '/@/components/framework/enable-switch/index.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   const props = defineProps<{ item: Item; colors: Item['colors']; blocked: boolean; skuDrafts?: Sku[]; editable?: boolean }>();
-  const emit = defineEmits<{ refresh: []; navigate: [id: string, owner: string] }>();
+  const emit = defineEmits<{ refresh: []; navigate: [id: string, owner?: string] }>();
   const user = useUserStore();
   const view = (key: string, resource = 'productItem') => user.canViewField(resource, key);
   const edit = (key: string, resource = 'productItem') => user.canEditField(resource, key);
@@ -415,7 +415,7 @@
   const colorName = (id: string) => variantName(item.value.colors?.find((c) => c.id === id));
   const sizeName = (id: string) => variantName(item.value.sizes?.find((c) => c.id === id));
   const brandName = (id: string) => (view('name', 'productBrand') ? item.value.brands?.find((c) => c.id === id)?.brandName || '—' : '—');
-  const childName = (p: SetPart) => [p.childCode, p.childName].filter(Boolean).join(' · ') || p.childItemId || '子款';
+  const childName = (p: SetPart) => [view('code') && p.childCode, view('name') && p.childName].filter(Boolean).join(' · ') || '子款';
   const statusValue = (off: boolean) => (off ? ENABLE_STATUS_ENUM.DISABLED.value : ENABLE_STATUS_ENUM.ENABLED.value);
   const canInitialize = computed(() => {
     const prices = item.value;

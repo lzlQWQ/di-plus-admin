@@ -39,8 +39,10 @@ export function useProductThumbnail(file: () => UploadPreviewFile | null | undef
       url = URL.createObjectURL(blob);
       // 预览沿用已鉴权的临时资源，不再向静态地址申请签名。
       preview.value = { ...source, fileKey: undefined, fileUrl: url, url };
-    } catch {
-      if (current) hint.value = '图片加载失败';
+    } catch (error) {
+      if (!current || !isCurrentSession(session)) return;
+      const missing = error instanceof Object && 'thumbnailMissing' in error && error.thumbnailMissing === true;
+      hint.value = missing ? '原图文件不存在' : '图片加载失败';
     }
   }, { immediate: true });
   function failed() {

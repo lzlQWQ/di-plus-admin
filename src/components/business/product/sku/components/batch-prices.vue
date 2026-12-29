@@ -1,0 +1,88 @@
+<template>
+  <a-modal open title="批量调价" :width="560" :mask-closable="false" :keyboard="!saving" :closable="!saving" @cancel="cancel">
+    <p>已选 {{ rows.length }} 个规格。填写的单价统一替换，留空保留原价，零元有效。原生效期和已开订单保持不变。</p>
+    <a-space wrap class="targets"><a-tag v-for="row in rows" :key="row.id">{{ label(row) }}</a-tag></a-space>
+    <a-form layout="vertical" :model="draft">
+      <a-form-item v-for="field in available" :key="field" :label="labels[field]" :name="field">
+        <DecimalNumber v-model:value="draft[field]" :disabled="saving || blocked" :controls="false" placeholder="保留原价" style="width: 100%" />
+      </a-form-item>
+    </a-form>
+    <a-alert v-if="blocked" type="warning" show-icon message="结果或记录状态已变化，请关闭并刷新核对后再操作" />
+    <template #footer>
+      <a-space style="display: flex">
+        <a-button :disabled="saving" @click="cancel">取消</a-button>
+        <a-button type="primary" :disabled="blocked || !available.length" :loading="saving" @click="save">确认调价</a-button>
+      </a-space>
+    </template>
+  </a-modal>
+</template>
+
+<script setup lang="ts">
+  import { computed, ref } from 'vue';
+  import { message, Modal } from 'ant-design-vue';
+  import { productPriceApi } from '/@/api/business/product/price/price-api';
+  import { amounts, labels, type SkuInput, type SkuRecord } from '/@/api/business/product/sku-model';
+  import { invalidPrice, skuAccess } from '/@/components/business/product/sku/access';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+
+  const props = defineProps<{ rows: SkuRecord[] }>();
+  const emit = defineEmits<{ close: []; reloadList: [] }>();
+  const draft = ref<SkuInput>({});
+  const saving = ref(false);
+  const blocked = ref(false);
+  const session = captureSession();
+  const { can, label, locked, write } = skuAccess('productPrice', useUserStore());
+  const available = computed(() => amounts.filter((key) => write(key, false)));
+  function cancel() {
+    if (saving.value) return;
+    if (blocked.value) {
+      emit('close');
+      emit('reloadList');
+    } else if (amounts.some((key) => draft.value[key])) {
+      Modal.confirm({ title: '放弃已填写的调价金额？', okText: '放弃', cancelText: '继续编辑', onOk: () => emit('close') });
+    } else emit('close');
+  }
+  async function save() {
+    if (saving.value || blocked.value || !isCurrentSession(session)) return;
+    saving.value = true;
+    try {
+      const itemId = props.rows[0]?.itemId;
+      if (!itemId || !can('query') || !can('batchUpdate') || props.rows.some((row) => row.itemId !== itemId || locked(row))) {
+        blocked.value = true;
+        return;
+      }
+      const patch: SkuInput = {};
+      for (const key of amounts) {
+        const value = draft.value[key]?.trim();
+        if (!value) continue;
+        if (!write(key, false)) {
+          blocked.value = true;
+          return;
+        }
+        patch[key] = value;
+      }
+      const issue = invalidPrice(patch, (key) => write(key, false), true);
+      if (issue) return message.warning(issue);
+      const targets = props.rows.map(({ id, version }) => ({ itemId, id, version }));
+      await productPriceApi.batch({ itemId, targets, ...patch });
+      if (!isCurrentSession(session)) return;
+      message.success('已保存选中规格的价格');
+      emit('close');
+      emit('reloadList');
+    } catch (error) {
+      if (!isCurrentSession(session) || isStaleSessionError(error)) return;
+      errorReporter.captureError(error);
+      const { code } = readSaveFailure(error);
+      blocked.value = !code || [30004, 30038, 30002, 30005].includes(code);
+    } finally {
+      saving.value = false;
+    }
+  }
+</script>
+
+<style scoped>
+  .targets { max-height: min(24dvh, 180px); overflow: auto; margin-bottom: 16px; }
+</style>

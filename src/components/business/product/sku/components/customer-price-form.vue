@@ -23,6 +23,10 @@
             <DictSelect v-else v-model:value="draft.priceType" :dict-code="CUSTOMER_DICT_CODES.PRICE_TYPE" width="100%"
               placeholder="选择客户档案中的价格类型" :disabled="saving || !!blocked || !write('priceType')" />
           </a-form-item>
+          <a-form-item v-if="view('po')" :label="labels.po" name="po">
+            <a-input v-model:value="draft.po" :disabled="!write('po')" :maxlength="100" allow-clear placeholder="留空作客户通用价，填写后仅匹配该 PO" />
+            <div v-if="!right('po')" class="denied">{{ denied }}</div>
+          </a-form-item>
           <a-form-item v-if="view('price')" :label="labels.price" name="price" :required="write('price')">
             <DecimalNumber v-model:value="draft.price" :disabled="!write('price')" :controls="false" placeholder="非负数，最多 4 位小数" />
             <div v-if="!right('price')" class="denied">{{ denied }}</div>
@@ -40,6 +44,21 @@
         </a-form>
         <!-- 独立定价的规格可能没有常规价格。条码投影涵盖全部规格，仅读取有权查看的来源动态字段。 -->
         <SourceFields v-if="original?.skuId && view('skuId') && user.hasPermission('product:barcode:query')" module="productBarcode" :id="original.skuId" />
+        <details v-if="original?.previousPrices?.length && view('price') && view('approvedFlag') && view('updateTime')">
+          <summary>改价前原值（最近 {{ original.previousPrices.length }} 条）</summary>
+          <div v-for="(entry, index) in original.previousPrices" :key="index">
+            <a-space wrap>
+              <span>{{ entry.changeTime }}</span>
+              <span v-if="view('po')">{{ entry.po ? 'PO ' + entry.po : '通用价' }}</span>
+              <span>{{ displayDecimal(entry.price) }} 元</span>
+              <span v-for="key in dates" :key="key">{{ labels[key] }} {{ entry[key] || '不限' }}</span>
+            </a-space>
+          </div>
+        </details>
+        <details v-if="original?.history?.length && view('price') && view('approvedFlag') && view('updateTime')">
+          <summary>价格变更记录（最近 {{ original.history.length }} 条）</summary>
+          <div v-for="(entry, index) in original.history" :key="index">{{ entry.time }} · {{ entry.operation }}</div>
+        </details>
         <ArchiveSummary v-if="summary.length" :fields="summary" />
         <CustomerPricePicker v-if="canPick" ref="picker" :kind="kind" @choose="choose" />
       </div>
@@ -71,6 +90,7 @@
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import { CUSTOMER_DICT_CODES } from '/@/constants/business/customer/customer-const';
+  import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';

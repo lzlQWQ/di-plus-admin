@@ -57,6 +57,7 @@
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
@@ -83,7 +84,7 @@
   const columnKey = computed(() => baseColumns.value.map((col) => col.dataIndex).join(','));
   const columns = ref<TableColumn[]>(baseColumns.value);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((col) => baseColumns.value.some((base) => base.dataIndex === col.dataIndex));
+    columns.value = permittedColumns(next, (col) => baseColumns.value.some((base) => base.dataIndex === col.dataIndex));
     if (!columns.value.length) list.locate(undefined);
     if (dropHiddenPriceHeaders(query.value, columns.value) && open.value) search();
   }

@@ -8,11 +8,11 @@ type Rights = Pick<ReturnType<typeof useUserStore>, 'hasPermission' | 'permissio
 const prefix = 'product:customerPrice:';
 const resource = 'productCustomerPrice';
 export const skuFields = ['itemCode', 'itemName', 'subItemCode', 'colorName', 'sizeName', 'brandName', 'barcode'] as const;
-export const editableFields = ['price', ...periods, 'remark'] as const;
+export const editableFields = ['po', 'price', ...periods, 'remark'] as const;
 export const labels = {
   itemId: '款号', skuId: '货品规格', itemCode: '款号', itemName: '款名', subItemCode: '子款号', colorName: '款色',
   sizeName: '款码', brandName: '品牌', barcode: '条码', customerId: '客户', customerName: '客户', priceType: '价格类型',
-  price: '单价（元）', approvedFlag: '审核状态', approveTime: '审核时间', source: '取价来源', effectiveFrom: '生效日期', effectiveTo: '失效日期（含）', remark: '备注',
+  po: '销售 PO', price: '单价（元）', approvedFlag: '审核状态', approveTime: '审核时间', source: '取价来源', effectiveFrom: '生效日期', effectiveTo: '失效日期（含）', remark: '备注',
   createTime: '创建时间', updateTime: '更新时间',
 };
 export type PriceField = keyof typeof labels;
@@ -35,6 +35,7 @@ export function customerPriceAccess(kind: PriceKind, user: Rights) {
   const target = kind === 'customer' ? 'customerId' : 'priceType';
   const can = (action: string) => canQueryCustomerPrice(user, kind) && user.hasPermission(prefix + action);
   function view(key: PriceField) {
+    if (key === 'po') return kind === 'customer' && can('query') && user.hasPermission('sales:order:query') && user.canViewField('salesOrder', 'lines') && user.canViewField('salesOrder', 'po');
     const field = key === 'itemCode' ? 'itemId' : key === 'customerName' ? 'customerId' : key;
     if (!can('query') || !user.canViewField(resource, field)) return false;
     switch (field) {
@@ -52,6 +53,8 @@ export function customerPriceAccess(kind: PriceKind, user: Rights) {
     }
   }
   function write(field: PriceField, creating: boolean) {
+    if (field === 'po') return can(creating ? 'add' : 'update') && view(field)
+      && ['lines', 'po'].every((key) => user.canEditField(creating ? 'salesOrderCreate' : 'salesOrder', key));
     if (!editableFields.some((key) => key === field) && !(creating && (field === 'skuId' || field === target))) return false;
     if (!creating && periods.some((key) => key === field) && !periods.every(view)) return false;
     return can(creating ? 'add' : 'update') && view(field) && user.canEditField(resource + (creating ? 'Create' : ''), field);
@@ -71,7 +74,7 @@ export function customerPriceAccess(kind: PriceKind, user: Rights) {
   const allowed = (action: PriceAction) => can(action) && view('approvedFlag') && view('skuId') && view(target) && view('price') && periods.every(view) && dimensions.every(view);
   const eligible = (row: CustomerPrice, action: PriceAction) => allowed(action) && row.approvedFlag === (action === 'revoke');
   function label(row: CustomerPrice) {
-    const keys = [kind === 'customer' ? 'customerName' : 'priceType', ...dimensions, 'brandName', 'price'] as const;
+    const keys = [kind === 'customer' ? 'customerName' : 'priceType', 'po', ...dimensions, 'brandName', 'price'] as const;
     return keys.filter(view).map((key) => key === 'price' ? displayDecimal(row.price) : row[key]).filter(Boolean).join(' · ') || kindNames[kind];
   }
   return { prefix, can, view, write, missing, locked, allowed, eligible, label, target } as const;
@@ -93,6 +96,7 @@ export function priceChanges(draft: PriceDraft, old: PriceDraft | undefined, wri
 }
 
 export function priceIssue(patch: PriceEdit, draft: PriceDraft, creating: boolean) {
+  if (patch.po && patch.po.length > 100) return '销售 PO 最多 100 字';
   if ((creating || 'price' in patch) && (!patch.price || !/^\d{1,14}(?:\.\d{1,4})?$/.test(patch.price))) {
     return '请填写非负价格，最多 14 位整数和 4 位小数';
   }

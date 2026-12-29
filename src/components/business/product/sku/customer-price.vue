@@ -16,6 +16,7 @@
         <a-form-item v-if="periods.every(view)" label="有效日期" class="query-form-item">
           <a-date-picker v-model:value="query.effectiveDate" value-format="YYYY-MM-DD" placeholder="当日有效" />
         </a-form-item>
+        <QuickFilter v-if="sourceVisible" module="productPrice" :value="query.extensionFilter" @apply="applyFilter" />
         <template v-if="expanded">
           <a-form-item v-for="key in moreFields" :key="key" class="query-form-item" :label="labels[key]">
             <a-input v-model:value.trim="query[key]" :placeholder="key === 'barcode' ? '扫描或输入完整条码' : '精确匹配'" :maxlength="160" allow-clear
@@ -40,17 +41,19 @@
             <template #icon><PlusOutlined /></template>新建
           </a-button>
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button v-if="canBatch" :disabled="locked || !list.targets.length" @click="openBatchPrices">批量调价</a-button>
           <a-button v-for="action in visibleActions" :key="action" :disabled="locked || !selected(action).length" @click="batch(action)">
             {{ actions[action] }}
           </a-button>
           <a-button v-if="can('export')" v-privilege="prefix + 'export'" :disabled="locked || failed" :loading="exporting" @click="download">导出</a-button>
+          <CompanyTools v-if="sourceVisible" ref="tools" module="productPrice" :columns="columns" :rows="rows" inline-values />
         </div>
         <div class="table-setting-block">
           <TableOperator :key="signature" :table-id="tableId" :model-value="columns" :refresh="requestRefresh" @update:model-value="changeColumns" />
         </div>
       </div>
       <a-alert v-if="failed" type="error" message="价格加载失败，请刷新重试" show-icon />
-      <RecordTable v-else v-bind="list.table" :columns="columns" :data-source="rows" :loading="loading" :query="query"
+      <RecordTable v-else v-bind="list.table" :columns="tools?.arranged ?? columns" :data-source="rows" :loading="loading" :query="query"
         :pagination="false" row-key="id" size="small" bordered :scroll="{ x: 'max-content' }" @query-change="search">
         <template #bodyCell="{ column, text }">
           <template v-if="column.dataIndex === 'approvedFlag'">
@@ -67,18 +70,20 @@
           show-size-changer show-quick-jumper show-less-items @change="pageChange" />
       </div>
     </a-card>
+    <CustomerBatchPrices v-if="batchRows.length" :kind="kind" :rows="batchRows" @close="batchRows = []" @reload-list="refresh" />
     <CustomerPriceForm ref="form" :kind="kind" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="请检查客户价、价格管理、客户与款号档案的查询权限" />
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
   import { customerPriceApi as api, type CustomerPrice, type CustomerPriceQuery, type PriceAction, type PriceKind } from '/@/api/business/product/price/customer-price-api';
   import { periods } from '/@/api/business/product/sku-model';
   import { actions, dropHiddenPriceHeaders, customerPriceAccess, labels, skuFields } from '/@/components/business/product/sku/customer-price-access';
+  import CustomerBatchPrices from '/@/components/business/product/sku/components/customer-batch-prices.vue';
   import CustomerPriceForm from '/@/components/business/product/sku/components/customer-price-form.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import { runRecordBatch, useRecordList } from '/@/components/framework/record-list';
@@ -86,6 +91,8 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { CUSTOMER_DICT_CODES } from '/@/constants/business/customer/customer-const';
@@ -98,14 +105,17 @@
   import type { Id } from '/@/types/id';
   import '/@/components/business/product/catalog.less';
 
+  const CompanyTools = defineAsyncComponent(() => import('/@/components/business/design/company-tools.vue'));
+  const tools = shallowRef<InstanceType<typeof CompanyTools>>();
   const { kind } = defineProps<{ kind: PriceKind }>();
   const user = useUserStore();
   const customerParams = { includeDisabled: true };
-  const { can, view, label, prefix, missing, eligible, allowed, target } = customerPriceAccess(kind, user);
+  const { can, view, label, prefix, missing, eligible, allowed, target, write, locked: rowLock } = customerPriceAccess(kind, user);
+  const sourceVisible = computed(() => view('skuId') && view('itemCode'));
   const tableId = kind === 'customer' ? TABLE_ID_CONST.BUSINESS.SKU_CUSTOMER_PRICE : TABLE_ID_CONST.BUSINESS.SKU_LEVEL_PRICE;
   const visibleActions = computed(() => (Object.keys(actions) as PriceAction[]).filter(allowed));
   const base = computed(() => {
-    const keys = [kind === 'customer' ? 'customerName' : 'priceType', ...skuFields, 'price', 'approvedFlag', ...periods, 'remark', 'approveTime', 'createTime', 'updateTime'] as const;
+    const keys = [kind === 'customer' ? 'customerName' : 'priceType', 'po', ...skuFields, 'price', 'approvedFlag', ...periods, 'remark', 'approveTime', 'createTime', 'updateTime'] as const;
     return keys.filter(view).map((key) => ({
       title: labels[key], dataIndex: key, headerQuery: true, ellipsis: true, align: key === 'price' ? 'right' : 'left',
       width: key.endsWith('Time') || ['itemName', 'barcode', 'customerName', 'remark', 'price'].includes(key) ? 188 : 138,
@@ -114,7 +124,7 @@
   const signature = computed(() => base.value.map((col) => col.dataIndex).join(','));
   const columns = ref<TableColumn[]>([]);
   function changeColumns(next: TableColumn[]) {
-    columns.value = next.filter((col) => base.value.some((item) => item.dataIndex === col.dataIndex));
+    columns.value = permittedColumns(next, (col) => base.value.some((item) => item.dataIndex === col.dataIndex));
     if (dropHiddenPriceHeaders(query.value, columns.value)) void search();
   }
 
@@ -125,8 +135,10 @@
   const busy = ref(false);
   const exporting = ref(false);
   const asking = ref(false);
+  const batchRows = shallowRef<CustomerPrice[]>([]);
+  const canBatch = computed(() => can('batchUpdate') && write('price', false) && periods.every(view));
   const form = shallowRef<InstanceType<typeof CustomerPriceForm>>();
-  const locked = computed(() => !can('query') || loading.value || asking.value || busy.value || exporting.value || !!form.value?.saving);
+  const locked = computed(() => batchRows.value.length > 0 || !can('query') || loading.value || asking.value || busy.value || exporting.value || !!form.value?.saving);
   const query = ref<CustomerPriceQuery>({ kind, pageNum: 1, pageSize: PAGE_SIZE });
   const expanded = ref(false);
   const moreFields = computed(() => (['colorName', 'sizeName', 'barcode'] as const).filter(view));
@@ -183,6 +195,16 @@
   async function requestRefresh() {
     if (await leave()) await refresh();
   }
+  function applyFilter(value?: string) {
+    if (!sourceVisible.value) return;
+    query.value.extensionFilter = value;
+    // 已发布的默认筛选可晚于初次加载到达，丢弃旧响应。
+    if (loading.value && !form.value?.open && !busy.value && !exporting.value) {
+      void firstPage();
+      return;
+    }
+    void search();
+  }
   function firstPage() {
     list.clear();
     list.locate(undefined);
@@ -223,6 +245,15 @@
     list.clear();
     await form.value?.showModal();
   }
+  async function openBatchPrices() {
+    if (!canBatch.value || !(await leave())) return;
+    const selected = list.targets;
+    if (!selected.length || selected.length > 100) return message.warning('请勾选 1 至 100 条定价');
+    if (selected.some((row) => rowLock(row) || !rows.value.includes(row))) {
+      return message.warning('请仅选择未审核的价格，并检查款色码权限');
+    }
+    batchRows.value = [...selected];
+  }
   function selected(action: PriceAction) {
     return list.targets.filter((row) => eligible(row, action));
   }
@@ -250,6 +281,7 @@
   }
   watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), signature], () => {
     sequence++;
+    batchRows.value = [];
     rows.value = [];
     total.value = 0;
     loading.value = false;

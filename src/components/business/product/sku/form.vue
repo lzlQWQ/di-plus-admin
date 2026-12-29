@@ -43,6 +43,16 @@
           <div v-if="linkedSku.version !== draft.version" class="period-hint">规格版本已变化，请刷新款号后核对动态列。</div>
           <RowFields v-else group="skus" :row="linkedSku" :editable="false" />
         </section>
+        <details v-if="price && original?.previousPrices?.length && view('updateTime') && priceKeys.length">
+          <summary>改价前原值（最近 {{ original.previousPrices.length }} 条）</summary>
+          <div v-for="(entry, index) in original.previousPrices" :key="index">
+            <a-space wrap>
+              <span>{{ entry.changeTime }}</span>
+              <span v-for="key in priceKeys" :key="key">{{ labels[key] }} {{ displayDecimal(entry[key]) || '—' }}</span>
+              <span v-for="key in dateKeys" :key="key">{{ labels[key] }} {{ entry[key] || '不限' }}</span>
+            </a-space>
+          </div>
+        </details>
         <ArchiveSummary :fields="summary" />
         <VariantPicker v-if="canPick" ref="picker" :module="module" :original="original" :sub-item-code="draft.subItemCode" :fixed-item-id="fixedItemId" @choose="choose" />
       </div>
@@ -74,6 +84,7 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
+  import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';

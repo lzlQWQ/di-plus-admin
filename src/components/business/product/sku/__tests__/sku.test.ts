@@ -12,6 +12,8 @@ import CreateFields from '/@/components/business/product/sku/create-fields.vue';
 import { designKey, type provideDesign, type Visible } from '/@/components/business/design/page-design';
 import ItemSkus from '/@/views/business/product/item/detail.vue';
 import PricePage from '/@/views/business/product/price/list.vue';
+import BatchPrices from '/@/components/business/product/sku/components/batch-prices.vue';
+import DispatchCharge from '/@/components/business/product/sku/components/dispatch-charge.vue';
 import SkuList from '/@/components/business/product/sku/list.vue';
 
 const api = vi.hoisted(() => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn(), getDownload: vi.fn() }));
@@ -236,13 +238,16 @@ async function mount(module: SkuModule, create = false, fixedItemId?: string, li
 async function mountList(module: SkuModule, pricePage = false) {
   prepare(SkuForm, '../form.vue');
   prepare(SkuList, '../list.vue');
+  prepare(BatchPrices, '../components/batch-prices.vue');
+  prepare(DispatchCharge, '../components/dispatch-charge.vue');
   api.getRequest.mockResolvedValue({ data: { list: [row], total: 100 } });
   const root = node('root');
   if (pricePage) prepare(PricePage, '../../../../../views/business/product/price/list.vue');
   const app = pricePage ? renderer.createApp(PricePage) : renderer.createApp(SkuList, { module });
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   app.directive('privilege', {});
-  const names = ['a-tabs', 'a-tab-pane', 'a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-card', 'a-row', 'a-pagination', 'a-result', 'a-tag'];
+  const names = ['a-modal', 'a-tabs', 'a-tab-pane', 'a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input', 'a-card', 'a-row', 'a-pagination', 'a-result', 'a-tag',
+    'a-select', 'a-col', 'a-popconfirm', 'a-descriptions', 'a-descriptions-item'];
   for (const name of names) app.component(name, container(name));
   app.mount(root);
   cleanup.push(() => app.unmount());
@@ -306,6 +311,48 @@ describe('条码与价格列表', () => {
     await settle();
     await click(root, '审核');
     expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode/approval', { id: row.id, itemId: row.itemId, version: 0 });
+  });
+  it('批量调价独立授权，空值保留，零价按已勾选规格携带版本提交', async () => {
+    const { root, control } = await mountList('productPrice');
+    control('record-table').rowSelection.onChange([row.id]);
+    await settle();
+    await click(root, '批量调价');
+    await click(root, '确认调价');
+    expect(notices.warning).toHaveBeenCalledWith('请至少填写一项价格');
+    control('decimal')['onUpdate:value']('0');
+    await settle();
+    await click(root, '确认调价');
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/product/price/batch', {
+      itemId: row.itemId, targets: [{ itemId: row.itemId, id: row.id, version: 0 }], tagPrice: '0',
+    });
+  });
+  it('只有普通价格修改权不允许批量调价', async () => {
+    blocked.add('product:price:batchUpdate');
+    const { root } = await mountList('productPrice');
+    expect(content(root)).not.toContain('批量调价');
+  });
+  it('不能以计价反推出被隐藏的出货价', async () => {
+    hidden.add('productPrice.outPrice');
+    const { root } = await mountList('productPrice');
+    expect(content(root)).not.toContain('派工计价');
+  });
+  it('计价试算携带版本和原始数量，不回传原价及金额', async () => {
+    blocked.add('stock:transport:query');
+    const { root, control } = await mountList('productPrice');
+    control('record-table').rowSelection.onChange([row.id]);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: [{ id: '9', name: '车间' }] });
+    await click(root, '派工计价');
+    control('a-select')['onUpdate:value']('9');
+    all(root).filter((item) => item.type === 'a-input').at(-1)!.props['onUpdate:value']('装卸');
+    control('decimal')['onUpdate:value']('10.000001');
+    api.getRequest.mockResolvedValueOnce({ data: { basePrice: '10', multiple: '0.1', adjustPrice: '11', amount: '110.000011' } });
+    await settle();
+    await click(root, '试算');
+    expect(api.getRequest).toHaveBeenLastCalledWith('/admin/product/price-ratio/quotes', {
+      skuId: row.id, skuVersion: row.version, warehouseId: '9', dispatchType: '装卸', quantity: '10.000001',
+    });
+    expect(content(root)).not.toContain('确认计价');
   });
   it('勾选启用只提交规格、款号、版本和目标状态', async () => {
     const { root, control } = await mountList('productBarcode');
@@ -536,6 +583,16 @@ describe('规格表单实际提交', () => {
     expect(api.putRequest).toHaveBeenCalledWith('/admin/product/barcode', { id: row.id, itemId: row.itemId, version: 0, barcode: 'AA003' });
     expect(controls('a-button').find((item) => content(item) === '保存')?.props.disabled).toBe(true);
     expect(reload).not.toHaveBeenCalled();
+  });
+  it('历史原值沿用规格价格逐列权限，隐藏成本价后不输出旧金额', async () => {
+    hidden.add('productPrice.costPrice');
+    api.getRequest.mockResolvedValueOnce({ data: { ...row, previousPrices: [
+      { changeTime: '2026-12-01 09:00', outPrice: '358.0000', costPrice: '165.2500' },
+    ] } });
+    const { root } = await mount('productPrice');
+    expect(content(root)).toContain('改价前原值');
+    expect(content(root)).toContain('出货价 358');
+    expect(content(root)).not.toContain('165.25');
   });
   it('审核后的价格不允许修改，隐藏金额控件不挂载', async () => {
     hidden.add('productPrice.costPrice');

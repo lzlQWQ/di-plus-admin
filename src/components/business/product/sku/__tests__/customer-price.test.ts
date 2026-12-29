@@ -5,7 +5,9 @@ import * as runtime from 'vue';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import { customerPriceApi, type PriceKind } from '/@/api/business/product/price/customer-price-api';
+import { PAGE_SIZE } from '/@/constants/common-const';
 import { canQueryCustomerPrice, customerPriceAccess, priceChanges, priceIssue } from '/@/components/business/product/sku/customer-price-access';
+import CustomerBatchPrices from '/@/components/business/product/sku/components/customer-batch-prices.vue';
 import CustomerPrice from '/@/components/business/product/sku/customer-price.vue';
 import CustomerPriceForm from '/@/components/business/product/sku/components/customer-price-form.vue';
 import CustomerPricePicker from '/@/components/business/product/sku/components/customer-price-picker.vue';
@@ -43,6 +45,8 @@ vi.mock('/@/components/framework/record-panel/index.vue', async () => {
     setup: (_props, { slots, attrs }) => () => attrs.open ? h('panel', attrs, [...slots.default!(), ...slots.footer!({ close: vi.fn() })]) : null,
   }) };
 });
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: 'quick-filter' }));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: { render: () => null } }));
 vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: 'source-fields' }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: 'summary' }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: 'decimal' }));
@@ -83,13 +87,14 @@ function prepare(component: Record<string, unknown>, file: string) {
 }
 async function mount(kind: PriceKind) {
   prepare(CustomerPrice, '../customer-price.vue');
+  prepare(CustomerBatchPrices, '../components/customer-batch-prices.vue');
   prepare(CustomerPriceForm, '../components/customer-price-form.vue');
   prepare(CustomerPricePicker, '../components/customer-price-picker.vue');
   const root = node('root');
   const app = renderer.createApp(CustomerPrice, { kind });
   app.provide(runtime.ssrContextKey, { modules: new Set() });
   app.directive('privilege', {});
-  for (const name of ['a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input',
+  for (const name of ['a-modal', 'a-spin', 'a-space', 'a-button', 'a-alert', 'a-form', 'a-form-item', 'a-date-picker', 'a-input',
     'a-card', 'a-row', 'a-pagination', 'a-result', 'a-empty', 'a-tag', 'a-textarea']) app.component(name, container(name));
   app.mount(root);
   cleanup.push(() => app.unmount());
@@ -151,14 +156,46 @@ describe('授权定价范围和载荷', () => {
     expect(priceIssue({ effectiveFrom: row.effectiveTo }, { ...row, effectiveFrom: row.effectiveTo }, false)).toBeUndefined();
     expect(priceIssue({ effectiveFrom: '2027-01-01' }, { ...row, effectiveFrom: '2027-01-01' }, false)).toContain('失效日期');
   });
+  it('销售 PO 单独核验来源及新增和修改权，明细清空不改通用价以外的字段', () => {
+    const customer = customerPriceAccess('customer', user);
+    const tier = customerPriceAccess('tier', user);
+    expect(tier.view('po')).toBe(false);
+    expect(customer.write('po', true)).toBe(true);
+    blocked.add('salesOrderCreate.lines');
+    expect(customer.write('po', true)).toBe(false);
+    blocked.clear();
+    blocked.add('salesOrderCreate.po');
+    expect(customer.write('po', true)).toBe(false);
+    expect(customer.write('po', false)).toBe(true);
+    expect(priceChanges({ po: ' 001 ' }, {}, (key) => customer.write(key, false))).toEqual({ po: '001' });
+    expect(priceChanges({ po: '' }, { po: '001' }, (key) => customer.write(key, false))).toEqual({ po: null });
+    hidden.add('salesOrder.po');
+    expect(priceChanges({ po: '' }, { po: '001' }, (key) => customer.write(key, false))).toEqual({});
+    hidden.clear();
+    blocked.add('sales:order:query');
+    expect(customer.view('po')).toBe(false);
+    expect(priceIssue({ po: 'a'.repeat(101) }, {}, false)).toContain('销售 PO');
+  });
   it('销售手工取价保留客户、规格与业务日', async () => {
-    const params = { skuId: row.skuId, skuVersion: row.skuVersion, customerId: row.customerId, effectiveDate: '2026-11-05' };
+    const params = { skuId: row.skuId, skuVersion: row.skuVersion, customerId: row.customerId, po: '001', effectiveDate: '2026-11-05' };
     await customerPriceApi.quote(params);
     expect(api.getRequest).toHaveBeenCalledWith(endpoint + '/quote', params);
   });
 });
 
 describe('客户授权价和等级价操作', () => {
+  it('客户调价先选具体记录，逐行验证，零元按原版本提交', async () => {
+    const { root, control } = await mount('customer');
+    control('record-table').rowSelection.onChange([row.id]);
+    await settle();
+    await click(root, '批量调价');
+    await click(root, '确认调价');
+    expect(notices.warning).toHaveBeenCalledWith('请至少修改一条价格');
+    control('decimal')['onUpdate:value']('0');
+    await settle();
+    await click(root, '确认调价');
+    expect(api.putRequest).toHaveBeenCalledWith(endpoint + '/batch', { targets: [{ id: row.id, version: 0, price: '0' }] });
+  });
   it.each(['customer', 'tier'] as const)('新建 %s 仅提交该类对象和选择的规格', async (kind) => {
     const { root, control } = await mount(kind);
     await click(root, '新建');
@@ -211,6 +248,24 @@ describe('客户授权价和等级价操作', () => {
     await click(root, '保存');
     expect(api.postRequest).toHaveBeenLastCalledWith(endpoint, { price: '56', skuId: sku.skuId, skuVersion: 7, customerId: row.customerId });
   });
+  it('来源字段用于等级价查询和导出，重置清除筛选', async () => {
+    const { root, control } = await mount('tier');
+    const extensionFilter = JSON.stringify({ ext_serial: ['A002'] });
+    expect(control('quick-filter').module).toBe('productPrice');
+    control('quick-filter').onApply(extensionFilter);
+    await settle();
+    const applied = { kind: 'tier', pageNum: 1, pageSize: PAGE_SIZE, extensionFilter };
+    expect(api.getRequest).toHaveBeenLastCalledWith(endpoint + '/page', applied);
+    await click(root, '导出');
+    expect(api.getDownload).toHaveBeenCalledWith(endpoint + '/exports', applied);
+    await click(root, '重置');
+    expect(api.getRequest).toHaveBeenLastCalledWith(endpoint + '/page', { kind: 'tier', pageNum: 1, pageSize: PAGE_SIZE });
+  });
+  it('无规格查看权时隐藏来源动态筛选', async () => {
+    hidden.add('productCustomerPrice.skuId');
+    const { controls } = await mount('customer');
+    expect(controls('quick-filter')).toHaveLength(0);
+  });
   it('条件未查询时导出只使用上次查询值，保留价格类型和分页大小', async () => {
     const { root, control } = await mount('tier');
     await click(root, '规格筛选');
@@ -226,6 +281,22 @@ describe('客户授权价和等级价操作', () => {
       { kind: 'tier', priceType: 'A', colorName: '黑', sizeName: 'M', barcode: '00012', pageNum: 1, pageSize: 20 });
     await click(root, '重置');
     expect(api.getRequest).toHaveBeenLastCalledWith(endpoint + '/page', { kind: 'tier', pageNum: 1, pageSize: 20 });
+  });
+  it('授权详情显示改价时间及原值，隐藏原期间字段', async () => {
+    hidden.add('productCustomerPrice.effectiveTo');
+    const { root, control } = await mount('customer');
+    control('record-table').rowSelection.onChange([row.id]);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: {
+      ...row,
+      history: [{ time: '2026-12-01 09:00', operation: '修改价格' }],
+      previousPrices: [{ price: '0.0000', po: '00AB', effectiveTo: '2026-11-13', changeTime: '2026-12-01 09:00' }],
+    } });
+    await click(root, '详情');
+    expect(content(root)).toContain('PO 00AB');
+    expect(content(root)).toContain('0 元');
+    expect(content(root)).toContain('修改价格');
+    expect(content(root)).not.toContain('2026-11-13');
   });
   it('审核只提交所选定价的主键及版本', async () => {
     const { root, control } = await mount('customer');

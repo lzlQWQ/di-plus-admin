@@ -10,7 +10,22 @@ vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({ loginStamp:
 const file = { id: '130', fileKey: 'private/common/di-plus-demo/1.png', fileUrl: 'https://invalid.example/image.png' };
 
 describe('款色图受控读取', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    imageContent.mockReset();
+    vi.restoreAllMocks();
+  });
+  it('缺少原件时保留占位提示，不回退到私有文件的旧链接', async () => {
+    imageContent.mockRejectedValueOnce({ thumbnailMissing: true });
+    const source = ref<typeof file>();
+    const scope = effectScope();
+    const photo = scope.run(() => useProductThumbnail(() => source.value, () => true, () => 1))!;
+    expect(photo.hint.value).toBe('暂无图片');
+    source.value = file;
+    await settle();
+    expect(photo.preview.value).toBeUndefined();
+    expect(photo.hint.value).toBe('原图文件不存在');
+    scope.stop();
+  });
   it('同款多尺码只读一次，预览不再请求静态地址，权限变更释放临时资源', async () => {
     imageContent.mockResolvedValue(new Blob(['image']));
     const revoke = vi.spyOn(URL, 'revokeObjectURL');
