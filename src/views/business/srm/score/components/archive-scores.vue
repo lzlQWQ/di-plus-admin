@@ -1,0 +1,345 @@
+<template>
+  <a-alert v-if="canQuery && archiveId && !view('archiveId')" type="warning" message="按供方查阅评分需要往来单位字段查看权" />
+  <section v-else-if="canQuery" class="archive-scores">
+    <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-if="!archiveId && view('archiveName')" class="query-form-item" label="供方"
+          ><a-input v-model:value="query.keyword" allow-clear placeholder="供方名称"
+        /></a-form-item>
+        <a-form-item v-if="view('categoryName')" class="query-form-item" label="分类路径"
+          ><a-input v-model:value="query.categoryName" allow-clear placeholder="主类、一级或二级"
+        /></a-form-item>
+        <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="供货属性"
+          ><BooleanSelect v-model:value="query.primaryFlag" true-label="主要分类" false-label="其他分类" placeholder="全部"
+        /></a-form-item>
+        <a-form-item v-if="view('ownerName') && user.hasPermission('system:user:query')" class="query-form-item" label="维护人"
+          ><CommonSelect v-model:value="query.ownerId" type="user" width="140px" placeholder="全部"
+        /></a-form-item>
+        <a-form-item v-if="view('cooperationState')" class="query-form-item" label="合作状态"
+          ><EnumSelect v-model:value="query.cooperationState" :options="Object.values(states)" width="126px" placeholder="全部"
+        /></a-form-item>
+        <a-form-item v-if="view('effectiveGrade')" class="query-form-item" label="生效等级"
+          ><EnumSelect v-model:value="query.effectiveGrade" :options="scoreGrades" width="100px" placeholder="全部"
+        /></a-form-item>
+        <a-form-item v-if="view('devManual') && view('supplyManual')" class="query-form-item" label="待首评中心"
+          ><EnumSelect v-model:value="query.center" enum-name="SRM_SCORE_CENTER_ENUM" width="136px" placeholder="全部"
+        /></a-form-item>
+        <a-form-item class="query-form-item"
+          ><a-space wrap>
+            <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
+            <a-button @click="reset"><ReloadOutlined />重置</a-button>
+          </a-space></a-form-item
+        >
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button :disabled="disabled" :title="hint" @click="list.single && list.open(list.single)">详情</a-button>
+          <a-button v-if="user.hasPermission('srm:score:submit')" type="primary" :disabled="!!scoreHint" :title="scoreHint" @click="startScore"
+            >发起评分</a-button
+          >
+          <a-button v-for="action in actions" :key="action.key" :disabled="disabled" :title="hint" @click="changeRelation(action)">{{
+            action.label
+          }}</a-button>
+          <a-button v-if="canReview" :disabled="disabled" :title="hint" @click="review">评估任务</a-button>
+          <a-button
+            v-if="view('ruleId') && user.hasPermission('srm:rules:query')"
+            :disabled="disabled || !list.single?.ruleId"
+            :title="hint || (!list.single?.ruleId ? '未匹配规则' : '')"
+            @click="ruleDetail"
+            >查看规则</a-button
+          >
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            :key="epoch"
+            :model-value="columns"
+            :table-id="TABLE_ID_CONST.SRM.SCORE"
+            :refresh="reload"
+            :show-fullscreen="!archiveId"
+            @update:model-value="setColumns"
+          />
+        </div>
+      </div>
+      <a-alert v-if="failed" type="error" show-icon message="评分档案加载失败，请刷新核对" />
+      <RecordTable
+        v-else
+        v-bind="list.table"
+        row-key="id"
+        :columns="columns"
+        :query="query"
+        :data-source="rows"
+        :loading="loading"
+        :pagination="false"
+        size="small"
+        bordered
+        @query-change="search"
+      >
+        <template #headerCell="{ column }">
+          <span class="heading"
+            ><small>{{ columnGroup(column.dataIndex) }}</small
+            >{{ column.title }}</span
+          >
+        </template>
+        <template #bodyCell="{ column, record, text }">
+          <a
+            v-if="column.dataIndex === 'archiveName' && text && view('relationId') && record.relationId"
+            @click.stop="list.open(record)"
+            @dblclick.stop
+            >{{ text }}</a
+          >
+          <span v-else-if="column.dataIndex === 'primaryFlag'">{{ text == null ? '—' : text ? '主要分类' : '其他分类' }}</span>
+          <a-tag v-else-if="column.dataIndex === 'cooperationState' && text" :color="state(text)?.color">{{ state(text)?.desc ?? '—' }}</a-tag>
+          <span v-else-if="column.dataIndex === 'gradeSource'">{{ gradeSources[text] ?? text ?? '—' }}</span>
+          <span v-else-if="['devScore', 'supplyScore', 'totalScore'].includes(column.dataIndex)">{{ displayDecimal(text) }}</span>
+          <span v-else-if="['devManual', 'supplyManual'].includes(column.dataIndex)">{{
+            progress(record, column.dataIndex === 'devManual' ? 'DEV' : 'SUPPLY')
+          }}</span>
+        </template>
+        <template v-if="view('items') || view('devRemark') || view('supplyRemark')" #expandedRowRender="{ record }">
+          <ScoreBreakdown :row="record" />
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          :disabled="busy"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          @change="page"
+        />
+      </div>
+    </a-card>
+    <ScoreForm ref="form" :key="epoch" :navigation="list.navigation" @reload-list="changed" />
+    <RelationForm v-if="actions.length" ref="relation" :key="'r' + epoch" @reload-list="changed" />
+    <RuleForm v-if="view('ruleId') && user.hasPermission('srm:rules:query')" ref="rules" :key="'v' + epoch" readonly />
+  </section>
+</template>
+<script setup lang="ts">
+  import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { useRouter } from 'vue-router';
+  import { SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import { scoreApi } from '/@/api/business/srm/score/score-api';
+  import type { Center, Score, ScoreQuery } from '/@/api/business/srm/score/score-model';
+  import { gradeSources, scoreGrades } from '/@/constants/business/srm/score/score-const';
+  import { SRM_RELATION_STATE_ENUM as states } from '/@/constants/business/srm/relation/relation-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import ScoreForm from '/@/views/business/srm/score/form.vue';
+  import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
+  const RelationForm = defineAsyncComponent(() => import('/@/views/business/srm/relation/form.vue'));
+  const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
+  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY' }>();
+  const emit = defineEmits(['changed']);
+  const user = useUserStore(),
+    router = useRouter();
+  const canQuery = computed(() => user.permissionsReady && user.hasPermission('srm:score:query'));
+  const view = (k: string) => user.canViewField('srmScore', k) && (k !== 'ownerName' || user.canViewField('systemUser', 'realName'));
+  const state = (v: string) => states[v as keyof typeof states];
+  const query = reactive<ScoreQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const rows = ref<Score[]>([]),
+    columns = ref<TableColumn[]>([]),
+    total = ref(0),
+    epoch = ref(0),
+    loading = ref(false),
+    failed = ref(false);
+  const form = shallowRef<InstanceType<typeof ScoreForm>>(),
+    relation = shallowRef<InstanceType<typeof RelationForm>>(),
+    rules = shallowRef<InstanceType<typeof RuleForm>>();
+  const busy = computed(() => loading.value || !!form.value?.busy || !!relation.value?.saving || !!rules.value?.busy);
+  async function requestClose() {
+    if (rules.value?.open && !(await rules.value.requestClose())) return false;
+    if (relation.value?.open && !(await relation.value.requestClose())) return false;
+    return form.value?.requestClose() ?? true;
+  }
+  const list = useRecordList(() => rows.value, {
+    disabled: () => busy.value,
+    isOpen: () => !!form.value?.isOpen,
+    beforeLeave: requestClose,
+    open: (r) => view('relationId') && r.relationId && form.value?.showModal(r.relationId),
+  });
+  const hint = computed(() =>
+    !list.single ? '请选择一个供货组合' : busy.value ? '正在处理中' : !view('relationId') || !list.single.relationId ? '缺少供货组合查看权' : ''
+  );
+  const disabled = computed(() => !!hint.value);
+  const available = computed(() => list.single?.allowedCenters?.filter((c) => !list.single?.pendingCenters?.includes(c)) ?? []);
+  const scoreHint = computed(
+    () =>
+      hint.value || (!view('center') ? '缺少评分中心查看权' : !available.value.length ? '暂无可发起评分的中心，请核对授权、合作状态及待审批申请' : '')
+  );
+  async function startScore() {
+    const row = list.single;
+    if (!row || scoreHint.value || !user.hasPermission('srm:score:submit') || !(await requestClose())) return;
+    if (list.single?.id !== row.id || scoreHint.value) return;
+    list.locate(row.id);
+    await form.value?.showModal(row.relationId, available.value.length === 1 ? available.value[0] : undefined);
+  }
+  const options = [
+    { key: 'STATE', label: '变更合作状态', permission: 'state' },
+    { key: 'PRIMARY', label: '设为主要分类', permission: 'primary' },
+    { key: 'TRANSFER', label: '变更维护人', permission: 'transfer' },
+  ] as const;
+  const actions = computed(() =>
+    options.filter((a) => user.hasPermission('srm:relation:query') && user.hasPermission('srm:relation:' + a.permission))
+  );
+  async function changeRelation(action: (typeof options)[number]) {
+    const target = list.single;
+    if (!target || disabled.value || !(await requestClose()) || !actions.value.includes(action)) return;
+    relation.value?.showModal({ id: target.relationId }, action.key);
+  }
+  async function ruleDetail() {
+    const id = list.single?.ruleId;
+    if (id && view('ruleId') && user.hasPermission('srm:rules:query') && (await requestClose())) rules.value?.showModal(id);
+  }
+  const canReview = computed(() => user.hasPermission('srm:review:query') && user.canViewField('srmReview', 'relationId'));
+  async function review() {
+    const relationId = list.single?.relationId;
+    if (relationId && canReview.value && (await requestClose())) await router.push({ path: '/business/srm/review/list', query: { relationId } });
+  }
+  function progress(row: Score, center: Center) {
+    if (row.pendingCenters?.includes(center)) return '审批中';
+    const manual = center === 'DEV' ? row.devManual : row.supplyManual;
+    return manual == null ? '—' : manual ? '已人工评分' : '待首次评分';
+  }
+  function columnGroup(key: string) {
+    if (['archiveName', 'categoryName', 'cooperationState', 'primaryFlag'].includes(key)) return '供应商信息';
+    if (key === 'ownerName') return '维护人';
+    if (['devManual', 'supplyManual'].includes(key)) return '周期状态';
+    return '评分信息';
+  }
+  const labels = {
+    archiveName: '供方名称',
+    categoryName: '供货分类路径',
+    cooperationState: '合作状态',
+    effectiveGrade: '生效等级',
+    primaryFlag: '供货属性',
+    ownerName: '维护人',
+    devScore: '开发分',
+    supplyScore: '供应链分',
+    totalScore: '综合分',
+    gradeSource: '等级来源',
+    devManual: '开发进度',
+    supplyManual: '供应链进度',
+    effectiveTime: '生效时间',
+    gradeReason: '定级依据',
+  };
+  function setColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (c) => view(c.dataIndex));
+  }
+  let seq = 0;
+  async function load() {
+    if (!canQuery.value || (props.archiveId && !view('archiveId'))) return;
+    const key = ++seq,
+      session = captureSession();
+    loading.value = true;
+    failed.value = false;
+    try {
+      const { data } = await scoreApi.queryPage({ ...query, archiveId: props.archiveId });
+      if (key !== seq || !isCurrentSession(session)) return;
+      rows.value = data.list;
+      total.value = Number(data.total);
+    } catch (e) {
+      if (key !== seq || !isCurrentSession(session)) return;
+      failed.value = true;
+      rows.value = [];
+      total.value = 0;
+      errorReporter.captureError(e);
+    } finally {
+      if (key === seq) loading.value = false;
+    }
+  }
+  function changed() {
+    emit('changed');
+    void load();
+  }
+  async function page(pageNum: number, pageSize: number) {
+    if (!(await requestClose())) return;
+    Object.assign(query, { pageNum, pageSize });
+    list.clear();
+    list.locate(undefined);
+    await load();
+  }
+  const search = () => page(1, query.pageSize);
+  const reload = () => page(query.pageNum, query.pageSize);
+  function clear() {
+    Object.assign(query, {
+      pageNum: 1,
+      keyword: undefined,
+      categoryName: undefined,
+      primaryFlag: undefined,
+      ownerId: undefined,
+      cooperationState: undefined,
+      effectiveGrade: undefined,
+      center: undefined,
+      headerFilters: undefined,
+      headerSort: undefined,
+    });
+  }
+  async function reset() {
+    if (await requestClose()) {
+      clear();
+      await search();
+    }
+  }
+  watch(
+    () => [user.permissionVersion, user.fieldPermissionMap, canQuery.value, props.archiveId, props.archiveType],
+    () => {
+      ++epoch.value;
+      ++seq;
+      rows.value = [];
+      total.value = 0;
+      loading.value = false;
+      clear();
+      list.clear();
+      setColumns(
+        Object.entries(labels).map(([dataIndex, title]) => ({
+          dataIndex,
+          title,
+          width: ['categoryName', 'archiveName', 'gradeReason', 'effectiveTime'].includes(dataIndex) ? 220 : 135,
+          headerQuery: ['devScore', 'supplyScore', 'totalScore', 'effectiveGrade', 'gradeSource', 'effectiveTime'].includes(dataIndex)
+            ? true
+            : 'resize',
+        }))
+      );
+      void load();
+    },
+    { immediate: true }
+  );
+  onBeforeUnmount(() => ++seq);
+  defineExpose({ requestClose, reload });
+</script>
+<style scoped>
+  .heading {
+    display: grid;
+    gap: 2px;
+    line-height: 1.3;
+  }
+  .heading small {
+    color: var(--di-secondary);
+    font-weight: 400;
+  }
+  .archive-scores {
+    container-type: inline-size;
+    min-width: 0;
+  }
+</style>

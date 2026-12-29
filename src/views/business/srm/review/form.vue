@@ -1,0 +1,226 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    v-model:open="open"
+    :title="batch ? '批量保持原评分' : '评估任务详情'"
+    :busy="busy"
+    :navigation="batch || results.length ? undefined : navigation"
+    :tracking-ready="!busyLoading && !results.length"
+    :dirty="dirty"
+    :draft="{ reason, extensions: extra.patch.value }"
+    :change-labels="{ reason: '保持依据', extensions: '动态字段' }"
+    :save-changes="editable ? save : undefined"
+    save-label="保持原评分"
+  >
+    <a-skeleton v-if="busyLoading" active />
+    <template v-else-if="results.length">
+      <a-alert
+        :type="succeeded === results.length ? 'success' : 'warning'"
+        show-icon
+        :message="`已保持 ${succeeded} 条，未确认成功 ${results.length - succeeded} 条`"
+        description="请核对逐行结果。未成功的任务请刷新后重新核实。"
+      />
+      <RecordTable
+        row-key="id"
+        :columns="resultColumns"
+        :data-source="results"
+        size="small"
+        bordered
+        :pagination="false"
+        :scroll="{ x: 'max-content' }"
+      >
+        <template #bodyCell="{ column, record }">
+          <a-tag v-if="column.dataIndex === 'success'" :color="record.success ? 'green' : 'orange'">{{
+            record.success ? '已保持' : '未确认成功'
+          }}</a-tag>
+          <template v-else-if="column.dataIndex === 'center'">{{ display(record, 'center') }}</template>
+        </template>
+      </RecordTable>
+    </template>
+    <template v-else>
+      <RecordSection
+        v-if="batch"
+        :title="`已勾选 ${tasks.length} 条评估任务`"
+        hint="同一依据将用于所有选中任务，逐条核对中心授权、历史评分、任务版本及在审状态。"
+      >
+        <RecordTable
+          row-key="id"
+          :columns="identityColumns"
+          :data-source="tasks"
+          size="small"
+          bordered
+          :pagination="false"
+          :scroll="{ x: 'max-content' }"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.dataIndex === 'center'">{{ display(record, 'center') }}</template>
+            <template v-else-if="column.dataIndex === 'kind'">{{ display(record, 'kind') }}</template>
+            <template v-else-if="column.dataIndex === 'inApproval'">{{ display(record, 'inApproval') }}</template>
+          </template>
+        </RecordTable>
+      </RecordSection>
+      <RecordSection v-else-if="current" title="评估任务" hint="供方与分类按生成任务时的资料显示。">
+        <dl class="summary">
+          <div v-for="key in visible" :key="key">
+            <dt>{{ labels[key] }}</dt>
+            <dd>{{ display(current, key, view) }}</dd>
+          </div>
+        </dl>
+        <a-button v-if="source() && current.applicationId" :disabled="busy" @click="openSource">查看评分申请及差异</a-button>
+      </RecordSection>
+      <RecordSection v-if="editable" child title="保持原评分" hint="仅确认对应中心沿用上次获批评分，不提交评分审批。两个中心完成后才标记已评估。">
+        <a-form layout="vertical" :disabled="busy" @submit.prevent>
+          <a-form-item label="保持依据" required data-change-field="reason">
+            <a-textarea v-model:value="reason" :maxlength="500" :rows="3" show-count placeholder="请说明沿用原评分的依据" />
+          </a-form-item>
+        </a-form>
+      </RecordSection>
+      <a-alert v-else-if="current && current.status === 'PENDING' && can('keep')" type="info" show-icon :message="keepIssue(current)" />
+      <InlineFields v-if="!batch && current" :disabled="!editable || busy" :unsaved="!!reason" />
+    </template>
+    <template #footer>
+      <a-space wrap>
+        <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="editable" type="primary" :loading="saving" :disabled="busyLoading" @click="save">
+          {{ batch ? `确认保持 ${tasks.length} 条` : '保持原评分' }}
+        </a-button>
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { reviewApi } from '/@/api/business/srm/review/review-api';
+  import type { ReviewTask } from '/@/api/business/srm/review/review-model';
+  import { batchIssue, display, fields, keepItem, keepResults, labels, resource, reviewAccess } from '/@/constants/business/srm/review/review-const';
+  import type { Id } from '/@/types/id';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+
+  defineProps<{ navigation?: RecordNavigation }>();
+  const emit = defineEmits<{ reloadList: []; source: [id: Id] }>();
+  const { can, view, keep, source, keepIssue } = reviewAccess(useUserStore());
+  const panel = shallowRef<InstanceType<typeof RecordPanel>>();
+  const open = ref(false);
+  const busyLoading = ref(false);
+  const saving = ref(false);
+  const busy = computed(() => busyLoading.value || saving.value);
+  const tasks = ref<ReviewTask[]>([]);
+  const results = ref<ReturnType<typeof keepResults>>([]);
+  const succeeded = computed(() => results.value.filter((row) => row.success).length);
+  const reason = ref('');
+  const extra = useInlineFields(resource);
+  const batch = computed(() => tasks.value.length > 1);
+  const current = computed(() => (!batch.value ? tasks.value[0] : undefined));
+  const editable = computed(
+    () => !results.value.length && (batch.value ? keep(true) && !batchIssue(tasks.value) : !!current.value && !keepIssue(current.value))
+  );
+  const dirty = computed(() => open.value && !results.value.length && (!!reason.value || (!batch.value && extra.dirty.value)));
+  const visible = computed(() => fields.filter((key) => view(key) && (key !== 'reason' || !editable.value)));
+  const identityColumns = computed(() =>
+    fields
+      .filter((key) => view(key) && ['archiveName', 'categoryPath', 'center', 'kind', 'inApproval', 'scoreVersion', 'periodStart'].includes(key))
+      .map((dataIndex) => ({ dataIndex, title: labels[dataIndex], width: ['categoryPath', 'archiveName'].includes(dataIndex) ? 200 : 125 }))
+  );
+  const resultColumns = computed(() => [
+    { dataIndex: 'success', title: '结果', width: 118 },
+    { dataIndex: 'message', title: '说明', width: 250 },
+    ...identityColumns.value.filter((column) => !['kind', 'inApproval'].includes(column.dataIndex)),
+  ]);
+
+  let active = true;
+  let session = captureSession();
+  onBeforeUnmount(() => {
+    active = false;
+  });
+  const valid = () => active && isCurrentSession(session) && can('query');
+  const requestClose = () => panel.value?.requestClose() ?? true;
+  async function showModal(selection: ReviewTask[]) {
+    if (busy.value || !can('query') || !selection.length || (selection.length > 1 && (!keep(true) || batchIssue(selection)))) return;
+    session = captureSession();
+    tasks.value = [];
+    reason.value = '';
+    results.value = [];
+    open.value = true;
+    if (selection.length > 1) {
+      tasks.value = [...selection];
+      return;
+    }
+    busyLoading.value = true;
+    try {
+      const { data } = await reviewApi.queryDetail(selection[0].id);
+      if (!valid()) return;
+      tasks.value = [data];
+      await extra.load(data.id, data.version, false, data, editable.value);
+      return valid();
+    } catch (error) {
+      if (valid()) {
+        open.value = false;
+        errorReporter.captureError(error);
+      }
+    } finally {
+      busyLoading.value = false;
+    }
+  }
+  async function openSource() {
+    const id = current.value?.applicationId;
+    if (id && (await requestClose()) && valid() && source()) emit('source', id);
+  }
+  async function save() {
+    if (busy.value || !editable.value || !valid()) return;
+    saving.value = true;
+    try {
+      if (!reason.value.trim() || reason.value.length > 500) {
+        message.warning('请填写 1 至 500 字的保持依据');
+        return;
+      }
+      if (!batch.value && !extra.validate()) return;
+      const items = tasks.value.map((row) => keepItem(row, reason.value));
+      const { data } = batch.value ? await reviewApi.batchKeep(items) : await reviewApi.keep(extra.attach(items[0]));
+      if (!valid()) return;
+      results.value = keepResults(tasks.value, data);
+      if (succeeded.value === 1 && !batch.value) {
+        message.success('已保持本中心原评分');
+        open.value = false;
+      }
+      emit('reloadList');
+    } catch (error) {
+      if (!valid()) return;
+      errorReporter.captureError(error);
+      const { code } = readSaveFailure(error);
+      if (code == null || code === 30004 || code === 30038) {
+        open.value = false;
+        message.warning(code === 30038 ? '任务已变化，请重新核对' : '请求结果未知，请刷新核对后再操作');
+        emit('reloadList');
+      }
+    } finally {
+      saving.value = false;
+    }
+  }
+  defineExpose({ showModal, requestClose, isOpen: open, busy, dirty });
+</script>
+
+<style scoped>
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+    gap: 12px;
+  }
+  dt {
+    color: var(--di-secondary);
+  }
+  dd {
+    margin: 4px 0 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+</style>

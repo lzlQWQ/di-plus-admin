@@ -1,0 +1,200 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h } from 'vue';
+import { all, click, content, container, node, renderer, settle } from '/@/test-utils/renderer';
+import ScoreForm from '/@/views/business/srm/score/form.vue';
+
+const api = vi.hoisted(() => ({
+  queryDetail: vi.fn(),
+  application: vi.fn(),
+  preview: vi.fn(),
+  submit: vi.fn(),
+  approve: vi.fn(),
+  reassign: vi.fn(),
+}));
+const denied = new Set<string>();
+vi.mock('/@/api/business/srm/score/score-api', () => ({ scoreApi: api }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (key: string) => !['srm:evidence:query', 'srm:rules:query'].includes(key) && !denied.has(key),
+    canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+    canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+  }),
+}));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true, readSaveFailure: () => ({ code: 30004 }) }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
+vi.mock('/@/views/business/srm/evidence/form.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/row-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/inline', () => ({
+  useInlineFields: () => ({
+    design: {},
+    patch: { value: {} },
+    load: vi.fn(),
+    validate: () => true,
+    attach: (value: unknown) => value,
+  }),
+}));
+vi.mock('/@/components/business/design/row-columns', () => ({ useRowColumns: () => ({ missing: vi.fn(), patch: vi.fn() }) }));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup(_, { slots, attrs, expose }) {
+      expose({ resetChanges: vi.fn(), requestClose: () => true });
+      return () => h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.()] : []);
+    },
+  }),
+}));
+let dispose: (() => void) | undefined;
+function mount() {
+  const root = node('root');
+  const app = renderer.createApp(ScoreForm);
+  for (const tag of [
+    'skeleton',
+    'alert',
+    'collapse',
+    'collapse-panel',
+    'space',
+    'card',
+    'button',
+    'tag',
+    'tabs',
+    'tab-pane',
+    'input',
+    'textarea',
+    'modal',
+    'checkbox',
+    'empty',
+  ])
+    app.component('a-' + tag, container(tag));
+  const form = app.mount(root) as InstanceType<typeof ScoreForm>;
+  dispose = () => app.unmount();
+  const button = (name: string) => all(root).find((el) => el.type === 'button' && content(el).trim() === name);
+  return { root, form, button };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.queryDetail.mockResolvedValue({
+    data: {
+      id: '1',
+      relationId: '7',
+      version: 4,
+      ruleId: '88',
+      allowedCenters: ['DEV'],
+      devManual: false,
+      items: [...['ypjq', 'sjjg', 'pz', 'kfnl'].map((code) => ({ center: 'DEV', code, score: '6' })), { center: 'SUPPLY', code: 'zl', score: '9' }],
+    },
+  });
+  api.application.mockResolvedValue({
+    data: {
+      id: '8',
+      version: 2,
+      canApprove: true,
+      status: 'PENDING',
+      needConfirm: true,
+      currentVersion: 9,
+      currentGrade: 'A',
+      effectiveGrade: 'B',
+      currentOtherVersion: 3,
+      otherVersion: 2,
+    },
+  });
+});
+afterEach(() => {
+  dispose?.();
+  denied.clear();
+});
+
+describe('评分面板', () => {
+  it('本中心首评先核实再试算，输入变化必须重算，送审只提交本中心，拦截连点', async () => {
+    const { form, root, button } = mount();
+    await form.showModal('7', 'DEV');
+    await settle();
+    const inputs = all(root).filter((el) => el.type === 'input');
+    expect(inputs).toHaveLength(4);
+    expect(inputs.every((el) => el.props.value == null)).toBe(true);
+    await click(root, '试算');
+    expect(api.preview).not.toHaveBeenCalled();
+    inputs.forEach((item, i) => item.props['onUpdate:value'](i === 0 ? '0' : '8'));
+    api.preview.mockResolvedValue({ data: { effectiveGrade: 'C', totalScore: '6.30' } });
+    await click(root, '试算');
+    expect(button('提交评估')?.props.disabled).toBe(false);
+    inputs[1].props['onUpdate:value']('9');
+    await settle();
+    expect(button('提交评估')?.props.disabled).toBe(true);
+    await click(root, '试算');
+    const submit = button('提交评估')!.props.onClick;
+    await Promise.all([submit(), submit()]);
+    expect(api.submit).toHaveBeenCalledExactlyOnceWith({
+      relationId: '7',
+      ruleId: '88',
+      version: 4,
+      center: 'DEV',
+      items: [
+        { code: 'ypjq', score: '0' },
+        { code: 'sjjg', score: '9' },
+        { code: 'pz', score: '8' },
+        { code: 'kfnl', score: '8' },
+      ],
+    });
+  });
+  it('对方中心更新后要求确认最新试算并传递申请和结果版本', async () => {
+    const { root, form, button } = mount();
+    await form.showApplication('8');
+    await settle();
+    all(root)
+      .find((el) => el.type === 'textarea')!
+      .props['onUpdate:value']('已核实');
+    await click(root, '批准');
+    expect(content(root)).toContain('B → A');
+    expect(button('确定')?.props.disabled).toBe(true);
+    await button('确定')!.props.onClick();
+    expect(api.approve).not.toHaveBeenCalled();
+    all(root)
+      .find((el) => el.type === 'checkbox')!
+      .props['onUpdate:checked'](true);
+    await settle();
+    api.approve.mockResolvedValue({ data: 'APPROVED' });
+    await click(root, '确定');
+    expect(api.approve).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 2, opinion: '已核实', decision: 'APPROVED', confirmVersion: 9 });
+  });
+  it('失效审批人改派仅向后台提交申请版本和意见，不允许指定接管人', async () => {
+    api.application.mockResolvedValueOnce({ data: { id: '8', version: 7, canReassign: true } });
+    const { form, root, button } = mount();
+    await form.showApplication('8');
+    await settle();
+    expect(button('批准')).toBeUndefined();
+    all(root)
+      .find((el) => el.type === 'textarea')!
+      .props['onUpdate:value']('原负责人已离职');
+    await click(root, '改派审批人');
+    await click(root, '确定');
+    expect(api.reassign).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 7, opinion: '原负责人已离职' });
+  });
+  it('不能向未授权中心提交，也不能绕过评分新增字段权限', async () => {
+    denied.add('srmScoreCreate.score');
+    const { form, button } = mount();
+    await form.showModal('7', 'DEV');
+    await settle();
+    expect(button('提交评估')).toBeUndefined();
+    denied.clear();
+    await form.showModal('7', 'SUPPLY');
+    await settle();
+    expect(button('提交评估')).toBeUndefined();
+  });
+  it('审批依赖原分查看权，办理意见不可修改时不显示写入口', async () => {
+    denied.add('srmScore.oldScore');
+    const { form, button } = mount();
+    await form.showApplication('8');
+    await settle();
+    expect(button('批准')?.props.disabled).toBe(true);
+    denied.add('srmScore.opinion');
+    dispose?.();
+    const other = mount();
+    await other.form.showApplication('8');
+    await settle();
+    expect(other.button('批准')).toBeUndefined();
+    expect(other.button('退回')).toBeUndefined();
+  });
+});
