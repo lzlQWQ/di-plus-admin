@@ -36,7 +36,7 @@ export const actions = {
   recall: '撤销派工',
   finish: '完结',
   reopen: '撤销完结',
-  convert: '转自制入库',
+  convert: '转成品入库单',
   cancelConversion: '撤销转入库',
   void: '作废',
 };

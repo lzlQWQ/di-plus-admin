@@ -17,7 +17,7 @@ export const WAREHOUSE_BUSINESS_ENUM = {
   otherin: { value: 'otherin', desc: '其他入库' },
   otherout: { value: 'otherout', desc: '其他出库' },
   sale: { value: 'sale', desc: '成品销售出库' },
-  selfin: { value: 'selfin', desc: '自制成品入库' },
+  selfin: { value: 'selfin', desc: '成品入库' },
   roll: { value: 'roll', desc: '面料卷匹登记' },
   safety: { value: 'safety', desc: '安全库存设置' },
 };
@@ -26,6 +26,7 @@ export function matchWarehouseBusiness(input: string, option?: { value?: unknown
   const item = Object.values(WAREHOUSE_BUSINESS_ENUM).find((entry) => entry.value === option?.value);
   const term = input.trim().toLowerCase();
   if (!item) return false;
+  if (item.value === 'selfin' && ('自制成品入库单'.includes(term) || '自制入库'.includes(term))) return true;
   // 库存调拨在规则中按调出、调入两个方向配置，也接受菜单的名称。
   const moduleName = item.value === 'transfer' || item.value === 'transferin' ? '库存调拨' : '';
   return item.desc.includes(term) || item.value.includes(term) || moduleName.includes(term);

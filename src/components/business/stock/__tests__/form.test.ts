@@ -226,7 +226,7 @@ async function create(kind: Kind) {
 }
 async function pick(root: ReturnType<typeof node>, items: object[], button?: string) {
   const title = all(root).find((el) => el.type === 'panel')!.props.title;
-  await click(root, button ?? (title.includes('自制成品入库单') ? '选择生产报工' : title.includes('退厂') ? '选择原厂批次' : title.includes('客户退货') ? '选择销售出库单' : '选择库存批次'));
+  await click(root, button ?? (title.includes('成品入库单') ? '选择生产报工' : title.includes('退厂') ? '选择原厂批次' : title.includes('客户退货') ? '选择销售出库单' : '选择库存批次'));
   await settle();
   all(root)
     .find((el) => el.type === 'picker')!
@@ -798,7 +798,7 @@ describe('库存单据', () => {
       { progressId: item.value, skuId: '912', quantity: '1' },
     ]);
   });
-  it('复制自制入库单时重选报工，撤销转单权后禁止再建单', async () => {
+  it('复制成品入库单时重选报工，撤销转单权后禁止再建单', async () => {
     const { editor, panel } = mount('selfin');
     api.getRequest.mockResolvedValueOnce({ data: { id: '22', status: 'POSTED', warehouseId: '33', lines: [{ progressId: '45', quantity: '2' }] } });
     await editor.open({ id: '22', copy: true });

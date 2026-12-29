@@ -145,7 +145,7 @@ const definitions = {
     TABLE_ID_CONST.BUSINESS.STOCK_SAFETY,
   ],
   selfin: [
-    '自制成品入库单',
+    '成品入库单',
     'date warehouseId customerId receiptImage remark',
     'progressId dispatchId skuId binId batch quantity rollCount lineRemark',
     'styleId mpsLineId po color size unit available',

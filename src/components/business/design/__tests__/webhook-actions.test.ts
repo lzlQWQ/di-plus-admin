@@ -123,7 +123,7 @@ describe('业务页面 Webhook', () => {
       expect(required.includes('dueDate')).toBe(!sourced);
     }
   });
-  it('默认仓库规则与自制入库独立设计，仓库和业务必填项不可隐藏', () => {
+  it('默认仓库规则与成品入库单独立设计，仓库和业务必填项不可隐藏', () => {
     expect(modules.basicWarehouseRule.permission).toBe('basic:warehouseRule');
     expect(modules.stockSelfin.permission).toBe('stock:selfin');
     expect(systemFields('basicWarehouseRule')).toEqual(['name', 'business', 'warehouseId']);

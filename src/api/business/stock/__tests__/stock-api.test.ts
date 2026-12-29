@@ -36,6 +36,15 @@ const kinds = Object.keys(configs) as Kind[];
 const row = { id: '9007199254740993123', version: 0, status: 'APPROVED', remark: '不随操作请求发送' };
 
 describe('库存单据 API 与 Excel', () => {
+  it('成品入库单沿用报工来源、页面设计权限和个人列设置，区分外购及外协入库', () => {
+    expect(configs.selfin).toMatchObject({
+      title: '成品入库单', resource: 'stockSelfin', tableId: 30737, sourceKey: 'progressId', permission: 'stock:selfin:',
+    });
+    expect(modules.stockSelfin).toMatchObject({ title: configs.selfin.title, path: '/business/stock/selfin/list', permission: 'stock:selfin' });
+    expect(modules.cooperationBuyin.title).toBe('外购入库单');
+    expect(modules.cooperationProcessin.title).toBe('外协入库单');
+  });
+
   it('库存单据、报表和批次流水不共用列偏好，单据的页面设计授权独立', () => {
     const ids = Object.entries(TABLE_ID_CONST.BUSINESS).filter(([key]) => key.startsWith('STOCK_'));
     const documents = Object.keys(TABLE_ID_CONST.STOCK_LINES);
@@ -203,7 +212,7 @@ describe('库存单据业务授权', () => {
       user.denied.delete(key);
     }
   });
-  it('自制入库复核排产、报工、生产订单和款号，转单权与查看权独立', () => {
+  it('成品入库单复核排产、报工、生产订单和款号，转单权与查看权独立', () => {
     for (const key of ['supply:schedule:query', 'supplyProgress.quantity', 'productionOrderLine.itemId', 'productItem.code']) {
       user.denied.add(key);
       expect(canView('selfin', 'progressId')).toBe(false);

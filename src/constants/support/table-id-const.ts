@@ -427,7 +427,7 @@ export const TABLE_ID_CONST = {
     STOCK_SALE: 30726, // 成品销售出库单
     STOCK_ROLL: 30727, // 面料卷匹登记
     STOCK_SAFETY: 30728, // 安全库存设置
-    STOCK_SELFIN: 30737, // 自制成品入库单
+    STOCK_SELFIN: 30737, // 成品入库单
     STOCK_FINISHED: 30729, // 成品库存台账
     STOCK_SUMMARY: 30730, // 库存汇总
     STOCK_REPORT: 30731, // 收发存报表

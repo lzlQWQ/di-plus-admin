@@ -19,7 +19,7 @@ const legacyNames = new Map([
   ['/business/automation/list', '公司参数 自动化开关 自动制单 按子款制单'],
   ['/business/stock/finished/list', '成品库存查询'],
   ['/business/stock/month/list', '成品库存月结'],
-  ['/business/stock/selfin/list', '成品入库单'],
+  ['/business/stock/selfin/list', '自制成品入库单 自制入库'],
   ['/business/stock/sale/list', '成品出库单'],
   ['/business/stock/factoryreject/list', '次品退厂单'],
   ['/business/stock/transfer/list', '成品调拨单'],

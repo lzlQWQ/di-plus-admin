@@ -1,6 +1,6 @@
 export const stages: Record<string, string> = { DRAFT: '装箱中', HELD: '已挂起', POSTED: '已过账', CANCELLED: '已撤销' };
 export const seals: Record<string, string> = { OPEN: '待装', SEALED: '已封箱', CHECKED: '已稽查' };
-export const sources = { sale: '销售出库', selfin: '自制入库', otherin: '其他入库（成品）' };
+export const sources = { sale: '销售出库', selfin: '成品入库', otherin: '其他入库（成品）' };
 export const operations = {
   suspend: '挂起装箱',
   resume: '恢复装箱',

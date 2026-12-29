@@ -216,7 +216,7 @@ describe('库存列表交互', () => {
     expect(content(root)).not.toMatch(/新建|复制新增/);
     expect(content(root)).toContain('过账');
   });
-  it('自制入库转单授权与列表查看独立，报工来源撤权后禁止新建', async () => {
+  it('成品入库单转单授权与列表查看独立，报工来源撤权后禁止新建', async () => {
     expect(canCreateStock('selfin')).toBe(true);
     mocks.denied.add('supplyProgress.rejected');
     expect(canCreateStock('selfin')).toBe(false);

@@ -125,7 +125,7 @@ it.each(['公司参数', '自动化开关', '自动制单', '基础档案 按子
 const inventory = [
   ['成品库存查询', '成品库存台账', '/business/stock/finished/list'],
   ['成品库存月结', '成品月结报表', '/business/stock/month/list'],
-  ['成品入库单', '自制成品入库单', '/business/stock/selfin/list'],
+  ['自制成品入库单', '成品入库单', '/business/stock/selfin/list'],
   ['成品出库单', '成品销售出库单', '/business/stock/sale/list'],
   ['次品退厂单', '成品次品退厂单', '/business/stock/factoryreject/list'],
   ['成品调拨单', '库存调拨单', '/business/stock/transfer/list'],
@@ -137,6 +137,16 @@ const entries = inventory.map(([, label, path]) => ({ label, path, title: '库�
 
 it.each(inventory)('旧称 %s 只命中一次，保留真实菜单 %s 和路径', (keyword, label, path) => {
   expect(searchMenuEntries(entries, keyword)).toEqual([{ label, path, title: '库存管理 / ' + label }]);
+});
+
+it.each(['成品入库单', '自制入库', '自制成品入库单'])('搜索 %s 显示成品入库单，不引入未授权入口', (keyword) => {
+  const entry = { label: '成品入库单', path: '/business/stock/selfin/list', title: '成品管理 / 成品入库 / 成品入库单' };
+  const other = [
+    { label: '外购入库单', path: '/business/cooperation/buyin/list', title: '外购入库单' },
+    { label: '外协入库单', path: '/business/cooperation/processin/list', title: '外协入库单' },
+  ];
+  expect(searchMenuEntries([...other, entry], keyword)).toEqual([entry]);
+  expect(searchMenuEntries(other, keyword)).toEqual([]);
 });
 
 it('可组合现目录与旧称搜索，仍按当前名称优先且同优先级保持原序', () => {

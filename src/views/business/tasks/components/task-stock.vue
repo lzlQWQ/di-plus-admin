@@ -3,7 +3,7 @@
   <template v-for="kind in issueKinds" :key="kind">
     <a-button v-if="canIssue(kind)" :disabled="!single" @click="open(kind)">转{{ kind === 'fabric' ? '面料' : '辅料' }}领料通知</a-button>
   </template>
-  <a-button v-if="canReceive()" :disabled="!single" @click="open('selfin')">转自制入库</a-button>
+  <a-button v-if="canReceive()" :disabled="!single" @click="open('selfin')">转成品入库单</a-button>
   <a-modal v-if="picking" title="设置办理仓库" open :mask-closable="false" :closable="!busy" @cancel="cancel">
     <p>为选中的 {{ selected.length }} 条在办任务设置仓库。请核对仓库用途，转单时会再次检查。</p>
     <a-tree-select

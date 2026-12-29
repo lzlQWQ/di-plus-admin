@@ -205,7 +205,7 @@ export const modules = {
   stockSalereturn: { title: '客户退货单', path: '/business/stock/salereturn/list', permission: 'stock:salereturn', source: 'stockSalereturn' },
   stockRoll: { title: '面料卷匹登记', path: '/business/stock/roll/list', permission: 'stock:roll', source: 'stockRoll' },
   stockSafety: { title: '安全库存设置', path: '/business/stock/safety/list', permission: 'stock:safety', source: 'stockSafety' },
-  stockSelfin: { title: '自制成品入库单', path: '/business/stock/selfin/list', permission: 'stock:selfin', source: 'stockSelfin' },
+  stockSelfin: { title: '成品入库单', path: '/business/stock/selfin/list', permission: 'stock:selfin', source: 'stockSelfin' },
   financePayableopening: {
     title: '应付款期初',
     path: '/business/finance/payableopening/list',

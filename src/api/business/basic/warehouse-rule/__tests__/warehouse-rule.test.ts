@@ -63,6 +63,8 @@ describe('默认仓库规则', () => {
   });
   it('业务类型支持中文名和编码模糊搜索', () => {
     const all = Object.values(WAREHOUSE_BUSINESS_ENUM);
+    expect(WAREHOUSE_BUSINESS_ENUM.selfin.desc).toBe('成品入库');
+    expect(all.filter((option) => matchWarehouseBusiness('成品入库单', option))).toEqual([WAREHOUSE_BUSINESS_ENUM.selfin]);
     expect(all.filter((option) => matchWarehouseBusiness(' 自制 ', option))).toEqual([WAREHOUSE_BUSINESS_ENUM.selfin]);
     expect(all.filter((option) => matchWarehouseBusiness('SELF', option))).toEqual([WAREHOUSE_BUSINESS_ENUM.selfin]);
     expect(all.filter((option) => matchWarehouseBusiness('调拨', option))).toHaveLength(2);
