@@ -23,6 +23,7 @@
       <span>每个勾选的子款生成一张制单。下达数量按每套用量和规格对照计算，生成后不能改量。筛选会取消隐藏行的勾选。</span>
       <a-alert v-if="failed" type="error" show-icon message="读取套装组成失败，请关闭后重新打开。" />
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.MPS_SUIT"
         v-else
         row-key="partId"
         :columns="columns"
@@ -61,6 +62,7 @@
   import type { Order } from '/@/api/business/order/order-api';
   import { mpsApi } from '/@/api/business/mps/order/order-api';
   import type { SuitCommand, SuitOption } from '/@/api/business/mps/order/order-model';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { detailHeader } from '/@/components/business/design/detail-page';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';

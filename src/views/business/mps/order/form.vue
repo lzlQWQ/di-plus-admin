@@ -121,6 +121,7 @@
         </template>
         <p v-else class="hint">首次保存时记录的来源快照，来源变更不会自动覆盖此处内容。</p>
         <RecordTable
+          :table-id="TABLE_ID_CONST.MPS_SHEET[tab]"
           v-if="view(tab)"
           :key="tab"
           :row-key="rowKey"
@@ -189,6 +190,15 @@
       <div class="actions">
         <a-space wrap>
           <a-button :disabled="locked" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+          <PrintPreview
+            v-if="visible && original?.id && can('print') && tab === 'measurements' && view('measurements')"
+            :key="original.id + ':' + measurementIndices.join(',')"
+            module="mpsOrder"
+            :ids="[original.id]"
+            :disabled="locked || dirty || !measurementIndices.length"
+            label="当前页尺寸打印预览"
+            :subset="printMeasurements"
+          />
           <template v-if="canFollow(original)">
             <a-button
               v-for="entry in links"
@@ -238,6 +248,8 @@
 </template>
 <script setup lang="ts">
   import { ref, computed, watch, onBeforeUnmount } from 'vue';
+  import PrintPreview from '/@/components/business/print/print-preview.vue';
+  import type { PrintPreviewVO } from '/@/api/business/print/print-model';
   import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import dayjs from 'dayjs';
@@ -246,6 +258,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -276,6 +289,7 @@
     useMpsAccess,
     useMpsLinks,
     meta,
+    measurementPage,
     mandatory,
     lineColumns,
     stepColumns,
@@ -418,6 +432,23 @@
   );
   const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage<object>(dataRows, checked, rowKey);
+  const measurementIndices = computed(() => {
+    if (tab.value !== 'measurements' || !view('measurements')) return [];
+    const indices = new Map<object, number>();
+    dataRows.value.forEach((row, index) => indices.set(row, index));
+    return matched.value.slice(offset.value, offset.value + size.value).map((row) => indices.get(row) ?? -1);
+  });
+  async function printMeasurements(data: PrintPreviewVO) {
+    const token = epoch;
+    const record = original.value;
+    if (!record?.id || record.version == null || !valid(token) || dirty.value || !can('print')) return;
+    // 快照的行序在同一版本内稳定。预览后复查版本，切单、撤权和远端修改均拒绝沿用旧页码。
+    const latest = (await api.detail(record.id)).data;
+    if (!valid(token) || dirty.value || !can('print') || latest.id !== record.id || latest.version !== record.version) return;
+    const count = record.measurements?.length;
+    if (!count || latest.measurements?.length !== count) return;
+    return measurementPage(data, count, measurementIndices.value);
+  }
 
   const addLabel = computed(() => (tab.value === 'lines' ? '带入生产行' : '添加工序'));
   const removeLabel = computed(() => (tab.value === 'lines' ? '移除明细' : '移除工序'));

@@ -10,7 +10,7 @@ import PickRows from '../components/pick.vue';
 import SuitIssue from '../components/suit-issue.vue';
 import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
 import { routerKey, type Router } from 'vue-router';
-import { total, numberIssue, useMpsAccess, checkSelection, changes } from '../access';
+import { total, numberIssue, useMpsAccess, checkSelection, changes, colorChoices, measurementPage } from '../access';
 import { mpsApi } from '/@/api/business/mps/order/order-api';
 
 const api = vi.hoisted(() => ({
@@ -104,6 +104,7 @@ vi.mock('/@/components/system/common-select/index.vue', () => ({
   }),
 }));
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/print/print-preview.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
   default: defineComponent({
     setup:
@@ -404,6 +405,28 @@ describe('生产订单按子款下达', () => {
 });
 
 describe('生产制单', () => {
+  it('专项尺寸只使用授权预览当前页，保持筛选排序并拒绝缺行或无权数据', () => {
+    const section = { title: '尺寸表', columns: ['部位'], rows: [['领围'], ['肩宽'], ['胸围']] };
+    const data = { title: '生产制单', documents: [{ fields: [], sections: [section, { ...section, title: '工序' }] }] };
+    expect(measurementPage(data, 3, [2, 0])?.documents[0].sections).toEqual([{ ...section, rows: [['胸围'], ['领围']] }]);
+    for (const page of [[], [3], [1, 1], [-1]]) expect(measurementPage(data, 3, page)).toBeUndefined();
+    expect(measurementPage(data, 2, [0])).toBeUndefined();
+    section.title = '工序';
+    expect(measurementPage(data, 3, [0])).toBeUndefined();
+  });
+  it('独立制单需要双向转单、审核、新增、外部单号与客户授权，和整单导入独立', () => {
+    const rights = useMpsAccess();
+    expect(rights.reverseOrder()).toBe(true);
+    for (const key of ['mps:order:reverseOrder', 'mps:order:approve', 'order:productionorder:approve', 'order:productionorder:transfer',
+      'write:productionOrderCreate.externalNo', 'customer.status', 'productionOrder.partyId', 'write:productionOrderLineCreate.quantity']) {
+      api.denied.add(key);
+      expect(rights.reverseOrder()).toBe(false);
+      api.denied.clear();
+    }
+    api.denied.add('mps:order:importDocument');
+    expect(rights.importDocument()).toBe(false);
+    expect(rights.reverseOrder()).toBe(true);
+  });
   it('按来源行区分同款 PO，不能重复下达同一行、混款或选择零余量', () => {
     const another = { ...line, productionLineId: '2' };
     expect(checkSelection([line], [another])).toBeUndefined();
@@ -717,4 +740,16 @@ describe('生产制单', () => {
     await mpsApi.transition('unapprove', record);
     expect(api.postRequest).toHaveBeenCalledWith(base + '/transitions/unapprove', { id, version: 0 });
   });
+});
+it('按款色下达保留跨尺码同色明细，有任意占用时禁止重复下达整色', () => {
+  const line = { itemId: '9007199254740993123', itemCode: 'A', color: '红', used: '0.0000', productionLineId: '1' };
+  const choices = colorChoices([
+    line,
+    { ...line, productionLineId: '2', used: '1.0000' },
+    { ...line, productionLineId: '3', color: '蓝' },
+    { ...line, productionLineId: '4', color: undefined },
+  ]);
+  expect(choices).toHaveLength(2);
+  expect(choices[0]).toMatchObject({ ids: ['1', '2'], occupied: true });
+  expect(choices[1]).toMatchObject({ ids: ['3'], occupied: false });
 });

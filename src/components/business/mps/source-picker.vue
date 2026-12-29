@@ -43,6 +43,7 @@
                 : '勾选同一张制单下的明细，切换制单会清空勾选'
             }}</span>
             <RecordTable
+              :table-id="TABLE_ID_CONST.MPS_SOURCE[mode]"
               :key="current.id"
               row-key="id"
               :columns="columns"
@@ -77,6 +78,7 @@
   import { mpsApi } from '/@/api/business/mps/order/order-api';
   import type { Execution, Line } from '/@/api/business/mps/order/order-model';
   import { useRecordList } from '/@/components/framework/record-list';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';

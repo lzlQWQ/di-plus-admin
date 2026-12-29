@@ -7,6 +7,7 @@
         <span v-else>按勾选顺序添加，保存后保留工时和工价快照。</span>
       </a-space>
       <RecordTable
+        :table-id="TABLE_ID_CONST.MPS_PICK[group]"
         row-key="key"
         :columns="columns"
         :data-source="options"
@@ -37,6 +38,7 @@
   import { computed, ref, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import Decimal from 'decimal.js';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { detailHeader } from '/@/components/business/design/detail-page';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';

@@ -10,6 +10,7 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { useUserStore } from '/@/store/modules/system/user';
 import { displayDecimal } from '/@/lib/decimal';
 import type { Action, MpsOrder, Line, Snapshot } from '/@/api/business/mps/order/order-model';
+import type { PrintPreviewVO } from '/@/api/business/print/print-model';
 
 export const meta = {
   resource: 'mpsOrder',
@@ -235,6 +236,17 @@ export function useMpsAccess() {
     view('status') &&
     view('productionLineId');
   const missing = () => meta.required.filter((key) => !write(key, true));
+  const batchIssue = () => transfer() && can('batch') && !missing().length && order('deliveryDate');
+  const colorIssue = () =>
+    batchIssue() && can('color') && ['itemCode', 'color', 'itemId'].every(view) && user.canViewField('productionOrderLine', 'colorCode');
+  const importDocument = () =>
+    transfer() && can('importDocument') && !missing().length && ['itemCode', 'po', 'color', 'sizeName'].every(view);
+  const reverseOrder = () =>
+    transfer() && can('reverseOrder') && can('approve') && view('status') && !missing().length &&
+    ['order:productionorder:add', 'order:productionorder:approve', 'customer:archive:query'].every((key) => user.hasPermission(key)) &&
+    ['name', 'status'].every((key) => user.canViewField('customer', key)) &&
+    ['externalNo', 'partyId', 'orderDate', 'deliveryDate', 'lines'].every((key) => order(key) && user.canEditField('productionOrderCreate', key)) &&
+    ['itemId', 'quantity'].every((key) => user.canViewField('productionOrderLine', key) && user.canEditField('productionOrderLineCreate', key));
   const splitSuit = () =>
     transfer() &&
     can('suit') &&
@@ -249,9 +261,33 @@ export function useMpsAccess() {
   const allowed = (record: MpsOrder | undefined, op: Action) =>
     !!record?.id && record.version != null && record.status === fromStatus[op] && !!record.productionId && authorized(op);
   const canPickExecution = () => ['number', 'status', 'productionId', 'productionLineId', 'quantity'].every(view);
-  return { can, view, write, order, transfer, splitSuit, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
+  return { can, view, write, order, transfer, splitSuit, batchIssue, colorIssue, importDocument, reverseOrder, missing, authorized, allowed, hasSource, snapshotView, canPickExecution };
 }
 const Units = Decimal.clone({ precision: 48 });
+// 把同款同名色的全部配码一并交给服务器。色号不同的行由服务器用来源原值进一步分开。
+export function colorChoices(lines: Line[]) {
+  const options = new Map<string, { key: string; label: string; ids: string[]; occupied: boolean }>();
+  for (const line of lines) {
+    if (!line.itemId || !line.itemCode || !line.color || !line.productionLineId || line.used == null) continue;
+    const key = JSON.stringify([line.itemId, line.color]);
+    const group = options.get(key) ?? { key, label: line.itemCode + ' · ' + line.color, ids: [] as string[], occupied: false };
+    group.ids.push(line.productionLineId);
+    group.occupied ||= !new Units(line.used).isZero();
+    options.set(key, group);
+  }
+  return [...options.values()];
+}
+// 分码尺寸的预览只取授权尺寸表的当前页，保持明细表筛选和排序，不拼接页面草稿值。
+export function measurementPage(data: PrintPreviewVO, count: number, indices: number[]): PrintPreviewVO | undefined {
+  if (data.documents.length !== 1 || !indices.length || new Set(indices).size !== indices.length) return;
+  const document = data.documents[0];
+  const groups = document.sections.filter((section) => section.title === '尺寸表');
+  if (groups.length !== 1 || groups[0].rows.length !== count || indices.some((index) => !Number.isInteger(index) || index < 0 || index >= count)) return;
+  const section = groups[0];
+  const rows = indices.map((index) => section.rows[index]);
+  if (!rows.some((row) => row.some((cell) => cell.trim()))) return;
+  return { title: data.title + ' · 分码尺寸', documents: [{ fields: document.fields, sections: [{ ...section, rows }] }] };
+}
 // 只带主键跳转。目标页面重新核验权限、来源范围与实时数据。
 type Destination = Kind | 'track' | 'cost' | 'inspect' | 'inspections';
 export function useMpsLinks() {

@@ -44,6 +44,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="transfer()" type="primary" :disabled="blocked" @click="create"><PlusOutlined />从生产订单下达</a-button>
+          <a-button v-if="reverseOrder()" v-privilege="'mps:order:reverseOrder'" :disabled="blocked || editing" :loading="openingReverse" @click="startReverse">独立制单并生成订单</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button
             v-for="entry in links"
@@ -62,6 +63,7 @@
             >{{ actions[op] }}</a-button
           >
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
+          <a-button v-if="importDocument()" v-privilege="'mps:order:importDocument'" :disabled="blocked || editing" @click="openImport">整单导入</a-button>
           <a-button
             v-if="can('export')"
             v-privilege="meta.permission + 'export'"
@@ -128,6 +130,16 @@
       </div>
     </a-card>
     <MpsForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+    <component :is="reverseEditor" v-if="reverseEditor" ref="reversePanel" kind="productionOrder" :reverse-mps="api.reverseOrder" :can-reverse-mps="reverseOrder" @saved="refresh" />
+    <ExcelImport
+      v-if="importDocument()"
+      ref="importer"
+      title="整单导入生产制单"
+      guidance="一行一张草稿。配码明细按款号、PO、颜色、尺码匹配，一格可填多行。请先下载模板查看说明，已占用的配码改用手工下达。"
+      :api="mpsImportApi"
+      :columns="importColumns"
+      @success="refresh"
+    />
     <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
       <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
         <template #renderItem="{ item }"
@@ -141,7 +153,7 @@
   </section>
 </template>
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -158,7 +170,9 @@
   import { provideDesign } from '/@/components/business/design/page-design';
   import { useUsageLink } from '/@/components/business/product/usage-link';
 
-  import { mpsApi as api } from '/@/api/business/mps/order/order-api';
+  import { mpsApi as api, mpsImportApi, type MpsImport } from '/@/api/business/mps/order/order-api';
+  import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
+  import type { ExcelImportColumn } from '/@/components/support/excel-import/types';
   import type { MpsOrder, Query, Action } from '/@/api/business/mps/order/order-model';
   import {
     actions,
@@ -181,7 +195,40 @@
 
   const user = useUserStore();
   const { links, canFollow, follow } = useMpsLinks();
-  const { can, view, transfer, allowed, authorized, hasSource } = useMpsAccess();
+  const { can, view, write, transfer, importDocument, reverseOrder, allowed, authorized, hasSource } = useMpsAccess();
+  type ProductionEditor = typeof import('/@/components/business/order/form.vue')['default'];
+  const reverseEditor = shallowRef<ProductionEditor>();
+  const reversePanel = ref<InstanceType<ProductionEditor>>();
+  const openingReverse = ref(false);
+  // 独立制单始终打开全新正文，不透传已选制单或复制历史来源。
+  async function startReverse() {
+    if (blocked.value || editing.value || !reverseOrder()) return;
+    const session = captureSession();
+    openingReverse.value = true;
+    try {
+      reverseEditor.value ??= (await import('/@/components/business/order/form.vue')).default;
+      await nextTick();
+      if (isCurrentSession(session) && reverseOrder()) await reversePanel.value?.start();
+    } finally {
+      openingReverse.value = false;
+    }
+  }
+  const importer = ref<{ open(): void }>();
+  const importColumns = computed(() => {
+    const columns: ExcelImportColumn<MpsImport>[] = [
+      { field: 'productionNo', title: '生产订单号' },
+      { field: 'date', title: '开单日期' },
+      { field: 'dueDate', title: '交货日期' },
+    ];
+    if (write('remark', true)) columns.push({ field: 'remark', title: '制单备注' });
+    columns.push({ field: 'lines', title: '配码明细', width: 380 });
+    if (write('steps', true) && write('operationId', true) && view('operationCode')) columns.push({ field: 'steps', title: '工序明细', width: 320 });
+    columns.push({ field: 'extensions', title: '单头动态字段', width: 280 });
+    return columns;
+  });
+  function openImport() {
+    if (!blocked.value && !editing.value && importDocument()) importer.value?.open();
+  }
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
   const statuses = Object.keys(states);
@@ -224,8 +271,8 @@
     busy = ref(false);
   const company = ref<InstanceType<typeof CompanyTools>>();
   const editor = ref<InstanceType<typeof MpsForm>>();
-  const editing = computed(() => !!editor.value?.visible);
-  const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || !can('query')));
+  const editing = computed(() => !!editor.value?.visible || !!reversePanel.value?.open);
+  const blocked = computed(() => !!(busy.value || loading.value || editor.value?.busy || openingReverse.value || reversePanel.value?.open || !can('query')));
   const list = useRecordList<MpsOrder>(() => rows.value, {
     disabled: () => blocked.value,
     open: (row) => (company.value ? company.value.detail(row.id, () => editor.value?.showModal(row.id)) : editor.value?.showModal(row.id)),

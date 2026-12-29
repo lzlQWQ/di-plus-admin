@@ -45,6 +45,7 @@ vi.mock('/@/components/business/design/company-tools.vue', () => ({
   }),
 }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('reference') }));
+vi.mock('/@/components/support/excel-import/ExcelImport.vue', () => ({ default: container('document-import') }));
 
 vi.mock('../form.vue', () => ({
   default: defineComponent({
@@ -121,6 +122,19 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('生产制单列表', () => {
+  it('动态字段导入权不能用于整单创建', async () => {
+    mocks.denied.add('mps:order:importDocument');
+    const { root } = await mount();
+    expect(content(root)).not.toContain('整单导入');
+  });
+  it('制单整单导入同步裁剪备注与工序纠错列', async () => {
+    mocks.denied.add('mpsOrderCreate.write.remark');
+    mocks.denied.add('processOperation.code');
+    const { find } = await mount();
+    expect(find('document-import').columns.map((column: { field: string }) => column.field)).toEqual([
+      'productionNo', 'date', 'dueDate', 'lines', 'extensions',
+    ]);
+  });
   it('无转单权也能查列表，不发起生产订单来源请求或显示入口', async () => {
     mocks.denied.add('order:productionorder:transfer');
     const { root } = await mount();

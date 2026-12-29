@@ -41,6 +41,12 @@ export interface SuitCommand {
   billGenType: 1 | 2 | 3;
   autoApprove: boolean;
 }
+export interface BatchCommand {
+  orders: { id: Id; version: number }[];
+  byColor: boolean;
+  autoApprove: boolean;
+  lineIds?: Id[];
+}
 export interface ExecutionQuery {
   productionId?: Id;
   productionLineId?: Id;
