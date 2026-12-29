@@ -65,6 +65,9 @@
         :loading="loading"
         @query-change="search"
       >
+        <template #emptyText>
+          <a-empty v-if="!loading" :description="emptyHint" />
+        </template>
         <template #bodyCell="{ column, record, text }">
           <a v-if="column.dataIndex === 'applicationNo' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <span v-else-if="column.dataIndex === 'center'">{{ centerName(record) }}</span>
@@ -122,6 +125,11 @@
     user.canViewField('srmScore', k) && (!['applicantName', 'approverName'].includes(k) || user.canViewField('systemUser', 'realName'));
   const canQuery = computed(() => user.permissionsReady && user.hasPermission('srm:score:query') && (!props.mine || view('status')));
   const query = reactive<ScoreQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const emptyHint = computed(() => {
+    if (query.center || query.status || query.extensionFilter || query.headerFilters?.length) return '未找到符合条件的评分申请，请调整筛选条件或重置';
+    if (props.mine) return '暂无需要您审批的评分申请';
+    return user.hasPermission('srm:score:submit') ? '暂无评分申请，请在「分类评分档案」选择供方和分类后发起评分' : '暂无可查看的评分申请';
+  });
   const rows = ref<Application[]>([]),
     columns = ref<TableColumn[]>([]),
     total = ref(0),
@@ -180,6 +188,12 @@
     try {
       const { data } = await scoreApi.applications({ ...query, mine: props.mine || undefined, status: props.mine ? 'PENDING' : query.status });
       if (key !== seq || !isCurrentSession(session)) return;
+      const lastPage = Math.max(1, Math.ceil(data.total / query.pageSize));
+      if (query.pageNum > lastPage) {
+        query.pageNum = lastPage;
+        await load();
+        return;
+      }
       rows.value = data.list;
       total.value = Number(data.total);
     } catch (e) {
@@ -199,7 +213,7 @@
   }
   async function page(pageNum: number, pageSize: number) {
     if (!(await requestClose())) return;
-    Object.assign(query, { pageNum, pageSize });
+    Object.assign(query, { pageNum: query.pageSize === pageSize ? pageNum : 1, pageSize });
     list.clear();
     list.locate(undefined);
     await load();

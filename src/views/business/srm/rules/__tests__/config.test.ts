@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
 import RuleForm from '/@/views/business/srm/rules/form.vue';
-import CompanySettings from '/@/views/business/srm/rules/components/company-settings.vue';
-import { suggestedRule } from '/@/api/business/srm/rules/rules-model';
+import CompanySettings from '/@/views/support/srm-settings/form.vue';
+import SettingsPage from '/@/views/support/srm-settings/list.vue';
+import { suggestedRule, switchLabels } from '/@/api/business/srm/rules/rules-model';
 
 const api = vi.hoisted(() => ({
   detail: vi.fn(),
@@ -61,9 +62,9 @@ vi.mock('/@/components/system/common-select/index.vue', () => ({ default: 'peopl
 const id = '90071992547409993';
 const row = { ...suggestedRule(), id, version: 0, name: '样本规则', scope: '面料', status: 'DRAFT', effectiveDate: '2026-12-29', minCoverage: '60' };
 const dispose: Array<() => void> = [];
-function mount(settings = false, readonly = false) {
+function mount(settings: boolean | 'page' = false, readonly = false) {
   const root = node('root');
-  const app = renderer.createApp(settings ? CompanySettings : RuleForm, settings ? {} : { readonly });
+  const app = renderer.createApp(settings === 'page' ? SettingsPage : settings ? CompanySettings : RuleForm, settings ? {} : { readonly });
   for (const tag of [
     'a-spin',
     'a-space',
@@ -75,6 +76,9 @@ function mount(settings = false, readonly = false) {
     'a-input-number',
     'a-date-picker',
     'a-alert',
+    'a-empty',
+    'a-result',
+    'a-card',
     'a-descriptions',
     'a-descriptions-item',
   ])
@@ -100,6 +104,9 @@ beforeEach(() => {
       version: 2,
       material: true,
       purchase: true,
+      reviewMode: 'DAYS_180',
+      reviewDueDays: 15,
+      financeId: '90071992547409994',
       devScorerIds: ['2'],
       supplyScorerIds: ['3'],
       routes: [
@@ -110,6 +117,70 @@ beforeEach(() => {
   });
 });
 afterEach(() => dispose.splice(0).forEach((fn) => fn()));
+
+describe('系统支撑中的供应商配置', () => {
+  it('查看当前设置，修改开关后重新加载，隐藏人员主键', async () => {
+    const { root } = mount('page');
+    await settle();
+    expect(content(root)).toContain('满 180 天');
+    expect(content(root)).toContain('15 天');
+    expect(content(root)).not.toContain('90071992547409994');
+    expect(content(root)).toContain('设置组织与周期');
+    await click(root, '设置业务开关');
+    update(root, 'boolean-select', false);
+    update(root, 'a-textarea', '暂停选商');
+    await settle();
+    api.settings.mockResolvedValueOnce({ data: { material: false, version: 3 } });
+    await click(root, '保存');
+    expect(api.updateSwitches.mock.calls[0][0]).toEqual({ id, version: 2, material: false, reason: '暂停选商' });
+    expect(api.settings).toHaveBeenCalledTimes(3);
+    expect(content(root)).toContain('已关闭');
+    expect(content(root)).not.toContain('已启用');
+  });
+  it('规则查看权是读取配置的前提，撤权后关闭编辑器并清除摘要', async () => {
+    denied.add('srm:rules:query');
+    const { root } = mount('page');
+    await settle();
+    expect(api.settings).not.toHaveBeenCalled();
+    denied.delete('srm:rules:query');
+    await settle();
+    await click(root, '设置组织与周期');
+    expect(content(root)).toContain('保存');
+    denied.add('srm:rules:query');
+    await settle();
+    expect(content(root)).not.toContain('保存');
+    expect(content(root)).not.toContain('满 180 天');
+    expect(api.updateSettings).not.toHaveBeenCalled();
+  });
+  it('无字段权时隐藏整个分组，组织维护权和通用参数权不互相替代', async () => {
+    Object.keys(switchLabels).forEach((key) => denied.add('srmRules.' + key));
+    denied.add('srm:rules:settings');
+    denied.add('systemUser.realName');
+    const { root } = mount('page');
+    await settle();
+    expect(content(root)).not.toContain('业务开关');
+    expect(content(root)).not.toContain('已指定');
+    await click(root, '查看组织与周期');
+    const buttons = all(root)
+      .filter((el) => el.type === 'a-button')
+      .map(content);
+    expect(buttons).not.toContain('保存');
+    expect(buttons).toContain('关闭');
+  });
+  it('请求未完成时撤权，过期响应不会恢复表单', async () => {
+    let finish!: (result: unknown) => void;
+    api.settings.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const { root, form } = mount(true);
+    const request = form.showModal(true);
+    await settle();
+    denied.add('srm:rules:switch');
+    await settle();
+    finish({ data: { material: true, version: 1 } });
+    await request;
+    await settle();
+    expect(content(root)).toBe('');
+  });
+});
 
 describe('评分规则面板', () => {
   it('试算只发送已验证项，发布不带入试算数据，重复点击不重发', async () => {

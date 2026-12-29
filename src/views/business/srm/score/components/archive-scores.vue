@@ -3,33 +3,38 @@
   <section v-else-if="canQuery" class="archive-scores">
     <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item v-if="!archiveId && view('archiveName')" class="query-form-item" label="供方"
-          ><a-input v-model:value="query.keyword" allow-clear placeholder="供方名称"
-        /></a-form-item>
-        <a-form-item v-if="view('categoryName')" class="query-form-item" label="分类路径"
-          ><a-input v-model:value="query.categoryName" allow-clear placeholder="主类、一级或二级"
-        /></a-form-item>
-        <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="供货属性"
-          ><BooleanSelect v-model:value="query.primaryFlag" true-label="主要分类" false-label="其他分类" placeholder="全部"
-        /></a-form-item>
-        <a-form-item v-if="view('ownerName') && user.hasPermission('system:user:query')" class="query-form-item" label="维护人"
-          ><CommonSelect v-model:value="query.ownerId" type="user" width="140px" placeholder="全部"
-        /></a-form-item>
-        <a-form-item v-if="view('cooperationState')" class="query-form-item" label="合作状态"
-          ><EnumSelect v-model:value="query.cooperationState" :options="Object.values(states)" width="126px" placeholder="全部"
-        /></a-form-item>
-        <a-form-item v-if="view('effectiveGrade')" class="query-form-item" label="生效等级"
-          ><EnumSelect v-model:value="query.effectiveGrade" :options="scoreGrades" width="100px" placeholder="全部"
-        /></a-form-item>
-        <a-form-item v-if="view('devManual') && view('supplyManual')" class="query-form-item" label="待首评中心"
-          ><EnumSelect v-model:value="query.center" enum-name="SRM_SCORE_CENTER_ENUM" width="136px" placeholder="全部"
-        /></a-form-item>
-        <a-form-item class="query-form-item"
-          ><a-space wrap>
+        <a-form-item v-if="!archiveId && view('archiveName')" class="query-form-item" label="供方">
+          <a-input v-model:value="query.keyword" allow-clear :maxlength="100" placeholder="供方名称" style="width: 180px" />
+        </a-form-item>
+        <a-form-item v-if="view('categoryName')" class="query-form-item" label="供货分类">
+          <a-input v-model:value="query.categoryName" allow-clear :maxlength="100" placeholder="主类、一级或二级" style="width: 180px" />
+        </a-form-item>
+        <a-form-item v-if="view('cooperationState')" class="query-form-item" label="合作状态">
+          <EnumSelect v-model:value="query.cooperationState" :options="Object.values(states)" width="126px" placeholder="全部" />
+        </a-form-item>
+        <a-form-item v-if="view('effectiveGrade')" class="query-form-item" label="生效等级">
+          <EnumSelect v-model:value="query.effectiveGrade" :options="scoreGrades" width="100px" placeholder="全部" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
             <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
-          </a-space></a-form-item
-        >
+            <a-button v-if="hasMoreFilters" type="link" :aria-expanded="expanded" @click="expanded = !expanded">
+              {{ expanded ? '收起筛选' : '更多筛选' }}{{ !expanded && moreFilterCount ? '（' + moreFilterCount + '）' : '' }}
+            </a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
+      <a-row v-if="expanded && hasMoreFilters" class="query-form-row">
+        <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="供货属性">
+          <BooleanSelect v-model:value="query.primaryFlag" :width="132" true-label="主要分类" false-label="其他分类" placeholder="全部" />
+        </a-form-item>
+        <a-form-item v-if="canFilterOwner" class="query-form-item" label="维护人">
+          <CommonSelect v-model:value="query.ownerId" type="user" width="160px" placeholder="全部" />
+        </a-form-item>
+        <a-form-item v-if="canFilterCenter" class="query-form-item" label="待首评中心">
+          <EnumSelect v-model:value="query.center" enum-name="SRM_SCORE_CENTER_ENUM" width="136px" placeholder="全部" />
+        </a-form-item>
       </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
@@ -76,11 +81,8 @@
         bordered
         @query-change="search"
       >
-        <template #headerCell="{ column }">
-          <span class="heading"
-            ><small>{{ columnGroup(column.dataIndex) }}</small
-            >{{ column.title }}</span
-          >
+        <template #emptyText>
+          <a-empty v-if="!loading" :description="emptyHint" />
         </template>
         <template #bodyCell="{ column, record, text }">
           <a
@@ -155,8 +157,20 @@
     router = useRouter();
   const canQuery = computed(() => user.permissionsReady && user.hasPermission('srm:score:query'));
   const view = (k: string) => user.canViewField('srmScore', k) && (k !== 'ownerName' || user.canViewField('systemUser', 'realName'));
+  const expanded = ref(false);
+  const canFilterOwner = computed(() => view('ownerName') && user.hasPermission('system:user:query'));
+  const canFilterCenter = computed(() => view('devManual') && view('supplyManual'));
+  const hasMoreFilters = computed(() => view('primaryFlag') || canFilterOwner.value || canFilterCenter.value);
   const state = (v: string) => states[v as keyof typeof states];
   const query = reactive<ScoreQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const moreFilterCount = computed(() => [query.primaryFlag, query.ownerId, query.center].filter((v) => v != null && v !== '').length);
+  const emptyHint = computed(() => {
+    if (query.keyword || query.categoryName || query.effectiveGrade || query.cooperationState || moreFilterCount.value || query.headerFilters?.length)
+      return '未找到符合条件的评分档案，请调整筛选条件或重置';
+    return user.hasPermission('srm:relation:query')
+      ? '暂无可查看的评分档案，请先在「供货组合与交接」核对供方和供货分类'
+      : '暂无可查看的评分档案';
+  });
   const rows = ref<Score[]>([]),
     columns = ref<TableColumn[]>([]),
     total = ref(0),
@@ -179,14 +193,19 @@
     open: (r) => view('relationId') && r.relationId && form.value?.showModal(r.relationId),
   });
   const hint = computed(() =>
-    !list.single ? '请选择一个供货组合' : busy.value ? '正在处理中' : !view('relationId') || !list.single.relationId ? '缺少供货组合查看权' : ''
+    !list.single ? '请选择一条评分档案' : busy.value ? '正在处理中' : !view('relationId') || !list.single.relationId ? '缺少供货组合查看权' : ''
   );
   const disabled = computed(() => !!hint.value);
   const available = computed(() => list.single?.allowedCenters?.filter((c) => !list.single?.pendingCenters?.includes(c)) ?? []);
-  const scoreHint = computed(
-    () =>
-      hint.value || (!view('center') ? '缺少评分中心查看权' : !available.value.length ? '暂无可发起评分的中心，请核对授权、合作状态及待审批申请' : '')
-  );
+  const scoreHint = computed(() => {
+    if (hint.value) return hint.value;
+    if (!view('center')) return '缺少评分中心查看权';
+    if (!view('ruleId')) return '缺少评分规则查看权';
+    if (!list.single?.ruleId) return '尚未匹配生效的评分规则';
+    if (available.value.length) return '';
+    if (list.single.allowedCenters?.length) return '已有评分申请待审批，请在「评分申请与审批」查看';
+    return '暂无可发起评分的中心，请核对评分授权和合作状态';
+  });
   async function startScore() {
     const row = list.single;
     if (!row || scoreHint.value || !user.hasPermission('srm:score:submit') || !(await requestClose())) return;
@@ -204,39 +223,35 @@
   );
   async function changeRelation(action: (typeof options)[number]) {
     const target = list.single;
-    if (!target || disabled.value || !(await requestClose()) || !actions.value.includes(action)) return;
+    if (!target || disabled.value || !(await requestClose()) || list.single?.id !== target.id || disabled.value || !actions.value.includes(action)) return;
     relation.value?.showModal({ id: target.relationId }, action.key);
   }
   async function ruleDetail() {
     const id = list.single?.ruleId;
-    if (id && view('ruleId') && user.hasPermission('srm:rules:query') && (await requestClose())) rules.value?.showModal(id);
+    if (!id || disabled.value || !(await requestClose())) return;
+    if (list.single?.ruleId === id && view('ruleId') && user.hasPermission('srm:rules:query')) rules.value?.showModal(id);
   }
   const canReview = computed(() => user.hasPermission('srm:review:query') && user.canViewField('srmReview', 'relationId'));
   async function review() {
     const relationId = list.single?.relationId;
-    if (relationId && canReview.value && (await requestClose())) await router.push({ path: '/business/srm/review/list', query: { relationId } });
+    if (!relationId || disabled.value || !(await requestClose())) return;
+    if (canReview.value && list.single?.relationId === relationId) await router.push({ path: '/business/srm/review/list', query: { relationId } });
   }
   function progress(row: Score, center: Center) {
     if (row.pendingCenters?.includes(center)) return '审批中';
     const manual = center === 'DEV' ? row.devManual : row.supplyManual;
     return manual == null ? '—' : manual ? '已人工评分' : '待首次评分';
   }
-  function columnGroup(key: string) {
-    if (['archiveName', 'categoryName', 'cooperationState', 'primaryFlag'].includes(key)) return '供应商信息';
-    if (key === 'ownerName') return '维护人';
-    if (['devManual', 'supplyManual'].includes(key)) return '周期状态';
-    return '评分信息';
-  }
   const labels = {
     archiveName: '供方名称',
     categoryName: '供货分类路径',
     cooperationState: '合作状态',
     effectiveGrade: '生效等级',
-    primaryFlag: '供货属性',
-    ownerName: '维护人',
     devScore: '开发分',
     supplyScore: '供应链分',
     totalScore: '综合分',
+    primaryFlag: '供货属性',
+    ownerName: '维护人',
     gradeSource: '等级来源',
     devManual: '开发进度',
     supplyManual: '供应链进度',
@@ -256,6 +271,12 @@
     try {
       const { data } = await scoreApi.queryPage({ ...query, archiveId: props.archiveId });
       if (key !== seq || !isCurrentSession(session)) return;
+      const lastPage = Math.max(1, Math.ceil(data.total / query.pageSize));
+      if (query.pageNum > lastPage) {
+        query.pageNum = lastPage;
+        await load();
+        return;
+      }
       rows.value = data.list;
       total.value = Number(data.total);
     } catch (e) {
@@ -274,7 +295,7 @@
   }
   async function page(pageNum: number, pageSize: number) {
     if (!(await requestClose())) return;
-    Object.assign(query, { pageNum, pageSize });
+    Object.assign(query, { pageNum: query.pageSize === pageSize ? pageNum : 1, pageSize });
     list.clear();
     list.locate(undefined);
     await load();
@@ -309,6 +330,7 @@
       rows.value = [];
       total.value = 0;
       loading.value = false;
+      expanded.value = false;
       clear();
       list.clear();
       setColumns(
@@ -329,15 +351,6 @@
   defineExpose({ requestClose, reload });
 </script>
 <style scoped>
-  .heading {
-    display: grid;
-    gap: 2px;
-    line-height: 1.3;
-  }
-  .heading small {
-    color: var(--di-secondary);
-    font-weight: 400;
-  }
   .archive-scores {
     container-type: inline-size;
     min-width: 0;

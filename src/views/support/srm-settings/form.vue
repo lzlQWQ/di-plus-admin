@@ -2,7 +2,7 @@
   <RecordPanel
     ref="panel"
     :open="open"
-    :title="switches ? '业务开关' : '组织与周期'"
+    :title="switches ? '供应商业务开关' : '供应商组织与周期'"
     :busy="busy"
     :draft="draft"
     :tracking-ready="!loading"
@@ -69,7 +69,12 @@
             :scroll="{ x: 'max-content' }"
           />
         </RecordSection>
-        <RecordSection v-if="view('reason')" title="变更依据" child hint="保存后对本公司生效。请说明审批依据，停用时注明原因。">
+        <RecordSection
+          v-if="view('reason') && (maySave || original.reason)"
+          title="变更依据"
+          child
+          :hint="maySave ? '保存后对本公司生效。请说明审批依据，停用时注明原因。' : undefined"
+        >
           <a-form-item v-if="maySave" name="reason" label="本次变更原因" required>
             <a-textarea v-model:value="draft.reason" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 6 }" show-count />
           </a-form-item>
@@ -114,6 +119,7 @@
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
 
   type Key = SettingKey | SwitchKey;
+  const emit = defineEmits<{ saved: [] }>();
   const labels = { ...settingLabels, ...switchLabels, reason: '本次变更原因' };
   const isSwitch = (key: Key): key is SwitchKey => Object.hasOwn(switchLabels, key);
   const settingsGroups: Record<string, Key[]> = {
@@ -132,7 +138,7 @@
     审批与交接: '评分由实际部门负责人审批。合作双审需指定两位不同的总监，不能由申请人自审。',
     评估周期: '周期与期限须同时设置或同时清空。首次评估须人工评分，初始化分值不能完成首评。',
     物料与采购: '仅提示模式仍会拦截越权、无供货关系、暂停和淘汰的组合。关闭入口不回改历史选商。',
-    内部询价: '截止提醒和转草稿依赖内部询价。草稿仍须按原业务审核，不自动过账。',
+    内部询价: '先启用内部询价，再按需启用提醒或转草稿。定标时须选定目标并确认，草稿仍须审核。',
     评估与提醒: '批量保持依赖保持原评分。首评、在审及无历史评分均不可保持。',
     合作与对账: '合作双审需先配置两位审核人。对账只核对差异，不写入原系统。',
   };
@@ -187,14 +193,18 @@
     original.value = { version: 0 };
   }
   watch(
-    () => [
-      can('query'),
-      ...Object.values(groups.value)
-        .flat()
-        .map((k) => [view(k), writable(k)]),
-    ],
+    () =>
+      [
+        can('query'),
+        can('settings'),
+        can('switch'),
+        view('routes'),
+        view('reason'),
+        user.canEditField('srmRules', 'reason'),
+        ...Object.keys(labels).flatMap((k) => [view(k), user.canEditField('srmRules', k)]),
+      ].join(','),
     () => {
-      if (open.value && !loading.value) close();
+      if (open.value) close();
     }
   );
   onBeforeUnmount(close);
@@ -249,6 +259,7 @@
       if (ticket !== sequence || !isCurrentSession(session)) return;
       message.success('公司配置已保存');
       close();
+      emit('saved');
     } catch (error) {
       if (ticket !== sequence || !isCurrentSession(session)) return;
       const { code } = readSaveFailure(error);

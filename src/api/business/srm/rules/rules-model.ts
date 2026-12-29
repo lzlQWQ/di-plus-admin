@@ -69,14 +69,14 @@ export interface RuleAction {
 export const switchLabels = {
   material: '物料选商',
   purchase: '采购选商',
-  strict: '强制校验',
+  strict: '选商校验方式',
   bid: '内部询价',
   bidReminder: '报价截止提醒',
-  bidDraft: '自动转草稿',
+  bidDraft: '允许定标时转采购价草稿',
   reviewKeep: '保持原评分',
-  reviewBatchKeep: '批量保持',
+  reviewBatchKeep: '批量保持原评分',
   reviewReminder: '评估提醒',
-  reviewScan: '周期补扫',
+  reviewScan: '自动补查到期评估',
   relationDual: '合作状态双审',
   reconciliation: '对账任务',
 };

@@ -30,8 +30,6 @@
           <a-button :disabled="locked || !list.single" :title="singleHint" @click="detail">详情</a-button>
           <a-button v-if="can('create')" :disabled="locked || !list.single" :title="singleHint" @click="create(true)">复制新版本</a-button>
           <a-button v-if="can('trial') && canReason" :disabled="locked || !list.single" :title="singleHint" @click="trial">试算</a-button>
-          <a-button v-if="hasSettings" :disabled="locked" @click="showSettings(false)">组织与周期</a-button>
-          <a-button v-if="hasSwitches" :disabled="locked" @click="showSettings(true)">业务开关</a-button>
           <CompanyTools ref="tools" module="srmRules" :columns="columns" :rows="rows" :targets="list.targets" inline-values @changed="refresh" />
         </div>
         <div class="table-setting-block">
@@ -86,7 +84,6 @@
       </div>
     </a-card>
     <RuleForm ref="form" :navigation="list.navigation" @reload-list="reload" />
-    <CompanySettings ref="settings" />
   </div>
   <a-result v-else status="403" title="没有评分规则查询权限" />
 </template>
@@ -94,7 +91,7 @@
   import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { rulesApi } from '/@/api/business/srm/rules/rules-api';
-  import { settingLabels, switchLabels, canViewSetting, type RuleQuery, type RuleVO } from '/@/api/business/srm/rules/rules-model';
+  import type { RuleQuery, RuleVO } from '/@/api/business/srm/rules/rules-model';
   import { SRM_RULE_SCOPE_ENUM, SRM_RULE_STATUS_ENUM } from '/@/constants/business/srm/rules/rules-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -110,27 +107,23 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import RuleForm from './form.vue';
-  import CompanySettings from './components/company-settings.vue';
 
   const CompanyTools = defineAsyncComponent(() => import('/@/components/business/design/company-tools.vue'));
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
   const form = shallowRef<InstanceType<typeof RuleForm>>();
-  const settings = shallowRef<InstanceType<typeof CompanySettings>>();
   const user = useUserStore();
   const can = (action: string) => user.permissionsReady && user.hasPermission('srm:rules:' + action);
   const view = (key: string) => user.canViewField('srmRules', key);
   const scopeDesc = (value: unknown) => Object.values(SRM_RULE_SCOPE_ENUM).find((item) => item.value === value)?.desc ?? '—';
   const statusDesc = (value: unknown) => Object.values(SRM_RULE_STATUS_ENUM).find((item) => item.value === value)?.desc ?? '—';
   const canReason = computed(() => user.canEditField('srmRules', 'reason'));
-  const hasSettings = computed(() => Object.keys(settingLabels).some((key) => canViewSetting(user, key)));
-  const hasSwitches = computed(() => Object.keys(switchLabels).some(view));
   const query = reactive<RuleQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const base = computed(() => ({ name: view('name') ? query.name ?? '' : '', scope: view('scope') ? query.scope ?? '' : '' }));
   const rows = shallowRef<RuleVO[]>([]);
   const total = ref(0);
   const failed = ref(false);
   const loading = ref(false);
-  const locked = computed(() => loading.value || !!form.value?.busy || !!settings.value?.open || !can('query'));
+  const locked = computed(() => loading.value || !!form.value?.busy || !can('query'));
   const list = useRecordList<RuleVO>(() => rows.value, {
     open: (row) => form.value?.showModal(row.id),
     isOpen: () => !!form.value?.open,
@@ -178,10 +171,6 @@
     if (!row || locked.value) return;
     if (tools.value) tools.value.detail(row.id, () => list.open(row));
     else void list.open(row);
-  }
-  async function showSettings(switches: boolean) {
-    if (locked.value || !(await form.value?.requestClose())) return;
-    await settings.value?.showModal(switches);
   }
   async function create(copy: boolean) {
     const id = copy ? list.single?.id : undefined;
