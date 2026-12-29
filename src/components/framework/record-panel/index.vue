@@ -74,8 +74,10 @@
       <div ref="body" class="record-panel-body" :class="{ 'archive-body': page }" @input="changed = true" @change="changed = true"><slot /></div>
       <footer v-if="$slots.footer || showOk" class="record-panel-footer">
         <slot name="footer" :close="requestClose">
-          <a-button :disabled="locked" @click="requestClose">{{ cancelText || '取消' }}</a-button>
-          <a-button type="primary" :loading="confirmLoading" :disabled="locked" @click="emit('ok')">{{ okText || '确定' }}</a-button>
+          <a-space wrap>
+            <a-button :disabled="locked" @click="requestClose">{{ cancelText || '取消' }}</a-button>
+            <a-button type="primary" :loading="confirmLoading" :disabled="locked" @click="emit('ok')">{{ okText || '确定' }}</a-button>
+          </a-space>
         </slot>
       </footer>
     </section>
@@ -367,6 +369,7 @@
 </script>
 <style scoped lang="less">
   .record-panel {
+    container: record-window / inline-size;
     position: fixed;
     z-index: 999;
     inset: 0 0 0 auto;
@@ -389,12 +392,16 @@
     border-bottom: 1px solid var(--record-border);
     strong {
       flex: 1;
+      min-width: 0;
       font-size: 16px;
       overflow-wrap: anywhere;
     }
   }
   .record-panel-footer {
     justify-content: flex-start;
+    gap: 8px;
+    max-height: max(112px, 36dvh);
+    overflow: auto;
     border-top: 1px solid var(--record-border);
   }
   .archive-body {
@@ -445,6 +452,25 @@
     box-shadow:
       0 12px 48px rgb(0 0 0 / 18%),
       0 0 0 100vmax rgb(0 0 0 / 38%);
+  }
+  // 分页表按面板剩余空间计算滚动高度，面板不能再按首次空表反推自身高度。
+  // 已访问的隐藏页签会保留 DOM，只有正在显示的列表才参与布局。
+  .record-panel.centered:has(.record-table ~ .query-table-page:not([role='tabpanel'][aria-hidden='true'] *, [hidden] *, [style*='display: none'] *)) {
+    height: 86dvh;
+  }
+  // 供应商和加工厂档案来回切换基本信息、日志和列表时，保持页签和关闭按钮位置稳定。
+  .record-panel.centered:has(.partner-archive-tabs),
+  .record-panel.centered:has(.ant-tabs-tabpane-active .record-table ~ .query-table-page:not([role='tabpanel'][aria-hidden='true'] *, [hidden] *, [style*='display: none'] *)) {
+    height: 94dvh;
+    min-width: min(92vw, 1680px);
+  }
+  @media (max-height: 820px) {
+    // 矮屏保留页签、按钮本身的高度，压缩相邻区块之间的留白。
+    .record-panel.centered:has(.partner-archive-tabs) .record-panel-body {
+      padding-block: 8px;
+      :deep(.partner-archive-tabs > .ant-tabs-nav) { margin-bottom: 8px; }
+      :deep(.table-btn-block) { margin-bottom: 10px; }
+    }
   }
   .record-position {
     white-space: nowrap;
@@ -513,9 +539,9 @@
       font-size: 14px;
     }
   }
-  @media (max-width: 540px) {
+  @container record-window (max-width: 540px) {
     .record-panel-header {
-      padding: 8px;
+      padding: 8px 12px;
       strong {
         order: 1;
         flex-basis: 100%;
@@ -527,6 +553,9 @@
       > strong:first-child + * {
         margin-inline-start: auto;
       }
+    }
+    .record-panel-footer {
+      padding: 8px 12px;
     }
     .record-panel-body {
       // 预留栅格的半个栏距，避免 20 / 24px 的 gutter 产生水平滚动。

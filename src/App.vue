@@ -187,7 +187,7 @@ function transformCellText({ text, column, index }: {
   }
   .query-form {
     background-color: @color-bg-container;
-    padding: 5px 10px;
+    padding: 5px 12px;
     margin-bottom: 10px;
   }
   .detail-header {

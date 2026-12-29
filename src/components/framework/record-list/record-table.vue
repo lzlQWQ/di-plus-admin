@@ -48,6 +48,7 @@
       columns: { type: Array as PropType<readonly object[]>, default: () => [] },
       tableId: Number,
       dataSource: { type: Array as PropType<readonly object[]>, default: () => [] },
+      emptyHint: String,
       query: Object,
       localPage: Object as PropType<{ current: number; pageSize: number }>,
       localValue: Function as PropType<(row: any, field: string) => unknown>,
@@ -239,6 +240,14 @@
         const stop = observeTableSpace(instance.$el, height => { bodyHeight.value = height; });
         if (stop) cleanup(stop);
       }, { flush: 'post' });
+      // 业务提示只描述当前查询，不能由空结果推断无权限或没有上游单据。
+      function emptyText() {
+        const filtered = props.dataSource.length > 0 || !!query.value.headerFilters?.length;
+        return h('div', { class: 'record-empty', role: 'status' }, [
+          h('div', '当前查询暂无记录'),
+          h('div', { class: 'record-empty-hint' }, filtered ? '可调整表头筛选条件后再查询' : props.emptyHint),
+        ]);
+      }
       return () => {
         const grid = h(
           table,
@@ -265,6 +274,7 @@
           },
           {
             ...slots, headerCell,
+            ...(props.emptyHint && !slots.emptyText && !attrs.loading ? { emptyText } : {}),
             ...(columns.value.some(c => c.companyDisplay) ? {
               bodyCell: (data: {column:Column;record:object;text:unknown}) => data.column.companyDisplay
                 ? [data.column.companyDisplay(data.record)] : slots.bodyCell?.(data) ?? [],

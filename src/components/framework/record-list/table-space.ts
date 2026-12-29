@@ -22,6 +22,7 @@ export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: nu
   if (!host || !footer || !(table.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
   const embedded = !!table.closest('.variant') || host.querySelectorAll(':scope > .record-table').length > 1;
   let frame = 0;
+  let observedHead: HTMLElement | null = null;
   const update = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -48,8 +49,15 @@ export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: nu
         return;
       }
       const head = table.querySelector<HTMLElement>('.ant-table-header, .ant-table-thead');
+      // 开启固定表头时 Ant 会替换原 thead，列宽或表头换行也会改变所需空间。
+      if (head !== observedHead) {
+        if (observedHead) observer.unobserve(observedHead);
+        if (head) observer.observe(head);
+        observedHead = head;
+      }
       const top = table.getBoundingClientRect().top - layout.getBoundingClientRect().top + layout.scrollTop;
-      let inset = 4;
+      const footerStyle = getComputedStyle(footer);
+      let inset = 4 + (parseFloat(footerStyle.marginTop) || 0) + (parseFloat(footerStyle.marginBottom) || 0);
       for (let parent = table.parentElement; parent; parent = parent.parentElement) {
         const css = getComputedStyle(parent);
         inset += parseFloat(css.paddingBottom) + parseFloat(css.borderBottomWidth);
@@ -58,12 +66,19 @@ export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: nu
       }
       const available = Math.floor(layout.clientHeight - top - footer.offsetHeight - inset);
       const headerHeight = head?.offsetHeight || 40;
-      const space = Math.max(100, available - headerHeight - 3);
+      // 矮屏的面板正文可以滚动。为换行后的两条记录和横滚条保留空间。
+      const space = Math.max(layout.classList?.contains('record-panel-body') ? 156 : 100, available - headerHeight - 3);
       table.style.minHeight = Math.max(0, available) + 'px';
+      // scroll.y 仅设置最大高度。短页也将横滚条保留在分页上方，空白归入表体。
+      table.style.setProperty('--record-body-height', space + 'px');
       setBodyHeight(space);
     });
   };
   const observer = new ResizeObserver(update);
+  // 档案摘要异步返回时只会改变表格的起点，面板本身的尺寸不变。
+  if (layout.classList?.contains('record-panel-body')) {
+    for (const child of Array.from(layout.children)) observer.observe(child);
+  }
   for (const el of [layout, table, footer, ...Array.from(layout.querySelectorAll('.query-form,.table-btn-block,.variant-tools,.ant-card-head,.ant-tabs-nav'))])
     observer.observe(el);
   update();
@@ -71,5 +86,6 @@ export function observeTableSpace(table: HTMLElement, setBodyHeight: (height: nu
     observer.disconnect();
     cancelAnimationFrame(frame);
     table.style.removeProperty('min-height');
+    table.style.removeProperty('--record-body-height');
   };
 }

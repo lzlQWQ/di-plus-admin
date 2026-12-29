@@ -1,4 +1,19 @@
 .record-table {
+  // 内嵌表格不继承外层列表的可用高度。
+  --record-body-height: auto;
+  .record-empty {
+    max-inline-size: min(36em, 76vw);
+    margin-inline: auto;
+    padding-block: 8px;
+    white-space: normal;
+    color: color-mix(in srgb, var(--record-ink) 78%, var(--record-surface));
+    line-height: 1.6;
+    text-align: center;
+  }
+  .record-empty-hint {
+    margin-top: 4px;
+    color: color-mix(in srgb, var(--record-ink) 63%, var(--record-surface));
+  }
   .ant-table-thead > tr > th:has(.record-heading):not(.ant-table-cell-fix-left, .ant-table-cell-fix-right) {
     position: relative;
   }
@@ -38,7 +53,17 @@
 }
 .record-table .ant-table-body {
   overscroll-behavior: contain;
+  height: var(--record-body-height);
 }
+.record-table .ant-table-empty .ant-table-body > table {
+  height: 100%;
+}
+
+// 左树右表切换成上下排列后，交叉轴按内容宽度计算。限制工作区，宽列仍由表体横滚。
+.admin-content :where(div, section, main):has(> .query-form + .ant-card) {
+  max-inline-size: 100%;
+}
+
 .query-table-page {
   padding-top: 10px;
   align-items: center;
@@ -62,18 +87,21 @@
   }
 }
 
-@container (max-width: 520px) {
-  // 停靠侧窗时优先整颗按钮换行，避免半颗按钮被右侧工具区截断。
-  .admin-content .table-operate-block {
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    min-width: 0;
-    gap: 8px;
+// 未自行声明容器的列表在小屏也按侧栏之外的实际内容宽度换行。
+@media (max-width: 768px) {
+  .admin-layout-content > .admin-content {
+    container-type: inline-size;
   }
-  .admin-content .table-btn-block {
-    align-items: flex-start;
-    flex-wrap: nowrap;
-    gap: 8px;
+}
+
+@container (max-width: 520px) {
+  // 停靠或手机窄栏下，长操作组独立滚动，给表头、数据和分页留出空间。
+  .admin-content .table-btn-block > .table-operate-block {
+    max-height: clamp(112px, 24dvh, 192px);
+    overflow: auto;
+    > .ant-btn, > .company-tools > .ant-btn {
+      padding-inline: 8px;
+    }
   }
   .admin-content .query-form {
     max-height: max(180px, 35dvh);

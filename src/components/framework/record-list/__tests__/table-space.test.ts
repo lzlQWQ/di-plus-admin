@@ -1,0 +1,106 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { observeTableSpace } from '../table-space';
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+function observeList(embedded = false, inPanel = false) {
+  const targets = new Set<object>();
+  const footer = { offsetHeight: 46, isConnected: true, marginTop: 0 };
+  const content = {};
+  const header = { offsetHeight: 40 };
+  const toolbar = {};
+  const query = {};
+  const layout = {
+    classList: { contains: (name: string) => inPanel && name === 'record-panel-body' },
+    children: [content],
+    clientHeight: 650,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 80 }),
+    querySelectorAll: () => [toolbar, query],
+  };
+  const host = {
+    parentElement: layout,
+    querySelector: () => footer,
+    querySelectorAll: () => [{}],
+  };
+  const table = {
+    parentElement: host,
+    isConnected: true,
+    offsetWidth: 1120,
+    style: { minHeight: '', setProperty: vi.fn(), removeProperty: vi.fn() },
+    getBoundingClientRect: () => ({ top: 280 }),
+    querySelector: () => header,
+    closest: (selector: string) => selector.includes('.admin-layout-content') ? layout : selector === '.variant' && embedded,
+    compareDocumentPosition: () => 4,
+  };
+  let resize: () => void;
+  let frame: () => void;
+  vi.stubGlobal('Node', { DOCUMENT_POSITION_FOLLOWING: 4 });
+  vi.stubGlobal('getComputedStyle', (el: object) => ({
+    paddingBottom: '0', borderBottomWidth: '0', marginBottom: '0', marginTop: el === footer ? footer.marginTop + 'px' : '0',
+  }));
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
+    frame = run;
+    return 1;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(update: () => void) { resize = update; }
+    observe(el: object) { targets.add(el); }
+    unobserve(el: object) { targets.delete(el); }
+    disconnect() { targets.clear(); }
+  });
+  const setHeight = vi.fn();
+  const stop = observeTableSpace(table as unknown as HTMLElement, setHeight);
+  return { setHeight, stop, targets, table, header, footer, query, toolbar, layout, content, flush: () => { resize(); frame(); } };
+}
+
+describe('分页表区域随控件实际尺寸变化', () => {
+  it('档案摘要延迟出现以及分页外边距变化后按面板重新分配高度', () => {
+    const { setHeight, targets, content, table, footer, layout, flush, stop } = observeList(false, true);
+    expect(targets.has(content)).toBe(true);
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(357);
+    table.getBoundingClientRect = () => ({ top: 306 });
+    footer.marginTop = 12;
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(319);
+    layout.clientHeight = 420;
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(156);
+    layout.clientHeight = 780;
+    flush();
+    expect(setHeight).toHaveBeenLastCalledWith(449);
+    stop?.();
+    expect(targets.size).toBe(0);
+  });
+  it('短页与长页使用相同表体空间，查询和分页换行、固定表头替换后重新计算', () => {
+    const { setHeight, stop, targets, table, header, footer, query, toolbar, flush } = observeList();
+    flush();
+    expect(targets.has(query) && targets.has(toolbar) && targets.has(header)).toBe(true);
+    expect(table.style.minHeight).toBe('400px');
+    expect(setHeight).toHaveBeenLastCalledWith(357);
+    expect(table.style.setProperty).toHaveBeenLastCalledWith('--record-body-height', '357px');
+    const fixedHeader = { offsetHeight: 60 };
+    table.querySelector = () => fixedHeader;
+    table.getBoundingClientRect = () => ({ top: 322 });
+    footer.offsetHeight += 40;
+    flush();
+    expect(targets.has(header)).toBe(false);
+    expect(targets.has(fixedHeader)).toBe(true);
+    expect(table.style.minHeight).toBe('318px');
+    expect(setHeight).toHaveBeenLastCalledWith(255);
+    expect(table.style.setProperty).toHaveBeenLastCalledWith('--record-body-height', '255px');
+    stop?.();
+    expect(targets.size).toBe(0);
+    expect(table.style.removeProperty).toHaveBeenCalledWith('--record-body-height');
+  });
+
+  it('嵌入明细只限制滚动高度，短表保留自然高度', () => {
+    const { setHeight, stop, table, flush } = observeList(true);
+    flush();
+    expect(setHeight).toHaveBeenCalledWith(273);
+    expect(table.style.setProperty).not.toHaveBeenCalled();
+    stop?.();
+  });
+});

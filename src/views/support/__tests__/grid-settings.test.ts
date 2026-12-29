@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { all, click, container, node, renderer, settle } from '/@/test-utils/renderer';
+import { applyPageSettings, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { platform } from '/@/api/system/open-api';
 import OpenPlatform from '../../system/openapi/list.vue';
@@ -44,12 +45,40 @@ describe('系统及支撑表头与个人列偏好', () => {
     expect(file.match(/<TableOperator\b/g)?.length).toBe(file.match(/<RecordTable\b/g)?.length);
   });
 
-  it('日志只给列设置传入可读字段，翻页后的表头条件发给服务端，重置返回第一页', async () => {
+  function createLogs() {
     const root = node('root');
     const app = renderer.createApp(OpenPlatform);
-    for (const tag of ['a-tabs', 'a-tab-pane', 'a-input', 'a-select', 'a-button', 'a-pagination', 'a-tag', 'a-space', 'a-radio-group', 'a-radio-button']) {
+    for (const tag of ['a-alert', 'a-tabs', 'a-tab-pane', 'a-input', 'a-select', 'a-button', 'a-pagination', 'a-tag', 'a-space', 'a-radio-group', 'a-radio-button']) {
       app.component(tag, container(tag));
     }
+    return { app, root };
+  }
+
+  it('调用日志只使用公司允许且不超过 100 条的分页选项，配置无交集时提示并停止请求', async () => {
+    const previous = { defaultSize: PAGE_SIZE, options: PAGE_SIZE_OPTIONS.map(Number) };
+    const { app, root } = createLogs();
+    vi.mocked(platform.logs).mockClear();
+    try {
+      applyPageSettings({ defaultSize: 200, options: [20, 70, 200] });
+      app.mount(root);
+      await settle();
+      expect(platform.logs).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 70 }));
+      expect(all(root).find((el) => el.type === 'a-pagination')!.props['page-size-options']).toEqual(['20', '70']);
+      applyPageSettings({ defaultSize: 200, options: [200] });
+      await settle();
+      expect(platform.logs).toHaveBeenCalledTimes(1);
+      expect(all(root).some((el) => el.type === 'a-alert')).toBe(true);
+      applyPageSettings({ defaultSize: 20, options: [20, 100] });
+      await settle();
+      expect(platform.logs).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 20 }));
+    } finally {
+      app.unmount();
+      applyPageSettings(previous);
+    }
+  });
+
+  it('日志只给列设置传入可读字段，翻页后的表头条件发给服务端，重置返回第一页', async () => {
+    const { app, root } = createLogs();
     app.mount(root);
     try {
       await settle();

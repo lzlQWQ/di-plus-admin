@@ -161,6 +161,7 @@ function mountRecordPanel(initial: {
   draft: Record<string, any>;
   changeLabels?: Record<string, string>;
   saveChanges?: () => unknown;
+  onOk?: () => void;
 }) {
   const body = createPanelNode('body');
   const host = createPanelNode('div');
@@ -234,6 +235,8 @@ function mountRecordPanel(initial: {
             open: open.value,
             title: '测试记录',
             draft,
+            showOk: !!initial.onOk,
+            onOk: initial.onOk,
             changeLabels: initial.changeLabels,
             saveChanges: initial.saveChanges,
             'onUpdate:open': (val: boolean) => {
@@ -269,6 +272,27 @@ function mountRecordPanel(initial: {
 }
 
 describe('未保存变更', () => {
+  it('窄屏切换时保留草稿和可换行底栏，取消与确定不随正文滚动', async () => {
+    const onOk = vi.fn();
+    const { body, draft, listeners, panelRef } = mountRecordPanel({ draft: { name: '旧名称' }, onOk });
+    await nextTick();
+    draft.name = '已修改';
+    Object.assign(window, { innerWidth: 390 });
+    listeners.get('resize')!.forEach((handle) => handle());
+    await nextTick();
+
+    const panel = flatten(body).find((item) => classList(item).includes('record-panel'))!;
+    expect(panel.style.width).toBe('390px');
+    expect(panelRef.value?.dirty).toBe(true);
+    const footer = panel.children.find((item) => item.type === 'footer')!;
+    const actions = flatten(footer).find((item) => item.props.wrap !== undefined)!;
+    const buttons = flatten(actions).filter((item) => item.type === 'button');
+    expect(buttons.map(textContent)).toEqual(['取消', '确定']);
+    buttons[1].props.onClick();
+    expect(onOk).toHaveBeenCalledOnce();
+    expect(draft.name).toBe('已修改');
+  });
+
   it('捕获增加、删除、零值、布尔和嵌套变化，还原后取消标记', () => {
     const draft = { price: '0.00', enabled: false, notes: '原值', rows: [{ name: '绿' }] };
     const previous = snapshot(draft);

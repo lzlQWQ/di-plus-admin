@@ -92,6 +92,126 @@ html[data-theme='dark'] #adminWaterMark {
   margin-bottom: 0px !important;
 }
 
+// 弹窗、抽屉与停靠详情都按自身宽度换列，避免在宽屏窄面板内仍按四列排版。
+.ant-modal-root .ant-modal:not(.ant-modal-confirm),
+.ant-drawer-content-wrapper {
+  container: record-window / inline-size;
+}
+@container record-window (max-width: 880px) {
+  .ant-form:not(.ant-form-inline, .query-form) .ant-row:not(.ant-form-item-row, .ant-row-no-wrap) > .ant-col:has(> .ant-form-item:not(.query-form-item)) {
+    min-width: 50%;
+  }
+}
+@container record-window (max-width: 540px) {
+  .ant-form:not(.ant-form-inline, .query-form) .ant-row:not(.ant-form-item-row, .ant-row-no-wrap) > .ant-col:has(> .ant-form-item:not(.query-form-item)) {
+    min-width: 100%;
+  }
+}
+
+:is(.record-panel-body, .ant-modal-body, .ant-drawer-body) .ant-form:not(.ant-form-inline, .query-form) .ant-form-item:not(.query-form-item) {
+  .ant-form-item-control,
+  .ant-form-item-control-input-content {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .ant-form-item-label > label {
+    max-width: 100%;
+    min-height: min-content;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ant-form-item-control-input-content > :is(.ant-input-number, .ant-picker, .ant-select, .ant-space) {
+    max-width: 100%;
+  }
+}
+
+// 详情中的长编号、地址和多行消息必须在当前单元格内换行。
+:is(.record-panel-body, .ant-modal-body, .ant-drawer-body) .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+  > pre {
+    white-space: pre-wrap;
+    margin: 0;
+  }
+}
+
+// 变更记录的时间列保持同宽，窄弹窗将完整时间移到操作下方。
+.ant-list.history-events {
+  container: history-events / inline-size;
+  .ant-list-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 4px 16px;
+    overflow-wrap: anywhere;
+  }
+  .event-time {
+    color: var(--di-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+}
+@container history-events (max-width: 380px) {
+  .ant-list.history-events .ant-list-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+// 普通表单弹窗仅正文滚动，关闭、取消和提交始终可达。确认对话框保留原有行为。
+.ant-modal-root .ant-modal-wrap:not(.ant-modal-centered) > .ant-modal:not(.ant-modal-confirm):has(.ant-modal-footer) {
+  top: min(5dvh, 48px);
+  padding-bottom: 0;
+}
+.ant-modal-root .ant-modal:not(.ant-modal-confirm) .ant-modal-content:has(> .ant-modal-footer) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(90dvh - 16px);
+
+  > .ant-modal-header {
+    flex: none;
+    padding-inline-end: 32px;
+  }
+  > .ant-modal-body {
+    min-height: 0;
+    overflow: auto;
+    // 保留 Ant 栅格两侧的半个栏距，防止正文出现无意义的横向滚动。
+    margin-inline: -12px;
+    padding-inline: 12px;
+  }
+  > .ant-modal-footer {
+    flex: none;
+    max-height: max(112px, 36dvh);
+    overflow: auto;
+    > .ant-btn + .ant-btn:not(.ant-dropdown-trigger) {
+      margin-inline-start: 0;
+    }
+  }
+}
+
+:is(.ant-modal:not(.ant-modal-confirm) .ant-modal-footer, .ant-drawer .ant-drawer-footer) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  text-align: start;
+}
+:is(.record-panel-footer, .ant-modal:not(.ant-modal-confirm) .ant-modal-footer, .ant-drawer-footer) {
+  > *,
+  .ant-space-item {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ant-space-horizontal {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+// Ant Space 在原生 gap 可用时仍为 wrap 添加负下边距，使最后一行操作贴住下一块。
+// 浏览器会将相同的 row-gap 和 column-gap 合并成 gap。
+:is(.record-panel, .ant-modal, .ant-drawer) .ant-space-horizontal[style*='gap:'][style*='margin-bottom: -'] {
+  margin-bottom: 0 !important;
+}
+
 /**********************************  ant design spin **********************************/
 .ant-spin-nested-loading {
   width: 100%;

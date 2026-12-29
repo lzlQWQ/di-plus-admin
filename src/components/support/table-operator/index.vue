@@ -1,6 +1,6 @@
 <!--  *  表格列设置  *  * @author lzl  * @date 2026-08-19  *-->
 <template>
-  <span class="table-tool-actions">
+  <span class="table-tool-actions" :style="{ '--table-control-height': token.controlHeight + 'px' }">
     <a-tooltip title="全屏" v-if="showFullscreen && !fullScreenFlag">
       <a-button type="text" @click="onFullScreen" size="small">
         <template #icon><fullscreen-outlined /></template>
@@ -29,11 +29,12 @@
   import { tableColumnApi } from '/@/api/support/table-column-api';
   import { computed, getCurrentInstance, onBeforeUnmount, ref, watch, type PropType } from 'vue';
   import TableColumnModal from './table-column-modal.vue';
-  import { message } from 'ant-design-vue';
+  import { message, theme } from 'ant-design-vue';
   import { designColumns, extraColumns, rememberDefaults } from '/@/components/business/design/company-order';
   import { mergeColumn, type TableColumn, type SavedColumn } from './table-column-merge';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useAppConfigStore } from '/@/store/modules/system/app-config';
+  const { token } = theme.useToken();
   const props = defineProps({
     showFullscreen: { type: Boolean, default: true },
     // 表格列数组

@@ -18,14 +18,14 @@ export interface RecordNavigation {
   next?: () => void;
 }
 
-function confirmAction(title: string, content: string, okText: string) {
+function confirmAction(title: string, content: string, okText: string, okType: 'primary' | 'danger') {
   return new Promise<boolean>((resolve) => {
     Modal.confirm({
       title,
       content,
       okText,
       cancelText: '取消',
-      okType: 'danger',
+      okType,
       onOk: () => {
         resolve(true);
       },
@@ -44,26 +44,34 @@ export async function runRecordBatch<T>(options: {
   execute: (row: T) => Promise<unknown>;
   refresh: () => unknown;
   busy: { value: boolean };
+  notice?: string;
+  okType?: 'primary' | 'danger';
+  /** 页面关闭或重新初始化后，旧批次不得继续执行、提示或释放新操作的锁。 */
+  isCurrent?: () => boolean;
+  onStop?: (error: unknown, completed: number) => void;
 }) {
   const { action, busy, label } = options;
   const rows = [...options.rows];
   if (!rows.length || busy.value) return;
   const session = captureSession();
+  const active = () => isCurrentSession(session) && options.isCurrent?.() !== false;
   busy.value = true;
   try {
     const names = rows.slice(0, 5).map(label).join('、');
-    if (!(await confirmAction('确认' + action + ' ' + rows.length + ' 条记录？', names + (rows.length > 5 ? ' 等' : ''), action))) return;
+    const content = names + (rows.length > 5 ? ' 等' : '') + (options.notice ? '。' + options.notice : '');
+    if (!(await confirmAction('确认' + action + ' ' + rows.length + ' 条记录？', content, action, options.okType ?? 'danger'))) return;
     let completed = 0;
     try {
       for (const row of rows) {
-        if (!isCurrentSession(session)) return;
+        if (!active()) return;
         await options.execute(row);
         completed++;
       }
-      if (isCurrentSession(session)) message.success('已' + action + ' ' + completed + ' 条');
-    } catch {
-      if (isCurrentSession(session)) {
-        message.error(
+      if (active()) message.success('已' + action + ' ' + completed + ' 条');
+    } catch (error) {
+      if (active()) {
+        if (options.onStop) options.onStop(error, completed);
+        else message.error(
           action +
             '中止，已确认成功 ' +
             completed +
@@ -75,15 +83,15 @@ export async function runRecordBatch<T>(options: {
         );
       }
     }
-    if (isCurrentSession(session)) {
+    if (active()) {
       try {
         await options.refresh();
       } catch {
-        message.warning('列表刷新失败，请手动刷新核对结果');
+        if (active()) message.warning('列表刷新失败，请手动刷新核对结果');
       }
     }
   } finally {
-    busy.value = false;
+    if (options.isCurrent?.() !== false) busy.value = false;
   }
 }
 

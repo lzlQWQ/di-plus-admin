@@ -5,7 +5,7 @@
     :style="`width: ${width}px`"
     :placeholder="placeholder"
     :showSearch="true"
-    :allowClear="true"
+    :allow-clear="allowClear"
     :size="size"
     :disabled="disabled"
     @change="handleChange"
@@ -22,6 +22,7 @@
     value: { type: Boolean, default: undefined },
     trueLabel: String,
     falseLabel: String,
+    allowClear: { type: Boolean, default: true },
     width: { type: Number, default: 100 },
     placeholder: { type: String, default: '请选择' },
     size: { type: String, default: 'default' },

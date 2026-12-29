@@ -55,20 +55,21 @@
       <div class="query-table-page">共 {{ shown.length }} 列，已选 {{ selectedRowKeyList.length }} 列</div>
     </div>
     <template #footer="{ close: requestClose }">
-      <a-button key="back" @click="requestClose()">取消</a-button>
-      <a-button v-if="tableId && privilege('support:tableColumn:update')" key="submit" type="primary" :disabled="!ready" :loading="submitLoading" @click="save()"
-        >保存</a-button
-      >
-      <a-button
-        v-if="tableId && privilege('support:tableColumn:delete')"
-        key="reset"
-        :disabled="!ready"
-        :loading="submitLoading"
-        @click="reset"
-        danger
-        style="margin-left: 20px"
-        >恢复默认</a-button
-      >
+      <a-space wrap>
+        <a-button key="back" @click="requestClose()">取消</a-button>
+        <a-button v-if="tableId && privilege('support:tableColumn:update')" key="submit" type="primary" :disabled="!ready" :loading="submitLoading" @click="save()"
+          >保存</a-button
+        >
+        <a-button
+          v-if="tableId && privilege('support:tableColumn:delete')"
+          key="reset"
+          :disabled="!ready"
+          :loading="submitLoading"
+          @click="reset"
+          danger
+          >恢复默认</a-button
+        >
+      </a-space>
     </template>
   </RecordPanel>
 </template>
