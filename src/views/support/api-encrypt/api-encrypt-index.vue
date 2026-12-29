@@ -1,17 +1,11 @@
 <!--  * 接口加密、解密  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-alert closable>
-    <template v-slot:message> <h4>接口加解密：</h4> </template>
-    <template v-slot:description>
-      <pre>
-简介：接口加解密分为： 前端请求参数加解密 和 后端返回结果加解密。- 支持国密SM、AES加密算法。前端修改:/lib/encrypt.ts文件，后端：启动 ApiEncryptServiceAesImpl 或者 ApiEncryptServiceSmImpl- 前端请看：/lib/encrypt.ts、/lib/axios.ts  /api/support/api-encrypt-api.ts 等文件- 后端请看：@ApiEncrypt 和 @ApiDecrypt 注解，具体请看 di-plus-base 项目中的 com.diluxue.diplus.base.module.support.apiencrypt 包- demo请看：前端：/views/support/api-encrypt 目录，后端请看 di-plus-boot 项目的 com.diluxue.diplus.boot.module.system.support.AdminApiEncryptController</pre
-      >
-    </template>
-  </a-alert>
-  <br />
   <a-alert
-    message="当前加密算法为：SM4，若想改为 AES，前端请修改 'lib/encrypt.js'文件中的EncryptObject，后端请修改 ApiEncryptService 的实现类"
-    type="error"
+    type="info"
+    show-icon
+    closable
+    message="接口加解密测试"
+    description="使用示例数据核对请求参数和返回结果。请勿输入真实个人信息或密钥。"
   />
   <br />
   <!---------- 请求参数加密 begin ----------->
