@@ -1,0 +1,331 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    :open="open"
+    :navigation="original ? navigation : undefined"
+    :title="title + ' · ' + (original?.number ?? (original ? '详情' : '新建'))"
+    :draft="draft"
+    :dirty="dirty"
+    :busy="busy || uploading"
+    :tracking-ready="ready"
+    :change-labels="labels"
+    :save-changes="editable ? save : undefined"
+    @close="close"
+  >
+    <a-spin :spinning="busy">
+      <div class="project-sheet">
+        <a-card size="small" :title="title">
+          <template #extra>
+            <a-space>
+              <a-tag v-if="original?.status">{{ stages[original.status] }}</a-tag>
+              <a-button type="link" @click="collapsed = !collapsed">{{ collapsed ? '展开' : '收起' }}</a-button>
+            </a-space>
+          </template>
+          <a-form v-show="!collapsed" :model="draft" layout="vertical" :disabled="busy">
+            <a-row :gutter="16">
+              <a-col v-for="key in headers.filter(shown)" :key="key" :xs="24" :md="['remark', 'fileId'].includes(key) ? 24 : 12">
+                <a-form-item :label="key === 'name' ? title + '名称' : labels[key]" :name="key" :required="mandatory.includes(key)">
+                  <FileUpload
+                    v-if="key === 'fileId'"
+                    :key="draft.id ?? 'new'"
+                    :max-upload-size="1"
+                    :multiple="false"
+                    :default-file-list="draft.attachment ? [draft.attachment] : []"
+                    :disabled="!write(key)"
+                    @change="fileChanged"
+                    @pending="(pending: boolean) => (uploading = pending)"
+                  />
+                  <span v-else-if="!write(key)">{{ display(draft, key) }}</span>
+                  <CommonSelect
+                    v-else-if="key === 'employeeId'"
+                    type="user"
+                    v-model:value="draft.employeeId"
+                    :historical-labels="historical(key)"
+                    @option-change="(_, label) => (draft.employeeIdLabel = label)"
+                  />
+                  <CommonSelect
+                    v-else-if="key === 'customerId'"
+                    type="customer"
+                    v-model:value="draft.customerId"
+                    :historical-labels="historical(key)"
+                    @option-change="(_, label) => (draft.customerIdLabel = label)"
+                  />
+                  <a-date-picker v-else-if="key === 'dueDate'" v-model:value="draft.dueDate" value-format="YYYY-MM-DD" class="full" />
+                  <a-textarea v-else-if="key === 'remark'" v-model:value="draft.remark" :maxlength="500" :rows="2" />
+                  <a-input v-else v-model:value="draft.name" :maxlength="160" />
+                </a-form-item>
+              </a-col>
+            </a-row>
+            <InlineFields :disabled="busy || !editable" :unsaved="dirty" />
+            <a-descriptions v-if="draft.opinion || draft.passed != null" size="small" :column="1">
+              <a-descriptions-item v-if="draft.passed != null" label="结果">{{
+                kind === 'design' ? (draft.passed ? '通过' : '未通过') : draft.passed ? '中标' : '未中标'
+              }}</a-descriptions-item>
+              <a-descriptions-item v-if="draft.opinion" label="最近意见">{{ draft.opinion }}</a-descriptions-item>
+            </a-descriptions>
+          </a-form>
+        </a-card>
+        <a-card v-if="view('lines')" size="small">
+          <a-tabs>
+            <a-tab-pane key="lines" :tab="kind === 'design' ? '设计款式' : '投标明细'">
+              <div class="table-btn-block">
+                <div class="table-operate-block">
+                  <a-button v-if="write('lines')" type="primary" :disabled="busy || (draft.lines?.length ?? 0) >= 100" @click="append"
+                    >添加明细</a-button
+                  >
+                  <RowSettings group="lines" :disabled="busy || dirty" />
+                </div>
+              </div>
+              <RecordTable
+                :table-id="lineTable"
+                :row-key="identity"
+                :columns="lineColumns"
+                :data-source="draft.lines ?? []"
+                :local-value="display"
+                bordered
+                size="small"
+                :pagination="false"
+                :scroll="{ x: 'max-content', y: 'max(250px,calc(100dvh - 500px))' }"
+              >
+                <template #bodyCell="{ record, column }">
+                  <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" group="lines" :editable="write('lines') && !busy" />
+                  <a-button
+                    v-else-if="column.dataIndex === 'remove'"
+                    type="link"
+                    danger
+                    :disabled="busy || !canRemove(record)"
+                    @click="remove(record)"
+                    >移除</a-button
+                  >
+                  <span v-else-if="!lineEditable(column.dataIndex)">{{
+                    column.dataIndex === 'amount' && dirty ? '保存后计算' : display(record, column.dataIndex)
+                  }}</span>
+                  <SampleField
+                    v-else-if="
+                      ['styleId', 'materialId'].includes(column.dataIndex) || (['color', 'size'].includes(column.dataIndex) && record.styleId)
+                    "
+                    :kind="kind === 'design' ? 'order' : 'quote'"
+                    :row="record"
+                    :field="column.dataIndex"
+                    :label="labels[column.dataIndex]"
+                    :parent="['color', 'size'].includes(column.dataIndex) ? record.styleId : undefined"
+                    @change="(value?: string, label?: string) => change(record, column.dataIndex, value, label)"
+                  />
+                  <a-input-number
+                    v-else-if="numbers.includes(column.dataIndex)"
+                    v-model:value="record[column.dataIndex]"
+                    class="full"
+                    :precision="column.dataIndex === 'quantity' ? 0 : 6"
+                    :string-mode="true"
+                    :min="0"
+                  />
+                  <a-input
+                    v-else
+                    v-model:value="record[column.dataIndex]"
+                    :maxlength="column.dataIndex === 'lineRemark' ? 500 : column.dataIndex === 'itemName' ? 160 : 100"
+                  />
+                </template>
+              </RecordTable>
+            </a-tab-pane>
+          </a-tabs>
+        </a-card>
+        <a-descriptions v-if="original?.createTime || original?.updateTime" :column="1" size="small">
+          <a-descriptions-item v-if="original.createTime" label="创建时间">{{ original.createTime }}</a-descriptions-item>
+          <a-descriptions-item v-if="original.updateTime" label="更新时间">{{ original.updateTime }}</a-descriptions-item>
+        </a-descriptions>
+      </div>
+    </a-spin>
+    <template #footer>
+      <a-space>
+        <a-button :disabled="busy || uploading" @click="requestClose">取消</a-button>
+        <a-button v-if="editable" type="primary" :disabled="!ready || uploading || (!!original && !dirty)" :loading="busy" @click="save"
+          >保存</a-button
+        >
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+<script setup lang="ts">
+  import { computed, ref } from 'vue';
+  import { message } from 'ant-design-vue';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import InlineFields from '/@/components/business/design/inline-fields.vue';
+  import RowSettings from '/@/components/business/design/row-settings.vue';
+  import RowCell from '/@/components/business/design/row-cell.vue';
+  import { useInlineFields } from '/@/components/business/design/inline';
+  import { useRowColumns, provideRowSheet, compareNumber } from '/@/components/business/design/row-columns';
+  import SampleField from '/@/components/business/sample/field.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { projectApi } from '/@/api/business/project/project-api';
+  import { columns, headers, labels, patch, stages, type Kind, type Project, type Row } from '/@/api/business/project/project-model';
+
+  const { kind, navigation } = defineProps<{ kind: Kind; navigation?: RecordNavigation }>();
+  const emit = defineEmits(['reloadList', 'open', 'close']);
+  const user = useUserStore();
+  const resource = kind === 'design' ? 'designTask' : 'bidProject';
+  const title = kind === 'design' ? '设计师任务' : '招投标项目';
+  const api = projectApi(kind);
+  const extra = useInlineFields(resource);
+  const dynamic = useRowColumns(extra.design);
+  const lineTable = kind === 'design' ? TABLE_ID_CONST.BUSINESS.DESIGN_TASK_LINE : TABLE_ID_CONST.BUSINESS.BID_PROJECT_LINE;
+  const mandatory = ['name', 'customerId', 'employeeId', 'dueDate'];
+  const keys = columns(kind);
+  const numbers = ['quantity', 'consumption', 'price', 'bidPrice', 'amount'];
+  const panel = ref<InstanceType<typeof RecordPanel>>();
+  const draft = ref<Partial<Project>>({});
+  const original = ref<Project>();
+  const open = ref(false);
+  const busy = ref(false);
+  const ready = ref(false);
+  const uploading = ref(false);
+  const collapsed = ref(false);
+  const start = ref('');
+  const dirty = computed(() => ready.value && (extra.dirty.value || start.value !== JSON.stringify(draft.value)));
+  const view = (key: string) => user.canViewField(resource, key);
+  const shown = (key: string) => view(key) && extra.design.shown(key);
+  const editable = computed(
+    () =>
+      view('status') &&
+      (!original.value || original.value.status === 'DRAFT') &&
+      user.hasPermission('project:' + kind + ':' + (original.value ? 'update' : 'add'))
+  );
+  const write = (key: string) => editable.value && view(key) && user.canEditField(resource + (original.value ? '' : 'Create'), key);
+  const lineEditable = (key: string) => !busy.value && write('lines') && keys.includes(key) && write(key);
+  const canRemove = (row: Row) => !row.id || keys.every(write);
+  const lineColumns = computed(() => [
+    ...[...keys, ...(kind === 'bid' && view('quantity') && view('bidPrice') ? ['amount'] : []), 'targetId'].filter(view).map((key) => ({
+      title: labels[key] + (keys.includes(key) && !['styleId', 'lineRemark'].includes(key) ? ' *' : ''),
+      dataIndex: key,
+      width: key.endsWith('Id') ? 218 : 156,
+      headerCompare: numbers.includes(key) ? compareNumber : undefined,
+    })),
+    ...dynamic.columns('lines'),
+    ...(write('lines') ? [{ title: '操作', dataIndex: 'remove', width: 78, headerQuery: false }] : []),
+  ]);
+  provideRowSheet(
+    () => draft.value,
+    write,
+    () => original.value
+  );
+  const ids = new WeakMap<Row, number>();
+  let index = 0;
+  function identity(row: Row) {
+    if (!ids.has(row)) ids.set(row, ++index);
+    return ids.get(row)!;
+  }
+  function historical(key: string) {
+    const id = draft.value[key],
+      label = draft.value[key + 'Label'];
+    return typeof id === 'string' && typeof label === 'string' ? { [id]: label } : undefined;
+  }
+  function display(row: Row, key: string) {
+    if (numbers.includes(key)) return displayDecimal(row[key] as string | number | undefined);
+    return String(row[key.endsWith('Id') ? key + 'Label' : key] ?? '—');
+  }
+  function change(row: Row, key: string, value?: string, label?: string) {
+    if (!lineEditable(key)) return;
+    row[key] = value;
+    if (key.endsWith('Id')) {
+      row[key + 'Label'] = label;
+      row[key.replace(/Id$/, 'Name')] = label;
+    }
+  }
+  function append() {
+    if (write('lines')) (draft.value.lines ??= []).push({});
+  }
+  function remove(row: Row) {
+    if (write('lines') && canRemove(row)) draft.value.lines = draft.value.lines?.filter((v) => v !== row);
+  }
+  function fileChanged(list: UploadPreviewFile[]) {
+    if (!write('fileId')) return;
+    draft.value.attachment = list[0];
+    draft.value.fileId = list[0]?.id;
+  }
+  function close() {
+    open.value = false;
+    ready.value = false;
+    emit('close');
+  }
+  function requestClose() {
+    return open.value ? panel.value?.requestClose() ?? false : true;
+  }
+  async function showModal(id?: string) {
+    if (busy.value || uploading.value) return;
+    const session = captureSession();
+    busy.value = true;
+    ready.value = false;
+    try {
+      const record = id ? await api.detail(id) : undefined;
+      if (!isCurrentSession(session)) return;
+      original.value = record;
+      draft.value = record ? JSON.parse(JSON.stringify(record)) : { lines: [{}] };
+      for (const row of draft.value.lines ?? []) {
+        row.styleName = row.styleIdLabel;
+        row.materialName = row.materialIdLabel;
+      }
+      await extra.load(record?.id, record?.version, false, record, editable.value);
+      if (!isCurrentSession(session)) return;
+      start.value = JSON.stringify(draft.value);
+      collapsed.value = false;
+      open.value = true;
+      ready.value = true;
+      emit('open');
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function save() {
+    if (!ready.value || busy.value || uploading.value || !editable.value) return;
+    busy.value = true;
+    const session = captureSession();
+    try {
+      if (!extra.validate()) return;
+      const problem = dynamic.missing(draft.value, original.value, write);
+      if (problem) {
+        message.warning(problem.message);
+        return;
+      }
+      const data = draft.value;
+      for (const key of mandatory)
+        if (write(key) && !data[key]) {
+          message.warning('请填写' + labels[key]);
+          return;
+        }
+      const body: Partial<Project> = { ...patch(data, original.value, headers, write), version: original.value?.version };
+      if (write('lines')) {
+        if (!data.lines?.length) {
+          message.warning('至少保留一行明细');
+          return;
+        }
+        body.lines = data.lines.map((row) => patch(row, row.id ? original.value?.lines?.find((old) => old.id === row.id) : undefined, keys, write));
+        dynamic.prepare('lines', data, original.value, body.lines);
+      }
+      await api.save(extra.attach(body), extra.design.actionConfig());
+      if (!isCurrentSession(session)) return;
+      message.success('已保存');
+      close();
+      emit('reloadList');
+    } finally {
+      busy.value = false;
+    }
+  }
+  defineExpose({ showModal, requestClose });
+</script>
+<style scoped>
+  .project-sheet {
+    display: grid;
+    gap: var(--record-section-gap, 16px);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .full {
+    width: 100%;
+  }
+</style>

@@ -1,0 +1,305 @@
+<template>
+  <section class="project-list">
+    <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-if="view('name')" label="名称" class="query-form-item">
+          <a-input v-model:value="query.name" placeholder="输入名称" allow-clear />
+        </a-form-item>
+        <a-form-item v-if="view('status')" label="状态" class="query-form-item">
+          <a-select v-model:value="query.status" :options="statuses" allow-clear placeholder="全部状态" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-space wrap>
+            <QuickFilter :module="resource" :value="query.extensionFilter" @apply="filter" />
+            <a-button type="primary" html-type="submit">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <div class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button v-if="can('add')" type="primary" :disabled="busy || !canCreate" @click="create"> <PlusOutlined />新建 </a-button>
+        <a-button :disabled="busy || !selected" @click="selected && list.open(selected)">详情</a-button>
+        <a-button
+          v-for="op in buttons"
+          :key="op"
+          :danger="['reverse', 'cancel', 'reject'].includes(op)"
+          :disabled="busy || opened"
+          @click="choose(op)"
+        >
+          {{ caption(op) }}
+        </a-button>
+        <a-button v-if="user.hasPermission('support:dataChangeLog:query') && view('status')" :disabled="busy || !selected" @click="history"
+          >变更记录</a-button
+        >
+        <a-button v-if="can('export')" :disabled="busy" @click="download">导出</a-button>
+        <CompanyTools
+          ref="company"
+          :module="resource"
+          inline-values
+          :columns="tableColumns"
+          :rows="records"
+          :targets="list.targets"
+          :unsaved="opened"
+          @changed="reset"
+        />
+      </div>
+      <div class="table-setting-block">
+        <TableOperator :table-id="tableId" :model-value="tableColumns" :refresh="load" @update:model-value="updateColumns" />
+      </div>
+    </div>
+    <RecordTable
+      v-bind="list.table"
+      row-key="id"
+      size="small"
+      bordered
+      :loading="busy"
+      :columns="company?.arranged ?? tableColumns"
+      :data-source="records"
+      :query="query"
+      :pagination="false"
+      :scroll="{ x: 'max-content' }"
+      @query-change="search"
+    >
+      <template #bodyCell="{ column, record }">
+        <a-button v-if="column.dataIndex === 'number'" type="link" @click.stop="list.open(record)">{{ record.number }}</a-button>
+        <a-tag v-else-if="column.dataIndex === 'status'">{{ stages[record.status] }}</a-tag>
+      </template>
+    </RecordTable>
+    <div class="query-table-page">
+      <span>已选 {{ list.selected.length }} 条</span>
+      <a-pagination
+        :current="query.pageNum"
+        :page-size="query.pageSize"
+        :total="total"
+        show-size-changer
+        show-quick-jumper
+        :show-total="showTableTotal"
+        :page-size-options="PAGE_SIZE_OPTIONS"
+        :disabled="busy"
+        @change="paginate"
+      />
+    </div>
+    <ProjectForm ref="panel" :kind="kind" :navigation="list.navigation" @open="opened = true" @close="opened = false" @reload-list="load" />
+    <a-modal :open="!!pending" :title="caption(pending)" :closable="!busy" :mask-closable="false" @cancel="!busy && (pending = '')">
+      <p>{{ selected?.number }} {{ selected?.name }}</p>
+      <a-alert v-if="pending === 'reverse'" type="warning" message="撤销会作废本单生成的所有草稿。已审核的目标单需先撤审。" />
+      <a-alert v-if="pending === 'item'" type="info" message="每个未关联款号的明细将新建一款。请在款号档案完善款色和尺码后再生成样品订单。" />
+      <a-alert
+        v-if="pending === 'transfer'"
+        type="info"
+        :message="kind === 'design' ? '每行生成一张样品订单草稿。' : '每行按单件用量和材料单价生成一张报价草稿。'"
+      />
+      <a-form layout="vertical">
+        <a-form-item v-if="decision" label="结果" required>
+          <a-radio-group v-model:value="passed">
+            <a-radio :value="true">{{ kind === 'design' ? '通过' : '中标' }}</a-radio>
+            <a-radio :value="false">{{ kind === 'design' ? '未通过' : '未中标' }}</a-radio>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item v-if="comment" label="意见" required>
+          <a-textarea v-model:value="opinion" :maxlength="500" :rows="3" />
+        </a-form-item>
+      </a-form>
+      <template #footer>
+        <a-space class="footer">
+          <a-button :disabled="busy" @click="pending = ''">取消</a-button>
+          <a-button type="primary" :loading="busy" :disabled="(comment && !opinion.trim()) || (decision && passed === undefined)" @click="act"
+            >确定</a-button
+          >
+        </a-space>
+      </template>
+    </a-modal>
+    <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
+      <a-list :data-source="events" :locale="{ emptyText: '暂无记录' }">
+        <template #renderItem="{ item }"
+          ><a-list-item>{{ item.occurTime }} · {{ item.operation }}</a-list-item></template
+        >
+      </a-list>
+    </a-modal>
+  </section>
+</template>
+<script setup lang="ts">
+  import { computed, ref, reactive, watch, onMounted } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { PlusOutlined } from '@ant-design/icons-vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { projectApi } from '/@/api/business/project/project-api';
+  import { available, columns, labels, operations, stages, type ProjectQuery, type Project, type Kind } from '/@/api/business/project/project-model';
+  import ProjectForm from '/@/views/business/project/form.vue';
+
+  const { kind } = defineProps<{ kind: Kind }>();
+  const resource = kind === 'design' ? 'designTask' : 'bidProject';
+  const tableId = kind === 'design' ? TABLE_ID_CONST.BUSINESS.DESIGN_TASK : TABLE_ID_CONST.BUSINESS.BID_PROJECT;
+  const api = projectApi(kind);
+  const user = useUserStore();
+  const view = (key: string) => user.canViewField(resource, key);
+  const can = (action: string) => user.hasPermission('project:' + kind + ':' + action);
+  const required = [
+    'name',
+    'dueDate',
+    'customerId',
+    'employeeId',
+    'lines',
+    ...columns(kind).filter((key) => !['lineRemark', 'styleId'].includes(key)),
+  ];
+  const canCreate = computed(() => view('status') && required.every((key) => view(key) && user.canEditField(resource + 'Create', key)));
+  const records = ref<Project[]>([]);
+  const total = ref(0);
+  const busy = ref(false);
+  const opened = ref(false);
+  const query = reactive<ProjectQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const panel = ref<InstanceType<typeof ProjectForm>>();
+  const company = ref<InstanceType<typeof CompanyTools>>();
+  const leave = () => panel.value?.requestClose() ?? true;
+  const list = useRecordList<Project>(() => records.value, {
+    disabled: () => busy.value,
+    beforeLeave: leave,
+    isOpen: () => opened.value,
+    open: async (row) => {
+      await panel.value?.showModal(row.id);
+    },
+  });
+  const selected = computed(() => list.single);
+  const events = ref<{ operation: string; occurTime: string }[]>([]);
+  const historyOpen = ref(false);
+  const keys = ['number', 'name', 'status', 'dueDate', 'remark', 'createTime', 'updateTime'];
+  const tableColumns = ref<TableColumn[]>([]);
+  function updateColumns(next: TableColumn[]) {
+    tableColumns.value = permittedColumns(next, (c) => keys.includes(c.dataIndex) && view(c.dataIndex));
+  }
+  watch(
+    () => keys.filter(view),
+    (visible) => {
+      tableColumns.value = visible.map((key) => ({ key, dataIndex: key, title: labels[key], width: key === 'number' ? 212 : 186, ellipsis: true }));
+    },
+    { immediate: true }
+  );
+  const statuses = Object.entries(stages)
+    .filter(([s]) => !(kind === 'design' ? ['SUBMITTED', 'AWARDED', 'ARCHIVED'] : ['FINISHED', 'REVIEWED']).includes(s))
+    .map(([value, label]) => ({ value, label }));
+  const pending = ref('');
+  const passed = ref<boolean>();
+  const opinion = ref('');
+  const decision = computed(() => ['award', 'review'].includes(pending.value));
+  const comment = computed(() => decision.value || pending.value === 'reject');
+  const buttons = computed(() =>
+    available(kind, selected.value?.status).filter((op) => {
+      if (!can(op) || !view('lines') || !view('status')) return false;
+      const target = kind === 'design' ? 'sample:order:' : 'sample:quote:';
+      if (op === 'item')
+        return user.hasPermission('product:item:add') && user.hasPermission('product:item:query') && user.canEditField(resource, 'styleId');
+      if (op === 'transfer' || op === 'reverse')
+        return view('targetId') && user.hasPermission(target + 'query') && user.hasPermission(target + (op === 'transfer' ? 'add' : 'void'));
+      if (op === 'review' || op === 'award') return view('passed') && view('opinion');
+      return op !== 'reject' || view('opinion');
+    })
+  );
+  const caption = (op: string) => (op === 'transfer' ? (kind === 'design' ? '生成样品订单' : '生成报价单') : operations[op]);
+  const choose = (op: string) => {
+    if (!busy.value && buttons.value.includes(op)) {
+      passed.value = undefined;
+      opinion.value = '';
+      pending.value = op;
+    }
+  };
+  async function act() {
+    if (busy.value || !selected.value || !buttons.value.includes(pending.value)) return;
+    busy.value = true;
+    const session = captureSession();
+    const { id, version } = selected.value;
+    try {
+      await api.transition(pending.value, {
+        id,
+        version,
+        opinion: comment.value ? opinion.value.trim() : undefined,
+        passed: decision.value ? passed.value : undefined,
+      });
+      if (!isCurrentSession(session)) return;
+      message.success('操作成功');
+      pending.value = '';
+    } finally {
+      busy.value = false;
+    }
+    await load();
+  }
+  async function history() {
+    if (!selected.value || busy.value) return;
+    const session = captureSession();
+    busy.value = true;
+    try {
+      const result = await api.history(selected.value.id);
+      if (isCurrentSession(session)) {
+        events.value = result;
+        historyOpen.value = true;
+      }
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function download() {
+    if (busy.value) return;
+    busy.value = true;
+    try {
+      await api.exportExcel(query);
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function create() {
+    if (!busy.value && (await leave())) await panel.value?.showModal();
+  }
+  async function load() {
+    if (busy.value || !can('query')) return;
+    busy.value = true;
+    const session = captureSession();
+    try {
+      const page = await api.page(query);
+      if (!isCurrentSession(session)) return;
+      list.clear();
+      list.locate(undefined);
+      records.value = page.list;
+      total.value = page.total;
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function paginate(page: number, size: number) {
+    if (busy.value || !(await leave())) return;
+    query.pageNum = size === query.pageSize ? page : 1;
+    query.pageSize = size;
+    await load();
+  }
+  function search() {
+    return paginate(1, query.pageSize);
+  }
+  function reset() {
+    Object.assign(query, { name: undefined, status: undefined, extensionFilter: undefined, headerFilters: undefined, headerSort: undefined });
+    return search();
+  }
+  function filter(value?: string) {
+    query.extensionFilter = value;
+    return search();
+  }
+  onMounted(load);
+</script>
+<style scoped>
+  .project-list {
+    min-width: 0;
+  }
+  .footer {
+    display: flex;
+    justify-content: flex-start;
+  }
+</style>
