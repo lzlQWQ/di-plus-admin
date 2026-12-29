@@ -13,6 +13,7 @@ export default defineConfig({
       web: [
         '**/enum-tag.test.ts',
         '**/options.test.ts',
+        '**/payment/payment.spec.ts',
         '**/selection.test.ts',
         '**/role-data-scope.test.ts',
         '**/file-controlled-preview.test.ts',

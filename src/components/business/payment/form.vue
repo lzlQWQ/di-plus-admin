@@ -2,7 +2,7 @@
   <RecordPanel
     ref="panel"
     :open="open"
-    :title="(moving ? '移动' : original.id ? '详情 · ' : '新建') + page.title"
+    :title="(moving ? '移动' : original.id ? (editable ? '编辑' : '详情 · ') : '新建') + page.title"
     :dialog-width="840"
     :navigation="original.id && !moving ? props.navigation : undefined"
     :busy="saving || uploading"
@@ -28,7 +28,7 @@
             <a-form-item
               :label="resource === 'partnerAccountChange' && key === 'remark' ? '变更原因' : labels[key]"
               :name="key"
-              :rules="required(key) && writable(key) ? [{ required: true, message: '请填写' + labels[key] }] : []"
+              :rules="required(key) && writable(key) ? [{ required: true, whitespace: key === 'code', message: '请填写' + labels[key] }] : []"
             >
               <FileUpload
                 v-if="key === 'imageId'"
@@ -220,6 +220,7 @@
   );
   function required(key: PaymentField) {
     return (
+      (key === 'code' && !creating.value) ||
       page.required.some((field) => field === key) ||
       (resource === 'basicPayMethod' && !draft.value.category && ['parentId', 'ncCode', 'ncName'].includes(key))
     );
@@ -232,7 +233,7 @@
     if (creating.value) return user.canEditField(resource + 'Create', key);
     if (!view(key) || !user.canEditField(resource, key)) return false;
     if (moving.value) return key === 'parentId' || key === 'sortOrder';
-    return !(key === 'code' && original.value.autoCode) && !['supplier', 'archiveId', 'accountId', 'category', 'parentId', 'sortOrder'].includes(key);
+    return !['supplier', 'archiveId', 'accountId', 'category', 'parentId', 'sortOrder'].includes(key);
   }
   const editable = computed(() => permitted.value && (shown.value.some(writable) || (!moving.value && extra.writable.value)));
   const defaults = ref<Partial<PaymentRow>>({});
@@ -373,6 +374,11 @@
     try {
       const existing = row ? (await page.api.queryDetail(row.id)).data : undefined;
       if (!isCurrentSession(session) || ticket !== epoch) return;
+      if (!can('query') || (row && (existing?.id !== row.id || existing.version == null))) {
+        close();
+        message.warning('档案或权限已变化，请刷新列表');
+        return;
+      }
       original.value = existing ?? {};
       draft.value = row
         ? { ...existing }
