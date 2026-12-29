@@ -66,7 +66,7 @@
           />
           <span>默认值 {{ displayValue(item, item.defaultValue) }}</span>
           <a-button
-            v-if="item.editable && draft[item.code] !== item.defaultValue"
+            v-if="item.editable && !sameValue(item, draft[item.code], item.defaultValue)"
             :disabled="busy"
             type="link"
             @click="setValue(item, item.defaultValue)"
@@ -98,6 +98,7 @@
     canView,
     canWrite as writableField,
     displayValue,
+    sameValue,
     type AutomationConfig,
     type AutomationItem,
   } from '/@/api/business/automation/automation-model';
@@ -121,7 +122,7 @@
   const byCode = computed(() => new Map(props.config.items.map((item) => [item.code, item])));
   const labels = computed(() => Object.fromEntries(props.config.items.map((item) => [item.code, item.title])));
   const writable = computed(() => props.config.items.some(canWrite));
-  const changes = computed(() => props.config.items.filter((item) => draft.value[item.code] !== item.value));
+  const changes = computed(() => props.config.items.filter((item) => !sameValue(item, draft.value[item.code], item.value)));
   const canSave = computed(() => visible.value && !busy.value && !!changes.value.length && changes.value.every(canWrite));
   let session = captureSession();
   const elements = new Map<string, Element>();

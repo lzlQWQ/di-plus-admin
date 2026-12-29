@@ -85,7 +85,7 @@
   import { useRouter } from 'vue-router';
   import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { automationApi } from '/@/api/business/automation/automation-api';
-  import { canView, canWrite, displayValue, type AutomationConfig, type AutomationItem } from '/@/api/business/automation/automation-model';
+  import { canView, canWrite, displayValue, sameValue, type AutomationConfig, type AutomationItem } from '/@/api/business/automation/automation-model';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -146,7 +146,7 @@
       .filter(
         (item) =>
           (!group || group === item.group) &&
-          (!changed || item.value !== item.defaultValue) &&
+          (!changed || !sameValue(item, item.value, item.defaultValue)) &&
           [item.title, item.description].some((text) => text.toLowerCase().includes(keyword.trim().toLowerCase()))
       )
       .map((item) => ({

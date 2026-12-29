@@ -211,6 +211,77 @@ it('列表、分组和前置条件不泄露不可见字段，重置保留页大�
   expect(find('table')['local-page'].pageSize).toBe(size);
   expect(rows()).toHaveLength(1);
 });
+it('仅非默认值与保存按数值比较，小数尾零不改变筛选和审计', async () => {
+  const saved = items.map((item) => (item.code === 'loss' ? { ...item, value: '0.00' } : item));
+  mock.query.mockResolvedValueOnce({ data: { version: 7, items: saved } });
+  const { find, rows, edit, group, change, save, root } = await mount();
+  find('form').model.changed = true;
+  find('form').onFinish();
+  await settle();
+  expect(rows().some((item) => item.code === 'loss')).toBe(false);
+  await click(root, '重置');
+  expect(rows().some((item) => item.code === 'loss')).toBe(true);
+  await edit();
+  await group('采购');
+  change('损耗', '0.0');
+  await settle();
+  const loss = all(root).find((element) => element.props['data-change-field'] === 'loss')!;
+  expect(content(loss)).not.toContain('恢复默认');
+  change('付款方式', '月结');
+  await settle();
+  await save();
+  expect(mock.update).toHaveBeenCalledWith({ version: 7, changes: [{ code: 'payType', value: '月结' }] });
+});
+it('跨组依赖和整数超量参数须同时通过校验，启用、数值和枚举同版本保存', async () => {
+  const scope = item('scope', '适用类型', {
+    group: '计划',
+    type: 'CHOICE',
+    value: '2',
+    defaultValue: '2',
+    options: [
+      { value: '2', label: '订单与板单' },
+      { value: '0', label: '订单' },
+    ],
+  });
+  const settings = [
+    item('review', '审核计划', { group: '计划' }),
+    item('confirm', '确认备料', { group: '计划', requires: ['review'] }),
+    scope,
+    item('line', '自动确认', { group: '用料', requires: ['confirm'] }),
+    item('over', '超量比例', { group: '加工', type: 'DECIMAL', value: '0', defaultValue: '0', scale: 0 }),
+  ];
+  mock.query.mockResolvedValueOnce({ data: { version: 8, items: settings } });
+  const { edit, group, toggle, change, save } = await mount();
+  await edit();
+  await group('用料');
+  toggle('自动确认', 1);
+  await settle();
+  await save();
+  expect(mock.warning).toHaveBeenCalledWith(expect.stringContaining('确认备料'));
+  await group('计划');
+  toggle('审核计划', 1);
+  toggle('确认备料', 1);
+  change('适用类型', '0');
+  await group('加工');
+  change('超量比例', '0.1');
+  await settle();
+  await save();
+  expect(mock.warning).toHaveBeenCalledWith(expect.stringContaining('小数位数'));
+  expect(mock.update).not.toHaveBeenCalled();
+  change('超量比例', '4');
+  await settle();
+  await save();
+  expect(mock.update).toHaveBeenCalledWith({
+    version: 8,
+    changes: [
+      { code: 'review', value: 'true' },
+      { code: 'confirm', value: 'true' },
+      { code: 'scope', value: '0' },
+      { code: 'line', value: 'true' },
+      { code: 'over', value: '4' },
+    ],
+  });
+});
 it('启停、修改和逐字段修改分别受控，开关单独授权不允许改参数', async () => {
   mock.denied.add('automation:update');
   mock.denied.add('automation.ext_approve.edit');
