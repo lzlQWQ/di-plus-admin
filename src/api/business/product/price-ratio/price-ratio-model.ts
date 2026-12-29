@@ -1,0 +1,38 @@
+import type { Id } from '/@/types/id';
+export type Action = { id: Id; version: number };
+export type Rule = Action & {
+  code?: string;
+  link?: string;
+  noticeType?: string;
+  orderType?: string;
+  dispatchType?: string;
+  warehouseId?: Id;
+  categoryId?: Id;
+  multiple?: string;
+  minQty?: string;
+  maxQty?: string;
+  effectiveDate?: string;
+  specialType?: number;
+  state?: number;
+  autoCode?: boolean;
+  sizeCode?: string;
+  translation?: string;
+  addNumber?: boolean;
+  addClothingNotes?: boolean;
+  warehouseName?: string;
+  categoryName?: string;
+  createByName?: string;
+  updateByName?: string;
+  createTime?: string;
+  updateTime?: string;
+  extensions?: Record<string, string[]>;
+};
+export type Query = {
+  pageNum: number;
+  pageSize: number;
+  keyword?: string;
+  state?: number;
+  addNumber?: boolean;
+  addClothingNotes?: boolean;
+  extensionFilter?: string;
+};
