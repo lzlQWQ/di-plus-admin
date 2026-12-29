@@ -54,6 +54,7 @@
           <template v-else>
             <a-form-item v-if="plan.kind" label="来源类别">{{ sources[plan.kind] }}</a-form-item>
             <a-form-item v-if="view('documentNumber')" label="来源单号">{{ plan.documentNumber }}</a-form-item>
+            <a-form-item v-if="view('bundleCode') && plan.bundleCode" label="外箱码">{{ plan.bundleCode }}</a-form-item>
             <a-form-item v-if="view('quantity')" label="计划件数">{{ plan.quantity }}</a-form-item>
             <a-form-item v-if="view('capacity')" label="每箱上限">{{ plan.capacity }}</a-form-item>
           </template>
@@ -69,6 +70,7 @@
         </template>
       </RecordSection>
       <a-alert v-if="!plan" type="info" show-icon message="按库存明细逐行分箱，尾数独立成箱。生成计划后如需调整来源，请先撤销计划。" />
+      <a-alert v-if="plan?.bundleCode" type="info" show-icon message="此计划已合箱。如需冲销，请回到列表按外箱码查询，勾选全部关联计划后解除合箱。" />
       <template v-if="plan">
         <a-tabs v-model:active-key="tab">
           <a-tab-pane v-if="view('boxes')" key="boxes" tab="箱贴与称重">
@@ -344,7 +346,7 @@
       ? ['suspend', 'cancel']
       : plan.value?.status === 'HELD'
       ? ['resume', 'cancel']
-      : plan.value?.status === 'POSTED' && plan.value.kind && can(plan.value.kind, 'reverse')
+      : plan.value?.status === 'POSTED' && !plan.value.bundleCode && plan.value.kind && can(plan.value.kind, 'reverse')
       ? ['reverse']
       : [];
     return enabled.filter(permit);
@@ -574,6 +576,7 @@
 <style scoped>
   .workbench {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     min-width: 0;
   }

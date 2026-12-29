@@ -75,7 +75,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -91,7 +91,7 @@
       </div>
     </a-card>
     <TransportForm ref="editor" :ids="rows.map((row) => row.id)" @reload-list="refresh" />
-    <a-modal :open="!!ticket" :footer="null" title="预约票预览" @cancel="ticket = undefined">
+    <a-modal :open="!!ticket" title="预约票预览" @cancel="ticket = undefined">
       <article v-if="ticket" class="transport-ticket">
         <h2>预约票 · {{ ticket.number }}</h2>
         <p>{{ ticket.date }} {{ ticket.warehouseName }} {{ ticket.destination }}</p>
@@ -100,7 +100,10 @@
         </p>
         <p>{{ ticket.remark }}</p>
       </article>
-      <a-button type="primary" @click="printPreview">打印预览</a-button>
+      <template #footer>
+        <a-button @click="ticket = undefined">关闭</a-button>
+        <a-button type="primary" @click="printPreview">打印预览</a-button>
+      </template>
     </a-modal>
     <a-modal v-model:open="historyOpen" title="最近 100 次变更" :footer="null">
       <a-list :data-source="events" size="small"
@@ -316,20 +319,33 @@
   .transport-page {
     min-width: 0;
   }
+  .transport-ticket {
+    overflow-wrap: anywhere;
+  }
   @media print {
-    :global(body:has(.transport-ticket) *) {
-      visibility: hidden;
+    /* 打印时移除弹窗定位和滚动容器，让长票据按纸张自然分页。 */
+    :global(html:has(.transport-ticket)),
+    :global(body:has(.transport-ticket)) {
+      height: auto !important;
+      overflow: visible !important;
     }
-    .transport-ticket,
-    .transport-ticket * {
-      visibility: visible !important;
+    :global(body :has(.transport-ticket)) {
+      display: contents !important;
+    }
+    :global(body:has(.transport-ticket) :not(:has(.transport-ticket), .transport-ticket, .transport-ticket *)) {
+      display: none !important;
     }
     .transport-ticket {
-      position: fixed;
-      inset: 0;
       background: white;
       color: black;
       padding: 18mm;
+    }
+    .transport-ticket p {
+      break-inside: avoid;
+      margin-bottom: 0.5em;
+    }
+    .transport-ticket p:nth-last-child(2) {
+      break-after: avoid;
     }
   }
 </style>

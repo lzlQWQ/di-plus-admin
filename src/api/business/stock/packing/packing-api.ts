@@ -1,7 +1,7 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
-import type { PackingAction, Plan } from '/@/api/business/stock/packing/packing-model';
+import type { BundleAction, PackingAction, Plan } from '/@/api/business/stock/packing/packing-model';
 
 const base = '/admin/stock/packing';
 const result = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
@@ -12,6 +12,14 @@ export const packingApi = {
   history: (id: Id) => result<{ occurTime: string; operation: string }[]>(getRequest(`${base}/${id}/history`)),
   create: (body: object) => result<Id>(postRequest(base, body)),
   update: (body: object) => result<Id>(putRequest(base, body)),
+  bundle: (operation: BundleAction, plans: Plan[], codes: string[]) => {
+    const input = { plans: plans.map(({ id, version }) => ({ id, version })), codes };
+    return result<string>(
+      operation === 'combine'
+        ? putRequest('/admin/stock/packing/actions/combine', input)
+        : putRequest('/admin/stock/packing/actions/uncombine', input)
+    );
+  },
   action: (name: PackingAction, body: object) => {
     const actions = {
       suspend: () => putRequest('/admin/stock/packing/actions/suspend', body),

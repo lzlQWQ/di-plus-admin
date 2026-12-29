@@ -14,6 +14,9 @@
         <a-form-item v-if="view('documentNumber')" class="query-form-item"
           ><a-input v-model:value.trim="query.documentNumber" placeholder="来源单号" allow-clear :maxlength="40"
         /></a-form-item>
+        <a-form-item v-if="view('bundleCode')" class="query-form-item"
+          ><a-input v-model:value.trim="query.bundleCode" placeholder="扫描或输入完整外箱码" allow-clear :maxlength="40"
+        /></a-form-item>
         <FilterPins />
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -31,6 +34,12 @@
         <div class="table-operate-block">
           <a-button v-if="canAdd" type="primary" :disabled="blocked" @click="editor?.open()"><PlusOutlined />新建计划</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
+          <a-button v-if="canBundle('combine')" :disabled="blocked || !eligible('combine')" @click="bundleForm?.open('combine', list.selected)">
+            跨计划合箱过账
+          </a-button>
+          <a-button v-if="canBundle('uncombine')" danger :disabled="blocked || !eligible('uncombine')" @click="bundleForm?.open('uncombine', list.selected)">
+            解除合箱并冲销
+          </a-button>
           <CompanyTools ref="company" module="stockPacking" :columns="columns" :rows="rows" inline-values @changed="refresh" />
         </div>
         <div class="table-setting-block">
@@ -44,6 +53,7 @@
       </div>
       <RecordTable
         v-bind="list.table"
+        empty-hint="装箱计划来源于成品入库单或销售出库单的单件码"
         row-key="id"
         :query="query"
         :columns="company?.arranged ?? columns"
@@ -64,7 +74,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -78,6 +88,7 @@
       </div>
     </a-card>
     <PackingForm ref="editor" @reload-list="refresh" />
+    <BundleForm ref="bundleForm" @reload-list="refresh" />
   </section>
 </template>
 <script setup lang="ts">
@@ -98,7 +109,9 @@
   import FilterPins from '/@/components/business/design/filter-pins.vue';
   import { provideDesign } from '/@/components/business/design/page-design';
   import { packingApi } from '/@/api/business/stock/packing/packing-api';
-  import type { Plan } from '/@/api/business/stock/packing/packing-model';
+  import { bundleEligible, type BundleAction, type Plan } from '/@/api/business/stock/packing/packing-model';
+  import { can } from '/@/api/business/stock/stock-api';
+  import BundleForm from '/@/views/business/stock/packing/components/bundle-form.vue';
   import { stages, sources, titles } from '/@/constants/business/stock/packing/packing-const';
   import PackingForm from '/@/views/business/stock/packing/form.vue';
 
@@ -117,19 +130,27 @@
   const expanded = ref(false);
   const company = ref<InstanceType<typeof CompanyTools>>();
   const editor = ref<InstanceType<typeof PackingForm>>();
+  const bundleForm = ref<InstanceType<typeof BundleForm>>();
   const rows = ref<Plan[]>([]);
   const total = ref(0);
   const loading = ref(false);
-  const blocked = computed(() => loading.value || !!editor.value?.visible);
+  const blocked = computed(() => loading.value || !!editor.value?.visible || !!bundleForm.value?.visible);
   const list = useRecordList<Plan>(() => rows.value, { disabled: () => blocked.value, open: (row) => editor.value?.open(row.id) });
   const sourceName = (row: Plan) => (row.kind ? sources[row.kind] : '');
-  const baseFilters = computed(() => Object.fromEntries(['number', 'documentNumber', 'status'].filter(view).map((key) => [key, titles[key]])));
-  const headers = ['number', 'documentNumber', 'status', 'capacity', 'quantity', 'createTime'];
+  const canBundle = (action: BundleAction) =>
+    permit(action) &&
+    permit(action === 'combine' ? 'post' : 'reverse') &&
+    ['status', 'kind', 'quantity', 'capacity', 'bundleCode', 'boxes', 'boxCode'].every(view) &&
+    (action === 'uncombine' || ['boxStatus', 'pieces', 'packed', 'stopped', 'weight'].every(view));
+  const eligible = (action: BundleAction) =>
+    bundleEligible(list.selected, action) && list.selected.every((item) => item.kind && can(item.kind, action === 'combine' ? 'post' : 'reverse'));
+  const baseFilters = computed(() => Object.fromEntries(['number', 'documentNumber', 'bundleCode', 'status'].filter(view).map((key) => [key, titles[key]])));
+  const headers = ['number', 'documentNumber', 'bundleCode', 'status', 'capacity', 'quantity', 'createTime'];
   const baseColumns = computed(() =>
-    ['number', 'status', 'kind', 'documentNumber', 'capacity', 'quantity', 'mark', 'createTime'].filter(view).map((key) => ({
+    ['number', 'status', 'kind', 'documentNumber', 'bundleCode', 'capacity', 'quantity', 'mark', 'createTime'].filter(view).map((key) => ({
       dataIndex: key,
       title: titles[key],
-      width: ['number', 'documentNumber', 'createTime', 'mark'].includes(key) ? 208 : 132,
+      width: ['number', 'documentNumber', 'bundleCode', 'createTime', 'mark'].includes(key) ? 208 : 132,
       ellipsis: true,
       headerQuery: headers.includes(key),
     }))
@@ -144,12 +165,13 @@
     status: '',
     number: '',
     documentNumber: '',
+    bundleCode: '',
     extraFilter: undefined as string | undefined,
     headerFilters: undefined as HeaderQuery['headerFilters'],
     headerSort: undefined as HeaderQuery['headerSort'],
   });
   function defaults(values: Record<string, string>) {
-    for (const key of ['status', 'number', 'documentNumber'] as const) query[key] = view(key) ? values[key] ?? '' : '';
+    for (const key of ['status', 'number', 'documentNumber', 'bundleCode'] as const) query[key] = view(key) ? values[key] ?? '' : '';
     search();
   }
   function reset() {

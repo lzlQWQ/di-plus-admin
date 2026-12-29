@@ -19,6 +19,7 @@ export const operations = {
 export const titles: Record<string, string> = {
   number: '计划单号',
   documentNumber: '来源单号',
+  bundleCode: '外箱码',
   kind: '来源类别',
   quantity: '件数',
   capacity: '每箱上限',

@@ -21,6 +21,7 @@ export type Plan = {
   number?: string;
   kind?: PackingKind;
   documentNumber?: string;
+  bundleCode?: string;
   status?: string;
   mark?: string;
   capacity?: number;
@@ -30,10 +31,20 @@ export type Plan = {
   extensions?: Values;
 };
 export type Label = { code: string; text: string; detail?: string };
+export type BundleAction = 'combine' | 'uncombine';
+
+export function bundleEligible(plans: Plan[], action: BundleAction) {
+  if (plans.length < 2 || plans.length > 20 || new Set(plans.map((item) => item.id)).size !== plans.length) return false;
+  const first = plans[0];
+  if (!first.kind || !plans.every((item) => item.kind === first.kind)) return false;
+  if (action === 'uncombine') return !!first.bundleCode && plans.every((item) => item.status === 'POSTED' && item.bundleCode === first.bundleCode);
+  const total = plans.reduce((sum, item) => sum + (item.quantity ?? 0), 0);
+  return plans.every((item) => item.status === 'DRAFT' && !item.bundleCode && !!item.quantity && !!item.capacity && total <= item.capacity);
+}
 
 export function packingLabels(plan: Plan, units: boolean): Label[] {
   if (plan.status === 'CANCELLED') return [];
-  return (plan.boxes ?? []).flatMap<Label>((box) => {
+  const labels = (plan.boxes ?? []).flatMap<Label>((box) => {
     if (!box.boxCode) return [];
     if (units)
       return (box.pieces ?? []).flatMap((item) =>
@@ -47,6 +58,8 @@ export function packingLabels(plan: Plan, units: boolean): Label[] {
       },
     ];
   });
+  if (!units && plan.bundleCode) labels.unshift({ code: plan.bundleCode, text: '合箱外箱贴' });
+  return labels;
 }
 
 export function scanList(text: string) {

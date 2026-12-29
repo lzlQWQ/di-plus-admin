@@ -63,7 +63,9 @@
             <a-textarea v-model:value="draft.remark" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 6 }" :disabled="!write('remark')" />
           </a-form-item>
         </a-form>
-        <InlineFields v-show="!collapsed" :disabled="busy || !editable" :unsaved="busy || dirty" />
+        <div v-show="!collapsed">
+          <InlineFields :disabled="busy || !editable" :unsaved="busy || dirty" />
+        </div>
       </RecordSection>
       <a-tabs v-if="hasLines || hasFile" v-model:active-key="tab">
         <a-tab-pane v-if="hasLines" key="lines" tab="装运货品">

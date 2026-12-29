@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { packingLabels, scanList, type Plan } from '/@/api/business/stock/packing/packing-model';
+import { bundleEligible, packingLabels, scanList, type Plan } from '/@/api/business/stock/packing/packing-model';
 
 describe('成品装箱与稽查', () => {
   const plan: Plan = {
@@ -29,5 +29,20 @@ describe('成品装箱与稽查', () => {
   it('撤销和隐藏条码后不可预览', () => {
     expect(packingLabels({ ...plan, status: 'CANCELLED' }, false)).toEqual([]);
     expect(packingLabels({ ...plan, boxes: [{ id: '101' }] }, true)).toEqual([]);
+  });
+  it('按勾选的完整计划核对同类、每箱上限、重复行和跨箱解除', () => {
+    const first: Plan = { ...plan, kind: 'sale', capacity: 4, quantity: 3 };
+    const second = { ...first, id: '200', quantity: 1, capacity: 12 };
+    expect(bundleEligible([first, second], 'combine')).toBe(true);
+    expect(bundleEligible([first, first], 'combine')).toBe(false);
+    expect(bundleEligible([first, { ...second, quantity: 2 }], 'combine')).toBe(false);
+    expect(bundleEligible([first, { ...second, kind: 'otherin' }], 'combine')).toBe(false);
+    const posted = [first, second].map((item) => ({ ...item, bundleCode: 'BX300', status: 'POSTED' }));
+    expect(bundleEligible(posted, 'uncombine')).toBe(true);
+    expect(bundleEligible(posted, 'combine')).toBe(false);
+    expect(packingLabels(posted[0], false)[0]).toEqual({ code: 'BX300', text: '合箱外箱贴' });
+    expect(packingLabels(posted[0], true)).toHaveLength(1);
+    posted[1].bundleCode = 'BX301';
+    expect(bundleEligible(posted, 'uncombine')).toBe(false);
   });
 });

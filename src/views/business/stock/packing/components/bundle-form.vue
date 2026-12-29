@@ -1,0 +1,118 @@
+<template>
+  <a-modal
+    :open="visible"
+    :title="combining ? '跨计划合箱过账' : '解除合箱并冲销'"
+    :width="620"
+    :closable="!saving"
+    :mask-closable="false"
+    :keyboard="!saving"
+    @cancel="close"
+  >
+    <a-space direction="vertical" class="bundle" :size="14">
+      <a-alert
+        show-icon
+        type="warning"
+        :message="combining ? '核对内箱后，所选计划将一起过账并生成一张外箱贴。' : '本箱全部计划将一起冲销库存，原内箱及单件码保留。'"
+        :description="combining ? '原单须已审核，仓库、往来单位和计量单位须一致。合箱总件数不能超过任一计划的每箱上限。' : '请先解除预装柜引用，并确保本箱的计划已全部勾选。'"
+      />
+      <div>{{ plans.length }} 份计划，共 {{ plans.reduce((sum, plan) => sum + (plan.quantity ?? 0), 0) }} 件</div>
+      <div class="plans">
+        <a-tag v-for="(plan, index) in plans" :key="plan.id">{{ plan.number || plan.documentNumber || '计划 ' + (index + 1) }} · {{ plan.quantity }} 件</a-tag>
+      </div>
+      <a-textarea
+        v-model:value="scans"
+        :disabled="saving || uncertain"
+        :rows="combining ? 6 : 2"
+        :placeholder="combining ? '逐一扫描所有内箱贴，每行一个' : '扫描外箱贴'"
+      />
+      <span>已扫 {{ codes.length }} 个{{ combining ? '内箱码' : '外箱码' }}</span>
+      <a-alert v-if="uncertain" type="warning" message="提交结果未确认，请关闭窗口，刷新后核对各计划状态和外箱码。" />
+    </a-space>
+    <template #footer>
+      <a-space class="actions">
+        <a-button :disabled="saving" @click="close">{{ uncertain ? '关闭' : '取消' }}</a-button>
+        <a-button type="primary" :danger="!combining" :disabled="!codes.length || uncertain" :loading="saving" @click="submit">
+          {{ combining ? '确认合箱并过账' : '确认解除并冲销' }}
+        </a-button>
+      </a-space>
+    </template>
+  </a-modal>
+</template>
+<script setup lang="ts">
+  import { computed, ref, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { packingApi } from '/@/api/business/stock/packing/packing-api';
+  import { bundleEligible, scanList, type BundleAction, type Plan } from '/@/api/business/stock/packing/packing-model';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+
+  const emit = defineEmits(['reloadList']);
+  const user = useUserStore();
+  const visible = ref(false);
+  const saving = ref(false);
+  const uncertain = ref(false);
+  const plans = ref<Plan[]>([]);
+  const operation = ref<BundleAction>('combine');
+  const combining = computed(() => operation.value === 'combine');
+  const scans = ref('');
+  const codes = computed(() => scanList(scans.value));
+  let generation = 0;
+  function close() {
+    generation++;
+    plans.value = [];
+    visible.value = false;
+    scans.value = '';
+    uncertain.value = false;
+    saving.value = false;
+  }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], close);
+  function open(action: BundleAction, selected: Plan[]) {
+    if (visible.value || !bundleEligible(selected, action)) return;
+    operation.value = action;
+    plans.value = selected.map(({ id, version, number, documentNumber, quantity }) => ({ id, version, number, documentNumber, quantity }));
+    visible.value = true;
+  }
+  async function submit() {
+    if (saving.value || uncertain.value || !visible.value || !codes.value.length) return;
+    saving.value = true;
+    const session = captureSession();
+    const token = generation;
+    try {
+      if ((!combining.value && codes.value.length !== 1) || new Set(codes.value).size !== codes.value.length) {
+        message.warning(combining.value ? '内箱码有重复，请核对' : '请只扫描本次要解除的一个外箱码');
+        return;
+      }
+      const { data } = await packingApi.bundle(operation.value, plans.value, codes.value);
+      if (token !== generation || !isCurrentSession(session)) return;
+      message.success(combining.value ? '合箱已过账，外箱码为 ' + data : '已解除合箱并冲销');
+      close();
+      emit('reloadList');
+    } catch (error) {
+      const replied = error && typeof error === 'object' && (('status' in error && 'data' in error) || ('response' in error && error.response));
+      if (token === generation && !replied) {
+        uncertain.value = true;
+        emit('reloadList');
+      }
+      throw error;
+    } finally {
+      if (token === generation) saving.value = false;
+    }
+  }
+  defineExpose({ open, visible });
+</script>
+<style scoped>
+  .bundle,
+  .actions {
+    width: 100%;
+  }
+  .actions {
+    justify-content: flex-start;
+  }
+  .plans {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 150px;
+    overflow: auto;
+  }
+</style>
