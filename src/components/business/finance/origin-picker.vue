@@ -22,6 +22,7 @@
             : '请选择已审核的单据，外购与加工仅用本位币。'
         }}
         金额默认带入可用余额，可在明细中改为本次预付金额。
+        <span v-if="showDates">分期日期取自采购计划，已到期的期次需自行核对付款记录。</span>
       </div>
       <form class="search" @submit.prevent="query">
         <a-input v-model:value="keyword" allow-clear :maxlength="100" aria-label="来源单号" placeholder="输入来源单号" />
@@ -31,6 +32,7 @@
       <a-alert v-if="failed" type="error" show-icon message="来源单据加载失败，请重新查询" />
       <div v-if="limited" class="summary">仅返回前 100 条，请输入更完整的单号查询。</div>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_SOURCE"
         v-if="!failed"
         :row-key="key"
         size="small"
@@ -44,6 +46,7 @@
       >
         <template #bodyCell="{ record, column }">
           <span v-if="column.dataIndex === 'sourceLabel'">{{ record.sourceLabel }}</span>
+          <span v-else-if="column.dataIndex === 'installmentDates'">{{ showDates ? record.installmentDates || '—' : '—' }}</span>
           <span v-else>{{ displayDecimal(record[column.dataIndex]) }}</span>
         </template>
         <template #emptyText>{{ loading ? '正在查询来源单据' : '没有可带入的单据，请核对单号、权限及可用额度' }}</template>
@@ -66,6 +69,8 @@
   import { financeApi, type Kind, type Origin } from '/@/api/business/finance/finance-api';
   import { originNames, useFinanceAccess } from '/@/api/business/finance/finance-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import { displayDecimal } from '/@/lib/decimal';
@@ -84,7 +89,7 @@
     excluded: string[];
   }>();
   const emit = defineEmits<{ picked: [rows: Origin[]] }>();
-  const { canPick, view } = useFinanceAccess(props.kind);
+  const { canPick, view, canViewInstallments } = useFinanceAccess(props.kind);
   const api = financeApi(props.kind);
   const visible = ref(false);
   const loading = ref(false);
@@ -97,12 +102,19 @@
   const list = useRecordList(() => rows.value, { key, disabled: () => loading.value, open: () => pick() });
   const allowed = (value: string) => props.types.includes(value) && canPick(value, props.partnerType, props.creating);
   const options = computed(() => props.types.filter(allowed).map((value) => ({ value, label: originNames[value] })));
+  const showDates = computed(() =>
+    props.kind === 'prepayment' && canViewInstallments(type.value) && rows.value.some((row) => row.installmentDates)
+  );
   const columns = computed(() =>
     [
       { title: '来源单号', dataIndex: 'sourceLabel', width: 235 },
       ...(view('sourceAmount') ? [{ title: '原单金额（原币）', dataIndex: 'sourceAmount', width: 180, align: 'right' }] : []),
       ...(view('sourceRemaining') ? [{ title: '可用金额（原币）', dataIndex: 'sourceRemaining', width: 180, align: 'right' }] : []),
-    ].map((column) => ({ ...column, headerQuery: 'resize' }))
+      ...(showDates.value ? [{ title: '采购分期日期', dataIndex: 'installmentDates', width: 250 }] : []),
+    ].map((column) => ({
+      ...column,
+      ...detailHeader(['sourceAmount', 'sourceRemaining'].includes(column.dataIndex), (row: object) => Reflect.get(row, column.dataIndex)),
+    }))
   );
   let epoch = 0;
   let session: ReturnType<typeof captureSession>;
@@ -175,7 +187,12 @@
     const selected = list.targets;
     if (selected.some((row) => row.sourceType !== type.value || props.excluded.includes(key(row)))) return;
     close();
-    emit('picked', selected);
+    // 采购分期只在来源选择器中提示，不复制进财务草稿或保存请求。
+    emit('picked', selected.map((row) => {
+      const source = { ...row };
+      delete source.installmentDates;
+      return source;
+    }));
   }
   defineExpose({ open });
 </script>

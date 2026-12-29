@@ -28,6 +28,14 @@
         </template>
         <div v-show="!collapsed">
           <a-form :model="draft" class="header-grid" layout="vertical">
+            <template v-if="kind === 'advance' && draft.advanceSalesId && view('advanceSalesId')">
+              <a-form-item label="来源销售单">
+                <a-input disabled :value="draft.advanceSalesName" />
+              </a-form-item>
+              <a-form-item v-if="view('contractNo')" label="客户合同号" :required="canEditContract">
+                <a-input v-model:value.trim="draft.contractNo" :disabled="!canEditContract || locked" :maxlength="80" placeholder="填写原合同编号" />
+              </a-form-item>
+            </template>
             <a-form-item
               v-for="key in mainFields"
               :key="key"
@@ -58,7 +66,7 @@
                 type="finance"
                 remote-search
                 :params="partnerParams"
-                :disabled="locked || contextLocked"
+                :disabled="locked || contextLocked || !!draft.advanceSalesId"
                 aria-label="往来对象"
                 placeholder="搜索往来对象"
                 :historical-labels="labels(original?.partnerType === draft.partnerType ? original?.partnerId : undefined, original?.partnerName)"
@@ -145,6 +153,22 @@
                 @click="append(true)"
                 >复制明细</a-button
               >
+              <FreightEstimate
+                v-if="canEstimate"
+                :supplier-id="draft.partnerId"
+                :currency-id="draft.currencyId"
+                :currency-name="pickedCurrency || (original?.currencyId === draft.currencyId ? original?.currencyName : undefined)"
+                :disabled="locked"
+                @apply="applyFreight"
+              />
+              <PayableReview
+                v-if="reviewLines && original"
+                :kind="kind"
+                :targets="[original]"
+                :lines="selected"
+                :blocked="locked || dirty"
+                @reload-list="finishReview"
+              />
               <a-button
                 v-if="canBring"
                 :disabled="busy || !draft.partnerId || !matched.length"
@@ -172,6 +196,7 @@
           <p v-if="editable" class="hint">{{ lineHint }}</p>
           <p v-else-if="blockedSource && status === 'DRAFT'" class="hint">部分来源不可见或已失效，请核对来源单据和权限后再修改。</p>
           <RecordTable
+            :table-id="TABLE_ID_CONST.FINANCE_LINES[kind]"
             :row-key="rowKey"
             :columns="columns"
             ref="detailTable"
@@ -180,7 +205,7 @@
             @local-rows="syncRows"
             @query-change="queryChanged"
             :pagination="false"
-            :row-selection="write('lines') ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
+            :row-selection="write('lines') || reviewLines ? { selectedRowKeys: checked, preserveSelectedRowKeys: true, onChange: select } : undefined"
             :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(240px,calc(100dvh - 500px))' }"
             size="small"
             bordered
@@ -195,6 +220,8 @@
                 <span v-else-if="column.dataIndex === 'sourceAmount' || column.dataIndex === 'sourceRemaining'" class="readonly">{{
                   canShowOrigin(record) ? displayDecimal(record[column.dataIndex]) : '—'
                 }}</span>
+                <span v-else-if="column.dataIndex === 'originalAmount'">{{ displayDecimal(record.originalAmount) }}</span>
+                <span v-else-if="column.dataIndex === 'confirmTime'">{{ auditTime(record.confirmTime) }}</span>
                 <span v-else-if="column.dataIndex === 'amount' && meta.statement" class="readonly">{{ displayDecimal(record.amount) }}</span>
                 <template v-else-if="!write(column.dataIndex)">
                   <span class="readonly">{{
@@ -369,9 +396,12 @@
             data-design-button="保存"
             :loading="busy"
             :disabled="!!uploading || (!!original && !dirty)"
-            @click="save"
+            @click="save()"
             >保存草稿</a-button
           >
+          <a-button v-if="canSplit" :disabled="locked || lines.length < 2" @click="split">
+            {{ kind === 'prepayment' ? '工厂批量预付' : '批量组单' }}
+          </a-button>
           <a-button
             v-for="op in available"
             :key="op"
@@ -410,6 +440,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
@@ -426,6 +457,8 @@
 
   import { mainViolation } from '/@/components/business/design/value-rule';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import FreightEstimate from '/@/components/business/finance/freight-estimate.vue';
+  import PayableReview from '/@/components/business/finance/payable-review.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -518,7 +551,13 @@
     return trackKeys.get(row)!;
   }
   function select(keys: Id[]) {
-    if (!busy.value && write('lines')) checked.value = keys;
+    if (!busy.value && (write('lines') || reviewLines.value)) checked.value = keys;
+  }
+  const reviewLines = computed(() => kind === 'payablestatement' && !props.previewOnly && original.value?.status === 'DRAFT' &&
+    !original.value.submitTime && view('confirmTime') && ['confirmLines', 'resetLines', 'price'].some(can));
+  function finishReview() {
+    reset();
+    emit('reloadList');
   }
   const selected = computed(() => lines.value.filter((row) => checked.value.includes(rowKey(row))));
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
@@ -533,6 +572,8 @@
     () =>
       !props.previewOnly &&
       can('query') &&
+      !original.value?.submitTime &&
+      !original.value?.lines?.some((row) => row.confirmTime || row.originalAmount) &&
       (!meta.linked || (can('source') && !blockedSource.value)) &&
       (original.value ? status.value === 'DRAFT' && can('update') && sourcesVisible(original.value.partnerType) : can('add'))
   );
@@ -567,9 +608,15 @@
   watch(tabs, (items) => {
     if (!items.some((i) => i.key === tab.value)) tab.value = items[0]?.key ?? '';
   });
-  const audit = computed(() =>
-    original.value ? auditKeys.filter((k) => view(k)).map((k) => ({ key: k, title: titles[k], text: auditTime(original.value?.[k]) })) : []
-  );
+  const audit = computed(() => {
+    const row = original.value;
+    if (!row) return [];
+    return [...meta.reviewKeys, ...auditKeys].filter((key) => view(key)).map((key) => {
+      const value = Reflect.get(row, key);
+      const text = key.endsWith('Time') ? auditTime(value) : key === 'invoiceAmount' ? displayDecimal(value) : value || '—';
+      return { key, title: titles[key], text };
+    });
+  });
   const summary = computed(() =>
     [
       view('date') && draft.value.date,
@@ -805,6 +852,8 @@
     sourceId: 218,
     sourceAmount: 130,
     sourceRemaining: 130,
+    originalAmount: 140,
+    confirmTime: 184,
     subjectId: 218,
     amount: 168,
     reason: 228,
@@ -890,6 +939,22 @@
     checked.value = [];
     extra.design.queue('详情·选择来源');
   }
+  const canEstimate = computed(
+    () =>
+      kind === 'payableexpense' && draft.value.partnerType === 'SUPPLIER' && mayAppend.value &&
+      ['partnerId', 'currencyId', 'amount', 'reason'].every(shown) && write('reason') && write('amount')
+  );
+  function applyFreight(amount: string) {
+    if (!visible.value || !isCurrentSession(session) || locked.value || !canEstimate.value || !draft.value.partnerId || !draft.value.currencyId) return;
+    const index = lines.value.findIndex((line) => !line.id && !line.reason && !line.amount);
+    if (index === -1 && lines.value.length >= 500) return message.warning('每单最多 500 行明细，请分单录入');
+    reveal(index < 0 ? lines.value.length : index);
+    const values = { amount, reason: '运费' };
+    if (index < 0) (draft.value.lines ??= []).push(values);
+    else Object.assign(lines.value[index], values);
+    checked.value = [];
+    extra.design.queue('详情·添加明细');
+  }
   function append(copy: boolean) {
     if (meta.linked || !mayAppend.value || busy.value || (copy && !selected.value.length)) return;
     const items = copy ? selected.value.map(copyLine) : [{}];
@@ -937,7 +1002,11 @@
     if (locked.value || confirm) return false;
     return !visible.value || !!(await panel.value?.requestClose());
   }
-  async function showModal(id?: Id, copy = false) {
+  const canEditContract = computed(
+    () => editable.value && view('contractNo') && user.canEditField(meta.resource + (original.value ? '' : 'Create'), 'contractNo')
+  );
+  async function showModal(id?: Id, copy = false, sale?: import('/@/api/business/finance/finance-api').AdvanceSource) {
+    if (sale && (kind !== 'advance' || !can('generate') || !can('pool') || !view('contractNo') || sale.closed)) return;
     if (props.previewOnly && (!id || copy)) return;
     if (locked.value || !can('query') || (visible.value && !(await requestClose()))) return;
     if (visible.value || busy.value || !can('query')) return;
@@ -985,6 +1054,17 @@
           else draft.value.lines = (record.lines ?? []).map(copyLine);
         }
         if (!meta.linked && !lines.value.length) draft.value.lines = [{}];
+        if (sale) {
+          Object.assign(draft.value, {
+            advanceSalesId: sale.id,
+            advanceSalesName: sale.number,
+            advanceSalesVersion: sale.version,
+            partnerId: sale.customerId,
+            partnerName: sale.customerName,
+            exchangeRate: '1',
+            lines: [{ amount: sale.totalAmount }],
+          });
+        }
       }
       tab.value = tabs.value[0]?.key ?? '';
       initial.value = draftValue(draft.value);
@@ -1021,6 +1101,20 @@
     const issue = mainViolation(extra.design.schema.value?.appearance, draft.value, old, write);
     if (issue) return warn(issue.key, issue.message);
     const patch: Record<string, unknown> = valuesChanged(draft.value, old, meta.headers.filter(write));
+    if (kind === 'receivablestatement' && lines.value.length > 1 && !can('group') && (!old || draftValue(lines.value) !== draftValue(old.lines)))
+      return warn('lines', '多来源组单需要按来源组单权限');
+    if (kind === 'advance' && draft.value.advanceSalesId) {
+      if (!old) {
+        if (!can('generate') || !can('pool') || !user.canEditField(meta.resource + 'Create', 'advanceSalesId') || !canEditContract.value)
+          return warn('advanceSalesId', '请检查待预收来源及合同号权限');
+        patch.advanceSalesId = draft.value.advanceSalesId;
+        patch.advanceSalesVersion = draft.value.advanceSalesVersion;
+      }
+      if (canEditContract.value && (!old || old.contractNo !== draft.value.contractNo)) {
+        if (!draft.value.contractNo?.trim()) return warn('contractNo', '请填写客户合同号');
+        patch.contractNo = draft.value.contractNo.trim();
+      }
+    }
     if (old && patch.partnerType && write('partnerId')) patch.partnerId = draft.value.partnerId;
     // 换类型后旧来源在新类型下不可见，按原类型复核写权限后显式解除关联。
     if (old && kind === 'payableexpense' && patch.partnerType) {
@@ -1124,7 +1218,14 @@
       if (isCurrentSession(session)) emit('reloadList');
     }
   }
-  async function save() {
+  const splitAction = kind === 'prepayment' ? 'factoryBatch' : 'group';
+  const canSplit = computed(() => !original.value && editable.value && can(splitAction) &&
+    (meta.statement || (kind === 'prepayment' && draft.value.partnerType === 'FACTORY')));
+  function split() {
+    if (!canSplit.value || locked.value) return;
+    ask('按来源分别建立 ' + lines.value.length + ' 张草稿？图片请在拆单后分别上传。', () => save(true));
+  }
+  async function save(separate = false) {
     if (!editable.value || locked.value || !visible.value || !isCurrentSession(session) || (original.value && !dirty.value)) return;
     const token = epoch;
     busy.value = true;
@@ -1136,7 +1237,10 @@
       const body = payload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
       try {
-        await api.save(body, extra.design.actionConfig());
+        if (separate) {
+          if (!canSplit.value || lines.value.length < 2) return;
+          await api.review(splitAction, body);
+        } else await api.save(body, extra.design.actionConfig());
         if (token !== epoch || !isCurrentSession(session)) return;
         message.success('已保存草稿');
         reset();

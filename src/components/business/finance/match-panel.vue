@@ -47,6 +47,7 @@
         <template v-else>已冲销，仅供查阅。</template>
       </div>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_MATCH"
         row-key="id"
         size="small"
         bordered
@@ -103,6 +104,7 @@
           </div>
           <div v-if="candidates.length >= 100" class="hint">当前显示前 100 条，输入目标单号可缩小范围。</div>
           <RecordTable
+            :table-id="TABLE_ID_CONST.EMBEDDED.FINANCE_CANDIDATES"
             row-key="targetId"
             size="small"
             bordered
@@ -182,6 +184,8 @@
   } from '/@/api/business/finance/finance-api';
   import { useFinanceAccess, config, auditTime, matchLimit, matchIssue } from '/@/api/business/finance/finance-model';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -325,11 +329,11 @@
     open: () => {},
   });
   const candidateColumns = [
-    { title: '选择', dataIndex: 'picked', width: 60 },
-    { title: '单据类型', dataIndex: 'targetKind', width: 160 },
+    { title: '选择', dataIndex: 'picked', width: 60, headerQuery: false },
+    { title: '单据类型', dataIndex: 'targetKind', width: 160, headerValue: (row: MatchTarget) => config(row.targetKind).title },
     { title: '单据编号', dataIndex: 'targetNumber', width: 216 },
-    { title: '目标剩余（原币）', dataIndex: 'remaining', width: 170, align: 'right' },
-  ].map((col) => ({ ...col, headerQuery: 'resize' }));
+    { title: '目标剩余（原币）', dataIndex: 'remaining', width: 170, align: 'right', ...detailHeader(true, (row: MatchTarget) => row.remaining) },
+  ];
   const keyword = ref('');
   const amount = ref<string | null>(),
     remark = ref('');

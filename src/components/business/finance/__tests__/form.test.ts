@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
 import Form from '/@/components/business/finance/form.vue';
+import FreightEstimate from '/@/components/business/finance/freight-estimate.vue';
 import OriginPicker from '/@/components/business/finance/origin-picker.vue';
 import MatchPanel from '/@/components/business/finance/match-panel.vue';
 import type { Kind } from '/@/api/business/finance/finance-api';
@@ -124,6 +125,7 @@ function renderVue(sfc: unknown, path: string) {
     component.render = new Function('Vue', rendered.code)({ ...VueRuntime, vShow: {} });
   }
 }
+renderVue(FreightEstimate, '../freight-estimate.vue');
 renderVue(OriginPicker, '../origin-picker.vue');
 renderVue(Form, '../form.vue');
 renderVue(MatchPanel, '../match-panel.vue');
@@ -486,6 +488,33 @@ describe('应付异常费用来源与凭证', () => {
   });
 });
 describe('财务单据草稿', () => {
+  it('分段运价按所选供应商试算，仅确认后填入空白行，单价失权不显示入口', async () => {
+    const { editor, root, panel } = mount('payableexpense');
+    await editor.showModal();
+    await settle();
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('往来对象')['onUpdate:value'](id);
+    field('币种')['onUpdate:value']('31');
+    await settle();
+    await click(root, '匹配运费');
+    const input = { supplierId: id, transportId: '81', depart: '甲', destination: '乙', qty: 3, date: '2026-12-29', unit: '箱' };
+    for (const [key, value] of Object.entries({ 运输方式: '81', 出发地: '甲', 目的地: '乙', 计费数量: 3, 发运日期: input.date, 计价单位: '箱' }))
+      field(key)['onUpdate:value'](value);
+    await settle();
+    api.getRequest.mockResolvedValueOnce({ data: { supplierId: id, transportId: '81', price: '0.335' } });
+    await click(root, '试算运费');
+    expect(api.getRequest).toHaveBeenCalledWith('/admin/basic/freight/matches', input);
+    expect(panel().draft.lines[0].amount).toBeUndefined();
+    await click(root, '带入运费');
+    expect(panel().draft.lines[0]).toMatchObject({ amount: '1.01', reason: '运费' });
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.denied.add('basicFreight.price');
+    const denied = mount('payableexpense');
+    await denied.editor.showModal();
+    await settle();
+    expect(content(denied.root)).not.toContain('匹配运费');
+  });
+
   it('应付异常费用支持减款，零金额与任一行缺少费用原因时均不提交', async () => {
     const { editor, root, panel } = mount('payableexpense');
     await editor.showModal();

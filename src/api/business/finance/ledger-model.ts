@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import type { Id } from '/@/types/id';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
+import type { NoteValue, NoteQuery } from '/@/components/business/report-note/notes';
 import type { Values } from '/@/components/business/design/page-design';
 import { displayDecimal } from '/@/lib/decimal';
 import type { Kind } from './finance-api';
@@ -11,6 +12,9 @@ export const views = {
   ACTIVITY: '发生额',
   DETAIL: '往来台账',
   QUARTER: '季度对账',
+  DOCUMENT: '单据分组',
+  OPEN: '未结构成',
+  SEASON: '季节对账',
 };
 export type LedgerView = keyof typeof views;
 export type Partner = 'CUSTOMER' | 'FACTORY' | 'SUPPLIER';
@@ -29,6 +33,9 @@ const amounts = {
 };
 const labels = {
   ...identity,
+  season: '过账季节',
+  settledAmount: '已结抵扣额',
+  unsettledAmount: '当前未结额',
   quarter: '季度',
   kind: '来源类型',
   number: '财务单号',
@@ -38,7 +45,7 @@ const labels = {
   ...amounts,
   entries: '流水笔数',
 };
-export interface LedgerQuery extends HeaderQuery {
+export interface LedgerQuery extends HeaderQuery, NoteQuery {
   view: LedgerView;
   startDate: string;
   endDate: string;
@@ -52,8 +59,11 @@ export interface LedgerQuery extends HeaderQuery {
   kind?: Kind;
   zeroHidden?: boolean;
   extensionFilter?: string;
+  sourceSort?: string;
+  sourceAsc?: boolean;
 }
 export interface LedgerRow extends Partial<Record<keyof typeof amounts, string>> {
+  note?: NoteValue;
   id: Id;
   documentId?: Id;
   payable?: boolean;
@@ -62,6 +72,9 @@ export interface LedgerRow extends Partial<Record<keyof typeof amounts, string>>
   partnerName?: string;
   currencyCode?: string;
   quarter?: string;
+  season?: string;
+  settledAmount?: string;
+  unsettledAmount?: string;
   kind?: Kind;
   number?: string;
   date?: string;
@@ -91,8 +104,27 @@ export function ledgerAccess(user: {
       )
     );
   };
-  const allowed = (view: LedgerView) =>
-    Object.keys(identity).every(field) && (view === 'BALANCE' || field(view === 'ACTIVITY' ? 'kind' : view === 'DETAIL' ? 'entryTime' : 'quarter'));
+  const forView = (view: LedgerView, kind?: string) => {
+    const meta = kindMeta(kind);
+    if (!meta || !source(kind)) return false;
+    if (view !== 'OPEN' && view !== 'DOCUMENT') return true;
+    if (!user.canViewField(meta.resource, 'number')) return false;
+    return view === 'DOCUMENT' || (
+      !['receipt', 'payout'].includes(meta.kind) &&
+      user.hasPermission(meta.permission + 'matchQuery') &&
+      (!meta.kind.endsWith('statement') || user.canViewField(meta.resource, 'settled')) &&
+      ['matchTargetId', 'matchAmount', 'matchStatus', 'matchRemaining'].every((key) => user.canViewField(meta.resource, key))
+    );
+  };
+  const allowed = (view: LedgerView) => {
+    if (!Object.keys(identity).every(field)) return false;
+    if (view === 'SEASON') return field('season') && user.hasPermission('product:item:query') && user.canViewField('productItem', 'seasonId');
+    if (view === 'OPEN' || view === 'DOCUMENT') {
+      return field('kind') && field('number') && sourceMeta.some((m) => forView(view, m.kind)) &&
+        (view === 'DOCUMENT' || ['entryTime', 'net', 'settledAmount', 'unsettledAmount'].every(field));
+    }
+    return view === 'BALANCE' || field(view === 'ACTIVITY' ? 'kind' : view === 'DETAIL' ? 'entryTime' : 'quarter');
+  };
   const detail = (kind?: string) => {
     const meta = kindMeta(kind);
     return allowed('DETAIL') && field('number') && field('kind') && !!meta && source(meta.kind) && user.canViewField(meta.resource, 'number');
@@ -106,21 +138,27 @@ export function ledgerAccess(user: {
         (!kind || m.kind === kind) &&
         (payable == null || m.payable === payable) &&
         (!partnerType || m.payable === (partnerType !== 'CUSTOMER')) &&
-        source(m.kind) &&
+        forView(view, m.kind) &&
         user.hasPermission(m.permission + 'export')
     );
-  return { can, field, source, allowed, detail, canExport };
+  return { can, field, source, allowed, detail, canExport, forView };
 }
 type Access = ReturnType<typeof ledgerAccess>;
+const numeric = (key: string) => Object.hasOwn(amounts, key) || key === 'settledAmount' || key === 'unsettledAmount';
 export function ledgerColumns(view: LedgerView, access: Access) {
   if (!access.allowed(view)) return [];
   const keys = [
     ...(view === 'QUARTER' ? ['quarter'] : []),
+    ...(view === 'SEASON' ? ['season'] : []),
+    ...(view === 'DOCUMENT' ? ['number', 'date', 'kind'] : []),
+    ...(view === 'OPEN' ? ['number', 'entryTime', 'date', 'kind'] : []),
     ...(view === 'DETAIL' ? ['entryTime', 'number', 'eventType'] : []),
     ...Object.keys(identity),
     ...(view === 'DETAIL' || view === 'ACTIVITY' ? ['kind'] : []),
-    ...Object.keys(amounts).filter((key) => view !== 'ACTIVITY' || !['opening', 'closing', 'baseOpening', 'baseClosing'].includes(key)),
-    ...(view === 'DETAIL' ? ['date'] : ['entries']),
+    ...(view === 'OPEN'
+      ? ['net', 'settledAmount', 'unsettledAmount']
+      : Object.keys(amounts).filter((key) => view !== 'ACTIVITY' || !['opening', 'closing', 'baseOpening', 'baseClosing'].includes(key))),
+    ...(view === 'DETAIL' ? ['date'] : view === 'OPEN' ? [] : ['entries']),
   ];
   const titles =
     view === 'DETAIL'
@@ -129,13 +167,13 @@ export function ledgerColumns(view: LedgerView, access: Access) {
   return keys.filter(access.field).map((key) => ({
     title: titles[key as keyof typeof titles],
     dataIndex: key,
-    align: Object.hasOwn(amounts, key) || key === 'entries' ? 'right' : undefined,
+    align: numeric(key) || key === 'entries' ? 'right' : undefined,
     width: ['partnerName', 'number', 'entryTime'].includes(key) ? 200 : ['payable', 'currencyCode'].includes(key) ? 100 : 136,
   }));
 }
 export function formatLedger(key: string, value: unknown) {
   if (value == null || value === '') return '—';
-  if (Object.hasOwn(amounts, key)) return displayDecimal(value);
+  if (numeric(key)) return displayDecimal(value);
   if (key === 'payable') return value === true ? '应付' : value === false ? '应收' : '—';
   if (key === 'eventType') return value === 'POSTED' ? '过账' : value === 'REVERSED' ? '冲销' : '—';
   if (key === 'kind') return kindMeta(String(value))?.title || '—';
@@ -150,7 +188,7 @@ export function periodIssue(start?: string, end?: string) {
 }
 export function drilldown(row: LedgerRow, query: LedgerQuery, access: Access): LedgerQuery | undefined {
   if (
-    query.view === 'DETAIL' ||
+    ['DETAIL','OPEN','DOCUMENT','SEASON'].includes(query.view) ||
     !access.allowed(query.view) ||
     !access.allowed('DETAIL') ||
     !access.field('partnerId') ||
@@ -162,7 +200,7 @@ export function drilldown(row: LedgerRow, query: LedgerQuery, access: Access): L
     return;
   const kind = query.view === 'ACTIVITY' ? row.kind : query.kind;
   if (query.view === 'ACTIVITY' && !kind) return;
-  if (kind && (!access.field('kind') || !access.source(kind))) return;
+  if (kind && (!access.field('kind') || !access.forView(query.view, kind))) return;
   let { startDate, endDate } = query;
   if (query.view === 'QUARTER') {
     const match = /^(\d{4})-Q([1-4])$/.exec(row.quarter ?? '');
@@ -188,11 +226,15 @@ export function drilldown(row: LedgerRow, query: LedgerQuery, access: Access): L
     kind,
   };
 }
-export function requestFor(query: LedgerQuery, access: Access): LedgerQuery | undefined {
+export function requestFor(
+  query: LedgerQuery,
+  access: Access,
+  sourceColumns: readonly { dataIndex: string; headerFilterGroup?: string }[] = []
+): LedgerQuery | undefined {
   const { view, kind, partnerId, partnerType, startDate, endDate } = query;
   if (!access.allowed(view) || periodIssue(startDate, endDate)) return;
   if (partnerId && (!access.field('partnerId') || !partnerType)) return;
-  if (kind && (!access.field('kind') || !access.source(kind))) return;
+  if (kind && (!access.field('kind') || !access.forView(view, kind))) return;
   if (query.extensionFilter && (view !== 'DETAIL' || !kind || !access.detail(kind))) return;
   const fields = new Set(ledgerColumns(view, access).map((c) => c.dataIndex));
   const result: LedgerQuery = {
@@ -209,8 +251,20 @@ export function requestFor(query: LedgerQuery, access: Access): LedgerQuery | un
     currencyCode: query.currencyCode?.trim() || undefined,
   };
   if (query.extensionFilter) result.extensionFilter = query.extensionFilter;
-  if (query.zeroHidden && (view === 'BALANCE' || view === 'QUARTER') && access.field('closing')) result.zeroHidden = true;
+  if (view === 'DETAIL' && query.noteFilter) result.noteFilter = query.noteFilter;
+  if (view === 'DETAIL' && query.noteSort && query.noteAsc != null && !query.headerSort) {
+    result.noteSort = query.noteSort;
+    result.noteAsc = query.noteAsc;
+  }
+  if (query.zeroHidden && ['BALANCE','QUARTER','DOCUMENT','SEASON'].includes(view) && access.field('closing')) result.zeroHidden = true;
   if (query.headerSort && fields.has(query.headerSort.field)) result.headerSort = { ...query.headerSort };
+  else if (query.headerSort && view === 'DETAIL' && kind && access.detail(kind)) {
+    const resource = kindMeta(kind)?.resource;
+    if (resource && sourceColumns.some((c) => c.headerFilterGroup === resource && c.dataIndex === query.headerSort?.field)) {
+      result.sourceSort = query.headerSort.field;
+      result.sourceAsc = query.headerSort.asc;
+    }
+  }
   if (query.headerFilters?.length) result.headerFilters = query.headerFilters.filter((f) => fields.has(f.field)).map((f) => ({ ...f }));
   return result;
 }

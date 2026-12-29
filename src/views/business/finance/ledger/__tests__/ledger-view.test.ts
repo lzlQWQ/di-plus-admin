@@ -11,6 +11,14 @@ import List from '../list.vue';
 const api = vi.hoisted(() => ({ page: vi.fn(), exportExcel: vi.fn(), showModal: vi.fn(), warning: vi.fn(), denied: new Set<string>() }));
 vi.mock('/@/api/business/finance/ledger-api', () => ({ ledgerApi: api }));
 vi.mock('/@/lib/axios', () => ({}));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/report-note/notes', () => ({
+  useReportNote: () => ({
+    columns: { value: [] },
+    params: (input: object) => input,
+    reset: () => undefined,
+  }),
+}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('ant-design-vue', () => ({ message: { warning: api.warning }, Modal: {}, theme: { useToken: () => ({ token: { value: {} } }) } }));
@@ -27,7 +35,17 @@ const user = reactive({
   canViewField: (resource: string, field: string) => !api.denied.has(resource + '.' + field),
 });
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: () => user }));
-vi.mock('/@/components/business/design/source-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/source-filter.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({
+        columns: [{ dataIndex: 'ext_7', title: '渠道', headerFilterGroup: 'financeAdvance', headerQuery: 'resize' }],
+        display: () => '华东门店',
+      });
+      return () => null;
+    },
+  }),
+}));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/finance/form.vue', () => ({
   default: defineComponent({
@@ -144,6 +162,27 @@ it('余额→台账→原单全程只读，返回汇总恢复原页码及对象'
   expect(last().partnerId).toBeUndefined();
   expect(find('table').props.customRow(sample)['aria-current']).toBeUndefined();
   expect(find('table').props.customRow(find('table').props['data-source'][0])['aria-current']).toBe(true);
+});
+it('往来明细读取来源动态列，重排和导出一致，季度对账清除来源值', async () => {
+  const { root, find, last } = await mount();
+  find('a-tabs').props.onChange('DETAIL');
+  await settle();
+  const source = all(root).find((el) => el.type === 'a-select' && el.props.placeholder === '来源类型')!;
+  source.props['onUpdate:value']('advance');
+  source.props.onChange('advance');
+  await settle();
+  expect(content(root)).toContain('华东门店');
+  const table = find('table').props;
+  table.query.headerSort = { field: 'ext_7', asc: false };
+  table.onQueryChange();
+  await settle();
+  expect(last()).toMatchObject({ kind: 'advance', sourceSort: 'ext_7', sourceAsc: false });
+  await click(root, '导出');
+  expect(api.exportExcel).toHaveBeenCalledWith(last());
+  find('a-tabs').props.onChange('QUARTER');
+  await settle();
+  expect(content(root)).not.toContain('华东门店');
+  expect(last().sourceSort).toBeUndefined();
 });
 it('切换视图和重置清除旧表头，导出沿用已查询条件，清空日期不执行请求', async () => {
   const { root, find, last } = await mount();

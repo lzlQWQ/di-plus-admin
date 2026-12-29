@@ -31,6 +31,20 @@ const input: LedgerQuery = {
   headerFilters: [{ field: 'opening', value: '100' }],
   headerSort: { field: 'closing', asc: false },
 };
+
+it('单据、未结和季节分开授权，不能将其他汇总直接下钻为整个账户', () => {
+  expect(ledgerColumns('DOCUMENT', rights).map((c) => c.dataIndex)).toContain('number');
+  expect(ledgerColumns('SEASON', rights).map((c) => c.dataIndex)).toContain('season');
+  expect(ledgerColumns('OPEN', rights).map((c) => c.dataIndex)).toEqual(expect.arrayContaining(['net', 'settledAmount', 'unsettledAmount']));
+  expect(requestFor({ ...input, view: 'OPEN', kind: 'receipt' }, rights)).toBeUndefined();
+  expect(requestFor({ ...input, view: 'SEASON', zeroHidden: true }, rights)?.zeroHidden).toBe(true);
+  expect(drilldown(row, { ...input, view: 'SEASON' }, rights)).toBeUndefined();
+  denied.add('productItem.seasonId');
+  denied.add('financeLedger.unsettledAmount');
+  expect(rights.allowed('SEASON')).toBe(false);
+  expect(rights.allowed('OPEN')).toBe(false);
+  expect(rights.allowed('QUARTER')).toBe(true);
+});
 const row: LedgerRow = {
   id: '9007199254741912',
   quarter: '2025-Q4',
@@ -92,13 +106,29 @@ it('取数、导出和来源字段分别核对，撤权后不能借用上一次�
   expect(rights.canExport('BALANCE')).toBe(false);
   expect(requestFor(input, rights)).toBeUndefined();
 });
+it('动态排序只接受明细当前原单，换单、汇总和撤权均移除来源排序', () => {
+  const detail: LedgerQuery = { ...input, view: 'DETAIL', kind: 'advance', headerSort: { field: 'ext_7', asc: false } };
+  const columns = [{ dataIndex: 'ext_7', headerFilterGroup: 'financeAdvance' }];
+  expect(requestFor(detail, rights, columns)).toMatchObject({ sourceSort: 'ext_7', sourceAsc: false });
+  expect(requestFor(detail, rights, columns)?.headerSort).toBeUndefined();
+  expect(requestFor({ ...detail, kind: 'receipt' }, rights, columns)?.sourceSort).toBeUndefined();
+  expect(requestFor({ ...detail, view: 'QUARTER' }, rights, columns)?.sourceSort).toBeUndefined();
+  denied.add('financeAdvance.number');
+  expect(requestFor(detail, rights, columns)?.sourceSort).toBeUndefined();
+});
 it('应付来源的导出权不能让应收或客户的导出入口可用', () => {
-  for (const kind of ['receivableopening', 'receivableadjust', 'advance', 'receipt', 'receivablestatement']) {
+  for (const kind of ['receivableopening', 'receivableadjust', 'receivableexpense', 'advance', 'receipt', 'receivablestatement']) {
     denied.add('finance:' + kind + ':export');
   }
   expect(rights.canExport('BALANCE', undefined, true)).toBe(true);
   expect(rights.canExport('BALANCE', undefined, false)).toBe(false);
   expect(rights.canExport('QUARTER', undefined, undefined, 'CUSTOMER')).toBe(false);
+});
+it('仅真实记账流水接受备注查询，汇总及季度自动丢弃行条件', () => {
+  const record = { ...input, headerSort: undefined, noteFilter: '{"ext_7":["A"]}', noteSort: 'ext_7', noteAsc: false };
+  expect(requestFor({ ...record, view: 'DETAIL' }, rights)).toMatchObject({ noteFilter: record.noteFilter, noteSort: 'ext_7', noteAsc: false });
+  expect(requestFor(record, rights)?.noteSort).toBeUndefined();
+  expect(requestFor(record, rights)?.noteFilter).toBeUndefined();
 });
 it('从授权列恢复表头查询，去除无权的期末筛选和排序', () => {
   denied.add('financeLedger.closing');

@@ -49,6 +49,8 @@ vi.mock('/@/components/system/common-select/index.vue', () => ({ default: contai
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: container('upload') }));
 vi.mock('/@/components/support/excel-import/ExcelImport.vue', () => ({ default: container('excel') }));
+vi.mock('/@/components/business/finance/payable-review.vue', () => ({ default: container('payable-review') }));
+vi.mock('/@/components/business/finance/components/receivable-review.vue', () => ({ default: container('receivable-review') }));
 vi.mock('/@/components/business/finance/form.vue', () => ({
   default: defineComponent({
     setup(_, ctx) {
@@ -160,13 +162,23 @@ describe('往来列表', () => {
     'receivableopening',
     'advance',
     'receivableadjust',
+    'receivableexpense',
     'receivablestatement',
     'payablestatement',
     'receipt',
     'payout',
   ] as Kind[])('%s 查询、新建、复制和批量过账', async (kind) => {
     mocks.page.mockResolvedValue({
-      data: { list: [{ ...approved, partnerType: kind.startsWith('payable') || kind === 'payout' ? 'SUPPLIER' : 'CUSTOMER' }], total: 1 },
+      data: {
+        list: [
+          {
+            ...approved,
+            partnerType: kind.startsWith('payable') || kind === 'payout' ? 'SUPPLIER' : 'CUSTOMER',
+            financeApproveTime: ['advance', 'receivableexpense', 'receivablestatement', 'receipt'].includes(kind) ? '2026-12-29 10:00:00' : undefined,
+          },
+        ],
+        total: 1,
+      },
     });
     const { root, find } = await mount(kind);
     const path = '/admin/finance/' + kind;

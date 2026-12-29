@@ -76,6 +76,13 @@
         <a-form-item v-if="view('date')" class="query-form-item" label="开单日期">
           <a-range-picker v-model:value="dates" value-format="YYYY-MM-DD" @change="dateChange" />
         </a-form-item>
+        <a-form-item v-if="(kind === 'prepayment' || kind === 'payout') && view('status')" class="query-form-item" label="付款提醒">
+          <a-radio-group v-model:value="pool" @change="search">
+            <a-radio-button value="">全部</a-radio-button>
+            <a-radio-button value="pending">{{ kind === 'prepayment' ? '待预付' : '待付款' }}</a-radio-button>
+            <a-radio-button v-if="view('dueDate')" value="due">已到期</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
         <FilterPins />
         <a-form-item class="query-form-item">
           <a-space wrap>
@@ -105,6 +112,15 @@
             @click="execute(op)"
             >{{ actions[op] }}</a-button
           >
+          <PayableReview v-if="meta.payable && kind !== 'payableopening'" :kind="kind" :targets="list.targets" :blocked="blocked || editing" @reload-list="refresh" />
+          <ReceivableReview
+            v-if="receivableKinds.includes(kind)"
+            :kind="kind"
+            :targets="list.targets"
+            :blocked="blocked || editing"
+            @reload-list="refresh"
+            @generate="editor?.showModal(undefined, false, $event)"
+          />
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
           <a-button
             v-if="imageFields.length"
@@ -168,7 +184,7 @@
           }}</template>
           <span v-else-if="column.dataIndex === 'balance' && !view('balance', record.partnerType)">—</span>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
-          <template v-else-if="auditKeys.includes(column.dataIndex)">{{ auditTime(text) }}</template>
+          <template v-else-if="auditKeys.includes(column.dataIndex) || (meta.reviewKeys.includes(column.dataIndex) && column.dataIndex.endsWith('Time'))">{{ auditTime(text) }}</template>
           <template v-else-if="baseKeys.has(column.dataIndex)">{{ text || '—' }}</template>
         </template>
       </RecordTable>
@@ -313,6 +329,9 @@
     expenseKeys,
     evidenceIssue,
   } from '/@/api/business/finance/finance-model';
+  import ReceivableReview from '/@/components/business/finance/components/receivable-review.vue';
+  import { receivableKinds } from '/@/api/business/finance/finance-model';
+  import PayableReview from '/@/components/business/finance/payable-review.vue';
   import FinanceForm from '/@/components/business/finance/form.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ExcelImport from '/@/components/support/excel-import/ExcelImport.vue';
@@ -332,6 +351,7 @@
   const epoch = ref(0);
   const statuses = Object.keys(states);
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE, status: '' });
+  const pool = ref('');
   const settlementFilter = ref<'0' | '1'>();
   const dates = ref<[string, string] | null>();
   const partnerTypes = computed(() => (view('partnerId') ? partners() : ['SUPPLIER', 'FACTORY']));
@@ -370,6 +390,7 @@
     search();
   }
   function reset() {
+    pool.value = '';
     filters.value = {};
     query.extensionFilter = undefined;
     expanded.value = false;
@@ -490,8 +511,10 @@
     'baseAmount',
     'balance',
     ...(meta.account ? ['accountId', 'receiptNo'] : []),
-    ...(kind === 'payableexpense' ? expenseKeys : []),
+    ...(kind === 'advance' ? ['advanceSalesId', 'contractNo'] : []),
+    ...meta.headers.filter((key) => expenseKeys.includes(key)),
     'remark',
+    ...meta.reviewKeys,
     ...auditKeys,
   ];
   const widths: Record<string, number> = {
@@ -513,7 +536,7 @@
         width: widths[key] ?? (key.endsWith('Id') ? 216 : key.endsWith('Time') ? 178 : 168),
         align: numeric.has(key) ? 'right' : 'left',
         ellipsis: true,
-        headerQuery: key.endsWith('Id') || key === 'balance' || key === 'settled' || expenseKeys.includes(key) ? 'resize' : true,
+        headerQuery: key.endsWith('Id') || key === 'balance' || key === 'contractNo' || key === 'settled' || expenseKeys.includes(key) ? 'resize' : true,
       }))
   );
   const baseKeys = computed(() => new Set(baseColumns.value.map((column) => column.dataIndex)));
@@ -544,7 +567,7 @@
     exporting = ref(false);
   const canImport = computed(() => can('import') && canCreate.value && !missing().length);
   const imageFields = computed(() =>
-    kind === 'payableexpense' && canImport.value && user.hasPermission('support:file:upload') ? expenseImages.filter((key) => write(key, true)) : []
+    meta.headers.includes('imageFileId1') && canImport.value && user.hasPermission('support:file:upload') ? expenseImages.filter((key) => write(key, true)) : []
   );
   const evidenceOpen = ref(false);
   const pendingImage = ref<ExpenseImage>();
@@ -616,6 +639,8 @@
       query.headerFilters?.filter((item) => item.field !== 'settled' && baseKeys.value.has(item.field)).map((item) => ({ ...item })) ?? [];
     if (view('settled') && settlementFilter.value) headerFilters.push({ field: 'settled', value: settlementFilter.value });
     return {
+      pendingOnly: view('status') && pool.value === 'pending' || undefined,
+      dueOnly: view('status') && view('dueDate') && pool.value === 'due' || undefined,
       status: view('status') ? query.status || undefined : undefined,
       keyword: view('number') ? query.keyword || undefined : undefined,
       startDate: view('date') ? dates.value?.[0] : undefined,

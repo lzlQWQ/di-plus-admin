@@ -44,6 +44,48 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('财务复核与来源操作的固定路径', () => {
+  it('预收审核只提交单据主键和版本，关闭与恢复分别授权', async () => {
+    const service = financeApi('advance');
+    const origin = {
+      id: '9007199254740993',
+      version: 5,
+      number: 'XS-001',
+      customerId: '42',
+      customerName: '示例客户',
+      totalAmount: '300',
+      closed: false,
+      poolVersion: 0,
+    };
+    await service.reviewReceivable('financeApprove', [origin]);
+    expect(putRequest).toHaveBeenCalledWith('/admin/finance/advance/financeApprove', {
+      documents: [{ id: origin.id, version: 5 }],
+      invoiceNo: undefined,
+    });
+    const body = { id: origin.id, version: 5, poolVersion: 0 };
+    await service.changeAdvancePool(origin);
+    expect(putRequest).toHaveBeenLastCalledWith('/admin/finance/advance/closePool', body);
+    await service.changeAdvancePool({ ...origin, closed: true, poolVersion: 1 });
+    expect(putRequest).toHaveBeenLastCalledWith('/admin/finance/advance/reopenPool', { ...body, poolVersion: 1 });
+  });
+  it('应付组单、发票审核和各单据图片槽独立匹配', async () => {
+    await financeApi('receivablestatement').review('group', { lines: [] });
+    expect(postRequest).toHaveBeenLastCalledWith('/admin/finance/receivablestatement/reviews/group', { lines: [] });
+    await financeApi('payablestatement').review('group', { items: [] });
+    expect(postRequest).toHaveBeenLastCalledWith('/admin/finance/payablestatement/reviews/group', { items: [] });
+    await financeApi('prepayment').review('invoiceCheck', { id: '91' });
+    expect(putRequest).toHaveBeenLastCalledWith('/admin/finance/prepayment/reviews/invoiceCheck', { id: '91' });
+    for (const kind of ['receipt', 'receivableexpense', 'prepayment', 'payablestatement', 'payableexpense'] as const) {
+      const api = financeApi(kind);
+      await api.readEvidence('imageFileId1', '501', '51');
+      expect(getRequest).toHaveBeenLastCalledWith('/admin/finance/' + kind + '/imageFileId1/files/501', { documentId: '51' }, { responseType: 'blob' });
+      await api.downloadEvidence('imageFileId2', '502', '51');
+      expect(getDownload).toHaveBeenLastCalledWith('/admin/finance/' + kind + '/imageFileId2/files/502', { documentId: '51', download: true });
+    }
+    expect(() => financeApi('receipt').review('group', {})).toThrow();
+  });
+});
+
 const kinds: Kind[] = ['payableopening', 'payableadjust', 'payableexpense', 'receivableopening', 'advance', 'receivableadjust'];
 const linked: Kind[] = ['receivablestatement', 'payablestatement', 'receipt', 'payout', 'prepayment'];
 const id = '9007199254740993123';
@@ -247,7 +289,8 @@ describe('财务页面、授权与接口', () => {
     const row = { id, version: 0, status: 'POSTED', partnerType: 'CUSTOMER', partnerId: '28', currencyId: '46', accountId: '31' };
     expect(operations.filter((op) => allowed(row, op))).toEqual(['reverse']);
     expect(operations.filter((op) => allowed({ ...row, status: 'DRAFT' }, op))).toEqual(['approve', 'void']);
-    expect(operations.filter((op) => allowed({ ...row, status: 'APPROVED' }, op))).toEqual(['unapprove', 'post']);
+    expect(operations.filter((op) => allowed({ ...row, status: 'APPROVED' }, op))).toEqual(['unapprove']);
+    expect(operations.filter((op) => allowed({ ...row, status: 'APPROVED', financeApproveTime: '2026-12-29 10:00:00' }, op))).toEqual(['post']);
     expect(operations.filter((op) => allowed({ ...row, status: 'REVERSED' }, op))).toHaveLength(0);
     expect(allowed({ ...row, version: undefined }, 'reverse')).toBe(false);
     expect(allowed({ ...row, lines: [{ amount: '2' }] }, 'reverse')).toBe(false);
@@ -258,9 +301,9 @@ describe('财务页面、授权与接口', () => {
     user.denied.clear();
     user.denied.add('finance:advance:reverse');
     expect(allowed(row, 'reverse')).toBe(false);
-    expect(allowed({ ...row, status: 'APPROVED' }, 'post')).toBe(true);
+    expect(allowed({ ...row, status: 'APPROVED', financeApproveTime: '2026-12-29 10:00:00' }, 'post')).toBe(true);
     user.denied.add('financeAdvance.status');
-    expect(allowed({ ...row, status: 'APPROVED' }, 'post')).toBe(false);
+    expect(allowed({ ...row, status: 'APPROVED', financeApproveTime: '2026-12-29 10:00:00' }, 'post')).toBe(false);
   });
   it('按操作、字段、来源与明细组授权，新增修改分离', () => {
     const { view, write, partners, missing } = useFinanceAccess('payableadjust');

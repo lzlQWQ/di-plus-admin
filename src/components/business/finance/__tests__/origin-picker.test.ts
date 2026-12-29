@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   origins: vi.fn(),
   picked: vi.fn(),
   canPick: vi.fn(),
+  canViewInstallments: vi.fn(),
   view: vi.fn(),
   current: true,
 }));
@@ -21,7 +22,7 @@ vi.mock('ant-design-vue', () => ({
 vi.mock('/@/api/business/finance/finance-api', () => ({ financeApi: () => ({ origins: mocks.origins }) }));
 vi.mock('/@/api/business/finance/finance-model', () => ({
   originNames: { SALE: '销售出库', SALE_RETURN: '客户退货' },
-  useFinanceAccess: () => ({ canPick: mocks.canPick, view: mocks.view }),
+  useFinanceAccess: () => ({ canPick: mocks.canPick, view: mocks.view, canViewInstallments: mocks.canViewInstallments }),
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.current }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
@@ -52,15 +53,15 @@ const source: Origin = {
 };
 const credit: Origin = { ...source, sourceType: 'SALE_RETURN', sourceLabel: 'SR-01', sourceAmount: '-12.03' };
 let cleanup: () => void;
-async function mount(excluded: string[] = []) {
+async function mount(excluded: string[] = [], prepayment = false) {
   const app = renderer.createApp(Picker, {
-    kind: 'receivablestatement',
+    kind: prepayment ? 'prepayment' : 'receivablestatement',
     creating: true,
-    partnerType: 'CUSTOMER',
+    partnerType: prepayment ? 'SUPPLIER' : 'CUSTOMER',
     partnerId: '18',
     currencyId: '27',
     excluded,
-    types: ['SALE', 'SALE_RETURN'],
+    types: prepayment ? ['FABRIC_PURCHASE'] : ['SALE', 'SALE_RETURN'],
     onPicked: mocks.picked,
   });
   app.provide(ssrContextKey, { modules: new Set() });
@@ -85,6 +86,18 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('财务来源批量选取', () => {
+  it.each([true, false])('采购分期提醒按字段权限显示且不带入预付款草稿 %s', async (allowed) => {
+    mocks.canViewInstallments.mockReturnValue(allowed);
+    const purchase = { ...source, sourceType: 'FABRIC_PURCHASE' };
+    mocks.origins.mockResolvedValueOnce({ data: [{ ...purchase, installmentDates: '2026-12-25（已到期）' }] });
+    const { table, root } = await mount([], true);
+    expect(table().columns.some((column: { dataIndex: string }) => column.dataIndex === 'installmentDates')).toBe(allowed);
+    table().rowSelection.onChange(['FABRIC_PURCHASE:' + purchase.sourceId]);
+    await settle();
+    await click(root, '带入 1 条');
+    expect(mocks.picked).toHaveBeenCalledWith([purchase]);
+  });
+
   it('复核对象与币种，按类型及主键排除重复与无版本来源，保留零版本和长主键', async () => {
     const second = { ...source, sourceId: '29', sourceLabel: 'SO-02' };
     mocks.origins.mockResolvedValueOnce({

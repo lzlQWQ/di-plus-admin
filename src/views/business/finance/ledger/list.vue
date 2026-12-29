@@ -92,8 +92,9 @@
       </a-tabs>
       <div class="table-btn-block">
         <div class="table-operate-block">
+          <ReportNote v-if="view === 'DETAIL'" :notes="notes" :row="list.single" :save="saveNote" :disabled="busy" @saved="refresh" />
           <a-button v-if="allowOpen" :disabled="busy || !canOpen(list.single)" @click="list.open(list.single)">
-            {{ view === 'DETAIL' ? '查看原单' : '查看台账' }}
+            {{ hasDocument ? '查看原单' : '查看台账' }}
           </a-button>
           <a-button
             v-if="canExport"
@@ -142,7 +143,7 @@
           >
             {{ formatLedger(column.dataIndex, text) }}
           </span>
-          <template v-else-if="column.headerQuery === false">{{ extra?.display(column.dataIndex, record) || '—' }}</template>
+          <template v-else-if="sourceKeys.has(column.dataIndex)">{{ extra?.display(column.dataIndex, record) || '—' }}</template>
           <template v-else>{{ formatLedger(column.dataIndex, text) }}</template>
         </template>
         <template #emptyText>{{ emptyText }}</template>
@@ -176,6 +177,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
@@ -183,6 +185,8 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import SourceFilter from '/@/components/business/design/source-filter.vue';
+  import ReportNote from '/@/components/business/report-note/index.vue';
+  import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
   import FinanceForm from '/@/components/business/finance/form.vue';
   import type { Kind } from '/@/api/business/finance/finance-api';
   import { partnerNames } from '/@/api/business/finance/finance-model';
@@ -210,6 +214,9 @@
     ACTIVITY: tables.FINANCE_TURNOVER,
     DETAIL: tables.FINANCE_LEDGER,
     QUARTER: tables.FINANCE_QUARTER,
+    DOCUMENT: tables.FINANCE_LEDGER_DOCUMENT,
+    OPEN: tables.FINANCE_LEDGER_OPEN,
+    SEASON: tables.FINANCE_LEDGER_SEASON,
   };
   const user = useUserStore(),
     rights = ledgerAccess(user);
@@ -220,12 +227,17 @@
   const preview = ref<InstanceType<typeof FinanceForm>>(),
     previewKind = ref<Kind>();
   const extra = ref<InstanceType<typeof SourceFilter>>();
+  async function saveNote(value: NoteValue) {
+    if (!list.single || busy.value || view.value !== 'DETAIL') throw new Error('请重新选择往来流水');
+    await ledgerApi.saveNote({ id: list.single.id, ...value });
+  }
   const epoch = ref(0),
     loading = ref(false),
     exporting = ref(false),
     failed = ref(false);
   const busy = computed(() => loading.value || exporting.value || !!preview.value?.visible || !!preview.value?.busy);
   const view = ref<LedgerView>('BALANCE');
+  const notes = useReportNote('financeLedgerNote', () => view.value === 'DETAIL');
   const hint = computed(
     () =>
       ({
@@ -233,6 +245,9 @@
         ACTIVITY: '按来源类型汇总，增加额减去减少额为发生净额',
         DETAIL: '按记账时间计算余额，冲销另列。选择来源类型可筛选动态字段',
         QUARTER: '按记账日自然季度对账，首尾季度只统计所选期间，与款号季节无关',
+        DOCUMENT: '按原单汇总记账和冲销，期初含所选期间之前的流水，可打开原单',
+        OPEN: '按原单过账日筛选。当前未结额为原单净额减已结抵扣额，计入已过账收付款和已确认核销，未扣草稿',
+        SEASON: '按过账时对账行的款号季节分列。历史未留存或无明确款号的金额单列，冲销沿用过账季节',
       })[view.value]
   );
   const draft = ref<Partial<LedgerQuery>>({});
@@ -248,12 +263,13 @@
   const kinds = computed(() =>
     sources.value.filter(
       (m) =>
+        rights.forView(view.value, m.kind) &&
         (direction.value === 'all' || m.payable === direction.value) &&
         (!draft.value.partnerType || m.payable === (draft.value.partnerType !== 'CUSTOMER'))
     )
   );
   const source = computed(() => (view.value === 'DETAIL' && rights.detail(draft.value.kind) ? kindMeta(draft.value.kind)?.resource : undefined));
-  const canHideZero = computed(() => (view.value === 'BALANCE' || view.value === 'QUARTER') && rights.field('closing'));
+  const canHideZero = computed(() => ['BALANCE','QUARTER','DOCUMENT','SEASON'].includes(view.value) && rights.field('closing'));
   const dates = ref<[string, string] | null>();
   const periods = ref<{ label: string; value: dayjs.Dayjs[] }[]>([]);
   function updatePeriods() {
@@ -282,12 +298,13 @@
   function typeChanged() {
     if (draft.value.kind && !kinds.value.some((m) => m.kind === draft.value.kind)) {
       draft.value.kind = undefined;
-      draft.value.extensionFilter = undefined;
+      return kindChanged();
     }
     search();
   }
   function kindChanged() {
     draft.value.extensionFilter = undefined;
+    if (paging.headerSort && sourceKeys.value.has(paging.headerSort.field)) paging.headerSort = undefined;
     search();
   }
   function applyDynamic(value?: string) {
@@ -295,23 +312,32 @@
     search();
   }
   const paging = reactive<HeaderQuery & { pageNum: number; pageSize: number }>({ pageNum: 1, pageSize: PAGE_SIZE });
-  const base = computed<TableColumn[]>(() => [...ledgerColumns(view.value, rights), ...(source.value ? extra.value?.columns ?? [] : [])]);
-  const columnKey = computed(() => [epoch.value, view.value, source.value, ...base.value.map((c) => c.dataIndex)].join('/'));
+  const sourceKeys = computed(() => new Set(extra.value?.columns.map((c) => c.dataIndex)));
+  const base = computed<TableColumn[]>(() => [
+    ...ledgerColumns(view.value, rights),
+    ...(source.value ? extra.value?.columns ?? [] : []).map((c) => ({ ...c, headerQuery: c.headerFilterGroup ? true : c.headerQuery })),
+    ...notes.columns.value,
+  ]);
+  const columnKey = computed(() => [
+    epoch.value, view.value, source.value, ...base.value.map((c) => c.dataIndex + ':' + c.title),
+    ...(extra.value?.columns ?? []).map((c) => c.headerFilterGroup),
+  ].join('/'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => base.value.some((col) => col.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => base.value.some((col) => col.dataIndex === c.dataIndex));
   }
   watch(columnKey, () => setColumns(base.value), { immediate: true });
   const rows = ref<LedgerRow[]>([]),
     total = ref(0);
-  const linkKey = computed(() => (view.value === 'DETAIL' ? 'number' : 'partnerName'));
+  const hasDocument = computed(() => ['DETAIL', 'OPEN', 'DOCUMENT'].includes(view.value));
+  const linkKey = computed(() => (hasDocument.value ? 'number' : 'partnerName'));
   const allowOpen = computed(
-    () => rights.allowed('DETAIL') && (view.value === 'DETAIL' ? rights.field('kind') && rights.field('number') : rights.field('partnerId'))
+    () => view.value !== 'SEASON' && rights.allowed('DETAIL') && (hasDocument.value ? rights.field('kind') && rights.field('number') : rights.field('partnerId'))
   );
   const emptyText = computed(() => (origin.value ? '本期没有匹配的记账流水，期初余额来自更早的流水' : '暂无符合条件的往来记录'));
   function canOpen(row?: LedgerRow) {
     if (!row || !applied.value || !allowOpen.value) return false;
-    return view.value === 'DETAIL' ? !!(row.number && row.documentId && rights.detail(row.kind)) : !!drilldown(row, applied.value, rights);
+    return hasDocument.value ? !!(row.number && row.documentId && rights.detail(row.kind)) : !!drilldown(row, applied.value, rights);
   }
   const list = useRecordList(() => rows.value, {
     key: rowKey,
@@ -322,7 +348,7 @@
   });
   async function openRow(row: LedgerRow) {
     if (!applied.value || !canOpen(row)) return;
-    if (view.value === 'DETAIL') {
+    if (hasDocument.value) {
       const key = generation;
       previewKind.value = row.kind;
       await nextTick();
@@ -348,6 +374,7 @@
     setQuery(query, key);
   }
   function setQuery(query: LedgerQuery, locate?: string) {
+    notes.reset();
     view.value = query.view;
     direction.value = query.payable ?? 'all';
     dates.value = [query.startDate, query.endDate];
@@ -369,7 +396,9 @@
   }
   function switchView(key: LedgerView) {
     if (busy.value || origin.value || !visibleViews.value.includes(key)) return;
+    notes.reset();
     view.value = key;
+    if (draft.value.kind && !rights.forView(key, draft.value.kind)) draft.value.kind = undefined;
     paging.headerFilters = [];
     paging.headerSort = undefined;
     if (!canHideZero.value) draft.value.zeroHidden = undefined;
@@ -431,7 +460,11 @@
     clearRows();
     loading.value = false;
     if (!applied.value || !sources.value.length) return;
-    const query = requestFor({ ...applied.value, ...paging }, rights);
+    const query = requestFor(
+      notes.params({ ...applied.value, noteFilter: undefined, noteSort: undefined, noteAsc: undefined, ...paging }),
+      rights,
+      extra.value?.columns
+    );
     if (!query) {
       failed.value = true;
       return;
@@ -460,7 +493,9 @@
   }
   async function exportExcel() {
     if (busy.value || !total.value || !applied.value || !canExport.value) return;
-    const query = requestFor({ ...applied.value, pageNum: 1 }, rights);
+    const { sourceSort, sourceAsc, headerSort } = applied.value;
+    const order = sourceSort && sourceAsc != null ? { field: sourceSort, asc: sourceAsc } : headerSort;
+    const query = requestFor({ ...applied.value, pageNum: 1, headerSort: order }, rights, extra.value?.columns);
     if (!query) return;
     const key = generation;
     exporting.value = true;

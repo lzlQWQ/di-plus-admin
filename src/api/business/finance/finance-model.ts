@@ -10,6 +10,7 @@ import {
   type ExpenseImage,
   type Action,
   type FinanceDocument,
+  type ReceivableAction,
   type Kind,
   type Line,
 } from '/@/api/business/finance/finance-api';
@@ -27,6 +28,7 @@ const definitions = {
   receivableopening: ['应收款期初', 'financeReceivableopening', tables.FINANCE_RECEIVABLEOPENING],
   advance: ['预收款单', 'financeAdvance', tables.FINANCE_ADVANCE],
   receivableadjust: ['应收调账单', 'financeReceivableadjust', tables.FINANCE_RECEIVABLEADJUST],
+  receivableexpense: ['应收异常费用单', 'financeReceivableexpense', tables.FINANCE_RECEIVABLEEXPENSE],
 } as const;
 
 export const financeKinds = Object.keys(definitions) as Kind[];
@@ -41,6 +43,28 @@ export const actions: Record<Action, string> = {
   settle: '结算',
   unsettle: '撤销结算',
 };
+export const receivableKinds: Kind[] = ['receivableexpense', 'receivablestatement', 'receipt', 'advance'];
+export const receivableActions: Record<ReceivableAction, string> = {
+  financeApprove: '财审',
+  reject: '驳回',
+  financeRevoke: '撤销财审',
+  invoice: '登记发票',
+  invoiceApprove: '发票审核',
+  invoiceRevoke: '撤销发票审核',
+  invoiceClear: '撤销开票',
+};
+export function canReviewReceivable(row: FinanceDocument, key: ReceivableAction) {
+  if (!row.id || row.version == null || !row.partnerId || !row.currencyId || !row.totalAmount || !row.baseAmount) return false;
+  if (!key.startsWith('invoice')) {
+    if (row.status !== 'APPROVED' || row.invoiceNo) return false;
+    return key === 'financeRevoke' ? !!row.financeApproveTime : !row.financeApproveTime;
+  }
+  if (!row.financeApproveTime || (row.status !== 'APPROVED' && row.status !== 'POSTED')) return false;
+  if (key === 'invoice') return !row.invoiceNo;
+  if (!row.invoiceNo) return false;
+  return key === 'invoiceRevoke' ? !!row.invoiceApproveTime : !row.invoiceApproveTime;
+}
+
 export const fromStatus: Record<Action, string> = {
   approve: 'DRAFT',
   unapprove: 'APPROVED',
@@ -55,7 +79,7 @@ export const partnerNames: Record<string, string> = { SUPPLIER: '供应商', FAC
 const sources = {
   receivablestatement: ['SALE', 'SALE_RETURN'],
   payablestatement: ['SUPPLY', 'COOP'],
-  receipt: ['receivablestatement', 'receivableopening', 'receivableadjust'],
+  receipt: ['receivablestatement', 'receivableopening', 'receivableadjust', 'receivableexpense'],
   payout: ['payablestatement', 'payableopening', 'payableadjust', 'payableexpense'],
   prepayment: ['FABRIC_PURCHASE', 'ACCESSORY_PURCHASE', 'BUY', 'PROCESS', 'MATERIAL'],
 } as const;
@@ -73,6 +97,7 @@ export const originNames: Record<string, string> = {
   receivablestatement: definitions.receivablestatement[0],
   receivableopening: definitions.receivableopening[0],
   receivableadjust: definitions.receivableadjust[0],
+  receivableexpense: definitions.receivableexpense[0],
   payablestatement: definitions.payablestatement[0],
   payableopening: definitions.payableopening[0],
   payableadjust: definitions.payableadjust[0],
@@ -94,6 +119,8 @@ export const titles: Record<string, string> = {
   exchangeRate: '汇率',
   accountId: '收款账户',
   receiptNo: '收款参考号',
+  advanceSalesId: '来源销售单',
+  contractNo: '客户合同号',
   remark: '备注',
   totalAmount: '原币合计',
   baseAmount: '本币合计',
@@ -101,6 +128,16 @@ export const titles: Record<string, string> = {
   createTime: '创建时间',
   updateTime: '更新时间',
   approveTime: '审核时间',
+  submitTime: '提交时间',
+  financeApproveTime: '财审时间',
+  managerApproveTime: '主管审批时间',
+  cashierApproveTime: '出纳复核时间',
+  invoiceNo: '发票号码',
+  invoiceAmount: '发票金额',
+  invoiceApproveTime: '发票审核时间',
+  dueDate: '付款到期日',
+  originalAmount: '调价前金额',
+  confirmTime: '明细确认时间',
   postTime: '过账时间',
   reverseTime: '冲销时间',
   lines: '单据明细',
@@ -115,6 +152,8 @@ export const titles: Record<string, string> = {
   imageFileId1: '异常凭据图片一',
   imageFileId2: '异常凭据图片二',
 };
+export const payableLabels = {"submit": "提交", "withdraw": "撤回提交", "financeCheck": "财审", "financeUndo": "撤销财审", "managerCheck": "主管审批", "managerUndo": "撤销主管审批", "cashierCheck": "出纳复核", "cashierUndo": "撤销出纳复核", "invoice": "登记发票", "invoiceCheck": "发票审核", "invoiceUndo": "撤销发票审核", "confirmLines": "确认明细", "resetLines": "撤销明细确认", "price": "批量调价", "group": "批量组单", "factoryBatch": "工厂批量预付", "close": "关单", "purchaseRequest": "采购付款申请"} as const;
+export const payableOperations = {"payableadjust": ["submit", "withdraw"], "payableexpense": ["submit", "withdraw", "financeCheck", "financeUndo"], "payablestatement": ["submit", "withdraw", "financeCheck", "financeUndo", "managerCheck", "managerUndo", "invoice", "invoiceCheck", "invoiceUndo"], "prepayment": ["submit", "withdraw", "financeCheck", "financeUndo", "managerCheck", "managerUndo", "cashierCheck", "cashierUndo", "invoice", "invoiceCheck", "invoiceUndo", "close", "purchaseRequest"], "payout": ["submit", "withdraw", "financeCheck", "financeUndo", "cashierCheck", "cashierUndo", "invoice", "invoiceCheck", "invoiceUndo"]} as const;
 export const auditKeys = ['createTime', 'updateTime', 'approveTime', 'postTime', 'reverseTime'] as const;
 
 /** 往来单审计时间按业务时间原样展示，兼容接口的两种日期分隔符。 */
@@ -125,7 +164,7 @@ export function auditTime(value?: string | null) {
 export const lineKeys = ['subjectId', 'amount', 'reason'] as const;
 const originKeys = ['sourceType', 'sourceId'] as const;
 const originAmounts = ['sourceAmount', 'sourceRemaining'] as const;
-export const numeric = new Set([...originAmounts, 'exchangeRate', 'amount', 'totalAmount', 'baseAmount', 'balance']);
+export const numeric = new Set([...originAmounts, 'invoiceAmount', 'originalAmount', 'exchangeRate', 'amount', 'totalAmount', 'baseAmount', 'balance']);
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name').replace(/^imageFileId/, 'imageFileName');
 export const expenseKeys = [...expenseLinks, ...expenseImages] as string[];
 export function evidenceIssue(file: File) {
@@ -150,15 +189,18 @@ export function config(kind: Kind) {
   const account = kind === 'advance' || payment || prepayment;
   const matchSource = kind === 'advance' || kind === 'payableexpense' || prepayment;
   const matchTitle = prepayment ? '预付抵扣' : kind === 'payableexpense' ? '异常费转单' : payable ? '应付核销' : '预收抵扣';
-  const fieldTitles: Record<string, string> = payable && account ? { ...titles, accountId: '付款账户', receiptNo: '付款参考号' } : titles;
+  const fieldTitles: Record<string, string> = payable && account ? { ...titles, accountId: '付款账户', receiptNo: '付款参考号' } : { ...titles };
+  if (kind === 'payablestatement' || kind === 'prepayment' || kind === 'receipt')
+    Object.assign(fieldTitles, { imageFileId1: '凭据图片一', imageFileId2: '凭据图片二' });
   const editableLine = linked ? [...originKeys, ...lineKeys] : [...lineKeys];
-  const detailKeys = linked ? [...originKeys, ...originAmounts, ...lineKeys] : [...lineKeys];
+  const detailKeys = linked ? [...originKeys, ...originAmounts, ...lineKeys, ...(kind === 'payablestatement' ? ['originalAmount', 'confirmTime'] : [])] : [...lineKeys];
   const opening = kind.endsWith('opening');
-  const signed = statement || opening || kind.endsWith('adjust') || kind === 'payableexpense';
+  const signed = statement || opening || kind.endsWith('adjust') || kind.endsWith('expense');
   const required = ['date', 'partnerType', 'partnerId', 'currencyId', 'exchangeRate', 'lines', 'subjectId', 'amount'];
   if (account) required.push('accountId');
   if (linked) required.push(...originKeys);
   if (!opening && !account && !linked) required.push('reason');
+  const reviewKeys: string[] = ({"payableadjust": ["submitTime"], "payableexpense": ["submitTime", "financeApproveTime"], "payablestatement": ["submitTime", "financeApproveTime", "managerApproveTime", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "prepayment": ["submitTime", "financeApproveTime", "managerApproveTime", "cashierApproveTime", "dueDate", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "payout": ["submitTime", "financeApproveTime", "cashierApproveTime", "dueDate", "invoiceNo", "invoiceAmount", "invoiceApproveTime"], "receivablestatement": ["financeApproveTime", "invoiceNo", "invoiceApproveTime"], "advance": ["financeApproveTime", "invoiceNo", "invoiceApproveTime"], "receipt": ["financeApproveTime"], "receivableexpense": ["financeApproveTime"]} as Partial<Record<Kind,string[]>>)[kind] ?? [];
   const headers = [
     'date',
     'partnerType',
@@ -166,7 +208,7 @@ export function config(kind: Kind) {
     'currencyId',
     'exchangeRate',
     ...(account ? ['accountId', 'receiptNo'] : []),
-    ...(kind === 'payableexpense' ? expenseKeys : []),
+    ...(kind === 'payableexpense' ? expenseKeys : ['payablestatement', 'prepayment', 'receivableexpense', 'receipt'].includes(kind) ? expenseImages : []),
     'remark',
   ];
   const hint = statement
@@ -202,6 +244,7 @@ export function config(kind: Kind) {
     required,
     signed,
     headers,
+    reviewKeys,
     hint,
     permission: 'finance:' + kind + ':',
   };
@@ -226,6 +269,12 @@ export function useFinanceAccess(kind: Kind) {
     if (!can('query') || !user.canViewField(meta.resource, field)) return false;
     if (meta.detailKeys.some((k) => k === field) && !view('lines')) return false;
     switch (field) {
+      case 'contractNo':
+      case 'poolClosed':
+        return kind === 'advance' && view('advanceSalesId');
+      case 'advanceSalesId':
+        return kind === 'advance' && view('partnerId') && view('totalAmount') &&
+          source('sales:order', 'salesOrder', 'number', 'customerId', 'status', 'totalAmount', 'lines', 'skuId', 'quantity', 'price');
       case 'settled':
         return meta.statement;
       case 'sourceAmount':
@@ -267,7 +316,12 @@ export function useFinanceAccess(kind: Kind) {
         );
       case 'imageFileId1':
       case 'imageFileId2':
-        return kind === 'payableexpense';
+        return meta.headers.includes(field);
+      case 'originalAmount':
+      case 'confirmTime':
+        return kind === 'payablestatement' && view('sourceAmount');
+      case 'invoiceAmount':
+        return meta.reviewKeys.includes(field) && view('totalAmount');
       case 'totalAmount':
         return view('amount');
       case 'baseAmount':
@@ -286,6 +340,11 @@ export function useFinanceAccess(kind: Kind) {
     if (!creating && field === 'subjectId' && !view('amount')) return false;
     const key = meta.resource + (creating ? 'Create' : '');
     return user.canEditField(key, field) && (!line || user.canEditField(key, 'lines'));
+  }
+  function canViewInstallments(type: string) {
+    if (!meta.prepayment || !view('dueDate') || (type !== 'FABRIC_PURCHASE' && type !== 'ACCESSORY_PURCHASE')) return false;
+    const resource = type === 'FABRIC_PURCHASE' ? 'fabricPurchase' : 'accessoryPurchase';
+    return user.canViewField(resource, 'installments') && user.canViewField(resource + 'Installment', 'payDate');
   }
   function originReadable(type: string, partnerType?: string) {
     if (!meta.originTypes.includes(type)) return false;
@@ -436,6 +495,24 @@ export function useFinanceAccess(kind: Kind) {
   }
   function allowed(row: FinanceDocument | undefined, op: Action) {
     if (!row?.id || row.version == null || row.status !== fromStatus[op] || !authorized(op, row.partnerType)) return false;
+    if (meta.payable && !kind.endsWith('opening')) {
+      if (row.reviewRequired && (op === 'approve' || op === 'post') && !row.submitTime) return false;
+      if (op === 'void' && row.submitTime) return false;
+      if (op === 'unapprove' && (row.financeApproveTime || row.invoiceNo)) return false;
+      if (op === 'post') {
+        if (row.invoiceNo && !row.invoiceApproveTime) return false;
+        if (row.submitTime || row.financeApproveTime) {
+          if (meta.reviewKeys.includes('financeApproveTime') && !row.financeApproveTime) return false;
+          if (meta.reviewKeys.includes('managerApproveTime') && !row.managerApproveTime) return false;
+          if (meta.reviewKeys.includes('cashierApproveTime') && !row.cashierApproveTime) return false;
+        }
+      }
+    }
+    if (receivableKinds.includes(kind)) {
+      if (op === 'post' && (!view('financeApproveTime') || !row.financeApproveTime || (row.invoiceNo && !row.invoiceApproveTime))) return false;
+      if (op === 'unapprove' && (row.financeApproveTime || row.invoiceNo)) return false;
+      if (op === 'reverse' && row.invoiceNo) return false;
+    }
     if (meta.prepayment && row.totalAmount == null && (op === 'approve' || op === 'post' || op === 'reverse')) return false;
     if (meta.statement && row.status === 'POSTED' && row.settled !== (op === 'unsettle' ? 'true' : 'false')) return false;
     // 列表不包含明细。详情已返回明细时，还需核对科目未被来源范围裁剪。
@@ -472,6 +549,7 @@ export function useFinanceAccess(kind: Kind) {
     canBringSubject,
     canPick,
     originReadable,
+    canViewInstallments,
     canMatch,
     writeMatch,
     canReadMatchRemark,
