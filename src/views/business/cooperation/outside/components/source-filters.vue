@@ -28,6 +28,7 @@
       .filter((c) => !design.schema.value?.appearance.hidden.includes(c.dataIndex))
       .map((c) => ({
         ...c,
+        headerQuery: c.headerFilterGroup ? true : c.headerQuery,
         dataIndex: kind + '.' + c.dataIndex,
         headerFilterField: c.dataIndex,
         companyDisplay: (row: OutsideRow) => (row.kind === kind ? design.display(c.dataIndex, row) : '—'),

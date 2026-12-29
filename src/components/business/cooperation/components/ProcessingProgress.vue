@@ -72,6 +72,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -124,7 +125,7 @@
     )
   );
   function setColumns(next: typeof initial) {
-    columns.value = next.filter((col) => initial.some((item) => item.dataIndex === col.dataIndex));
+    columns.value = permittedColumns(next, (col) => initial.some((item) => item.dataIndex === col.dataIndex));
     table.value?.reset();
     list.clear();
     list.locate(undefined);

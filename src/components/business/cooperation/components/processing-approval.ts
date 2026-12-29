@@ -45,12 +45,15 @@ export function canSkipReceipt(kind: Kind, plan: ApprovalPlan) {
 }
 
 export function canGenerate(kind: Kind, plan: ApprovalPlan) {
+  if (!plan.planFingerprint || !/^[0-9a-f]{64}$/.test(plan.planFingerprint)) return false;
   const target = (key: Kind, approve: boolean, post: boolean) =>
     canTransfer('material', key) && (!approve || can(key, 'approve')) && (!post || (approve && can(key, 'post')));
   if (!can(kind, 'generate')) return false;
-  if (kind !== 'material' && (!canView(kind, 'sourceId') || !canView(kind, 'warehouseId'))) return false;
+  const canTriggerReceipt = (key: Kind) => ['number', 'status', 'sourceId', 'warehouseId'].every((field) => canView(key, field));
+  if (kind !== 'material' && !canTriggerReceipt(kind)) return false;
   if (!['number', 'status', 'lines', 'lineType', 'quantity', 'materialId', 'spec'].every((key) => canView('material', key))) return false;
-  if (plan.inKind && (!target(plan.inKind, plan.approveIn, plan.postIn) || (plan.rawFromIn && !can(plan.inKind, 'generate')))) return false;
+  if (plan.inKind && !target(plan.inKind, plan.approveIn, plan.postIn)) return false;
+  if (plan.inKind && plan.rawFromIn && (!can(plan.inKind, 'generate') || !canTriggerReceipt(plan.inKind))) return false;
   if (plan.raws.length && !useUserStore().canViewField('supplyInbound', 'available')) return false;
   const withSpec = new Set(plan.raws.filter((r) => r.spec != null).map((r) => r.kind));
   for (const key of withSpec) {
@@ -147,7 +150,8 @@ export function useProcessingApproval(kind: Kind) {
           if (approval.value !== job || !active() || !canGenerate(kind, job.plan)) return job.cancel();
           if (input.noNeedIn && !canSkipReceipt(kind, job.plan)) return job.cancel();
           try {
-            await api.transition(op, row, input);
+            // 仅回传最近一次确认的服务端指纹，不接受表单或旧配库中夹带的指纹。
+            await api.transition(op, row, { ...input, planFingerprint: job.plan.planFingerprint });
             finish();
           } catch (error) {
             const code = (error as { data?: { code?: number } })?.data?.code;

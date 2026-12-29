@@ -5,13 +5,13 @@
     :open="visible"
     :title="title"
     :navigation="navigation"
-    :busy="busy"
+    :busy="busy || proofUploading"
     :dirty="dirty"
     :draft="tracked"
     :change-labels="names"
     :tracking-ready="extra.ready.value"
     :save-changes="editable ? save : undefined"
-    save-label="保存草稿"
+    :save-label="queued.length ? '批量保存草稿' : '保存草稿'"
     @close="reset"
   >
     <div class="coop-sheet">
@@ -21,12 +21,20 @@
             states[status]
           }}</a-tag>
           <a-tag v-if="adjustmentPending(kind, original)" color="gold">调整待审</a-tag>
+          <a-tag v-if="(kind === 'buyin' || kind === 'processin') && view('financeApproved') && original?.financeApproved === 'true'" color="success">已财审</a-tag>
           <span v-if="collapsed" class="summary">{{ summary }}</span>
           <a-button type="link" class="collapse" :aria-expanded="!collapsed" @click="collapsed = !collapsed"
             >{{ collapsed ? '展开单头' : '收起单头' }} <DownOutlined v-if="collapsed" /><UpOutlined v-else />
           </a-button>
         </template>
         <div :hidden="collapsed">
+          <a-space v-if="queued.length && canAllocate" wrap style="margin-bottom: 12px">
+            <span>待保存 {{ queued.length }} 张，当前单另计</span>
+            <a-tag v-for="(item, i) in queued" :key="item.key" :closable="!busy" @close.prevent="removeQueued(i)">
+              {{ item.title }}
+            </a-tag>
+            <span>下一张已复制明细和扩展值，请核对数量、工价与用料。</span>
+          </a-space>
           <a-form :model="draft" class="header-grid" layout="vertical">
             <a-form-item
               v-for="key in mainFields"
@@ -36,7 +44,20 @@
               :data-design-field="key"
               :required="editable && required(key)"
             >
+              <FileUpload
+                v-if="key === 'receiptImage'"
+                :key="original?.id || 'new'"
+                :default-file-list="proofFiles"
+                :disabled="busy || !write(key)"
+                :show-upload-btn="write(key) && user.hasPermission('support:file:upload')"
+                :max-upload-size="1"
+                accept=".jpg,.jpeg,.png,.webp"
+                button-text="上传凭图"
+                @change="setProof"
+                @pending="proofUploading = $event"
+              />
               <EntryField
+                v-else
                 :row="draft"
                 :kind="kind"
                 :field="key"
@@ -102,7 +123,7 @@
           <div class="table-btn-block">
             <div class="table-operate-block">
               <a-button
-                v-if="sourced && mayAppend"
+                v-if="sourced && kind !== 'material' && mayAppend"
                 type="primary"
                 data-design-button="来源带入"
                 data-design-trigger="saved"
@@ -113,11 +134,11 @@
               </a-button>
               <a-button
                 v-if="canImportBom"
-                data-design-button="带入订单 BOM"
+                :data-design-button="tab === 'OUTPUT' ? '按订单加工' : '带入订单 BOM'"
                 data-design-trigger="saved"
                 :disabled="busy"
                 @click="pickingBom = true"
-              ><ImportOutlined />带入订单 BOM</a-button>
+              ><ImportOutlined />{{ tab === 'OUTPUT' ? '按订单加工' : '带入订单 BOM' }}</a-button>
               <a-button
                 v-if="!sourced && mayAppend"
                 type="primary"
@@ -145,6 +166,21 @@
                 @click="remove"
                 >移除所选</a-button
               >
+              <a-button
+                v-if="kind === 'process' && tab === 'OUTPUT' && cellWrite('price')"
+                :disabled="busy || checkedRows.length < 2"
+                @click="copyPrice"
+              >按首行填工价</a-button>
+              <a-input-search
+                v-if="mayUsePriceTemplate"
+                v-model:value="priceNumber"
+                :maxlength="100"
+                placeholder="已审核的外协加工单号"
+                enter-button="套用工价"
+                :disabled="busy || !outputs.length || !draft.factoryId || !draft.processId"
+                style="width: 270px"
+                @search="applyPrices"
+              />
               <RowSettings group="lines" :disabled="busy || dirty" />
             </div>
             <div class="table-setting-block">
@@ -159,6 +195,8 @@
           </div>
           <p v-if="hint" class="hint">{{ hint }}</p>
           <RecordTable
+            :table-id="detailTableId"
+            @query-change="checked = []"
             :key="tab"
             :row-key="rowKey"
             :columns="columns"
@@ -203,8 +241,11 @@
         <a-space wrap>
           <a-button :disabled="busy" @click="leave">{{ editable ? '取消' : '关闭' }}</a-button>
           <a-button v-if="editable" type="primary" data-design-button="保存" :loading="busy" :disabled="!!original && !dirty" @click="save"
-            >保存草稿</a-button
+            >{{ queued.length ? '批量保存草稿（' + (queued.length + 1) + ' 张）' : '保存草稿' }}</a-button
           >
+          <a-button v-if="canAllocate" :disabled="busy || !source || queued.length >= 29" @click="enqueue">
+            加入批次并继续分配
+          </a-button>
           <a-button
             v-for="key in operations"
             :key="key"
@@ -236,7 +277,14 @@
       </div>
     </template>
   </RecordPanel>
-  <ProcessingBomPicker v-if="visible && pickingBom && canImportBom" :write="write" @append="appendBom" @close="pickingBom = false" />
+  <ProcessingBomPicker
+    v-if="visible && pickingBom && canImportBom"
+    :write="write"
+    :output="tab === 'OUTPUT'"
+    :order="text(draft.productionName)"
+    @append="appendBom"
+    @close="pickingBom = false"
+  />
   <ProcessingApproval v-if="approval" :key="approval.row.id" :job="approval" />
   <SourcePicker
     v-if="visible && picking && source && sourced && mayAppend"
@@ -259,12 +307,15 @@
 
 <script setup lang="ts">
   import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+  import { PAGE_SIZE } from '/@/constants/common-const';
   import dayjs from 'dayjs';
   import { Modal, message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, ImportOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -292,6 +343,7 @@
     pickSources,
     targets,
     labelKey,
+    numeric,
     states,
     changes,
     type Kind,
@@ -300,6 +352,8 @@
     type Option,
   } from '/@/api/business/cooperation/cooperation-api';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import SourcePicker from '/@/components/business/cooperation/components/source-picker.vue';
   import ProcessingBomPicker from '/@/components/business/cooperation/components/ProcessingBomPicker.vue';
   import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
@@ -329,7 +383,7 @@
   const rowFields = useRowColumns(extra.design);
   const names: Record<string, string> = { ...captions, extensions: '动态字段', lines: '明细' };
   const sourceField = config.source ? 'sourceId' : 'productionId';
-  const reference = config.source ? 'sourceLineId' : 'productionLineId';
+  const reference = config.source ? 'sourceLineId' : kind === 'material' ? 'sourceBomId' : 'productionLineId';
   const sourceTitle = sourceCaption(kind);
   if (config.source) names.sourceId = sourceTitle;
   if (config.outside) {
@@ -363,6 +417,20 @@
   }
   const can = (key: string) => user.permissionsReady && user.hasPermission(config.permission + key);
   const view = (key: string) => canView(kind, key);
+  const proofUploading = ref(false);
+  const proofFiles = computed<UploadPreviewFile[]>(() => {
+    const current = original.value;
+    if (!current || !view('receiptImage') || typeof current.receiptImage !== 'string') return [];
+    return [{
+      id: current.receiptImage,
+      fileName: '入库凭图',
+      fileType: 'image/png',
+      fileUrl: typeof current.receiptPreview === 'string' ? current.receiptPreview : undefined,
+    }];
+  });
+  function setProof(files: UploadPreviewFile[]) {
+    setHeader('receiptImage', files[0]?.id);
+  }
   const status = computed(() => (view('status') ? original.value?.status : undefined));
   const title = computed(
     () => config.title + (original.value ? (view('number') && original.value.number ? ' · ' + original.value.number : '') : ' · 新建')
@@ -370,8 +438,9 @@
   const source = computed(() => (view(sourceField) ? text(draft.value[sourceField]) : undefined));
   const mpsNumber = computed(() => (kind === 'process' && view('mpsId') ? text(draft.value.mpsName) : undefined));
   const lines = computed(() => draft.value.lines ?? []);
-  const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
-  const dirty = computed(() => visible.value && (extra.dirty.value || initial.value !== draftValue(draft.value)));
+  const queued = ref<{ body: DocumentRow; key: string; title: string }[]>([]);
+  const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value, allocations: queued.value.map((row) => row.key) }));
+  const dirty = computed(() => visible.value && (queued.value.length > 0 || extra.dirty.value || initial.value !== draftValue(draft.value)));
   const editable = computed(
     () =>
       !readOnly.value &&
@@ -380,7 +449,8 @@
       (!(config.source || draft.value.productionId || original.value?.productionId) || can('transfer'))
   );
   const fieldRight = (key: string) => view(key) && user.canEditField(config.resource + (original.value ? '' : 'Create'), key);
-  const write = (key: string) => editable.value && fieldRight(key) && (!['productionId', 'mpsId'].includes(key) || can('transfer'));
+  const write = (key: string) => editable.value && fieldRight(key) && (!['productionId', 'mpsId', 'sourceBomId'].includes(key) ||
+    (can('transfer') && (kind !== 'material' || (user.hasPermission('order:materialplan:transfer') && user.hasPermission('order:productionorder:transfer')))));
   const required = (key: string) => config.required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) =>
     view(key) &&
@@ -452,11 +522,16 @@
     };
   });
   const activeRows = computed(() => (tab.value === 'BOM' ? materials.value : outputs.value));
+  const detailTableId = computed(() => {
+    if (tab.value !== 'BOM') return TABLE_ID_CONST.COOPERATION_LINES[kind];
+    return kind === 'process' ? TABLE_ID_CONST.EMBEDDED.COOPERATION_PROCESS_BOM : TABLE_ID_CONST.EMBEDDED.COOPERATION_MATERIAL_BOM;
+  });
   const checkedRows = computed(() => activeRows.value.filter((row) => checked.value.includes(rowKey(row))));
   const sourced = computed(() => tab.value === 'OUTPUT' && (!!config.source || !!source.value));
   const lineKeys = (bom: boolean) =>
     config.columns.filter((key) => {
       if (key === 'lineType') return false;
+      if (kind === 'material') return key !== 'sourceBomId' || (!bom && !!source.value);
       if (kind !== 'process') return true;
       return bom
         ? !['productionLineId', 'styleId', 'po', 'color', 'size'].includes(key)
@@ -489,7 +564,7 @@
         dataIndex: key,
         title: (kind === 'material' && tab.value === 'OUTPUT' && key === 'price' ? '加工工价（元）' : names[key]) +
           (editable.value && (required(key) || key === reference || ['styleId', 'materialId'].includes(key)) ? ' *' : ''),
-        headerQuery: false,
+        ...detailHeader(numeric.has(key), (row: Line) => key === 'amount' && editable.value ? lineAmount(row) : row[labelKey(key)]),
         width: columnWidth(key),
       })),
     ...rowFields.columns('lines'),
@@ -504,14 +579,22 @@
         .every(write)
   );
   const pickingBom = ref(false);
-  const canImportBom = computed(() => kind === 'material' && tab.value === 'BOM' && mayAppend.value && canUsePlan(user, write));
-  function appendBom(rows: Line[]) {
+  const canImportBom = computed(() =>
+    kind === 'material' && mayAppend.value && canUsePlan(user, write) &&
+    (tab.value === 'BOM' || (tab.value === 'OUTPUT' && (!outputs.value.length || !!source.value) &&
+      write('productionId') && write('sourceBomId') && write('spec')))
+  );
+  function appendBom(rows: Line[], production?: Option) {
     if (!pickingBom.value || !canImportBom.value || busy.value || !isCurrentSession(session) || !rows.length) return;
     if (lines.value.length + rows.length > 500) return message.warning('产出和用料合计最多 500 行，请减少选择或按 BOM 汇总');
+    if (tab.value === 'OUTPUT') {
+      if (!production || (source.value && source.value !== production.value)) return message.warning('同一加工单请选同一张生产订单');
+      setValue(draft.value, 'productionId', production.value, production);
+    }
     (draft.value.lines ??= []).push(...rows);
     checked.value = [];
     pickingBom.value = false;
-    extra.design.queue('详情·带入订单 BOM');
+    extra.design.queue(tab.value === 'OUTPUT' ? '详情·按订单加工' : '详情·带入订单 BOM');
   }
   const cellWrite = (key: string) =>
     write('lines') &&
@@ -524,6 +607,7 @@
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
     if (tab.value === 'BOM') return '填写本单耗用的面辅料总量，作为领料依据。用料不计入产出合计。';
+    if (kind === 'material' && source.value) return '按同一生产订单的用料带入，审核时按公司设置校验累计量。移除全部产出可换单。';
     if (kind === 'material' && view('price')) return '按产出物料填写加工数量和每单位工价。原料请在「用料 BOM」中登记。';
     if (mpsNumber.value) return '子款按本制单、本工序剩余件数加工，工价单独填写。普通款还受生产订单剩余数量限制。';
     if (kind === 'process' && source.value && view('mpsId')) return '已拆分的套装请先选对应的子款制单，再带入明细。';
@@ -627,6 +711,7 @@
     }
   });
   function headerLocked(key: string) {
+    if (kind === 'material' && key === 'productionId') return true;
     if (returning && key === 'sourceId' && !write('warehouseId')) return true;
     if (returning && key === 'warehouseId') return true;
     if (key === 'productionId' && draft.value.mpsId && !write('mpsId')) return true;
@@ -763,6 +848,7 @@
       () => {
         if (!write('lines')) return;
         draft.value.lines = lines.value.filter((row) => !removing.has(row));
+        if (kind === 'material' && !outputs.value.length && write('productionId')) setValue(draft.value, 'productionId');
         checked.value = [];
         extra.design.queue('详情·移除明细');
       },
@@ -770,6 +856,8 @@
     );
   }
   function reset() {
+    priceNumber.value = '';
+    queued.value = [];
     ++epoch;
     stopApproval();
     confirm?.destroy();
@@ -788,7 +876,7 @@
     suggested.value = false;
   }
   async function requestClose() {
-    if (busy.value || picking.value || confirm) return false;
+    if (busy.value || picking.value || pickingBom.value || confirm) return false;
     if (!visible.value) return true;
     return (await panel.value?.requestClose()) ?? false;
   }
@@ -838,7 +926,11 @@
       else {
         draft.value = {};
         if (record) {
-          draft.value = copyValues(record, config.headers);
+          if (kind === 'material' && record.productionId && (!write('productionId') || !write('sourceBomId'))) {
+            message.warning('缺少加工来源新增权限，不能复制关联订单的加工单');
+            return;
+          }
+          draft.value = copyValues(record, config.headers.filter((key) => key !== 'receiptImage'));
           extra.design.reset(record, true);
           if (write('lines')) {
             const linked = kind === 'process' && !!record.productionId;
@@ -1031,6 +1123,112 @@
     }
     return extra.attach(payload);
   }
+  const canAllocate = computed(() =>
+    kind === 'process' && !original.value && ['productionId', 'factoryId', 'processId', 'lines', 'quantity', 'productionLineId'].every(write)
+  );
+  function groupKey(body: DocumentRow) {
+    return [body.productionId, body.mpsId, body.processId, body.factoryId].join('|');
+  }
+  function validGroup(body: DocumentRow) {
+    if (!canAllocate.value || !body.productionId || !body.processId || !body.factoryId) {
+      message.warning('批量分配请核对生产订单、外发工序、加工厂和转单权限');
+      return false;
+    }
+    if (queued.value.some((entry) => entry.key === groupKey(body))) {
+      message.warning('同生产单、制单、工序和加工厂已在批次内，请调整或移除原分配');
+      return false;
+    }
+    return true;
+  }
+  function enqueue() {
+    if (!canAllocate.value || busy.value || queued.value.length >= 29 || !isCurrentSession(session)) return;
+    busy.value = true;
+    try {
+      if (!extra.validate()) return;
+      const body = buildPayload();
+      if (!body || !validGroup(body)) return;
+      const title = ['factoryId', 'productionId', 'mpsId', 'processId']
+        .filter(view).map((key) => text(draft.value[labelKey(key)])).filter(Boolean).join(' · ');
+      // 冻结已分配的扩展值，后续修改当前单不会改变前一张草稿。
+      queued.value.push({ body: JSON.parse(JSON.stringify(body)), key: groupKey(body), title: title + ' × ' + total(outputs.value, 'quantity') });
+      setValue(draft.value, 'factoryId');
+      checked.value = [];
+      collapsed.value = false;
+      tab.value = 'OUTPUT';
+    } finally {
+      busy.value = false;
+    }
+  }
+  function removeQueued(i: number) {
+    ask('将第 ' + (i + 1) + ' 张草稿移出本次分配？', () => { queued.value.splice(i, 1); }, true);
+  }
+  const priceNumber = ref('');
+  const mayUsePriceTemplate = computed(() =>
+    kind === 'process' && tab.value === 'OUTPUT' && cellWrite('price') &&
+    ['number', 'status', 'factoryId', 'processId', 'lines', 'lineType', 'styleId', 'color', 'size', 'price'].every(view)
+  );
+  function priceKey(row: Line) {
+    return JSON.stringify([text(row.styleId), text(row.color), text(row.size)]);
+  }
+  async function applyPrices(number: string) {
+    const keyword = number.trim();
+    const { factoryId, processId } = draft.value;
+    if (busy.value || !mayUsePriceTemplate.value || !isCurrentSession(session)) return;
+    if (!keyword || !factoryId || !processId) return message.warning('请先填写加工厂、外发工序和工价来源单号');
+    const rows = [...(checkedRows.value.length ? checkedRows.value : outputs.value)];
+    const token = epoch;
+    const current = () => token === epoch && isCurrentSession(session) && mayUsePriceTemplate.value &&
+      draft.value.factoryId === factoryId && draft.value.processId === processId;
+    const prices = new Map<string, string>();
+    busy.value = true;
+    try {
+      // 只复用用户可查看的已审模板。精确核对单号、加工厂与工序，明细按款色码匹配。
+      let candidate: DocumentRow | undefined;
+      for (let pageNum = 1; current(); pageNum++) {
+        const { data } = await api.page({ pageNum, pageSize: PAGE_SIZE, factoryId, status: 'APPROVED', keyword });
+        if (!current()) return;
+        candidate = data.list.find((row) => row.number === keyword);
+        // 单号搜索允许部分匹配，可能需要翻页才能找到完整单号。
+        if (candidate || !data.list.length || !(pageNum * PAGE_SIZE < Number(data.total))) break;
+      }
+      if (!current()) return;
+      if (!candidate?.id) return message.warning('未找到该加工厂的已审核外协单，请核对完整单号和权限');
+      const { data: template } = await api.detail(candidate.id);
+      if (!current()) return;
+      if (template.status !== 'APPROVED' || template.number !== keyword ||
+          template.factoryId !== factoryId || template.processId !== processId) {
+        return message.warning('请核对来源单的审核状态、加工厂和外发工序');
+      }
+      for (const source of template.lines ?? []) {
+        if (source.lineType !== 'OUTPUT' || !source.styleId) continue;
+        const price = text(source.price);
+        if (!price || decimalIssue(price)) continue;
+        const key = priceKey(source);
+        if (prices.has(key) && prices.get(key) !== price) prices.set(key, '');
+        else prices.set(key, price);
+      }
+    } finally {
+      if (token === epoch) busy.value = false;
+    }
+    if (!current()) return;
+    const matches = rows.map((row) => ({ row, key: priceKey(row), price: prices.get(priceKey(row)) }));
+    if (!rows.length || matches.some(({ price }) => !price)) {
+      return message.warning('存在未匹配的款色码、缺失工价或同款色码多价，请勾选匹配行后套用');
+    }
+    ask('用 ' + keyword + ' 的同款色码工价覆盖' + (checkedRows.value.length ? '已选' : '全部') + rows.length + ' 行？', () => {
+      if (current() && matches.every(({ row, key }) => outputs.value.includes(row) && priceKey(row) === key)) {
+        matches.forEach(({ row, price }) => setLine(row, 'price', price));
+      }
+    });
+  }
+  function copyPrice() {
+    const rows = [...checkedRows.value];
+    const price = text(rows[0]?.price);
+    if (rows.length < 2 || !price || decimalIssue(price)) return message.warning('请先填写所选首行的工价');
+    ask('将所选首行工价应用到所选的 ' + rows.length + ' 行？', () => {
+      if (cellWrite('price') && tab.value === 'OUTPUT') rows.forEach((row) => setLine(row, 'price', price));
+    });
+  }
   function writeFailed(error: unknown) {
     const e = error as { data?: { code?: number }; response?: { status?: number } };
     if ((e?.data?.code == null && e?.response?.status !== 403) || e?.data?.code === 30004 || e?.data?.code === 30038) {
@@ -1039,6 +1237,7 @@
     }
   }
   async function save() {
+    if (proofUploading.value) return;
     if (!editable.value || !visible.value || busy.value || !isCurrentSession(session) || (!!original.value && !dirty.value)) return;
     const token = epoch;
     busy.value = true;
@@ -1050,9 +1249,12 @@
       const body = buildPayload();
       if (!body || !editable.value || !isCurrentSession(session)) return;
       try {
-        await api.save(body, extra.design.actionConfig());
+        if (queued.value.length) {
+          if (!validGroup(body)) return;
+          await api.allocate([...queued.value.map((row) => row.body), body], extra.design.actionConfig());
+        } else await api.save(body, extra.design.actionConfig());
         if (token !== epoch || !isCurrentSession(session)) return;
-        message.success('已保存草稿');
+        message.success(queued.value.length ? '已保存 ' + (queued.value.length + 1) + ' 张外协草稿' : '已保存草稿');
         reset();
         emit('saved');
       } catch (error) {

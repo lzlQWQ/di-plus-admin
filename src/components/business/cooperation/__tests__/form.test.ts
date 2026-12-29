@@ -16,6 +16,7 @@ import {
   outputAmount,
 } from '/@/components/business/cooperation/components/detail-lines';
 import SizeMatrix from '/@/components/business/cooperation/components/size-matrix.vue';
+import { PAGE_SIZE } from '/@/constants/common-const';
 import Form from '/@/components/business/cooperation/form.vue';
 import { configs, type Kind } from '/@/api/business/cooperation/cooperation-api';
 
@@ -156,6 +157,7 @@ function mount(kind: Kind) {
     'a-form',
     'a-form-item',
     'a-input-number',
+    'a-input-search',
     'a-select',
     'a-date-picker',
     'a-descriptions',
@@ -449,6 +451,79 @@ describe('外协单据明细', () => {
     expect(panel().draft.lines[0]).not.toHaveProperty('lossQuantity');
     await click(root, '保存草稿');
     expect(api.postRequest.mock.calls[0][1].lines[0]).not.toHaveProperty('lossQuantity');
+  });
+  it('按生产订单加工挂真实用料键，物料行仍由源单独立计量', async () => {
+    const { editor, root, panel } = mount('material');
+    await editor.open();
+    await settle();
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('factoryId').onChange('16', { value: '16', label: '示例工厂' });
+    field('dueDate').onChange('2099-12-31');
+    await click(root, '按订单加工');
+    const output = { lineType: 'OUTPUT', sourceBomId: '900719925474099312', materialId: '20', quantity: '3.025', spec: '150cm' };
+    all(root).find((el) => el.type === 'processing-picker')!.props.onAppend([output], { value: '89', label: 'MO-01' });
+    await settle();
+    expect(panel().draft.productionId).toBe('89');
+    api.postRequest.mockResolvedValueOnce({ data: '11' });
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1]).toMatchObject({ productionId: '89', lines: [output] });
+  });
+  it('同厂同工序模板按款色码套用工价，冲突多价不得改写任何行', async () => {
+    const { editor, root, panel } = mount('process');
+    await editor.open();
+    const output = { lineType: 'OUTPUT', styleId: '88', color: '蓝', size: 'L', price: '2' };
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('factoryId').onChange('16', { value: '16', label: '示例工厂' });
+    field('processId').onChange('91', { value: '91', label: '绣花' });
+    await click(root, '添加明细');
+    Object.assign(panel().draft.lines[0], output);
+    await settle();
+    const search = () => all(root).find((el) => el.props.placeholder === '已审核的外协加工单号')!.props.onSearch('WX-03');
+    const row = { number: 'WX-03', id: '83', factoryId: '16', processId: '91', status: 'APPROVED' };
+    const page = { data: { list: [row] } };
+    const price = { ...output, price: '3.5' };
+    api.getRequest.mockResolvedValueOnce(page).mockResolvedValueOnce({ data: { ...row, lines: [price, output] } });
+    await search();
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(panel().draft.lines[0].price).toBe('2');
+    const similar = Array.from({ length: PAGE_SIZE }, (_, i) => ({ ...row, number: 'WX-03-' + i, id: String(i + 100) }));
+    api.getRequest
+      .mockResolvedValueOnce({ data: { list: similar, total: PAGE_SIZE + 1 } })
+      .mockResolvedValueOnce({ data: { list: [row], total: PAGE_SIZE + 1 } })
+      .mockResolvedValueOnce({ data: { ...row, lines: [price, { ...output, size: 'M' }] } });
+    await search();
+    expect(api.getRequest.mock.calls.at(-2)?.[1]).toMatchObject({ pageNum: 2, pageSize: PAGE_SIZE, keyword: 'WX-03' });
+    expect(api.getRequest.mock.calls.at(-1)?.[0]).toBe('/admin/cooperation/process/83');
+    api.confirm.mock.calls[0][0].onOk();
+    expect(panel().draft.lines[0].price).toBe('3.5');
+  });
+
+  it('两厂按同工序分配只发一笔，第二厂修改工价不覆盖已加入的草稿', async () => {
+    const { editor, root, panel } = mount('process');
+    await editor.open();
+    await settle();
+    const field = (key: string) => all(root).find((el) => el.type === 'field' && el.props.field === key)!.props;
+    field('factoryId').onChange('16', { value: '16', label: '示例工厂' });
+    field('productionId').onChange('80', { value: '80', label: 'MO-01' });
+    field('processId').onChange('91', { value: '91', label: '绣花' });
+    field('dueDate').onChange('2099-12-31');
+    await settle();
+    await click(root, '从生产订单带入');
+    all(root).find((el) => el.type === 'picker')!.props.onAppend([{ value: '90', label: '行1', take: '2', styleId: '5', price: '1.8' }]);
+    await settle();
+    await click(root, '加入批次并继续分配');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    field('factoryId').onChange('17', { value: '17', label: '第二厂' });
+    Object.assign(panel().draft.lines[0], { quantity: '3', price: '2.1' });
+    await settle();
+    api.postRequest.mockResolvedValueOnce({ data: ['1', '2'] });
+    await click(root, '批量保存草稿（2 张）');
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.postRequest.mock.calls[0][0]).toBe('/admin/cooperation/process/allocations');
+    expect(api.postRequest.mock.calls[0][1].drafts).toMatchObject([
+      { factoryId: '16', lines: [{ quantity: '2', price: '1.8' }] },
+      { factoryId: '17', lines: [{ quantity: '3', price: '2.1' }] },
+    ]);
   });
   it('加工单按生产单限定制单，切换生产单时同步清除制单，带入时以制单限制分码', async () => {
     const { editor, root, panel } = mount('process');

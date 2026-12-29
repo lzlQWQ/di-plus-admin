@@ -48,7 +48,8 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
     props: ['dataSource', 'columns'],
     emits: ['rowsChange'],
     setup(props, { slots, attrs, emit, expose }) {
-      expose({ reset: vi.fn() });
+      const filtered = ref(false);
+      expose({ hasQuery: filtered, reset: () => { filtered.value = false; } });
       watch(
         () => props.dataSource.slice(),
         (rows) => emit('rowsChange', rows),
@@ -57,7 +58,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
       return () =>
         h(
           'table',
-          attrs,
+          { ...attrs, filterOut: () => { filtered.value = true; (attrs.onLocalRows as (rows: PickRow[]) => void)([]); } },
           props.dataSource.flatMap((record: PickRow) => props.columns.flatMap((column: object) => slots.bodyCell?.({ column, record })))
         );
     },
@@ -87,7 +88,16 @@ const raw: ApprovalRaw = {
   spec: '150cm',
   quantity: '1.00000001',
 };
-const plan: ApprovalPlan = { inKind: 'fabricin', raws: [raw], rawFromIn: true, approveIn: true, postIn: false, approveOut: true, postOut: true };
+const plan: ApprovalPlan = {
+  inKind: 'fabricin',
+  raws: [raw],
+  rawFromIn: true,
+  approveIn: true,
+  postIn: false,
+  approveOut: true,
+  postOut: true,
+  planFingerprint: 'a'.repeat(64),
+};
 const pick: PickRow = {
   key: 'r',
   raw,
@@ -148,6 +158,23 @@ describe('加工审核与自动单据', () => {
     expect(api.getRequest).toHaveBeenCalledTimes(1);
     expect(api.getRequest).toHaveBeenCalledWith('/admin/cooperation/material/' + source.id + '/approval-plan');
     expect(api.postRequest.mock.calls[0]).toEqual(['/admin/cooperation/material/transitions/approve', { id: source.id, version: 1 }]);
+  });
+  it('预览后启用过账时拒绝旧计划，重开后只使用最新服务端指纹', async () => {
+    const changed = { ...plan, postIn: true, planFingerprint: 'b'.repeat(64) };
+    api.getRequest.mockResolvedValueOnce({ data: plan }).mockResolvedValueOnce({ data: changed });
+    api.postRequest.mockRejectedValueOnce({ data: { code: 30038 } }).mockResolvedValueOnce({ data: '1' });
+    const flow = mountFlow();
+    const blocked = expect(flow.transitionWithPlan('approve', source, () => true)).rejects.toEqual({ data: { code: 30038 } });
+    await settle();
+    await flow.approval.value!.submit({ inWarehouseId: '4' });
+    await blocked;
+    expect(api.postRequest.mock.calls[0][1].planFingerprint).toBe(plan.planFingerprint);
+    expect(flow.approval.value).toBeUndefined();
+    const next = flow.transitionWithPlan('approve', source, () => true);
+    await settle();
+    await flow.approval.value!.submit({ inWarehouseId: '4', planFingerprint: plan.planFingerprint });
+    await next;
+    expect(api.postRequest.mock.calls[1][1].planFingerprint).toBe(changed.planFingerprint);
   });
   it('按仓库和批次分拆，只传提交字段，原料空行跳过', () => {
     expect(
@@ -229,13 +256,17 @@ describe('加工审核与自动单据', () => {
     const job: ApprovalJob = { kind: 'material', plan, row: source, submit: vi.fn(), cancel: vi.fn(), reload: vi.fn() };
     const app = renderer.createApp(Picker, { job });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const name of ['modal', 'space', 'button', 'empty', 'typography-text']) app.component('a-' + name, container(name));
+    for (const name of ['modal', 'space', 'button', 'empty', 'typography-text', 'pagination']) app.component('a-' + name, container(name));
     const root = node('root');
     app.mount(root);
     cleanups.push(() => app.unmount());
     await settle();
     const field = (name: string, index = 0) => all(root).filter((n) => n.type === 'entry' && n.props.field === name)[index].props;
     expect(all(root).find((n) => n.type === 'operator')!.props['table-id']).toBe(31290);
+    const columns = all(root).find((n) => n.type === 'operator')!.props['model-value'];
+    for (const column of columns.filter((item: { dataIndex: string }) => ['remaining', 'available', 'quantity'].includes(item.dataIndex))) {
+      expect(column.headerCompare('2.11', '2.2')).toBe(-1);
+    }
     field('warehouseId').onChange('4', { label: '入库仓' });
     field('warehouseId', 1).onChange('3', { label: '原料仓' });
     await settle();
@@ -259,6 +290,11 @@ describe('加工审核与自动单据', () => {
     all(root)
       .filter((n) => n.type === 'decimal')
       .forEach((n) => n.props['onUpdate:value']('0.5'));
+    all(root).find((n) => n.type === 'table')!.props.filterOut();
+    await settle();
+    await click(root, '确认审核并生成');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('核对全部领料行'));
+    expect(job.submit).not.toHaveBeenCalled();
     await click(root, '确认审核并生成');
     expect(job.submit).toHaveBeenCalledWith({
       inWarehouseId: '4',

@@ -1,7 +1,7 @@
 <template>
   <a-modal
     :open="true"
-    title="带入订单 BOM"
+    :title="output ? '按订单加工' : '带入订单 BOM'"
     width="min(1160px, 96vw)"
     :mask-closable="false"
     :style="{ top: '4dvh' }"
@@ -35,7 +35,9 @@
     </div>
     <p>
       明细按款色尺码分页，汇总按同单同一 BOM
-      合并后分页。表头筛选和排序覆盖全部可见结果。带入毛需求后可调整用量，不占用生产需求。工艺单位与采购单位不一致时，需按采购单位填写用量。
+      合并后分页。表头筛选和排序覆盖全部可见结果。
+      <template v-if="output">请选择同一订单的加工产出。审核时按原 BOM 汇总已审加工量，工艺与采购单位不同时按档案换算为采购单位。</template>
+      <template v-else>带入毛需求后可调整用量，不占用生产需求。工艺单位与采购单位不一致时，需按采购单位填写用量。</template>
     </p>
     <a-alert v-if="failure" :message="failure" type="error" show-icon />
     <RecordTable
@@ -89,22 +91,23 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import type { Line } from '/@/api/business/cooperation/cooperation-api';
+  import type { Line, Option } from '/@/api/business/cooperation/cooperation-api';
   import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import type { PlanLine, PlanOrder } from '/@/api/business/order/material-plan/material-plan-model';
   import { canUsePlan, copyPlan, planView, planVisible } from '/@/components/business/cooperation/components/processing';
   import { resolveMaterials } from '/@/components/business/cooperation/components/processing-archive';
 
-  const props = defineProps<{ write: (key: string) => boolean }>();
-  const emit = defineEmits<{ close: []; append: [rows: Line[]] }>();
+  const props = defineProps<{ write: (key: string) => boolean; output?: boolean; order?: string }>();
+  const emit = defineEmits<{ close: []; append: [rows: Line[], production?: Option] }>();
   const user = useUserStore();
-  const keyword = ref(''),
-    summary = ref(false),
+  const keyword = ref(props.output ? props.order ?? '' : ''),
+    summary = ref(!!props.output),
     pageNum = ref(1),
     pageSize = ref(PAGE_SIZE),
     total = ref(0);
@@ -141,7 +144,7 @@
   ];
   const columns = ref(initial);
   function setColumns(next: typeof initial) {
-    columns.value = next.filter((col) => initial.some((item) => item.dataIndex === col.dataIndex));
+    columns.value = permittedColumns(next, (col) => initial.some((item) => item.dataIndex === col.dataIndex));
     if (table.value?.hasQuery) clearHeaders();
   }
   function clearHeaders() {
@@ -222,7 +225,34 @@
       );
       if (!current(token) || !archives) return;
       const copied = selected.map((row, i) => copyPlan(user, row, props.write, archives[i].unitName));
+      // 原料仍可自行核实用量。按订单加工需要可校验的单位，换算失败不得默认一比一。
+      if (props.output && user.hasPermission('material:conversion:query') && planView(user, 'unitName')) {
+        for (let i = 0; i < selected.length; i++) {
+          const row = selected[i];
+          const archive = archives[i];
+          if (!copied[i].quantity && archive.convert && row.unitName && archive.processName === row.unitName) {
+            copied[i].quantity = displayDecimal(await archive.convert(displayDecimal(row.plannedQty)));
+            if (!current(token)) return;
+          }
+        }
+      }
       const missing = copied.filter((row) => !row.quantity).length;
+      if (props.output) {
+        const origin = selected[0];
+        if (!origin.orderNo || selected.some((row) => row.sourceOrderId !== origin.sourceOrderId)) {
+          failure.value = '同一加工单请选同一张生产订单的用料';
+          return;
+        }
+        if (missing) {
+          failure.value = '请核对工艺与采购单位、换算规则及其权限，不能直接按订单加工';
+          return;
+        }
+        const rows = copied.map((row, i) => ({
+          ...row, lineType: 'OUTPUT', sourceBomId: selected[i].sourceBomId, sourceBomName: origin.orderNo,
+        }));
+        emit('append', rows, { value: origin.sourceOrderId, label: origin.orderNo });
+        return;
+      }
       if (missing) message.warning(missing + ' 行单位不一致或未知，请核对采购单位并手工填写用量');
       emit('append', copied);
     } catch {

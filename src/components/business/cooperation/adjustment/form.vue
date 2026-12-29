@@ -5,7 +5,7 @@
     :open="visible"
     :tracking-ready="visible"
     :title="title"
-    :busy="busy"
+    :busy="busy || uploading"
     :draft="draft"
     :dirty="dirty"
     :change-labels="labels"
@@ -30,13 +30,13 @@
                 v-model:value="recordId"
                 aria-label="调整记录"
                 :options="records"
-                :disabled="busy || dirty || !book.history.length"
+                :disabled="busy || uploading || dirty || !book.history.length"
                 :dropdown-match-select-width="false"
               />
             </a-form-item>
             <a-form-item v-if="view('extraFee')" label="其他费用（元）" name="extraFee">
               <DecimalNumber
-                v-if="editable && access.extraFee"
+                v-if="editable && access.extraFee && !draft.fees.length"
                 v-model:value="draft.extraFee"
                 data-change-field="extraFee"
                 aria-label="其他费用（元）"
@@ -45,7 +45,7 @@
                 :controls="false"
               />
               <span v-else-if="selected">{{ displayDecimal(selected.oldExtraFee) }} → {{ displayDecimal(selected.extraFee) }}</span>
-              <span v-else>{{ displayDecimal(draft.extraFee) }}</span>
+              <span v-else>{{ displayDecimal(feeAmount(draft)) }}</span>
             </a-form-item>
             <a-form-item v-if="view('adjustmentReason') && (editable || selected)" class="wide" label="调整原因" name="reason" :required="editable">
               <a-textarea
@@ -64,10 +64,12 @@
         </div>
       </RecordSection>
       <section aria-label="调整内容" class="sheet-card">
-        <a-tabs v-model:activeKey="tab" size="small">
+        <a-tabs :active-key="tab" size="small" @update:active-key="switchTab">
           <a-tab-pane key="lines" :tab="(selected ? '变更行' : '加工明细') + ' · ' + rows.length" />
           <a-tab-pane v-if="showCrafts" key="crafts" tab="工序计价" />
           <a-tab-pane v-if="view('contractText')" key="contract" tab="合同正文" />
+          <a-tab-pane v-if="view('contractFiles')" key="files" :tab="'合同附件 · ' + attachments.length" />
+          <a-tab-pane v-if="feeColumns.length" key="fees" :tab="'费用明细 · ' + fees.length" />
           <a-tab-pane v-if="termColumns.length" key="terms" :tab="'付款分期 · ' + terms.length" />
         </a-tabs>
         <template v-if="tab === 'lines'">
@@ -77,6 +79,7 @@
           </p>
           <p v-if="reviewable && !selected?.canApprove" class="hint">审核通过前需有权查看本次变更的全部字段。</p>
           <RecordTable
+            :table-id="TABLE_ID_CONST.ADJUST_LINES[kind]"
             :key="recordId"
             row-key="lineId"
             :columns="columns"
@@ -134,6 +137,7 @@
           </div>
           <p v-if="editCraft" class="hint">工价合计作为本行单价。移除全部工序后可在加工明细中直接填写单价。</p>
           <RecordTable
+            :table-id="TABLE_ID_CONST.ADJUST_CRAFTS[kind]"
             :key="outputId"
             :row-key="rowKey"
             :data-source="output.crafts"
@@ -180,6 +184,69 @@
           />
           <div v-else class="read">{{ (selected ? selected.contractText : draft.contractText) || '暂无合同正文' }}</div>
         </template>
+        <template v-else-if="tab === 'files' && view('contractFiles')">
+          <p class="hint">审批后生效。移除附件只解除本版合同的关联，历史版本保留原记录。</p>
+          <FileUpload
+            :key="recordId"
+            :default-file-list="attachments"
+            :disabled="!editable || !access.contractFiles || busy"
+            :show-upload-btn="editable && access.contractFiles && user.hasPermission('support:file:upload')"
+            :max-upload-size="20"
+            :max-size="20"
+            :business-id="document.id"
+            multiple
+            list-type="text"
+            button-text="上传合同附件"
+            data-change-field="contractFiles"
+            @change="updateFiles"
+            @pending="uploading = $event"
+          />
+        </template>
+        <template v-else-if="tab === 'fees' && feeColumns.length">
+          <div class="table-btn-block">
+            <div class="table-operate-block">
+              <a-button v-if="editFees" type="primary" :disabled="busy || fees.length >= 60" @click="fees.push({})">
+                <PlusOutlined />添加费用
+              </a-button>
+              <a-button v-if="editFees" danger :disabled="busy || !checked.length" @click="remove(fees)">移除所选</a-button>
+            </div>
+            <div class="table-setting-block">
+              <span v-if="view('feeAmount') && fees.length">费用合计 {{ total(fees, 'amount') }} 元</span>
+              <RowSettings v-if="!selected && view('feeName')" group="adjustmentFees" :disabled="busy || dirty" />
+            </div>
+          </div>
+          <p v-if="editFees" class="hint">明细合计替换单头其他费用。清空已保存的明细后，其他费用归零，可在单头重新填写。</p>
+          <RecordTable
+            :table-id="TABLE_ID_CONST.ADJUST_FEES[kind]"
+            :row-key="rowKey"
+            :data-source="fees"
+            :columns="feeColumns"
+            :row-selection="editFees ? selection : undefined"
+            :scroll="scroll"
+            :pagination="false"
+            size="small"
+            bordered
+            data-change-field="fees"
+          >
+            <template #bodyCell="{ column, record }">
+              <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="adjustmentFees" :editable="editFees && !busy" />
+              <template v-else-if="!editFees">{{
+                column.dataIndex === 'amount' ? displayDecimal(record.amount) : record[column.dataIndex] || '—'
+              }}</template>
+              <a-input v-else-if="column.dataIndex === 'name'" v-model:value="record.name" :maxlength="80" :disabled="busy" aria-label="费用名称" />
+              <DecimalNumber
+                v-else-if="column.dataIndex === 'amount'"
+                v-model:value="record.amount"
+                :min="0"
+                :controls="false"
+                :disabled="busy"
+                aria-label="费用金额"
+              />
+              <a-input v-else v-model:value="record.note" :maxlength="200" :disabled="busy" aria-label="费用备注" />
+            </template>
+            <template #emptyText>未拆分费用</template>
+          </RecordTable>
+        </template>
         <template v-else-if="tab === 'terms' && termColumns.length">
           <div class="table-btn-block">
             <div class="table-operate-block">
@@ -193,8 +260,11 @@
               <RowSettings v-if="!selected" group="adjustmentTerms" :disabled="busy || dirty" />
             </div>
           </div>
-          <p v-if="editTerms" class="hint">按日期先后填写，最多 60 期。分期合计须等于产出金额加其他费用。</p>
+          <p v-if="editTerms" class="hint">
+            按日期先后填写，最多 60 期。分期合计须等于产出金额加其他费用。币种可留空。指定币种时按申请日汇率将本位币金额折算为原币，提交后可查看。
+          </p>
           <RecordTable
+            :table-id="TABLE_ID_CONST.ADJUST_TERMS[kind]"
             :row-key="rowKey"
             :data-source="terms"
             :columns="termColumns"
@@ -207,6 +277,22 @@
           >
             <template #bodyCell="{ column, record }">
               <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="adjustmentTerms" :editable="editTerms && !busy" />
+              <template v-else-if="column.dataIndex === 'currencyName'">
+                <CommonSelect
+                  v-if="editTerms && access.currency"
+                  v-model:value="record.currencyId"
+                  type="basicCurrency"
+                  placeholder="本位币"
+                  :disabled="busy"
+                  :historical-label="record.currencyName"
+                  aria-label="分期币种"
+                  @change="clearConversion(record)"
+                />
+                <span v-else>{{ record.currencyName || '—' }}</span>
+              </template>
+              <template v-else-if="column.dataIndex === 'rate' || column.dataIndex === 'foreignAmount'">
+                {{ (selected || !editTerms || !termsChanged) && record[column.dataIndex] ? displayDecimal(record[column.dataIndex]) : '—' }}
+              </template>
               <template v-else-if="!editTerms">{{
                 column.dataIndex === 'amount' ? displayDecimal(record.amount) : record[column.dataIndex] || '—'
               }}</template>
@@ -235,13 +321,13 @@
     <template #footer="{ close }">
       <div class="actions">
         <a-space wrap>
-          <a-button :disabled="busy" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="busy || uploading" @click="close">{{ editable ? '取消' : '关闭' }}</a-button>
           <a-button
             v-if="editable"
             type="primary"
             data-design-button="提交调整"
             data-design-key="提交调整"
-            :disabled="!dirty"
+            :disabled="!dirty || uploading"
             :loading="busy"
             @click="submit"
             >提交调整</a-button
@@ -274,9 +360,10 @@
   import { Modal, message } from 'ant-design-vue';
   import { can, configs, cooperationApi, labelKey, type DocumentRow } from '/@/api/business/cooperation/cooperation-api';
   import { adjustmentApi } from '/@/api/business/cooperation/adjustment/adjustment-api';
-  import type { AdjustmentKind, Adjustments } from '/@/api/business/cooperation/adjustment/adjustment-model';
+  import type { AdjustmentKind, Adjustments, Installment } from '/@/api/business/cooperation/adjustment/adjustment-model';
   import {
     amount,
+    feeAmount,
     adjustmentKind,
     adjustmentSheet,
     initial,
@@ -288,12 +375,17 @@
     type DraftLine,
   } from '/@/components/business/cooperation/adjustment/draft';
   import { text, total } from '/@/components/business/cooperation/components/detail-lines';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import DesignTools from '/@/components/business/design/design-tools.vue';
   import { useDesign } from '/@/components/business/design/page-design';
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
@@ -313,6 +405,7 @@
   const rowFields = useRowColumns(design);
   const access = computed(() => rights(kind));
   const view = (key: string) => access.value.view(key);
+  const uploading = ref(false);
   const visible = ref(false),
     loading = ref(false),
     busy = ref(false),
@@ -324,7 +417,15 @@
   const tab = ref('lines'),
     recordId = ref(''),
     outputId = ref('');
-  const labels = { reason: '调整原因', lines: '加工明细及工序', contractText: '合同正文', installments: '付款分期', extraFee: '其他费用' };
+  const labels = {
+    reason: '调整原因',
+    lines: '加工明细及工序',
+    contractText: '合同正文',
+    contractFiles: '合同附件',
+    fees: '费用明细',
+    installments: '付款分期',
+    extraFee: '其他费用',
+  };
   const states = { APPROVED: '已通过', REJECTED: '已驳回', PENDING: '待审核' };
   const title = computed(() => [configs[kind].title, view('number') && document.value?.number].filter(Boolean).join(' · '));
   const pending = computed(() => book.value?.history.find((item) => item.status === 'PENDING'));
@@ -343,7 +444,7 @@
       document.value?.status === 'APPROVED' &&
       !recordId.value &&
       !pending.value &&
-      (a.quantity || a.price || a.extraFee || a.contractText || a.installments)
+      (a.quantity || a.price || a.extraFee || a.contractText || a.installments || a.contractFiles || a.fees)
     );
   });
   const reviewable = computed(
@@ -382,14 +483,23 @@
   );
   const hiddenLimit = computed(() => rows.value.some((row) => row.minimum == null));
   const columns = computed(() => [
-    { title: '原单行 / 款色码或物料', dataIndex: 'caption', width: 252, fixed: 'left' },
-    { title: '原数量', dataIndex: 'oldQuantity', width: 120 },
-    ...(!selected.value && view('available') ? [{ title: '已占用量', dataIndex: 'minimum', width: 120 }] : []),
-    { title: '目标数量', dataIndex: 'quantity' },
+    { title: '原单行 / 款色码或物料', dataIndex: 'caption', width: 252, fixed: 'left', headerValue: (row: DraftLine) => caption(row.lineId) },
+    { title: '原数量', dataIndex: 'oldQuantity', width: 120, ...detailHeader(true, (row: DraftLine) => before.value.get(row.lineId)?.quantity) },
+    ...(!selected.value && view('available')
+      ? [
+          {
+            title: '已占用量',
+            dataIndex: 'minimum',
+            width: 120,
+            headerValue: (row: DraftLine) => (row.minimum == null ? '不可见' : displayDecimal(row.minimum)),
+          },
+        ]
+      : []),
+    { title: '目标数量', dataIndex: 'quantity', ...detailHeader(true, (row: DraftLine) => row.quantity) },
     ...(view('price')
       ? [
-          { title: '原单价', dataIndex: 'oldPrice', width: 120 },
-          { title: '目标单价', dataIndex: 'price' },
+          { title: '原单价', dataIndex: 'oldPrice', width: 120, ...detailHeader(true, (row: DraftLine) => before.value.get(row.lineId)?.price) },
+          { title: '目标单价', dataIndex: 'price', ...detailHeader(true, unitPrice) },
         ]
       : []),
   ]);
@@ -403,14 +513,46 @@
   ]);
   const showCrafts = computed(() => craftColumns.value.length > 0 && outputs.value.length > 0);
   const editCraft = computed(() => editable.value && access.value.crafts && !!output.value && !occupied(output.value));
+  const attachments = computed(() => (selected.value ? selected.value.contractFiles : draft.value?.contractFiles) ?? []);
+  const fees = computed(() => (selected.value ? selected.value.fees : draft.value?.fees) ?? []);
+  const editFees = computed(() => editable.value && access.value.fees);
+  const feeColumns = computed(() => [
+    ...(view('feeName') ? [{ title: '费用名称', dataIndex: 'name', width: 220 }] : []),
+    ...(view('feeAmount') ? [{ title: '费用金额（元）', dataIndex: 'amount', width: 176 }] : []),
+    ...(view('feeNote') ? [{ title: '费用备注', dataIndex: 'note', width: 260 }] : []),
+    ...(view('feeName') ? rowFields.columns('adjustmentFees') : []),
+  ]);
   const termColumns = computed(() => [
     ...(view('installmentDate') ? [{ title: '付款日期', dataIndex: 'date', width: 176 }] : []),
     ...(view('installmentAmount') ? [{ title: '分期金额（元）', dataIndex: 'amount' }] : []),
+    ...(view('installmentCurrencyId') ? [{ title: '币种', dataIndex: 'currencyName', width: 200 }] : []),
+    ...(view('installmentRate') ? [{ title: '汇率', dataIndex: 'rate', width: 128 }] : []),
+    ...(view('installmentForeignAmount') ? [{ title: '原币金额', dataIndex: 'foreignAmount', width: 158 }] : []),
     ...(view('installmentNote') ? [{ title: '分期备注', dataIndex: 'note', width: 228 }] : []),
     ...rowFields.columns('adjustmentTerms'),
   ]);
   const terms = computed(() => (selected.value ? selected.value.installments : draft.value?.installments) ?? []);
-  const editTerms = computed(() => editable.value && access.value.installments);
+  const termsChanged = computed(() => draftValue(draft.value?.installments) !== draftValue(base.value?.installments));
+  const editTerms = computed(
+    () => editable.value && access.value.installments && (access.value.currency || !base.value?.installments.some((term) => term.currencyId))
+  );
+  function switchTab(next: string | number) {
+    if (!uploading.value && typeof next === 'string') tab.value = next;
+  }
+  function updateFiles(items: UploadPreviewFile[]) {
+    if (editable.value && access.value.contractFiles && !busy.value && draft.value && current(epoch)) {
+      draft.value.contractFiles = items.map((item) => ({
+        id: item.id,
+        fileName: item.fileName,
+        fileUrl: item.fileUrl,
+        fileKey: item.fileKey,
+        fileType: item.fileType,
+      }));
+    }
+  }
+  function clearConversion(term: Installment) {
+    term.currencyName = term.rate = term.foreignAmount = undefined;
+  }
   const sheet = computed(() => (draft.value && !selected.value ? { id: document.value?.id, ...adjustmentSheet(draft.value) } : {}));
   provideRowSheet(
     () => sheet.value,
@@ -418,7 +560,7 @@
       can(kind, 'update') &&
       !busy.value &&
       !dirty.value &&
-      (group === 'adjustmentCrafts' ? editCraft.value : group === 'adjustmentTerms' && editTerms.value),
+      (group === 'adjustmentCrafts' ? editCraft.value : group === 'adjustmentFees' ? editFees.value : group === 'adjustmentTerms' && editTerms.value),
     () => base.value && adjustmentSheet(base.value)
   );
   const scroll = computed(() => ({ x: 'max-content', y: collapsed.value ? 'max(260px,calc(100dvh - 350px))' : 'max(240px,calc(100dvh - 520px))' }));
@@ -438,6 +580,7 @@
   function remove(list: object[]) {
     if (busy.value || !editable.value || !checked.value.length) return;
     for (let index = list.length - 1; index >= 0; index--) if (checked.value.includes(rowKey(list[index]))) list.splice(index, 1);
+    if (list === draft.value?.fees && !list.length && base.value?.fees.length) draft.value.extraFee = '0';
     checked.value = [];
   }
   watch(recordId, () => {
@@ -455,7 +598,7 @@
     if (visible.value) designing.value = false;
     confirmation?.destroy();
     confirmation = undefined;
-    visible.value = loading.value = busy.value = collapsed.value = false;
+    visible.value = loading.value = busy.value = collapsed.value = uploading.value = false;
     draft.value = base.value = undefined;
     document.value = book.value = undefined;
     checked.value = [];
@@ -515,7 +658,17 @@
   }
   async function write(action: 'submit' | 'approve' | 'reject') {
     const original = document.value;
-    if (designing.value || busy.value || !current(epoch) || !original?.id || original.version == null || !base.value || !draft.value) return;
+    if (
+      designing.value ||
+      busy.value ||
+      uploading.value ||
+      !current(epoch) ||
+      !original?.id ||
+      original.version == null ||
+      !base.value ||
+      !draft.value
+    )
+      return;
     const token = epoch;
     busy.value = true;
     try {

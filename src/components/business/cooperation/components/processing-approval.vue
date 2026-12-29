@@ -54,6 +54,9 @@
           :columns="columns"
           :data-source="picks"
           :local-value="cell"
+          :local-page="localPage"
+          @query-change="queryChanged"
+          @local-rows="syncRows"
           :pagination="false"
           :loading="busy"
           size="small"
@@ -92,13 +95,25 @@
             <template v-else>{{ cell(record, column.dataIndex) }}</template>
           </template>
         </RecordTable>
+        <a-pagination
+          v-if="hasPages"
+          class="query-table-page"
+          :total="matched.length"
+          :current="page"
+          :page-size="size"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+          @change="switchPage"
+        />
       </template>
     </a-space>
     <template #footer>
       <a-space wrap class="approval">
         <a-button :disabled="busy" @click="cancel">取消</a-button>
         <a-button type="primary" :loading="busy" @click="submit">{{ skip && !issue ? '确认审核' : '确认审核并生成' }}</a-button>
-        <span v-if="issue" class="note">全部 {{ picks.length }} 行，已选 {{ selectedLots }} 批，含筛选隐藏行</span>
+        <span v-if="issue" class="note">匹配 {{ matched.length }} / {{ picks.length }} 行，全部已选 {{ selectedLots }} 批</span>
       </a-space>
     </template>
   </a-modal>
@@ -109,6 +124,10 @@
   import { Modal, message } from 'ant-design-vue';
   import { allowed, canView, configs, type Option } from '/@/api/business/cooperation/cooperation-api';
   import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber } from '/@/components/business/design/row-columns';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useDetailPage } from '/@/components/business/design/detail-page';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
@@ -142,23 +161,23 @@
   const picks = ref<PickRow[]>([]);
   const selectedLots = computed(() => picks.value.filter((p) => p.stockId).length);
   const dirty = computed(() => skip.value || !!inbound.value.warehouseId || picks.value.some((p) => p.warehouseId || p.stockId || p.quantity));
-  const table = ref<{ hasQuery: boolean; reset: () => void }>();
+  const { detailTable: table, localPage, matched, page, size, hasPages, switchPage, queryChanged, syncRows, reveal } = useDetailPage(picks);
   const initial = computed(() => [
     { dataIndex: 'index', title: '行号', width: 96 },
     { dataIndex: 'kind', title: '类别', width: 100 },
     { dataIndex: 'material', title: '用料', width: 198 },
     ...(plan.value.raws.some((r) => canView(r.kind, 'spec')) ? [{ dataIndex: 'spec', title: '规格', width: 120 }] : []),
-    { dataIndex: 'remaining', title: '用料剩余', width: 130 },
+    { dataIndex: 'remaining', title: '用料剩余', width: 130, headerCompare: compareNumber },
     { dataIndex: 'warehouseId', title: '领料仓库', width: 196 },
     { dataIndex: 'stockId', title: '库存批次', width: 210 },
-    { dataIndex: 'available', title: '批次可用', width: 132 },
-    { dataIndex: 'quantity', title: '本次领用量', width: 156 },
+    { dataIndex: 'available', title: '批次可用', width: 132, headerCompare: compareNumber },
+    { dataIndex: 'quantity', title: '本次领用量', width: 156, headerCompare: compareNumber },
   ]);
   const columns = ref(initial.value);
   const columnKey = computed(() => initial.value.map((col) => col.dataIndex).join(','));
   function setColumns(next: typeof initial.value) {
-    columns.value = next.filter((item) => initial.value.some((col) => col.dataIndex === item.dataIndex));
-    table.value?.reset();
+    columns.value = permittedColumns(next, (item) => initial.value.some((col) => col.dataIndex === item.dataIndex));
+    if (!columns.value.length) visible.value = [];
   }
   watch(columnKey, () => setColumns(initial.value));
   const visible = ref<PickRow[]>([]);
@@ -166,7 +185,7 @@
   const showRows = (rows: PickRow[]) => (visible.value = rows);
   let serial = 0;
   function createRow(raw: PickRow['raw']) {
-    return { key: raw.sourceLineId + '/' + ++serial, raw, materialId: raw.materialId };
+    return { key: raw.sourceLineId + '/' + ++serial, raw, materialId: raw.materialId, sourceLineId: raw.sourceLineId };
   }
   watch(
     plan,
@@ -174,7 +193,7 @@
       inbound.value = {};
       skip.value = false;
       picks.value = value.raws.map(createRow);
-      table.value?.reset();
+      reveal(0);
       list.clear();
       list.locate(undefined);
     },
@@ -228,8 +247,10 @@
     if (!row || busy.value) return;
     if (picks.value.length - plan.value.raws.length >= maxPicks - 1) return message.warning('一次最多领用 500 个批次');
     const next = createRow(row.raw);
-    table.value?.reset();
-    picks.value.splice(picks.value.indexOf(row) + 1, 0, next);
+    const index = picks.value.indexOf(row);
+    if (index < 0) return;
+    picks.value.splice(index + 1, 0, next);
+    reveal(index + 1);
     list.clear();
     list.locate(next.key);
   }
@@ -284,11 +305,18 @@
   }
   async function submit() {
     if (!permitted.value || busy.value || confirmation) return;
+    if (issue.value && ['warehouseId', 'stockId', 'quantity'].some((key) => !columns.value.some((col) => col.dataIndex === key)))
+      return message.warning('请在列设置中恢复领料仓库、库存批次和本次领用量，核对后再审核');
+    if (issue.value && matched.value.length !== picks.value.length) {
+      reveal(0);
+      return message.warning('已清除筛选，请核对全部领料行后再审核');
+    }
     busy.value = true;
     try {
       const input = buildApproval(plan.value, inbound.value.warehouseId, picks.value, skip.value);
       if (typeof input === 'string') {
-        table.value?.reset();
+        const failed = /^第 (\d+) 行/.exec(input);
+        reveal(failed ? Number(failed[1]) - 1 : 0);
         message.warning(input);
         return;
       }

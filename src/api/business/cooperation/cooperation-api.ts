@@ -20,8 +20,8 @@ const definitions = {
   buyin: [
     '外购入库单',
     'buy',
-    'date sourceId warehouseId remark',
-    'lineType sourceLineId styleId skuId po color size binId quantity price lineRemark',
+    'date sourceId warehouseId customerId receiptImage remark',
+    'lineType sourceLineId styleId skuId po color size binId quantity rollCount price lineRemark',
     'date sourceId warehouseId lineType sourceLineId quantity styleId skuId',
     TABLE_ID_CONST.BUSINESS.COOP_BUYIN,
   ],
@@ -60,8 +60,8 @@ const definitions = {
   processin: [
     '外协入库单',
     'process',
-    'date sourceId warehouseId remark',
-    'lineType sourceLineId styleId skuId po color size binId quantity price lineRemark',
+    'date sourceId warehouseId customerId receiptImage remark',
+    'lineType sourceLineId styleId skuId po color size binId quantity rollCount price lineRemark',
     'date sourceId warehouseId lineType sourceLineId quantity styleId skuId',
     TABLE_ID_CONST.BUSINESS.COOP_PROCESSIN,
   ],
@@ -84,8 +84,8 @@ const definitions = {
   material: [
     '物料加工单',
     '',
-    'date factoryId dueDate processId employeeId contractId extraFee remark',
-    'lineType materialId spec quantity price lineRemark',
+    'date factoryId dueDate productionId processId employeeId contractId extraFee remark',
+    'lineType sourceBomId materialId spec quantity price lineRemark',
     'date factoryId dueDate lineType quantity materialId',
     TABLE_ID_CONST.BUSINESS.COOP_MATERIAL,
   ],
@@ -179,6 +179,7 @@ export interface ApprovalRaw {
   quantity: string;
 }
 export interface ApprovalPlan {
+  planFingerprint?: string;
   inKind?: 'fabricin' | 'accessoryin';
   raws: ApprovalRaw[];
   rawFromIn: boolean;
@@ -188,6 +189,7 @@ export interface ApprovalPlan {
   postOut: boolean;
 }
 export interface ApprovalInput {
+  planFingerprint?: string;
   noNeedIn?: true;
   inWarehouseId?: Id;
   rawPicks?: { sourceLineId: Id; warehouseId: Id; stockId: Id; quantity: string }[];
@@ -203,6 +205,7 @@ export const captions: Record<string, string> = {
   supplierId: '供应商',
   processId: '外发工序',
   productionId: '生产订单',
+  sourceBomId: '生产订单用料',
   mpsId: '生产制单',
   employeeId: '跟单员',
   contractId: '合同条款',
@@ -226,6 +229,10 @@ export const captions: Record<string, string> = {
   size: '尺码',
   spec: '规格',
   quantity: '数量',
+  receiptImage: '入库凭图',
+  rollCount: '实收匹数',
+  customerId: '出库客户',
+  financeApproved: '已财审',
   lossQuantity: '损耗数量',
   price: '单价（元）',
   amount: '金额（元）',
@@ -236,7 +243,7 @@ export const captions: Record<string, string> = {
   createTime: '创建时间',
   updateTime: '更新时间',
 };
-export const numeric = new Set(['extraFee', 'totalQuantity', 'totalAmount', 'quantity', 'lossQuantity', 'price', 'amount', 'available']);
+export const numeric = new Set(['extraFee', 'totalQuantity', 'totalAmount', 'quantity', 'rollCount', 'lossQuantity', 'price', 'amount', 'available']);
 export const labelKey = (key: string) => key.replace(/Id$/, 'Name');
 export const isOption = (key: string) => key.endsWith('Id') || key === 'color' || key === 'size';
 export function changes(row: Line, old: Line | undefined, keys: string[]) {
@@ -260,6 +267,9 @@ export function canView(kind: Kind, key: string): boolean {
   const reference = (permission: string, resource: string, ...keys: string[]) =>
     user.hasPermission(permission + ':query') && field(resource, ...keys);
   if (!can(kind, 'query') || !field(meta.resource, key)) return false;
+  if (key === 'customerId') return (kind === 'buyin' || kind === 'processin') && reference('stock:sale', 'stockSale', 'customerId') &&
+    reference('customer:archive', 'customer', 'name');
+  if (key === 'financeApproved') return kind === 'buyin' || kind === 'processin';
   if (meta.bom && (key === 'lines' || meta.columns.includes(key)) && !field(meta.resource, 'lineType')) return false;
   if ((meta.columns.includes(key) || ['amount', 'available', 'stockId'].includes(key)) && !field(meta.resource, 'lines')) return false;
   if (meta.outside && ['price', 'amount', 'totalAmount'].includes(key)) return false;
@@ -312,6 +322,14 @@ export function canView(kind: Kind, key: string): boolean {
       );
     case 'mpsId':
       return kind === 'process' && canView(kind, 'productionId') && reference('mps:order', 'mpsOrder', 'number', 'status', 'productionId');
+    case 'sourceBomId':
+      return (
+        kind === 'material' && canView(kind, 'productionId') && user.hasPermission('product:item:query') &&
+        reference('order:materialplan', 'materialPlan', 'orderNo', 'lines') &&
+        field('materialPlanLine', 'itemId', 'plannedQty', 'accessoryFlag', 'unitName', 'spec') &&
+        field('productionOrder', 'lines', 'productionBom') &&
+        field('productionOrderBom', 'materialId', 'accessoryFlag', 'quantity', 'lossRate', 'specName', 'unitName')
+      );
     case 'productionId':
       return reference('order:productionorder', 'productionOrder', 'orderNo', 'status', 'adjustmentStatus');
     case 'productionLineId':
@@ -358,6 +376,10 @@ export function adjustmentPending(kind: Kind, row?: DocumentRow) {
   return configs[kind].bom && row?.adjustmentStatus === 'PENDING' && canView(kind, 'status') && canView(kind, 'adjustmentStatus');
 }
 export function allowed(kind: Kind, row: DocumentRow | undefined, op: string) {
+  if (kind === 'buyin' || kind === 'processin') {
+    if (op === 'approve' && row?.receiptImage && !can(kind, 'proofApprove')) return false;
+    if (op === 'reverse' && row?.financeApproved === 'true') return false;
+  }
   if (!row?.id || row.version == null || !canView(kind, 'status') || !can(kind, op)) return false;
   if (['delete', 'unapprove', 'void'].includes(op) && adjustmentPending(kind, row)) return false;
   if (kind === 'settle' && ['approve', 'post', 'reverse'].includes(op) && !canView(kind, 'totalAmount')) return false;
@@ -387,6 +409,8 @@ export function cooperationApi(kind: Kind) {
     history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`/admin/cooperation/${kind}/${id}/history`)),
     options: (field: string, keyword?: string, parent?: Id, warehouseId?: Id, materialId?: Id, processId?: Id, editingId?: Id, mpsId?: Id) =>
       response<Option[]>(getRequest(`/admin/cooperation/${kind}/options/${field}`, { keyword, parent, warehouseId, materialId, processId, editingId, mpsId })),
+    allocate: (drafts: DocumentRow[], config?: Parameters<typeof postRequest>[2]) =>
+      response<Id[]>(postRequest(`/admin/cooperation/${kind}/allocations`, { drafts }, config)),
     save: (body: DocumentRow, config?: Parameters<typeof postRequest>[2]) =>
       response<string>(body.id ? putRequest(`/admin/cooperation/${kind}`, body, config) : postRequest(`/admin/cooperation/${kind}`, body, config)),
     approvalPlan: (id: Id) => response<ApprovalPlan>(getRequest(`/admin/cooperation/${kind}/${id}/approval-plan`)),

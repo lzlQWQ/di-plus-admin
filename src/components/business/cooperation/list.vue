@@ -47,6 +47,13 @@
           <a-button v-if="canCreate" type="primary" :disabled="blocked" @click="create()"><PlusOutlined />新建</a-button>
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button v-if="canCreate" :disabled="blocked || !list.single" @click="create(list.single)">复制新增</a-button>
+          <ReceiptReview
+            v-if="kind === 'buyin' || kind === 'processin'"
+            :kind="kind"
+            :rows="list.targets"
+            :disabled="blocked || editing"
+            @saved="refresh"
+          />
           <a-dropdown v-if="downstream.length" :trigger="['click']" :disabled="!transferReady">
             <a-button :disabled="!transferReady" :title="transferHint">转单<DownOutlined /></a-button>
             <template #overlay>
@@ -72,6 +79,13 @@
             :title="list.single?.status !== 'APPROVED' ? '请选择一张已审核的物料加工单' : undefined"
             @click="openProgress"
           >加工进度</a-button>
+          <SettlementForm
+            v-if="kind === 'settle'"
+            group="coop"
+            :document-row="list.single"
+            :disabled="blocked || editing"
+            @reload-list="refresh"
+          />
           <a-button v-if="view('status')" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
           <a-button
             v-if="adjustable"
@@ -117,6 +131,7 @@
             <a-tag :color="statusColors[text]">{{ states[text] }}</a-tag>
             <a-tag v-if="adjustmentPending(kind, record)" color="gold">调整待审</a-tag>
           </template>
+          <span v-else-if="column.dataIndex === 'financeApproved'">{{ text === 'true' ? '是' : text === 'false' ? '否' : '—' }}</span>
           <span v-else-if="numeric.has(column.dataIndex)" class="decimal">{{ displayDecimal(text) }}</span>
           <template v-else-if="baseKeys.has(column.dataIndex)">{{ text || '—' }}</template>
         </template>
@@ -165,6 +180,7 @@
   import { displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
+  import SettlementForm from '/@/components/business/finance/settlement/form.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -199,6 +215,7 @@
   import AdjustmentForm from '/@/components/business/cooperation/adjustment/form.vue';
   import { adjustmentKind } from '/@/components/business/cooperation/adjustment/draft';
   import EntryField from '/@/components/business/cooperation/components/entry-field.vue';
+  import ReceiptReview from '/@/components/business/stock/components/receipt-review.vue';
   import ProcessingProgress from '/@/components/business/cooperation/components/ProcessingProgress.vue';
   import ProcessingApproval from '/@/components/business/cooperation/components/processing-approval.vue';
   import { useProcessingApproval } from '/@/components/business/cooperation/components/processing-approval';
@@ -348,6 +365,8 @@
     view('status') ? Object.keys(actions).filter((op) => permitted(op) && (meta.posting || !['post', 'reverse'].includes(op))) : []
   );
   function canExecute(op: string) {
+    // 凭图审核须在详情查看本单图片，列表不可绕过。
+    if (op === 'approve' && list.targets.some((row) => row.receiptImage)) return false;
     return !blocked.value && !editing.value && list.targets.length > 0 && list.targets.every((row) => allowed(kind, row, op));
   }
   const reasons: Record<string, string> = {
@@ -359,6 +378,7 @@
     delete: '草稿或已作废单据',
   };
   function hint(op: string) {
+    if (op === 'approve' && list.targets.some((row) => row.receiptImage)) return '请进入详情查看凭图后审核';
     if (['delete', 'unapprove', 'void'].includes(op) && list.targets.some((row) => adjustmentPending(kind, row))) return '请先处理待审调整申请';
     return canExecute(op) ? undefined : '请仅选择' + reasons[op];
   }
@@ -401,6 +421,7 @@
   }
 
   const order = [
+    ...(kind === 'buyin' || kind === 'processin' ? ['financeApproved'] : []),
     'number',
     'status',
     'date',

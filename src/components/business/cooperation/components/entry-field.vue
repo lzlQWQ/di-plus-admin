@@ -120,7 +120,8 @@
   async function load(keyword = '') {
     if (props.readonly || missingContext.value) return;
     const variant = ['color', 'size', 'skuId'].includes(props.field);
-    const parent = variant ? text(props.row.styleId) : props.field === 'mpsId' ? text(props.row.productionId) : undefined;
+    const raw = props.field === 'stockId' && ['fabricissue', 'accessoryissue'].includes(props.kind);
+    const parent = raw ? text(props.row.sourceLineId) : variant ? text(props.row.styleId) : props.field === 'mpsId' ? text(props.row.productionId) : undefined;
     if (variant && !parent) return;
     const session = captureSession(),
       token = ++epoch;

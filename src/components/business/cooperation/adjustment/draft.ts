@@ -7,6 +7,7 @@ import type {
   Adjustments,
   Application,
   Craft,
+  Fee,
   Installment,
 } from '/@/api/business/cooperation/adjustment/adjustment-model';
 import { draftValue } from '/@/components/framework/record-panel/draft-value';
@@ -14,6 +15,7 @@ import { outputAmount, text, total, validQuantity } from '/@/components/business
 import { displayDecimal } from '/@/lib/decimal';
 import { useUserStore } from '/@/store/modules/system/user';
 import type { useRowColumns } from '/@/components/business/design/row-columns';
+import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
 import type { Id } from '/@/types/id';
 
 const termFields = ['installmentDate', 'installmentAmount', 'installmentNote'];
@@ -29,8 +31,21 @@ export function adjustmentKind(kind: Kind): AdjustmentKind | undefined {
 
 export function rights(kind: AdjustmentKind) {
   const user = useUserStore();
-  const view = (key: string) =>
-    canView(kind, key) && (key !== 'installmentAmount' || canView(kind, 'totalAmount')) && (key !== 'craftPrice' || canView(kind, 'price'));
+  const currency =
+    user.hasPermission('basic:currency:query') &&
+    user.canViewField('basicCurrency', 'code') &&
+    user.canViewField('basicCurrency', 'name') &&
+    canView(kind, 'installmentCurrencyId');
+  const rate = currency && user.canViewField('basicCurrency', 'exchangeRate') && canView(kind, 'installmentRate');
+  const termAmount = canView(kind, 'installmentAmount') && canView(kind, 'totalAmount');
+  const view = (key: string) => {
+    if (key === 'installmentCurrencyId') return currency;
+    if (key === 'installmentRate') return rate;
+    if (key === 'installmentAmount') return termAmount;
+    if (key === 'installmentForeignAmount') return rate && termAmount && canView(kind, key);
+    if (key === 'feeAmount') return canView(kind, 'extraFee') && canView(kind, key);
+    return canView(kind, key) && (key !== 'craftPrice' || canView(kind, 'price'));
+  };
   const edit = (key: string) => view(key) && user.canEditField(configs[kind].resource, key);
   const apply = !!adjustmentKind(kind) && can(kind, 'adjust') && edit('adjustmentReason');
   const price = apply && can(kind, 'price');
@@ -43,6 +58,9 @@ export function rights(kind: AdjustmentKind) {
     crafts: unit && craftFields.every(edit),
     extraFee: price && edit('extraFee'),
     contractText: apply && edit('contractText'),
+    contractFiles: apply && edit('contractFiles'),
+    fees: price && ['extraFee', 'feeName', 'feeAmount', 'feeNote'].every(edit),
+    currency: apply && edit('installmentCurrencyId') && view('installmentForeignAmount') && user.canViewField('basicCurrency', 'baseFlag'),
     installments: apply && termFields.every(edit),
   };
 }
@@ -59,6 +77,8 @@ export type Draft = {
   reason: string;
   contractText: string;
   extraFee?: string | null;
+  contractFiles: UploadPreviewFile[];
+  fees: Fee[];
   installments: Installment[];
   lines: DraftLine[];
 };
@@ -76,10 +96,23 @@ export function initial(document: DocumentRow, data: Adjustments, access: Rights
     reason: '',
     contractText: access.view('contractText') ? latest?.contractText ?? '' : '',
     extraFee: access.view('extraFee') ? text(document.extraFee) : undefined,
+    contractFiles: access.view('contractFiles') ? (latest?.contractFiles ?? []).map((file) => ({ ...file })) : [],
+    fees:
+      latest?.fees?.map((fee) => ({
+        id: fee.id,
+        name: access.view('feeName') ? fee.name : undefined,
+        amount: access.view('feeAmount') ? fee.amount : undefined,
+        note: access.view('feeNote') ? fee.note : undefined,
+        rowExtensions: access.view('feeName') && fee.rowExtensions ? structuredCloneValues(fee.rowExtensions) : undefined,
+      })) ?? [],
     installments:
       latest?.installments?.map((term) => ({
         id: term.id,
         rowExtensions: term.rowExtensions && structuredCloneValues(term.rowExtensions),
+        currencyId: access.view('installmentCurrencyId') ? term.currencyId : undefined,
+        currencyName: access.view('installmentCurrencyId') ? term.currencyName : undefined,
+        rate: access.view('installmentRate') ? term.rate : undefined,
+        foreignAmount: access.view('installmentForeignAmount') ? term.foreignAmount : undefined,
         date: access.view('installmentDate') ? term.date : undefined,
         amount: access.view('installmentAmount') ? term.amount : undefined,
         note: access.view('installmentNote') ? term.note : undefined,
@@ -113,6 +146,7 @@ export function adjustmentSheet(draft: Draft) {
   return {
     adjustmentCrafts: draft.lines.flatMap((line) => line.crafts),
     adjustmentTerms: draft.installments,
+    adjustmentFees: draft.fees,
   };
 }
 
@@ -127,10 +161,13 @@ export function unitPrice(line: DraftLine) {
   if (!line.crafts.length || !line.crafts.every((c) => valid(c.price))) return line.price;
   return total(line.crafts, 'price');
 }
+export function feeAmount(draft: Draft) {
+  return draft.fees.length && draft.fees.every((row) => valid(row.amount)) ? total(draft.fees, 'amount') : draft.extraFee ?? undefined;
+}
 export function amount(draft: Draft) {
   return outputAmount(
     draft.lines.map((row) => ({ lineType: row.lineType, price: unitPrice(row), quantity: row.quantity })),
-    draft.extraFee ?? undefined
+    feeAmount(draft)
   );
 }
 
@@ -149,11 +186,39 @@ export function validate(
   const missing = fields?.missing(
     adjustmentSheet(draft),
     adjustmentSheet(base),
-    (group) => (group === 'adjustmentCrafts' && access.crafts) || (group === 'adjustmentTerms' && access.installments)
+    (group) =>
+      (group === 'adjustmentCrafts' && access.crafts) ||
+      (group === 'adjustmentTerms' && access.installments) ||
+      (group === 'adjustmentFees' && access.fees)
   );
-  if (missing) return error(missing.message, missing.group === 'adjustmentCrafts' ? 'crafts' : 'terms');
+  if (missing) return error(missing.message, missing.group === 'adjustmentCrafts' ? 'crafts' : missing.group === 'adjustmentFees' ? 'fees' : 'terms');
   const body: Application = { id: document.id, version: document.version, reason, lines: [] };
-  if (draft.extraFee !== base.extraFee && displayDecimal(draft.extraFee) !== displayDecimal(base.extraFee)) {
+  const attachments = draft.contractFiles.flatMap((file) => (file.id ? [file.id] : []));
+  if (draftValue(attachments) !== draftValue(base.contractFiles.map((file) => file.id))) {
+    if (
+      !access.contractFiles ||
+      attachments.length !== draft.contractFiles.length ||
+      attachments.length > 20 ||
+      new Set(attachments).size !== attachments.length
+    )
+      return error('请核对合同附件权限、数量和重复文件', 'files');
+    body.contractFiles = attachments;
+  }
+  if (draftValue(draft.fees) !== draftValue(base.fees)) {
+    if (!access.fees || draft.fees.length > 60) return error('请核对费用权限，最多 60 行', 'fees');
+    body.fees = [];
+    for (const [index, fee] of draft.fees.entries()) {
+      if (!fee.name?.trim() || fee.name.trim().length > 80 || !valid(fee.amount) || !validQuantity(fee.amount) || (fee.note?.length ?? 0) > 200)
+        return error('第 ' + (index + 1) + ' 行请填写费用名称和正金额，备注最多 200 字', 'fees');
+      body.fees.push({ id: fee.id, name: fee.name.trim(), amount: displayDecimal(fee.amount), note: fee.note?.trim() });
+    }
+    if (!valid(total(draft.fees, 'amount'))) return error('费用合计超出金额范围', 'fees');
+    fields?.prepare('adjustmentFees', adjustmentSheet(draft), adjustmentSheet(base), body.fees);
+  }
+  if (
+    !draft.fees.length &&
+    (base.fees.length > 0 || (draft.extraFee !== base.extraFee && displayDecimal(draft.extraFee) !== displayDecimal(base.extraFee)))
+  ) {
     if (!access.extraFee || !valid(draft.extraFee)) return error('请填写非负附加费用，最多 8 位小数');
     body.extraFee = displayDecimal(draft.extraFee);
   }
@@ -204,12 +269,21 @@ export function validate(
         return error('第 ' + (index + 1) + ' 期金额须大于零，备注最多 200 字', 'terms');
       previous = term.date;
     }
-    body.installments = draft.installments.map(({ id, date, amount, note }) => ({ id, date, amount: displayDecimal(amount), note: note?.trim() }));
+    if (!access.currency && [...base.installments, ...draft.installments].some((item) => item.currencyId))
+      return error('修改含币种的分期须有币种修改和汇率查看权限', 'terms');
+    body.installments = draft.installments.map(({ id, date, amount, note, currencyId }) => ({
+      id,
+      date,
+      amount: displayDecimal(amount),
+      note: note?.trim(),
+      ...(currencyId ? { currencyId } : {}),
+    }));
     fields?.prepare('adjustmentTerms', adjustmentSheet(draft), adjustmentSheet(base), body.installments);
   }
   if (draft.installments.length && access.view('installmentAmount') && displayDecimal(amount(draft)) !== total(draft.installments, 'amount')) {
     return error('分期合计须等于调整后总金额，请核对产出单价和费用', 'terms');
   }
-  if (!body.lines.length && body.extraFee == null && body.contractText == null && !changed) return error('请至少调整一项明细、费用、合同或分期');
+  if (!body.lines.length && body.extraFee == null && body.contractText == null && !body.contractFiles && !body.fees && !changed)
+    return error('请至少调整一项明细、费用、合同或分期');
   return { body };
 }

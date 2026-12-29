@@ -52,6 +52,7 @@
       <a-card size="small" :bordered="false">
         <div class="table-btn-block">
           <div class="table-operate-block">
+            <ReportNote :notes="notes" :row="list.single" :save="saveNote" :disabled="blocked" @saved="refresh" />
             <a-button v-if="canTrace" :disabled="blocked || !list.single" @click="list.open(list.single)">在外流水</a-button>
             <a-button v-if="canReadSource" :disabled="blocked || !origin(list.single)" @click="openDocument(list.single)">查看领料单</a-button>
             <a-button
@@ -152,6 +153,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
@@ -163,10 +165,16 @@
   import CooperationForm from '/@/components/business/cooperation/form.vue';
   import SourceFilters from './components/source-filters.vue';
   import OutsideDetail from './detail.vue';
+  import ReportNote from '/@/components/business/report-note/index.vue';
+  import { useReportNote, type NoteValue } from '/@/components/business/report-note/notes';
 
   const user = useUserStore();
+  const notes = useReportNote('cooperationOutsideNote');
+  async function saveNote(value: NoteValue) {
+    if (!list.single || blocked.value) throw new Error('请重新选择领料行');
+    await outsideApi.saveNote({ id: list.single.id, ...value });
+  }
   const permitted = computed(() => user.permissionsReady && user.hasPermission('cooperation:outside:query'));
-  const canExport = computed(() => permitted.value && user.hasPermission('cooperation:outside:export'));
   const granted = (key: string) => permitted.value && user.canViewField('cooperationOutside', key);
   const sources = computed(() =>
     !permitted.value
@@ -193,6 +201,12 @@
   const extra = ref<InstanceType<typeof SourceFilters>>();
   const expanded = ref(false);
   const sourceKind = computed(() => (granted('kind') && draft.value.kind && sources.value.includes(draft.value.kind) ? draft.value.kind : undefined));
+  const canExport = computed(
+    () =>
+      permitted.value &&
+      user.hasPermission('cooperation:outside:export') &&
+      (!sourceKind.value || user.hasPermission(configs[sourceKind.value].permission + 'export'))
+  );
   const applicable = computed(() => (sourceKind.value ? [sourceKind.value] : sources.value));
   // 当前条件下没有任何有权来源时，不展示对应列和筛选器。来源范围、工厂及仓库由服务端逐行复核。
   function view(key: string) {
@@ -241,12 +255,15 @@
       // 多来源数据由后端汇总后分页，禁止对当前页做局部筛选。
       headerQuery: true,
     }));
-    return [...staticColumns, ...(extra.value?.kind === sourceKind.value ? extra.value?.columns ?? [] : [])];
+    return [...staticColumns, ...(extra.value?.kind === sourceKind.value ? extra.value?.columns ?? [] : []), ...notes.columns.value];
   });
-  const columnKey = computed(() => baseColumns.value.map((c) => c.dataIndex + ':' + c.title).join(','));
+  const columnKey = computed(() => [
+    ...baseColumns.value.map((c) => c.dataIndex + ':' + c.title),
+    ...(extra.value?.columns ?? []).map((c) => c.headerFilterGroup),
+  ].join(','));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => baseColumns.value.some((b) => b.dataIndex === c.dataIndex));
+    columns.value = permittedColumns(next, (c) => baseColumns.value.some((b) => b.dataIndex === c.dataIndex));
   }
   watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
 
@@ -324,6 +341,7 @@
     search();
   }
   function reset() {
+    notes.reset();
     dates.value = null;
     draft.value = {};
     switchKind();
@@ -331,9 +349,19 @@
   function search() {
     const input = draft.value,
       kind = sourceKind.value;
+    const { noteFilter, noteSort, noteAsc, headerSort: order } = notes.params(paging);
     const filters: OutsideFilters = {};
+    if (noteFilter) filters.noteFilter = noteFilter;
+    if (noteSort) Object.assign(filters, { noteSort, noteAsc });
     if (paging.headerFilters?.length) filters.headerFilters = paging.headerFilters.map((filter) => ({ ...filter }));
-    if (paging.headerSort) filters.headerSort = { ...paging.headerSort };
+    if (order) {
+      // 表格按来源隔离列偏好，接口只提交当前领料类型下已授权的原字段编码。
+      const column = extra.value?.columns.find((c) => c.dataIndex === order.field && c.headerFilterGroup);
+      if (kind && extra.value?.kind === kind && column) {
+        filters.sourceSort = column.headerFilterField;
+        filters.sourceAsc = order.asc;
+      } else if (Object.hasOwn(fields, order.field)) filters.headerSort = { ...order };
+    }
     if (keywordTitle.value && input.keyword?.trim()) filters.keyword = input.keyword.trim();
     if (view('factoryName') && input.factory?.trim()) filters.factory = input.factory.trim();
     if (view('warehouseName') && input.warehouse?.trim()) filters.warehouse = input.warehouse.trim();

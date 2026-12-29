@@ -19,6 +19,7 @@
         保存草稿即占用，剩余数量可下次转入。重新查询会清空勾选。
       </span>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.COOPERATION_SOURCE"
         :loading="loading"
         row-key="value"
         :columns="columns"
@@ -65,6 +66,8 @@
 
 <script setup lang="ts">
   import { ref, computed, onBeforeUnmount, watch } from 'vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { detailHeader } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { cooperationApi, captions, type Kind, type Option, type Line } from '/@/api/business/cooperation/cooperation-api';
@@ -97,17 +100,19 @@
     props.withLoss ? validConsumption(row.take, row.lossQuantity, row.available) : validQuantity(row.take, row.available);
   const invalid = computed(() => chosen.value.some((row) => !valid(row)));
   const columns = computed(() => [
-    { dataIndex: 'label', title: '来源明细', width: 205, headerQuery: false },
+    { dataIndex: 'label', title: '来源明细', width: 205 },
     ...['styleId', 'skuId', 'materialId', 'po', 'color', 'size', 'spec', 'stockId', 'available']
       .filter((key) => props.fields.includes(key) && (key !== 'skuId' || choices.value.some((row: Option) => row.skuName)))
       .map((key) => ({
         dataIndex: key.replace(/Id$/, 'Name'),
         title: captions[key],
         width: key.endsWith('Id') ? 215 : 115,
-        headerQuery: false,
+        ...detailHeader(key === 'available', (row: Option) => Reflect.get(row, key.replace(/Id$/, 'Name'))),
       })),
-    { dataIndex: 'take', title: props.kind === 'consume' ? '本次实耗' : '本次数量', width: 134, fixed: 'right', headerQuery: false },
-    ...(props.withLoss ? [{ dataIndex: 'lossQuantity', title: '本次损耗', width: 134, fixed: 'right', headerQuery: false }] : []),
+    { dataIndex: 'take', title: props.kind === 'consume' ? '本次实耗' : '本次数量', width: 134, fixed: 'right',
+      ...detailHeader(true, (row: Option) => row.take) },
+    ...(props.withLoss ? [{ dataIndex: 'lossQuantity', title: '本次损耗', width: 134, fixed: 'right',
+      ...detailHeader(true, (row: Option) => row.lossQuantity) }] : []),
   ]);
   let epoch = 0;
   async function load() {

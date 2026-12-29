@@ -5,6 +5,14 @@ import Outside from '../list.vue';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), open: vi.fn(), denied: new Set<string>(), capture: vi.fn() }));
 vi.mock('/@/lib/axios', () => ({ getRequest: mocks.get, getDownload: mocks.download }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/report-note/notes', () => ({
+  useReportNote: () => ({
+    columns: { value: [] },
+    params: (input: object) => input,
+    reset: () => undefined,
+  }),
+}));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: mocks.capture } }));
 vi.mock('/@/store/modules/system/user', () => ({
@@ -44,7 +52,7 @@ vi.mock('/@/components/business/design/page-design', () => ({
     schema: ref(),
     filters: ref({}),
     searchable: ref([{}]),
-    columns: ref([{ title: '跟单标记', dataIndex: 'trace' }]),
+    columns: ref([{ title: '跟单标记', dataIndex: 'trace', headerFilterGroup: 'cooperationFabricpick' }]),
     display: () => '样例',
     activeCount: ref(0),
   }),
@@ -108,6 +116,20 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('外协在外库存台账', () => {
+  it('单一领料类型下按原单排序，导出保持顺序，切换来源时清空', async () => {
+    const { root, find, changeKind } = await mount();
+    await changeKind('fabricpick');
+    const table = find('table');
+    table.query.headerSort = { field: 'fabricpick.trace', asc: false };
+    table.onQueryChange();
+    await settle();
+    const order = { kind: 'fabricpick', sourceSort: 'trace', sourceAsc: false };
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/cooperation/outside/page', expect.objectContaining(order));
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/cooperation/outside/exports', expect.objectContaining(order));
+    await changeKind('accessorypick');
+    expect(mocks.get.mock.lastCall?.[1].sourceSort).toBeUndefined();
+  });
   it('跨页排序与导出使用相同表头，切换领料来源会清空表头', async () => {
     const { root, find, changeKind } = await mount();
     const table = find('table');
