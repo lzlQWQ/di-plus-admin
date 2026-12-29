@@ -4,7 +4,7 @@
     class="finished-panel"
     :open="visible"
     :title="title"
-    :navigation="original ? navigation : undefined"
+    :navigation="original ? props.navigation : undefined"
     :busy="locked"
     :dirty="dirty"
     :draft="tracked"
@@ -18,7 +18,8 @@
       <RecordSection class="sheet-card" title="检验信息">
         <template #meta>
           <a-tag v-if="original?.status && view('status')" :color="colors[original.status]">{{ states[original.status] }}</a-tag>
-          <a-tag v-if="!dirty && original && view('passed') && original.passed != null" :color="original.passed ? 'success' : 'error'">{{
+          <a-tag v-if="!dirty && original?.pendingResult && view('passed')" color="gold">待确认</a-tag>
+          <a-tag v-else-if="!dirty && original && view('passed') && original.passed != null" :color="original.passed ? 'success' : 'error'">{{
             original.passed ? '合格' : '不合格'
           }}</a-tag>
           <span v-if="!dirty && original && view('goodQty') && original.goodQty != null">合格 {{ displayDecimal(original.goodQty) }} 件</span>
@@ -36,6 +37,12 @@
                 @click="openMps"
                 >{{ draft.mpsNo }}</a
               >
+              <a
+                v-else-if="key === 'sampleNo' && draft.sampleId && view('sampleId') && router && original && !dirty && !locked"
+                title="查看样品订单"
+                @click="openSample"
+                >{{ draft.sampleNo }}</a
+              >
               <span v-else class="readonly">{{ numeric.has(key) ? displayDecimal(draft[key]) : draft[key] }}</span>
             </a-descriptions-item>
           </a-descriptions>
@@ -50,7 +57,13 @@
               :class="{ wide: key === 'remark' }"
             >
               <template v-if="!write(key)">
-                <span class="readonly">{{ numeric.has(key) ? displayDecimal(draft[key]) : draft[key] || '—' }}</span>
+                <span class="readonly">{{
+                  key === 'inspectionStage'
+                    ? stages[draft.inspectionStage ?? ''] || '—'
+                    : numeric.has(key)
+                    ? displayDecimal(draft[key])
+                    : draft[key] || '—'
+                }}</span>
                 <span v-if="editable && key !== 'date'" class="blocked">【无修改权限】</span>
               </template>
               <a-date-picker
@@ -61,8 +74,15 @@
                 aria-label="送检日期"
                 @change="changeDate"
               />
+              <a-select
+                v-else-if="key === 'inspectionStage'"
+                v-model:value="draft.inspectionStage"
+                aria-label="检验阶段"
+                placeholder="选择阶段"
+                :options="stageOptions"
+              />
               <DecimalNumber
-                v-else-if="key === 'batchQty' || key === 'inspectionQty' || key === 'badQty'"
+                v-else-if="key === 'batchQty' || key === 'inspectionQty' || key === 'badQty' || key === 'minorQty' || key === 'majorQty'"
                 v-model:value="draft[key]"
                 :aria-label="titles[key]"
                 :controls="false"
@@ -83,6 +103,7 @@
             >
             <span v-if="!original">保存后锁定送检日期和方案。</span>
           </a-space>
+          <CriterionPicker v-if="canPickResult" kind="ITEM" with-levels :disabled="locked" @pick="pickResult" />
           <InlineFields :disabled="!editable || locked" :unsaved="dirty || locked" />
         </div>
       </RecordSection>
@@ -128,15 +149,36 @@
               :max-upload-size="9"
               button-text="添加图片"
               :disabled="busy || !write('defectImages') || !imagesComplete"
-              @pending="uploading = $event"
+              @pending="toggleUpload('defect', $event)"
               @change="changeFiles"
             />
             <span v-if="editable && !write('defectImages')" class="blocked">【无修改权限】</span>
             <span v-if="!imagesComplete" class="hint">部分原图不可访问，已保留原关联。</span>
           </a-form-item>
+          <a-form-item v-if="shown('prenatalImages')" name="prenatalImages" label="产前图片" data-design-field="prenatalImages">
+            <FileUpload
+              :default-file-list="draft.prenatalFiles ?? []"
+              multiple
+              accept=".jpg,.jpeg,.png,.webp"
+              :max-upload-size="9"
+              button-text="添加产前图"
+              :disabled="busy || !write('prenatalImages') || !availableImages(draft.prenatalImages, draft.prenatalFiles)"
+              @pending="toggleUpload('prenatal', $event)"
+              @change="prenatalFiles"
+            />
+            <span v-if="!availableImages(draft.prenatalImages, draft.prenatalFiles)" class="hint">部分产前图不可访问，已保留原关联。</span>
+          </a-form-item>
         </a-form>
         <template v-else>
+          <a-space v-if="tab === 'RESULT' && write('resultStatus')" wrap>
+            <span>整组判定</span>
+            <a-button v-for="item in resultChoices" :key="item.value" size="small" :disabled="locked" @click="setResultGroup(item.value)">{{
+              item.label
+            }}</a-button>
+            <span class="hint">待确认项目可存草稿，完成判定后才能审核。</span>
+          </a-space>
           <RecordTable
+            :table-id="TABLE_ID_CONST.EMBEDDED.FINISHED_LINES"
             :key="tab"
             :row-key="lineKey"
             :columns="columns"
@@ -152,13 +194,73 @@
           >
             <template #bodyCell="{ column, record, text, index }">
               <template v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</template>
+              <a-select
+                v-else-if="column.dataIndex === 'resultStatus' && write('resultStatus')"
+                v-model:value="record.resultStatus"
+                :options="resultChoices"
+                aria-label="项目检验结果"
+                :disabled="locked"
+              />
+              <template v-else-if="column.dataIndex === 'resultStatus'">{{ resultNames[record.resultStatus] || '—' }}</template>
+              <template v-else-if="column.dataIndex === 'resultImages'">
+                <FileUpload
+                  :key="lineKey(record)"
+                  :default-file-list="record.resultFiles ?? []"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp"
+                  :max-upload-size="9"
+                  button-text="添加项目图"
+                  :disabled="busy || !write('resultImages') || !availableImages(record.resultImages, record.resultFiles)"
+                  @pending="toggleUpload('result-' + lineKey(record), $event)"
+                  @change="resultFiles(record, $event)"
+                />
+                <span v-if="!availableImages(record.resultImages, record.resultFiles)" class="hint">原图不可访问，已保留原关联。</span>
+              </template>
+              <a-button
+                v-else-if="column.dataIndex === 'removeResult'"
+                type="link"
+                danger
+                :disabled="locked || !canRemoveResult(record)"
+                @click="removeResult(record)"
+                >移除</a-button
+              >
               <RowCell v-else-if="column.dynamic" group="lines" :item="column.dynamic" :rows="[record]" :editable="write('lines') && !locked" />
+              <a-input
+                v-else-if="column.dataIndex === 'craftPosition' && write('craftPosition')"
+                v-model:value="record.craftPosition"
+                :maxlength="160"
+                aria-label="检验工艺部位"
+                :disabled="locked"
+              />
+              <FileUpload
+                v-else-if="column.dataIndex === 'craftImages'"
+                :key="lineKey(record)"
+                :default-file-list="record.craftFiles ?? []"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp"
+                :max-upload-size="9"
+                button-text="添加工艺图"
+                :disabled="busy || !write('craftImages') || !availableImages(record.craftImages, record.craftFiles)"
+                @pending="toggleUpload('craft-' + lineKey(record), $event)"
+                @change="craftFiles(record, $event)"
+              />
+              <a-radio-group
+                v-else-if="column.dataIndex === 'bomInspected' && write('bomInspected')"
+                v-model:value="record.bomInspected"
+                :disabled="locked"
+                aria-label="用料检查状态"
+              >
+                <a-radio :value="true">已检</a-radio><a-radio :value="false">未检</a-radio>
+              </a-radio-group>
+              <template v-else-if="column.dataIndex === 'bomInspected' || column.dataIndex === 'priorBomInspected'">{{
+                text == null ? '—' : text ? '已检' : '未检'
+              }}</template>
               <DecimalNumber
-                v-else-if="column.dataIndex === 'actual' && write('actual')"
-                v-model:value="record.actual"
+                v-else-if="['actual', 'washActual', 'minorDefects', 'majorDefects'].includes(column.dataIndex) && write(column.dataIndex)"
+                v-model:value="record[column.dataIndex]"
                 :disabled="locked"
                 :controls="false"
-                aria-label="实测值"
+                :aria-label="titles[column.dataIndex]"
               />
               <a-radio-group
                 v-else-if="column.dataIndex === 'qualified' && record.kind !== 'SIZE' && write('qualified')"
@@ -258,6 +360,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import { draftValue } from '/@/components/framework/record-panel/draft-value';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -268,6 +371,9 @@
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
+  import CriterionPicker from '/@/views/business/quality/criterion/components/criterion-picker.vue';
+  import type { QualityCriterionVO } from '/@/api/business/quality/criterion/criterion-model';
+  import type { ResultStatus } from '/@/api/business/quality/finished/finished-model';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { Id } from '/@/types/id';
   import { finishedApi as api } from '/@/api/business/quality/finished/finished-api';
@@ -286,6 +392,7 @@
     operations,
     colors,
     states,
+    stages,
     numeric,
     titles,
     auditKeys,
@@ -298,18 +405,24 @@
     summaryKeys,
     groups,
   } from './access';
-  defineProps<{ navigation?: RecordNavigation }>();
+  const props = defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
   const router = inject(routerKey, null);
-  const { can, view, write: canWrite, missing, allowed, transfer, recheck } = useFinishedAccess();
+  const stageOptions = Object.entries(stages).map(([value, label]) => ({ value, label }));
+  const { can, view, write: canWrite, missing, allowed, transfer, sampleTransfer, recheck } = useFinishedAccess();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const extra = useInlineFields(meta.resource);
   const rows = useRowColumns(extra.design);
   const busy = ref(false),
-    uploading = ref(false),
+    pendingUploads = ref(new Set<string>()),
     visible = ref(false),
     collapsed = ref(false);
+  const uploading = computed(() => pendingUploads.value.size > 0);
+  function toggleUpload(key: string, pending: boolean) {
+    if (pending) pendingUploads.value.add(key);
+    else pendingUploads.value.delete(key);
+  }
   const locked = computed(() => busy.value || uploading.value);
   const files = ref<UploadPreviewFile[]>([]);
   const draft = ref<Partial<Inspection>>({}),
@@ -332,7 +445,7 @@
   const editable = computed(() =>
     original.value
       ? can('update') && view('status') && view('lineQuantity') && original.value.status === 'DRAFT'
-      : !!source.value && (parent.value ? recheck(parent.value) : transfer())
+      : !!source.value && (parent.value ? recheck(parent.value) : 'sampleId' in source.value ? sampleTransfer() : transfer())
   );
   const complete = computed(
     () =>
@@ -343,11 +456,11 @@
   const write = (key: string) => editable.value && canWrite(key, mode.value) && (!['lines', ...lineInputs].includes(key) || complete.value);
   const required = (key: string) => requiredFields.some((f) => f === key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) => view(key) && (required(key) || extra.design.shown(key));
-  const fields = computed(() => headerInputs.filter((k) => k !== 'defect' && k !== 'defectImages' && shown(k)));
+  const fields = computed(() => headerInputs.filter((k) => k !== 'defect' && k !== 'defectImages' && k !== 'prenatalImages' && shown(k)));
   const summary = computed(() => summaryKeys.filter((k) => shown(k) && draft.value[k] != null && draft.value[k] !== ''));
   const brief = computed(() =>
     summary.value
-      .filter((k) => ['mpsNo', 'itemCode', 'color', 'sizeName'].includes(k))
+      .filter((k) => ['mpsNo', 'sampleNo', 'itemCode', 'color', 'sizeName'].includes(k))
       .map((k) => draft.value[k])
       .join(' · ')
   );
@@ -371,6 +484,101 @@
     draft.value.defectImages = list.map((file) => file.id).join(',');
   }
 
+  function availableImages(ids?: string, list?: UploadPreviewFile[]) {
+    return !ids || ids.split(',').every((id) => list?.some((file) => file.id === id));
+  }
+  function prenatalFiles(list: UploadPreviewFile[]) {
+    const doc = draft.value;
+    if (
+      !write('prenatalImages') ||
+      busy.value ||
+      !availableImages(doc.prenatalImages, doc.prenatalFiles) ||
+      list.length > 9 ||
+      list.some((file) => !file.id)
+    )
+      return;
+    doc.prenatalFiles = [...list];
+    doc.prenatalImages = list.map((file) => file.id).join(',');
+  }
+  function craftFiles(row: InspectionLine, list: UploadPreviewFile[]) {
+    if (
+      row.kind !== 'CRAFT' ||
+      !write('craftImages') ||
+      busy.value ||
+      !availableImages(row.craftImages, row.craftFiles) ||
+      list.length > 9 ||
+      list.some((file) => !file.id)
+    )
+      return;
+    row.craftFiles = [...list];
+    row.craftImages = list.map((file) => file.id).join(',');
+  }
+  const resultNames: Record<string, string> = { PASS: '合格', FAIL: '不合格', PENDING: '待确认', NA: '不适用' };
+  const resultChoices = Object.entries(resultNames).map(([value, label]) => ({ value: value as ResultStatus, label }));
+  const canPickResult = computed(
+    () => write('criterionId') && write('lines') && write('resultStatus') && view('label') && !parent.value && !original.value?.parentId
+  );
+  function pickResult(item: QualityCriterionVO) {
+    if (!canPickResult.value || locked.value || !item.id || item.version == null || item.kind !== 'ITEM' || item.disabledFlag !== false || !item.name)
+      return;
+    if (lines.value.some((row) => row.criterionId === item.id)) {
+      message.warning('该项目已选，请勿重复添加');
+      return;
+    }
+    if (lines.value.length >= 2000) {
+      message.warning('检验项目不能超过两千条');
+      return;
+    }
+    const row: InspectionLine = {
+      newResult: true,
+      kind: 'RESULT',
+      sourceKey: 'RESULT-' + item.id,
+      criterionId: item.id,
+      criterionVersion: item.version,
+      label: item.name,
+      resultStatus: 'PENDING',
+    };
+    draft.value.lines = [...lines.value, row];
+    tab.value = 'RESULT';
+    reveal(lines.value.at(-1));
+  }
+  function resultFiles(row: InspectionLine, list: UploadPreviewFile[]) {
+    if (
+      row.kind !== 'RESULT' ||
+      !write('resultImages') ||
+      busy.value ||
+      !availableImages(row.resultImages, row.resultFiles) ||
+      list.length > 9 ||
+      list.some((file) => !file.id)
+    )
+      return;
+    row.resultFiles = [...list];
+    row.resultImages = list.map((file) => file.id).join(',');
+  }
+  function setResultGroup(status: ResultStatus) {
+    if (locked.value || !write('resultStatus') || tab.value !== 'RESULT') return;
+    for (const row of lines.value) if (row.kind === 'RESULT') row.resultStatus = status;
+  }
+  function canRemoveResult(row: InspectionLine) {
+    return (
+      row.kind === 'RESULT' &&
+      canPickResult.value &&
+      (!row.resultImages || write('resultImages')) &&
+      (!row.note || write('note')) &&
+      (row.minorDefects == null || write('minorDefects')) &&
+      (row.majorDefects == null || write('majorDefects'))
+    );
+  }
+  function removeResult(row: InspectionLine) {
+    if (!canRemoveResult(row) || locked.value) return;
+    ask(
+      '移除当前检验项目及其图片关联？',
+      () => {
+        if (canRemoveResult(row)) draft.value.lines = lines.value.filter((other) => other.sourceKey !== row.sourceKey);
+      },
+      true
+    );
+  }
   type Tab = Kind | 'defect' | 'all';
   const tab = ref<Tab>('defect');
   const lines = computed(() => (view('lines') ? draft.value.lines ?? [] : []));
@@ -382,34 +590,77 @@
         if (count) result.push({ key, label: groups[key] + ' · ' + count });
       }
     } else if (lines.value.length) result.push({ key: 'all', label: '检验明细' });
-    if (shown('defect') || shown('defectImages')) result.push({ key: 'defect', label: '缺陷与图片' });
+    if (shown('defect') || shown('defectImages') || shown('prenatalImages')) result.push({ key: 'defect', label: '缺陷与图片' });
     return result;
   });
   watch(tabs, (items) => {
     if (!items.some((item) => item.key === tab.value)) tab.value = items[0]?.key ?? 'defect';
   });
   const activeRows = computed(() => lines.value.filter((line) => tab.value === 'all' || line.kind === tab.value));
-  const widths: Record<string, number> = { label: 180, standard: 246, tolerance: 106, qualified: 190, actual: 140, note: 234 };
+  const widths: Record<string, number> = {
+    label: 180,
+    standard: 246,
+    tolerance: 106,
+    negativeTolerance: 106,
+    washStandard: 122,
+    washActual: 140,
+    craftPosition: 180,
+    craftImages: 270,
+    bomInspected: 168,
+    resultStatus: 155,
+    resultImages: 285,
+    priorBomInspected: 175,
+    minorDefects: 148,
+    majorDefects: 148,
+    qualified: 190,
+    actual: 140,
+    note: 234,
+  };
   const inputColumn = (key: string) =>
     lineInputs.some((field) => field === key) && !(tab.value === 'SIZE' && key === 'qualified') && tab.value !== 'all';
   const columns = computed(() => {
     const keys =
-      tab.value === 'SIZE' || tab.value === 'all'
-        ? ['label', 'standard', 'tolerance', 'actual', 'qualified', 'note']
-        : ['label', 'standard', 'qualified', 'note'];
+      tab.value === 'RESULT'
+        ? ['label', 'resultStatus', 'resultImages', 'minorDefects', 'majorDefects', 'note']
+        : tab.value === 'SIZE' || tab.value === 'all'
+        ? [
+            'label',
+            'standard',
+            'tolerance',
+            'negativeTolerance',
+            'actual',
+            'washStandard',
+            'washActual',
+            'qualified',
+            'minorDefects',
+            'majorDefects',
+            'note',
+          ]
+        : [
+            'label',
+            'standard',
+            ...(tab.value === 'CRAFT' ? ['craftPosition', 'craftImages'] : ['priorBomInspected', 'bomInspected']),
+            'qualified',
+            'minorDefects',
+            'majorDefects',
+            'note',
+          ];
     return [
       { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
       ...keys.filter(shown).map((key) => ({
         dataIndex: key,
-        title: titles[key] + (inputColumn(key) && write(key) && key !== 'note' ? ' *' : ''),
+        title: titles[key] + (inputColumn(key) && write(key) && ['actual', 'qualified'].includes(key) ? ' *' : ''),
         width: widths[key],
-        ...detailHeader(numeric.has(key) || (key === 'standard' && tab.value === 'SIZE'), (row: InspectionLine) => {
-          if (key !== 'qualified') return Reflect.get(row, key);
-          const result = verdict(row);
-          return result == null ? (row.kind === 'SIZE' ? '按实测值判定' : '') : result ? '合格' : '不合格';
-        }),
+        ...(key === 'craftImages' || key === 'resultImages'
+          ? { headerQuery: false }
+          : detailHeader(numeric.has(key) || (key === 'standard' && tab.value === 'SIZE'), (row: InspectionLine) => {
+              if (key !== 'qualified') return Reflect.get(row, key);
+              const result = verdict(row);
+              return result == null ? (row.kind === 'SIZE' ? '按实测值判定' : '') : result ? '合格' : '不合格';
+            })),
       })),
       ...rows.columns('lines'),
+      ...(tab.value === 'RESULT' && canPickResult.value ? [{ dataIndex: 'removeResult', title: '操作', width: 90, headerQuery: false }] : []),
     ];
   });
   provideRowSheet(
@@ -417,8 +668,19 @@
     (key) => write(key) && !locked.value,
     () => original.value
   );
-  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal: revealIndex } =
-    useDetailPage(activeRows);
+  const {
+    detailTable,
+    page,
+    size,
+    offset,
+    matched,
+    hasPages,
+    localPage,
+    switchPage,
+    queryChanged,
+    syncRows,
+    reveal: revealIndex,
+  } = useDetailPage(activeRows);
   watch(tab, () => (page.value = 1), { flush: 'sync' });
   function reveal(row?: InspectionLine) {
     if (!row) return;
@@ -427,15 +689,24 @@
   }
   function verdict(row: InspectionLine) {
     if (!view('qualified')) return;
-    if (row.kind !== 'SIZE') return row.qualified;
+    if (row.kind === 'RESULT') return row.resultStatus === 'FAIL' ? false : row.resultStatus === 'PASS' ? true : undefined;
+    if (row.kind !== 'SIZE' || !editable.value) return row.qualified;
+    if (original.value && (!view('washActual') || !view('washStandard') || !view('negativeTolerance'))) return row.qualified;
     if (!view('actual') || !view('standard') || !view('tolerance')) return row.qualified;
     const actual = displayDecimal(row.actual),
       standard = displayDecimal(row.standard);
     if (!/^\d+(?:\.\d+)?$/.test(actual) || !/^\d+(?:\.\d+)?$/.test(standard)) return;
-    return new Decimal(actual)
-      .minus(standard)
-      .abs()
-      .lte(row.tolerance ?? '0');
+    const within = (actual: string, standard: string) => {
+      const delta = new Decimal(actual).minus(standard);
+      return delta.abs().lte((delta.isNegative() ? row.negativeTolerance : undefined) ?? row.tolerance ?? '0');
+    };
+    if (!within(actual, standard)) return false;
+    if (row.washStandard != null && row.washActual != null) {
+      const wash = displayDecimal(row.washActual);
+      if (!/^\d+(?:\.\d+)?$/.test(wash)) return;
+      return within(wash, row.washStandard);
+    }
+    return true;
   }
   const defective = computed(
     () =>
@@ -447,7 +718,8 @@
     epoch++;
     confirm?.destroy();
     confirm = undefined;
-    visible.value = busy.value = uploading.value = collapsed.value = false;
+    pendingUploads.value.clear();
+    visible.value = busy.value = collapsed.value = false;
     original.value = parent.value = source.value = undefined;
     files.value = [];
     draft.value = {};
@@ -458,6 +730,11 @@
     return !visible.value || !!(await panel.value?.requestClose());
   }
   const valid = (token: number) => token === epoch && isCurrentSession(session) && can('query');
+  function openSample() {
+    const id = original.value?.sampleId;
+    if (id && shown('sampleNo') && view('sampleId') && !dirty.value && !locked.value && isCurrentSession(session))
+      void router?.push({ path: '/business/sample/order/list', query: { sampleId: id } });
+  }
   function openMps() {
     const id = original.value?.mpsId;
     if (id && shown('mpsNo') && view('mpsId') && !dirty.value && !locked.value && isCurrentSession(session))
@@ -472,8 +749,10 @@
     const keys = ['kind', 'label', 'standard', 'qualified'];
     if (record.lines.some((line) => line.kind === 'SIZE')) keys.push('tolerance');
     const denied = keys.filter((k) => !view(k));
+    if (record.lines.some((row) => row.kind === 'RESULT') && !canWrite('resultStatus', op)) denied.push('resultStatus');
     for (const k of ['actual', 'qualified']) {
-      if (record.lines.some((r) => (k === 'actual' ? r.kind === 'SIZE' : r.kind !== 'SIZE')) && !canWrite(k, op)) denied.push(k);
+      if (record.lines.some((r) => (k === 'actual' ? r.kind === 'SIZE' : r.kind !== 'SIZE' && r.kind !== 'RESULT')) && !canWrite(k, op))
+        denied.push(k);
     }
     if (denied.length) return '缺少检验项目查看或新增权限 · ' + denied.map((k) => titles[k]).join('、');
   }
@@ -482,8 +761,8 @@
     if (visible.value || locked.value || !can('query')) return;
     const op = ancestor ? 'recheck' : 'add';
     if (!id) {
-      if (!origin || (ancestor ? !recheck(ancestor) : !transfer())) return;
-      const denied = missing(op);
+      if (!origin || (ancestor ? !recheck(ancestor) : 'sampleId' in origin ? !sampleTransfer() : !transfer())) return;
+      const denied = missing(op, 'sampleId' in origin);
       if (denied.length) {
         message.warning('缺少新增或查看权限 · ' + denied.map((k) => titles[k]).join('、'));
         return;
@@ -539,9 +818,19 @@
         return;
       }
       const signature = (entries: InspectionLine[] = []) =>
-        entries.map(({ sourceKey, kind, label, standard, tolerance }) => ({ sourceKey, kind, label, standard, tolerance }));
+        entries
+          .filter((row) => !row.newResult)
+          .map(({ sourceKey, kind, label, standard, tolerance, negativeTolerance, washStandard }) => ({
+            sourceKey,
+            kind,
+            label,
+            standard,
+            tolerance,
+            negativeTolerance,
+            washStandard,
+          }));
       if (draftValue(signature(data.lines)) !== draftValue(signature(lines.value))) {
-        message.warning('制单检验项目已变化，请重新选择来源');
+        message.warning('来源检验项目已变化，请重新选择来源');
         return;
       }
       const current = draft.value;
@@ -552,7 +841,12 @@
         batchQty: current.batchQty,
         inspectionQty: current.inspectionQty,
         badQty: current.badQty,
+        inspectionStage: current.inspectionStage,
+        minorQty: current.minorQty,
+        majorQty: current.majorQty,
         defect: current.defect,
+        prenatalImages: current.prenatalImages,
+        prenatalFiles: current.prenatalFiles,
         defectImages: current.defectImages,
         remark: current.remark,
       };
@@ -563,7 +857,7 @@
     }
   }
   function warn(text: string, field?: string) {
-    if (field === 'defect' || field === 'defectImages') tab.value = 'defect';
+    if (field === 'defect' || field === 'defectImages' || field === 'prenatalImages') tab.value = 'defect';
     else collapsed.value = false;
     message.warning(text);
     return undefined;
@@ -581,16 +875,31 @@
     const patch = changes(draft.value, old, write);
     if (write('lines') && (!old || draftValue(lines.value) !== draftValue(old.lines))) {
       const originalRows = new Map(old?.lines?.map((row) => [row.id, row]));
+      const removed = (old?.lines ?? [])
+        .filter((row) => row.id && row.kind === 'RESULT' && !lines.value.some((current) => current.id === row.id))
+        .map((row) => row.id);
+      if (removed.length) patch.removedResultIds = removed;
       const submitted: Record<string, unknown>[] = [];
       for (const [i, row] of lines.value.entries()) {
         const previous = row.id ? originalRows.get(row.id) : undefined;
         const size = row.kind === 'SIZE';
         if (
           (size && write('actual') && !/^\d{1,16}(?:\.\d{1,8})?$/.test(displayDecimal(row.actual))) ||
-          (!size && write('qualified') && row.qualified == null)
+          (!size && row.kind !== 'RESULT' && write('qualified') && row.qualified == null) ||
+          (row.kind === 'RESULT' && write('resultStatus') && !row.resultStatus)
         ) {
           reveal(row);
           return warn('第 ' + (i + 1) + ' 个检验项目' + (size ? '请填写非负实测值，最多16位整数、8位小数' : '请选择合格或不合格'));
+        }
+        if (size && write('washActual') && row.washActual != null && !/^\d{1,16}(?:\.\d{1,8})?$/.test(displayDecimal(row.washActual))) {
+          reveal(row);
+          return warn('请填写有效的洗后实测值');
+        }
+        for (const key of ['minorDefects', 'majorDefects'] as const) {
+          if (write(key) && row[key] != null && !/^\d{1,9}$/.test(displayDecimal(row[key]))) {
+            reveal(row);
+            return warn(titles[key] + '必须为9位以内非负整数');
+          }
         }
         submitted.push(lineChanges(row, previous, write));
       }
@@ -607,8 +916,10 @@
     if (!old && source.value) {
       Object.assign(patch, source.value);
       // 预览时尚未匹配到方案也要校验，避免保存时无提示地改用新发布版本。
-      if (draft.value.mpsVersion != null) {
-        patch.mpsVersion = draft.value.mpsVersion;
+      if (draft.value.mpsVersion != null || draft.value.sampleVersion != null) {
+        if (draft.value.mpsVersion != null) patch.mpsVersion = draft.value.mpsVersion;
+        if (draft.value.sampleVersion != null) patch.sampleVersion = draft.value.sampleVersion;
+        if (draft.value.gradeVersion != null) patch.gradeVersion = draft.value.gradeVersion;
         if (view('planId')) patch.expectedPlanId = draft.value.planId ?? '0';
       }
     }

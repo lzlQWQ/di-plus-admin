@@ -1,5 +1,5 @@
 <template>
-  <a-alert v-if="can('query') && !sourceVisible()" type="warning" show-icon message="请确认生产制单和制单配码的查看权限" />
+  <a-alert v-if="can('query') && !sourceVisible()" type="warning" show-icon message="请核对生产制单或样品订单及其配码的查看权限" />
   <section v-else-if="can('query')" class="inspection-list">
     <a-form class="query-form" :model="query" @finish="search">
       <a-row class="query-form-row">
@@ -12,8 +12,24 @@
         <a-form-item v-if="view('number')" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" placeholder="搜索检验单号" aria-label="单据编号" allow-clear :maxlength="100" />
         </a-form-item>
-        <a-form-item v-if="mpsId || parentId" class="query-form-item">
-          <a-tag color="blue" closable @close.prevent="clearSource">{{ mpsId ? '仅当前制单' : '仅当前原单的复检' }}</a-tag>
+        <a-form-item v-if="view('hasPrenatal')" class="query-form-item">
+          <a-select
+            v-model:value="prenatalFilter"
+            aria-label="产前图片"
+            allow-clear
+            placeholder="产前图片"
+            class="prenatal-filter"
+            :options="[
+              { value: 'yes', label: '有产前图' },
+              { value: 'no', label: '无产前图' },
+            ]"
+            @change="search"
+          />
+        </a-form-item>
+        <a-form-item v-if="mpsId || sampleId || parentId" class="query-form-item">
+          <a-tag color="blue" closable @close.prevent="clearSource">{{
+            mpsId ? '仅当前制单' : sampleId ? '仅当前样品订单' : '仅当前原单的复检'
+          }}</a-tag>
         </a-form-item>
         <a-form-item v-if="view('date')" class="query-form-item" label="送检日期">
           <a-range-picker v-model:value="dates" value-format="YYYY-MM-DD" @change="dateChange" />
@@ -35,8 +51,11 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="transfer()" type="primary" :disabled="blocked || !!parentId" data-design-button="新建" @click="create"
+          <a-button v-if="transfer() && !sampleId" type="primary" :disabled="blocked || !!parentId" data-design-button="新建" @click="create"
             ><PlusOutlined />新建</a-button
+          >
+          <a-button v-if="sampleTransfer() && !mpsId && !parentId" :disabled="blocked" data-design-button="样单送检" @click="createSample"
+            >样单送检</a-button
           >
           <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button
@@ -49,15 +68,17 @@
           <a-button v-for="op in operations" :key="op" :danger="op === 'void'" :disabled="!canExecute(op)" :title="hint(op)" @click="execute(op)">{{
             actions[op]
           }}</a-button>
+          <a-button v-if="can('print')" :disabled="blocked || !list.single || editing" @click="printSelected">打印</a-button>
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
           <a-button
             v-if="can('export')"
             v-privilege="meta.permission + 'export'"
             :disabled="blocked || !applied"
             :loading="exporting"
-            @click="exportExcel"
+            @click="exportExcel()"
             >导出</a-button
           >
+          <a-button v-if="canGroup()" :disabled="blocked || !applied || exporting" @click="exportExcel(true)">制单汇总导出</a-button>
           <CompanyTools
             ref="company"
             :module="meta.resource"
@@ -90,7 +111,10 @@
       >
         <template #bodyCell="{ column, text, record }">
           <a v-if="column.dataIndex === 'number' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
+          <span v-else-if="column.dataIndex === 'hasPrenatal'">{{ text == null ? '—' : text ? '有' : '无' }}</span>
+          <span v-else-if="column.dataIndex === 'inspectionStage'">{{ stages[text] || '—' }}</span>
           <a-tag v-else-if="column.dataIndex === 'status' && states[text]" :color="colors[text]">{{ states[text] }}</a-tag>
+          <a-tag v-else-if="column.dataIndex === 'passed' && record.pendingResult" color="gold">待确认</a-tag>
           <a-tag v-else-if="column.dataIndex === 'passed' && typeof text === 'boolean'" :color="text ? 'success' : 'error'">{{
             text ? '合格' : '不合格'
           }}</a-tag>
@@ -118,6 +142,7 @@
         />
       </div>
     </a-card>
+    <SamplePicker v-if="sampleChoosing" :sample-id="sampleId" @pick="acceptSample" @cancel="sampleChoosing = false" />
     <MpsSourcePicker
       v-if="choosing"
       mode="single"
@@ -171,6 +196,7 @@
     colors,
     fromStatus,
     states,
+    stages,
     numeric,
     header,
     headerConditions,
@@ -181,6 +207,8 @@
     useFinishedAccess,
     meta,
   } from './access';
+  import SamplePicker from './sample-picker.vue';
+  import { printPaper } from '/@/components/business/supply/inspection/print-inspection';
   import InspectionForm from './form.vue';
   import MpsSourcePicker from '/@/components/business/mps/source-picker.vue';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -188,13 +216,17 @@
   const user = useUserStore();
   const route = useRoute(),
     router = useRouter();
-  const { can, view, transfer, allowed, authorized, missing, recheck, sourceVisible } = useFinishedAccess();
+  const { can, view, transfer, allowed, authorized, missing, recheck, sourceVisible, productionVisible, sampleVisible, sampleTransfer } =
+    useFinishedAccess();
   const mpsId = ref<Id>(),
+    sampleId = ref<Id>(),
     productionId = ref<Id>(),
     parentId = ref<Id>();
-  const choosing = ref(false);
+  const choosing = ref(false),
+    sampleChoosing = ref(false);
   const { searchable, activeCount, filters, schema } = provideDesign(meta.resource, true);
   const expanded = ref(false);
+  const prenatalFilter = ref<'yes' | 'no'>();
   const statuses = Object.keys(states);
   const query = reactive<Query>({ pageNum: 1, pageSize: PAGE_SIZE, status: '' });
   const dates = ref<[string, string] | null>();
@@ -221,6 +253,7 @@
     search();
   }
   function reset() {
+    prenatalFilter.value = undefined;
     filters.value = {};
     query.extensionFilter = undefined;
     expanded.value = false;
@@ -235,7 +268,7 @@
   const company = ref<InstanceType<typeof CompanyTools>>();
   const editor = ref<InstanceType<typeof InspectionForm>>();
   const editing = computed(() => !!editor.value?.visible);
-  const blocked = computed(() => !!(busy.value || choosing.value || loading.value || editor.value?.busy || !can('query')));
+  const blocked = computed(() => !!(busy.value || choosing.value || sampleChoosing.value || loading.value || editor.value?.busy || !can('query')));
   const list = useRecordList<Inspection>(() => rows.value, {
     disabled: () => blocked.value,
     open: (row) => (company.value ? company.value.detail(row.id, () => editor.value?.showModal(row.id)) : editor.value?.showModal(row.id)),
@@ -264,6 +297,21 @@
   );
   async function leave() {
     return !editor.value?.visible || !!(await editor.value.requestClose());
+  }
+  async function createSample() {
+    const session = captureSession();
+    if (blocked.value || !sampleTransfer() || !(await leave()) || !isCurrentSession(session) || !sampleTransfer()) return;
+    const denied = missing('add', true);
+    if (denied.length) {
+      message.warning('缺少新增或查看权限 · ' + denied.map((k) => titles[k]).join('、'));
+      return;
+    }
+    sampleChoosing.value = true;
+  }
+  function acceptSample(source: { sampleId: string; sampleLineId: string }) {
+    if (!sampleChoosing.value || !sampleTransfer() || mpsId.value || parentId.value || (sampleId.value && source.sampleId !== sampleId.value)) return;
+    sampleChoosing.value = false;
+    void editor.value?.showModal(undefined, source);
   }
   async function create() {
     const session = captureSession();
@@ -329,8 +377,12 @@
     'status',
     'passed',
     'date',
+    'inspectionStage',
+    'hasPrenatal',
     'batchQty',
     'inspectionQty',
+    'minorQty',
+    'majorQty',
     'badQty',
     'goodQty',
     ...summaryKeys,
@@ -345,6 +397,7 @@
     date: 132,
     remark: 220,
     mpsNo: 206,
+    sampleNo: 206,
     parentNo: 212,
     productionNo: 200,
   };
@@ -391,11 +444,40 @@
   }
 
   const exporting = ref(false);
-  async function exportExcel() {
+  const canGroup = () =>
+    can('export') && productionVisible() && view('mpsNo') && view('status') && view('parentId') && !parentId.value && !sampleId.value;
+  async function printSelected() {
+    const id = list.single?.id;
+    if (!id || blocked.value || editing.value || !can('print')) return;
+    const session = captureSession(),
+      token = generation;
+    busy.value = true;
+    try {
+      const { data } = await api.paper(id);
+      if (token !== generation || !isCurrentSession(session) || list.single?.id !== id || !can('print')) return;
+      const rows = Array.from({ length: data[0]?.values.length ?? 0 }, (_, i) =>
+        data.flatMap((col) => {
+          const value = col.values[i];
+          return value == null || value === '' ? [] : [{ name: col.title, value }];
+        })
+      ).filter((parts) => parts.length);
+      if (!rows.length) {
+        message.warning('没有可打印的检验内容');
+        return;
+      }
+      printPaper({ title: meta.title, header: rows[0], groups: rows.length > 1 ? [{ title: '其余检验项目', rows: rows.slice(1) }] : [] });
+    } catch {
+      if (isCurrentSession(session)) errorReporter.captureError(new Error('成品检验打印失败'));
+    } finally {
+      busy.value = false;
+    }
+  }
+  async function exportExcel(groupByMps = false) {
+    if (groupByMps && !canGroup()) return;
     if (!applied.value || blocked.value || exporting.value || !can('export')) return;
     exporting.value = true;
     try {
-      await api.exportExcel({ ...applied.value, pageNum: 1, pageSize: query.pageSize });
+      await api.exportExcel({ ...applied.value, ...(groupByMps ? { groupByMps: true } : {}), pageNum: 1, pageSize: query.pageSize });
     } catch {
       errorReporter.captureError(new Error('成品检验导出失败'));
     } finally {
@@ -406,10 +488,12 @@
   function conditions() {
     return {
       status: view('status') ? query.status || undefined : undefined,
+      hasPrenatal: view('hasPrenatal') && prenatalFilter.value ? prenatalFilter.value === 'yes' : undefined,
       keyword: view('number') ? query.keyword || undefined : undefined,
       startDate: view('date') ? dates.value?.[0] : undefined,
       endDate: view('date') ? dates.value?.[1] : undefined,
       mpsId: mpsId.value,
+      sampleId: sampleId.value,
       parentId: parentId.value,
       ...headerConditions(query, view),
       extensionFilter: query.extensionFilter,
@@ -438,7 +522,7 @@
     events.value = [];
     const token = ++generation,
       session = captureSession();
-    if (!sourceVisible() || (parentId.value && !view('parentId'))) {
+    if (!sourceVisible() || (sampleId.value && !sampleVisible()) || (mpsId.value && !productionVisible()) || (parentId.value && !view('parentId'))) {
       rows.value = [];
       total.value = 0;
       applied.value = undefined;
@@ -480,12 +564,14 @@
   async function syncRoute(force = false) {
     if (route.path !== path) return;
     const source = routeId(route.query.mpsId),
+      sample = source ? undefined : routeId(route.query.sampleId),
       parent = routeId(route.query.parentId);
-    if (!force && source === mpsId.value && parent === parentId.value && route.query.create !== '1') return;
+    if (!force && source === mpsId.value && sample === sampleId.value && parent === parentId.value && route.query.create !== '1') return;
     const url = route.fullPath;
     if (!force && editing.value && (!(await leave()) || route.fullPath !== url)) return;
-    choosing.value = false;
+    choosing.value = sampleChoosing.value = false;
     mpsId.value = source;
+    sampleId.value = sample;
     productionId.value = source ? routeId(route.query.productionId) : undefined;
     parentId.value = parent;
     reset();
@@ -503,7 +589,7 @@
       rows.value = [];
       total.value = 0;
       generation++;
-      choosing.value = false;
+      choosing.value = sampleChoosing.value = false;
       void syncRoute(true);
     },
     { immediate: true }
@@ -519,6 +605,9 @@
   });
 </script>
 <style scoped>
+  .prenatal-filter {
+    min-width: 120px;
+  }
   .inspection-list {
     min-width: 0;
     container-type: inline-size;

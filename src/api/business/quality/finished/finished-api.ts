@@ -12,6 +12,7 @@ const actions = {
 } satisfies Record<Action, (body: Pick<Inspection, 'id' | 'version'>) => ReturnType<typeof putRequest>>;
 export const finishedApi = {
   page: (params: Query) => response<{ list: Inspection[]; total: number }>(getRequest(`${base}/page`, params)),
+  paper: (id: Id) => response<{ title: string; values: (string | null)[] }[]>(getRequest(`${base}/${id}/paper`)),
   detail: (id: Id) => response<Inspection>(getRequest(`${base}/${id}`)),
   history: (id: Id) => response<{ occurTime: string; operation: string }[]>(getRequest(`${base}/${id}/history`)),
   preview: (source: Source, date: string) =>

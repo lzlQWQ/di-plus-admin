@@ -126,6 +126,39 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('成品检验列表', () => {
+  it('审核姓名列只受本业务审计字段控制', async () => {
+    mocks.denied.add('system:user:query');
+    mocks.denied.add('systemUser.realName');
+    const { find } = await mount();
+    expect(find('operator')['model-value'].map((c: { dataIndex: string }) => c.dataIndex)).toContain('approvedName');
+  });
+  it('无成品检验审核人查看权时隐藏姓名', async () => {
+    mocks.denied.add('finishedInspection.approvedName');
+    const { find } = await mount();
+    expect(find('operator')['model-value'].map((c: { dataIndex: string }) => c.dataIndex)).not.toContain('approvedName');
+  });
+  it('打印权限独立于导出，制单汇总使用单独参数并复核产前图字段', async () => {
+    mocks.denied.add('quality:finished:print');
+    mocks.denied.add('finishedInspection.prenatalImages');
+    const { root, find } = await mount();
+    expect(content(root)).not.toContain('打印');
+    const fields = find('operator')['model-value'].map((c: { dataIndex: string }) => c.dataIndex);
+    expect(fields).not.toContain('hasPrenatal');
+    await click(root, '制单汇总导出');
+    expect(mocks.download).toHaveBeenLastCalledWith('/admin/quality/finished/exports', expect.objectContaining({ groupByMps: true }));
+  });
+  it('样品单跳转独立于制单授权，按来源限制检验列表', async () => {
+    mocks.denied.add('mps:order:query');
+    const { root } = await mount({ sampleId: approved.id });
+    expect(mocks.page).toHaveBeenCalledWith('/admin/quality/finished/page', expect.objectContaining({ sampleId: approved.id }));
+    expect(content(root)).toContain('样单送检');
+    expect(content(root)).not.toContain('新建');
+  });
+  it('缺失样单配码授权时拒绝样单范围查询', async () => {
+    mocks.denied.add('finishedInspection.sampleLineId');
+    await mount({ sampleId: approved.id });
+    expect(mocks.page).not.toHaveBeenCalled();
+  });
   it('从制单发起检验时限定制单与生产订单，防止从其他制单误带入', async () => {
     const query = { mpsId: approved.id, productionId: approved.productionId, create: '1' };
     const { find, replace } = await mount(query);

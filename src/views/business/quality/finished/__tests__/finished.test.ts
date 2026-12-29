@@ -87,6 +87,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
         h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.({ close: vi.fn() })] : []),
   }),
 }));
+vi.mock('/@/views/business/quality/criterion/components/criterion-picker.vue', () => ({ default: container('criterion-picker') }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: container('upload') }));
 vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
   default: defineComponent({
@@ -189,6 +190,123 @@ const preview = {
 };
 const approved: Inspection = { id, version: 3, status: 'APPROVED', inspectionQty: '4', badQty: '1', passed: false };
 describe('成品检验与复检', () => {
+  it('检验项目单独选用，防重复，逐项拍图，并保留版本与长主键', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 2, lines: [] } });
+    const { editor, root, find, field, panel } = mount();
+    await editor.showModal(undefined, origin);
+    await settle();
+    const item = { id, version: 0, name: '洗标', kind: 'ITEM', disabledFlag: false };
+    find('criterion-picker').onPick(item, []);
+    await settle();
+    find('criterion-picker').onPick(item, []);
+    expect(panel().draft.lines).toHaveLength(1);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('重复'));
+    field('实检件数')['onUpdate:value']('2');
+    field('项目检验结果')['onUpdate:value']('PASS');
+    find('upload').onChange([{ id: '9007199254740993130' }]);
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({
+        lines: [
+          {
+            sourceKey: 'RESULT-' + id,
+            criterionId: id,
+            criterionVersion: 0,
+            resultStatus: 'PASS',
+            resultImages: '9007199254740993130',
+          },
+        ],
+      }),
+      undefined
+    );
+  });
+  it('撤回项目定义权限时隐藏选用入口', async () => {
+    api.denied.add('qualityCriterion.name');
+    api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 1, lines: [] } });
+    const { editor, root } = mount();
+    await editor.showModal(undefined, origin);
+    await settle();
+    expect(all(root).some((item) => item.type === 'criterion-picker')).toBe(false);
+  });
+  it('产前图、工艺图和部位分开绑定，图片编号不转换为数字', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 3, lines: [{ kind: 'CRAFT', label: '缝制', sourceKey: 'CRAFT-1' }] } });
+    const { editor, field, root, panel } = mount();
+    await editor.showModal(undefined, origin);
+    await settle();
+    field('实检件数')['onUpdate:value']('3');
+    field('项目判定')['onUpdate:value'](true);
+    field('检验工艺部位')['onUpdate:value']('袖口');
+    const craft = all(root).find((item) => item.type === 'upload' && item.props['button-text'] === '添加工艺图');
+    expect(craft).toBeTruthy();
+    craft!.props.onChange([{ id: '9007199254740993128' }]);
+    expect(panel().draft.lines[0].craftImages).toBe('9007199254740993128');
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({ lines: [{ sourceKey: 'CRAFT-1', qualified: true, craftPosition: '袖口', craftImages: '9007199254740993128' }] }),
+      undefined
+    );
+  });
+  it('产前图片按独立权限保存', async () => {
+    api.denied.add('finishedInspection.defectImages');
+    api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 1, lines: [] } });
+    const { editor, field, root, find } = mount();
+    await editor.showModal(undefined, origin);
+    await settle();
+    field('实检件数')['onUpdate:value']('1');
+    find('upload').onChange([{ id: '9007199254740993129' }]);
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(base, expect.objectContaining({ prenatalImages: '9007199254740993129' }), undefined);
+  });
+  it('只有样单权限也能录入检验阶段、洗后实测和缺陷，提交带样单及尺寸版本', async () => {
+    api.denied.add('mps:order:query');
+    const source = { sampleId: id, sampleLineId: '9007199254740993199' };
+    api.getRequest.mockResolvedValueOnce({
+      data: {
+        ...source,
+        sampleNo: 'SAMPLE-A',
+        sampleVersion: 3,
+        gradeVersion: 7,
+        batchQty: 2,
+        lineQuantity: '2',
+        lines: [{ sourceKey: 'GRADE-1', kind: 'SIZE', label: '袖长', standard: '40', tolerance: '1', negativeTolerance: '0.5', washStandard: '38' }],
+      },
+    });
+    const { editor, root, field } = mount();
+    await editor.showModal(undefined, source);
+    await settle();
+    expect(content(root)).toContain('SAMPLE-A');
+    field('检验阶段')['onUpdate:value']('MIDDLE');
+    field('实检件数')['onUpdate:value']('2');
+    field('实测值')['onUpdate:value']('40');
+    field('洗后实测值')['onUpdate:value']('37.4');
+    field('轻微缺陷数')['onUpdate:value']('2');
+    field('项目轻微缺陷数')['onUpdate:value']('1');
+    await click(root, '保存草稿');
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('缺陷描述'));
+    field('缺陷描述')['onUpdate:value']('洗后偏短');
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({
+        ...source,
+        sampleVersion: 3,
+        gradeVersion: 7,
+        expectedPlanId: '0',
+        inspectionStage: 'MIDDLE',
+        minorQty: '2',
+        lines: [{ sourceKey: 'GRADE-1', actual: '40', washActual: '37.4', minorDefects: '1' }],
+      }),
+      undefined
+    );
+  });
+  it('有制单权限也不能绕过样单配码授权', async () => {
+    api.denied.add('finishedInspection.sampleLineId');
+    const { editor } = mount();
+    await editor.showModal(undefined, { sampleId: id, sampleLineId: '5' });
+    expect(api.getRequest).not.toHaveBeenCalled();
+  });
   it('从制单带入长主键，改送检日重新匹配，保留实测值。未填判定和超差未描述不允许保存', async () => {
     api.getRequest
       .mockResolvedValueOnce({ data: { ...preview, planId: '12', mpsVersion: 2 } })
