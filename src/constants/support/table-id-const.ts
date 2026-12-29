@@ -293,6 +293,44 @@ export const TABLE_ID_CONST = {
     supplyAccessoryQuality: 31239,
   },
 
+  /** 供应商管理。列表、选择器、历史明细各自保存个人列设置。 */
+  SRM: {
+    DIRECTORY_LIST: 31800, // 供货分类
+    DIRECTORY_PARTNERS: 31801, // 分类供方
+    DIRECTORY_CRAFTS: 31802, // 工艺映射
+    PROFILE: 31803, // 供方资料
+    PROFILE_CHANGE: 31804, // 准入与资料变更
+    RELATION: 31805, // 供货组合
+    RELATION_CHANGE: 31806, // 组合变更
+    RULES: 31807, // 规则版本
+    RULES_ITEMS: 31808, // 评分项目
+    RULES_GRADES: 31809, // 等级门槛
+    RULES_SAMPLES: 31810, // 试算样本
+    SCORE: 31811, // 分类评分档案
+    SCORE_APPLICATION: 31812, // 评分申请
+    REVIEW: 31813, // 评估任务
+    SELECTION: 31814, // 选商明细
+    SELECTION_PICKER: 31815, // 候选供方
+    SELECTION_RATIO: 31816, // 采购未选比例
+    SELECTION_DISTRIBUTION: 31817, // 等级分布
+    SELECTION_PARTNERS: 31818, // 分布明细
+    SELECTION_HISTORY: 31819, // 选商历史
+    SELECTION_EXCEPTION: 31820, // 选商异常
+    BID: 31821, // 内部询价
+    BID_SAMPLE: 31822, // 选择样单
+    BID_QUOTES: 31823, // 报价
+    BID_EVENTS: 31824, // 询价记录
+    BID_ASSIGNMENTS: 31825, // 需求分配
+    MIGRATION: 31826, // 迁移批次
+    MIGRATION_LINES: 31827, // 批次明细
+    MATERIAL_PURCHASE_FABRIC: 31828, // 面料采购历史
+    MATERIAL_PURCHASE_ACCESSORY: 31829, // 辅料采购历史
+    MATERIAL_BID: 31830, // 物料询价历史
+    EVIDENCE: 31831, // 评分依据
+    BID_COOPERATION: 31832, // 询价选择已审核外协加工单
+    RULES_ROUTES: 31833, // 实际审批路由
+  },
+
   /** 业务 */
   BUSINESS: {
     MATERIAL_CATEGORY: 30101, // 物料分类

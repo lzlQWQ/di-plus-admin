@@ -18,6 +18,13 @@ import processConst from '/@/constants/business/process/process-const';
 import partnerAccountConst from '/@/constants/business/partner/account/account-const';
 import partnerFactoryConst from '/@/constants/business/partner/factory/factory-const';
 import partnerSupplierConst from '/@/constants/business/partner/supplier/supplier-const';
+import srmProfileConst from '/@/constants/business/srm/profile/profile-const';
+import srmRelationConst from '/@/constants/business/srm/relation/relation-const';
+import srmRulesConst from '/@/constants/business/srm/rules/rules-const';
+import srmScoreConst from '/@/constants/business/srm/score/score-const';
+import srmReviewConst from '/@/constants/business/srm/review/review-const';
+import srmBidConst from '/@/constants/business/srm/bid/bid-const';
+import srmMigrationConst from '/@/constants/business/srm/migration/migration-const';
 import menu from '/@/constants/system/menu-const';
 import { LOGIN_DEVICE_ENUM } from '/@/constants/system/login-device-const';
 import userConst from '/@/constants/system/user-const';
@@ -51,6 +58,13 @@ export default {
   ...partnerAccountConst,
   ...partnerFactoryConst,
   ...partnerSupplierConst,
+  ...srmProfileConst,
+  ...srmRelationConst,
+  ...srmRulesConst,
+  ...srmScoreConst,
+  ...srmReviewConst,
+  ...srmBidConst,
+  ...srmMigrationConst,
   ...userConst,
   ...userGroupConst,
   ...roleConst,

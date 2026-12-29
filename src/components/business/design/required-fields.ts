@@ -12,6 +12,26 @@ export function companyRuleAvailable(resource: string, key: string) {
 // 系统必填及编码生成规则由原业务维护，不纳入管理员可取消的配置。
 export function systemFields(resource: string) {
   switch (resource) {
+    case 'srmDirectory':
+      return ['code', 'mainName', 'firstName', 'name', 'importance'];
+    case 'srmProfile':
+      return ['archiveType', 'supplyType', 'invoiceAbility'];
+    case 'srmProfileChange':
+      return ['number', 'archiveType', 'action', 'reason'];
+    case 'srmRelation':
+      return ['archiveId', 'categoryId'];
+    case 'srmRelationChange':
+      return ['number', 'archiveId', 'action', 'reason'];
+    case 'srmRules':
+      return ['name', 'scope', 'effectiveDate', 'devWeight', 'supplyWeight', 'minCoverage', 'items', 'grades'];
+    case 'srmScore':
+      return ['applicationNo', 'relationId', 'ruleId', 'center', 'items'];
+    case 'srmReview':
+      return ['reason'];
+    case 'srmBid':
+      return ['bidNo', 'sampleId', 'designerId', 'teamName', 'processNo', 'needSample', 'deadline', 'lines', 'quotes'];
+    case 'srmMigration':
+      return ['batchNo', 'sourceSystem', 'objectType', 'templateVersion', 'cutoffTime', 'lines'];
     case 'basicWarehouseRule':
       return ['name', 'business', 'warehouseId'];
     case 'workday':
@@ -157,6 +177,18 @@ export function systemFieldOptions(resource: string, anchors: { value: string; l
     rejected: '不合格数', inspectorId: '检验员', inspectionType: '检验方式',
     styleId: '款号', sampleType: '样品类型', employeeId: '人员', result: '评审结果', requestType: '申购类型',
     partyId: resource === 'productionOrder' ? '客户' : '供应商', orderDate: '开单日期', deliveryDate: '交货日期',
+    ...(resource === 'srmDirectory' ? { code: '分类编码', mainName: '主分类', firstName: '一级分类', name: '二级分类', importance: '重要性' } : {}),
+    ...(resource === 'srmProfile' ? { archiveType: '档案身份', supplyType: '供货类型', invoiceAbility: '开票能力' } : {}),
+    ...(resource === 'srmProfileChange' ? { number: '申请单号', archiveType: '档案身份', action: '申请类型' } : {}),
+    ...(resource === 'srmRelation' ? { archiveId: '供方档案', categoryId: '供货分类' } : {}),
+    ...(resource === 'srmRelationChange' ? { number: '申请单号', archiveId: '供方档案', action: '申请类型' } : {}),
+    ...(resource === 'srmRules' ? { name: '规则名称', scope: '适用范围', effectiveDate: '生效日期', devWeight: '开发中心权重',
+      supplyWeight: '供应链中心权重', minCoverage: '供应链最低覆盖率', items: '评分项目', grades: '等级门槛' } : {}),
+    ...(resource === 'srmScore' ? { applicationNo: '申请单号', relationId: '供货组合', ruleId: '评分规则', center: '评分中心', items: '评分项目' } : {}),
+    ...(resource === 'srmBid' ? { bidNo: '询价单号', sampleId: '样单', designerId: '设计师', teamName: '组别', processNo: '工艺编号',
+      needSample: '是否需样', deadline: '报价截止时间', lines: '需求明细', quotes: '报价明细' } : {}),
+    ...(resource === 'srmMigration' ? { batchNo: '迁移批次号', sourceSystem: '来源系统', objectType: '对象类型',
+      templateVersion: '模板版本', cutoffTime: '截止时间', lines: '批次明细' } : {}),
     ...(resource === 'orderTask' ? { number: '任务单号', title: '任务名称', assigneeId: '责任人', dueDate: '截止日期' } : {}),
     ...(resource === 'finishedInspection' ? { number: '检验单号', date: '送检日期', batchQty: '送检件数', inspectionQty: '实检件数', badQty: '不良件数', lines: '检验项目' } : {}),
     ...(resource === 'materialPricing' ? { materialId: '物料', unitName: '计价单位', minQty: '起始数量', validFrom: '生效日期' } : {}),

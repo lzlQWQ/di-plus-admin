@@ -151,6 +151,45 @@ it('所有登记表格与其他模块之间均不共用列偏好编号', () => {
   expect(TABLE_ID_CONST.FABRIC_INSPECTION.rolls).not.toEqual(TABLE_ID_CONST.ACCESSORY_INSPECTION.rolls);
 });
 
+it('供应商管理、选商及历史明细沿用各自的个人列配置', () => {
+  expect(TABLE_ID_CONST.SRM).toMatchObject({
+    DIRECTORY_LIST: 31800,
+    DIRECTORY_PARTNERS: 31801,
+    DIRECTORY_CRAFTS: 31802,
+    PROFILE: 31803,
+    PROFILE_CHANGE: 31804,
+    RELATION: 31805,
+    RELATION_CHANGE: 31806,
+    RULES: 31807,
+    RULES_ITEMS: 31808,
+    RULES_GRADES: 31809,
+    RULES_SAMPLES: 31810,
+    SCORE: 31811,
+    SCORE_APPLICATION: 31812,
+    REVIEW: 31813,
+    SELECTION: 31814,
+    SELECTION_PICKER: 31815,
+    SELECTION_RATIO: 31816,
+    SELECTION_DISTRIBUTION: 31817,
+    SELECTION_PARTNERS: 31818,
+    SELECTION_HISTORY: 31819,
+    SELECTION_EXCEPTION: 31820,
+    BID: 31821,
+    BID_SAMPLE: 31822,
+    BID_QUOTES: 31823,
+    BID_EVENTS: 31824,
+    BID_ASSIGNMENTS: 31825,
+    MIGRATION: 31826,
+    MIGRATION_LINES: 31827,
+    MATERIAL_PURCHASE_FABRIC: 31828,
+    MATERIAL_PURCHASE_ACCESSORY: 31829,
+    MATERIAL_BID: 31830,
+    EVIDENCE: 31831,
+    BID_COOPERATION: 31832,
+    RULES_ROUTES: 31833,
+  });
+});
+
 it.each(Object.entries({ ...tables, ...TABLE_ID_CONST.ARCHIVE_USAGE }))('业务表格 %s 的列偏好编号保持独立', (name, id) => {
   const entries = Object.values(TABLE_ID_CONST).flatMap((group) => Object.entries(group));
   expect(entries.filter(([, tableId]) => tableId === id)).toEqual([[name, id]]);

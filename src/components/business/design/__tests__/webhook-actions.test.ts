@@ -17,6 +17,29 @@ vi.mock('ant-design-vue', () => ({ message: { info: vi.fn(), warning: vi.fn(), s
 vi.mock('vue', async (load) => ({ ...await load<typeof import('vue')>(), provide: vi.fn() }));
 
 describe('业务页面 Webhook', () => {
+  it('供方资料和申请分别设计，原业务校验评分、审批和报价，通用工作簿及通知不可用', () => {
+    const rights = {
+      permissionsReady: true,
+      canViewField: () => true,
+      hasPermission: (code: string) => !code.startsWith('design:srmProfileChange:'),
+    };
+    const resources = ['srmDirectory', 'srmProfile', 'srmProfileChange', 'srmRelation', 'srmRelationChange',
+      'srmRules', 'srmScore', 'srmReview', 'srmBid', 'srmMigration'] as const;
+    for (const resource of resources) {
+      expect(extensionOnly(resource)).toBe(true);
+      expect(modules[resource].source).toBe(resource);
+      expect(workspaceRights(resource, rights)).toEqual({ query: true, update: false, export: false, import: false });
+      expect(archives.some(({ value }) => value === resource)).toBe(false);
+      expect(systemFields(resource).length).toBeGreaterThan(0);
+      expect(systemFieldOptions(resource, []).every(({ label, value }) => label !== value)).toBe(true);
+    }
+    expect(modules.srmProfile.path).toBe(modules.srmProfileChange.path);
+    expect(designRights('srmProfile', rights).publish).toBe(true);
+    expect(designRights('srmProfileChange', rights).publish).toBe(false);
+    expect(rowLabel('srmBid', 'lines')).toBe('询价需求明细');
+    expect(rowLabel('srmBid', 'quotes')).toBe('供应商报价明细');
+    expect(rowLabel('srmScore', 'items')).toBe('分类评分明细');
+  });
   it('排产按原动作绑定，试排与产能维护不触发排产单通知', () => {
     for (const [key, trigger] of Object.entries({ 拆分排期: 'split', 锁排: 'lock', 解锁: 'unlock', 顺延: 'shift', 作废: 'void', 冲销: 'reverse' })) {
       expect(listButtonTrigger('supplySchedule', key)).toBe(trigger);

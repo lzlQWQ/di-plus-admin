@@ -39,6 +39,8 @@ const sectionTitles: Record<string, Record<string, string>> = {
   orderCustom: { lines: '定制与通知明细' },
   designTask: { lines: '设计师任务明细' },
   bidProject: { lines: '招投标项目明细' },
+  srmBid: { lines: '询价需求明细', quotes: '供应商报价明细' },
+  srmScore: { items: '分类评分明细' },
   productPattern: { actions: '工艺动作', sizes: '部位尺码比例' },
   productCraftBank: { actions: '工艺动作' },
 };

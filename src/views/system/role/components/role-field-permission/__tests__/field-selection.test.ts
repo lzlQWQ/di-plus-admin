@@ -298,6 +298,35 @@ async function mountRoleFieldPage(
 }
 
 describe('字段权限选择控件 FieldSelection', () => {
+  it('没有新增权限定义时仅展示查看和修改，并保留尚未载入的授权', async () => {
+    const resourceCode = 'srmReview';
+    const previous = { resourceCode, fieldCode: 'ext_456_new', canView: true, canEdit: true };
+    const view = mountFieldSelection([previous], false, { groups: [{ resourceCode, resourceName: '评估待办', fields: [
+      { fieldCode: 'ext_123', fieldName: '说明 · 动态', editable: true },
+    ] }] });
+    await view.expandGroup(resourceCode);
+    expect(view.findBox('ext_123', 'create')).toBeUndefined();
+    view.findBox('ext_123', 'edit')!.props.onChange({ target: { checked: true } });
+    await settle();
+    expect(view.findBox('ext_123', 'view')!.props.checked).toBe(true);
+    expect(view.model.value).toContainEqual(previous);
+  });
+
+  it('询价等历史版本不可修改，仍能单独授予新增填写', async () => {
+    const resourceCode = 'srmBid';
+    const view = mountFieldSelection([], false, { groups: [{ resourceCode, resourceName: '内部询价', fields: [
+      { fieldCode: 'ext_123', fieldName: '报价说明 · 动态', editable: false },
+      { fieldCode: 'ext_123_new', fieldName: '报价说明 · 新增填写', editable: true },
+    ] }] });
+    await view.expandGroup(resourceCode);
+    expect(view.findBox('ext_123', 'edit')!.props.disabled).toBe(true);
+    view.findBox('ext_123', 'create')!.props.onChange({ target: { checked: true } });
+    await settle();
+    expect(view.findBox('ext_123', 'view')!.props.checked).toBe(true);
+    expect(view.findBox('ext_123', 'edit')!.props.checked).toBe(false);
+    expect(view.model.value.find((field) => field.fieldCode === 'ext_123_new')?.canEdit).toBe(true);
+  });
+
   it('动态字段新增独立于修改，撤查看同时撤两项写权限', async () => {
     const resourceCode = 'productItem';
     const view = mountFieldSelection([], false, { groups: [{ resourceCode, resourceName: '款号档案', fields: [

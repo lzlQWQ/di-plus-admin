@@ -46,6 +46,20 @@ beforeEach(() => {
 });
 afterEach(() => unmount());
 
+it('供方档案变更在原申请保存，审批时即使有动态列修改权限也不能改申请值', async () => {
+  const extra = await setup('srmProfileChange');
+  await extra.load(undefined, undefined, false, undefined, true);
+  extra.design.values.value.create = ['申请说明'];
+  expect(extra.attach({ action: 'CHANGE' })).toEqual({ action: 'CHANGE', extensions: { create: ['申请说明'] } });
+  await extra.load(row.id, row.version, false, row, false);
+  expect(extra.design.values.value.edit).toEqual(['0']);
+  expect(extra.writable.value).toBe(false);
+  extra.design.values.value.edit = ['覆盖旧申请'];
+  expect(() => extra.attach(row)).toThrow('状态已变化');
+  expect(read.mock.calls).toEqual([['/admin/pageFields/srmProfileChange/extensions']]);
+  expect(write).not.toHaveBeenCalled();
+});
+
 it('读取原单且只随原单提交有权改动的字段，禁止通用读取和独立保存', async () => {
   const extra = await setup();
   await extra.load(row.id, row.version, false, row, true);

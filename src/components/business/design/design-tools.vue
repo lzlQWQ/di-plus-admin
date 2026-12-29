@@ -52,7 +52,7 @@
                   <small v-else-if="!canHide">保存入口与必填项保持显示</small>
                 </div>
                 <CompanyRequired
-                  v-if="rights.required && picked.field && (pickedDynamic || systemRequired(resource, picked.field) || pickedCandidate)"
+                  v-if="rights.required && picked.field && ((pickedDynamic && !generated) || systemRequired(resource, picked.field) || pickedCandidate)"
                   :dynamic="pickedDynamic"
                   :rule-kind="pickedCandidate?.ruleKind"
                   :locked="systemRequired(resource, picked.field)"
@@ -111,9 +111,10 @@
                       @change="setListed($event.target.checked)">列表显示</a-checkbox>
                     <span v-if="resource === 'sampleLoan' && selected.anchor === 'rows.returns'">仅在归还记录内查看，不参与借单筛选</span>
                     <a-checkbox v-else-if="manage" v-model:checked="selected.searchable">允许筛选</a-checkbox>
-                    <a-checkbox v-if="rights.required" v-model:checked="selected.required" :disabled="!!selected.code && draft.page.appearance.formHidden.includes(selected.code)"
+                    <span v-if="generated">系统生成记录，说明仅可选填</span>
+                    <a-checkbox v-else-if="rights.required" v-model:checked="selected.required" :disabled="!!selected.code && draft.page.appearance.formHidden.includes(selected.code)"
                       @change="selected.serverValidate = true">必填</a-checkbox>
-                    <a-checkbox v-if="rights.required" :checked="!!selected.required && selected.serverValidate !== false" :disabled="!selected.required"
+                    <a-checkbox v-if="rights.required && !generated" :checked="!!selected.required && selected.serverValidate !== false" :disabled="!selected.required"
                       @change="selected.serverValidate = $event.target.checked">后端必填</a-checkbox>
                     <ValueRule v-if="rights.required && selected.kind !== 'SINGLE' && selected.kind !== 'USER'" :key="index" :kind="selected.kind === 'USERS' ? 'MULTI' : selected.kind" :rule="selected.rule"
                       :label="selected.name || '新字段'" dynamic @change="selected.rule = $event" />
@@ -132,7 +133,8 @@
                       <a-button v-else danger @click="confirmRemove">删除{{ section ? '明细列' : '字段' }}</a-button>
                     </template>
                   </div>
-                  <a-typography-text type="secondary"
+                  <a-typography-text v-if="generated" type="secondary">可在角色或个人字段权限中分别授予查看和修改，系统生成时无需填写。</a-typography-text>
+                  <a-typography-text v-else type="secondary"
                     >同一位置按字段顺序排列。新字段须单独授予查看和写入权限。请在系统管理的角色或个人字段权限中搜索字段名称，分别勾选查看、新增填写和修改。</a-typography-text
                   >
                 </a-form>
@@ -209,6 +211,7 @@
   import HookRows from './hook-rows.vue';
   import { hooksApi, type HookSection } from '/@/views/system/webhook/hooks';
   import { rowLabel, useDesign, types, type Field, type Designer } from './page-design';
+  import { extensionOnly, generatedByWorkflow } from './modules';
   import { useDetailPick, type DetailTarget } from './detail-pick';
   import Binding from '/@/views/system/webhook/binding.vue';
   import DeliveryLog from '/@/views/system/webhook/delivery-log.vue';
@@ -220,9 +223,10 @@
   const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; snapshot?:()=>string; anchors: { label: string; value: string }[] }>();
   const { rights, designing, anchor, resource, schema, busy, notify, callable,runHook,queue,configure, publish } = useDesign();
   const original = !props.section && ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
+  const generated = generatedByWorkflow(resource);
   const manage = computed(() => props.section ? rights.value.rows : rights.value.fields);
   const arrange = computed(() => props.section ? rights.value.rows : rights.value.layout);
-  const hooks = computed(() => !props.section && rights.value.buttons);
+  const hooks = computed(() => !props.section && rights.value.buttons && !extensionOnly(resource));
   const hasDetailFlow = computed(() => Object.keys(schema.value?.appearance.flows ?? {}).some((key) =>
     key.startsWith('明细·') && (designing.value || callable(key, 'manual'))));
   const canConfigure = computed(() => manage.value || arrange.value || rights.value.required);

@@ -281,6 +281,17 @@ export const modules = {
   orderCustom: { title: '定制单与生产通知', path: '/business/order/custom/list', permission: 'order:custom', source: 'orderCustom', extensionOnly: true },
   orderTrackNote: { title: '生产订单进度分码备注', path: '/business/track/list', permission: 'order:track', source: 'orderTrackNote', extensionOnly: true },
   partnerAccountChange: { title: '收款账户变更', path: '/business/partner/account-change/list', permission: 'partner:accountChange', source: 'partnerAccountChange', extensionOnly: true },
+  // 原业务复核身份、审批、交接和报价范围。共用菜单的主档和申请分别设计。
+  srmDirectory: { title: '供货分类', path: '/business/srm/directory/list', permission: 'srm:directory', source: 'srmDirectory', extensionOnly: true },
+  srmProfile: { title: '供方准入档案', path: '/business/srm/profile/list', permission: 'srm:profile', source: 'srmProfile', extensionOnly: true },
+  srmProfileChange: { title: '供方准入与变更申请', path: '/business/srm/profile/list', permission: 'srm:profile', source: 'srmProfileChange', extensionOnly: true },
+  srmRelation: { title: '供货组合', path: '/business/srm/relation/list', permission: 'srm:relation', source: 'srmRelation', extensionOnly: true },
+  srmRelationChange: { title: '供货组合申请', path: '/business/srm/relation/list', permission: 'srm:relation', source: 'srmRelationChange', extensionOnly: true },
+  srmRules: { title: '评分与公司配置', path: '/business/srm/rules/list', permission: 'srm:rules', source: 'srmRules', extensionOnly: true },
+  srmScore: { title: '分类评分', path: '/business/srm/score/list', permission: 'srm:score', source: 'srmScore', extensionOnly: true },
+  srmReview: { title: '供应商评估待办', path: '/business/srm/review/list', permission: 'srm:review', source: 'srmReview', extensionOnly: true },
+  srmBid: { title: '内部询价', path: '/business/srm/bid/list', permission: 'srm:bid', source: 'srmBid', extensionOnly: true },
+  srmMigration: { title: '供应商迁移及异常', path: '/business/srm/migration/list', permission: 'srm:migration', source: 'srmMigration', extensionOnly: true },
   performanceAccount: { title: '绩效与额外奖励', path: '/business/performance/account/list', permission: 'performance:account', source: 'performanceAccount', extensionOnly: true },
   performanceRule: { title: '岗位绩效与工龄奖', path: '/business/performance/rule/list', permission: 'performance:rule', source: 'performanceRule', extensionOnly: true },
   personnelCapacity: { title: '班组日人力', path: '/business/personnel/capacity/list', permission: 'personnel:capacity', source: 'personnelCapacity', extensionOnly: true },
@@ -328,6 +339,10 @@ export type Module = keyof typeof modules;
 /** 仅从原业务读取扩展值，通用设计结构按页面查询权加载。 */
 export function extensionOnly(resource: Module) {
   return Object.hasOwn(modules[resource], 'extensionOnly');
+}
+// 自动生成时没有人工输入步骤，说明只能在原业务操作中选填。
+export function generatedByWorkflow(resource: Module) {
+  return resource === 'srmRelation' || resource === 'srmReview';
 }
 export type SourceModule = { [K in Module]: (typeof modules)[K]['source'] extends K ? never : K }[Module];
 

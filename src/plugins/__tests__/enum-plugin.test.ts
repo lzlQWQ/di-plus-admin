@@ -38,6 +38,19 @@ describe('枚举插件注册与公开取值', () => {
     expect(plugin.getDescByValue('FLAG_NUMBER_ENUM', undefined)).toBe('');
   });
 
+  it.each([
+    ['SRM_PROFILE_ABILITY_ENUM', 'UNKNOWN', '待确认'],
+    ['SRM_RELATION_STATE_ENUM', 'PAUSED', '暂停合作'],
+    ['SRM_RULE_SCOPE_ENUM', '面料', '主分类 · 面料'],
+    ['SRM_SCORE_CENTER_ENUM', 'SUPPLY', '供应链中心'],
+    ['SRM_SCORE_GRADE_ENUM', 'A', 'A'],
+    ['SRM_REVIEW_KIND_ENUM', 'FIRST', '首次评分'],
+    ['SRM_BID_KIND_ENUM', 'TRIM', '压条'],
+    ['SRM_MIGRATION_SOURCE_ENUM', 'WEAVER', '泛微'],
+  ])('供应商管理枚举 %s 可在全局按业务值查找', (name, value, desc) => {
+    expect(register().plugin.getDescByValue(name, value)).toBe(desc);
+  });
+
   it('未知名称返回空结果并给出诊断', () => {
     const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { plugin } = register();

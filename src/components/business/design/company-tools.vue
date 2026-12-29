@@ -18,7 +18,7 @@
       <div class="design-strip" role="group" aria-label="公司布局操作">
         <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving">发布到全公司</a-button>
         <span v-if="!rights.publish" class="design-tip">仅预览，未获发布权限</span>
-        <a-button v-if="rights.fields || rights.required || rights.layout || rights.buttons" @click="openFields()" :disabled="saving"
+        <a-button v-if="rights.fields || rights.required || rights.layout || (rights.buttons && !businessOnly)" @click="openFields()" :disabled="saving"
           ><template #icon><FormOutlined /></template>字段管理</a-button
         >
         <a-button v-if="rights.layout && !embedded && !compact" :disabled="saving" @click="settings('columns')">
@@ -103,7 +103,7 @@
               >
               <span v-else class="field-label">{{ c.label }}</span>
               <CompanyRequired
-                v-if="rights.required && (c.dynamic || required.includes(c.value) || candidateKeys.has(c.value))"
+                v-if="rights.required && ((c.dynamic && !generatedByWorkflow(resource)) || required.includes(c.value) || candidateKeys.has(c.value))"
                 :appearance="appearance"
                 :rule-kind="candidateRule(c.value)"
                 :locked="required.includes(c.value)"
@@ -150,7 +150,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { getRequest } from '/@/lib/axios';
-  import { canReadFieldHistory, modules, type Module } from './modules';
+  import { canReadFieldHistory, designRights, extensionOnly, generatedByWorkflow, modules, type Module } from './modules';
   import { provideDesign, openBusinessDetail, listButtonTrigger, designKey, type Values, type Designer, type Appearance } from './page-design';
   import { inject } from 'vue';
   import DesignTools from './design-tools.vue';
@@ -180,18 +180,22 @@
   const split: Partial<Record<Module, string>> = { basicWarehouse: '仓库', basicLocation: '库位', productSize: '尺码', productSizeGroup: '尺码组' };
   const designName = split[resource] ? split[resource] + ' · 公司页面设计' : '公司页面设计';
   const projection = meta.source !== resource;
+  // 独立业务只允许读取原列表返回的值，不能按行键另查通用记录或打开通用工作簿。
+  const businessOnly = extensionOnly(resource);
+  const inline = computed(() => businessOnly || props.inlineValues);
   const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const design = provideDesign(resource, true);
   const { fields, schema, rights } = design;
   // 只有明细动态列的原单也可以逐条查看历史，不为来源投影打开审计入口。
-  const showWorkspace = computed(() => design.access.value.query &&
+  const showWorkspace = computed(() => !businessOnly && design.access.value.query &&
     (fields.value.length > 0 || (design.rowFields.value.length > 0 && canReadFieldHistory(resource, user))));
   const child = ref<Module>();
   const children = computed(() =>
     props.embedded || props.compact || ['basicLocation', 'productSize'].includes(resource)
       ? []
       : (Object.keys(modules) as Module[]).filter(
-          (k) => k !== resource && modules[k].path === meta.path && user.hasPermission(modules[k].permission + ':query')
+          (k) => k !== resource && modules[k].path === meta.path && user.hasPermission(modules[k].permission + ':query') &&
+            (!extensionOnly(k) || designRights(k, user).edit)
         )
   );
   const editor = ref<InstanceType<typeof DesignTools>>();
@@ -286,7 +290,7 @@
     const token = ++seq,
       session = captureSession();
     extras.value = {};
-    if (original || props.inlineValues || props.compact || !design.columns.value.length) return;
+    if (original || inline.value || props.compact || !design.columns.value.length) return;
     const ids = [...new Set(collect(props.rows))].filter((id) => /^[0-9]+$/.test(id));
     const result: Record<string, Row> = {};
     for (let i = 0; i < ids.length; i += 150) {
@@ -303,7 +307,7 @@
   watch(
     () => parent?.schema.value?.revision,
     (revision, old) => {
-      if ((original || props.inlineValues) && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
+      if ((original || inline.value) && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
     }
   );
   if (!original && !props.compact) {
@@ -320,13 +324,13 @@
         0,
         ...design.columns.value.map((c) => ({
           ...c,
-          companyDisplay: (r: Row) => design.display(c.dataIndex, props.inlineValues ? r : snapshots[rowId(r)] ?? {}),
-          customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, props.inlineValues ? record : snapshots[rowId(record)] ?? {}),
+          companyDisplay: (r: Row) => design.display(c.dataIndex, inline.value ? r : snapshots[rowId(r)] ?? {}),
+          customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, inline.value ? record : snapshots[rowId(record)] ?? {}),
         }))
       );
     for (const field of headerFields.value) {
       if (list.some(c => keyOf(c) === field.code)) continue;
-      const render = (row: Row) => design.display(field.code, original || props.inlineValues ? row : snapshots[rowId(row)] ?? {});
+      const render = (row: Row) => design.display(field.code, original || inline.value ? row : snapshots[rowId(row)] ?? {});
       const column = { title: field.name, dataIndex: field.code, width: 156, headerQuery: 'resize' as const,
         companyDisplay: render, customRender: ({record}: {record: Row}) => render(record) };
       list.push(column);

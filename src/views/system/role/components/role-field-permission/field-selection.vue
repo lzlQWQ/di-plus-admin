@@ -151,13 +151,13 @@
               <RecordTable
                 :query="headers[group.resourceCode]"
                 :data-source="group.fields"
-                :columns="related ? linkColumns : group.fields.some((f) => isDynamic(f.fieldCode)) ? dynamicColumns : columns"
+                :columns="related ? linkColumns : groupColumns(group)"
                 :pagination="false"
                 size="small"
                 row-key="fieldCode"
                 class="field-table"
                 bordered
-                :local-value="(field, key) => fieldValue(group.resourceCode, field, key)"
+                :local-value="fieldValue.bind(null, group.resourceCode)"
               >
                 <template #bodyCell="{ column, record: field }">
                   <template v-if="column.dataIndex === 'fieldName'">
@@ -190,7 +190,7 @@
                   </template>
                   <template v-else-if="column.dataIndex === 'canCreate'">
                     <a-checkbox
-                      v-if="!related && isDynamic(field.fieldCode)"
+                      v-if="!related && hasCreateField(group.resourceCode, field.fieldCode)"
                       :checked="getFieldState(group.resourceCode, field.fieldCode + '_new').canEdit"
                       :disabled="props.readonly"
                       :data-resource="group.resourceCode"
@@ -312,6 +312,13 @@
   const linkColumns = [columns[0], { ...columns[1], title: '本人关联可看' }];
   const dynamicColumns = [columns[0], columns[1], { title: '动态字段新增', dataIndex: 'canCreate', width: 144 }, columns[2]];
   const isDynamic = (key: string) => /^ext_(?:\d+|name|category|address|headers|mapping)$/.test(key);
+  // 自动生成的记录没有新增填写授权。仅按目录显示选项，不清除未加载字段的已有授权。
+  function hasCreateField(resourceCode: string, code: string) {
+    return isDynamic(code) && fieldDefinitionMap.value.has(resourceCode + '\0' + code + '_new');
+  }
+  function groupColumns(group: VisibleFieldGroup) {
+    return group.fields.some((field) => hasCreateField(group.resourceCode, field.fieldCode)) ? dynamicColumns : columns;
+  }
   function onCreateChange(resourceCode: string, field: FieldPermissionCatalogItem, event: unknown) {
     const extra = fieldDefinitionMap.value.get(resourceCode + '\0' + field.fieldCode + '_new');
     if (!extra) return;
