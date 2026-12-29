@@ -16,6 +16,9 @@ import RecordPreview from '/@/components/framework/record-list/record-preview.vu
 import TableOperator from '/@/components/support/table-operator/index.vue';
 import TableColumnModal from '/@/components/support/table-operator/table-column-modal.vue';
 import UserTableSelectModal from '../index.vue';
+import { FLAG_NUMBER_ENUM } from '/@/constants/common-const';
+import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+import enumPlugin from '/@/plugins/enum-plugin';
 import UserSelect from '/@/components/system/user-select/index.vue';
 import RoleUserList from '/@/views/system/role/components/role-user-list/index.vue';
 import MessageReceiverModal from '/@/views/support/message/components/message-receiver-modal.vue';
@@ -145,6 +148,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
 }
 
 ensureClientRender(RecordPreview as Record<string, any>, '../../../framework/record-list/record-preview.vue');
+ensureClientRender(BooleanSelect as Record<string, any>, '../../../framework/boolean-select/index.vue');
 ensureClientRender(TableOperator as Record<string, any>, '../../../support/table-operator/index.vue');
 ensureClientRender(TableColumnModal as Record<string, any>, '../../../support/table-operator/table-column-modal.vue');
 ensureClientRender(UserTableSelectModal as Record<string, any>, '../index.vue');
@@ -178,6 +182,7 @@ async function syncStore(patch: {
 }
 
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
+  app.use(enumPlugin, { FLAG_NUMBER_ENUM });
   app.provide(ssrContextKey, { modules: new Set() });
   app.directive('privilege', () => {});
   app.config.globalProperties.$privilege = (perm: string) => storeState.permissions.has(perm);
@@ -317,6 +322,7 @@ describe('表格选人、人员下拉与消息选人字段权限', () => {
     await settle();
 
     expect(all(root).find((item) => item.type === 'department-tree-select')!.props.source).toBe('options');
+    expect(all(root).find((item) => item.type === 'a-select' && item.props.placeholder === '请选择状态')!.props['allow-clear']).toBe(true);
     const table = all(root).find((item) => item.type === 'a-table')!;
     expect((table.props.columns as Array<{ dataIndex: string }>).map((col) => col.dataIndex)).toEqual(['hiddenPerson']);
     expect(content(root)).not.toContain('隐藏姓名');

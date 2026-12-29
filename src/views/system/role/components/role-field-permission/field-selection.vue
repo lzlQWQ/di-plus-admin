@@ -218,7 +218,7 @@
             </div>
           </div>
         </div>
-        <div class="field-pagination-bar">
+        <div class="field-pagination-bar role-footer">
           <span class="field-pagination-summary">共 {{ visibleGroups.length }} 个模块 · {{ visibleFieldTargets.length }} 个字段</span>
           <a-pagination
             v-if="visibleGroups.length > pageSize || pageNum > 1"
@@ -227,6 +227,7 @@
             :total="visibleGroups.length"
             :page-size-options="PAGE_SIZE_OPTIONS"
             show-size-changer
+            show-less-items
             size="small"
             @change="handlePageChange"
           />

@@ -18,7 +18,7 @@
           <template #icon><SearchOutlined /></template>
           查询
         </a-button>
-        <a-button class="margin-left10" @click="resetQuery">
+        <a-button @click="resetQuery">
           <template #icon><ReloadOutlined /></template>
           重置
         </a-button>

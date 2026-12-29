@@ -20,6 +20,9 @@ import UserList from '../user-list/index.vue';
 import UserFormModal from '../user-form-modal/index.vue';
 import UserPasswordDialog from '../user-password-dialog/index.vue';
 import { userApi, type UserVO } from '/@/api/system/user-api';
+import { FLAG_NUMBER_ENUM } from '/@/constants/common-const';
+import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+import enumPlugin from '/@/plugins/enum-plugin';
 import { deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 
@@ -222,6 +225,7 @@ function ensureClientRender(component: Record<string, any>, relativeVuePath: str
 }
 
 ensureClientRender(RecordPreview as Record<string, any>, '../../../../../components/framework/record-list/record-preview.vue');
+ensureClientRender(BooleanSelect as Record<string, any>, '../../../../../components/framework/boolean-select/index.vue');
 ensureClientRender(TableOperator as Record<string, any>, '../../../../../components/support/table-operator/index.vue');
 ensureClientRender(TableColumnModal as Record<string, any>, '../../../../../components/support/table-operator/table-column-modal.vue');
 ensureClientRender(UserDepartmentFormModal as Record<string, any>, '../user-department-form-modal/index.vue');
@@ -250,6 +254,7 @@ async function syncStore(patch: {
 }
 
 function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
+  app.use(enumPlugin, { FLAG_NUMBER_ENUM });
   app.provide(ssrContextKey, { modules: new Set() });
   app.directive('privilege', () => {});
   app.config.globalProperties.$privilege = (perm: string) => storeState.permissions.has(perm);
@@ -257,6 +262,7 @@ function registerAntStubs(app: ReturnType<typeof renderer.createApp>) {
     'a-row',
     'a-col',
     'a-form-item',
+    'a-typography-paragraph',
     'a-space',
     'a-card',
     'a-button',
@@ -437,6 +443,26 @@ async function mountUserForm(props: Record<string, unknown> = {}) {
 }
 
 describe('员工 API 与表单字段权限、差异提交与防重', () => {
+  it('启停下拉以数字展示，表单保持布尔类型且必填状态不可清空', async () => {
+    const { root, instance } = await mountUserForm();
+    await instance.showDrawer(sampleUser);
+    await settle();
+    const status = all(root).find((item) => item.type === 'a-select' && item.props.placeholder === '请选择状态')!;
+    const form = all(root).find((item) => item.type === 'form')!.props.model;
+    expect(status.props.value).toBe(0);
+    expect(status.props['allow-clear']).toBe(false);
+    expect(all(status).filter((item) => item.type === 'a-select-option').map((item) => [item.props.value, content(item)])).toEqual([
+      [1, '禁用'],
+      [0, '启用'],
+    ]);
+    status.props.onChange(1);
+    await settle();
+    expect(form.disabledFlag).toBe(true);
+    status.props.onChange(0);
+    await settle();
+    expect(form.disabledFlag).toBe(false);
+  });
+
   it('revokeSessions 向 DELETE /admin/user/sessions 发送 { id }', async () => {
     vi.mocked(deleteRequest).mockResolvedValueOnce({ data: null } as never);
     await userApi.revokeSessions('1900000000000000101');

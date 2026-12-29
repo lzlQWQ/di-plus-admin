@@ -184,6 +184,36 @@
   const size = ref(PAGE_SIZE);
   const list = ref<HTMLElement>();
 
+  // 只约束角色管理并排布局。个人授权弹窗与窄屏堆叠布局沿用原来的滚动方式。
+  watch(list, (box, _, cleanup) => {
+    const card = box?.closest?.<HTMLElement>('.roles > .role-setting');
+    const layout = card?.closest<HTMLElement>('.admin-layout-content');
+    if (!box || !card || !layout || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!box.isConnected || !box.offsetWidth) return;
+        const roles = card.previousElementSibling;
+        const bounds = card.getBoundingClientRect();
+        if (!roles || bounds.top > roles.getBoundingClientRect().top + 1) {
+          box.style.removeProperty('max-height');
+          return;
+        }
+        // 卡片除列表外的实际高度包含筛选换行、批量操作、分页和内边距。
+        const bottom = layout.getBoundingClientRect().top + layout.clientTop + layout.clientHeight - layout.scrollTop;
+        const available = Math.floor(bottom - bounds.bottom + box.getBoundingClientRect().height);
+        box.style.maxHeight = Math.max(180, available) + 'px';
+      });
+    });
+    for (const target of [layout, card, box]) observer.observe(target);
+    cleanup(() => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    });
+  });
+
   const selections = computed(() => new Map(selectedDataScopeList.value.map((item) => [item.dataScopeType, item])));
   const changedTypes = computed(() => {
     if (props.effectiveMode) return new Set<number>();

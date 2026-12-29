@@ -64,10 +64,15 @@
       </a-form-item>
 
       <a-form-item v-if="canView('disabledFlag')" label="状态" name="disabledFlag">
-        <a-select v-model:value="form.disabledFlag" :disabled="isReadonly('disabledFlag') || submitting" placeholder="请选择状态">
-          <a-select-option :value="false">启用</a-select-option>
-          <a-select-option :value="true">禁用</a-select-option>
-        </a-select>
+        <BooleanSelect
+          v-model:value="form.disabledFlag"
+          style="width: 100%"
+          :disabled="isReadonly('disabledFlag') || submitting"
+          :allow-clear="false"
+          true-label="禁用"
+          false-label="启用"
+          placeholder="请选择状态"
+        />
         <p v-if="isReadonly('disabledFlag')" class="field-readonly-tip">【无修改权限】</p>
       </a-form-item>
 
@@ -136,6 +141,7 @@
   import { computed, nextTick, reactive, ref } from 'vue';
   import { roleApi } from '/@/api/system/role-api';
   import { userApi, type UserCreateDTO, type UserUpdateDTO, type UserVO } from '/@/api/system/user-api';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { Loading } from '/@/components/framework/loading';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';

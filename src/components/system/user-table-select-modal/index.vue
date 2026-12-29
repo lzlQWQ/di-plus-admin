@@ -28,17 +28,14 @@
           <DepartmentTreeSelect v-model:value="params.departmentId" source="options" placeholder="全部部门" width="200px" />
         </a-form-item>
         <a-form-item v-if="!enabledOnly" label="状态" class="query-form-item">
-          <a-select style="width: 120px" v-model:value="params.disabledFlag" placeholder="请选择状态" allow-clear>
-            <a-select-option :value="true">禁用</a-select-option>
-            <a-select-option :value="false">启用</a-select-option>
-          </a-select>
+          <BooleanSelect v-model:value="params.disabledFlag" :width="120" true-label="禁用" false-label="启用" placeholder="请选择状态" />
         </a-form-item>
-        <a-form-item class="query-form-item margin-left10">
+        <a-form-item class="query-form-item">
           <a-button type="primary" @click="onSearch">
             <template #icon><SearchOutlined /></template>
             查询
           </a-button>
-          <a-button @click="reset" class="margin-left10">
+          <a-button @click="reset">
             <template #icon><ReloadOutlined /></template>
             重置
           </a-button>
@@ -113,6 +110,7 @@
   import { message } from 'ant-design-vue';
   import { computed, reactive, ref, watch } from 'vue';
   import { userApi } from '/@/api/system/user-api';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
   import { GENDER_ENUM, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { errorReporter } from '/@/lib/error-reporter';
