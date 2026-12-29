@@ -43,6 +43,12 @@
         :title="`已勾选 ${tasks.length} 条评估任务`"
         hint="同一依据将用于所有选中任务，逐条核对中心授权、历史评分、任务版本及在审状态。"
       >
+        <a-alert
+          v-if="ineligible"
+          type="warning"
+          show-icon
+          :message="`有 ${ineligible} 条首次评分或在审任务不能保持原评分。其余任务仍会逐条办理，请核对提交结果。`"
+        />
         <RecordTable
           row-key="id"
           :columns="identityColumns"
@@ -75,12 +81,20 @@
           </a-form-item>
         </a-form>
       </RecordSection>
-      <a-alert v-else-if="current && current.status === 'PENDING' && can('keep')" type="info" show-icon :message="keepIssue(current)" />
+      <a-alert v-else-if="current && view('status') && current.status === 'PENDING' && can('keep')" type="info" show-icon :message="keepIssue(current)" />
       <InlineFields v-if="!batch && current" :disabled="!editable || busy" :unsaved="!!reason" />
     </template>
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
+        <a-button
+          v-if="canStart"
+          :type="editable ? 'default' : 'primary'"
+          :disabled="busy || dirty"
+          :title="dirty ? '请先处理已填写的保持依据或扩展资料' : ''"
+          @click="startScore"
+          >发起评估</a-button
+        >
         <a-button v-if="editable" type="primary" :loading="saving" :disabled="busyLoading" @click="save">
           {{ batch ? `确认保持 ${tasks.length} 条` : '保持原评分' }}
         </a-button>
@@ -106,9 +120,9 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
 
-  defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: []; source: [id: Id] }>();
-  const { can, view, keep, source, keepIssue } = reviewAccess(useUserStore());
+  const props = defineProps<{ navigation?: RecordNavigation; allowScore?: boolean }>();
+  const emit = defineEmits<{ reloadList: []; source: [id: Id]; score: [task: ReviewTask] }>();
+  const { can, view, keep, source, keepIssue, score } = reviewAccess(useUserStore());
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
   const open = ref(false);
   const busyLoading = ref(false);
@@ -121,6 +135,22 @@
   const extra = useInlineFields(resource);
   const batch = computed(() => tasks.value.length > 1);
   const current = computed(() => (!batch.value ? tasks.value[0] : undefined));
+  const ineligible = computed(() =>
+    tasks.value.filter((task) => (view('kind') && task.kind === 'FIRST') || (view('inApproval') && task.inApproval)).length
+  );
+  const canStart = computed(() => {
+    const row = current.value;
+    return (
+      props.allowScore &&
+      score() &&
+      !results.value.length &&
+      row?.status === 'PENDING' &&
+      row.canScore === true &&
+      !row.inApproval &&
+      !!row.center &&
+      !!row.relationId
+    );
+  });
   const editable = computed(
     () => !results.value.length && (batch.value ? keep(true) && !batchIssue(tasks.value) : !!current.value && !keepIssue(current.value))
   );
@@ -174,6 +204,10 @@
   async function openSource() {
     const id = current.value?.applicationId;
     if (id && (await requestClose()) && valid() && source()) emit('source', id);
+  }
+  function startScore() {
+    if (!current.value || !canStart.value || busy.value || dirty.value || !valid()) return;
+    emit('score', current.value);
   }
   async function save() {
     if (busy.value || !editable.value || !valid()) return;

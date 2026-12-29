@@ -255,6 +255,7 @@ describe('评估任务交互', () => {
     select([task.id, first.id]);
     await settle();
     await click(root, '批量保持原评分（2）');
+    expect(find('alert').message).toContain('有 1 条首次评分或在审任务');
     await click(root, '确认保持 2 条');
     expect(mocks.batch).not.toHaveBeenCalled();
     find('textarea')['onUpdate:value'](' 保持依据 ');
@@ -274,6 +275,35 @@ describe('评估任务交互', () => {
     ]);
     expect(find('alert').message).toBe('已保持 1 条，未确认成功 1 条');
     expect(mocks.page).toHaveBeenCalledTimes(2);
+  });
+  it('详情可按原任务和中心发起评估，已有保持依据时不能跳转', async () => {
+    const { root, find, select } = await mount();
+    select([task.id]);
+    await settle();
+    await click(root, '详情');
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    const action = () => all(panel).find((el) => el.type === 'button' && content(el) === '发起评估')!.props;
+    find('textarea')['onUpdate:value']('沿用原分');
+    await settle();
+    expect(action().disabled).toBe(true);
+    action().onClick();
+    await settle();
+    expect(mocks.score).not.toHaveBeenCalled();
+    find('textarea')['onUpdate:value']('');
+    await settle();
+    await click(panel, '发起评估');
+    expect(mocks.score).toHaveBeenCalledExactlyOnceWith(task.relationId, task.center);
+    expect(mocks.keep).not.toHaveBeenCalled();
+  });
+  it('详情复核已在审时不再允许保持或发起评分', async () => {
+    mocks.detail.mockResolvedValueOnce({ data: { ...task, inApproval: true } });
+    const { root, select } = await mount();
+    select([task.id]);
+    await settle();
+    await click(root, '详情');
+    const panel = all(root).find((el) => el.type === 'panel')!;
+    expect(all(panel).filter((el) => el.type === 'button').map(content)).toEqual(['关闭']);
+    expect(all(panel).find((el) => el.type === 'alert')?.props.message).toContain('评分审批中');
   });
   it('单条保持携带动态说明，写结果未知关闭并刷新，不自动重试', async () => {
     const { root, find, select } = await mount();

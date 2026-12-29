@@ -61,7 +61,7 @@
               @busy="scanning = $event"
               @reload-list="reload"
             />
-            <a-button v-if="!incident && score()" type="primary" :title="scoreHint" :disabled="busy || !!scoreHint" @click="startScore">发起评估</a-button>
+            <a-button v-if="!incident && score()" type="primary" :title="scoreHint" :disabled="busy || !!scoreHint" @click="startScore()">发起评估</a-button>
             <a-button
               v-if="!incident && keep(false) && !batchVisible"
               :title="keepHint"
@@ -164,7 +164,15 @@
           />
         </div>
       </a-card>
-      <ReviewForm ref="form" :key="'task' + epoch" :navigation="list.navigation" @reload-list="reload" @source="openSource" />
+      <ReviewForm
+        ref="form"
+        :key="'task' + epoch"
+        :navigation="list.navigation"
+        :allow-score="!incident"
+        @reload-list="reload"
+        @source="openSource"
+        @score="startScore"
+      />
       <ScoreForm v-if="scoreAccess" ref="scoreForm" :key="'score' + epoch" @reload-list="reload" />
     </template>
   </section>
@@ -288,16 +296,21 @@
   }
   function scoreIssue(row: ReviewTask) {
     if (!score() || !row.center || !row.relationId) return '需有评分权限和供货组合、中心查看权';
+    if (row.status !== 'PENDING') return '仅待评分任务可以发起评估';
     if (view('inApproval') && row.inApproval) return '本中心评分已在审';
     return row.canScore === true ? '' : '请核对待评状态和本中心评分授权';
   }
-  async function startScore() {
-    const row = list.single;
-    if (!row || scoreIssue(row) || !(await requestClose()) || list.single?.id !== row.id) return;
-    const latest = list.single;
-    if (!latest?.relationId || !latest.center || scoreIssue(latest)) return;
-    list.locate(latest.id);
-    await scoreForm.value?.showModal(latest.relationId, latest.center);
+  async function startScore(detail?: ReviewTask) {
+    // 详情切换过上下条后，原勾选行可能与当前任务不同。
+    const row = detail ?? list.single;
+    const revision = epoch.value;
+    if (props.incident || !row || scoreIssue(row) || !(await requestClose()) || revision !== epoch.value) return;
+    const latest = detail ? list.current : list.single;
+    if (latest?.id !== row.id || row.relationId !== latest.relationId || row.center !== latest.center) return;
+    const target = detail ?? latest;
+    if (!target.relationId || !target.center || scoreIssue(target)) return;
+    list.locate(target.id);
+    await scoreForm.value?.showModal(target.relationId, target.center);
   }
   async function openSource(id: Id) {
     if ((await requestClose()) && source()) await scoreForm.value?.showApplication(id);

@@ -41,7 +41,13 @@ vi.mock('/@/components/business/design/row-columns', () => ({ useRowColumns: () 
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup(_, { slots, attrs, expose }) {
-      expose({ resetChanges: vi.fn(), requestClose: () => true });
+      expose({
+        resetChanges: vi.fn(),
+        requestClose: () => {
+          (attrs.onClose as () => void)?.();
+          return true;
+        },
+      });
       return () => h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.()] : []);
     },
   }),
@@ -159,6 +165,62 @@ describe('评分面板', () => {
     await click(root, '确定');
     expect(api.approve).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 2, opinion: '已核实', decision: 'APPROVED', confirmVersion: 9 });
   });
+  it.each([true, false])('试算展示本中心审批路径，按姓名权和服务端可审批标记提示下一步 %s', async (visible) => {
+    if (!visible) denied.add('systemUser.realName');
+    const { root, form } = mount();
+    await form.showModal('7', 'DEV');
+    await settle();
+    all(root)
+      .filter((el) => el.type === 'input')
+      .forEach((el) => el.props['onUpdate:value']('8'));
+    api.preview.mockResolvedValueOnce({ data: { center: 'DEV', approverName: '开发审批员', canApprove: visible } });
+    await click(root, '试算');
+    const routing = all(root).find((el) => el.type === 'alert' && el.props.message?.includes('→'))!;
+    expect(routing.props.message).toContain('开发中心评分');
+    if (visible) {
+      expect(routing.props.message).toContain('开发审批员');
+      expect(routing.props.message).toContain('待我审批');
+    } else {
+      expect(routing.props.message).not.toMatch(/开发审批员|待我审批/);
+      expect(content(root)).not.toContain('开发审批员');
+    }
+  });
+  it('退回可查意见，再次发起使用最新组合和评分项，不沿用旧申请分值', async () => {
+    api.application.mockResolvedValueOnce({
+      data: {
+        id: '8',
+        version: 4,
+        relationId: '7',
+        center: 'DEV',
+        status: 'RETURNED',
+        opinion: '补充依据',
+        items: [{ center: 'DEV', code: 'ypjq', score: '9' }],
+      },
+    });
+    const { root, form } = mount();
+    await form.showApplication('8');
+    await settle();
+    expect(all(root).find((el) => el.type === 'alert')?.props.description).toContain('补充依据');
+    await click(root, '按最新档案重新评分');
+    expect(api.queryDetail).toHaveBeenCalledExactlyOnceWith('7');
+    const inputs = all(root).filter((el) => el.type === 'input');
+    expect(inputs).toHaveLength(4);
+    expect(inputs.every((el) => el.props.value == null)).toBe(true);
+    expect(api.submit).not.toHaveBeenCalled();
+  });
+  it('退回意见和重新发起各自按授权显示', async () => {
+    denied.add('srmScore.opinion');
+    denied.add('srm:score:submit');
+    api.application.mockResolvedValueOnce({
+      data: { id: '8', relationId: '7', center: 'SUPPLY', status: 'RETURNED', opinion: '隐藏意见' },
+    });
+    const { root, form, button } = mount();
+    await form.showApplication('8');
+    await settle();
+    expect(all(root).find((el) => el.type === 'alert')?.props.description).toBeUndefined();
+    expect(content(root)).not.toContain('隐藏意见');
+    expect(button('按最新档案重新评分')).toBeUndefined();
+  });
   it('失效审批人改派仅向后台提交申请版本和意见，不允许指定接管人', async () => {
     api.application.mockResolvedValueOnce({ data: { id: '8', version: 7, canReassign: true } });
     const { form, root, button } = mount();
@@ -169,6 +231,7 @@ describe('评分面板', () => {
       .find((el) => el.type === 'textarea')!
       .props['onUpdate:value']('原负责人已离职');
     await click(root, '改派审批人');
+    expect(content(root)).toContain('本评分中心当前指定的审批人');
     await click(root, '确定');
     expect(api.reassign).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 7, opinion: '原负责人已离职' });
   });

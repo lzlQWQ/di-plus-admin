@@ -34,12 +34,29 @@
             <a-space wrap>
               <a-button v-if="view('ruleId') && record.ruleId && canRules" @click="openRule(record.ruleId)">查看规则</a-button>
               <template v-if="result && can('submit')">
-                <a-button v-for="c in authorized" :key="c" :disabled="busy || !!unavailable(c)" :title="unavailable(c)" @click="begin(c)">
+                <a-button
+                  v-for="c in authorized"
+                  :key="c"
+                  :type="center === c ? 'primary' : 'default'"
+                  :disabled="busy || !!unavailable(c)"
+                  :title="unavailable(c)"
+                  @click="begin(c)"
+                >
                   {{ centers[c].desc }}{{ result.pendingCenters?.includes(c) ? '审批中' : '评分' }}
                 </a-button>
               </template>
             </a-space>
             <a-alert v-if="result && notice" type="info" show-icon :message="notice" />
+            <p v-else-if="result && !center && authorized.length > 1" class="muted">
+              选择本次评分中心。开发中心和供应链中心分别提交，由各自的指定审批人办理。
+            </p>
+            <a-alert
+              v-if="returned"
+              type="warning"
+              show-icon
+              message="评分已退回，原评分仍然有效。重新评分将读取最新档案，另建申请。"
+              :description="view('opinion') && application?.opinion ? '退回意见 ' + application.opinion : undefined"
+            />
           </a-collapse-panel>
         </a-collapse>
       </a-card>
@@ -66,11 +83,12 @@
           <a-tab-pane v-if="center || application" key="score" :tab="application ? '评分申请' : '本次评分'">
             <RecordSection
               v-if="view('items')"
-              title="评分明细"
+              :title="lineTitle"
               :hint="center ? '未验证项请留空，明确评为零请填写 0。贡献按本中心已评分项目的权重归一。' : undefined"
             >
               <template #meta><RowSettings group="items" :disabled="busy || dirty" /></template>
               <a-alert v-if="center && !manual" type="info" message="首次评分须重新核实每一项，原分仅供参考。" show-icon />
+              <p v-if="center" class="muted">已填写 {{ filled }} / {{ lines.length }} 项，试算后请核对结果和审批去向。</p>
               <div v-for="(item, index) in lines" :key="item.id ?? item.code ?? index" class="score-line" data-change-field="items">
                 <div>
                   <strong v-if="view('name')">{{ item.name }}</strong>
@@ -131,6 +149,7 @@
             <InlineFields :unsaved="dirty" :disabled="busy || !canSubmit" />
             <div v-if="estimate" ref="estimateBlock">
               <RecordSection child :title="application ? '申请时试算' : '本次试算'">
+                <a-alert v-if="routing" type="info" show-icon :message="routing" />
                 <div class="facts">
                   <span v-for="field in differences" :key="field.label"
                     >{{ field.label }} <b>{{ field.before }}</b></span
@@ -174,7 +193,7 @@
           </a-tab-pane>
         </a-tabs>
       </a-card>
-      <a-card v-if="application && view('opinion') && (application.opinion || canAct)" size="small" :bordered="false">
+      <a-card v-if="application && !returned && view('opinion') && (application.opinion || canAct)" size="small" :bordered="false">
         <label v-if="canAct" data-change-field="opinion"
           >办理意见
           <a-textarea
@@ -182,7 +201,7 @@
             :maxlength="500"
             :rows="2"
             :disabled="busy || !editOpinion"
-            placeholder="批准、退回、驳回和撤回均须填写"
+            placeholder="请填写审批意见、退回修改要求、撤回或改派原因"
           />
           <span v-if="!editOpinion" class="error">【无修改权限】</span>
         </label>
@@ -192,6 +211,7 @@
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy || confirming" @click="requestClose">取消</a-button>
+        <a-button v-if="canRestart" type="primary" :disabled="busy" @click="restart">按最新档案重新评分</a-button>
         <template v-if="canSubmit">
           <a-button :loading="previewing" :disabled="busy" @click="calculate">试算</a-button>
           <a-button type="primary" :disabled="busy || !preview" :title="preview ? '' : '请先试算并核对预计等级'" :loading="saving" @click="submit"
@@ -221,7 +241,10 @@
       </p>
       <a-checkbox v-model:checked="confirmed" :disabled="busy">我已核对试算差异</a-checkbox>
     </template>
-    <p v-else-if="decision === 'REASSIGN'">将待审申请改派给申请部门当前负责人，并记录本次改派原因。</p>
+    <p v-else-if="decision === 'REASSIGN'">将待审申请改派给本评分中心当前指定的审批人，并记录本次改派原因。</p>
+    <p v-else-if="decision === 'RETURNED'">退回后保留本次申请和修改意见，评分人可重新发起。当前生效评分不变。</p>
+    <p v-else-if="decision === 'REJECTED' || decision === 'WITHDRAWN'">本次申请将结束，当前生效评分不变。</p>
+    <p v-else-if="decision === 'APPROVED'">批准后，本中心分值将生效，并重新计算综合分和等级。</p>
     <p v-else>确认后将记录本次办理意见。</p>
     <template #footer>
       <div style="text-align: left">
@@ -312,6 +335,30 @@
     expanded = ref(['info']);
   const estimate = computed(() => preview.value ?? application.value);
   const record = computed(() => result.value ?? application.value);
+  const returned = computed(() => view('status') && application.value?.status === 'RETURNED');
+  const canRestart = computed(
+    () =>
+      returned.value &&
+      can('submit') &&
+      can('query') &&
+      view('center') &&
+      view('relationId') &&
+      !!application.value?.relationId &&
+      !!application.value.center
+  );
+  const lineTitle = computed(() => {
+    const branch = center.value ?? application.value?.center;
+    return view('center') && branch ? centers[branch].desc + '评分明细' : '评分明细';
+  });
+  const filled = computed(() => lines.value.filter((item) => item.score?.trim()).length);
+  const routing = computed(() => {
+    const draft = preview.value;
+    if (!draft || !center.value || !view('center')) return '';
+    const branch = centers[center.value].desc;
+    const target = (view('approverName') && draft.approverName) || '指定审批人';
+    const next = draft.canApprove && can('approve') && view('status') ? '提交后可在「待我审批」继续办理。' : '审批通过后生效。';
+    return branch + '评分 → ' + target + '审批。' + next;
+  });
   const busy = computed(() => loading.value || saving.value || previewing.value);
   const title = computed(() => (application.value ? '评分申请与审批' : center.value ? centers[center.value].desc + '评分' : '分类评分档案'));
   const authorized = computed(() => (view('center') ? result.value?.allowedCenters ?? [] : []));
@@ -445,6 +492,11 @@
   }
   const showModal = (relationId: Id, target?: Center) => open(relationId, 'score', target);
   const showApplication = (id: Id) => open(id, 'application');
+  async function restart() {
+    const row = application.value;
+    if (!canRestart.value || !row?.relationId || !row.center || busy.value) return;
+    await showModal(row.relationId, row.center);
+  }
   async function begin(c: Center) {
     const row = result.value;
     if (!row || !can('submit') || !can('query') || saving.value || previewing.value) return;
@@ -577,9 +629,10 @@
       if (action === 'submit') {
         const input = payload();
         if (!input || !preview.value) return;
+        const mine = preview.value.canApprove && can('approve') && view('status');
         sent = true;
         await scoreApi.submit(input);
-        success = '评分已提交审批';
+        success = mine ? '评分已提交，可在分类评分的「待我审批」继续办理' : '评分已提交审批';
       } else {
         const row = application.value;
         if (!row || !opinion.value.trim() || !canAct.value || !editOpinion.value) return;
@@ -589,7 +642,7 @@
           if (!canReassign.value) return;
           sent = true;
           await scoreApi.reassign(data);
-          success = '已改派至申请部门当前负责人';
+          success = '已改派至本评分中心指定的审批人';
         } else if (action === 'WITHDRAWN' && canWithdraw.value) {
           sent = true;
           response = await scoreApi.withdraw(data);

@@ -3,6 +3,7 @@ import { defineComponent, h, ref } from 'vue';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import ArchiveScores from '/@/views/business/srm/score/components/archive-scores.vue';
 import Applications from '/@/views/business/srm/score/components/applications.vue';
+import ScoreList from '/@/views/business/srm/score/list.vue';
 
 const api = vi.hoisted(() => ({ queryPage: vi.fn(), applications: vi.fn(), showModal: vi.fn(), denied: new Set<string>() }));
 vi.mock('/@/api/business/srm/score/score-api', () => ({ scoreApi: api }));
@@ -10,7 +11,8 @@ vi.mock('vue-router', () => ({ useRouter: () => ({}) }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
-    hasPermission: (key: string) => ['srm:score:query', 'srm:score:submit', 'srm:relation:query', 'system:user:query'].includes(key),
+    hasPermission: (key: string) =>
+      !api.denied.has(key) && ['srm:score:query', 'srm:score:submit', 'srm:score:approve', 'srm:relation:query', 'system:user:query'].includes(key),
     canViewField: (_: string, key: string) => !api.denied.has(key),
   }),
 }));
@@ -27,9 +29,9 @@ vi.mock('/@/components/system/common-select/index.vue', () => ({ default: contai
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('tools') }));
 vi.mock('/@/views/business/srm/score/form.vue', () => ({
   default: defineComponent({
-    setup(_, { expose }) {
+    setup(_, { expose, emit }) {
       expose({ requestClose: () => true, showModal: api.showModal });
-      return () => null;
+      return () => h('score-form', { onSaved: () => emit('reloadList') });
     },
   }),
 }));
@@ -48,8 +50,11 @@ const table = defineComponent({
   },
 });
 let dispose: (() => void) | undefined;
-async function mount(mine = false) {
-  const app = mine ? renderer.createApp(Applications, { mine }) : renderer.createApp(ArchiveScores);
+async function mount(mine: boolean | 'tabs' = false) {
+  const app = mine === 'tabs' ? renderer.createApp(ScoreList) : mine ? renderer.createApp(Applications, { mine }) : renderer.createApp(ArchiveScores);
+  app.component('a-tabs', container('tabs'));
+  app.component('a-tab-pane', container('tab-pane'));
+  app.component('a-result', container('result'));
   for (const tag of ['input', 'alert', 'form', 'row', 'form-item', 'button', 'card', 'empty', 'space', 'tag', 'pagination'])
     app.component('a-' + tag, container(tag));
   app.component('a-table', table);
@@ -127,5 +132,25 @@ describe('分类评分列表', () => {
     expect(api.applications).toHaveBeenNthCalledWith(3, expect.objectContaining({ pageNum: 1, mine: true, status: 'PENDING' }));
     await click(root, '重置');
     expect(api.applications).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true, status: 'PENDING' }));
+  });
+  it('评分送审后返回申请和待我审批页签分别刷新，待我审批保持本人待办范围', async () => {
+    const { root, find } = await mount('tabs');
+    expect(all(root).some((el) => el.props.tab === '待我审批')).toBe(true);
+    api.applications.mockClear();
+    find('score-form').props.onSaved();
+    await settle();
+    await find('tabs').props.onChange('mine');
+    expect(api.applications).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mine: true, status: 'PENDING' }));
+    await find('tabs').props.onChange('requests');
+    expect(api.applications).toHaveBeenLastCalledWith(expect.objectContaining({ mine: undefined, status: undefined }));
+    await find('tabs').props.onChange('mine');
+    expect(api.applications).toHaveBeenCalledTimes(2);
+  });
+  it.each(['srm:score:approve', 'status'])('缺少 %s 时不显示待我审批，也不查本人待办', async (key) => {
+    api.denied.add(key);
+    const { root, find } = await mount('tabs');
+    expect(all(root).some((el) => el.props.tab === '待我审批')).toBe(false);
+    await find('tabs').props.onChange('mine');
+    expect(api.applications).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mine: undefined }));
   });
 });
