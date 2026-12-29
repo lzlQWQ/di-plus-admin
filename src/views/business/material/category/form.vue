@@ -25,7 +25,7 @@
               ><a-form-item
                 name="code"
                 label="分类编码"
-                :rules="original.id && writable('code') ? [{ required: true, message: '请填写分类编码' }] : []"
+                :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写分类编码' }] : []"
                 ><a-input
                   v-model:value="draft.code"
                   :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
@@ -33,7 +33,7 @@
                   :maxlength="32"
                   allow-clear
                 />
-                <div v-if="!original.autoCode && !writable('code') && !blocked" class="denied">无修改权限</div></a-form-item
+                <div v-if="!writable('code') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
             <a-col v-if="view('name')" :xs="24" :md="12"

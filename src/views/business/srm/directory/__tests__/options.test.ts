@@ -67,8 +67,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function mount(create = false) {
-  api.queryDetail.mockResolvedValue({ data: source });
+async function mount(create = false, row = source) {
+  api.queryDetail.mockResolvedValue({ data: row });
   api.create.mockResolvedValue({ data: source.id });
   api.update.mockResolvedValue({ data: null });
   const reload = vi.fn();
@@ -102,9 +102,34 @@ describe('供货分类详情', () => {
     expect(api.create).toHaveBeenCalledWith({ code: '0001', mainName: '面料', firstName: '针织', name: '网纱', importance: 2 }, undefined);
     expect(reload).toHaveBeenCalledWith(source.id);
   });
+  it('未被引用的自动编码可以按字段权限修改，不传发号来源，不能清空', async () => {
+    const available = { ...source, autoCode: true, codeLocked: false };
+    const { root, by } = await mount(false, available);
+    const input = by('input')[0];
+    expect(input.props.disabled).toBe(false);
+    input.props['onUpdate:value']('');
+    await settle();
+    await click(root, '保存');
+    expect(api.update).not.toHaveBeenCalled();
+    input.props['onUpdate:value']('0002');
+    await settle();
+    await click(root, '保存');
+    expect(api.update).toHaveBeenCalledWith({ id: source.id, version: 3, code: '0002' }, undefined);
+  });
+  it('有分类修改权但无编码修改权时，仅能改其他字段', async () => {
+    denied.add('srmDirectory.code.edit');
+    const { root, by } = await mount(false, { ...source, codeLocked: false });
+    expect(by('input')[0].props.disabled).toBe(true);
+    by('input')[0].props['onUpdate:value']('非法');
+    by('input')[2].props['onUpdate:value']('细网纱');
+    await settle();
+    await click(root, '保存');
+    expect(api.update).toHaveBeenCalledWith({ id: source.id, version: 3, name: '细网纱' }, undefined);
+  });
   it('已用编码锁定，优先节点切换和扩展字段一次提交，不回传名称与其他字段', async () => {
     const { root, by } = await mount();
     expect(by('input')[0].props.disabled).toBe(true);
+    expect(by('select')[0].props.disabled).toBe(true);
     expect(content(root)).toContain('细网');
     by('input')[0].props['onUpdate:value']('伪造');
     await click(root, '设为首选');

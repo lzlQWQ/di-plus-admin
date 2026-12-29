@@ -64,6 +64,42 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 业务关联',
     form.formRef.value = { validateFields: vi.fn().mockResolvedValue({}) } as unknown as FormInstance;
     return form;
   }
+  it('系统发放的编码可按编辑授权改为手填，保留前导零和原版本', async () => {
+    api.queryDetail.mockResolvedValue({ data: { ...row, code: 'MI2612290000001234', autoCode: true } });
+    const form = editor();
+    await form.showModal(row);
+    expect(form.writable('code')).toBe(true);
+    expect(form.panelTitle.value).toContain('编辑');
+    form.draft.value.code = ' 0001-原码 ';
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: row.id, version: row.version, code: '0001-原码' });
+  });
+
+  it('待审核及已合并档案即使拥有编辑权也只能查看，换到正常记录后恢复编辑', async () => {
+    const form = editor();
+    for (const state of [{ changeState: 'PENDING' }, { mergedIntoId: '20' }]) {
+      api.queryDetail.mockResolvedValueOnce({ data: { ...row, ...state } });
+      await form.showModal(row);
+      expect(form.readOnly.value).toBe(true);
+      expect(form.writable('code')).toBe(false);
+      form.close();
+    }
+    await form.showModal(row);
+    expect(form.readOnly.value).toBe(false);
+    expect(form.writable('code')).toBe(true);
+  });
+
+  it('仅有新增编码权限时，已有记录的编码置灰且不回传', async () => {
+    denied.add(resource + '.code:edit');
+    api.queryDetail.mockResolvedValue({ data: { ...row, code: '001A', autoCode: false } });
+    const form = editor();
+    await form.showModal(row);
+    expect(form.writable('code')).toBe(false);
+    Object.assign(form.draft.value, { code: '非法', name: '改名' });
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({ id: row.id, version: row.version, name: '改名' });
+  });
+
   it('新增与修改独立，复制只复制可新增的来源键，名称不提交', async () => {
     denied.add(resource + 'Create.voucherSubjectId:edit');
     denied.add(resource + '.bindItemId:edit');

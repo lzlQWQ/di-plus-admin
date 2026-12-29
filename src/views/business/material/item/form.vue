@@ -7,7 +7,7 @@
     :change-labels="changeLabels"
     :tracking-ready="!loading"
     :save-changes="busy || readOnly || blocked ? undefined : save"
-    :title="loading || original.id ? title + '详情' + (view('code') && original.code ? ' · ' + original.code : '') : '新建' + title"
+    :title="panelTitle"
     :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="busy"
@@ -32,13 +32,14 @@
     </template>
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
+      <a-alert v-else-if="lockReason" type="info" :message="lockReason" show-icon />
       <a-form v-if="open && !loading" ref="formRef" :model="draft" layout="vertical" :disabled="busy" class="material-form">
         <a-alert
           v-show="tab === '基本信息'"
           v-if="!original.id && view('code')"
           type="info"
           show-icon
-          message="编码留空时自动生成，也可录入旧编码。保存后编码固定。"
+          message="编码留空时自动生成，也可录入旧编码。"
         />
         <MaterialVariants
           :tab="tab"
@@ -78,15 +79,18 @@
                   <a-button v-if="tabs.includes('图片列表')" type="link" @click="tab = '图片列表'">图片列表</a-button>
                 </a-col>
                 <a-col v-if="view('code') && design.shown('code')" data-design-field="code" :span="24"
-                  ><a-form-item label="物料编码"
-                    ><strong v-if="original.id">{{ original.code }}</strong>
-                    <a-input
-                      v-else
+                  ><a-form-item
+                    name="code"
+                    label="物料编码"
+                    :rules="original.id && writable('code') ? [{ required: true, whitespace: true, message: '请填写物料编码' }] : []"
+                    ><a-input
                       v-model:value="draft.code"
                       :maxlength="80"
                       :disabled="!writable('code') || busy"
                       allow-clear
-                      placeholder="留空自动生成，也可输入旧编码" /></a-form-item
+                      :placeholder="original.id ? undefined : '留空自动生成，也可输入旧编码'"
+                    />
+                    <div v-if="!writable('code') && !blocked" class="denied">无修改权限</div></a-form-item
                 ></a-col>
                 <FieldSlot after="code" :disabled="readOnly || busy || !!blocked" :full="true" />
                 <a-col v-if="view('name') && design.shown('name')" data-design-field="name" :xs="24" :md="24"
@@ -620,7 +624,7 @@
     open,
     saving,
     loading,
-    title,
+    panelTitle,
     dirty,
     readOnly,
     details,
@@ -638,6 +642,12 @@
     selectionReason: supplier.value?.choice?.reason,
     selectionStamp: supplier.value?.choice?.stamp,
   }));
+  const lockReason = computed(() => {
+    if (loading.value || !original.value.id) return '';
+    if (view('mergedIntoId') && original.value.mergedIntoId) return '该物料已合并，请到合并后的物料档案中修改。';
+    if (view('changeState') && original.value.changeState === 'PENDING') return '变更申请待审核，审批结束后可继续编辑。';
+    return '';
+  });
   const directoryChoice = ref<boolean>();
   watch(open, () => { directoryChoice.value = undefined; }, { flush: 'sync' });
   const canChooseDirectory = computed(() => !props.archiveId && writable('categoryId') && view('srmCategoryName')

@@ -64,7 +64,7 @@
             allow-clear
           />
           <div v-if="key === 'importance' && write(key)" class="hint">仅用于分类筛选，不影响评分。</div>
-          <div v-else-if="key === 'code' && lockedCode" class="hint">系统发号或已使用，编码已锁定</div>
+          <div v-else-if="lockedByUsage(key)" class="hint">已有供货组合或询价，不能变更编码或主分类</div>
           <div v-else-if="key === 'code' && write(key) && codeIssue(draft.code)" class="denied">{{ codeIssue(draft.code) }}</div>
           <div v-else-if="!write(key)" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
         </a-form-item>
@@ -186,11 +186,13 @@
   const original = shallowRef<DirectoryVO>();
   const materialNames = ref(new Map<Id, string>());
   const craftNames = ref(new Map<Id, string>());
-  const lockedCode = computed(() => !!original.value && (original.value.autoCode === true || original.value.codeLocked !== false));
+  const lockedByUsage = (key: string) => (key === 'code' || key === 'mainName') && original.value?.codeLocked === true;
   const editable = computed(() => can('query') && can(original.value ? 'update' : 'add'));
   const mandatory = (key: string) => required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) => view(key) && (mandatory(key) || extra.design.shown(key));
-  const write = (key: string) => editable.value && shown(key) && allowInput(user, key, !original.value) && (key !== 'code' || !lockedCode.value);
+  const write = (key: string) =>
+    editable.value && shown(key) && allowInput(user, key, !original.value) && !lockedByUsage(key) &&
+    (key !== 'code' || !original.value || original.value.codeLocked === false);
   const basic = '分类信息';
   const mapping = '别名与关联';
   const tab = ref(basic);
@@ -229,7 +231,7 @@
   const title = computed(() =>
     !original.value
       ? '新建供货分类'
-      : ['供货分类', view('code') && original.value.code, view('name') && original.value.name].filter(Boolean).join(' · ')
+      : [canSave.value ? '编辑供货分类' : '供货分类详情', view('code') && original.value.code, view('name') && original.value.name].filter(Boolean).join(' · ')
   );
   const summary = computed(() =>
     ['enabled', ...Object.keys(countLabels), 'createTime', 'updateTime'].filter(shown).map((key) => {
