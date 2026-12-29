@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reactive } from 'vue';
+import { all, click, container, content, node, renderer, settle, type TestNode } from '/@/test-utils/renderer';
+import RuleForm from '/@/views/business/srm/rules/form.vue';
+import CompanySettings from '/@/views/business/srm/rules/components/company-settings.vue';
+import { suggestedRule } from '/@/api/business/srm/rules/rules-model';
+
+const api = vi.hoisted(() => ({
+  detail: vi.fn(),
+  trial: vi.fn(),
+  publish: vi.fn(),
+  rerun: vi.fn(),
+  settings: vi.fn(),
+  updateSettings: vi.fn(),
+  updateSwitches: vi.fn(),
+  warn: vi.fn(),
+  active: true,
+}));
+const denied = reactive(new Set<string>());
+vi.mock('/@/api/business/srm/rules/rules-api', () => ({ rulesApi: api }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: api.warn, success: vi.fn() },
+  Modal: { confirm: ({ onOk }: { onOk: () => void }) => onOk() },
+}));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('/@/lib/session-response', () => ({
+  captureSession: () => ({}),
+  isCurrentSession: () => api.active,
+  readSaveFailure: () => ({ code: 30001 }),
+}));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    hasPermission: (code: string) => !denied.has(code),
+    canViewField: (resource: string, key: string) => !denied.has(resource + '.' + key),
+    canEditField: (resource: string, key: string) => !denied.has(resource + '.' + key) && !denied.has('edit.' + resource + '.' + key),
+  }),
+}));
+vi.mock('/@/components/business/design/inline', () => ({
+  useInlineFields: () => ({ load: vi.fn(), patch: { value: {} }, ready: { value: true }, problem: { value: '' } }),
+}));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: 'inline-fields' }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'rule-table' }));
+vi.mock('/@/components/framework/record-panel/index.vue', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      setup(_, { attrs, slots, expose }) {
+        expose({ resetChanges: vi.fn(), requestClose: vi.fn() });
+        return () => (attrs.open ? h('panel', [...(slots.sections?.() ?? []), ...(slots.default?.() ?? []), ...(slots.footer?.() ?? [])]) : null);
+      },
+    }),
+  };
+});
+vi.mock('/@/components/business/archive-tab-bar.vue', () => ({ default: 'tabs' }));
+vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: 'boolean-select' }));
+vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: 'enum-select' }));
+vi.mock('/@/components/system/department-tree-select/index.vue', () => ({ default: 'department-select' }));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: 'people-select' }));
+
+const id = '90071992547409993';
+const row = { ...suggestedRule(), id, version: 0, name: '样本规则', scope: '面料', status: 'DRAFT', effectiveDate: '2026-12-29', minCoverage: '60' };
+const dispose: Array<() => void> = [];
+function mount(settings = false, readonly = false) {
+  const root = node('root');
+  const app = renderer.createApp(settings ? CompanySettings : RuleForm, settings ? {} : { readonly });
+  for (const tag of [
+    'a-spin',
+    'a-space',
+    'a-button',
+    'a-textarea',
+    'a-input',
+    'a-form',
+    'a-form-item',
+    'a-input-number',
+    'a-date-picker',
+    'a-alert',
+    'a-descriptions',
+    'a-descriptions-item',
+  ])
+    app.component(tag, container(tag));
+  const form = app.mount(root) as unknown as { showModal: (id: string | boolean, mode?: string) => Promise<void> };
+  dispose.push(() => app.unmount());
+  return { root, form };
+}
+function update(root: TestNode, type: string, value: unknown, index = 0) {
+  const target = all(root).filter((el) => el.type === type)[index];
+  target.props['onUpdate:value'](value);
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  denied.clear();
+  api.active = true;
+  api.detail.mockResolvedValue({ data: row });
+  api.trial.mockResolvedValue({ data: { ...row, affected: 3, upgraded: 1, suspended: 0, simulation: { totalScore: '8.15', effectiveGrade: 'A' } } });
+  api.publish.mockResolvedValue({ data: { ...row, status: 'ACTIVE' } });
+  api.settings.mockResolvedValue({
+    data: {
+      id,
+      version: 2,
+      material: true,
+      purchase: true,
+      devScorerIds: ['2'],
+      supplyScorerIds: ['3'],
+      routes: [
+        { center: 'DEV', scorerId: '2', scorerName: '开发样本', approverName: '负责人' },
+        { center: 'SUPPLY', scorerId: '3', scorerName: '供应链样本', approverName: '负责人' },
+      ],
+    },
+  });
+});
+afterEach(() => dispose.splice(0).forEach((fn) => fn()));
+
+describe('评分规则面板', () => {
+  it('试算只发送已验证项，发布不带入试算数据，重复点击不重发', async () => {
+    const { root, form } = mount();
+    await form.showModal(id, 'trial');
+    await settle();
+    await click(root, '部分覆盖样例');
+    update(root, 'a-textarea', ' 核对依据 ');
+    await settle();
+    await Promise.all([click(root, '试算'), click(root, '试算')]);
+    expect(api.trial).toHaveBeenCalledOnce();
+    expect(api.trial.mock.calls[0][0]).toEqual({
+      id,
+      version: 0,
+      reason: '核对依据',
+      scores: { ypjq: '9', sjjg: '8', pz: '9', kfnl: '8', zl: '8', jq: '7' },
+    });
+    expect(content(root)).toContain('8.15');
+    expect(content(root)).not.toContain('重算有效组合');
+    await click(root, '发布版本');
+    expect(api.publish.mock.calls[0][0]).toEqual({ id, version: 0, reason: '核对依据' });
+  });
+  it.each(['srmRuleGrade.dev', 'edit.srmRuleGradeCreate.dev'])('缺少 %s 时禁止复制，且不请求原版本', async (permission) => {
+    denied.add(permission);
+    const { root, form } = mount();
+    await form.showModal(id, 'create');
+    expect(api.detail).not.toHaveBeenCalled();
+    expect(api.warn).toHaveBeenCalledWith(expect.stringContaining('开发下限'));
+    expect(content(root)).toBe('');
+  });
+  it('新增独立授权，原版本无修改权仍可复制成新版本', async () => {
+    denied.add('edit.srmRuleGrade.dev');
+    denied.add('edit.srmRules.name');
+    const { root, form } = mount();
+    await form.showModal(id, 'create');
+    await settle();
+    expect(api.detail).toHaveBeenCalledWith(id);
+    expect(
+      all(root)
+        .filter((el) => el.type === 'a-button')
+        .map(content)
+    ).toEqual(['取消', '保存']);
+  });
+  it('评分页只读引用不可发布、重算或试算', async () => {
+    const { root, form } = mount(false, true);
+    await form.showModal(id, 'trial');
+    await settle();
+    expect(content(root)).toContain('待发布');
+    expect(
+      all(root)
+        .filter((el) => el.type === 'a-button')
+        .map(content)
+    ).toEqual(['关闭']);
+  });
+  it('权限或会话变化后不能继续试算', async () => {
+    const { root, form } = mount();
+    await form.showModal(id, 'trial');
+    await settle();
+    update(root, 'a-textarea', '本次试算');
+    api.active = false;
+    await click(root, '试算');
+    expect(api.trial).not.toHaveBeenCalled();
+    denied.add('srm:rules:trial');
+    await settle();
+    expect(content(root)).not.toContain('部分覆盖样例');
+  });
+  it('只展示已授权中心的实际审批路径', async () => {
+    denied.add('srmRules.supplyScorerIds');
+    const { root, form } = mount(true);
+    await form.showModal(false);
+    await settle();
+    const table = all(root).find((el) => el.type === 'rule-table');
+    expect(table?.props['data-source']).toEqual([expect.objectContaining({ scorerName: '开发样本', approverName: '负责人' })]);
+  });
+  it('关闭开关仅提交变更值，版本和依据，不混入组织信息', async () => {
+    const { root, form } = mount(true);
+    await form.showModal(true);
+    await settle();
+    update(root, 'boolean-select', false);
+    update(root, 'a-textarea', '  停用  ');
+    await settle();
+    await click(root, '保存');
+    expect(api.updateSwitches.mock.calls[0][0]).toEqual({ id, version: 2, material: false, reason: '停用' });
+    expect(api.updateSettings).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,275 @@
+<template>
+  <RecordPanel
+    ref="panel"
+    :open="open"
+    :title="switches ? '业务开关' : '组织与周期'"
+    :busy="busy"
+    :draft="draft"
+    :tracking-ready="!loading"
+    :save-changes="maySave ? save : undefined"
+    :change-labels="labels"
+    @close="close"
+  >
+    <template #sections><ArchiveTabBar v-if="!loading" v-model="tab" :tabs="tabs" /></template>
+    <a-spin :spinning="loading">
+      <a-form v-if="!loading && open" :model="draft" layout="vertical" :disabled="saving">
+        <RecordSection :title="tab" :hint="hints[tab]">
+          <div class="settings-grid">
+            <a-form-item v-for="key in visible" :key="key" :name="key" :label="labels[key]">
+              <BooleanSelect
+                v-if="isSwitch(key)"
+                v-model:value="draft[key]"
+                :width="148"
+                :disabled="!writable(key) || saving"
+                :true-label="key === 'strict' ? '强制校验' : '启用'"
+                :false-label="key === 'strict' ? '仅提示' : '关闭'"
+              />
+              <DepartmentTreeSelect
+                v-else-if="key === 'devDepartmentId' || key === 'supplyDepartmentId'"
+                source="options"
+                v-model:value="draft[key]"
+                :disabled="!writable(key) || saving"
+              />
+              <BooleanSelect
+                v-else-if="key === 'devIncludeChildren' || key === 'supplyIncludeChildren'"
+                v-model:value="draft[key]"
+                :disabled="!writable(key) || saving"
+              />
+              <EnumSelect
+                v-else-if="key === 'reviewMode'"
+                enum-name="SRM_RULE_REVIEW_MODE_ENUM"
+                v-model:value="draft.reviewMode"
+                :disabled="!writable(key) || saving"
+              />
+              <a-input-number
+                v-else-if="key === 'reviewDueDays'"
+                v-model:value="draft.reviewDueDays"
+                placeholder="1 至 180 天"
+                :disabled="!writable(key) || saving"
+              />
+              <CommonSelect v-else type="user" v-model:value="draft[key]" :multiple="key.endsWith('Ids')" :disabled="!writable(key) || saving" />
+              <template v-if="!writable(key)" #extra><span class="locked">无修改权限</span></template>
+            </a-form-item>
+          </div>
+        </RecordSection>
+        <RecordSection
+          v-if="tab === '评分中心' && showRoutes"
+          title="已保存的评分审批路径"
+          child
+          hint="按实际部门核对负责人。保存后重新打开可查看新路径。"
+        >
+          <RecordTable
+            :table-id="TABLE_ID_CONST.SRM.RULES_ROUTES"
+            :columns="routeColumns"
+            :data-source="routes"
+            :row-key="routeKey"
+            bordered
+            size="small"
+            :pagination="false"
+            :scroll="{ x: 'max-content' }"
+          />
+        </RecordSection>
+        <RecordSection v-if="view('reason')" title="变更依据" child hint="保存后对本公司生效。请说明审批依据，停用时注明原因。">
+          <a-form-item v-if="maySave" name="reason" label="本次变更原因" required>
+            <a-textarea v-model:value="draft.reason" :maxlength="500" :auto-size="{ minRows: 2, maxRows: 6 }" show-count />
+          </a-form-item>
+          <ArchiveSummary v-if="original.reason" :fields="[{ key: 'reason', title: '上次变更原因', text: original.reason }]" />
+        </RecordSection>
+      </a-form>
+    </a-spin>
+    <template #footer>
+      <a-space wrap>
+        <a-button :disabled="busy" @click="panel?.requestClose()">{{ maySave ? '取消' : '关闭' }}</a-button>
+        <a-button v-if="maySave" type="primary" :loading="saving" :disabled="loading || !patch" @click="save">保存</a-button>
+      </a-space>
+    </template>
+  </RecordPanel>
+</template>
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { rulesApi } from '/@/api/business/srm/rules/rules-api';
+  import {
+    settingLabels,
+    switchLabels,
+    canViewSetting,
+    settingsPatch,
+    type SettingKey,
+    type SwitchKey,
+    type Settings,
+    type ApprovalRoute,
+  } from '/@/api/business/srm/rules/rules-model';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import RecordSection from '/@/components/framework/record-panel/record-section.vue';
+  import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
+  import ArchiveSummary from '/@/components/business/archive-summary.vue';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import DepartmentTreeSelect from '/@/components/system/department-tree-select/index.vue';
+
+  type Key = SettingKey | SwitchKey;
+  const labels = { ...settingLabels, ...switchLabels, reason: '本次变更原因' };
+  const isSwitch = (key: Key): key is SwitchKey => Object.hasOwn(switchLabels, key);
+  const settingsGroups: Record<string, Key[]> = {
+    评分中心: ['devDepartmentId', 'devIncludeChildren', 'devScorerIds', 'supplyDepartmentId', 'supplyIncludeChildren', 'supplyScorerIds'],
+    审批与交接: ['firstDirectorId', 'secondDirectorId', 'financeId', 'successorId'],
+    评估周期: ['reviewMode', 'reviewDueDays'],
+  };
+  const switchGroups: Record<string, Key[]> = {
+    物料与采购: ['material', 'purchase', 'strict'],
+    内部询价: ['bid', 'bidReminder', 'bidDraft'],
+    评估与提醒: ['reviewKeep', 'reviewBatchKeep', 'reviewReminder', 'reviewScan'],
+    合作与对账: ['relationDual', 'reconciliation'],
+  };
+  const hints: Record<string, string> = {
+    评分中心: '实际部门、中心配置和评分授权同时满足时才可评分。部门与评分员须配套设置。',
+    审批与交接: '评分由实际部门负责人审批。合作双审需指定两位不同的总监，不能由申请人自审。',
+    评估周期: '周期与期限须同时设置或同时清空。首次评估须人工评分，初始化分值不能完成首评。',
+    物料与采购: '仅提示模式仍会拦截越权、无供货关系、暂停和淘汰的组合。关闭入口不回改历史选商。',
+    内部询价: '截止提醒和转草稿依赖内部询价。草稿仍须按原业务审核，不自动过账。',
+    评估与提醒: '批量保持依赖保持原评分。首评、在审及无历史评分均不可保持。',
+    合作与对账: '合作双审需先配置两位审核人。对账只核对差异，不写入原系统。',
+  };
+  const user = useUserStore();
+  const panel = shallowRef<InstanceType<typeof RecordPanel>>();
+  const open = ref(false),
+    loading = ref(false),
+    saving = ref(false),
+    switches = ref(false);
+  const busy = computed(() => loading.value || saving.value);
+  const tab = ref('');
+  const draft = ref<Settings>({ version: 0 });
+  const original = shallowRef<Settings>({ version: 0 });
+  const can = (action: string) => user.permissionsReady && user.hasPermission('srm:rules:' + action);
+  const view = (key: string) => canViewSetting(user, key);
+  const groups = computed(() => (switches.value ? switchGroups : settingsGroups));
+  const showRoutes = computed(() => !switches.value && view('routes') && (view('devScorerIds') || view('supplyScorerIds')));
+  const routeColumns = [
+    { title: '评分中心', dataIndex: 'centerName', width: 120 },
+    { title: '评分人', dataIndex: 'scorerName', width: 144 },
+    { title: '实际负责人', dataIndex: 'approverName', width: 144 },
+    { title: '核对说明', dataIndex: 'reason', width: 220 },
+  ];
+  const routeKey = (row: ApprovalRoute) => row.center + '-' + row.scorerId;
+  const routes = computed(() =>
+    showRoutes.value
+      ? (original.value.routes ?? []).flatMap((row) => {
+          const dev = row.center === 'DEV';
+          if (!dev && row.center !== 'SUPPLY') return [];
+          if (!view(dev ? 'devScorerIds' : 'supplyScorerIds')) return [];
+          return [{ ...row, centerName: dev ? '开发' : '供应链' }];
+        })
+      : []
+  );
+  const tabs = computed(() => Object.keys(groups.value).filter((name) => groups.value[name].some(view)));
+  const visible = computed(() => groups.value[tab.value]?.filter(view) ?? []);
+  const writable = (key: Key) =>
+    can('query') &&
+    can(switches.value ? 'switch' : 'settings') &&
+    view(key) &&
+    user.canEditField('srmRules', key) &&
+    user.canEditField('srmRules', 'reason');
+  const maySave = computed(() => Object.values(groups.value).flat().some(writable));
+  const patch = computed(() => settingsPatch(original.value, draft.value, switches.value, writable));
+  let session = captureSession();
+  let sequence = 0;
+  function close() {
+    sequence++;
+    open.value = false;
+    loading.value = false;
+    draft.value = { version: 0 };
+    original.value = { version: 0 };
+  }
+  watch(
+    () => [
+      can('query'),
+      ...Object.values(groups.value)
+        .flat()
+        .map((k) => [view(k), writable(k)]),
+    ],
+    () => {
+      if (open.value && !loading.value) close();
+    }
+  );
+  onBeforeUnmount(close);
+  async function showModal(isSwitches: boolean) {
+    if (busy.value || open.value || !can('query')) return;
+    switches.value = isSwitches;
+    tab.value = tabs.value[0] ?? '';
+    if (!tab.value) return message.warning('没有可查看的配置项或关联人员姓名权限');
+    session = captureSession();
+    const ticket = ++sequence;
+    open.value = loading.value = true;
+    try {
+      const { data } = await rulesApi.settings();
+      if (ticket !== sequence || !isCurrentSession(session) || !can('query')) return;
+      original.value = data;
+      draft.value = { ...data, reason: undefined, routes: undefined };
+    } catch (error) {
+      if (ticket !== sequence || !isCurrentSession(session)) return;
+      close();
+      errorReporter.captureError(error);
+    } finally {
+      if (ticket === sequence) loading.value = false;
+    }
+  }
+  async function save() {
+    if (busy.value || !open.value || !maySave.value || !isCurrentSession(session)) return;
+    saving.value = true;
+    const ticket = sequence;
+    try {
+      const body = patch.value;
+      if (!body) return message.warning('请先修改配置');
+      if (!body.reason) return message.warning('请填写本次变更原因');
+      if (
+        'reviewDueDays' in body &&
+        draft.value.reviewDueDays != null &&
+        (!draft.value.reviewDueDays ||
+          !Number.isInteger(draft.value.reviewDueDays) ||
+          draft.value.reviewDueDays < 1 ||
+          draft.value.reviewDueDays > 180)
+      ) {
+        tab.value = '评估周期';
+        return message.warning('评估期限须为 1 至 180 的整数');
+      }
+      for (const [group, keys] of Object.entries(groups.value)) {
+        if (keys.some((key) => key in body && (isSwitch(key) || key.endsWith('Children')) && draft.value[key] == null)) {
+          tab.value = group;
+          return message.warning('请选择明确的配置值');
+        }
+      }
+      const submit = switches.value ? rulesApi.updateSwitches : rulesApi.updateSettings;
+      await submit(body, { sessionSnapshot: session });
+      if (ticket !== sequence || !isCurrentSession(session)) return;
+      message.success('公司配置已保存');
+      close();
+    } catch (error) {
+      if (ticket !== sequence || !isCurrentSession(session)) return;
+      const { code } = readSaveFailure(error);
+      if (code == null || code === 30004 || code === 30038) close();
+      errorReporter.captureError(error);
+    } finally {
+      saving.value = false;
+    }
+  }
+  defineExpose({ showModal, open });
+</script>
+<style scoped>
+  .settings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    gap: 0 16px;
+  }
+  .settings-grid :deep(.ant-form-item) {
+    min-width: 0;
+  }
+  .locked {
+    color: var(--record-danger);
+  }
+</style>
