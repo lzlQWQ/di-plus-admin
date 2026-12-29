@@ -92,7 +92,7 @@
     if (!row) return;
     if (key === 'ownerId') return row.ownerName;
     if (key === 'introducerId') return row.introducerName;
-    if (key === 'categoryIds') return row.categoryPaths?.join('、');
+    if (key === 'categoryIds') return row.categoryPaths?.filter(Boolean).join('、') || undefined;
     if (key === 'primaryCategoryId') return row.primaryCategoryPath;
     if (key === 'invoiceRate' || key === 'actualRate') return row[key] == null ? undefined : displayDecimal(row[key]);
     if (key === 'exited') return row.exited == null ? undefined : row.exited ? '已清退' : '未清退';

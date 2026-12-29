@@ -81,7 +81,12 @@
             :editable="canUpdate"
             :disabled="saving"
           />
-          <a-descriptions v-if="current && (view('createTime') || view('updateTime'))" size="small" bordered :column="{ xs: 1, sm: 2 }">
+          <a-descriptions
+            v-if="current && ((view('createTime') && current.createTime) || (view('updateTime') && current.updateTime))"
+            size="small"
+            bordered
+            :column="{ xs: 1, sm: 2 }"
+          >
             <a-descriptions-item v-if="view('createTime')" label="创建时间">{{ current.createTime || '—' }}</a-descriptions-item>
             <a-descriptions-item v-if="view('updateTime')" label="更新时间">{{ current.updateTime || '—' }}</a-descriptions-item>
           </a-descriptions>
@@ -332,7 +337,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">取消</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ mode === 'DETAIL' && !canUpdate ? '关闭' : '取消' }}</a-button>
         <template v-if="!blocked && !loading">
           <a-button v-if="isRequest" type="primary" :loading="saving" :disabled="busy" @click="submit()">{{ submitLabel }}</a-button>
           <span v-if="pendingUploads.size" role="status">正在上传 {{ pendingUploads.size }} 份附件，请稍候</span>

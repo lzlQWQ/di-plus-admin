@@ -549,11 +549,15 @@ describe('供方准入与资料变更', () => {
     categoryVersions: { '100': 4, '101': 1, '102': 3 },
   };
   it.each(['DETAIL', 'CHANGE', 'ADMIT', 'EXIT'] as const)('列表信息过期后重新读取外部档案，%s 不能发起本地办理', async (action) => {
-    mocks.get.mockResolvedValue({ data: { ...sample, externalManaged: true, externalMode: 'MATERIAL' } });
+    mocks.get.mockResolvedValue({ data: { ...sample, externalManaged: true, externalMode: 'MATERIAL', createTime: null, updateTime: null } });
     const { vm, root, app } = mount();
     await vm.showModal(1, action, [sample.id]);
     await settle();
     expect(all(root).some((n) => n.type === 'a-alert' && n.props.message?.includes('外部系统维护'))).toBe(true);
+    if (action === 'DETAIL') {
+      expect(content(root)).toContain('关闭');
+      expect(all(root).some((n) => n.props.label === '创建时间')).toBe(false);
+    }
     expect(all(root).find((n) => n.type === 'panel')?.props['save-changes']).toBeUndefined();
     expect(content(root)).not.toMatch(/提交变更并生效|提交准入并生效|提交申请/);
     expect(mocks.post).not.toHaveBeenCalled();
