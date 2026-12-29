@@ -380,7 +380,8 @@
     beforeLeave: async () => (detailFormRef.value ? detailFormRef.value.requestClose() : true),
     open: (row) => {
       if (!canQuery.value) return;
-      return detailFormRef.value?.showDetail(row, 'basic');
+      const version = canQueryCategory.value && canView('categoryId') ? findCategoryById(categoryTree.value, row.categoryId)?.version : undefined;
+      return detailFormRef.value?.showDetail(row, 'basic', version);
     },
   });
 

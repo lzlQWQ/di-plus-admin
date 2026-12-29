@@ -1,5 +1,5 @@
 <!--
-  * 尺寸部位详情仅维护动态字段，矩阵行进入变更记录时保持只读。
+  * 尺寸部位汇总详情复用整分类保存接口，矩阵行进入变更记录时保持只读。
   *
   * @author lzl
   * @since 2026-12-24
@@ -11,6 +11,8 @@
     :title="panelTitle"
     :navigation="navigation"
     :busy="saving"
+    :draft="draft"
+    :tracking-ready="open && !logsOnly && extra.ready.value"
     :dirty="dirty"
     :save-changes="canSave ? handleSave : undefined"
     @close="close"
@@ -21,6 +23,48 @@
 
     <div v-if="activeTab === TAB_BASIC && record" class="size-part-detail-body">
       <ArchiveSummary :fields="detailFields" />
+      <a-alert
+        v-if="mayUpdate && categoryVersion == null && visibleFields.some((field) => userStore.canEditField(RESOURCE, field.key))"
+        type="warning"
+        show-icon
+        message="当前无法核对所属分类版本，基础资料只读。请核对所属分类查看权并刷新分类树后重试。"
+      />
+      <a-form v-if="!logsOnly" :model="draft" layout="vertical">
+        <a-row :gutter="16">
+          <a-col v-for="field in visibleFields" :key="field.key" :xs="24" :sm="12" :lg="8">
+            <a-form-item :label="field.label" :name="field.key" :required="editable(field.key) && ['code', 'name'].includes(field.key)">
+              <a-input-number
+                v-if="field.decimal"
+                v-model:value="draft[field.key]"
+                :disabled="!editable(field.key) || saving"
+                :precision="4"
+                :string-mode="true"
+                :formatter="decimalInput"
+                style="width: 100%"
+              />
+              <a-input
+                v-else
+                v-model:value="draft[field.key]"
+                :disabled="!editable(field.key) || saving"
+                :maxlength="field.limit"
+                :placeholder="'请输入' + field.label"
+              />
+            </a-form-item>
+          </a-col>
+          <a-col v-if="canView('sortOrder')" :xs="24" :sm="12" :lg="8">
+            <a-form-item label="排序号" name="sortOrder">
+              <a-input-number
+                v-model:value="draft.sortOrder"
+                :disabled="!editable('sortOrder') || saving"
+                :min="0"
+                :max="2147483647"
+                :precision="0"
+                style="width: 100%"
+              />
+            </a-form-item>
+          </a-col>
+        </a-row>
+      </a-form>
 
       <div v-if="canView('measureImageFileId') && record.measureImageFileId" class="measure-image-card">
         <div class="measure-image-card__title">测量图</div>
@@ -53,8 +97,10 @@
     <template #footer="{ close: closePanel }">
       <div class="size-part-detail-footer">
         <a-space>
-          <a-button :disabled="saving" @click="closePanel">关闭</a-button>
-          <a-button v-if="canSave" type="primary" :disabled="!dirty" :loading="saving" data-design-button="保存" @click="handleSave">保存动态字段</a-button>
+          <a-button :disabled="saving" @click="closePanel">{{ canSave ? '取消' : '关闭' }}</a-button>
+          <a-button v-if="canSave" type="primary" :disabled="!dirty || !extra.ready.value" :loading="saving" data-design-button="保存" @click="handleSave">
+            {{ mainWritable ? '保存' : '保存动态字段' }}
+          </a-button>
         </a-space>
       </div>
     </template>
@@ -69,7 +115,7 @@
   import type { PageResultModel } from '/@/api/base-model/page-result-model';
   import type { ResponseModel } from '/@/api/base-model/response-model';
   import { productSizePartApi } from '/@/api/business/product/size-part/size-part-api';
-  import type { ProductSizePartLogVO, ProductSizePartVO } from '/@/api/business/product/size-part/size-part-model';
+  import type { ProductSizePartBatchRowDTO, ProductSizePartLogVO, ProductSizePartVO } from '/@/api/business/product/size-part/size-part-model';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
@@ -82,7 +128,7 @@
   import { PRODUCT_SIZE_PART_STATUS_ENUM } from '/@/constants/business/product/archive-const';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { DATA_CHANGE_LOG_BUSINESS_TYPE_ENUM } from '/@/constants/support/data-change-log-const';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { decimalInput, displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -108,8 +154,48 @@
   const logsOnly = ref(false);
   const saving = ref(false);
   const blocked = ref('');
-  const dirty = computed(() => open.value && !logsOnly.value && extra.dirty.value);
-  const canSave = computed(() => open.value && !logsOnly.value && !blocked.value && extra.writable.value && userStore.hasPermission('product:sizePart:update'));
+  const categoryVersion = ref<number>();
+  const fields = [
+    { key: 'code', label: '编码', limit: 50 },
+    { key: 'name', label: '名称', limit: 100 },
+    { key: 'unit', label: '单位', limit: 50 },
+    { key: 'measureMethod', label: '测量方法', limit: 200 },
+    { key: 'positiveError', label: '正误差', decimal: true },
+    { key: 'negativeError', label: '负误差', decimal: true },
+    { key: 'errorText', label: '误差文本', limit: 100 },
+    { key: 'permissibleTolerance', label: '允许公差', limit: 100 },
+    { key: 'locationRemark', label: '位置备注', limit: 500 },
+    { key: 'preSkipRule', label: '前跳规则', decimal: true },
+    { key: 'nextSkipRule', label: '后跳规则', decimal: true },
+  ] as const;
+  type Key = (typeof fields)[number]['key'];
+  type Field = { key: Key; label: string; limit?: number; decimal?: boolean };
+  const visibleFields = computed<Field[]>(() => fields.filter(({ key }) => canView(key)));
+  const draft = ref<Partial<Record<Key, string>> & { sortOrder?: number }>({});
+  const mayUpdate = computed(() => open.value && !logsOnly.value && !blocked.value && userStore.hasPermission('product:sizePart:update'));
+  const editable = (key: Key | 'sortOrder') =>
+    mayUpdate.value && categoryVersion.value != null && !!record.value?.categoryId && canView('categoryId') &&
+    userStore.hasPermission('product:sizePartCategory:query') && canView(key) && userStore.canEditField(RESOURCE, key);
+  const mainWritable = computed(() => editable('sortOrder') || visibleFields.value.some(({ key }) => editable(key)));
+  const canSave = computed(() => mayUpdate.value && (mainWritable.value || extra.writable.value));
+  function normalized(field: Field, value?: string | null) {
+    const text = value?.trim();
+    return text ? (field.decimal ? displayDecimal(text) : text) : null;
+  }
+  const changes = computed(() => {
+    const patch: ProductSizePartBatchRowDTO = {};
+    if (editable('sortOrder') && (draft.value.sortOrder ?? null) !== (record.value?.sortOrder ?? null)) {
+      patch.sortOrder = draft.value.sortOrder ?? null;
+    }
+    for (const field of visibleFields.value) {
+      const key = field.key;
+      if (!editable(key)) continue;
+      const value = normalized(field, draft.value[key]);
+      if (value !== normalized(field, record.value?.[key])) patch[key] = value;
+    }
+    return patch;
+  });
+  const dirty = computed(() => open.value && !logsOnly.value && (extra.dirty.value || Object.keys(changes.value).length > 0));
 
   let mounted = true;
   let logSeq = 0;
@@ -141,16 +227,12 @@
     if (canView('categoryId') && userStore.canViewField(CATEGORY_RESOURCE, 'name')) {
       items.push({ key: 'categoryName', title: '所属分类', text: rec.categoryName || '—' });
     }
-    if (canView('code')) items.push({ key: 'code', title: '编码', text: rec.code || '—' });
-    if (canView('name')) items.push({ key: 'name', title: '名称', text: rec.name || '—' });
-    if (canView('unit')) items.push({ key: 'unit', title: '单位', text: rec.unit || '—' });
-    if (canView('measureMethod')) items.push({ key: 'measureMethod', title: '测量方法', text: rec.measureMethod || '—' });
-    if (canView('positiveError')) items.push({ key: 'positiveError', title: '正误差', text: displayDecimal(rec.positiveError) });
-    if (canView('negativeError')) items.push({ key: 'negativeError', title: '负误差', text: displayDecimal(rec.negativeError) });
-    if (canView('errorText')) items.push({ key: 'errorText', title: '误差文本', text: rec.errorText || '—' });
-    if (canView('permissibleTolerance')) items.push({ key: 'permissibleTolerance', title: '允许公差', text: rec.permissibleTolerance || '—' });
-    if (canView('preSkipRule')) items.push({ key: 'preSkipRule', title: '前跳规则', text: displayDecimal(rec.preSkipRule) });
-    if (canView('nextSkipRule')) items.push({ key: 'nextSkipRule', title: '后跳规则', text: displayDecimal(rec.nextSkipRule) });
+    if (logsOnly.value) {
+      for (const field of visibleFields.value) {
+        items.push({ key: field.key, title: field.label, text: normalized(field, rec[field.key]) ?? '—' });
+      }
+      if (canView('sortOrder')) items.push({ key: 'sortOrder', title: '排序号', text: rec.sortOrder != null ? String(rec.sortOrder) : '—' });
+    }
     if (canView('status')) {
       const desc =
         rec.status === PRODUCT_SIZE_PART_STATUS_ENUM.ENABLED.value
@@ -160,8 +242,6 @@
             : '—';
       items.push({ key: 'status', title: '启用状态', text: desc });
     }
-    if (canView('sortOrder')) items.push({ key: 'sortOrder', title: '排序号', text: rec.sortOrder != null ? String(rec.sortOrder) : '—' });
-    if (canView('locationRemark')) items.push({ key: 'locationRemark', title: '位置备注', text: rec.locationRemark || '—' });
     return items;
   });
 
@@ -217,11 +297,15 @@
     });
   }
 
-  function showDetail(row: ProductSizePartVO, initialTab: 'basic' | 'logs' = 'basic') {
+  function showDetail(row: ProductSizePartVO, initialTab: 'basic' | 'logs' = 'basic', version?: number) {
     logSeq += 1;
     logsOnly.value = initialTab === 'logs';
     blocked.value = '';
     record.value = row;
+    categoryVersion.value = version;
+    draft.value = {};
+    if (canView('sortOrder')) draft.value.sortOrder = row.sortOrder ?? undefined;
+    for (const field of visibleFields.value) draft.value[field.key] = normalized(field, row[field.key]) ?? undefined;
     activeTab.value = initialTab === 'logs' && canQueryLogs.value ? TAB_LOGS : TAB_BASIC;
     open.value = true;
     void loadMeasureBlob(row.measureImageFileId);
@@ -252,14 +336,34 @@
   async function handleSave(): Promise<boolean> {
     if (!canSave.value || saving.value || !dirty.value) return false;
     activeTab.value = TAB_BASIC;
+    if (changes.value.code === null || changes.value.name === null) {
+      message.warning('尺寸部位编码和名称不能为空');
+      return false;
+    }
+    if (changes.value.sortOrder === null) {
+      message.warning('请填写尺寸部位排序号');
+      return false;
+    }
     if (!extra.validate()) return false;
+    const current = record.value;
+    if (!current) return false;
     const session = captureSession();
     const targetId = record.value?.id;
     saving.value = true;
     try {
-      await extra.saveOnly();
+      if (Object.keys(changes.value).length) {
+        if (!current.categoryId || categoryVersion.value == null) return false;
+        await productSizePartApi.saveBatch({
+          categoryId: current.categoryId,
+          categoryVersion: categoryVersion.value,
+          rows: [extra.attach({ id: current.id, version: current.version, ...changes.value })],
+          deleteItems: [],
+        });
+      } else {
+        await extra.saveOnly();
+      }
       if (!mounted || !isCurrentSession(session) || targetId !== record.value?.id) return false;
-      message.success('尺寸部位动态字段已保存');
+      message.success('尺寸部位已保存');
       close();
       emit('saved');
       return true;
@@ -282,6 +386,8 @@
     open.value = false;
     activeTab.value = TAB_BASIC;
     record.value = null;
+    draft.value = {};
+    categoryVersion.value = undefined;
   }
 
   onBeforeUnmount(() => {

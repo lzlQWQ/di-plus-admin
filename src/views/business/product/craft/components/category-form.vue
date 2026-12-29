@@ -180,13 +180,11 @@
   const canUpdatePerm = computed(() => userStore.hasPermission('product:craftCategory:update'));
   const canMovePerm = computed(() => userStore.hasPermission('product:craftCategory:move'));
 
-  const isAutoCodeLocked = computed(() => Boolean(original.value && original.value.autoCode === 1));
 
   function isWritableField(field: CraftCategoryEditableField): boolean {
     if (original.value && !canUpdatePerm.value) return false;
     if (!original.value && !canCreatePerm.value) return false;
     if (!canView(field) || !canEdit(field)) return false;
-    if (field === 'code' && isAutoCodeLocked.value) return false;
     if (field === 'parentId' && original.value && !canMovePerm.value) return false;
     return true;
   }
@@ -207,7 +205,6 @@
   const codeReadonlyTip = computed(() => {
     if (!canView('code')) return '';
     if (!canEdit('code')) return '【无修改权限】';
-    if (isAutoCodeLocked.value) return '自动生成编码已锁定，不可修改';
     return '';
   });
 

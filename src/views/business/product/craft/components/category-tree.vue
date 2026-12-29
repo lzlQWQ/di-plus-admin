@@ -30,9 +30,9 @@
       </div>
     </div>
 
-    <div v-if="selectedNode && hasNodeActions" class="craft-category-tree__node-actions">
+    <div v-if="selectedNode" class="craft-category-tree__node-actions">
       <a-button v-if="canCreate && canEdit('parentId')" :disabled="disabled || busy" @click="openCreate(true)">加下级</a-button>
-      <a-button v-if="canUpdate" :disabled="disabled || busy" @click="hookTools ? hookTools.detail(selectedId, openEdit) : openEdit()">编辑</a-button>
+      <a-button :disabled="disabled || busy || loading" @click="openDetail(selectedId)">{{ canUpdate ? '编辑' : '详情' }}</a-button>
       <a-button
         v-if="canSort"
         :disabled="disabled || busy || !canMoveOrder('UP')"
@@ -67,6 +67,7 @@
           :checked-keys="hookIds" @check="checkHooks"
           :selected-keys="selectedId ? [selectedId] : []"
           @select="handleTreeSelect"
+          @dblclick="handleDoubleClick"
         />
         <a-empty v-else-if="!loading" description="暂无工艺说明分类" />
       </a-spin>
@@ -154,8 +155,6 @@
   const canDelete = computed(() => userStore.hasPermission('product:craftCategory:delete'));
   const canSort = computed(() => userStore.hasPermission('product:craftCategory:sort') && canEdit('sortOrder'));
   const canMove = computed(() => userStore.hasPermission('product:craftCategory:move') && canEdit('parentId'));
-
-  const hasNodeActions = computed(() => canCreate.value || canUpdate.value || canSort.value || canMove.value || canDelete.value);
 
   const keyword = ref('');
   const extensionFilter = ref<string>();
@@ -299,10 +298,28 @@
     await categoryFormRef.value?.showCreate(parentId);
   }
 
-  async function openEdit() {
-    if (!canUpdate.value || busy.value || !selectedNode.value) return;
-    await categoryFormRef.value?.showEdit(selectedNode.value);
+  function openDetail(id?: Id) {
+    const node = selectedNode.value;
+    if (!node || node.id !== id || !canQuery.value || props.disabled || busy.value || loading.value) return;
+    const open = () => categoryFormRef.value?.showEdit(node);
+    return hookTools.value ? hookTools.value.detail(node.id, open) : open();
   }
+
+  // 首次单击会触发右表加载，加载完成后只打开仍然选中的同一节点。
+  let pendingOpen: Id | undefined;
+  function handleDoubleClick(_event: MouseEvent, node: { key: string | number }) {
+    if (!props.selectedId || node.key !== props.selectedId || busy.value || loading.value) return;
+    if (props.disabled) pendingOpen = props.selectedId;
+    else void openDetail(props.selectedId);
+  }
+  watchHook([() => props.disabled, () => props.selectedId], ([disabled, id]) => {
+    if (!pendingOpen) return;
+    if (id !== pendingOpen) pendingOpen = undefined;
+    else if (!disabled) {
+      pendingOpen = undefined;
+      void openDetail(id);
+    }
+  });
 
   async function handleMoveOrder(direction: ProductArchiveOrderDirection) {
     if (!canSort.value || busy.value || !selectedNode.value || !canMoveOrder(direction)) return;

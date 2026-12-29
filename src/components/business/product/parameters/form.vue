@@ -19,7 +19,7 @@
         <a-alert v-if="ratio && original?.state === 1 && view('state')" type="info" message="已启用的价格系数需先停用才能修改。" show-icon />
         <a-row :gutter="16">
           <a-col v-for="key in visible" :key="key" :xs="24" :sm="12" :lg="ratio ? 8 : 12">
-            <a-form-item :label="labels[key]" :name="key" :required="required.includes(key)" :data-change-field="key">
+            <a-form-item :label="labels[key]" :name="key" :required="writable(key) && (required.includes(key) || (key === 'code' && !!original))" :data-change-field="key">
               <a-input v-if="!writable(key)" disabled :value="original ? display(original, key) : ''" />
               <a-select
                 v-else-if="key === 'warehouseId'"
@@ -120,7 +120,8 @@
     isOpen = ref(false);
   const busy = computed(() => loading.value || saving.value);
   const mayEdit = () => (original.value ? permitted('update', original.value) : can('add') && required.every((key) => write(key)));
-  const editableDraft = computed(() => isOpen.value && !loading.value && !failed.value && mayEdit());
+  const editableDraft = computed(() => isOpen.value && !loading.value && !failed.value && mayEdit() &&
+    (extra.writable.value || editable.some((key) => write(key, original.value))));
   const writable = (key: Field) => editableDraft.value && write(key, original.value);
   const panelTitle = computed(() =>
     loading.value || failed.value ? title : !original.value ? '新建' + title : editableDraft.value ? '编辑' + title : title + '详情'

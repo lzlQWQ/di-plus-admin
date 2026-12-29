@@ -52,6 +52,7 @@ vi.mock('/@/components/business/archive-summary.vue', () => ({ default: { render
 vi.mock('/@/components/business/design/inline', () => ({
   useInlineFields: () => ({
     ready: { value: true },
+    writable: { value: false },
     problem: { value: '' },
     dirty: { value: false },
     load: env.load,
@@ -188,15 +189,19 @@ it('规则需要当前查询、来源和来源名称权限，码制翻译不依�
   expect(ratio.permitted('enable', row)).toBe(false);
 });
 
-it('单号自动生成后不可改；隐藏、只读和未修改项都不回传', () => {
+it('系数编码按修改权限编辑，隐藏、只读和未修改项都不回传', () => {
   const ratio = access('productPriceRatio', user);
   env.hidden.add('productPriceRatio.link');
   env.rights.add('productPriceRatio.dispatchType');
+  expect(ratio.write('code', row)).toBe(true);
+  expect(ratio.write('code', { ...row, autoCode: false })).toBe(true);
+  expect(ratio.write('code', { ...row, state: 1 })).toBe(false);
+  env.rights.add('productPriceRatio.code');
   const patch = changes({ ...row, code: '越权', link: '隐藏', dispatchType: '改动', multiple: '0.2' }, row, ratio.editable, (key) =>
     ratio.write(key, row)
   );
   expect(patch).toEqual({ multiple: '0.2' });
-  expect(ratio.write('code', { ...row, autoCode: false })).toBe(true);
+  expect(ratio.write('code', { ...row, autoCode: false })).toBe(false);
   expect(display(row, 'warehouseId')).toBe('—');
 });
 
@@ -247,10 +252,29 @@ it('价格系数只上传改动字段及原主键版本，仓库来源限制 mat
     await settle();
     expect(env.warehouse).toHaveBeenCalledWith({ purpose: 'material' });
     expect(all(vm.root).find((node) => node.type === 'select')?.props.options).toEqual([{ value: '20', label: '车间仓库' }]);
-    Object.assign(vm.model(), { multiple: '0.9000', code: '不得改写', state: 1 });
+    Object.assign(vm.model(), { code: ' ' });
     await click(vm.root, '保存');
-    expect(env.update).toHaveBeenCalledWith({ id: row.id, version: 3, multiple: '0.9000' });
+    expect(env.warning).toHaveBeenCalledWith('系数编码不可清空');
+    expect(env.update).not.toHaveBeenCalled();
+    Object.assign(vm.model(), { multiple: '0.9000', code: ' 001-a ', state: 1 });
+    await click(vm.root, '保存');
+    expect(env.update).toHaveBeenCalledWith({ id: row.id, version: 3, multiple: '0.9000', code: '001-a' });
     expect(env.load).toHaveBeenCalledWith(row.id, 3, false, row, true);
+  } finally {
+    vm.close();
+  }
+});
+
+it('有操作权但无可修改字段时价格系数只读，不提供保存', async () => {
+  for (const key of access('productPriceRatio', user).editable) env.rights.add('productPriceRatio.' + key);
+  const vm = mount('productPriceRatio');
+  try {
+    await vm.form.open(row.id);
+    await settle();
+    expect(all(vm.root).find((item) => item.type === 'panel')?.props.title).toBe('价格系数详情');
+    expect(all(vm.root).find((item) => item.type === 'input' && item.props.value === row.code)?.props.disabled).toBeDefined();
+    expect(all(vm.root).filter((item) => item.type === 'button')).toHaveLength(1);
+    expect(env.warehouse).not.toHaveBeenCalled();
   } finally {
     vm.close();
   }

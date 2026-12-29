@@ -61,7 +61,7 @@ export function access(resource: Resource, user: Rights) {
     view(key) &&
     can(original ? 'update' : 'add') &&
     user.canEditField(resource + (original ? '' : 'Create'), key) &&
-    (!original || !ratio || (view('state') && [0, 2].includes(original.state ?? -1) && (key !== 'code' || original.autoCode === false)));
+    (!original || !ratio || (view('state') && [0, 2].includes(original.state ?? -1)));
   const permitted = (action: 'enable' | 'disable' | 'delete' | 'update', row?: Rule | null) => {
     if (!row?.id || row.version == null || !can(action)) return false;
     if (!ratio) return action === 'delete' || action === 'update';

@@ -571,7 +571,7 @@ describe('CommonSelect 产品基础 3 档案下拉加载器', () => {
   });
 });
 
-describe('套装部位档案：全字段权限四态、自动发号锁码与带版本删除', () => {
+describe('套装部位档案：全字段权限四态、自动发号、授权改码与带版本删除', () => {
   it('列表遵守未加载/无查看权裁剪列，且无权字段不能被列变更恢复', async () => {
     permState.permissionsReady = false;
     suitPartApiMock.queryPage.mockResolvedValue(pageOk<ProductSuitPartVO>([]));
@@ -591,9 +591,9 @@ describe('套装部位档案：全字段权限四态、自动发号锁码与带�
     expect(visibleKeys).not.toContain('remark');
   });
 
-  it('新建缺必填名称修改权阻止打开；新建留空 code 交由后端发 SP 码且不自动复制中文到四语种；编辑 autoCode=1 锁码仅提差异与主动清空', async () => {
+  it('新建缺必填名称修改权阻止打开；新建留空 code 交由后端发 SP 码且不自动复制中文到四语种；授权后编辑自动编码仅提差异与主动清空', async () => {
     permState.readonlyFields.add('productSuitPart.name');
-    const { vm } = mountComponent(ProductSuitPartForm);
+    const { root, vm } = mountComponent(ProductSuitPartForm);
     await (vm.showCreate as () => Promise<void>)();
     expect(vm.open).toBe(false);
     expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('名称'));
@@ -609,7 +609,7 @@ describe('套装部位档案：全字段权限四态、自动发号锁码与带�
     await (vm.handleSave as () => Promise<boolean>)();
     expect(suitPartApiMock.create).toHaveBeenCalledWith({ name: '上衣' });
 
-    // 编辑 autoCode=1：即使被篡改也不提交 code，主动清空 remark 显式提交 null，只读 nameEn 不提交
+    // 编辑已生成编码，提交新编码但不回传来源标记，主动清空 remark 显式提交 null，只读 nameEn 不提交
     const detail: ProductSuitPartVO = {
       id: '10001' as Id,
       version: 3,
@@ -624,15 +624,32 @@ describe('套装部位档案：全字段权限四态、自动发号锁码与带�
     await (vm.showDetail as (id: Id) => Promise<void>)('10001' as Id);
     await settle();
     const editDraft = vm.draft as Record<string, unknown>;
-    editDraft.code = 'MANUAL_TRY';
+    expect(findNodes(root, (n) => n.type === 'a-input' && n.props.placeholder === '请输入套装部位编码')[0]?.props.disabled).toBe(false);
+    editDraft.code = '001-自定义A';
     editDraft.nameEn = 'IllegalChange';
     editDraft.remark = '';
     await (vm.handleSave as () => Promise<boolean>)();
     expect(suitPartApiMock.update).toHaveBeenCalledWith({
       id: '10001',
       version: 3,
+      code: '001-自定义A',
       remark: null,
     });
+  });
+
+  it('套装部位编码只读时保留原有自动编号，其他字段仍可修改', async () => {
+    permState.readonlyFields.add('productSuitPart.code');
+    const { root, vm } = mountComponent(ProductSuitPartForm);
+    suitPartApiMock.queryDetail.mockResolvedValueOnce(ok({ id: '10003', version: 4, code: 'SP0003', autoCode: 1, name: '上衣' }));
+    suitPartApiMock.update.mockResolvedValueOnce(ok(undefined));
+    await (vm.showDetail as (id: Id) => Promise<void>)('10003' as Id);
+    await settle();
+    expect(findNodes(root, (n) => n.type === 'a-input' && n.props.placeholder === '请输入套装部位编码')[0]?.props.disabled).toBe(true);
+    const draft = vm.draft as Record<string, unknown>;
+    draft.code = '不可提交';
+    draft.name = '上装';
+    await (vm.handleSave as () => Promise<boolean>)();
+    expect(suitPartApiMock.update).toHaveBeenCalledWith({ id: '10003', version: 4, name: '上装' });
   });
 
   it('套装部位列表删除传 items[{ id, version }] 且导出透传当前查询条件', async () => {
@@ -649,6 +666,20 @@ describe('套装部位档案：全字段权限四态、自动发号锁码与带�
 });
 
 describe('工艺说明：受保护文件流式预览、ObjectURL 释放与左树调序', () => {
+  it.each([true, false])('双击分类按操作权进入可改或只读状态，修改权 %s', async (editable) => {
+    if (!editable) permState.permissions.delete('product:craftCategory:update');
+    craftCategoryApiMock.queryTree.mockResolvedValueOnce(ok([{ id: '301' as Id, version: 1, code: 'CF01', autoCode: 1, name: '车缝' }]));
+    const { root } = mountComponent(ProductCraftCategoryTree, { selectedId: '301' as Id });
+    await settle();
+    const tree = findNodes(root, (node) => node.type === 'a-tree')[0];
+    const codeInput = () => findNodes(root, (node) => node.type === 'a-input' && node.props.placeholder === '请输入分类编码')[0];
+    tree.props.onDblclick({}, { key: '302' });
+    expect(codeInput()).toBeUndefined();
+    tree.props.onDblclick({}, { key: '301' });
+    await settle();
+    expect(codeInput().props.disabled).toBe(!editable);
+  });
+
   it('列表首图与详情多图统一经受控流读取 Blob，关闭与卸载时严格 revokeObjectURL，显式清空图片提交空数组', async () => {
     const sampleBlob = new Blob(['fake-image'], { type: 'image/png' });
     craftApiMock.fetchFileContent.mockResolvedValue(sampleBlob);
@@ -896,7 +927,34 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     expect(rows[0].sizeMap['603'].sizeValue).toBe('69.8734');
   });
 
-  it('汇总详情仅保存动态字段，按版本提交且变更记录入口始终只读', async () => {
+  it('汇总详情按分类和行版本保存授权字段，自动编码与动态资料一并修改且不覆盖只读字段', async () => {
+    extraMock.enabled = true;
+    permState.readonlyFields.add('productSizePart.name');
+    sizePartApiMock.saveBatch.mockResolvedValueOnce(ok(undefined));
+    const { root, vm } = mountComponent(ProductSizePartForm);
+    const show = vm.showDetail as (row: ProductSizePartVO, tab: 'basic', version: number) => void;
+    const row = { id: '801' as Id, categoryId: '401' as Id, version: 1, name: '肩宽', code: 'ZP123', autoCode: 1 };
+    show(row, 'basic', 9);
+    await settle();
+    const field = (name: string) => findNodes(root, (n) => n.type === 'a-input' && n.props.placeholder === '请输入' + name)[0];
+    expect(field('编码').props.disabled).toBe(false);
+    expect(field('名称').props.disabled).toBe(true);
+    field('编码').props['onUpdate:value'](' 001-A ');
+    field('名称').props['onUpdate:value']('不可提交');
+    findNodes(root, (item) => item.type === 'field-input')[0].props['onUpdate:value'](['新值']);
+    await settle();
+    await click(root, '保存');
+    expect(sizePartApiMock.saveBatch).toHaveBeenCalledWith({
+      categoryId: '401',
+      categoryVersion: 9,
+      rows: [{ id: '801', version: 1, code: '001-A', extensions: { ext_1: ['新值'] } }],
+      deleteItems: [],
+    });
+    expect(extraMock.save).not.toHaveBeenCalled();
+    expect(row.code).toBe('ZP123');
+  });
+
+  it('汇总详情单独保存动态字段，按版本提交且变更记录入口始终只读', async () => {
     extraMock.enabled = true;
     const saved = vi.fn();
     const { root, vm } = mountComponent(ProductSizePartForm, { onSaved: saved });
@@ -932,11 +990,11 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     await settle();
 
     const rows = vm.draftRows as Array<Record<string, unknown>>;
-    // 行 1：保留 '0'、主动清空 locationRemark、只读 measureMethod 与 autoCode=1 的 code 不应提交
+    // 行 1：保留 '0'、主动清空 locationRemark、授权改码并忽略只读 measureMethod
     rows[0].positiveError = '0';
     rows[0].locationRemark = '';
     rows[0].measureMethod = '越权修改';
-    rows[0].code = '越权改码';
+    rows[0].code = '001-YP';
 
     // 行 2：标记待删 -> 撤销删除 -> 再标记待删，不触发独立 DELETE 接口
     vm.currentRowKey = '802';
@@ -962,7 +1020,7 @@ describe('尺寸部位档案：双视图、双删除语义、decimal.js 生成�
     expect(savedPayload.categoryVersion).toBe(9);
     expect(savedPayload.deleteItems).toEqual([{ id: '802', version: 2 }]);
     expect(savedPayload.rows).toEqual([
-      { id: '801', version: 1, positiveError: '0', locationRemark: null },
+      { id: '801', version: 1, code: '001-YP', positiveError: '0', locationRemark: null },
       { name: '肩宽', unit: 'cm', status: 1 },
     ]);
   });

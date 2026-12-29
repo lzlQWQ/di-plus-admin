@@ -413,7 +413,6 @@
     rowKey: string;
     id?: Id;
     version?: number;
-    autoCode?: number | null;
     markedDelete: boolean;
     code: string | null;
     name: string | null;
@@ -640,7 +639,6 @@
     if (saving.value || loading.value || row.markedDelete) return true;
     if (row.id) {
       if (!canUpdate.value) return true;
-      if (field === 'code' && row.autoCode === 1) return true;
     } else {
       if (!canCreate.value) return true;
     }
@@ -934,7 +932,6 @@
       let rowChanged = false;
       for (const field of SCALAR_ROW_FIELDS) {
         if (!canView(field) || !canEdit(field)) continue;
-        if (field === 'code' && origin.autoCode === 1) continue;
         const nextVal = normalizeRowScalar(field, row[field]);
         const prevVal = normalizeRowScalar(field, (origin as unknown as Record<string, unknown>)[field]);
         if (nextVal !== prevVal) {
@@ -976,7 +973,6 @@
       if (!origin) continue;
       for (const field of SCALAR_ROW_FIELDS) {
         if (!canView(field) || !canEdit(field)) continue;
-        if (field === 'code' && origin.autoCode === 1) continue;
         const nextVal = normalizeRowScalar(field, row[field]);
         const prevVal = normalizeRowScalar(field, (origin as unknown as Record<string, unknown>)[field]);
         if (nextVal !== prevVal) return true;
@@ -1041,7 +1037,6 @@
         rowKey: row.id,
         id: row.id,
         version: row.version,
-        autoCode: row.autoCode ?? 0,
         markedDelete: false,
         code: row.code ?? null,
         name: row.name ?? null,

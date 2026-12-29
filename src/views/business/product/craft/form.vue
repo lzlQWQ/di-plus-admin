@@ -312,7 +312,6 @@
   const canQueryLogs = computed(() => userStore.hasPermission('product:craft:logQuery'));
 
   const savedId = computed(() => original.value?.id);
-  const isAutoCodeLocked = computed(() => Boolean(original.value && original.value.autoCode === 1));
 
   const visibleTabs = computed(() => {
     const tabs = [TAB_BASIC];
@@ -328,7 +327,6 @@
     if (original.value && !canUpdatePerm.value) return false;
     if (!original.value && !canCreatePerm.value) return false;
     if (!canView(field) || !canEdit(field)) return false;
-    if (field === 'code' && isAutoCodeLocked.value) return false;
     if (field === 'categoryId' && !canQueryCategory.value) return false;
     return true;
   }
@@ -348,7 +346,6 @@
   const codeReadonlyTip = computed(() => {
     if (!canView('code')) return '';
     if (!canEdit('code')) return '【无修改权限】';
-    if (isAutoCodeLocked.value) return '自动生成编码已锁定，不可修改';
     return '';
   });
 
