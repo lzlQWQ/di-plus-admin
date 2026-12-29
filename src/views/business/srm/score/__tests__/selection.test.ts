@@ -185,14 +185,32 @@ describe('评分面板', () => {
       expect(content(root)).not.toContain('开发审批员');
     }
   });
-  it('退回可查意见，再次发起使用最新组合和评分项，不沿用旧申请分值', async () => {
+  it('审批快照的定标小数与手工输入显示相同贡献，保留零分和空项的区别', async () => {
+    api.application.mockResolvedValueOnce({
+      data: {
+        id: '8',
+        center: 'SUPPLY',
+        items: [
+          { center: 'SUPPLY', code: 'zl', weight: '30.00', score: '7.20' },
+          { center: 'SUPPLY', code: 'jh', weight: '70.00', score: '0.00' },
+          { center: 'SUPPLY', code: 'jg', weight: '10.00', score: null },
+        ],
+      },
+    });
+    const { root, form } = mount();
+    await form.showApplication('8');
+    await settle();
+    const values = all(root).filter((el) => el.type === 'span' && content(el).startsWith('贡献'));
+    expect(values.map(content)).toEqual(['贡献 2.16', '贡献 0', '贡献 —']);
+  });
+  it.each(['RETURNED', 'REJECTED', 'WITHDRAWN'])('%s 可查意见，再次发起使用最新组合和评分项，不沿用旧申请分值', async (status) => {
     api.application.mockResolvedValueOnce({
       data: {
         id: '8',
         version: 4,
         relationId: '7',
         center: 'DEV',
-        status: 'RETURNED',
+        status,
         opinion: '补充依据',
         items: [{ center: 'DEV', code: 'ypjq', score: '9' }],
       },
@@ -208,17 +226,24 @@ describe('评分面板', () => {
     expect(inputs.every((el) => el.props.value == null)).toBe(true);
     expect(api.submit).not.toHaveBeenCalled();
   });
-  it('退回意见和重新发起各自按授权显示', async () => {
+  it.each(['RETURNED', 'REJECTED', 'WITHDRAWN'])('%s 办理意见和重新发起各自按授权显示', async (status) => {
     denied.add('srmScore.opinion');
     denied.add('srm:score:submit');
     api.application.mockResolvedValueOnce({
-      data: { id: '8', relationId: '7', center: 'SUPPLY', status: 'RETURNED', opinion: '隐藏意见' },
+      data: { id: '8', relationId: '7', center: 'SUPPLY', status, opinion: '隐藏意见' },
     });
     const { root, form, button } = mount();
     await form.showApplication('8');
     await settle();
     expect(all(root).find((el) => el.type === 'alert')?.props.description).toBeUndefined();
     expect(content(root)).not.toContain('隐藏意见');
+    expect(button('按最新档案重新评分')).toBeUndefined();
+  });
+  it.each(['PENDING', 'APPROVED', 'CANCELLED'])('%s 不显示按最新档案重新评分', async (status) => {
+    api.application.mockResolvedValueOnce({ data: { id: '8', relationId: '7', center: 'DEV', status } });
+    const { form, button } = mount();
+    await form.showApplication('8');
+    await settle();
     expect(button('按最新档案重新评分')).toBeUndefined();
   });
   it('失效审批人改派仅向后台提交申请版本和意见，不允许指定接管人', async () => {

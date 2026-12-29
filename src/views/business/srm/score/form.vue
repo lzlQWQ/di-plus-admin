@@ -13,7 +13,7 @@
     @close="close"
   >
     <a-skeleton v-if="loading" active />
-    <div v-else-if="record" class="score-sheet">
+    <div v-else-if="record" ref="sheet" class="score-sheet">
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
       <a-card size="small" :bordered="false">
         <a-collapse v-model:active-key="expanded" ghost>
@@ -51,11 +51,11 @@
               选择本次评分中心。开发中心和供应链中心分别提交，由各自的指定审批人办理。
             </p>
             <a-alert
-              v-if="returned"
+              v-if="restartStatus"
               type="warning"
               show-icon
-              message="评分已退回，原评分仍然有效。重新评分将读取最新档案，另建申请。"
-              :description="view('opinion') && application?.opinion ? '退回意见 ' + application.opinion : undefined"
+              :message="'评分' + statuses[restartStatus].desc + '，原评分仍然有效。' + (canRestart ? '重新评分将读取最新档案，另建申请。' : '')"
+              :description="view('opinion') && application?.opinion ? '办理意见 ' + application.opinion : undefined"
             />
           </a-collapse-panel>
         </a-collapse>
@@ -84,21 +84,23 @@
             <RecordSection
               v-if="view('items')"
               :title="lineTitle"
-              :hint="center ? '未验证项请留空，明确评为零请填写 0。贡献按本中心已评分项目的权重归一。' : undefined"
+              :hint="lineHint"
             >
               <template #meta><RowSettings group="items" :disabled="busy || dirty" /></template>
               <a-alert v-if="center && !manual" type="info" message="首次评分须重新核实每一项，原分仅供参考。" show-icon />
               <p v-if="center" class="muted">已填写 {{ filled }} / {{ lines.length }} 项，试算后请核对结果和审批去向。</p>
-              <div v-for="(item, index) in lines" :key="item.id ?? item.code ?? index" class="score-line" data-change-field="items">
+              <div v-for="(item, index) in lines" :key="item.id ?? item.code ?? index" class="score-line" :data-line="index" data-change-field="items">
                 <div>
-                  <strong v-if="view('name')">{{ item.name }}</strong>
-                  <span v-if="view('code')" class="muted"> {{ item.code }}</span>
-                  <a-tag v-if="view('required') && item.required" color="orange">必评</a-tag>
+                  <a-space wrap>
+                    <strong v-if="view('name')">{{ item.name }}</strong>
+                    <span v-if="view('code')" class="muted">{{ item.code }}</span>
+                    <a-tag v-if="view('required') && item.required" color="orange">必评</a-tag>
+                  </a-space>
                   <p v-if="view('description')">{{ item.description }}</p>
                   <a-space wrap>
                     <span v-if="view('weight') && item.weight != null">权重 {{ displayDecimal(item.weight) }}%</span>
                     <span v-if="view('oldScore')">原分 {{ displayDecimal(item.oldScore) }}</span>
-                    <span v-if="view('weight') && view('score')">贡献 {{ contribution(item, lines) }}</span>
+                    <span v-if="view('weight') && view('score')">贡献 {{ contributions[index] }}</span>
                     <ScoreEvidence
                       v-if="user.hasPermission('srm:evidence:query') && view('relationId') && view('code')"
                       :relation-id="record.relationId"
@@ -193,7 +195,7 @@
           </a-tab-pane>
         </a-tabs>
       </a-card>
-      <a-card v-if="application && !returned && view('opinion') && (application.opinion || canAct)" size="small" :bordered="false">
+      <a-card v-if="application && !restartStatus && view('opinion') && (application.opinion || canAct)" size="small" :bordered="false">
         <label v-if="canAct" data-change-field="opinion"
           >办理意见
           <a-textarea
@@ -335,10 +337,14 @@
     expanded = ref(['info']);
   const estimate = computed(() => preview.value ?? application.value);
   const record = computed(() => result.value ?? application.value);
-  const returned = computed(() => view('status') && application.value?.status === 'RETURNED');
+  const sheet = shallowRef<HTMLElement>();
+  const restartStatus = computed(() => {
+    const status = view('status') ? application.value?.status : undefined;
+    return status === 'RETURNED' || status === 'REJECTED' || status === 'WITHDRAWN' ? status : undefined;
+  });
   const canRestart = computed(
     () =>
-      returned.value &&
+      !!restartStatus.value &&
       can('submit') &&
       can('query') &&
       view('center') &&
@@ -351,13 +357,25 @@
     return view('center') && branch ? centers[branch].desc + '评分明细' : '评分明细';
   });
   const filled = computed(() => lines.value.filter((item) => item.score?.trim()).length);
+  const contributions = computed(() => {
+    // 审批快照的 7.20 和录入值 7.2 等价。只读试算去除尾零，不改变用户输入和提交时的精度校验。
+    const items = application.value
+      ? lines.value.map((line) => ({ ...line, score: line.score == null ? line.score : displayDecimal(line.score) }))
+      : lines.value;
+    return items.map((item) => contribution(item, items));
+  });
+  const lineHint = computed(() => {
+    if (!center.value) return;
+    const rule = center.value === 'DEV' ? '开发中心四项均须填写。' : '必评项须填写，其他未验证项请留空。';
+    return rule + '明确评为零请填写 0。贡献按本中心已评分项目的权重归一。';
+  });
   const routing = computed(() => {
     const draft = preview.value;
     if (!draft || !center.value || !view('center')) return '';
     const branch = centers[center.value].desc;
     const target = (view('approverName') && draft.approverName) || '指定审批人';
     const next = draft.canApprove && can('approve') && view('status') ? '提交后可在「待我审批」继续办理。' : '审批通过后生效。';
-    return branch + '评分 → ' + target + '审批。' + next;
+    return branch + '评分 → ' + target + '。' + next;
   });
   const busy = computed(() => loading.value || saving.value || previewing.value);
   const title = computed(() => (application.value ? '评分申请与审批' : center.value ? centers[center.value].desc + '评分' : '分类评分档案'));
@@ -550,6 +568,15 @@
     }
   }
 
+  function locateIssue(selector: string) {
+    const key = generation;
+    void nextTick(() => {
+      if (key !== generation || busy.value) return;
+      const input = sheet.value?.querySelector?.<HTMLElement>(selector);
+      input?.scrollIntoView({ block: 'center' });
+      input?.focus({ preventScroll: true });
+    });
+  }
   function payload(): ScoreDraft | undefined {
     const row = result.value,
       c = center.value;
@@ -559,6 +586,8 @@
     for (const [index, item] of lines.value.entries()) {
       const issue = scoreError(item, manual.value);
       if (issue) {
+        const control = scoreError(item, false) ? 'input' : 'textarea';
+        locateIssue(`[data-line="${index}"] .entry ${control}`);
         message.warning(label(item, index) + '，' + issue);
         return;
       }
@@ -605,6 +634,7 @@
     if (!canAct.value || !editOpinion.value || busy.value) return;
     if (action === 'APPROVED' && !canConfirm.value) return;
     if (!opinion.value.trim()) {
+      locateIssue('[data-change-field="opinion"] textarea');
       message.warning('请填写办理意见');
       return;
     }
