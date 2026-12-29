@@ -507,7 +507,7 @@ export function buildItemInput(draft: Draft, original: Item | undefined, edit: F
   const result: ItemInput = {};
   const normalize = (value: unknown) => (typeof value === 'string' ? value.trim() || null : value ?? null);
   for (const field of Object.keys(fieldNames) as (keyof ItemFields)[]) {
-    if (!edit(field) || (original?.autoCode && field === 'code') || (original?.ownerSetId && field === 'setFlag')) continue;
+    if (!edit(field) || (original?.ownerSetId && field === 'setFlag')) continue;
     const next = normalize(draft[field]);
     if (next !== normalize(original?.[field])) result[field] = next;
   }

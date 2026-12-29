@@ -18,7 +18,7 @@
             <a-form-item
               :data-design-field="key" :data-change-field="key"
               :label="fieldNames[key]"
-                :required="(key === 'name' && !!draft.id) || (key === 'code' && !!draft.id && !draft.autoCode) || (edit(key) && isRequired(design.schema.value?.appearance, key))"
+              :required="edit(key) && ((!!draft.id && (key === 'name' || key === 'code')) || isRequired(design.schema.value?.appearance, key))"
             >
               <template v-if="key === 'categoryId'">
                 <CategoryTreeSelect v-if="user.hasPermission('product:category:query')" v-model:value="draft.categoryId" :disabled="locked(key)" />
@@ -122,6 +122,7 @@
                 v-else
                 :value="textValue(key)"
                 :placeholder="!draft.id && key === 'name' ? '必填，启用自动款名时可留空' : !draft.id && key === 'code' ? '留空自动生成，也可输入旧款号' : undefined"
+                :maxlength="key === 'code' ? 64 : undefined"
                 allow-clear
                 :disabled="locked(key)"
                 @update:value="setText(key, $event)"
@@ -234,9 +235,8 @@
   const locked = (key: Field) =>
     props.readonly ||
     !edit(key) ||
-    (key === 'code' && !!draft.value.autoCode) ||
     (key === 'setFlag' && !!draft.value.ownerSetId) ||
-    (!!draft.value.skus?.length && ['code', 'setFlag', 'splitBrandFlag', 'sizeGroupId'].includes(key));
+    (!!draft.value.skus?.length && ['setFlag', 'splitBrandFlag', 'sizeGroupId'].includes(key));
   const textValue = (key: Field) => (typeof draft.value[key] === 'string' ? (draft.value[key] as string) : undefined);
   const isDict = (key: Field): key is keyof typeof PRODUCT_DICT => Object.hasOwn(PRODUCT_DICT, key);
   function setText(key: Field, value: unknown) {

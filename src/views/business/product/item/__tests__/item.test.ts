@@ -161,7 +161,7 @@ describe('款号编辑契约', () => {
     const data = buildItemInput(draft, existing, (key) => key !== 'alternateColor', false);
     expect(JSON.stringify(data)).not.toContain('alternateColor');
   });
-  it('新建可留空或录入旧款号，自动款号只读', () => {
+  it('新建可留空或录入旧款号，有规格的自动款号也按字段修改权提交差异', () => {
     const draft = draftOf();
     draft.name = '首件';
     expect(buildItemInput(draft, undefined, allow, false)).not.toHaveProperty('code');
@@ -170,8 +170,12 @@ describe('款号编辑契约', () => {
     expect(buildItemInput(draft, undefined, (field) => field !== 'code', false)).not.toHaveProperty('code');
     const generated = { ...item, autoCode: true };
     const edit = draftOf(generated);
-    edit.code = '覆盖';
-    expect(buildItemInput(edit, generated, allow, false)).not.toHaveProperty('code');
+    edit.code = '  A001  ';
+    expect(buildItemInput(edit, generated, allow, false)).toEqual({});
+    edit.code = '  001/修改-A  ';
+    expect(buildItemInput(edit, generated, allow, false)).toEqual({ ...identity(generated), code: '001/修改-A' });
+    expect(buildItemInput(edit, generated, (field) => field !== 'code', false)).toEqual({});
+    expect(generated.skus?.[0].barcode).toBe('B1');
   });
 
   it('字典和明细空值复原不提交，清除原有主题提交 null，无修改权时跳过', () => {

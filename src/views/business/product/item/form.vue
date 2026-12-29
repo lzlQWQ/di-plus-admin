@@ -21,6 +21,7 @@
     <a-spin :spinning="loading">
       <div v-if="ready" ref="editor" class="item-editor">
         <a-alert v-if="stale" type="warning" show-icon message="记录已变化或保存结果未知。请核对修改，关闭后重新查询，避免重复提交。" />
+        <a-alert v-else-if="editNotice" type="info" show-icon :message="editNotice" />
         <a-tabs :active-key="tab" @change="changeTab" :destroy-inactive-tab-pane="false" class="item-tabs">
           <a-tab-pane key="base" tab="基本信息">
             <div class="narrow-links">
@@ -31,7 +32,7 @@
               v-if="view('skus') && draft.skus?.length"
               show-icon
               type="info"
-              message="已生成规格，款号、类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
+              message="已生成规格，类型、品牌规则和尺码组已锁定。默认价格保存后可更新未审核规格。"
             />
             <a-form class="item-profile" layout="vertical" @submit.prevent>
               <ItemFields section="base" v-model="draft" :readonly="readonly || locked || stale">
@@ -515,10 +516,25 @@
   );
   let seq = 0;
   let session = captureSession();
+  const editNotice = computed(() => {
+    const row = original.value;
+    if (!row) return '';
+    if (!user.hasPermission('product:item:update')) return '仅可查看款号主档，没有修改权限。';
+    if (row.quoteSubmittedFlag) return '报价正在送审，请先撤回送审再修改款号。';
+    if (row.approvedFlag) {
+      if (row.ownerSetId || row.disabledFlag) return '已审核的内建款或停用款不能强制修改。';
+      if (!user.hasPermission('product:item:force')) return '款号已审核，请先撤审再修改。';
+    }
+    return view('code') && edit('code') && draft.value.code?.trim() !== row.code
+      ? '更正款号将保留原有规格、已生成的条码和历史单据快照。'
+      : '';
+  });
   function allowed() {
     return original.value
       ? user.hasPermission('product:item:query') && user.hasPermission('product:item:update')
-          && !original.value.quoteSubmittedFlag && (!original.value.approvedFlag || user.hasPermission('product:item:force'))
+          && !original.value.quoteSubmittedFlag && (!original.value.approvedFlag || (
+            !original.value.ownerSetId && !original.value.disabledFlag && user.hasPermission('product:item:force')
+          ))
       : user.hasPermission('product:item:add');
   }
   function close() {
