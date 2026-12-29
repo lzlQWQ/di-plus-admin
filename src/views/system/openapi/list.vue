@@ -69,8 +69,8 @@
       message="调用日志每页最多显示 100 条，请联系管理员在分页设置中添加不超过 100 条的选项。"
     />
     <div v-else-if="tab === 'logs'" class="work">
-      <div class="table-btn-block">
-        <div class="query-form-row live-filters">
+      <div class="table-btn-block log-toolbar">
+        <div class="query-form-row live-filters log-filters">
           <a-select
             v-if="can('query')"
             v-model:value="app"
@@ -81,7 +81,7 @@
             show-search
             option-filter-prop="label"
           />
-          <a-input v-if="logView('requestId')" v-model:value="rid" placeholder="完整请求 ID" allow-clear class="search" @press-enter="queryLogs" />
+          <a-input v-if="logView('requestId')" v-model:value="rid" placeholder="完整请求 ID" allow-clear class="request-id" @press-enter="queryLogs" />
           <a-select
             v-if="logView('success')"
             v-model:value="success"
@@ -93,7 +93,10 @@
             class="select"
             allow-clear
           />
-          <a-button type="primary" @click="queryLogs">查询</a-button><a-button @click="reset">重置</a-button>
+          <div class="log-actions">
+            <a-button type="primary" @click="queryLogs">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+          </div>
         </div>
         <div v-if="logDefaults.length" class="table-setting-block">
           <TableOperator
@@ -436,6 +439,42 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
   }
   .select {
     width: min(155px, 100%);
+  }
+  .log-toolbar {
+    container-type: inline-size;
+    .table-setting-block {
+      display: flex;
+      align-items: center;
+      :deep(.table-tool-actions) {
+        min-height: var(--table-control-height);
+      }
+    }
+  }
+  .log-filters {
+    flex: 1 1 0;
+    .search {
+      width: min(236px, 100%);
+    }
+    .request-id {
+      width: min(328px, 100%);
+    }
+    .select {
+      width: min(144px, 100%);
+    }
+  }
+  .log-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  @container (max-width: 680px) {
+    .log-filters {
+      flex-basis: 100%;
+      .search,
+      .request-id {
+        flex: 1 1 210px;
+      }
+    }
   }
   .hint {
     margin-top: 14px;

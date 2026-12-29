@@ -98,6 +98,40 @@ async function mount(routeFields: RouteFields[]) {
 }
 
 describe('开放应用逐接口授权', () => {
+  it('单模块搜索只匹配字段名称或编码，批量选择只作用于匹配项，重置恢复完整列表', async () => {
+    const product = { resourceName: '款号主档', resourceCode: 'productItem' };
+    api.fieldResources.mockResolvedValueOnce({ data: [product] });
+    api.resourceFields.mockResolvedValueOnce({
+      data: [
+        { ...product, fieldName: '款号', fieldCode: 'code', editable: true },
+        ...Array.from({ length: 70 }, (_, i) => ({ ...product, fieldName: '其他字段' + i, fieldCode: 'attr' + i, editable: true })),
+      ],
+    });
+    const { root, nodes } = await mount([{ ...initial, resourceCode: product.resourceCode, view: [] }]);
+    const search = async (keyword: string) => {
+      nodes('a-input')
+        .find((el) => el.props.placeholder === '搜索字段名称或编码')!
+        .props['onUpdate:value'](keyword);
+      await settle();
+    };
+    const shown = () => nodes('a-checkbox').filter((el) => el.props['data-action'] === 'view');
+    expect(shown()).toHaveLength(71);
+    await search('款号');
+    expect(shown().map((el) => el.props['data-field'])).toEqual(['code']);
+    await click(root, '全部仅看');
+    await search('productItem');
+    expect(shown()).toHaveLength(0);
+    await search('ATTR69');
+    expect(shown().map((el) => el.props['data-field'])).toEqual(['attr69']);
+    await click(root, '重置');
+    expect(shown()).toHaveLength(71);
+    expect(
+      shown()
+        .filter((el) => el.props.checked)
+        .map((el) => el.props['data-field'])
+    ).toEqual(['code']);
+  });
+
   it('按模块加载，允许空名单；编辑、查看、动态字段新增联动，不得编辑只读字段', async () => {
     const { root, changeResource, mode, field } = await mount([]);
     expect(api.resourceFields).not.toHaveBeenCalled();

@@ -217,6 +217,7 @@
 </script>
 <style scoped lang="less">
   .field-panel {
+    container-type: inline-size;
     display: grid;
     gap: 12px;
     grid-template-columns: minmax(0, 1fr);
@@ -247,10 +248,31 @@
       color: var(--record-danger);
     }
   }
+  :deep(.field-toolbar-left) {
+    flex: 1 1 100%;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  :deep(.field-toolbar-left .field-search-input) {
+    width: 100%;
+    min-width: 0;
+  }
   :deep(.field-toolbar-left .ant-radio-group) {
     display: flex;
     flex-wrap: wrap;
     row-gap: 6px;
+  }
+  :deep(.field-toolbar-left .ant-radio-button-wrapper) {
+    padding-inline: 11px;
+  }
+  @container (max-width: 760px) {
+    :deep(.field-toolbar-left) {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    :deep(.field-toolbar-left .ant-radio-group) {
+      grid-area: 2 / 1 / 3 / -1;
+    }
   }
   :deep(.field-name-cell code) {
     font-size: 12px;

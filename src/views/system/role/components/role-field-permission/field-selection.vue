@@ -16,7 +16,9 @@
       </div>
       <div class="field-toolbar">
         <div class="field-toolbar-left">
-          <a-input v-model:value="keyword" allow-clear placeholder="搜索模块、字段或编码" class="field-search-input"><template #prefix><SearchOutlined /></template></a-input>
+          <a-input v-model:value="keyword" allow-clear :placeholder="singleResource ? '搜索字段名称或编码' : '搜索模块、字段或编码'" class="field-search-input">
+            <template #prefix><SearchOutlined /></template>
+          </a-input>
           <a-select
             v-if="!singleResource"
             v-model:value="modules"
@@ -35,7 +37,7 @@
           <a-button @click="reset">重置</a-button>
         </div>
         <div class="field-toolbar-right">
-          <span class="field-match">匹配 {{ visibleGroups.length }} 个模块 · {{ visibleFieldTargets.length }} 个字段</span>
+          <span class="field-match">匹配 <template v-if="!singleResource">{{ visibleGroups.length }} 个模块 · </template>{{ visibleFieldTargets.length }} 个字段</span>
           <template v-if="!props.readonly">
             <button
               type="button"
@@ -468,7 +470,10 @@
       if (modules.value.length && !modules.value.includes(group.resourceCode)) continue;
       const matches = group.fields.filter((field) => {
         if (field.fieldCode.endsWith('_new') && isDynamic(field.fieldCode.slice(0,-4))) return false;
-        const text = [group.resourceName, group.resourceCode, field.fieldName, field.fieldCode].join(' ').toLowerCase();
+        const parts = props.singleResource
+          ? [field.fieldName, field.fieldCode]
+          : [group.resourceName, group.resourceCode, field.fieldName, field.fieldCode];
+        const text = parts.join(' ').toLowerCase();
         return words.every((word) => text.includes(word)) && matchesStatus(group.resourceCode, field.fieldCode);
       });
       if (!matches.length) continue;

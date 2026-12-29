@@ -13,7 +13,13 @@
         <CopyIcon :value="address" label="复制地址" :title="address" />
       </div>
     </div>
-    <p class="meta">{{ operation.description }}</p>
+    <dl v-if="sections.length" class="meta notes">
+      <template v-for="section in sections" :key="section.title">
+        <dt>{{ section.title }}</dt>
+        <dd>{{ section.text.replace(/^。+/, '') }}</dd>
+      </template>
+    </dl>
+    <p v-else class="meta">{{ operation.description }}</p>
     <a-tabs v-model:active-key="tab" size="small" class="sections" :tab-bar-gutter="20">
       <a-tab-pane key="request" tab="请求示例" />
       <a-tab-pane key="success" :tab="operation.deprecated ? '停用后返回' : '成功返回'" />
@@ -83,7 +89,7 @@
   import type { Endpoint, EndpointDoc, DocSchema } from '/@/api/system/open-api';
   import CopyIcon from '/@/components/framework/copy-icon/index.vue';
   import DocCode from './doc-code.vue';
-  import { endpointAddress, formatCode } from './doc-code';
+  import { descriptionSections, endpointAddress, formatCode } from './doc-code';
   const props = defineProps<{ endpoint: Endpoint; doc: EndpointDoc }>();
   defineEmits<{ back: [] }>();
   const tab = ref('request'),
@@ -94,6 +100,7 @@
   const [method, path] = props.endpoint.key.split(' ');
   const address = endpointAddress(import.meta.env.VITE_APP_API_URL, window.location.origin, path);
   const operation = computed(() => props.doc.paths[path][method.toLowerCase()]);
+  const sections = computed(() => descriptionSections(operation.value.description));
   const response = computed(() => operation.value.responses[status.value]);
   const parameters = computed(() => operation.value.parameters.filter((p) => p.in === paramPart.value));
   const parts = computed(() =>
@@ -164,14 +171,28 @@
     margin-left: auto;
     gap: 3px;
   }
-  p {
+  p,
+  .notes {
     color: var(--di-secondary);
     margin: 0;
     font-size: 13px;
     line-height: 1.6;
   }
   .meta {
+    flex: none;
     margin-top: 7px;
+  }
+  .notes {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+  .notes dt {
+    font-weight: 600;
+    color: var(--di-text);
+  }
+  .notes dd {
+    margin: 0;
   }
   .sections,
   .models,
@@ -198,6 +219,7 @@
   }
   .pane {
     padding-top: 10px;
+    min-height: 205px;
   }
   .media {
     min-height: 155px;
