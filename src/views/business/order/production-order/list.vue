@@ -1,14 +1,16 @@
 <template>
   <OrderList kind="productionOrder">
-    <template #related="{ target, targets, blocked, reload }">
-      <ProductionFiles :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
-      <FinishedHolds :target="target" :blocked="blocked" @reload="reload" />
-      <ProductionReview :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
-      <BomAdjustment :target="target" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
+    <template #related="{ target, blocked }">
       <a-button v-if="canPlan" :disabled="blocked || !available(target)" @click="openPlan(target)">物料计划</a-button>
       <a-button v-if="track.view('orderNo')" :disabled="blocked || !canTrack(target)" @click="openProgress(target)">订单进度</a-button>
       <a-button v-if="tasks.view('productionId')" :disabled="blocked || !target?.id" @click="openTasks(target)">订单任务</a-button>
       <a-button v-if="transfer()" :disabled="blocked || !canIssue(target) || issuing || !!editor?.visible" @click="issue(target)">下达制单</a-button>
+    </template>
+    <template #more="{ target, targets, blocked, reload }">
+      <ProductionFiles :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
+      <FinishedHolds :target="target" :blocked="blocked" @reload="reload" />
+      <ProductionReview :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
+      <BomAdjustment :target="target" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
       <BatchIssue v-if="batchIssue()" :sources="targets" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
       <SuitIssue
         v-if="splitSuit()"

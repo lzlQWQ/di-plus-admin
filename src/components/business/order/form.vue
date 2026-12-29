@@ -1742,25 +1742,24 @@
   }
   async function options(token: number) {
     choices.contractTitleId = [];
-    if (purchase && write('contractTitleId') && available('contractTitleId')) {
-      const identity = captureSession();
-      const { data } = await contractApi.titles();
-      if (token !== generation || !isCurrentSession(identity)) return;
-      preserveOption('contractTitleId', data);
-    }
-    if (!purchase || !write('covenantId') || !available('covenantId')) return;
+    if (!purchase) return;
     const session = captureSession();
-    const active = () => token === generation && isCurrentSession(session);
-    const data = await collect(
-      (pageNum, pageSize) => basicCovenantApi.queryPage({ pageNum, pageSize, covenantType: meta.title, disabledFlag: false }),
-      active
-    );
-    if (!active()) return;
-    terms.value = data;
-    preserveOption(
-      'covenantId',
-      data.map((v) => ({ value: v.id, label: v.name || '—' }))
-    );
+    const active = (key: string) => token === generation && isCurrentSession(session) && write(key) && available(key);
+    // 两组独立候选同时加载，任一失败仍保留原单显示值，不影响另一组。
+    const [titles, covenants] = await Promise.allSettled([
+      active('contractTitleId') ? contractApi.titles() : undefined,
+      active('covenantId')
+        ? collect(
+            (pageNum, pageSize) => basicCovenantApi.queryPage({ pageNum, pageSize, covenantType: meta.title, disabledFlag: false }),
+            () => active('covenantId')
+          )
+        : undefined,
+    ]);
+    if (active('contractTitleId')) preserveOption('contractTitleId', titles.status === 'fulfilled' ? titles.value?.data ?? [] : []);
+    if (active('covenantId')) {
+      terms.value = covenants.status === 'fulfilled' ? covenants.value ?? [] : [];
+      preserveOption('covenantId', terms.value.map((v) => ({ value: v.id, label: v.name || '—' })));
+    }
   }
   watch([draft, () => draft.value.partyId] as const, async ([, id], _, onCleanup) => {
     choices.supplierAddressId = [];
@@ -2097,16 +2096,20 @@
   const locationOptions = reactive<Record<string, { value: string }[]>>({});
   async function deliveryOptions(token: number) {
     if (!production) return;
-    for (const [key, res, perm, fetch] of [
+    const sources = [
       ['countryName', 'basicCountry', 'basic:country:query', basicCountryApi.queryOptions],
       ['transportName', 'basicTransport', 'basic:transport:query', basicTransportApi.queryOptions],
-    ] as const) {
-      locationOptions[key] = [];
-      if (!lineView(key) || !user.hasPermission(perm) || !user.canViewField(res, 'name')) continue;
-      const { data } = await fetch();
-      if (token !== generation || !openingSession || !isCurrentSession(openingSession)) return;
-      locationOptions[key] = data.map((v) => ({ value: v.label }));
-    }
+    ] as const;
+    await Promise.all(
+      sources.map(async ([key, res, perm, fetch]) => {
+        locationOptions[key] = [];
+        const allowed = () => lineView(key) && user.hasPermission(perm) && user.canViewField(res, 'name');
+        if (!allowed()) return;
+        const { data } = await fetch();
+        if (token !== generation || !openingSession || !isCurrentSession(openingSession) || !allowed()) return;
+        locationOptions[key] = data.map((v) => ({ value: v.label }));
+      })
+    );
   }
   const materialDefaults: Record<string, Partial<Line>> = {};
   const lookup = reactive<Record<string, ArchiveVariant>>({});

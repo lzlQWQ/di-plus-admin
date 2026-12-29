@@ -80,14 +80,41 @@
           <a-button v-if="kind === 'productionOrder' && can('add') && can('import') && can('sandboxImport') && view('status') && view('orderNo')"
             v-privilege="'order:productionorder:sandboxImport'" :disabled="!canCreate || blocked || !target || !['APPROVED','FINANCED','CLOSED'].includes(target.status || '')"
             @click="target && editor?.start(target, true, undefined, true)">模拟 ERP 下载</a-button>
-          <a-button
-            v-for="op in operations"
-            :key="op"
-            :danger="['reject', 'cancel', 'delete'].includes(op)"
-            :disabled="blocked"
-            @click="target && act(target, op)"
-            >{{ actions[op] }}</a-button
-          >
+          <span v-for="pair in operations.primary" :key="pair[0]" class="workflow-action">
+            <a-button
+              v-for="op in pair"
+              :key="op"
+              :class="{ 'inactive-action': op !== (pair.find(enabled) || pair[0]) }"
+              :danger="op === 'reject'"
+              :disabled="blocked || !enabled(op)"
+              @click="target && act(target, op)"
+              >{{ actions[op] }}</a-button
+            >
+          </span>
+          <span v-if="operations.more.length || $slots.more" class="order-more" @keydown.esc="moreOpen = false">
+            <a-popover
+              v-model:open="moreOpen"
+              placement="bottom"
+              trigger="click"
+              :force-render="true"
+              :get-popup-container="actionHost"
+            >
+              <a-button data-ignore-buttons :aria-expanded="moreOpen">更多<DownOutlined /></a-button>
+              <template #content>
+                <div class="order-more-actions" @click="closeActions">
+                  <slot name="more" :target="target" :targets="list.targets" :blocked="blocked" :reload="load" />
+                  <a-button
+                    v-for="op in operations.more"
+                    :key="op"
+                    :danger="['cancel', 'delete'].includes(op)"
+                    :disabled="blocked || !enabled(op)"
+                    @click="target && act(target, op)"
+                    >{{ actions[op] }}</a-button
+                  >
+                </div>
+              </template>
+            </a-popover>
+          </span>
           <a-button v-if="user.hasPermission('support:dataChangeLog:query')" :disabled="blocked || !target" @click="history">变更记录</a-button>
           <a-button v-if="approval.visible()" :disabled="blocked || !target || !!editor?.open" @click="approvalPanel?.showModal(target)">审批记录</a-button>
           <a-button v-if="can('import') && canImport" v-privilege="meta.perm + ':import'" :disabled="blocked" @click="importer?.open()"
@@ -226,6 +253,7 @@
     type Order,
   } from '/@/api/business/order/order-api';
   import { canTransfer, transferKinds } from '/@/components/business/order/components/requisition-transfer';
+  import { groupWorkflowButtons, workflowButtons } from './components/workflow-buttons';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import { ORDER_REQUEST_TYPE_ENUM } from '/@/constants/business/order/requisition-const';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -377,11 +405,20 @@
     list.locate(id);
     await editor.value.start({ id });
   });
+  // 勾选状态只影响可用性，不能让工具栏新增一行把双击的第二次点击挤到表头。
+  const operations = computed(() => groupWorkflowButtons(workflowButtons(transitions, can, view, () => user.canEditField(props.kind, 'reason'))));
   const allowedActions = (row?: Order) =>
     !row || !view('status') || row.adjustmentStatus === 'PENDING'
       ? []
       : (transitions[row.status || ''] || []).filter((op) => can(op) && purchaseActionAllowed(op, row, view) && (op !== 'reject' || user.canEditField(props.kind, 'reason')));
-  const operations = computed(() => allowedActions(target.value));
+  const enabledOperations = computed(() => allowedActions(target.value));
+  const enabled = (op: string) => enabledOperations.value.includes(op);
+  const moreOpen = ref(false);
+  // 让公司按钮设置仍能识别、改名和隐藏浮层中的原操作。
+  const actionHost = (trigger: HTMLElement) => trigger.parentElement ?? document.body;
+  function closeActions(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) moreOpen.value = false;
+  }
   const fields = [
     ['orderNo', '单据编号', 210],
     ['status', '状态', 112],
@@ -691,5 +728,38 @@
     display: flex;
     flex-wrap: wrap;
     row-gap: 6px;
+  }
+  .workflow-action {
+    display: inline-grid;
+  }
+  .workflow-action > button {
+    grid-area: 1 / 1;
+  }
+  .workflow-action > .inactive-action {
+    visibility: hidden;
+  }
+  .workflow-action:has(.company-target) {
+    display: contents;
+  }
+  .workflow-action > .inactive-action.company-target {
+    visibility: visible;
+  }
+  .workflow-action:not(:has(button:not(.company-hidden))),
+  .order-more:has(.order-more-actions):not(:has(.order-more-actions button:not(.company-hidden))) {
+    display: none;
+  }
+  .order-more-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: min(376px, calc(100vw - 64px));
+    max-height: min(420px, 55dvh);
+    overflow: auto;
+  }
+  .order-more-actions :deep(.ant-btn) {
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>

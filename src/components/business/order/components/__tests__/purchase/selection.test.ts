@@ -4,16 +4,21 @@ import { all, click, container, node, renderer, settle } from '/@/test-utils/ren
 import OrderForm from '../../../form.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), pick: vi.fn(), warning: vi.fn() }));
+const opening = vi.hoisted(() => ({ choices: false, production: false, current: true }));
 vi.mock('/@/lib/axios', () => ({ getRequest: api.get, postRequest: api.post, putRequest: api.put }));
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => opening.current }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     hasPermission: (p: string) =>
+      (opening.production && ['order:productionorder:query', 'basic:country:query', 'basic:transport:query'].includes(p)) ||
+      (opening.choices && ['basic:contractTitle:query', 'basic:covenant:query'].includes(p)) ||
       ['order:fabricpurchase:query', 'order:fabricpurchase:update', 'srm:selection:select', 'material:item:query', 'partner:supplier:query'].includes(
         p
       ),
     canEditField: () => true,
     canViewField: (r: string, k: string) =>
+      r.startsWith('productionOrder') ? ['countryName', 'transportName'].includes(k) :
+      (opening.choices && ['covenantId', 'contractTitleId'].includes(k)) ||
       !r.startsWith('fabricPurchase') ||
       ['partyId', 'lines', 'itemId', 'itemCode', 'price', 'quantity', 'selectionConfirmed', 'selectionReason'].includes(k),
   }),
@@ -68,6 +73,9 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 let unmount: () => void;
 afterEach(() => {
   unmount?.();
+  opening.current = true;
+  opening.choices = false;
+  opening.production = false;
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -80,15 +88,18 @@ const choice = {
   stamp: 'all',
   lines: ['10', '12'].map((itemId, i) => ({ itemId, grade: i ? 'C' : 'A', state: 'FORMAL', categoryName: i ? '绒布' : '网纱', stamp: itemId })),
 };
-async function open(referenceOnly = false) {
+async function open(referenceOnly = false, options?: (url: string) => Promise<unknown>, kind: 'fabricPurchase' | 'productionOrder' = 'fabricPurchase') {
   vi.useFakeTimers();
+  opening.choices = !!options;
+  opening.production = kind === 'productionOrder';
   const root = node('root');
   const lines = choice.lines.map(({ itemId }) => ({ id: itemId, itemId, itemCode: 'ML' + itemId, price: '8.1', quantity: '3' }));
-  api.get.mockImplementation(async (url: string) => ({
-    data: url.endsWith('/selection/status') ? true : { id: '90', version: 1, status: 'DRAFT', partyId: '7', partyName: '乙', lines },
-  }));
+  api.get.mockImplementation(async (url: string) => {
+    if (options && url.startsWith('/admin/basic/')) return options(url);
+    return { data: url.endsWith('/selection/status') ? true : { id: '90', version: 1, status: 'DRAFT', partyId: '7', partyName: '乙', lines } };
+  });
   api.post.mockResolvedValue({ data: { enabled: true, candidates: [choice], conflicts: [] } });
-  const app = renderer.createApp(OrderForm, { kind: 'fabricPurchase', referenceOnly });
+  const app = renderer.createApp(OrderForm, { kind, referenceOnly });
   app.directive('privilege', {});
   for (const name of [
     'a-form',
@@ -123,8 +134,50 @@ async function open(referenceOnly = false) {
     props('supplier').onSelect(choice);
     await settle();
   };
-  return { props, select, save: () => props('panel')['save-changes']() };
+  return { root, props, select, save: () => props('panel')['save-changes']() };
 }
+describe('订单打开时的候选加载', () => {
+  it('生产订单国家候选慢且失败时不阻塞运输方式或主单', async () => {
+    let fail!: (reason: Error) => void;
+    const country = new Promise((_, reject) => { fail = reject; });
+    const options = vi.fn(async (url: string) => (url.endsWith('/country/options') ? country : { data: [] }));
+    const { props } = await open(false, options, 'productionOrder');
+    expect(props('panel').open).toBe(true);
+    const requested = options.mock.calls.map(([url]) => url);
+    fail(new Error('国家候选不可用'));
+    await settle();
+    expect(requested).toEqual(['/admin/basic/country/options', '/admin/basic/transport/options']);
+    expect(props('panel').open).toBe(true);
+  });
+  it('合同抬头请求未结束时已并行读取条款，一项失败仍保留另一项', async () => {
+    let reject!: (reason: Error) => void;
+    const titles = new Promise((_, fail) => { reject = fail; });
+    const options = vi.fn(async (url: string) =>
+      url.endsWith('/contract-title/options') ? titles : { data: { total: 1, list: [{ id: '22', name: '采购协议' }] } }
+    );
+    const pending = open(false, options);
+    await settle();
+    const requested = options.mock.calls.map(([url]) => url);
+    reject(new Error('抬头暂不可用'));
+    const { root, props } = await pending;
+    expect(requested).toEqual(['/admin/basic/contract-title/options', '/admin/basic/covenant/page']);
+    expect(props('panel').open).toBe(true);
+    Object.assign(all(root).find((n) => n.type === 'section')!, { closest: () => null });
+    props('a-tabs')['onUpdate:activeKey']('terms');
+    await settle();
+    expect(props('a-select').options).toContainEqual({ value: '22', label: '采购协议' });
+  });
+  it('候选返回时会话失效，不再翻页或打开旧单', async () => {
+    const options = vi.fn(async (url: string) => {
+      if (url.endsWith('/contract-title/options')) return { data: [] };
+      opening.current = false;
+      return { data: { total: 2, list: [{ id: '22', name: '采购协议' }] } };
+    });
+    const { props } = await open(false, options);
+    expect(options).toHaveBeenCalledTimes(2);
+    expect(props('panel').open).toBe(false);
+  });
+});
 describe('采购单选商复核', () => {
   it('供货物料回查只读，即使原单草稿可编辑也不加载候选或提供保存', async () => {
     const { props } = await open(true);
