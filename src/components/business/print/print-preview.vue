@@ -2,7 +2,7 @@
   <a-button v-if="visible" :loading="busy" :disabled="disabled || !!error" :title="error || '按最新保存内容生成预览'" @click="showModal()">
     <template #icon><PrinterOutlined /></template>{{ label || '打印预览' }}
   </a-button>
-  <RecordPanel v-if="preview && visible" :open="true" :title="preview.title + ' · 打印预览'" @close="close" @cancel="close">
+  <RecordPanel v-if="preview && visible" :open="true" :dirty="false" :title="preview.title + ' · 打印预览'" @close="close" @cancel="close">
     <div class="paper-toolbar">
       <a-space wrap>
         <a-checkbox v-model:checked="showDetails" :disabled="!hasDetails">包含明细</a-checkbox>

@@ -2,7 +2,7 @@
   <a-result v-if="!authorized" status="403" title="没有打印工作台查询权限" />
   <a-empty v-else-if="!options.length" description="暂无可打印的业务模块，请核对原模块查询和打印预览权限" />
   <div v-else-if="source" class="print-workbench">
-    <a-form class="query-form" @finish="load(1)">
+    <a-form class="query-form" @submit="load(1)">
       <a-row class="query-form-row">
         <a-form-item label="来源模块" class="query-form-item">
           <a-select
@@ -17,7 +17,7 @@
           <a-input v-model:value.trim="keyword" placeholder="单号、编码或名称" :maxlength="100" allow-clear style="width: min(220px, 65vw)" />
         </a-form-item>
         <a-form-item class="query-form-item">
-          <a-space>
+          <a-space wrap>
             <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
             <a-button @click="reset"><ReloadOutlined />重置</a-button>
           </a-space>

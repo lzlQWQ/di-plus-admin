@@ -56,6 +56,7 @@ export const printableModules: readonly Module[] = [
   'orderTask',
   'materialPricing',
   'qualityPlan',
+  'qualityCriterion',
   'mpsOrder',
   'noticeFabric',
   'noticeAccessory',
@@ -143,4 +144,16 @@ export interface PrintPreviewVO {
     fields: { label: string; value: string }[];
     sections: { title: string; columns: string[]; rows: string[][] }[];
   }[];
+}
+
+/** 专项预览只裁剪服务器返回的单据，禁止用编辑中的行或主档标识填补缺失内容。 */
+export function standardPackPage(data: PrintPreviewVO, count: number): PrintPreviewVO | undefined {
+  if (data.documents.length !== 1 || count <= 0) return;
+  const { fields, sections } = data.documents[0];
+  const standard = sections.filter((section) => section.title === '款号标准包装');
+  if (standard.length !== 1 || standard[0].rows.length !== count || !standard[0].columns.length) return;
+  return {
+    title: '标准包装',
+    documents: [{ fields: fields.filter(({ label }) => label === '款号' || label === '款名'), sections: standard }],
+  };
 }

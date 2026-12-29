@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { modules, type Module } from '/@/components/business/design/modules';
-import { canPreview, printableModules, selectionError } from '/@/api/business/print/print-model';
+import { canPreview, printableModules, selectionError, standardPackPage } from '/@/api/business/print/print-model';
 import { printApi } from '/@/api/business/print/print-api';
 import { getRequest } from '/@/lib/axios';
 
@@ -32,6 +32,28 @@ describe('打印预览与工作台', () => {
     for (const module of ['stockCount', 'basicWarehouse', 'productBarcode', 'finishedInspection'] as Module[]) {
       expect(printableModules).not.toContain(module);
     }
+  });
+
+  it('检验项目独立授权，工作台仅用原业务查询选单', async () => {
+    const query = 'quality:criterion:query';
+    expect(canPreview('qualityCriterion', identity(query, 'quality:criterion:export'))).toBe(false);
+    expect(canPreview('qualityCriterion', identity(query, 'quality:criterion:print'))).toBe(true);
+    const row = { id: '9007199254740993', kind: 'CONTENT', parentName: '缝制', name: '线迹', version: 4, remark: '备注' };
+    vi.mocked(getRequest).mockResolvedValueOnce({ data: { list: [row], total: 1 } } as never);
+    const { data } = await printApi.page('qualityCriterion', { keyword: '线', page: 2, size: 20, extensionFilter: 'x' });
+    expect(getRequest).toHaveBeenCalledWith('/admin/quality/criterion/page', { keyword: '线', pageNum: 2, pageSize: 20, extensionFilter: 'x' });
+    expect(data).toEqual({ total: 1, rows: [{ id: row.id, code: '检验内容', label: '缝制 · 线迹' }] });
+  });
+
+  it('标准包装保留全部授权子行，其他资料和不匹配的版本行数不进入专项预览', () => {
+    const pack = { title: '款号标准包装', columns: ['适用子款'], rows: [['主包装'], ['子款']] };
+    const code = { label: '款号', value: 'S001' };
+    const record = { fields: [code, { label: '备注', value: '其他' }], sections: [{ ...pack, title: '其他' }, pack] };
+    const data = { title: '款号档案', documents: [record] };
+    expect(standardPackPage(data, 2)).toEqual({ title: '标准包装', documents: [{ fields: [code], sections: [pack] }] });
+    expect(standardPackPage(data, 1)).toBeUndefined();
+    expect(standardPackPage({ ...data, documents: [record, record] }, 2)).toBeUndefined();
+    expect(standardPackPage({ ...data, documents: [{ ...record, sections: [] }] }, 2)).toBeUndefined();
   });
 
   it('库存单据同时核对仓库查询以及仓库编码和名称', () => {
