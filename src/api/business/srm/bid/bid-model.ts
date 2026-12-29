@@ -296,12 +296,12 @@ export function createPayload(draft: BidAdd, allowed: (key: string) => boolean):
       : [],
   };
 }
-export function missingField(row: object, keys: string[]) {
+export function missingField(row: object, keys: string[], names: Record<string, string> = labels) {
   const key = keys.find((k) => {
     const value = Reflect.get(row, k);
     return value == null || (typeof value === 'string' && !value.trim());
   });
-  return key ? '请填写' + labels[key] : undefined;
+  return key ? '请填写' + names[key] : undefined;
 }
 export function validateDemand(row: Demand) {
   return (
@@ -311,10 +311,17 @@ export function validateDemand(row: Demand) {
     (row.kind === 'EMBROIDERY' && (!Number.isInteger(row.stitches) || row.stitches! <= 0) ? '针数须为正整数' : undefined)
   );
 }
-export function validateQuote(row: QuoteEntry) {
+// 代录时按工艺校验输入金额。已保存的报价仍以折算单价展示。
+export function quoteLabels(kind?: Kind): Record<string, string> {
+  if (!kind) return labels;
+  return kind === 'METAL' ? { ...labels, quantity: '单套用量' } : { ...labels, price: '整行报价', taxIncluded: '报价含税' };
+}
+export function validateQuote(row: QuoteEntry, kind?: Kind) {
+  const names = quoteLabels(kind);
   return (
-    missingField(row, requiredQuote) ||
-    (!new Decimal(row.price!).gt(0) || !new Decimal(row.quantity!).gt(0) ? '单价和数量须大于零' : undefined) ||
+    missingField(row, requiredQuote, names) ||
+    (!new Decimal(row.price!).gt(0) ? names.price + '须大于零' : undefined) ||
+    (!new Decimal(row.quantity!).gt(0) ? names.quantity + '须大于零' : undefined) ||
     (new Decimal(row.taxFee!).lt(0) || new Decimal(row.moldFee!).lt(0) ? '税费和开模费不能为负' : undefined)
   );
 }

@@ -1,7 +1,7 @@
 <template>
   <RecordSection
     v-if="tabs.length || downstream || allowed('close') || allowed('void') || allowed('reopen') || allowed('assign') || allowed('transfer')"
-    :title="referenceOnly ? '询价记录' : '询价办理'"
+    :title="referenceOnly || !view('status') || doc.status !== 'OPEN' ? '询价记录' : '询价办理'"
   >
     <template #meta>
       <a-space wrap>
@@ -14,7 +14,7 @@
     <div class="summary">
       <a-tag v-if="line?.pricingId && view('pricingId') && user.hasPermission('material:pricing:query')" color="success">已转采购价草稿</a-tag>
       <a-tag v-if="line?.cooperationId && view('cooperationId') && canView('process', 'number')" color="success">已关联外协加工单</a-tag>
-      <a-tag v-if="expired" color="warning">报价已截止</a-tag>
+      <a-tag v-if="expired && view('status') && doc.status === 'OPEN'" color="warning">报价已截止</a-tag>
       <a-button v-if="downstream" type="link" @click="showDownstream = !showDownstream">{{
         showDownstream ? '收起下游单据' : '核对下游单据'
       }}</a-button>
@@ -95,7 +95,7 @@
       :busy="submitting || uploading"
       :tracking-ready="!!action"
       :draft="tracked"
-      :change-labels="labels"
+      :change-labels="action === 'quote' ? entryLabels : labels"
       :save-changes="submit"
       :save-label="caption"
       @close="cancel"
@@ -145,14 +145,14 @@
           </template>
         </div>
         <template v-if="action === 'quote'">
-          <a-form-item v-for="key in quoteNumberKeys" :key="key" :name="key" :label="quoteLabel(key)" required
+          <a-form-item v-for="key in quoteNumberKeys" :key="key" :name="key" :label="entryLabels[key]" required
             ><DecimalNumber v-model:value="draft[key]" :min="0" :controls="false"
           /></a-form-item>
           <a-form-item label="单位" name="unitName" required><a-input v-model:value.trim="draft.unitName" :maxlength="32" /></a-form-item>
           <a-form-item label="币种" name="currencyId" required
             ><CommonSelect v-model:value="draft.currencyId" type="basicCurrency" :disabled="submitting"
           /></a-form-item>
-          <a-form-item label="单价含税" name="taxIncluded" required
+          <a-form-item :label="entryLabels.taxIncluded" name="taxIncluded" required
             ><BooleanSelect v-model:value="draft.taxIncluded" :disabled="submitting"
           /></a-form-item>
           <a-form-item v-if="metal" label="开模费计入本批" name="allocated" required
@@ -161,17 +161,21 @@
           <a-form-item label="预计出样日" name="deliveryDate" required
             ><a-date-picker v-model:value="draft.deliveryDate" value-format="YYYY-MM-DD"
           /></a-form-item>
-          <a-form-item label="报价凭证" name="proofId" required extra="上传 1 份图片或 PDF，须小于 10 MB"
-            ><FileUpload
-              :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-              :disabled="submitting"
-              :max-upload-size="1"
-              :max-size="10"
-              list-type="text"
-              accept=".jpg,.jpeg,.png,.webp,.pdf"
-              @change="proof"
-              @pending="uploading = $event"
-          /></a-form-item>
+          <a-form-item class="proof" label="报价凭证" name="proofId" required extra="上传 1 份图片或 PDF，须小于 10 MB">
+            <!-- 上传组件选文件时尚未返回凭证编号，保存时按实际上传结果校验。 -->
+            <a-form-item-rest>
+              <FileUpload
+                :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
+                :disabled="submitting"
+                :max-upload-size="1"
+                :max-size="10"
+                list-type="text"
+                accept=".jpg,.jpeg,.png,.webp,.pdf"
+                @change="proof"
+                @pending="uploading = $event"
+              />
+            </a-form-item-rest>
+          </a-form-item>
           <div v-if="view('total')" class="wide">
             <strong>本批总价试算 {{ displayDecimal(estimate(draft, line?.kind)) }}</strong>
             <div v-if="metal">单价 × 单套用量。税费和开模费单列，总价相同时优先选开模费低的报价。</div>
@@ -260,6 +264,7 @@
     estimate,
     pickFields,
     validateQuote,
+    quoteLabels,
     type Action,
     type BidVO,
     type BidLine,
@@ -312,11 +317,7 @@
   const numberKeys = ['price', 'quantity', 'taxFee', 'moldFee'] as const;
   const metal = computed(() => view('kind') && props.line?.kind === 'METAL');
   const quoteNumberKeys = computed(() => numberKeys.filter((k) => metal.value || k !== 'moldFee'));
-  function quoteLabel(key: string) {
-    if (key === 'price' && !metal.value) return '整行报价';
-    if (key === 'quantity' && metal.value) return '单套用量';
-    return labels[key];
-  }
+  const entryLabels = computed(() => quoteLabels(view('kind') ? props.line?.kind : undefined));
   const tabsKeys = ['assignments', 'quotes', 'events'] as const;
   type Tab = (typeof tabsKeys)[number];
   type Row = Quote | Assignment | BidEvent;
@@ -352,7 +353,8 @@
   const assignments = computed(() =>
     view('assignments') && view('lineId') && props.line ? props.doc.assignments?.filter((a) => a.lineId === props.line?.id) ?? [] : []
   );
-  const events = computed(() => (view('events') ? props.doc.events?.filter((e) => !e.lineId || e.lineId === props.line?.id) ?? [] : []));
+  // 服务端按追加顺序返回。倒排本行副本，让本次待审申请和最新决定优先可见。
+  const events = computed(() => (view('events') ? props.doc.events?.filter((e) => !e.lineId || e.lineId === props.line?.id).reverse() ?? [] : []));
   const findQuote = (id?: Id) => (id ? quotes.value.find((q) => q.id === id) : undefined);
   const winner = computed(() => (comparable() && view('awardId') ? findQuote(props.line?.awardId) : undefined));
   const lowest = computed(() => (comparable() && view('lowestQuoteId') ? findQuote(props.line?.lowestQuoteId) : undefined));
@@ -600,7 +602,7 @@
       'createByName',
       'createTime',
     ],
-    events: ['action', 'quoteId', 'oldQuoteId', 'reason', 'deadline', 'applicantName', 'approverName', 'createByName', 'createTime'],
+    events: ['action', 'reason', 'applicantName', 'approverName', 'createTime', 'quoteId', 'oldQuoteId', 'deadline', 'createByName'],
   };
   const decimalKeys = new Set<string>([...numberKeys, 'total', 'delta']);
   const columns = computed(() => {
@@ -610,11 +612,14 @@
       .map((key) => ({
         title: key === 'proof' ? labels.proofId : labels[key],
         dataIndex: key,
-        width: ['archiveName', 'reason', 'remark', 'qualityNote', 'difference', 'createTime', 'deadline'].includes(key)
-          ? 200
-          : key.endsWith('Id')
-          ? 335
-          : 130,
+        width:
+          key === 'proof'
+            ? 260
+            : ['archiveName', 'reason', 'remark', 'qualityNote', 'difference', 'createTime', 'deadline'].includes(key)
+            ? 200
+            : key.endsWith('Id')
+            ? 335
+            : 130,
         ...detailHeader(decimalKeys.has(key), (r: Row) => cell(r, key)),
       }));
     return tab.value === 'quotes' ? [...base, ...rowFields.columns('quotes')] : base;
@@ -710,7 +715,8 @@
     try {
       if (!allowed(op)) return message.warning('操作权限或单据状态已变化，请刷新核对');
       const row = draft.value;
-      if (mustExplain.value && (!write('reason') || !row.reason?.trim())) return message.warning('请填写原因，若无填写权限请联系管理员');
+      if (mustExplain.value && !write('reason')) return message.warning('请联系管理员开通原因填写权限');
+      if (mustExplain.value && !row.reason?.trim()) return message.warning('请填写' + reasonLabel.value);
       const body: Operation = { id: props.doc.id, version: props.doc.version };
       if (!['quote', 'transfer'].includes(op) && write('reason') && row.reason?.trim()) body.reason = row.reason.trim();
       if (['award', 'change', 'transfer'].includes(op) && row.confirmed !== true) return message.warning('请先勾选确认');
@@ -728,7 +734,7 @@
           body.assignmentId = assignment.value?.id;
           if (op === 'quote') {
             if (!props.line?.deadline || !dayjs(props.line.deadline).isAfter(dayjs())) return message.warning('已过报价截止时间');
-            const issue = validateQuote(row) ?? rowFields.missing({ quotes: [row] }, undefined, (g) => g === 'quotes')?.message;
+            const issue = validateQuote(row, props.line?.kind) ?? rowFields.missing({ quotes: [row] }, undefined, (g) => g === 'quotes')?.message;
             if (issue) return message.warning(issue);
             Object.assign(body, pickFields(row, [...requiredQuote, 'remark', 'qualityNote'], create));
             rowFields.patch('quotes', row, undefined, body);
@@ -798,6 +804,7 @@
 <style scoped>
   .entry {
     display: grid;
+    container-type: inline-size;
     grid-template-columns: repeat(auto-fit, minmax(min(182px, 100%), 1fr));
     gap: 12px 16px;
   }
@@ -811,6 +818,11 @@
   .entry :deep(.ant-input-number),
   .entry :deep(.ant-picker) {
     width: 100%;
+  }
+  @container (min-width: 578px) {
+    .proof {
+      grid-column: span 2;
+    }
   }
   .wide {
     grid-column: 1/-1;

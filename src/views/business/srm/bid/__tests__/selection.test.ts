@@ -121,6 +121,7 @@ function mount(current: BidLine, record = doc, referenceOnly = false) {
     'checkbox',
     'form',
     'form-item',
+    'form-item-rest',
     'alert',
     'textarea',
     'input',
@@ -190,6 +191,18 @@ describe('询价办理窗口', () => {
     await settle();
     expect(content(root)).not.toContain('审批');
     expect(post).not.toHaveBeenCalled();
+  });
+  it('同一行最新审批在前，不混入其他行或改变原始历史', async () => {
+    const events = [
+      { id: '65', lineId: '21', action: 'REOPEN' },
+      { id: '66', lineId: '21', action: 'REJECT' },
+      { id: '67', lineId: '22', action: 'REOPEN' },
+      { id: '68', action: 'VOID' },
+    ];
+    const { find, tab } = mount(line, { ...doc, events, status: 'VOID' });
+    await tab('events');
+    expect(find('grid').props['data-source']).toEqual([events[3], events[1], events[0]]);
+    expect(events.map((event) => event.id)).toEqual(['65', '66', '67', '68']);
   });
   it('受限用户默认查看本人报价，不提供当前有效、差额和最低总价', () => {
     denied.add('srmBid.allocated');
@@ -297,6 +310,7 @@ describe('询价办理窗口', () => {
     const model = find('form').props.model;
     model.approved = false;
     await click(root, '确认审批');
+    expect(warning).toHaveBeenCalledWith('请填写审批意见');
     expect(post).not.toHaveBeenCalled();
     model.reason = '交期无优势';
     await click(root, '确认审批');

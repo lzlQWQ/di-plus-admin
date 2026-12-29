@@ -15,10 +15,16 @@
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
       <div v-if="isOpen && ready" class="sections">
-        <RecordSection class="block" title="询价需求">
+        <RecordSection class="block" :class="{ folded: doc && collapsed }" title="询价需求">
           <template #meta>
             <a-tag v-if="view('status') && doc?.status">{{ SRM_BID_STATUS_ENUM[doc.status]?.desc }}</a-tag>
             <a-tag v-if="view('urgent') && doc?.urgent" color="warning">6 小时内截止</a-tag>
+            <dl v-if="doc && collapsed" class="overview">
+              <div v-for="key in ['sampleNo', 'teamName', 'designerName'].filter(view)" :key="key">
+                <dt>{{ labels[key] }}</dt>
+                <dd>{{ text(doc, key) }}</dd>
+              </div>
+            </dl>
             <a-button v-if="doc" type="link" :aria-expanded="!collapsed" @click="collapsed = !collapsed">{{
               collapsed ? '展开需求' : '收起需求'
             }}</a-button>
@@ -68,12 +74,7 @@
             <InlineFields :projection-only="referenceOnly" :disabled="!!doc || busy || !canSave" :unsaved="panel?.dirty" />
           </div>
         </RecordSection>
-        <RecordSection
-          v-if="view('lines')"
-          class="block"
-          title="需求明细"
-          :hint="doc ? (displayLines.length > 1 ? '切换需求行，查看该行的办理记录' : undefined) : '每行填写一种工艺，保存后按行分配供方'"
-        >
+        <RecordSection v-if="view('lines')" class="block" title="需求明细" :hint="lineHint">
           <template #meta>
             <a-button v-if="!doc && create('lines')" :disabled="busy || draft.lines.length >= 200" @click="addLine">新增需求行</a-button>
             <a-button v-if="!doc && create('lines') && draft.lines.length > 1" danger :disabled="busy" @click="removeLine">删除当前行</a-button>
@@ -108,17 +109,19 @@
                 ><a-input-number v-model:value="entry.stitches" :min="1" :precision="0" :max="2147483647"
               /></a-form-item>
               <a-form-item name="artworkId" label="对应图稿" required extra="上传 1 张图片，须小于 10 MB">
-                <FileUpload
-                  :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
-                  :disabled="busy"
-                  :default-file-list="entry.artwork ? [entry.artwork] : []"
-                  :max-upload-size="1"
-                  :max-size="10"
-                  accept=".png,.jpg,.jpeg,.webp"
-                  list-type="text"
-                  @pending="uploading = $event"
-                  @change="artwork"
-                />
+                <a-form-item-rest>
+                  <FileUpload
+                    :folder="FILE_FOLDER_TYPE_ENUM.COMMON.value"
+                    :disabled="busy"
+                    :default-file-list="entry.artwork ? [entry.artwork] : []"
+                    :max-upload-size="1"
+                    :max-size="10"
+                    accept=".png,.jpg,.jpeg,.webp"
+                    list-type="text"
+                    @pending="uploading = $event"
+                    @change="artwork"
+                  />
+                </a-form-item-rest>
               </a-form-item>
             </template>
             <template v-else-if="entry.kind === 'METAL' && editableKind('METAL')">
@@ -133,7 +136,7 @@
             <RowFields group="lines" :row="entry" :editable="!busy && create('lines')" />
           </a-form>
           <template v-else-if="doc && line">
-            <dl class="grid">
+            <dl class="overview">
               <div v-for="key in lineKeys" :key="key">
                 <dt>{{ labels[key] }}</dt>
                 <dd>
@@ -254,6 +257,11 @@
     'description',
   ];
   const displayLines = computed(() => (doc.value ? (doc.value.lines ?? []).map((row) => ({ ...row, key: row.id })) : draft.value.lines));
+  const lineHint = computed(() => {
+    if (!doc.value) return '每行填写一种工艺，保存后按行分配供方';
+    if (view('status') && doc.value.status === 'VOID') return '整单已作废，以下仅供核对历史记录';
+    return displayLines.value.length > 1 ? '切换需求行，查看该行的办理记录' : undefined;
+  });
   const entry = computed(() => draft.value.lines.find((r) => r.key === selected.value));
   const line = computed(() => (view('lines') ? doc.value?.lines?.find((r) => r.id === selected.value) : undefined));
   const lineKeys = computed(() =>
@@ -332,7 +340,8 @@
     session = captureSession();
     isOpen.value = true;
     loading.value = true;
-    collapsed.value = false;
+    // 已有单据先显示摘要，给审批和报价留出空间。办理后刷新当前行时保留用户的展开状态。
+    if (!focus) collapsed.value = !!id;
     try {
       const record = id ? (await bidApi.detail(id)).data : undefined;
       if (seq !== token || !isCurrentSession(session)) return;
@@ -425,6 +434,38 @@
   }
   .wide {
     grid-column: 1/-1;
+  }
+  .overview {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin: 0;
+    max-width: 100%;
+    color: var(--di-text);
+    font-size: 14px;
+  }
+  .folded :deep(.record-section-heading) {
+    margin-bottom: 0;
+  }
+  @container (max-width: 620px) {
+    .folded .overview {
+      order: 1;
+    }
+  }
+  .overview > div {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .overview dt {
+    flex: none;
+  }
+  .overview dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .grid :deep(.ant-form-item) {
     margin-bottom: 8px;

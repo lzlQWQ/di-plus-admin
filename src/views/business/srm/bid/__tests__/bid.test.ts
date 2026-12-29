@@ -140,6 +140,14 @@ describe('T09 代录与定标', () => {
     );
     expect(estimate({ ...entry, taxFee: undefined }, 'METAL')).toBeUndefined();
   });
+  it('代录缺项及非正金额按工艺使用当前表单标签，避免把整行报价误导为单价', () => {
+    expect(validateQuote({ ...entry, price: null }, 'TRIM')).toBe('请填写整行报价');
+    expect(validateQuote({ ...entry, price: '0' }, 'EMBROIDERY')).toBe('整行报价须大于零');
+    expect(validateQuote({ ...entry, taxIncluded: undefined }, 'TRIM')).toBe('请填写报价含税');
+    expect(validateQuote({ ...entry, price: '0' }, 'METAL')).toBe('单价须大于零');
+    expect(validateQuote({ ...entry, quantity: '0' }, 'METAL')).toBe('单套用量须大于零');
+    expect(validateQuote({ ...entry, quantity: '0' }, 'TRIM')).toBe('数量须大于零');
+  });
   it('代录保留有效否值、零费用，缺凭证或单价非正禁止提交', () => {
     expect(validateQuote({ ...entry, allocated: false, moldFee: '0' })).toBeUndefined();
     expect(validateQuote({ ...entry, price: '0' })).toContain('单价');
