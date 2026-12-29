@@ -269,7 +269,7 @@ describe('供方准入与资料变更', () => {
     expect(mocks.get).not.toHaveBeenCalled();
     first.app.unmount();
     const second = mount();
-    mocks.get.mockResolvedValue({ data: { id: '1', archiveType: 2, admitted: true, supplyType: 'FACTORY', processCraft: '历史工艺' } });
+    mocks.get.mockResolvedValue({ data: { id: '1', archiveType: 2, version: 1, archiveVersion: 1, admitted: true, supplyType: 'FACTORY', processCraft: '历史工艺' } });
     await second.vm.showModal(2, 'CHANGE', ['1']);
     await settle();
     expect(content(second.root)).not.toContain('变更供货分类');
@@ -536,6 +536,75 @@ describe('供方准入与资料变更', () => {
     primaryCategoryId: '100',
     categoryVersions: { '100': 4, '101': 1, '102': 3 },
   };
+  it('档案双击按权限直接进入变更，只改供货类型时保留兼容分类及主项，不提交组合操作', async () => {
+    mocks.get.mockResolvedValue({ data: { ...sample, supplyType: 'FABRIC', categoryIds: ['100'], categoryPaths: [sample.categoryPaths[0]] } });
+    const { vm, root, app } = mount();
+    await vm.showModal(1, 'DETAIL', ['22']);
+    await settle();
+    const model = all(root).find((n) => n.type === 'a-form')!.props.model;
+    const type = all(root).find((n) => n.type === 'enum-select' && n.props['enum-name'] === 'SRM_PROFILE_SUPPLY_ENUM')!;
+    expect(type.props.disabled).toBe(false);
+    type.props['onUpdate:value']('BOTH');
+    model.reason = '增加辅料供货能力';
+    await settle();
+    expect(model.categoryIds).toEqual(['100']);
+    expect(model.primaryCategoryId).toBe('100');
+    expect(content(root)).toContain('原值 面料');
+    await click(root, '提交变更并生效');
+    const body = mocks.post.mock.calls[0][1];
+    expect(body).toMatchObject({ action: 'CHANGE', supplyType: 'BOTH', archiveVersion: 5, version: 2 });
+    expect(body).not.toHaveProperty('categoryIds');
+    app.unmount();
+  });
+  it('缩小范围时不隐式解除分类，冲突时转到分类页，解除不兼容项后同单生效', async () => {
+    mocks.get.mockResolvedValue({ data: sample });
+    const { vm, root, app } = mount();
+    await vm.showModal(1, 'DETAIL', ['22']);
+    await settle();
+    const model = all(root).find((n) => n.type === 'a-form')!.props.model;
+    const type = all(root).find((n) => n.type === 'enum-select' && n.props['enum-name'] === 'SRM_PROFILE_SUPPLY_ENUM')!;
+    type.props['onUpdate:value']('FABRIC');
+    model.reason = '停止供应辅料';
+    await settle();
+    await click(root, '提交变更并生效');
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('1 个分类不匹配'));
+    expect(model.categoryIds).toEqual(['100', '101']);
+    all(root).filter((n) => n.type === 'a-button' && content(n) === '解除')[1].props.onClick();
+    await settle();
+    await click(root, '提交变更并生效');
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({ supplyType: 'FABRIC', categoryIds: ['100'], primaryCategoryId: '100' });
+    app.unmount();
+  });
+  it('缺原档修改权或原档已审核时供货类型只读，其他资料仍可编辑', async () => {
+    for (const restricted of [true, false]) {
+      mocks.denied.clear();
+      if (restricted) mocks.denied.add('partner:supplier:update');
+      mocks.get.mockResolvedValue({ data: { ...sample, supplyTypeRestriction: restricted ? undefined : '请先撤审' } });
+      const { vm, root, app } = mount();
+      await vm.showModal(1, 'DETAIL', ['22']);
+      await settle();
+      const type = all(root).find((n) => n.type === 'enum-select' && n.props['enum-name'] === 'SRM_PROFILE_SUPPLY_ENUM')!;
+      expect(type.props.disabled).toBe(true);
+      type.props['onUpdate:value']('FABRIC');
+      const model = all(root).find((n) => n.type === 'a-form')!.props.model;
+      expect(model.draft.supplyType).toBe('BOTH');
+      expect(content(root)).toContain('提交变更并生效');
+      app.unmount();
+    }
+  });
+  it('无资料变更权、在审、未准入、已清退不能从双击进入编辑', async () => {
+    for (const data of [{ ...sample, changeRestriction: '当前档案有在审申请' }, { ...sample, admitted: false, version: 0 }, { ...sample, exited: true }, sample]) {
+      if (data === sample) mocks.denied.add('srm:profile:change');
+      mocks.get.mockResolvedValue({ data });
+      const { vm, root, app } = mount();
+      await vm.showModal(1, 'DETAIL', ['22']);
+      await settle();
+      expect(content(root)).not.toContain('提交变更并生效');
+      expect(all(root).some((n) => n.type === 'snapshot')).toBe(true);
+      app.unmount();
+    }
+  });
   it('05一次变更新增、恢复、解除与切换主项，提交完整旧版本，不另发变更申请', async () => {
     mocks.get.mockResolvedValue({ data: sample });
     const { vm, root, app } = mount();

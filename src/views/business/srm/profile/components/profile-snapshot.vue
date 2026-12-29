@@ -2,11 +2,11 @@
   <div class="snapshot" :class="{ compare }">
     <template v-if="compare"><strong>字段</strong><strong>原值</strong><strong>申请值</strong></template>
     <template v-for="field in visibleFields" :key="field">
-      <span>{{ labels[field] }}</span>
+      <span :class="{ changed: changes.has(field) }">{{ labels[field] }}</span>
       <div
         v-for="(row, index) in snapshots"
         :key="index"
-        :class="{ changed: compare && index === 1 && JSON.stringify(value(row, field)) !== JSON.stringify(value(previous, field)) }"
+        :class="{ changed: changes.has(field) && index === 1 }"
       >
         <template v-if="!row">—</template>
         <EnumTag v-else-if="enums[field] && row[field] != null" :enum-name="enums[field]!" :value="enumValue(row, field)" />
@@ -21,7 +21,7 @@
           rel="noopener noreferrer"
           >{{ checkedWebsite(row.website)?.host }}</a
         >
-        <template v-else>{{ value(row, field) || '—' }}</template>
+        <template v-else>{{ value(row, field) ?? '—' }}</template>
       </div>
     </template>
   </div>
@@ -60,7 +60,7 @@
     supplyType: 'SRM_PROFILE_SUPPLY_ENUM',
     status: 'PARTNER_SUPPLIER_STATUS_ENUM',
   };
-  const visibleFields = computed(() =>
+  const fields = computed(() =>
     (Object.keys(labels) as Key[]).filter((key) => {
       const source = key in archiveLabels || key === 'status' ? (props.archiveType === 1 ? 'partnerSupplier' : 'partnerFactory') : 'srmProfile';
       if (!user.canViewField(source, key)) return false;
@@ -77,6 +77,17 @@
     })
   );
   const file = (row: Profile, key: Key) => (key === 'licenseFileId' ? row.licenseFile : row.invoiceFile);
+  // 对比只在可见字段内进行，启停与清退等实际变化排在相同资料前面。
+  const changes = computed(() => {
+    const result = new Set<Key>();
+    if (props.compare && props.previous && props.proposed) {
+      for (const key of fields.value) {
+        if (value(props.previous, key) !== value(props.proposed, key)) result.add(key);
+      }
+    }
+    return result;
+  });
+  const visibleFields = computed(() => [...changes.value, ...fields.value.filter((key) => !changes.value.has(key))]);
   function value(row: Profile | undefined, key: Key) {
     if (!row) return;
     if (key === 'ownerId') return row.ownerName;
@@ -109,8 +120,9 @@
   .snapshot > strong {
     background: var(--di-canvas);
   }
-  .changed {
+  .snapshot > .changed {
     color: var(--di-link);
+    background: color-mix(in srgb, var(--di-link) 9%, var(--di-canvas));
     font-weight: 600;
   }
 </style>

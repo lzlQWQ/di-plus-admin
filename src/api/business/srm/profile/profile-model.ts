@@ -64,6 +64,8 @@ interface Common {
 export interface Profile extends Common, Fields {
   archiveId: Id;
   archiveVersion: number;
+  changeRestriction?: string;
+  supplyTypeRestriction?: string;
   status?: number;
   admitted?: boolean;
   exited?: boolean;

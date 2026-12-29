@@ -71,6 +71,7 @@
           <ProfileFields resource="srmProfileChange" :record="application" :editable="false" />
         </template>
         <template v-else-if="mode === 'DETAIL'">
+          <a-alert v-if="!archiveReadonly && readOnlyReason" type="info" show-icon :message="readOnlyReason" />
           <ProfileSnapshot :archive-type="kind" :proposed="current" />
           <ProfileFields
             v-if="current?.version"
@@ -149,6 +150,7 @@
                         v-if="enumFor[field]"
                         :value="draft[field] ?? undefined"
                         :enum-name="enumFor[field]"
+                        :allow-clear="field !== 'supplyType'"
                         :hidden-option="field === 'supplyType' && kind === 1 ? ['FACTORY'] : []"
                         :disabled="!editable(field) || saving"
                         @update:value="setEnum(field, $event)"
@@ -205,10 +207,16 @@
                       <div v-if="!editable(field) && field !== 'supplyType' && (field !== 'processCraft' || manualCraft)" class="field-readonly-tip">
                         【无修改权限】
                       </div>
+                      <div v-if="field === 'supplyType' && !editable(field)" class="field-readonly-tip">
+                        {{ mode === 'ADMIT' ? '沿用原档案供货类型' : current?.supplyTypeRestriction || '需有供应商档案和供方资料的供货类型修改权' }}
+                      </div>
                       <div v-if="mode === 'CHANGE' && edited(field)" class="previous">原值 {{ previousValue(field) }}</div>
                     </a-form-item>
                   </div>
                 </div>
+                <a-alert v-if="group.key === 'data' && supplyConflict" type="warning" show-icon :message="supplyConflict">
+                  <template #action><a-button type="link" @click="tab = 'categories'">核对供货分类</a-button></template>
+                </a-alert>
                 <a-alert v-if="group.key === 'billing' && invoiceConflict" type="warning" show-icon :message="invoiceConflict" />
                 <template v-if="group.key === 'data' && isNew">
                   <a-button :loading="checking" :disabled="saving" @click="checkExisting">检索已有档案</a-button>
@@ -242,6 +250,7 @@
                 <template v-else>
                   <a-alert v-if="categoryIssue" type="warning" show-icon :message="categoryIssue" />
                   <a-checkbox v-else v-model:checked="adjustCategories" :disabled="saving || categoriesChanged">变更供货分类</a-checkbox>
+                  <a-alert v-if="supplyConflict" type="warning" show-icon :message="supplyConflict" />
                   <a-form-item
                     v-if="adjustCategories && (canChangeCategory('add') || canChangeCategory('restore'))"
                     label="新增或恢复分类"
@@ -287,6 +296,13 @@
                   <span v-if="primaryCategoryId !== current?.primaryCategoryId">主要分类已调整，请核对后提交。</span>
                   <a-button :disabled="saving" @click="resetCategories">撤销分类调整</a-button>
                 </div>
+              </a-tab-pane>
+              <a-tab-pane v-if="mode === 'CHANGE' && current" key="original" tab="原档与影响">
+                <ProfileSnapshot :archive-type="kind" :proposed="current" />
+                <a-descriptions v-if="view('createTime') || view('updateTime')" size="small" bordered :column="{ xs: 1, sm: 2 }">
+                  <a-descriptions-item v-if="view('createTime')" label="创建时间">{{ current.createTime || '—' }}</a-descriptions-item>
+                  <a-descriptions-item v-if="view('updateTime')" label="更新时间">{{ current.updateTime || '—' }}</a-descriptions-item>
+                </a-descriptions>
               </a-tab-pane>
             </a-tabs>
             <ProfileFields ref="profileExtra" resource="srmProfile" :record="mode === 'CHANGE' ? current : undefined" editable :disabled="saving" />
@@ -372,7 +388,7 @@
   import ArchivedFinance from '/@/views/business/srm/profile/components/archived-finance.vue';
   import ProfileSnapshot from '/@/views/business/srm/profile/components/profile-snapshot.vue';
   import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
-  import { SRM_PROFILE_ACTION_ENUM, SRM_PROFILE_ABILITY_ENUM, SRM_PROFILE_KIND_ENUM } from '/@/constants/business/srm/profile/profile-const';
+  import { SRM_PROFILE_ACTION_ENUM, SRM_PROFILE_ABILITY_ENUM, SRM_PROFILE_KIND_ENUM, SRM_PROFILE_SUPPLY_ENUM } from '/@/constants/business/srm/profile/profile-const';
   import { PARTNER_SUPPLIER_STATUS_ENUM } from '/@/constants/business/partner/supplier/supplier-const';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
@@ -461,7 +477,7 @@
       return subject + '申请详情' + (changeView('number') && application.value?.number ? ' · ' + application.value.number : '');
     if (mode.value === 'DETAIL') return subject + '供货资料' + (current.value ? ' · ' + identity(current.value) : '');
     if (mode.value === 'ADMIT') return subject + (isNew.value ? '新建准入' : '关联准入');
-    if (mode.value === 'CHANGE') return subject + '资料变更';
+    if (mode.value === 'CHANGE') return subject + '资料变更' + (current.value ? ' · ' + identity(current.value) : '');
     return subject + SRM_PROFILE_ACTION_ENUM[mode.value].desc + '申请';
   });
   const source = computed(() => (kind.value === 1 ? 'partnerSupplier' : 'partnerFactory'));
@@ -473,7 +489,16 @@
   const requestEdit = (field: string) => changeView(field) && user.canEditField('srmProfileChangeCreate', field);
   const createEdit = (field: string) => view(field) && user.canEditField('srmProfileCreate', field);
   const canAttach = computed(() => requestEdit('attachmentId') && has('proof') && user.hasPermission('support:file:upload'));
-  const canUpdate = computed(() => !archiveReadonly.value && mode.value === 'DETAIL' && !!current.value?.version && has('change'));
+  const readOnlyReason = computed(() => {
+    const row = current.value;
+    if (!row || archiveReadonly.value) return '';
+    if (row.changeRestriction) return row.changeRestriction;
+    if (view('exited') && row.exited) return '已清退，请先办理启用';
+    if (!row.version || (view('admitted') && row.admitted === false)) return '尚未准入，请选择「关联准入」。基本资料在原档案中维护。';
+    return permissionIssue('CHANGE', false);
+  });
+  const canUpdate = computed(() => !archiveReadonly.value && mode.value === 'DETAIL' && !!current.value?.version && !current.value.changeRestriction &&
+    !(view('exited') && current.value.exited) && has('change'));
   const canWithdraw = computed(
     () =>
       !archiveReadonly.value &&
@@ -567,13 +592,15 @@
     if (!fields.value.includes(field)) return false;
     if (field in archiveLabels) return user.canEditField(source.value, field);
     if (['ownerId', 'introducerId'].includes(field) && !user.hasPermission('system:user:query')) return false;
-    if (field === 'supplyType' && (!isNew.value || kind.value === 2)) return false;
+    if (field === 'supplyType' && (kind.value === 2 || !user.canEditField(source.value, 'supplierType') ||
+      (!isNew.value && (mode.value !== 'CHANGE' || !partner('update') || current.value?.supplyTypeRestriction)))) return false;
     if (field === 'processCraft' && !manualCraft.value) return false;
     if (['licenseFileId', 'invoiceFileId'].includes(field) && !user.hasPermission('support:file:upload')) return false;
     return mode.value === 'ADMIT' ? createEdit(field) : mode.value === 'CHANGE' && user.canEditField('srmProfile', field);
   }
   const required = computed(() => {
     const keys: Field[] = ['invoiceAbility'];
+    if (mode.value === 'CHANGE' && kind.value === 1) keys.push('supplyType');
     if (isNew.value) {
       keys.push('name');
       if (kind.value === 1) keys.push('supplyType');
@@ -618,11 +645,13 @@
     return [sourceView('code') && record.code, sourceView('name') && record.name].filter(Boolean).join(' · ') || '已选档案';
   }
   function setEnum(field: Field, value?: string) {
-    if (field === 'supplyType' && value !== draft.value.supplyType) {
+    if (field === 'supplyType' && !editable(field)) return;
+    if (field === 'supplyType' && mode.value === 'ADMIT' && value !== draft.value.supplyType) {
       selected.value = [];
       primaryCategoryId.value = undefined;
     }
     draft.value[field] = value;
+    if (field === 'supplyType' && supplyConflict.value && !categoryIssue.value) adjustCategories.value = true;
     if (field === 'invoiceKind' && noInvoice.value) {
       for (const rate of ['invoiceRate', 'actualRate'] as const) if (editable(rate)) draft.value[rate] = '0';
     }
@@ -641,6 +670,12 @@
   );
   const originalIds = computed(() => current.value?.categoryIds ?? []);
   const baseline = computed(() => originalIds.value.map((id, i) => ({ id, path: current.value?.categoryPaths?.[i] ?? '' })));
+  // 缩小供货范围时保留原有分类，避免切换类型就隐式解除组合或丢失已有主项。
+  const supplyConflict = computed(() => {
+    if (!showCategories.value || mode.value !== 'CHANGE' || !edited('supplyType') || mainName.value === '原料厂') return '';
+    const conflicts = selected.value.filter((item) => item.path && item.path.split(' / ')[0] !== mainName.value);
+    return conflicts.length ? `供货类型已改为${mainName.value}，仍有 ${conflicts.length} 个分类不匹配。请调整分类和主要分类，或改回原供货类型。` : '';
+  });
   const categoryIssue = computed(() => {
     const row = current.value;
     if (!showCategories.value || mode.value !== 'CHANGE') return '';
@@ -781,7 +816,7 @@
     if (field === 'invoiceFileId') return row.invoiceFile?.fileName || '—';
     if (enumFor[field])
       return (
-        [...Object.values(SRM_PROFILE_ABILITY_ENUM), ...Object.values(SRM_PROFILE_KIND_ENUM)].find((item) => item.value === row[field])?.desc || '—'
+        [...Object.values(SRM_PROFILE_ABILITY_ENUM), ...Object.values(SRM_PROFILE_KIND_ENUM), ...Object.values(SRM_PROFILE_SUPPLY_ENUM)].find((item) => item.value === row[field])?.desc || '—'
       );
     return row[field] || '—';
   }
@@ -898,6 +933,10 @@
         }
         targets.value = records;
         const row = records[0];
+        // 列表双击、详情与上下条复用同一次读取，嵌入的历史资料始终按只读处理。
+        if (row && !archiveReadonly.value && (action === 'DETAIL' || action === 'CHANGE')) {
+          mode.value = readOnlyReason.value ? 'DETAIL' : 'CHANGE';
+        }
         if (row && action === 'ADMIT' && sourceView('status') && row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value) {
           blocked.value = '档案已停用，请先在原档案启用后再申请准入';
           return;
@@ -928,7 +967,7 @@
           }
         }
         tab.value = groups.value[0]?.key ?? (showCategories.value ? 'categories' : 'data');
-        if (action === 'CHANGE') resetCategories();
+        if (mode.value === 'CHANGE') resetCategories();
         const initial: Fields = {};
         for (const field of fields.value) initial[field] = row?.[field] ?? undefined;
         if (kind.value === 2) initial.supplyType = 'FACTORY';
@@ -1002,6 +1041,11 @@
       return;
     }
     const patch = profilePatch(draft.value, original.value, editable);
+    if (supplyConflict.value) {
+      tab.value = 'categories';
+      message.warning(supplyConflict.value);
+      return;
+    }
     if (invoiceConflict.value && (action === 'ADMIT' || ['invoiceAbility', 'invoiceKind', 'invoiceRate', 'actualRate'].some((key) => key in patch))) {
       tab.value = 'billing';
       message.warning(invoiceConflict.value);
@@ -1196,7 +1240,6 @@
     padding-block: 5px;
     overflow-wrap: anywhere;
   }
-  .profile-request,
   .impact {
     display: flex;
     gap: 12px;
@@ -1205,8 +1248,8 @@
     overflow-wrap: anywhere;
   }
   .profile-request {
-    flex-direction: column;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--record-section-gap);
   }
   .profile-grid {
