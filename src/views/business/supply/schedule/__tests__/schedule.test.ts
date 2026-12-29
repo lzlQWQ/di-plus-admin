@@ -27,6 +27,26 @@ const date = '2026-12-31';
 const existing: CapacityDay = { id: row.id, version: 0, bizDate: date, working: true, capacity: '100.0000000000', occupied: '0' };
 const empty: CapacityDay = { bizDate: '2027-01-01', working: false, occupied: '0' };
 describe('生产排产授权及分日计划', () => {
+  it('宏观计划沿用产线日历和排产、生产订单、款号的查看权，无须编辑权', () => {
+    expect(rights('supply:schedule:capacityUpdate', 'supply:schedule:approve', 'supplySchedule.quantity.write').macro()).toBe(true);
+    for (const denied of [
+      'supply:schedule:query',
+      'supply:schedule:capacityQuery',
+      'basic:workday:query',
+      'partner:factory:lineQuery',
+      'partnerFactory.name',
+      'supplySchedule.number',
+      'supplySchedule.occupied',
+      'supplySchedule.available',
+      'supplySchedule.status',
+      'supplySchedule.quantity',
+      'supplySchedule.productionId',
+      'productionOrderLine.itemName',
+      'product:item:query',
+    ]) {
+      expect(rights(denied).macro(), denied).toBe(false);
+    }
+  });
   it('人数和工时按整件向下取整，零工时停工，拒绝无效分钟数', () => {
     const labor = { workers: 1, shiftHours: '1', minutesPerPiece: '20.0001' };
     expect(laborLimit(labor)).toBe('2');

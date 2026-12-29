@@ -74,6 +74,7 @@ export function scheduleAccess(user: Access) {
     see('workday', 'day', 'kind') &&
     ['factoryId', 'lineId', 'capacity', 'bizDate', 'occupied', 'available'].every(view);
   const split = () => create() && capacities() && can('split') && view('status');
+  const macro = () => capacities() && ['number', 'productionId', 'status', 'quantity'].every(view);
   const sources = (row?: SupplyRow) => view('productionId') && view('factoryId') && view('lineId') && (!row?.mpsLineId || view('mpsLineId'));
   const shift = (row?: SupplyRow) =>
     capacities() &&
@@ -96,7 +97,7 @@ export function scheduleAccess(user: Access) {
   const chart = () => ['number', 'status', 'scheduleLocked', 'factoryId', 'lineId', 'bizDate', 'productionId', 'quantity'].every(view);
   const move = (row: SupplyRow) =>
     capacities() && can('move') && can('transfer') && can('update') && chart() && sources(row) && eligible(row, 'shift');
-  return { can, view, writable, create, split, shift, lock, capacities, capacityWrite, workload, group, chart, move };
+  return { can, view, writable, create, split, shift, lock, capacities, capacityWrite, workload, group, chart, move, macro };
 }
 
 export function eligible(row: SupplyRow | undefined, action: LockAction | 'shift') {

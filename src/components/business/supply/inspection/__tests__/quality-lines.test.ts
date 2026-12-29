@@ -17,6 +17,14 @@ const all = () => true;
 const check = (changes: Partial<typeof draft>) => linesIssue('FabricQuality', { ...draft, ...changes }, all);
 
 describe('逐卷检验与疵点明细', () => {
+  it('选用行沿用原项目名权限，必须有版本，来源撤权后的占位不可整组覆盖', () => {
+    const linked = { id:'6', criterionId:'9007199254740993341', criterionVersion:'0', testName:'牢度', testMin:'1', testValue:'1' };
+    const canWrite = (line: object) => replaceable('FabricQuality','tests', JSON.stringify([line]), all, all);
+    expect(canWrite(linked)).toBe(true);
+    expect(canWrite({ ...linked, criterionVersion: undefined })).toBe(false);
+    expect(canWrite({})).toBe(false);
+    expect(replaceable('FabricQuality','tests', JSON.stringify([linked]), all, key => key !== 'testName')).toBe(false);
+  });
   it('双向录入按四位小数换算，只有计算侧可四舍五入', () => {
     const item = { rollQuantity: '20', supplierMeasured: '6.6667', rollRate: '3', inputUnit: 'MATERIAL', rateMode: '0' };
     expect(convertedRoll(item)).toEqual({ key: 'supplierMeasured', value: '6.6667' });

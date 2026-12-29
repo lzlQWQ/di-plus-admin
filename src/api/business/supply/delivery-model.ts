@@ -55,7 +55,23 @@ export function deliveryAccess(kind: DeliveryKind) {
     [...configs.Receipt.required, 'sourceId'].every((key) => fields('supplyReceipt', key) && user.canEditField('supplyReceiptCreate', key)) &&
     user.hasPermission('basic:warehouse:query') &&
     fields('basicWarehouse', 'name', 'code');
-  return { user, resource, meta, can, view, write, create, update, canImport, operations, receipt };
+  // 列表、打开面板和最终提交使用相同的送货及来源权限。查询批次不依赖新建收货或入库的权限。
+  function showAction(action: DeliveryAction) {
+    if (!can(action) || !['number', 'purchaseId', 'batch', 'quantity', 'status'].every(view)) return false;
+    if (action === 'barcode') return view('deliveryBarcode');
+    if (action === 'split') return create() && can('update') && can('barcode') && view('deliveryBarcode')
+      && user.canEditField(resource, 'quantity');
+    return view('signed') && user.hasPermission('supply:receipt:query') && user.hasPermission('supply:inbound:query')
+      && fields('supplyReceipt', 'status', 'sourceId', 'warehouseId')
+      && fields('supplyInbound', 'number', 'status', 'sourceId', 'warehouseId', 'materialId', 'purchaseId', 'quantity', 'batch')
+      && user.hasPermission('basic:warehouse:query') && fields('basicWarehouse', 'code', 'name');
+  }
+  function canAct(action: DeliveryAction, row?: SupplyRow) {
+    if (!row || !showAction(action)) return false;
+    if (action === 'barcode' || action === 'split') return row.status === 'DRAFT' && !!row.deliveryBarcode === (action === 'split');
+    return row.status === 'APPROVED' && (row.signed === '部分签收' || row.signed === (action === 'sign' ? '未签收' : '已签收'));
+  }
+  return { user, resource, meta, can, view, write, create, update, canImport, operations, receipt, showAction, canAct };
 }
 
 export function deliveryDisplay(row: SupplyRow, key: string) {

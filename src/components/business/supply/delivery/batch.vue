@@ -26,11 +26,13 @@
         <InlineFields :unsaved="dirty" :disabled="busy" />
       </RecordSection>
       <RecordSection title="送货明细" hint="同一采购行可分多批登记，卷号不能重复。复制保留采购明细、批次和自行填写的动态值。保存前请核对全部行。">
-        <template #meta>
-          <a-space wrap>
+        <div class="table-btn-block">
+          <div class="table-operate-block">
             <span>已填 {{ rows.length }} / 100 行</span>
             <a-button v-if="table?.hasQuery" :disabled="busy" @click="table.reset()">清除查排</a-button>
             <a-button type="primary" :disabled="busy || rows.length >= 100" @click="append()"><PlusOutlined />新增行</a-button>
+          </div>
+          <div class="table-setting-block">
             <TableOperator
               :key="columnKey"
               :table-id="kind === 'FabricDelivery' ? TABLE_ID_CONST.BUSINESS.SUPPLY_FABRIC_DELIVERY_BATCH : TABLE_ID_CONST.BUSINESS.SUPPLY_ACCESSORY_DELIVERY_BATCH"
@@ -39,8 +41,8 @@
               :refresh="resetView"
               @update:model-value="setColumns"
             />
-          </a-space>
-        </template>
+          </div>
+        </div>
         <RecordTable
           ref="table"
           :columns="columns"
@@ -104,18 +106,18 @@
             />
           </template>
         </RecordTable>
-        <a-pagination
-          v-if="hasPages"
-          class="query-table-page"
-          :total="matched.length"
-          :current="page"
-          :page-size="size"
-          :page-size-options="PAGE_SIZE_OPTIONS"
-          :show-total="showTableTotal"
-          show-size-changer
-          show-quick-jumper
-          @change="switchPage"
-        />
+        <div v-if="hasPages" class="query-table-page">
+          <a-pagination
+            :total="matched.length"
+            :current="page"
+            :page-size="size"
+            :page-size-options="PAGE_SIZE_OPTIONS"
+            :show-total="showTableTotal"
+            show-size-changer
+            show-quick-jumper
+            @change="switchPage"
+          />
+        </div>
       </RecordSection>
     </div>
     <template #footer="{ close: leave }">

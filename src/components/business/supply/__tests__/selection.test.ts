@@ -7,11 +7,19 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { supplyListKeys, supplyTableIds } from '/@/components/business/supply/list-columns';
 import SupplyList from '/@/components/business/supply/list.vue';
 
-const api = vi.hoisted(() => ({ getRequest: vi.fn(), denied: new Set<string>(), captureError: vi.fn() }));
+const api = vi.hoisted(() => ({
+  getRequest: vi.fn(), postRequest: vi.fn(), denied: new Set<string>(), captureError: vi.fn(),
+  confirm: vi.fn(), warning: vi.fn(), success: vi.fn(), current: true,
+}));
 vi.mock('/@/lib/axios', () => api);
-vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
+vi.mock('/@/lib/session-response', async (original) => ({
+  ...await original<typeof import('/@/lib/session-response')>(), captureSession: () => ({}), isCurrentSession: () => api.current,
+}));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: api }));
-vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: ref({}) }) }, Modal: {}, message: {} }));
+vi.mock('ant-design-vue', () => ({
+  theme: { useToken: () => ({ token: ref({}) }) },
+  Modal: { confirm: api.confirm, warning: api.warning }, message: { success: api.success },
+}));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -71,6 +79,7 @@ async function mount(kind = 'Subject', inventory = false) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  api.current = true;
   api.denied.clear();
   api.getRequest.mockResolvedValue({ data: { list: [row], total: 71 } });
 });
@@ -79,7 +88,152 @@ afterEach(() => {
   unmount = undefined;
 });
 
+describe('工价逐单批量审核', () => {
+  async function selectRates(submitted = '已提交') {
+    const list = [1, 2, 3].map(i => ({ ...row, id: '900719925474099300' + i, number: 'R00' + i, version: i - 1, submitted }));
+    api.getRequest.mockResolvedValue({ data: { list, total: list.length } });
+    const { root, props } = await mount('Rate');
+    props('table').rowSelection.onChange(list.map(r => r.id).reverse());
+    await settle();
+    const button = (name: string) => all(root).find(item => item.type === 'a-button' && content(item).trim() === name);
+    return { list, props, button, approve: () => button('批量审核')!.props.onClick() };
+  }
+  it('按列表顺序串行审核直接草稿，仅发送原始 ID 和版本，重复点击和重复确认都不重发', async () => {
+    const { list, props, approve, button } = await selectRates('');
+    expect(button('批量审核')!.props.disabled).toBe(false);
+    expect(button('工价财审')!.props.disabled).toBe(true);
+    expect(button('批量工价财审')).toBeUndefined();
+    let resolve!: () => void;
+    api.postRequest.mockReturnValueOnce(new Promise<void>(done => { resolve = done; }));
+    const pending = approve();
+    approve();
+    expect(api.confirm).toHaveBeenCalledOnce();
+    const confirm = api.confirm.mock.calls[0][0];
+    expect(confirm.title).toContain('3 条');
+    expect(confirm.content).toContain('逐张审核');
+    confirm.onOk();
+    confirm.onOk();
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    resolve();
+    await pending;
+    await settle();
+    expect(api.postRequest.mock.calls).toEqual(list.map(({ id, version }) => ['/admin/supply/Rate/transitions/approve', { id, version }]));
+    expect(api.success).toHaveBeenCalledWith('已审核工价 3 条');
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+    expect(props('table').rowSelection.selectedRowKeys).toEqual([]);
+  });
+  it.each([
+    [{ data: { code: 30038, msg: '版本已变化' } }, '审核失败。版本已变化'],
+    [{ data: { code: 30004 } }, '结果未知'],
+    [new Error('timeout'), '结果未知'],
+  ] as const)('第二张中止后准确区分成功、异常与未处理，刷新且不重放 %s', async (failure, reason) => {
+    const { approve, props } = await selectRates();
+    api.postRequest.mockResolvedValueOnce({}).mockRejectedValueOnce(failure);
+    const pending = approve();
+    api.confirm.mock.calls[0][0].onOk();
+    await pending;
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledTimes(2);
+    const text = api.warning.mock.calls[0][0].content.children;
+    expect(text).toContain('已成功 1 张 R001');
+    expect(text).toContain('「R002」' + reason);
+    expect(text).toContain('未处理 1 张 R003');
+    expect(api.success).not.toHaveBeenCalled();
+    expect(api.getRequest).toHaveBeenCalledTimes(2);
+    expect(props('table').rowSelection.selectedRowKeys).toEqual([]);
+  });
+  it.each(['版本', '权限'])('确认前%s变化时整批未处理，禁看编号时按序号提示', async change => {
+    api.denied.add('supplyRate.number');
+    const { list, approve } = await selectRates();
+    const pending = approve();
+    expect(api.confirm.mock.calls[0][0].content).not.toContain('R001');
+    if (change === '版本') list[2].version++;
+    else api.denied.add('supply:rate:approve');
+    api.confirm.mock.calls[0][0].onOk();
+    await pending;
+    expect(api.postRequest).not.toHaveBeenCalled();
+    const text = api.warning.mock.calls[0][0].content.children;
+    expect(text).toContain('未处理 3 张');
+    expect(text).not.toContain('R00');
+  });
+  it('取消确认释放锁，首张后会话失效时不继续、不提示、不刷新', async () => {
+    const { approve } = await selectRates();
+    const cancel = approve();
+    api.confirm.mock.calls[0][0].onCancel();
+    await cancel;
+    expect(api.postRequest).not.toHaveBeenCalled();
+    api.postRequest.mockImplementationOnce(() => { api.current = false; });
+    const pending = approve();
+    api.confirm.mock.calls[1][0].onOk();
+    await pending;
+    expect(api.postRequest).toHaveBeenCalledOnce();
+    expect(api.success).not.toHaveBeenCalled();
+    expect(api.warning).not.toHaveBeenCalled();
+    expect(api.getRequest).toHaveBeenCalledOnce();
+  });
+  it('含未提交单据时禁用批审，送审及退回仍为单笔操作', async () => {
+    const { button, approve } = await selectRates('未提交');
+    expect(button('批量审核')!.props.disabled).toBe(true);
+    expect(button('批量提交')).toBeUndefined();
+    expect(button('批量驳回')).toBeUndefined();
+    await approve();
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(api.postRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe('供应列表和库存台账', () => {
+  it('工价仅按当前草稿状态提供送审、审核和退回，驳回与撤回独立授权', async () => {
+    const waiting = { ...row, submitted: '已提交' };
+    const draft = { ...row, id: '9007199254740993001', submitted: '未提交' };
+    api.denied.add('supply:rate:unsubmit');
+    api.getRequest.mockResolvedValueOnce({ data: { list: [waiting, draft], total: 2 } });
+    const { props, root } = await mount('Rate');
+    const action = (name: string) => all(root).find((item) => item.type === 'a-button' && content(item).trim() === name);
+    props('table').rowSelection.onChange([draft.id]);
+    await settle();
+    expect(action('提交')?.props.disabled).toBe(false);
+    expect(action('审核')?.props.disabled).toBe(true);
+    expect(action('驳回')?.props.disabled).toBe(true);
+    expect(action('撤回')).toBeUndefined();
+    props('table').rowSelection.onChange([waiting.id]);
+    await settle();
+    expect(action('审核')?.props.disabled).toBe(false);
+    expect(action('驳回')?.props.disabled).toBe(false);
+    expect(action('提交')?.props.disabled).toBe(true);
+    expect(action('作废')?.props.disabled).toBe(true);
+    expect(configs.Rate.write).not.toContain('submitted');
+  });
+
+  it('已审核的工价独立财审，财审后禁止直接冲销，操作名称与入库分开', async () => {
+    const approved = { ...row, status: 'APPROVED', financeChecked: false };
+    const checked = { ...approved, id: '9007199254740993001', financeChecked: true };
+    api.getRequest.mockResolvedValueOnce({ data: { list: [approved, checked], total: 2 } });
+    const { props, root } = await mount('Rate');
+    const action = (name: string) => all(root).find((item) => item.type === 'a-button' && content(item).trim() === name);
+    props('table').rowSelection.onChange([approved.id]);
+    await settle();
+    expect(action('工价财审')?.props.disabled).toBe(false);
+    expect(action('撤销工价财审')?.props.disabled).toBe(true);
+    expect(action('入库财审')).toBeUndefined();
+    props('table').rowSelection.onChange([checked.id]);
+    await settle();
+    expect(action('冲销')?.props.disabled).toBe(true);
+    expect(action('工价财审')?.props.disabled).toBe(true);
+    expect(action('撤销工价财审')?.props.disabled).toBe(false);
+  });
+
+  it('未开启工价送审时沿用草稿直接审核', async () => {
+    const { props, root } = await mount('Rate');
+    props('table').rowSelection.onChange([row.id]);
+    await settle();
+    const action = (name: string) => all(root).find((item) => item.type === 'a-button' && content(item).trim() === name);
+    expect(action('审核')?.props.disabled).toBe(false);
+    expect(action('提交')).toBeUndefined();
+    expect(action('驳回')).toBeUndefined();
+  });
+
   it('各单据的偏好编号全局独立，授权列不含版本明细，库存只显示台账字段', () => {
     const ids = Object.values(TABLE_ID_CONST).flatMap((group) => Object.values(group));
     const kinds = Object.keys(configs).filter((k) => !/^(Fabric|Accessory)(Quality|Delivery)$|^Schedule$/.test(k));

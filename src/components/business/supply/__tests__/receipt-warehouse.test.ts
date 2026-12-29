@@ -134,6 +134,26 @@ beforeEach(() => {
   api.page.mockResolvedValue({ data: { list: [], total: 0 } });
 });
 afterEach(() => unmount?.());
+describe('多框入库入口', () => {
+  it('仅采购入库主列表可用，收货及嵌入明细不显示', async () => {
+    const visible = async (embedded: boolean, kind: string) => {
+      const { root } = await mount(embedded, kind, false);
+      return all(root).some(el => el.props['data-design-button'] === '多框入库');
+    };
+    expect(await visible(false, 'Inbound')).toBe(true);
+    unmount();
+    expect(await visible(true, 'Inbound')).toBe(false);
+    unmount();
+    expect(await visible(false, 'Receipt')).toBe(false);
+  });
+  it.each(['supply:inbound:add', 'supply:inbound:transfer', 'supplyInboundCreate.materialBarcode', 'supplyInbound.binId',
+    'supply:accessoryquality:query', 'supplyAccessoryQuality.accepted', 'supplyReceipt.materialBarcode', 'basic:location:query',
+    'order:accessorypurchase:query'])('缺少 %s 时不显示批量入口', async key => {
+    api.denied.add(key);
+    const { root } = await mount(false, 'Inbound', false);
+    expect(all(root).some(el => el.props['data-design-button'] === '多框入库')).toBe(false);
+  });
+});
 describe('同仓预留转拨', () => {
   it('按原批次查询来源，换批清空原抵扣，批量保存保留已选关联', async () => {
     const { select, change, form, root } = await mount(false, 'Hold');

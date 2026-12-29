@@ -53,6 +53,10 @@
           <a-tag v-if="verdict(record.row)" :color="inspectionResultColor(verdict(record.row))">{{ verdict(record.row) }}</a-tag>
           <template v-else>—</template>
         </template>
+        <template v-else-if="group === 'tests' && fixedCriterionCell(record.row, column.key)">
+          {{ cellText(record.row, column.key) }}
+          <a-tag v-if="column.key === 'testName'">档案版本 {{ record.row.criterionVersion }}</a-tag>
+        </template>
         <template v-else-if="!writable(column.key)">
           {{ cellText(record.row, column.key) }}
           <a-typography-text v-if="write(group)" type="danger">【无修改权限】</a-typography-text>
@@ -130,7 +134,7 @@
 <script setup lang="ts">
   import { computed, ref } from 'vue';
   import { message } from 'ant-design-vue';
-  import { convertedRoll, generateRolls, levelChoices, levelFields, unitFields } from '/@/api/business/supply/quality-lines';
+  import { convertedRoll, criterionKeys, fixedCriterionCell, generateRolls, levelChoices, levelFields, unitFields } from '/@/api/business/supply/quality-lines';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import Decimal from 'decimal.js';
   import { inspectionAccess, inspectionResultColor, inspectionLabels as names, type InspectionKind, type InspectionDraft } from '/@/api/business/supply/quality-model';
@@ -241,7 +245,9 @@
   }
   const hint = computed(() => {
     if (exempt.value) return '免检无需登记明细。';
-    if (props.group === 'tests' && rows.value.some(({row}) => !row.id && !row.draftKey)) return '历史理化记录缺少行标识，整组仅供查看。';
+    if (props.group === 'tests' && rows.value.some(({row}) => !row.id && !row.draftKey)) return '部分检验项目不可见或缺少行标识，整组仅供查看。';
+    if (props.group === 'tests' && rows.value.some(({row}) => row.criterionId))
+      return '带档案版本的项目沿用选定名称和级别。若档案已变更，请移除该行并重新选用。';
     if (props.group === 'tests') return levelFields.every(visible)
       ? '数值项目至少填一个限值。级别项目留空数值列，用逗号分隔值域和合格级别，例如值域 A,B,C，合格级别 A,B。'
       : '项目名称不可重复，至少填一个限值。实测值等于限值时合格。';
@@ -293,6 +299,7 @@
     if (props.busy || !valid.value || !props.write(props.group)) return;
     const keep = (key: string, value: unknown) =>
       ['id', 'draftKey', 'rowExtensions'].includes(key) ||
+      (props.group === 'tests' && criterionKeys.includes(key) && writable('testName')) ||
       (writable(key) && (!!value || lotFields.includes(key)));
     emit('change', values.map((row) => {
       const output = { ...row };
@@ -317,7 +324,10 @@
       rolls: ['dyeLot', 'shade', 'supplierUnit', 'rollRate', 'rateMode', 'inputUnit'],
       flaws: ['flawRollNo', 'flawName', 'flawPoints'],
     };
-    for (const key of keys[props.group]) if (writable(key) && source[key]) copy[key] = source[key];
+    for (const key of keys[props.group]) {
+      if (source.criterionId && fixedCriterionCell(source, key)) continue;
+      if (writable(key) && source[key]) copy[key] = source[key];
+    }
     dynamic.copy(props.group, source, copy);
     change([...lines.value, copy]);
   }
@@ -332,11 +342,14 @@
     if (!canPick.value || !mayAdd.value || !lines.value || !source.name) return;
     const row = newLine();
     if (props.group === 'tests' && source.kind === 'ITEM') {
-      if (lines.value.some(item => item.testName?.trim() === source.name)) return message.warning('本次检验已有同名项目');
+      if (lines.value.some(item => item.criterionId === source.id || item.testName?.trim() === source.name))
+        return message.warning('本次检验已有该项目或同名项目');
+      if (!levels.length && (!writable('testValue') || !(writable('testMin') || writable('testMax'))))
+        return message.warning('请先取得数值项目的实测值和限值填写权限');
       if (levels.length && !levelFields.every(writable)) return message.warning('请先取得级别值域、合格级别和实测值的填写权限');
       const text = levelText(levels);
       if (!text) return message.warning('请先核对该项目的值域并指定合格级别');
-      Object.assign(row, { testName: source.name }, text);
+      Object.assign(row, { testName: source.name, criterionId: source.id, criterionVersion: String(source.version) }, text);
     } else if (props.group === 'flaws' && source.kind === 'BAD') {
       row.flawName = source.name;
     } else return;
@@ -352,7 +365,7 @@
   function edit(index: number, key: string, value?: string | number | null) {
     if (!lines.value || !writable(key)) return;
     change(lines.value.map((row, i) => {
-      if (i !== index || convertedKey(row) === key) return row;
+      if (i !== index || convertedKey(row) === key || fixedCriterionCell(row, key)) return row;
       const next: InspectionLine = Object.assign({}, row, { [key]: String(value ?? '') });
       if (props.group === 'rolls' && unitFields.every(writable) && writable('rollQuantity')
         && [...unitFields, 'rollQuantity'].includes(key)) {

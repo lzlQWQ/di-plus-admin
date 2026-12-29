@@ -372,7 +372,7 @@ export const configs: Record<string, Definition> = {
     title: '工价审批',
     write: ['bizDate', 'processId', 'factoryId', 'price', 'remark'],
     required: ['bizDate', 'processId', 'factoryId', 'price'],
-    read: ['number', 'status', 'createTime', 'updateTime', 'bizDate', 'processId', 'factoryId', 'price', 'remark'],
+    read: ['number', 'status', 'submitted', 'financeChecked', 'createTime', 'updateTime', 'bizDate', 'processId', 'factoryId', 'price', 'remark'],
     sources: [],
     archive: false,
     posting: false,
@@ -598,7 +598,7 @@ export const states: Record<string, string> = {
 export const actions: Record<string, string> = {
   shortageCount: '转短码盘点',
   forceApprove: '强制审批入库', financeApprove: '入库财审', financeReverse: '撤销入库财审',
-  submit: '提交', unsubmit: '撤回', approve: '审核', post: '过账', void: '作废', disable: '停用', enable: '启用', reverse: '冲销',
+  submit: '提交', unsubmit: '撤回', reject: '驳回', approve: '审核', post: '过账', void: '作废', disable: '停用', enable: '启用', reverse: '冲销',
 };
 export const nextActions = (meta: Definition, status: string) => {
   if (status === 'DRAFT') return ['approve', 'void'];

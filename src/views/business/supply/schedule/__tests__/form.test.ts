@@ -4,12 +4,14 @@ import { all, click, content, container, node, renderer, settle } from '/@/test-
 import Form from '../form.vue';
 import Capacity from '../components/capacity-calendar.vue';
 import Board from '../components/schedule-board.vue';
+import MacroPlan from '/@/views/business/supply/schedule/components/macro-plan.vue';
 
 const api = vi.hoisted(() => ({
   preview: vi.fn(),
   split: vi.fn(),
   shift: vi.fn(),
   capacities: vi.fn(),
+  macroPlans: vi.fn(),
   saveCapacity: vi.fn(),
   previewCross: vi.fn(),
   move: vi.fn(),
@@ -45,7 +47,8 @@ vi.mock('/@/components/business/workday/suggestion.vue', () => ({ default: () =>
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('selector') }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('amount') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('grid') }));
-vi.mock('@ant-design/icons-vue', () => ({ SearchOutlined: () => null }));
+vi.mock('@ant-design/icons-vue', () => ({ SearchOutlined: () => null, ReloadOutlined: () => null }));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup:
@@ -82,6 +85,54 @@ async function mount() {
 }
 const params = { productionId: '90071992547409990', factoryId: '2', lineId: '3', quantity: '15', capacity: '10', bizDate: '2026-12-28' };
 describe('拆分排期表单', () => {
+  it('宏观计划按所选产线整月查询，重置清表，撤权后丢弃迟到响应', async () => {
+    const root = node('root');
+    const app = renderer.createApp(MacroPlan);
+    for (const tag of [
+      'form',
+      'row',
+      'form-item',
+      'button',
+      'range-picker',
+      'radio-group',
+      'radio-button',
+      'empty',
+      'alert',
+      'space',
+      'spin',
+      'tag',
+      'pagination',
+    ])
+      app.component('a-' + tag, container(tag));
+    const report = app.mount(root) as InstanceType<typeof MacroPlan>;
+    dispose = () => app.unmount();
+    const row = { ...params, id: '100', version: 1, number: 'PC1', status: 'DRAFT', lineId: '90071992547409973' };
+    const data = [{ startDate: '2026-12-01', endDate: '2026-12-06', occupied: '512.005', plans: [] }];
+    api.macroPlans.mockResolvedValueOnce({ data });
+    report.showModal(row);
+    await settle();
+    expect(api.macroPlans).toHaveBeenCalledWith({
+      factoryId: '2',
+      lineId: row.lineId,
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+      period: 'WEEK',
+    });
+    expect(content(root)).toContain('全线产能与负载');
+    await click(root, '重置');
+    expect(content(root)).not.toContain('全线产能与负载');
+    await click(root, '关闭');
+    let finish!: () => void;
+    api.macroPlans.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({ data }))));
+    report.showModal(row);
+    await settle();
+    denied.add('supply:schedule:capacityQuery');
+    await settle();
+    finish();
+    await settle();
+    expect(report.visible).toBe(false);
+    expect(content(root)).not.toContain('全线产能与负载');
+  });
   it('甘特调整须显式确认，不能移动已锁排记录，提交保留原单版本及目标日期', async () => {
     const rows = [
       { ...params, number: 'PC01', id: '51', version: 4, status: 'DRAFT', scheduleLocked: false },

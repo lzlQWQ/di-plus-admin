@@ -128,7 +128,7 @@
               <a-typography-text v-else-if="matching" type="secondary">正在匹配检验方案…</a-typography-text>
               <a-typography-text v-else-if="unmatched" type="secondary">送检日无适用的已发布方案。</a-typography-text>
               <a-descriptions v-else :title="lockedPlan ? '已锁定检验方案' : '检验方案预览'" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
-                <a-descriptions-item v-for="field in planInfo" :key="field.key" :span="field.key === 'qualityRequirement' ? 2 : 1" :label="names[field.key]">
+                <a-descriptions-item v-for="field in planInfo" :key="field.key" :label="names[field.key]">
                   <span class="value">{{ field.key === 'qualityTolerance' ? displayDecimal(field.value) : field.value }}</span>
                 </a-descriptions-item>
                 <a-descriptions-item v-if="advice?.method" label="建议检验方式">
@@ -778,8 +778,8 @@
       content: ({
         submit: '提交后锁定检验内容，撤回后方可编辑。',
         unsubmit: '撤回后可修改草稿，再次提交时重新计算扣分判定。',
-        approve: '审核后锁定检验数据。按公司设置，可能自动生成入库或退货单，并执行审核、过账。',
-          shortageCount: '请确认已量完整卷。将以该卷实测量创建库存盘点草稿，审核、过账请到库存盘点办理。',
+        approve: '审核后锁定检验数据。按公司设置，可能生成入库、退货或整卷短码盘点单，并执行审核、过账。',
+        shortageCount: '请确认已量完整卷。将以该卷实测量创建库存盘点草稿，审核、过账请到库存盘点办理。',
         reverse: '冲销会同步撤销本次自动生成的退货单。请先撤销其他有效下游单据。',
         void: '作废后释放已占用的收货数量。',
       } as Record<string, string>)[op],

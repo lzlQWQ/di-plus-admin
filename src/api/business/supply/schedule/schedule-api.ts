@@ -1,7 +1,7 @@
 import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { Id } from '/@/types/id';
-import type { CrossPlan, Move, Placement, Workload } from '/@/api/business/supply/schedule/schedule-model';
+import type { CrossPlan, MacroPeriod, MacroQuery, Move, Placement, Workload } from '/@/api/business/supply/schedule/schedule-model';
 import type { CapacityChange, CapacityDay, CapacityRange, DayPlan, ScheduleKey, ScheduleQuery, ScheduleSplit } from './schedule-model';
 
 const base = '/admin/production/schedule';
@@ -17,6 +17,7 @@ export const scheduleApi = {
   history: (query: Pick<Move, 'factoryId' | 'lineId' | 'bizDate'>) =>
     response<{ time: string; action: string }[]>(getRequest(`${base}/capacities/history`, query)),
   capacities: (query: CapacityRange) => response<CapacityDay[]>(getRequest(`${base}/capacities`, query)),
+  macroPlans: (query: MacroQuery) => response<MacroPeriod[]>(getRequest(`${base}/macro-plans`, query)),
   saveCapacity: (body: Pick<CapacityRange, 'factoryId' | 'lineId'> & { days: CapacityChange[] }) =>
     response<number>(putRequest(`${base}/capacities`, body)),
   preview: (body: ScheduleSplit) => response<DayPlan[]>(postRequest(`${base}/preview`, body)),

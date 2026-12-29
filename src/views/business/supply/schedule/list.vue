@@ -32,6 +32,7 @@
           <a-button v-if="create()" type="primary" :disabled="blocked" @click="!blocked && create() && form?.open()"><PlusOutlined />新建</a-button>
           <a-button v-if="split()" :disabled="blocked" @click="!blocked && split() && planner?.showModal()">拆分排期</a-button>
           <a-button v-if="capacities()" :disabled="blocked" @click="!blocked && capacities() && calendar?.showModal()">产能维护</a-button>
+          <a-button v-if="macro()" :disabled="blocked" @click="!blocked && macro() && report?.showModal(list.single)">宏观计划</a-button>
           <a-button v-if="chart()" :disabled="blocked || !chartRows.length" @click="board?.showModal()">排产甘特</a-button>
           <a-button
             v-for="op in groupActions"
@@ -69,7 +70,7 @@
             :columns="columns"
             :rows="rows"
             :targets="list.targets"
-            :unsaved="!!form?.dirty || !!planner?.visible || !!calendar?.visible || !!board?.visible"
+            :unsaved="!!form?.dirty || !!planner?.visible || !!calendar?.visible || !!board?.visible || !!report?.visible"
             @changed="refresh"
           />
         </div>
@@ -129,6 +130,7 @@
     <SupplyList ref="form" :key="epoch" kind="Schedule" embedded :navigation="list.navigation" @saved="saved" />
     <ScheduleForm v-if="split() || shift()" ref="planner" :key="'planner' + epoch" @saved="saved" />
     <CapacityCalendar v-if="capacities()" ref="calendar" :key="'capacity' + epoch" @saved="saved" />
+    <MacroPlan v-if="macro()" ref="report" :key="'macro' + epoch" />
     <ScheduleBoard v-if="chart() && chartRows.length" ref="board" :key="'board' + epoch" :rows="chartRows" @saved="saved" />
     <a-modal
       v-if="pending"
@@ -185,6 +187,7 @@
   import { resource, scheduleAccess, eligible, display, scheduleLabels, orderFilter, exportQuery } from './access';
   import ScheduleForm from './form.vue';
   import CapacityCalendar from './components/capacity-calendar.vue';
+  import MacroPlan from '/@/views/business/supply/schedule/components/macro-plan.vue';
   import ScheduleBoard from '/@/views/business/supply/schedule/components/schedule-board.vue';
   import { message } from 'ant-design-vue';
   import { uncertain } from '/@/views/business/supply/schedule/access';
@@ -192,7 +195,7 @@
 
   defineOptions({ name: 'SupplyScheduleList' });
   const user = useUserStore();
-  const { can, view, create, split, shift, lock, capacities, group, chart } = scheduleAccess(user);
+  const { can, view, create, split, shift, lock, capacities, group, chart, macro } = scheduleAccess(user);
   const api = supplyApi('Schedule');
   const route = useRoute();
   const router = useRouter();
@@ -212,6 +215,7 @@
   const company = shallowRef<InstanceType<typeof CompanyTools>>();
   const planner = shallowRef<InstanceType<typeof ScheduleForm>>();
   const calendar = shallowRef<InstanceType<typeof CapacityCalendar>>();
+  const report = shallowRef<InstanceType<typeof MacroPlan>>();
   const board = shallowRef<InstanceType<typeof ScheduleBoard>>();
   const chartRows = computed(() =>
     rows.value.filter(
@@ -234,6 +238,7 @@
       !!form.value?.busy ||
       !!planner.value?.visible ||
       !!calendar.value?.visible ||
+      !!report.value?.visible ||
       !!board.value?.visible ||
       !!pending.value
   );
@@ -411,6 +416,7 @@
       !board.value?.visible &&
       !planner.value?.visible &&
       !calendar.value?.visible &&
+      !report.value?.visible &&
       ((await form.value?.requestClose()) ?? true)
     );
   }

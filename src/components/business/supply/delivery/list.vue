@@ -61,6 +61,7 @@
       <RecordTable
         v-else
         v-bind="list.table"
+        :empty-hint="kind === 'FabricDelivery' ? '面料送货单按已审核的面料采购明细分批或分卷登记' : '辅料送货单按已审核的辅料采购明细分批登记'"
         :columns="company?.arranged ?? columns"
         :query="query" @query-change="search"
         :data-source="rows"
@@ -158,7 +159,7 @@
 
   const props = defineProps<{ kind: DeliveryKind }>();
   const kind = props.kind;
-  const { user, can, view, create, canImport: importAllowed, operations, meta, resource, receipt } = deliveryAccess(kind);
+  const { user, can, view, create, canImport: importAllowed, operations, meta, resource, receipt, showAction, canAct } = deliveryAccess(kind);
   const api = supplyApi(kind);
   const excel = deliveryExcel(kind);
   const quality = kind === 'FabricDelivery' ? 'FabricQuality' : 'AccessoryQuality';
@@ -170,18 +171,7 @@
   const inspect = shallowRef<InstanceType<typeof InspectionForm>>();
   const batch = shallowRef<InstanceType<typeof DeliveryBatch>>();
   const dispatch = shallowRef<InstanceType<typeof DeliveryDispatch>>();
-  const deliveryActions = computed(() => (Object.keys(deliveryActionsText) as DeliveryAction[]).filter((action) => {
-    if (!can(action) || !['number', 'purchaseId', 'batch', 'quantity', 'status'].every(view)) return false;
-    if (action === 'barcode') return view('deliveryBarcode');
-    if (action === 'split') return create() && can('update') && can('barcode') && view('deliveryBarcode')
-      && user.canEditField(resource, 'quantity');
-    return view('signed') && ['receipt', 'inbound'].every((name) => user.hasPermission('supply:' + name + ':query'));
-  }));
-  function canAct(action: DeliveryAction, row?: SupplyRow) {
-    if (!row) return false;
-    if (action === 'barcode' || action === 'split') return row.status === 'DRAFT' && !!row.deliveryBarcode === (action === 'split');
-    return row.status === 'APPROVED' && row.signed === (action === 'sign' ? '未签收' : '已签收');
-  }
+  const deliveryActions = computed(() => (Object.keys(deliveryActionsText) as DeliveryAction[]).filter(showAction));
   const company = shallowRef<InstanceType<typeof CompanyTools>>();
   const rows = ref<SupplyRow[]>([]);
   const total = ref(0);

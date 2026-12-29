@@ -39,6 +39,31 @@ export interface CapacityRange {
   endDate: string;
 }
 
+export type MacroQuery = CapacityRange & { period: 'DAY' | 'WEEK' | 'MONTH' };
+
+export interface SchedulePlan {
+  id: Id;
+  number: string;
+  bizDate: string;
+  productionIdLabel: string;
+  status: 'DRAFT' | 'APPROVED';
+  quantity: string;
+}
+
+export interface MacroPeriod {
+  startDate: string;
+  endDate: string;
+  workingDays: number;
+  missingDays: number;
+  capacity?: string | null;
+  occupied: string;
+  available?: string | null;
+  loadRate?: string | null;
+  draftQty: string;
+  approvedQty: string;
+  plans: SchedulePlan[];
+}
+
 export interface CapacityDay {
   workers?: number;
   shiftHours?: string;

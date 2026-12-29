@@ -24,15 +24,16 @@
             <a-button v-if="!stock && can('add') && transferable && canAssignDemand" type="primary" :disabled="blocked" @click="start()">
               <PlusOutlined />新建
             </a-button>
-            <a-button :disabled="busy || loading || !list.single" @click="list.open(list.single)">详情</a-button>
+            <a-button v-if="canReceiveFrames" data-design-button="多框入库" :disabled="blocked" @click="frameOpen = true">多框入库</a-button>
+            <a-button :disabled="busy || loading || frameOpen || !list.single" @click="list.open(list.single)">详情</a-button>
             <slot v-if="kind === 'Subject'" name="subject-tree" :disabled="blocked" :reload="search" />
             <a-button
               v-for="op in available"
               :key="op"
-              :disabled="blocked || (batchSelected ? !canBatch(op) : !operations(list.single).includes(op))"
+              :disabled="blocked || (batchSelected(op) ? !canBatch(op) : !operations(list.single).includes(op))"
               :danger="danger(op)"
-              @click="batchSelected ? transitionBatch(op) : list.single && transition(list.single, op)"
-            >{{ batchSelected ? '批量' : '' }}{{ actions[op] }}</a-button>
+              @click="batchSelected(op) ? transitionBatch(op) : list.single && transition(list.single, op)"
+            >{{ batchSelected(op) ? '批量' : '' }}{{ actionNames[op] }}</a-button>
             <a-button v-if="kind === 'Inbound' && !inventory && can('inventory')" :disabled="blocked" @click="stock = !stock">
               {{ stock ? '返回入库单' : '库存台账' }}
             </a-button>
@@ -42,7 +43,7 @@
               :key="moduleKey"
               :module="moduleKey"
               :targets="list.targets"
-              :unsaved="open && dirty"
+              :unsaved="frameOpen || (open && dirty)"
               :columns="columns"
               :rows="rows"
               @changed="load"
@@ -94,6 +95,13 @@
       </a-card>
     </template>
     <a-result v-else-if="!embedded && user.permissionsReady" status="403" :title="'请检查' + (stock ? '库存台账' : meta.title) + '查询权限'" />
+    <FrameReceipts
+      v-if="frameOpen && canReceiveFrames"
+      :allowed="canReceiveFrames"
+      :remark-writable="shown('remark') && user.canEditField('supplyInboundCreate', 'remark')"
+      @close="frameOpen = false"
+      @reload-list="search"
+    />
     <RecordPanel
       ref="panel"
       :open="open"
@@ -113,6 +121,12 @@
           <a-tag v-if="kind === 'Hold' && current?.manualEditLocked" color="purple">由库存调拨单控制</a-tag>
           <a-tag v-if="schedule && current && view('scheduleLocked')" :color="current.scheduleLocked ? 'orange' : undefined">{{ lockedLabel(current.scheduleLocked) }}</a-tag>
           <span v-if="schedule && current?.status === 'DRAFT' && view('scheduleLocked') && current.scheduleLocked">可继续审核。如需编辑、顺延或作废，请先在列表解锁。</span>
+          <span v-else-if="kind === 'Rate' && current?.submitted === '已提交' && view('submitted')">
+            工价已提交，请由其他人审核或驳回。若需修改，请先撤回。
+          </span>
+          <span v-else-if="kind === 'Rate' && current?.submitted === '未提交' && view('submitted')">
+            核对加工厂、工序和单价，保存后提交给其他人审核。
+          </span>
           <span v-else-if="kind === 'Hold' && current?.manualEditLocked">
             请在库存调拨单{{ current.allotNumber ? ' ' + current.allotNumber : '' }}办理审核、过账或反拨。
           </span>
@@ -175,7 +189,7 @@
               @search="(q: string) => lookup(key, q)"
               @change="changed(key)"
             />
-            <DecimalNumber v-else-if="(delivery || kind === 'Schedule') && numeric(key)" v-model:value="draft[key]" :disabled="busy" :min="0" />
+            <DecimalNumber v-else-if="(delivery || kind === 'Schedule' || kind === 'Rate') && numeric(key)" v-model:value="draft[key]" :disabled="busy" :min="0" />
             <a-date-picker v-else-if="key.endsWith('Date')" v-model:value="draft[key]" :disabled="busy" value-format="YYYY-MM-DD" />
             <a-textarea v-else-if="key === 'remark'" v-model:value="draft[key]" :disabled="busy" :maxlength="1000" :auto-size="{ minRows: 2, maxRows: 5 }" />
             <a-input v-else v-model:value="draft[key]" :disabled="busy" :maxlength="key === 'rollNumber' ? 64 : 200" :inputmode="numeric(key) ? 'decimal' : 'text'" allow-clear />
@@ -248,8 +262,8 @@
           </a-button>
           <slot v-if="current" name="actions" :record="current" :disabled="dirty || busy" />
           <a-button v-for="op in operations(current)" :key="op"
-            :data-design-button="actions[op]" :data-design-key="delivery || ['approve', 'enable', 'disable'].includes(op) ? actions[op] : undefined" :danger="danger(op)" :disabled="dirty || busy" @click="transition(current!, op)">{{
-            actions[op]
+            :data-design-button="actionNames[op]" :data-design-key="delivery || ['approve', 'enable', 'disable'].includes(op) ? actionNames[op] : undefined" :danger="danger(op)" :disabled="dirty || busy" @click="transition(current!, op)">{{
+            actionNames[op]
           }}</a-button>
         </div>
       </template>
@@ -280,7 +294,7 @@
   import { shallowRef as companyRef } from 'vue';
   import type { Module } from '/@/components/business/design/modules';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
-  import { computed, ref, watch, reactive, onBeforeUnmount } from 'vue';
+  import { computed, h, ref, watch, reactive, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import dayjs from 'dayjs';
@@ -292,7 +306,7 @@
   import type { Execution, Line } from '/@/api/business/mps/order/order-model';
   import { access as workdayAccess } from '/@/components/business/workday/access';
   import { lockedLabel, scheduleAccess } from '/@/views/business/supply/schedule/access';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { displayDecimal } from '/@/lib/decimal';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -300,10 +314,12 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { supplyApi, type SupplyRow, type SupplyOption, type SupplyOrigin } from '/@/api/business/supply/supply-api';
   import InspectionLinks from '/@/components/business/supply/inspection/links.vue';
+  import FrameReceipts from '/@/components/business/supply/inbound/frame-receipts.vue';
+  import { deliverySourceReadable } from '/@/api/business/supply/delivery-source';
   import MaterialQuantity from '/@/views/business/material/conversion/quantity.vue';
   import { recommendWarehouse } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
   import { configs, states, actions, labels, nextActions, materialOrderParams, inboundActions, inboundModes } from '/@/api/business/supply/supply-meta';
-  import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
+  import { runRecordBatch, useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import FileUpload from '/@/components/support/file-upload/index.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -322,6 +338,8 @@
   const queued = ref<{ label: string; command: { values: Record<string, string | null>; extensions?: Record<string, string[]> } }[]>([]);
   const schedule = kind === 'Schedule' ? scheduleAccess(user) : undefined;
   const names: Record<string, string> = { ...labels, action: '处理动作', time: '操作时间', delta: '库存变化' };
+  const actionNames: Record<string, string> = kind === 'Rate'
+    ? { ...actions, financeApprove: '工价财审', financeReverse: '撤销工价财审' } : actions;
   const eventLabels: Record<string, string> = {
     reserveAllot: '同仓预留转拨',
     transitAllot: '在途预留入库转拨',
@@ -330,7 +348,7 @@
     sign: '签收',
     unsign: '撤销签收',
     dispatch: '签收并代工直送',
-    ...actions,
+    ...actionNames,
     add: '新建',
     update: '修改',
     'coop-post': '外协过账',
@@ -360,6 +378,7 @@
     Transit: '仅用于未分摊的采购行。保存后预留，到货凭抵扣单领料。加入本批可继续追加。',
     Bom: '保存时读取款号当前用料，审核后锁定版本。',
     Substitute: '替代系数表示每一单位原料需要的替代用量。',
+    Rate: '按加工厂和外发工序核定单价。审核通过后可用于外发加工。',
     Schedule: '按生产明细分日排产，同一生产线当日产能须一致。',
     Progress: '选择已审核排产单，制单随排产带入。分次报工的总数不能超过排产量。',
     Outsource: '可按生产明细选择制单，外发数量按同一道工序累计控制。',
@@ -431,7 +450,7 @@
   const shown = (key: string) => view(key) && (!hasFormRules || required(key) || extra.design.shown(key));
   import { useUsageLink } from '/@/components/business/product/usage-link';
   if (!props.inventory && ['Bom', 'Issue', 'Extra', 'Refund', 'Progress', 'Accept', 'Receipt', 'Quality', 'Inbound', 'Reject', 'Return', 'Transit'].includes(kind)) useUsageLink(resource, () => loading.value, async (id) => {
-    if (busy.value || open.value || stock.value || !can('query')) return false;
+    if (busy.value || open.value || frameOpen.value || stock.value || !can('query')) return false;
     list.clear();
     list.locate(id);
     await start({ id });
@@ -441,7 +460,8 @@
   const businessDirty = computed(() => meta.write.some((k) => (draft.value[k] || '') !== (initial.value[k] || '')));
   const dirty = computed(() => !!queued.value.length || businessDirty.value || (!stock.value && extra.dirty.value));
   const editable = computed(
-    () => !stock.value && !current.value?.manualEditLocked && transferable.value && (!schedule || !current.value || (view('scheduleLocked') && current.value.scheduleLocked === false)) && (delivery
+    () => !stock.value && !current.value?.manualEditLocked && !(kind === 'Rate' && current.value?.submitted === '已提交')
+      && transferable.value && (!schedule || !current.value || (view('scheduleLocked') && current.value.scheduleLocked === false)) && (delivery
       ? current.value ? delivery.update(current.value) : delivery.create()
       : !current.value ? can('add') && canAssignDemand.value : current.value.status === 'DRAFT' && can('update'))
   );
@@ -472,11 +492,23 @@
     if (!canAssignDemand.value && new Decimal(value).gt(initial.value.quantity || '0')) return message.warning('增加占用数量需要订单物料计划转单权限');
     draft.value.quantity = value;
   }
+  const canReviewRate = (field = 'submitted') => [field, 'processId', 'factoryId', 'price', 'bizDate'].every(view)
+    && user.hasPermission('partner:factory:query') && user.hasPermission('process:outsource:query')
+    && ['name', 'code'].every(key => user.canViewField('partnerFactory', key)) && user.canViewField('processOutsource', 'name');
   const canOperate = (op: string) => can(op)
+    && (kind !== 'Rate' || !['submit', 'unsubmit', 'reject'].includes(op) || canReviewRate())
     && (op !== 'forceApprove' || (can('approve') && view('inboundMode') && view('remark') && view('quantity')))
-    && (!['financeApprove', 'financeReverse'].includes(op) || (view('financeChecked') && view('purchaseId') && view('quantity') && view('sourceId')));
+    && (!['financeApprove', 'financeReverse'].includes(op) || (kind === 'Rate' ? canReviewRate('financeChecked')
+      : view('financeChecked') && view('purchaseId') && view('quantity') && view('sourceId')));
   const operations = (r?: SupplyRow) => {
     if (!r || r.manualEditLocked || stock.value || !view('status')) return [];
+    if (kind === 'Rate' && r.status === 'DRAFT' && r.submitted) {
+      if (r.submitted === '已提交') return canReviewRate() ? ['approve', 'reject', 'unsubmit'].filter(canOperate) : [];
+      return ['submit', 'void'].filter(canOperate);
+    }
+    if (kind === 'Rate' && r.status === 'APPROVED') {
+      return (r.financeChecked === true ? ['financeReverse'] : ['financeApprove', 'reverse']).filter(canOperate);
+    }
     const possible = kind === 'Inbound' ? inboundActions(r.status, r.inboundMode, r.financeChecked) : nextActions(meta, r.status);
     return possible.filter(op => canOperate(op) && (!schedule || op !== 'void' || (view('scheduleLocked') && r.scheduleLocked === false)));
   };
@@ -496,7 +528,7 @@
   }
   const refKey = (k: string) => k.endsWith('Id') || k === 'demand';
   const wide = (k: string) => ['purchaseId', 'productionId', 'mpsLineId', 'remark', 'demand', 'defect', 'reason', 'sourceId'].includes(k);
-  const danger = (op: string) => ['reverse', 'void', 'disable'].includes(op);
+  const danger = (op: string) => ['reverse', 'void', 'disable', 'reject', 'financeReverse'].includes(op);
   const tint = (s: string) => (s === 'POSTED' ? 'green' : s === 'APPROVED' ? 'blue' : s === 'DRAFT' ? 'gold' : undefined);
   function display(r: SupplyRow, k: string) {
     if (k === 'inboundMode') return inboundModes.find(item => r[k] === item.value)?.desc ?? '合格入库';
@@ -514,7 +546,16 @@
     meta.read.filter((k) => current.value?.[k] != null && shown(k) && !meta.write.includes(k) && !['number', 'status', 'scheduleLocked', 'revision'].includes(k))
   );
   const canQuery = computed(() => user.permissionsReady && can(stock.value ? 'inventory' : 'query'));
-  const blocked = computed(() => busy.value || loading.value || open.value);
+  const frameOpen = ref(false);
+  const canReceiveFrames = computed(() => kind === 'Inbound' && !props.embedded && !stock.value && canQuery.value
+    && can('add') && can('transfer') && deliverySourceReadable(user, 'AccessoryDelivery')
+    && [...meta.required, 'materialBarcode', 'inboundMode'].every(key => shown(key) && user.canEditField('supplyInboundCreate', key))
+    && user.hasPermission('supply:receipt:query') && user.hasPermission('supply:accessoryquality:query')
+    && ['number', 'status', 'quantity', 'warehouseId', 'purchaseId', 'materialBarcode'].every(key => user.canViewField('supplyReceipt', key))
+    && ['number', 'status', 'quantity', 'warehouseId', 'rejected', 'accepted', 'sourceId', 'sourceType']
+      .every(key => user.canViewField('supplyAccessoryQuality', key)));
+  watch(canReceiveFrames, allowed => { if (!allowed) frameOpen.value = false; });
+  const blocked = computed(() => busy.value || loading.value || open.value || frameOpen.value);
   const moduleKey = computed(() => (stock.value ? 'supplyInventory' : resource) as Module);
   const tableId = computed(() => supplyTableIds[stock.value ? 'Inventory' : kind]);
   const keys = computed(() => supplyListKeys(meta, stock.value, view));
@@ -535,7 +576,9 @@
     search();
   });
   const available = computed(() => !stock.value && view('status')
-    ? [...new Set([...statusKeys.flatMap((state) => nextActions(meta, state)),
+    ? [...new Set([...(kind === 'Rate' && rows.value.some(row => row.submitted) ? ['submit', 'unsubmit', 'reject'] : []),
+      ...statusKeys.flatMap((state) => nextActions(meta, state)),
+      ...(kind === 'Rate' ? ['financeApprove', 'financeReverse'] : []),
       ...(kind === 'Inbound' ? ['forceApprove', 'financeApprove', 'financeReverse'] : [])])].filter(canOperate) : []);
   const keywords = computed(() => {
     if (stock.value) return [view('materialId') && '物料编码 / 名称', view('batch') && '批次'].filter(Boolean).join(' / ');
@@ -724,7 +767,7 @@
     }
   }
   const list = useRecordList<SupplyRow>(() => rows.value, {
-    disabled: () => loading.value || busy.value,
+    disabled: () => loading.value || busy.value || frameOpen.value,
     isOpen: () => open.value,
     beforeLeave: () => panel.value?.requestClose() ?? !open.value,
     open: (row) => {
@@ -732,13 +775,54 @@
       return companyTools.value ? companyTools.value.detail(row.id, show) : show();
     },
   });
-  const batchSelected = computed(() => reservation && list.selected.length > 1);
+  const batchSelected = (op: string) => list.selected.length > 1 && (reservation || (kind === 'Rate' && op === 'approve'));
   function canBatch(op: string) {
-    return batchSelected.value && list.selected.length <= 50 && ['approve', 'void', 'reverse'].includes(op)
-      && list.selected.every((row) => operations(row).includes(op));
+    if (!batchSelected(op)) return false;
+    if (reservation && (list.selected.length > 50 || !['approve', 'void', 'reverse'].includes(op))) return false;
+    return list.selected.every((row) => operations(row).includes(op));
+  }
+  function approveRates() {
+    const token = generation;
+    const batch = list.selected.map(({ id, version, number }, index) => ({ id, version, number, index }));
+    const label = (row: typeof batch[number]) => view('number') && row.number ? row.number : `第 ${row.index + 1} 张`;
+    const changed = new Error('选择、版本或审核权限已变化，请重新核对。');
+    return runRecordBatch({
+      action: '审核工价',
+      notice: '按列表顺序逐张审核。遇到失败或结果未知立即停止，已成功的审核保留。',
+      okType: 'primary',
+      rows: batch,
+      label,
+      busy,
+      isCurrent: () => token === generation,
+      execute: async ({ id, version }) => {
+        const selected = list.selected;
+        if (!canQuery.value || !canBatch('approve') || batch.length !== selected.length
+          || batch.some((row, i) => row.id !== selected[i].id || row.version !== selected[i].version)) throw changed;
+        await api.transition('approve', { id, version });
+      },
+      onStop(error, completed) {
+        const { code, msg } = readSaveFailure(error);
+        const stopped = label(batch[completed]);
+        const remaining = batch.slice(error === changed ? completed : completed + 1);
+        const reason = error === changed ? changed.message
+          : !code || code === 30004 ? `「${stopped}」结果未知，请核对该单状态，勿重复提交。`
+          : `「${stopped}」审核失败。${msg || ''}`;
+        const summary = [
+          reason,
+          `已成功 ${completed} 张 ${batch.slice(0, completed).map(label).join('、')}`,
+          `未处理 ${remaining.length} 张 ${remaining.map(label).join('、')}`,
+        ];
+        Modal.warning({
+          title: '工价批量审核已停止',
+          content: h('div', { style: { whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: '50vh', overflowY: 'auto' } }, summary.join('\n')),
+        });
+      },
+      refresh: load,
+    });
   }
   function transitionBatch(op: string) {
     if (blocked.value || !canBatch(op)) return;
+    if (kind === 'Rate') return approveRates();
     const session = captureSession();
     const token = generation;
     const batch = list.selected.map(({ id, version }) => ({ id, version }));
@@ -839,7 +923,7 @@
     if (notify) emit('close');
   }
   async function start(row?: Pick<SupplyRow, 'id'>, origin?: SupplyOrigin) {
-    if (busy.value || open.value) return;
+    if (busy.value || open.value || frameOpen.value) return;
     const session = (openingSession = captureSession()),
       id = ++generation;
     busy.value = true;
@@ -1029,9 +1113,9 @@
     const session = captureSession(),
       id = generation;
     Modal.confirm({
-      title: actions[op] + ' ' + (row.number || meta.title) + '？',
-      content: op === 'reverse' && delivery ? '冲销将释放送货占用。有收货或检验记录时须先撤销下游。' : op === 'reverse' ? '冲销将反向登记已过账变动，有下游引用时须先撤销下游。' : hint,
-      okText: actions[op],
+      title: actionNames[op] + ' ' + (row.number || meta.title) + '？',
+      content: kind === 'Rate' ? rateActionHint(op) : op === 'reverse' && delivery ? '冲销将释放送货占用。有收货或检验记录时须先撤销下游。' : op === 'reverse' ? '冲销将反向登记已过账变动，有下游引用时须先撤销下游。' : hint,
+      okText: actionNames[op],
       cancelText: '取消',
       okType: danger(op) ? 'danger' : 'primary',
       async onOk() {
@@ -1040,7 +1124,7 @@
         try {
           await api.transition(op, { id: row.id, version: row.version });
           if (id !== generation || !isCurrentSession(session)) return;
-          message.success(actions[op] + '成功');
+          message.success(actionNames[op] + '成功');
           if (props.embedded) emit('saved');
           close();
           await load();
@@ -1049,6 +1133,15 @@
         }
       },
     });
+  }
+  function rateActionHint(op: string) {
+    if (op === 'financeApprove') return '记录财务对工序单价的复核结果，不发起付款，不修改已生成的外发单。';
+    if (op === 'financeReverse') return '已有外发记录时须先撤销关联单据。撤销财审后，原工价仍为已审核。';
+    if (op === 'submit') return '提交后将锁定工价和扩展字段，请由其他有权人员审核。';
+    if (op === 'reject' || op === 'unsubmit') return '工价将退回可编辑草稿，保留本次操作记录。';
+    if (op === 'reverse') return '冲销后不能用于新外发加工。已有外发记录时须先撤销关联单据。';
+    if (op === 'void') return '作废后本单工价不可再使用。';
+    return hint;
   }
   watch(
     () => PAGE_SIZE_OPTIONS.join(','),
@@ -1059,6 +1152,7 @@
   watch(
     () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap, can('inventory'), can('query'), signature.value],
     () => {
+      frameOpen.value = false;
       close();
       if (props.embedded) return;
       if (stock.value && !props.inventory && !can('inventory')) {

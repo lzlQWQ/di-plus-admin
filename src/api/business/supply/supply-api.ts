@@ -71,6 +71,7 @@ export function supplyApi(kind: string) {
     deliveries: (rows: Command[], config?: Parameters<typeof postRequest>[2], allocation?: string) =>
       response<Id[]>(postRequest(`/admin/supply/${kind}/deliveries`, { rows, allocation }, config)),
     deliveryLots: (id: Id) => response<SupplyOption[]>(getRequest(`/admin/supply/${kind}/${id}/delivery-lots`)),
+    deliverySignatures: (id: Id) => response<SupplyOption[]>(getRequest(`/admin/supply/${kind}/${id}/delivery-signatures`)),
     createDeliveryBarcode: (input: Pick<SupplyRow, 'id' | 'version'>) =>
       response<Id>(postRequest(`/admin/supply/${kind}/delivery-barcodes`, input)),
     splitDelivery: (input: Pick<SupplyRow, 'id' | 'version'> & { quantity: string; batch: string; rollNumber?: string }) =>
@@ -78,10 +79,12 @@ export function supplyApi(kind: string) {
     signDelivery: (input: Pick<SupplyRow, 'id' | 'version'> & {
       inboundId: Id; processId?: Id; processLineId?: Id; targetWarehouseId?: Id; targetBinId?: Id;
     }) => response<Id>(postRequest(`/admin/supply/${kind}/delivery-signatures`, input)),
-    cancelDeliverySignature: (input: Pick<SupplyRow, 'id' | 'version'>) =>
+    cancelDeliverySignature: (input: Pick<SupplyRow, 'id' | 'version'> & { inboundId?: Id }) =>
       response<Id>(postRequest(`/admin/supply/${kind}/delivery-cancellations`, input)),
     batches: (rows: Command[], config?: Parameters<typeof postRequest>[2]) =>
       response<Id[]>(postRequest(`/admin/supply/${kind}/batches`, { rows }, config)),
+    frameReceipts: (rows: (Command & { extensions?: Record<string, string[]> })[]) =>
+      response<Id[]>(postRequest(`/admin/supply/${kind}/frame-receipts`, { rows })),
     transitionReservations: (op: string, rows: Pick<SupplyRow, 'id' | 'version'>[]) =>
       response<Id[]>(postRequest(`/admin/supply/${kind}/reservation-transitions/${op}`, { rows })),
     approveInspections: (rows: Pick<SupplyRow, 'id' | 'version'>[]) =>

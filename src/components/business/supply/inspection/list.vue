@@ -42,6 +42,7 @@
       </div>
       <a-alert v-if="failed" type="error" show-icon message="检验单加载失败，请刷新重试" />
       <RecordTable v-else v-bind="list.table" :columns="company?.arranged ?? columns" :query="query" @query-change="search" :data-source="rows"
+        :empty-hint="kind === 'FabricQuality' ? '面料检验可来自物料、采购、送货、收货或入库复检' : '辅料检验可来自物料、采购、送货、收货或入库复检'"
         :loading="loading" :pagination="false" size="small" row-key="id" bordered :scroll="{ x: 'max-content' }">
         <template #bodyCell="{ column, record }">
           <a v-if="column.dataIndex === 'number' && record.number" @click.stop="list.open(record)" @dblclick.stop>{{ record.number }}</a>
@@ -135,7 +136,7 @@
     const ticket = request;
     approval = Modal.confirm({
       title: '审核勾选的 ' + selected.length + ' 张检验单？',
-      content: '按公司设置，可能同时生成入库或退货单并执行审核、过账。任一单据失败，整批回滚。',
+      content: '按公司设置，可能生成入库、退货或整卷短码盘点单并执行审核、过账。任一单据失败，整批回滚。',
       okText: '批量审核',
       cancelText: '取消',
       async onOk() {

@@ -39,20 +39,52 @@ describe.each(deliveryKinds)('%s 供应商送货', (kind) => {
     const target = { id: '9007199254740999', version: 1 };
     const split = { ...target, batch: 'A2', quantity: '0.0000000001' };
     const sign = { ...target, inboundId: '9007199254741000', processId: '201', processLineId: '202' };
+    const cancel = { ...target, inboundId: '9007199254741001' };
     api.deliveryLots(target.id);
+    api.deliverySignatures(target.id);
     api.createDeliveryBarcode(target);
     api.splitDelivery(split);
     api.signDelivery(sign);
     api.cancelDeliverySignature(target);
+    api.cancelDeliverySignature(cancel);
     api.deliveries([{ values: first }], undefined, '3.5');
     expect(getRequest).toHaveBeenCalledWith(root + '/' + target.id + '/delivery-lots');
+    expect(getRequest).toHaveBeenCalledWith(root + '/' + target.id + '/delivery-signatures');
     expect(postRequest.mock.calls).toEqual([
       [root + '/delivery-barcodes', target],
       [root + '/delivery-splits', split],
       [root + '/delivery-signatures', sign],
       [root + '/delivery-cancellations', target],
+      [root + '/delivery-cancellations', cancel],
       [root + '/deliveries', { rows: [{ values: first }], allocation: '3.5' }, undefined],
     ]);
+  });
+  it('已审核的部分签收可以继续签收或撤销一批，不根据空值推断状态', () => {
+    const { canAct } = deliveryAccess(kind);
+    const row = { id: '11', number: 'SH01', status: 'APPROVED', version: 3 };
+    const allowed = (data: SupplyRow) => [canAct('sign', data), canAct('unsign', data)];
+    expect(allowed(row)).toEqual([false, false]);
+    expect(allowed({ ...row, signed: '未签收' })).toEqual([true, false]);
+    expect(allowed({ ...row, signed: '部分签收' })).toEqual([true, true]);
+    expect(allowed({ ...row, signed: '已签收' })).toEqual([false, true]);
+    expect(allowed({ ...row, signed: '部分签收', status: 'REVERSED' })).toEqual([false, false]);
+  });
+  it('签收和撤签独立授权，缺少来源字段时都不能查看候选', () => {
+    const { canAct, resource } = deliveryAccess(kind);
+    const row = { id: '11', number: 'SH01', status: 'APPROVED', version: 3, signed: '部分签收' };
+    const allowed = () => [canAct('sign', row), canAct('unsign', row)];
+    const prefix = 'supply:' + kind.toLowerCase() + ':';
+    denied.add(prefix + 'sign');
+    expect(allowed()).toEqual([false, true]);
+    denied.clear();
+    denied.add(prefix + 'unsign');
+    expect(allowed()).toEqual([true, false]);
+    for (const key of [resource + '.signed', 'supplyReceipt.sourceId', 'supplyInbound.quantity', 'supplyInbound.batch',
+      'basicWarehouse.code', 'supply:receipt:query', 'supply:inbound:query', 'basic:warehouse:query']) {
+      denied.clear();
+      denied.add(key);
+      expect(allowed()).toEqual([false, false]);
+    }
   });
   it('订单用料要求有权采购和计划来源，不影响普通按采购行送货', () => {
     const access = deliveryAccess(kind);

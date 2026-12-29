@@ -72,6 +72,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
 vi.mock('/@/components/system/common-select/index.vue', () => ({default: container('choice')}));
 vi.mock('/@/components/framework/enum-select/index.vue', () => ({default: container('enum')}));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({default: container('decimal')}));
+vi.mock('/@/views/business/quality/criterion/components/criterion-picker.vue', () => ({default: container('criterion-picker')}));
 const row = {
   id:'9007199254740993000', number:'JY001', status:'DRAFT', version:5, bizDate:'2026-12-28',
   inspectorId:'9007199254740993001', inspectorIdLabel:'李华', sourceId:'9007199254740993002', sourceIdLabel:'SH001',
@@ -103,6 +104,28 @@ beforeEach(() => {
 afterEach(() => unmount?.());
 
 describe('送货前检与分项质检', () => {
+  it.each(['FabricQuality', 'AccessoryQuality'] as const)('%s 选用理化项目后锁定来源名称及等级，实测修改保留零版本和长主键', async kind => {
+    const { vm, root, draft } = await mount(kind);
+    await vm.showModal(row);
+    await settle();
+    const picker = all(root).find(item => item.type === 'criterion-picker' && item.props.kind === 'ITEM')!;
+    const item = { id: '9007199254740993891', version: 0, kind: 'ITEM', name: '色牢度' };
+    const levels = ['A', 'B'].map(name => ({ name, kind:'LEVEL', disabledFlag:false, accepted: name === 'A' }));
+    picker.props.onPick(item, levels);
+    await settle();
+    expect(content(root)).toContain('档案版本 0');
+    expect(all(root).some(node => node.type === 'a-input' && ['色牢度', 'A,B', 'A'].includes(node.props.value))).toBe(false);
+    picker.props.onPick(item, levels);
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('同名项目'));
+    const actual = all(root).find(node => node.type === 'enum' && node.props.placeholder === '先填值域')!;
+    actual.props.onChange('A');
+    await settle();
+    expect(JSON.parse(draft().tests)[0].criterionVersion).toBe('0');
+    await click(root, '保存');
+    expect(JSON.parse(api.putRequest.mock.calls[0][1].values.tests)).toEqual([{
+      criterionId:item.id, criterionVersion:'0', testName:item.name, levelValues:'A,B', levelAccepted:'A', levelActual:'A',
+    }]);
+  });
   it('疵点行拍照同时关联本单与当前行，图片键不进入打印内容', async () => {
     const { vm, root, draft } = await mount('FabricQuality');
     await vm.showModal();

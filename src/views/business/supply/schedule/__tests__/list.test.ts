@@ -39,6 +39,7 @@ vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () =
 vi.mock('/@/components/business/supply/list.vue', () => ({ default: () => null }));
 vi.mock('../form.vue', () => ({ default: () => null }));
 vi.mock('../components/capacity-calendar.vue', () => ({ default: () => null }));
+vi.mock('../components/macro-plan.vue', () => ({ default: () => null }));
 vi.mock('ant-design-vue', () => ({
   message: { warning: vi.fn(), success: vi.fn() },
   Modal: { confirm: vi.fn() },

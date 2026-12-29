@@ -8,6 +8,19 @@ export const isInspectionGroup = (key: string): key is InspectionGroup => inspec
 export type InspectionLine = Record<string, string> & DetailRow;
 export const unitFields = ['supplierUnit', 'rollRate', 'rateMode', 'inputUnit', 'supplierMeasured'];
 export const levelFields = ['levelValues', 'levelAccepted', 'levelActual'];
+export const criterionKeys = ['criterionId', 'criterionVersion'];
+
+/** 选用行锁定参数提供的名称、值域和合格级别。数值项目由检验员另填上下限。 */
+export function fixedCriterionCell(row: InspectionLine, key: string) {
+  if (!row.criterionId) return false;
+  return ['testName', 'levelValues', 'levelAccepted'].includes(key)
+    || (row.levelValues ? ['testMin', 'testMax', 'testValue'].includes(key) : key === 'levelActual');
+}
+
+function validCriterion(row: InspectionLine) {
+  if (row.criterionId === undefined && row.criterionVersion === undefined) return true;
+  return /^[1-9]\d*$/.test(row.criterionId) && /^(0|[1-9]\d*)$/.test(row.criterionVersion);
+}
 const observationFields = ['inspectionLevel', 'colorLight', 'edgeDifference', 'endDifference', 'skew', 'handFeel'];
 export const lotFields = ['dyeLot', 'shade', 'deltaE', ...unitFields, ...observationFields];
 
@@ -56,12 +69,13 @@ export function replaceable(
   if (!rows.length) return true;
   const keysPresent = rows.filter(row => row.id !== undefined);
   // 旧卷匹与疵点可能没有行键，允许正常补录。已分配的行键不能为空、重复或被转换为浮点数。
-  if (group === 'tests' && keysPresent.length !== rows.length) return false;
+  if (group === 'tests' && (keysPresent.length !== rows.length || rows.some(row => !validCriterion(row)))) return false;
   if (keysPresent.some(row => !row.id || !/^[1-9]\d*$/.test(row.id)) || new Set(keysPresent.map(row => row.id)).size !== keysPresent.length) return false;
   // 新增的可选列无默认授权，已有卷匹没有实测值时仍可编辑；后端按原有非空列复核替换权限。
   const optional = [...unitFields, ...observationFields, ...levelFields];
   return keys.every(key => optional.includes(key) || view(key)) && rows.every((row) => Object.entries(row).every(([key, value]) =>
-    key === 'id' || key === 'rowExtensions' || (group === 'tests' && key === 'testResult') || (keys.includes(key) && (!value || write(key)))));
+    key === 'id' || key === 'rowExtensions' || (group === 'tests' && (key === 'testResult' || criterionKeys.includes(key)))
+    || (keys.includes(key) && (!value || write(key)))));
 }
 
 const Amount = Decimal.clone({ precision: 64 });
@@ -167,6 +181,7 @@ export function linesIssue(kind: InspectionKind, draft: InspectionDraft, write: 
     const projects = new Set<string>();
     for (const [index, row] of tests.entries()) {
       const prefix = '理化第 ' + (index + 1) + ' 行';
+      if (!validCriterion(row)) return { key, message: prefix + '检验项目版本缺失，请重新选用' };
       if (!row.testName?.trim() || row.testName.length > 64) return { key, message: prefix + '请填写项目，最多 64 字' };
       if (projects.has(row.testName.trim())) return { key, message: prefix + '项目重复，请核对名称' };
       projects.add(row.testName.trim());
