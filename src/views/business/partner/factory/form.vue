@@ -20,6 +20,10 @@
     @close="close"
   >
     <a-spin :spinning="loadingDetail">
+      <PrimaryRelation
+        v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
+        ref="primaryRelation" :key="original.id" :archive-id="original.id"
+      />
       <a-tabs v-model:activeKey="activeTab" :destroy-inactive-tab-pane="false">
         <a-tab-pane key="basic" tab="基本信息">
           <a-alert v-if="blocked" type="warning" show-icon :message="blocked" style="margin-bottom: 12px" />
@@ -35,7 +39,7 @@
                     <a-input
                       v-model:value="draft.code"
                       :disabled="isFieldReadonly('code') || saving"
-                      :maxlength="64"
+                      :maxlength="original ? 64 : undefined"
                       allow-clear
                       :placeholder="original ? '请输入加工厂编码' : '留空自动生成 PF 编号'"
                     />
@@ -1039,6 +1043,18 @@
           />
         </a-tab-pane>
 
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')" key="relations" tab="供货分类">
+          <ArchiveRelations :key="original.id" :archive-id="original.id" archive-type="FACTORY" @changed="primaryRelation?.refresh()"/>
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:score:query') && userStore.canViewField('srmScore', 'archiveId')" key="scores" tab="分类评分">
+          <ArchiveScores @changed="primaryRelation?.refresh()" :key="original.id" :archive-id="original.id" archive-type="FACTORY"/>
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:review:query') && userStore.canViewField('srmReview', 'archiveId') && canView('name')" key="reviews" tab="评估任务">
+          <ArchiveReviews :key="original.id" :archive-id="original.id" />
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:profile:query')" key="changes" tab="变更记录">
+          <ArchiveChanges :key="original.id" :archive-id="original.id" :archive-type="2"/>
+        </a-tab-pane>
         <a-tab-pane key="logs" tab="操作日志" :disabled="!savedId">
           <ArchiveLog archive-type="factory" :archive-id="savedId" />
         </a-tab-pane>
@@ -1065,6 +1081,7 @@
 </template>
 
 <script setup lang="ts">
+  import { supplierCodeIssue } from '/@/api/business/srm/profile/profile-model';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { displayDecimal } from '/@/lib/decimal';
@@ -1072,7 +1089,7 @@
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
-  import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
+  import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message, type FormInstance } from 'ant-design-vue';
   import type { Rule } from 'ant-design-vue/es/form';
   import { PlusOutlined } from '@ant-design/icons-vue';
@@ -1328,11 +1345,17 @@
     reloadList: [];
   }>();
 
+  const PrimaryRelation = defineAsyncComponent(() => import('/@/views/business/srm/profile/components/primary-relation.vue'));
+  const primaryRelation = ref<{ refresh: () => void }>();
+  const ArchiveRelations = defineAsyncComponent(() => import('/@/views/business/srm/relation/list.vue'));
+  const ArchiveScores = defineAsyncComponent(() => import('/@/views/business/srm/score/components/archive-scores.vue'));
+  const ArchiveReviews = defineAsyncComponent(() => import('/@/views/business/srm/review/list.vue'));
+  const ArchiveChanges = defineAsyncComponent(() => import('/@/views/business/srm/profile/list.vue'));
   const userStore = useUserStore();
   const dictStore = useDictStore();
 
   const open = ref(false);
-  const activeTab = ref<'basic' | 'account' | 'lines' | 'logs'>('basic');
+  const activeTab = ref<'basic' | 'account' | 'lines' | 'logs' | 'relations' | 'scores' | 'reviews' | 'changes'>('basic');
   const loadingDetail = ref(false);
   const loadFailed = ref(false);
   const saving = ref(false);
@@ -1374,7 +1397,9 @@
   );
   const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
-  const canEdit = (field: FactoryEditableField) => userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerFactoryCreate' : RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
+  const canEdit = (field: FactoryEditableField) =>
+    !(original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) &&
+    userStore.canEditField(field === 'covenantId' && !original.value ? 'partnerFactoryCreate' : RESOURCE_CODE, field === 'countryId' ? 'countryRegion' : field);
   const canViewContact = (field: string) => userStore.canViewField(RESOURCE_CODE, field);
   const canEditContact = (field: string) => userStore.canEditField(RESOURCE_CODE, field);
 
@@ -2124,6 +2149,13 @@
     const session = captureSession();
     try {
       if (!extra.validate()) return false;
+      if (!original.value && canEdit('code')) {
+        const issue = supplierCodeIssue(draft.value.code);
+        if (issue) {
+          message.warning(issue);
+          return false;
+        }
+      }
       const onlyExtra = !!original.value && extra.dirty.value && !basicDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
       // 防御性校验交接点不可手工新选历史值 1/3/5

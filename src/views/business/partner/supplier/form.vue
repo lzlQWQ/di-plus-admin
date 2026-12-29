@@ -24,6 +24,10 @@
       <a-alert v-else-if="blockedReason" type="warning" show-icon :message="blockedReason" style="margin-bottom: 12px" />
       <a-alert v-else-if="readonlyBanner" type="info" show-icon :message="readonlyBanner" style="margin-bottom: 12px" />
 
+      <PrimaryRelation
+        v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')"
+        ref="primaryRelation" :key="original.id" :archive-id="original.id"
+      />
       <a-tabs v-if="open" v-model:active-key="activeTab">
         <a-tab-pane key="basic" tab="基本信息">
           <a-form class="partner-form" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
@@ -39,7 +43,7 @@
                   <a-input
                     v-model:value="draft.code"
                     :disabled="isFieldReadonly('code') || saving"
-                    :maxlength="64"
+                    :maxlength="original ? 64 : undefined"
                     allow-clear
                     :placeholder="original ? '请输入供应商编码' : '留空由系统自动生成 PS 编码'"
                   />
@@ -983,6 +987,21 @@
           />
         </a-tab-pane>
 
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:relation:query') && userStore.canViewField('srmRelation','archiveId')" key="relations" tab="供货分类">
+          <ArchiveRelations :key="original.id" :archive-id="original.id" archive-type="SUPPLIER" @changed="primaryRelation?.refresh()"/>
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && canViewSupplyItems" key="materials" tab="供货物料">
+          <SupplierMaterials :key="original.id" :archive-id="original.id" :archive-name="original.name ?? undefined"/>
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:score:query') && userStore.canViewField('srmScore', 'archiveId')" key="scores" tab="分类评分">
+          <ArchiveScores @changed="primaryRelation?.refresh()" :key="original.id" :archive-id="original.id" archive-type="SUPPLIER"/>
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:review:query') && userStore.canViewField('srmReview', 'archiveId') && canView('name')" key="reviews" tab="评估任务">
+          <ArchiveReviews :key="original.id" :archive-id="original.id" />
+        </a-tab-pane>
+        <a-tab-pane v-if="open && original?.id && userStore.hasPermission('srm:profile:query')" key="changes" tab="变更记录">
+          <ArchiveChanges :key="original.id" :archive-id="original.id" :archive-type="1"/>
+        </a-tab-pane>
         <a-tab-pane key="logs" tab="操作日志">
           <ArchiveLog archive-type="supplier" :archive-id="original?.id ?? null" />
         </a-tab-pane>
@@ -1045,13 +1064,14 @@
 </template>
 
 <script setup lang="ts">
+  import { supplierCodeIssue } from '/@/api/business/srm/profile/profile-model';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { usePartnerBasic } from '../basic-references';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { decimalInput } from '/@/lib/decimal';
-  import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { PlusOutlined } from '@ant-design/icons-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -1207,7 +1227,18 @@
     reloadList: [];
   }>();
 
+  const PrimaryRelation = defineAsyncComponent(() => import('/@/views/business/srm/profile/components/primary-relation.vue'));
+  const primaryRelation = ref<{ refresh: () => void }>();
+  const ArchiveRelations = defineAsyncComponent(() => import('/@/views/business/srm/relation/list.vue'));
+  const SupplierMaterials = defineAsyncComponent(() => import('/@/views/business/material/item/components/supplier-materials.vue'));
+  const ArchiveScores = defineAsyncComponent(() => import('/@/views/business/srm/score/components/archive-scores.vue'));
+  const ArchiveReviews = defineAsyncComponent(() => import('/@/views/business/srm/review/list.vue'));
+  const ArchiveChanges = defineAsyncComponent(() => import('/@/views/business/srm/profile/list.vue'));
   const userStore = useUserStore();
+  const canViewSupplyItems = computed(() => userStore.hasPermission('partner:supplier:query') && canView('name') && (
+    (userStore.hasPermission('material:item:query') && userStore.canViewField('materialItem', 'supplierName')) ||
+    (userStore.hasPermission('material:accessory:query') && userStore.canViewField('materialAccessory', 'supplierName'))
+  ));
   const open = ref(false);
   const activeTab = ref('basic');
   const detailLoading = ref(false);
@@ -1412,6 +1443,7 @@
     () => !formReadonly.value && open.value
   );
   function isFieldReadonly(field: string): boolean {
+    if (original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) return true;
     return !formReadonly.value && !userStore.canEditField(RESOURCE_CODE, field);
   }
 
@@ -1854,9 +1886,6 @@
     putIfChanged('bankName1', origin.bankName1 ?? null, toTrimmedOrNull(draft.bankName1));
     putIfChanged('bankCode', origin.bankCode ?? null, toTrimmedOrNull(draft.bankCode));
     putIfChanged('bankNumber', origin.bankNumber ?? null, toTrimmedOrNull(draft.bankNumber));
-    putIfChanged('bankAccount1', origin.bankAccount1 ?? null, toTrimmedOrNull(draft.bankAccount1));
-    putIfChanged('bankAccount2', origin.bankAccount2 ?? null, toTrimmedOrNull(draft.bankAccount2));
-    putIfChanged('alipayAccount', origin.alipayAccount ?? null, toTrimmedOrNull(draft.alipayAccount));
     putIfChanged('payUnit', origin.payUnit ?? null, toTrimmedOrNull(draft.payUnit));
     putIfChanged('covenantId', origin.covenantId ?? null, draft.covenantId ?? null);
     if (canEdit('voucherSubjectId')) putIfChanged('voucherSubjectId', origin.voucherSubjectId ?? null, draft.voucherSubjectId ?? null);
@@ -1903,6 +1932,13 @@
     saving.value = true;
     try {
       if (detailLoading.value || !extra.validate()) return;
+      if (!original.value && canEdit('code')) {
+        const issue = supplierCodeIssue(draft.code);
+        if (issue) {
+          message.warning(issue);
+          return;
+        }
+      }
       if (!original.value || !extra.dirty.value || JSON.stringify(draft) !== baselineJson.value) await formRef.value?.validate();
       if (!original.value) {
         const res = await supplierApi.create(extra.attach(buildCreatePayload()));

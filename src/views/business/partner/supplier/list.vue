@@ -72,6 +72,11 @@
                 <template #icon><PlusOutlined /></template>
                 新建
               </a-button>
+              <ProfileActions
+                v-if="userStore.hasPermission('srm:profile:query')"
+                :archive-type="1" :targets="list.targets" :disabled="locked"
+                @reload-list="requestRefresh"
+              />
               <a-button v-if="canDetail" :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
                 <template #icon><EyeOutlined /></template>
                 详情
@@ -156,8 +161,9 @@
             :scroll="{ x: 'max-content' }"
           >
             <template #bodyCell="{ column, record }">
+              <a v-if="column.dataIndex === 'code' && canDetail && record.code" @click.stop="list.open(record)">{{ record.code }}</a>
               <template
-                v-if="
+                v-else-if="
                   ['purchasePeriod', 'discountRate', 'invoiceTax', 'taxRate', 'exchangeRate', 'score', 'produceEfficiency', 'cpm'].includes(
                     column.dataIndex
                   )
@@ -311,6 +317,7 @@
   const extensionFilter = filterRef<string>();
   const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
   import { defineAsyncComponent as companyComponent } from 'vue';
+  const ProfileActions = companyComponent(() => import('/@/views/business/srm/profile/components/profile-actions.vue'));
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
