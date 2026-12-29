@@ -15,6 +15,8 @@ export const TABLE_ID_CONST = {
     USER_GROUP: systemInitTableId + 6, // 用户分组
     OPEN_APP: 31167, // 开放平台应用
     OPEN_CALL: 31168, // 开放平台调用日志
+    EXTERNAL_RECORD: 31177, // 外部已办记录
+    EXTERNAL_RECORD_LINES: 31178, // 外部已办记录明细
     WEBHOOK: 31169, // Webhook 配置
     USER_GROUP_MEMBER: 31170, // 分组成员
     ROLE_USER: 31171, // 角色成员

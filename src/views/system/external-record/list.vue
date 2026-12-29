@@ -1,0 +1,260 @@
+<template>
+  <section v-if="allowed" class="external-records">
+    <a-spin v-if="loadingModules" tip="正在加载业务模块…" />
+    <a-empty v-else-if="!active" :description="moduleError ? '业务模块加载失败' : '暂无可查询的业务模块'">
+      <a-button @click="loadModules">重新加载</a-button>
+    </a-empty>
+    <template v-else>
+      <a-form class="query-form" @finish="search">
+        <a-row class="query-form-row">
+          <a-form-item class="query-form-item" label="业务模块">
+            <a-select
+              :value="active.kind"
+              :options="modules"
+              :field-names="{ value: 'kind', label: 'title' }"
+              option-filter-prop="title"
+              show-search
+              style="width: 190px"
+              @change="switchModule"
+            />
+          </a-form-item>
+          <a-form-item v-if="canSearch" class="query-form-item" label="关键词">
+            <a-input v-model:value="query.keyword" placeholder="外部单号或标题" :maxlength="120" allow-clear />
+          </a-form-item>
+          <a-form-item class="query-form-item" label="来源状态">
+            <BooleanSelect v-model:value="query.withdrawn" true-label="已撤回" false-label="有效" placeholder="全部" :width="118" />
+          </a-form-item>
+          <a-form-item v-if="view('appId')" class="query-form-item" label="来源应用">
+            <a-input v-model:value="query.appId" placeholder="完整应用 ID" :maxlength="40" allow-clear />
+          </a-form-item>
+          <a-form-item v-if="view('externalId')" class="query-form-item" label="外部主键">
+            <a-input v-model:value="query.externalId" placeholder="完整外部记录键" :maxlength="100" allow-clear />
+          </a-form-item>
+          <a-form-item v-if="view('referenceNo')" class="query-form-item" label="关联单号">
+            <a-input v-model:value="query.referenceNo" placeholder="完整关联单号" :maxlength="100" allow-clear />
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-button type="primary" html-type="submit" :loading="loading"><SearchOutlined />查询</a-button>
+            <a-button @click="reset"><ReloadOutlined />重置</a-button>
+          </a-form-item>
+        </a-row>
+      </a-form>
+      <a-card size="small" :bordered="false">
+        <div class="table-btn-block">
+          <div class="table-operate-block">
+            <a-button :disabled="!list.single || loading" @click="list.open(list.single)">详情</a-button>
+            <span class="scope-note">外部记录仅供核对，同步和撤回均不改变本地单据、库存或账务。</span>
+          </div>
+          <div class="table-setting-block">
+            <TableOperator
+              :key="columnKey"
+              :model-value="defaults"
+              :table-id="TABLE_ID_CONST.SYSTEM.EXTERNAL_RECORD"
+              :refresh="load"
+              @update:model-value="columns = $event"
+            />
+          </div>
+        </div>
+        <RecordTable
+          v-bind="list.table"
+          size="small"
+          bordered
+          row-key="id"
+          :columns="columns"
+          :query="query"
+          :data-source="rows"
+          :loading="loading"
+          :pagination="false"
+          :empty-hint="pageError ? '加载失败，请重新查询' : '可切换业务模块或调整查询条件'"
+          @query-change="search"
+        >
+          <template #bodyCell="{ column, record }">
+            <a-tag v-if="column.dataIndex === 'withdrawn'" :color="record.withdrawn ? 'default' : 'success'">
+              {{ record.withdrawn ? '已撤回' : '有效' }}
+            </a-tag>
+            <a-button v-else-if="column.dataIndex === 'docNo' && record.docNo" class="record-link" type="link" @click="list.open(record)">
+              {{ record.docNo }}
+            </a-button>
+            <template v-else>{{ record[column.dataIndex] ?? '—' }}</template>
+          </template>
+        </RecordTable>
+        <div class="query-table-page">
+          <span class="record-count">已选 {{ list.selected.length }} 条</span>
+          <a-pagination
+            v-model:current="query.pageNum"
+            v-model:page-size="query.pageSize"
+            :page-size-options="PAGE_SIZE_OPTIONS"
+            :total="total"
+            :show-total="showTableTotal"
+            show-size-changer
+            show-quick-jumper
+            show-less-items
+            @change="load"
+          />
+        </div>
+      </a-card>
+      <RecordDetail v-if="detailId" :id="detailId" :module="active" :navigation="list.navigation" @close="detailId = undefined" />
+    </template>
+  </section>
+  <a-empty v-else description="未获外部已办记录查询权限" />
+</template>
+
+<script setup lang="ts">
+  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
+  import { externalRecordApi } from '/@/api/system/external-record-api';
+  import type { ExternalModule, ExternalRecord, ExternalRecordQuery } from '/@/api/system/external-record-model';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import RecordDetail from './form.vue';
+
+  defineOptions({ name: 'ExternalRecordList' });
+  const user = useUserStore();
+  const allowed = computed(() => user.permissionsReady && user.hasPermission('system:externalRecord:query'));
+  const view = (field: keyof ExternalRecord) => user.canViewField('externalRecord', field);
+  const canSearch = computed(() => view('docNo') && view('title'));
+  const fields: [keyof ExternalRecord, string, number][] = [
+    ['docNo', '外部单号', 196],
+    ['withdrawn', '来源状态', 118],
+    ['title', '标题', 240],
+    ['sourceVersion', '来源版本', 190],
+    ['completedAt', '外部办结时间', 190],
+    ['referenceNo', '关联单号', 196],
+    ['appId', '来源应用 ID', 240],
+    ['externalId', '外部记录键', 210],
+    ['reason', '撤回或恢复原因', 220],
+    ['updateTime', '最近同步时间', 190],
+    ['createTime', '首次同步时间', 190],
+  ];
+  const defaults = computed(() =>
+    fields
+      .filter(([field]) => ['withdrawn', 'createTime', 'updateTime'].includes(field) || view(field))
+      .map(([dataIndex, title, width]) => ({ dataIndex, title, width, ellipsis: true }))
+  );
+  const columnKey = computed(() => defaults.value.map((col) => col.dataIndex).join(','));
+  const columns = ref<TableColumn[]>([]);
+  const modules = shallowRef<ExternalModule[]>([]);
+  const active = shallowRef<ExternalModule>();
+  const loadingModules = ref(false);
+  const moduleError = ref(false);
+  const loading = ref(false);
+  const pageError = ref(false);
+  const query = ref<ExternalRecordQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const rows = shallowRef<ExternalRecord[]>([]);
+  const total = ref(0);
+  const detailId = ref<Id>();
+  const session = captureSession();
+  const list = useRecordList(() => rows.value, {
+    disabled: () => !allowed.value || loading.value || !isCurrentSession(session),
+    isOpen: () => !!detailId.value,
+    open: (row) => {
+      detailId.value = row.id;
+    },
+  });
+  let epoch = 0;
+  const current = (request: number) => request === epoch && allowed.value && isCurrentSession(session);
+  function clearPage() {
+    list.clear();
+    list.locate(undefined);
+    detailId.value = undefined;
+    rows.value = [];
+    total.value = 0;
+    pageError.value = false;
+  }
+  async function loadModules() {
+    const request = ++epoch;
+    clearPage();
+    modules.value = [];
+    active.value = undefined;
+    columns.value = defaults.value;
+    moduleError.value = false;
+    loadingModules.value = current(request);
+    if (!loadingModules.value) return;
+    try {
+      const result = await externalRecordApi.modules();
+      if (!current(request)) return;
+      modules.value = result.data;
+      active.value = result.data[0];
+    } catch (error) {
+      if (current(request)) {
+        moduleError.value = true;
+        errorReporter.captureError(error);
+      }
+    } finally {
+      if (request === epoch) loadingModules.value = false;
+    }
+    if (current(request) && active.value) reset();
+  }
+  function switchModule(kind: string) {
+    const next = modules.value.find((item) => item.kind === kind);
+    if (!next || active.value === next) return;
+    active.value = next;
+    reset();
+  }
+  function reset() {
+    query.value = { pageNum: 1, pageSize: query.value.pageSize };
+    return load();
+  }
+  function search() {
+    query.value.pageNum = 1;
+    return load();
+  }
+  async function load() {
+    if (!active.value || !allowed.value || !isCurrentSession(session)) return;
+    const request = ++epoch;
+    clearPage();
+    loading.value = true;
+    const params = query.value;
+    try {
+      const { data } = await externalRecordApi.page(active.value.kind, {
+        ...params,
+        keyword: canSearch.value ? params.keyword?.trim() || undefined : undefined,
+        externalId: view('externalId') ? params.externalId?.trim() || undefined : undefined,
+        referenceNo: view('referenceNo') ? params.referenceNo?.trim() || undefined : undefined,
+        appId: view('appId') ? params.appId?.trim() || undefined : undefined,
+      });
+      if (!current(request)) return;
+      rows.value = data.list;
+      total.value = data.total;
+    } catch (error) {
+      if (current(request)) {
+        pageError.value = true;
+        errorReporter.captureError(error);
+      }
+    } finally {
+      if (request === epoch) loading.value = false;
+    }
+  }
+  watch([allowed, columnKey, () => user.permissionVersion], loadModules, { immediate: true });
+  onBeforeUnmount(() => ++epoch);
+</script>
+
+<style scoped lang="less">
+  .external-records {
+    min-width: 0;
+  }
+  .scope-note {
+    color: var(--di-secondary);
+    font-size: 13px;
+    text-wrap: balance;
+  }
+  .record-link {
+    max-width: 100%;
+    padding: 0;
+    height: auto;
+  }
+  .record-link :deep(span) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
