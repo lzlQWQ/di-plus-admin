@@ -7,7 +7,7 @@ export interface PersonnelQuery extends PageParamModel {
   extensionFilter?: string;
   ranking?: boolean;
 }
-export type Cell = string | number | boolean | null | undefined;
+export type Cell = string | number | boolean | null | undefined | number[];
 export type Payload = Record<string, Cell> & { id?: Id; version?: number };
 export interface PersonnelRow {
   id: Id;

@@ -1,6 +1,6 @@
 <template>
   <a-modal open title="试算工作日" :width="520" @cancel="emit('close')">
-    <a-form layout="vertical" :disabled="loading" @finish="calculate">
+    <a-form layout="vertical" :disabled="loading" @submit="calculate">
       <a-form-item label="起算日期（含当天）" required>
         <a-date-picker v-model:value="start" value-format="YYYY-MM-DD" :allow-clear="false" />
       </a-form-item>

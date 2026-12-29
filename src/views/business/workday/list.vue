@@ -143,7 +143,7 @@
             </template>
           </RecordTable>
           <div class="query-table-page">
-            <span>已选 {{ list.selected.length }} 天</span>
+            <span class="record-count">已选 {{ list.selected.length }} 天</span>
             <a-pagination
               :current="page"
               :page-size="size"

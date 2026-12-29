@@ -54,6 +54,7 @@
       </div>
       <a-alert v-if="!rule && !hasEmployee" type="warning" message="请先取得业务员工查询权及姓名查看权。" />
       <RecordTable
+        :empty-hint="rule ? undefined : '考勤与人事记录包括员工排班、打卡、请假等登记。'"
         :columns="tools?.arranged ?? columns"
         :data-source="rows"
         :pagination="false"
@@ -71,7 +72,7 @@
           <a-tag v-else-if="column.dataIndex === 'status'" :color="text === 'APPROVED' ? 'green' : text === 'PENDING' ? 'blue' : 'default'">{{
             states[text]
           }}</a-tag>
-          <template v-else-if="['startMinute', 'endMinute'].includes(column.dataIndex)">{{ minutes(text) }}</template>
+          <template v-else-if="timeKeys.includes(column.dataIndex)">{{ minutes(text) }}</template>
           <template v-else-if="column.dataIndex === 'weekMask'">{{ days(text).join('、') }}</template>
           <template v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</template>
         </template>
@@ -105,7 +106,9 @@
     options,
     recordKinds,
     ruleKinds,
+    shiftTimes,
     states,
+    timeKeys,
     type Attendance,
     type Action,
     type Mode,
@@ -150,6 +153,7 @@
     ? {
         kind: '类别',
         name: '规则名称',
+        ...shiftTimes,
         startMinute: '开始',
         endMinute: '结束',
         breakMinutes: '休息（分钟）',

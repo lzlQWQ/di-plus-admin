@@ -18,6 +18,10 @@ export interface Attendance {
   weekMask?: number;
   startMinute?: number;
   endMinute?: number;
+  secondStartMinute?: number;
+  secondEndMinute?: number;
+  thirdStartMinute?: number;
+  thirdEndMinute?: number;
   breakMinutes?: number;
   tolerance?: number;
   paid?: boolean;
@@ -47,6 +51,9 @@ export interface Query {
 }
 export interface Summary {
   period?: string;
+  frozen?: boolean;
+  version?: number;
+  revision?: string;
   scheduled?: number;
   worked?: number;
   leaveMinutes?: number;
@@ -57,6 +64,12 @@ export interface Summary {
   missing?: number;
   rollCalls?: number;
   salary?: string;
+}
+export interface FreezeCommand {
+  employeeId: Id;
+  period: string;
+  version: number;
+  revision: string;
 }
 export interface Calculation {
   month?: string | null;
@@ -80,6 +93,36 @@ export const recordKinds: Record<string, string> = {
 export const states: Record<string, string> = { PENDING: '待审', APPROVED: '已审核', REJECTED: '已驳回', CANCELLED: '已作废', RESTORED: '已归岗' };
 export const options = (labels: Record<string, string>) => Object.entries(labels).map(([value, label]) => ({ value, label }));
 export const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+export const shiftTimes = {
+  startMinute: '第一段开始',
+  endMinute: '第一段结束',
+  secondStartMinute: '第二段开始',
+  secondEndMinute: '第二段结束',
+  thirdStartMinute: '第三段开始',
+  thirdEndMinute: '第三段结束',
+};
+export type TimeKey = keyof typeof shiftTimes;
+export const timeKeys = Object.keys(shiftTimes) as TimeKey[];
+
+export function shiftIssue(data: Partial<Attendance>) {
+  const { startMinute, endMinute, secondStartMinute, secondEndMinute, thirdStartMinute, thirdEndMinute } = data;
+  if (startMinute == null || endMinute == null) return '请填写第一段的开始和结束时间';
+  if ((secondStartMinute == null) !== (secondEndMinute == null)) return '请完整填写第二段的开始和结束时间';
+  if ((thirdStartMinute == null) !== (thirdEndMinute == null)) return '请完整填写第三段的开始和结束时间';
+  if (thirdStartMinute != null && secondStartMinute == null) return '请先填写第二段班次';
+  if (secondStartMinute != null && data.breakMinutes) return '多段班次以段间间隔计休息，请将休息分钟清空或设为 0';
+  const intervals = [[startMinute, endMinute], [secondStartMinute, secondEndMinute], [thirdStartMinute, thirdEndMinute]];
+  let last = startMinute;
+  for (const [from, to] of intervals) {
+    if (from == null || to == null) break;
+    if (from < last) return '请按时间先后填写各段，班次时段不能重叠';
+    if (to <= from) return '结束须晚于开始，跨夜请勾选次日';
+    if (to - startMinute > 1440) return '班次从开始到结束不能超过 24 小时';
+    if ((data.tolerance ?? 0) >= to - from) return '迟到宽限分钟须小于每段时长';
+    last = to;
+  }
+  if ((data.breakMinutes ?? 0) >= endMinute - startMinute) return '休息分钟须小于班次时长';
+}
 export function days(mask = 0) {
   return weekdays.filter((_, index) => mask & (1 << index));
 }
@@ -98,7 +141,7 @@ export function inputKeys(mode: Mode, kind?: string) {
       'kind',
       'name',
       ...(kind === 'SHIFT'
-        ? ['startMinute', 'endMinute', 'breakMinutes', 'tolerance']
+        ? [...timeKeys, 'breakMinutes', 'tolerance']
         : kind === 'ROLL_CALL'
         ? ['startMinute']
         : kind === 'LEAVE'

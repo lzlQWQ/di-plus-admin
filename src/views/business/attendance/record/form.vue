@@ -6,7 +6,9 @@
     :busy="saving || loading"
     :tracking-ready="!loading"
     :navigation="draft.id ? navigation : undefined"
-    :draft="{ ...draft, extensions: design.values.value }"
+    :draft="{ ...draft, employeeIds, extensions: design.values.value }"
+    :change-labels="{ ...shiftTimes, employeeIds: '员工' }"
+    :save-label="saveLabel"
     :save-changes="editable ? save : undefined"
     @close="open = false"
   >
@@ -26,12 +28,22 @@
             ><a-form-item label="规则名称" required
               ><a-input v-model:value.trim="draft.name" :maxlength="80" :disabled="!write('name')" /></a-form-item
           ></a-col>
-          <a-col v-if="shown('employeeId')" :xs="24" :md="12"
-            ><a-form-item :label="draft.kind === 'APPLY' ? '申请员工' : '员工'" required>
-              <CommonSelect v-if="write('employeeId')" v-model:value="draft.employeeId" type="personnelEmployee" remote-search />
+          <a-col v-if="shown('employeeId') && canReadEmployees" :span="24">
+            <a-form-item :label="draft.kind === 'APPLY' ? '申请员工' : '员工'" required data-change-field="employeeIds">
+              <template v-if="write('employeeId')">
+                <CommonSelect
+                  v-model:value="employeeIds"
+                  type="personnelEmployee"
+                  remote-search
+                  multiple
+                  :disabled="saving"
+                  placeholder="搜索员工，可多选"
+                />
+                <div class="attendance-help">已选 {{ employeeIds.length }} 人，最多 100 人。每人生成一张待审单，所有人使用相同的填写内容。</div>
+              </template>
               <span v-else>{{ draft.employeeName || '—' }}</span>
-            </a-form-item></a-col
-          >
+            </a-form-item>
+          </a-col>
           <a-col v-if="shown('day')" :xs="24" :md="12"
             ><a-form-item :label="draft.kind === 'SCHEDULE' ? '排班起始日（周一）' : draft.kind === 'APPLY' ? '要求到岗日期' : '考勤日期'" required>
               <a-date-picker v-model:value="draft.day" value-format="YYYY-MM-DD" :disabled="!write('day')" /> </a-form-item
@@ -55,10 +67,14 @@
             ><a-form-item label="一周上班日" required>
               <a-checkbox-group :value="days(draft.weekMask)" :options="weekdays" :disabled="!write('weekMask')" @change="setDays" /> </a-form-item
           ></a-col>
+          <a-col v-if="shift && timeKeys.some((key) => extraTime(key) && shown(key))" :span="24">
+            <div class="attendance-help shift-tip">按先后顺序填写，最多三段。跨过午夜的时间请勾选“次日”。多段班次按段间间隔休息，无需再填休息分钟。</div>
+          </a-col>
           <template v-for="key in timeKeys" :key="key">
             <a-col v-if="shown(key)" :xs="24" :md="12"
-              ><a-form-item :label="key === 'startMinute' ? '开始时间' : '结束时间'" required>
+              ><a-form-item :name="key" :label="shift ? shiftTimes[key] : key === 'startMinute' ? '开始时间' : '结束时间'" :required="required(key)">
                 <a-space
+                  wrap
                   ><a-time-picker
                     :value="minutes(draft[key]).replace('次日 ', '') || undefined"
                     format="HH:mm"
@@ -67,13 +83,14 @@
                     @change="(_: unknown, v: string | string[]) => setTime(key, v)"
                   />
                   <a-checkbox
-                    v-if="key === 'endMinute'"
-                    :checked="(draft.endMinute ?? 0) >= 1440"
-                    :disabled="!write(key) || draft.endMinute == null"
-                    @change="setNextDay"
+                    v-if="!rule || key !== 'startMinute'"
+                    :checked="(draft[key] ?? 0) >= 1440"
+                    :disabled="!write(key) || draft[key] == null"
+                    @change="setNextDay(key, $event)"
                     >次日</a-checkbox
                   >
                 </a-space>
+                <div v-if="editable && !write(key)" class="attendance-denied">【无修改权限】</div>
               </a-form-item></a-col
             >
           </template>
@@ -130,7 +147,7 @@
       <a-space style="margin-right: auto"
         ><a-button :disabled="saving" @click="close()">取消</a-button>
         <a-button v-if="editable" type="primary" :loading="saving" :disabled="loading" data-design-button="保存" @click="save"
-          >保存</a-button
+          >{{ saveLabel }}</a-button
         ></a-space
       >
     </template>
@@ -148,11 +165,16 @@
     recordKinds,
     ruleFor,
     ruleKinds,
+    shiftIssue,
+    shiftTimes,
     states,
+    timeKeys,
     weekdays,
     type Attendance,
     type Mode,
+    type TimeKey,
   } from '/@/api/business/attendance/record/record-model';
+  import type { Id } from '/@/types/id';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
@@ -161,7 +183,7 @@
   import DesignTools from '/@/components/business/design/design-tools.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   const props = defineProps<{ mode: Mode; navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [] }>();
@@ -172,6 +194,9 @@
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const draft = ref<Partial<Attendance>>({});
   const original = ref<Partial<Attendance>>({});
+  const employeeIds = ref<Id[]>([]);
+  const saveLabel = computed(() => (employeeIds.value.length > 1 ? '保存（' + employeeIds.value.length + ' 人）' : '保存'));
+  const canReadEmployees = computed(() => user.hasPermission('personnel:employee:query') && user.canViewField('personnelEmployee', 'name'));
   const open = ref(false),
     loading = ref(false),
     saving = ref(false);
@@ -200,20 +225,24 @@
     disabledFlag: '是否停用',
   };
   const countKeys = ['breakMinutes', 'tolerance', 'headcount'] as const;
-  const timeKeys = ['startMinute', 'endMinute'] as const;
+  const shift = computed(() => rule && draft.value.kind === 'SHIFT');
+  const extraTime = (key: string) => key.startsWith('second') || key.startsWith('third');
   const booleanKeys = ['paid', 'present', 'disabledFlag'] as const;
   function required(key: string) {
     if (key === 'remark') return !rule && ['CORRECTION', 'OUTSIDE', 'LEAVE'].includes(draft.value.kind ?? '');
-    return !['breakMinutes', 'tolerance', 'disabledFlag'].includes(key);
+    return !extraTime(key) && !['breakMinutes', 'tolerance', 'disabledFlag'].includes(key);
   }
-  function setNextDay(event: { target: { checked?: boolean } }) {
-    draft.value.endMinute = ((draft.value.endMinute ?? 0) % 1440) + (event.target.checked ? 1440 : 0);
+  function setNextDay(key: TimeKey, event: { target: { checked?: boolean } }) {
+    const minute = draft.value[key];
+    if (!write(key) || minute == null || (rule && key === 'startMinute')) return;
+    draft.value[key] = (minute % 1440) + (event.target.checked ? 1440 : 0);
   }
   function setDays(values: unknown[]) {
     draft.value.weekMask = weekdays.reduce((mask, d, i) => (values.includes(d) ? mask | (1 << i) : mask), 0);
   }
-  function setTime(key: (typeof timeKeys)[number], value: string | string[]) {
-    const nextDay = key === 'endMinute' && (draft.value.endMinute ?? 0) >= 1440;
+  function setTime(key: TimeKey, value: string | string[]) {
+    if (!write(key)) return;
+    const nextDay = (draft.value[key] ?? 0) >= 1440;
     if (!value || typeof value !== 'string') {
       draft.value[key] = undefined;
       return;
@@ -257,6 +286,7 @@
     loading.value = true;
     open.value = true;
     draft.value = {};
+    employeeIds.value = [];
     ruleOptions.value = [];
     try {
       if (!design.schema.value) await design.refresh();
@@ -282,26 +312,48 @@
     const session = captureSession();
     try {
       if (!design.schema.value || revision !== design.schema.value.revision) return message.warning('页面设置已变化，请重新打开');
-      const data = draft.value;
+      const data = { ...draft.value };
+      const employees = employeeIds.value;
+      if (!rule && !data.id) {
+        if (!write('employeeId') || !canReadEmployees.value) return message.warning('请确认业务员工查询、姓名及考勤员工新增权限');
+        if (!employees.length || employees.length > 100 || new Set(employees).size !== employees.length)
+          return message.warning('请选择 1 至 100 名不同的员工');
+        data.employeeId = employees[0];
+      }
       const body: Record<string, unknown> = data.id ? { id: data.id, version: data.version } : {};
       for (const key of keys.value as (keyof Attendance)[]) {
         const value = data[key];
         if (required(key) && (!data.id || write(key)) && (value == null || value === '')) return message.warning('请填写必填项并确认相关字段权限');
-        if (write(key) && value !== original.value[key]) body[key] = value ?? null;
+        if (write(key) && (value ?? null) !== (original.value[key] ?? null)) body[key] = value ?? null;
       }
+      if (shift.value && timeKeys.every(shown) && timeKeys.some(write)) {
+        const issue = shiftIssue(data);
+        if (issue) return message.warning(issue);
+      }
+      if (!rule && data.startMinute != null && data.endMinute != null && (write('startMinute') || write('endMinute')) && data.endMinute <= data.startMinute)
+        return message.warning('结束须晚于开始，跨夜请核对起止时间是否勾选次日');
       const problem = fieldIssue(design.fields.value, design.values.value, design.initial.value, !data.id);
       if (problem) return message.warning(problem.message);
+      if (data.id && Object.keys(body).length === 2 && !Object.keys(design.patch.value ?? {}).length) return message.info('没有需要保存的修改');
       body.extensions = design.patch.value;
       if (!isCurrentSession(session)) return;
       if (data.id) await attendanceApi.update(props.mode, body);
+      else if (!rule && employees.length > 1) await attendanceApi.createBatch(employees.map((employeeId) => ({ ...body, employeeId })));
       else await attendanceApi.create(props.mode, body);
       if (isCurrentSession(session)) {
-        message.success('保存成功');
+        message.success(employees.length > 1 ? '已生成 ' + employees.length + ' 张待审单' : '保存成功');
         open.value = false;
         emit('reloadList');
       }
     } catch (e) {
-      if (isCurrentSession(session)) errorReporter.captureError(e);
+      if (isCurrentSession(session)) {
+        errorReporter.captureError(e);
+        const { code } = readSaveFailure(e);
+        if (code == null || code === 30004 || code === 30038) {
+          open.value = false;
+          emit('reloadList');
+        }
+      }
     } finally {
       saving.value = false;
     }
@@ -312,7 +364,22 @@
       ++epoch;
       open.value = false;
       draft.value = {};
+      employeeIds.value = [];
+      ruleOptions.value = [];
+      ++optionsEpoch;
     }
   );
   defineExpose({ open, saving, showModal, requestClose: () => panel.value?.requestClose() });
 </script>
+<style scoped>
+  .attendance-help {
+    color: var(--di-secondary);
+    margin-top: 4px;
+  }
+  .shift-tip {
+    margin: 0 0 12px;
+  }
+  .attendance-denied {
+    color: var(--record-danger);
+  }
+</style>

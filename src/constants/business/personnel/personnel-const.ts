@@ -1,5 +1,12 @@
 import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import type { PersonnelRow, Payload } from '/@/api/business/personnel/personnel-model';
+import type { Visible, Values } from '/@/components/business/design/page-design';
+import dayjs from 'dayjs';
+
+export const GRADE_DIRECTORY = 'personnel_grade';
+export const SKILL_DIRECTORY = 'personnel_skill';
+export const MAX_CAPACITY_DAYS = 31;
+export const WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map((label, index) => ({ label, value: index + 1 }));
 
 export type Kind = 'employee' | 'team' | 'capacity';
 export interface Field {
@@ -85,6 +92,10 @@ export function payload(kind: Kind, draft: Payload, old: Payload, writable: (fie
     if (field.calculated || (old.id && field.fixed) || !writable(field)) continue;
     const value = draft[key];
     if (value !== old[key]) body[key as string] = value === '' || value == null ? null : value;
+    if (kind === 'capacity' && !old.id && key === 'workDate' && value && draft.endDate) {
+      body.endDate = draft.endDate;
+      if (Array.isArray(draft.weekdays)) body.weekdays = draft.weekdays;
+    }
   }
   if (old.id) {
     body.id = old.id;
@@ -98,4 +109,80 @@ export function visible(field: Field, view: (key: string) => boolean) {
   if (field.key === 'totalScore') return ['skillScore', 'qualityScore', 'speedScore'].every(view);
   if (field.key === 'personHours') return ['hours', 'people', 'extraHours', 'extraPeople'].every(view);
   return true;
+}
+
+/** 仅展开连续新建的自然日。旧日期固定，省略截止日期仍登记一天。 */
+export function capacityDays(start?: string, end?: string) {
+  if (!start) return 0;
+  return end ? dayjs(end).diff(dayjs(start), 'day') + 1 : 1;
+}
+
+export function matchingDays(start: string | undefined, days: number, weekdays: number[]) {
+  if (!start || days < 1 || days > MAX_CAPACITY_DAYS) return 0;
+  const first = dayjs(start).day();
+  let count = 0;
+  for (let offset = 0; offset < days; offset++) {
+    if (weekdays.includes((first + offset) % 7 || 7)) count++;
+  }
+  return count;
+}
+
+interface SkillNode {
+  value: string;
+  title: string;
+  selectable: boolean;
+  children?: SkillNode[];
+}
+
+/** 字典中的完整路径就是员工保存的技能文本，自动补出的上级只作导航。 */
+export function skillTree(paths: string[]) {
+  const roots: SkillNode[] = [];
+  const nodes = new Map<string, SkillNode>();
+  for (const path of paths) {
+    const parts = path.split('/').map((name) => name.trim());
+    if (parts.some((name) => !name || name.includes('、')) || path.length > 256) continue;
+    let parent: SkillNode | undefined;
+    let value = '';
+    for (const name of parts) {
+      value = value ? value + '/' + name : name;
+      let node = nodes.get(value);
+      if (!node) {
+        node = { value, title: name, selectable: false };
+        nodes.set(value, node);
+        if (parent) (parent.children ??= []).push(node);
+        else roots.push(node);
+      }
+      parent = node;
+    }
+    if (parent) parent.selectable = true;
+  }
+  return roots;
+}
+
+/** 保留手输历史资料，重复选同一路径时保持原文。 */
+export function appendSkill(current: string | undefined, path: string) {
+  if (!current?.trim()) return path;
+  if (current.split('、').some((item) => item.trim() === path)) return current;
+  return current + '、' + path;
+}
+
+/** 只使用当前获准显示的评分，不把公司扩展评分合入业务总分。 */
+export function radarScores(draft: Payload, view: (key: string) => boolean, extra: Visible[], values: Values) {
+  const inputs = ['qualityScore', 'speedScore', 'skillScore'];
+  const scores: { label: string; score: number }[] = [];
+  if (!view('totalScore') || !inputs.every(view)) return scores;
+  for (const field of pages.employee.fields) {
+    if (!inputs.includes(field.key)) continue;
+    const score = draft[field.key];
+    if (typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > 100) return [];
+    scores.push({ label: field.label, score });
+  }
+  for (const { field } of extra) {
+    if (field.kind !== 'NUMBER' || !field.active || !field.name.endsWith('评分')) continue;
+    const raw = values[field.code]?.[0]?.trim();
+    if (!raw) continue;
+    const score = Number(raw);
+    if (Number.isFinite(score) && score >= 0 && score <= 100) scores.push({ label: field.name, score });
+  }
+  return scores;
 }

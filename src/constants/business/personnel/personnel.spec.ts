@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { pages, payload, visible } from '/@/constants/business/personnel/personnel-const';
+import {
+  appendSkill,
+  capacityDays,
+  matchingDays,
+  pages,
+  payload,
+  radarScores,
+  skillTree,
+  visible,
+} from '/@/constants/business/personnel/personnel-const';
+import type { Visible } from '/@/components/business/design/page-design';
 
 describe('人员档案', () => {
   it('计算列不提交，撤销任一分项查看后同步隐藏合计', () => {
@@ -18,5 +28,41 @@ describe('人员档案', () => {
     const old = { id: '5', version: 2, remark: '日班', scheduled: true, hours: '9.00' };
     const next = { ...old, remark: '', scheduled: false, hours: '12.00' };
     expect(payload('team', next, old, (field) => field.key !== 'hours')).toEqual({ id: '5', version: 2, scheduled: false, remark: null });
+  });
+
+  it('连续日期只随有权新建的工作日发送，不能借用编辑改期', () => {
+    const values = { workDate: '2028-02-28', endDate: '2028-03-01' };
+    expect(capacityDays(values.workDate, values.endDate)).toBe(3);
+    expect(capacityDays(values.workDate)).toBe(1);
+    expect(capacityDays(values.endDate, values.workDate)).toBeLessThan(1);
+    expect(matchingDays(values.workDate, 7, [2, 7])).toBe(2);
+    expect(matchingDays(values.workDate, 3, [7])).toBe(0);
+    expect(matchingDays(values.workDate, 3, [2, 2])).toBe(1);
+    expect(matchingDays(values.workDate, 32, [1])).toBe(0);
+    expect(payload('capacity', { ...values, weekdays: [2] }, {}, () => true)).toEqual({ ...values, weekdays: [2] });
+    expect(payload('capacity', values, {}, () => true)).toEqual(values);
+    expect(payload('capacity', values, {}, (field) => field.key !== 'workDate')).toEqual({});
+    expect(payload('capacity', values, { id: '72', version: 2 }, () => true)).toEqual({ id: '72', version: 2 });
+  });
+
+  it('分层技能合并同级路径，忽略错误路径，不改旧文本或重复技能', () => {
+    const nodes = skillTree(['平车/上领', '平车/装袋', '平车/装袋', '手工/装袋', '平车//折边', '错误、名称']);
+    expect(nodes.map((node) => node.title)).toEqual(['平车', '手工']);
+    expect(nodes[0].selectable).toBe(false);
+    expect(nodes[0].children?.map((node) => node.value)).toEqual(['平车/上领', '平车/装袋']);
+    expect(nodes[1].children?.[0].value).toBe('手工/装袋');
+    expect(appendSkill('历史技能', '平车/上领')).toBe('历史技能、平车/上领');
+    expect(appendSkill('历史技能、平车/上领', '平车/上领')).toBe('历史技能、平车/上领');
+  });
+
+  it('雷达保留零分，只收录已授权的百分制扩展评分，撤权或三项未齐不展示', () => {
+    const draft = { qualityScore: 90, speedScore: 80, skillScore: 0 };
+    const field = { code: 'rate', name: '工艺评分', kind: 'NUMBER', anchor: 'record', active: true, searchable: false, inList: false } as const;
+    const extra: Visible[] = [{ field, options: [], edit: false, create: false }];
+    expect(radarScores(draft, () => true, extra, { rate: ['96.5'] }).map((item) => item.score)).toEqual([90, 80, 0, 96.5]);
+    expect(radarScores(draft, () => true, extra, { rate: ['101'] })).toHaveLength(3);
+    expect(radarScores(draft, () => true, [], { rate: ['50'] })).toHaveLength(3);
+    expect(radarScores(draft, (key) => key !== 'qualityScore', extra, {})).toEqual([]);
+    expect(radarScores({ ...draft, skillScore: undefined }, () => true, extra, {})).toEqual([]);
   });
 });

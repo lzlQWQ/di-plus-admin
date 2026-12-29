@@ -19,7 +19,13 @@
         <a-form ref="form" :model="draft" layout="vertical" :disabled="readOnly || saving">
           <a-card size="small" :bordered="false" :title="page.title">
             <a-row :gutter="16">
-              <a-col v-for="f in displayed" :key="f.key" :xs="24" :sm="12" :lg="f.key === 'remark' || f.key === 'skills' ? 24 : 8">
+              <a-col
+                v-for="f in displayed"
+                :key="f.key"
+                :xs="24"
+                :sm="f.key === 'skills' ? 24 : 12"
+                :lg="f.key === 'remark' || f.key === 'skills' ? 24 : f.key === 'workDate' && !old.id ? 16 : 8"
+              >
                 <a-form-item
                   :name="f.key"
                   :label="f.label"
@@ -27,6 +33,68 @@
                   :rules="canWrite(f) && (f.required || (old.id && f.key === 'code')) ? [{ required: true, message: '请填写' + f.label }] : []"
                 >
                   <template v-if="!canWrite(f)">{{ show(f) }}</template>
+                  <div v-else-if="f.key === 'workDate' && !old.id" class="capacity-dates">
+                    <a-date-picker
+                      :value="textValue('workDate')"
+                      value-format="YYYY-MM-DD"
+                      placeholder="开始日期"
+                      @update:value="assign('workDate', $event)"
+                    />
+                    <span>至</span>
+                    <a-form-item-rest>
+                      <a-date-picker
+                        :value="textValue('endDate')"
+                        value-format="YYYY-MM-DD"
+                        placeholder="留空只登记一天"
+                        data-change-field="endDate"
+                        @update:value="setEndDate"
+                      />
+                    </a-form-item-rest>
+                  </div>
+                  <template v-else-if="f.key === 'grade'">
+                    <a-input
+                      :value="textValue('grade')"
+                      :maxlength="f.max"
+                      placeholder="填写等级"
+                      allow-clear
+                      @update:value="assign('grade', $event)"
+                    >
+                      <template v-if="gradeOptions.length" #addonAfter>
+                        <a-form-item-rest>
+                          <DictSelect
+                            :dict-code="GRADE_DIRECTORY"
+                            :options="gradeOptions"
+                            :disabled="saving"
+                            mode=""
+                            width="115px"
+                            placeholder="等级目录"
+                            @change="chooseGrade"
+                          />
+                        </a-form-item-rest>
+                      </template>
+                    </a-input>
+                  </template>
+                  <div v-else-if="f.key === 'skills'" class="skill-input">
+                    <a-form-item-rest v-if="skills.length">
+                      <a-tree-select
+                        :value="undefined"
+                        :tree-data="skills"
+                        :disabled="saving"
+                        show-search
+                        tree-node-filter-prop="value"
+                        tree-default-expand-all
+                        placeholder="从技能树追加"
+                        @change="chooseSkill"
+                      />
+                    </a-form-item-rest>
+                    <a-input
+                      :value="textValue('skills')"
+                      :maxlength="f.max"
+                      :placeholder="f.placeholder"
+                      allow-clear
+                      @update:value="assign('skills', $event)"
+                    />
+                  </div>
                   <CommonSelect
                     v-else-if="f.key === 'teamId'"
                     type="personnelTeam"
@@ -77,12 +145,41 @@
                 </a-form-item>
               </a-col>
             </a-row>
-            <a-typography-text v-if="kind === 'employee' && view('totalScore')" type="secondary"
-              >三项评分各为 0 至 100 分。全部填写后按总分排名。</a-typography-text
-            >
+            <template v-if="kind === 'employee' && ratingsVisible">
+              <a-typography-text type="secondary">三项评分各为 0 至 100 分。全部填写后按总分排名。</a-typography-text>
+              <figure v-if="scores.length" class="employee-radar">
+                <svg viewBox="-122 -122 244 244" role="img" aria-label="员工能力雷达图，编号对应右侧评分">
+                  <polygon v-for="level in [25, 50, 75, 100]" :key="level" :points="points(level)" fill="none" stroke="currentColor" opacity="0.2" />
+                  <g v-for="(axis, index) in axes" :key="index">
+                    <line x1="0" y1="0" :x2="axis.x" :y2="axis.y" stroke="currentColor" opacity="0.25" />
+                    <text :x="axis.x * 1.11" :y="axis.y * 1.11" fill="currentColor" text-anchor="middle" dominant-baseline="middle">
+                      {{ index + 1 }}
+                    </text>
+                  </g>
+                  <polygon :points="points()" fill="currentColor" fill-opacity="0.17" stroke="currentColor" stroke-width="2" />
+                </svg>
+                <figcaption>
+                  <strong>能力雷达图</strong>
+                  <ol>
+                    <li v-for="(item, index) in scores" :key="index">{{ item.label }} {{ item.score }} 分</li>
+                  </ol>
+                  <a-typography-text v-if="scores.length > 3" type="secondary">扩展评分只作对照，不计入综合分。</a-typography-text>
+                </figcaption>
+              </figure>
+            </template>
             <a-typography-text v-if="kind === 'capacity'" type="secondary"
               >基础人数与每人工时留空时取班组标准。合计人时按调整后人数乘以每人当日总工时计算。</a-typography-text
             >
+            <template v-if="kind === 'capacity' && !old.id && draft.endDate && canSetDates">
+              <a-form-item label="登记星期" name="weekdays" data-change-field="weekdays">
+                <a-checkbox-group :value="weekdays" :options="WEEKDAYS" @change="setWeekdays" />
+              </a-form-item>
+              <a-alert
+                show-icon
+                :type="periodError ? 'warning' : 'info'"
+                :message="periodError || '将登记 ' + days + ' 天。各日共用本次填写的资料和动态字段。任一天重复则整批不保存。'"
+              />
+            </template>
           </a-card>
         </a-form>
         <InlineFields :disabled="readOnly || saving" :unsaved="dirty" />
@@ -101,7 +198,9 @@
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
         <a-button :disabled="busy" @click="closePanel()">{{ readOnly ? '关闭' : '取消' }}</a-button>
-        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || (!!old.id && !dirty)" @click="save">保存</a-button>
+        <a-button v-if="!readOnly" type="primary" :loading="saving" :disabled="loading || !!periodError || (!!old.id && !dirty)" @click="save">
+          {{ !periodError && days > 1 ? '保存 ' + days + ' 天' : '保存' }}
+        </a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -114,10 +213,27 @@
   import { teamApi } from '/@/api/business/personnel/team/team-api';
   import { capacityApi } from '/@/api/business/personnel/capacity/capacity-api';
   import type { Cell, Payload, PersonnelRow } from '/@/api/business/personnel/personnel-model';
-  import { pages, payload, visible, type Field, type Kind } from '/@/constants/business/personnel/personnel-const';
+  import {
+    appendSkill,
+    capacityDays,
+    GRADE_DIRECTORY,
+    matchingDays,
+    MAX_CAPACITY_DAYS,
+    pages,
+    payload,
+    radarScores,
+    SKILL_DIRECTORY,
+    skillTree,
+    visible,
+    WEEKDAYS,
+    type Field,
+    type Kind,
+  } from '/@/constants/business/personnel/personnel-const';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import DictSelect from '/@/components/support/dict-select/index.vue';
+  import { useDictStore } from '/@/store/modules/system/dict';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -131,7 +247,7 @@
   const extra = useInlineFields(page.resource);
   const user = useUserStore();
   const session = captureSession();
-  const labels = Object.fromEntries(page.fields.map((f) => [f.key, f.label]));
+  const labels = { ...Object.fromEntries(page.fields.map((f) => [f.key, f.label])), endDate: '截止日期', weekdays: '登记星期' };
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
   const form = shallowRef<FormInstance>();
   const draft = ref<Payload>({});
@@ -156,7 +272,57 @@
     !(f.fixed && old.value.id) &&
     view(f.key) &&
     user.canEditField(page.resource + (old.value.id ? '' : 'Create'), f.key);
-  const dirty = computed(() => !loading.value && (extra.dirty.value || page.fields.some((f) => draft.value[f.key] !== old.value[f.key])));
+  const dirty = computed(
+    () => !loading.value && (!!draft.value.endDate || extra.dirty.value || page.fields.some((f) => draft.value[f.key] !== old.value[f.key]))
+  );
+  const canSetDates = computed(() => displayed.value.some((field) => field.key === 'workDate' && canWrite(field)));
+  const dateSpan = computed(() => (props.kind === 'capacity' && !old.value.id ? capacityDays(textValue('workDate'), textValue('endDate')) : 0));
+  const weekdays = computed(() => (Array.isArray(draft.value.weekdays) ? draft.value.weekdays : WEEKDAYS.map((day) => day.value)));
+  const days = computed(() => matchingDays(textValue('workDate'), dateSpan.value, weekdays.value));
+  function setEndDate(value: string | null | undefined) {
+    assign('endDate', value);
+    if (!value) delete draft.value.weekdays;
+  }
+  function setWeekdays(value: number[]) {
+    assign('weekdays', value);
+  }
+  const periodError = computed(() => {
+    if (!draft.value.endDate) return '';
+    if (!draft.value.workDate) return '请选择开始日期';
+    if (dateSpan.value < 1) return '截止日期不能早于开始日期';
+    if (dateSpan.value > MAX_CAPACITY_DAYS) return '起止日期跨度最多 ' + MAX_CAPACITY_DAYS + ' 天';
+    return days.value ? '' : '请至少选择一个在日期范围内的星期';
+  });
+  const dict = useDictStore();
+  const directory = (code: string) =>
+    dict.getDictData(code).filter((entry) => !entry.disabledFlag && !entry.dictDisabledFlag && entry.dataLabel.trim());
+  const gradeOptions = computed(() => directory(GRADE_DIRECTORY).filter((entry) => entry.dataLabel.length <= 32));
+  const skills = computed(() => skillTree(directory(SKILL_DIRECTORY).map((entry) => entry.dataLabel)));
+  function chooseGrade(key?: string) {
+    const option = gradeOptions.value.find((entry) => entry.dataValue === key);
+    if (option) assign('grade', option.dataLabel);
+  }
+  function chooseSkill(path: string) {
+    const next = appendSkill(textValue('skills'), path);
+    if (next.length > 256) return message.warning('技能合计最多 256 个字，请先精简已有内容');
+    assign('skills', next);
+  }
+  const ratingsVisible = computed(() => ['qualityScore', 'speedScore', 'skillScore', 'totalScore'].every(view));
+  const scores = computed(() => radarScores(draft.value, view, extra.visible.value, extra.design.values.value));
+  const axes = computed(() =>
+    scores.value.map((_entry, index) => {
+      const angle = (2 * Math.PI * index) / scores.value.length;
+      return { x: 100 * Math.sin(angle), y: -100 * Math.cos(angle) };
+    })
+  );
+  function points(level?: number) {
+    return axes.value
+      .map((axis, index) => {
+        const ratio = (level ?? scores.value[index].score) / 100;
+        return [axis.x * ratio, axis.y * ratio].join(',');
+      })
+      .join(' ');
+  }
   function assign(key: string, value: Cell) {
     draft.value[key] = value;
   }
@@ -175,6 +341,10 @@
   }
   function show(field: Field) {
     if (field.key === 'teamId') return teamName.value || '—';
+    if (field.key === 'totalScore') {
+      if (!scores.value.length) return '—';
+      return scores.value.slice(0, 3).reduce((sum, item) => sum + item.score, 0);
+    }
     const value = draft.value[field.key];
     if (typeof value === 'boolean') return value ? '是' : '否';
     return value ?? '—';
@@ -224,12 +394,14 @@
     loading.value = true;
     opened.value = true;
     try {
+      let detail: PersonnelRow | undefined;
       if (id) {
         const { data } = await api.queryDetail(id);
         if (token !== seq || !isCurrentSession(session)) return;
         initialize(data);
+        detail = data;
       }
-      await extra.load(id, old.value.version);
+      await extra.load(id, old.value.version, false, detail, !readOnly.value);
       if (token !== seq || !isCurrentSession(session)) return;
       await nextTick();
       panel.value?.resetChanges();
@@ -242,7 +414,7 @@
     }
   }
   async function save() {
-    if (busy.value || readOnly.value || !isCurrentSession(session)) return;
+    if (busy.value || readOnly.value || periodError.value || !isCurrentSession(session)) return;
     saving.value = true;
     const token = seq;
     try {
@@ -274,3 +446,38 @@
     seq++;
   });
 </script>
+<style scoped lang="less">
+  .capacity-dates,
+  .skill-input,
+  .employee-radar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .capacity-dates :deep(.ant-picker),
+  .skill-input :deep(.ant-select) {
+    flex: 1 1 145px;
+    min-width: 0;
+  }
+  .skill-input :deep(.ant-input-affix-wrapper) {
+    flex: 3 1 240px;
+  }
+  .employee-radar {
+    gap: 24px;
+    margin: 12px 0 0;
+    svg {
+      width: min(100%, 210px);
+      color: var(--di-primary, #5e43ca);
+      font-size: 14px;
+    }
+    figcaption {
+      flex: 1 1 180px;
+      overflow-wrap: anywhere;
+    }
+    ol {
+      padding-left: 22px;
+      margin: 6px 0;
+    }
+  }
+</style>
