@@ -65,7 +65,7 @@ export function changeLabel(value?: string | null) {
 
 export const columns: CatalogColumn[] = [
   { dataIndex: 'code', title: '物料编码', width: 210 },
-  { dataIndex: 'imageIds', title: '图片', width: 90 },
+  { dataIndex: 'imageIds', title: '正面 / 背面', width: 135 },
   { dataIndex: 'name', title: '物料名称', width: 220 },
   { dataIndex: 'changeState', title: '变更申请', width: 110 },
   { dataIndex: 'categoryId', title: '物料分类', width: 220 },
@@ -76,9 +76,22 @@ export const columns: CatalogColumn[] = [
   { dataIndex: 'fabricWidth', title: '幅宽（cm）', width: 150 },
   { dataIndex: 'purchaseUnitId', title: '采购单位', width: 150 },
   { dataIndex: 'processUnitId', title: '工艺单位', width: 150 },
-  { dataIndex: 'supplierName', title: '供应商', width: 150 },
+  { dataIndex: 'supplierName', title: '供应商（原值）', width: 170 },
+  { dataIndex: 'supplierArchiveCode', title: '供应商编码', width: 150 },
+  { dataIndex: 'supplierArchiveName', title: '供应商名称', width: 210 },
+  { dataIndex: 'costPrice', title: '成本单价', width: 130 },
   { dataIndex: 'purchasePrice', title: '含税采购价', width: 150 },
   ...materialLinks.map(({ label, title }) => ({ dataIndex: label, title, width: 220, ellipsis: true })),
   { dataIndex: 'remark', title: '备注', width: 220, ellipsis: true },
   { dataIndex: 'disabledFlag', title: '状态', width: 150 },
+];
+
+// 新库与待整理共用原档案，优先展示识别物料与整理归类所需的信息。
+const libraryKeys = ['disabledFlag', 'imageIds', 'code', 'name', 'purchaseUnitId', 'costPrice', 'supplierArchiveCode', 'supplierArchiveName', 'remark'];
+export const libraryColumns: CatalogColumn[] = [
+  ...libraryKeys.flatMap(key => columns.filter(column => column.dataIndex === key)),
+  { dataIndex: 'normalizeIssue', title: '待整理原因', width: 220 },
+  { dataIndex: 'firstName', title: '一级分类', width: 150 },
+  { dataIndex: 'srmCategoryName', title: '二级分类', width: 180 },
+  ...columns.filter(column => !libraryKeys.includes(column.dataIndex)),
 ];

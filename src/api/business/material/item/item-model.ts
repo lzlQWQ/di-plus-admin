@@ -97,6 +97,17 @@ export interface MaterialLocationView extends MaterialLocation {
 }
 
 export interface MaterialItemVO {
+  mainName?: string;
+  firstName?: string;
+  srmCategoryId?: Id;
+  srmCategoryName?: string;
+  normalizeIssue?: string | null;
+  supplierArchiveCode?: string;
+  supplierArchiveName?: string;
+  purchaseUnitText?: string;
+  categoryAlias?: string;
+  sourceId?: string;
+  lastSyncTime?: string;
   readonly barcodes?: MaterialBarcode[] | null;
   changeName?: string | null;
   changeCategoryId?: Id | null;
@@ -161,7 +172,13 @@ export interface MaterialItemVO {
   updateTime?: string | null;
 }
 
-export type MaterialItemInput = { locations?: MaterialLocation[] } & Pick<
+export type MaterialItemInput = {
+  locations?: MaterialLocation[];
+  srmCategoryId?: Id;
+  selectionConfirmed?: boolean;
+  selectionReason?: string;
+  selectionStamp?: string;
+} & Pick<
   MaterialItemVO,
   | 'code'
   | 'imageIds'
@@ -203,6 +220,16 @@ export type MaterialItemInput = { locations?: MaterialLocation[] } & Pick<
 >;
 
 export interface MaterialItemQueryDTO {
+  normalized?: boolean;
+  code?: string;
+  name?: string;
+  firstName?: string;
+  srmCategoryId?: Id;
+  supplierId?: Id;
+  formerSupplierId?: Id;
+  supplyArchiveId?: Id;
+  supplierArchiveCode?: string;
+  supplierArchiveName?: string;
   locationName?: string;
   voucherSubjectId?: Id;
   bindItemId?: Id;

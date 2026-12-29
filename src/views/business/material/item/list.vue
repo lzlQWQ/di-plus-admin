@@ -1,10 +1,10 @@
 <template>
   <div
     class="product-catalog material-catalog"
-    v-if="props.accessory ? user.hasPermission('material:accessory:query') : user.hasPermission('material:item:query')"
+    v-if="allowed"
   >
     <CategoryTreeSelect
-      v-if="wide && view('categoryId') && user.hasPermission('material:category:query')"
+      v-if="!library && !archiveId && wide && view('categoryId') && user.hasPermission('material:category:query')"
       sidebar="物料分类"
       :archive="resource" material v-model:value="query.categoryId"
       :disabled="locked"
@@ -12,13 +12,42 @@
     />
     <a-form class="query-form" :disabled="locked" :model="query" @finish="search">
       <a-row class="query-form-row">
-        <a-form-item label="关键词" class="query-form-item">
+        <a-form-item v-if="library" class="query-form-item">
+          <a-radio-group v-model:value="query.normalized" button-style="solid" @change="switchLibrary">
+            <a-radio-button :value="true">规范库</a-radio-button>
+            <a-radio-button :value="false">待整理</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+        <template v-if="library || archiveId">
+          <a-form-item v-if="view('code')" label="物料编码" class="query-form-item">
+            <a-input v-model:value.trim="query.code" allow-clear style="width: 145px" />
+          </a-form-item>
+          <a-form-item v-if="view('name')" label="物料名称" class="query-form-item">
+            <a-input v-model:value.trim="query.name" allow-clear style="width: 145px" />
+          </a-form-item>
+          <a-form-item v-if="view('supplierArchiveCode') && !archiveId" label="供应商编码" class="query-form-item">
+            <a-input v-model:value.trim="query.supplierArchiveCode" allow-clear style="width: 145px" />
+          </a-form-item>
+          <a-form-item v-if="view('supplierArchiveName') && !archiveId" label="供应商名称" class="query-form-item">
+            <a-input v-model:value.trim="query.supplierArchiveName" allow-clear style="width: 160px" />
+          </a-form-item>
+          <a-form-item v-if="view('firstName')" label="一级" class="query-form-item">
+            <a-input v-model:value.trim="query.firstName" :disabled="query.normalized === false" allow-clear placeholder="一级分类" style="width: 130px"
+              @update:value="query.srmCategoryId = undefined" />
+          </a-form-item>
+          <a-form-item v-if="view('srmCategoryName')" label="二级" class="query-form-item">
+            <CategorySelect :value="query.srmCategoryId" :disabled="query.normalized === false"
+              @update:value="query.srmCategoryId = typeof $event === 'string' ? $event : undefined" :main-name="accessory ? '辅料' : '面料'" :first-name="query.firstName"
+              width="180px" include-disabled placeholder="全部分类" @change="search" />
+          </a-form-item>
+        </template>
+        <a-form-item v-else label="关键词" class="query-form-item">
           <a-input v-model:value.trim="query.keyword" allow-clear style="width: clamp(152px, 16cqi, 200px)" placeholder="编码 / 名称 / 成分 / 供应商" />
         </a-form-item>
-        <a-form-item v-if="!wide && view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
+        <a-form-item v-if="(!wide || archiveId) && !library && view('categoryId') && user.hasPermission('material:category:query')" class="query-form-item" label="物料分类">
           <CategoryTreeSelect :archive="resource" v-model:value="query.categoryId" material width="200px" @change="search" />
         </a-form-item>
-        <a-form-item v-if="view('locationNames')" label="货位" class="query-form-item">
+        <a-form-item v-if="!archiveId && !library && view('locationNames')" label="货位" class="query-form-item">
           <a-input v-model:value.trim="query.locationName" allow-clear style="width: clamp(120px, 13cqi, 180px)" placeholder="货位名称" />
         </a-form-item>
         <a-form-item v-if="view('imageIds')" label="图片" class="query-form-item">
@@ -67,17 +96,18 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button
-            v-if="props.accessory ? user.hasPermission('material:accessory:add') : user.hasPermission('material:item:add')"
+            v-if="allowCreate"
             type="primary"
             :disabled="locked"
-            @click="create()"
+            @click="newItem"
           >
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
+          <template v-if="!archiveId">
           <a-button
-            v-if="props.accessory ? user.hasPermission('material:accessory:add') : user.hasPermission('material:item:add')"
-            :disabled="locked || !list.current"
+            v-if="allowCreate"
+            :disabled="locked || !list.single"
             @click="copyItem"
             >复制新增</a-button
           >
@@ -91,11 +121,12 @@
             @click="openActions('merge')"
           >合并物料</a-button>
           <ArchiveImport
-            v-if="props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import')"
+            v-if="!library && (props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import'))"
             :target="resource"
             :disabled="locked"
             @success="reload"
           />
+          </template>
           <a-button
             v-privilege="props.accessory ? 'material:accessory:export' : 'material:item:export'"
             :disabled="locked"
@@ -103,7 +134,8 @@
             @click="download"
             >导出</a-button
           >
-          <a-button :disabled="locked || !list.current" @click="openFromButton">详情</a-button>
+          <a-button :disabled="locked || !list.single" @click="openFromButton">详情</a-button>
+          <template v-if="!archiveId">
           <a-button v-if="canSync" :disabled="locked || !list.current" @click="list.current && promptTargets(list.current.id, true)"
             >同步款号</a-button
           >
@@ -133,6 +165,10 @@
             删除
           </a-button>
 
+          </template>
+          <a-button v-if="view('imageIds')" :disabled="locked" @click="gallery = !gallery">
+            {{ gallery ? '表格视图' : '图片视图' }}
+          </a-button>
           <CompanyTools :targets="list.targets" @changed="requestRefresh" ref="companyTools" :module="resource" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
@@ -141,6 +177,7 @@
             :key="signature"
             :model-value="columns"
             :table-id="tableId"
+            :show-fullscreen="!archiveId"
             :refresh="reload"
             @update:model-value="changeColumns"
           />
@@ -148,6 +185,24 @@
       </div>
 
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
+      <a-spin v-else-if="gallery && view('imageIds')" :spinning="loading">
+        <a-empty v-if="!displayRows.length && !loading" description="暂无物料" />
+        <div class="material-gallery">
+          <article v-for="(row,index) in rows" :key="row.id" v-bind="list.table.customRow(row,index)">
+            <a-space wrap>
+              <ProductPhoto label="正面" :width="100" :file="row.imageFiles?.[0]" />
+              <ProductPhoto label="背面" :width="100" :file="row.imageFiles?.[1]" />
+            </a-space>
+            <div class="gallery-title">
+              <a-checkbox :disabled="locked" :checked="list.selected.includes(row)" @change="toggleCard(row,$event.target.checked)" />
+              <strong>{{ [view('code') && row.code, view('name') && row.name].filter(Boolean).join(' · ') || '物料详情' }}</strong>
+            </div>
+            <span v-if="view('supplierArchiveName') && row.supplierArchiveName">{{ row.supplierArchiveName }}</span>
+            <span v-if="view('costPrice') && row.costPrice != null">成本单价 {{ displayDecimal(row.costPrice) }}</span>
+            <span v-if="view('normalizeIssue') && row.normalizeIssue" class="issue">{{ row.normalizeIssue }}</span>
+          </article>
+        </div>
+      </a-spin>
       <RecordTable
         v-else
         :columns="visibleColumns"
@@ -175,7 +230,12 @@
             :dict-code="MATERIAL_UNIT"
             :data-value="text"
           /><span v-else-if="column.dataIndex === 'categoryId'">{{ text && canReadCategory ? names.get(text) || '—' : '—' }}</span
-          ><ProductPhoto v-else-if="column.dataIndex === 'imageIds'" :file="record.imageFiles?.[0]" />
+          >
+          <a-space v-else-if="column.dataIndex === 'imageIds'">
+            <ProductPhoto :file="record.imageFiles?.[0]" />
+            <ProductPhoto :file="record.imageFiles?.[1]" />
+          </a-space>
+          <span v-else-if="column.dataIndex === 'normalizeIssue'" class="issue">{{ text }}</span>
           <span v-else-if="Array.isArray(text)">{{ text.join('、') || '—' }}</span
           ><span v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</span>
         </template>
@@ -195,7 +255,7 @@
         />
       </div>
     </a-card>
-    <CatalogForm ref="form" :navigation="list.navigation" @reload-list="onSaved" />
+    <CatalogForm ref="form" :library="library" :archive-id="archiveId" :navigation="list.navigation" @reload-list="onSaved" />
     <MaterialActions ref="actions" :resource="resource" :names="names" @reload-list="saved" />
     <a-modal
       v-if="canMove"
@@ -253,7 +313,7 @@
       >
     </a-modal>
   </div>
-  <a-result v-else status="403" title="没有查询权限" />
+  <a-result v-else status="403" :title="library ? '请核对物料、供货分类和待整理原因的查看权限' : '没有查询权限'" />
 </template>
 <script setup lang="ts">
   import { defineAsyncComponent as companyComponent } from 'vue';
@@ -286,7 +346,9 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from '/@/views/business/material/item/form.vue';
-  import { columns as baseColumns, materialLinks, changeLabel } from '/@/constants/business/material/item/item-const';
+  import { displayDecimal } from '/@/lib/decimal';
+  import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
+  import { columns as baseColumns, libraryColumns, materialLinks, changeLabel } from '/@/constants/business/material/item/item-const';
   import MaterialActions from '/@/views/business/material/item/components/material-actions.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
@@ -296,7 +358,7 @@
   const wide = useCategorySidebar();
   const router = useRouter();
   import { provide } from 'vue';
-  const props = defineProps<{ accessory?: boolean }>();
+  const props = defineProps<{ accessory?: boolean; library?: boolean; archiveId?: Id; archiveName?: string; former?: boolean }>();
   const resource = props.accessory ? 'materialAccessory' : 'materialItem';
   const extraOpen = ref(false);
   const design = provideDesign(resource);
@@ -311,6 +373,7 @@
     search,
     reset,
     displayRows,
+    rows,
     loading,
     failed,
     columns,
@@ -329,7 +392,37 @@
     pageChange,
     edit,
     view,
-  } = useCatalogTable(resource, baseColumns, false, design);
+  } = useCatalogTable(resource, props.library || props.archiveId ? libraryColumns : baseColumns, false, design);
+  const permission = props.accessory ? 'material:accessory:' : 'material:item:';
+  const allowed = computed(() => user.hasPermission(permission + 'query')
+    && (!props.library || view('normalizeIssue'))
+    && (!props.archiveId || (view('supplierArchiveName') && (!props.former || user.hasPermission(permission + 'supplierHistory')))));
+  const allowCreate = computed(() => allowed.value && !props.former && user.hasPermission(permission + 'add')
+    && (!props.archiveId || (edit('supplierName') && view('srmCategoryName')))
+    && (!(props.library || props.archiveId) || user.canViewField('materialCategory', 'name')));
+  if (props.library) query.normalized = true;
+  if (props.archiveId) query[props.former ? 'formerSupplierId' : 'supplierId'] = props.archiveId;
+  function switchLibrary() {
+    if (!query.normalized) {
+      query.firstName = undefined;
+      query.srmCategoryId = undefined;
+    }
+    return search();
+  }
+  function newItem() {
+    if (allowCreate.value) return create(props.archiveId ? { supplierId: props.archiveId, supplierName: props.archiveName } : {});
+  }
+  const gallery = ref(false);
+  watch(signature, () => {
+    list.clear();
+    list.locate(undefined);
+    if (!view('imageIds')) gallery.value = false;
+  });
+  function toggleCard(row: CatalogRow, checked: boolean) {
+    const selection = list.table.rowSelection;
+    selection.onChange(checked ? [...selection.selectedRowKeys, row.id] : selection.selectedRowKeys.filter(key => key !== row.id));
+  }
+  defineExpose({ leave });
   useUsageLink(resource, () => loading.value, async (id) => {
     if (locked.value || !form.value || form.value.open || !user.hasPermission(props.accessory ? 'material:accessory:query' : 'material:item:query')) return false;
     list.clear();
@@ -360,10 +453,10 @@
   function selectAllTargets(checked: boolean) {
     selected.value = checked ? targets.value.map((row) => row.id) : [];
   }
-  onMounted(reload);
+  onMounted(() => { if (allowed.value) reload(); });
   const canMove = computed(
     () =>
-      (props.accessory ? user.hasPermission('material:accessory:move') : user.hasPermission('material:item:move')) &&
+      !props.library && (props.accessory ? user.hasPermission('material:accessory:move') : user.hasPermission('material:item:move')) &&
       (props.accessory ? user.hasPermission('material:accessory:update') : user.hasPermission('material:item:update')) &&
       user.hasPermission('material:category:query') &&
       edit('categoryId')
@@ -413,7 +506,7 @@
     (props.accessory ? user.hasPermission('material:accessory:query') : user.hasPermission('material:item:query'));
   const keys = ({ id, version }: { id: Id; version: number }) => ({ id, version });
   async function download() {
-    if (locked.value || exporting.value) return;
+    if (!allowed.value || !user.hasPermission(permission + 'export') || locked.value || exporting.value) return;
     exporting.value = true;
     try {
       await materialItemApi.exportExcel(appliedQuery());
@@ -424,18 +517,18 @@
     }
   }
   async function openFromButton(){
-    const row=list.current;
+    const row=list.single;
     if(!row||locked.value||!(await leave()))return;
     await form.value?.showModal(row,{},false,true);
   }
   async function copyItem() {
-    const current = list.current;
-    if (!current || locked.value || !(await leave())) return;
+    const current = list.single;
+    if (!current || !allowCreate.value || locked.value || !(await leave())) return;
     busy.value = true;
     try {
       const { data } = await materialItemApi.queryDetail(current.id);
       busy.value = false;
-      if (active() && (props.accessory ? user.hasPermission('material:accessory:add') : user.hasPermission('material:item:add'))) await create(data);
+      if (active() && allowCreate.value) await create(data, true);
     } catch (e) {
       errorReporter.captureError(e);
     } finally {
@@ -511,3 +604,27 @@
     }
   }
 </script>
+
+<style scoped lang="less">
+  .issue { color: var(--di-secondary); overflow-wrap: anywhere; }
+  .material-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 246px), 1fr));
+    gap: 12px;
+    max-height: 58dvh;
+    overflow: auto;
+    article {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      border: 1px solid var(--di-line);
+      border-radius: 8px;
+      padding: 14px;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+      &[aria-current=true], &:focus-visible { border-color: var(--di-link); }
+      &:hover { background: var(--di-canvas); }
+    }
+    .gallery-title { display: flex; align-items: start; gap: 8px; }
+  }
+</style>

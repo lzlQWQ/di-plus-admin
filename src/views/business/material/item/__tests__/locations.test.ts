@@ -8,7 +8,7 @@ import type { FormInstance } from 'ant-design-vue';
 import { renderer, node } from '/@/test-utils/renderer';
 import { useCatalogEditor, useCatalogTable } from '/@/components/business/product/catalog';
 import { provideDesign } from '/@/components/business/design/page-design';
-import { columns, fields, materialLinks } from '/@/constants/business/material/item/item-const';
+import { columns, fields, libraryColumns, materialLinks } from '/@/constants/business/material/item/item-const';
 import { archives } from '/@/api/business/archive-import-api';
 
 const api = vi.hoisted(() => ({ queryDetail: vi.fn(), queryPage: vi.fn(), update: vi.fn(), create: vi.fn() }));
@@ -216,5 +216,49 @@ describe.each(['materialItem', 'materialAccessory'] as const)('%s 货位', (reso
       expect(page.view('locationNames')).toBe(false);
       denied.clear();
     }
+  });
+});
+
+
+describe.each(['materialItem', 'materialAccessory'] as const)('%s 供货范围', resource => {
+  it('重置保留库与供方范围，撤权清空查询草稿和已应用条件', async () => {
+    const page = setup(() => useCatalogTable(resource, libraryColumns));
+    const scope = { normalized: true, supplierId: '90071992547409995' };
+    Object.assign(page.query, scope, { srmCategoryId: '6', firstName: '一级', supplierArchiveCode: 'PS2', code:'004', name:'网纱' });
+    await page.search();
+    expect(page.appliedQuery()).toMatchObject({ ...scope, supplierArchiveCode:'PS2', srmCategoryId:'6' });
+    denied.add('partnerSupplier.code');
+    denied.add('srmDirectory.firstName');
+    expect(page.view('supplierArchiveCode')).toBe(false);
+    expect(page.view('supplierArchiveName')).toBe(true);
+    expect(page.view('normalizeIssue')).toBe(false);
+    expect(page.query.srmCategoryId).toBeUndefined();
+    expect(page.appliedQuery().supplierArchiveCode).toBeUndefined();
+    expect(page.appliedQuery().firstName).toBeUndefined();
+    denied.clear();
+    for (const source of ['srmDirectory.enabled', 'srmDirectory.materialCategoryIds', 'material:category:query', resource + '.categoryId']) {
+      denied.add(source);
+      expect(page.view('normalizeIssue')).toBe(false);
+      denied.delete(source);
+    }
+    await page.reset();
+    expect(page.appliedQuery()).toMatchObject(scope);
+    expect(page.appliedQuery().code).toBeUndefined();
+    expect(page.appliedQuery().name).toBeUndefined();
+  });
+  it('更换分类携带对应确认信息，不在无关修改中重发', async () => {
+    const metadata = { selectionConfirmed:true, selectionReason:'交期', selectionStamp:'v1', srmCategoryId:'7' };
+    const form = setup(() => useCatalogEditor(resource, fields, vi.fn(), undefined, () => metadata));
+    form.formRef.value = { validateFields: vi.fn().mockResolvedValue({}) } as unknown as FormInstance;
+    const data = { ...row, categoryId:'3', supplierId:'90071992547409992', supplierName:'甲' };
+    api.queryDetail.mockResolvedValue({data});
+    await form.showModal(data);
+    form.draft.value.categoryId = '4';
+    await form.save();
+    expect(api.update).toHaveBeenCalledWith({id:row.id,version:row.version,categoryId:'4',...metadata});
+    await form.showModal(data);
+    form.draft.value.remark = '仅备注';
+    await form.save();
+    expect(api.update).toHaveBeenLastCalledWith({id:row.id,version:row.version,remark:'仅备注'});
   });
 });

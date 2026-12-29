@@ -59,6 +59,7 @@
           <template #basic>
             <a-card
               v-if="
+                showSection('imageIds') ||
                 showSection('colors') ||
                 showSection('code') ||
                 showSection('composition') ||
@@ -71,6 +72,11 @@
               title="基本信息"
               data-section="基本信息"
               ><a-row :gutter="20">
+                <a-col v-if="view('imageIds') && design.shown('imageIds')" :span="24" class="front-back">
+                  <ProductPhoto label="正面" :width="88" :file="images[0]" />
+                  <ProductPhoto label="背面" :width="88" :file="images[1]" />
+                  <a-button v-if="tabs.includes('图片列表')" type="link" @click="tab = '图片列表'">图片列表</a-button>
+                </a-col>
                 <a-col v-if="view('code') && design.shown('code')" data-design-field="code" :span="24"
                   ><a-form-item label="物料编码"
                     ><strong v-if="original.id">{{ original.code }}</strong>
@@ -95,7 +101,17 @@
                     name="categoryId"
                     label="物料分类"
                     :rules="writable('categoryId') ? [{ required: true, message: '请填写物料分类' }] : []"
-                    ><CategoryTreeSelect :archive="resource" material v-model:value="draft.categoryId" :disabled="!writable('categoryId') || busy" />
+                    >
+                    <SupplyCategory v-if="useDirectory" ref="supplyCategory" v-model:value="draft.categoryId"
+                      :main-name="accessory ? '辅料' : '面料'" :existing-path="originalPath"
+                      :editable="writable('categoryId')" :disabled="busy" :archive-id="!original.id ? archiveId : undefined" />
+                    <template v-else>
+                      <CategoryTreeSelect :archive="resource" material v-model:value="draft.categoryId" :disabled="!writable('categoryId') || busy" />
+                      <small v-if="draft.categoryId === original.categoryId">{{ originalPath }}</small>
+                    </template>
+                    <div v-if="view('normalizeIssue') && original.normalizeIssue && draft.categoryId === original.categoryId">
+                      {{ original.normalizeIssue }}
+                    </div>
                     <div v-if="!writable('categoryId') && !blocked" class="denied">无修改权限</div></a-form-item
                   ></a-col
                 >
@@ -286,28 +302,11 @@
           ><a-row :gutter="20">
             <a-col v-if="view('supplierName') && design.shown('supplierName')" data-design-field="supplierName" :xs="24" :md="12" :xl="8"
               ><a-form-item name="supplierName" :required="companyRequired('supplierName')" label="供应商">
-                <div class="supplier-choice">
-                  <PartnerSelect
-                    v-if="canReference('supplier') && (draft.supplierId || pickingSupplier)"
-                    :value="draft.supplierId"
-                    :label="draft.supplierName"
-                    kind="supplier"
-                    placeholder="搜索供应商档案"
-                    :disabled="!writable('supplierName') || busy"
-                    @pick="pickSupplier"
-                  />
-                  <a-input
-                    v-else
-                    v-model:value="draft.supplierName"
-                    placeholder="手填供应商名称"
-                    :disabled="!writable('supplierName') || busy"
-                    :maxlength="160"
-                    allow-clear
-                  />
-                  <a-button v-if="writable('supplierName') && canReference('supplier')" :disabled="busy" @click="toggleSupplier">
-                    {{ draft.supplierId || pickingSupplier ? '转手填' : '选档案' }}
-                  </a-button>
-                </div>
+                <MaterialSupplier ref="supplier" v-model:value="draft.supplierId" v-model:name="draft.supplierName"
+                  :editable="writable('supplierName')" :disabled="busy" :accessory="accessory" :library="useDirectory"
+                  :category-id="view('categoryId') ? draft.categoryId : undefined"
+                  :original-category="view('categoryId') ? original.categoryId : undefined" :original-id="original.supplierId"
+                  :fixed="!original.id ? archiveId : undefined" />
                 <div v-if="!writable('supplierName') && !blocked" class="denied">无修改权限</div></a-form-item
               ></a-col
             >
@@ -443,6 +442,7 @@
                   button-text="添加图片"
                 />
                 <a-form-item-rest>
+                  <p>前两张依次为正面和背面。可用“上移”调整顺序。</p>
                   <FileNotes
                     :files="images"
                     v-model:notes="draft.imageNotes"
@@ -504,6 +504,8 @@
       >
         <ConversionList pick-for-item @pick="applyConversion" />
       </a-modal>
+      <ReportTable v-if="open && !loading && original.id && tab === '选商记录' && historyVisible" :key="original.id"
+        embedded :params="historyParams" />
       <ArchiveUsage
         v-if="open && !loading && original.id && tab === '用料记录' && usageVisible"
         :key="original.id"
@@ -574,8 +576,11 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
-  import PartnerSelect from '/@/components/business/partner/reference-select.vue';
-  import { canReference } from '/@/components/business/partner/reference';
+  import { canReadReport, type SelectionQuery } from '/@/api/business/srm/selection/selection-model';
+  import { PAGE_SIZE } from '/@/constants/common-const';
+  import ProductPhoto from '/@/components/business/product/product-photo.vue';
+  import SupplyCategory from '/@/views/business/material/item/components/supply-category.vue';
+  import MaterialSupplier from '/@/views/business/material/item/components/material-supplier.vue';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
   import { inject } from 'vue';
   import FieldSlot from '/@/components/business/design/field-slot.vue';
@@ -587,7 +592,9 @@
   const accessory = inject('accessoryArchive', false);
   const resource = accessory ? 'materialAccessory' : 'materialItem';
 
-  defineProps<{ navigation?: RecordNavigation }>();
+  const props = defineProps<{ navigation?: RecordNavigation; library?: boolean; archiveId?: Id }>();
+  const supplyCategory = ref<InstanceType<typeof SupplyCategory>>();
+  const supplier = ref<InstanceType<typeof MaterialSupplier>>();
   const emit = defineEmits<{ reloadList: [id?: Id, updated?: boolean] }>();
   const dict = useDictStore();
   const colorOptions = computed(() =>
@@ -622,11 +629,26 @@
     save: submit,
     showModal,
     close,
-  } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated),design);
-  const pickingSupplier = ref(false);
-  const auditSummary = computed(() =>
-    details.value.filter((field) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(field.key))
-  );
+  } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated), design, () => ({
+    srmCategoryId: supplyCategory.value?.categoryId,
+    selectionConfirmed: supplier.value?.choice?.confirmed,
+    selectionReason: supplier.value?.choice?.reason,
+    selectionStamp: supplier.value?.choice?.stamp,
+  }));
+  const useDirectory = computed(() => props.library || (!!props.archiveId && !original.value.id));
+  const originalPath = computed(() => view('srmCategoryName')
+    ? [original.value.mainName, original.value.firstName, original.value.srmCategoryName].filter(Boolean).join(' / ') : '');
+  const sourceFields = [
+    ['purchaseUnitText', '原采购单位'], ['categoryAlias', '分类别名'], ['sourceId', '原系统 ID'], ['lastSyncTime', '上次同步时间'],
+    ['supplierArchiveCode', '供应商编码'], ['supplierArchiveName', '当前供应商名称'],
+  ] as const;
+  const auditSummary = computed(() => [
+    ...sourceFields.flatMap(([key, title]) => {
+      const text = original.value[key];
+      return view(key) && text ? [{ key, title, text }] : [];
+    }),
+    ...details.value.filter((field) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(field.key)),
+  ]);
   const customerLabels = computed(() => Object.fromEntries(
     (initial.value.customerIds ?? []).map((id, index) => [id, initial.value.customerNames?.[index] ?? ''])
   ));
@@ -668,21 +690,19 @@
     pickingConversion.value = false;
   }
   const usageVisible = computed(() => !!original.value.id && canReadUsage(resource, usageUser));
-  const usageTabs = computed(() => usageVisible.value ? [...tabs.value, '用料记录'] : tabs.value);
+  const ReportTable = defineAsyncComponent(() => import('/@/views/business/srm/selection/components/report-table.vue'));
+  const historyVisible = computed(() => !!original.value.id && view('supplierName') && view('code') && view('name')
+    && view('categoryId') && canReadReport('HISTORY', undefined, 'MATERIAL'));
+  const historyParams = computed<SelectionQuery>(() => ({
+    report: 'HISTORY', scene: 'MATERIAL', sourceId: original.value.id, pageNum: 1, pageSize: PAGE_SIZE,
+  }));
+  const usageTabs = computed(() => [...tabs.value, ...(usageVisible.value ? ['用料记录'] : []), ...(historyVisible.value ? ['选商记录'] : [])]);
+  watch(historyVisible, visible => {
+    if (!visible && tab.value === '选商记录') tab.value = tabs.value[0] ?? '';
+  });
   watch(usageVisible, (visible) => {
     if (!visible && tab.value === '用料记录') tab.value = tabs.value[0] ?? '';
   });
-  watch([open, () => original.value.id], () => {
-    pickingSupplier.value = false;
-  });
-  function pickSupplier(row?: { id: Id; name: string }) {
-    draft.value.supplierId = row?.id ?? null;
-    draft.value.supplierName = row?.name ?? null;
-  }
-  function toggleSupplier() {
-    pickingSupplier.value = !(draft.value.supplierId || pickingSupplier.value);
-    if (!pickingSupplier.value) draft.value.supplierId = null;
-  }
   const compositionSummary = computed(
     () =>
       draft.value.elements
@@ -693,7 +713,27 @@
   const variants = ref<InstanceType<typeof MaterialVariants>>();
   const detailEditor = ref<InstanceType<typeof MaterialDetails>>();
   const companyRequired = (key: Parameters<typeof writable>[0]) => writable(key) && isRequired(design.schema.value?.appearance, key);
+  const validating = ref(false);
   async function save() {
+    if (busy.value || loading.value || readOnly.value) return;
+    validating.value = true;
+    try {
+      return await validateAndSave();
+    } finally {
+      validating.value = false;
+    }
+  }
+  async function validateAndSave() {
+    if (useDirectory.value && writable('categoryId') && (!original.value.id || draft.value.categoryId !== original.value.categoryId)
+      && !supplyCategory.value?.categoryId) {
+      revealField('categoryId');
+      return message.warning('请选择已对应物料节点的一级、二级分类');
+    }
+    const supplierIssue = supplier.value?.validate();
+    if (supplierIssue || (props.archiveId && !original.value.id && (draft.value.supplierId !== props.archiveId || !supplier.value))) {
+      revealField('supplierName');
+      return message.warning(supplierIssue || '请核对当前供方及供应商新增权限');
+    }
     if (writable('customerIds') && (draft.value.customerIds?.length ?? 0) > 200) {
       revealField('customerIds');
       return message.warning('适用客户最多选择 200 个');
@@ -731,7 +771,7 @@
     return submit();
   }
   const pending = ref(0);
-  const busy = computed(() => saving.value || pending.value > 0);
+  const busy = computed(() => saving.value || validating.value || pending.value > 0);
 
   const images = ref<UploadPreviewFile[]>([]);
   const attachments = ref<UploadPreviewFile[]>([]);
@@ -769,7 +809,9 @@
     line-height: 32px;
     overflow-wrap: anywhere;
   }
-  .supplier-choice {
+  .front-back {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
     display: flex;
     align-items: center;
     gap: 8px;
