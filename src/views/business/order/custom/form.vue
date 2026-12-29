@@ -51,53 +51,135 @@
       </div>
     </RecordSection>
     <RecordSection v-if="view('lines')" title="单据明细">
-      <div class="table-btn-block">
-        <div class="table-operate-block">
-          <a-button v-if="!notice && mayAppend" :disabled="busy" @click="append">添加明细</a-button>
-          <RowSettings group="lines" :disabled="busy || dirty" />
-        </div>
-      </div>
-      <RecordTable
-        :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_LINE"
-        :columns="columns"
-        :row-key="rowKey"
-        :data-source="draft.lines || []"
-        size="small"
-        bordered
-        :pagination="false"
-        :scroll="{ x: 'max-content', y: 360 }"
-      >
-        <template #bodyCell="{ column, record, text }">
-          <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
-          <template v-else-if="column.dataIndex === 'skuId'">
-            <CommonSelect
-              v-if="!notice && write('skuId')"
-              v-model:value="record.skuId"
-              type="salesOrder"
-              :params="skuParams"
-              remote-search
-              :historical-labels="labels(record.skuId, record.skuLabel)"
-              aria-label="款色码规格"
-              :disabled="busy"
-              @option-change="(_id?: Id, label?: string) => (record.skuLabel = label)"
-            />
-            <span v-else>{{ record.skuLabel || '—' }}</span>
-          </template>
-          <template v-else-if="column.dataIndex === 'quantity'">
-            <DecimalNumber v-if="!notice && write('quantity')" v-model:value="record.quantity" :controls="false" aria-label="件数" :disabled="busy" />
-            <span v-else>{{ displayDecimal(text) }}</span>
-          </template>
-          <a-input
-            v-else-if="column.dataIndex === 'lineRemark' && write('lineRemark')"
-            v-model:value="record.lineRemark"
-            :disabled="busy"
-            :maxlength="500"
-            aria-label="明细说明"
+      <a-tabs v-if="showTechnical" v-model:active-key="section" size="small">
+        <a-tab-pane key="lines" tab="款色码与件数" />
+        <a-tab-pane key="technical" tab="款号技术资料" />
+      </a-tabs>
+      <div v-if="section === 'technical' && showTechnical" class="technical">
+        <a-space wrap>
+          <a-select
+            v-if="draft.technicalData?.length"
+            v-model:value="styleIndex"
+            :options="styleOptions"
+            class="style-select"
+            aria-label="选择款号"
+            show-search
+            option-filter-prop="label"
           />
-          <a-button v-else-if="column.dataIndex === 'remove'" type="link" danger :disabled="busy" @click="remove(record)">移除</a-button>
-          <span v-else>{{ text || '—' }}</span>
+          <a-typography-text v-if="style" type="secondary">带入时的款号版本 {{ style.version }}</a-typography-text>
+        </a-space>
+        <a-empty v-if="!style" description="暂无可见资料。保存草稿后可按明细款号带入。" />
+        <template v-else>
+          <a-tabs :key="styleIndex" size="small">
+            <a-tab-pane v-if="sourceView('measurements') && style.measurements" key="measurements" tab="尺寸表">
+              <a-list :data-source="style.measurements" size="small" :locale="{ emptyText: '此款未填写尺寸' }">
+                <template #renderItem="{ item }">
+                  <a-list-item>
+                    <a-space wrap>
+                      <strong>{{ item.position }}</strong>
+                      <span v-if="item.sizeCode">尺码 {{ item.sizeCode }}</span>
+                      <span>尺寸 {{ displayDecimal(item.length) }}</span>
+                      <span v-if="item.tolerance != null">允差 {{ displayDecimal(item.tolerance) }}</span>
+                      <span>{{ item.remark }}</span>
+                    </a-space>
+                  </a-list-item>
+                </template>
+              </a-list>
+            </a-tab-pane>
+            <a-tab-pane v-if="sourceView('crafts') && style.crafts" key="crafts" tab="工艺说明">
+              <a-list :data-source="style.crafts" size="small" :locale="{ emptyText: '此款未填写工艺说明' }">
+                <template #renderItem="{ item }">
+                  <a-list-item><a-list-item-meta :title="item.position" :description="item.instruction" /></a-list-item>
+                </template>
+              </a-list>
+            </a-tab-pane>
+            <a-tab-pane v-if="sourceView('operations') && style.operations" key="operations" tab="二次工艺">
+              <a-list :data-source="style.operations" size="small" :locale="{ emptyText: '此款未填写二次工艺' }">
+                <template #renderItem="{ item }">
+                  <a-list-item>
+                    <a-space wrap>
+                      <strong>{{ item.name }}</strong>
+                      <span>{{ item.position }}</span>
+                      <span v-if="item.quantity != null">数量 {{ displayDecimal(item.quantity) }}</span>
+                      <span>{{ item.remark }}</span>
+                    </a-space>
+                  </a-list-item>
+                </template>
+              </a-list>
+            </a-tab-pane>
+            <a-tab-pane v-if="sourceView('attachments') && style.attachmentFiles" key="attachments" tab="技术附件">
+              <FileUpload
+                v-if="style.attachmentFiles.length && user.hasPermission('support:file:query')"
+                :default-file-list="style.attachmentFiles"
+                disabled
+                :show-upload-btn="false"
+                list-type="text"
+              />
+              <a-empty v-else-if="style.attachmentFiles.length" description="预览技术附件需要文件查询权限" />
+              <a-empty v-else description="此款没有可预览的附件" />
+            </a-tab-pane>
+          </a-tabs>
         </template>
-      </RecordTable>
+      </div>
+      <template v-else>
+        <div class="table-btn-block">
+          <div class="table-operate-block">
+            <a-button v-if="!notice && mayAppend" :disabled="busy" @click="append">添加明细</a-button>
+            <RowSettings group="lines" :disabled="busy || dirty" />
+          </div>
+        </div>
+        <RecordTable
+          :table-id="TABLE_ID_CONST.BUSINESS.ORDER_CUSTOM_LINE"
+          :columns="columns"
+          :row-key="rowKey"
+          :data-source="draft.lines || []"
+          size="small"
+          bordered
+          :pagination="false"
+          :scroll="{ x: 'max-content', y: 360 }"
+        >
+          <template #bodyCell="{ column, record, text }">
+            <RowCell v-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
+            <template v-else-if="column.dataIndex === 'skuId'">
+              <CommonSelect
+                v-if="!notice && write('skuId')"
+                v-model:value="record.skuId"
+                type="salesOrder"
+                :params="skuParams"
+                remote-search
+                :historical-labels="labels(record.skuId, record.skuLabel)"
+                aria-label="款色码规格"
+                :disabled="busy"
+                @option-change="(_id?: Id, label?: string) => (record.skuLabel = label)"
+              />
+              <span v-else>{{ record.skuLabel || '—' }}</span>
+            </template>
+            <template v-else-if="column.dataIndex === 'quantity'">
+              <DecimalNumber
+                v-if="!notice && write('quantity')"
+                v-model:value="record.quantity"
+                :controls="false"
+                aria-label="件数"
+                :disabled="busy"
+              />
+              <span v-else>{{ displayDecimal(text) }}</span>
+            </template>
+            <a-input
+              v-else-if="column.dataIndex === 'lineRemark' && write('lineRemark')"
+              v-model:value="record.lineRemark"
+              :disabled="busy"
+              :maxlength="500"
+              aria-label="明细说明"
+            />
+            <a-button v-else-if="column.dataIndex === 'remove'" type="link" danger :disabled="busy" @click="remove(record)">移除</a-button>
+            <a-space v-else-if="column.dataIndex === 'productionNo' && canCooperate && record.productionLineId" wrap>
+              <span>{{ text }}</span>
+              <a-button type="link" :disabled="busy || dirty" @click="openCooperation(record)">整单转外协</a-button>
+            </a-space>
+            <span v-else>{{ text || '—' }}</span>
+          </template>
+        </RecordTable>
+      </template>
     </RecordSection>
     <template #footer="{ close }">
       <a-space wrap>
@@ -117,6 +199,7 @@
       </a-space>
     </template>
   </RecordPanel>
+  <CooperationForm v-if="canCooperate" ref="cooperationPanel" kind="process" @saved="emit('reloadList')" />
   <a-modal
     v-model:open="picker"
     title="从已审核销售单引入明细"
@@ -188,6 +271,10 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import CooperationForm from '/@/components/business/cooperation/form.vue';
+  import { previewProductionTransfer } from '/@/api/business/order/order-api';
+  import { resolveSelection, targetAllowed } from '/@/components/business/order/components/cross-transfer';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import RowCell from '/@/components/business/design/row-cell.vue';
@@ -202,6 +289,7 @@
   import {
     actions,
     allowedActions,
+    cooperationSource,
     headerBody,
     lineBody,
     kinds,
@@ -224,6 +312,7 @@
   const extra = useInlineFields(resource),
     rows = useRowColumns(extra.design);
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const cooperationPanel = ref<InstanceType<typeof CooperationForm>>();
   const visible = ref(false),
     busy = ref(false),
     collapsed = ref(false);
@@ -233,6 +322,19 @@
   const can = (op: string) => user.permissionsReady && user.hasPermission('order:custom:query') && user.hasPermission('order:custom:' + op);
   const view = (key: string) => can('query') && user.canViewField(resource, key) && (!['customerId', 'skuId'].includes(key) || sales.view(key));
   const notice = computed(() => draft.value.kind === 'NOTICE');
+  const canCooperate = computed(
+    () =>
+      visible.value &&
+      notice.value &&
+      original.value?.status === 'PRODUCED' &&
+      view('status') &&
+      view('productionId') &&
+      user.hasPermission('order:productionorder:query') &&
+      user.hasPermission('order:productionorder:transfer') &&
+      targetAllowed(user, 'cooperation') &&
+      ['orderNo', 'status', 'lines', 'adjustmentStatus'].every((key) => user.canViewField('productionOrder', key)) &&
+      ['itemId', 'itemName', 'quantity', 'po', 'color', 'sizeName'].every((key) => user.canViewField('productionOrderLine', key))
+  );
   const title = computed(() => (draft.value.kind ? kinds[draft.value.kind] : '单据') + (draft.value.number ? ' · ' + draft.value.number : ''));
   const editable = computed(
     () => view('status') && view('kind') && (original.value ? can('update') && original.value.status === 'DRAFT' : can('add'))
@@ -252,9 +354,16 @@
       view('salesId') &&
       ['number', 'dueDate', 'customerId', 'skuId', 'quantity', 'status', 'lineClosed'].every(sales.view)
   );
+  const section = ref('lines');
+  const styleIndex = ref(0);
+  const style = computed(() => draft.value.technicalData?.[styleIndex.value]);
+  const styleOptions = computed(() => draft.value.technicalData?.map((item, index) => ({ value: index, label: item.itemCode })));
+  const sourceView = (key: string) => user.hasPermission('product:item:query') && user.canViewField('productItem', key);
+  const showTechnical = computed(() => !!original.value && view('technicalData') && view('skuId') && view('lines') && sourceView('code'));
   const operations = computed(() =>
     original.value && view('status') && view('kind')
       ? allowedActions(original.value, (op) => {
+          if (op === 'technical') return can(op) && showTechnical.value && ['measurements', 'crafts', 'operations', 'attachments'].every(sourceView);
           if (op !== 'produce' && op !== 'reverse') return can(op);
           return (
             can(op) &&
@@ -398,6 +507,8 @@
   }
   function reset() {
     epoch++;
+    section.value = 'lines';
+    styleIndex.value = 0;
     visible.value = false;
     busy.value = false;
     collapsed.value = false;
@@ -491,13 +602,38 @@
       if (ticket === epoch) busy.value = false;
     }
   }
+  async function openCooperation(line: Line) {
+    if (!original.value || busy.value || dirty.value || !canCooperate.value || !isCurrentSession(session)) return;
+    const source = cooperationSource(original.value, line);
+    if (!source) return message.warning('生产单明细或版本不完整，请刷新后再试');
+    const ticket = epoch;
+    busy.value = true;
+    try {
+      const { data } = await previewProductionTransfer(source.id, source.version, 'cooperation');
+      if (ticket !== epoch || !isCurrentSession(session) || !canCooperate.value) return;
+      const matched = resolveSelection({ id: source.id, version: source.version }, data, source.ids, 'cooperation');
+      if (!matched || data.id !== source.id || data.version !== source.version || data.lines?.length !== source.ids.length || !data.orderNo) {
+        return message.warning('生产单状态、版本或明细已变化，请核对原生产单');
+      }
+      await cooperationPanel.value?.open({
+        production: { id: source.id, number: data.orderNo, lines: source.ids, dueDate: data.deliveryDate },
+      });
+    } finally {
+      if (ticket === epoch) busy.value = false;
+    }
+  }
   function confirmAction(op: Action) {
     const doc = original.value,
       ticket = epoch;
     if (!doc || !operations.value.includes(op) || busy.value || dirty.value) return;
     Modal.confirm({
-      title: actions[op].title + '当前单据？',
-      content: op === 'reverse' ? '将一并作废本通知生成的全部生产草稿。' : undefined,
+      title: op === 'technical' ? '按当前明细带入款号技术资料？' : actions[op].title + '当前单据？',
+      content:
+        op === 'technical'
+          ? '将按款号替换本草稿的尺寸表、工艺说明、二次工艺和附件引用。原款号资料保持不变。'
+          : op === 'reverse'
+          ? '将一并作废本通知生成的全部生产草稿。'
+          : undefined,
       async onOk() {
         if (ticket !== epoch || !isCurrentSession(session) || busy.value || dirty.value || !operations.value.includes(op)) return;
         busy.value = true;
@@ -507,6 +643,10 @@
           message.success('已' + actions[op].title);
           reset();
           emit('reloadList');
+          if (op === 'technical') {
+            await showModal(doc.id);
+            if (original.value?.id === doc.id && showTechnical.value) section.value = 'technical';
+          }
         } catch (error) {
           if (ticket === epoch) failed(error);
         } finally {
@@ -528,5 +668,13 @@
   }
   .head :deep(.ant-picker) {
     width: 100%;
+  }
+  .technical {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .style-select {
+    width: min(280px, 65vw);
   }
 </style>

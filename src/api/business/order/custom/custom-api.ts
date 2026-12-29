@@ -11,5 +11,21 @@ export const customApi = {
   history: (id: Id) => response<{ operation: string; occurTime: string }[]>(getRequest(`${base}/${id}/history`)),
   exportExcel: (query: Query) => getDownload(`${base}/exports`, query),
   save: (body: Record<string, unknown>) => response<Id>(body.id ? putRequest(base, body) : postRequest(base, body)),
-  transition: (op: Action, { id, version }: CustomOrder) => response<Id>(putRequest(`${base}/${op}`, { id, version })),
+  transition: (op: Action, { id, version }: CustomOrder) => {
+    const body = { id, version };
+    // 逐项核对 Controller 的实际路径，避免动态动作被当作详情主键匹配。
+    const requests = {
+      technical: () => putRequest(`${base}/technical-snapshot`, body),
+      submit: () => putRequest(`${base}/submit`, body),
+      withdraw: () => putRequest(`${base}/withdraw`, body),
+      approve: () => putRequest(`${base}/approve`, body),
+      unapprove: () => putRequest(`${base}/unapprove`, body),
+      finance: () => putRequest(`${base}/finance`, body),
+      unfinance: () => putRequest(`${base}/unfinance`, body),
+      produce: () => putRequest(`${base}/produce`, body),
+      reverse: () => putRequest(`${base}/reverse`, body),
+      cancel: () => putRequest(`${base}/cancel`, body),
+    } satisfies Record<Action, () => unknown>;
+    return response<Id>(requests[op]());
+  },
 };

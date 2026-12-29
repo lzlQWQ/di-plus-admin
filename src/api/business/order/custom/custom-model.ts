@@ -1,4 +1,5 @@
 import type { Id } from '/@/types/id';
+import type { Item } from '/@/api/business/product/item/item-model';
 import type { Values } from '/@/components/business/design/page-design';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 
@@ -11,8 +12,13 @@ export interface Line {
   lineRemark?: string;
   productionId?: Id;
   productionNo?: string;
+  productionLineId?: Id;
+  productionVersion?: number;
   rowExtensions?: Values;
 }
+
+/** 每款一份，只投影可见技术组。 */
+export type Technical = Pick<Item, 'measurements' | 'crafts' | 'operations' | 'attachmentFiles'> & { itemCode: string; version: number };
 
 export interface CustomOrder {
   id: Id;
@@ -28,6 +34,7 @@ export interface CustomOrder {
   salesVersion?: number;
   remark?: string;
   lines?: Line[];
+  technicalData?: Technical[];
   extensions?: Values;
 }
 
@@ -41,6 +48,10 @@ export interface Query extends HeaderQuery {
 }
 
 export const actions = {
+  technical: {
+    title: '带入款号技术资料',
+    from: 'DRAFT',
+  },
   submit: {
     title: '提交',
     from: 'DRAFT',
@@ -105,12 +116,17 @@ export const titles: Record<string, string> = {
   productionId: '生成生产单',
   createTime: '创建时间',
   updateTime: '更新时间',
+  technicalData: '款号技术资料',
 };
 export const resource = 'orderCustom';
 
 export function allowedActions(doc: Partial<CustomOrder>, can: (op: string) => boolean) {
   return (Object.keys(actions) as Action[]).filter(
-    (op) => can(op) && doc.status === actions[op].from && (!['produce', 'reverse'].includes(op) || doc.kind === 'NOTICE')
+    (op) =>
+      can(op) &&
+      doc.status === actions[op].from &&
+      (op !== 'technical' || (!!doc.id && can('update'))) &&
+      (!['produce', 'reverse'].includes(op) || doc.kind === 'NOTICE')
   );
 }
 
@@ -125,6 +141,16 @@ export function headerBody(doc: Partial<CustomOrder>, write: (key: string) => bo
     if (write('dueDate')) result.dueDate = doc.dueDate;
   }
   return result;
+}
+
+/** 一次只带入同一生产单的真实行键，缺行、重号或版本不一致时不提交部分明细。 */
+export function cooperationSource(doc: CustomOrder, selected: Line) {
+  const { productionId: id, productionVersion: version } = selected;
+  if (!id || version == null || doc.status !== 'PRODUCED' || doc.kind !== 'NOTICE') return;
+  const rows = doc.lines?.filter((line) => line.productionId === id) ?? [];
+  const ids = rows.flatMap((line) => (line.productionLineId && line.productionVersion === version ? [line.productionLineId] : []));
+  if (!ids.length || new Set(ids).size !== rows.length || !ids.includes(selected.productionLineId ?? '')) return;
+  return { id, version, ids };
 }
 
 export function lineBody(line: Line, notice: boolean, write: (key: string) => boolean) {
