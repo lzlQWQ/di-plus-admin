@@ -22,6 +22,10 @@ export interface PartnerAccountVO {
   taxpayerNumber?: string | null;
   address?: string | null;
   phone?: string | null;
+  receivingBank?: string | null;
+  invoiceType?: string | null;
+  invoiceTaxRate?: string | null;
+  actualTaxRate?: string | null;
   swiftCode?: string | null;
   remark?: string | null;
   erpId?: string | null;
@@ -51,6 +55,10 @@ export interface PartnerAccountRowInput {
   taxpayerNumber?: string | null;
   address?: string | null;
   phone?: string | null;
+  receivingBank?: string | null;
+  invoiceType?: string | null;
+  invoiceTaxRate?: string | null;
+  actualTaxRate?: string | null;
   swiftCode?: string | null;
   remark?: string | null;
 }

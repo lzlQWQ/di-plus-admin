@@ -94,14 +94,7 @@
             <template #icon><EyeOutlined /></template>
             详情
           </a-button>
-          <a-button v-if="canEnable" :disabled="locked || !enableTargets.length" @click="handleChangeStatus(PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value)">
-            <template #icon><CheckOutlined /></template>
-            启用
-          </a-button>
-          <a-button v-if="canDisable" :disabled="locked || !disableTargets.length" @click="handleChangeStatus(PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value)">
-            <template #icon><StopOutlined /></template>
-            停用
-          </a-button>
+          <a-button v-if="canReview" :disabled="locked || !list.single" @click="openChanges">变更与历史</a-button>
           <a-button v-if="canDelete" danger :disabled="locked || !deletableTargets.length" @click="handleDelete">
             <template #icon><DeleteOutlined /></template>
             删除
@@ -134,7 +127,10 @@
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="column.dataIndex === 'accountType'">
+          <template v-if="['invoiceType', 'actualTaxRate', 'invoiceTaxRate'].includes(column.dataIndex)">
+            {{ localCellValue(record, column.dataIndex) }}
+          </template>
+          <template v-else-if="column.dataIndex === 'accountType'">
             <a-tag v-if="record.accountType === PARTNER_ACCOUNT_TYPE_ENUM.PRIVATE.value" :color="PARTNER_ACCOUNT_TYPE_ENUM.PRIVATE.color">
               {{ PARTNER_ACCOUNT_TYPE_ENUM.PRIVATE.desc }}
             </a-tag>
@@ -175,6 +171,13 @@
         <span class="record-total">共 {{ rows.length }} 条</span>
       </div>
 
+      <RecordPanel v-if="review && canReview" open :title="'收款账户变更 · ' + rowLabel(review)" :dialog-width="1120"
+        :before-close="closeChanges" @close="review = undefined">
+        <PaymentList ref="reviewList" resource="partnerAccountChange" :source-account="review" :supplier="archiveType === 'supplier'" @account-changed="handleFormReload" />
+        <template #footer="{close}">
+          <a-button @click="close()">关闭</a-button>
+        </template>
+      </RecordPanel>
       <AccountForm
         ref="formRef"
         :archive-type="archiveType"
@@ -190,9 +193,9 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { Modal, message } from 'ant-design-vue';
-  import { CheckOutlined, DeleteOutlined, EyeOutlined, PlusOutlined, StopOutlined } from '@ant-design/icons-vue';
+  import { DeleteOutlined, EyeOutlined, PlusOutlined } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
@@ -200,6 +203,7 @@
   import type { PartnerAccountBankNamePickResult, PartnerAccountVO } from '/@/api/business/partner/account/account-model';
   import type { PartnerArchiveType } from '/@/api/business/partner/archive/archive-model';
   import {
+    PARTNER_ACCOUNT_INVOICE_ENUM,
     PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM,
     PARTNER_ACCOUNT_STATUS_ENUM,
     PARTNER_ACCOUNT_TYPE_ENUM,
@@ -209,6 +213,8 @@
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { displayDecimal } from '/@/lib/decimal';
   import AccountForm from './form.vue';
 
   interface AccountColumn {
@@ -283,12 +289,19 @@
   const canQuery = computed(() => userStore.hasPermission(`${permPrefix.value}accountQuery`));
   const canCreate = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountCreate`));
   const canDelete = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountDelete`));
-  const canEnable = computed(
-    () => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountEnable`) && userStore.canEditField(RESOURCE_CODE, 'status')
-  );
-  const canDisable = computed(
-    () => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountDisable`) && userStore.canEditField(RESOURCE_CODE, 'status')
-  );
+  const PaymentList = defineAsyncComponent(() => import('/@/components/business/payment/list.vue'));
+  const review = shallowRef<PartnerAccountVO>();
+  const reviewList = shallowRef<{ requestClose: () => Promise<boolean> }>();
+  const canReview = computed(() => canQuery.value && userStore.hasPermission('partner:accountChange:query')
+    && userStore.canViewField('partnerAccountChange', 'accountId'));
+  async function openChanges() {
+    const row = list.single;
+    if (!row || !canReview.value || locked.value || !(await leaveForm())) return;
+    if (props.archiveId === row.archiveId && canReview.value) review.value = row;
+  }
+  async function closeChanges() {
+    return (await reviewList.value?.requestClose()) ?? true;
+  }
 
   const locked = computed(() => !mounted || loading.value || busy.value || Boolean(formRef.value?.saving));
 
@@ -300,6 +313,10 @@
     { title: '银行账号', dataIndex: 'bankAccount', width: 190 },
     { title: '账户性质', dataIndex: 'accountType', width: 100 },
     { title: '账户状态', dataIndex: 'status', width: 100 },
+    { title: '收款银行', dataIndex: 'receivingBank', width: 150 },
+    { title: '票种', dataIndex: 'invoiceType', width: 150 },
+    { title: '票面税率（%）', dataIndex: 'invoiceTaxRate', width: 150 },
+    { title: '实收税点（%）', dataIndex: 'actualTaxRate', width: 150 },
     { title: '纳税人识别号', dataIndex: 'taxpayerNumber', width: 170 },
     { title: '开票地址', dataIndex: 'address', width: 200, ellipsis: true },
     { title: '开票电话', dataIndex: 'phone', width: 140 },
@@ -357,6 +374,8 @@
   }
 
   function localCellValue(row: PartnerAccountVO, field: string): unknown {
+    if (field === 'invoiceType') return Object.values(PARTNER_ACCOUNT_INVOICE_ENUM).find((item) => item.value === row.invoiceType)?.desc ?? '—';
+    if (field === 'actualTaxRate' || field === 'invoiceTaxRate') return row[field] == null ? '—' : displayDecimal(row[field]);
     if (field === 'accountType') {
       if (row.accountType === PARTNER_ACCOUNT_TYPE_ENUM.PRIVATE.value) return PARTNER_ACCOUNT_TYPE_ENUM.PRIVATE.desc;
       if (row.accountType === PARTNER_ACCOUNT_TYPE_ENUM.PUBLIC.value) return PARTNER_ACCOUNT_TYPE_ENUM.PUBLIC.desc;
@@ -379,17 +398,7 @@
 
   const deletableTargets = computed(() => {
     if (!canDelete.value || !list.targets.length) return [];
-    return list.targets.every(isLocalRow) ? list.targets : [];
-  });
-
-  const enableTargets = computed(() => {
-    if (!canEnable.value || !list.targets.length) return [];
     return list.targets.every((row) => isLocalRow(row) && row.status === PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value) ? list.targets : [];
-  });
-
-  const disableTargets = computed(() => {
-    if (!canDisable.value || !list.targets.length) return [];
-    return list.targets.every((row) => isLocalRow(row) && row.status === PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value) ? list.targets : [];
   });
 
   const pickedAccountRow = computed<PartnerAccountVO | undefined>(() => {
@@ -407,6 +416,10 @@
   }
 
   async function leaveForm(): Promise<boolean> {
+    if (review.value) {
+      if (!(await closeChanges())) return false;
+      review.value = undefined;
+    }
     if (!formRef.value?.open) return true;
     return await formRef.value.requestClose();
   }
@@ -525,46 +538,6 @@
     }
   }
 
-  async function handleChangeStatus(targetStatus: number) {
-    const isEnable = targetStatus === PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value;
-    const targets = isEnable ? enableTargets.value : disableTargets.value;
-    if (!targets.length || busy.value) return;
-    if (!props.archiveId || props.archiveVersion == null || props.extensionVersion == null) {
-      message.warning('档案版本信息缺失，请刷新后重试');
-      return;
-    }
-    if (!(await leaveForm())) return;
-    const verb = isEnable ? '启用' : '停用';
-    const names = targets.slice(0, 5).map(rowLabel).join('、') + (targets.length > 5 ? ' 等' : '');
-    const confirmed = await confirmBatchAction(`确认${verb}选中的 ${targets.length} 条收款账户？`, names, verb, !isEnable);
-    if (!confirmed) return;
-
-    const reqSession = captureSession();
-    const archiveId = props.archiveId;
-    const archiveVersion = props.archiveVersion;
-    const extensionVersion = props.extensionVersion;
-    busy.value = true;
-    try {
-      await accountApi.changeStatus(props.archiveType, {
-        archiveId,
-        version: archiveVersion,
-        extensionVersion,
-        status: targetStatus,
-        rows: targets.map((row) => ({ id: row.id, version: row.version })),
-      });
-      if (!isCurrentSession(reqSession) || !mounted) return;
-      message.success(`已${verb} ${targets.length} 条收款账户`);
-      await refresh();
-      emit('updated');
-    } catch (error) {
-      if (isCurrentSession(reqSession) && mounted && !isStaleSessionError(error)) {
-        errorReporter.captureError(error);
-      }
-    } finally {
-      busy.value = false;
-    }
-  }
-
   /**
    * 校验供应商基本资料单选本档收款账户的前置门禁（仅带回 bankName -> bankName1）。
    * 必须同时满足：供应商身份、档案已保存、基本资料可编辑、具备供应商账户查询权、
@@ -628,9 +601,10 @@
   }
 
   watch(
-    () => [props.mode, props.archiveType, props.archiveId, canQuery.value] as const,
+    () => [props.mode, props.archiveType, props.archiveId, canQuery.value, userStore.loginStamp, userStore.permissionVersion] as const,
     ([nextMode, , nextArchiveId, queryable]) => {
       sequence += 1;
+      review.value = undefined;
       rows.value = [];
       failed.value = false;
       list.clear();

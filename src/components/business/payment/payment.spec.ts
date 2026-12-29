@@ -28,6 +28,15 @@ describe('结算与收款账户', () => {
       name: '收款',
     });
   });
+  it('变更前后只提交实际差异，保留零税率与停用状态，不回传遮罩', () => {
+    const before = { accountId: '42', accountVersion: 0, beforeBankAccount: '****0001', beforePayee: '甲', beforeStatus: 1,
+      beforeActualTaxRate: '5', beforeInvoiceType: 'NORMAL', beforeBankCode: '0009' };
+    expect(patch('partnerAccountChange', {}, { ...before, bankAccount: '****0001', payee: '甲',
+      status: 0, actualTaxRate: '0', invoiceType: 'NORMAL', bankCode: '' }, () => true))
+      .toEqual({ accountId: '42', accountVersion: 0, status: 0, actualTaxRate: '0', bankCode: null });
+    expect(formatValue('beforeInvoiceType', before)).toBe('普票');
+    expect(formatValue('beforeStatus', before)).toBe('启用');
+  });
   it('普通编辑不允许夹带跨组移动或变更节点类型', () => {
     const old = { id: '031', version: 0, category: true };
     expect(patch('basicPayMethod', old, { ...old, category: false, parentId: '2', sortOrder: 0, name: '方式' }, () => true)).toEqual({

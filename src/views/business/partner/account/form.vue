@@ -27,6 +27,12 @@
       style="margin-bottom: 12px"
     />
 
+    <a-alert v-else type="info" show-icon style="margin-bottom: 12px"
+      :message="original ? '银行资料、票税和启停请在本户的「变更与历史」中提交财务复核。' : '新账户默认停用。保存后，请从「变更与历史」提交启用申请。'" />
+    <a-space v-if="original && mayReveal" wrap>
+      <a-button type="link" :loading="reading" @click="reveal">{{ plaintext ? '隐藏账号' : '查看账号原文' }}</a-button>
+      <span>{{ plaintext }}</span>
+    </a-space>
     <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
       <a-row :gutter="16">
         <a-col v-if="canView('payee')" :xs="24" :md="12">
@@ -143,20 +149,36 @@
             label="账户状态"
             name="status"
             data-change-field="status"
-            :rules="original && canEditStatus ? [{ required: true, message: '请选择账户状态' }] : []"
           >
             <EnumSelect
               v-model:value="draft.status"
               enum-name="PARTNER_ACCOUNT_STATUS_ENUM"
               :options="PARTNER_ACCOUNT_STATUS_OPTIONS"
-              :disabled="!canEditStatus || saving"
-              :disabled-option="disabledStatusOptions"
+              disabled
               placeholder="请选择账户状态"
             />
-            <p v-if="isStatusFieldReadonly" class="field-readonly-tip">【无修改权限】</p>
+
           </a-form-item>
         </a-col>
 
+        <a-col v-if="canView('receivingBank')" :xs="24" :md="12">
+          <a-form-item label="收款银行" name="receivingBank">
+            <a-input v-model:value="draft.receivingBank" :disabled="isFieldReadonly('receivingBank') || saving" :maxlength="160" allow-clear />
+          </a-form-item>
+        </a-col>
+        <a-col v-if="canView('invoiceType')" :xs="24" :md="12">
+          <a-form-item label="票种" name="invoiceType">
+            <EnumSelect v-model:value="draft.invoiceType" enum-name="PARTNER_ACCOUNT_INVOICE_ENUM" :disabled="isFieldReadonly('invoiceType') || saving" />
+          </a-form-item>
+        </a-col>
+        <template v-for="rate in taxRates" :key="rate">
+          <a-col v-if="canView(rate)" :xs="24" :md="12">
+            <a-form-item :label="CHANGE_LABELS[rate]" :name="rate">
+              <a-input-number v-model:value="draft[rate]" :disabled="isFieldReadonly(rate) || saving" :string-mode="true"
+                :min="0" :max="100" :precision="4" :formatter="decimalInput" style="width:100%" />
+            </a-form-item>
+          </a-col>
+        </template>
         <a-col v-if="canView('taxpayerNumber')" :xs="24" :md="12">
           <a-form-item label="纳税人识别号" name="taxpayerNumber">
             <a-input
@@ -265,6 +287,9 @@
   import type { Id } from '/@/types/id';
   import BankList from '/@/views/business/partner/bank/list.vue';
 
+  import { decimalInput } from '/@/lib/decimal';
+
+  const taxRates = ['invoiceTaxRate', 'actualTaxRate'] as const;
   type AccountField =
     | 'payee'
     | 'bankName'
@@ -273,6 +298,10 @@
     | 'bankAccount'
     | 'accountType'
     | 'status'
+    | 'receivingBank'
+    | 'invoiceType'
+    | 'invoiceTaxRate'
+    | 'actualTaxRate'
     | 'taxpayerNumber'
     | 'address'
     | 'phone'
@@ -288,6 +317,10 @@
     bankAccount: string;
     accountType: number | undefined;
     status: number | undefined;
+    receivingBank?: string;
+    invoiceType?: string;
+    invoiceTaxRate?: string;
+    actualTaxRate?: string;
     taxpayerNumber: string;
     address: string;
     phone: string;
@@ -310,6 +343,10 @@
     bankAccount: '银行账号',
     accountType: '账户性质',
     status: '账户状态',
+    receivingBank: '收款银行',
+    invoiceType: '票种',
+    invoiceTaxRate: '票面税率（%）',
+    actualTaxRate: '实收税点（%）',
     taxpayerNumber: '纳税人识别号',
     address: '开票地址',
     phone: '开票电话',
@@ -351,6 +388,10 @@
       bankAccount: '',
       accountType: undefined,
       status: PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value,
+      receivingBank: undefined,
+      invoiceType: undefined,
+      invoiceTaxRate: undefined,
+      actualTaxRate: undefined,
       taxpayerNumber: '',
       address: '',
       phone: '',
@@ -365,38 +406,39 @@
   const permPrefix = computed(() => `partner:${props.archiveType}:`);
   const canCreate = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountCreate`));
   const canUpdate = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountUpdate`));
-  const canEnable = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountEnable`));
-  const canDisable = computed(() => !props.readonly && userStore.hasPermission(`${permPrefix.value}accountDisable`));
 
   const isExternalSync = computed(() => original.value?.externalSync === PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM.EXTERNAL.value);
   const hasActionWritePerm = computed(() => (original.value ? canUpdate.value && !isExternalSync.value : canCreate.value));
 
   const canView = (field: AccountField) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
-  const canEditField = (field: AccountField) => hasActionWritePerm.value && userStore.canEditField(RESOURCE_CODE, field);
+  const canEditField = (field: AccountField) => hasActionWritePerm.value && (!original.value || field === 'remark') && userStore.canEditField(RESOURCE_CODE, field);
+  const mayReveal = computed(() => userStore.hasPermission('partner:accountChange:plaintext') &&
+    userStore.hasPermission(permPrefix.value + 'accountQuery') && userStore.hasPermission(permPrefix.value + 'query') && canView('bankAccount'));
+  const plaintext = ref<string>();
+  const reading = ref(false);
+  async function reveal() {
+    if (!mayReveal.value || !original.value || !props.archiveId || reading.value) return;
+    if (plaintext.value) {
+      plaintext.value = undefined;
+      return;
+    }
+    const ticket = epoch;
+    reading.value = true;
+    try {
+      const { data } = await accountApi.plaintext(props.archiveType, props.archiveId, original.value.id);
+      if (!isCurrentSession(session) || ticket !== epoch || !mayReveal.value) return;
+      if (original.value?.id !== data.id || original.value.version !== data.version || data.archiveId !== props.archiveId) {
+        message.warning('账户已变更，请刷新后重试');
+        return;
+      }
+      plaintext.value = data.bankAccount ?? undefined;
+    } catch (error) {
+      if (ticket === epoch && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (ticket === epoch) reading.value = false;
+    }
+  }
   const isFieldReadonly = (field: AccountField) => canView(field) && !canEditField(field);
-
-  const canEditStatus = computed(() => {
-    if (!hasActionWritePerm.value || !userStore.canEditField(RESOURCE_CODE, 'status')) return false;
-    if (!original.value) {
-      return canEnable.value;
-    }
-    if (original.value.status === PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value) {
-      return canEnable.value;
-    }
-    if (original.value.status === PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value) {
-      return canDisable.value;
-    }
-    return false;
-  });
-
-  const isStatusFieldReadonly = computed(() => canView('status') && !canEditStatus.value);
-
-  const disabledStatusOptions = computed<number[]>(() => {
-    const disabled: number[] = [];
-    if (!canEnable.value) disabled.push(PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value);
-    if (original.value && !canDisable.value) disabled.push(PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value);
-    return disabled;
-  });
 
   const editableFields: AccountField[] = [
     'payee',
@@ -405,6 +447,10 @@
     'bankNumber',
     'bankAccount',
     'accountType',
+    'receivingBank',
+    'invoiceType',
+    'invoiceTaxRate',
+    'actualTaxRate',
     'taxpayerNumber',
     'address',
     'phone',
@@ -413,7 +459,7 @@
   ];
 
   const formReadonly = computed(
-    () => Boolean(props.readonly) || isExternalSync.value || (!editableFields.some((f) => canEditField(f)) && !canEditStatus.value)
+    () => Boolean(props.readonly) || isExternalSync.value || (!editableFields.some((f) => canEditField(f)))
   );
 
   const canSubmit = computed(() => !formReadonly.value && !blocked.value && Boolean(props.archiveId) && props.archiveVersion !== undefined);
@@ -431,7 +477,7 @@
 
   async function validateBankAccount(_rule: unknown, value: string) {
     const normalized = normalizeAccountNo(value || '');
-    if (!normalized) {
+    if (!normalized || normalized.includes('*')) {
       return Promise.reject(new Error('请输入有效的银行账号'));
     }
     if (normalized.length > 100) {
@@ -462,6 +508,10 @@
     assignText('bankName', 'bankName');
     assignText('bankCode', 'bankCode');
     assignText('bankNumber', 'bankNumber');
+    assignText('receivingBank', 'receivingBank');
+    assignText('invoiceType', 'invoiceType');
+    assignText('invoiceTaxRate', 'invoiceTaxRate');
+    assignText('actualTaxRate', 'actualTaxRate');
     assignText('taxpayerNumber', 'taxpayerNumber');
     assignText('address', 'address');
     assignText('phone', 'phone');
@@ -491,16 +541,6 @@
         if (draft.accountType !== undefined) result.accountType = draft.accountType;
       } else if (draft.accountType !== base.accountType) {
         result.accountType = draft.accountType ?? null;
-      }
-    }
-
-    if (canEditStatus.value) {
-      if (isCreate) {
-        if (draft.status !== undefined && draft.status !== PARTNER_ACCOUNT_STATUS_ENUM.DISABLED.value) {
-          result.status = draft.status;
-        }
-      } else if (draft.status !== base.status) {
-        result.status = draft.status ?? null;
       }
     }
 
@@ -567,6 +607,8 @@
 
   function close() {
     epoch += 1;
+    plaintext.value = undefined;
+    reading.value = false;
     open.value = false;
     saving.value = false;
     blocked.value = '';
@@ -580,7 +622,7 @@
   onBeforeUnmount(close);
 
   watch(
-    () => [props.archiveType, props.archiveId],
+    () => [props.archiveType, props.archiveId, userStore.loginStamp, userStore.permissionVersion],
     () => {
       if (open.value) close();
     }
@@ -612,6 +654,10 @@
       nextDraft.bankAccount = row.bankAccount ?? '';
       nextDraft.accountType = row.accountType ?? undefined;
       nextDraft.status = row.status ?? undefined;
+      nextDraft.receivingBank = row.receivingBank ?? undefined;
+      nextDraft.invoiceType = row.invoiceType ?? undefined;
+      nextDraft.invoiceTaxRate = row.invoiceTaxRate ?? undefined;
+      nextDraft.actualTaxRate = row.actualTaxRate ?? undefined;
       nextDraft.taxpayerNumber = row.taxpayerNumber ?? '';
       nextDraft.address = row.address ?? '';
       nextDraft.phone = row.phone ?? '';

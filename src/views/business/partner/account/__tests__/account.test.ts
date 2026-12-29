@@ -694,7 +694,7 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     grantAllBankFields(true);
     viewFields.delete('partnerBank.bankNumber');
 
-    // 打开编辑表单验证只读字段展示【无修改权限】及编辑只发差异（显式清空 taxpayerNumber 为 null）
+    // 打开既有账户，验证敏感信息不能直接编辑
     const existingRow: PartnerAccountVO = {
       id: '5001',
       archiveId: factoryId,
@@ -718,6 +718,15 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     // 可查看不可修改字段 remark 下方显示红字【无修改权限】
     expect(all(root).some((el) => el.type === 'p' && el.props.class === 'field-readonly-tip')).toBe(true);
 
+    // 已有账户封闭直接修改银行资料。银行目录选择仅用于新建。
+    expect(all(root).find((el) => el.type === 'a-button' && content(el).includes('选择银行'))).toBeUndefined();
+    formRef.value.showModal(undefined);
+    await settle();
+    const freshInputs = all(root).filter((el) => el.type === 'a-input');
+    freshInputs.find((el) => el.props.placeholder === '请输入收款方名称（户名）')!.props['onUpdate:value']('新户名');
+    freshInputs.find((el) => String(el.props.placeholder).includes('银行账号'))!.props['onUpdate:value']('000223');
+    all(root).find((el) => el.type === 'enum-select')!.props.onChange?.(PARTNER_ACCOUNT_TYPE_ENUM.PUBLIC.value);
+    await settle();
     // 验证银行选择弹窗仅返回获准可见字段（保留前导零且省略无查看权的 bankNumber）
     bankQueryPageMock.mockResolvedValue(
       okResponse<PageResultModel<PartnerBankVO>>({
@@ -754,30 +763,31 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     bankRow!.props.onDblclick?.({ target: { closest: () => null }, detail: 2 });
     await settle();
 
-    // 提交更新并验证仅提交差异（包含 bankId/bankName/bankCode，不含未改的 payee 或只读 remark）
-    accountUpdateMock.mockResolvedValue(okResponse(undefined));
+    // 提交新建并验证目录与权限裁剪（包含 bankId/bankName/bankCode）
+    accountCreateMock.mockResolvedValue(okResponse(undefined));
     const saveBtn = all(root).find((el) => el.type === 'a-button' && el.props.type === 'primary');
     expect(saveBtn).toBeDefined();
     saveBtn!.props.onClick?.();
     await settle();
 
-    expect(accountUpdateMock).toHaveBeenCalledTimes(1);
-    const [calledType, calledPayload] = accountUpdateMock.mock.calls[0];
+    expect(accountUpdateMock).not.toHaveBeenCalled();
+    expect(accountCreateMock).toHaveBeenCalledTimes(1);
+    const [calledType, calledPayload] = accountCreateMock.mock.calls[0];
     expect(calledType).toBe('factory');
     expect(calledPayload.archiveId).toBe(factoryId);
     expect(calledPayload.version).toBe(5);
     expect(calledPayload.extensionVersion).toBe(3);
     expect(calledPayload.rows).toHaveLength(1);
     expect(calledPayload.rows[0]).toMatchObject({
-      id: '5001',
-      version: 2,
+      payee: '新户名',
+      bankAccount: '000223',
       bankId: '2002',
       bankName: '招商银行深圳分行',
       bankCode: '00308',
     });
-    expect(calledPayload.rows[0]).not.toHaveProperty('payee');
+    expect(calledPayload.rows[0]).not.toHaveProperty('bankNumber');
     expect(calledPayload.rows[0]).not.toHaveProperty('remark');
-    expect(reloaded).toHaveBeenCalledWith('5001');
+    expect(reloaded).toHaveBeenCalledWith(undefined);
   });
 
   it('TableOperator 无法恢复无查看权列、新建默认停用与账号归一化、外部同步户锁定禁止写操作', async () => {
@@ -850,25 +860,14 @@ describe('往来单位收款账户与银行目录前端组件', () => {
 
     const enableBtnExternal = all(root).find((el) => el.type === 'a-button' && content(el).includes('启用'));
     const deleteBtnExternal = all(root).find((el) => el.type === 'a-button' && content(el).includes('删除'));
-    expect(enableBtnExternal!.props.disabled).toBe(true);
+    expect(enableBtnExternal).toBeUndefined();
     expect(deleteBtnExternal!.props.disabled).toBe(true);
 
-    // 选中本地停用账户（第 1 行）：点击启用按钮发送独立启停请求（status=1）
+    // 本地账户也不允许直接启用，必须经财务复核。
     rowsEl[0].props.onClick?.({ target: { closest: () => null }, detail: 1 });
     await settle();
-    accountChangeStatusMock.mockResolvedValue(okResponse(undefined));
-    const enableBtnLocal = all(root).find((el) => el.type === 'a-button' && content(el).includes('启用'));
-    expect(enableBtnLocal!.props.disabled).toBe(false);
-    enableBtnLocal!.props.onClick?.();
-    await settle();
-
-    expect(accountChangeStatusMock).toHaveBeenCalledWith('factory', {
-      archiveId: factoryId,
-      version: 7,
-      extensionVersion: 2,
-      status: PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value,
-      rows: [{ id: '6001', version: 1 }],
-    });
+    expect(all(root).some((el) => el.type === 'a-button' && content(el).includes('启用'))).toBe(false);
+    expect(accountChangeStatusMock).not.toHaveBeenCalled();
   });
 
   it('新建收款账户默认停用（无启用权仍可提交）且自动去除账号中的空白与连字符', async () => {
@@ -988,7 +987,7 @@ describe('往来单位收款账户与银行目录前端组件', () => {
 
     const enableBtn = all(listRoot).find((el) => el.type === 'a-button' && content(el).includes('启用'));
     const deleteBtn = all(listRoot).find((el) => el.type === 'a-button' && content(el).includes('删除'));
-    enableBtn!.props.onClick?.();
+    expect(enableBtn).toBeUndefined();
     deleteBtn!.props.onClick?.();
     await settle();
 
@@ -1030,7 +1029,7 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('刷新'));
   });
 
-  it('账户表单必填红星规则：可写态银行账号与编辑态账户状态含 required: true 且拦截空值/空白账号，只读与外部户不误标红星', async () => {
+  it('账户表单新建账号必填，既有账户敏感资料只读 且拦截空值/空白账号，只读与外部户不误标红星', async () => {
     const factoryId: Id = '1933058779095904256';
     grantedPermissions.add('partner:factory:accountCreate');
     grantedPermissions.add('partner:factory:accountUpdate');
@@ -1082,7 +1081,7 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     await expect(bankAccountRule.validator!({}, '6'.repeat(101))).rejects.toThrow('100');
     await expect(bankAccountRule.validator!({}, ' 6222 - 0001 ')).resolves.toBeUndefined();
 
-    // 2. 编辑本地账户且具备启停权：bankAccount 与 status 规则均含 required: true
+    // 2. 既有账户仅走变更申请，账号和状态不参与直接保存。
     const localRow: PartnerAccountVO = {
       id: '8001',
       archiveId: factoryId,
@@ -1097,8 +1096,8 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     formRef.value.showModal(localRow);
     await settle();
 
-    expect(getRules('bankAccount').some((r) => r.required === true)).toBe(true);
-    expect(getRules('status')).toEqual([{ required: true, message: '请选择账户状态' }]);
+    expect(getRules('bankAccount')).toEqual([]);
+    expect(getRules('status')).toEqual([]);
 
     // 3. 外部同步账户：全只读锁定，bankAccount 与 status 规则均为空数组不误标红星
     formRef.value.showModal({ ...localRow, id: '8002', externalSync: 1 });

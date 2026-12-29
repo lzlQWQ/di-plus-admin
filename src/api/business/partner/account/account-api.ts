@@ -26,6 +26,12 @@ export const accountApi = {
     return getRequest(`/admin/partner/supplier/${archiveId}/accounts`) as unknown as Promise<ResponseModel<PartnerAccountVO[]>>;
   },
 
+  /** 原文单独授权并逐户读取。 */
+  plaintext: (type: PartnerArchiveType, archiveId: Id, accountId: Id): Promise<ResponseModel<PartnerAccountVO>> =>
+    (type === 'factory'
+      ? getRequest(`/admin/partner/factory/${archiveId}/accounts/${accountId}/plaintext`)
+      : getRequest(`/admin/partner/supplier/${archiveId}/accounts/${accountId}/plaintext`)) as unknown as Promise<ResponseModel<PartnerAccountVO>>,
+
   /** 按固定身份新增收款账户 */
   create: (type: PartnerArchiveType, data: PartnerAccountAddDTO): Promise<ResponseModel<void>> => {
     if (type === 'factory') {

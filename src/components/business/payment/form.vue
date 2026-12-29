@@ -15,24 +15,38 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
+      <template v-if="resource === 'partnerAccountChange' && !loading">
+        <a-alert type="info" show-icon message="请确认账户归属后填写变更原因并上传凭据。只提交实际变化的字段，财务复核后生效。"/>
+        <a-space v-if="canViewPlaintext" wrap>
+          <a-button type="link" :loading="revealing" @click="viewPlaintext">{{ plaintext ? '隐藏账号' : '查看变更前后账号原文' }}</a-button>
+          <span v-if="plaintext">原账号 {{ plaintext.beforeBankAccount }} · 申请账号 {{ plaintext.bankAccount }}</span>
+        </a-space>
+      </template>
       <a-form v-if="open && !loading" ref="form" layout="vertical" :model="draft" :disabled="saving">
         <a-row :gutter="16">
           <a-col v-for="key in shown" :key="key" :xs="24" :sm="key === 'remark' ? 24 : 12">
             <a-form-item
-              :label="labels[key]"
+              :label="resource === 'partnerAccountChange' && key === 'remark' ? '变更原因' : labels[key]"
               :name="key"
               :rules="required(key) && writable(key) ? [{ required: true, message: '请填写' + labels[key] }] : []"
             >
-              <ProductPhoto
+              <FileUpload
                 v-if="key === 'imageId'"
-                :key="original.id || 'new'"
-                :file="draft.image"
-                :editable="writable(key) && !saving"
-                :width="116"
+                :key="original.id || draft.accountId || 'new'"
+                :folder="FILE_FOLDER_TYPE_ENUM.PARTNER_ARCHIVE.value"
+                :default-file-list="draft.image ? [draft.image] : []"
+                :disabled="!writable(key) || saving"
+                :max-upload-size="1"
+                accept=".jpg,.jpeg,.png,.webp"
                 @pending="uploading = $event"
-                @change="setImage"
+                @change="(files: UploadPreviewFile[]) => setImage(files[0])"
               />
               <a-input v-else-if="!writable(key)" disabled :value="formatValue(key, draft)" />
+              <EnumSelect v-else-if="key === 'status'" v-model:value="draft.status" enum-name="PARTNER_ACCOUNT_STATUS_ENUM" />
+              <EnumSelect v-else-if="key === 'accountType'" v-model:value="draft.accountType" enum-name="PARTNER_ACCOUNT_TYPE_ENUM" />
+              <EnumSelect v-else-if="key === 'invoiceType'" v-model:value="draft.invoiceType" enum-name="PARTNER_ACCOUNT_INVOICE_ENUM" />
+              <a-input-number v-else-if="key === 'invoiceTaxRate' || key === 'actualTaxRate'" v-model:value="draft[key]"
+                :min="0" :max="100" :precision="4" :formatter="decimalInput" :string-mode="true" style="width: 100%" />
               <a-tree-select
                 v-else-if="key === 'parentId'"
                 v-model:value="draft.parentId"
@@ -50,10 +64,11 @@
                   { label: '付款用途', value: 2 },
                 ]"
               />
-              <a-radio-group v-else-if="key === 'supplier'" v-model:value="draft.supplier" :options="partners" @change="pickArchive()" />
+              <a-radio-group v-else-if="key === 'supplier'" :disabled="fixedAccount || saving || uploading" v-model:value="draft.supplier" :options="partners" @change="pickArchive()" />
               <ReferenceSelect
                 v-else-if="key === 'archiveId' && draft.supplier != null"
                 :key="kind"
+                :disabled="fixedAccount || saving || uploading"
                 :kind="kind"
                 :value="draft.archiveId"
                 :label="draft.archiveName"
@@ -63,7 +78,7 @@
               <a-select
                 v-else-if="key === 'accountId'"
                 :value="draft.accountId"
-                :disabled="!draft.archiveId || saving"
+                :disabled="fixedAccount || !draft.archiveId || saving || uploading"
                 :loading="reading"
                 :options="accountOptions"
                 placeholder="选择原账户"
@@ -112,17 +127,25 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import ReferenceSelect from '/@/components/business/partner/reference-select.vue';
   import { canReference, type PartnerKind } from '/@/components/business/partner/reference';
-  import ProductPhoto from '/@/components/business/product/product-photo.vue';
+  import FileUpload from '/@/components/support/file-upload/index.vue';
+  import { FILE_FOLDER_TYPE_ENUM } from '/@/constants/support/file-const';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import { decimalInput } from '/@/lib/decimal';
+  import { partnerAccountChangeApi } from '/@/api/business/partner/account-change/account-change-api';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import { archiveSummaryFields } from '/@/components/business/archive-summary';
   import { basicPayMethodApi } from '/@/api/business/basic/pay-method/pay-method-api';
+  import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
+  import { factoryApi } from '/@/api/business/partner/factory/factory-api';
   import { accountApi } from '/@/api/business/partner/account/account-api';
   import type { PartnerAccountVO } from '/@/api/business/partner/account/account-model';
   import type { PaymentRow } from '/@/api/business/basic/pay-method/pay-method-model';
   import {
+    accountSource,
+    accountFields,
     categoryTree,
     flags,
     formatValue,
@@ -150,6 +173,7 @@
   const saving = ref(false);
   const uploading = ref(false);
   const reading = ref(false);
+  const fixedAccount = ref(false);
   const blocked = ref('');
   const draft = ref<Partial<PaymentRow>>({});
   const original = ref<Partial<PaymentRow>>({});
@@ -184,14 +208,11 @@
   const shown = computed(() =>
     page.fields.filter((key) => {
       if (moving.value && !['parentId', 'sortOrder', 'name', 'category'].includes(key)) return false;
-      if (creating.value && readOnly.has(key)) return false;
+      const source = accountSource(key);
+      if (source && !user.canViewField('partnerAccount', source)) return false;
+      if (creating.value && readOnly.has(key)) return !!source && !!draft.value.accountId && view(key);
       if (!creating.value && key === 'accountId') return false;
       if (draft.value.category && (key === 'ncCode' || key === 'ncName')) return false;
-      if (
-        ['beforePayee', 'payee', 'beforeBankAccount', 'bankAccount'].includes(key) &&
-        !user.canViewField('partnerAccount', key === 'beforePayee' || key === 'payee' ? 'payee' : 'bankAccount')
-      )
-        return false;
       return creating.value ? user.canEditField(resource + 'Create', key) : view(key);
     })
   );
@@ -203,6 +224,9 @@
   }
   function writable(key: PaymentField) {
     if (!permitted.value || readOnly.has(key)) return false;
+    const source = accountSource(key);
+    if (source && !user.canViewField('partnerAccount', source)) return false;
+    if (source && !creating.value && view('sourceVersion') && original.value.sourceVersion == null && !['payee', 'bankAccount'].includes(key)) return false;
     if (creating.value) return user.canEditField(resource + 'Create', key);
     if (!view(key) || !user.canEditField(resource, key)) return false;
     if (moving.value) return key === 'parentId' || key === 'sortOrder';
@@ -239,6 +263,7 @@
     const session = captureSession();
     accounts.value = [];
     reading.value = false;
+    resetAccount();
     Object.assign(draft.value, {
       archiveId: row?.id,
       archiveName: row?.name,
@@ -262,11 +287,55 @@
   function pickAccount(id: unknown) {
     const row = accounts.value.find((a) => a.id === id);
     if (!row || !writable('accountId') || !available(kind.value)) return;
-    Object.assign(draft.value, { accountId: row.id, accountVersion: row.version, payee: row.payee, bankAccount: row.bankAccount });
+    if (draft.value.accountId === row.id) return;
+    resetAccount();
+    Object.assign(draft.value, { accountId: row.id, accountVersion: row.version });
+    for (const key of accountFields) {
+      if (!user.canViewField('partnerAccount', key)) continue;
+      const before = 'before' + key[0].toUpperCase() + key.slice(1);
+      // 原值仅用于本地差异判断与授权展示，不回传。
+      Object.assign(draft.value, { [before]: row[key] ?? undefined });
+      if (writable(key)) Object.assign(draft.value, { [key]: row[key] ?? undefined });
+    }
+  }
+  function resetAccount() {
+    // 凭据和原因仅适用于原先选定的账户，切换时不可沿用。
+    if (draft.value.accountId) Object.assign(draft.value, { imageId: undefined, image: undefined, remark: undefined });
+    for (const key of accountFields) {
+      const before = 'before' + key[0].toUpperCase() + key.slice(1);
+      Object.assign(draft.value, { [key]: undefined, [before]: undefined });
+    }
+  }
+  const plaintext = ref<PaymentRow>();
+  const revealing = ref(false);
+  const canViewPlaintext = computed(() => !!original.value.id && can('query') && can('plaintext') &&
+    user.canViewField('partnerAccount', 'bankAccount') && view('beforeBankAccount') && view('bankAccount'));
+  async function viewPlaintext() {
+    if (!canViewPlaintext.value || !original.value.id || revealing.value) return;
+    if (plaintext.value) {
+      plaintext.value = undefined;
+      return;
+    }
+    const ticket = epoch;
+    const session = captureSession();
+    revealing.value = true;
+    try {
+      const { data } = await partnerAccountChangeApi.plaintext(original.value.id);
+      if (ticket !== epoch || !isCurrentSession(session) || !canViewPlaintext.value) return;
+      if (data.id !== original.value.id || data.version !== original.value.version) return message.warning('申请已变更，请刷新');
+      plaintext.value = data;
+    } catch (error) {
+      if (ticket === epoch && !isStaleSessionError(error)) errorReporter.captureError(error);
+    } finally {
+      if (ticket === epoch) revealing.value = false;
+    }
   }
   let epoch = 0;
   function close() {
     ++epoch;
+    fixedAccount.value = false;
+    plaintext.value = undefined;
+    revealing.value = false;
     ++sourceSequence;
     open.value = false;
     loading.value = false;
@@ -280,7 +349,7 @@
   async function requestClose() {
     return !open.value || (await panel.value?.requestClose()) === true;
   }
-  async function showModal(row?: PaymentRow, move = false) {
+  async function showModal(row?: PaymentRow, move = false, source?: PartnerAccountVO, supplier?: boolean) {
     if (!can('query') || saving.value || (!row && !can('add')) || (move && !can('move')) || !(await requestClose())) return;
     if (!row) {
       const missing = page.required.filter((key) => !user.canEditField(resource + 'Create', key));
@@ -310,6 +379,21 @@
         : resource === 'basicPayMethod'
         ? { category: true, sortOrder: 0 }
         : { supplier: available('supplier') };
+      if (source && resource === 'partnerAccountChange' && !row) {
+        draft.value.supplier = supplier;
+        fixedAccount.value = true;
+        const archive = await (supplier ? supplierApi : factoryApi).queryDetail(source.archiveId);
+        if (ticket !== epoch || !isCurrentSession(session)) return;
+        if (!archive.data.name || archive.data.id !== source.archiveId) throw new Error('往来单位不可用，请刷新档案');
+        await pickArchive({ id: source.archiveId, name: archive.data.name });
+        if (ticket !== epoch || !isCurrentSession(session)) return;
+        pickAccount(source.id);
+        if (!draft.value.accountId) {
+          message.warning('原账户不可用，请检查来源及权限');
+          close();
+          return;
+        }
+      }
       defaults.value = { ...draft.value };
       if (resource === 'basicPayMethod' && (move || !row) && ['name', 'category', 'parentId'].every(view)) {
         const { data } = await basicPayMethodApi.categories();
@@ -347,6 +431,10 @@
       }
       if (!isCurrentSession(session) || ticket !== epoch || !editable.value) return;
       const { id, version } = original.value;
+      if (resource === 'partnerAccountChange' && creating.value && !accountFields.some((key) => Object.hasOwn(changes.value, key))) {
+        message.warning('请选择要变更的账户资料或启停状态');
+        return;
+      }
       if (!creating.value && !dirty.value) {
         message.info('没有需要保存的修改');
         return;

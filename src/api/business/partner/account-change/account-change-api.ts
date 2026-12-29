@@ -10,6 +10,7 @@ export const partnerAccountChangeApi = {
     getRequest('/admin/partner/account-change/page', query) as unknown as Promise<ResponseModel<PageResultModel<PaymentRow>>>,
   queryHistory: (id: Id) =>
     getRequest(`/admin/partner/account-change/${id}/history`) as unknown as Promise<ResponseModel<Array<{ occurTime: string; operation: string }>>>,
+  plaintext: (id: Id) => getRequest(`/admin/partner/account-change/${id}/plaintext`) as unknown as Promise<ResponseModel<PaymentRow>>,
   queryDetail: (id: Id) => getRequest(`/admin/partner/account-change/${id}`) as unknown as Promise<ResponseModel<PaymentRow>>,
   create: (body: PaymentInput, config?: SessionRequestConfig) =>
     postRequest('/admin/partner/account-change', body, config) as unknown as Promise<ResponseModel<Id>>,

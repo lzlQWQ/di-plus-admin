@@ -25,7 +25,7 @@
             :module="resource"
             :value="query.extensionFilter"
             @apply="
-              (value) => {
+              (value?: string) => {
                 query.extensionFilter = value;
                 search();
               }
@@ -36,7 +36,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" :disabled="locked" @click="form?.showModal()">新建</a-button>
+          <a-button v-if="can('add')" type="primary" :disabled="locked" @click="form?.showModal(undefined, false, props.sourceAccount, props.supplier)">新建</a-button>
           <a-button :disabled="locked || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
           <a-button
             v-if="
@@ -85,7 +85,7 @@
         @query-change="search"
       >
         <template #bodyCell="{ column, record }">
-          <template v-if="page.fields.some((key) => key === column.dataIndex)">{{ formatValue(column.dataIndex, record) }}</template>
+          <template v-if="page.fields.some((key: string) => key === column.dataIndex)">{{ formatValue(column.dataIndex, record) }}</template>
         </template>
       </RecordTable>
       <div class="query-table-page">
@@ -126,7 +126,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { basicPayMethodApi } from '/@/api/business/basic/pay-method/pay-method-api';
-  import { categoryTree, formatValue, labels, paymentPages, type PaymentModule } from '/@/constants/business/basic/pay-method/pay-method-const';
+  import { accountSource, categoryTree, formatValue, labels, paymentPages, type PaymentModule } from '/@/constants/business/basic/pay-method/pay-method-const';
   import type { PaymentQuery, PaymentRow } from '/@/api/business/basic/pay-method/pay-method-model';
   import { partnerAccountChangeApi } from '/@/api/business/partner/account-change/account-change-api';
   import { useRecordList, runRecordBatch } from '/@/components/framework/record-list';
@@ -139,7 +139,9 @@
   import PaymentForm from '/@/components/business/payment/form.vue';
   import '/@/components/business/product/catalog.less';
 
-  const props = defineProps<{ resource: PaymentModule }>();
+  import type { PartnerAccountVO } from '/@/api/business/partner/account/account-model';
+  const props = defineProps<{ resource: PaymentModule; sourceAccount?: PartnerAccountVO; supplier?: boolean }>();
+  const emit = defineEmits<{ accountChanged: [] }>();
   const resource = props.resource;
   const page = paymentPages[resource];
   const user = useUserStore();
@@ -171,7 +173,7 @@
   const locked = computed(() => busy.value || loading.value || !!form.value?.saving);
   const authorized = computed(() => [
     ...page.fields
-      .filter((key) => view(key) && !['accountId', 'imageId', 'bankAccount', 'beforeBankAccount', 'payee', 'beforePayee'].includes(key))
+      .filter((key) => view(key) && !accountSource(key) && !['accountId', 'imageId', 'sourceVersion'].includes(key))
       .map((key) => ({
         title: labels[key],
         dataIndex: key,
@@ -233,7 +235,7 @@
     failed.value = false;
     list.clear();
     try {
-      const { data } = await page.api.queryPage({ ...query });
+      const { data } = await page.api.queryPage(props.sourceAccount ? { ...query, accountId: props.sourceAccount.id } : { ...query });
       if (ticket !== seq || !isCurrentSession(session) || !can('query')) return;
       rows.value = data.list;
       total.value = data.total;
@@ -302,8 +304,15 @@
       execute: async (r) => {
         if (!allowed(op) || list.single?.id !== r.id) throw new Error('记录或权限已变化');
         const target = { id: r.id, version: r.version };
-        return op === 'delete' ? page.api.delete(target) : partnerAccountChangeApi[op](target);
+        if (op === 'delete') return page.api.delete(target);
+        const response = await partnerAccountChangeApi[op](target);
+        if (props.sourceAccount) emit('accountChanged');
+        return response;
       },
     });
   }
+  async function requestClose() {
+    return !busy.value && ((await form.value?.requestClose()) ?? true);
+  }
+  defineExpose({ requestClose });
 </script>

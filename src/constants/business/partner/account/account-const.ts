@@ -59,7 +59,15 @@ export const PARTNER_ACCOUNT_STATUS_OPTIONS = [
   { value: PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.value, desc: PARTNER_ACCOUNT_STATUS_ENUM.ENABLED.desc },
 ];
 
+/** 与账户票种及档案准入票种保持一致。 */
+export const PARTNER_ACCOUNT_INVOICE_ENUM = {
+  SPECIAL: { value: 'SPECIAL', desc: '专票' },
+  NORMAL: { value: 'NORMAL', desc: '普票' },
+  NONE: { value: 'NONE', desc: '无' },
+} as const;
+
 export default {
+  PARTNER_ACCOUNT_INVOICE_ENUM,
   PARTNER_ACCOUNT_TYPE_ENUM,
   PARTNER_ACCOUNT_STATUS_ENUM,
   PARTNER_ACCOUNT_EXTERNAL_SYNC_ENUM,
