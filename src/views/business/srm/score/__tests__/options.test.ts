@@ -95,6 +95,21 @@ describe('分类评分列表', () => {
     await click(root, '重置');
     expect(api.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, primaryFlag: undefined }));
   });
+  it.each([
+    [false, '未匹配生效规则'],
+    [true, '缺少评分规则查看权'],
+  ] as const)('未匹配规则时按字段权限提示原因，隐藏规则字段为 %s', async (hidden, reason) => {
+    if (hidden) api.denied.add('ruleId');
+    api.queryPage.mockResolvedValue({ data: { list: [{ id: '1', relationId: '21', allowedCenters: [] }], total: 1 } });
+    const { root, find } = await mount();
+    find('table').props.rowSelection.onChange(['1']);
+    await settle();
+    const button = all(root).find((n) => n.type === 'button' && content(n) === '发起评分')!;
+    expect(button.props.disabled).toBe(true);
+    expect(button.props.title).toContain(reason);
+    expect(content(root)).toContain(reason);
+    if (hidden) expect(content(root)).not.toContain('未匹配生效规则');
+  });
   it('评分仅对未在审批的授权中心发起', async () => {
     const row = { id: '1', relationId: '21', ruleId: '8', allowedCenters: ['DEV', 'SUPPLY'], pendingCenters: ['DEV'] };
     api.queryPage.mockResolvedValue({ data: { list: [row], total: 1 } });

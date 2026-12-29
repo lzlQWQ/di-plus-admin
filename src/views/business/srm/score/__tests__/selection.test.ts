@@ -172,6 +172,21 @@ describe('评分面板', () => {
     await click(root, '确定');
     expect(api.reassign).toHaveBeenCalledExactlyOnceWith({ id: '8', version: 7, opinion: '原负责人已离职' });
   });
+  it.each([
+    ['srm:score:submit', '当前账号没有发起评分权限'],
+    ['srmScore.ruleId', '规则版本'],
+    ['srmScore.cooperationState', '供应商配置 → 组织与周期'],
+    ['', '供货组合与交接'],
+  ])('无可评分中心时只按可见字段说明处理途径 %s', async (deny, expected) => {
+    if (deny) denied.add(deny);
+    api.queryDetail.mockResolvedValueOnce({ data: { id: '1', relationId: '7', ruleId: '88', allowedCenters: [], cooperationState: 'PAUSED' } });
+    const { form, root } = mount();
+    await form.showModal('7');
+    await settle();
+    const message = all(root).find((el) => el.type === 'alert')!.props.message;
+    expect(message).toContain(expected);
+    if (deny) expect(message).not.toContain('已暂停合作');
+  });
   it('不能向未授权中心提交，也不能绕过评分新增字段权限', async () => {
     denied.add('srmScoreCreate.score');
     const { form, button } = mount();

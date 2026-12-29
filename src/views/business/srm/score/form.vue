@@ -39,7 +39,7 @@
                 </a-button>
               </template>
             </a-space>
-            <a-alert v-if="result && can('submit') && notice" type="info" show-icon :message="notice" />
+            <a-alert v-if="result && notice" type="info" show-icon :message="notice" />
           </a-collapse-panel>
         </a-collapse>
       </a-card>
@@ -269,6 +269,7 @@
     type ScoreItem,
     type ScoreDraft,
   } from '/@/api/business/srm/score/score-model';
+  import { scoreHintFor } from '/@/views/business/srm/score/score-hint';
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   import ScoreEvidence from '/@/views/business/srm/evidence/form.vue';
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
@@ -318,6 +319,7 @@
   const notice = computed(() => {
     const row = result.value;
     if (!row) return '';
+    if (!can('submit')) return '当前账号没有发起评分权限，仅可查阅评分档案。';
     const required = { relationId: '供货组合', center: '评分中心', items: '评分项目', score: '分值' };
     const missing = Object.entries(required)
       .filter(([k]) => !write(k) || !view(k))
@@ -325,9 +327,7 @@
     if (!view('code')) missing.push('项目编码');
     if (!view('ruleId')) missing.push('规则版本');
     if (missing.length) return '缺少查看或新增权限，请核对' + missing.join('、');
-    if (!row.ruleId) return '未匹配有效规则，请先核对评分配置。';
-    if (!authorized.value.length) return '暂无可评分中心，请核对部门、评分授权和合作状态。';
-    return '';
+    return scoreHintFor(row, view);
   });
   function unavailable(c: Center) {
     if (notice.value) return notice.value;

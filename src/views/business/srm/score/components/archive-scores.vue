@@ -105,6 +105,9 @@
       </RecordTable>
       <div class="query-table-page">
         <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <span v-if="list.single && !busy && user.hasPermission('srm:score:submit') && scoreHint" class="score-hint" role="status" :title="scoreHint">
+          {{ scoreHint }}
+        </span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -148,6 +151,7 @@
   import { permittedColumns } from '/@/components/business/design/company-order';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import ScoreForm from '/@/views/business/srm/score/form.vue';
+  import { scoreHintFor } from '/@/views/business/srm/score/score-hint';
   import ScoreBreakdown from '/@/views/business/srm/score/components/score-breakdown.vue';
   const RelationForm = defineAsyncComponent(() => import('/@/views/business/srm/relation/form.vue'));
   const RuleForm = defineAsyncComponent(() => import('/@/views/business/srm/rules/form.vue'));
@@ -199,12 +203,10 @@
   const available = computed(() => list.single?.allowedCenters?.filter((c) => !list.single?.pendingCenters?.includes(c)) ?? []);
   const scoreHint = computed(() => {
     if (hint.value) return hint.value;
-    if (!view('center')) return '缺少评分中心查看权';
-    if (!view('ruleId')) return '缺少评分规则查看权';
-    if (!list.single?.ruleId) return '尚未匹配生效的评分规则';
-    if (available.value.length) return '';
-    if (list.single.allowedCenters?.length) return '已有评分申请待审批，请在「评分申请与审批」查看';
-    return '暂无可发起评分的中心，请核对评分授权和合作状态';
+    if (!list.single) return '';
+    const reason = scoreHintFor(list.single, view);
+    if (reason || available.value.length) return reason;
+    return '已有评分申请待审批，请在「评分申请与审批」查看';
   });
   async function startScore() {
     const row = list.single;
@@ -354,5 +356,12 @@
   .archive-scores {
     container-type: inline-size;
     min-width: 0;
+  }
+  .score-hint {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>
