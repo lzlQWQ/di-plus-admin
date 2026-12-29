@@ -1,7 +1,8 @@
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
 import type { PageParams, ReportFilters, StockPage, StockRow, StockVariant } from '/@/api/business/stock/stock-report-api';
-import { getDownload, getRequest, postRequest } from '/@/lib/axios';
+import { getDownload, getRequest, postRequest, putRequest } from '/@/lib/axios';
+import type { NoteQuery, NoteValue } from '/@/components/business/report-note/notes';
 import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
 
@@ -10,8 +11,9 @@ export interface Period {
   month: string;
 }
 
-export type MonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'size' | 'po' | 'hideZero' | keyof StockVariant>;
-export type MonthQuery = Period & MonthFilters & PageParams & HeaderQuery;
+export type MonthFilters = Pick<ReportFilters, 'keyword' | 'color' | 'size' | 'po' | 'hideZero' | keyof StockVariant> & { abnormalOnly?: boolean };
+export type MonthQuery = Period & MonthFilters & PageParams & HeaderQuery & NoteQuery;
+export type MonthNote = Period & NoteValue & { lotId: Id };
 export type MonthRow = StockVariant & Pick<
   StockRow,
   'id' | 'skuId' | 'warehouseName' | 'itemCode' | 'itemName' | 'po' | 'color' | 'size' | 'spec' | 'batch' | 'binName' | 'unit' | 'opening' | 'inbound' | 'outbound' | 'closing'
@@ -24,6 +26,7 @@ export interface MonthPage<Row = MonthRow> extends StockPage<Row> {
   /** 同时满足仓库操作范围和整仓来源范围，具体动作还要检查独立权限。 */
   canOperate: boolean;
   closed?: boolean;
+  locked?: boolean;
   closedTime?: string;
   closedBy?: string;
   nextMonth?: string;
@@ -37,9 +40,14 @@ export interface MonthAction extends Period {
 
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
 export const stockMonthApi = {
+  saveNote: (body: MonthNote) => putRequest('/admin/stock/month/notes', body),
   warehouses: (keyword?: string) => response<SelectOption[]>(getRequest('/admin/stock/month/options/warehouseId', { keyword })),
   page: (params: MonthQuery) => response<MonthPage>(getRequest('/admin/stock/month/page', params)),
   exportExcel: (params: MonthQuery) => getDownload('/admin/stock/month/exports', params),
   close: (data: MonthAction & { catchUp?: boolean }) => postRequest('/admin/stock/month/closures', data),
   reopen: (data: MonthAction) => postRequest('/admin/stock/month/reversals', data),
+  lock: (data: MonthAction) => postRequest('/admin/stock/month/locks', data),
+  unlock: (data: MonthAction) => postRequest('/admin/stock/month/unlocks', data),
+  recalculate: (data: MonthAction) => postRequest('/admin/stock/month/recalculations', data),
+  batchClose: (data: { rows: (MonthAction & { catchUp?: boolean })[] }) => postRequest('/admin/stock/month/batch-closures', data),
 };

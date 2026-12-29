@@ -7,6 +7,7 @@ import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { all, click, container, content, node, renderer, settle } from '/@/test-utils/renderer';
 import StockMonthList from '/@/views/business/stock/month/list.vue';
 import StockMaterialMonthList from '/@/views/business/stock/material-month/list.vue';
+import StockDeliveryMonthList from '/@/views/business/stock/delivery-month/list.vue';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), download: vi.fn(), confirm: vi.fn(), destroy: vi.fn(), success: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   }),
 }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
 
 const warehouseId = '9007199254740993701';
 const lot = { id: '9007199254740993703', batch: '00041', closing: '0.00000010', opening: '0.0000' };
@@ -78,7 +80,80 @@ beforeEach(() => {
 });
 afterEach(() => cleanup?.());
 
+describe.each(['finished', 'material'] as const)('月结关期 %s', (kind) => {
+  const prefix = kind === 'material' ? '/admin/stock/material-month' : api;
+  it('期初与期末均可见时才可查询异常，锁月权限撤销后隐藏相关动作', async () => {
+    mocks.denied.add(kind === 'finished' ? 'stockMonth.locked' : 'stockMaterialMonth.locked');
+    const { query, find, button } = await mount(kind);
+    mocks.get.mockResolvedValueOnce(response({ version: 6, closed: true, nextMonth: '2024-01' }));
+    await query();
+    expect(button('锁月')).toBeUndefined();
+    expect(button('重算月结')).toBeUndefined();
+    find('checkbox', 1)['onUpdate:checked'](true);
+    find('checkbox', 1).onChange();
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith(prefix + '/page', expect.objectContaining({ abnormalOnly: true }));
+  });
+  it('锁月时不可反结或重算，解锁只发送已确认的版本及月份', async () => {
+    const { root, query, button } = await mount(kind);
+    mocks.get.mockResolvedValueOnce(response({ version: 5, closed: true, locked: true, nextMonth: '2024-01' }));
+    await query();
+    expect(button('反月结')?.disabled).toBe(true);
+    expect(button('重算月结')?.disabled).toBe(true);
+    await click(root, '解锁月份');
+    await mocks.confirm.mock.calls[0][0].onOk();
+    expect(mocks.post).toHaveBeenCalledWith(prefix + '/unlocks', { warehouseId, month, version: 5 });
+  });
+  it('跨仓批量月结逐仓复核并使用各自版本', async () => {
+    const { root, query, find } = await mount(kind);
+    await query();
+    const other = '9007199254740993702';
+    find('warehouse', 1)['onUpdate:value']([other]);
+    await settle();
+    mocks.get.mockResolvedValueOnce(response({ version: 5 })).mockResolvedValueOnce(response({ version: 8, warehouseName: '二仓', nextMonth: '2023-11' }));
+    await click(root, '批量月结');
+    await settle();
+    expect(mocks.confirm.mock.calls[0][0].content).toContain('二仓');
+    await mocks.confirm.mock.calls[0][0].onOk();
+    expect(mocks.post).toHaveBeenCalledWith(prefix + '/batch-closures', { rows: [
+      { warehouseId, month, version: 5, catchUp: false }, { warehouseId: other, month, version: 8, catchUp: true },
+    ] });
+  });
+});
+
+it('送货关期独立于库存仓，反结只带月份和版本', async () => {
+  const target = dayjs().subtract(1, 'month').format('YYYY-MM');
+  mocks.get.mockResolvedValueOnce({ data: { month: target, version: 3, closed: true, latest: target, count: 2 } });
+  const app = renderer.createApp(StockDeliveryMonthList);
+  for (const name of ['alert', 'form', 'form-item', 'card', 'date-picker', 'button', 'space', 'descriptions', 'descriptions-item', 'empty'])
+    app.component('a-' + name, container(name));
+  const root = node('root');
+  app.mount(root);
+  cleanup = () => app.unmount();
+  await settle();
+  expect(mocks.get).toHaveBeenCalledWith('/admin/stock/delivery-month/status', { month: target });
+  await click(root, '反月结');
+  await mocks.confirm.mock.calls[0][0].onOk();
+  expect(mocks.post).toHaveBeenCalledWith('/admin/stock/delivery-month/reversals', { month: target, version: 3 });
+});
+
 describe.each(['finished', 'material'] as const)('月结明细全量表头 %s', (kind) => {
+  it('按实际来源在月结列表展示、筛选与导出已发布动态列', async () => {
+    const key = kind === 'finished' ? 'productItem_ext_1' : 'materialItem_ext_1';
+    const extensionColumns = [{ key, title: '档案 · 等级', numeric: false, searchable: true }];
+    mocks.get.mockResolvedValue(response({ extensionColumns, list: [{ ...lot, extensions: { [key]: '甲', batch: '错误批号' } }] }));
+    const { root, query, find } = await mount(kind);
+    await query();
+    const table = find('table');
+    expect(table.columns).toContainEqual(expect.objectContaining({ dataIndex: key, headerQuery: true }));
+    expect(table['data-source'][0]).toEqual(expect.objectContaining({ [key]: '甲', batch: lot.batch }));
+    const headers = { headerFilters: [{ field: key, value: '甲' }], headerSort: { field: key, asc: true } };
+    Object.assign(table.query, headers);
+    table.onQueryChange();
+    await settle();
+    await click(root, '导出');
+    expect(mocks.download).toHaveBeenCalledWith(expect.stringContaining('/exports'), expect.objectContaining(headers));
+  });
   it('数量排序与批号筛选回第一页，翻页导出保持条件，重置清空', async () => {
     const { root, query, find } = await mount(kind);
     const endpoint = kind === 'finished' ? api : '/admin/stock/material-month';
