@@ -1,0 +1,456 @@
+<template>
+  <div v-if="canQuery" class="product-catalog material-catalog relations">
+    <a-tabs v-if="!mine && mayQueryChanges" :active-key="tab" @change="switchTab">
+      <a-tab-pane key="srmRelation" tab="供货组合" />
+      <a-tab-pane key="srmRelationChange" tab="变更与审批" />
+    </a-tabs>
+    <a-alert v-if="summaryFailed" type="error" message="分类汇总加载失败，请刷新核对" />
+    <div v-else-if="!changes && overview.length" class="overview">
+      <div v-for="group in overview" :key="group.title">
+        <strong>{{ group.title }}（{{ group.paths.length }}）</strong>
+        {{ group.paths.slice(0, expanded ? undefined : 3).join('、') || '—' }}
+      </div>
+      <a-button v-if="canExpand" type="link" @click="expanded = !expanded">{{ expanded ? '收起' : '展开全部' }}</a-button>
+    </div>
+    <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
+      <a-row class="query-form-row">
+        <template v-if="!changes">
+          <a-form-item v-if="!archiveId && view('archiveId') && canReference(user, archiveType, true)" class="query-form-item" label="供方">
+            <a-input v-model:value.trim="query.keyword" :maxlength="120" allow-clear placeholder="编码或名称" />
+          </a-form-item>
+          <a-form-item v-if="view('categoryId') && canQueryDirectory(user)" class="query-form-item" label="供货分类">
+            <CategorySelect
+              v-model:value="query.categoryId"
+              width="230px"
+              :main-name="archiveType === 'FACTORY' ? '加工厂' : archiveType === 'SUPPLIER' ? '原料厂' : undefined"
+              include-disabled
+            />
+          </a-form-item>
+          <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="主次">
+            <BooleanSelect v-model:value="query.primaryFlag" true-label="主要分类" false-label="其他分类" :width="120" placeholder="全部" />
+          </a-form-item>
+          <a-form-item v-if="view('enabled')" class="query-form-item" label="关联">
+            <BooleanSelect v-model:value="query.enabled" true-label="有效" false-label="已解除" :width="110" placeholder="全部" />
+          </a-form-item>
+          <a-form-item v-if="view('cooperationState')" class="query-form-item" label="合作状态">
+            <EnumSelect v-model:value="query.cooperationState" enum-name="SRM_RELATION_STATE_ENUM" width="140px" placeholder="全部" />
+          </a-form-item>
+          <a-form-item v-if="view('ownerId') && canSelectUser(user)" class="query-form-item" label="维护人">
+            <CommonSelect v-model:value="query.ownerId" type="user" width="160px" placeholder="全部人员" />
+          </a-form-item>
+          <a-form-item v-if="view('effectiveGrade')" class="query-form-item" label="等级">
+            <EnumSelect v-model:value="query.effectiveGrade" enum-name="SRM_SCORE_GRADE_ENUM" width="100px" placeholder="全部" />
+          </a-form-item>
+          <a-form-item
+            v-if="user.hasPermission('srm:review:query') && user.canViewField('srmReview', 'center')"
+            class="query-form-item"
+            label="待评中心"
+          >
+            <EnumSelect v-model:value="query.center" enum-name="SRM_REVIEW_CENTER_ENUM" width="150px" placeholder="全部" />
+          </a-form-item>
+        </template>
+        <template v-else>
+          <a-form-item v-if="!transfers && view('action')" class="query-form-item" label="变更类型">
+            <EnumSelect v-model:value="query.action" enum-name="SRM_RELATION_ACTION_ENUM" width="165px" placeholder="全部" />
+          </a-form-item>
+          <a-form-item v-if="!mine && view('status')" class="query-form-item" label="审批状态">
+            <EnumSelect v-model:value="query.status" enum-name="SRM_RELATION_STATUS_ENUM" width="130px" placeholder="全部" />
+          </a-form-item>
+          <a-form-item v-if="!mine" class="query-form-item"><a-checkbox v-model:checked="query.mine">待我处理</a-checkbox></a-form-item>
+          <a-form-item v-if="query.relationId" class="query-form-item">
+            <a-tag
+              closable
+              @close="
+                query.relationId = undefined;
+                search();
+              "
+              >仅当前组合</a-tag
+            >
+          </a-form-item>
+        </template>
+        <a-form-item class="query-form-item">
+          <a-space><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">重置</a-button></a-space>
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <QuickFilter :key="tab" :module="tab" :value="query.extensionFilter" @apply="applyFilter" />
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button
+            :type="changes ? 'primary' : 'default'"
+            :disabled="busy || !list.single"
+            :title="list.single ? '' : '请选择一条记录'"
+            @click="list.single && list.open(list.single)"
+          >
+            {{ changes ? '详情与处理' : '详情' }}
+          </a-button>
+          <template v-if="!changes">
+            <a-button
+              v-for="item in actions"
+              :key="item.value"
+              :danger="item.value === 'REMOVE'"
+              :type="item.value === 'ADD' ? 'primary' : 'default'"
+              :title="item.issue"
+              :disabled="busy || !!item.issue"
+              @click="start(item.value)"
+              >{{ item.desc }}</a-button
+            >
+            <a-button
+              v-if="mayQueryChanges && user.canViewField('srmRelationChange', 'relationId')"
+              :disabled="busy || !list.single"
+              :title="list.single ? '' : '请先选择一条组合'"
+              @click="switchTab('srmRelationChange', list.single?.id)"
+              >变更记录</a-button
+            >
+          </template>
+          <CompanyTools :key="tab" ref="tools" :module="tab" :targets="list.targets" :columns="columns" :rows="rows" inline-values />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            :key="signature"
+            :table-id="changes ? TABLE_ID_CONST.SRM.RELATION_CHANGE : TABLE_ID_CONST.SRM.RELATION"
+            :show-fullscreen="!archiveId && !mine"
+            :model-value="columns"
+            :refresh="refresh"
+            @update:model-value="changeColumns"
+          />
+        </div>
+      </div>
+      <a-alert v-if="failed" type="error" show-icon message="记录加载失败，请刷新重试" />
+      <RecordTable
+        v-else
+        :key="tab"
+        v-bind="list.table"
+        :columns="tools?.arranged ?? columns"
+        :data-source="rows"
+        :loading="loading"
+        size="small"
+        row-key="id"
+        :pagination="false"
+        bordered
+        :scroll="{ x: 'max-content' }"
+        :query="query"
+        @query-change="search"
+      >
+        <template #bodyCell="{ column, record }">
+          <EnumTag
+            v-if="['cooperationState', 'targetState', 'previousState'].includes(column.dataIndex)"
+            enum-name="SRM_RELATION_STATE_ENUM"
+            :value="record[column.dataIndex]"
+          />
+          <EnumTag v-else-if="column.dataIndex === 'action'" enum-name="SRM_RELATION_ACTION_ENUM" :value="record.action" />
+          <EnumTag v-else-if="column.dataIndex === 'status'" enum-name="SRM_RELATION_STATUS_ENUM" :value="record.status" />
+          <template v-else-if="column.dataIndex === 'primaryFlag'">{{
+            record.primaryFlag == null ? '—' : record.primaryFlag ? '主要分类' : '其他分类'
+          }}</template>
+          <template v-else-if="column.dataIndex === 'enabled'">{{ record.enabled == null ? '—' : record.enabled ? '有效' : '已解除' }}</template>
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          @change="changePage"
+        />
+      </div>
+    </a-card>
+    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" @reload-list="saved" />
+  </div>
+  <a-result v-else status="403" title="请检查供货组合及往来单位查询和字段权限" />
+</template>
+
+<script setup lang="ts">
+  import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import type { Id } from '/@/types/id';
+  import { relationApi } from '/@/api/business/srm/relation/relation-api';
+  import type { RelationQuery, ChangeQuery, RelationVO, RelationChangeVO, RelationAction } from '/@/api/business/srm/relation/relation-model';
+  import { SRM_RELATION_ACTION_ENUM } from '/@/constants/business/srm/relation/relation-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import CommonSelect from '/@/components/system/common-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
+  import RelationForm from '/@/views/business/srm/relation/form.vue';
+  import {
+    actionIssue,
+    canAct,
+    canQueryDirectory,
+    canSelectUser,
+    canReference,
+    canSeeGrade,
+    canSeePath,
+  } from '/@/views/business/srm/relation/change';
+  import '/@/components/business/product/catalog.less';
+
+  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; mine?: boolean; transfers?: boolean }>();
+  const emit = defineEmits<{ changed: [] }>();
+  const user = useUserStore();
+  const mayQueryChanges = computed(() => !props.archiveId || user.canViewField('srmRelationChange', 'archiveId'));
+  const canQuery = computed(
+    () =>
+      user.permissionsReady &&
+      user.hasPermission('srm:relation:query') &&
+      canReference(user, props.archiveType) &&
+      (!props.archiveId || user.canViewField('srmRelation', 'archiveId')) &&
+      (!props.transfers || user.canViewField('srmRelationChange', 'action'))
+  );
+  const context = computed(() =>
+    [user.loginStamp, user.permissionVersion, canQuery.value, props.archiveId, props.archiveType, props.mine, props.transfers].join('/')
+  );
+  type Tab = 'srmRelation' | 'srmRelationChange';
+  const tab = ref<Tab>('srmRelation');
+  const changes = computed(() => tab.value === 'srmRelationChange');
+  const view = (key: string) =>
+    user.canViewField(tab.value, key) &&
+    (!['categoryId', 'categoryIds', 'replacementId'].includes(key) || canSeePath(user)) &&
+    (key !== 'effectiveGrade' || canSeeGrade(user));
+  const query = ref<RelationQuery & ChangeQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const rows = shallowRef<Array<RelationVO | RelationChangeVO>>([]);
+  const total = ref(0);
+  const failed = ref(false);
+  const loading = ref(false);
+  const form = shallowRef<InstanceType<typeof RelationForm>>();
+  const tools = shallowRef<InstanceType<typeof CompanyTools>>();
+  const busy = computed(() => loading.value || !!form.value?.saving);
+  const list = useRecordList(() => rows.value, {
+    disabled: () => busy.value,
+    open: (row) => {
+      const show = () => form.value?.showModal(row, changes.value ? 'CHANGE' : 'DETAIL');
+      return tools.value ? tools.value.detail(row.id, show) : show();
+    },
+    isOpen: () => !!form.value?.open,
+    beforeLeave: () => form.value?.requestClose() ?? true,
+  });
+  const actions = computed(() =>
+    Object.values(SRM_RELATION_ACTION_ENUM)
+      .filter((item) => canAct(user, item.value))
+      .map((item) => ({ ...item, issue: actionIssue(user, item.value, list.single) }))
+  );
+  function start(action: RelationAction) {
+    if (!busy.value && list.single && !actionIssue(user, action, list.single)) void form.value?.showModal(list.single, action);
+  }
+
+  const relationColumns = [
+    ['archiveName', '供方', 'archiveId'],
+    ['categoryPath', '供货分类', 'categoryId'],
+    ['cooperationState', '合作状态'],
+    ['effectiveGrade', '生效等级'],
+    ['primaryFlag', '主次'],
+    ['ownerName', '维护人', 'ownerId'],
+    ['enabled', '关联'],
+    ['archiveCode', '供方编码', 'archiveId'],
+    ['formalRound', '合作起次'],
+    ['formalTime', '本次正式合作起始'],
+    ['stateTime', '状态生效时间'],
+    ['removedTime', '解除时间'],
+  ];
+  const changeColumnsSpec = [
+    ['number', '申请单号'],
+    ['archiveName', '供方', 'archiveId'],
+    ['categoryPath', '申请分类', 'categoryIds'],
+    ['action', '变更类型'],
+    ['status', '审批状态'],
+    ['previousState', '原状态'],
+    ['targetState', '目标状态'],
+    ['previousOwnerName', '原维护人', 'previousOwnerId'],
+    ['targetOwnerName', '接手人', 'targetOwnerId'],
+    ['replacementPath', '替代主要分类', 'replacementId'],
+    ['reason', '申请原因'],
+    ['approverName', '审批人', 'approverId'],
+    ['opinion', '审批意见'],
+  ];
+  const authorized = computed(() => {
+    const supported = changes.value
+      ? ['action', 'status', 'reason', 'createTime', 'updateTime']
+      : ['primaryFlag', 'cooperationState', 'enabled', 'formalTime', 'stateTime', 'removedTime', 'createTime', 'updateTime'];
+    return [
+      ...(changes.value ? changeColumnsSpec : relationColumns),
+      ['createByName', '创建人', 'createBy'],
+      ['createTime', '创建时间'],
+      ['updateByName', '更新人', 'updateBy'],
+      ['updateTime', '更新时间'],
+    ]
+      .filter(
+        ([field, , key]) =>
+          view(key || field) &&
+          (field !== 'archiveCode' || canReference(user, props.archiveType, true)) &&
+          (!['ownerId', 'previousOwnerId', 'targetOwnerId', 'approverId'].includes(key) || user.canViewField('systemUser', 'realName'))
+      )
+      .map(([dataIndex, title]) => ({
+        title,
+        dataIndex,
+        headerQuery: supported.includes(dataIndex) ? undefined : false,
+        width: ['categoryPath', 'archiveName', 'reason', 'replacementPath'].includes(dataIndex)
+          ? 235
+          : dataIndex.endsWith('Time') || dataIndex === 'number'
+          ? 185
+          : 126,
+      }));
+  });
+  const signature = computed(() => context.value + tab.value + authorized.value.map((c) => c.dataIndex).join('|'));
+  const columns = shallowRef<TableColumn[]>([]);
+  watch(
+    authorized,
+    (current) => {
+      columns.value = current;
+    },
+    { immediate: true }
+  );
+  function changeColumns(next: TableColumn[]) {
+    columns.value = permittedColumns(next, (col) => authorized.value.some((c) => c.dataIndex === col.dataIndex));
+  }
+
+  const summary = shallowRef<RelationVO[]>([]);
+  const summaryFailed = ref(false);
+  const expanded = ref(false);
+  const overview = computed(() => {
+    if (!props.archiveId || changes.value || !['enabled', 'primaryFlag', 'categoryId'].every(view)) return [];
+    return [true, false].map((flag) => ({
+      title: flag ? '主要分类' : '其他分类',
+      paths: summary.value.filter((item) => item.enabled && item.primaryFlag === flag).map((item) => item.categoryPath || '—'),
+    }));
+  });
+  const canExpand = computed(() => overview.value.some((group) => group.paths.length > 3));
+  let sequence = 0;
+  async function refresh() {
+    if (!canQuery.value || (props.archiveType && !props.archiveId) || (changes.value && !mayQueryChanges.value)) return;
+    const session = captureSession();
+    const ticket = ++sequence;
+    const valid = () => ticket === sequence && isCurrentSession(session) && canQuery.value;
+    loading.value = true;
+    failed.value = summaryFailed.value = false;
+    list.clear();
+    const input = { ...query.value, archiveId: props.archiveId };
+    if (!input.effectiveGrade) delete input.effectiveGrade;
+    if (props.mine) input.mine = true;
+    if (props.transfers) input.action = 'TRANSFER';
+    if (props.archiveId && overview.value.length) {
+      void relationApi
+        .archive(props.archiveId)
+        .then(({ data }) => {
+          if (valid()) summary.value = data;
+        })
+        .catch((error) => {
+          if (valid()) {
+            summaryFailed.value = true;
+            errorReporter.captureError(error);
+          }
+        });
+    }
+    try {
+      const { data } = changes.value ? await relationApi.changes(input) : await relationApi.queryPage(input);
+      if (!valid()) return;
+      rows.value = data.list;
+      total.value = data.total;
+    } catch (error) {
+      if (!valid() || isStaleSessionError(error)) return;
+      rows.value = [];
+      total.value = 0;
+      failed.value = true;
+      errorReporter.captureError(error);
+    } finally {
+      if (ticket === sequence) loading.value = false;
+    }
+  }
+  const search = () => {
+    query.value.pageNum = 1;
+    void refresh();
+  };
+  function applyFilter(value?: string) {
+    query.value.extensionFilter = value;
+    search();
+  }
+  function reset() {
+    query.value = { pageNum: 1, pageSize: query.value.pageSize };
+    void refresh();
+  }
+  function changePage(pageNum: number, pageSize: number) {
+    query.value.pageNum = query.value.pageSize === pageSize ? pageNum : 1;
+    query.value.pageSize = pageSize;
+    void refresh();
+  }
+  let previousQuery: RelationQuery | undefined;
+  async function switchTab(next: string | number, relationId?: Id) {
+    if (next === tab.value || (next !== 'srmRelation' && next !== 'srmRelationChange') || busy.value) return;
+    const session = captureSession();
+    if (form.value && !(await form.value.requestClose())) return;
+    if (!isCurrentSession(session)) return;
+    if (!changes.value) previousQuery = query.value;
+    tab.value = next;
+    list.locate(undefined);
+    rows.value = [];
+    total.value = 0;
+    query.value = next === 'srmRelation' && previousQuery ? previousQuery : { pageNum: 1, pageSize: query.value.pageSize, relationId };
+    void refresh();
+  }
+  function saved() {
+    emit('changed');
+    void refresh();
+  }
+  watch(
+    context,
+    () => {
+      ++sequence;
+      rows.value = [];
+      total.value = 0;
+      summary.value = [];
+      previousQuery = undefined;
+      expanded.value = false;
+      loading.value = false;
+      list.locate(undefined);
+      tab.value = props.mine || props.transfers ? 'srmRelationChange' : 'srmRelation';
+      query.value = { pageNum: 1, pageSize: PAGE_SIZE };
+      void refresh();
+    },
+    { immediate: true }
+  );
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(),
+    () => {
+      if (!PAGE_SIZE_OPTIONS.includes(String(query.value.pageSize))) changePage(1, PAGE_SIZE);
+    }
+  );
+  onBeforeUnmount(() => {
+    ++sequence;
+  });
+  defineExpose({ requestClose: async () => form.value?.requestClose() ?? true });
+</script>
+
+<style scoped lang="less">
+  .relations {
+    min-width: 0;
+  }
+  .overview {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    margin-bottom: 12px;
+    overflow-wrap: anywhere;
+    strong {
+      color: var(--di-secondary);
+    }
+  }
+</style>

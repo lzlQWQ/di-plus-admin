@@ -1,0 +1,159 @@
+import { describe, expect, it, vi, afterEach } from 'vitest';
+import { h, defineComponent, reactive } from 'vue';
+import { all, click, content, container, node, renderer, settle } from '/@/test-utils/renderer';
+import List from '/@/views/business/srm/relation/list.vue';
+
+const api = vi.hoisted(() => ({
+  archive: vi.fn(),
+  queryPage: vi.fn(),
+  changes: vi.fn(),
+  change: vi.fn(),
+  queryDetail: vi.fn(),
+  accept: vi.fn(),
+  decide: vi.fn(),
+}));
+const denied = reactive(new Set<string>());
+vi.mock('/@/lib/session-response', () => ({
+  captureSession: () => ({}),
+  isCurrentSession: () => true,
+  isStaleSessionError: () => false,
+  readSaveFailure: () => ({}),
+}));
+vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    id: '17',
+    permissionsReady: true,
+    loginStamp: 'a',
+    permissionVersion: 1,
+    hasPermission: (key: string) => !denied.has(key),
+    canViewField: (source: string, field: string) => !denied.has(source + '.' + field),
+    canEditField: (source: string, field: string) => !denied.has(source + '.' + field),
+  }),
+}));
+vi.mock('/@/api/business/srm/relation/relation-api', () => ({ relationApi: api }));
+vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
+vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/company-tools.vue', () => ({
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ detail: (_id: string, open: () => unknown) => open() });
+      return () => null;
+    },
+  }),
+}));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/enum-tag/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/system/common-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/file-preview/index.vue', () => ({ default: () => null }));
+vi.mock('/@/views/business/srm/directory/components/category-select.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/design/inline', () => ({
+  useInlineFields: () => ({ load: vi.fn(), patch: { value: {} }, writable: { value: false } }),
+}));
+vi.mock('/@/components/framework/record-panel/index.vue', () => ({
+  default: defineComponent({
+    setup(_, { attrs, slots, expose }) {
+      expose({ requestClose: async () => true });
+      return () => h('panel', attrs, attrs.open ? [slots.default?.(), slots.footer?.()] : []);
+    },
+  }),
+}));
+let dispose: (() => void) | undefined;
+
+const active = { id: '51', archiveId: '3', categoryId: '41', primaryFlag: true, enabled: true, categoryPath: '面料 / 网纱', version: 0 };
+const task = {
+  id: '53',
+  action: 'TRANSFER',
+  canDecide: true,
+  status: 'PENDING',
+  version: 1,
+  categoryPath: '面料 / 织带',
+  archiveName: '示例供方',
+  targetOwnerName: '测试人员',
+};
+async function mount(props: Record<string, unknown>) {
+  api.archive.mockResolvedValue({ data: [active, { ...active, enabled: false, categoryPath: '已解除旧分类' }] });
+  api.queryPage.mockResolvedValue({ data: { list: [active], total: 1 } });
+  api.changes.mockResolvedValue({ data: { list: [task], total: 1 } });
+  api.change.mockResolvedValue({ data: task });
+  const root = node('root');
+  const app = renderer.createApp(List, props);
+  for (const name of [
+    'typography-text',
+    'button',
+    'alert',
+    'tabs',
+    'tab-pane',
+    'card',
+    'tag',
+    'space',
+    'form',
+    'form-item',
+    'input',
+    'textarea',
+    'radio-group',
+    'radio',
+    'spin',
+    'result',
+    'row',
+    'pagination',
+    'descriptions',
+    'descriptions-item',
+    'checkbox',
+    'popconfirm',
+  ])
+    app.component('a-' + name, container(name));
+  app.mount(root);
+  dispose = () => app.unmount();
+  await settle();
+  return root;
+}
+afterEach(() => {
+  dispose?.();
+  denied.clear();
+});
+describe('嵌入供货组合', () => {
+  it('档案重置保留归属，摘要只计当前关联，无权不显示主次和计数', async () => {
+    const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER' });
+    expect(content(root)).toContain('主要分类（1）');
+    expect(content(root)).not.toContain('已解除旧分类');
+    await click(root, '重置');
+    expect(api.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ archiveId: '3', pageNum: 1 }));
+    denied.add('srmRelation.primaryFlag');
+    await settle();
+    expect(content(root)).not.toContain('主要分类（1）');
+  });
+  it('待接手保持任务过滤，核对审批类型，撤权后不能沿用旧提交按钮', async () => {
+    const root = await mount({ mine: true, transfers: true });
+    await click(root, '重置');
+    expect(api.queryPage).not.toHaveBeenCalled();
+    expect(api.changes).toHaveBeenLastCalledWith(expect.objectContaining({ mine: true, action: 'TRANSFER' }));
+    const table = all(root).find((item) => item.type === 'table')!;
+    table.props.rowSelection.onChange([task.id]);
+    await settle();
+    await click(root, '详情与处理');
+    await settle();
+    expect(content(root)).toContain('同意接手');
+    const button = all(root).find((item) => item.type === 'button' && content(item).trim() === '提交处理结果')!;
+    const decision = all(root).find((item) => item.type === 'radio-group')!;
+    decision.props['onUpdate:value']('APPROVED');
+    const comment = all(root).find((item) => item.type === 'textarea')!;
+    comment.props['onUpdate:value']('接受交接');
+    denied.add('srm:relation:accept');
+    await settle();
+    expect(content(root)).not.toContain('同意接手');
+    await button.props.onClick();
+    expect(api.accept).not.toHaveBeenCalled();
+    denied.clear();
+    await settle();
+    await click(root, '提交处理结果');
+    expect(api.accept).toHaveBeenCalledExactlyOnceWith({ id: '53', version: 1, decision: 'APPROVED', opinion: '接受交接' }, expect.anything());
+    expect(api.decide).not.toHaveBeenCalled();
+    expect(content(root)).not.toContain('同意接手');
+  });
+});
