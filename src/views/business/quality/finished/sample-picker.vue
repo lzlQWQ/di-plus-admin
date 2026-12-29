@@ -10,7 +10,7 @@
   >
     <a-form layout="vertical">
       <a-form-item label="已审核样品订单" required>
-        <a-input-search v-if="!props.sampleId" v-model:value="keyword" placeholder="输入样品单号" :maxlength="100" @search="search(1)" />
+        <a-input-search v-if="!props.sampleId" v-model:value="keyword" class="sample-search" placeholder="输入样品单号" :maxlength="100" @search="search(1)" />
         <a-select
           :disabled="!!props.sampleId"
           v-model:value="document"
@@ -19,15 +19,17 @@
           :options="orders"
           @change="detail"
         />
-        <a-pagination
-          size="small"
-          v-if="total > PAGE_SIZE"
-          :current="page"
-          :total="total"
-          :page-size="PAGE_SIZE"
-          :show-size-changer="false"
-          @change="search"
-        />
+        <div v-if="total > pageSize" class="query-table-page">
+          <a-pagination
+            size="small"
+            show-less-items
+            :current="page"
+            :total="total"
+            :page-size="pageSize"
+            :show-size-changer="false"
+            @change="search"
+          />
+        </div>
       </a-form-item>
       <a-form-item label="款色、尺码及配码件数" required>
         <a-select v-model:value="line" placeholder="选择检验配码" :options="lines" :disabled="loading || !document" />
@@ -37,8 +39,9 @@
 </template>
 
 <script setup lang="ts">
-  import { ref, onBeforeUnmount } from 'vue';
+  import { ref, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
   import { sampleApi } from '/@/api/business/sample/sample-api';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -48,7 +51,7 @@
   const emit = defineEmits<{ cancel: []; pick: [source: { sampleId: string; sampleLineId: string }] }>();
   const api = sampleApi('order');
   const { sampleTransfer: allowed } = useFinishedAccess();
-  const PAGE_SIZE = 20;
+  const pageSize = ref(PAGE_SIZE);
   type Option = { value: string; label: string };
   const session = captureSession();
   const orders = ref<Option[]>([]),
@@ -69,7 +72,7 @@
     lines.value = [];
     loading.value = true;
     try {
-      const { data } = await api.page({ pageNum: next, pageSize: PAGE_SIZE, status: 'APPROVED', keyword: keyword.value.trim() || undefined });
+      const { data } = await api.page({ pageNum: next, pageSize: pageSize.value, status: 'APPROVED', keyword: keyword.value.trim() || undefined });
       if (!current(token)) return;
       page.value = next;
       total.value = data.total;
@@ -121,9 +124,27 @@
     if (document.value && line.value && !loading.value && current(generation) && lines.value.some((row) => row.value === line.value))
       emit('pick', { sampleId: document.value, sampleLineId: line.value });
   }
+  watch(
+    () => PAGE_SIZE_OPTIONS.join(','),
+    () => {
+      if (props.sampleId || PAGE_SIZE_OPTIONS.includes(String(pageSize.value))) return;
+      pageSize.value = PAGE_SIZE;
+      void search(1);
+    }
+  );
   onBeforeUnmount(() => {
     generation++;
   });
   if (props.sampleId) void detail(props.sampleId);
   else void search(1);
 </script>
+
+<style scoped>
+  .sample-search {
+    margin-bottom: 8px;
+  }
+  .query-table-page {
+    margin-top: 0;
+    padding-top: 8px;
+  }
+</style>

@@ -97,6 +97,7 @@
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
       <RecordTable
         v-else
+        empty-hint="成品检验单关联生产制单或样品订单的配码明细。"
         v-bind="list.table"
         row-key="id"
         :query="query"
@@ -154,13 +155,13 @@
     />
     <InspectionForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
     <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
-      <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
-        <template #renderItem="{ item }"
-          ><a-list-item
-            ><strong>{{ item.operation }}</strong
-            ><span class="event-time">{{ auditTime(item.occurTime) }}</span></a-list-item
-          ></template
-        >
+      <a-list class="history-events" :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
+        <template #renderItem="{ item }">
+          <a-list-item>
+            <strong>{{ item.operation }}</strong>
+            <span class="event-time">{{ auditTime(item.occurTime) }}</span>
+          </a-list-item>
+        </template>
       </a-list>
     </a-modal>
   </section>

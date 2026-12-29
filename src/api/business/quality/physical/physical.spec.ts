@@ -6,6 +6,9 @@ describe('独立物测', () => {
     expect(allowedMoves(row)).toEqual(['unapprove', 'count']);
     expect(allowedMoves({ ...row, countId: '30' })).toEqual(['cancelCount']);
     expect(allowedMoves({ ...row, sourceType: 'MpsLine' })).toEqual(['unapprove']);
+    expect(allowedMoves({ ...row, sourceType: 'FabricPurchase' })).toEqual(['unapprove']);
+    expect(allowedMoves({ ...row, sourceType: 'AccessoryPurchase', status: 'WAIT' })).toEqual(['generate', 'reject', 'close', 'void']);
+    expect(allowedMoves({ ...row, sourceType: 'OrderColor' })).toEqual(['unapprove']);
     expect(allowedMoves({ ...row, status: 'CLOSED' })).toEqual(['reopen', 'void']);
   });
   it('无权值不提交，清空和数值零有独立含义', () => {

@@ -5,6 +5,8 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { all, node, renderer, settle, click, content, container } from '/@/test-utils/renderer';
+import { applyPageSettings, PAGE_SIZE, PAGE_SIZE_OPTIONS } from '/@/constants/common-const';
+import SamplePicker from '../sample-picker.vue';
 import Form from '../form.vue';
 import { changes, lineChanges, headerConditions, quantityIssue } from '../access';
 import { finishedApi } from '/@/api/business/quality/finished/finished-api';
@@ -115,6 +117,7 @@ function renderVue(sfc: unknown, path: string) {
   }
 }
 renderVue(Form, '../form.vue');
+renderVue(SamplePicker, '../sample-picker.vue');
 
 const cleanups: (() => void)[] = [];
 function mount() {
@@ -190,6 +193,30 @@ const preview = {
 };
 const approved: Inspection = { id, version: 3, status: 'APPROVED', inspectionQty: '4', badQty: '1', passed: false };
 describe('成品检验与复检', () => {
+  it('样品选单按公司设置分页，已选条数失效时重新查第一页', async () => {
+    const previous = { defaultSize: PAGE_SIZE, options: PAGE_SIZE_OPTIONS.map(Number) };
+    const app = renderer.createApp(SamplePicker);
+    app.provide(ssrContextKey, { modules: new Set() });
+    for (const tag of ['a-modal', 'a-form', 'a-form-item', 'a-input-search', 'a-select', 'a-pagination']) app.component(tag, container(tag));
+    const root = node('root');
+    try {
+      applyPageSettings({ defaultSize: 35, options: [35, 70] });
+      api.getRequest.mockResolvedValueOnce({ data: { total: 138, list: [] } }).mockResolvedValueOnce({ data: { total: 138, list: [] } });
+      app.mount(root);
+      await settle();
+      const pagination = () => all(root).find((el) => el.type === 'a-pagination')!.props;
+      expect(api.getRequest).toHaveBeenLastCalledWith('/admin/sample/order/page', expect.objectContaining({ pageSize: 35, status: 'APPROVED' }));
+      expect(pagination()['page-size']).toBe(35);
+      applyPageSettings({ defaultSize: 70, options: [70] });
+      await settle();
+      expect(api.getRequest).toHaveBeenLastCalledWith('/admin/sample/order/page', expect.objectContaining({ pageSize: 70, pageNum: 1 }));
+      expect(pagination()['page-size']).toBe(70);
+    } finally {
+      app.unmount();
+      applyPageSettings(previous);
+    }
+  });
+
   it('检验项目单独选用，防重复，逐项拍图，并保留版本与长主键', async () => {
     api.getRequest.mockResolvedValueOnce({ data: { ...origin, batchQty: 2, lines: [] } });
     const { editor, root, find, field, panel } = mount();

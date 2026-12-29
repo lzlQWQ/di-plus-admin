@@ -65,6 +65,7 @@
       <a-alert v-if="failed" message="理化单加载失败，请重新查询" type="error" show-icon />
       <RecordTable
         v-else
+        empty-hint="理化送检可来自采购、送货、入库、检验或生产单据。"
         v-bind="list.table"
         row-key="id"
         :columns="company?.arranged ?? columns"
@@ -110,6 +111,7 @@
     <PhysicalForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @reload-list="reload" />
     <a-modal :open="!!pending" :title="pending ? actions[pending.op] : ''" :closable="!saving" :mask-closable="false" @cancel="cancel">
       <p>确认对 {{ pending?.row.number ?? '所选理化单' }} 执行“{{ pending ? actions[pending.op] : '' }}”？</p>
+      <p v-if="pending?.op === 'generate'">若公司已开启默认项目，系统会按来源带入项目名称和物测界限。实测值需在待检测报告中填写。</p>
       <a-form v-if="pending?.op === 'count'" layout="vertical" :disabled="saving">
         <a-form-item label="入库卷码" required
           ><a-input v-model:value.trim="barcode" placeholder="扫描收货继承的原卷码" :maxlength="200"

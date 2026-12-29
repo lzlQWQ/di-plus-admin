@@ -37,6 +37,13 @@
             @click="list.single && form?.showModal(list.single.id, true)"
             >复制新增</a-button
           >
+          <a-button
+            v-if="treeAllowed('CATEGORY') || treeAllowed('CRAFT')"
+            :disabled="blocked || !treeAllowed(list.single?.kind) || list.single?.disabledFlag !== false"
+            title="请选择一个启用的项目类别或工艺节点"
+            @click="list.single && tree?.showModal(list.single)"
+            >复制整树</a-button
+          >
           <a-button v-if="view('parentId')" :disabled="blocked || !list.single?.kind || ['LEVEL', 'BAD'].includes(list.single.kind)" @click="children"
             >查看下级</a-button
           >
@@ -124,6 +131,7 @@
       </div>
     </a-card>
     <CriterionForm ref="form" :key="'form' + epoch" :navigation="list.navigation" @saved="saved" />
+    <CriterionTreeCopy ref="tree" :key="'tree' + epoch" @saved="saved" />
   </section>
 </template>
 <script setup lang="ts">
@@ -156,23 +164,25 @@
     uncertain,
   } from '/@/constants/business/quality/criterion/criterion-const';
   import CriterionForm from '/@/views/business/quality/criterion/form.vue';
+  import CriterionTreeCopy from '/@/views/business/quality/criterion/components/criterion-tree-copy.vue';
 
   defineOptions({ name: 'QualityCriterionList' });
   const user = useUserStore(),
-    { can, view, statusAllowed } = criterionAccess(user);
+    { can, view, statusAllowed, treeAllowed } = criterionAccess(user);
   const query = reactive<CriterionQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
   const applied = shallowRef<CriterionQuery>();
   const rows = ref<QualityCriterionVO[]>([]),
     columns = ref<TableColumn[]>([]),
     total = ref(0);
   const form = shallowRef<InstanceType<typeof CriterionForm>>();
+  const tree = shallowRef<InstanceType<typeof CriterionTreeCopy>>();
   const company = shallowRef<InstanceType<typeof CompanyTools>>();
   const loading = ref(false),
     failed = ref(false),
     exporting = ref(false),
     switching = ref(false),
     epoch = ref(0);
-  const busy = computed(() => loading.value || exporting.value || switching.value || !!form.value?.busy);
+  const busy = computed(() => loading.value || exporting.value || switching.value || !!form.value?.busy || !!tree.value?.isOpen);
   const blocked = computed(() => busy.value || !!form.value?.isOpen);
   const list = useRecordList<QualityCriterionVO>(() => rows.value, {
     disabled: () => busy.value,
@@ -233,7 +243,7 @@
   }
   const saved = () => nextTick(reload);
   async function page(pageNum: number, pageSize: number) {
-    if (switching.value || exporting.value || !((await form.value?.requestClose()) ?? true)) return;
+    if (tree.value?.isOpen || switching.value || exporting.value || !((await form.value?.requestClose()) ?? true)) return;
     Object.assign(query, { pageNum, pageSize });
     await reload();
   }
@@ -328,7 +338,20 @@
         dataIndex,
         ellipsis: true,
         width: dataIndex === 'remark' ? 310 : ['name', 'parentId'].includes(dataIndex) ? 205 : dataIndex.endsWith('Time') ? 185 : 135,
-        headerQuery: ['name', 'kind', 'nameEn', 'sortOrder', 'accepted', 'remark', 'disabledFlag'].includes(dataIndex) ? true : 'resize',
+        headerQuery: [
+          'name',
+          'kind',
+          'nameEn',
+          'sortOrder',
+          'accepted',
+          'remark',
+          'disabledFlag',
+          'physicalType',
+          'physicalMin',
+          'physicalMax',
+        ].includes(dataIndex)
+          ? true
+          : 'resize',
       }));
       Object.assign(query, {
         pageNum: 1,

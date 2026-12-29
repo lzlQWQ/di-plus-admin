@@ -30,7 +30,7 @@
         </template>
         <div v-show="!collapsed">
           <a-descriptions v-if="summary.length" size="small" :column="{ xs: 1, sm: 2, lg: 3 }">
-            <a-descriptions-item v-for="key in summary" :key="key" :label="titles[key]" :span="key === 'requirement' ? 3 : 1">
+            <a-descriptions-item v-for="key in summary" :key="key" :label="titles[key]">
               <a
                 v-if="key === 'mpsNo' && draft.mpsId && view('mpsId') && router && original && !dirty && !locked"
                 title="查看生产制单"

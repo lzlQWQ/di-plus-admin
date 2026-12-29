@@ -245,7 +245,7 @@
       draft.value.projectId = entry.id;
       draft.value.projectVersion = entry.version;
       draft.value.projectLineId = undefined;
-      materials.value = (entry.lines || []).filter((line) => line.id && line.materialId && line.materialIdLabel && line.quantity);
+      materials.value = (entry.lines || []).filter((line) => line.passed === true && line.id && line.materialId && line.materialIdLabel && line.quantity);
     } finally {
       if (token === generation) selecting.value = false;
     }

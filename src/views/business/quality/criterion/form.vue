@@ -21,7 +21,7 @@
       <a-form v-else-if="isOpen && !loading" layout="vertical" :model="draft" class="criterion-form" :disabled="busy" @finish="save">
         <a-alert v-if="original?.disabledFlag" type="info" show-icon message="已停用，请启用后再修改。" />
         <a-row :gutter="16">
-          <a-col v-for="key in visibleFields" :key="key" :xs="24" :sm="key === 'remark' ? 24 : 12">
+          <a-col v-for="key in visibleFields" :key="key" :xs="24" :sm="key === 'remark' || key === 'extraParentIds' ? 24 : 12">
             <a-form-item :name="key" :data-change-field="key" :required="mandatory(draft.kind).includes(key)">
               <template #label
                 >{{ labels[key] }}<span v-if="editableDraft && !writable(key) && key !== 'kind'" class="no-edit">【无修改权限】</span></template
@@ -42,6 +42,18 @@
                   @pick="pickParent"
                 />
               </a-space>
+              <a-space v-else-if="key === 'extraParentIds'" wrap>
+                <a-tag v-for="id in draft.extraParentIds" :key="id" :closable="!busy && writable(key)" @close.prevent="removeParent(id)">{{
+                  extraNames.get(id) || '已失效'
+                }}</a-tag>
+                <CriterionPicker
+                  v-if="writable(key) && draft.kind && parents[draft.kind]"
+                  :kind="parents[draft.kind]!"
+                  :disabled="busy || (draft.extraParentIds?.length ?? 0) >= 50"
+                  @pick="addParent"
+                />
+                <span v-else-if="!draft.extraParentIds?.length">—</span>
+              </a-space>
               <a-input-number
                 v-else-if="key === 'sortOrder'"
                 v-model:value="draft.sortOrder"
@@ -56,6 +68,20 @@
                 true-label="是"
                 false-label="否"
                 :disabled="busy || !writable(key)"
+              />
+              <EnumSelect
+                v-else-if="key === 'physicalType'"
+                v-model:value="draft.physicalType"
+                :options="physicalOptions"
+                placeholder="不带入物测单"
+                :disabled="busy || !writable(key)"
+              />
+              <DecimalNumber
+                v-else-if="key === 'physicalMin' || key === 'physicalMax'"
+                v-model:value="draft[key]"
+                placeholder="含边界，最多 6 位小数"
+                :disabled="busy || !writable(key)"
+                style="width: 100%"
               />
               <a-textarea
                 v-else-if="key === 'remark'"
@@ -74,6 +100,9 @@
             </a-form-item>
           </a-col>
         </a-row>
+        <a-typography-paragraph v-if="draft.kind === 'ITEM' && view('physicalType')" type="secondary">
+          选定类别后至少填写一个界限。公司开启「转物测时带入默认项目」后，转物测时会自动填入该类别的项目和界限。
+        </a-typography-paragraph>
         <InlineFields :unsaved="dirty" :disabled="!editableDraft || busy" />
         <ArchiveSummary v-if="summary.length" :fields="summary" />
       </a-form>
@@ -120,6 +149,7 @@
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import CriterionPicker from '/@/views/business/quality/criterion/components/criterion-picker.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
@@ -132,6 +162,7 @@
     criterionAccess,
     labels,
     kindOptions,
+    physicalOptions,
     parents,
     mandatory,
     applies,
@@ -158,16 +189,35 @@
   const original = ref<QualityCriterionVO>(),
     draft = ref<CriterionFields>({});
   const parentName = ref('');
+  const extraNames = ref(new Map<Id, string>());
   function changeKind() {
     if (original.value) return;
     parentName.value = '';
     draft.value.parentId = undefined;
+    draft.value.extraParentIds = undefined;
+    extraNames.value.clear();
+    draft.value.physicalType = undefined;
+    draft.value.physicalMin = undefined;
+    draft.value.physicalMax = undefined;
     draft.value.accepted = draft.value.kind === 'LEVEL' && write('accepted', true) ? false : undefined;
   }
   function pickParent(row: QualityCriterionVO) {
     if (!writable('parentId') || !draft.value.kind || row.kind !== parents[draft.value.kind]) return;
+    if (draft.value.extraParentIds?.includes(row.id)) return message.warning('请先从其他上级移除此项，再改为主上级');
     draft.value.parentId = row.id;
     parentName.value = row.name || '';
+  }
+  function addParent(row: QualityCriterionVO) {
+    if (!writable('extraParentIds') || !draft.value.kind || row.kind !== parents[draft.value.kind] || !row.name) return;
+    const ids = draft.value.extraParentIds ?? [];
+    if (ids.length >= 50 || ids.includes(row.id) || draft.value.parentId === row.id) return message.warning('请选用未关联的其他上级，最多 50 项');
+    draft.value.extraParentIds = [...ids, row.id];
+    extraNames.value.set(row.id, row.name);
+  }
+  function removeParent(id: Id) {
+    if (busy.value || !writable('extraParentIds')) return;
+    draft.value.extraParentIds = draft.value.extraParentIds?.filter((key) => key !== id);
+    extraNames.value.delete(id);
   }
   const busy = computed(() => loading.value || saving.value);
   const editableDraft = computed(
@@ -231,6 +281,7 @@
     isOpen.value = false;
     draft.value = {};
     original.value = undefined;
+    extraNames.value.clear();
     parentName.value = '';
   }
   async function requestClose() {
@@ -271,6 +322,7 @@
         }
       }
       parentName.value = view('parentId') ? row?.parentName || '' : '';
+      extraNames.value = new Map((draft.value.extraParentIds ?? []).map((id, index) => [id, row?.extraParentNames?.[index] ?? '已失效']));
       const mayEdit = adding ? can('add') : can('update') && view('disabledFlag') && row?.disabledFlag === false && view('kind');
       await extra.load(row?.id, row?.version, copy && !!row, row, mayEdit);
       if (!valid()) return;

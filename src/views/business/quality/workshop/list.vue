@@ -84,6 +84,7 @@
       <a-alert v-if="failed" message="加载失败，请刷新重试" type="error" show-icon />
       <RecordTable
         v-else
+        empty-hint="车间质检任务来自已下线派工或已归档项目的用料明细。"
         v-bind="list.table"
         row-key="id"
         :query="query"
@@ -122,8 +123,9 @@
       </div>
     </a-card>
 
-    <a-modal v-model:open="summaryOpen" title="车间质检汇总" width="min(1100px, 96vw)" :footer="null">
-      <a-space wrap class="summary-tools">
+    <a-modal v-model:open="summaryOpen" title="车间质检汇总" width="min(1100px, 96vw)" centered :footer="null"
+      :body-style="{ maxHeight: 'calc(90dvh - 82px)', overflow: 'auto' }">
+      <a-space class="summary-tools">
         <a-button :disabled="summaryBusy || !drill.mpsId" @click="openSummary()">制单</a-button>
         <a-button v-if="drill.mpsId" :disabled="summaryBusy || drill.itemCode == null" @click="openSummary({ mpsId: drill.mpsId })">款色</a-button>
         <span v-if="drill.itemCode != null">尺码</span>
@@ -145,7 +147,7 @@
         :row-key="summaryKey"
         size="small"
         bordered
-        :scroll="{ x: 'max-content', y: 410 }"
+        :scroll="{ x: 'max-content', y: 'clamp(110px, 90dvh - 240px, 410px)' }"
         :pagination="false"
       >
         <template #bodyCell="{ column, text, record }">
@@ -157,13 +159,13 @@
     </a-modal>
     <InspectionForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
     <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
-      <a-list :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
-        <template #renderItem="{ item }"
-          ><a-list-item
-            ><strong>{{ item.operation }}</strong
-            ><span class="event-time">{{ item.occurTime }}</span></a-list-item
-          ></template
-        >
+      <a-list class="history-events" :data-source="events" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }" size="small">
+        <template #renderItem="{ item }">
+          <a-list-item>
+            <strong>{{ item.operation }}</strong>
+            <span class="event-time">{{ item.occurTime }}</span>
+          </a-list-item>
+        </template>
       </a-list>
     </a-modal>
   </section>
@@ -493,6 +495,7 @@
     min-width: 0;
   }
   .summary-tools {
+    flex-wrap: wrap;
     margin-bottom: 12px;
   }
   .decimal {

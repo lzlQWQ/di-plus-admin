@@ -248,11 +248,34 @@
   const title = computed(() => (original.value ? '理化报告 · ' + (original.value.number ?? '详情') : '新增理化送检'));
   const sourceOptions = computed(() =>
     Object.entries(sources)
-      .filter(([type]) => user.hasPermission(type === 'MpsLine' ? 'mps:order:query' : 'supply:' + type.toLowerCase() + ':query'))
+      .filter(([type]) => {
+        if (type === 'MpsLine') return user.hasPermission('mps:order:query');
+        if (type === 'OrderColor') {
+          return (
+            user.hasPermission('order:productionorder:query') &&
+            user.hasPermission('product:item:query') &&
+            ['orderNo', 'status', 'adjustmentStatus', 'lines'].every((key) => user.canViewField('productionOrder', key)) &&
+            ['itemId', 'itemCode', 'po', 'colorCode', 'color'].every((key) => user.canViewField('productionOrderLine', key)) &&
+            ['code', 'colors'].every((key) => user.canViewField('productItem', key))
+          );
+        }
+        if (type === 'FabricPurchase' || type === 'AccessoryPurchase') {
+          const order = type === 'FabricPurchase' ? 'fabricPurchase' : 'accessoryPurchase';
+          const material = type === 'FabricPurchase' ? 'materialItem' : 'materialAccessory';
+          return (
+            user.hasPermission('order:' + type.toLowerCase() + ':query') &&
+            user.hasPermission(type === 'FabricPurchase' ? 'material:item:query' : 'material:accessory:query') &&
+            ['orderNo', 'status', 'lines'].every((key) => user.canViewField(order, key)) &&
+            ['itemId', 'itemName', 'quantity'].every((key) => user.canViewField(order + 'Line', key)) &&
+            ['code', 'name'].every((key) => user.canViewField(material, key))
+          );
+        }
+        return user.hasPermission('supply:' + type.toLowerCase() + ':query');
+      })
       .map(([value, desc]) => ({ value, desc }))
   );
   const sourceColumns = [
-    { title: '来源单号 / 款色码', dataIndex: 'sourceNumber', width: 420 },
+    { title: '来源单号 / PO / 款色码', dataIndex: 'sourceNumber', width: 420 },
     { title: '操作', dataIndex: 'choose', width: 90 },
   ];
   const labels: Record<string, string> = {

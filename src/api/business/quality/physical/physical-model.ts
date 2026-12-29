@@ -5,12 +5,15 @@ import type { UploadPreviewFile } from '/@/components/support/file-upload/file-p
 
 export const resource = 'qualityPhysical';
 export const sources = {
+  FabricPurchase: '面料采购明细',
+  AccessoryPurchase: '辅料采购明细',
   FabricDelivery: '面料送货',
   AccessoryDelivery: '辅料送货',
   FabricQuality: '面料检验',
   AccessoryQuality: '辅料检验',
   Inbound: '采购入库',
   MpsLine: '成品制单配码',
+  OrderColor: '生产订单色行',
 };
 export const states = {
   WAIT: '待转',
