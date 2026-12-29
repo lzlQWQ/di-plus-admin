@@ -68,7 +68,7 @@
           <template #emptyText><a-empty v-if="!loading" description="可查看范围内暂无关联记录" /></template>
         </RecordTable>
         <div v-if="!failed && baseColumns.length" class="query-table-page">
-          <span>{{ canOpen ? '已选 ' + list.selected.length + ' 条' : '' }}</span>
+          <span v-if="canOpen" class="record-count">已选 {{ list.selected.length }} 条</span>
           <a-pagination
             :current="query.pageNum"
             :page-size="query.pageSize"

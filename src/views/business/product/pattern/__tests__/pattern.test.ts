@@ -1,8 +1,32 @@
 import { describe, it, expect } from 'vitest';
-import { access, changes, display } from '/@/constants/business/product/pattern/pattern-const';
+import { access, changes, display, nodeGroups } from '/@/constants/business/product/pattern/pattern-const';
 import type { PatternVO } from '/@/api/business/product/pattern/pattern-model';
 
 describe('版单与工艺库', () => {
+  it('用已保存的第一行动作定位整组，不接收临时行或无权状态', () => {
+    expect(
+      nodeGroups([
+        { id: '101', node: '裁剪', nodeApproved: true },
+        { id: '102', node: '车缝', nodeApproved: false },
+        { id: '103', node: '裁剪', nodeApproved: true },
+        { localKey: 'draft-1', node: '车缝' },
+        { id: '104', node: '隐藏' },
+      ])
+    ).toEqual([
+      { value: '101', node: '裁剪', approved: true, count: 2, label: '裁剪 · 2 行 · 已审' },
+      { value: '102', node: '车缝', approved: false, count: 1, label: '车缝 · 1 行 · 待审' },
+    ]);
+  });
+  it('普通保存不能夹带节点审核状态', () => {
+    expect(
+      changes(
+        { actions: [{ node: '裁剪', nodeApproved: true }] },
+        undefined,
+        () => true,
+        () => false
+      )
+    ).toEqual({ actions: [{ node: '裁剪' }] });
+  });
   it('费率撤权时不显示可用于筛选或排序的合计工价列，仍可查标准工时', () => {
     const user = {
       permissionsReady: true,

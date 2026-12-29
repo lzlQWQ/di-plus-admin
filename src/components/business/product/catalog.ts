@@ -173,7 +173,7 @@ export function useCatalogAccess(resource: CatalogResource) {
   const { permission, api, title } = catalog[resource];
   const can = (action: string) => user.hasPermission(`${resource.startsWith('partner') ? 'partner' : resource.startsWith('basic') ? 'basic' : resource.startsWith('material') ? 'material' : 'product'}:${permission}:${action}`);
   const relatedFields: Partial<Record<Field, Field>> =
-    resource === 'basicFreight' ? { supplierName: 'supplierId', transportName: 'transportId' } :
+    resource === 'basicFreight' ? { supplierName: 'supplierId', transportName: 'transportId', currencyName: 'currencyId' } :
     resource === 'basicTrade' ? { parentName: 'parentId', transportName: 'transportId' } :
     resource === 'basicCurrency' ? {standardName: 'standardId'} :
     resource === 'basicWarehouseRule' ? { warehouseName: 'warehouseId', categoryName: 'categoryId', departmentName: 'departmentId' } :
@@ -188,8 +188,15 @@ export function useCatalogAccess(resource: CatalogResource) {
   const view = (key: Field) => {
     const link = materialLink(resource, key);
     if (link) return canReadMaterialLink(user, resource, link);
+    if (resource === 'productApplication' && key === 'quoteNumber') {
+      return user.canViewField(resource, key) && user.canViewField(resource, 'itemId')
+        && user.hasPermission('product:item:query') && user.canViewField('productItem', 'code')
+        && user.canViewField('productItem', 'name') && user.hasPermission('sample:quote:query')
+        && user.canViewField('sampleQuote', 'number') && user.canViewField('sampleQuote', 'styleId');
+    }
     if (resource === 'basicFreight' || resource === 'basicTrade') {
       const field = relatedFields[key] ?? key;
+      if (field === 'currencyId' && !(user.hasPermission('basic:currency:query') && ['code', 'name'].every(k => user.canViewField('basicCurrency', k)))) return false;
       if (field === 'transportId' && !(user.hasPermission('basic:transport:query') && user.canViewField('basicTransport', 'name'))) return false;
       if (field === 'supplierId' && !(user.hasPermission('partner:supplier:query') && user.canViewField('partnerSupplier', 'name'))) return false;
       if (field === 'parentId' && !(user.canViewField(resource, 'name') && user.canViewField(resource, 'tradeKind'))) return false;
@@ -261,7 +268,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     headerSort: undefined,
     keyword: undefined,
     ...((resource === 'materialItem' || resource === 'materialAccessory')
-      ? { customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined } : {}),
+      ? { customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined, normalized: undefined } : {}),
     categoryId: undefined,
     groupId: undefined,
     approvedFlag: undefined,
@@ -282,6 +289,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       }, { flush: 'sync' });
     }
     for (const [field, filter] of [
+      ['normalizeIssue', 'normalized'],
       ['code', 'code'], ['name', 'name'], ['firstName', 'firstName'], ['srmCategoryName', 'srmCategoryId'],
       ['supplierArchiveCode', 'supplierArchiveCode'], ['supplierArchiveName', 'supplierArchiveName'],
     ] as const) {
@@ -319,8 +327,8 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       { title: '更新时间', dataIndex: 'updateTime', width: 180 },
     ];
     const visible = all.filter(({ dataIndex }) => view(dataIndex)).map((column) => {
-      if (resource === 'productApplication' && ['generatedFlag','unitId','createByName','updateByName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
-      if (['basicTrade', 'basicFreight'].includes(resource) && ['transportName', 'parentName', 'supplierName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
+      if (resource === 'productApplication' && ['generatedFlag','unitId','quoteNumber','createByName','updateByName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
+      if (['basicTrade', 'basicFreight'].includes(resource) && ['transportName', 'parentName', 'supplierName', 'currencyName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
       if (materialLink(resource, column.dataIndex)) return { ...column, headerQuery: false };
       if (resource === 'basicWarehouseRule' && ['departmentName', 'categoryName', 'warehouseName', 'createByName', 'updateByName'].includes(column.dataIndex)) return { ...column, headerQuery: false };
       if (['basicDeliveryCategory','basicDeliveryCompany','partnerSupplierAddress'].includes(resource) && ['supplierName','categoryName','countryName','parentName'].includes(column.dataIndex)) return {...column,headerQuery:false};
@@ -467,7 +475,7 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
       keyword: undefined,
       extensionFilter: undefined,
       ...(resource === 'materialItem' || resource === 'materialAccessory'
-        ? { code: undefined, name: undefined, firstName: undefined, srmCategoryId: undefined, supplierArchiveCode: undefined,
+        ? { normalized: undefined, code: undefined, name: undefined, firstName: undefined, srmCategoryId: undefined, supplierArchiveCode: undefined,
           supplierArchiveName: undefined, locationName: undefined, customerId: undefined, bindItemId: undefined, clothingCategoryId: undefined, voucherSubjectId: undefined } : {}),
       ...(resource === 'basicDeliveryAddress' ? { defaultFlag: undefined } : {}),
       ...(resource === 'basicTrade' ? { parentId: undefined } : {}),
@@ -792,6 +800,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       if ((resource === 'basicTrade' || resource === 'basicFreight') && field.key === 'price' && original.value.id && !can('adjust')) return false;
       if (resource === 'basicTrade' && field.key === 'parentId') return view('name') && view('tradeKind');
       if (resource === 'basicFreight' && original.value.approvedFlag) return false;
+      if (resource === 'basicFreight' && field.key === 'currencyId' && original.value.id && !(can('adjust') && edit('price') && view('price'))) return false;
       if (field.key === 'categoryId' || field.key === 'parentId') return user.hasPermission('basic:deliverycategory:query') && user.canViewField('basicDeliveryCategory','name');
       if (field.key === 'exchangeRate') return user.hasPermission('basic:currency:query') && ['code','name','exchangeRate'].every(key => user.canViewField('basicCurrency',key));
       if (field.key === 'countryId') return user.hasPermission('basic:country:query') && user.canViewField('basicCountry','name');

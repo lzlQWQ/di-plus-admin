@@ -31,6 +31,14 @@ const item: Item = {
 };
 
 describe('款号配色、包装、洗唛及费用', () => {
+  it('包装子款须有套装组成及至少一个名称字段，旧主包装仍可独立维护', () => {
+    const noParts = techRights({ ...technical, canViewField: (_, key) => key !== 'parts' }, 'standard');
+    expect(noParts.view('packPartId')).toBe(false);
+    expect(noParts.canRemove).toBe(true);
+    expect(techRights({ ...technical, canViewField: (r, k) => r !== 'productItem' || !['code', 'name'].includes(k) }, 'standard').view('packPartId')).toBe(false);
+    expect(techPatch('standard', { packPartId: longId }, undefined, allow)).toEqual({ packPartId: longId });
+    expect(techPatch('paper', { packPartId: longId }, undefined, allow)).toEqual({});
+  });
   it('包装与费用审核撤审四项操作分别授权，审核不依赖编辑权，缺本组字段查看权则禁止', () => {
     const reviewer = {
       ...technical,

@@ -70,6 +70,21 @@ describe('套装子款并排对比', () => {
     expect(mocks.navigate).toHaveBeenLastCalledWith('102', undefined);
     app.unmount();
   });
+  it('内建子款按归属查看单耗并直接打开用料页，撤权不再展示', async () => {
+    mocks.read.mockImplementation(async (id: string, owner?: string) => ({
+      data: { id, ownerSetId: owner, materials: owner ? [{ id: '901', usageName: '衣袖', quantity: '0.2500', snapshot: { name: '细棉布' } }] : [] },
+    }));
+    const shown = await mount();
+    expect(content(shown.root)).toContain('细棉布 · 衣袖 · 单耗 0.25');
+    await click(shown.root, '子款用料');
+    expect(mocks.navigate).toHaveBeenCalledWith('101', '100', 'materials');
+    shown.app.unmount();
+    mocks.denied.add('materials');
+    const hidden = await mount();
+    expect(content(hidden.root)).not.toContain('子款用料');
+    expect(content(hidden.root)).not.toContain('细棉布');
+    hidden.app.unmount();
+  });
   it('移除组成后丢弃迟到响应，不读取未保存的新增行', async () => {
     let release!: (result: ReturnType<typeof response>) => void;
     mocks.read.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));

@@ -734,6 +734,7 @@
 <style scoped lang="less">
   .product-size-part-page {
     min-width: 0;
+    container: size-part / inline-size;
   }
   .product-size-part-layout {
     display: flex;
@@ -749,13 +750,17 @@
     flex: 1;
     min-width: 0;
   }
-  @media (max-width: 960px) {
+  @container size-part (max-width: 880px) {
     .product-size-part-layout {
       flex-direction: column;
+      align-items: stretch;
     }
     .product-size-part-sider {
       width: 100%;
       flex: none;
+    }
+    .product-size-part-sider :deep(.size-part-category-tree__body) {
+      max-height: min(28dvh, 220px);
     }
   }
 </style>

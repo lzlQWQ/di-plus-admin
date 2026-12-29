@@ -590,7 +590,15 @@ export function usageTotals(rows: StyleMaterial[], pieces: number) {
   return Array.from(result.values(), ({ amount, ...entry }) => ({ ...entry, gross: displayUsage(amount) }));
 }
 
+// 仅限同类款同步的普通文字项，字段名与既有权限目录共用。
+export const peerFields = [
+  'designDescription', 'theme', 'description', 'nameEn', 'nameTw', 'nameVi', 'nameJa',
+  'composition1', 'composition2', 'composition3', 'washing', 'executionStandard', 'safetyCategory',
+] as const satisfies readonly (keyof ItemFields)[];
+export type PeerField = typeof peerFields[number];
+
 export interface ItemFlowInput {
+  peerFields?: PeerField[];
   rows: Identity[];
   source?: Identity;
   customerId?: Id;

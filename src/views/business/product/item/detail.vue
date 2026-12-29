@@ -763,24 +763,13 @@
   .sku-line :deep(.ant-btn-link) {
     padding: 0;
   }
-  .sku-section .table-btn-block.sku-actions {
-    flex-wrap: nowrap;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
   .sku-section .table-operate-block {
-    flex: 1;
+    flex: 1 1 220px;
     min-width: 0;
   }
   .sku-section .table-operate-block :deep(.ant-btn) {
     padding-inline: 10px;
     margin: 0;
-  }
-  .sku-section .table-setting-block {
-    flex: none;
   }
   @container (min-width: 610px) {
     .sku-summary.compact {

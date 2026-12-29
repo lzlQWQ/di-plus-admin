@@ -1,12 +1,18 @@
 <template>
   <a-modal :open="open" title="选择已审核条码" width="min(920px, 96vw)" :mask-closable="false" @cancel="close">
-    <a-form layout="inline" :model="query" :disabled="busy" @finish="search">
-      <a-form-item v-if="view('itemCode')" label="款号"><a-input v-model:value.trim="query.itemCode" allow-clear :maxlength="160" /></a-form-item>
-      <a-form-item label="条码"><a-input v-model:value.trim="query.barcode" allow-clear :maxlength="64" /></a-form-item>
-      <a-form-item><a-space>
-        <a-button html-type="submit" type="primary">查询</a-button>
-        <a-button @click="reset">重置</a-button>
-      </a-space></a-form-item>
+    <a-form class="query-form" :model="query" :disabled="busy" @finish="search">
+      <a-row class="query-form-row">
+        <a-form-item v-if="view('itemCode')" class="query-form-item" label="款号">
+          <a-input v-model:value.trim="query.itemCode" allow-clear :maxlength="160" />
+        </a-form-item>
+        <a-form-item class="query-form-item" label="条码">
+          <a-input v-model:value.trim="query.barcode" allow-clear :maxlength="64" />
+        </a-form-item>
+        <a-form-item class="query-form-item">
+          <a-button html-type="submit" type="primary">查询</a-button>
+          <a-button @click="reset">重置</a-button>
+        </a-form-item>
+      </a-row>
     </a-form>
     <p>只显示启用且条码已审核的规格。已选规格会自动跳过。</p>
     <RecordTable row-key="id" :columns="columns" :data-source="rows" :loading="busy" :pagination="false" :query="query" @query-change="search"
@@ -18,13 +24,13 @@
       </template>
     </RecordTable>
     <div class="query-table-page">
-      <a-pagination size="small" :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer @change="page" />
+      <span class="record-count">已选 {{ lines.length }} / 100</span>
+      <a-pagination size="small" :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="page" />
     </div>
     <template #footer>
-      <a-space style="display:flex">
+      <a-space style="display: flex; flex-wrap: wrap">
         <a-button @click="close">关闭</a-button>
         <a-button type="primary" :disabled="busy || !hasAvailable" @click="choose(rows)">选入本页未选条码</a-button>
-        <span>已选 {{ lines.length }} / 100</span>
       </a-space>
     </template>
   </a-modal>

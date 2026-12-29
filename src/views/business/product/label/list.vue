@@ -30,6 +30,7 @@
       </div>
       <a-alert v-if="failed" type="error" message="打印单加载失败，请重新查询" show-icon />
       <RecordTable v-else v-bind="list.table" row-key="id" :columns="tools?.arranged ?? columns" :data-source="rows" :loading="busy" :query="query"
+        empty-hint="打印单的条码来自已启用且条码已审核的货品规格。"
         :pagination="false" :scroll="{x:'max-content'}" bordered size="small" @query-change="search">
         <template #bodyCell="{column,text,record}">
           <a v-if="column.dataIndex==='number'" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
@@ -38,7 +39,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS" show-size-changer show-quick-jumper :show-total="showTableTotal" @change="page" />
       </div>
     </a-card>

@@ -49,6 +49,7 @@ vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: 'row
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: 'row-cell' }));
 vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: 'tech-file' }));
 vi.mock('/@/components/business/product/product-photo.vue', () => ({ default: 'tech-photo' }));
+vi.mock('/@/components/business/print/print-preview.vue', () => ({ default: 'print-preview' }));
 vi.mock('/@/components/business/order/item-picker.vue', () => ({ default: 'item-picker' }));
 vi.mock('/@/components/business/design/page-design', async (importOriginal) => {
   const base = await importOriginal<typeof import('/@/components/business/design/page-design')>();
@@ -104,7 +105,7 @@ const stylesheet: Record<TechGroup, TechSheet> = {
   fee: { version: 9, approvedFlag: false, rows: [{ id: '4', name: '运费', price: '12.3400' }] },
 };
 
-async function mount() {
+async function mount(source: Item = item) {
   const component = ItemTech as unknown as Record<string, unknown>;
   if (!component.render) {
     const filename = fileURLToPath(new URL('../components/item-tech.vue', import.meta.url));
@@ -122,7 +123,7 @@ async function mount() {
   const root = node('root'),
     panel = ref<InstanceType<typeof ItemTech>>(),
     blocked = ref(false);
-  const app = renderer.createApp({ render: () => h(ItemTech, { ref: panel, item, blocked: blocked.value }) });
+  const app = renderer.createApp({ render: () => h(ItemTech, { ref: panel, item: source, blocked: blocked.value }) });
   app.provide(ssrContextKey, { modules: new Set() });
   for (const name of [
     'a-button',
@@ -160,6 +161,80 @@ beforeEach(() => {
   mocks.save.mockImplementation(async (_id: string, key: TechGroup) => ({ data: stylesheet[key] }));
 });
 describe('款号技术资料交互', () => {
+  it('按组成拆分标准包装，只补缺失子款，不继承主款价格或覆盖已配发件数', async () => {
+    const { app, tab, find, root } = await mount({
+      ...item,
+      parts: [
+        { id: '2001', childItemId: '501', childCode: 'A', childName: '上衣', quantity: 1, sortOrder: 1, primaryFlag: true },
+        { id: '2002', childItemId: '502', childCode: 'B', childName: '袜子', quantity: 2, sortOrder: 2, primaryFlag: false },
+      ],
+    });
+    const pack = { schemeName: '春季', name: '套装', styleColor: 'B' };
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        version: 4,
+        rows: [
+          { ...pack, id: '41', issueQty: '13', price: '120' },
+          { ...pack, id: '42', packPartId: '2001', issueQty: '8' },
+        ],
+      },
+    });
+    await tab('standard');
+    expect(find('print-preview')[0].props).toMatchObject({ module: 'productItem', ids: [item.id], disabled: false, subset: expect.any(Function) });
+    find('grid')[0].props.onCheck(['41']);
+    await settle();
+    await click(root, '按套装拆分');
+    expect(find('row')).toHaveLength(3);
+    expect(find('print-preview')[0].props.disabled).toBe(true);
+    await click(root, '保存标准包装');
+    expect(mocks.save).toHaveBeenCalledWith(
+      '123',
+      'standard',
+      { version: 4, rows: [{ id: '41' }, { id: '42' }, { ...pack, packPartId: '2002', issueQty: '26' }] },
+      {}
+    );
+    app.unmount();
+  });
+  it('统一分类仅用于新纸样，旧分类和已填图片不被覆盖', async () => {
+    const { app, tab, find, root, input } = await mount();
+    mocks.read.mockResolvedValueOnce({
+      data: { version: 2, approvedFlag: false, rows: [{ id: '5', schemeName: '原分类', name: '左袖', code: '001', picture: '40' }] },
+    });
+    await tab('paper');
+    await input('新纸样统一分类', '冬季');
+    const [files, images] = find('tech-file');
+    files.props.onUploaded({ id: '20', fileName: '001.pdf' });
+    images.props.onUploaded({ id: '21', fileName: '001.jpg' });
+    files.props.onUploaded({ id: '22', fileName: '002.pdf' });
+    await settle();
+    await click(root, '保存纸样');
+    expect(mocks.save).toHaveBeenCalledWith(
+      '123',
+      'paper',
+      { version: 2, rows: [{ id: '5', paperFile: '20' }, { code: '002', name: '002', schemeName: '冬季', paperFile: '22' }] },
+      {}
+    );
+    app.unmount();
+  });
+  it('按所选图样的编号匹配本款已审纸样，只修改未关联行', async () => {
+    const { app, tab, find, root } = await mount();
+    mocks.read.mockResolvedValueOnce({
+      data: {
+        version: 3,
+        rows: [
+          { id: '301', code: 'ZY01', name: '前片' },
+          { id: '302', code: 'TY02', name: '后片', paperId: '200' },
+        ],
+      },
+    });
+    await tab('pattern');
+    find('grid')[0].props.onCheck(['301', '302']);
+    await settle();
+    await click(root, '匹配同号纸样');
+    await click(root, '保存图样');
+    expect(mocks.save).toHaveBeenCalledWith('123', 'pattern', { version: 3, rows: [{ id: '301', paperId: '200' }, { id: '302' }] }, {});
+    app.unmount();
+  });
   it('纸样多文件按编号合并原件和图片，重复文件不会覆盖', async () => {
     const { app, tab, find, root, input } = await mount();
     mocks.read.mockResolvedValueOnce({ data: { version: 2, approvedFlag: false, rows: [] } });
@@ -257,6 +332,10 @@ describe('款号技术资料交互', () => {
       ],
     });
     const field = find('a-auto-complete')[0];
+    const countryInput = all(field).find((item) => item.type === 'a-input')!;
+    expect(field.props.placeholder).toBeUndefined();
+    expect(countryInput.props.placeholder).toBe('选择或填写地区');
+    expect(countryInput.props['allow-clear']).toBeDefined();
     await field.props.onFocus();
     await settle();
     expect(field.props.options).toEqual([{ value: '中国' }]);

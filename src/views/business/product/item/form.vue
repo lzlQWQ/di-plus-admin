@@ -62,7 +62,8 @@
               @refresh="refresh"
             />
           </a-tab-pane>
-          <a-tab-pane v-if="view('materials') && !original?.ownerSetId" key="materials" :tab="'面辅料（' + draft.materials.length + '）'">
+          <a-tab-pane v-if="view('materials')" key="materials" :tab="'面辅料（' + draft.materials.length + '）'">
+            <a-alert v-if="original?.ownerSetId" type="info" show-icon message="按一件子款填写单耗，色码以本子款为准。整套共用的物料请在套装主档填写，避免重复计入。" />
             <StyleMaterials
               :colors="draft.colors"
               :sizes="draft.sizes"
@@ -79,8 +80,8 @@
                 <PartnerSelect
                   kind="factory"
                   placeholder="搜索编码或名称，选择后添加"
-                  :exclude="draft.factories.map((row) => row.factoryId)"
-                  @pick="(row) => row && draft.factories.push({ factoryId: row.id, factoryCode: row.code, factoryName: row.name })"
+                  :exclude="selectedFactories"
+                  @pick="addFactory"
                 />
               </div>
               <a-empty v-if="!draft.factories.length" description="尚未指定加工厂" />
@@ -195,7 +196,7 @@
   import { sampleApi, type DocumentRow } from '/@/api/business/sample/sample-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity } from '/@/api/business/product/item/item-model';
+  import { buildItemInput, identity, draftOf, fieldNames, type Item, type Draft, type Identity, type ItemFactory } from '/@/api/business/product/item/item-model';
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import ItemOverview from './components/item-overview.vue';
@@ -422,7 +423,7 @@
   // 独立款的返回路径只用于导航，不作为归属传给服务端。
   const fromSet = ref<{ id: string; section: string }>();
   const returnSet = computed(() => fromSet.value?.id || original.value?.ownerSetId);
-  async function navigate(id: string, ownerSetId?: string, section?: 'attachments') {
+  async function navigate(id: string, ownerSetId?: string, section?: 'attachments' | 'materials') {
     const current = original.value;
     if (!current || !view('parts') || !current.parts?.some((part) =>
       part.childItemId === id && (part.ownerSetId ?? undefined) === ownerSetId)) return;
@@ -497,6 +498,11 @@
     }
   }
   const factoryEditable = computed(() => !readonly.value && !locked.value && !stale.value && edit('factories'));
+  const selectedFactories = computed(() => draft.value.factories.map(row => row.factoryId));
+  function addFactory(row?: { id: ItemFactory['factoryId']; code?: string; name: string }) {
+    if (!row || !factoryEditable.value || draft.value.factories.length >= 200 || selectedFactories.value.includes(row.id)) return;
+    draft.value.factories.push({ factoryId: row.id, factoryCode: row.code, factoryName: row.name });
+  }
   const tab = ref('base');
   const title = computed(() =>
     !ready.value ? '款号档案' : !original.value ? '新建款号' : '款号档案' + (view('code') && original.value.code ? ' · ' + original.value.code : '')

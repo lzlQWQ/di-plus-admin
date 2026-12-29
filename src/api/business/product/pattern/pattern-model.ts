@@ -5,7 +5,7 @@ import type { UploadPreviewFile } from '/@/components/support/file-upload/file-p
 
 export type PatternResource = 'productPattern' | 'productCraftBank';
 export type Group = 'actions' | 'sizes';
-export type Line = { id?: Id; localKey?: string; rowExtensions?: Values } & Partial<
+export type Line = { id?: Id; localKey?: string; rowExtensions?: Values; nodeApproved?: boolean } & Partial<
   Record<
     | 'sizeName'
     | 'partName'
@@ -65,3 +65,4 @@ export type PatternQuery = HeaderQuery & {
 };
 export type Command = 'approve' | 'unapprove' | 'approveIe' | 'unapproveIe' | 'applyBank' | 'copy';
 export type CommandInput = { id: Id; version: number; name?: string; revision?: string; bankId?: Id; bankVersion?: number };
+export type NodeInput = Pick<PatternVO, 'id' | 'version'> & { lineId: Id };

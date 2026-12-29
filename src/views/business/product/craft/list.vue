@@ -536,6 +536,7 @@
 <style scoped lang="less">
   .product-craft-page {
     min-width: 0;
+    container: craft / inline-size;
   }
   .product-craft-layout {
     display: flex;
@@ -581,13 +582,17 @@
     font-size: 12px;
     color: var(--di-secondary);
   }
-  @media (max-width: 960px) {
+  @container craft (max-width: 880px) {
     .product-craft-layout {
       flex-direction: column;
+      align-items: stretch;
     }
     .product-craft-sider {
       width: 100%;
       flex: none;
+    }
+    .product-craft-sider :deep(.craft-category-tree__body) {
+      max-height: min(28dvh, 220px);
     }
   }
 </style>

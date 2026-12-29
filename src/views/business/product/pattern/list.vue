@@ -125,7 +125,9 @@
             ><a-radio v-for="entry in matches" :key="entry.id" :value="entry.id">{{ entry.name }} {{ entry.number }}</a-radio></a-space
           ></a-radio-group
         >
-        <a-pagination simple :current="pickPage" :total="pickTotal" :page-size="PAGE_SIZE" @change="findPage" />
+        <div class="query-table-page">
+          <a-pagination simple :current="pickPage" :total="pickTotal" :page-size="PAGE_SIZE" @change="findPage" />
+        </div>
       </template>
       <p v-else>确认{{ command ? commands[command] : '' }}当前记录？审核后资料将锁定。</p>
       <template #footer
@@ -141,7 +143,9 @@
           ><a-list-item>{{ item.number }} {{ item.name }} {{ item.patternCode }} {{ item.revision }}</a-list-item></template
         ></a-list
       >
-      <a-pagination simple :current="pickPage" :total="pickTotal" :page-size="PAGE_SIZE" @change="findPage" />
+      <div class="query-table-page">
+        <a-pagination simple :current="pickPage" :total="pickTotal" :page-size="PAGE_SIZE" @change="findPage" />
+      </div>
     </RecordPanel>
   </section>
 </template>

@@ -19,6 +19,22 @@
             保存{{ label }}
           </a-button>
           <a-button v-if="canAdd" :data-design-button="label + '·添加'" :disabled="!editable || full || noSource" @click="add()">添加</a-button>
+          <a-button
+            v-if="canExpandParts"
+            data-design-button="标准包装·按套装拆分"
+            :disabled="!editable || !list.single || !!list.single.packPartId || full"
+            @click="expandParts"
+          >
+            按套装拆分
+          </a-button>
+          <a-button
+            v-if="canLinkPapers"
+            data-design-button="图样·匹配同号纸样"
+            :disabled="!editable || !list.targets.length || !paperOptions.length"
+            @click="linkPapers"
+          >
+            匹配同号纸样
+          </a-button>
           <a-button v-if="canCopyOther" :data-design-button="label + '·从其他款号带入'" :disabled="!editable || full" @click="copyOpen = !copyOpen">
             {{ copyOpen ? '收起带入' : '从其他款号带入' }}
           </a-button>
@@ -43,6 +59,15 @@
           <a-button v-if="rights.canRemove" :data-design-button="label + '·下移'" :disabled="!mayMove(1)" @click="move(1)">下移</a-button>
           <a-button danger :data-design-button="label + '·移除'" :disabled="!editable || !removable" @click="remove">移除所选</a-button>
         </template>
+        <PrintPreview
+          v-if="group === 'standard' && original && rights.visible"
+          :key="item.id + ':' + original.version"
+          module="productItem"
+          label="预览全部标准包装"
+          :ids="[item.id]"
+          :disabled="busy || !!blocked || dirty || stale || !rows.length"
+          :subset="printStandard"
+        />
         <a-button
           v-if="mayReview"
           :data-design-button="label + '·' + reviewText"
@@ -69,7 +94,16 @@
       </a-space>
     </div>
     <div v-if="batchPapers" class="copy-source">
-      <span>按文件名匹配纸样编号。仅补空位，未匹配时新增草稿，保存前请核对分类。</span>
+      <a-input
+        v-if="canAdd"
+        v-model:value="paperCategory"
+        class="paper-category"
+        aria-label="新纸样统一分类"
+        placeholder="新纸样统一分类（可选）"
+        :disabled="!editable"
+        :maxlength="120"
+        allow-clear
+      />
       <FileUpload
         v-for="slot in paperSlots"
         :key="slot.key"
@@ -82,9 +116,11 @@
         single-slot
         list-type="text"
         :button-text="slot.title"
-        @pending="pending"
+        @pending="batchPending"
         @uploaded="matchPaper(slot.key, $event)"
       />
+      <span>文件名应与纸样编号一致。只补空位，已有分类和文件保持不变。</span>
+      <span v-if="paperCount">本批已绑定 {{ paperCount }} 个文件，请核对后保存。</span>
     </div>
     <div class="copy-source" v-if="canCopyOther && copyOpen && !approved">
       <span>来源款号</span>
@@ -118,7 +154,8 @@
       <span>{{ approved ? '已审核的资料需先撤审才能修改' : techTitles[group] + '单独保存' }}</span>
       <span v-if="group === 'consumption'">款色和款码至少选一项。选中用料行后，可按本款颜色或尺码批量补齐。</span>
       <span v-if="group === 'paper'">保存后可独立审核。已被图样引用的纸样须先解除关联才能撤审。</span>
-      <span v-if="group === 'pattern' && rights.view('paperId')">可关联本款已审核的纸样。</span>
+      <span v-if="group === 'pattern' && rights.view('paperId')">可选择本款已审纸样，或按所选图样的编号匹配空白关联。</span>
+      <span v-if="canExpandParts">选中主包装后按套装组成补齐子款。配发件数按每套用量预填，成品价单独填写。</span>
       <span v-if="group === 'wash'">同一洗唛可按图示顺序添加多行。</span>
       <span v-if="!rights.save" class="denied">无修改权限</span>
     </div>
@@ -161,7 +198,7 @@
               @pending="pending"
               @change="setPaperFile(row, $event)"
             />
-            <span v-else-if="!canWrite(row, column.key) || !rights.save || item.disabledFlag" class="tech-text">{{
+            <span v-else-if="!canWrite(row, column.key) || !rights.save || item.disabledFlag || (row.id && column.key === 'packPartId')" class="tech-text">{{
               localValue(row, column.key) || '—'
             }}</span>
             <a-date-picker
@@ -191,11 +228,11 @@
               :options="countries"
               :disabled="!editable"
               :filter-option="filterCountry"
-              placeholder="选择或填写地区"
               :aria-label="column.title"
-              allow-clear
               @focus="loadCountries"
-            />
+            >
+              <a-input allow-clear placeholder="选择或填写地区" />
+            </a-auto-complete>
             <a-input
               v-else
               v-model:value="row[column.key]"
@@ -227,7 +264,10 @@
 <script setup lang="ts">
   import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
+  import Decimal from 'decimal.js';
   import { itemTechApi } from '/@/api/business/product/item/item-tech-api';
+  import PrintPreview from '/@/components/business/print/print-preview.vue';
+  import { standardPackPage, type PrintPreviewVO } from '/@/api/business/print/print-model';
   import { basicCountryApi } from '/@/api/business/basic/country/country-api';
   import {
     canAddTech,
@@ -270,7 +310,9 @@
   const section = computed(() => techSection(group.value));
   const hook = computed(() => '明细·' + section.value);
   const rights = computed(() => techRights(user, group.value));
-  const baseColumns = computed(() => techColumns(group.value).filter((c) => rights.value.view(c.key)));
+  const baseColumns = computed(() =>
+    techColumns(group.value).filter((c) => rights.value.view(c.key) && (c.key !== 'packPartId' || packParts.value.length > 0 || rows.value.some((r) => r.packPartId)))
+  );
   const columns = computed(() => [...baseColumns.value, ...dynamic.columns(section.value)]);
   const original = shallowRef<TechSheet>();
   const rows = ref<TechRow[]>([]);
@@ -288,6 +330,9 @@
     pictures = ref(false);
   const picked = ref<{ id: string; label: string }>();
   const paperOptions = shallowRef<{ value: string; label: string }[]>([]);
+  const approvedPapers = shallowRef(new Map<string, string>());
+  const paperCategory = ref('');
+  const paperCount = ref(0);
   const reviewable = computed(() => group.value === 'pack' || group.value === 'fee' || group.value === 'paper');
   const approved = computed(() => reviewable.value && rights.value.statusVisible && original.value?.approvedFlag === true);
   const unlocked = computed(() => !reviewable.value || (rights.value.statusVisible && original.value?.approvedFlag === false));
@@ -337,7 +382,8 @@
       const { data } = await itemTechApi.read(selected.id, group.value, session);
       if (seq !== request || !isCurrentSession(session) || !canCopyOther.value || props.blocked || !unlocked.value) return;
       if (!data.rows.length) return message.info('来源款号没有可带入的' + label.value);
-      const next = data.rows.map((row) => {
+      // 其他套装的组成主键不可移植，子行更不能误转为主包装。
+      const next = data.rows.filter((row) => !row.packPartId).map((row) => {
         const copy = copyRow(row);
         // 不将来源款号的纸样主键及原件绑定到目标款号。
         delete copy.paperId;
@@ -353,7 +399,7 @@
       await append(next);
       copyOpen.value = false;
       picked.value = undefined;
-      message.success('已追加 ' + next.length + ' 行，请核对后保存');
+      message.success('已追加 ' + next.length + ' 行，' + (next.length < data.rows.length ? '已跳过来源子包装，请按本款重新拆分' : '请核对后保存'));
     } catch (error) {
       if (seq === request && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
     } finally {
@@ -412,6 +458,38 @@
     ).filter((axis) => rights.value.write(axis.key, true) && options({}, axis.key).length)
   );
   const full = computed(() => rows.value.length >= 200);
+  // 组成行来自主档已裁剪明细。禁止用子款 ID 或内建子款的所属主款 ID 作为名称。
+  const packParts = computed(() => {
+    if (group.value !== 'standard' || !rights.value.view('packPartId')) return [];
+    return (props.item.parts || []).flatMap((part) => {
+      if (!part.id || !part.childItemId || (part.ownerSetId && part.ownerSetId !== props.item.id)) return [];
+      const label = [user.canViewField('productItem', 'code') && part.childCode, user.canViewField('productItem', 'name') && part.childName]
+        .filter(Boolean)
+        .join(' · ');
+      return label ? [{ value: part.id, label, quantity: part.quantity }] : [];
+    });
+  });
+  const canExpandParts = computed(() => canAdd.value && rights.value.write('packPartId', true) && packParts.value.length > 0);
+  function expandParts() {
+    const parent = list.single;
+    if (!canExpandParts.value || !editable.value || !parent || parent.packPartId) return;
+    const schemeName = parent.schemeName?.trim();
+    if (!schemeName || !parent.styleColor || !parent.name?.trim()) return message.warning('请先填写主包装分类、名称和款色');
+    const existing = rows.value.filter((row) => row.schemeName?.trim() === schemeName && row.styleColor === parent.styleColor);
+    if (existing.filter((row) => !row.packPartId).length !== 1) return message.warning('当前分类和款色有重复主包装，请先整理');
+    const missing = packParts.value.filter((part) => !existing.some((row) => row.packPartId === part.value));
+    if (!missing.length) return message.info('当前主包装已包含全部可选子款');
+    if (rows.value.length + missing.length > 200) return message.warning('拆分后超过 200 行，请改为逐行添加');
+    const qty = rights.value.write('issueQty', true) ? parent.issueQty?.trim() : '';
+    if (qty && !/^\d{1,10}$/.test(qty)) return message.warning('主包装配发件数应为非负整数');
+    const additions: TechRow[] = [];
+    for (const part of missing) {
+      const amount = qty ? new Decimal(qty).times(part.quantity) : undefined;
+      if (amount?.gt('4294967295')) return message.warning('子款配发件数超过上限，请核对主包装件数和套装组成');
+      additions.push({ schemeName, name: parent.name, styleColor: parent.styleColor, packPartId: part.value, issueQty: amount?.toFixed(0) });
+    }
+    return append(additions);
+  }
   const keys = new WeakMap<TechRow, string>();
   let serial = 0,
     request = 0;
@@ -428,6 +506,7 @@
         (row) =>
           !row.id ||
           (rights.value.canRemove &&
+            (!row.packPartId || rights.value.write('packPartId', false)) &&
             dynamic.fields(section.value).every((field) => field.edit) &&
             (group.value !== 'consumption' || (canWrite(row, 'materialLineId') && !!selectValue(row, 'materialLineId'))))
       )
@@ -459,6 +538,21 @@
   );
   const hasUnsavedChanges = () => dirty.value;
 
+  async function printStandard(data: PrintPreviewVO) {
+    const sheet = original.value;
+    const id = props.item.id;
+    const seq = request;
+    const session = captureSession();
+    const current = () =>
+      seq === request && isCurrentSession(session) && props.item.id === id && original.value === sheet && group.value === 'standard' &&
+      rights.value.visible && !props.blocked && !busy.value && !dirty.value && !stale.value;
+    if (!sheet?.rows.length || !current()) return;
+    // 原预览已经重新读取技术资料。再核对当前页版本，换款、切组或保存后不沿用旧结果。
+    const latest = (await itemTechApi.read(id, 'standard', session)).data;
+    if (!current() || latest.version !== sheet.version || latest.rows.length !== sheet.rows.length) return;
+    return standardPackPage(data, sheet.rows.length);
+  }
+
   const choices = computed(() => {
     const item = source.value;
     const linked = new Map(
@@ -478,6 +572,7 @@
     };
   });
   function options(row: TechRow, key: TechKey) {
+    if (key === 'packPartId') return packParts.value;
     if (key === 'paperId') return paperOptions.value;
     if (key === 'materialLineId') return choices.value.materialLineId;
     if (key === 'colorNumber' || key === 'specName') return row.materialLineId ? choices.value.linked.get(row.materialLineId)?.[key] ?? [] : [];
@@ -492,6 +587,7 @@
     return options(row, key).find((option) => option.value === row[key])?.value;
   }
   function selectHint(row: TechRow, key: TechKey) {
+    if (key === 'packPartId') return row.packPartId ? '来源不可见' : '主包装';
     if (row[key]) return key === 'materialLineId' || key === 'paperId' ? '来源不可见' : row[key];
     if (options(row, key).length) return '请选择';
     return !row.materialLineId && ['specName', 'colorNumber'].includes(key) ? '先选用料' : '暂无可选项';
@@ -500,14 +596,15 @@
     const key = baseColumns.value.find((column) => column.key === field)?.key;
     if (!key) return '';
     const value = row[key];
-    if (!value) return '';
+    if (!value) return key === 'packPartId' ? '主包装' : '';
     if (key === 'picture') return row.pictureFile?.fileName || '图片';
     if (key === 'paperFile') return row.paperFileInfo?.fileName || '原文件不可用';
     const match = options(row, key).find((option) => option.value === value);
-    return match?.label || (key === 'materialLineId' || key === 'paperId' ? '来源不可见' : value);
+    return match?.label || (key === 'materialLineId' || key === 'paperId' || key === 'packPartId' ? '来源不可见' : value);
   }
   function setSelection(row: TechRow, key: TechKey, value?: string) {
     if (!editable.value || !canWrite(row, key) || row[key] === value) return;
+    if (key === 'packPartId' && (row.id || (value && !packParts.value.some((part) => part.value === value)))) return;
     if (key === 'materialLineId') {
       if (row.id && (!sourceField({ materialLineId: value }, 'specName') || !sourceField({ materialLineId: value }, 'colorNumber'))) {
         return message.warning('替换用料需要新旧物料的色号和规格查看权限');
@@ -522,6 +619,10 @@
   }
   function pending(start: boolean) {
     uploads.value = Math.max(0, uploads.value + (start ? 1 : -1));
+  }
+  function batchPending(start: boolean) {
+    if (start && !uploads.value) paperCount.value = 0;
+    pending(start);
   }
   const paperSlots = computed(() =>
     (
@@ -542,18 +643,36 @@
       user.hasPermission('product:item:paperBatch') &&
       !!paperSlots.value.length
   );
+  const canLinkPapers = computed(
+    () => group.value === 'pattern' && rights.value.view('code') && (rights.value.write('paperId', true) || rights.value.write('paperId', false))
+  );
+  function linkPapers() {
+    if (!canLinkPapers.value || !editable.value) return;
+    let count = 0;
+    for (const row of list.targets) {
+      if (!row.code || row.paperId || !canWrite(row, 'paperId')) continue;
+      const id = approvedPapers.value.get(row.code.trim());
+      if (!id) continue;
+      row.paperId = id;
+      count++;
+    }
+    if (count) message.success('已匹配 ' + count + ' 行，其他行保持不变，请核对后保存');
+    else message.info('没有可匹配的空白关联，请核对编号、审核状态和填写权限');
+  }
   function matchPaper(key: 'paperFile' | 'picture', file: UploadPreviewFile) {
     if (!file.id || !batchPapers.value || props.blocked || posting.value || stale.value) return;
     const code = (file.fileName || file.name || '').replace(/\.[^.]+$/, '').trim();
     if (!code || code.length > 80) return message.warning('请使用不超过 80 个字符的纸样编号作为文件名');
     const matches = rows.value.filter((row) => row.code?.trim() === code);
     if (matches.length > 1) return message.warning('纸样编号重复，文件未绑定，请先整理纸样');
-    const row = matches[0] || { code, name: code };
+    if (!matches.length && full.value) return message.warning('纸样已满 200 行，文件未绑定');
+    const row: TechRow = matches[0] || { code, name: code, schemeName: paperCategory.value?.trim() || undefined };
     if (!canWrite(row, key) || (!matches.length && !canAdd.value)) return message.warning('当前没有该纸样的填写权限，文件未绑定');
     if (row[key]) return message.warning('已有同编号的原件或图片，文件未覆盖');
     row[key] = file.id;
     if (key === 'picture') row.pictureFile = file;
     else row.paperFileInfo = file;
+    paperCount.value++;
     if (!matches.length) void append([row]);
   }
   function setPaperFile(row: TechRow, files: UploadPreviewFile[]) {
@@ -650,6 +769,7 @@
   }
   function mayMove(offset: number) {
     if (!editable.value || table.value?.hasQuery || !list.single || !rights.value.canRemove || !removable.value) return false;
+    if (rows.value.some((row) => row.id && row.packPartId) && !rights.value.write('packPartId', false)) return false;
     const target = rows.value[rows.value.indexOf(list.single) + offset];
     return !!target && (group.value !== 'consumption' || !target.id || canWrite(target, 'materialLineId'));
   }
@@ -675,6 +795,8 @@
     });
     // 金额比较使用同一显示精度，不因服务端补尾零产生虚假修改。
     original.value = { version: sheet.version, approvedFlag: sheet.approvedFlag, rows: rows.value.map((row) => ({ ...row })) };
+    paperCategory.value = '';
+    paperCount.value = 0;
     picked.value = undefined;
     copyOpen.value = false;
     pictures.value = copyFiles.value && user.hasPermission('support:file:query');
@@ -693,6 +815,7 @@
     countryRequest = 0;
     countries.value = [];
     paperOptions.value = [];
+    approvedPapers.value = new Map();
     stale.value = false;
     if (!rights.value.visible) return;
     loading.value = true;
@@ -703,6 +826,7 @@
       ]);
       if (seq !== request || !isCurrentSession(session)) return;
       if (papers?.data.approvedFlag && rights.value.view('paperId')) {
+        approvedPapers.value = new Map(papers.data.rows.flatMap((row) => row.id && row.code && row.name ? [[row.code, row.id] as const] : []));
         paperOptions.value = papers.data.rows.flatMap((row) =>
           row.id && row.name && row.code ? [{ value: row.id, label: row.code + ' · ' + row.name }] : []
         );
@@ -874,6 +998,9 @@
   }
   .tech-picker {
     width: min(100%, 320px);
+  }
+  .paper-category {
+    width: min(100%, 230px);
   }
   .tech-caption,
   .tech-count {

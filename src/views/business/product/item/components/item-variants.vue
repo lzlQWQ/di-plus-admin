@@ -76,7 +76,8 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>共 {{ visibleColors.length }} 条，已选 {{ colorList.selected.length }} 条</span>
+        <span class="record-count">已选 {{ colorList.selected.length }} 条</span>
+        <span>共 {{ visibleColors.length }} 条</span>
       </div>
       <RecordPreview :list="colorList" :columns="colorColumns" title="款色详情">
         <template #value="{ column, value }">
@@ -195,7 +196,8 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>共 {{ visibleSizes.length }} 条，已选 {{ sizeList.selected.length }} 条</span>
+        <span class="record-count">已选 {{ sizeList.selected.length }} 条</span>
+        <span>共 {{ visibleSizes.length }} 条</span>
       </div>
       <RecordPreview :list="sizeList" :columns="sizeColumns" title="款码详情">
         <template #value="{ column, value }">

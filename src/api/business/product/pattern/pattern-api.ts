@@ -2,10 +2,12 @@ import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { Id } from '/@/types/id';
-import type { PatternResource, PatternVO, PatternQuery, Command, CommandInput } from './pattern-model';
+import type { PatternResource, PatternVO, PatternQuery, Command, CommandInput, NodeInput } from './pattern-model';
 
 const response = <T>(request: unknown) => request as Promise<ResponseModel<T>>;
 const pattern = {
+  approveNode: (input: NodeInput) => response<Id>(putRequest('/admin/product/pattern/approveNode', input)),
+  unapproveNode: (input: NodeInput) => response<Id>(putRequest('/admin/product/pattern/unapproveNode', input)),
   page: (query: PatternQuery) => response<PageResultModel<PatternVO>>(getRequest('/admin/product/pattern/page', query)),
   detail: (id: Id) => response<PatternVO>(getRequest(`/admin/product/pattern/${id}`)),
   history: (id: Id) => response<{ time: string; action: string }[]>(getRequest(`/admin/product/pattern/${id}/history`)),
@@ -32,6 +34,8 @@ const pattern = {
   },
 };
 const bank = {
+  approveNode: (input: NodeInput) => response<Id>(putRequest('/admin/product/craft-bank/approveNode', input)),
+  unapproveNode: (input: NodeInput) => response<Id>(putRequest('/admin/product/craft-bank/unapproveNode', input)),
   page: (query: PatternQuery) => response<PageResultModel<PatternVO>>(getRequest('/admin/product/craft-bank/page', query)),
   detail: (id: Id) => response<PatternVO>(getRequest(`/admin/product/craft-bank/${id}`)),
   history: (id: Id) => response<{ time: string; action: string }[]>(getRequest(`/admin/product/craft-bank/${id}/history`)),

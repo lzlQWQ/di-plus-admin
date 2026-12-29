@@ -43,16 +43,16 @@ export const itemApi = {
     putRequest('/admin/product/item/attachments/approve', { id, version, ownerSetId }) as unknown as Result,
   attachmentsRevoke: ( { id, version, ownerSetId }: Identity) =>
     putRequest('/admin/product/item/attachments/revoke', { id, version, ownerSetId }) as unknown as Result,
-  materialApprove: ( { id, version }: Identity, lineIds: Id[]) =>
-    putRequest('/admin/product/item/material/approve', { id, version, lineIds }) as unknown as Result,
-  materialRevoke: ( { id, version }: Identity, lineIds: Id[]) =>
-    putRequest('/admin/product/item/material/revoke', { id, version, lineIds }) as unknown as Result,
-  confirmMaterial: ({ id, version }: Identity, lineIds: Id[]) =>
-    putRequest('/admin/product/item/material/confirm', { id, version, lineIds }) as unknown as Result,
+  materialApprove: ( { id, version, ownerSetId }: Identity, lineIds: Id[]) =>
+    putRequest('/admin/product/item/material/approve', { id, version, ownerSetId, lineIds }) as unknown as Result,
+  materialRevoke: ( { id, version, ownerSetId }: Identity, lineIds: Id[]) =>
+    putRequest('/admin/product/item/material/revoke', { id, version, ownerSetId, lineIds }) as unknown as Result,
+  confirmMaterial: ({ id, version, ownerSetId }: Identity, lineIds: Id[]) =>
+    putRequest('/admin/product/item/material/confirm', { id, version, ownerSetId, lineIds }) as unknown as Result,
   copySample: (input: { id: Id; version: number; sampleId: Id; sampleVersion: number; lineIds: Id[]; replaceExisting: boolean; clearLoss: boolean }) =>
     putRequest('/admin/product/item/material/sample', input) as unknown as Result,
-  unconfirmMaterial: ({ id, version }: Identity, lineIds: Id[]) =>
-    putRequest('/admin/product/item/material/unconfirm', { id, version, lineIds }) as unknown as Result,
+  unconfirmMaterial: ({ id, version, ownerSetId }: Identity, lineIds: Id[]) =>
+    putRequest('/admin/product/item/material/unconfirm', { id, version, ownerSetId, lineIds }) as unknown as Result,
   generate: (data: Identity, barcodes?: Combination[], rowExtensions?: Sku['rowExtensions'], itemBrandIds?: Id[]) =>
     postRequest('/admin/product/item/sku', { ...data, barcodes, rowExtensions, ...(itemBrandIds?.length ? { itemBrandIds } : {}) }) as unknown as Result<number>,
   prices: (data: Identity) => putRequest('/admin/product/item/sku/price', data) as unknown as Result<number>,

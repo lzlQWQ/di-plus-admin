@@ -10,15 +10,25 @@
   <a-modal :open="!!action" :title="action ? labels[action] : ''" :closable="!busy" :mask-closable="false" :keyboard="!busy" @cancel="cancel">
     <p>已选 {{ selected.length }} 款，任一款不符合条件时整批取消。</p>
     <template v-if="action === 'syncPeers'">
-      <p>从所选款中指定一款，将它的款式说明覆盖到同一分类下其余未审核款号。</p>
+      <p>选择来源款和要同步的资料。仅覆盖本次勾选的同分类未审核款，空值不能覆盖。</p>
       <a-select v-model:value="sourceId" :options="sources" placeholder="请选择来源款" style="width:100%" :disabled="busy" />
+      <div v-if="source" class="peer-fields">
+        <div v-for="field in available" :key="field" class="peer-field">
+          <a-checkbox :checked="chosen.includes(field)" :disabled="busy || !source[field]?.trim()" @change="toggleField(field)">
+            {{ fieldNames[field] }}
+          </a-checkbox>
+          <span>{{ source[field]?.trim() || '未填写' }}</span>
+        </div>
+      </div>
+      <p v-if="source">将向另外 {{ selected.length - 1 }} 款同步 {{ chosen.length }} 项资料，原有价格、规格和审批状态不变。</p>
     </template>
     <template v-if="action === 'generateColors'">
       <p>为所选款号追加已审核的标准色，已有同来源款色不变。每批最多 500 个组合。</p>
       <CommonSelect v-model:value="colorIds" type="productColor" multiple width="100%" :disabled="busy" />
     </template>
     <template v-if="action === 'quote' || action === 'unquote'">
-      <p>请选择所有目标都关联的客户。此操作只变更送审标记，不生成报价单或发送外部消息。</p>
+      <p v-if="action === 'quote'">请选择所有款号共同关联的客户。公司启用自动报价后，由申请生成的款号将按用料快照生成报价草稿，可在款号申请中查看报价单号。</p>
+      <p v-else>请选择原送审客户。如已自动生成报价，请先在报价单中作废，再撤回送审。</p>
       <a-select v-model:value="customerId" :options="customers" placeholder="选择共同客户" style="width:100%" :disabled="busy" />
     </template>
     <p v-if="action === 'batchApprove'">审核后普通编辑锁定，需先撤审或使用独立的强改权限。</p>
@@ -32,13 +42,13 @@
   </a-modal>
 </template>
 <script setup lang="ts">
-  import { computed, ref } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { DownOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import { itemApi } from '/@/api/business/product/item/item-api';
-  import { flowInput, type Item } from '/@/api/business/product/item/item-model';
+  import { flowInput, fieldNames, peerFields, type PeerField, type Item } from '/@/api/business/product/item/item-model';
   import type { Id } from '/@/types/id';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
@@ -58,6 +68,16 @@
   const colorIds = ref<Id[]>([]);
   const user = useUserStore();
   const view = (field: string) => user.canViewField('productItem', field);
+  const available = computed(() => peerFields.filter(field => view(field) && user.canEditField('productItem', field)));
+  const chosen = ref<PeerField[]>([]);
+  const source = computed(() => selected.value.find(row => row.id === sourceId.value));
+  watch(source, (row) => {
+    chosen.value = row?.designDescription?.trim() && available.value.includes('designDescription') ? ['designDescription'] : [];
+  }, { flush: 'sync' });
+  function toggleField(field: PeerField) {
+    if (busy.value || !available.value.includes(field) || !source.value?.[field]?.trim()) return;
+    chosen.value = chosen.value.includes(field) ? chosen.value.filter(key => key !== field) : [...chosen.value, field];
+  }
   const actions = computed(() => (Object.keys(labels) as Action[]).filter(key => {
     if (!user.hasPermission('product:item:' + key) || !view('approvedFlag')) return false;
     if (key === 'formalize' || key === 'design') return view('designFlag');
@@ -65,8 +85,7 @@
       && user.hasPermission('customer:archive:query') && user.canViewField('customer', 'name')
       && user.canViewField('productItemCustomer', 'customerId');
     if (key === 'syncPeers') return user.hasPermission('product:category:query') && user.canViewField('productCategory', 'name')
-      && view('categoryId') && view('designDescription') && (view('code') || view('name'))
-      && user.canEditField('productItem', 'designDescription') && user.hasPermission('product:item:update');
+      && view('categoryId') && available.value.length > 0 && (view('code') || view('name')) && user.hasPermission('product:item:update');
     if (key === 'generateColors') return view('colors') && user.canEditField('productItem', 'colors')
       && user.hasPermission('product:item:update') && user.hasPermission('product:color:query')
       && user.canViewField('productColor', 'name') && user.canViewField('productColor', 'code');
@@ -78,7 +97,8 @@
     .map(c => ({ value: c.customerId, label: c.customerName })));
   const ready = computed(() => {
     if (!action.value || !actions.value.includes(action.value) || props.disabled) return false;
-    if (action.value === 'syncPeers') return selected.value.length > 1 && !!sourceId.value;
+    if (action.value === 'syncPeers') return selected.value.length > 1 && !!source.value && chosen.value.length > 0
+      && chosen.value.every(field => available.value.includes(field) && !!source.value?.[field]?.trim());
     if (action.value === 'generateColors') return !!colorIds.value?.length;
     if (action.value === 'quote' || action.value === 'unquote') return !!customerId.value;
     return true;
@@ -102,6 +122,7 @@
     busy.value = true;
     try {
       const input = flowInput(selected.value,sourceId.value);
+      if (key === 'syncPeers') input.peerFields = [...chosen.value];
       if (customerId.value) input.customerId = customerId.value;
       if (colorIds.value?.length) input.colorIds = colorIds.value;
       await itemApi[key](input);
@@ -116,3 +137,8 @@
     }
   }
 </script>
+<style scoped>
+  .peer-fields { margin: 16px 0; max-height: 42vh; overflow: auto; }
+  .peer-field { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px; padding: 6px 0; overflow-wrap: anywhere; }
+  .peer-field + .peer-field { border-top: 1px solid var(--di-line); }
+</style>

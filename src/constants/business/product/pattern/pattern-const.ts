@@ -28,6 +28,7 @@ export const labels: Record<string, string> = {
   ratio: '版型比例',
   sequence: '工序序号',
   node: '工艺节点',
+  nodeApproved: '节点组审核',
   operation: '工序说明',
   motion: '动作',
   frequency: '动作频次',
@@ -58,6 +59,17 @@ export const units = [
 export const main = ['name', 'category', 'itemId', 'patternCode', 'revision', 'shape', 'paperId', 'remark'] as const;
 export const groups: Group[] = ['actions', 'sizes'];
 export const computedKeys = ['standardSeconds', 'price'];
+
+export function nodeGroups(lines: Line[]) {
+  const result = new Map<string, { value: string; node: string; approved: boolean; count: number }>();
+  for (const row of lines) {
+    if (!row.id || !row.node || row.nodeApproved == null) continue;
+    const group = result.get(row.node);
+    if (group) group.count++;
+    else result.set(row.node, { value: row.id, node: row.node, approved: row.nodeApproved, count: 1 });
+  }
+  return Array.from(result.values(), (g) => ({ ...g, label: g.node + ' · ' + g.count + ' 行 · ' + (g.approved ? '已审' : '待审') }));
+}
 export const audit = ['number', 'approved', 'ieApproved', 'bankId', 'totalSeconds', 'totalPrice', 'createBy', 'createTime', 'updateBy', 'updateTime'];
 type PatternUser = Pick<ReturnType<typeof useUserStore>, 'permissionsReady' | 'hasPermission' | 'canViewField' | 'canEditField'>;
 export function access(resource: PatternResource, user: PatternUser) {
@@ -66,6 +78,7 @@ export function access(resource: PatternResource, user: PatternUser) {
   const view = (key: string) =>
     can('query') &&
     user.canViewField(resource, key) &&
+    (key !== 'nodeApproved' || ['actions', 'node'].every((field) => user.canViewField(resource, field))) &&
     (!['totalSeconds', 'totalPrice'].includes(key) || ['actions', 'seconds', 'frequency'].every((field) => user.canViewField(resource, field))) &&
     (key !== 'totalPrice' || ['rate', 'rateUnit'].every((field) => user.canViewField(resource, field))) &&
     (key !== 'itemId' || (user.hasPermission('product:item:query') && user.canViewField('productItem', 'code'))) &&

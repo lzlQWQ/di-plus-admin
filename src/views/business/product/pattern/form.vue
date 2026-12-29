@@ -62,8 +62,28 @@
             <a-space wrap class="toolbar">
               <a-button v-if="canAppend(group)" :disabled="busy" @click="add(group)">新增行</a-button>
               <RowSettings :group="group" :disabled="busy" />
-              <span v-if="group === 'actions'">标准秒数按单次秒数 × 频次计算，工价按所选单位换算。保存后重新打开查看结果。</span>
+              <template v-if="group === 'actions' && nodeActionAllowed">
+                <a-select
+                  v-model:value="chosenNode"
+                  :options="nodes"
+                  :disabled="busy || dirty"
+                  style="width: 220px; max-width: 100%"
+                  placeholder="选择已保存的工艺节点"
+                />
+                <a-popconfirm
+                  :title="(selectedNode?.approved ? '撤审' : '审核') + '「' + selectedNode?.node + '」全部 ' + selectedNode?.count + ' 行动作？'"
+                  :disabled="!canSubmitNode"
+                  @confirm="reviewNode"
+                >
+                  <a-button :disabled="!canSubmitNode">{{ selectedNode?.approved ? '撤审节点组' : '审核节点组' }}</a-button>
+                </a-popconfirm>
+                <span v-if="dirty">请先保存修改，再审核节点组。</span>
+              </template>
             </a-space>
+            <div v-if="group === 'actions'" class="toolbar">
+              标准秒数按单次秒数 × 频次计算，工价按所选单位换算。保存后重新打开查看结果。
+              <span v-if="hasReviewedNode">已审节点组锁定，所有组审完或全部撤审后才可继续按公司规则审核。</span>
+            </div>
             <RecordTable
               :row-key="rowKey"
               :table-id="tableId(group)"
@@ -75,9 +95,18 @@
               bordered
             >
               <template #bodyCell="{ record, column }">
-                <RowCell v-if="column.dynamic" :rows="[record]" :item="column.dynamic" :group="group" :editable="writable(group) && !busy" />
-                <a-button v-else-if="column.key === 'remove'" type="link" danger @click="remove(group, record)">删除</a-button>
-                <span v-else-if="!writable(group) || !writable(column.key) || computedKeys.includes(column.key)">{{
+                <RowCell
+                  v-if="column.dynamic"
+                  :rows="[record]"
+                  :item="column.dynamic"
+                  :group="group"
+                  :editable="writable(group) && !record.nodeApproved && !busy"
+                />
+                <a-button v-else-if="column.key === 'remove'" type="link" danger :disabled="record.nodeApproved" @click="remove(group, record)"
+                  >删除</a-button
+                >
+                <span v-else-if="column.key === 'nodeApproved'">{{ record.nodeApproved ? '已审' : record.id ? '待审' : '未保存' }}</span>
+                <span v-else-if="record.nodeApproved || !writable(group) || !writable(column.key) || computedKeys.includes(column.key)">{{
                   column.key === 'rateUnit' ? unitLabel(record.rateUnit) : record[column.key]
                 }}</span>
                 <DecimalNumber
@@ -142,6 +171,7 @@
     labels,
     columns,
     groups,
+    nodeGroups,
     main,
     audit,
     display,
@@ -176,7 +206,12 @@
       !loading.value &&
       (original.value ? can('update') && original.value.approved === false && (!pattern || original.value.ieApproved === false) : can('add'))
   );
-  const writable = (key: string) => editable.value && write(key, !original.value);
+  const chosenNode = ref<Id>();
+  const nodes = computed(() => nodeGroups(original.value?.actions ?? []));
+  const hasReviewedNode = computed(() => nodes.value.some((node) => node.approved));
+  const selectedNode = computed(() => nodes.value.find((group) => group.value === chosenNode.value));
+  const writable = (key: string) =>
+    editable.value && !(hasReviewedNode.value && ['itemId', 'patternCode', 'revision'].includes(key)) && write(key, !original.value);
   const required = pattern ? ['name', 'itemId', 'revision'] : ['name'];
   const visibleGroups = computed(() => groups.filter(view));
   const historyAllowed = computed(() => !!original.value && can('history'));
@@ -185,6 +220,49 @@
   );
   const patch = computed(() => changes(draft.value, original.value, writable, rows.patch));
   const dirty = computed(() => editable.value && (!!Object.keys(patch.value).length || extra.dirty.value));
+  const nodeActionAllowed = computed(
+    () =>
+      original.value?.approved === false &&
+      (!pattern || original.value.ieApproved === false) &&
+      (can('approveNode') || can('unapproveNode')) &&
+      view('nodeApproved') &&
+      columns.actions.every(view) &&
+      nodes.value.length > 0
+  );
+  const canSubmitNode = computed(
+    () =>
+      nodeActionAllowed.value &&
+      !!selectedNode.value &&
+      !busy.value &&
+      !dirty.value &&
+      can(selectedNode.value.approved ? 'unapproveNode' : 'approveNode')
+  );
+  async function reviewNode() {
+    const row = original.value,
+      group = selectedNode.value;
+    if (!row || !group || !canSubmitNode.value) return;
+    const session = captureSession(),
+      token = seq;
+    saving.value = true;
+    try {
+      const update = group.approved ? api.unapproveNode : api.approveNode;
+      await update({ id: row.id, version: row.version, lineId: group.value });
+      if (token !== seq || !isCurrentSession(session)) return;
+      message.success(group.approved ? '节点组已撤审' : '节点组已审核');
+      close();
+      emit('reloadList');
+    } catch (error) {
+      if (token !== seq || !isCurrentSession(session)) return;
+      errorReporter.captureError(error);
+      if (uncertain(error)) {
+        message.warning('结果未明，请重新打开核对节点组状态');
+        close();
+        emit('reloadList');
+      }
+    } finally {
+      saving.value = false;
+    }
+  }
   provideRowSheet(
     () => draft.value,
     writable,
@@ -201,6 +279,9 @@
   const canAppend = (group: Group) => writable(group) && columns[group].every((key) => computedKeys.includes(key) || writable(key));
   function lineColumns(group: Group) {
     return [
+      ...(group === 'actions' && view('nodeApproved')
+        ? [{ key: 'nodeApproved', dataIndex: 'nodeApproved', title: labels.nodeApproved, width: 115 }]
+        : []),
       ...columns[group].filter(view).map((key) => ({ key, dataIndex: key, title: labels[key], width: 145 })),
       ...rows.columns(group),
       ...(canAppend(group) ? [{ key: 'remove', dataIndex: 'remove', title: '操作', width: 88 }] : []),
@@ -218,7 +299,7 @@
     lines.push({ localKey: 'draft-' + ++local });
   }
   function remove(group: Group, row: Line) {
-    if (canAppend(group)) draft.value[group] = draft.value[group]?.filter((r) => rowKey(r) !== rowKey(row));
+    if (canAppend(group) && !row.nodeApproved) draft.value[group] = draft.value[group]?.filter((r) => rowKey(r) !== rowKey(row));
   }
   function pick(id: Id, code: string) {
     draft.value.itemId = id;
@@ -231,6 +312,7 @@
   }
   function close() {
     ++seq;
+    chosenNode.value = undefined;
     isOpen.value = false;
     draft.value = {};
     original.value = undefined;
@@ -260,6 +342,7 @@
       const row = id ? (await api.detail(id)).data : undefined;
       if (!active()) return;
       original.value = row;
+      chosenNode.value = nodes.value.find((group) => can(group.approved ? 'unapproveNode' : 'approveNode'))?.value;
       draft.value = row ? JSON.parse(JSON.stringify(row)) : { actions: [], sizes: [] };
       tab.value = visibleGroups.value[0] ?? 'history';
       const edit = row ? can('update') && row.approved === false && (!pattern || row.ieApproved === false) : can('add');
@@ -345,6 +428,7 @@
 <style scoped>
   .pattern-form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--record-section-gap, 16px);
     min-width: 0;
   }

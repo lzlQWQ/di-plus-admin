@@ -10,15 +10,15 @@
       <a-segmented v-model:value="kind" :options="['全部', '面料', '辅料']" />
       <a-button data-design-button="用料清单试算" @click="preview = true">用料清单试算</a-button>
     </a-space>
-    <a-space v-if="canConfirm || canUnconfirm || canApprove || canRevoke" wrap>
+    <div v-if="canConfirm || canUnconfirm || canApprove || canRevoke" class="material-switcher">
       <a-select v-model:value="selectedLines" mode="multiple" :options="confirmationOptions" :disabled="confirmationBlocked"
-        placeholder="选择已保存的用料行" :max-tag-count="2" style="width: 310px" option-filter-prop="label" allow-clear />
+        placeholder="选择已保存的用料行" :max-tag-count="2" class="confirmation-lines" option-filter-prop="label" allow-clear />
       <a-button v-if="canConfirm" data-design-button="用料确认" :disabled="confirmationBlocked || !canChange(true)" @click="emit('confirmMaterial', selectedLines, true)">用料确认</a-button>
       <a-button v-if="canUnconfirm" data-design-button="用料反确认" :disabled="confirmationBlocked || !canChange(false)" @click="emit('confirmMaterial', selectedLines, false)">用料反确认</a-button>
       <a-button v-if="canApprove" data-design-button="用料审核" :disabled="confirmationBlocked || !canChange(true, true)" @click="emit('confirmMaterial', selectedLines, true, true)">用料审核</a-button>
       <a-button v-if="canRevoke" data-design-button="用料撤审" :disabled="confirmationBlocked || !canChange(false, true)" @click="emit('confirmMaterial', selectedLines, false, true)">用料撤审</a-button>
       <span v-if="confirmationBlocked" class="muted">请先保存修改并打开有效款号</span>
-    </a-space>
+    </div>
     <a-modal v-model:open="preview" title="用料清单试算" :width="860" :footer="null">
       <a-space wrap>
         <a-select
@@ -59,18 +59,19 @@
         <RecordTable v-else ref="detailTable" :columns="previewColumns" :data-source="totals" row-key="key" size="small"
           bordered :pagination="false" :scroll="{ x: 'max-content', y: 380 }" :local-page="localPage"
           @query-change="queryChanged" @local-rows="syncRows" />
-        <a-pagination
-          v-if="hasPages"
-          class="query-table-page"
-          :total="matched.length"
-           :current="previewPage"
-          :page-size="size"
-          :page-size-options="PAGE_SIZE_OPTIONS"
-          :show-total="showTableTotal"
-          show-size-changer
-          show-quick-jumper
-          @change="switchPage"
-        />
+        <div v-if="hasPages" class="query-table-page">
+          <a-pagination
+            :total="matched.length"
+            :current="previewPage"
+            :page-size="size"
+            :page-size-options="PAGE_SIZE_OPTIONS"
+            :show-total="showTableTotal"
+            show-size-changer
+            show-less-items
+            show-quick-jumper
+            @change="switchPage"
+          />
+        </div>
       </template>
     </a-modal>
     <div class="material-switcher" v-if="options.length">
@@ -187,20 +188,21 @@
       <RowFields group="materials" :row="row" :editable="!rowLocked(row)" />
     </a-card>
   </div>
-  <a-modal v-model:open="open" :title="accessory ? '选择辅料' : '选择面料'" :footer="null" :width="720" @cancel="close">
-    <a-input-search v-model:value="keyword" placeholder="按编码或名称搜索" allow-clear enter-button="查询" @search="search(1, pickerSize, keyword.trim())" />
-    <a-spin :spinning="pending"
-      ><a-list :data-source="rows" size="small"
-        ><template #renderItem="{ item }">
-          <a-list-item
-            ><a-list-item-meta :title="[item.code, item.name].filter(Boolean).join(' · ')" :description="item.specifications?.join('、')" />
-            <a-button size="small" type="link" :disabled="pending || readonly" @click="add(item)">选用</a-button></a-list-item
-          >
-        </template></a-list
-      ></a-spin
-    >
-    <a-pagination :total="total" :page-size="pickerSize" :current="page" :page-size-options="PAGE_SIZE_OPTIONS"
-      :show-total="showTableTotal" show-size-changer show-quick-jumper @change="search" />
+  <a-modal v-model:open="open" :title="accessory ? '选择辅料' : '选择面料'" :width="720"
+    :body-style="{ display: 'flex', flexDirection: 'column', gap: '8px' }" @cancel="close">
+    <a-input-search v-model:value="keyword" style="flex: none" placeholder="按编码或名称搜索" allow-clear enter-button="查询" @search="search(1, pickerSize, keyword.trim())" />
+    <a-list :data-source="rows" :loading="pending" size="small" style="min-height: 72px; overflow: auto; overflow-wrap: anywhere">
+      <template #renderItem="{ item }">
+        <a-list-item>
+          <a-list-item-meta :title="[item.code, item.name].filter(Boolean).join(' · ')" :description="item.specifications?.join('、')" />
+          <a-button size="small" type="link" :disabled="pending || readonly" @click="add(item)">选用</a-button>
+        </a-list-item>
+      </template>
+    </a-list>
+    <template #footer>
+      <a-pagination :total="total" :page-size="pickerSize" :current="page" :page-size-options="PAGE_SIZE_OPTIONS"
+        :show-total="showTableTotal" show-size-changer show-less-items show-quick-jumper @change="search" />
+    </template>
   </a-modal>
 </template>
 <script setup lang="ts">
@@ -481,6 +483,9 @@
     flex: 1 1 320px;
     min-width: 0;
     max-width: 100%;
+  }
+  .material-switcher > .confirmation-lines {
+    flex: 0 1 310px;
   }
   .spec-label {
     max-width: 100%;

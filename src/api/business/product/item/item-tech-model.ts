@@ -22,7 +22,7 @@ const columns = {
   consumption: ['materialLineId', 'schemeName', 'styleColor', 'styleSize', 'colorNumber', 'specName', 'quantity', 'lossRate', 'price', 'remark'],
   pack: ['name', 'picture', 'remark'],
   wash: ['name', 'code', 'country', 'composition', 'washSymbol', 'picture', 'remark'],
-  standard: ['schemeName', 'name', 'styleColor', 'issueQty', 'price', 'remark'],
+  standard: ['schemeName', 'name', 'styleColor', 'packPartId', 'issueQty', 'price', 'remark'],
   customs: ['country', 'code', 'name', 'englishName', 'customsUnit', 'styleColor', 'tagRate', 'formula', 'remark'],
   paper: ['schemeName', 'code', 'name', 'paperDate', 'picture', 'paperFile', 'remark'],
   pattern: ['code', 'name', 'paperId', 'picture', 'processRemark', 'price', 'remark'],
@@ -53,6 +53,7 @@ const fields: Record<TechKey, Field> = {
   code: { title: '洗唛编码', maxlength: 80, width: 168 },
   country: { title: '国家地区', maxlength: 100, width: 168 },
   issueQty: { title: '配发件数', kind: 'decimal', width: 146 },
+  packPartId: { title: '包装子款', kind: 'select', width: 210 },
   washSymbol: { title: '洗涤图示名称', maxlength: 120, width: 182 },
   composition: { title: '面料成分', maxlength: 300, width: 230 },
   englishName: { title: '英文品名', maxlength: 200, width: 230 },
@@ -106,6 +107,9 @@ export function techRights(user: Access, group: TechGroup) {
   const statusVisible = query && ((group !== 'fee' && group !== 'pack' && group !== 'paper') || user.canViewField(resource, 'approvedFlag'));
   const save = statusVisible && user.hasPermission('product:item:update') && user.hasPermission('product:item:techSave');
   const source = (key: TechKey) => {
+    if (key === 'packPartId') {
+      return user.canViewField('productItem', 'parts') && (user.canViewField('productItem', 'code') || user.canViewField('productItem', 'name'));
+    }
     if (key === 'paperId') return ['code', 'name', 'approvedFlag'].every((field) => user.canViewField('productItemTechPaper', field));
     if (key === 'styleColor') return user.canViewField('productItem', 'colors');
     if (key === 'styleSize') return user.canViewField('productItem', 'sizes');
@@ -121,7 +125,8 @@ export function techRights(user: Access, group: TechGroup) {
     save,
     statusVisible,
     visible: columns[group].some(view),
-    canRemove: columns[group].every((key) => write(key, false)),
+    // 旧主包装未写过组成行；有子款的行再由表格单独核对关联修改权。
+    canRemove: columns[group].every((key) => key === 'packPartId' || write(key, false)),
     approve: reviewable && user.hasPermission('product:item:' + group + 'Approve'),
     revoke: reviewable && user.hasPermission('product:item:' + group + 'Revoke'),
   };

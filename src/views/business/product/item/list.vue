@@ -176,7 +176,7 @@
         <p>最多四位小数，零表示已填写。只保存有变化的值，留空不修改。</p>
         <a-form layout="vertical" style="max-height: 54vh; overflow-y: auto">
           <a-form-item v-for="row in volumeRows" :key="row.id" :label="row.label">
-            <a-input v-model:value.trim="row.value" inputmode="decimal" maxlength="19" :disabled="busy" allow-clear
+            <a-input v-model:value.trim="row.value" inputmode="decimal" :maxlength="19" :disabled="busy" allow-clear
               :status="row.value && !validVolume(row.value) ? 'error' : undefined" placeholder="请输入非负体积" />
           </a-form-item>
         </a-form>

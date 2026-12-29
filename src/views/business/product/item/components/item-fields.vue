@@ -143,7 +143,6 @@
     :closable="!saving"
     :keyboard="!saving"
     :width="420"
-    :footer="null"
     @cancel="cancelAdd"
   >
     <a-alert type="info" show-icon message="确认后选项将立即共享。当前款号需另行保存，放弃修改不会删除该选项。" />
@@ -154,13 +153,15 @@
       <a-form-item label="字典键" extra="同一分类内唯一，留空时使用显示名称">
         <a-input v-model:value="adding.dataValue" :maxlength="100" :disabled="saving" :placeholder="adding.dataLabel.trim() || '默认使用显示名称'" />
       </a-form-item>
-      <a-space>
+    </a-form>
+    <template #footer>
+      <a-space wrap>
         <a-button :disabled="saving" @click="cancelAdd">取消</a-button>
         <a-button type="primary" :loading="saving" :disabled="!adding.dataLabel.trim() || !canAdd(adding.field)" @click="confirmAdd">
           确认新增并选用
         </a-button>
       </a-space>
-    </a-form>
+    </template>
   </a-modal>
 </template>
 <script setup lang="ts">

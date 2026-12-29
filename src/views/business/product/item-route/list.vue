@@ -308,6 +308,7 @@
 <style scoped lang="less">
   .item-route-page {
     width: 100%;
+    container: item-route / inline-size;
   }
   .item-route-layout {
     display: grid;
@@ -323,7 +324,7 @@
     background: var(--ant-control-item-bg-active) !important;
     font-weight: 500;
   }
-  @media (max-width: 1080px) {
+  @container item-route (max-width: 990px) {
     .item-route-layout {
       grid-template-columns: minmax(0, 1fr);
     }

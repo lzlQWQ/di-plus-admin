@@ -1,7 +1,9 @@
 <template>
   <a-modal open title="批量调价" :width="560" :mask-closable="false" :keyboard="!saving" :closable="!saving" @cancel="cancel">
     <p>已选 {{ rows.length }} 个规格。填写的单价统一替换，留空保留原价，零元有效。原生效期和已开订单保持不变。</p>
-    <a-space wrap class="targets"><a-tag v-for="row in rows" :key="row.id">{{ label(row) }}</a-tag></a-space>
+    <div class="targets">
+      <a-tag v-for="row in rows" :key="row.id">{{ label(row) }}</a-tag>
+    </div>
     <a-form layout="vertical" :model="draft">
       <a-form-item v-for="field in available" :key="field" :label="labels[field]" :name="field">
         <DecimalNumber v-model:value="draft[field]" :disabled="saving || blocked" :controls="false" placeholder="保留原价" style="width: 100%" />
@@ -84,5 +86,18 @@
 </script>
 
 <style scoped>
-  .targets { max-height: min(24dvh, 180px); overflow: auto; margin-bottom: 16px; }
+  .targets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-height: min(24dvh, 180px);
+    overflow: auto;
+    margin-bottom: 16px;
+  }
+  .targets .ant-tag {
+    min-width: 0;
+    margin-inline-end: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 </style>

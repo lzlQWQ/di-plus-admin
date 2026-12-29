@@ -47,15 +47,17 @@
           </div>
         </template>
       </a-spin>
-      <a-pagination
-        v-if="!measurement && total > limit"
-        v-model:current="page"
-        size="small"
-        :total="total"
-        :page-size="limit"
-        :show-size-changer="false"
-        @change="load"
-      />
+      <div v-if="!measurement && total > limit" class="query-table-page">
+        <a-pagination
+          v-model:current="page"
+          size="small"
+          :total="total"
+          :page-size="limit"
+          :show-size-changer="false"
+          show-less-items
+          @change="load"
+        />
+      </div>
     </div>
   </a-modal>
 </template>

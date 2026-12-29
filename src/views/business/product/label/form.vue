@@ -80,6 +80,7 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { draftValue } from '/@/components/framework/record-panel/draft-value';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { provideRowSheet, useRowColumns } from '/@/components/business/design/row-columns';
@@ -150,7 +151,10 @@
     }
     return body;
   });
-  const dirty=computed(()=>editable.value && (inline.dirty.value || Object.keys(patch.value).length>0));
+  // 新建时默认日期要随单提交，判断修改则以初始化后的草稿为准。
+  const initial=ref('');
+  const dirty=computed(()=>open.value && editable.value && (inline.dirty.value ||
+    (original.value ? Object.keys(patch.value).length>0 : draftValue(draft.value)!==initial.value)));
   let epoch=0;
   let changed=false;
   function close(){
@@ -169,6 +173,7 @@
       if(token!==epoch||!isCurrentSession(session))return;
       original.value=row;
       draft.value={id:row?.id,version:row?.version,date:row?row.date:dayjs().format('YYYY-MM-DD'),remark:row?.remark,lines:JSON.parse(JSON.stringify(row?.lines??[]))};
+      initial.value=row?'':draftValue(draft.value);
       loading.value=false;
       await inline.load(row?.id,row?.version,false,row,editable.value);
     }catch(e){if(token===epoch&&isCurrentSession(session)){errorReporter.captureError(e);close();}}

@@ -15,11 +15,11 @@
           <a-radio-button v-for="key in available" :key="key" :value="key">{{ libraries[key][0] }}</a-radio-button>
         </a-radio-group>
         <a-checkbox v-model:checked="strict" class="threshold">仅显示高相似图片</a-checkbox>
-        <a-space wrap>
+        <div class="search-actions">
           <a-button v-if="running" @click="resetResults">停止检索</a-button>
           <a-button v-else :disabled="!sample" @click="clear">清空</a-button>
           <a-button type="primary" :disabled="!sample || decoding" :loading="running" @click="search">开始检索</a-button>
-        </a-space>
+        </div>
       </aside>
       <main>
         <h3>相似图片</h3>
@@ -190,20 +190,28 @@
 
 <style scoped lang="less">
   .image-search {
+    container: image-search / inline-size;
     display: grid;
-    grid-template-columns: 260px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
     gap: 18px;
     padding: 16px;
     height: 100%;
     overflow: auto;
     align-items: start;
+    align-content: start;
     > .ant-alert { grid-column: 1 / -1; }
+    > aside, > main { min-width: 0; }
+    @container image-search (max-width: 628px) {
+      > aside, > main { grid-column: 1 / -1; }
+    }
+    .search-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     h3 { margin: 0 0 12px; font-size: 16px; }
     p { margin: 12px 0 18px; opacity: .72; }
     .threshold { display: flex; margin-bottom: 16px; }
     .ant-radio-group { display: flex; flex-wrap: wrap; row-gap: 8px; margin-bottom: 20px; }
     .drop-zone {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       place-content: center;
       justify-items: center;
       gap: 8px;
@@ -217,9 +225,8 @@
       .anticon { font-size: 32px; }
       img { width: 100%; max-height: 208px; object-fit: contain; }
     }
-    .matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(162px, 1fr)); gap: 12px; }
+    .matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(162px, 100%), 1fr)); gap: 12px; }
     article { text-align: center; padding: 10px; border: 1px solid #8899aa40; border-radius: 8px; min-width: 0; }
     .code { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    @media (max-width: 720px) { grid-template-columns: 1fr; }
   }
 </style>
