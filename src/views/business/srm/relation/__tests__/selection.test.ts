@@ -4,6 +4,8 @@ import { all, click, content, container, node, renderer, settle } from '/@/test-
 import List from '/@/views/business/srm/relation/list.vue';
 
 const api = vi.hoisted(() => ({
+  scans: vi.fn(),
+  retryScan: vi.fn(),
   archive: vi.fn(),
   queryPage: vi.fn(),
   changes: vi.fn(),
@@ -32,6 +34,7 @@ vi.mock('/@/store/modules/system/user', () => ({
   }),
 }));
 vi.mock('/@/api/business/srm/relation/relation-api', () => ({ relationApi: api }));
+vi.mock('/@/api/business/srm/incident/incident-api', () => ({ incidentApi: api }));
 vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() }, theme: { useToken: () => ({ token: { value: {} } }) } }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({
@@ -118,6 +121,24 @@ afterEach(() => {
   denied.clear();
 });
 describe('嵌入供货组合', () => {
+  it('异常中心保留失败范围，单条补扫成功后只刷新该范围', async () => {
+    api.scans.mockResolvedValue({ data: { list: [active], total: 1 } });
+    api.retryScan.mockResolvedValue({ data: { processed: 1, failed: 0, sent: 1 } });
+    const root = await mount({ scanFailed: true });
+    await click(root, '重置');
+    expect(api.scans).toHaveBeenCalledTimes(2);
+    expect(api.queryPage).not.toHaveBeenCalled();
+    expect(content(root)).not.toContain('追加分类');
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    const retry = all(root).find((item) => item.type === 'popconfirm')!.props.onConfirm;
+    await Promise.all([retry(), retry()]);
+    expect(api.retryScan).toHaveBeenCalledExactlyOnceWith(active);
+    expect(api.scans).toHaveBeenCalledTimes(3);
+    denied.add('srm:incident:retry');
+    await settle();
+    expect(content(root)).not.toContain('补扫所选组合');
+  });
   it('档案重置保留归属，摘要只计当前关联，无权不显示主次和计数', async () => {
     const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER' });
     expect(content(root)).toContain('主要分类（1）');
@@ -139,6 +160,7 @@ describe('嵌入供货组合', () => {
     await click(root, '详情与处理');
     await settle();
     expect(content(root)).toContain('同意接手');
+    expect(all(root).find((item) => item.type === 'alert')?.props.message).toContain('接手未完成的评估任务');
     const button = all(root).find((item) => item.type === 'button' && content(item).trim() === '提交处理结果')!;
     const decision = all(root).find((item) => item.type === 'radio-group')!;
     decision.props['onUpdate:value']('APPROVED');
@@ -147,6 +169,7 @@ describe('嵌入供货组合', () => {
     denied.add('srm:relation:accept');
     await settle();
     expect(content(root)).not.toContain('同意接手');
+    expect(all(root).find((item) => item.type === 'alert')).toBeUndefined();
     await button.props.onClick();
     expect(api.accept).not.toHaveBeenCalled();
     denied.clear();

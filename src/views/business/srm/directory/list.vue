@@ -2,7 +2,7 @@
   <div v-if="allowed" class="product-catalog material-catalog">
     <aside v-if="wide && canTree" class="archive-tree" aria-label="供货分类路径">
       <strong>供货分类</strong>
-      <a-input v-model:value="locate" allow-clear placeholder="定位分类" />
+      <a-input v-model:value="locate" allow-clear placeholder="按分类名称定位" />
       <a-button :type="selected ? 'default' : 'primary'" :disabled="locked" @click="choose()">全部分类</a-button>
       <a-button v-if="treeError" type="link" @click="loadTree">加载失败，重新加载分类</a-button>
       <a-tree
@@ -61,7 +61,7 @@
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="can('add')" type="primary" :disabled="locked" @click="form?.showModal(undefined, scope)">
+          <a-button v-if="can('add')" type="primary" :disabled="locked" @click="form?.showModal(undefined, creationPath)">
             <template #icon><PlusOutlined /></template>新建
           </a-button>
           <a-button :disabled="locked || !list.single" :title="singleHint" @click="detail">详情</a-button>
@@ -106,11 +106,13 @@
         @query-change="search"
       >
         <template #bodyCell="{ column, text, record }">
-          <template v-if="column.dataIndex in countLabels">
+          <a v-if="column.dataIndex === 'name' && text" href="#" @click.prevent.stop="list.open(record)">{{ text }}</a>
+          <template v-else-if="column.dataIndex in countLabels">
             <a-button
-              v-if="canInspect(record, column.dataIndex)"
+              v-if="text > 0 && canInspect(record, column.dataIndex)"
               type="link"
               size="small"
+              :title="'查看' + countLabels[column.dataIndex as CountKey] + '对应的供方名单'"
               :disabled="locked"
               @click.stop="partners?.showModal(record, column.dataIndex)"
               >{{ text }}</a-button
@@ -219,13 +221,15 @@
     disabled: () => locked.value,
     isOpen: () => !!form.value?.open,
     beforeLeave: () => form.value?.requestClose() ?? true,
-    open: (row) => form.value?.showModal(row.id),
+    open: (row) => {
+      const show = () => form.value?.showModal(row.id);
+      return tools.value ? tools.value.detail(row.id, show) : show();
+    },
   });
   const singleHint = computed(() => (list.single ? undefined : '请选择一条分类'));
   function detail() {
     const target = list.single;
     if (!target || locked.value || !allowed.value) return;
-    if (tools.value) return tools.value.detail(target.id, () => list.open(target));
     return list.open(target);
   }
   const tree = shallowRef(directoryTree([]));
@@ -235,6 +239,8 @@
   const treeBusy = ref(false);
   const treeRows = computed(() => filterCategories(tree.value.nodes, locate.value));
   const scope = computed(() => (selected.value ? tree.value.parents.get(selected.value) ?? { id: selected.value } : {}));
+  // 选中末级时列表按原记录过滤，新建只沿用上级路径。
+  const creationPath = computed(() => (selected.value ? tree.value.paths.get(selected.value) ?? scope.value : undefined));
   let treeSeq = 0;
   async function loadTree() {
     const seq = ++treeSeq;
@@ -304,6 +310,11 @@
     return Promise.all([load(), loadTree()]);
   }
   function saved(id?: Id) {
+    if (id && selected.value && tree.value.paths.has(selected.value) && id !== selected.value) {
+      selected.value = id;
+      query.pageNum = 1;
+      locate.value = '';
+    }
     void load(id);
     void loadTree();
   }

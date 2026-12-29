@@ -1,46 +1,47 @@
 <template>
   <a-result v-if="!authorized" status="403" title="没有档案查询权限" />
   <div v-else class="profile-list">
-    <a-space wrap>
-      <a-radio-group v-if="!archiveId" :value="type" button-style="solid" @change="switchMode($event.target.value, changes)">
-        <a-radio-button v-if="partner(1)" :value="1">供应商</a-radio-button>
-        <a-radio-button v-if="partner(2)" :value="2">加工厂</a-radio-button>
-      </a-radio-group>
-      <a-radio-group v-if="!embedded" :value="changes" @change="switchMode(type, $event.target.value)">
-        <a-radio-button :value="false">供方档案</a-radio-button>
-        <a-radio-button :value="true">准入与变更申请</a-radio-button>
-      </a-radio-group>
-    </a-space>
+    <a-tabs v-if="!embedded" :active-key="resource" @change="switchMode(type, $event === 'srmProfileChange')">
+      <a-tab-pane key="srmProfile" tab="供方档案" />
+      <a-tab-pane key="srmProfileChange" tab="准入与变更申请" />
+    </a-tabs>
     <a-form class="query-form" :model="query" :disabled="loading" @finish="search">
       <a-row class="query-form-row">
+        <a-form-item v-if="!archiveId" label="供方类型" class="query-form-item">
+          <a-radio-group v-if="partner(1) && partner(2)" :value="type" button-style="solid" @change="switchMode($event.target.value, changes)">
+            <a-radio-button :value="1">供应商</a-radio-button>
+            <a-radio-button :value="2">加工厂</a-radio-button>
+          </a-radio-group>
+          <span v-else>{{ type === 1 ? '供应商' : '加工厂' }}</span>
+        </a-form-item>
         <template v-if="!changes">
-          <a-form-item v-if="['code', 'name', 'shortName'].every(sourceView)" label="关键字" class="query-form-item">
+          <a-form-item v-if="['code', 'name', 'shortName'].every(sourceView)" label="供方" class="query-form-item">
             <a-input v-model:value.trim="query.keyword" allow-clear placeholder="编码 / 全称 / 简称" />
           </a-form-item>
           <a-form-item v-if="sourceView('creditCode')" label="信用代码" class="query-form-item">
-            <a-input v-model:value.trim="query.creditCode" allow-clear />
+            <a-input v-model:value.trim="query.creditCode" allow-clear placeholder="统一社会信用代码" />
           </a-form-item>
           <a-form-item v-if="view('invoiceAbility')" label="开票能力" class="query-form-item">
-            <EnumSelect v-model:value="query.invoiceAbility" enum-name="SRM_PROFILE_ABILITY_ENUM" width="120px" />
+            <EnumSelect v-model:value="query.invoiceAbility" enum-name="SRM_PROFILE_ABILITY_ENUM" width="120px" placeholder="全部" />
           </a-form-item>
           <a-form-item v-if="sourceView('status')" label="启停状态" class="query-form-item">
-            <EnumSelect v-model:value="query.status" enum-name="PARTNER_SUPPLIER_STATUS_ENUM" width="110px" />
+            <EnumSelect v-model:value="query.status" enum-name="PARTNER_SUPPLIER_STATUS_ENUM" width="110px" placeholder="全部" />
           </a-form-item>
-          <a-form-item v-if="view('admitted')" label="是否准入" class="query-form-item">
-            <BooleanSelect v-model:value="query.admitted" />
+          <a-form-item v-if="view('admitted')" label="准入状态" class="query-form-item">
+            <BooleanSelect v-model:value="query.admitted" true-label="已准入" false-label="未准入" :width="110" placeholder="全部" />
           </a-form-item>
         </template>
         <template v-else>
           <a-form-item v-if="view('status') && !pending" label="审批状态" class="query-form-item">
-            <EnumSelect v-model:value="query.status" enum-name="SRM_PROFILE_STATUS_ENUM" width="125px" />
+            <EnumSelect v-model:value="query.status" enum-name="SRM_PROFILE_STATUS_ENUM" width="125px" placeholder="全部" />
           </a-form-item>
           <a-form-item v-if="!pending" class="query-form-item">
             <a-checkbox v-model:checked="query.mine">仅待我审批</a-checkbox>
           </a-form-item>
         </template>
         <a-form-item class="query-form-item">
-          <a-space>
-            <a-button type="primary" html-type="submit">查询</a-button>
+          <a-space wrap>
+            <a-button type="primary" html-type="submit" :loading="loading">查询</a-button>
             <a-button @click="reset">重置</a-button>
             <QuickFilter
               :key="resource"
@@ -62,18 +63,6 @@
         <div class="table-operate-block">
           <a-button v-if="canDetail" :disabled="loading || !list.single" title="选择一条查看详情" @click="list.open(list.single)">详情</a-button>
           <ProfileActions v-if="!embedded && !changes" :archive-type="type" :targets="list.targets" :disabled="loading" @reload-list="refresh" />
-          <a-button
-            v-if="
-              !embedded &&
-              !changes &&
-              list.targets.length &&
-              user.hasPermission('srm:profile:admit') &&
-              user.hasPermission(type === 1 ? 'partner:supplier:create' : 'partner:factory:create')
-            "
-            :disabled="loading"
-            @click="form?.showModal(type, 'ADMIT', [])"
-            >新建准入</a-button
-          >
           <a-button v-if="archiveId && canDetail" :disabled="loading" @click="form?.showModal(type, 'DETAIL', [archiveId])">供货资料</a-button>
           <CompanyTools
             v-if="!archiveId"
@@ -114,11 +103,13 @@
         @query-change="search"
       >
         <template #bodyCell="{ column, record }">
-          <a v-if="column.dataIndex === 'code' && canDetail" @click.stop="list.open(record)">{{ record.code }}</a>
+          <TextEllipsis v-if="['code', 'number'].includes(column.dataIndex)" :text="record[column.dataIndex] || '—'">
+            <a v-if="canDetail && record[column.dataIndex]" @click.stop="list.open(record)">{{ record[column.dataIndex] }}</a>
+            <template v-else>{{ record[column.dataIndex] || '—' }}</template>
+          </TextEllipsis>
           <EnumTag v-else-if="enums[column.dataIndex]" :value="record[column.dataIndex]" :enum-name="enums[column.dataIndex]" />
-          <template v-else-if="['admitted', 'exited'].includes(column.dataIndex)">{{
-            record[column.dataIndex] == null ? '—' : record[column.dataIndex] ? '是' : '否'
-          }}</template>
+          <template v-else-if="column.dataIndex === 'admitted'">{{ record.admitted == null ? '—' : record.admitted ? '已准入' : '未准入' }}</template>
+          <template v-else-if="column.dataIndex === 'exited'">{{ record.exited == null ? '—' : record.exited ? '已清退' : '未清退' }}</template>
           <template v-else-if="column.dataIndex === 'archiveName'">{{ record.proposed?.name || record.previous?.name || '—' }}</template>
         </template>
       </RecordTable>
@@ -151,6 +142,7 @@
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import TextEllipsis from '/@/components/framework/text-ellipsis/index.vue';
   import { useRecordList } from '/@/components/framework/record-list';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
@@ -193,7 +185,7 @@
           archiveName: '档案全称',
           action: '申请类型',
           status: '审批状态',
-          stage: '节点',
+          stage: '审批节点',
           reason: '申请原因',
           createByName: '申请人',
           approverName: '审批人',
@@ -202,14 +194,14 @@
       : {
           code: '档案编码',
           name: '全称',
+          admitted: '准入状态',
+          status: '启停状态',
+          supplyType: '供货类型',
           shortName: '简称',
           creditCode: '信用代码',
-          supplyType: '供货类型',
           invoiceAbility: '开票能力',
-          status: '启停状态',
-          admitted: '是否准入',
-          exited: '是否清退',
-          relationCount: '组合数',
+          exited: '清退状态',
+          relationCount: '供货组合数',
           updateTime: '更新时间',
         };
     const headers = changes.value
@@ -226,7 +218,13 @@
       .map(([dataIndex, title]) => ({
         dataIndex,
         title,
-        width: ['name', 'archiveName', 'creditCode', 'reason'].includes(dataIndex) ? 240 : dataIndex.endsWith('Time') ? 180 : 135,
+        width: ['name', 'archiveName', 'creditCode', 'reason'].includes(dataIndex)
+          ? 240
+          : ['code', 'number'].includes(dataIndex)
+          ? 200
+          : dataIndex.endsWith('Time')
+          ? 180
+          : 135,
         headerQuery: headers.includes(dataIndex) ? true : ('resize' as const),
       }));
   });

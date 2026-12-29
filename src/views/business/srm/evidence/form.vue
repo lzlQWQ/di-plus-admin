@@ -78,7 +78,7 @@
             <template #emptyText>暂无可查看的来源明细</template>
           </RecordTable>
           <div class="query-table-page">
-            <span>已选 {{ list.selected.length }} 条</span>
+            <span class="record-count">已选 {{ list.selected.length }} 条</span>
             <a-pagination
               :current="page.current"
               :page-size="page.pageSize"

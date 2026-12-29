@@ -10,7 +10,10 @@
   >
     <div class="check" v-if="open">
       <a-alert show-icon type="info" message="仅检查，不保存。请从表格复制下列顺序的列，去掉表头，每次最多 200 行。" />
-      <strong>{{ labels.join(' ｜ ') }}</strong>
+      <div>
+        <strong>{{ labels.join(' ｜ ') }}</strong>
+        <CopyIcon :value="labels.join('\t')" label="复制表头" />
+      </div>
       <div>空列请保留制表符，多项用顿号分隔。编码与来源 ID 请使用文本格式。</div>
       <a-textarea
         v-model:value="input"
@@ -40,6 +43,7 @@
   import { computed, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import CopyIcon from '/@/components/framework/copy-icon/index.vue';
   import { directoryApi } from '/@/api/business/srm/directory/directory-api';
   import type { DirectoryCheck, DirectoryInput } from '/@/api/business/srm/directory/directory-model';
   import { allowInput, checkInput, fields, required, textLabels } from '/@/constants/business/srm/directory/directory-const';

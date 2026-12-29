@@ -8,6 +8,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import * as Vue from 'vue';
 import ProfileList from '/@/views/business/srm/profile/list.vue';
 import ProfileForm from '/@/views/business/srm/profile/form.vue';
+import ProfileActions from '/@/views/business/srm/profile/components/profile-actions.vue';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -21,11 +22,14 @@ vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: 'qui
 vi.mock('/@/components/framework/boolean-select/index.vue', () => ({ default: 'boolean-select' }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: 'table-operator' }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: 'record-table' }));
-vi.mock('/@/views/business/srm/profile/components/profile-actions.vue', () => ({ default: 'profile-actions' }));
+vi.mock('@ant-design/icons-vue', () => ({ DownOutlined: 'down-outlined' }));
+vi.mock('/@/components/framework/text-ellipsis/index.vue', () => ({ default: 'text-ellipsis' }));
 vi.mock('/@/components/framework/record-list', () => ({
   useRecordList: (rows: () => unknown[], callbacks: { open: (row: unknown) => unknown }) => ({
     selected: [],
-    targets: [],
+    get targets() {
+      return rows().slice(0, 1);
+    },
     clear: vi.fn(),
     open: callbacks.open,
     get single() {
@@ -77,6 +81,7 @@ function render(component: { render?: unknown }, file: string) {
 }
 function mount(archiveId?: string, listProps?: { pending?: boolean; archiveId?: string; archiveType?: 1 | 2 }) {
   render(ProfileForm as { render?: unknown }, '../form.vue');
+  render(ProfileActions as { render?: unknown }, '../components/profile-actions.vue');
   if (listProps) render(ProfileList as { render?: unknown }, '../list.vue');
   const root = node('root');
   const app = listProps ? renderer.createApp(ProfileList, listProps) : renderer.createApp(ProfileForm, { archiveId });
@@ -105,6 +110,9 @@ function mount(archiveId?: string, listProps?: { pending?: boolean; archiveId?: 
     'a-popconfirm',
     'a-input-number',
     'a-checkbox',
+    'a-dropdown',
+    'a-menu',
+    'a-menu-item',
   ])
     app.component(tag, container(tag));
   const vm = app.mount(root) as unknown as InstanceType<typeof ProfileForm>;
@@ -116,6 +124,91 @@ beforeEach(() => {
 });
 
 describe('供方准入与资料变更', () => {
+  it('档案和申请分开查询，切换供方类型清空旧条件，重置保留类型及条数', async () => {
+    mocks.get.mockResolvedValue({ data: { list: [], total: 0 } });
+    const { app, root } = mount(undefined, {});
+    await settle();
+    const query = () => all(root).find((n) => n.type === 'a-form')!.props.model;
+    const table = () => all(root).find((n) => n.type === 'record-table')!;
+    const tabs = () => all(root).find((n) => n.type === 'a-tabs')!;
+    expect(
+      all(tabs())
+        .filter((n) => n.type === 'a-tab-pane')
+        .map((n) => n.props.tab)
+    ).toEqual(['供方档案', '准入与变更申请']);
+    expect(table().props.columns.find((col: { dataIndex: string }) => col.dataIndex === 'code').width).toBeGreaterThanOrEqual(180);
+    Object.assign(query(), { pageSize: 50, pageNum: 3, keyword: '棉纺', admitted: false });
+    await all(root)
+      .find((n) => n.type === 'a-form')!
+      .props.onFinish();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/srm/profile/page', {
+      archiveType: 1,
+      pageNum: 1,
+      pageSize: 50,
+      keyword: '棉纺',
+      admitted: false,
+    });
+    await all(root)
+      .find((n) => n.type === 'a-radio-group')!
+      .props.onChange({ target: { value: 2 } });
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/srm/profile/page', { archiveType: 2, pageNum: 1, pageSize: 50 });
+    query().status = 1;
+    await tabs().props.onChange('srmProfileChange');
+    await settle();
+    expect(mocks.get).toHaveBeenLastCalledWith('/admin/srm/profile/changes/page', { archiveType: 2, pageNum: 1, pageSize: 50 });
+    expect(content(root)).not.toMatch(/新建准入|关联准入|资料变更/);
+    Object.assign(query(), { pageNum: 2, status: 'PENDING', mine: true, headerSort: 'desc', extensionFilter: 'sample' });
+    await click(root, '重置');
+    expect(query()).toEqual({ pageNum: 1, pageSize: 50, archiveType: 2 });
+    app.unmount();
+  });
+  it('有当前行时新建准入仍建新档，已有档案准入和资料变更按状态分别开放', async () => {
+    mocks.get.mockResolvedValue({ data: { list: [{ id: '123', admitted: false, status: 1 }], total: 1 } });
+    const { app, root } = mount(undefined, {});
+    await settle();
+    const disabled = (label: string) => all(root).find((n) => n.type === 'a-button' && content(n) === label)!.props.disabled;
+    expect(disabled('资料变更')).toBe(true);
+    expect(disabled('关联准入')).toBe(false);
+    await click(root, '新建准入');
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(all(root).some((n) => n.type === 'panel' && n.props.title === '供应商新建准入' && n.props.open)).toBe(true);
+    app.unmount();
+  });
+  it('无创建权时可以办理已准入档案的资料变更，不展示新建入口，也不允许重复准入', async () => {
+    mocks.denied.add('partner:supplier:create');
+    mocks.denied.add('partner:factory:query');
+    mocks.get.mockResolvedValue({ data: { list: [{ id: '124', admitted: true, status: 1 }], total: 1 } });
+    const { app, root } = mount(undefined, {});
+    await settle();
+    expect(content(root)).not.toMatch(/新建准入|加工厂/);
+    const disabled = (label: string) => all(root).find((n) => n.type === 'a-button' && content(n) === label)!.props.disabled;
+    expect(disabled('关联准入')).toBe(true);
+    expect(disabled('资料变更')).toBe(false);
+    app.unmount();
+  });
+  it('开票缺项自动转到对应页签并保留已填资料和申请原因', async () => {
+    const { app, vm, root } = mount();
+    await vm.showModal(1, 'ADMIT', []);
+    await settle();
+    const model = all(root).find((n) => n.type === 'a-form')!.props.model;
+    const tabs = () => all(root).find((n) => n.type === 'a-tabs')!;
+    expect(
+      all(tabs())
+        .filter((n) => n.type === 'a-tab-pane')
+        .map((n) => n.props.tab)
+    ).toEqual(['供方资料', '开票与资质', '开发与维护', '供货分类']);
+    Object.assign(model.draft, { name: '星海纺织', supplyType: 'FABRIC' });
+    model.reason = '试样';
+    tabs().props['onUpdate:activeKey']('categories');
+    await click(root, '提交申请');
+    expect(tabs().props['active-key']).toBe('billing');
+    expect(mocks.warning).toHaveBeenCalledWith('请填写开票能力');
+    expect(model.draft.name).toBe('星海纺织');
+    expect(model.reason).toBe('试样');
+    expect(mocks.post).not.toHaveBeenCalled();
+    app.unmount();
+  });
   it('接受自动编码和60位编码，拒绝特殊字符、空白、重复分类与无效的主要分类', () => {
     expect(admissionIssue('', ['1'], '1')).toBeUndefined();
     expect(admissionIssue('1'.repeat(60), ['1', '2'], '2')).toBeUndefined();
@@ -253,6 +346,75 @@ describe('供方准入与资料变更', () => {
     );
     app.unmount();
   });
+  it('资质与申请附件并发上传期间禁止提交、关闭和切换档案，全部回填后才提交', async () => {
+    mocks.get.mockResolvedValue({ data: { id: '22', version: 1, archiveVersion: 5, admitted: true, invoiceAbility: 'YES', supplyType: 'BOTH' } });
+    const { app, root, vm } = mount();
+    await vm.showModal(1, 'CHANGE', ['22']);
+    await settle();
+    const panel = () => all(root).find((n) => n.type === 'panel')!;
+    const button = (label: string) => all(root).find((n) => n.type === 'a-button' && content(n) === label)!;
+    const uploads = all(root).filter((n) => n.type === 'file-upload');
+    expect(uploads).toHaveLength(3);
+    all(root).find((n) => n.type === 'a-form')!.props.model.reason = '更新资质';
+    uploads.forEach((upload) => upload.props.onPending(true));
+    await settle();
+    expect(panel().props.busy).toBe(true);
+    expect(button('取消').props.disabled).toBe(true);
+    expect(button('提交申请').props.disabled).toBe(true);
+    for (const index of [1, 2, 0]) {
+      expect(await vm.requestClose()).toBe(false);
+      await vm.showModal(2, 'DETAIL', ['56']);
+      await button('提交申请').props.onClick();
+      await panel().props['save-changes']();
+      expect(mocks.get).toHaveBeenCalledTimes(1);
+      expect(mocks.post).not.toHaveBeenCalled();
+      uploads[index].props.onChange([{ id: 'file' + index }]);
+      uploads[index].props.onPending(false);
+      await settle();
+    }
+    expect(panel().props.busy).toBe(false);
+    await click(root, '提交申请');
+    expect(mocks.post).toHaveBeenCalledWith(
+      '/admin/srm/profile/changes',
+      expect.objectContaining({
+        archiveId: '22',
+        licenseFileId: 'file0',
+        invoiceFileId: 'file1',
+        attachmentId: 'file2',
+      })
+    );
+    app.unmount();
+  });
+  it('分档上传分别跟踪，某档失败后重传不影响其他档的提交锁', async () => {
+    mocks.get.mockImplementation(async (url: string) => ({ data: { id: url.split('/').pop(), archiveVersion: 3, version: 1 } }));
+    const { app, root, vm } = mount();
+    await vm.showModal(2, 'DISABLE', ['22', '23']);
+    await settle();
+    all(root).find((n) => n.type === 'a-form')!.props.model.reason = '停用复核';
+    const [first, second] = all(root).filter((n) => n.type === 'file-upload');
+    first.props.onPending(true);
+    second.props.onPending(true);
+    first.props.onPending(false);
+    await settle();
+    expect(await vm.requestClose()).toBe(false);
+    first.props.onPending(true);
+    second.props.onChange([{ id: 'proof2' }]);
+    second.props.onPending(false);
+    await settle();
+    await all(root)
+      .find((n) => n.type === 'a-button' && content(n) === '提交 2 家申请')!
+      .props.onClick();
+    expect(mocks.post).not.toHaveBeenCalled();
+    first.props.onChange([{ id: 'proof1' }]);
+    first.props.onPending(false);
+    await settle();
+    await click(root, '提交 2 家申请');
+    expect(mocks.post.mock.calls.map(([, body]) => [body.archiveId, body.attachmentId])).toEqual([
+      ['22', 'proof1'],
+      ['23', 'proof2'],
+    ]);
+    app.unmount();
+  });
   it('多家启停申请不复用附件，中途失败后不再提交下一家', async () => {
     mocks.get.mockImplementation(async (url: string) => ({ data: { id: url.split('/').pop(), archiveVersion: 3, version: 1 } }));
     mocks.post.mockResolvedValueOnce({}).mockRejectedValueOnce({ code: 30004 });
@@ -299,7 +461,8 @@ describe('供方准入与资料变更', () => {
     await click(root, '详情');
     expect(content(root)).toContain('原档清退');
     expect(content(root)).not.toMatch(/批准|驳回|退回|撤回|保存|提交申请/);
-    expect(all(root).some((n) => ['company-tools', 'profile-actions', 'a-textarea'].includes(n.type))).toBe(false);
+    expect(all(root).some((n) => ['company-tools', 'a-tabs', 'a-radio-group', 'a-textarea'].includes(n.type))).toBe(false);
+    expect(content(root)).not.toMatch(/新建准入|关联准入|资料变更|启停与清退/);
     expect(mocks.post).not.toHaveBeenCalled();
     expect(mocks.put).not.toHaveBeenCalled();
     app.unmount();

@@ -145,6 +145,7 @@ export function directoryLabel(row: DirectoryVO) {
 // 虚拟父级只用于分组，键含完整路径。关联值永远只接受真实末级 ID。
 export function directoryTree(rows: DirectoryVO[], picker = false) {
   const parents = new Map<Id, DirectoryQuery>();
+  const paths = new Map<Id, DirectoryQuery>();
   const entries: { id: Id; name: string; version: number; parentId?: Id; selectable?: boolean }[] = [];
   function branch(names: string[], scope: DirectoryQuery, parentId?: Id) {
     const id = JSON.stringify(names);
@@ -162,9 +163,11 @@ export function directoryTree(rows: DirectoryVO[], picker = false) {
     const root = branch([role], { mainName: role });
     const main = factory ? root : branch([role, mainName], { mainName }, root);
     const parentId = branch([role, mainName, firstName], { mainName, firstName }, main);
-    entries.push({ id: row.id, version: row.version, parentId, name: picker ? directoryLabel(row) : name });
+    paths.set(row.id, { mainName, firstName });
+    const title = picker ? directoryLabel(row) : name;
+    entries.push({ id: row.id, version: row.version, parentId, name: row.enabled === false ? title + '（已停用）' : title });
   }
-  return { nodes: buildTree(entries, (row) => row.name || '', true), parents };
+  return { nodes: buildTree(entries, (row) => row.name || '', true), parents, paths };
 }
 
 export function validChoices(

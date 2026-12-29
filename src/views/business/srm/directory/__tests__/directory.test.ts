@@ -50,6 +50,15 @@ describe('供货分类', () => {
     expect(validChoices(data, { mainName: '面料', excludeIds: [fabric.id] })).toEqual([]);
     expect(validChoices(data, { mainName: '面料', firstName: '针织', includeDisabled: true }).map((r) => r.id)).toEqual([fabric.id, '4']);
   });
+  it('末级新建沿用上级路径，不继承原编码，停用分类在树和历史筛选中都有标记', () => {
+    for (const picker of [true, false]) {
+      const { nodes, paths } = directoryTree([{ ...fabric, code: 'A-1', enabled: false }, accessory], picker);
+      expect(paths.get(fabric.id)).toEqual({ mainName: '面料', firstName: '针织' });
+      expect(paths.get(accessory.id)).toEqual({ mainName: '辅料', firstName: '针织' });
+      expect(nodes[0].children![0].children![0].children![0].title).toContain('（已停用）');
+      expect(nodes[0].children![1].children![0].children![0].title).not.toContain('已停用');
+    }
+  });
   it('旧码保持原文，禁止首尾空白、特殊字符和超长码', () => {
     expect(codeIssue('0'.repeat(60))).toBe('');
     expect(codeIssue('')).toBe('');

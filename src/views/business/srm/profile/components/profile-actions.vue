@@ -1,16 +1,26 @@
 <template>
   <a-button
-    v-if="can('admit') && (targets.length ? canDetail : canCreate)"
-    :disabled="disabled || targets.length > 1"
-    title="选中一条关联已有档案，未选中时新建档案"
-    @click="run('ADMIT')"
-    >{{ targets.length ? '关联准入' : '新建准入' }}</a-button
+    v-if="can('admit') && canCreate"
+    type="primary"
+    :disabled="disabled"
+    title="为尚无档案的供方申请准入"
+    @click="form?.showModal(archiveType, 'ADMIT', [])"
+    >新建准入</a-button
   >
-  <a-button v-if="can('change') && canDetail" :disabled="disabled || targets.length !== 1" title="请选择一家已准入单位" @click="run('CHANGE')"
+  <a-button v-if="can('admit') && canDetail" :disabled="disabled || !!linkIssue" :title="linkIssue || '使用所选档案申请准入'" @click="run('ADMIT')"
+    >关联准入</a-button
+  >
+  <a-button
+    v-if="can('change') && canDetail"
+    :disabled="disabled || targets.length !== 1 || needsAdmission"
+    title="请选择一家已准入单位"
+    @click="run('CHANGE')"
     >资料变更</a-button
   >
-  <a-dropdown v-if="can('status') && canDetail" :disabled="disabled || !targets.length">
-    <a-button :disabled="disabled || !targets.length" title="选中一家或多家后按档案逐家申请">启停清退申请</a-button>
+  <a-dropdown v-if="can('status') && canDetail" :disabled="disabled || !targets.length || needsAdmission">
+    <a-button :disabled="disabled || !targets.length || needsAdmission" title="选择一家或多家已准入单位，逐家申请"
+      >启停与清退 <DownOutlined
+    /></a-button>
     <template #overlay>
       <a-menu>
         <a-menu-item v-for="item in statusActions" :key="item.value" @click="run(item.value)">{{ item.desc }}</a-menu-item>
@@ -22,19 +32,38 @@
 
 <script setup lang="ts">
   import { computed, ref } from 'vue';
+  import { DownOutlined } from '@ant-design/icons-vue';
+  import { PARTNER_SUPPLIER_STATUS_ENUM } from '/@/constants/business/partner/supplier/supplier-const';
   import { useUserStore } from '/@/store/modules/system/user';
   import { SRM_PROFILE_ACTION_ENUM as actions } from '/@/constants/business/srm/profile/profile-const';
   import type { ArchiveType, Action } from '/@/api/business/srm/profile/profile-model';
   import type { Id } from '/@/types/id';
   import ProfileForm from '/@/views/business/srm/profile/form.vue';
 
-  const props = defineProps<{ archiveType: ArchiveType; targets: readonly { id: Id }[]; disabled?: boolean }>();
+  const props = defineProps<{
+    archiveType: ArchiveType;
+    targets: readonly { id: Id; admitted?: boolean | null; status?: number | string | null }[];
+    disabled?: boolean;
+  }>();
   const emit = defineEmits(['reloadList']);
   const form = ref<InstanceType<typeof ProfileForm>>();
   const user = useUserStore();
   const source = computed(() => (props.archiveType === 1 ? 'supplier' : 'factory'));
   const canDetail = computed(() => user.hasPermission('partner:' + source.value + ':detail'));
   const canCreate = computed(() => user.hasPermission('partner:' + source.value + ':create'));
+  const canSeeAdmission = computed(() => user.canViewField('srmProfile', 'admitted'));
+  const needsAdmission = computed(() => canSeeAdmission.value && props.targets.some((row) => row.admitted === false));
+  const linkIssue = computed(() => {
+    if (props.targets.length !== 1) return '请选择一家已有档案且未准入的单位';
+    const row = props.targets[0];
+    if (canSeeAdmission.value && row.admitted === true) return '所选单位已准入，请使用资料变更';
+    if (
+      user.canViewField(props.archiveType === 1 ? 'partnerSupplier' : 'partnerFactory', 'status') &&
+      row.status === PARTNER_SUPPLIER_STATUS_ENUM.DISABLED.value
+    )
+      return '请先在原档案启用所选单位';
+    return '';
+  });
   const can = (operation: string) =>
     user.hasPermission('srm:profile:query') &&
     user.hasPermission('srm:profile:' + operation) &&
@@ -48,7 +77,7 @@
     )
   );
   function run(action: Action) {
-    if (props.disabled) return;
+    if (props.disabled || !props.targets.length || (action === 'ADMIT' ? !!linkIssue.value : needsAdmission.value)) return;
     return form.value?.showModal(
       props.archiveType,
       action,

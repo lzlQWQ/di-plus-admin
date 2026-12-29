@@ -17,15 +17,15 @@
       <a-alert v-if="failed" type="error" :message="failed" show-icon />
       <div v-else-if="!loading" class="basic-form">
         <a-descriptions v-if="row" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
-          <a-descriptions-item v-if="view('archiveId')" label="供方" :span="2">{{
+          <a-descriptions-item v-if="view('archiveId')" label="供方">{{
             [canReference(user, archiveType, true) && row.archiveCode, row.archiveName].filter(Boolean).join(' · ') || '—'
           }}</a-descriptions-item>
           <template v-if="action !== 'ADD'">
-            <a-descriptions-item v-if="view('categoryId')" label="分类路径" :span="2">{{ row.categoryPath || '—' }}</a-descriptions-item>
+            <a-descriptions-item v-if="view('categoryId')" label="分类路径">{{ row.categoryPath || '—' }}</a-descriptions-item>
             <a-descriptions-item v-if="view('primaryFlag')" label="分类属性">{{
               row.primaryFlag == null ? '—' : row.primaryFlag ? '主要分类' : '其他分类'
             }}</a-descriptions-item>
-            <a-descriptions-item v-if="view('enabled')" label="关联">{{
+            <a-descriptions-item v-if="view('enabled')" label="关联状态">{{
               row.enabled == null ? '—' : row.enabled ? '有效' : '已解除'
             }}</a-descriptions-item>
             <a-descriptions-item v-if="view('cooperationState')" label="合作状态">
@@ -35,17 +35,17 @@
             <a-descriptions-item v-if="view('effectiveGrade')" label="生效等级">{{ row.effectiveGrade || '—' }}</a-descriptions-item>
             <a-descriptions-item v-if="view('ownerId') && names" label="维护人">{{ row.ownerName || '—' }}</a-descriptions-item>
             <a-descriptions-item v-if="view('stateTime')" label="状态生效时间">{{ row.stateTime || '—' }}</a-descriptions-item>
-            <a-descriptions-item v-if="view('formalRound')" label="合作起次">{{ row.formalRound ?? '—' }}</a-descriptions-item>
+            <a-descriptions-item v-if="view('formalRound')" label="正式合作次数">{{ row.formalRound ?? '—' }}</a-descriptions-item>
             <a-descriptions-item v-if="view('formalTime')" label="本次正式合作起始">{{ row.formalTime || '—' }}</a-descriptions-item>
             <a-descriptions-item v-if="view('removedTime') && row.removedTime" label="解除时间">{{ row.removedTime }}</a-descriptions-item>
           </template>
-          <a-descriptions-item v-if="changeView('impact') && impact" label="未结业务影响" :span="2">{{ impact }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('impact') && impact" label="未结业务影响">{{ impact }}</a-descriptions-item>
         </a-descriptions>
 
-        <a-descriptions v-if="change" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
+        <a-descriptions v-if="change" bordered size="small" :column="1">
           <a-descriptions-item v-if="changeView('number')" label="申请单号">{{ change.number || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('archiveId')" label="供方">{{ change.archiveName || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('categoryIds')" label="申请分类" :span="2">{{ change.categoryPath || '—' }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('categoryIds')" label="申请分类">{{ change.categoryPath || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('action')" label="变更类型"
             ><EnumTag enum-name="SRM_RELATION_ACTION_ENUM" :value="change.action"
           /></a-descriptions-item>
@@ -68,12 +68,12 @@
             change.replacementPath
           }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('approverId') && names" label="处理人">{{ change.approverName || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('impact')" label="业务影响" :span="2">{{ change.impact || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('reason')" label="申请原因" :span="2">{{ change.reason || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('attachmentId') && change.attachment" label="附件" :span="2"
+          <a-descriptions-item v-if="changeView('impact')" label="业务影响">{{ change.impact || '—' }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('reason')" label="申请原因">{{ change.reason || '—' }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('attachmentId') && change.attachment" label="附件"
             ><FilePreview :file-list="[change.attachment]" :content-reader="readAttachment"
           /></a-descriptions-item>
-          <a-descriptions-item v-if="changeView('opinion') && change.opinion" label="审批意见" :span="2">{{ change.opinion }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('opinion') && change.opinion" label="审批意见">{{ change.opinion }}</a-descriptions-item>
         </a-descriptions>
         <a-alert v-if="hint" show-icon :message="hint" :type="warning ? 'warning' : 'info'" />
         <a-form v-if="action && row" layout="vertical" :model="draft" :disabled="saving">
@@ -154,7 +154,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="saving || uploading" @click="requestClose">取消</a-button>
+        <a-button :disabled="saving || uploading" @click="requestClose">{{ canSave ? '取消' : '关闭' }}</a-button>
         <a-button v-if="canSave" type="primary" :loading="saving" :disabled="uploading || noReplacement" @click="save">{{ saveLabel }}</a-button>
         <a-popconfirm v-if="mayWithdraw" title="确认撤回本次申请？" ok-text="撤回" cancel-text="取消" @confirm="withdraw">
           <a-button danger :disabled="saving">撤回申请</a-button>
@@ -286,13 +286,14 @@
     ELIMINATED: '已淘汰的组合不能新增选用，十项评分将归零，未决改分终止。其他分类不受影响。',
     PAUSED: '暂停后不能新增选用，冻结未结评估并保留已有分数。旧单履约另行核对。',
     LIMITED: '限制合作仍可选用，候选置底，选用须记录原因。',
-    FORMAL: '进入正式合作将登记新的合作起次。尚无人工评分时进入首次评估。',
+    FORMAL: '进入正式合作后，将重新记录本次合作的起始时间。尚无人工评分时进入首次评估。',
   };
   const state = computed(() => draft.value.targetState ?? change.value?.targetState);
   const warning = computed(() => action === 'REMOVE' || action === 'RESTORE' || ['ELIMINATED', 'PAUSED', 'LIMITED'].includes(state.value ?? ''));
   const hint = computed(() => {
     const target = state.value;
     if (target && Object.hasOwn(stateImpact, target)) return stateImpact[target as keyof typeof stateImpact];
+    if (mayDecide.value && change.value?.action === 'TRANSFER') return '同意后，你将成为该分类的维护人，并接手未完成的评估任务。';
     switch (action) {
       case 'ADD':
         return '一次最多追加 50 个分类，审批通过后列为其他分类。已解除的分类请从历史组合恢复。';
@@ -303,7 +304,9 @@
       case 'RESTORE':
         return '请核对解除前的合作状态与等级，重新关联须按当前规则复核。';
       case 'TRANSFER':
-        return delegated.value ? '主管代发仅用于原维护人离职。接手人同意后，相关未结任务一并移交。' : '接手人同意后，相关未结任务一并移交。';
+        return delegated.value
+          ? '仅原维护人离职时可代为发起。接手人在「供应商待办」同意后，该分类及未完成的评估任务一并移交。'
+          : '接手人在「供应商待办」同意后，该分类及未完成的评估任务一并移交。';
       case 'STATE':
         return '正式合作或限制、暂停、淘汰及其恢复需要负责人审批，其他授权变更提交后可能立即生效。';
       default:

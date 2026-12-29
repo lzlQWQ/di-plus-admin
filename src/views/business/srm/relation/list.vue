@@ -1,6 +1,6 @@
 <template>
   <div v-if="canQuery" class="product-catalog material-catalog relations">
-    <a-tabs v-if="!mine && mayQueryChanges" :active-key="tab" @change="switchTab">
+    <a-tabs v-if="!mine && !scanFailed && mayQueryChanges" :active-key="tab" @change="switchTab">
       <a-tab-pane key="srmRelation" tab="供货组合" />
       <a-tab-pane key="srmRelationChange" tab="变更与审批" />
     </a-tabs>
@@ -26,10 +26,10 @@
               include-disabled
             />
           </a-form-item>
-          <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="主次">
+          <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="分类属性">
             <BooleanSelect v-model:value="query.primaryFlag" true-label="主要分类" false-label="其他分类" :width="120" placeholder="全部" />
           </a-form-item>
-          <a-form-item v-if="view('enabled')" class="query-form-item" label="关联">
+          <a-form-item v-if="view('enabled')" class="query-form-item" label="关联状态">
             <BooleanSelect v-model:value="query.enabled" true-label="有效" false-label="已解除" :width="110" placeholder="全部" />
           </a-form-item>
           <a-form-item v-if="view('cooperationState')" class="query-form-item" label="合作状态">
@@ -77,6 +77,10 @@
       </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
+      <p v-if="!mine && !archiveId && !scanFailed" class="context-note">
+        <template v-if="changes">选择申请查看变更前后内容。勾选「待我处理」后查询，可集中办理审批和交接。</template>
+        <template v-else>每行代表一家供方的一个供货分类。选中一行后，可单独办理该分类的变更或交接。</template>
+      </p>
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button
@@ -87,7 +91,15 @@
           >
             {{ changes ? '详情与处理' : '详情' }}
           </a-button>
-          <template v-if="!changes">
+          <IncidentRetry
+            v-if="scanFailed"
+            kind="scan"
+            :row="list.single"
+            :disabled="busy || !!form?.open"
+            @busy="retrying = $event"
+            @reload-list="refresh"
+          />
+          <template v-else-if="!changes">
             <a-button
               v-for="item in actions"
               :key="item.value"
@@ -135,9 +147,12 @@
         :query="query"
         @query-change="search"
       >
-        <template #bodyCell="{ column, record }">
+        <template #bodyCell="{ column, record, text }">
+          <a v-if="(column.dataIndex === 'number' || column.dataIndex === 'archiveName') && text" href="#" @click.prevent.stop="list.open(record)">
+            {{ text }}
+          </a>
           <EnumTag
-            v-if="['cooperationState', 'targetState', 'previousState'].includes(column.dataIndex)"
+            v-else-if="['cooperationState', 'targetState', 'previousState'].includes(column.dataIndex)"
             enum-name="SRM_RELATION_STATE_ENUM"
             :value="record[column.dataIndex]"
           />
@@ -146,8 +161,13 @@
           <template v-else-if="column.dataIndex === 'primaryFlag'">{{
             record.primaryFlag == null ? '—' : record.primaryFlag ? '主要分类' : '其他分类'
           }}</template>
-          <template v-else-if="column.dataIndex === 'enabled'">{{ record.enabled == null ? '—' : record.enabled ? '有效' : '已解除' }}</template>
+          <template v-else-if="column.dataIndex === 'enabled'">
+            <a-tag v-if="record.enabled != null" :color="record.enabled ? 'success' : 'default'">{{ record.enabled ? '有效' : '已解除' }}</a-tag>
+            <span v-else>—</span>
+          </template>
+          <template v-else-if="column.dataIndex?.endsWith('Time')">{{ text?.replace('T', ' ') || '—' }}</template>
         </template>
+        <template #emptyText>{{ emptyText }}</template>
       </RecordTable>
       <div class="query-table-page">
         <span class="record-count">已选 {{ list.selected.length }} 条</span>
@@ -176,6 +196,9 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
   import { relationApi } from '/@/api/business/srm/relation/relation-api';
+  import { incidentApi } from '/@/api/business/srm/incident/incident-api';
+  import { canReadIncident } from '/@/api/business/srm/incident/incident-model';
+  import IncidentRetry from '/@/views/business/srm/incident/components/retry.vue';
   import type { RelationQuery, ChangeQuery, RelationVO, RelationChangeVO, RelationAction } from '/@/api/business/srm/relation/relation-model';
   import { SRM_RELATION_ACTION_ENUM } from '/@/constants/business/srm/relation/relation-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -204,7 +227,7 @@
   } from '/@/views/business/srm/relation/change';
   import '/@/components/business/product/catalog.less';
 
-  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; mine?: boolean; transfers?: boolean }>();
+  const props = defineProps<{ archiveId?: Id; archiveType?: 'SUPPLIER' | 'FACTORY'; mine?: boolean; transfers?: boolean; scanFailed?: boolean }>();
   const emit = defineEmits<{ changed: [] }>();
   const user = useUserStore();
   const mayQueryChanges = computed(() => !props.archiveId || user.canViewField('srmRelationChange', 'archiveId'));
@@ -212,12 +235,13 @@
     () =>
       user.permissionsReady &&
       user.hasPermission('srm:relation:query') &&
+      (!props.scanFailed || canReadIncident('scan')) &&
       canReference(user, props.archiveType) &&
       (!props.archiveId || user.canViewField('srmRelation', 'archiveId')) &&
       (!props.transfers || user.canViewField('srmRelationChange', 'action'))
   );
   const context = computed(() =>
-    [user.loginStamp, user.permissionVersion, canQuery.value, props.archiveId, props.archiveType, props.mine, props.transfers].join('/')
+    [user.loginStamp, user.permissionVersion, canQuery.value, props.archiveId, props.archiveType, props.mine, props.transfers, props.scanFailed].join('/')
   );
   type Tab = 'srmRelation' | 'srmRelationChange';
   const tab = ref<Tab>('srmRelation');
@@ -233,7 +257,8 @@
   const loading = ref(false);
   const form = shallowRef<InstanceType<typeof RelationForm>>();
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
-  const busy = computed(() => loading.value || !!form.value?.saving);
+  const retrying = ref(false);
+  const busy = computed(() => loading.value || retrying.value || !!form.value?.saving);
   const list = useRecordList(() => rows.value, {
     disabled: () => busy.value,
     open: (row) => {
@@ -248,6 +273,15 @@
       .filter((item) => canAct(user, item.value))
       .map((item) => ({ ...item, issue: actionIssue(user, item.value, list.single) }))
   );
+  const emptyText = computed(() => {
+    if (loading.value) return '正在查询';
+    if (props.scanFailed) return '暂无评估补扫异常';
+    if (props.transfers) return '暂无待接手的供货组合';
+    if (changes.value) return props.mine || query.value.mine ? '暂无待我处理的申请' : '没有符合条件的变更申请';
+    return user.hasPermission('srm:profile:query')
+      ? '没有符合条件的组合。新供方请先在「供方准入与变更」完成准入。'
+      : '没有符合条件的供货组合';
+  });
   function start(action: RelationAction) {
     if (!busy.value && list.single && !actionIssue(user, action, list.single)) void form.value?.showModal(list.single, action);
   }
@@ -257,11 +291,11 @@
     ['categoryPath', '供货分类', 'categoryId'],
     ['cooperationState', '合作状态'],
     ['effectiveGrade', '生效等级'],
-    ['primaryFlag', '主次'],
+    ['primaryFlag', '分类属性'],
     ['ownerName', '维护人', 'ownerId'],
-    ['enabled', '关联'],
+    ['enabled', '关联状态'],
     ['archiveCode', '供方编码', 'archiveId'],
-    ['formalRound', '合作起次'],
+    ['formalRound', '正式合作次数'],
     ['formalTime', '本次正式合作起始'],
     ['stateTime', '状态生效时间'],
     ['removedTime', '解除时间'],
@@ -301,11 +335,11 @@
       .map(([dataIndex, title]) => ({
         title,
         dataIndex,
-        headerQuery: supported.includes(dataIndex) ? undefined : false,
+        headerQuery: supported.includes(dataIndex) ? undefined : 'resize',
         width: ['categoryPath', 'archiveName', 'reason', 'replacementPath'].includes(dataIndex)
           ? 235
-          : dataIndex.endsWith('Time') || dataIndex === 'number'
-          ? 185
+          : dataIndex.endsWith('Time') || dataIndex === 'number' || dataIndex === 'archiveCode'
+          ? 195
           : 126,
       }));
   });
@@ -360,7 +394,7 @@
         });
     }
     try {
-      const { data } = changes.value ? await relationApi.changes(input) : await relationApi.queryPage(input);
+      const { data } = props.scanFailed ? await incidentApi.scans(input) : changes.value ? await relationApi.changes(input) : await relationApi.queryPage(input);
       if (!valid()) return;
       rows.value = data.list;
       total.value = data.total;
@@ -435,12 +469,17 @@
   onBeforeUnmount(() => {
     ++sequence;
   });
-  defineExpose({ requestClose: async () => form.value?.requestClose() ?? true });
+  defineExpose({ requestClose: async () => retrying.value ? false : form.value?.requestClose() ?? true });
 </script>
 
 <style scoped lang="less">
   .relations {
     min-width: 0;
+  }
+  .context-note {
+    margin: 0 0 12px;
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
   }
   .overview {
     display: flex;

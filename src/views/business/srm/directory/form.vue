@@ -58,11 +58,13 @@
           <a-input
             v-else-if="key === 'firstName' || key === 'name'"
             v-model:value="draft[key]"
+            :placeholder="key === 'firstName' ? '如针织、拉链或绣花' : '如网纱、尼龙拉链或平绣'"
             :disabled="busy || !write(key)"
             :maxlength="100"
             allow-clear
           />
-          <div v-if="key === 'code' && lockedCode" class="hint">系统发号或已使用，编码已锁定</div>
+          <div v-if="key === 'importance' && write(key)" class="hint">仅用于分类筛选，不影响评分。</div>
+          <div v-else-if="key === 'code' && lockedCode" class="hint">系统发号或已使用，编码已锁定</div>
           <div v-else-if="key === 'code' && write(key) && codeIssue(draft.code)" class="denied">{{ codeIssue(draft.code) }}</div>
           <div v-else-if="!write(key)" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
         </a-form-item>
@@ -102,7 +104,6 @@
         <a-form-item v-if="showCrafts" label="加工工艺" name="craftIds" data-change-field="craftIds">
           <template v-if="write('craftIds') && draft.mainName === '加工厂'">
             <a-button :disabled="busy" @click="crafts?.showModal()">追加工艺</a-button>
-            <CraftPicker ref="crafts" :excluded="draft.craftIds ?? []" @append="appendCrafts" />
           </template>
           <div v-else-if="!write('craftIds')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
           <div class="linked" v-for="id in draft.craftIds" :key="id">
@@ -125,6 +126,12 @@
       </a-space>
     </template>
   </RecordPanel>
+  <CraftPicker
+    v-if="open && tabs.includes(mapping) && showCrafts && write('craftIds') && draft.mainName === '加工厂'"
+    ref="crafts"
+    :excluded="draft.craftIds ?? []"
+    @append="appendCrafts"
+  />
 </template>
 
 <script setup lang="ts">
@@ -185,7 +192,7 @@
   const shown = (key: string) => view(key) && (mandatory(key) || extra.design.shown(key));
   const write = (key: string) => editable.value && shown(key) && allowInput(user, key, !original.value) && (key !== 'code' || !lockedCode.value);
   const basic = '分类信息';
-  const mapping = '别名与对应';
+  const mapping = '别名与关联';
   const tab = ref(basic);
   const mapped = ['materialCategoryIds', 'craftIds', 'aliases'];
   const basicFields = computed(() => fields.filter((k) => !mapped.includes(k) && shown(k)));
