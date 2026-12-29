@@ -504,13 +504,14 @@ describe('往来单位分类与加工类型', () => {
     expect(messageWarningMock).toHaveBeenCalledWith('缺少必填字段修改权限：加工类型名称');
   });
 
-  it('form.vue 新增缺必填修改权阻止打开，编辑时禁用无权字段并显示红字【无修改权限】且仅提交差异', async () => {
+  it('新增只要求分类名称修改权，缺编码修改权时留空由系统发号，已有编码只读', async () => {
     putRequestMock.mockResolvedValue({ code: 0, ok: true });
     const rows: PartnerCategoryVO[] = [
       { id: '6001', version: 3, parentId: null, code: 'F-01', name: '原分类', sortOrder: 1, erpMappingId: 'ERP1' },
     ];
 
-    // 1. 新增缺少 code 修改权时阻止打开并一次性提示
+    // 没有名称修改权仍不可新建。
+    userState.editFields.delete('partnerFactoryCategory:name');
     userState.editFields.delete('partnerFactoryCategory:code');
     const app = renderer.createApp(CategoryForm, {
       archiveType: 'factory',
@@ -524,7 +525,16 @@ describe('往来单位分类与加工类型', () => {
 
     await vm.showModal();
     expect(vm.open).toBe(false);
-    expect(messageWarningMock).toHaveBeenCalledWith('缺少必填字段修改权限：分类编码');
+    expect(messageWarningMock).toHaveBeenCalledWith('缺少必填字段修改权限：分类名称');
+
+    // 无编码修改权时不带入旧码，不阻止新建。
+    userState.editFields.add('partnerFactoryCategory:name');
+    await vm.showModal(undefined, { code: '旧码', name: '新分类' });
+    await settle();
+    expect(vm.open).toBe(true);
+    const codeInput = all(root).find((el) => el.type === 'a-input' && el.props.placeholder === '保存时自动生成');
+    expect(codeInput?.props.disabled).toBe(true);
+    expect(codeInput?.props.value).toBeUndefined();
 
     // 2. 编辑时保留 name 可改、收回 sortOrder 修改权（仍可查看），应渲染【无修改权限】
     userState.editFields.add('partnerFactoryCategory:code');
@@ -533,5 +543,6 @@ describe('往来单位分类与加工类型', () => {
     await settle();
     expect(vm.open).toBe(true);
     expect(content(root)).toContain('【无修改权限】');
+    expect(all(root).find((el) => el.type === 'a-input' && el.props.value === 'F-01')?.props.disabled).toBe(true);
   });
 });

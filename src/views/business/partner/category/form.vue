@@ -48,18 +48,13 @@
         </a-col>
 
         <a-col v-if="view('code')" :xs="24" :md="12">
-          <a-form-item
-            label="分类编码"
-            name="code"
-            data-change-field="code"
-            :rules="writable('code') ? [{ required: true, whitespace: true, message: '请填写分类编码' }] : []"
-          >
+          <a-form-item label="分类编码" name="code" data-change-field="code">
             <a-input
               v-model:value="draft.code"
               :disabled="!writable('code')"
               :maxlength="64"
               allow-clear
-              placeholder="请输入分类编码（建成后只读）"
+              :placeholder="original.id ? '' : edit('code') ? '留空自动生成，可填写旧编码' : '保存时自动生成'"
             />
             <div v-if="!original.id && !edit('code')" class="field-readonly-tip">【无修改权限】</div>
           </a-form-item>
@@ -237,7 +232,7 @@
   const formFieldSpecs = computed<Array<{ key: EditableFieldKey; title: string; createRequired?: boolean; createOnly?: boolean }>>(() => {
     const base: Array<{ key: EditableFieldKey; title: string; createRequired?: boolean; createOnly?: boolean }> = [
       { key: 'parentId', title: '上级分类', createOnly: true },
-      { key: 'code', title: '分类编码', createRequired: true, createOnly: true },
+      { key: 'code', title: '分类编码', createOnly: true },
       { key: 'name', title: '分类名称', createRequired: true },
       { key: 'sortOrder', title: '同级排序号' },
       { key: 'erpMappingId', title: 'ERP 分类标识' },
