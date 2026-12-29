@@ -549,7 +549,7 @@
     disabled: () => locked.value,
     open: (row) => {
       if (canDetail.value) {
-        void formRef.value?.openDetail(row.id);
+        return formRef.value?.openDetail(row.id);
       }
     },
     isOpen: () => Boolean(formRef.value?.open),

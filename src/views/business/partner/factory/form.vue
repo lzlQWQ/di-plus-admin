@@ -894,19 +894,21 @@
                 <a-col v-if="canView('pcRoleIds')" :xs="24" :md="12">
                   <a-form-item label="PC 端角色" name="pcRoleIds">
                     <a-select
-                      v-if="canEditPcRoles"
+                      v-if="canEditPcRoles()"
                       v-model:value="draft.pcRoleIds"
                       mode="multiple"
                       allow-clear
                       show-search
                       option-filter-prop="label"
                       :options="roleOptions"
-                      :disabled="saving || !roleOptions.length"
+                      :loading="rolesLoading"
+                      :disabled="saving || loadingDetail"
+                      @dropdown-visible-change="loadRoles"
                       placeholder="仅登记档案关联角色，不直接授权账号"
                     />
                     <a-input v-else :value="pcRoleDisplayText" disabled />
                     <p v-if="isFieldReadonly('pcRoleIds')" class="field-readonly-tip">【无修改权限】</p>
-                    <p v-else-if="!hasRoleManagePermission" class="field-readonly-tip">【缺少角色查询权限，仅展示已关联角色】</p>
+                    <p v-else-if="!hasRoleManagePermission()" class="field-readonly-tip">【缺少角色查询权限，仅展示已关联角色】</p>
                   </a-form-item>
                 </a-col>
 
@@ -1119,7 +1121,7 @@
     type PartnerCategoryTreeNode,
     type PartnerFactoryTypeVO,
   } from '/@/api/business/partner/category/category-model';
-  import { roleApi } from '/@/api/system/role-api';
+  import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
   import {
     PARTNER_FACTORY_DICT_CODES,
     PARTNER_FACTORY_HANDOVER_POINT_OPTIONS,
@@ -1377,7 +1379,6 @@
 
   const localFactoryTypes = shallowRef<PartnerFactoryTypeVO[]>([]);
   const categoryTreeOptions = shallowRef<PartnerCategoryTreeNode[]>([]);
-  const roleOptions = shallowRef<Array<{ label: string; value: Id }>>([]);
   const disabledProcessItems = ref<Array<{ id: Id; label: string }>>([]);
 
   let mounted = true;
@@ -1395,7 +1396,7 @@
   const canViewOutsourceSource = computed(
     () => userStore.canViewField('processOutsource', 'code') || userStore.canViewField('processOutsource', 'name')
   );
-  const hasRoleManagePermission = computed(() => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm)));
+  const hasRoleManagePermission = () => ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm));
   const canView = (field: keyof PartnerFactoryVO) => userStore.canViewField(RESOURCE_CODE, field);
   const canEdit = (field: FactoryEditableField) =>
     !(original.value && ['bankAccount1', 'bankAccount2', 'alipayAccount'].includes(field)) &&
@@ -1408,7 +1409,8 @@
     return original.value ? !canUpdate.value : !canCreate.value;
   });
 
-  const canEditPcRoles = computed(() => !formReadonly.value && canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleManagePermission.value);
+  const canEditPcRoles = () => !formReadonly.value && canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleManagePermission();
+  const { roleOptions, rolesLoading, loadRoles, resetRoles } = useArchiveRoleOptions(open, canEditPcRoles);
   const canViewOutsourceProcess = computed(() => canView('processIds') && canQueryOutsource.value && canViewOutsourceSource.value);
   const canEditOutsourceProcess = computed(() => !formReadonly.value && canViewOutsourceProcess.value && canEdit('processIds'));
 
@@ -2028,7 +2030,7 @@
     disabledProcessItems.value = extractDisabledProcessItems(vo);
   }
 
-  async function loadReferenceOptions(seq: number, session: ReturnType<typeof captureSession>, isCreateMode: boolean, detailOnly: boolean) {
+  async function loadReferenceOptions(seq: number, session: ReturnType<typeof captureSession>) {
     const tasks: Promise<void>[] = [];
     if (!props.factoryTypes?.length && canView('typeIds') && userStore.hasPermission('partner:factoryType:query')) {
       tasks.push(
@@ -2066,36 +2068,13 @@
           })
       );
     }
-    // 仅当表单处于可编辑 pcRoleIds 且具备角色管理操作权时才请求 /admin/role/list，避免只读或无权账号触发 403
-    const canRequestRoles =
-      !detailOnly &&
-      (isCreateMode ? userStore.hasPermission('partner:factory:create') : userStore.hasPermission('partner:factory:update')) &&
-      canView('pcRoleIds') &&
-      canEdit('pcRoleIds') &&
-      ROLE_LIST_PERMISSIONS.some((perm) => userStore.hasPermission(perm));
-    if (canRequestRoles) {
-      tasks.push(
-        roleApi
-          .queryAll()
-          .then((res: { data?: Array<{ id: Id; roleName?: string; name?: string }> }) => {
-            if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
-            const list = Array.isArray(res?.data) ? res.data : [];
-            roleOptions.value = list.map((item) => ({ value: item.id, label: item.roleName || item.name || item.id }));
-          })
-          .catch((error) => {
-            if (!mounted || seq !== openSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
-            errorReporter.captureError(error);
-          })
-      );
-    } else {
-      roleOptions.value = [];
-    }
     await Promise.all(tasks);
   }
 
   /** 打开新建加工厂面板，须自动带入左侧已选加工类型 */
   async function showCreate(seedTypeId?: Id | null) {
     const seq = ++openSeq;
+    resetRoles();
     const session = captureSession();
     blocked.value = '';
     loadFailed.value = false;
@@ -2109,7 +2088,7 @@
     imageFileList2.value = [];
     imageFileList3.value = [];
     open.value = true;
-    await Promise.all([extra.load(undefined, undefined), loadReferenceOptions(seq, session, true, false), seedCurrency(() => seq === openSeq && !original.value)]);
+    await Promise.all([extra.load(undefined, undefined), loadReferenceOptions(seq, session), seedCurrency(() => seq === openSeq && !original.value)]);
     await nextTick();
     panelRef.value?.resetChanges?.();
   }
@@ -2117,6 +2096,7 @@
   /** 打开已有加工厂详情/编辑面板，按 ID 重新读取受控完整详情 */
   async function showDetail(id: Id, detailOnly = false) {
     const seq = ++openSeq;
+    resetRoles();
     const session = captureSession();
     blocked.value = '';
     loadFailed.value = false;
@@ -2125,10 +2105,12 @@
     open.value = true;
     loadingDetail.value = true;
     try {
-      const [detailRes] = await Promise.all([factoryApi.queryDetail(id), loadReferenceOptions(seq, session, false, detailOnly)]);
-      if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
-      hydrateFromDetail(detailRes.data);
-      await extra.load(id, original.value?.version);
+      const detail = factoryApi.queryDetail(id).then(async ({ data }) => {
+        if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
+        hydrateFromDetail(data);
+        await Promise.all([extra.load(id, data.version), loadRoles(!!draft.value.pcRoleIds?.length)]);
+      });
+      await Promise.all([detail, loadReferenceOptions(seq, session)]);
       if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
       await nextTick();
       panelRef.value?.resetChanges?.();

@@ -611,10 +611,13 @@
         application.value = result.data;
       } else {
         const records: Profile[] = [];
-        for (const id of ids) {
-          const res = await profileApi.detail(id, type);
+        // 批量启停时限制同时读取的档案数，并按用户选择顺序回填。
+        const batchSize = 4;
+        for (let i = 0; i < ids.length; i += batchSize) {
+          const batch = ids.slice(i, i + batchSize);
+          const responses = await Promise.all(batch.map((id) => profileApi.detail(id, type)));
           if (!valid(token)) return;
-          records.push(res.data);
+          records.push(...responses.map((res) => res.data));
         }
         targets.value = records;
         const row = records[0];

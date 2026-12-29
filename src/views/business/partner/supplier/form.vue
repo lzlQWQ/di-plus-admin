@@ -833,7 +833,9 @@
                     mode="multiple"
                     allow-clear
                     :options="roleOptions"
-                    :disabled="isFieldReadonly('pcRoleIds') || saving"
+                    :loading="rolesLoading"
+                    :disabled="isFieldReadonly('pcRoleIds') || saving || detailLoading"
+                    @dropdown-visible-change="loadRoles"
                     placeholder="请选择电脑端角色"
                   />
                   <span v-else class="readonly-text-value">{{ pcRoleDisplayText }}</span>
@@ -1080,7 +1082,7 @@
   import ArchiveLog from '/@/views/business/partner/archive/components/archive-log.vue';
   import DeliveryList from '/@/components/business/delivery/list.vue';
   import AccountList from '/@/views/business/partner/account/list.vue';
-  import { roleApi } from '/@/api/system/role-api';
+  import { useArchiveRoleOptions } from '/@/views/business/partner/archive/role-options';
   import { supplierApi } from '/@/api/business/partner/supplier/supplier-api';
   import {
     isExternalSupplier,
@@ -1248,8 +1250,6 @@
   const baselineJson = ref('');
   const contactsDirty = ref(false);
   const formRef = ref<{ validate: () => Promise<void>; clearValidate: () => void }>();
-  const roleOptions = ref<Array<{ label: string; value: Id }>>([]);
-  const rolesLoaded = ref(false);
 
   const accountPickerRef = ref<{
     showSelectModal: (options?: { archiveId?: Id | null; archiveEditable?: boolean }) => void;
@@ -1379,7 +1379,8 @@
     return !canUpdate.value || isExternal.value || isNormalApproved.value;
   });
 
-  const canLoadRoleOptions = computed(() => canEdit('pcRoleIds') && hasRoleQueryPermission.value);
+  const canLoadRoleOptions = computed(() => canView('pcRoleIds') && canEdit('pcRoleIds') && hasRoleQueryPermission.value);
+  const { roleOptions, rolesLoading, loadRoles, resetRoles } = useArchiveRoleOptions(open, () => canLoadRoleOptions.value);
   const pcRoleDisplayText = computed(() => {
     const names = original.value?.pcRoleNames;
     if (names && names.length) return names.join('、');
@@ -1563,25 +1564,10 @@
     baselineJson.value = JSON.stringify(draft);
   }
 
-  /** 仅当具备角色目录操作权且当前处于可编辑 pcRoleIds 状态时才加载候选角色，严禁无权或只读态请求该接口 */
-  async function loadRoleOptionsIfNeeded() {
-    if (rolesLoaded.value || !canLoadRoleOptions.value) return;
-    const session = captureSession();
-    try {
-      const res = await roleApi.queryAll();
-      if (!mounted || !isCurrentSession(session)) return;
-      const list = (res.data ?? []) as Array<{ id: Id; roleName: string }>;
-      roleOptions.value = list.map((item) => ({ label: item.roleName, value: item.id }));
-      rolesLoaded.value = true;
-    } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-      errorReporter.captureError(error);
-    }
-  }
-
   /** 打开新建表单，可选带入当前左侧分类树选中节点 */
   async function openCreate(defaultCategoryId?: Id | null) {
     detailSeq += 1;
+    resetRoles();
     original.value = null;
     submitBlocked.value = false;
     submitBlockMessage.value = '';
@@ -1598,13 +1584,14 @@
     open.value = true;
     formRef.value?.clearValidate();
     const seq = detailSeq;
-    await Promise.all([extra.load(undefined, undefined), loadRoleOptionsIfNeeded(), seedCurrency(() => seq === detailSeq && !original.value)]);
+    await Promise.all([extra.load(undefined, undefined), seedCurrency(() => seq === detailSeq && !original.value)]);
     if (seq === detailSeq && !original.value) baselineJson.value = JSON.stringify(draft);
   }
 
   /** 按主键加载最新详情并打开五页签窗口 */
   async function openDetail(id: Id, initialTab = 'basic') {
     const seq = ++detailSeq;
+    resetRoles();
     const session = captureSession();
     submitBlocked.value = false;
     submitBlockMessage.value = '';
@@ -1616,10 +1603,9 @@
       if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
       original.value = detailRes.data;
       applyDetailToDraft(detailRes.data);
-      await extra.load(id, detailRes.data.version);
+      await Promise.all([extra.load(id, detailRes.data.version), loadRoles(draft.pcRoleIds.length > 0)]);
       if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
       formRef.value?.clearValidate();
-      await loadRoleOptionsIfNeeded();
     } catch (error) {
       if (!mounted || seq !== detailSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       errorReporter.captureError(error);

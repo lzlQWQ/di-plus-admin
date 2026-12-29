@@ -385,6 +385,21 @@ describe('供方准入与资料变更', () => {
     );
     app.unmount();
   });
+  it('批量查看一次最多读取四家，关闭后即使乱序返回也不再发起下一批', async () => {
+    const pending: Array<() => void> = [];
+    mocks.get.mockImplementation((url: string) => new Promise((resolve) => {
+      pending.push(() => resolve({ data: { id: url.split('/').pop(), archiveVersion: 3, version: 1 } }));
+    }));
+    const { app, vm } = mount();
+    const opening = vm.showModal(2, 'DISABLE', ['22', '23', '24', '25', '26']);
+    await settle();
+    expect(pending).toHaveLength(4);
+    app.unmount();
+    pending.reverse().forEach((finish) => finish());
+    await opening;
+    expect(mocks.get).toHaveBeenCalledTimes(4);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
   it('分档上传分别跟踪，某档失败后重传不影响其他档的提交锁', async () => {
     mocks.get.mockImplementation(async (url: string) => ({ data: { id: url.split('/').pop(), archiveVersion: 3, version: 1 } }));
     const { app, root, vm } = mount();
