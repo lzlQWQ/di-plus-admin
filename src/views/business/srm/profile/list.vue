@@ -1,0 +1,323 @@
+<template>
+  <a-result v-if="!authorized" status="403" title="没有档案查询权限" />
+  <div v-else class="profile-list">
+    <a-space wrap>
+      <a-radio-group v-if="!archiveId" :value="type" button-style="solid" @change="switchMode($event.target.value, changes)">
+        <a-radio-button v-if="partner(1)" :value="1">供应商</a-radio-button>
+        <a-radio-button v-if="partner(2)" :value="2">加工厂</a-radio-button>
+      </a-radio-group>
+      <a-radio-group v-if="!embedded" :value="changes" @change="switchMode(type, $event.target.value)">
+        <a-radio-button :value="false">供方档案</a-radio-button>
+        <a-radio-button :value="true">准入与变更申请</a-radio-button>
+      </a-radio-group>
+    </a-space>
+    <a-form class="query-form" :model="query" :disabled="loading" @finish="search">
+      <a-row class="query-form-row">
+        <template v-if="!changes">
+          <a-form-item v-if="['code', 'name', 'shortName'].every(sourceView)" label="关键字" class="query-form-item">
+            <a-input v-model:value.trim="query.keyword" allow-clear placeholder="编码 / 全称 / 简称" />
+          </a-form-item>
+          <a-form-item v-if="sourceView('creditCode')" label="信用代码" class="query-form-item">
+            <a-input v-model:value.trim="query.creditCode" allow-clear />
+          </a-form-item>
+          <a-form-item v-if="view('invoiceAbility')" label="开票能力" class="query-form-item">
+            <EnumSelect v-model:value="query.invoiceAbility" enum-name="SRM_PROFILE_ABILITY_ENUM" width="120px" />
+          </a-form-item>
+          <a-form-item v-if="sourceView('status')" label="启停状态" class="query-form-item">
+            <EnumSelect v-model:value="query.status" enum-name="PARTNER_SUPPLIER_STATUS_ENUM" width="110px" />
+          </a-form-item>
+          <a-form-item v-if="view('admitted')" label="是否准入" class="query-form-item">
+            <BooleanSelect v-model:value="query.admitted" />
+          </a-form-item>
+        </template>
+        <template v-else>
+          <a-form-item v-if="view('status') && !pending" label="审批状态" class="query-form-item">
+            <EnumSelect v-model:value="query.status" enum-name="SRM_PROFILE_STATUS_ENUM" width="125px" />
+          </a-form-item>
+          <a-form-item v-if="!pending" class="query-form-item">
+            <a-checkbox v-model:checked="query.mine">仅待我审批</a-checkbox>
+          </a-form-item>
+        </template>
+        <a-form-item class="query-form-item">
+          <a-space>
+            <a-button type="primary" html-type="submit">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+            <QuickFilter
+              :key="resource"
+              :module="resource"
+              :value="query.extensionFilter"
+              @apply="
+                (v?: string) => {
+                  query.extensionFilter = v;
+                  search();
+                }
+              "
+            />
+          </a-space>
+        </a-form-item>
+      </a-row>
+    </a-form>
+    <a-card size="small" :bordered="false">
+      <div class="table-btn-block">
+        <div class="table-operate-block">
+          <a-button v-if="canDetail" :disabled="loading || !list.single" title="选择一条查看详情" @click="list.open(list.single)">详情</a-button>
+          <ProfileActions v-if="!embedded && !changes" :archive-type="type" :targets="list.targets" :disabled="loading" @reload-list="refresh" />
+          <a-button
+            v-if="
+              !embedded &&
+              !changes &&
+              list.targets.length &&
+              user.hasPermission('srm:profile:admit') &&
+              user.hasPermission(type === 1 ? 'partner:supplier:create' : 'partner:factory:create')
+            "
+            :disabled="loading"
+            @click="form?.showModal(type, 'ADMIT', [])"
+            >新建准入</a-button
+          >
+          <a-button v-if="archiveId && canDetail" :disabled="loading" @click="form?.showModal(type, 'DETAIL', [archiveId])">供货资料</a-button>
+          <CompanyTools
+            v-if="!archiveId"
+            ref="tools"
+            :key="resource"
+            :targets="list.targets"
+            :module="resource"
+            :columns="columns"
+            :rows="rows"
+            :embedded="embedded"
+            @changed="refresh"
+          />
+        </div>
+        <div class="table-setting-block">
+          <TableOperator
+            :key="signature"
+            :model-value="columns"
+            :table-id="changes ? TABLE_ID_CONST.SRM.PROFILE_CHANGE : TABLE_ID_CONST.SRM.PROFILE"
+            :show-fullscreen="!embedded"
+            :refresh="refresh"
+            @update:model-value="updateColumns"
+          />
+        </div>
+      </div>
+      <a-alert v-if="failed" type="error" message="列表加载失败，请刷新重试" show-icon />
+      <RecordTable
+        v-else
+        v-bind="list.table"
+        row-key="id"
+        :data-source="rows"
+        :columns="tools?.arranged ?? columns"
+        :loading="loading"
+        :pagination="false"
+        size="small"
+        bordered
+        :scroll="{ x: 'max-content' }"
+        :query="query"
+        @query-change="search"
+      >
+        <template #bodyCell="{ column, record }">
+          <a v-if="column.dataIndex === 'code' && canDetail" @click.stop="list.open(record)">{{ record.code }}</a>
+          <EnumTag v-else-if="enums[column.dataIndex]" :value="record[column.dataIndex]" :enum-name="enums[column.dataIndex]" />
+          <template v-else-if="['admitted', 'exited'].includes(column.dataIndex)">{{
+            record[column.dataIndex] == null ? '—' : record[column.dataIndex] ? '是' : '否'
+          }}</template>
+          <template v-else-if="column.dataIndex === 'archiveName'">{{ record.proposed?.name || record.previous?.name || '—' }}</template>
+        </template>
+      </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
+        <a-pagination
+          :current="query.pageNum"
+          :page-size="query.pageSize"
+          :total="total"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+          show-less-items
+          @change="page"
+        />
+      </div>
+    </a-card>
+    <ProfileForm ref="form" :key="archiveId" :archive-id="archiveId" :navigation="archiveId ? undefined : list.navigation" @reload-list="refresh" />
+  </div>
+</template>
+
+<script setup lang="ts">
+  import { computed, ref, shallowRef, watch } from 'vue';
+  import { profileApi } from '/@/api/business/srm/profile/profile-api';
+  import type { Application, Profile, ArchiveType, ProfileQuery } from '/@/api/business/srm/profile/profile-model';
+  import CompanyTools from '/@/components/business/design/company-tools.vue';
+  import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  import EnumSelect from '/@/components/framework/enum-select/index.vue';
+  import EnumTag from '/@/components/framework/enum-tag/index.vue';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { useRecordList } from '/@/components/framework/record-list';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import type { Id } from '/@/types/id';
+  import ProfileForm from '/@/views/business/srm/profile/form.vue';
+  import ProfileActions from '/@/views/business/srm/profile/components/profile-actions.vue';
+
+  const props = defineProps<{ pending?: boolean; archiveId?: Id; archiveType?: ArchiveType }>();
+  const user = useUserStore();
+  const partner = (kind: ArchiveType) => user.hasPermission(kind === 1 ? 'partner:supplier:query' : 'partner:factory:query');
+  const embedded = computed(() => props.archiveId !== undefined || !!props.pending);
+  const type = ref<ArchiveType>(props.archiveType ?? (partner(1) ? 1 : 2));
+  const changes = ref(embedded.value);
+  const resource = computed(() => (changes.value ? 'srmProfileChange' : 'srmProfile'));
+  const authorized = computed(
+    () =>
+      (props.archiveId === undefined || !!props.archiveId) && user.permissionsReady && user.hasPermission('srm:profile:query') && partner(type.value)
+  );
+  const canDetail = computed(() => user.hasPermission(type.value === 1 ? 'partner:supplier:detail' : 'partner:factory:detail'));
+  const sourceView = (field: string) => user.canViewField(type.value === 1 ? 'partnerSupplier' : 'partnerFactory', field);
+  const view = (field: string) =>
+    user.canViewField(resource.value, field) &&
+    (field !== 'relationCount' || user.hasPermission('srm:relation:query')) &&
+    (field !== 'supplyType' || type.value === 2 || sourceView('supplierType'));
+  const enums = computed<Record<string, string>>(() => ({
+    action: 'SRM_PROFILE_ACTION_ENUM',
+    stage: 'SRM_PROFILE_STAGE_ENUM',
+    status: changes.value ? 'SRM_PROFILE_STATUS_ENUM' : 'PARTNER_SUPPLIER_STATUS_ENUM',
+    supplyType: 'SRM_PROFILE_SUPPLY_ENUM',
+    invoiceAbility: 'SRM_PROFILE_ABILITY_ENUM',
+  }));
+  const allowed = computed(() => {
+    const labels: Record<string, string> = changes.value
+      ? {
+          number: '申请单号',
+          archiveName: '档案全称',
+          action: '申请类型',
+          status: '审批状态',
+          stage: '节点',
+          reason: '申请原因',
+          createByName: '申请人',
+          approverName: '审批人',
+          createTime: '申请时间',
+        }
+      : {
+          code: '档案编码',
+          name: '全称',
+          shortName: '简称',
+          creditCode: '信用代码',
+          supplyType: '供货类型',
+          invoiceAbility: '开票能力',
+          status: '启停状态',
+          admitted: '是否准入',
+          exited: '是否清退',
+          relationCount: '组合数',
+          updateTime: '更新时间',
+        };
+    const headers = changes.value
+      ? ['action', 'status', 'stage', 'createTime']
+      : ['code', 'name', 'shortName', 'status', 'supplyType', 'invoiceAbility'];
+    return Object.entries(labels)
+      .filter(([key]) =>
+        key === 'archiveName'
+          ? sourceView('name')
+          : !changes.value && ['code', 'name', 'shortName', 'status', 'creditCode'].includes(key)
+          ? sourceView(key)
+          : view(key)
+      )
+      .map(([dataIndex, title]) => ({
+        dataIndex,
+        title,
+        width: ['name', 'archiveName', 'creditCode', 'reason'].includes(dataIndex) ? 240 : dataIndex.endsWith('Time') ? 180 : 135,
+        headerQuery: headers.includes(dataIndex) ? true : ('resize' as const),
+      }));
+  });
+  const columns = ref<TableColumn[]>([]);
+  function updateColumns(next: TableColumn[]) {
+    columns.value = next.flatMap((item) => {
+      const match = allowed.value.find((col) => col.dataIndex === item.dataIndex);
+      return match ? [{ ...item, headerQuery: match.headerQuery }] : [];
+    });
+  }
+  const signature = computed(() => [type.value, resource.value, ...allowed.value.map((col) => col.dataIndex)].join('|'));
+  const form = ref<InstanceType<typeof ProfileForm>>();
+  const tools = ref<InstanceType<typeof CompanyTools>>();
+  const query = ref<ProfileQuery>({ pageNum: 1, pageSize: PAGE_SIZE, archiveType: type.value });
+  const rows = shallowRef<(Application | Profile)[]>([]);
+  const total = ref(0);
+  const failed = ref(false);
+  const loading = ref(false);
+  const list = useRecordList(() => rows.value, {
+    disabled: () => loading.value,
+    isOpen: () => !!form.value?.open,
+    beforeLeave: async () => (form.value ? form.value.requestClose() : true),
+    open: (row) => canDetail.value && form.value?.showModal(type.value, changes.value ? 'APPLICATION' : 'DETAIL', [row.id]),
+  });
+  let sequence = 0;
+  async function refresh() {
+    const seq = ++sequence;
+    if (!authorized.value) return;
+    const session = captureSession();
+    loading.value = true;
+    failed.value = false;
+    try {
+      const params = { ...query.value, archiveType: type.value };
+      const result = changes.value
+        ? await profileApi.changes({ ...params, archiveId: props.archiveId, mine: props.pending || query.value.mine || undefined })
+        : await profileApi.queryPage(params);
+      if (seq !== sequence || !isCurrentSession(session)) return;
+      rows.value = result.data.list;
+      total.value = result.data.total;
+    } catch {
+      if (seq === sequence && isCurrentSession(session)) {
+        failed.value = true;
+        rows.value = [];
+        total.value = 0;
+      }
+    } finally {
+      if (seq === sequence) loading.value = false;
+    }
+  }
+  async function leave() {
+    return !form.value?.open || (await form.value.requestClose());
+  }
+  async function page(pageNum: number, pageSize: number) {
+    if (!(await leave())) return;
+    query.value.pageNum = pageNum;
+    query.value.pageSize = pageSize;
+    await refresh();
+  }
+  function search() {
+    return page(1, query.value.pageSize);
+  }
+  async function reset() {
+    if (!(await leave())) return;
+    query.value = { archiveType: type.value, pageNum: 1, pageSize: query.value.pageSize };
+    await refresh();
+  }
+  async function switchMode(nextType: ArchiveType, history: boolean) {
+    if (!(await leave())) return;
+    type.value = nextType;
+    changes.value = history;
+  }
+  watch(
+    () => [props.archiveId, props.archiveType, props.pending, user.permissionsReady, user.permissionVersion, user.fieldPermissionMap],
+    () => {
+      type.value = props.archiveType ?? (partner(type.value) ? type.value : partner(1) ? 1 : 2);
+      changes.value = embedded.value || changes.value;
+    }
+  );
+  watch(
+    () => [signature.value, authorized.value, props.archiveId, user.permissionVersion, user.fieldPermissionMap],
+    () => {
+      sequence++;
+      rows.value = [];
+      total.value = 0;
+      loading.value = false;
+      list.clear();
+      columns.value = allowed.value;
+      query.value = { archiveType: type.value, pageNum: 1, pageSize: query.value.pageSize };
+      void refresh();
+    },
+    { immediate: true }
+  );
+  defineExpose({ requestClose: leave });
+</script>
