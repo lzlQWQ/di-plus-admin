@@ -14,7 +14,7 @@
         </label>
         <label v-if="showColor && (colors?.length || row.colorCode)">
           <span>色号</span>
-          <a-select :value="row.colorCode || undefined" :options="colors?.map((value) => ({ value }))" placeholder="选择色号" allow-clear
+          <a-select :value="row.colorCode || undefined" :options="colorOptions" placeholder="选择色号" allow-clear
             :disabled="busy || !editColumn('locationColorCode')" @update:value="patchLocation(index, { colorCode: $event ?? '' })" />
         </label>
         <div>
@@ -218,6 +218,7 @@
   const showColor = computed(() => user.canViewField(props.resource, 'colors') && user.canViewField(props.resource, 'locationColorCode'));
   const editColumn = (key: string) => props.writable('locations') && user.canViewField(props.resource, key) && user.canEditField(props.resource, key);
   const specNames = computed(() => props.specs?.flatMap(({ name }) => name?.trim() ? [{ value: name.trim() }] : []) ?? []);
+  const colorOptions = computed(() => props.colors?.map((value) => ({ value })));
   const mayAdd = computed(() => editColumn('locationId') &&
     (!specNames.value.length || (showSpec.value && editColumn('locationSpecName'))) &&
     (!props.colors?.length || (showColor.value && editColumn('locationColorCode'))));

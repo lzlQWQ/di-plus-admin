@@ -292,7 +292,7 @@
                   :values="matrixFields.values(record)"
                   :creating="!record.id"
                   :disabled="busy || !matrixFields.editable(record)"
-                  @change="(item, values) => matrixFields.change(record, item, values)"
+                  @change="(item: Visible, values: string[]) => matrixFields.change(record, item, values)"
                 />
                 <!-- 物料列（受限物料行保护不泄露码名且禁改关联） -->
                 <template v-else-if="column.dataIndex === 'materialId'">
@@ -543,6 +543,7 @@
   const dynamicParams = () => extensionFilter.value ? {extensionFilter:extensionFilter.value} : {};
   import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
   import { useMatrixFields } from '/@/components/business/design/matrix-fields';
+  import type { Visible } from '/@/components/business/design/page-design';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
@@ -686,7 +687,7 @@
 
   function handleSupplierColumnsChange(next: SimpleColumn[]) {
     const allowed = new Set(buildSupplierColumns().map((c) => c.dataIndex));
-    supplierColumns.value = next.filter((c) => allowed.has(c.dataIndex));
+    supplierColumns.value = permittedColumns(next, (c) => allowed.has(c.dataIndex));
   }
 
   // -------------------- 右侧规则表 --------------------

@@ -7,6 +7,8 @@ import type { MaterialCategoryVO, MaterialCategoryInput, MaterialCategoryQueryDT
 
 /** 物料分类 */
 export const materialCategoryApi = {
+  updatePosition: (data: Pick<MaterialCategoryVO, 'id' | 'version'> & { direction: 'up' | 'down' }) =>
+    putRequest('/admin/material/category/position', { ...data, direction: data.direction.toUpperCase() }) as unknown as Promise<ResponseModel<void>>,
   queryPage: (params: PageParamModel & MaterialCategoryQueryDTO) =>
     getRequest('/admin/material/category/page', params) as unknown as Promise<ResponseModel<PageResultModel<MaterialCategoryVO>>>,
   queryList: (params?: MaterialCategoryQueryDTO) =>

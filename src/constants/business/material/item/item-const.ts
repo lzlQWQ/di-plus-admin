@@ -56,10 +56,18 @@ export const fields: FieldSpec[] = [
   { key: 'remark', title: '备注' },
 ];
 
+export function changeLabel(value?: string | null) {
+  if (value === 'PENDING') return '待审核';
+  if (value === 'APPROVED') return '已审核';
+  if (value === 'REVOKED') return '已撤销';
+  return '—';
+}
+
 export const columns: CatalogColumn[] = [
   { dataIndex: 'code', title: '物料编码', width: 210 },
   { dataIndex: 'imageIds', title: '图片', width: 90 },
   { dataIndex: 'name', title: '物料名称', width: 220 },
+  { dataIndex: 'changeState', title: '变更申请', width: 110 },
   { dataIndex: 'categoryId', title: '物料分类', width: 220 },
   { dataIndex: 'specifications', title: '规格', width: 150 },
   { dataIndex: 'colors', title: '颜色及色号', width: 150 },

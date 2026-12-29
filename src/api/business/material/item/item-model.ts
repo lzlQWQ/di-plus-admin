@@ -62,6 +62,20 @@ export interface MaterialSeason {
   yearId?: Id;
   seasonId?: Id;
 }
+export interface MaterialBarcode {
+  materialId: Id;
+  barcode: string;
+  colorCode: string;
+  spec: string;
+}
+export interface MaterialChange {
+  id: Id;
+  version: number;
+  changeName?: string;
+  changeCategoryId?: Id;
+  changeReason: string;
+}
+
 export interface MaterialTarget {
   id: Id;
   version: number;
@@ -83,6 +97,13 @@ export interface MaterialLocationView extends MaterialLocation {
 }
 
 export interface MaterialItemVO {
+  readonly barcodes?: MaterialBarcode[] | null;
+  changeName?: string | null;
+  changeCategoryId?: Id | null;
+  changeReason?: string | null;
+  changeState?: 'PENDING' | 'APPROVED' | 'REVOKED' | null;
+  mergedIntoId?: Id | null;
+  mergedIntoName?: string | null;
   locations?: MaterialLocationView[];
   locationNames?: string;
   specs?: MaterialSpec[];

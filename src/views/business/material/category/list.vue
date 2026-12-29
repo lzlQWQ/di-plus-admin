@@ -43,6 +43,10 @@
             @click="create({ parentId: list.single?.id, kindId: list.single?.kindId })"
             >新增下级</a-button
           >
+          <template v-if="user.hasPermission('material:category:reorder') && user.hasPermission('material:category:update') && edit('sortOrder') && view('parentId')">
+            <a-button :disabled="locked || !list.single || headerActive || !!query.keyword || query.disabledFlag != null || !!query.extensionFilter" @click="perform(list.single, 'up')">上移</a-button>
+            <a-button :disabled="locked || !list.single || headerActive || !!query.keyword || query.disabledFlag != null || !!query.extensionFilter" @click="perform(list.single, 'down')">下移</a-button>
+          </template>
           <template v-if="user.hasPermission('material:category:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
@@ -142,6 +146,8 @@
     create,
     batch,
     batchRows,
+    perform,
+    headerActive,
     user,
     total,
     requestRefresh,

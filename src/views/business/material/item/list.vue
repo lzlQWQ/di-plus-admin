@@ -82,6 +82,14 @@
             >复制新增</a-button
           >
           <a-button v-if="canMove" :disabled="locked || !list.selected.length" @click="startMove">批量移动分类</a-button>
+          <a-button v-if="view('changeState')" :disabled="locked || !list.single" @click="openActions('change')">变更申请</a-button>
+          <a-button v-if="view('barcodes') && view('colors') && view('specifications')" :disabled="locked || !list.single" @click="openActions('barcodes')">规格条码</a-button>
+          <a-button
+            v-if="canMerge"
+            :disabled="locked || list.selected.length < 2 || list.selected.length > 500"
+            title="勾选 2 到 500 份同类档案后选择保留项"
+            @click="openActions('merge')"
+          >合并物料</a-button>
           <ArchiveImport
             v-if="props.accessory ? user.hasPermission('material:accessory:import') : user.hasPermission('material:item:import')"
             :target="resource"
@@ -142,7 +150,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="visibleColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -156,6 +164,7 @@
       >
         <template #bodyCell="{ column, text, record }">
             <span v-if="column.dataIndex?.startsWith('ext_')">{{ design.display(column.dataIndex,record) }}</span>
+            <span v-else-if="column.dataIndex === 'changeState'">{{ changeLabel(text) }}</span>
             <template v-else-if="column.dataIndex === 'disabledFlag'">
             <a-tag v-if="typeof text === 'boolean'" :color="text ? 'default' : 'success'">{{ text ? '停用' : '启用' }}</a-tag>
             <span v-else>—</span>
@@ -165,7 +174,7 @@
             use-id
             :dict-code="MATERIAL_UNIT"
             :data-value="text"
-          /><span v-else-if="column.dataIndex === 'categoryId'">{{ text ? names.get(text) || text : '—' }}</span
+          /><span v-else-if="column.dataIndex === 'categoryId'">{{ text && canReadCategory ? names.get(text) || '—' : '—' }}</span
           ><ProductPhoto v-else-if="column.dataIndex === 'imageIds'" :file="record.imageFiles?.[0]" />
           <span v-else-if="Array.isArray(text)">{{ text.join('、') || '—' }}</span
           ><span v-else-if="typeof text === 'boolean'">{{ text ? '是' : '否' }}</span>
@@ -187,6 +196,7 @@
       </div>
     </a-card>
     <CatalogForm ref="form" :navigation="list.navigation" @reload-list="onSaved" />
+    <MaterialActions ref="actions" :resource="resource" :names="names" @reload-list="saved" />
     <a-modal
       v-if="canMove"
       v-model:open="moving"
@@ -222,7 +232,7 @@
         :disabled="working || targets.length > 500"
         :checked="selected.length === targets.length"
         :indeterminate="!!selected.length && selected.length < targets.length"
-        @change="selected = $event.target.checked ? targets.map((row) => row.id) : []"
+        @change="selectAllTargets($event.target.checked)"
         >全部选择（{{ targets.length }}）</a-checkbox
       >
       <a-checkbox-group
@@ -271,11 +281,13 @@
   import type { Id } from '/@/types/id';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { useCatalogTable } from '/@/components/business/product/catalog';
+  import { useCatalogTable, type CatalogRow } from '/@/components/business/product/catalog';
+  import { useUsageLink } from '/@/components/business/product/usage-link';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from '/@/views/business/material/item/form.vue';
-  import { columns as baseColumns, materialLinks } from '/@/constants/business/material/item/item-const';
+  import { columns as baseColumns, materialLinks, changeLabel } from '/@/constants/business/material/item/item-const';
+  import MaterialActions from '/@/views/business/material/item/components/material-actions.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -318,6 +330,12 @@
     edit,
     view,
   } = useCatalogTable(resource, baseColumns, false, design);
+  useUsageLink(resource, () => loading.value, async (id) => {
+    if (locked.value || !form.value || form.value.open || !user.hasPermission(props.accessory ? 'material:accessory:query' : 'material:item:query')) return false;
+    list.clear();
+    list.locate(id);
+    await form.value.showModal({ id } as CatalogRow, {}, true);
+  });
   const availableLinks = computed(() => materialLinks.filter((link) => view(link.key)));
   const extraCount = computed(() => design.activeCount.value + availableLinks.value.filter((link) => query[link.filter]).length);
   const filterItems = new Map<Id, string>();
@@ -330,7 +348,18 @@
     filterItems.set(id, [code, name].filter(Boolean).join(' · '));
     query.bindItemId = id;
   }
-  const { names, reload } = useCatalogNames('materialCategory', () => view('categoryId'), requestRefresh);
+  const canReadCategory = computed(
+    () => view('categoryId') && user.hasPermission('material:category:query') &&
+      (user.canViewField('materialCategory', 'code') || user.canViewField('materialCategory', 'name'))
+  );
+  const visibleColumns = computed(() => {
+    const arranged = companyTools.value?.arranged ?? columns.value;
+    return canReadCategory.value ? arranged : arranged.filter((column: { dataIndex?: string }) => column.dataIndex !== 'categoryId');
+  });
+  const { names, reload } = useCatalogNames('materialCategory', () => canReadCategory.value, requestRefresh);
+  function selectAllTargets(checked: boolean) {
+    selected.value = checked ? targets.value.map((row) => row.id) : [];
+  }
   onMounted(reload);
   const canMove = computed(
     () =>
@@ -356,6 +385,24 @@
   const source = ref<MaterialItemVO>(),
     destination = ref<Id>();
   const session = captureSession();
+  const actions = ref<InstanceType<typeof MaterialActions>>();
+  const canMerge = computed(() => canSync.value && edit('disabledFlag') && view('name') && view('mergedIntoId')
+    && (props.accessory
+      ? user.hasPermission('material:accessory:merge') && user.hasPermission('material:accessory:disabled')
+      : user.hasPermission('material:item:merge') && user.hasPermission('material:item:disabled')));
+  async function openActions(type: 'change' | 'barcodes' | 'merge') {
+    if (locked.value || !(await leave()) || locked.value) return;
+    const rows = type === 'merge' ? list.selected : list.single ? [list.single] : [];
+    if (!rows.length || (type === 'merge' && (!canMerge.value || rows.length < 2 || rows.length > 500))) return;
+    busy.value = true;
+    try {
+      if (active()) await actions.value?.showModal(type, rows);
+    } catch (error) {
+      if (active()) errorReporter.captureError(error);
+    } finally {
+      busy.value = false;
+    }
+  }
   let mounted = true;
   onBeforeUnmount(() => {
     mounted = false;

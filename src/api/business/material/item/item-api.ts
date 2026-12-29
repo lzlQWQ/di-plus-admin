@@ -1,14 +1,35 @@
 import type {SessionRequestConfig} from '/@/lib/axios';
 import { getDownload, deleteRequest, getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { Id } from '/@/types/id';
+import type { MaterialBarcode, MaterialChange } from '/@/api/business/material/item/item-model';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 import type { PageResultModel } from '/@/api/base-model/page-result-model';
 import type { ResponseModel } from '/@/api/base-model/response-model';
 import type { MaterialTarget, MaterialItemVO, MaterialItemInput, MaterialItemQueryDTO } from './item-model';
 
+export type AuxiliaryMode = 'NET_METRE' | 'NET_YARD' | 'YARD_FACTOR' | 'YARD_PERCENT' | 'METRE_FACTOR' | 'GRAM_PER_YARD' | 'INCH_ALLOWANCE';
+
+/** 显式选取公式时只传单位、版本和试算模式，参数由服务端读取。 */
+interface UnitTrial {
+  id: Id;
+  version: number;
+  fromUnitId: Id;
+  toUnitId: Id;
+  quantity: string;
+  rollMode?: AuxiliaryMode;
+}
+
 /** 面辅料档案 */
 export const materialItemApi = {
-  calculate: (params: { id: Id; version: number; fromUnitId: Id; toUnitId: Id; quantity: string }) =>
+  barcodes: (id: Id) =>
+    getRequest(`/admin/material/item/${id}/barcodes`) as unknown as Promise<ResponseModel<MaterialBarcode[]>>,
+  generateBarcodes: (data: MaterialTarget) => postRequest('/admin/material/item/barcodes', data),
+  applyChange: (data: MaterialChange) => postRequest('/admin/material/item/changes', data),
+  approveChange: (data: MaterialTarget) => putRequest('/admin/material/item/changes/approval', data),
+  revokeChange: (data: MaterialTarget) => deleteRequest('/admin/material/item/changes/approval', data),
+  mergeMaterial: (data: MaterialTarget & { targetId: Id; targetVersion: number; additionalSources?: MaterialTarget[] }) =>
+    putRequest('/admin/material/item/merger', data),
+  calculate: (params: UnitTrial) =>
     getRequest('/admin/material/item/conversion-result', params) as unknown as Promise<ResponseModel<string>>,
   exportExcel: (params: PageParamModel & MaterialItemQueryDTO) => getDownload('/admin/material/item/exports', params),
   move: (categoryId: Id, rows: MaterialTarget[]) => putRequest('/admin/material/item/category', { categoryId, rows }),
@@ -28,7 +49,15 @@ export const materialItemApi = {
 
 /** 辅料档案 */
 export const materialAccessoryApi = {
-  calculate: (params: { id: Id; version: number; fromUnitId: Id; toUnitId: Id; quantity: string }) =>
+  barcodes: (id: Id) =>
+    getRequest(`/admin/material/accessory/${id}/barcodes`) as unknown as Promise<ResponseModel<MaterialBarcode[]>>,
+  generateBarcodes: (data: MaterialTarget) => postRequest('/admin/material/accessory/barcodes', data),
+  applyChange: (data: MaterialChange) => postRequest('/admin/material/accessory/changes', data),
+  approveChange: (data: MaterialTarget) => putRequest('/admin/material/accessory/changes/approval', data),
+  revokeChange: (data: MaterialTarget) => deleteRequest('/admin/material/accessory/changes/approval', data),
+  mergeMaterial: (data: MaterialTarget & { targetId: Id; targetVersion: number; additionalSources?: MaterialTarget[] }) =>
+    putRequest('/admin/material/accessory/merger', data),
+  calculate: (params: UnitTrial) =>
     getRequest('/admin/material/accessory/conversion-result', params) as unknown as Promise<ResponseModel<string>>,
   exportExcel: (params: PageParamModel & MaterialItemQueryDTO) => getDownload('/admin/material/accessory/exports', params),
   move: (categoryId: Id, rows: MaterialTarget[]) => putRequest('/admin/material/accessory/category', { categoryId, rows }),

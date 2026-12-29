@@ -160,6 +160,9 @@
           </template>
           <template #units>
             <a-row :gutter="20">
+              <a-col v-if="canPickConversion" :span="24">
+                <a-button :disabled="busy" @click="pickingConversion = true">从单位换算带入</a-button>
+              </a-col>
               <a-col v-if="view('purchaseUnitId') && design.shown('purchaseUnitId')" data-design-field="purchaseUnitId" :xs="24" :md="24"
                 ><a-form-item
                   name="purchaseUnitId"
@@ -254,7 +257,7 @@
           v-model:locations="draft.locations"
           :elements="draft.elements"
           @update:elements="
-            (rows) => {
+            (rows?: MaterialElement[]) => {
               draft.elements = rows;
               if (!rows?.length && original.elements?.length) draft.composition = null;
             }
@@ -491,6 +494,16 @@
           </a-row></a-card
         >
       </a-form>
+      <a-modal
+        v-if="canPickConversion && pickingConversion"
+        v-model:open="pickingConversion"
+        title="选择单位换算"
+        :width="1080"
+        :footer="null"
+        destroy-on-close
+      >
+        <ConversionList pick-for-item @pick="applyConversion" />
+      </a-modal>
       <ArchiveUsage
         v-if="open && !loading && original.id && tab === '用料记录' && usageVisible"
         :key="original.id"
@@ -501,9 +514,7 @@
       <ArchiveSummary
         v-if="(!tabs.length || tab === tabs[0]) && open && !loading && original.id"
         :key="original.id"
-        :fields="
-          details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))
-        "
+        :fields="auditSummary"
       />
     </a-spin>
     <template #footer="{ close: closePanel }">
@@ -549,7 +560,9 @@
   import { fields, materialLinks } from '/@/constants/business/material/item/item-const';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
-  import { computed, ref, watch } from 'vue';
+  import { computed, defineAsyncComponent, ref, watch } from 'vue';
+  import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
+  import type { MaterialElement } from '/@/api/business/material/item/item-model';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import MaterialVariants from '/@/views/business/material/item/components/material-variants.vue';
@@ -611,6 +624,9 @@
     close,
   } = useCatalogEditor(resource, fields, (id, updated) => emit('reloadList', id, updated),design);
   const pickingSupplier = ref(false);
+  const auditSummary = computed(() =>
+    details.value.filter((field) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(field.key))
+  );
   const customerLabels = computed(() => Object.fromEntries(
     (initial.value.customerIds ?? []).map((id, index) => [id, initial.value.customerNames?.[index] ?? ''])
   ));
@@ -624,6 +640,33 @@
     draft.value.bindItemName = id ? [code, name].filter(Boolean).join(' · ') : '';
   }
   const usageUser = useUserStore();
+  // 比较同一采购单位的多个工艺方向、数量和公式，复用原档案分页表和逐列授权。
+  const ConversionList = defineAsyncComponent(() => import('../conversion/list.vue'));
+  const pickingConversion = ref(false);
+  const canPickConversion = computed(
+    () =>
+      open.value && !loading.value && !blocked.value && !readOnly.value &&
+      writable('purchaseUnitId') && writable('processUnitId') &&
+      design.shown('purchaseUnitId') && design.shown('processUnitId') &&
+      usageUser.hasPermission('material:conversion:query') &&
+      ['purchaseUnitId', 'processUnitId', 'disabledFlag'].every((key) => usageUser.canViewField('materialConversion', key))
+  );
+  watch([canPickConversion, () => original.value.id], () => {
+    pickingConversion.value = false;
+  });
+  function applyConversion({ purchaseUnitId, processUnitId }: Pick<MaterialConversionVO, 'purchaseUnitId' | 'processUnitId'>) {
+    if (!canPickConversion.value || !pickingConversion.value || busy.value) return;
+    const active = dict.getDictData(MATERIAL_UNIT).filter((unit) => !unit.disabledFlag && !unit.dictDisabledFlag);
+    if (!purchaseUnitId || !processUnitId || ![purchaseUnitId, processUnitId].every((id) => active.some((unit) => unit.id === id))) {
+      return message.warning('计量单位已失效或停用，请刷新后重新选择');
+    }
+    if (view('units') && draft.value.units?.some((unit) => unit.unitId === purchaseUnitId || unit.unitId === processUnitId)) {
+      return message.warning('采购或工艺单位与已有辅助单位重复，请先核对辅助单位');
+    }
+    // 工艺单位已经参与档案的多单位换算，不能再写一行相同辅助单位。
+    Object.assign(draft.value, { purchaseUnitId, processUnitId });
+    pickingConversion.value = false;
+  }
   const usageVisible = computed(() => !!original.value.id && canReadUsage(resource, usageUser));
   const usageTabs = computed(() => usageVisible.value ? [...tabs.value, '用料记录'] : tabs.value);
   watch(usageVisible, (visible) => {

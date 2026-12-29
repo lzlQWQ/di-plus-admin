@@ -357,6 +357,7 @@
       <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="from" placeholder="原单位" />
       <a-button data-design-button="⇄" @click="swap" :disabled="!from || !to" aria-label="交换单位">⇄</a-button>
       <DictSelect use-id mode="default" width="125px" :options="trialOptions" v-model:value="to" placeholder="目标单位" />
+      <a-select v-if="modes.length" v-model:value="rollMode" allow-clear style="width: 240px" placeholder="按档案比例" :options="modes" :disabled="busy || calculating" />
       <a-button data-design-button="试算" :loading="calculating" :disabled="busy || !from || !to || !amount" @click="calculate">试算</a-button>
       <strong v-if="answer !== undefined">{{ displayDecimal(answer) }} <DictLabel use-id :dict-code="MATERIAL_UNIT" :data-value="to" /></strong>
     </div>
@@ -380,7 +381,8 @@
   import ArchiveColumns from '/@/components/business/archive-columns.vue';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { useUserStore } from '/@/store/modules/system/user';
-  import { materialItemApi as fabricApi, materialAccessoryApi } from '/@/api/business/material/item/item-api';
+  import { materialItemApi as fabricApi, materialAccessoryApi, type AuxiliaryMode } from '/@/api/business/material/item/item-api';
+  import { auxiliaryModes } from '../../conversion/auxiliary-modes';
   import { inject } from 'vue';
   const accessory = inject('accessoryArchive', false);
   const materialItemApi = accessory ? materialAccessoryApi : fabricApi;
@@ -505,11 +507,26 @@
     amount = ref('1'),
     answer = ref<string>(),
     calculating = ref(false);
+  // 仅处理本档案采购单位和已授权的辅助单位，不把工艺单位或其他档案带入公式。
+  const rollMode = ref<AuxiliaryMode>();
+  const modes = computed(() => {
+    if (!props.view('purchaseUnitId') || !props.view('units')) return [];
+    const primary = props.purchase;
+    const extra = from.value === primary ? to.value : to.value === primary ? from.value : undefined;
+    if (!primary || !extra || !units.value.some((unit) => unit.unitId === extra)) return [];
+    const label = (id: string) => trialOptions.value.find((unit) => unit.id === id && !unit.disabledFlag && !unit.dictDisabledFlag)
+      ?.dataLabel.trim().toLowerCase() ?? '';
+    return auxiliaryModes(label(primary), label(extra), visible);
+  });
+  watch(modes, () => {
+    if (!modes.value.some((option) => option.value === rollMode.value)) rollMode.value = undefined;
+  });
   let sequence = 0;
   watch(
     () => [props.id, props.version],
     () => {
       amount.value = '1';
+      rollMode.value = undefined;
       from.value = props.purchase ?? undefined;
       const preferred = units.value.find((unit) => unit.defaultUnit)?.unitId;
       to.value =
@@ -519,7 +536,7 @@
     { immediate: true }
   );
   watch(
-    () => [props.id, props.version, props.dirty, from.value, to.value, amount.value],
+    () => [props.id, props.version, props.dirty, from.value, to.value, amount.value, rollMode.value],
     () => {
       sequence++;
       answer.value = undefined;
@@ -540,6 +557,7 @@
         fromUnitId: from.value,
         toUnitId: to.value,
         quantity: amount.value,
+        ...(rollMode.value ? { rollMode: rollMode.value } : {}),
       });
       if (seq === sequence && isCurrentSession(session)) answer.value = data;
     } catch (e) {

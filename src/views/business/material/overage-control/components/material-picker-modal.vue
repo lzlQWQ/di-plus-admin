@@ -92,6 +92,7 @@
 <script setup lang="ts">
   import { computed, reactive, ref, watch } from 'vue';
   import type { PageParamModel } from '/@/api/base-model/page-param-model';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import type { Id } from '/@/types/id';
@@ -149,7 +150,7 @@
   }, { immediate: true });
 
   function handleColumnsChange(next: typeof columns.value) {
-    columns.value = next.filter((column) => fields.value.includes(column.dataIndex));
+    columns.value = permittedColumns(next, (column) => fields.value.includes(column.dataIndex));
   }
 
   watch(() => [fabricFields.value.join(','), accessoryFields.value.join(',')].join('|'), () => {
