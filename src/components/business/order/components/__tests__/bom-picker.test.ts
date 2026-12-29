@@ -1,12 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { StyleMaterial } from '/@/api/business/product/item/item-model';
-import { previousDemand, selectDemand, trialUsage, matchingPieces, bomLine } from '../bom-picker.vue';
+import { previousDemand, selectDemand, trialUsage, matchingPieces, bomLine, scheduledLines, availableScheduleUsage } from '../bom-picker.vue';
 
 vi.mock('/@/store/modules/system/user', () => ({ useUserStore: vi.fn() }));
 vi.mock('/@/store/modules/system/dict', () => ({ useDictStore: vi.fn() }));
 vi.mock('/@/api/business/material/item/item-api', () => ({}));
 vi.mock('/@/api/business/product/item/item-api', () => ({}));
 vi.mock('/@/api/business/order/material-plan/material-plan-api', () => ({ queryPlan: vi.fn() }));
+vi.mock('/@/api/business/cutting/plan/plan-api', () => ({ cuttingApi: { excesses: vi.fn() } }));
 vi.mock('/@/api/business/order/order-api', () => ({ orderApi: vi.fn() }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: {} }));
 vi.mock('/@/lib/session-response', () => ({}));
@@ -15,6 +16,15 @@ vi.mock('ant-design-vue', () => ({ message: {} }));
 vi.mock('/@/constants/support/dict-const', () => ({ MATERIAL_UNIT: 'unit' }));
 vi.mock('/@/constants/common-const', () => ({ PAGE_SIZE: 20 }));
 const style = { id: '1', colors: [{ code: 'C01', name: '红色', sortOrder: 1 }], sizes: [{ code: '2', name: 'M', sortOrder: 1 }] };
+it('申购按已排产色码过滤，扣除同来源已覆盖量，拒绝隐藏、越量和小数件数', () => {
+  const source = [{ id: '1', quantity: '20', scheduledQty: '7' }, { id: '2', quantity: '9', scheduledQty: '0' }];
+  expect(scheduledLines(source)).toEqual([source[0]]);
+  expect(availableScheduleUsage('20', '17.00000001', '7')).toBe('4.00000001');
+  expect(availableScheduleUsage('20', '10', '7')).toBe('0');
+  expect(availableScheduleUsage('20', '20', '7')).toBe('7');
+  expect(() => availableScheduleUsage(undefined, '20', '7')).toThrow();
+  for (const scheduledQty of [undefined, '21', '1.5']) expect(() => scheduledLines([{ quantity: '20', scheduledQty }])).toThrow();
+});
 const lines = [
   { itemId: '1', color: '红色', sizeName: 'M', quantity: '30.00000000' },
   { itemId: '1', color: '蓝色', sizeName: 'M', quantity: '12' },

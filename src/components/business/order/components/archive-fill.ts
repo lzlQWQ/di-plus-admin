@@ -9,6 +9,34 @@ export type FillRow = Suggestion & { previous: string; replace: boolean; selecte
 
 type View = (resource: string, field: string) => boolean;
 
+/** 新采购单按付款方式匹配唯一默认条款。手选、手工清空或改过任一语种时不再自动替换。 */
+export function applyDefaultCovenant(
+  order: Order,
+  clauses: BasicCovenantVO[],
+  previous: BasicCovenantVO | null | undefined,
+  access: { view: View; write: (key: string) => boolean; initial: boolean; title: string }
+) {
+  if (order.id || previous === null || !access.write('covenantId') ||
+    !['name', 'covenantType', 'disabledFlag', 'defaultFlag', 'payType'].every((key) => access.view('basicCovenant', key))) return previous;
+  const texts = [['terms', 'covenant'], ['termsTw', 'covenantTw'], ['termsEn', 'covenantEn']] as const;
+  if ((order.covenantId || undefined) !== previous?.id ||
+    texts.some(([field, key]) => access.write(field) && (order[field] || '') !== (previous?.[key] || ''))) return null;
+  const defaults = clauses.filter((v) => v.defaultFlag && v.disabledFlag === false && v.covenantType === access.title && v.name);
+  const exact = order.payType ? defaults.filter((v) => v.payType === order.payType) : [];
+  const candidates = exact.length ? exact : defaults.filter((v) => !v.payType);
+  // 只有初次打开、未填写付款方式且无通用条款时，才允许唯一专用条款反向带入付款方式。
+  const selected = candidates.length === 1 ? candidates[0] :
+    !candidates.length && !order.payType && access.initial && access.write('payType') && defaults.length === 1 ? defaults[0] : undefined;
+  if (!previous && !selected) return;
+  order.covenantId = selected?.id;
+  order.covenantName = selected?.name ?? undefined;
+  if (!order.payType && selected?.payType && access.write('payType')) order.payType = selected.payType;
+  for (const [field, key] of texts) {
+    if (access.write(field) && access.view('basicCovenant', key)) order[field] = selected?.[key] || undefined;
+  }
+  return selected;
+}
+
 /** 供应商地址保留历史合同文字。只有可见的正式关联键才用于带入。 */
 export function addressContract(order: Order, address: PartnerSupplierAddressVO, view: View) {
   if (!order.partyId || order.partyId !== address.supplierId || !order.supplierAddressId || order.supplierAddressId !== address.id ||

@@ -1,10 +1,15 @@
 <template>
   <OrderList kind="productionOrder">
-    <template #related="{ target, blocked, reload }">
+    <template #related="{ target, targets, blocked, reload }">
+      <ProductionFiles :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
+      <FinishedHolds :target="target" :blocked="blocked" @reload="reload" />
+      <ProductionReview :target="target" :targets="targets" :blocked="blocked" @reload="reload" />
+      <BomAdjustment :target="target" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
       <a-button v-if="canPlan" :disabled="blocked || !available(target)" @click="openPlan(target)">物料计划</a-button>
       <a-button v-if="track.view('orderNo')" :disabled="blocked || !canTrack(target)" @click="openProgress(target)">订单进度</a-button>
       <a-button v-if="tasks.view('productionId')" :disabled="blocked || !target?.id" @click="openTasks(target)">订单任务</a-button>
       <a-button v-if="transfer()" :disabled="blocked || !canIssue(target) || issuing || !!editor?.visible" @click="issue(target)">下达制单</a-button>
+      <BatchIssue v-if="batchIssue()" :sources="targets" :blocked="blocked || issuing || !!editor?.visible" @reload="reload" />
       <SuitIssue
         v-if="splitSuit()"
         :source="target"
@@ -19,10 +24,15 @@
   import { computed, nextTick, ref } from 'vue';
   import MpsForm from '/@/views/business/mps/order/form.vue';
   import SuitIssue from '/@/views/business/mps/order/components/suit-issue.vue';
+  import BatchIssue from '/@/views/business/mps/order/components/batch-issue.vue';
   import { useMpsAccess } from '/@/views/business/mps/order/access';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import { useRouter } from 'vue-router';
   import OrderList from '/@/components/business/order/list.vue';
+  import ProductionFiles from './production-files.vue';
+  import FinishedHolds from './components/finished-holds.vue';
+  import ProductionReview from './production-review.vue';
+  import BomAdjustment from './components/bom-adjustment.vue';
   import type { Order } from '/@/api/business/order/order-api';
   import { useUserStore } from '/@/store/modules/system/user';
   import { access, canTrack, trackPath } from '/@/api/business/track/track-model';
@@ -37,7 +47,7 @@
   function openProgress(row?: Order) {
     if (track.view('orderNo') && canTrack(row)) void router.push({ path: trackPath, query: { orderId: row?.id } });
   }
-  const { transfer, splitSuit } = useMpsAccess();
+  const { transfer, splitSuit, batchIssue } = useMpsAccess();
   const editor = ref<InstanceType<typeof MpsForm>>();
   const mounted = ref(false);
   const issuing = ref(false);

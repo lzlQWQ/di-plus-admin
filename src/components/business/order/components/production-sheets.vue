@@ -11,6 +11,8 @@
           :options="styles"
           placeholder="选择单内款号"
         />
+        <a-button v-if="canBringSizes" :loading="loading" :disabled="!styleId || busy" data-design-trigger="saved"
+          :data-design-button="def.title + '·按款号生成尺码组'" @click="bringSizes">按款号生成尺码组</a-button>
         <template v-if="canVersion">
           <a-select v-model:value="versionId" placeholder="审核版本 / 替代方案" allow-clear show-search
             option-filter-prop="label" style="width:min(260px,68vw)" :options="versions" :disabled="!styleId || busy"
@@ -18,6 +20,11 @@
           <a-button :loading="loading" :disabled="!styleId || !versionId || busy" data-design-trigger="saved" :data-design-button="def.title + '·按版本带入'" @click="pullVersion">按版本带入</a-button>
         </template>
         <a-button v-if="canPull" :disabled="!styleId || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved" :data-design-button="def.title + '·从款号带入'" @click="pull">从款号带入</a-button>
+        <a-space-compact v-if="canSameStyle">
+          <a-input v-model:value.trim="sourceNo" placeholder="同款已审生产单号" :maxlength="100" style="width: 175px" :disabled="busy || loading" />
+          <a-button :disabled="!styleId || !sourceNo || busy || !!sizeWarning" :loading="loading" data-design-trigger="saved"
+            :data-design-button="def.title + '·从同款单带入'" @click="pullSameStyle">从同款单带入</a-button>
+        </a-space-compact>
         <a-button v-if="group === 'milestones' && canAdd" :disabled="busy || !order.deliveryDate" data-design-trigger="saved" :data-design-button="def.title + '·按交期排节点'" @click="schedule">按交期排节点</a-button>
         <a-button type="primary" v-if="canAdd" :disabled="busy || (group !== 'milestones' && !styleId)" data-design-trigger="saved" :data-design-button="def.title + '·新增行'" @click="add()">新增行</a-button>
       </a-space>
@@ -28,6 +35,7 @@
       >尺寸单位 · {{ order.sizeUnit }} {{ rows.length ? '（已有尺寸，单位已锁定）' : '' }}</span
     >
     <RecordTable
+      :table-id="TABLE_ID_CONST.ORDER_SHEET[group]"
       :columns="columns"
       :data-source="rows"
       :row-key="keyOf"
@@ -37,7 +45,7 @@
       :scroll="{ x: 'max-content', y: 'max(260px, 55dvh)' }"
     >
       <template #bodyCell="{ column, record, index }">
-        <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable" />
+        <RowCell v-if="column.dynamic" :group="group" :item="column.dynamic" :rows="[record]" :editable="editable && !frozenMaterial(record)" />
         <span v-else-if="column.dataIndex === 'idx'">{{ index + 1 }}</span>
         <a-space v-else-if="column.dataIndex === 'actions'" :size="4">
           <a-button type="link" size="small" v-if="canAdd" :disabled="busy" data-design-trigger="saved" :data-design-button="def.title + '·复制'" @click="add(record)">复制</a-button>
@@ -72,8 +80,8 @@
               :disabled="busy"
               @change="typeChanged(record, $event)"
               :options="[
-                { label: '面料', value: 'fabricPurchase', disabled: !canMaterial({}) },
-                { label: '辅料', value: 'accessoryPurchase', disabled: !canMaterial({ accessoryFlag: true }) },
+                { label: '面料', value: 'fabricPurchase', disabled: !canAddMaterial(false) },
+                { label: '辅料', value: 'accessoryPurchase', disabled: !canAddMaterial(true) },
               ]"
             />
             <ItemPicker
@@ -94,6 +102,20 @@
           <span v-else>{{ displayDecimal(record.lossRate) }}</span>
           <a-button type="link" size="small" :disabled="busy || !record.materialId" @click="previewLoss(record)">试算</a-button>
         </div>
+        <template v-else-if="column.dataIndex === 'spareFlag'">
+          <a-checkbox v-if="writable('spareFlag', record)" v-model:checked="record.spareFlag" :disabled="busy" aria-label="是否备料" />
+          <span v-else>{{ record.spareFlag == null ? '—' : record.spareFlag ? '是' : '否' }}</span>
+        </template>
+        <a-select
+          v-else-if="column.dataIndex === 'mateSource' && writable('mateSource', record)"
+          v-model:value="record.mateSource"
+          :disabled="busy"
+          :options="mateSources"
+          style="width: 100%"
+          allow-clear
+          aria-label="物料来源"
+          placeholder="选择来源"
+        />
         <span v-else-if="!writable(column.dataIndex, record)">{{
           decimals.includes(column.dataIndex) ? displayDecimal(record[column.dataIndex]) : record[column.dataIndex] ?? '—'
         }}</span>
@@ -112,7 +134,7 @@
           :disabled="busy"
         />
         <a-input-number
-          v-else-if="['plannedQty', 'packCount'].includes(column.dataIndex)"
+          v-else-if="['plannedQty', 'packCount', 'boxCount', 'looseQty', 'workMinutes'].includes(column.dataIndex)"
           v-model:value="record[column.dataIndex]"
           :precision="0"
           :min="0"
@@ -152,12 +174,14 @@
 <script setup lang="ts">
   import { computed, ref, onBeforeUnmount, watch, reactive } from 'vue';
   import { message, Modal } from 'ant-design-vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import ItemPicker from '/@/components/business/order/item-picker.vue';
   import PricingPreview from '/@/components/business/material/pricing/preview.vue';
   import { pricingAccess, lossMatch } from '/@/components/business/material/pricing/rules';
   import { itemApi } from '/@/api/business/product/item/item-api';
+  import { appendPlanSizes } from './plan-quantities';
   import PoInput from '/@/components/business/order/components/po-input.vue';
   import {
     sheets,
@@ -177,6 +201,7 @@
   } from './production-sheets';
   import { supplyApi, type SupplyOption } from '/@/api/business/supply/supply-api';
   import { fetchOrderSheets, type Order } from '/@/api/business/order/order-api';
+  import { sameStyleOrder } from '/@/api/business/order/production-files';
   import { useUserStore } from '/@/store/modules/system/user';
   import { useDictStore } from '/@/store/modules/system/dict';
   import { MATERIAL_UNIT, MATERIAL_COLOR } from '/@/constants/support/dict-const';
@@ -200,7 +225,14 @@
   const styles = computed(() => orderStyles(props.order, lineView));
   const visible = (key: string) => key === 'childItemId' ? props.group === 'productionBom' && canViewBomChild(user) : user.canViewField(def.value.resource, key);
   const allow = (r: string, k: string) => user.canEditField(r, k) && visible(k);
-  const writable = (key: string, row: SheetRow) => props.editable && allow(def.value.resource + (row.id ? '' : 'Create'), key);
+  const frozenMaterial = (row: SheetRow) => {
+    if (props.group !== 'productionBom') return false;
+    const review = props.order.productionReview;
+    if (row.accessoryFlag == null) return !!row.id && !!(review?.fabric || review?.accessory);
+    return !!(row.accessoryFlag ? review?.accessory : review?.fabric);
+  };
+  const canAddMaterial = (accessoryFlag: boolean) => !frozenMaterial({ accessoryFlag }) && canMaterial({ accessoryFlag });
+  const writable = (key: string, row: SheetRow) => props.editable && !frozenMaterial(row) && allow(def.value.resource + (row.id ? '' : 'Create'), key);
   const canItem = computed(() => visible('itemId') && visible('itemCode'));
   const unitVisible = computed(() => user.canViewField('productionOrder', 'sizeUnit'));
   const sizeWarning = computed(() =>
@@ -219,8 +251,42 @@
       writable(def.value.guard, {}) &&
       required[props.group].every((k) => writable(k, {})) &&
       (props.group === 'milestones' || (canItem.value && writable('itemId', {}))) &&
-      (props.group !== 'productionBom' || canMaterial({}) || canMaterial({ accessoryFlag: true }))
+      (props.group !== 'productionBom' || canAddMaterial(false) || canAddMaterial(true))
   );
+  const canBringSizes = computed(() => props.group === 'ratioPlans' && canAdd.value &&
+    user.hasPermission('product:item:query') && ['disabledFlag', 'sizes'].every((k) => user.canViewField('productItem', k)) &&
+    ['name', 'disabledFlag'].every((k) => user.canViewField('productItemSize', k)) &&
+    ['color', 'sizeName', 'po'].every(lineView) && ['color', 'po'].every((k) => writable(k, {})));
+  async function bringSizes() {
+    const item = styleId.value;
+    if (!item || !canBringSizes.value || props.busy || loading.value) return;
+    const before = () => JSON.stringify([props.rows, props.order.lines]);
+    const snapshot = before();
+    const ready = () => active && isCurrentSession(session) && !props.busy && canBringSizes.value &&
+      item === styleId.value && snapshot === before();
+    loading.value = true;
+    try {
+      const { data } = await itemApi.detail(item);
+      if (!ready()) return;
+      if (data?.id !== item || data.disabledFlag !== false) return message.warning('款号已停用或不可用');
+      const sizes = (data.sizes || []).filter((s) => s.disabledFlag === false).map((s) => s.name?.trim() || '');
+      const added = appendPlanSizes(item, sizes, props.order.lines || [], props.rows);
+      if (!added.length) return message.info('当前尺码组已完整');
+      Modal.confirm({
+        title: '补齐款号尺码组？',
+        content: '按本款现有 PO 和颜色新增 ' + added.length + ' 行，每码配比初始为 1。请核对配比、包数及动态列。已有方案不变。',
+        onOk() {
+          if (!ready()) return message.warning('单据或权限已变化，请重试');
+          emit('change', [...props.rows, ...added]);
+          onChange('按款号生成尺码组');
+        },
+      });
+    } catch (e) {
+      if (ready()) message.warning((e as Error).message || '尺码组不可用');
+    } finally {
+      loading.value = false;
+    }
+  }
   const canPull = computed(
     () =>
       canAdd.value &&
@@ -230,6 +296,7 @@
   );
   const choices = ['unitName', 'nodeName', 'styleColor', 'styleSize', 'sizeCode', 'color', 'sizeName', 'specName', 'colorNumber'];
   const decimals = ['quantity', 'price', 'ratio', 'lossRate', 'tolerance', 'value'];
+  const mateSources = ['采购', '加工', '客供', '厂供', '库存', '代购', '包料'].map((value) => ({ value, label: value }));
   const widths: Record<string, number> = { itemId: 170, materialId: 320, plannedDate: 162, actualDate: 162, remark: 215, po: 150, method: 170, lossRate: 172 };
   const columns = computed(() => [
     { title: '行', dataIndex: 'idx', width: 44, headerQuery: false },
@@ -239,10 +306,11 @@
         title,
         dataIndex,
         width: dataIndex === 'childItemId' ? 205 : widths[dataIndex] || 128,
-        ...detailHeader(decimals.includes(dataIndex) || ['plannedQty', 'packCount'].includes(dataIndex), (row: SheetRow) => {
+        ...detailHeader(decimals.includes(dataIndex) || ['plannedQty', 'packCount', 'boxCount', 'looseQty', 'workMinutes'].includes(dataIndex), (row: SheetRow) => {
           if (dataIndex === 'itemId') return styleText(row);
           if (dataIndex === 'childItemId') return childLabel(row);
           if (dataIndex === 'materialId') return materialText(row);
+          if (dataIndex === 'spareFlag') return row.spareFlag == null ? '' : row.spareFlag ? '是' : '否';
           return row[dataIndex];
         }),
       })),
@@ -382,7 +450,7 @@
     }
   }
   function typeChanged(r: SheetRow, v: string) {
-    if (r.id || props.busy || !writable('materialId', r) || !canMaterial({ accessoryFlag: v === 'accessoryPurchase' })) return;
+    if (r.id || props.busy || !writable('materialId', r) || !canAddMaterial(v === 'accessoryPurchase')) return;
     r.accessoryFlag = v === 'accessoryPurchase';
     r.materialId = r.materialCode = r.materialName = r.sourceVersion = undefined;
     for (const k of ['specName', 'colorNumber', 'price', 'unitName']) if (writable(k, r)) r[k] = undefined;
@@ -413,13 +481,14 @@
   }
   const copyRows = (rows: SheetRow[]) => cloneForDisplay(props.group, rows, allow, (r, k) => user.canViewField(r, k));
   function add(r?: SheetRow) {
+    if (r && frozenMaterial(r)) return message.warning('请先撤审该类用料');
     if (r?.childItemId && !writable('childItemId', {})) return message.warning('复制此行需要领料子款的新增填写权限');
     if (!canAdd.value || props.busy) return;
     if (r && props.group === 'productionBom' && (!r.materialId || !canMaterial(r))) return message.warning('无法复制无权查看的物料');
     if (r && props.group !== 'milestones' && !r.itemId) return message.warning('无法复制无权查看的款号');
     const row: SheetRow = r ? copyRows([r])[0] : props.group === 'milestones' ? {} : { itemId: styleId.value };
     if (r) rowColumns.copy(props.group,r,row);
-    if (!r && props.group === 'productionBom') row.accessoryFlag = !canMaterial({});
+    if (!r && props.group === 'productionBom') row.accessoryFlag = !canAddMaterial(false);
     emit('change', [...props.rows, row]);
     onChange(r ? '复制' : '新增行');
   }
@@ -437,7 +506,8 @@
   onBeforeUnmount(() => {
     active = false;
   });
-  function propose(rows: SheetRow[], item?: string, action = '从款号带入') {
+  function propose(rows: SheetRow[], item?: string, action = '从款号带入', source?: string) {
+    if (rows.some(frozenMaterial)) return message.warning('带入内容包含已审核类别，请先撤审对应面料或辅料用料');
     if (!rows.length) return message.warning('当前没有可带入的资料');
     const group = props.group;
     const matches = (r: SheetRow) => group === 'milestones' || r.itemId === item;
@@ -447,6 +517,7 @@
       canAdd.value &&
       !props.busy &&
       props.group === group &&
+      (!source || (canSameStyle.value && sourceNo.value === source)) &&
       (!item || (styleId.value === item && canPull.value && !sizeWarning.value)) &&
       rows.every((r) => matches(r) && (group !== 'productionBom' || (!!r.materialId && canMaterial(r))));
     if (!eligible()) return message.warning('请核对所选款号与物料的查看权限');
@@ -462,6 +533,7 @@
     Modal.confirm({
       title: '确认' + (item ? '带入' : '重排') + def.value.title + '？',
       content:
+        (source ? '来源为 ' + source + '。不带入原价、跟单备注及子款领料行。' : '') +
         '本次新增 ' +
         change.added +
         ' 行，更新 ' +
@@ -518,6 +590,31 @@
       if(!active||!isCurrentSession(session)||item!==styleId.value||versionId.value!==choice||!canVersion.value)return;
       propose(data.map(row=>({...row,accessoryFlag:row.accessoryFlag==='true',sourceVersion:row.sourceVersion?Number(row.sourceVersion):undefined})), item, '按版本带入');
     }finally{loading.value=false}
+  }
+  const sourceNo = ref('');
+  const canSameStyle = computed(() => canPull.value && user.hasPermission('order:productionorder:transfer') &&
+    ['orderNo', 'status'].every(k => user.canViewField('productionOrder', k)) &&
+    (props.group === 'measurements' ? ['position', 'sizeCode'].every(visible) :
+      lineView('po') && ['usageName', 'specName', 'colorNumber', 'styleColor', 'styleSize', 'po'].every(visible)));
+  async function pullSameStyle() {
+    const item = styleId.value, number = sourceNo.value, group = props.group;
+    if (!item || !number || loading.value || !canSameStyle.value || props.busy || sizeWarning.value) return;
+    if (group !== 'productionBom' && group !== 'measurements') return;
+    if (number === props.order.orderNo) return message.warning('不能从本单带入');
+    loading.value = true;
+    try {
+      const { data } = await sameStyleOrder(number, item);
+      if (!active || !isCurrentSession(session) || !canSameStyle.value || item !== styleId.value || number !== sourceNo.value || data.orderNo !== number) return;
+      if (group === 'measurements' && !centimeterUnit(data.sizeUnit)) return message.warning('来源尺寸单位不是厘米，请核对后手工换算');
+      const rows = data[group] || [];
+      if (group === 'productionBom' && rows.some(r => r.po && !props.order.lines?.some(l => l.itemId === item && l.po === r.po)))
+        return message.warning('来源用料限定了本款不存在的 PO，请核对后再带入');
+      if (group === 'productionBom' && props.rows.some(r => r.itemId === item && (!visible('childItemId') || r.childItemId)))
+        return message.warning('已有用料的子款归属不明确，请逐行核对，避免跨子款更新');
+      propose(rows, item, '从同款单带入', number);
+    } finally {
+      loading.value = false;
+    }
   }
   async function pull() {
     const item = styleId.value;

@@ -20,7 +20,25 @@
             <a-radio-button value="style">款号档案</a-radio-button><a-radio-button value="order">生产订单</a-radio-button>
           </a-radio-group>
         </div>
-        <div class="lookup" v-if="mode === 'order'">
+        <a-checkbox v-if="canExcess" v-model:checked="byExcess" :disabled="working" @change="switchExcess">
+          引入超裁
+        </a-checkbox>
+        <div v-if="byExcess && canExcess" class="lookup">
+          <label>已审核裁剪计划 · 超裁件数</label>
+          <a-select
+            show-search
+            :filter-option="false"
+            :options="excessOptions"
+            :value="excess?.id"
+            :loading="loadingExcess"
+            :disabled="working"
+            placeholder="输入裁剪计划号"
+            @search="searchExcess"
+            @select="pickExcess"
+            @dropdown-visible-change="(v: boolean) => v && searchExcess('')"
+          />
+        </div>
+        <div class="lookup" v-else-if="mode === 'order'">
           <label>生产单号</label>
           <a-select
             show-search
@@ -50,7 +68,7 @@
           />
           <a-select
             v-else
-            :disabled="!styleOptions.length"
+            :disabled="!styleOptions.length || byExcess"
             :options="styleOptions"
             :value="style?.id"
             @select="pickStyle"
@@ -63,7 +81,7 @@
             mode="multiple"
             v-model:value="selectedPo"
             :options="poOptions"
-            :disabled="working"
+            :disabled="working || byExcess"
             allow-clear
             :max-tag-count="3"
             placeholder="选择参与试算的 PO"
@@ -71,7 +89,7 @@
           />
         </div>
         <div>
-          <label>生产件数</label>
+          <label>{{ byExcess ? '超裁件数' : useSchedule ? '已排产件数' : '生产件数' }}</label>
           <a-input-number
             v-if="mode === 'style'"
             v-model:value="pieces"
@@ -82,14 +100,19 @@
             style="width: 148px"
             @change="resetTrial"
           />
-          <strong v-else>{{ orderPieces || '—' }}</strong>
+          <strong v-else>{{ (byExcess ? excess?.quantity : orderPieces) || '—' }}</strong>
         </div>
         <a-checkbox v-model:checked="includeLoss" :disabled="working" @change="resetTrial">计入损耗</a-checkbox>
+        <a-checkbox v-if="canSchedule" v-model:checked="scheduled" :disabled="working" @change="resetTrial">
+          按已排产色码
+        </a-checkbox>
         <a-button @click="trial" :loading="working" :disabled="!style || !allowed">重新试算</a-button>
       </div>
       <div class="note">
         <span>按适用件数 × 单件用量{{ includeLoss ? ' × (1 + 损耗率)' : '' }} 试算。</span>
-        <span v-if="mode === 'order'">{{
+        <span v-if="byExcess">按本批实裁超过制单件数的增量试算，保存时复核该裁剪计划和每项用料的剩余量。</span>
+        <span v-else-if="useSchedule">仅计入已审核排产的款色码。订单数保留原生产件数，申购量按已排产件数试算。</span>
+        <span v-else-if="mode === 'order'">{{
           supplement || review
             ? '按所选生产行试算毛需求，请核对后调整数量。'
             : '按所选 PO、款色和尺码试算，带入量不超过当前未覆盖需求。保存时再次核对。'
@@ -98,6 +121,7 @@
       </div>
       <a-alert v-if="notice" type="warning" show-icon :message="notice" />
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.ORDER_BOM"
         row-key="key"
         :loading="working"
         :columns="columns"
@@ -178,6 +202,21 @@
     if (qty.lte(0) || qty.gte('1e14')) throw new Error('试算数量超出范围');
     return qty.toFixed();
   }
+  /** 排产按生产行稳定键汇总。未授权的合计不得作为零处理，也不能回退成整单数量。 */
+  export function scheduledLines(lines: Line[]) {
+    return lines.filter((line) => {
+      if (line.scheduledQty == null) throw new Error('无法核对已排产件数，请核对排产范围和数量权限');
+      const count = new Quantity(line.scheduledQty);
+      if (!count.isInteger() || count.lt(0) || !line.quantity || count.gt(line.quantity)) throw new Error('排产数量与生产色码不一致，请核对');
+      return count.gt(0);
+    });
+  }
+  /** 仅扣减同一生产行、同一用料已有的需求占用，避免重复按整单毛需求下达。 */
+  export function availableScheduleUsage(planned: string | undefined, remaining: string, scheduled: string) {
+    if (!planned) throw new Error('无法核对原计划用量，请刷新物料计划');
+    const covered = Quantity.max(0, new Quantity(planned).minus(remaining));
+    return Quantity.max(0, Quantity.min(remaining, new Quantity(scheduled).minus(covered))).toFixed();
+  }
   type Access = (field: string) => boolean;
   export function bomLine(
     row: StyleMaterial,
@@ -226,9 +265,12 @@
   import { itemApi } from '/@/api/business/product/item/item-api';
   import { orderApi, type Kind, type Order } from '/@/api/business/order/order-api';
   import { queryPlan } from '/@/api/business/order/material-plan/material-plan-api';
+  import { cuttingApi } from '/@/api/business/cutting/plan/plan-api';
+  import type { Excess } from '/@/api/business/cutting/plan/plan-model';
   import ItemPicker from '../item-picker.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   const props = defineProps<{ kind: Kind; remaining: number; orderOnly?: boolean; styleOnly?: boolean; supplement?: boolean }>();
   const emit = defineEmits<{ append: [Line[]] }>();
@@ -291,6 +333,49 @@
     return Array.from(options, ([value, label]) => ({ value, label }));
   });
   const selectedPo = ref<string[]>([]);
+  const byExcess = ref(false);
+  const excess = ref<Excess>();
+  const options = ref<Excess[]>([]);
+  const loadingExcess = ref(false);
+  const canExcess = computed(() =>
+    mode.value === 'order' && props.supplement && !review.value && canOrder.value && write('cuttingPlanId') && write('unitName') &&
+    user.hasPermission('cutting:plan:query') && user.hasPermission('mps:order:query') &&
+    ['number', 'mpsLineId', 'actualQty', 'excessQty', 'status'].every((key) => user.canViewField('cuttingPlan', key)) &&
+    ['productionId', 'productionLineId'].every((key) => user.canViewField('mpsOrder', key))
+  );
+  const excessOptions = computed(() => options.value.map((plan) => ({ value: plan.id, label: plan.number + ' · ' + displayDecimal(plan.quantity) })));
+  function switchExcess() {
+    const enabled = byExcess.value;
+    clear();
+    byExcess.value = enabled;
+    if (enabled) void searchExcess('');
+  }
+  async function searchExcess(keyword: string) {
+    if (!canExcess.value || !byExcess.value || !visible.value || !isCurrentSession(session)) return;
+    const seq = ++querySeq;
+    loadingExcess.value = true;
+    try {
+      const { data } = await cuttingApi.excesses(keyword.trim());
+      if (seq !== querySeq || !canExcess.value || !isCurrentSession(session)) return;
+      const selected = excess.value;
+      options.value = selected && !data.some((plan) => plan.id === selected.id) ? [selected, ...data] : data;
+    } finally {
+      if (seq === querySeq) loadingExcess.value = false;
+    }
+  }
+  async function pickExcess(id: string) {
+    const selected = options.value.find((plan) => plan.id === id);
+    if (!canExcess.value || !byExcess.value || !selected || !isCurrentSession(session)) return;
+    excess.value = selected;
+    await pickOrder(selected.productionId);
+  }
+  const scheduled = ref(false);
+  const canSchedule = computed(() =>
+    mode.value === 'order' && !byExcess.value && props.kind.endsWith('Requisition') && !review.value && canOrder.value &&
+    orderLineView('scheduledQty') && user.hasPermission('supply:schedule:query') &&
+    ['quantity', 'status', 'productionId'].every((key) => user.canViewField('supplySchedule', key))
+  );
+  const useSchedule = computed(() => canSchedule.value && scheduled.value);
   const poOptions = computed(() =>
     Array.from(new Set((order.value?.lines || []).filter((l) => l.itemId === style.value?.id).map((l) => l.po || '')), (value) => ({
       value,
@@ -300,7 +385,8 @@
   const usingSnapshot = computed(() => !!order.value?.productionBom?.some((r) => r.itemId === style.value?.id));
   function productionLines() {
     return canOrder.value && style.value?.id
-      ? selectDemand(order.value?.lines || [], style.value.id, selectedPo.value).map((l) => ({
+      ? selectDemand(order.value?.lines || [], style.value.id, selectedPo.value)
+        .filter((line) => !byExcess.value || line.id === excess.value?.productionLineId).map((l) => ({
           ...l,
           colorCode: orderLineView('colorCode') ? l.colorCode : undefined,
         }))
@@ -308,7 +394,10 @@
   }
   const orderPieces = computed(() => {
     try {
-      return style.value && matchingPieces(style.value, {}, productionLines());
+      const lines = productionLines();
+      return style.value && matchingPieces(style.value, {}, useSchedule.value
+        ? scheduledLines(lines).map((line) => ({ ...line, quantity: line.scheduledQty }))
+        : lines);
     } catch {
       return undefined;
     }
@@ -365,7 +454,15 @@
       ...(includeLoss.value ? [['损耗率（%）', 'loss', 106]] : []),
       ...(write('price') && materialView('purchasePrice') ? [['采购单价', 'price', 115]] : []),
       [props.kind.endsWith('Requisition') ? '申购量' : '采购量', 'quantity', 174],
-    ].map(([title, key, width]) => ({ title, key, width, headerQuery: false }))
+    ].map(([title, key, width]) => ({
+      title, key, width,
+      headerValue: (row: TrialRow) => {
+        if (key === 'material') return [row.code, row.name].filter(Boolean).join(' ');
+        if (key === 'quantity') return row.error || displayDecimal(row.line.quantity);
+        return Reflect.get(row, key) || '—';
+      },
+      headerCompare: ['pieces', 'usage', 'price', 'loss', 'quantity'].includes(String(key)) ? compareNumber : undefined,
+    }))
   );
   let generation = 0,
     querySeq = 0,
@@ -384,6 +481,10 @@
     working.value = false;
   }
   function clear() {
+    byExcess.value = loadingExcess.value = false;
+    excess.value = undefined;
+    options.value = [];
+    scheduled.value = false;
     querySeq++;
     clearTimeout(timer);
     orders.value = [];
@@ -461,6 +562,15 @@
         return;
       }
       order.value = data;
+      if (byExcess.value) {
+        const source = data.lines?.find((line) => line.id === excess.value?.productionLineId);
+        if (!canExcess.value || !source?.itemId || excess.value?.productionId !== id) {
+          notice.value = '原生产配码或权限已变化，请重新选择裁剪计划';
+          return;
+        }
+        await pickStyle(source.itemId);
+        return;
+      }
       const prior = previous && previousDemand(previous, data.lines || []);
       if (!styleOptions.value.length) notice.value = '生产订单没有可读取的款号明细';
       else if (styleOptions.value.length === 1 || prior?.itemId) {
@@ -492,7 +602,9 @@
         return;
       }
       style.value = data;
-      selectedPo.value = poOptions.value.map((o) => o.value);
+      selectedPo.value = byExcess.value
+        ? [order.value?.lines?.find((line) => line.id === excess.value?.productionLineId)?.po || '']
+        : poOptions.value.map((o) => o.value);
       await trial();
     } finally {
       if (seq === generation) working.value = false;
@@ -569,6 +681,7 @@
       unavailable = false;
     working.value = true;
     const free = new Map<string, string>();
+    const planned = new Map<string, string>();
     const checkLimit = mode.value === 'order' && !props.supplement && !previous;
     async function worker() {
       while (valid(seq) && current < list.length) {
@@ -605,13 +718,26 @@
         };
         output.push(row);
         try {
-          const matches = mode.value === 'order' ? lines.filter((l) => (!m.po || l.po === m.po) && matchingPieces(item!, m, [l]) !== '0') : [];
-          row.pieces = mode.value === 'order' ? matchingPieces(item!, m, matches) : String(pieces.value || 0);
+          const eligible = mode.value === 'order' ? lines.filter((l) => (!m.po || l.po === m.po) && matchingPieces(item!, m, [l]) !== '0') : [];
+          const matches = useSchedule.value ? scheduledLines(eligible) : eligible;
+          const originalPieces = mode.value === 'order' ? matchingPieces(item!, m, matches) : String(pieces.value || 0);
+          row.pieces = useSchedule.value
+            ? matchingPieces(item!, m, matches.map((line) => ({ ...line, quantity: line.scheduledQty })))
+            : originalPieces;
+          if (byExcess.value) {
+            if (!canExcess.value || !excess.value || matches.length !== 1 || matches[0].id !== excess.value.productionLineId)
+              throw new Error('本项用料不适用于该超裁配码');
+            row.pieces = excess.value.quantity;
+          }
           let quantity = trialUsage(m, row.pieces, includeLoss.value);
           if (checkLimit) {
             const remaining = matches.reduce((total, line) => {
               const value = free.get(m.sourceBomId + '/' + line.id);
               if (value == null) throw new Error('无法核对需求，请刷新物料计划');
+              if (useSchedule.value) {
+                const usage = trialUsage(m, line.scheduledQty!, includeLoss.value);
+                return total.plus(availableScheduleUsage(planned.get(m.sourceBomId + '/' + line.id), value, usage));
+              }
               return total.plus(value);
             }, new Quantity(0));
             if (remaining.lte(0)) throw new Error('所选需求已全部覆盖');
@@ -658,11 +784,16 @@
           const put = (k: keyof Line, v?: string) => {
             if (write(k) && v != null && v !== '') Reflect.set(row.line, k, v);
           };
-          put('orderQty', row.pieces);
+          put('orderQty', originalPieces);
           put('usageUnit', snapshot.processUnit);
           put('singleQty', m.quantity);
           if (mode.value === 'order' && order.value) {
             row.line.sourceOrderId = order.value.id;
+            if (byExcess.value && excess.value) {
+              row.line.cuttingPlanId = excess.value.id;
+              row.line.cuttingPlanVersion = excess.value.version;
+              row.line.cuttingPlanNo = excess.value.number;
+            }
             row.line.sourceBomId = m.sourceBomId;
             row.line.sourceOrderVersion = order.value.version;
             row.line.sourceLineIds = matches.map((l) => l.id!).filter(Boolean);
@@ -691,6 +822,7 @@
           return;
         }
         for (const line of plan.lines || []) {
+          if (line.plannedQty != null) planned.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.plannedQty);
           if (line.remainingQty != null) free.set(line.sourceBomId + '/' + line.sourceLineIds[0], line.remainingQty);
         }
       }
@@ -706,6 +838,7 @@
   }
   function append() {
     if (!canAppend.value || !valid(generation)) return;
+    if (byExcess.value && (!canExcess.value || !excess.value)) return message.warning('超裁来源权限已变化，请重新选单');
     const result = chosen.value.map(({ line }) => {
       const copy: Line = {};
       for (const [k, v] of Object.entries(line)) {
@@ -721,6 +854,10 @@
           } as Record<string, string>
         )[k];
         if (materialField && !materialView(materialField)) continue;
+        if (['cuttingPlanId', 'cuttingPlanVersion', 'cuttingPlanNo'].includes(k)) {
+          if (canExcess.value) Reflect.set(copy, k, v);
+          continue;
+        }
         if (['sourceOrderId', 'sourceOrderVersion', 'sourceLineIds', 'sourceBomId'].includes(k)) {
           if (write('productionNo')) Reflect.set(copy, k, v);
           continue;
