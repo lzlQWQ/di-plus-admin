@@ -39,6 +39,7 @@
         </a-form-item>
       </a-form>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_TRANSFER"
         :loading="loading"
         row-key="id"
         :columns="columns"
@@ -53,7 +54,7 @@
         <template #bodyCell="{ column, record }">
           <a-checkbox
             v-if="column.dataIndex === 'choice'"
-            :checked="selected.some((s) => s.id === record.id)"
+            :checked="selected.some((s: SkuOption) => s.id === record.id)"
             :aria-label="'选择 ' + access.label(record)"
             :disabled="locked || (!preview && !!reason(record))"
             @change="change(record, $event.target.checked)"
@@ -107,8 +108,9 @@
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
-  import { displayDecimal } from '/@/lib/decimal';
+  import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { labels, type SkuOption } from '/@/api/business/product/sku-model';
@@ -158,10 +160,13 @@
     { title: '选择', dataIndex: 'choice', width: 60, headerQuery: false },
     ...(['colorName', 'sizeName', 'brandName', 'subItemCode', 'barcode'] as const)
       .filter(access.view)
-      .map((k) => ({ title: labels[k], dataIndex: k, width: 130, headerQuery: preview.value ? ('resize' as const) : true })),
-    { title: '原出货价（元）', dataIndex: 'outPrice', width: 140, headerQuery: tab.value === 'existing' ? true : ('resize' as const) },
-    { title: '新出货价（元）', dataIndex: 'target', width: 140, headerQuery: 'resize' as const },
-    { title: '处理', dataIndex: 'status', width: 185, headerQuery: 'resize' as const },
+      .map((k) => ({ title: labels[k], dataIndex: k, width: 130, headerQuery: true })),
+    { title: '原出货价（元）', dataIndex: 'outPrice', width: 140, headerQuery: tab.value === 'existing' ? true : ('resize' as const),
+      headerValue: (row: SkuOption) => displayDecimal(row.outPrice), headerCompare: compareNumber },
+    { title: '新出货价（元）', dataIndex: 'target', width: 140, headerQuery: 'resize' as const,
+      headerValue: (row: SkuOption) => reason(row) ? '—' : displayDecimal(source.value?.amount), headerCompare: compareNumber },
+    { title: '处理', dataIndex: 'status', width: 185, headerQuery: 'resize' as const,
+      headerValue: (row: SkuOption) => reason(row) || (row.outPrice != null ? '替换原价' : '填入出货价') },
   ]);
   let epoch = 0,
     session = captureSession();

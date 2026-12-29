@@ -22,7 +22,7 @@
               :label="captions[k]"
               :row="common"
               :readonly="locked"
-              @change="(v, label) => assign(common, k, v, label)"
+              @change="(v?: string, label?: string) => assign(common, k, v, label)"
             />
           </a-form-item>
         </a-form>
@@ -36,6 +36,7 @@
         <strong>{{ current.code }} · {{ current.name }}</strong>
         <QuoteMaterials
           :id="current.quote.styleId"
+          :loss="write('lossRate')"
           :color-name="String(current.quote.color || '')"
           :size-name="String(current.quote.size || '')"
           :disabled="locked"
@@ -43,6 +44,7 @@
           :spec="write('spec')"
           :note="write('lineRemark')"
           @append="append"
+          @refresh="refreshMaterials"
         />
         <a-button danger :disabled="locked || !selected.length" @click="removeSelected">移除所选{{ selected.length ? '（' + selected.length + '）' : '' }}</a-button>
         <span>先选款色、款码，再带入用料。清空明细后可重新选色码。</span>
@@ -57,11 +59,12 @@
             :label="captions[key]"
             :parent="current.quote.styleId"
             :readonly="locked || (['color', 'size'].includes(key) && !!current.quote.lines.length)"
-            @change="(value) => (current.quote[key] = value)"
+            @change="(value?: string) => (current.quote[key] = value)"
           />
         </a-form-item>
       </a-form>
       <RecordTable
+        :table-id="TABLE_ID_CONST.EMBEDDED.SAMPLE_QUOTES"
         :key="'lines-' + current.quote.styleId"
         :columns="columns"
         :data-source="current.quote.lines"
@@ -82,7 +85,7 @@
             :label="captions[column.dataIndex]"
             :row="record"
             :readonly="locked"
-            @change="(v) => (record[column.dataIndex] = v)"
+            @change="(v?: string) => (record[column.dataIndex] = v)"
           />
         </template>
       </RecordTable>
@@ -102,9 +105,11 @@
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { Item } from '/@/api/business/product/item/item-model';
-  import { captions, changes, labelKey, type DocumentRow, type Line } from '/@/api/business/sample/sample-api';
+  import { captions, changes, labelKey, numeric, type DocumentRow, type Line } from '/@/api/business/sample/sample-api';
+  import { detailHeader } from '../design/detail-page';
   import { quoteBatchApi, type QuoteDraft } from '/@/api/business/sample/quote-batch-api';
   import InlineFields from '../design/inline-fields.vue';
   import RowCell from '../design/row-cell.vue';
@@ -158,12 +163,12 @@
   const styleKeys = computed(() =>
     ['color', 'size', 'laborCost', 'otherCost', 'profitRate', 'remark'].filter((k) => write(k) && extra.design.shown(k))
   );
-  const lineKeys = computed(() => ['materialId', 'spec', 'quantity', 'price', 'lineRemark'].filter(write));
+  const lineKeys = computed(() => ['materialId', 'spec', 'quantity', 'lossRate', 'price', 'lineRemark'].filter(write));
   const columns = computed(() => [
     ...lineKeys.value.map((k) => ({
       dataIndex: k,
       title: captions[k] + (required(k) ? ' *' : ''),
-      headerQuery: false,
+      ...detailHeader(numeric.has(k), (row: Line) => row[labelKey(k)]),
       width: k === 'materialId' ? 250 : 160,
     })),
     ...cols.columns('lines'),
@@ -215,6 +220,11 @@
     open.value = true;
     await extra.load();
   }
+  function refreshMaterials(lines: Line[]) {
+    if (!current.value || locked.value || !isCurrentSession(session) || !['lossRate', 'quantity', 'spec', 'lines', 'price'].every(write)) return;
+    current.value.quote.lines = lines;
+    selected.value = [];
+  }
   function append(lines: Line[]) {
     if (locked.value || !current.value) return;
     const target = current.value.quote.lines;
@@ -233,6 +243,8 @@
     if (issue) return captions[issue.key] + issue.message;
     if (!quote.lines?.length) return '请带入款号用料';
     for (const [index, row] of quote.lines.entries()) {
+      if (row.lossRate != null && row.lossRate !== '' && (invalidDecimal(row.lossRate) || Number(row.lossRate) > 100))
+        return '第 ' + (index + 1) + ' 行损耗率须在 0 到 100 之间';
       if (invalidDecimal(row.quantity, true) || invalidDecimal(row.price))
         return '第 ' + (index + 1) + ' 行数量须大于零，单价须为非负数，最多 18 位整数和 8 位小数';
     }

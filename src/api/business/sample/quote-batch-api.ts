@@ -8,6 +8,9 @@ export type PriceTransfer = { quoteId: string; quoteVersion: number; skuId: stri
 type Result = Promise<ResponseModel<string[]>>;
 
 export const quoteBatchApi = {
+  reprice: ({ id, version }: DocumentRow) => postRequest('/admin/sample/quote/material-repricing', { id, version }),
+  copyCrafts: ({ id, version }: DocumentRow, source: DocumentRow) =>
+    postRequest('/admin/sample/quote/craft-copies', { id, version, sourceId: source.id, sourceVersion: source.version }),
   create: (entries: QuoteDraft[]) => postRequest('/admin/sample/quote/batches', { entries }) as unknown as Result,
   transfer: (entries: PriceTransfer[]) => postRequest('/admin/sample/quote/price-transfers', { entries }) as unknown as Result,
 };

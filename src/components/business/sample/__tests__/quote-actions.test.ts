@@ -36,6 +36,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default
 vi.mock('../../design/inline-fields.vue', () => ({ default: 'inline-fields' }));
 vi.mock('../../design/row-cell.vue', () => ({ default: 'row-cell' }));
 vi.mock('../../design/row-columns', () => ({
+  compareNumber: (left: unknown, right: unknown) => Number(left) - Number(right),
   provideRowSheet: vi.fn(),
   useRowColumns: () => ({ columns: () => [], prepare: vi.fn(), missing: vi.fn() }),
 }));

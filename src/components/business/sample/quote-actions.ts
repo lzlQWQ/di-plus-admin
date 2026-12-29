@@ -45,9 +45,10 @@ export function previewAmount(quote: DocumentRow) {
   };
   const round = (product: bigint, base: bigint) => (product + base / 2n) / base;
   let materials = 0n;
-  for (const { quantity, price } of quote.lines) {
+  for (const { quantity, price, lossRate } of quote.lines) {
     if (invalidDecimal(quantity, true) || invalidDecimal(price)) return;
-    materials += round(units(quantity) * units(price), scale);
+    if (String(lossRate ?? '').trim() && (invalidDecimal(lossRate) || units(lossRate) > 100n * scale)) return;
+    materials += round(units(quantity) * units(price) * (100n * scale + units(lossRate)), 100n * scale * scale);
   }
   for (const k of ['laborCost', 'otherCost', 'profitRate']) {
     if (String(quote[k] ?? '').trim() && invalidDecimal(quote[k])) return;
