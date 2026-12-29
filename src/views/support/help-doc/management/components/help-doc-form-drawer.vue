@@ -87,17 +87,19 @@
   import HelpDocCatalogTreeSelect from './help-doc-catalog-tree-select.vue';
   import MenuTreeSelect from '/@/components/system/menu-tree-select/index.vue';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { ROOT_ID } from '/@/types/id';
+  import { ROOT_ID, type Id } from '/@/types/id';
   const emits = defineEmits(['reloadList']); // ------------------ 显示，关闭 ------------------
   // 显示
   const visibleFlag = ref(false);
   const metadata = ref<Record<string, any>>();
   const fullDetail = ref(false);
   const loading = ref(false);
+  const originalMenus = new Map<Id, string>();
   async function showModal(row?: Record<string, any>) {
     if (visibleFlag.value && !(await requestClose())) return;
     if (!user.hasPermission(row?.id ? 'support:helpDoc:query' : 'support:helpDoc:add')) return;
     relateHomeFlag.value = false;
+    originalMenus.clear();
     Object.assign(formData, defaultFormData);
     defaultFileList.value = [];
     metadata.value = row;
@@ -153,8 +155,12 @@
       fullDetail.value = true;
       formData.id = result.data.id;
       formData.helpDocCatalogId = result.data.helpDocCatalogId ?? ROOT_ID;
-      formData.relationIdList = result.data.relationList ? result.data.relationList.map((e: { relationId: string }) => e.relationId) : [];
-      relateHomeFlag.value = formData.relationIdList.length === 1 && formData.relationIdList[0] === ROOT_ID;
+      const relations = result.data.relationList ?? [];
+      relateHomeFlag.value = relations.length === 1 && relations[0].relationId === ROOT_ID;
+      for (const { relationId, relationName } of relations) {
+        if (relationId !== ROOT_ID) originalMenus.set(relationId, relationName);
+      }
+      formData.relationIdList = [...originalMenus.keys()];
     } catch (err) {
       onClose();
       errorReporter.captureError(err);
@@ -174,7 +180,7 @@
       message.error('参数验证错误，请仔细填写表单数据!');
     }
   } // 新建、编辑API
-  const menuTreeSelect = ref();
+  const menuTreeSelect = ref<InstanceType<typeof MenuTreeSelect>>();
   async function save() {
     if (!useUserStore().hasPermission(formData.id ? 'support:helpDoc:update' : 'support:helpDoc:add')) return;
     try {
@@ -187,8 +193,17 @@
       if (relateHomeFlag.value) {
         param.relationList = [{ relationName: '首页', relationId: ROOT_ID }];
       } else {
-        let relationList = menuTreeSelect.value.getMenuListByIdList(formData.relationIdList);
-        param.relationList = relationList.map((e: { id: string; menuName: string }) => Object.assign({}, { relationId: e.id, relationName: e.menuName }));
+        // 更新会整组替换关联。不可见的原菜单沿用详情快照，不能因异步加载或选项变化被删除。
+        const names = new Map(originalMenus);
+        for (const menu of menuTreeSelect.value?.getMenuListByIdList(formData.relationIdList) ?? []) names.set(menu.id, menu.menuName);
+        for (const relationId of formData.relationIdList) {
+          const relationName = names.get(relationId);
+          if (!relationName) {
+            message.warning('关联菜单尚未加载完整，请重新核对后保存');
+            return;
+          }
+          param.relationList.push({ relationId, relationName });
+        }
       }
       if (param.id) {
         await helpDocApi.update(param);
