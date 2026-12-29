@@ -5,7 +5,7 @@
  * @since 2026-12-23
  */
 
-/** 供应商供货类型枚举，与后端 PartnerSupplierEnum 一致：1 面料、2 辅料、3 全部 */
+/** 持久化值 3 对应面料和辅料，与供方资料一致，避免与筛选项“全部类型”混淆。 */
 export const PARTNER_SUPPLIER_TYPE_ENUM = {
   FABRIC: {
     value: 1,
@@ -19,7 +19,7 @@ export const PARTNER_SUPPLIER_TYPE_ENUM = {
   },
   ALL: {
     value: 3,
-    desc: '全部',
+    desc: '面辅料',
     color: 'geekblue',
   },
 } as const;

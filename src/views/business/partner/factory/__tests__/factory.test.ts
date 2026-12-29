@@ -1205,16 +1205,25 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     const button = (label: string) => findNode(root, (item) => item.type === 'a-button' && content(item).includes(label));
     const table = findNode(root, (item) => item.type === 'record-table');
     const selection = table?.props.rowSelection as { onChange: (keys: string[]) => void };
+    expect(button('启用未准入档案')?.props.disabled).toBe(true);
+    expect(button('停用未准入档案')?.props.disabled).toBe(true);
     selection.onChange([base.id, admitted.id]);
     await settle();
     expect(button('详情')?.props.disabled).toBe(true);
     expect(button('仅建档')).toBeDefined();
-    expect(button('停用未准入档案')).toBeUndefined();
+    expect(button('停用未准入档案')?.props.disabled).toBe(true);
     selection.onChange([base.id]);
     await settle();
     expect(button('详情')?.props.disabled).toBe(false);
     expect(button('停用未准入档案')?.props.disabled).toBe(false);
     app.unmount();
+    permState.permissions.delete('partner:factory:disable');
+    const limited = createTestApp(FactoryList);
+    limited.mount(root);
+    await settle();
+    expect(button('停用未准入档案')).toBeUndefined();
+    expect(button('启用未准入档案')).toBeDefined();
+    limited.unmount();
   });
 
   it('B02 列表页：生成客户按钮与客户码名列受操作权与字段权限双重裁剪，批量调用 genCustomer', async () => {

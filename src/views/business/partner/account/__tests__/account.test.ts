@@ -372,6 +372,7 @@ function registerStubs(app: ReturnType<typeof renderer.createApp>) {
             {
               columns: props.columns,
               dataSource: props.dataSource,
+                rowSelection: props.rowSelection,
             },
             (props.dataSource || []).map((row: Record<string, unknown>, index: number) => {
               const rowProps = typeof props.customRow === 'function' ? props.customRow(row, index) : {};
@@ -553,6 +554,13 @@ describe('往来单位收款账户与银行目录前端组件', () => {
     const renderedRows = tableNode!.props.dataSource as PartnerAccountVO[];
     expect(renderedRows).toHaveLength(1);
     expect(renderedRows[0].id).toBe('3002');
+
+    // 勾选单行即应能查看该行，无须再次点击表体定位。
+    const details = () => all(root).find((el) => el.type === 'a-button' && content(el).trim() === '详情');
+    expect(details()?.props.disabled).toBe(true);
+    tableNode!.props.rowSelection.onChange([renderedRows[0].id], renderedRows);
+    await settle();
+    expect(details()?.props.disabled).toBe(false);
 
     // 会话切换后迟到响应也不得回填
     const req3 = createDeferred<ResponseModel<PartnerAccountVO[]>>();

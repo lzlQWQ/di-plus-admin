@@ -96,11 +96,12 @@
                 下移
               </a-button>
               <a-button v-if="canSyncRates" :disabled="locked || !actionCandidates.length" @click="previewRates">同步币种汇率</a-button>
-              <a-button v-if="allowBaseStatus && canEnable" :disabled="locked || !enableTargets.length" @click="handleChangeStatus(1)">
+              <!-- 双击的第一击会切换选中行，避免增删按钮导致表格换位。 -->
+              <a-button v-if="canEnable" :disabled="locked || !allowBaseStatus || !enableTargets.length" @click="handleChangeStatus(1)">
                 <template #icon><CheckOutlined /></template>
                 {{ canSeeAdmission ? '启用未准入档案' : '启用' }}
               </a-button>
-              <a-button v-if="allowBaseStatus && canDisable" :disabled="locked || !disableTargets.length" @click="handleChangeStatus(0)">
+              <a-button v-if="canDisable" :disabled="locked || !allowBaseStatus || !disableTargets.length" @click="handleChangeStatus(0)">
                 <template #icon><StopOutlined /></template>
                 {{ canSeeAdmission ? '停用未准入档案' : '停用' }}
               </a-button>

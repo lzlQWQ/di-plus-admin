@@ -133,17 +133,18 @@
                 <template #icon><EyeOutlined /></template>
                 详情
               </a-button>
+              <!-- 保持选中前后工具栏高度稳定，避免表格跳动。 -->
               <a-button
-                v-if="allowBaseStatus && canEnable && canEdit('status')"
-                :disabled="busy || !enableTargets.length"
+                v-if="canEnable && canEdit('status')"
+                :disabled="busy || !allowBaseStatus || !enableTargets.length"
                 @click="handleChangeStatus(PARTNER_FACTORY_STATUS_ENUM.ENABLED.value)"
               >
                 <template #icon><CheckOutlined /></template>
                 {{ canSeeAdmission ? '启用未准入档案' : '启用' }}
               </a-button>
               <a-button
-                v-if="allowBaseStatus && canDisable && canEdit('status')"
-                :disabled="busy || !disableTargets.length"
+                v-if="canDisable && canEdit('status')"
+                :disabled="busy || !allowBaseStatus || !disableTargets.length"
                 @click="handleChangeStatus(PARTNER_FACTORY_STATUS_ENUM.DISABLED.value)"
               >
                 <template #icon><StopOutlined /></template>

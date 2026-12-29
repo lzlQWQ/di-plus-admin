@@ -283,7 +283,7 @@
   const allowedColumns = computed<TableColumnSpec[]>(() => {
     const all: TableColumnSpec[] = [
       { title: '分类名称', dataIndex: 'name', width: 240 },
-      { title: '分类编码', dataIndex: 'code', width: 160 },
+      { title: '分类编码', dataIndex: 'code', width: 210, ellipsis: true },
       { title: '同级排序号', dataIndex: 'sortOrder', width: 110 },
       { title: '是否定制', dataIndex: 'customized', width: 110 },
       { title: '行业编码', dataIndex: 'industryCode', width: 150, ellipsis: true },

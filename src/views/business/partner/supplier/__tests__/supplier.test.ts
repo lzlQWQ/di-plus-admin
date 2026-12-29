@@ -821,7 +821,7 @@ describe('供应商档案管理端组件与契约测试', () => {
     unmount();
   });
 
-  it('已准入供应商隐藏基础启停，切换未准入档案后保留原操作，撤权后不读取准入状态', async () => {
+  it('供应商启停按钮在选行前后稳定占位，已准入禁用，撤销操作权后隐藏', async () => {
     permState.grantedPermissions.add('srm:profile:query');
     permState.grantedPermissions.add('srm:profile:admit');
     permState.viewFields.add('srmProfile.archiveType');
@@ -834,10 +834,12 @@ describe('供应商档案管理端组件与契约测试', () => {
     await settle();
     const button = (label: string) => all(root).find((item) => item.type === 'a-button' && content(item).includes(label));
     const rows = all(root).filter((item) => item.type === 'record-row');
+    expect(button('停用未准入档案')?.props.disabled).toBe(true);
+    expect(button('启用未准入档案')?.props.disabled).toBe(true);
     (rows[0].props.onSelect as () => void)();
     await settle();
     expect(button('仅建档')).toBeDefined();
-    expect(button('停用未准入档案')).toBeUndefined();
+    expect(button('停用未准入档案')?.props.disabled).toBe(true);
     (rows[1].props.onSelect as () => void)();
     await settle();
     expect(button('停用未准入档案')?.props.disabled).toBe(false);
@@ -846,6 +848,10 @@ describe('供应商档案管理端组件与契约测试', () => {
     await settle();
     expect(button('停用未准入档案')).toBeUndefined();
     expect(button('停用')).toBeDefined();
+    permState.grantedPermissions.delete('partner:supplier:disable');
+    permState.bump();
+    await settle();
+    expect(button('停用')).toBeUndefined();
     unmount();
   });
 
