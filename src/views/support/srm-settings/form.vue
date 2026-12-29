@@ -15,8 +15,8 @@
       <a-form v-if="!loading && open" :model="draft" layout="vertical" :disabled="saving">
         <RecordSection :title="tab" :hint="hints[tab]">
           <a-alert v-if="tab === '审批与交接' && approvalNotice" class="approval-notice" type="warning" show-icon :message="approvalNotice" />
-          <div class="settings-grid">
-            <a-form-item v-for="key in visible" :key="key" :name="key" :label="labels[key]">
+          <div v-for="row in visibleRows" :key="row[0]" class="settings-grid">
+            <a-form-item v-for="key in row" :key="key" :name="key" :label="labels[key]">
               <BooleanSelect
                 v-if="isSwitch(key)"
                 v-model:value="draft[key]"
@@ -64,9 +64,9 @@
         </RecordSection>
         <RecordSection
           v-if="tab === '评分中心' && showRoutes"
-          title="已保存的评分审批路径"
+          title="评分审批路径预览"
           child
-          hint="按实际部门核对负责人。保存后重新打开可查看新路径。"
+          hint="仅展示已保存的预览人员及对应审批人。预览名单不影响评分权限，保存后重新打开可查看新路径。"
         >
           <RecordTable
             :table-id="TABLE_ID_CONST.SRM.RULES_ROUTES"
@@ -132,25 +132,29 @@
   const emit = defineEmits<{ saved: [] }>();
   const labels = { ...settingLabels, ...switchLabels, reason: '本次变更原因' };
   const isSwitch = (key: Key): key is SwitchKey => Object.hasOwn(switchLabels, key);
+  const centers = [
+    ['devDepartmentId', 'devIncludeChildren', 'devScorerIds', 'devApproverId'],
+    ['supplyDepartmentId', 'supplyIncludeChildren', 'supplyScorerIds', 'supplyApproverId'],
+  ] as const;
   const settingsGroups: Record<string, Key[]> = {
-    评分中心: ['devDepartmentId', 'devIncludeChildren', 'devScorerIds', 'supplyDepartmentId', 'supplyIncludeChildren', 'supplyScorerIds'],
-    审批与交接: ['firstDirectorId', 'secondDirectorId', 'financeId', 'successorId'],
+    评分中心: centers.flat(),
+    审批与交接: ['firstDirectorId', 'secondDirectorId', 'successorId'],
     评估周期: ['reviewMode', 'reviewDueDays'],
   };
   const switchGroups: Record<string, Key[]> = {
     物料与采购: ['material', 'purchase', 'strict'],
     内部询价: ['bid', 'bidReminder', 'bidDraft'],
     评估与提醒: ['reviewKeep', 'reviewBatchKeep', 'reviewReminder', 'reviewScan'],
-    合作与对账: ['relationDual', 'reconciliation'],
+    合作与对账: ['reconciliation'],
   };
   const hints: Record<string, string> = {
-    评分中心: '按中心选择部门及其评分人。评分人须在所选范围内，由其实际部门负责人审批，不能自审。',
-    审批与交接: '准入依次由第一总监、第二总监、财务审核人审批。启用、停用和清退由两位总监审批，资料变更仅由财务审核。审批人不能是申请人。',
+    评分中心: '公司按部门分配评分中心，可选择是否包含下级部门。启用一个中心须同时指定部门和审批人。人员名单仅用于预览审批路径。开发评分审批人还负责非最低价中标、换标和重新报价。',
+    审批与交接: '普通准入和资料变更直接归档。启停和清退逐家提交，由所有机构中“供应链总监”岗位的在岗人员会签，再由设计总监审批。仅在该岗位不存在时使用这里指定的供应链总监。',
     评估周期: '周期与期限须同时设置或同时清空。首次评估须人工评分，初始化分值不能完成首评。',
     物料与采购: '仅提示模式仍会拦截越权、无供货关系、暂停和淘汰的组合。关闭入口不回改历史选商。',
     内部询价: '先启用内部询价，再按需启用提醒或转草稿。定标时须选定目标并确认，草稿仍须审核。',
     评估与提醒: '批量保持依赖保持原评分。首评、在审及无历史评分均不可保持。',
-    合作与对账: '合作状态双审仅控制供货组合的状态变更，关闭后准入仍需两位总监和财务审核。对账只核对差异，不写入原系统。',
+    合作与对账: '两中心指定的评分审批人发起合作状态变更时由本人审批，其他申请由发起人所在部门的负责人审批。对账只核对差异，不写入原系统。',
   };
   const user = useUserStore();
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
@@ -165,26 +169,31 @@
   const can = (action: string) => user.permissionsReady && user.hasPermission('srm:rules:' + action);
   const view = (key: string) => canViewSetting(user, key);
   const groups = computed(() => (switches.value ? switchGroups : settingsGroups));
-  const showRoutes = computed(() => !switches.value && view('routes') && (view('devScorerIds') || view('supplyScorerIds')));
+  const canViewRoute = (center: ApprovalRoute['center']) =>
+    center === 'DEV'
+      ? view('devScorerIds') && view('devApproverId')
+      : center === 'SUPPLY' && view('supplyScorerIds') && view('supplyApproverId');
+  const showRoutes = computed(() => !switches.value && view('routes') && (canViewRoute('DEV') || canViewRoute('SUPPLY')));
   const routeColumns = [
     { title: '评分中心', dataIndex: 'centerName', width: 120 },
-    { title: '评分人', dataIndex: 'scorerName', width: 144 },
-    { title: '实际负责人', dataIndex: 'approverName', width: 144 },
+    { title: '预览人员', dataIndex: 'scorerName', width: 144 },
+    { title: '指定审批人', dataIndex: 'approverName', width: 144 },
     { title: '核对说明', dataIndex: 'reason', width: 220 },
   ];
   const routeKey = (row: ApprovalRoute) => row.center + '-' + row.scorerId;
   const routes = computed(() =>
     showRoutes.value
-      ? (original.value.routes ?? []).flatMap((row) => {
-          const dev = row.center === 'DEV';
-          if (!dev && row.center !== 'SUPPLY') return [];
-          if (!view(dev ? 'devScorerIds' : 'supplyScorerIds')) return [];
-          return [{ ...row, centerName: dev ? '开发' : '供应链' }];
-        })
+      ? (original.value.routes ?? []).filter((row) => canViewRoute(row.center)).map((row) => ({
+          ...row,
+          centerName: row.center === 'DEV' ? '开发' : '供应链',
+        }))
       : []
   );
   const tabs = computed(() => Object.keys(groups.value).filter((name) => groups.value[name].some(view)));
-  const visible = computed(() => groups.value[tab.value]?.filter(view) ?? []);
+  const visibleRows = computed(() => {
+    const rows = tab.value === '评分中心' ? centers : [groups.value[tab.value] ?? []];
+    return rows.map((keys) => keys.filter(view)).filter((keys) => keys.length);
+  });
   const writable = (key: Key) =>
     can('query') &&
     can(switches.value ? 'switch' : 'settings') &&
@@ -196,13 +205,10 @@
   const patch = computed(() => settingsPatch(original.value, draft.value, switches.value, writable));
   const approvalNotice = computed(() => {
     if (!view('firstDirectorId') || !view('secondDirectorId')) return '';
-    const { firstDirectorId, secondDirectorId, financeId } = draft.value;
-    if (firstDirectorId && firstDirectorId === secondDirectorId) return '第一总监和第二总监不能是同一人。';
-    if (!!firstDirectorId !== !!secondDirectorId) return '请同时设置两位总监或同时清空。人员不可见时请联系管理员核对。';
-    if (!firstDirectorId) return '办理准入、启停或清退前，请指定两位不同的总监。';
-    if (!view('financeId')) return '';
-    if (!financeId) return '办理准入或资料变更前，请核对财务审核人。';
-    if (financeId === firstDirectorId || financeId === secondDirectorId) return '财务审核人与总监重复。可保存此设置，但办理准入须由三位不同人员审批。';
+    const { firstDirectorId, secondDirectorId } = draft.value;
+    if (firstDirectorId && firstDirectorId === secondDirectorId) return '供应链总监和设计总监不能是同一人。';
+    if (firstDirectorId && !secondDirectorId) return '请指定设计总监。人员不可见时请联系管理员核对。';
+    if (!secondDirectorId) return '办理启停或清退前，请核对设计总监。';
     return '';
   });
   let session = captureSession();
@@ -258,11 +264,27 @@
     try {
       const body = patch.value;
       if (!body) return message.warning('请先修改配置');
+      for (const keys of centers) {
+        if (!keys.some((key) => key in body)) continue;
+        const [department, , , approver] = keys;
+        if (!writable(department) || !writable(approver)) continue;
+        const selected = draft.value[approver];
+        const mapped = draft.value[department];
+        if (selected && !mapped) {
+          tab.value = '评分中心';
+          return message.warning('请选择' + labels[department]);
+        }
+        // 人员可能因数据范围而不可见，已有配置未明确清空时由服务端检查。
+        if (mapped && !selected && (original.value.version === 0 || approver in body || !original.value[department])) {
+          tab.value = '评分中心';
+          return message.warning('请选择' + labels[approver]);
+        }
+      }
       // 已保存但不可见的节点也会以空值返回。旧版空节点由服务端核对，不能强制要求补齐未授权字段。
       if (('firstDirectorId' in body || 'secondDirectorId' in body) && writable('firstDirectorId') && writable('secondDirectorId')) {
         const { firstDirectorId, secondDirectorId } = draft.value;
-        const incomplete = !!firstDirectorId !== !!secondDirectorId;
-        const introduced = original.value.version === 0 || (firstDirectorId ? 'secondDirectorId' : 'firstDirectorId') in body;
+        const incomplete = !!firstDirectorId && !secondDirectorId;
+        const introduced = original.value.version === 0 || 'secondDirectorId' in body;
         if ((incomplete && introduced) || (firstDirectorId && firstDirectorId === secondDirectorId)) {
           tab.value = '审批与交接';
           return message.warning(approvalNotice.value);
@@ -314,8 +336,18 @@
 <style scoped>
   .settings-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 16px;
+  }
+  @container (max-width: 520px) {
+    .settings-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @container (min-width: 1100px) {
+    .settings-grid {
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    }
   }
   .settings-grid :deep(.ant-form-item) {
     min-width: 0;

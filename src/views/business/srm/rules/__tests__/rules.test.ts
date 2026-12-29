@@ -91,11 +91,12 @@ describe('公司配置按操作及字段提交差异', () => {
     bid: true,
     material: false,
     devScorerIds: ['2', '3'],
+    devApproverId: '9',
     financeId: '8',
     reviewDueDays: 22,
     reason: '历史',
   };
-  const draft = { ...old, material: true, bid: false, devScorerIds: [], financeId: undefined, reviewDueDays: 26, reason: '  会议决议  ' };
+  const draft = { ...old, material: true, bid: false, devScorerIds: [], devApproverId: undefined, financeId: undefined, reviewDueDays: 26, reason: '  会议决议  ' };
   it('开关提交保留 false，不混入组织参数或无权项', () => {
     expect(settingsPatch(old, draft, true, (key) => key !== 'material')).toEqual({ id: old.id, version: 2, bid: false, reason: '会议决议' });
   });
@@ -104,9 +105,14 @@ describe('公司配置按操作及字段提交差异', () => {
       id: old.id,
       version: 2,
       devScorerIds: [],
-      financeId: null,
+      devApproverId: null,
       reason: '会议决议',
     });
+  });
+  it('历史财务、合作双审及演练标记不参与配置差异', () => {
+    const legacy = { ...old, financeId: null, relationDual: true, adminTrial: true };
+    expect(settingsPatch(old, legacy, false, () => true)).toBeUndefined();
+    expect(settingsPatch(old, legacy, true, () => true)).toBeUndefined();
   });
   it('仅改依据、重排人员、无权变更均不触发保存', () => {
     expect(settingsPatch(old, { ...old, devScorerIds: ['3', '2'], reason: '新依据' }, false, () => true)).toBeUndefined();

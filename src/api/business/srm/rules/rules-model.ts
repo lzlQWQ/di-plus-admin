@@ -77,19 +77,19 @@ export const switchLabels = {
   reviewBatchKeep: '批量保持原评分',
   reviewReminder: '评估提醒',
   reviewScan: '自动补查到期评估',
-  relationDual: '合作状态双审',
   reconciliation: '对账任务',
 };
 export const settingLabels = {
   devDepartmentId: '开发中心部门',
   devIncludeChildren: '开发含下级部门',
-  devScorerIds: '开发可评分人',
+  devScorerIds: '开发预览人员（选填）',
+  devApproverId: '开发评分审批人',
   supplyDepartmentId: '供应链中心部门',
   supplyIncludeChildren: '供应链含下级部门',
-  supplyScorerIds: '供应链可评分人',
-  firstDirectorId: '第一总监',
-  secondDirectorId: '第二总监',
-  financeId: '财务审核人',
+  supplyScorerIds: '供应链预览人员（选填）',
+  supplyApproverId: '供应链评分审批人',
+  firstDirectorId: '供应链总监',
+  secondDirectorId: '设计总监',
   successorId: '接手人',
   reviewMode: '评估周期',
   reviewDueDays: '评估期限（天）',
@@ -99,7 +99,7 @@ export type SettingKey = keyof typeof settingLabels;
 export function canViewSetting(user: { canViewField(resource: string, key: string): boolean; hasPermission(code: string): boolean }, key: string) {
   if (!user.canViewField('srmRules', key)) return false;
   if (key.endsWith('DepartmentId')) return user.hasPermission('system:department:query');
-  if (/(ScorerIds|DirectorId|financeId|successorId)$/.test(key))
+  if (/(ScorerIds|ApproverId|DirectorId|financeId|successorId)$/.test(key))
     return user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName');
   return true;
 }
@@ -111,6 +111,8 @@ export interface ApprovalRoute {
   reason?: string;
 }
 export type Settings = Partial<Record<SwitchKey, boolean>> & {
+  /** 由服务端核验环境和当前身份，只读。 */
+  adminTrial?: boolean;
   routes?: ApprovalRoute[];
   id?: Id;
   version: number;
@@ -119,11 +121,16 @@ export type Settings = Partial<Record<SwitchKey, boolean>> & {
   supplyDepartmentId?: Id | null;
   devIncludeChildren?: boolean;
   supplyIncludeChildren?: boolean;
+  /** 仅用于预览审批路径。评分权限按公司设置的中心部门及下级范围核对。 */
   devScorerIds?: Id[];
   supplyScorerIds?: Id[];
+  devApproverId?: Id | null;
+  supplyApproverId?: Id | null;
   firstDirectorId?: Id | null;
   secondDirectorId?: Id | null;
+  /** 旧流程配置，仅兼容读取，不参与新单路由和配置差异。 */
   financeId?: Id | null;
+  relationDual?: boolean;
   successorId?: Id | null;
   reviewMode?: string;
   reviewDueDays?: number | null;
