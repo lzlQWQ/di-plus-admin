@@ -73,6 +73,10 @@
 .record-table .ant-table-empty .ant-table-body > table {
   height: 100%;
 }
+// 空表已由单元格垂直居中，避免默认上下外边距在弹窗短列表中撑出滚动条。
+.record-table .ant-table-body .ant-table-placeholder .ant-empty-normal {
+  margin-block: 4px;
+}
 
 // 左树右表切换成上下排列后，交叉轴按内容宽度计算。限制工作区，宽列仍由表体横滚。
 .admin-content :where(div, section, main):has(> .query-form + .ant-card) {
