@@ -1,4 +1,5 @@
 import { applyPageSettings } from '/@/constants/common-const';
+import { pendingReads } from './pending-read';
 import { message, Modal } from 'ant-design-vue';
 import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import { h } from 'vue';
@@ -278,15 +279,33 @@ httpClient.interceptors.response.use(
   }
 );
 
+const formReads = pendingReads<AxiosResponse>();
+const sharedRead = /^\/admin\/(?:user\/options|department\/tree|menu\/tree|support\/tableColumn\/\d+|basic\/(?:company|currency)\/options|sales\/order\/skuId\/options|pageFields\/[a-zA-Z0-9]+\/extensions)$/;
+
 export const request = (config: SessionRequestConfig) => {
+  // 写入开始和结束时均切断复用，保存后刷新不能拿到保存前发出的请求。
+  const write = config.method && config.method.toLowerCase() !== 'get';
+  if (write) formReads.clear();
   // 复制和按钮联动附带 JSON 数组。Axios 默认保留方括号，Tomcat 会在进入控制器前拒绝请求。
-  if (typeof config.params?.pageActions === 'string' && !config.paramsSerializer) {
-    return httpClient.request({ ...config, paramsSerializer: serializeParams });
-  }
-  return httpClient.request(config);
+  const result = typeof config.params?.pageActions === 'string' && !config.paramsSerializer
+    ? httpClient.request({ ...config, paramsSerializer: serializeParams })
+    : httpClient.request(config);
+  return write ? result.finally(formReads.clear) : result;
 };
-export const getRequest = (url: string, params?: unknown, config?: SessionRequestConfig) =>
-  request({ ...config, url, method: 'get', params, paramsSerializer: serializeParams });
+export const getRequest = (url: string, params?: unknown, config?: SessionRequestConfig) => {
+  const load = () => request({ ...config, url, method: 'get', params, paramsSerializer: serializeParams });
+  if (config || !sharedRead.test(url)) return load();
+  const binding = getActiveTabBinding();
+  if (!binding.active) return load();
+  const snapshot = { token: binding.token, loginStamp: binding.loginStamp, generation: getSessionGeneration() };
+  const user = useUserStore(store);
+  const version = user.permissionVersion;
+  const fields = user.fieldPermissionMap;
+  const current = () => isSnapshotValidForMode(snapshot, 'authenticated') &&
+    user.permissionVersion === version && user.fieldPermissionMap === fields;
+  const key = url + '?' + serializeParams(params as Record<string, unknown> | undefined);
+  return formReads.read(key, current, load);
+};
 export const postRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>
   request({ ...config, url, method: 'post', data });
 export const putRequest = (url: string, data?: unknown, config?: SessionRequestConfig) =>
