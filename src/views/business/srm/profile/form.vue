@@ -21,6 +21,7 @@
         </template>
       </template>
       <template v-else-if="!loading && open">
+        <a-alert v-if="approvalWarning" type="warning" show-icon :message="approvalWarning" />
         <a-alert v-if="archiveReadonly" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
         <template v-if="application">
           <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2, lg: 3 }">
@@ -105,11 +106,11 @@
               "
               :description="
                 mode === 'ADMIT'
-                  ? '沿用已有档案。请核对开票资料，选择供货分类并指定主要分类。'
+                  ? '沿用已有档案。请核对开票资料和主要分类。准入依次由第一总监、第二总监、财务审核人审批。'
                   : '审批通过后变更生效。基本资料和联系人请到原档案维护，分类调整请到供货组合与交接办理。'
               "
             />
-            <a-alert v-else type="info" show-icon message="填写全称后可检索已有档案。已有档案请返回列表，选中后点击「关联准入」。" />
+            <a-alert v-else type="info" show-icon message="填写全称后可查重，已有档案请在列表选中后点击「关联准入」。准入依次由第一总监、第二总监、财务审核人审批。" />
             <a-tabs v-if="groups.length" v-model:active-key="tab">
               <a-tab-pane v-for="group in groups" :key="group.key" :tab="group.title" force-render>
                 <div class="profile-grid">
@@ -263,6 +264,8 @@
   import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { profileApi } from '/@/api/business/srm/profile/profile-api';
+  import { rulesApi } from '/@/api/business/srm/rules/rules-api';
+  import { canViewSetting, settingLabels } from '/@/api/business/srm/rules/rules-model';
   import {
     archiveLabels,
     fieldLabels,
@@ -538,6 +541,27 @@
   let seq = 0,
     lookup = 0;
   let session = captureSession();
+  const approvalWarning = ref('');
+  // 只校验本人可见的设置。空值也可能来自人员范围裁剪，提交时由服务端按最新配置复核。
+  async function checkAdmission(token: number) {
+    const keys = ['firstDirectorId', 'secondDirectorId', 'financeId'] as const;
+    if (!user.hasPermission('srm:rules:query') || !keys.every((key) => canViewSetting(user, key))) return;
+    try {
+      const { data } = await rulesApi.settings();
+      if (!valid(token)) return;
+      const missing = keys.filter((key) => !data[key]);
+      const location = '请在「系统支撑 → 系统配置 → 供应商配置 → 组织与周期」核对';
+      if (missing.length) {
+        approvalWarning.value = '准入审批人未设置或不可见，' + location + missing.map((key) => settingLabels[key]).join('、') + '。';
+      } else if (new Set(keys.map((key) => data[key])).size !== keys.length) {
+        approvalWarning.value = '准入需要三位不同的审批人，' + location + '审批与交接。';
+      } else if (keys.some((key) => data[key] === user.id)) {
+        approvalWarning.value = '申请人不能审批自己的准入申请，请由其他经办人提交。';
+      }
+    } catch {
+      if (valid(token)) approvalWarning.value = '未能提前核对准入审批人，提交时会再次校验。';
+    }
+  }
   function valid(token: number) {
     return token === seq && isCurrentSession(session) && open.value;
   }
@@ -580,6 +604,7 @@
     const token = ++seq;
     kind.value = type;
     mode.value = action;
+    approvalWarning.value = '';
     targets.value = [];
     application.value = undefined;
     blocked.value = '';
@@ -600,6 +625,7 @@
     }
     loading.value = true;
     open.value = true;
+    if (action === 'ADMIT') void checkAdmission(token);
     try {
       if (action === 'APPLICATION') {
         const result = await profileApi.change(ids[0]);

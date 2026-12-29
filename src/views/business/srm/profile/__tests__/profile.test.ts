@@ -171,9 +171,24 @@ describe('供方准入与资料变更', () => {
     expect(disabled('资料变更')).toBe(true);
     expect(disabled('关联准入')).toBe(false);
     await click(root, '新建准入');
-    expect(mocks.get).toHaveBeenCalledTimes(1);
+    expect(mocks.get).toHaveBeenCalledWith('/admin/srm/rules/settings');
+    expect(mocks.get).not.toHaveBeenCalledWith('/admin/srm/profile/123');
     expect(all(root).some((n) => n.type === 'panel' && n.props.title === '供应商新建准入' && n.props.open)).toBe(true);
     app.unmount();
+  });
+  it('准入缺少配置时先提示三个节点，无组织查看权时不请求公司审批设置', async () => {
+    const { app, vm, root } = mount();
+    mocks.get.mockResolvedValue({ data: { version: 0 } });
+    await vm.showModal(1, 'ADMIT', []);
+    await settle();
+    expect(all(root).some((n) => n.type === 'a-alert' && n.props.message?.includes('第一总监、第二总监、财务审核人。'))).toBe(true);
+    app.unmount();
+    mocks.get.mockClear();
+    mocks.denied.add('srmRules.firstDirectorId');
+    const other = mount();
+    await other.vm.showModal(1, 'ADMIT', []);
+    expect(mocks.get).not.toHaveBeenCalled();
+    other.app.unmount();
   });
   it('无创建权时可以办理已准入档案的资料变更，不展示新建入口，也不允许重复准入', async () => {
     mocks.denied.add('partner:supplier:create');
