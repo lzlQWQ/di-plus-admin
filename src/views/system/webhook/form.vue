@@ -1,21 +1,57 @@
 <template>
-  <a-drawer
+  <RecordPanel
+    ref="panel"
     :open="open"
-    :title="current ? 'Webhook 详情' : '新建 Webhook'"
-    :width="'min(1120px,100vw)'"
-    :mask-closable="false"
-    :closable="!busy"
-    :keyboard="!busy"
-    @close="close"
-    destroy-on-close
+    :title="(subscription ? '业务订阅' : '按钮通知') + (current ? '详情' : ' · 新建') + (current?.name ? ' · ' + current.name : '')"
+    :navigation="current ? navigation : undefined"
+    :dialog-width="fixed ? 1120 : undefined"
+    :busy="busy"
+    :draft="draft"
+    :change-labels="labels"
+    :tracking-ready="!!baseline"
+    :save-changes="hasWritableField ? save : undefined"
+    @close="clear"
   >
+    <template v-if="current" #extra>
+      <a-tag :color="current.disabled ? 'default' : 'green'">{{ current.disabled ? '停用' : '启用' }}</a-tag>
+    </template>
     <a-spin :spinning="busy">
-      <a-form v-if="options" layout="vertical" class="hook-form">
-        <div class="metadata">
-          <a-form-item label="业务模块"
-            ><a-select show-search option-filter-prop="label" :options="available" :disabled="!!current || !!fixed" :value="resource" @change="switchResource"
+      <a-form v-if="options" :model="draft" layout="vertical" class="hook-form">
+        <template v-if="subscription">
+          <a-alert v-if="current && !operation?.bind" type="warning" show-icon message="缺少绑定权限或业务动作权限，此订阅仅可查看。" />
+          <div v-if="!current" class="operation-picker">
+            <a-form-item label="业务分组">
+              <a-select v-model:value="group" :options="groups" show-search option-filter-prop="label" @change="resource = ''" />
+            </a-form-item>
+            <a-form-item name="resource" label="订阅动作" required>
+              <a-select
+                :value="resource || undefined"
+                show-search
+                option-filter-prop="label"
+                placeholder="搜索分组、动作名称或接口路径"
+                :options="choices"
+                :virtual="true"
+                @change="resource = $event"
+              />
+            </a-form-item>
+          </div>
+          <div v-if="operation" class="operation">
+            <strong>{{ operation.group }} · {{ operation.title }}</strong>
+            <code>{{ operation.key }}</code>
+          </div>
+          <p>启用后，有发送权限的用户在管理端成功执行该动作就会触发通知，无需发布页面。接收方可凭独立授权回查业务详情。</p>
+        </template>
+        <div class="metadata" :class="{ subscription }">
+          <a-form-item v-if="!subscription" label="业务模块" name="resource"
+            ><a-select
+              show-search
+              option-filter-prop="label"
+              :options="available"
+              :disabled="!!current || !!fixed"
+              :value="resource"
+              @change="switchResource"
           /></a-form-item>
-          <a-form-item v-if="see('category')" label="分类" required>
+          <a-form-item v-if="see('category')" name="category" label="分类" required :help="hint('category')">
             <a-auto-complete
               v-model:value="category"
               :disabled="!can('category')"
@@ -24,13 +60,13 @@
               :filter-option="match"
             />
           </a-form-item>
-          <a-form-item v-if="see('name')" label="配置名称" required
+          <a-form-item v-if="see('name')" name="name" label="配置名称" required :help="hint('name')"
             ><a-input v-model:value="name" :disabled="!can('name')" placeholder="例如 同步款号到商品中心" :maxlength="64"
           /></a-form-item>
         </div>
         <a-tabs v-model:active-key="tab">
           <a-tab-pane key="request" tab="请求设置">
-            <a-form-item v-if="see('address')" label="接收地址" required>
+            <a-form-item v-if="see('address')" name="address" label="接收地址" required :help="hint('address')">
               <a-input
                 v-model:value="address"
                 addon-before="POST"
@@ -39,28 +75,46 @@
                 :placeholder="current ? (current.origin || '已保存') + ' · 留空保留原地址' : 'https://api.example.com/webhooks/products'"
               />
             </a-form-item>
-            <div class="sub">
-              <strong>请求头</strong
-              ><a-button v-if="can('headers')" :disabled="headers.length >= 20" @click="headers.push({ key: '', value: '' })">添加请求头</a-button>
+            <a-form-item v-if="subscription && see('mapping')" name="allowOpen" label="允许开放应用主动通知" :help="hint('mapping')">
+              <BooleanSelect v-model:value="allowOpen" :allow-clear="false" :disabled="!can('mapping')" true-label="允许" false-label="关闭" />
+              <p>
+                默认关闭。允许后，具备发送权限的应用调用者须在写入时传入 <code>X-Webhook-Notify: 1</code>。接收方回写时仅传入
+                <code>X-Webhook-Origin: 事件请求 ID</code>，避免重复通知。
+              </p>
+            </a-form-item>
+            <div v-if="see('headers')" data-change-field="headers">
+              <div class="sub">
+                <strong>请求头</strong
+                ><a-button v-if="can('headers')" :disabled="headers.length >= 20" @click="headers.push({ key: '', value: '' })">添加请求头</a-button>
+              </div>
+              <div class="fixed"><code>Content-Type</code> application/json</div>
+              <div class="fixed"><code>X-Request-Id</code> 每次自动生成唯一 UUID</div>
+              <div v-for="(header, i) in headers" :key="i" class="header">
+                <a-input v-model:value="header.key" :disabled="!can('headers')" placeholder="如 Authorization" aria-label="请求头名称" />
+                <a-input-password
+                  v-model:value="header.value"
+                  :disabled="!can('headers')"
+                  autocomplete="new-password"
+                  aria-label="请求头值"
+                  :placeholder="current?.headers?.includes(header.key) ? '留空保留原值' : '输入值，可插入 ' + token"
+                />
+                <a-button v-if="can('headers')" danger type="text" @click="headers.splice(i, 1)">移除</a-button>
+              </div>
+              <p>密钥只写。更换接收地址后请重新输入全部请求头值。请求头支持 {{ token }}，与正文中的请求 ID 一致。</p>
+              <span v-if="hint('headers')" class="denied">{{ hint('headers') }}</span>
             </div>
-            <div class="fixed"><code>Content-Type</code> application/json</div>
-            <div class="fixed"><code>X-Request-Id</code> 每次自动生成唯一 UUID</div>
-            <div v-for="(header, i) in headers" :key="i" class="header">
-              <a-input v-model:value="header.key" :disabled="!can('headers')" placeholder="如 Authorization" aria-label="请求头名称" />
-              <a-input-password
-                v-model:value="header.value"
-                :disabled="!can('headers')"
-                autocomplete="new-password"
-                aria-label="请求头值"
-                :placeholder="current?.headers?.includes(header.key) ? '留空保留原值' : '输入值，可插入 ' + token"
-              />
-              <a-button v-if="can('headers')" danger type="text" @click="headers.splice(i, 1)">移除</a-button>
-            </div>
-            <p>密钥只写。更换接收地址后请重新输入全部请求头值。请求头支持 {{ token }}，与正文中的请求 ID 一致。</p>
-            <a-button v-if="see('mapping')" @click="tab = 'mapping'">配置 JSON 正文 →</a-button>
+            <a-button v-if="see('mapping')" @click="tab = 'mapping'">{{ subscription ? '查看通知示例' : '配置 JSON 正文' }} →</a-button>
           </a-tab-pane>
           <a-tab-pane v-if="see('mapping')" key="mapping" tab="JSON 正文">
-            <div class="composer">
+            <template v-if="subscription">
+              <p>通知仅包含请求 ID、业务动作、UTC 事件时间和可识别的记录 ID。记录 ID 可能为空，通知中不含单据正文。</p>
+              <DocCode
+                v-if="operation"
+                :value="{ requestId: sampleId, operation: operation.key, occurredAt: '2026-12-30T08:30:00Z', ids: ['10001'] }"
+              />
+              <a-empty v-else description="请先选择订阅动作" />
+            </template>
+            <div v-else class="composer" data-change-field="mapping">
               <section>
                 <div class="sub">
                   <strong>输出字段</strong
@@ -88,24 +142,50 @@
         </a-tabs>
       </a-form>
     </a-spin>
-    <template #footer
+    <template #footer="{ close }"
       ><a-space wrap
         ><a-button :disabled="busy" @click="close">取消</a-button>
-        <a-button v-if="hasWritableField" type="primary" :loading="busy" :disabled="!!current && unchanged" @click="save">{{ fixed ? '保存并选用' : '保存' }}</a-button>
+        <a-button
+          v-if="hasWritableField"
+          type="primary"
+          :loading="busy"
+          :disabled="(!!current && unchanged) || (subscription && !operation?.bind)"
+          @click="save"
+          >{{ fixed ? '保存并选用' : '保存' }}</a-button
+        >
         <span v-if="fixed">保存配置后，仍需发布页面使新绑定生效。</span></a-space
       ></template
     >
-  </a-drawer>
+  </RecordPanel>
 </template>
 <script setup lang="ts">
   import { modules, type Module } from '/@/components/business/design/modules';
-  import { computed, ref, watch } from 'vue';
+  import { computed, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import type { RecordNavigation } from '/@/components/framework/record-list';
+  import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import DocCode from '/@/views/system/openapi/components/doc-code.vue';
   import MappingTree from './mapping-tree.vue';
-  import { archives, hooksApi, example, template, type Hook, type Options, type Mapping } from './hooks';
+  import {
+    archives,
+    hooksApi,
+    example,
+    template,
+    operationChoices,
+    isOperation,
+    sampleId,
+    hookPayload,
+    type Hook,
+    type Options,
+    type Mapping,
+    type HookDraft,
+    type HookOperation,
+  } from './hooks';
+  const props = defineProps<{ navigation?: RecordNavigation; operations?: ReadonlyMap<string, HookOperation> }>();
+  const panel = ref<InstanceType<typeof RecordPanel>>();
   const emit = defineEmits<{ saved: [id: string] }>();
   const token = '{{requestId}}';
   const user = useUserStore();
@@ -129,9 +209,28 @@
     options = ref<Options>();
   const headers = ref<{ key: string; value: string }[]>([]),
     mapping = ref<Mapping[]>([]);
-  const writable = computed(() => user.hasPermission('system:webhook:' + (current.value ? 'update' : 'add')));
+  const subscription = ref(false);
+  const allowOpen = ref(false);
+  const catalog = shallowRef<HookOperation[]>([]);
+  const group = ref('');
+  const groups = computed(() => [
+    { value: '', label: '全部分组' },
+    ...[...new Set(catalog.value.map((op) => op.group))].map((value) => ({ label: value, value })),
+  ]);
+  const choices = computed(() => operationChoices(catalog.value, group.value));
+  const operation = computed(() =>
+    current.value ? props.operations?.get(resource.value) : catalog.value.find((op) => op.resource === resource.value)
+  );
+  const writable = computed(
+    () =>
+      user.hasPermission('system:webhook:' + (current.value ? 'update' : 'add')) &&
+      (!subscription.value || (user.hasPermission('system:webhook:bind') && (!current.value || operation.value?.bind === true)))
+  );
   const see = (k: string) => !!options.value?.view.includes(k);
-  const can = (k: string) => writable.value && see(k) && !!options.value?.[current.value ? 'edit' : 'add'].includes(k);
+  const write = (k: string) => writable.value && see(k) && !!options.value?.[current.value ? 'edit' : 'add'].includes(k);
+  const can = (k: string) =>
+    write(k) && (k !== 'address' || !current.value || (user.hasPermission('system:webhook:bind') && write('headers') && write('mapping')));
+  const hint = (k: string) => (can(k) ? undefined : '无修改权限');
   const hasWritableField = computed(() => ['name', 'category', 'address', 'headers', 'mapping'].some(can));
   const categories = computed(() => [...new Set(options.value?.items.flatMap((i) => (i.category ? [i.category] : [])))].map((value) => ({ value })));
   const match = (text: string, option: { value: string }) => option.value.toLowerCase().includes(text.toLowerCase());
@@ -143,61 +242,109 @@
       ? first
       : [first, example(mapping.value, fields, 1, true)];
   });
-  const samples = computed(
-    () => options.value?.sources.filter((s) => s.path !== 'records' && !s.path.includes('.') && s.type === 'ARRAY') ?? []
-  );
-  const snapshot = () => JSON.stringify([name.value, category.value, address.value, headers.value, mapping.value, resource.value]);
-  const baseline = ref('');
-  const unchanged = computed(() => baseline.value === snapshot());
+  const samples = computed(() => options.value?.sources.filter((s) => s.path !== 'records' && !s.path.includes('.') && s.type === 'ARRAY') ?? []);
+  const labels = {
+    name: '配置名称',
+    category: '分类',
+    address: '接收地址',
+    headers: '请求头',
+    mapping: 'JSON 映射',
+    resource: '业务模块或动作',
+    allowOpen: '允许开放应用主动通知',
+  };
+  const draft = computed<HookDraft>(() => ({
+    name: name.value,
+    category: category.value,
+    address: address.value,
+    headers: headers.value,
+    mapping: mapping.value,
+    resource: resource.value,
+    allowOpen: allowOpen.value,
+  }));
+  const baseline = shallowRef<HookDraft>();
+  const payload = computed(() => hookPayload(draft.value, current.value ? baseline.value : undefined, current.value?.version ?? 0, can));
+  const unchanged = computed(() => Object.keys(payload.value).every((key) => key === 'resource' || key === 'version'));
   let seq = 0;
   function clear() {
     ++seq;
     open.value = false;
-    address.value = '';
+    address.value = category.value = name.value = group.value = resource.value = '';
+    allowOpen.value = false;
+    subscription.value = false;
+    catalog.value = [];
     headers.value = [];
     mapping.value = [];
     options.value = undefined;
     current.value = undefined;
-    baseline.value = '';
+    baseline.value = undefined;
   }
-  function close() {
-    if (!busy.value) {
-      if (!unchanged.value) Modal.confirm({ title: '放弃未保存的配置？', onOk: clear });
-      else clear();
-    }
-  }
+  const requestClose = () => panel.value?.requestClose() ?? true;
   function applyTemplate(section?: string) {
+    const turn = seq;
     Modal.confirm({
       title: '用样例替换当前映射？',
       onOk: () => {
+        if (turn !== seq || !can('mapping') || subscription.value) return;
         mapping.value = template(options.value?.sources ?? [], section);
       },
     });
   }
-  async function switchResource(value: string) {
-    Modal.confirm({ title: '切换模块将重置当前配置，继续吗？', onOk: () => show(undefined, undefined, value) });
+  function switchResource(value: string) {
+    const turn = seq;
+    Modal.confirm({
+      title: '切换模块将重置当前配置，继续吗？',
+      onOk: () => {
+        if (turn === seq) return show(undefined, undefined, value);
+      },
+    });
   }
-  async function show(item?: Hook, scope?: string, first?: string) {
+  function subscribe(first?: HookOperation) {
+    if (!user.hasPermission('system:webhook:bind')) return;
+    return show(undefined, undefined, first?.bind ? first.resource : undefined, true);
+  }
+  async function show(item?: Hook, scope?: string, first?: string, createOperation = false) {
+    if (busy.value || !user.hasPermission('system:webhook:query') || (!item && !user.hasPermission('system:webhook:add'))) return;
     clear();
     const request = ++seq,
       session = captureSession();
     fixed.value = scope ?? '';
-    resource.value = scope ?? item?.resource ?? first ?? available.value[0]?.value ?? '';
-    if (!resource.value) return message.warning('请先取得业务模块查询权限');
+    subscription.value = createOperation || (!!item && isOperation(item.resource));
+    resource.value = scope ?? item?.resource ?? first ?? (createOperation ? '' : available.value[0]?.value ?? '');
+    if (!resource.value && !subscription.value) return message.warning('请先取得业务模块查询权限');
     current.value = item;
     tab.value = 'request';
     open.value = true;
     busy.value = true;
     try {
-      const [opts, detail] = await Promise.all([hooksApi.list(resource.value), item ? hooksApi.detail(item.id) : undefined]);
+      const [opts, detail, actions] = await Promise.all([
+        hooksApi.list(createOperation ? undefined : resource.value),
+        item ? hooksApi.detail(item.id) : undefined,
+        createOperation ? hooksApi.operations() : [],
+      ]);
       if (request !== seq || !isCurrentSession(session)) return;
+      if (!item) {
+        const missing = (['name', 'category', 'address', 'mapping'] as const).filter((key) => !opts.add.includes(key) || !opts.view.includes(key));
+        if (missing.length) {
+          clear();
+          return message.warning('缺少查看或新增权限：' + missing.map((key) => labels[key]).join('、'));
+        }
+      }
+      if (createOperation) {
+        catalog.value = actions.filter((op) => op.bind);
+        if (!catalog.value.length) {
+          clear();
+          return message.warning('没有可订阅的业务动作，请核对业务操作权限');
+        }
+        if (!operation.value) resource.value = '';
+      }
       options.value = opts;
       current.value = detail;
       category.value = detail?.category ?? '';
       name.value = detail?.name ?? '';
       headers.value = detail?.headers?.map((key) => ({ key, value: '' })) ?? [];
-      mapping.value = detail?.mapping ?? template(opts.sources);
-      baseline.value = snapshot();
+      mapping.value = subscription.value ? [] : detail?.mapping ?? template(opts.sources);
+      allowOpen.value = detail?.allowOpen === true;
+      baseline.value = JSON.parse(JSON.stringify(draft.value));
     } catch {
       if (request === seq) clear();
     } finally {
@@ -205,11 +352,17 @@
     }
   }
   async function save() {
-    if (busy.value || !hasWritableField.value || (current.value && unchanged.value)) return;
+    if (busy.value || !open.value || !user.hasPermission('system:webhook:query') || !hasWritableField.value || (current.value && unchanged.value))
+      return;
+    if (subscription.value && !operation.value?.bind) return message.warning('请先选择有绑定权限的业务动作');
     if (!current.value && !['name', 'category', 'address', 'mapping'].every(can)) return message.warning('缺少必需字段的查看或新增权限');
     if ((can('name') && !name.value.trim()) || (can('category') && !category.value.trim()) || (!current.value && !address.value.trim())) {
       tab.value = 'request';
       return message.warning('请填写名称、分类和接收地址');
+    }
+    if (address.value.trim() && current.value && headers.value.some((header) => !header.value.trim())) {
+      tab.value = 'request';
+      return message.warning('更换地址后请重新填写或移除全部请求头');
     }
     const hasRecords = mapping.value.some((n) => n.kind === 'ARRAY' && n.path === 'records');
     if (
@@ -220,34 +373,43 @@
       tab.value = 'mapping';
       return message.warning('使用所选主记录数组时，请把业务字段放进数组内');
     }
-    const session = captureSession();
+    const session = captureSession(),
+      turn = seq;
     busy.value = true;
     try {
-      const data: Record<string, unknown> = { resource: resource.value, version: current.value?.version ?? 0 };
-      for (const [key, value] of Object.entries({
-        name: name.value,
-        category: category.value,
-        address: address.value,
-        headers: headers.value,
-        mapping: mapping.value,
-      }))
-        if (can(key)) data[key] = value;
-      const id = await hooksApi.save(current.value?.id, data);
-      if (!isCurrentSession(session)) return;
+      const id = await hooksApi.save(current.value?.id, payload.value);
+      if (turn !== seq || !isCurrentSession(session)) return;
       clear();
+      busy.value = false;
       emit('saved', id);
       message.success('Webhook 配置已保存');
     } catch {
-      if (isCurrentSession(session)) message.warning('配置未保存，请核对输入与授权');
+      if (turn === seq && isCurrentSession(session)) message.warning('请核对配置、授权和最新保存状态');
     } finally {
-      busy.value = false;
+      if (turn === seq) busy.value = false;
     }
   }
-  defineExpose({ show, open });
+  defineExpose({ show, open, subscribe, requestClose });
 </script>
 <style scoped>
   .hook-form {
     container-type: inline-size;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .hook-form :deep(.ant-form-item-explain),
+  .denied {
+    color: var(--record-danger);
+  }
+  .operation code {
+    display: block;
+    color: var(--di-secondary);
+  }
+  .operation-picker,
+  .metadata.subscription {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 12px;
   }
   .metadata,
   .composer,
@@ -256,14 +418,14 @@
     display: grid;
     gap: 12px;
     align-items: start;
-    grid-template-columns: 1fr 1fr 1.4fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr);
   }
   .composer {
     grid-template-columns: minmax(0, 1.75fr) minmax(290px, 1fr);
     gap: 22px;
   }
   .header {
-    grid-template-columns: 1fr 2fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
     margin-top: 10px;
   }
   .fixed {
@@ -291,16 +453,20 @@
   }
   @container (max-width:840px) {
     .composer {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     aside {
       position: static;
     }
   }
   @container (max-width:540px) {
+    .operation-picker,
+    .metadata.subscription,
+    .fixed,
     .metadata,
     .header {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
     }
   }
 </style>

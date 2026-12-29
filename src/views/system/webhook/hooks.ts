@@ -1,6 +1,7 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 
 import { modules, type Module } from '/@/components/business/design/modules';
+import { draftValue } from '/@/components/framework/record-panel/draft-value';
 
 export const archives = (Object.keys(modules) as Module[])
   .filter((key) => modules[key].source === key && !Object.hasOwn(modules[key], 'extensionOnly'))
@@ -15,6 +16,14 @@ export interface HookRow {
 }
 export type Source = { path: string; label: string; type: string };
 export type Mapping = { key: string; kind: string; path?: string; value?: string; children?: Mapping[] };
+export type HookOperation = { resource: string; key: string; group: string; title: string; bind: boolean };
+export const isOperation = (resource: string) => resource.startsWith('operation.');
+export const operationLabel = (op: HookOperation) => [op.group, op.title, op.key].join(' · ');
+export function operationChoices(rows: HookOperation[], group?: string) {
+  return rows.filter((op) => op.bind && (!group || group === op.group)).map((op) => ({ value: op.resource, label: operationLabel(op) }));
+}
+export const canToggle = (row: Hook, operation?: HookOperation) =>
+  !row.disabled || !isOperation(row.resource) || (operation?.resource === row.resource && operation.bind);
 export type Hook = {
   id: string;
   version: number;
@@ -25,7 +34,32 @@ export type Hook = {
   origin?: string;
   headers?: string[];
   mapping?: Mapping[];
+  allowOpen?: boolean;
 };
+export type HookDraft = {
+  resource: string;
+  name: string;
+  category: string;
+  address: string;
+  headers: { key: string; value: string }[];
+  mapping: Mapping[];
+  allowOpen: boolean;
+};
+export function hookPayload(draft: HookDraft, before: HookDraft | undefined, version: number, can: (key: string) => boolean) {
+  const data: Record<string, unknown> = { resource: draft.resource, version };
+  const operation = isOperation(draft.resource);
+  for (const key of ['name', 'category', 'address', 'headers', 'mapping', 'allowOpen'] as const) {
+    if (!can(key === 'allowOpen' ? 'mapping' : key)) continue;
+    if (key === 'allowOpen' && !operation) continue;
+    if (key === 'mapping' && operation) {
+      if (!before) data.mapping = [];
+      continue;
+    }
+    // 地址变更时必须明确移除或重填请求头，不能把旧值转给新地址。
+    if (!before || (key === 'headers' && draft.address.trim()) || draftValue(before[key]) !== draftValue(draft[key])) data[key] = draft[key];
+  }
+  return data;
+}
 export type Options = { items: Hook[]; sources: Source[]; view: string[]; add: string[]; edit: string[] };
 export type Delivery = {
   requestId: string;
@@ -39,6 +73,8 @@ export type Delivery = {
 };
 const base = '/admin/system/webhooks';
 export const hooksApi = {
+  operations: async (configured = false): Promise<HookOperation[]> =>
+    (await getRequest(base + '/operations', configured ? { configured: true } : {})).data,
   sections: async (resource: Module): Promise<HookSection[]> =>
     (await getRequest('/admin/pageFields/' + resource + '/webhook-sections')).data,
   rows: async (resource: Module, id: string, section: string): Promise<HookRow[]> =>

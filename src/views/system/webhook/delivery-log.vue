@@ -1,6 +1,6 @@
 <template>
   <div class="filters">
-    <a-input-search v-model:value="query" placeholder="按请求 ID、配置或按钮查找" allow-clear />
+    <a-input-search v-model:value="query" placeholder="按请求 ID、配置、按钮或动作查找" allow-clear />
     <a-select v-model:value="status" :options="states" />
     <a-button :loading="busy" @click="refresh">刷新</a-button>
   </div>
@@ -11,7 +11,7 @@
         <div class="summary">
           <div>
             <a-tag :color="color(item.result)">{{ describe(item.result) }}</a-tag
-            ><strong>{{ item.category }} / {{ item.name }}</strong> · {{ item.button }} · {{ item.count }} 条
+            ><strong>{{ item.category }} / {{ item.name }}</strong> · {{ action(item) }} · {{ item.count }} 条
           </div>
           <small
             >{{ item.time }} <a-typography-text copyable>{{ item.requestId }}</a-typography-text></small
@@ -27,8 +27,12 @@
   const user = useUserStore();
   import { computed, ref, watch } from 'vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { hooksApi, type Delivery } from './hooks';
-  const props = defineProps<{ resource?: string; id?: string }>();
+  import { hooksApi, operationLabel, type HookOperation, type Delivery } from './hooks';
+  const props = defineProps<{ resource?: string; id?: string; operations?: ReadonlyMap<string, HookOperation> }>();
+  function action(item: Delivery) {
+    const op = props.operations?.get(item.resource);
+    return op ? operationLabel(op) : item.button;
+  }
   const busy = ref(false),
     rows = ref<Delivery[]>([]),
     query = ref(''),
@@ -55,7 +59,7 @@
     rows.value.filter(
       (i) =>
         (!status.value || color(i.result) === status.value) &&
-        [i.name, i.requestId, i.category, i.button].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())
+        [i.name, i.requestId, i.category, i.button, action(i)].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())
     )
   );
   let seq = 0;
@@ -98,6 +102,7 @@
     margin: 12px 0;
   }
   .summary {
+    min-width: 0;
     overflow-wrap: anywhere;
     line-height: 1.9;
   }
