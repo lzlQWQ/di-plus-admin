@@ -9,6 +9,7 @@ import type { BasicDeliveryAddressVO, BasicDeliveryAddressInput, BasicDeliveryAd
 
 /** 送货地址档案 */
 export const basicDeliveryAddressApi = {
+  updateDefault: (data: Pick<BasicDeliveryAddressVO, 'id' | 'version'>) => putRequest('/admin/basic/delivery-address/default', data),
   exportRows: (query: object) => getDownload('/admin/basic/delivery-address/exports', query),
   queryPage: (params: PageParamModel & BasicDeliveryAddressQueryDTO) =>
     getRequest('/admin/basic/delivery-address/page', params) as unknown as Promise<ResponseModel<PageResultModel<BasicDeliveryAddressVO>>>,

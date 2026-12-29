@@ -28,6 +28,7 @@
             :name="field.key"
             :data-change-field="field.key"
             :class="{ wide: (field.max ?? 0) >= 320 || field.kind === 'file' }"
+            :help="(resource === 'basicFreight' || resource === 'basicTrade') && !readOnly && !writable(field.key) ? '【无修改权限】' : undefined"
             :rules="
               writable(field.key) && (field.required || (field.key === 'code' && original.id))
                 ? [{ required: true, whitespace: !field.source, message: '请填写' + field.title }]
@@ -44,6 +45,15 @@
               @pending="uploading = $event"
             />
             <a-input v-else-if="field.key === 'supplierId' && supplierId" disabled :value="supplierLabel || original.supplierName || '当前供应商'" />
+            <CategoryTreeSelect
+              v-else-if="resource === 'basicTrade' && field.key === 'parentId' && writable('parentId')"
+              trade
+              :value="draft.parentId"
+              :exclude-id="original.id"
+              :historical-label="draft.parentId === original.parentId ? original.parentName ?? undefined : undefined"
+              :disabled="saving"
+              @update:value="set('parentId', $event)"
+            />
             <template v-else-if="field.source">
               <CommonSelect
                 v-if="writable(field.key)"
@@ -88,10 +98,34 @@
               un-checked-children="否"
               @update:checked="set(field.key, $event)"
             />
+            <a-date-picker
+              v-else-if="field.kind === 'date'"
+              value-format="YYYY-MM-DD"
+              :value="text(field.key)"
+              :disabled="!writable(field.key)"
+              @update:value="set(field.key, $event)"
+            />
+            <a-select
+              v-else-if="field.kind === 'tradeKind'"
+              :options="tradeKinds"
+              :value="text(field.key)"
+              :disabled="!writable(field.key)"
+              @update:value="set(field.key, $event)"
+            />
+            <a-input-number
+              v-else-if="field.kind === 'price'"
+              string-mode
+              :value="decimalControlValue(text(field.key))"
+              :formatter="decimalInput"
+              :min="0"
+              :precision="4"
+              :disabled="!writable(field.key)"
+              @update:value="set(field.key, $event)"
+            />
             <a-input-number
               v-else-if="field.kind === 'int'"
               :value="draft[field.key] as number"
-              :min="0"
+              :min="field.key === 'minQty' || field.key === 'maxQty' ? 1 : 0"
               :max="2147483647"
               :precision="0"
               :disabled="!writable(field.key)"
@@ -174,6 +208,7 @@
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import { computed, shallowRef, watch } from 'vue';
+  import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import ProductPhoto from '/@/components/business/product/product-photo.vue';
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
@@ -182,7 +217,7 @@
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import type { Id } from '/@/types/id';
   import { useCatalogEditor } from '/@/components/business/product/catalog';
-  import { covenantTypes, deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
+  import { tradeKinds, covenantTypes, deliveryArchives, type DeliveryResource, type DeliveryField } from './fields';
   const props = defineProps<{ navigation?: RecordNavigation; resource: DeliveryResource; supplierId?: Id; supplierLabel?: string }>();
   const fields: DeliveryField[] = deliveryArchives[props.resource].fields;
   const emit = defineEmits<{ reloadList: [id?: Id] }>();

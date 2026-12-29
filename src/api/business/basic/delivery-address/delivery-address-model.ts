@@ -18,6 +18,7 @@ export interface BasicDeliveryAddressVO {
   nameJa?: string | null;
   addressJa?: string | null;
   remark?: string | null;
+  defaultFlag?: boolean | null;
   disabledFlag?: boolean | null;
   readonly autoCode?: boolean;
   createBy?: Id | null;
@@ -47,6 +48,7 @@ export type BasicDeliveryAddressInput = Pick<
 >;
 
 export interface BasicDeliveryAddressQueryDTO {
+  defaultFlag?: boolean;
   keyword?: string;
   disabledFlag?: boolean;
 }

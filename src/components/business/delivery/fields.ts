@@ -5,10 +5,12 @@ import type { CommonSelectType } from '/@/components/system/common-select/loader
 export interface DeliveryField extends FieldSpec {
   group: string;
   max?: number;
-  kind?: 'int' | 'bool' | 'tax' | 'rate' | 'ref' | 'file';
+  kind?: 'int' | 'bool' | 'tax' | 'rate' | 'date' | 'price' | 'tradeKind' | 'ref' | 'file';
   source?: CommonSelectType;
   label?: keyof CatalogRow;
 }
+
+export const tradeKinds = ['港口', '港杂费', '船东', '运费', '进口费用', '出口费用', '外贸费用'].map((value) => ({ value }));
 
 export const covenantTypes = ['面料采购单', '辅料采购单', '预付款单', '外协加工单', '成品外购单', '物料加工单'].map((value) => ({ value }));
 
@@ -52,6 +54,42 @@ export const deliveryArchives = {
     ],
   },
 
+  basicFreight: {
+    tableId: TABLE_ID_CONST.BUSINESS.BASIC_FREIGHT,
+    businessType: 1038,
+    keyword: '名称 / 出发地 / 目的地',
+    fields: [
+      { key: 'name', title: '运价名称', group: '计价条件', required: true, max: 100 },
+      { key: 'supplierId', title: '供应商', group: '计价条件', required: true, kind: 'ref', source: 'freightSupplier', label: 'supplierName' },
+      { key: 'transportId', title: '运输方式', group: '计价条件', required: true, kind: 'ref', source: 'basicTransport', label: 'transportName' },
+      { key: 'depart', title: '出发地', group: '计价条件', required: true, max: 100 },
+      { key: 'destination', title: '目的地', group: '计价条件', required: true, max: 100 },
+      { key: 'beginDate', title: '生效日期', group: '计价条件', required: true, kind: 'date' },
+      { key: 'endDate', title: '截止日期', group: '计价条件', required: true, kind: 'date' },
+      { key: 'minQty', title: '起始数量', group: '计价条件', required: true, kind: 'int' },
+      { key: 'maxQty', title: '截止数量', group: '计价条件', required: true, kind: 'int' },
+      { key: 'unit', title: '计价单位', group: '计价条件', required: true, max: 20 },
+      { key: 'price', title: '单价', group: '计价条件', required: true, kind: 'price' },
+      { key: 'arrivalDays', title: '运输天数', group: '计价条件', kind: 'int' },
+      { key: 'remark', title: '备注', group: '计价条件', max: 500 },
+    ],
+  },
+  basicTrade: {
+    tableId: TABLE_ID_CONST.BUSINESS.BASIC_TRADE,
+    businessType: 1138,
+    keyword: '名称 / 类别 / 备注',
+    fields: [
+      { key: 'name', title: '项目名称', group: '费用档案', required: true, max: 100 },
+      { key: 'tradeKind', title: '项目类别', group: '费用档案', required: true, kind: 'tradeKind' },
+      { key: 'parentId', title: '上级项目', group: '费用档案', kind: 'ref', source: 'basicTrade', label: 'parentName' },
+      { key: 'transportId', title: '运输方式', group: '费用档案', kind: 'ref', source: 'basicTransport', label: 'transportName' },
+      { key: 'price', title: '费用单价', group: '费用档案', kind: 'price' },
+      { key: 'unit', title: '计价单位', group: '费用档案', max: 20 },
+      { key: 'nameEn', title: '英文名称', group: '费用档案', max: 160 },
+      { key: 'sortOrder', title: '同级顺序', group: '费用档案', kind: 'int' },
+      { key: 'remark', title: '备注', group: '费用档案', max: 500 },
+    ],
+  },
   basicTransport: {
     tableId: TABLE_ID_CONST.BUSINESS.BASIC_TRANSPORT,
     businessType: 304,

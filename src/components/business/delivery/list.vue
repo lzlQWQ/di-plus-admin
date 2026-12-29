@@ -1,6 +1,14 @@
 <template>
   <div class="product-catalog material-catalog" v-if="can('query') && ownerVisible" :class="{ 'delivery-embedded': supplierId }">
     <CategoryTreeSelect
+      v-if="resource === 'basicTrade' && view('parentId') && wide"
+      v-model:value="query.parentId"
+      sidebar="港口与进出口费用"
+      trade
+      :disabled="locked"
+      @change="search"
+    />
+    <CategoryTreeSelect
       v-if="resource === 'basicDeliveryCompany' && view('categoryId') && categoryVisible && wide"
       sidebar="送货公司分类"
       delivery
@@ -29,6 +37,12 @@
             @change="search"
           />
         </a-form-item>
+        <a-form-item v-if="resource === 'basicTrade' && view('parentId') && !wide" label="上级项目" class="query-form-item">
+          <CategoryTreeSelect trade v-model:value="query.parentId" width="220px" placeholder="全部项目" @change="search" />
+        </a-form-item>
+        <a-form-item v-if="resource === 'basicDeliveryAddress' && view('defaultFlag')" label="默认地址" class="query-form-item">
+          <BooleanSelect v-model:value="query.defaultFlag" true-label="是" false-label="否" placeholder="全部" @change="search" />
+        </a-form-item>
         <a-form-item v-if="view('disabledFlag')" label="状态" class="query-form-item">
           <BooleanSelect v-model:value="query.disabledFlag" true-label="停用" false-label="启用" placeholder="全部" @change="search" />
         </a-form-item>
@@ -56,7 +70,18 @@
           </a-button>
           <a-button v-if="can('add')" :disabled="locked || copying || !list.current" @click="copyCurrent">复制新增</a-button>
           <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
-          <ArchiveImport v-if="!supplierId && can('import')" :target="resource" :disabled="locked" @success="requestRefresh" />
+          <a-button
+            v-if="resource === 'basicDeliveryAddress' && can('default') && view('defaultFlag') && edit('defaultFlag')"
+            :disabled="locked || !list.current || list.current.disabledFlag"
+            @click="changeState('default')"
+          >{{ list.current?.defaultFlag ? '取消默认' : '设为默认' }}</a-button>
+          <template v-if="resource === 'basicFreight'">
+            <a-button v-if="can('approve') && readableTerms" :disabled="locked || !list.current || list.current.approvedFlag || list.current.disabledFlag" @click="changeState('approve')">审核</a-button>
+            <a-button v-if="can('revoke') && readableTerms" :disabled="locked || !list.current?.approvedFlag" @click="changeState('revoke')">撤审</a-button>
+            <a-button v-if="can('match') && readableTerms" :disabled="locked || !list.current" @click="list.current && quote?.showModal(list.current, false)">匹配运价</a-button>
+            <a-button v-if="can('history')" :disabled="locked || !list.current" @click="list.current && quote?.showModal(list.current, true)">历史运价</a-button>
+          </template>
+          <ArchiveImport v-if="resource !== 'basicTrade' && !supplierId && can('import') && (resource !== 'basicFreight' || (view('supplierId') && view('transportId') && user.canViewField('partnerSupplier', 'code')))" :target="resource" :disabled="locked" @success="requestRefresh" />
           <a-button v-if="can('export')" :disabled="locked" @click="exportRows">导出</a-button>
           <a-button
             v-if="user.hasPermission('support:dataChangeLog:query')"
@@ -107,7 +132,8 @@
         :scroll="{ x: 'max-content' }"
       >
         <template #bodyCell="{ column, text }">
-          <template v-if="column.dataIndex === 'factoryDeliveryAddress'">{{ text ? '是' : '否' }}</template>
+          <template v-if="column.dataIndex === 'approvedFlag'"><a-tag :color="text ? 'success' : 'default'">{{ text ? '已审核' : '未审核' }}</a-tag></template>
+          <template v-else-if="column.dataIndex === 'factoryDeliveryAddress'">{{ text ? '是' : '否' }}</template>
           <template v-else-if="column.dataIndex === 'defaultFlag'">
             <a-tag v-if="text" color="processing">默认</a-tag>
             <span v-else>否</span>
@@ -133,6 +159,7 @@
         />
       </div>
     </a-card>
+    <FreightQuote v-if="resource === 'basicFreight'" ref="quote" />
     <CatalogForm
       :resource="resource"
       :supplier-id="supplierId"
@@ -145,6 +172,10 @@
   <a-result v-else status="403" :title="resource === 'partnerSupplierAddress' ? '请检查档案查询权、供应商查询权及关联字段权限' : '请检查档案查询权限'" />
 </template>
 <script setup lang="ts">
+  import { message } from 'ant-design-vue';
+  import FreightQuote from '/@/views/business/basic/freight/components/freight-quote.vue';
+  import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
+  import { basicFreightApi } from '/@/api/business/basic/freight/freight-api';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -182,6 +213,8 @@
       ellipsis: true,
       width: field.kind === 'ref' || (field.max ?? 0) > 250 ? 235 : field.key === 'name' ? 205 : field.kind === 'bool' ? 135 : 155,
     }));
+  if (props.resource === 'basicDeliveryAddress') baseColumns.splice(2, 0, { title: '默认地址', dataIndex: 'defaultFlag', width: 112 });
+  if (props.resource === 'basicFreight') baseColumns.splice(1, 0, { title: '审核', dataIndex: 'approvedFlag', width: 100 });
   baseColumns.splice(5, 0, { title: '状态', dataIndex: 'disabledFlag', width: 94 });
   const {
     appliedQuery,
@@ -198,6 +231,8 @@
     form,
     locked,
     saved,
+    busy,
+    leave,
     create,
     batch,
     batchRows,
@@ -210,6 +245,28 @@
     refresh,
   } = useCatalogTable(props.resource, baseColumns);
 
+  const quote = ref<InstanceType<typeof FreightQuote>>();
+  const readableTerms = computed(() => (['supplierId', 'transportId', 'depart', 'destination', 'unit', 'price',
+    'minQty', 'maxQty', 'beginDate', 'endDate', 'approvedFlag', 'disabledFlag'] as const).every(view));
+  async function changeState(action: 'approve' | 'revoke' | 'default') {
+    const row = list.current;
+    const session = captureSession();
+    if (!row || locked.value || !(await leave()) || !isCurrentSession(session) || busy.value || list.current?.id !== row.id || !can(action)) return;
+    if (action === 'default' ? !(view('defaultFlag') && edit('defaultFlag')) : !readableTerms.value) return;
+    busy.value = true;
+    try {
+      const input = { id: row.id, version: row.version };
+      if (action === 'default') await basicDeliveryAddressApi.updateDefault(input);
+      else await basicFreightApi[action](input);
+      if (!isCurrentSession(session)) return;
+      message.success('操作成功');
+      await refresh();
+    } catch (error) {
+      if (isCurrentSession(session)) errorReporter.captureError(error);
+    } finally {
+      busy.value = false;
+    }
+  }
   const ownerVisible = computed(
     () =>
       props.resource !== 'partnerSupplierAddress' ||
@@ -225,6 +282,7 @@
     return reset();
   }
   function seed() {
+    if (props.resource === 'basicTrade') return { parentId: query.parentId };
     if (props.resource === 'basicCovenant') return { covenantType: query.covenantType };
     if (props.resource === 'partnerSupplierAddress') return { supplierId: props.supplierId || query.supplierId };
     if (props.resource === 'basicDeliveryCompany') return { categoryId: query.categoryId };
