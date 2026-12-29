@@ -13,6 +13,7 @@ export const usageTargets = {
     'cooperationProcess',
     'stockFinished',
     'salesOrder',
+    'stockSelfin',
     'stockAllocate',
     'stockSale',
     'stockSalereturn',

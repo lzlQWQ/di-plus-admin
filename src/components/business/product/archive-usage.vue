@@ -108,6 +108,7 @@
   import { useReportAccess } from '/@/components/business/stock/report-permissions';
   import { isSkuField, reportFields, type ReportField } from '/@/components/business/stock/report-fields';
   import { useSalesAccess } from '/@/views/business/sales/order/access';
+  import { canView as canViewStock } from '/@/api/business/stock/stock-api';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { availableUsage, usageColumns, usageLocation, usageTitle } from './usage';
 
@@ -162,6 +163,11 @@
       if (key === 'stockFinished') {
         const stockField = isSkuField(field) ? field : stockFields[field];
         return stockField && sourceView(stockField, '成品');
+      }
+      if (key === 'stockSelfin') {
+        if (field === 'quantity') return canViewStock('selfin', 'totalQuantity') && canViewStock('selfin', 'unit');
+        if (field === 'code') return canViewStock('selfin', 'number');
+        return (field === 'date' || field === 'status') && canViewStock('selfin', field);
       }
       if (key !== 'salesOrder') return true;
       const salesField = salesFields[field];

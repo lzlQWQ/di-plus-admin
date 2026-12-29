@@ -302,7 +302,7 @@
   const ids = computed(() => rows.value.flatMap((row) => (row.id ? [row.id] : [])));
   const editing = computed(() => !!(editor.value?.visible || destination.value?.visible));
   import { useUsageLink } from '/@/components/business/product/usage-link';
-  if (['allocate', 'sale', 'salereturn', 'factoryreject'].includes(kind)) useUsageLink(meta.resource, () => loading.value, async (id) => {
+  if (['selfin', 'allocate', 'sale', 'salereturn', 'factoryreject'].includes(kind)) useUsageLink(meta.resource, () => loading.value, async (id) => {
     if (blocked.value || editing.value || !editor.value) return false;
     list.clear();
     list.locate(id);

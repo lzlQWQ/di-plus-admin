@@ -281,6 +281,7 @@ export const TABLE_ID_CONST = {
     cooperationProcess: 31224,
     stockFinished: 31225,
     salesOrder: 31226,
+    stockSelfin: 31240,
     stockAllocate: 31227,
     stockSale: 31228,
     stockSalereturn: 31229,

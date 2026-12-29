@@ -157,6 +157,43 @@ describe('款号与面辅料的使用记录', () => {
     await click(root, '销售订单');
     expect(request()).toEqual({ target: 'salesOrder', pageNum: 1, pageSize: pager()['page-size'] });
   });
+  it('成品入库单只在款号入口可见，撤销仓库、报工、排产或生产来源时不再显示', () => {
+    expect(availableUsage('productItem', user)).toContain('stockSelfin');
+    expect(availableUsage('materialItem', user)).not.toContain('stockSelfin');
+    expect(availableUsage('materialAccessory', user)).not.toContain('stockSelfin');
+    for (const grant of [
+      'product:item:usage', 'stock:selfin:query', 'basic:warehouse:query', 'basicWarehouse.name', 'basicWarehouse.code',
+      'stockSelfin.number', 'stockSelfin.lines', 'stockSelfin.styleId', 'stockSelfin.progressId',
+      'supply:progress:query', 'supplyProgress.sourceId', 'supply:schedule:query', 'supplySchedule.productionId',
+      'order:productionorder:query', 'productionOrder.lines', 'productionOrderLine.itemId',
+    ]) {
+      deny.add(grant);
+      expect(availableUsage('productItem', user), grant).not.toContain('stockSelfin');
+      deny.clear();
+    }
+  });
+  it('从款号只读反查成品入库单，保留原单主键，撤回单位权限后隐藏整单数量', async () => {
+    deny.add('stock:selfin:transfer');
+    const { root, table, open, push } = await mount();
+    mocks.getRequest.mockResolvedValue({ data: { ...record.data, columns: ['code', 'date', 'status', 'quantity', 'amount'] } });
+    await click(root, '成品入库单');
+    expect(all(root).find((n) => n.type === 'operator')!.props['table-id']).toBe(31240);
+    expect(mocks.getRequest).toHaveBeenLastCalledWith(
+      '/admin/product/item/' + id + '/usage',
+      expect.objectContaining({ target: 'stockSelfin', pageNum: 1 }),
+      expect.anything()
+    );
+    const labels = () => table()!.props.columns.map((c: { title: string }) => c.title);
+    expect(labels()).toEqual(['单据编号', '开单日期', '状态', '整单数量']);
+    deny.add('stockSelfin.unit');
+    await settle();
+    expect(labels()).toEqual(['单据编号', '开单日期', '状态']);
+    await open();
+    expect(push).toHaveBeenCalledWith({ path: '/business/stock/selfin/list', query: { usageId: id } });
+    deny.add('stockSelfin.progressId');
+    await settle();
+    expect(content(root)).not.toContain('成品入库单');
+  });
   it('销售订单仅允许从款号入口查看，逐项复核销售、款号和条码的关联字段', () => {
     expect(availableUsage('productItem', user)).toContain('salesOrder');
     expect(availableUsage('materialItem', user)).not.toContain('salesOrder');

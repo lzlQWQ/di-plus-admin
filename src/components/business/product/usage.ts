@@ -1,6 +1,7 @@
 import { usageTargets, type UsageField, type UsageTarget, type UsageSource } from '/@/api/business/product/usage-api';
 import { modules, workspaceRights } from '/@/components/business/design/modules';
 import { skuAccess } from '/@/components/business/product/sku/access';
+import { canView as canViewStock } from '/@/api/business/stock/stock-api';
 import { isSkuField, titles as stockTitles } from '/@/components/business/stock/report-fields';
 import type { Id } from '/@/types/id';
 
@@ -43,6 +44,9 @@ export function availableUsage(source: UsageSource, user: Parameters<typeof skuA
         return (
           view(target, 'number', 'lines', 'skuId') && (['itemId', 'itemColorId', 'itemSizeId'] as const).every(skuAccess('productBarcode', user).view)
         );
+      case 'stockSelfin':
+        // 仅查询原单，沿用报工、排产和生产订单的来源条件，不要求转单权。
+        return warehouse() && view(target, 'number', 'lines', 'styleId', 'progressId') && canViewStock('selfin', 'progressId');
       case 'stockSale':
       case 'stockSalereturn':
       case 'stockAllocate':
