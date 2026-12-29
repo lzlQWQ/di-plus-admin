@@ -243,6 +243,7 @@ export const archives = {
       { field: 'price', title: '单价' },
       { field: 'arrivalDays', title: '运输天数' },
       { field: 'remark', title: '备注' },
+      { field: 'currencyId', title: '报价币种' },
     ],
   },
   basicTransport: {

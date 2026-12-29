@@ -61,6 +61,7 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   repairField?: 'repairReviewId' | 'repairLineId';
   repairParent?: Id;
   inspectionSource?: string;
+  tradeKind?: string;
   financeKind?: Kind;
   salesField?: 'customerId' | 'skuId' | 'costMaterialId';
   financeField?: Reference;
@@ -192,7 +193,10 @@ export const COMMON_SELECT_LOADER_MAP = {
   basicDeliveryCategory: async () => (await basicDeliveryCategoryApi.queryOptions()).data,
   deliverySupplier: async () => (await partnerSupplierAddressApi.suppliers()).data,
   freightSupplier: async () => (await basicFreightApi.suppliers()).data,
-  basicTrade: async () => (await basicTradeApi.queryOptions()).data,
+  basicTrade: async (params?: CommonSelectParams) => {
+    const rows = (await basicTradeApi.queryOptions()).data;
+    return params?.tradeKind ? rows.filter((row) => row.label?.startsWith(params.tradeKind + ' · ')) : rows;
+  },
   basicTransport: async () => (await basicTransportApi.queryOptions()).data,
   basicBankAccount: async () => (await basicBankAccountApi.queryOptions()).data,
   basicDeliveryCompany: async () => (await basicDeliveryCompanyApi.queryOptions()).data,

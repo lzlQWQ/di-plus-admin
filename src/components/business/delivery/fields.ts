@@ -72,6 +72,7 @@ export const deliveryArchives = {
       { key: 'price', title: '单价', group: '计价条件', required: true, kind: 'price' },
       { key: 'arrivalDays', title: '运输天数', group: '计价条件', kind: 'int' },
       { key: 'remark', title: '备注', group: '计价条件', max: 500 },
+      { key: 'currencyId', title: '报价币种', group: '计价条件', kind: 'ref', source: 'basicCurrency', label: 'currencyName' },
     ],
   },
   basicTrade: {

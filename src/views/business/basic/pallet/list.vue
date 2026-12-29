@@ -86,7 +86,7 @@
         </template>
       </RecordTable>
       <div class="query-table-page">
-        <span>已选 {{ list.selected.length }} 条</span>
+        <span class="record-count">已选 {{ list.selected.length }} 条</span>
         <a-pagination
           :current="query.pageNum"
           :page-size="query.pageSize"
@@ -99,12 +99,12 @@
         />
       </div>
     </a-card>
-    <a-modal v-model:open="reportOpen" title="仓位报表" :width="900" :footer="null">
+    <a-modal v-model:open="reportOpen" title="仓位报表" centered :width="900" :footer="null">
       <RecordTable
         row-key="key"
         :columns="reportColumns"
         :data-source="summary"
-        :scroll="{ x: 'max-content' }"
+        :scroll="{ x: 'max-content', y: 'max(120px, 65dvh - 84px)' }"
         size="small"
         :table-id="TABLE_ID_CONST.BUSINESS.BASIC_PALLET_REPORT"
         :pagination="false"

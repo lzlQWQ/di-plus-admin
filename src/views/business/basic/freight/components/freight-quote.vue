@@ -1,6 +1,6 @@
 <template>
   <a-modal v-model:open="open" :width="780" :title="historical ? '历次审核运价' : '按发运日期和数量匹配运价'" @cancel="close">
-    <a-space v-if="!historical" wrap>
+    <a-space v-if="!historical" class="freight-filters">
       <span>{{ source?.supplierName }} · {{ source?.transportName }} · {{ source?.depart }} → {{ source?.destination }}</span>
       <a-date-picker v-model:value="date" value-format="YYYY-MM-DD" :disabled="pending" placeholder="发运日期" @change="rows = []" />
       <a-input-number v-model:value="qty" :min="1" :precision="0" :disabled="pending" placeholder="数量" @change="rows = []" />
@@ -11,6 +11,10 @@
       <a-descriptions v-for="row in rows" :key="row.version" size="small" bordered :column="{ xs: 1, sm: 2 }" :title="'版本 ' + row.version">
         <a-descriptions-item v-for="field in columns" :key="field.key" :label="field.title">
           {{ field.key === 'price' ? displayDecimal(row.price) : row[field.key] ?? '—' }}
+        </a-descriptions-item>
+        <a-descriptions-item v-if="!historical && qty && row.price && view('price')" label="试算运费">
+          {{ displayDecimal(freightAmount(row.price, qty)) }}
+          <span v-if="view('currencyId')">{{ row.currencyName || '未标币种，请核对原报价' }}</span>
         </a-descriptions-item>
       </a-descriptions>
     </a-spin>
@@ -24,6 +28,8 @@
 </template>
 <script setup lang="ts">
   import { computed, ref, watch } from 'vue';
+  import { freightAmount } from '/@/api/business/basic/freight/freight-model';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { basicFreightApi } from '/@/api/business/basic/freight/freight-api';
   import type { BasicFreightVO } from '/@/api/business/basic/freight/freight-model';
   import { deliveryArchives } from '/@/components/business/delivery/fields';
@@ -33,6 +39,7 @@
   import { displayDecimal } from '/@/lib/decimal';
 
   const { can, view } = useCatalogAccess('basicFreight');
+  const user = useUserStore();
   const source = ref<BasicFreightVO>();
   const rows = ref<BasicFreightVO[]>([]);
   const date = ref<string | null>();
@@ -40,12 +47,12 @@
   const historical = ref(false);
   const open = ref(false);
   const pending = ref(false);
-  const allowed = computed(() => can('query') && can(historical.value ? 'history' : 'match'));
+  const allowed = computed(() => can('query') && (historical.value ? can('history') : can('match') && view('price') && view('currencyId')));
   const columns = computed(() => {
     const visible: { key: keyof BasicFreightVO; title: string }[] = [];
     for (const field of deliveryArchives.basicFreight.fields) {
       if (!view(field.key)) continue;
-      const key = field.key === 'supplierId' ? 'supplierName' : field.key === 'transportId' ? 'transportName' : field.key;
+      const key = field.key === 'supplierId' ? 'supplierName' : field.key === 'transportId' ? 'transportName' : field.key === 'currencyId' ? 'currencyName' : field.key;
       visible.push({ key, title: field.title });
     }
     if (view('updateTime')) visible.push({ key: 'updateTime', title: '记录时间' });
@@ -59,6 +66,7 @@
     source.value = undefined;
   }
   watch(allowed, (value) => { if (!value) close(); });
+  watch(() => user.permissionVersion, close);
   function showModal(row: BasicFreightVO, history: boolean) {
     close();
     historical.value = history;
@@ -93,3 +101,10 @@
   }
   defineExpose({ showModal });
 </script>
+<style scoped>
+  .freight-filters {
+    display: flex;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+</style>

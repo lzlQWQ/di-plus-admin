@@ -113,6 +113,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
+        empty-hint="默认仓库按业务类型、适用部门和物料分类匹配。"
         :columns="companyTools?.arranged ?? columns"
         :data-source="displayRows"
         :loading="loading"

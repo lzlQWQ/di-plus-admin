@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { freightAmount } from '/@/api/business/basic/freight/freight-model';
 import { basicFreightApi } from '/@/api/business/basic/freight/freight-api';
 import { basicTradeApi } from '/@/api/business/basic/trade/trade-api';
 import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
@@ -23,6 +24,12 @@ describe('运价和港口费用', () => {
       ['/admin/basic/freight/revocation', ref],
       ['/admin/basic/delivery-address/default', ref],
     ]);
+  });
+
+  it('按实际数量一次取整到分，大额报价保留乘积精度', () => {
+    expect(freightAmount('0.335', 3)).toBe('1.01');
+    expect(freightAmount('0.0000', 40)).toBe('0.00');
+    expect(freightAmount('99999999999999.9999', 2147483647)).toBe('214748364699999999785251.64');
   });
 
   it('匹配和快照分开读取，不触发写入', () => {

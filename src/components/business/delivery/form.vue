@@ -85,11 +85,11 @@
               v-else-if="dictKeys[field.key]"
               :value="text(field.key)"
               :disabled="!writable(field.key)"
-              allow-clear
               :options="dictOptions(field.key)"
-              placeholder="选择常用项或填写历史名称"
               @update:value="set(field.key, $event)"
-            />
+            >
+              <a-input allow-clear placeholder="选择常用项或填写历史名称" />
+            </a-auto-complete>
             <a-switch
               v-else-if="field.kind === 'bool'"
               :checked="!!draft[field.key]"

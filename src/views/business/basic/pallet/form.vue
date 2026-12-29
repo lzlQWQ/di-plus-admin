@@ -46,7 +46,7 @@
                   v-if="edit('warehouseId') && !sheet.loaded"
                   type="palletWarehouse"
                   :value="sheet.warehouseId ?? undefined"
-                  :disabled="loadingBox || (!!sheet.locationId && !edit('locationId'))"
+                  :disabled="loadingBox || (!!sheet.locationId && (!edit('locationId') || !source(true)))"
                   @update:value="changeWarehouse"
                   :historical-label="sheet.warehouseId === initial.warehouseId ? initial.warehouseName : undefined"
                   remote-search
@@ -63,14 +63,17 @@
                   type="palletLocation"
                   :value="sheet.locationId ?? undefined"
                   :params="{ warehouseId: sheet.warehouseId ?? undefined }"
-                  :disabled="!sheet.warehouseId || loadingBox"
+                  :disabled="!sheet.warehouseId || loadingBox || (sheet.loaded === true && !sheet.lines)"
                   @update:value="sheet.locationId = Array.isArray($event) ? $event[0] : $event"
                   :historical-label="sheet.locationId === initial.locationId ? initial.locationName : undefined"
                   remote-search
-                  placeholder="先选仓库"
+                  :placeholder="sheet.warehouseId ? '选择本仓空闲库位' : '先选仓库'"
                 />
                 <a-input v-else disabled :value="sheet.locationName || '—'" />
               </a-form-item>
+            </a-col>
+            <a-col v-if="positionHint" :span="24" class="position-hint">
+              <a-alert show-icon type="info" :message="positionHint" />
             </a-col>
             <a-col v-if="view('remark') && design.shown('remark')" :span="24">
               <a-form-item label="备注" name="remark">
@@ -222,6 +225,20 @@
       (user.canViewField(resource, 'name') || user.canViewField(resource, 'code'))
     );
   }
+  const positionHint = computed(() => {
+    if (creating.value || !editable.value || !source(false)) return '';
+    if (sheet.value.loaded && source(true) && edit('locationId') && design.shown('locationId')) {
+      return sheet.value.lines
+        ? '托盘上有箱贴，可直接改到本仓空闲库位。换仓前请先卸下全部箱贴。'
+        : '托盘上有箱贴，调整库位需要在盘箱贴及装箱来源查看权限。';
+    }
+    if (sheet.value.warehouseId !== initial.value.warehouseId && initial.value.warehouseId) {
+      return sheet.value.warehouseId
+        ? '保存时将解除原仓位并绑定新仓位。如需指定库位，请在本次保存前选好。'
+        : '保存时将解除仓库和库位绑定。';
+    }
+    return '';
+  });
   const lineAction = computed(
     () => !!sheet.value.lines && lineView('boxCode') && user.canEditField('basicPallet', 'lines') && user.hasPermission('stock:packing:query')
   );
@@ -388,6 +405,9 @@
   defineExpose({ showModal, requestClose, busy, opened });
 </script>
 <style scoped>
+  .position-hint {
+    margin-bottom: 12px;
+  }
   .detail {
     margin-top: 12px;
   }

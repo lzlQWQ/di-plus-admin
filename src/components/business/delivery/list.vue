@@ -246,7 +246,7 @@
   } = useCatalogTable(props.resource, baseColumns);
 
   const quote = ref<InstanceType<typeof FreightQuote>>();
-  const readableTerms = computed(() => (['supplierId', 'transportId', 'depart', 'destination', 'unit', 'price',
+  const readableTerms = computed(() => (['supplierId', 'transportId', 'currencyId', 'depart', 'destination', 'unit', 'price',
     'minQty', 'maxQty', 'beginDate', 'endDate', 'approvedFlag', 'disabledFlag'] as const).every(view));
   async function changeState(action: 'approve' | 'revoke' | 'default') {
     const row = list.current;

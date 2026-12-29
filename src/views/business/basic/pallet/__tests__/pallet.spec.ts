@@ -15,4 +15,10 @@ describe('托盘主档差异', () => {
   it('去除无意义空白并忽略数量和审计属性', () => {
     expect(palletChanges({ name: ' 南区 ', quantity: 10, createByName: '张' }, { name: '南区' }, () => true)).toEqual({});
   });
+  it('直接换仓和库位只发一次差异，同仓移位不发送数量或未改的仓库', () => {
+    const before = { warehouseId: '1', locationId: '11', boxCount: 0, quantity: 0 };
+    expect(palletChanges({ warehouseId: '2', locationId: '22' }, before, () => true)).toEqual({ warehouseId: '2', locationId: '22' });
+    expect(palletChanges({ warehouseId: '2' }, before, () => true)).toEqual({ warehouseId: '2', locationId: null });
+    expect(palletChanges({ warehouseId: '1', locationId: '12', quantity: 7 }, before, () => true)).toEqual({ locationId: '12' });
+  });
 });

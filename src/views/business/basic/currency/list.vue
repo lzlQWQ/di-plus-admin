@@ -40,10 +40,10 @@
         <span>当前本位币</span>
         <strong>{{ standards.find((item) => item.value === query.standardId)?.label || '本位币已变更' }}</strong>
       </div>
-      <a-space wrap>
-        <a-button size="small" v-if="canPeriod && dates" @click="changePeriod(null, [])">全部期间</a-button>
-        <a-button size="small" @click="showGroup()">返回全部币种</a-button>
-      </a-space>
+      <div class="archive-query-actions">
+        <a-button v-if="canPeriod && dates" @click="changePeriod(null, [])">全部期间</a-button>
+        <a-button @click="showGroup()">返回全部币种</a-button>
+      </div>
     </section>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">

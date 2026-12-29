@@ -23,13 +23,17 @@
         </a-form-item>
       </a-space>
     </a-form>
-    <p v-if="result">单价 {{ result.price }} × {{ draft.qty }} {{ draft.unit }}，运费 {{ result.amount }}</p>
-    <p>请确认报价与单据币种{{ currencyName ? '（' + currencyName + '）' : '' }}一致。仅带入试算金额，保存前请补充科目。</p>
+    <p v-if="result">单价 {{ displayDecimal(result.price) }} × {{ draft.qty }} {{ draft.unit }}，运费 {{ displayDecimal(result.amount) }}</p>
+    <p v-if="result?.currencyName">报价币种与单据一致（{{ result.currencyName }}）。</p>
+    <a-checkbox v-else-if="result" v-model:checked="confirmed" aria-label="确认报价币种" :disabled="!currencyName">
+      运价未标币种。我已核对原报价，确认币种为{{ currencyName || '单据币种（请先重新选择）' }}。
+    </a-checkbox>
+    <p>仅带入试算金额，不换算币种。保存前请补充科目。</p>
     <template #footer>
       <a-space wrap>
         <a-button @click="close">取消</a-button>
         <a-button :disabled="!ready" :loading="pending" @click="estimate">试算运费</a-button>
-        <a-button type="primary" :disabled="!result || pending" @click="apply">带入运费</a-button>
+        <a-button type="primary" :disabled="!canApply" @click="apply">带入运费</a-button>
       </a-space>
     </template>
   </RecordPanel>
@@ -37,7 +41,8 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
-  import Decimal from 'decimal.js';
+  import { displayDecimal } from '/@/lib/decimal';
+  import { freightAmount } from '/@/api/business/basic/freight/freight-model';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
   import { basicFreightApi } from '/@/api/business/basic/freight/freight-api';
@@ -59,6 +64,7 @@
     'destination',
     'unit',
     'price',
+    'currencyId',
     'minQty',
     'maxQty',
     'beginDate',
@@ -70,12 +76,16 @@
     () =>
       ['basic:freight:query', 'basic:freight:match', 'basic:transport:query', 'partner:supplier:query'].every((key) => user.hasPermission(key)) &&
       terms.every((key) => user.canViewField('basicFreight', key)) &&
+      user.hasPermission('basic:currency:query') &&
+      ['code', 'name'].every((key) => user.canViewField('basicCurrency', key)) &&
       user.canViewField('basicTransport', 'name') &&
       user.canViewField('partnerSupplier', 'name')
   );
   const visible = ref(false);
   const pending = ref(false);
-  const result = ref<{ price: string; amount: string }>();
+  const result = ref<{ price: string; amount: string; currencyName?: string }>();
+  const confirmed = ref(false);
+  const canApply = computed(() => !!result.value && !pending.value && !!(result.value.currencyName || (confirmed.value && props.currencyName)));
   const draft = ref<Partial<BasicFreightMatch>>({});
   const ready = computed(() => {
     const { transportId, depart, destination, qty, unit, date } = draft.value;
@@ -90,7 +100,7 @@
     draft.value = {};
     result.value = undefined;
   }
-  watch([() => props.supplierId, () => props.currencyId, () => props.disabled, allowed, () => user.permissionVersion], close);
+  watch([() => props.supplierId, () => props.currencyId, () => props.currencyName, () => props.disabled, allowed, () => user.permissionVersion], close);
   onBeforeUnmount(close);
   watch(
     draft,
@@ -108,18 +118,20 @@
   }
   async function estimate() {
     const { transportId, depart, destination, qty, date, unit } = draft.value;
-    const supplierId = props.supplierId;
-    if (!active() || !ready.value || pending.value || !supplierId || !transportId || !depart || !destination || !unit || !date || !qty) return;
+    const { supplierId, currencyId } = props;
+    if (!active() || !ready.value || pending.value || !supplierId || !currencyId || !transportId || !depart || !destination || !unit || !date || !qty) return;
     const ticket = ++epoch;
     pending.value = true;
     result.value = undefined;
+    confirmed.value = false;
     try {
-      const { data } = await basicFreightApi.match({ supplierId, transportId, depart, destination, qty, date, unit });
+      const { data } = await basicFreightApi.match({ supplierId, currencyId, transportId, depart, destination, qty, date, unit });
       if (ticket !== epoch || !active()) return;
       if (!data?.price || data.supplierId !== supplierId || data.transportId !== transportId) return message.warning('请核对报价与供应商及运输方式');
-      const amount = new Decimal(data.price).times(qty).toFixed(2, Decimal.ROUND_HALF_UP);
+      if (data.currencyId && (data.currencyId !== currencyId || !data.currencyName)) return message.warning('请核对报价币种与单据币种');
+      const amount = freightAmount(data.price, qty);
       if (numberIssue(amount, 'amount', false)) return message.warning('运费超出可录入的金额范围');
-      result.value = { price: data.price, amount };
+      result.value = { price: data.price, amount, currencyName: data.currencyId ? data.currencyName ?? undefined : undefined };
     } catch (error) {
       if (ticket === epoch && active()) errorReporter.captureError(error);
     } finally {
@@ -127,7 +139,7 @@
     }
   }
   function apply() {
-    if (!active() || !result.value || pending.value) return;
+    if (!active() || !result.value || !canApply.value) return;
     emit('apply', result.value.amount);
     close();
   }
