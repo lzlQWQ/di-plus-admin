@@ -19,9 +19,6 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
         attrs.open ? h('panel', attrs, [slots.default?.(), slots.footer?.()]) : null,
   }),
 }));
-vi.mock('/@/components/framework/record-list/record-table.vue', async () => ({
-  default: (await import('/@/test-utils/renderer')).container('grid'),
-}));
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/row-fields.vue', () => ({ default: () => null }));
@@ -92,6 +89,30 @@ let unmount: (() => void) | undefined;
 function mount(current: BidLine, record = doc, referenceOnly = false) {
   const root = node('root');
   const app = renderer.createApp({ render: () => h(BidWorkflow, { doc: record, line: current, disabled: false, referenceOnly }) });
+  // 使用真实 RecordTable。主列表保留选行入口，审批对照表通过实际表头和单元格插槽渲染。
+  app.component(
+    'a-table',
+    defineComponent({
+      inheritAttrs: false,
+      setup(_, { attrs, slots }) {
+        return () => {
+          const columns = attrs.columns as { dataIndex: string; title: string }[];
+          const rows = attrs.dataSource as object[];
+          const props = { ...attrs, 'data-source': rows };
+          if (attrs['custom-row']) return h('grid', props);
+          return h('grid', props, [
+            ...columns.map((column) => h('heading', slots.headerCell?.({ column }) ?? column.title)),
+            ...rows.map((row) =>
+              h(
+                'row',
+                columns.map((column) => h('cell', slots.bodyCell?.({ column, record: row })))
+              )
+            ),
+          ]);
+        };
+      },
+    })
+  );
   for (const tag of [
     'button',
     'tabs',
@@ -265,6 +286,14 @@ describe('询价办理窗口', () => {
     await click(root, '审批');
     expect(content(find('panel'))).toContain('原中标报价');
     expect(content(find('panel'))).toContain('拟中标报价');
+    const comparison = all(find('panel')).filter((item) => item.type === 'row');
+    expect(comparison.map((row) => row.children.filter((item) => item.type === 'cell').map(content))).toEqual(
+      expect.arrayContaining([
+        ['供方', '乙', '甲'],
+        ['本批总价', '2300', '2500'],
+        ['开模费', '500', '500'],
+      ])
+    );
     const model = find('form').props.model;
     model.approved = false;
     await click(root, '确认审批');

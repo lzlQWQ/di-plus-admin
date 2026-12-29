@@ -108,6 +108,8 @@ export interface BidEvent extends Audit {
   oldQuoteId?: Id;
   reason?: string;
   deadline?: string;
+  applicantId?: Id;
+  approverId?: Id;
   applicantName?: string;
   approverName?: string;
   requestId?: Id;
@@ -222,6 +224,18 @@ export function bidAccess(user: Pick<ReturnType<typeof useUserStore>, 'permissio
   const comparable = () =>
     can('compare') &&
     ['quotes', 'archiveId', 'quantity', 'unitName', 'price', 'moldFee', 'allocated', 'taxFee', 'taxIncluded', 'currencyId', 'total'].every(view);
+  function comparison(prior?: Quote, proposal?: Quote, lowest?: Quote, transfer = false) {
+    const result: { title: string; quote: Quote }[] = [];
+    if (!comparable()) return result;
+    if (prior) result.push({ title: transfer ? '中标报价' : '原中标报价', quote: prior });
+    if (proposal) result.push({ title: '拟中标报价', quote: proposal });
+    if (proposal && lowest && view('lowestQuoteId')) {
+      const same = result.find((column) => column.quote.id === lowest.id);
+      if (same) same.title += ' · 最低总价';
+      else result.push({ title: '最低总价', quote: lowest });
+    }
+    return result;
+  }
   const initialLine = (record: BidVO, focus?: Id) => {
     if (!view('lines')) return;
     const lines = record.lines ?? [];
@@ -235,7 +249,7 @@ export function bidAccess(user: Pick<ReturnType<typeof useUserStore>, 'permissio
   };
   const editableKind = (kind: Kind) => processFields[kind].every(create);
   const missingCreation = () => [...requiredHeader, ...requiredLine].filter((k) => !create(k)).map((k) => labels[k]);
-  return { view, can, write, create, comparable, editableKind, missingCreation, initialLine };
+  return { view, can, write, create, comparable, comparison, editableKind, missingCreation, initialLine };
 }
 
 export function canOperate(doc: BidVO, action: Action, line?: BidLine) {
@@ -306,22 +320,28 @@ export function validateQuote(row: QuoteEntry) {
 }
 // 完整字段可见时仅供录入核对。比价与审批始终使用服务端核定的总价、差额和最低价标识。
 const Money = Decimal.clone({ precision: 44 });
-export function estimate(row: QuoteEntry) {
+export function estimate(row: QuoteEntry, kind?: Kind) {
   if (missingField(row, ['price', 'quantity', 'taxIncluded', 'taxFee', 'moldFee', 'allocated'])) return;
-  return new Money(row.price!)
-    .times(row.quantity!)
-    .plus(row.taxIncluded ? '0' : row.taxFee!)
-    .plus(row.allocated ? row.moldFee! : '0')
-    .toFixed();
+  if (!kind) return;
+  return kind === 'METAL' ? new Money(row.price!).times(row.quantity!).toFixed() : new Money(row.price!).toFixed();
+}
+export function unitPrice(row: QuoteEntry) {
+  if (!row.price || !row.quantity || !new Money(row.quantity).gt(0)) return;
+  return new Money(row.price).div(row.quantity).toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toFixed();
+}
+// 仅按详情返回的有效报价与差额提示审批路径；服务端提交时会重算。
+export function lowestAward(line: BidLine | undefined, quote: Quote | undefined, quotes: Quote[]) {
+  return (
+    quote?.current === true &&
+    quote.id === line?.lowestQuoteId &&
+    quote.delta != null &&
+    new Decimal(quote.delta).isZero() &&
+    !quote.difference &&
+    !quotes.some((q) => q.current === true && (q.delta == null || !!q.difference))
+  );
 }
 export function needsReason(action: Action, line?: BidLine, quote?: Quote, approved?: boolean) {
-  if (action === 'award')
-    return (
-      !line?.lowestQuoteId ||
-      (quote?.id !== line.lowestQuoteId && (quote?.delta == null || !new Decimal(quote.delta).isZero())) ||
-      !!quote?.difference ||
-      quote?.state === 'LIMITED'
-    );
+  if (action === 'award') return !line?.lowestQuoteId || quote?.id !== line.lowestQuoteId || !!quote?.difference || quote?.state === 'LIMITED';
   if (action === 'approve') return approved === false;
   return ['withdraw', 'change', 'reopen', 'close', 'void'].includes(action);
 }

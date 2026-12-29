@@ -4,6 +4,8 @@ import {
   canOperate,
   createPayload,
   estimate,
+  lowestAward,
+  unitPrice,
   needsReason,
   validateDemand,
   validateQuote,
@@ -93,15 +95,50 @@ describe('询价需求', () => {
   });
 });
 describe('T09 代录与定标', () => {
-  it('同批开模费计入总价，最低单价未必最低总价', () => {
-    expect(estimate(entry)).toBe('2500');
-    expect(estimate({ ...entry, price: '2.30', moldFee: '0' })).toBe('2300');
-    expect(estimate({ ...entry, allocated: false })).toBe('2000');
+  it('仅全部当前报价可比且所选总价最低时直达，历史版不干扰新轮', () => {
+    const best = { ...quote, delta: '0.00' };
+    const tie = { ...best, id: '4' };
+    const costlier = { ...best, id: '5', delta: '0.01' };
+    const other = { ...quote, id: '6', difference: '币种不同' };
+    expect(lowestAward(line, best, [best, tie, costlier])).toBe(true);
+    expect(lowestAward(line, tie, [best, tie, costlier])).toBe(false);
+    expect(lowestAward(line, costlier, [best, costlier])).toBe(false);
+    expect(lowestAward(line, best, [best, other])).toBe(false);
+    expect(lowestAward(line, best, [best, { ...other, current: false }])).toBe(true);
   });
-  it('含税时不叠加税费，未税精确加总，小数不转浮点，隐藏金额不反推', () => {
-    expect(estimate({ ...entry, taxFee: '100' })).toBe('2500');
-    expect(estimate({ ...entry, price: '0.00000001', quantity: '0.00000001', taxIncluded: false, taxFee: '0.2' })).toBe('500.2000000000000001');
-    expect(estimate({ ...entry, taxFee: undefined })).toBeUndefined();
+  it('拟中标、原中标与最低价并列展示，同一版本不重复，撤权后隐藏比较', () => {
+    const denied = new Set<string>();
+    const { comparison } = bidAccess({
+      permissionsReady: true,
+      hasPermission: (key: string) => !denied.has(key),
+      canViewField: (_: string, key: string) => !denied.has(key),
+      canEditField: () => true,
+    });
+    const prior = { ...quote, id: '4' };
+    const proposal = { ...quote, id: '5' };
+    expect(comparison(prior, proposal, quote).map((c) => c.quote.id)).toEqual(['4', '5', '3']);
+    expect(comparison(undefined, quote, quote)).toEqual([{ title: '拟中标报价 · 最低总价', quote }]);
+    expect(comparison(prior, undefined, quote, true)).toEqual([{ title: '中标报价', quote: prior }]);
+    denied.add('lowestQuoteId');
+    expect(comparison(undefined, proposal, quote)).toEqual([{ title: '拟中标报价', quote: proposal }]);
+    denied.add('srm:bid:compare');
+    expect(comparison(prior, proposal, quote)).toEqual([]);
+  });
+  it('金属件按用量，开模费单列，绣花与压条按整行报价并折算采购单价', () => {
+    expect(estimate(entry, 'METAL')).toBe('2000');
+    expect(estimate({ ...entry, price: '2.30', moldFee: '0' }, 'METAL')).toBe('2300');
+    expect(estimate({ ...entry, allocated: false }, 'METAL')).toBe('2000');
+    expect(estimate(entry, 'EMBROIDERY')).toBe('2');
+    expect(estimate(entry, 'TRIM')).toBe('2');
+    expect(unitPrice(entry)).toBe('0.002');
+    expect(unitPrice({ ...entry, quantity: '3' })).toBe('0.66666667');
+  });
+  it('税费单列，小数不转浮点，隐藏金额不反推', () => {
+    expect(estimate({ ...entry, taxFee: '100' }, 'METAL')).toBe('2000');
+    expect(estimate({ ...entry, price: '0.00000001', quantity: '0.00000001', taxIncluded: false, taxFee: '0.2' }, 'METAL')).toBe(
+      '0.0000000000000001'
+    );
+    expect(estimate({ ...entry, taxFee: undefined }, 'METAL')).toBeUndefined();
   });
   it('代录保留有效否值、零费用，缺凭证或单价非正禁止提交', () => {
     expect(validateQuote({ ...entry, allocated: false, moldFee: '0' })).toBeUndefined();
@@ -114,7 +151,7 @@ describe('T09 代录与定标', () => {
   });
   it('非最低、不可比、限制、换标、驳回必须说明', () => {
     expect(needsReason('award', line, quote)).toBe(false);
-    expect(needsReason('award', line, { ...quote, id: '4', delta: '0.00000000' })).toBe(false);
+    expect(needsReason('award', line, { ...quote, id: '4', delta: '0.00000000' })).toBe(true);
     expect(needsReason('award', line, { ...quote, id: '5' })).toBe(true);
     expect(needsReason('award', line, { ...quote, difference: '币种不同' })).toBe(true);
     expect(needsReason('award', line, { ...quote, state: 'LIMITED' })).toBe(true);
