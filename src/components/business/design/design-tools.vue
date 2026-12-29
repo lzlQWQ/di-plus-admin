@@ -69,7 +69,7 @@
                     @dragover.prevent @drop.prevent="dropColumn(i)">{{ field.name || '新列' }}{{ field.active ? '' : '（停用）' }}</a-button>
                 </a-space>
                 <div class="design-bar">
-                  <a-select v-if="!section"
+                  <a-select v-if="!section && draft.page.fields.length"
                     v-model:value="index"
                     show-search
                     option-filter-prop="label"
@@ -193,10 +193,10 @@
           </template>
         </a-spin>
         <template #footer>
-          <a-space>
-            <span v-if="!rights.publish" class="tip">仅预览，未获发布权限</span>
-            <a-button v-if="rights.publish" type="primary" :loading="saving" :disabled="!draft" @click="save">发布页面</a-button>
+          <a-space wrap>
             <a-button :disabled="saving" @click="close">取消</a-button>
+            <a-button v-if="rights.publish" type="primary" :loading="saving" :disabled="!draft" @click="save">发布页面</a-button>
+            <small v-else>仅预览，未获发布权限</small>
           </a-space>
         </template>
       </a-drawer>
@@ -515,9 +515,18 @@
   }
   .quick-detail {
     display: flex;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 8px 16px;
     align-items: center;
     margin: 16px 0;
+  }
+  .quick-detail > strong {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .quick-detail > .ant-switch {
+    flex: none;
   }
   :global(.design-concealed) {
     display: none !important;

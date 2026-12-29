@@ -6,7 +6,7 @@
         <div class="source-filter" @keydown.esc.stop="open = false" @keydown.enter.stop>
           <strong>{{ modules[module].title }} · 来源字段</strong>
           <FieldFilters @change="pending = $event" />
-          <a-space>
+          <a-space wrap>
             <a-button type="primary" @click="apply(pending)">应用筛选</a-button>
             <a-button @click="apply()">清空条件</a-button>
             <a-button @click="open = false">取消</a-button>

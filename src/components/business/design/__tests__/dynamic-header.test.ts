@@ -71,7 +71,7 @@ function mount(render: () => ReturnType<typeof h>) {
   app.provide(ssrContextKey, { modules: new Set() });
   app.config.globalProperties.$privilege = (permission: string) => permission === 'support:tableColumn:query';
   app.component('a-button', container('button'));
-  for (const name of ['a-form', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination']) app.component(name, container(name));
+  for (const name of ['a-form', 'a-row', 'a-form-item', 'a-input', 'a-drawer', 'a-pagination']) app.component(name, container(name));
   app.component('a-table', defineComponent({
     inheritAttrs: false,
     setup: (_, { attrs, slots }) => () => h('table', attrs, (attrs.columns as object[]).map(column => slots.headerCell?.({ column }))),
@@ -162,6 +162,12 @@ describe('业务动态表头', () => {
       keyword: '订单', page: 1, extensionFilter: '{"amount":["9"]}',
     }));
     expect(view.get('table')!.dataSource).toHaveLength(rows.length);
+    view.get('a-form')!.onSubmit();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenLastCalledWith('/admin/pageFields/customer/page', expect.objectContaining({
+      keyword: '订单', page: 1, extensionFilter: '{"amount":["9"]}',
+    }));
     expect(apply).not.toHaveBeenCalled();
     show.value = false;
     await settle();

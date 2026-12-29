@@ -117,6 +117,19 @@
     gap: 6px;
     min-width: 0;
   }
+  // 同排动态字段共享标签高度，长名称换行不再推低单独一个输入框。
+  @supports (grid-template-rows: subgrid) {
+    .inline-item {
+      display: grid;
+      grid-row: span 2;
+      grid-template-rows: subgrid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+    }
+    .inline-item label {
+      align-self: end;
+    }
+  }
   .inline-item > :deep(*) {
     width: 100%;
   }

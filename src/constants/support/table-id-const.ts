@@ -221,6 +221,9 @@ export const TABLE_ID_CONST = {
     AccessoryQuality: 31602,
   },
   EMBEDDED: {
+    SUPPLY_SCHEDULE_MACRO: 31900, // 生产排产宏观计划
+    SUPPLY_SCHEDULE_PLANS: 31901, // 宏观计划排产明细
+    SAMPLE_PROGRESS_TRACK: 31902, // 样板生产进度节点跟踪
     MPS_SUIT: 31603,
     ITEM_PACK_PREVIEW: 31604,
     ITEM_PACK_LINES: 31605,
@@ -333,6 +336,7 @@ export const TABLE_ID_CONST = {
 
   /** 业务 */
   BUSINESS: {
+    PIECE_STOCK_RECEIPTS: 31903, // 裁片半成品按箱收货工票
     MATERIAL_CATEGORY: 30101, // 物料分类
     MATERIAL_CONVERSION: 30103, // 单位换算
     MATERIAL_ITEM: 30104, // 面料档案

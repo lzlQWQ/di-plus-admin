@@ -69,12 +69,12 @@
       </div>
     </div>
     <template #footer>
-      <div class="controls">
-        <a-button v-if="rule" danger @click="apply(undefined)">移除校验</a-button>
-        <span class="hint">发布页面后生效</span>
+      <a-space wrap>
         <a-button @click="open = false">取消</a-button>
         <a-button type="primary" :disabled="!!error" @click="apply(clean)">应用规则</a-button>
-      </div>
+        <a-button v-if="rule" danger @click="apply(undefined)">移除校验</a-button>
+        <span class="hint">发布页面后生效</span>
+      </a-space>
     </template>
   </a-modal>
 </template>
@@ -145,19 +145,12 @@
   .rule-editor :deep(.ant-input-number) {
     width: 100%;
   }
-  .controls,
   .server,
   .presets {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-  }
-  .controls {
-    justify-content: flex-end;
-  }
-  .controls .hint {
-    margin-right: auto;
   }
   .hint {
     font-size: 13px;

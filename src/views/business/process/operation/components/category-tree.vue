@@ -23,7 +23,9 @@
           刷新
         </a-button>
         <CompanyTools ref="hookTools" compact module="processCategory" :columns="[]" :rows="treeNodes" :targets="hookTargets" :unsaved="disabled || busy || loading" />
-        <QuickFilter data-ignore-buttons module="processCategory" :value="extensionFilter" @apply="doFilter" />
+        <div data-ignore-buttons style="display: contents">
+          <QuickFilter module="processCategory" :value="extensionFilter" @apply="doFilter" />
+        </div>
         <a-button v-if="selectedId" :disabled="disabled || busy" @click="handleSelectAll">全部</a-button>
       </div>
     </div>

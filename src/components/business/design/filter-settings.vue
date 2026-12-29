@@ -27,14 +27,11 @@
       </div>
     </div>
     <template #footer>
-      <div class="preset-bar">
+      <a-space wrap>
+        <a-button :disabled="busy" @click="open=false">取消</a-button>
+        <a-button type="primary" :loading="busy" @click="save">{{company ? '发布公司默认' : '保存个人默认'}}</a-button>
         <a-button v-if="personal && !company" :disabled="busy" @click="restore">恢复公司默认</a-button>
-        <span v-else />
-        <a-space>
-          <a-button :disabled="busy" @click="open=false">取消</a-button>
-          <a-button type="primary" :loading="busy" @click="save">{{company ? '发布公司默认' : '保存个人默认'}}</a-button>
-        </a-space>
-      </div>
+      </a-space>
     </template>
   </a-modal>
 </template>

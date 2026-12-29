@@ -141,12 +141,18 @@ const tables = {
   MPS_COST_LINES: 31291,
   SKU_CUSTOMER_PRICE_PICKER: 31292,
   SKU_TIER_PRICE_PICKER: 31293,
+  PIECE_STOCK_RECEIPTS: 31903,
 } satisfies Partial<typeof TABLE_ID_CONST.BUSINESS>;
 
 it('所有登记表格与其他模块之间均不共用列偏好编号', () => {
   const ids = Object.values(TABLE_ID_CONST).flatMap((group) => Object.values(group));
   expect(new Set(ids).size).toBe(ids.length);
   expect(TABLE_ID_CONST.MPS_SHEET.lines).toEqual(31502);
+  expect(TABLE_ID_CONST.EMBEDDED).toMatchObject({
+    SUPPLY_SCHEDULE_MACRO: 31900,
+    SUPPLY_SCHEDULE_PLANS: 31901,
+    SAMPLE_PROGRESS_TRACK: 31902,
+  });
   expect(TABLE_ID_CONST.SAMPLE_LINES.order).not.toEqual(TABLE_ID_CONST.SAMPLE_LINES.quote);
   expect(TABLE_ID_CONST.FABRIC_INSPECTION.rolls).not.toEqual(TABLE_ID_CONST.ACCESSORY_INSPECTION.rolls);
 });

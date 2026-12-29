@@ -12,6 +12,7 @@
 <style scoped>
   .archive-summary {
     min-width: 0;
+    container: archive-summary / inline-size;
   }
   .archive-summary :deep(table) {
     table-layout: fixed;
@@ -23,5 +24,25 @@
   .archive-summary span {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  /* Descriptions 的断点只看视口，停靠或分栏时按摘要自身宽度改为一行一项。 */
+  @container archive-summary (max-width: 560px) {
+    .archive-summary :deep(.ant-descriptions-view > table),
+    .archive-summary :deep(tbody) {
+      display: block;
+    }
+    .archive-summary :deep(.ant-descriptions-row) {
+      display: grid;
+      grid-template-columns: min(108px, 40%) minmax(0, 1fr);
+    }
+    .archive-summary :deep(.ant-descriptions-row > th) {
+      width: auto;
+    }
+    .archive-summary :deep(.ant-descriptions-row > td) {
+      border-inline-end: 0;
+    }
+    .archive-summary :deep(.ant-descriptions-row > :nth-child(n + 3)) {
+      border-block-start: 1px solid var(--record-border, var(--di-line));
+    }
   }
 </style>

@@ -1,21 +1,31 @@
 <template>
   <a-drawer :open="true" :width="'min(1150px, 100vw)'" :title="meta.title + (readonly ? ' · 来源动态字段' : ' · 动态字段')" @close="emit('close')">
-    <div class="bar">
-      <a-input v-model:value.trim="keyword" allow-clear placeholder="编码、名称或记录主键" style="width: min(260px, 100%)" @press-enter="load(1)" />
-      <a-button type="primary" @click="load(1)">查询</a-button>
-      <a-button @click="reset">重置</a-button>
-      <span class="spacer" />
-      <a-button v-if="canExport" :disabled="!total" @click="download(false)">导出筛选结果</a-button>
-      <a-button v-if="canUpdate && canExport" :disabled="!total" @click="download(true)">下载维护模板</a-button>
-      <a-button v-if="canUpdate" :loading="uploading" @click="file?.click()">导入更新</a-button>
-      <input ref="file" type="file" accept=".xlsx" hidden @change="upload" />
+    <div class="query-form">
+      <a-form @submit="load(1)">
+        <a-row class="query-form-row">
+          <a-form-item class="query-form-item">
+            <a-input v-model:value.trim="keyword" allow-clear placeholder="编码、名称或记录主键" style="width: min(260px, 100%)" />
+          </a-form-item>
+          <a-form-item class="query-form-item">
+            <a-button type="primary" html-type="submit">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+          </a-form-item>
+        </a-row>
+      </a-form>
+      <a-form layout="vertical"><FieldFilters @change="filter = $event" /></a-form>
     </div>
-    <a-form layout="vertical"><FieldFilters @change="filter = $event" /></a-form>
     <p v-if="readonly">仅展示有权限的{{ modules[meta.source].title }}来源字段，不能在此修改。</p>
     <p v-else-if="!design.fields.value.length">请选择一条业务记录查看明细动态字段的变更历史。</p>
     <p v-else-if="canUpdate">仅更新已有记录。空白保留，输入 #清空 删除原值，多选项用换行分隔。一次最多 1000 行，任意一行失败会撤销整批。</p>
+    <div v-if="canExport || canUpdate" class="table-btn-block">
+      <div class="table-operate-block">
+        <a-button v-if="canExport" :disabled="!total" @click="download(false)">导出筛选结果</a-button>
+        <a-button v-if="canUpdate && canExport" :disabled="!total" @click="download(true)">下载维护模板</a-button>
+        <a-button v-if="canUpdate" :loading="uploading" @click="file?.click()">导入更新</a-button>
+        <input ref="file" type="file" accept=".xlsx" hidden @change="upload" />
+      </div>
+    </div>
     <RecordTable
-      style="height: clamp(240px, 55vh, 680px)"
       size="small"
       bordered
       :loading="loading"
@@ -24,7 +34,7 @@
       :query="headerQuery"
       @query-change="load(1)"
       row-key="id"
-      :scroll="{ x: 'max-content' }"
+      :scroll="{ x: 'max-content', y: 'clamp(240px, 55dvh, 680px)' }"
       :pagination="false"
     >
       <template #bodyCell="{ column, record }">
@@ -35,15 +45,16 @@
         <template v-else>{{ design.display(column.key, record) }}</template>
       </template>
     </RecordTable>
-    <a-pagination
-      class="pager"
-      :current="page"
-      :total="total"
-      :page-size="PAGE_SIZE"
-      :show-size-changer="false"
-      :show-total="(n: number) => '共 ' + n + ' 条'"
-      @change="load"
-    />
+    <div class="query-table-page">
+      <a-pagination
+        :current="page"
+        :total="total"
+        :page-size="PAGE_SIZE"
+        :show-size-changer="false"
+        :show-total="(n: number) => '共 ' + n + ' 条'"
+        @change="load"
+      />
+    </div>
     <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" @close="close">
       <FieldHistory v-if="current && !readonly && design.access.value.query" :resource="design.resource" :record-id="current.id" />
       <a-form v-if="current" layout="vertical">
@@ -217,20 +228,12 @@
   }
 </script>
 <style scoped>
-  .bar,
-  .pager {
+  .bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-bottom: 12px;
-  }
-  .pager {
-    justify-content: flex-end;
-    margin-top: 16px;
-  }
-  .spacer {
-    flex: 1;
   }
   p {
     color: var(--di-text-secondary);
