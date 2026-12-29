@@ -24,6 +24,13 @@
           <a-button v-if="create()" :disabled="blocked" @click="batch?.show()">批量送货</a-button>
           <a-button :disabled="locked || !list.single" @click="list.open(list.single)">详情</a-button>
           <a-button
+            v-for="action in deliveryActions"
+            :key="action"
+            :data-design-button="deliveryActionsText[action]"
+            :disabled="blocked || !canAct(action, list.single)"
+            @click="list.single && dispatch?.show(action, list.single)"
+          >{{ deliveryActionsText[action] }}</a-button>
+          <a-button
             v-for="op in available"
             :key="op"
             :danger="op !== 'approve'"
@@ -88,6 +95,7 @@
     </a-card>
     <SupplyList ref="form" :kind="kind" embedded :navigation="list.navigation" @saved="reload">
       <template #actions="{ record, disabled }">
+        <DeliveryResult v-if="approved(record)" :kind="kind" :source-id="record.id" />
         <a-button v-if="receipt() && approved(record)" data-design-button="转采购收货" :disabled="disabled || locked" @click="toReceipt(record)"
           >转采购收货</a-button
         >
@@ -97,6 +105,7 @@
       </template>
     </SupplyList>
     <DeliveryBatch v-if="create()" ref="batch" :kind="kind" @saved="reload" />
+    <DeliveryDispatch ref="dispatch" :kind="kind" @reload-list="search" />
     <SupplyList v-if="receipt()" ref="receiving" kind="Receipt" embedded @saved="sourceChanged" />
     <InspectionForm v-if="canInspect" ref="inspect" :kind="quality" embedded @reload-list="sourceChanged" />
     <ExcelImport
@@ -117,6 +126,7 @@
   <a-result v-else status="403" :title="'请检查' + meta.title + '查询权限'" />
 </template>
 <script setup lang="ts">
+  import DeliveryResult from '/@/views/business/quality/physical/components/delivery-result.vue';
   import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { supplyApi, type SupplyRow } from '/@/api/business/supply/supply-api';
@@ -126,6 +136,8 @@
   import { inspectionAccess } from '/@/api/business/supply/quality-model';
   import SupplyList from '/@/components/business/supply/list.vue';
   import DeliveryBatch from './batch.vue';
+  import DeliveryDispatch from '/@/components/business/supply/delivery/components/dispatch.vue';
+  import { deliveryActionsText, type DeliveryAction } from '/@/api/business/supply/delivery-model';
   import InspectionForm from '/@/components/business/supply/inspection/form.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
@@ -157,6 +169,19 @@
   const receiving = shallowRef<InstanceType<typeof SupplyList>>();
   const inspect = shallowRef<InstanceType<typeof InspectionForm>>();
   const batch = shallowRef<InstanceType<typeof DeliveryBatch>>();
+  const dispatch = shallowRef<InstanceType<typeof DeliveryDispatch>>();
+  const deliveryActions = computed(() => (Object.keys(deliveryActionsText) as DeliveryAction[]).filter((action) => {
+    if (!can(action) || !['number', 'purchaseId', 'batch', 'quantity', 'status'].every(view)) return false;
+    if (action === 'barcode') return view('deliveryBarcode');
+    if (action === 'split') return create() && can('update') && can('barcode') && view('deliveryBarcode')
+      && user.canEditField(resource, 'quantity');
+    return view('signed') && ['receipt', 'inbound'].every((name) => user.hasPermission('supply:' + name + ':query'));
+  }));
+  function canAct(action: DeliveryAction, row?: SupplyRow) {
+    if (!row) return false;
+    if (action === 'barcode' || action === 'split') return row.status === 'DRAFT' && !!row.deliveryBarcode === (action === 'split');
+    return row.status === 'APPROVED' && row.signed === (action === 'sign' ? '未签收' : '已签收');
+  }
   const company = shallowRef<InstanceType<typeof CompanyTools>>();
   const rows = ref<SupplyRow[]>([]);
   const total = ref(0);
@@ -172,6 +197,7 @@
       opening.value ||
       form.value?.busy ||
       batch.value?.active ||
+      dispatch.value?.active ||
       receiving.value?.busy ||
       receiving.value?.isOpen ||
       inspect.value?.busy ||
@@ -217,7 +243,7 @@
   }
 
   const keywords = computed(() =>
-    ['number', 'supplierNo', 'batch', 'rollNumber']
+    ['number', 'supplierNo', 'batch', 'rollNumber', 'deliveryBarcode']
       .filter(view)
       .map((key) => deliveryLabels[key])
       .join(' / ')
@@ -346,7 +372,7 @@
       opening.value = loading.value = false;
       rows.value = [];
       total.value = 0;
-      columns.value = meta.read.filter(view).map((dataIndex) => ({
+      columns.value = meta.read.filter((key) => key !== 'deliveryImages' && view(key)).map((dataIndex) => ({
         title: deliveryLabels[dataIndex],
         dataIndex,
         key: dataIndex,

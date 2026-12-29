@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deliveryAccess, deliveryBatch, deliveryDisplay, deliveryIssue, deliveryKinds } from '../delivery-model';
+import { deliveryAccess, deliveryAllocation, deliveryBatch, deliveryDisplay, deliveryIssue, deliveryKinds } from '../delivery-model';
 import { deliveryExcel } from '../delivery-excel';
 import { supplyApi, type SupplyRow } from '../supply-api';
 
@@ -25,6 +25,52 @@ beforeEach(() => {
   vi.resetAllMocks();
 });
 describe.each(deliveryKinds)('%s 供应商送货', (kind) => {
+  it('按累计比例预览，赠量按分配后实物数量校验，提交保留原比例', () => {
+    const rows = [{ ...first, quantity: '2', giftQuantity: '3' }, { ...first, quantity: '3', rollNumber: 'R02' }];
+    expect(deliveryAllocation('1', [first, first, first])).toEqual(['0.3333333333', '0.3333333334', '0.3333333333']);
+    expect(deliveryAllocation('10', rows)).toEqual(['4', '6']);
+    expect(deliveryBatch(kind, rows, allow, '10')[0].values.quantity).toBe('2');
+    expect(() => deliveryBatch(kind, rows, allow, '5')).toThrow(/赠量/);
+    expect(() => deliveryBatch(kind, rows, allow, '0.0000000001')).toThrow(/分配总量/);
+  });
+  it('条码、拆批和签收只在当前送货类型上办理，主键不转换为浮点数', () => {
+    const api = supplyApi(kind);
+    const root = '/admin/supply/' + kind;
+    const target = { id: '9007199254740999', version: 1 };
+    const split = { ...target, batch: 'A2', quantity: '0.0000000001' };
+    const sign = { ...target, inboundId: '9007199254741000', processId: '201', processLineId: '202' };
+    api.deliveryLots(target.id);
+    api.createDeliveryBarcode(target);
+    api.splitDelivery(split);
+    api.signDelivery(sign);
+    api.cancelDeliverySignature(target);
+    api.deliveries([{ values: first }], undefined, '3.5');
+    expect(getRequest).toHaveBeenCalledWith(root + '/' + target.id + '/delivery-lots');
+    expect(postRequest.mock.calls).toEqual([
+      [root + '/delivery-barcodes', target],
+      [root + '/delivery-splits', split],
+      [root + '/delivery-signatures', sign],
+      [root + '/delivery-cancellations', target],
+      [root + '/deliveries', { rows: [{ values: first }], allocation: '3.5' }, undefined],
+    ]);
+  });
+  it('订单用料要求有权采购和计划来源，不影响普通按采购行送货', () => {
+    const access = deliveryAccess(kind);
+    expect(access.view('demand')).toBe(true);
+    denied.add('order:materialplan:query');
+    expect(access.view('demand')).toBe(false);
+    expect(access.create()).toBe(true);
+  });
+
+  it('赠量包含在送货实物量内，保留十位小数并拒绝多赠', () => {
+    expect(deliveryIssue({ quantity: '2', giftQuantity: '2.0000000001' })).toContain('赠量');
+    expect(deliveryIssue({ quantity: '2', giftQuantity: '2.0000000000' })).toBeUndefined();
+    expect(deliveryIssue({ quantity: '2', giftQuantity: '-1' })).toContain('赠量');
+    const row = { id: '101', number: 'DEMO', version: 0, status: 'DRAFT', demand: '101/102/103', deliveryImages: '101,103' };
+    expect(deliveryDisplay(row, 'demand')).toBe('—');
+    expect(deliveryDisplay(row, 'deliveryImages')).toBe('有图片');
+  });
+
   it('复核采购明细及送货新增权，转收货另查来源及目标权限', () => {
     const { create, operations, receipt, view, resource } = deliveryAccess(kind);
     expect(create()).toBe(true);

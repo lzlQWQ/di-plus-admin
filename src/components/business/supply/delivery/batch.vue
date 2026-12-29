@@ -3,7 +3,7 @@
     :open="open"
     title="批量送货"
     :initial-dock-width="1240"
-    :draft="{ ...common, rows }"
+    :draft="{ ...common, rows, allocation }"
     :dirty="dirty"
     :busy="busy"
     :tracking-ready="open && extra.ready.value"
@@ -14,6 +14,10 @@
     <div v-if="open" class="delivery-batch">
       <RecordSection title="共同信息" hint="每行生成一张草稿。动态字段默认沿用共同值，可逐行修改或清空。">
         <a-form layout="vertical" :model="common" :disabled="busy" class="common">
+          <a-form-item v-if="can('allocate')" label="按比例分配总量">
+            <DecimalNumber v-model:value="allocation" :min="0" />
+            <template #extra>留空按各行数量送货。填写后各行数量作为比例，保存时按比例分配总量。</template>
+          </a-form-item>
           <a-form-item v-for="field in header.filter(shown)" :key="field" :label="names[field]" :required="required(field)">
             <a-date-picker v-if="field.endsWith('Date')" v-model:value="common[field]" value-format="YYYY-MM-DD" />
             <a-input v-else v-model:value.trim="common[field]" allow-clear :maxlength="200" />
@@ -27,6 +31,14 @@
             <span>已填 {{ rows.length }} / 100 行</span>
             <a-button v-if="table?.hasQuery" :disabled="busy" @click="table.reset()">清除查排</a-button>
             <a-button type="primary" :disabled="busy || rows.length >= 100" @click="append()"><PlusOutlined />新增行</a-button>
+            <TableOperator
+              :key="columnKey"
+              :table-id="kind === 'FabricDelivery' ? TABLE_ID_CONST.BUSINESS.SUPPLY_FABRIC_DELIVERY_BATCH : TABLE_ID_CONST.BUSINESS.SUPPLY_ACCESSORY_DELIVERY_BATCH"
+              :model-value="optionalColumns"
+              :show-fullscreen="false"
+              :refresh="resetView"
+              @update:model-value="setColumns"
+            />
           </a-space>
         </template>
         <RecordTable
@@ -34,7 +46,9 @@
           :columns="columns"
           :data-source="rows"
           :loading="busy"
-          @local-total="matched = $event"
+          :local-page="localPage"
+          @local-rows="syncRows"
+          @query-change="queryChanged"
           :pagination="false"
           size="small"
           row-key="key"
@@ -77,7 +91,10 @@
               @dropdown-visible-change="(visible: boolean) => visible && lookup(record)"
               @search="(text: string) => lookup(record, text)"
             />
-            <DecimalNumber v-else-if="deliveryNumbers.includes(column.key)" v-model:value="record.values[column.key]" :disabled="busy" :min="0" />
+            <div v-else-if="deliveryNumbers.includes(column.key)">
+              <DecimalNumber v-model:value="record.values[column.key]" :disabled="busy" :min="0" />
+              <span v-if="allocation && column.key === 'quantity'">分配量 {{ amounts[position(record) - 1] || '—' }}</span>
+            </div>
             <a-input
               v-else
               v-model:value="record.values[column.key]"
@@ -87,6 +104,18 @@
             />
           </template>
         </RecordTable>
+        <a-pagination
+          v-if="hasPages"
+          class="query-table-page"
+          :total="matched.length"
+          :current="page"
+          :page-size="size"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-quick-jumper
+          @change="switchPage"
+        />
       </RecordSection>
     </div>
     <template #footer="{ close: leave }">
@@ -107,6 +136,7 @@
   import { supplyApi, type SupplyOption } from '/@/api/business/supply/supply-api';
   import {
     deliveryAccess,
+    deliveryAllocation,
     deliveryBatch,
     deliveryLabels,
     deliveryNumbers,
@@ -119,7 +149,11 @@
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
   import { extensionLabel, fieldIssue, changedValues, type Values, type Visible } from '/@/components/business/design/page-design';
-  import { detailHeader } from '/@/components/business/design/detail-page';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import TableOperator from '/@/components/support/table-operator/index.vue';
+  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import { mainViolation } from '/@/components/business/design/value-rule';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
@@ -131,14 +165,15 @@
   const emit = defineEmits<{ saved: [] }>();
   const kind = props.kind;
   const api = supplyApi(kind);
-  const { resource, user, meta, create, write } = deliveryAccess(kind);
+  const { resource, user, meta, create, write, can } = deliveryAccess(kind);
+  const allocation = ref<string>();
   const extra = useInlineFields(resource);
-  const names: Record<string, string> = { ...deliveryLabels, rows: '送货明细' };
+  const names: Record<string, string> = { ...deliveryLabels, rows: '送货明细', allocation: '按比例分配总量' };
   const header = ['bizDate', 'supplierNo', 'dueDate'];
   const common = ref<Record<string, string>>({});
   const rows = ref<Row[]>([]);
-  const table = ref<{ hasQuery: boolean; reset: () => void }>();
-  const matched = ref(0);
+  const amounts = computed(() => deliveryAllocation(allocation.value, rows.value.map((row) => row.values)));
+  const { detailTable: table, localPage, page, size, hasPages, matched, switchPage, queryChanged, syncRows, reveal } = useDetailPage(rows);
   const position = (row: Row) => rows.value.findIndex((entry) => entry.key === row.key) + 1;
   const fields = computed(() => extra.visible.value.filter(({ field }) => field.active));
   const effective = (row: Row) => ({ ...extra.design.values.value, ...row.overrides });
@@ -162,18 +197,20 @@
     () =>
       open.value &&
       (extra.dirty.value ||
+        !!allocation.value ||
         rows.value.length !== 1 ||
         rows.value.some((row) => Object.values(row.values).some(Boolean) || Object.keys(row.overrides).length) ||
         header.some((key) => (key === 'bizDate' ? common.value[key] !== initialDate : !!common.value[key])))
   );
-  const columns = computed(() =>
+  const available = computed(() =>
     [
       { key: 'row', title: '行', width: 82, headerValue: position },
       ...meta.write
-        .filter((key) => !header.includes(key) && shown(key))
+        .filter((key) => !['demand', 'deliveryImages', ...header].includes(key) && shown(key))
         .map((key) => ({
           key,
-          title: names[key] + (required(key) ? ' *' : ''),
+          mandatory: required(key),
+          title: (key === 'quantity' && allocation.value ? '分配比例' : names[key]) + (required(key) ? ' *' : ''),
           width: key === 'purchaseId' ? 310 : key === 'remark' ? 220 : 142,
           ...detailHeader(deliveryNumbers.includes(key), (row: Row) => key === 'purchaseId'
             ? row.options.find((option) => option.value === row.values.purchaseId)?.label
@@ -181,6 +218,7 @@
         })),
       ...fields.value.map((item) => ({
         key: item.field.code,
+        mandatory: item.field.required && item.create,
         title: item.field.name + (item.field.required && item.create ? ' *' : ''),
         width: 215,
         dynamic: item,
@@ -192,9 +230,33 @@
     ].map((col) => ({ ...col, dataIndex: col.key }))
   );
 
+  // 固定行号、操作和必填列。偏好只保存可选列的顺序和宽度，动态字段仍从当前权限和设计读取。
+  type Column = (typeof available.value)[number];
+  const fixed = (col: Column) => col.key === 'row' || col.key === 'action' || ('mandatory' in col && col.mandatory);
+  const optionalColumns = computed(() => available.value.filter((col) => !fixed(col)));
+  const columnKey = computed(() => JSON.stringify(optionalColumns.value.map((col) => [col.key, col.title])));
+  const preference = ref<TableColumn[]>();
+  watch(columnKey, () => { preference.value = undefined; });
+  function resetView() {
+    reveal(0);
+  }
+  function setColumns(next: TableColumn[]) {
+    preference.value = next;
+  }
+  const columns = computed(() => {
+    if (!preference.value) return available.value;
+    const source = new Map(optionalColumns.value.map((col) => [col.key, col]));
+    const ordered = preference.value.flatMap(({ dataIndex, width }) => {
+      const col = source.get(dataIndex);
+      return col ? [{ ...col, width: width ?? col.width, personalOrder: true }] : [];
+    });
+    let index = 0;
+    return available.value.filter((col) => fixed(col) || preference.value!.some((setting) => setting.dataIndex === col.key))
+      .map((col) => fixed(col) ? col : ordered[index++]);
+  });
+
   function append(source?: Row) {
     if (busy.value || rows.value.length >= 100) return;
-    table.value?.reset();
     const { purchaseId, batch } = source?.values ?? {};
     const overrides: Values = {};
     if (source && extra.writable.value) {
@@ -210,6 +272,7 @@
       pending: false,
       request: 0,
     });
+    reveal(rows.value.length - 1);
   }
   function remove(row: Row) {
     if (busy.value || rows.value.length <= 1) return;
@@ -236,6 +299,7 @@
     open.value = busy.value = false;
     rows.value = [];
     common.value = {};
+    allocation.value = undefined;
   }
   async function show() {
     if (active.value || !create()) return;
@@ -261,18 +325,19 @@
       extra.validate();
       return;
     }
-    if (table.value?.hasQuery && matched.value !== rows.value.length) {
-      table.value.reset();
+    if (matched.value.length !== rows.value.length) {
+      resetView();
       message.warning('已清除筛选，请核对全部送货行后再保存');
       return;
     }
     let commands;
     try {
       const lines = rows.value.map((row) => ({ ...common.value, ...row.values }));
-      commands = deliveryBatch(kind, lines, shown).map((command, index) => {
+      commands = deliveryBatch(kind, lines, shown, allocation.value).map((command, index) => {
         const missing = meta.write.find((key) => shown(key) && required(key) && !command.values[key]);
         if (missing) throw new Error('第 ' + (index + 1) + ' 行，请填写' + names[missing]);
-        const error = mainViolation(extra.design.schema.value?.appearance, command.values, undefined, shown);
+        const actual = allocation.value ? { ...command.values, quantity: amounts.value[index] } : command.values;
+        const error = mainViolation(extra.design.schema.value?.appearance, actual, undefined, shown);
         if (error) throw new Error('第 ' + (index + 1) + ' 行，' + names[error.key] + '，' + error.message);
         // 每行都是独立新单。按实际合并值校验，允许共同值留空再逐行填写必填项。
         const row = rows.value[index];
@@ -286,13 +351,15 @@
         return Object.keys(extensions).length ? { ...command, extensions } : command;
       });
     } catch (error) {
-      table.value?.reset();
-      message.warning(error instanceof Error ? error.message : '请核对送货明细');
+      const text = error instanceof Error ? error.message : '请核对送货明细';
+      const failed = /^第 (\d+) 行/.exec(text);
+      reveal(failed ? Number(failed[1]) - 1 : 0);
+      message.warning(text);
       return;
     }
     busy.value = true;
     try {
-      const { data } = await api.deliveries(commands, extra.design.actionConfig());
+      const { data } = await api.deliveries(commands, extra.design.actionConfig(), can('allocate') ? allocation.value || undefined : undefined);
       if (!valid(token)) return;
       message.success('已生成 ' + data.length + ' 张送货草稿');
       close();

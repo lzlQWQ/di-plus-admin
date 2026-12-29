@@ -27,7 +27,7 @@ function inspection(title: string, fabric: boolean): Definition {
       'number', 'status', 'submitted', 'bizDate', 'sourceType', 'sourceId', 'batch', 'materialId', 'color', 'spec', 'unit', 'inspectorId', 'inspectionType',
       'quantity', 'sampleQuantity', 'rejected', 'accepted', 'result', 'inspectionItems', 'defect', 'defectImages', 'warehouseId', 'purchaseId',
       ...details, 'tests', 'qualityCustomerId', 'qualityPlanId', 'qualityPlanName', 'qualityDate', 'qualityRequirement', 'qualityTolerance',
-      ...(fabric ? ['scoreResult'] : ['aqlSample', 'aqlAc', 'aqlRe', 'aqlResult']), 'party', 'remark', 'createTime', 'updateTime',
+      ...(fabric ? ['scoreResult', 'countNumber'] : ['aqlSample', 'aqlAc', 'aqlRe', 'aqlResult']), 'party', 'remark', 'createTime', 'updateTime',
     ],
     sources: ['receipt'],
     archive: false,
@@ -37,10 +37,11 @@ function inspection(title: string, fabric: boolean): Definition {
 function delivery(title: string): Definition {
   return {
     title,
-    write: ['bizDate', 'supplierNo', 'dueDate', 'purchaseId', 'batch', 'rollNumber', 'quantity', 'grossWeight', 'netWeight', 'remark'],
+    write: ['bizDate', 'supplierNo', 'dueDate', 'purchaseId', 'demand', 'batch', 'rollNumber', 'quantity', 'giftQuantity', 'grossWeight', 'netWeight', 'deliveryImages', 'remark'],
     required: ['bizDate', 'purchaseId', 'batch', 'quantity'],
     read: ['number', 'status', 'bizDate', 'supplierNo', 'party', 'purchaseId', 'materialId', 'spec', 'color', 'batch', 'rollNumber',
-      'quantity', 'unit', 'grossWeight', 'netWeight', 'dueDate', 'remark', 'createTime', 'updateTime'],
+      'inspectedQuantity', ...(title === '面料送货单' ? ['inspectedRolls'] : []),
+      'deliveryBarcode', 'signed', 'demand', 'quantity', 'giftQuantity', 'unit', 'grossWeight', 'netWeight', 'dueDate', 'deliveryImages', 'remark', 'createTime', 'updateTime'],
     sources: [],
     archive: false,
     posting: false,
@@ -62,11 +63,14 @@ export const configs: Record<string, Definition> = {
   },
   Receipt: {
     title: '采购收货',
-    write: ['bizDate', 'purchaseId', 'sourceId', 'warehouseId', 'batch', 'quantity', 'remark'],
+    write: ['bizDate', 'purchaseId', 'sourceId', 'warehouseId', 'demand', 'batch', 'materialBarcode', 'quantity', 'remark'],
     required: ['bizDate', 'purchaseId', 'warehouseId', 'batch', 'quantity'],
     read: [
       'number',
       'status',
+      'materialBarcode',
+      'giftQuantity',
+      'demand',
       'createTime',
       'updateTime',
       'materialId',
@@ -116,11 +120,15 @@ export const configs: Record<string, Definition> = {
   },
   Inbound: {
     title: '采购入库',
-    write: ['bizDate', 'sourceId', 'binId', 'quantity', 'remark'],
+    write: ['bizDate', 'inboundMode', 'sourceId', 'binId', 'materialBarcode', 'quantity', 'remark'],
     required: ['bizDate', 'sourceId', 'binId', 'quantity'],
     read: [
       'number',
       'status',
+      'financeChecked',
+      'inboundMode',
+      'materialBarcode',
+      'giftQuantity',
       'createTime',
       'updateTime',
       'materialId',
@@ -150,6 +158,7 @@ export const configs: Record<string, Definition> = {
     read: [
       'number',
       'status',
+      'materialBarcode',
       'createTime',
       'updateTime',
       'materialId',
@@ -176,6 +185,7 @@ export const configs: Record<string, Definition> = {
     read: [
       'number',
       'status',
+      'materialBarcode',
       'createTime',
       'updateTime',
       'materialId',
@@ -198,7 +208,7 @@ export const configs: Record<string, Definition> = {
   },
   Hold: {
     title: '库存抵扣',
-    write: ['bizDate', 'sourceId', 'demand', 'quantity', 'remark'],
+    write: ['bizDate', 'sourceId', 'demand', 'reservationId', 'quantity', 'remark'],
     required: ['bizDate', 'sourceId', 'demand', 'quantity'],
     read: [
       'number',
@@ -217,6 +227,8 @@ export const configs: Record<string, Definition> = {
       'bizDate',
       'sourceId',
       'demand',
+      'reservationId',
+      'allotNumber',
       'quantity',
       'remark',
     ],
@@ -466,6 +478,12 @@ export const configs: Record<string, Definition> = {
   },
 };
 export const labels: Record<string, string> = {
+  materialBarcode: '卷码或供应商框码',
+  countNumber: '短码盘点单号',
+  inboundMode: '入库方式',
+  financeChecked: '财审状态',
+  inspectedQuantity: '送货前检量',
+  inspectedRolls: '送货前检匹数',
   number: '编号',
   status: '状态',
   bizDate: '业务日期',
@@ -478,6 +496,10 @@ export const labels: Record<string, string> = {
   supplierNo: '供应商送货单号',
   rollNumber: '卷号',
   grossWeight: '毛重',
+  deliveryBarcode: '送货条码',
+  signed: '签收状态',
+  giftQuantity: '其中赠量',
+  deliveryImages: '送货图片',
   netWeight: '净重',
   quantity: '数量',
   sourceId: '来源单据',
@@ -511,6 +533,8 @@ export const labels: Record<string, string> = {
   demand: '订单物料需求',
   mpsId: '生产制单',
   reservationId: '已确认抵扣',
+  allotNumber: '同仓调拨单号',
+  allotDelta: '转拨预留变动',
   productionId: '生产明细',
   mpsLineId: '生产制单',
   scheduleLocked: '锁排状态',
@@ -572,6 +596,8 @@ export const states: Record<string, string> = {
   DISABLED: '已停用',
 };
 export const actions: Record<string, string> = {
+  shortageCount: '转短码盘点',
+  forceApprove: '强制审批入库', financeApprove: '入库财审', financeReverse: '撤销入库财审',
   submit: '提交', unsubmit: '撤回', approve: '审核', post: '过账', void: '作废', disable: '停用', enable: '启用', reverse: '冲销',
 };
 export const nextActions = (meta: Definition, status: string) => {
@@ -580,3 +606,21 @@ export const nextActions = (meta: Definition, status: string) => {
   if (meta.posting && status === 'APPROVED') return ['post', 'reverse'];
   return ['APPROVED', 'POSTED'].includes(status) ? ['reverse'] : [];
 };
+
+/** 历史空值与清空操作均使用收货检验合格量。 */
+export const inboundModes = [
+  { value: 'FRAME', desc: '辅料整框' },
+  { value: 'UNTESTED', desc: '未检收货' },
+  { value: 'DEVIATION', desc: '不合格特采' },
+  { value: 'REENTRY', desc: '退货红单回引' },
+];
+
+/** 例外审批、财审均为独立操作。权限缺失时不推断财审状态。 */
+export function inboundActions(status: string, mode: unknown, financeChecked: unknown) {
+  if (status === 'DRAFT') return [mode === 'UNTESTED' || mode === 'DEVIATION' ? 'forceApprove' : 'approve', 'void'];
+  if (status !== 'APPROVED' && status !== 'POSTED') return [];
+  const actions = status === 'APPROVED' ? ['post'] : [];
+  if (financeChecked === true) return [...actions, 'financeReverse'];
+  if (status === 'APPROVED' && financeChecked === false) actions.push('financeApprove');
+  return [...actions, 'reverse'];
+}

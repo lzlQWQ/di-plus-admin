@@ -13,11 +13,15 @@ const api = vi.hoisted(() => ({
   options: vi.fn(),
   page: vi.fn(),
   detail: vi.fn(),
+  batches: vi.fn(),
+  transitionReservations: vi.fn(),
+  confirm: vi.fn(),
   denied: new Set<string>(),
   warning: vi.fn(),
   info: vi.fn(),
 }));
 vi.mock('/@/api/business/supply/supply-api', () => ({ supplyApi: () => api }));
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('/@/components/business/mps/source-picker.vue', () => ({ default: defineComponent({
   setup: (_, { attrs }) => () => h('execution-picker', attrs),
 }) }));
@@ -25,7 +29,7 @@ vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ reco
 vi.mock('/@/api/business/workday/workday-api', () => ({ workdayApi: { estimate: vi.fn() } }));
 vi.mock('/@/components/business/workday/suggestion.vue', () => ({ default: () => null }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: VueRuntime.ref({}) }) }, message: { warning: api.warning, info: api.info }, Modal: { confirm: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ theme: { useToken: () => ({ token: VueRuntime.ref({}) }) }, message: { warning: api.warning, info: api.info, success: vi.fn() }, Modal: { confirm: api.confirm } }));
 vi.mock('@ant-design/icons-vue', () => ({ PlusOutlined: () => null, SearchOutlined: () => null, ReloadOutlined: () => null }));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
@@ -35,7 +39,10 @@ vi.mock('/@/store/modules/system/user', () => ({
     hasPermission: (permission: string) => !api.denied.has(permission),
   }),
 }));
-vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({ design: { schema: { value: undefined }, shown: () => true }, load: vi.fn(), dirty: { value: false } }) }));
+vi.mock('/@/components/business/design/inline', () => ({ useInlineFields: () => ({
+  design: { schema: { value: undefined }, shown: () => true },
+  load: vi.fn(), dirty: { value: false }, validate: () => true, reset: vi.fn(), attach: (body: unknown) => body,
+}) }));
 vi.mock('/@/components/business/design/company-tools.vue', () => ({ __esModule: true, default: () => null }));
 vi.mock('/@/components/business/design/quick-filter.vue', () => ({ default: () => null }));
 vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: () => null }));
@@ -43,14 +50,20 @@ vi.mock('/@/components/business/design/source-fields.vue', () => ({ default: () 
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: defineComponent({
   setup: (_, {attrs}) => () => h('decimal-number', attrs),
 }) }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: () => null }));
+vi.mock('/@/components/framework/enum-select/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/support/file-upload/index.vue', () => ({ default: defineComponent({
+  setup: (_, { attrs }) => () => h('delivery-images', attrs),
+}) }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: defineComponent({
+  setup: (_, { attrs }) => () => h('record-table', attrs),
+}) }));
 vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('preferences') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   default: defineComponent({
     setup:
       (_, { attrs, slots }) =>
       () =>
-        h('panel', attrs, attrs.open ? slots.default?.() : []),
+        h('panel', attrs, attrs.open ? [...(slots.default?.() || []), ...(slots.footer?.({ close: vi.fn() }) || [])] : []),
   }),
 }));
 
@@ -71,12 +84,16 @@ if (!component.render && component.ssrRender) {
 }
 
 let unmount: () => void;
-async function mount(embedded = false, kind = 'Receipt') {
+async function mount(embedded = false, kind = 'Receipt', create = true) {
   const close = vi.fn();
   const app = renderer.createApp(List, { kind, embedded, onClose: close });
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-space',
+    'a-card',
+    'a-row',
+    'a-result',
     'a-alert',
     'a-tag',
     'a-tabs',
@@ -96,7 +113,7 @@ async function mount(embedded = false, kind = 'Receipt') {
   const vm = app.mount(root) as unknown as InstanceType<typeof List>;
   unmount = () => app.unmount();
   await settle();
-  if (!embedded) await click(root, '新建');
+  if (!embedded && create) await click(root, '新建');
   function select(name: string) {
     return all(root).find((el) => el.type === 'a-select' && el.props.placeholder === '选择' + name)?.props;
   }
@@ -117,6 +134,77 @@ beforeEach(() => {
   api.page.mockResolvedValue({ data: { list: [], total: 0 } });
 });
 afterEach(() => unmount?.());
+describe('同仓预留转拨', () => {
+  it('按原批次查询来源，换批清空原抵扣，批量保存保留已选关联', async () => {
+    const { select, change, form, root } = await mount(false, 'Hold');
+    expect(select('转拨来源抵扣单')?.disabled).toBe(true);
+    await change('来源单据', '9007199254740999');
+    await select('转拨来源抵扣单')?.onSearch('DK01');
+    expect(api.options).toHaveBeenCalledWith('reservationId', { parent: '9007199254740999', keyword: 'DK01' });
+    await change('转拨来源抵扣单', '705');
+    await change('来源单据', '9007199254740998');
+    expect(form().reservationId).toBeUndefined();
+    await change('转拨来源抵扣单', '706');
+    Object.assign(form(), { demand: '17/20/11', quantity: '1' });
+    await click(root, '加入本批');
+    await click(root, '批量保存');
+    expect(api.batches.mock.calls[0][0][0].values).toMatchObject({ sourceId: '9007199254740998', reservationId: '706' });
+  });
+  it('无来源转拨权限仍可申请普通预留，不开放抵扣单选择', async () => {
+    api.denied.add('supply:hold:allot');
+    api.denied.add('supply:transit:allot');
+    const { select } = await mount(false, 'Hold');
+    expect(select('来源单据')).toBeDefined();
+    expect(select('转拨来源抵扣单')).toBeUndefined();
+  });
+});
+describe.each(['Hold', 'Transit'])('%s 批量抵扣', (kind) => {
+  it('追加不立即写入，批量保存保留不同来源及各自数量', async () => {
+    const { root, form } = await mount(false, kind);
+    const key = kind === 'Hold' ? 'sourceId' : 'purchaseId';
+    Object.assign(form(), { demand: '10/20/30', [key]: '601', quantity: '1.20' });
+    await settle();
+    await click(root, '加入本批');
+    expect(api.batches).not.toHaveBeenCalled();
+    expect(form().quantity).toBeUndefined();
+    Object.assign(form(), { [key]: '602', quantity: '1' });
+    await click(root, '批量保存');
+    expect(api.batches).toHaveBeenCalledWith([
+      expect.objectContaining({ values: expect.objectContaining({ demand: '10/20/30', [key]: '601', quantity: '1.20' }) }),
+      expect.objectContaining({ values: expect.objectContaining({ demand: '10/20/30', [key]: '602', quantity: '1' }) }),
+    ]);
+  });
+  it('批量流转仅传各自主键与版本', async () => {
+    const rows = [{ id: '905', status: 'DRAFT', version: 0 }, { id: '906', status: 'DRAFT', version: 2 }];
+    api.page.mockResolvedValue({ data: { list: rows, total: 2 } });
+    const { root } = await mount(false, kind, false);
+    const table = all(root).find(el => el.type === 'record-table')!;
+    table.props.rowSelection.onChange(rows.map(row => row.id));
+    await settle();
+    await click(root, '批量作废');
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.transitionReservations).toHaveBeenCalledWith('void', [{ id: '905', version: 0 }, { id: '906', version: 2 }]);
+  });
+  it('确认后撤回审批权不提交，不能仅依据按钮打开时的权限审核', async () => {
+    const rows = [{ id: '21', status: 'DRAFT', version: 0 }, { id: '27', status: 'DRAFT', version: 1 }];
+    api.page.mockResolvedValue({ data: { list: rows, total: 2 } });
+    const { root } = await mount(false, kind, false);
+    all(root).find(el => el.type === 'record-table')!.props.rowSelection.onChange(['21', '27']);
+    await settle();
+    await click(root, '批量审核');
+    api.denied.add(`supply:${kind.toLowerCase()}:approve`);
+    await api.confirm.mock.calls[0][0].onOk();
+    expect(api.transitionReservations).not.toHaveBeenCalled();
+  });
+  it('追加后留空下一张，保存时不提交空行或重复行', async () => {
+    const { root, form } = await mount(false, kind);
+    const key = kind === 'Hold' ? 'sourceId' : 'purchaseId';
+    Object.assign(form(), { demand: '10/20/30', [key]: '602', quantity: '1' });
+    await click(root, '加入本批');
+    await click(root, '批量保存');
+    expect(api.batches.mock.calls[0][0]).toHaveLength(1);
+  });
+});
 describe.each(['Schedule', 'Outsource'])('%s 制单配码来源', (kind) => {
   it('限定生产行，不接受不同来源，保留长主键，换行后清空旧制单', async () => {
     const { root, change, form } = await mount(false, kind);
@@ -314,8 +402,13 @@ describe.each(['FabricDelivery', 'AccessoryDelivery'])('采购行开 %s 送货�
     expect(select('仓库')).toBeUndefined();
     expect(form().quantity).toBeUndefined();
     const numbers = all(root).filter(el => el.type === 'decimal-number');
-    expect(numbers).toHaveLength(3);
+    expect(numbers).toHaveLength(4);
     numbers[0].props['onUpdate:value']('0.0000000001');
+    numbers[1].props['onUpdate:value']('0');
+    expect(form().giftQuantity).toBe('0');
+    const pictures = all(root).find(el => el.type === 'delivery-images');
+    pictures!.props.onChange([{ id: '9007199254740998' }]);
+    expect(form().deliveryImages).toBe('9007199254740998');
     expect(form().quantity).toBe('0.0000000001');
     expect(api.recommend).not.toHaveBeenCalled();
     expect(api.options).toHaveBeenCalledWith('purchaseId',{parent:origin.value});

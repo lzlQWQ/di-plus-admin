@@ -20,6 +20,7 @@ vi.mock('/@/components/framework/record-panel/record-section.vue', () => ({
   }),
 }));
 vi.mock('/@/components/framework/record-list/record-header.vue', () => ({ default: container('header') }));
+vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
 vi.mock('/@/components/framework/decimal-number.vue', () => ({ default: container('decimal') }));
 vi.mock('../../design/inline-fields.vue', () => ({ default: () => null }));
 vi.mock('../../design/matrix-field-cell.vue', () => ({ default: container('matrix') }));
@@ -47,14 +48,15 @@ async function mount(kind: string) {
   const root = node('root');
   const app = renderer.createApp(Batch, { kind });
   app.provide(ssrContextKey, { modules: new Set() });
-  for (const name of ['a-button', 'a-form', 'a-form-item', 'a-input', 'a-typography-text', 'a-space', 'a-select', 'a-date-picker'])
+  for (const name of ['a-button', 'a-pagination', 'a-form', 'a-form-item', 'a-input', 'a-typography-text', 'a-space', 'a-select', 'a-date-picker'])
     app.component(name, container(name));
   app.component('a-table', defineComponent({
     setup: (_, { attrs, slots }) => () => {
       const columns = attrs.columns as object[];
       return h('table', attrs, [
         ...columns.flatMap((column) => slots.headerCell?.({ column }) ?? []),
-        ...(attrs.dataSource as object[]).flatMap((record) => columns.flatMap((column) => slots.bodyCell?.({ column, record }) ?? [])),
+        ...(attrs.dataSource as object[]).map((record) => h('tr',
+          columns.map((column) => h('td', slots.bodyCell?.({ column, record }) ?? [])))),
       ]);
     },
   }));
@@ -89,6 +91,32 @@ describe.each(['FabricDelivery', 'AccessoryDelivery'])('%s 批量送货', (kind)
     const [path, body] = api.postRequest.mock.lastCall!;
     expect(path).toBe('/admin/supply/' + kind + '/deliveries');
     expect(body.rows.map((r: { extensions: Values }) => r.extensions)).toEqual([{ ext_num: ['0'] }, { ext_num: ['0.0000000001'] }]);
+  });
+
+  it('面辅料偏好独立，隐藏选填列不丢输入、必填列或操作，跨页复制定位新行', async () => {
+    const { root, rows, header } = await mount(kind);
+    const operator = all(root).find((entry) => entry.type === 'operator')!.props;
+    expect(operator['table-id']).toBe(kind === 'FabricDelivery' ? 31403 : 31404);
+    const options = operator['model-value'];
+    rows()[0].values.remark = '选填备注';
+    expect(options.map((col: { key: string }) => col.key)).not.toContain('ext_num');
+    operator['onUpdate:modelValue']([]);
+    await settle();
+    expect(header('ext_num')).toBeDefined();
+    expect(rows()[0].values.batch).toBe('B1');
+    for (let i = 0; i < 10; i++) await click(root, '复制');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].key).toBe(11);
+    rows()[0].values.quantity = '20';
+    operator['onUpdate:modelValue'](options);
+    await settle();
+    header('quantity').onFilter('20');
+    await settle();
+    expect(rows().map((row: { key: number }) => row.key)).toEqual([11]);
+    operator.refresh();
+    await settle();
+    expect(rows()[0].key).toBe(1);
+    expect(rows()[0].values.remark).toBe('选填备注');
   });
 
   it('共同必填值可逐行补齐，按动态值排序编辑不串行，隐藏行不能直接提交', async () => {
