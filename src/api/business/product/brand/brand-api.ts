@@ -18,6 +18,8 @@ export const productBrandApi = {
   update: (data: ProductBrandInput & Pick<ProductBrandVO, 'id' | 'version'>) =>
     putRequest('/admin/product/brand', data) as unknown as Promise<ResponseModel<void>>,
   delete: (data: Pick<ProductBrandVO, 'id' | 'version'>) => deleteRequest('/admin/product/brand', data) as unknown as Promise<ResponseModel<void>>,
+  updatePosition: (data: { id: Id; version: number; direction: 'up' | 'down' }) =>
+    putRequest('/admin/product/brand/position', data) as unknown as Promise<ResponseModel<void>>,
   updateDisabled: (data: { id: Id; version: number; disabledFlag: boolean }) =>
     putRequest('/admin/product/brand/disabled', data) as unknown as Promise<ResponseModel<void>>,
 };

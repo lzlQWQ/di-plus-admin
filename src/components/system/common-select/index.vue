@@ -83,6 +83,8 @@
   const loadFailed = ref(false);
   const options = ref<CommonSelectOption[]>([]);
   const pagedSelectors: CommonSelectType[] = [
+    'personnelEmployee',
+    'personnelTeam',
     'schedule',
     'sampleRepair',
     'fabricQualitySource',
@@ -92,6 +94,8 @@
     'stockMonthWarehouse',
     'stockMaterialMonthWarehouse',
     'mpsProduction',
+    'dispatchJob',
+    'dispatchInspection',
     'taskProduction',
     'notice',
   ];
@@ -118,7 +122,7 @@
           }),
       ];
     }
-    if (!['ruleWarehouse', 'ruleDepartment', 'ruleCategory', 'basicTransport', 'basicBankAccount', 'basicDeliveryCompany', 'basicDeliveryAddress', 'customer', 'productBrand', 'productStandard', 'user', 'basicDeliveryCategory', 'deliverySupplier', 'basicCompany', 'basicCountry', 'basicCurrency', 'supplySubject'].includes(props.type)) return visible;
+    if (!['ruleWarehouse', 'ruleDepartment', 'ruleCategory', 'basicTrade', 'freightSupplier', 'basicTransport', 'basicBankAccount', 'basicDeliveryCompany', 'basicDeliveryAddress', 'customer', 'productBrand', 'productStandard', 'user', 'basicDeliveryCategory', 'deliverySupplier', 'basicCompany', 'basicCountry', 'basicCurrency', 'supplySubject'].includes(props.type)) return visible;
     // 候选加载中或当前员工不在可见范围时，阻止 Select 默认将主键作为标签展示。
     const selected = Array.isArray(selectValue.value) ? selectValue.value : selectValue.value ? [selectValue.value] : [];
     const known = new Set(visible.map((entry) => entry.value));

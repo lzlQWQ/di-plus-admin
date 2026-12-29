@@ -57,6 +57,7 @@
       placeholder?: string;
       historicalLabel?: string;
       excludeId?: Id;
+      trade?: boolean;
       delivery?: boolean;
       country?: boolean;
       color?: boolean;
@@ -71,7 +72,7 @@
     }
   );
   const emit = defineEmits<{ 'update:value': [value: Id | undefined]; change: [value: Id | undefined] }>();
-  const { api, label, view, can } = useCatalogAccess(props.delivery ? 'basicDeliveryCategory' : props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
+  const { api, label, view, can } = useCatalogAccess(props.trade ? 'basicTrade' : props.delivery ? 'basicDeliveryCategory' : props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
   const rows = shallowRef<ProductCategoryVO[]>([]);
   // 分类载入前仅展示已获授权的名称，避免树选择器短暂显示主键。
   const awaitingLabel = computed(() =>

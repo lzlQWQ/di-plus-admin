@@ -8,6 +8,14 @@ export type ArchiveRow = Record<
   | 'addressEn'
   | 'addressJa'
   | 'alipayAccount'
+  | 'transportId'
+  | 'depart'
+  | 'destination'
+  | 'beginDate'
+  | 'endDate'
+  | 'minQty'
+  | 'maxQty'
+  | 'price'
   | 'arrivalDays'
   | 'bankAccountTwo'
   | 'bim'
@@ -211,6 +219,30 @@ export const archives = {
       { field: 'operations', title: '二次工艺' },
       { field: 'attachments', title: '技术附件' },
       { field: 'factories', title: '指定加工厂' },
+    ],
+  },
+  basicFreight: {
+    title: '分段运价',
+    api: {
+      downloadTemplate: () => getDownload('/admin/basic/freight/import-template'),
+      importExcel: (file: File) => result(postRequest('/admin/basic/freight/imports/excel', upload(file))),
+      importRows: (rows: ExcelImportRowDTO<ArchiveRow>[]) => result(postRequest('/admin/basic/freight/imports', { rows })),
+    },
+    permission: 'basic:freight',
+    columns: [
+      { field: 'name', title: '运价名称' },
+      { field: 'supplierId', title: '供应商编码' },
+      { field: 'transportId', title: '运输方式' },
+      { field: 'depart', title: '出发地' },
+      { field: 'destination', title: '目的地' },
+      { field: 'beginDate', title: '生效日期' },
+      { field: 'endDate', title: '截止日期' },
+      { field: 'minQty', title: '起始数量' },
+      { field: 'maxQty', title: '截止数量' },
+      { field: 'unit', title: '计价单位' },
+      { field: 'price', title: '单价' },
+      { field: 'arrivalDays', title: '运输天数' },
+      { field: 'remark', title: '备注' },
     ],
   },
   basicTransport: {

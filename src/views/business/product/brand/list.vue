@@ -45,6 +45,11 @@
             删除
           </a-button>
 
+          <template v-if="user.hasPermission('product:brand:update') && view('sortOrder') && edit('sortOrder')">
+            <a-button :disabled="locked || !list.single || !!query.keyword || headerActive || query.disabledFlag != null || !!query.extensionFilter" @click="perform(list.single, 'up')">上移</a-button>
+            <a-button :disabled="locked || !list.single || !!query.keyword || headerActive || query.disabledFlag != null || !!query.extensionFilter" @click="perform(list.single, 'down')">下移</a-button>
+          </template>
+          <DispatchPreview action="brandSync" resource="productBrand" :record="list.single" :disabled="locked || failed" />
           <CompanyTools :targets="list.targets" ref="companyTools" module="productBrand" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
@@ -101,6 +106,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
@@ -133,6 +139,8 @@
     create,
     batch,
     batchRows,
+    perform,
+    headerActive,
     user,
     total,
     requestRefresh,

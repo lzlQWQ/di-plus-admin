@@ -3,6 +3,7 @@ import { sampleApi } from '/@/api/business/sample/sample-api';
 import type { CustomerOptionQueryDTO } from '/@/api/business/customer/customer-model';
 import { processGroupApi } from '/@/api/business/process/group/group-api';
 import { processOperationApi } from '/@/api/business/process/operation/operation-api';
+import { dispatchApi } from '/@/api/business/dispatch/dispatch-api';
 import type { ProcessOperationOptionQueryDTO } from '/@/api/business/process/operation/operation-model';
 import { processOutsourceApi } from '/@/api/business/process/outsource/outsource-api';
 import type { ProcessOutsourceOptionQueryDTO } from '/@/api/business/process/outsource/outsource-model';
@@ -15,6 +16,7 @@ import { productStyleApi } from '/@/api/business/product/style/style-api';
 import { supplyApi } from '/@/api/business/supply/supply-api';
 import { expenseLinks, financeApi, type Kind, type Reference } from '/@/api/business/finance/finance-api';
 import { stockMonthApi } from '/@/api/business/stock/month-api';
+import { incomingApi } from '/@/api/business/stock/incoming/incoming-api';
 import { stockMaterialMonthApi } from '/@/api/business/stock/material-month-api';
 import { mpsApi } from '/@/api/business/mps/order/order-api';
 import { taskApi } from '/@/api/business/tasks/tasks-api';
@@ -22,9 +24,13 @@ import { noticeApi } from '/@/api/business/notice/notice-api';
 import type { Kind as NoticeKind, OptionQuery as NoticeOptionQuery } from '/@/api/business/notice/notice-model';
 import { salesApi } from '/@/api/business/sales/order/order-api';
 import { basicCurrencyApi } from '/@/api/business/basic/currency/currency-api';
+import { employeeApi } from '/@/api/business/personnel/employee/employee-api';
+import { teamApi } from '/@/api/business/personnel/team/team-api';
 import { basicCountryApi } from '/@/api/business/basic/country/country-api';
 import { basicDeliveryCategoryApi } from '/@/api/business/basic/delivery-category/delivery-category-api';
 import { partnerSupplierAddressApi } from '/@/api/business/partner/supplier-address/supplier-address-api';
+import { basicFreightApi } from '/@/api/business/basic/freight/freight-api';
+import { basicTradeApi } from '/@/api/business/basic/trade/trade-api';
 import { basicTransportApi } from '/@/api/business/basic/transport/transport-api';
 import { basicBankAccountApi } from '/@/api/business/basic/bank-account/bank-account-api';
 import { basicDeliveryCompanyApi } from '/@/api/business/basic/delivery-company/delivery-company-api';
@@ -44,6 +50,7 @@ import type { Id } from '/@/types/id';
 import type { SelectOption } from '/@/types/select-option';
 import { stockReportApi } from '/@/api/business/stock/stock-report-api';
 import { warehouseRuleApi } from '/@/api/business/basic/warehouse-rule/warehouse-rule-api';
+import { palletApi } from '/@/api/business/basic/pallet/pallet-api';
 
 /** 通用下拉查询参数，不接受 URL 或请求函数。 */
 export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sourceType' | 'sourceId' | 'mpsId' | 'warehouseId'> {
@@ -55,7 +62,7 @@ export interface CommonSelectParams extends Pick<NoticeOptionQuery, 'id' | 'sour
   repairParent?: Id;
   inspectionSource?: string;
   financeKind?: Kind;
-  salesField?: 'customerId' | 'skuId';
+  salesField?: 'customerId' | 'skuId' | 'costMaterialId';
   financeField?: Reference;
   financePartnerId?: Id;
   financeProcessId?: Id;
@@ -145,6 +152,7 @@ export const COMMON_SELECT_LOADER_MAP = {
     return (await financeApi(kind).options(field, partnerType, keyword, selectedId)).data;
   },
   stockMonthWarehouse: async (params?: CommonSelectParams) => (await stockMonthApi.warehouses(params?.keyword)).data,
+  stockIncomingWarehouse: async (params?: CommonSelectParams) => (await incomingApi.queryOptions(params?.keyword)).data,
   stockMaterialMonthWarehouse: async (params?: CommonSelectParams) => (await stockMaterialMonthApi.warehouses(params?.keyword)).data,
   fabricQualitySource: async (params?: CommonSelectParams) => params?.inspectionSource
     ? (await supplyApi('FabricQuality').inspectionSources({ sourceType: params.inspectionSource, keyword: params.keyword })).data
@@ -155,8 +163,12 @@ export const COMMON_SELECT_LOADER_MAP = {
     : (await supplyApi('AccessoryQuality').options('sourceId', params)).data,
   accessoryQualityInspector: async (params?: CommonSelectParams) => (await supplyApi('AccessoryQuality').options('inspectorId', params)).data,
   ruleWarehouse: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('warehouseId', params)).data,
+  palletWarehouse: async (params?: CommonSelectParams) => (await palletApi.queryOptions('warehouseId', params)).data,
+  palletLocation: async (params?: CommonSelectParams) => (await palletApi.queryOptions('locationId', params)).data,
   ruleCategory: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('categoryId', params)).data,
   ruleDepartment: async (params?: CommonSelectParams) => (await warehouseRuleApi.queryOptions('departmentId', params)).data,
+  stockToolWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('tool').warehouses(params?.keyword)).data,
+  stockConsumeWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('consume').warehouses(params?.keyword)).data,
   stockFinishedWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('finished').warehouses(params?.keyword)).data,
   stockSummaryWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('summary').warehouses(params?.keyword)).data,
   stockReportWarehouse: async (params?: CommonSelectParams) => (await stockReportApi('report').warehouses(params?.keyword)).data,
@@ -174,9 +186,13 @@ export const COMMON_SELECT_LOADER_MAP = {
   productStyle: async () => (await productStyleApi.queryOptions()).data,
   supplySubject: async () => (await supplyApi('Subject').references()).data,
   basicCurrency: async () => (await basicCurrencyApi.queryOptions()).data,
+  personnelEmployee: async (params?: CommonSelectParams) => (await employeeApi.options(params?.keyword)).data,
+  personnelTeam: async (params?: CommonSelectParams) => (await teamApi.options(params?.keyword)).data,
   basicCountry: async () => (await basicCountryApi.queryOptions()).data,
   basicDeliveryCategory: async () => (await basicDeliveryCategoryApi.queryOptions()).data,
   deliverySupplier: async () => (await partnerSupplierAddressApi.suppliers()).data,
+  freightSupplier: async () => (await basicFreightApi.suppliers()).data,
+  basicTrade: async () => (await basicTradeApi.queryOptions()).data,
   basicTransport: async () => (await basicTransportApi.queryOptions()).data,
   basicBankAccount: async () => (await basicBankAccountApi.queryOptions()).data,
   basicDeliveryCompany: async () => (await basicDeliveryCompanyApi.queryOptions()).data,
@@ -195,6 +211,8 @@ export const COMMON_SELECT_LOADER_MAP = {
   department: async (params?: CommonSelectParams) =>
     (await departmentApi.queryOptions(params?.keyword ? { keywords: params.keyword } : undefined)).data,
   processGroup: async () => (await processGroupApi.queryOptions()).data,
+  dispatchJob: async ({ keyword }: CommonSelectParams = {}) => (await dispatchApi.options(keyword)).data,
+  dispatchInspection: async ({ keyword }: CommonSelectParams = {}) => (await dispatchApi.inspectionOptions(keyword)).data,
   processOperation: async (params?: CommonSelectParams) => {
     const query: ProcessOperationOptionQueryDTO = {};
     if (params?.onlyEnabled !== undefined) query.onlyEnabled = params.onlyEnabled;

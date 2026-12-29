@@ -54,6 +54,7 @@
             删除
           </a-button>
 
+          <DispatchPreview action="sizegroupSend" resource="productSizeGroup" :record="list.single" :disabled="locked || failed" />
           <CompanyTools :targets="list.targets" ref="companyTools" module="productSizeGroup" :columns="columns" :rows="displayRows" />
         </div>
         <div class="table-setting-block">
@@ -113,6 +114,7 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));

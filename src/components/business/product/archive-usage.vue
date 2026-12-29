@@ -101,6 +101,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { useRecordList } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { permittedColumns } from '/@/components/business/design/company-order';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
@@ -171,7 +172,7 @@
   const columnKey = computed(() => [target.value, ...baseColumns.value.map((c) => c.dataIndex)].join(':'));
   const columns = ref<TableColumn[]>([]);
   function setColumns(next: TableColumn[]) {
-    columns.value = next.filter((c) => baseColumns.value.some((base) => c.dataIndex === base.dataIndex));
+    columns.value = permittedColumns(next, (c) => baseColumns.value.some((base) => c.dataIndex === base.dataIndex));
   }
   watch(columnKey, () => setColumns(baseColumns.value), { flush: 'sync' });
   watch(columnKey, () => {

@@ -38,6 +38,8 @@ const groups: Record<string, Record<string, string[]>> = {
     产地证明与标签: ['gspFormName', 'gspFormNo', 'mainLabel', 'washedLabel', 'sizeLabel', 'listingLabel', 'tagCategory'],
     多语言名称: languages,
   },
+  basicFreight: { 计价条件: ['name', 'supplierId', 'transportId', 'depart', 'destination', 'beginDate', 'endDate', 'minQty', 'maxQty', 'unit', 'price', 'arrivalDays', 'remark'] },
+  basicTrade: { 费用档案: ['name', 'tradeKind', 'parentId', 'transportId', 'price', 'unit', 'nameEn', 'sortOrder', 'remark'] },
   basicTransport: { 运输方式: ['name', 'arrivalDays', 'remark'] },
   basicDeliveryAddress: {
     收货信息: ['code', 'name', 'shortName', 'factoryDeliveryAddress', 'address', 'linkName', 'linkTel', 'postalCode', 'fax', 'remark'],
