@@ -60,7 +60,9 @@
                 v-else-if="key === 'categoryId'"
                 v-model:value="draft.categoryId"
                 :options="categoryChoices"
+                :loading="optionsLoading"
                 :disabled="busy || !draft.materialId"
+                @dropdown-visible-change="$event && requestOptions('categoryId')"
                 allow-clear
                 placeholder="仅当前物料，或选择适用分类"
               />
@@ -110,6 +112,7 @@
                 v-else
                 v-model:value="draft[key]"
                 :options="options(key)"
+                @focus="requestOptions(key)"
               >
                 <a-input
                   allow-clear
@@ -144,7 +147,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
-  import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
+  import { computed, ref, shallowRef, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
   import Decimal from 'decimal.js';
@@ -276,10 +279,23 @@
   function options(key: Key) {
     return (key === 'unitName' ? units.value.map((u) => u.dataLabel) : key === 'spec' ? specs.value : colors.value).map((value) => ({ value }));
   }
-  function resetVariants() {
+  const optionsLoading = ref(false);
+  let optionSeq = 0;
+  let sourceCategory: Id | undefined;
+  let variantsReady = false;
+  let categoryRequested = false;
+  let categoriesReady = false;
+  function clearOptions() {
+    ++optionSeq;
+    sourceCategory = undefined;
+    variantsReady = categoryRequested = categoriesReady = optionsLoading.value = false;
     specs.value = [];
     colors.value = [];
     categories.value = [];
+  }
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], clearOptions, { flush: 'sync' });
+  function resetVariants() {
+    clearOptions();
     if (writable('categoryId')) draft.value.categoryId = draft.value.categoryName = undefined;
     for (const k of ['unitName', 'spec', 'colorCode'] as const) if (writable(k)) draft.value[k] = undefined;
   }
@@ -289,12 +305,23 @@
     resetVariants();
     void loadOptions(id, true);
   }
+  function requestOptions(key: Key) {
+    if (busy.value || !draft.value.materialId || !writable(key) || key === 'unitName') return;
+    const source = accessory.value ? 'materialAccessory' : 'materialItem';
+    if (key === 'spec' && !user.canViewField(source, 'specifications')) return;
+    if (key === 'colorCode' && !user.canViewField(source, 'colors')) return;
+    if (key === 'categoryId') categoryRequested = true;
+    void loadOptions(draft.value.materialId, false);
+  }
   async function loadOptions(id: Id, fill: boolean) {
+    if (optionsLoading.value || (variantsReady && (!categoryRequested || categoriesReady || !sourceCategory))) return;
+    const seq = optionSeq;
     const row = draft.value,
       session = captureSession(),
       flag = accessory.value;
     const source = (key: string) => user.canViewField(flag ? 'materialAccessory' : 'materialItem', key);
     const valid = () =>
+      seq === optionSeq &&
       isOpen.value &&
       row === draft.value &&
       id === row.materialId &&
@@ -303,22 +330,33 @@
       view('materialId') &&
       isCurrentSession(session);
     if (!valid() || !editable.value) return;
+    if (fill && (row.unitName || !writable('unitName') || !source('purchaseUnitId'))) return;
+    optionsLoading.value = true;
     try {
-      const { data } = await (flag ? materialAccessoryApi : materialItemApi).queryDetail(id);
-      if (!valid() || data?.id !== id || data.disabledFlag) return;
-      const variants = materialVariants(data, dict.getDictData(MATERIAL_COLOR), source, (k) =>
-        k === 'spec' ? writable('spec') : ['color', 'colorCode'].includes(k) && writable('colorCode')
-      );
-      specs.value = variants.spec;
-      colors.value = variants.colors.flatMap((r) => (r.code ? [r.code] : []));
-      if (fill && !busy.value && !row.unitName && writable('unitName') && source('purchaseUnitId'))
-        row.unitName = units.value.find((u) => u.id === data.purchaseUnitId)?.dataLabel;
-      if (data.categoryId && category(flag) && view('categoryId') && write('categoryId', initial.value)) {
+      if (!variantsReady) {
+        const { data } = await (flag ? materialAccessoryApi : materialItemApi).queryDetail(id);
+        if (!valid() || !editable.value || data?.id !== id || data.disabledFlag) return;
+        const variants = materialVariants(data, dict.getDictData(MATERIAL_COLOR), source, (k) =>
+          k === 'spec' ? writable('spec') : ['color', 'colorCode'].includes(k) && writable('colorCode')
+        );
+        specs.value = variants.spec;
+        colors.value = variants.colors.flatMap((r) => (r.code ? [r.code] : []));
+        if (fill && !busy.value && !row.unitName && writable('unitName') && source('purchaseUnitId'))
+          row.unitName = units.value.find((u) => u.id === data.purchaseUnitId)?.dataLabel;
+        sourceCategory = category(flag) ? data.categoryId ?? undefined : undefined;
+        variantsReady = true;
+      }
+      if (categoryRequested && sourceCategory && category(flag) && writable('categoryId')) {
+        const categoryId = sourceCategory;
         const response = await materialCategoryApi.queryList();
-        if (valid() && category(flag) && view('categoryId')) categories.value = categoryOptions(response.data || [], data.categoryId);
+        if (!valid() || !category(flag) || !writable('categoryId')) return;
+        categories.value = categoryOptions(response.data || [], categoryId);
+        categoriesReady = true;
       }
     } catch {
       if (valid()) message.warning('物料候选暂不可用，可手动填写');
+    } finally {
+      if (seq === optionSeq) optionsLoading.value = false;
     }
   }
   let generation = 0;
@@ -327,14 +365,13 @@
     isOpen.value = false;
     initial.value = {};
     draft.value = {};
-    colors.value = [];
-    specs.value = [];
+    clearOptions();
   }
   async function open(id?: Id) {
     if (busy.value || !can('query') || (!id && !can('add'))) return;
     const token = ++generation,
       session = captureSession();
-    categories.value = [];
+    clearOptions();
     isOpen.value = loading.value = true;
     blocked.value = '';
     try {
@@ -354,8 +391,6 @@
       initial.value = id ? row : { ...draft.value };
       await extra.load(id, row.version);
       if (token !== generation || !isCurrentSession(session)) return;
-      loading.value = false;
-      if (row.materialId) void loadOptions(row.materialId, false);
     } catch (error) {
       if (token !== generation || !isCurrentSession(session)) return;
       close();
