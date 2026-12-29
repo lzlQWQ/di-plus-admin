@@ -12,6 +12,7 @@ export interface MaterialConversionVO {
   processQty?: string | null;
   remark?: string | null;
   disabledFlag?: boolean | null;
+  sortOrder?: number | null;
   createBy?: Id | null;
   createByName?: string | null;
   createTime?: string | null;

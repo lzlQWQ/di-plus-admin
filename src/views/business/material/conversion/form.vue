@@ -19,7 +19,7 @@
         <a-alert
           type="info"
           show-icon
-          message="固定换算填写相等的两端数量，例如 1 打 = 12 件。按克重换算请选择采购单位公斤、工艺单位米，不填固定数量。" />
+          message="固定换算填写等量关系，例如 1 打 = 12 件。按克重换算支持公斤或磅与米、码互转，公斤与平方米互转，斤与条、厘米互转。按克重时无需填固定数量。" />
         <a-space v-if="canUsePreset" wrap>
           <span>填入常用换算</span>
           <a-button v-for="preset in presets" :key="preset.label" :disabled="busy" @click="applyPreset(preset)">{{ preset.label }}</a-button>
@@ -137,7 +137,7 @@
             <a-input-number :formatter="decimalInput" v-model:value="quantity" :string-mode="true" :min="0" placeholder="数量" aria-label="数量" />
             <template v-if="draft.byWeight">
               <a-input-number :formatter="decimalInput" v-model:value="gramWeight" :string-mode="true" :min="0" placeholder="克重 g/㎡" />
-              <a-input-number :formatter="decimalInput" v-model:value="fabricWidth" :string-mode="true" :min="0" placeholder="幅宽 cm" />
+              <a-input-number v-if="needsWidth" :formatter="decimalInput" v-model:value="fabricWidth" :string-mode="true" :min="0" placeholder="幅宽 cm" />
             </template>
             <a-button :loading="calculating" :disabled="!quantity" @click="calculate">试算</a-button>
             <strong v-if="result !== undefined"
@@ -147,7 +147,16 @@
           </a-space> </a-card
       ></a-form>
       <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
-      <ArchiveSummary v-if="open && !loading && original.id" :key="original.id" :fields="details.filter((f) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(f.key))" />
+      <ArchiveSummary v-if="open && !loading && original.id" :key="original.id" :fields="auditSummary" />
+      <a-card v-if="canHistory" size="small" title="换算变更历史">
+        <template #extra>
+          <a-button type="link" :loading="readingHistory" @click="readHistory">{{ history ? '刷新' : '查看最近记录' }}</a-button>
+        </template>
+        <a-empty v-if="history && !history.length" description="暂无变更记录" />
+        <a-timeline v-else-if="history">
+          <a-timeline-item v-for="(row, index) in history" :key="index">{{ row.occurTime }} · {{ row.operation }}</a-timeline-item>
+        </a-timeline>
+      </a-card>
     </a-spin>
     <template #footer="{ close: closePanel }">
       <a-space style="margin-right: auto">
@@ -174,6 +183,7 @@
   import { computed, ref, watch } from 'vue';
   import DictSelect from '/@/components/support/dict-select/index.vue';
   import { useDictStore } from '/@/store/modules/system/dict';
+  import { useUserStore } from '/@/store/modules/system/user';
   import { message } from 'ant-design-vue';
   import { presets } from '/@/constants/business/material/conversion/conversion-const';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
@@ -210,6 +220,34 @@
     close,
   } = useCatalogEditor('materialConversion', fields, (id) => emit('reloadList', id));
   const busy = saving;
+  const user = useUserStore();
+  const history = ref<{ occurTime: string; operation: string }[]>();
+  const readingHistory = ref(false);
+  const canHistory = computed(() => open.value && !loading.value && !!original.value.id && view('disabledFlag') &&
+    user.hasPermission('material:conversion:query') && user.hasPermission('material:conversion:history'));
+  let historyRequest = 0;
+  watch([original, canHistory], () => {
+    historyRequest++;
+    history.value = undefined;
+    readingHistory.value = false;
+  }, { flush: 'sync' });
+  async function readHistory() {
+    if (!canHistory.value || readingHistory.value || !original.value.id) return;
+    const request = ++historyRequest;
+    const session = captureSession();
+    readingHistory.value = true;
+    try {
+      const { data } = await materialConversionApi.history(original.value.id);
+      if (request === historyRequest && canHistory.value && isCurrentSession(session)) history.value = data;
+    } catch (error) {
+      if (request === historyRequest && isCurrentSession(session)) errorReporter.captureError(error);
+    } finally {
+      if (request === historyRequest) readingHistory.value = false;
+    }
+  }
+  const auditSummary = computed(() =>
+    details.value.filter((field) => ['disabledFlag', 'createByName', 'createBy', 'createTime', 'updateByName', 'updateBy', 'updateTime'].includes(field.key))
+  );
 
   function switchFormula(weight: boolean) {
     if (!writable('byWeight') || busy.value) return;
@@ -224,6 +262,12 @@
     }
   }
   const dict = useDictStore();
+  const needsWidth = computed(() => {
+    const endpoints = [original.value.purchaseUnitId, original.value.processUnitId];
+    return !dict.getDictData(MATERIAL_UNIT).some((unit) =>
+      endpoints.includes(unit.id) && ['平方米', '㎡', 'm²', 'm2', '厘米', 'cm'].includes(unit.dataLabel.trim().toLowerCase())
+    );
+  });
   const canUsePreset = computed(
     () =>
       !original.value.id &&
@@ -290,7 +334,7 @@
         id: original.value.id,
         quantity: quantity.value,
         reverse: reverse.value,
-        ...(original.value.byWeight ? { gramWeight: gramWeight.value, fabricWidth: fabricWidth.value } : {}),
+        ...(original.value.byWeight ? { gramWeight: gramWeight.value, fabricWidth: needsWidth.value ? fabricWidth.value : undefined } : {}),
       });
       if (isCurrentSession(session) && revision === seq) result.value = data;
     } catch (error) {

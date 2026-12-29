@@ -20,17 +20,25 @@
             </a-button>
           </a-space>
         </a-form-item>
-      <a-form-item class="query-form-item"><QuickFilter module="materialConversion" :value="query.extensionFilter" @apply="value => { query.extensionFilter = value; search(); }" /></a-form-item>
+      <a-form-item class="query-form-item"><QuickFilter module="materialConversion" :value="query.extensionFilter" @apply="(value?: string) => { query.extensionFilter = value; search(); }" /></a-form-item>
         </a-row>
     </a-form>
     <a-card size="small" :bordered="false">
       <div class="table-btn-block">
-        <div class="table-operate-block">
+        <div v-if="pickForItem" class="table-operate-block">
+          <a-button type="primary" :disabled="!picked" @click="pick">带入采购和工艺单位</a-button>
+          <span>选择一条启用的换算，核对两端数量或克重公式后带入。</span>
+        </div>
+        <div v-else class="table-operate-block">
           <a-button v-if="user.hasPermission('material:conversion:add')" type="primary" :disabled="locked" @click="create()">
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
           <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => list.open()) : list.open()">详情</a-button>
+          <template v-if="user.hasPermission('material:conversion:move') && user.hasPermission('material:conversion:update') && edit('sortOrder') && view('sortOrder')">
+            <a-button :disabled="!canMove || list.single?.sortOrder === 1" @click="perform(list.single, 'up')">上移</a-button>
+            <a-button :disabled="!canMove" @click="perform(list.single, 'down')">下移</a-button>
+          </template>
           <template v-if="user.hasPermission('material:conversion:disabled') && edit('disabledFlag')">
             <a-button :disabled="locked || !batchRows('disabled', false).length" @click="batch('disabled', false)">启用</a-button>
             <a-button :disabled="locked || !batchRows('disabled', true).length" @click="batch('disabled', true)">停用</a-button>
@@ -101,7 +109,7 @@
         />
       </div>
     </a-card>
-    <CatalogForm ref="form" :navigation="list.navigation" @reload-list="saved" />
+    <CatalogForm v-if="!pickForItem" ref="form" :navigation="list.navigation" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
@@ -114,7 +122,8 @@
   import DictLabel from '/@/components/support/dict-label/index.vue';
   import { MATERIAL_UNIT } from '/@/constants/support/dict-const';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
-  import { onMounted } from 'vue';
+  import { computed, onMounted } from 'vue';
+  import type { MaterialConversionVO } from '/@/api/business/material/conversion/conversion-model';
   import { useCatalogTable } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -122,6 +131,8 @@
   import { columns as baseColumns } from '/@/constants/business/material/conversion/conversion-const';
   import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
+  const props = defineProps<{ pickForItem?: boolean }>();
+  const emit = defineEmits<{ pick: [rule: Pick<MaterialConversionVO, 'purchaseUnitId' | 'processUnitId'>] }>();
   const tableId = TABLE_ID_CONST.BUSINESS.MATERIAL_CONVERSION;
   const {
     query,
@@ -140,6 +151,9 @@
     create,
     batch,
     batchRows,
+    headerActive,
+    appliedQuery,
+    perform,
     user,
     total,
     requestRefresh,
@@ -148,5 +162,26 @@
     view,
     refresh,
   } = useCatalogTable('materialConversion', baseColumns);
-  onMounted(refresh);
+  // 过滤或自选列顺序下相邻的可见行未必在完整列表中相邻。
+  const canMove = computed(() => {
+    const applied = appliedQuery();
+    return !locked.value && !!list.single && !headerActive.value && !query.keyword && !query.extensionFilter &&
+      query.disabledFlag == null && !applied.keyword && !applied.extensionFilter && applied.disabledFlag == null;
+  });
+  // 多选、停用、失效或撤权后不得将档案字段带入物料草稿。
+  const picked = computed(() => {
+    const row = list.single;
+    if (!props.pickForItem || locked.value || failed.value || !row || row.disabledFlag !== false) return undefined;
+    if (!view('disabledFlag') || !view('purchaseUnitId') || !view('processUnitId')) return undefined;
+    return row.purchaseUnitId && row.processUnitId ? row : undefined;
+  });
+  function pick() {
+    const row = picked.value;
+    if (row) emit('pick', { purchaseUnitId: row.purchaseUnitId, processUnitId: row.processUnitId });
+  }
+  onMounted(() => {
+    if (!props.pickForItem) return refresh();
+    query.disabledFlag = false;
+    return search();
+  });
 </script>

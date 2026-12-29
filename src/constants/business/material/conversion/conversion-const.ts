@@ -12,6 +12,7 @@ export const fields: FieldSpec[] = [
 
 export const columns: CatalogColumn[] = [
   { dataIndex: 'name', title: '换算名称', width: 220 },
+  { dataIndex: 'sortOrder', title: '排序号', width: 100 },
   { dataIndex: 'purchaseUnitId', title: '采购单位', width: 150 },
   { dataIndex: 'processUnitId', title: '工艺单位', width: 150 },
   { dataIndex: 'byWeight', title: '按克重幅宽换算', width: 150 },
@@ -28,4 +29,8 @@ export const presets = [
   { label: '公斤转克', purchase: '公斤', process: '克', factor: '1000' },
   { label: '打转件', purchase: '打', process: '件', factor: '12' },
   { label: '公斤转米（按克重）', purchase: '公斤', process: '米', factor: undefined },
+  { label: '公斤转码（按克重）', purchase: '公斤', process: '码', factor: undefined },
+  { label: '磅转米（按克重）', purchase: '磅', process: '米', factor: undefined },
+  { label: '磅转码（按克重）', purchase: '磅', process: '码', factor: undefined },
+  { label: '公斤转平方米', purchase: '公斤', process: '平方米', factor: undefined },
 ] as const;
