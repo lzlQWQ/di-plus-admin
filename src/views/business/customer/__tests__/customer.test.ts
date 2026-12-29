@@ -1203,6 +1203,25 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     app2.unmount();
   });
 
+  it('自动生成的客户编码仍可按修改权编辑，提交时保留前导零', async () => {
+    let form: CustomerFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup: () => () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed | null) }),
+      })
+    );
+    app.mount(root);
+    queryDetailMock.mockResolvedValueOnce(ok(SAMPLE_CUSTOMER_2));
+    await form!.showDetail(SAMPLE_CUSTOMER_2.id);
+    await settle();
+    expect(findNodes(root, (item) => item.props.placeholder === '请输入客户编码')[0]?.props.disabled).toBe(false);
+    form!.draft.code = '00CU-新';
+    await form!.handleSave();
+    expect(updateMock).toHaveBeenCalledWith({ id: SAMPLE_CUSTOMER_2.id, version: SAMPLE_CUSTOMER_2.version, code: '00CU-新' });
+    app.unmount();
+  });
+
   it('表单页：审核锁与加工厂生成锁行为正确；变更记录切档丢弃迟到响应；防连点与结果未明不自动重试', async () => {
     let formExposed: CustomerFormExposed | null = null;
     const root = node('root');

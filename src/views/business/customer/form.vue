@@ -1658,7 +1658,6 @@
   const isApprovedLocked = computed(() => original.value?.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value);
   const isExternalLocked = computed(() => isExternalCustomer(original.value));
   const isFactoryGenLocked = computed(() => original.value?.isFactoryGenCustomer === 1);
-  const isAutoCodeLocked = computed(() => Boolean(original.value && original.value.autoCode === 1));
 
   const businessLockBanner = computed(() => {
     if (isExternalLocked.value) {
@@ -1688,12 +1687,11 @@
   }
 
   const isCodeDisabled = computed(
-    () => isFieldReadonly('code') || isAutoCodeLocked.value || isFactoryGenLocked.value
+    () => isFieldReadonly('code') || isFactoryGenLocked.value
   );
   const codeReadonlyTip = computed(() => {
     if (showNoEditTip('code')) return '【无修改权限】';
     if (!formReadonly.value && isFactoryGenLocked.value) return '加工厂生成客户，禁止修改编码，请在加工厂档案同步变更';
-    if (!formReadonly.value && isAutoCodeLocked.value) return '系统自动生成编码，保存后不可修改';
     return '';
   });
 
@@ -1861,7 +1859,7 @@
 
   function isWritableField(field: CustomerEditableField): boolean {
     if (formReadonly.value || !canEdit(field)) return false;
-    if (field === 'code' && (isAutoCodeLocked.value || isFactoryGenLocked.value)) return false;
+    if (field === 'code' && isFactoryGenLocked.value) return false;
     if (field === 'name' && isFactoryGenLocked.value) return false;
     if (field === 'salesmanUserId' && !canQueryUsers.value) return false;
     if (field === 'countryId' && !canUseCountry.value) return false;
@@ -2181,7 +2179,8 @@
       return !sameStringArray(current, base);
     }
     const left = normalizeFieldValue(field, current);
-    const right = normalizeFieldValue(field, base);
+    // 旧记录未填的标志和延后天数在回显时按 0 展示，比较时使用相同基准。
+    const right = normalizeFieldValue(field, FLAG_DEFAULT_ZERO_FIELDS.has(field) ? base ?? 0 : base);
     if (DECIMAL_FIELDS.has(field)) {
       return !sameDecimalValue(left as string | null, right as string | null);
     }
