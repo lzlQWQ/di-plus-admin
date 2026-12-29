@@ -46,7 +46,10 @@ vi.mock('@ant-design/icons-vue', () => ({
   DownloadOutlined: () => null,
 }));
 vi.mock('/@/components/system/common-select/index.vue', () => ({ default: container('warehouse') }));
-vi.mock('/@/components/support/table-operator/index.vue', () => ({ default: container('operator') }));
+const tableColumnApi = vi.hoisted(() => ({ queryColumns: vi.fn() }));
+vi.mock('/@/api/support/table-column-api', () => ({ tableColumnApi }));
+vi.mock('/@/store/modules/system/app-config', () => ({ useAppConfigStore: () => ({}) }));
+vi.mock('/@/components/support/table-operator/table-column-modal.vue', () => ({ default: container('column-modal') }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
 vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
@@ -68,7 +71,12 @@ const data = (id: string) => ({
 let cleanup: (() => void) | undefined;
 async function mount(kind: ReportKind) {
   const app = renderer.createApp(StockReport, { kind });
+  app.config.globalProperties.$privilege = (key: string) => !mocks.denied.has(key);
+  for (const name of ['fullscreen-outlined', 'fullscreen-exit-outlined', 'redo-outlined', 'setting-outlined']) {
+    app.component(name, { render: () => null });
+  }
   for (const name of [
+    'tooltip',
     'form',
     'form-item',
     'alert',
@@ -111,6 +119,7 @@ async function mount(kind: ReportKind) {
 }
 beforeEach(() => {
   mocks.denied.clear();
+  tableColumnApi.queryColumns.mockReset().mockResolvedValue({ data: '' });
   mocks.get
     .mockReset()
     .mockImplementation(async (url: string, params: { groupKey?: string }) => data(url.includes('finished') || params.groupKey ? lotId : groupKey));
@@ -260,6 +269,59 @@ describe('库存预警转采购', () => {
   });
 });
 describe('库存报表按仓库和字段授权', () => {
+  it.each(['先读取列设置', '后读取列设置'])('成品库存%s时，档案和备注分批加载只读一次设置，撤权后不恢复隐藏数据', async (order) => {
+    const key = 'productItem_ext_101';
+    const saved = { data: JSON.stringify([
+      { columnKey: key, showFlag: true, width: 222, sort: 0 },
+      { columnKey: 'note_ext_2', showFlag: false, sort: 2 },
+      { columnKey: 'itemCode', showFlag: false, sort: 3 },
+    ]) };
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const page = { data: { ...data(lotId).data, extensionColumns: [{ key, title: '成品档案' }] } };
+    if (order === '先读取列设置') {
+      tableColumnApi.queryColumns.mockResolvedValue(saved);
+      mocks.get.mockReturnValueOnce(pending.then(() => page));
+    } else {
+      tableColumnApi.queryColumns.mockReturnValue(pending.then(() => saved));
+      mocks.get.mockResolvedValueOnce(page);
+    }
+    const { find } = await mount('finished');
+    const notes = find('report-note').notes;
+    notes.fields.value = [{ field: { code: 'ext_2', name: '说明', active: true, inList: true } }];
+    await settle();
+    finish();
+    await settle();
+    expect(find('table').columns[0]).toMatchObject({ dataIndex: key, width: 222 });
+    for (const dataIndex of ['note_ext_2', 'itemCode']) {
+      expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex }));
+    }
+    mocks.get.mockResolvedValueOnce(data(lotId));
+    find('form').onFinish();
+    await settle();
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+    mocks.get.mockResolvedValueOnce(page);
+    find('form').onFinish();
+    await settle();
+    expect(find('table').columns[0]).toMatchObject({ dataIndex: key, width: 222 });
+    find('column-modal').onChange([]);
+    await settle();
+    expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: 'note_ext_2', title: '备注 · 说明' }));
+    expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: key, width: 168 }));
+    mocks.denied.add('productItem.ext_101');
+    mocks.get.mockResolvedValueOnce({ data: { ...page.data, extensionColumns: [...page.data.extensionColumns] } });
+    find('form').onFinish();
+    await settle();
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: key }));
+    expect(tableColumnApi.queryColumns).toHaveBeenCalledTimes(1);
+  });
+  it('没有列设置读取权时只显示授权默认列，不读取个人设置', async () => {
+    mocks.denied.add('support:tableColumn:query').add('stockFinished.balance');
+    const { find } = await mount('finished');
+    expect(tableColumnApi.queryColumns).not.toHaveBeenCalled();
+    expect(find('table').columns).toContainEqual(expect.objectContaining({ dataIndex: 'itemCode' }));
+    expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex: 'balance' }));
+  });
   it.each(['finished', 'summary', 'report', 'warning'] as const)('%s 报表只接收本来源授权列，数字零、排序及导出条件不丢失', async (kind) => {
     const key = 'productItem_ext_101';
     const unsearchable = 'productItem_ext_102';
@@ -327,7 +389,7 @@ describe('库存报表按仓库和字段授权', () => {
       '/admin/stock/summary/exports',
       expect.objectContaining({ groupKey, headerFilters: [{ field: 'batch', value: '0200' }] })
     );
-    find('operator', 1)['onUpdate:modelValue'](table.columns.filter((c: { dataIndex: string }) => c.dataIndex !== 'batch'));
+    find('column-modal', 1).onChange([{ columnKey: 'batch', showFlag: false, sort: 1 }]);
     await settle();
     expect(mocks.get.mock.calls.at(-1)?.[1]).not.toHaveProperty('headerFilters');
     expect(find('table').query.headerSort).toEqual({ field: 'itemCode', asc: true });
@@ -583,7 +645,7 @@ describe('库存报表按仓库和字段授权', () => {
       expect(find('table').columns).not.toContainEqual(expect.objectContaining({ dataIndex }));
   });
   it('较早查询晚到不能覆盖最新结果，失败时清空列表，刷新恢复', async () => {
-    const { find } = await mount('summary');
+    const { root, find } = await mount('summary');
     let resolve!: (value: unknown) => void;
     mocks.get
       .mockReturnValueOnce(
@@ -604,7 +666,8 @@ describe('库存报表按仓库和字段授权', () => {
     await settle();
     expect(find('alert')).toBeDefined();
     expect(find('table')).toBeUndefined();
-    await find('operator').refresh();
+    const refresh = all(root).find(n => n.type === 'tooltip' && n.props.title === '刷新')!;
+    await all(refresh).find(n => n.type === 'button')!.props.onClick();
     await settle();
     expect(find('table')['data-source'][0].id).toBe(groupKey);
   });

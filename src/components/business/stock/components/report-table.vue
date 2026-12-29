@@ -24,12 +24,13 @@
       <div class="table-setting-block">
         <TableOperator
           v-if="baseColumns.length"
-          :key="columnKey"
+          :key="operatorKey"
+          embedded
           :table-id="tableId"
-          :model-value="columns"
+          :model-value="settings"
           :show-fullscreen="level === 'main'"
           :refresh="refresh"
-          @update:model-value="setColumns"
+          @preferences="preferences = $event"
         />
       </div>
     </div>
@@ -104,8 +105,7 @@
   import type { HeaderQuery } from '/@/components/framework/record-list/header-query';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import TableOperator from '/@/components/support/table-operator/index.vue';
-  import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
-  import { permittedColumns } from '../../design/company-order';
+  import { mergeColumn, type SavedColumn } from '/@/components/support/table-operator/table-column-merge';
   import { stockReportApi, type ArchiveColumn, type ReportKind, type ReportFilters, type StockRow, type StockEvent } from '/@/api/business/stock/stock-report-api';
   import { archiveColumns, archiveSource, archiveValues } from '../archive-columns';
   import ReportNote from '/@/components/business/report-note/index.vue';
@@ -159,11 +159,11 @@
     (['warehouseName', 'batch', 'itemCode', 'itemName'] as const).every(key => sourceView(key, props.category)));
   const baseColumns = computed(() => [...fixedColumns.value, ...sourceColumns.value, ...notes.columns.value]);
   const fixedKey = computed(() => fixedColumns.value.map((c) => c.dataIndex).join(','));
-  const columnKey = computed(() => JSON.stringify([fixedKey.value, sourceColumns.value, notes.columns.value]));
-  const columns = ref<TableColumn[]>([]);
-  function setColumns(next: TableColumn[]) {
-    columns.value = permittedColumns(next, (c) => baseColumns.value.some((base) => base.dataIndex === c.dataIndex));
-  }
+  // 档案列和备注列分批返回时只重算当前授权列，不重新挂载工具栏或读取个人设置。
+  const operatorKey = computed(() => JSON.stringify([tableId, user.loginStamp, user.permissionVersion]));
+  const preferences = ref<SavedColumn[]>([]);
+  const settings = computed(() => mergeColumn(baseColumns.value.map(c => ({ ...c })), preferences.value).newColumns);
+  const columns = computed(() => settings.value.filter(c => c.showFlag));
   const nextLevel = level === 'main' && kind !== 'finished' ? 'lots' : 'events';
   const canDrill = computed(
     () => allowed.value && level !== 'events' && reportFields(kind, nextLevel).some((key) => sourceView(key, props.category))
@@ -314,7 +314,7 @@
     }
   }
 
-  watch(columnKey, () => setColumns(baseColumns.value), { immediate: true });
+  watch(operatorKey, () => { preferences.value = []; });
   // 用户隐藏列或来源撤权后，不再携带无法看到和清除的条件。
   watch(columns, (next) => {
     const visible = new Set(next.map((column) => column.dataIndex));
