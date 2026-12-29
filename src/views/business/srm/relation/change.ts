@@ -1,6 +1,7 @@
 import type { Id } from '/@/types/id';
 import type { useUserStore } from '/@/store/modules/system/user';
 import type { ChangeInput, RelationAction, RelationChangeVO, RelationState, RelationVO } from '/@/api/business/srm/relation/relation-model';
+import { SRM_RELATION_ACTION_ENUM } from '/@/constants/business/srm/relation/relation-const';
 
 type Access = Pick<ReturnType<typeof useUserStore>, 'id' | 'hasPermission' | 'canViewField' | 'canEditField'>;
 export const canSeePath = (user: Access) =>
@@ -19,6 +20,12 @@ export function canReference(user: Access, type?: 'SUPPLIER' | 'FACTORY', code =
 export const canSelectUser = (user: Access) => user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName');
 export const canAct = (user: Access, action: RelationAction) =>
   user.hasPermission('srm:relation:query') && user.hasPermission('srm:relation:' + action.toLowerCase());
+
+export function relationActions(user: Access, row?: RelationVO) {
+  return Object.values(SRM_RELATION_ACTION_ENUM)
+    .filter((item) => canAct(user, item.value))
+    .map((item) => ({ ...item, issue: actionIssue(user, item.value, row) }));
+}
 
 const targetFields: Record<RelationAction, string> = {
   ADD: 'categoryId',

@@ -43,10 +43,10 @@
           <a-descriptions-item v-if="changeView('impact') && impact" label="未结业务影响">{{ impact }}</a-descriptions-item>
         </a-descriptions>
 
-        <a-descriptions v-if="change" bordered size="small" :column="1">
+        <a-descriptions v-if="change" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
           <a-descriptions-item v-if="changeView('number')" label="申请单号">{{ change.number || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('archiveId')" label="供方">{{ change.archiveName || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('categoryIds')" label="申请分类">{{ change.categoryPath || '—' }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('categoryIds')" label="申请分类" :span="2">{{ change.categoryPath || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('action')" label="变更类型"
             ><EnumTag enum-name="SRM_RELATION_ACTION_ENUM" :value="change.action"
           /></a-descriptions-item>
@@ -66,21 +66,28 @@
             change.targetOwnerName
           }}</a-descriptions-item>
           <a-descriptions-item
-            v-if="changeView('replacementId') && change.replacementPath"
-            :label="change.action === 'STATE' ? '同时申请转为主要分类' : '替代主要分类'"
+            v-if="changeView('replacementId') && change.action === 'STATE' && change.replacementPath && changeView('categoryIds') && change.replacementPath === change.categoryPath"
+            label="供货属性"
+          >
+            <a-tag color="processing">本申请分类转为主要分类</a-tag>
+          </a-descriptions-item>
+          <a-descriptions-item
+            v-else-if="changeView('replacementId') && change.replacementPath"
+            :span="2"
+            :label="change.action === 'STATE' ? '申请转主分类' : '替代主要分类'"
           >
             {{ change.replacementPath }}
           </a-descriptions-item>
           <a-descriptions-item v-if="changeView('approverId') && names" label="处理人">{{ change.approverName || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('impact')" label="业务影响">{{ change.impact || '—' }}</a-descriptions-item>
-          <a-descriptions-item v-if="changeView('reason')" label="申请原因">{{ change.reason || '—' }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('impact')" label="业务影响" :span="2">{{ change.impact || '—' }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('reason')" label="申请原因" :span="2">{{ change.reason || '—' }}</a-descriptions-item>
           <a-descriptions-item v-if="changeView('attachmentId') && change.attachment" label="附件"
             ><FilePreview :file-list="[change.attachment]" :content-reader="readAttachment"
           /></a-descriptions-item>
-          <a-descriptions-item v-if="changeView('opinion') && change.opinion" label="审批意见">{{ change.opinion }}</a-descriptions-item>
+          <a-descriptions-item v-if="changeView('opinion') && change.opinion" label="审批意见" :span="2">{{ change.opinion }}</a-descriptions-item>
         </a-descriptions>
         <a-alert v-if="hint" show-icon :message="hint" :type="warning ? 'warning' : 'info'" />
-        <a-form v-if="action && row" layout="vertical" :model="draft" :disabled="saving">
+        <a-form v-if="action && row" layout="vertical" :model="draft" :disabled="saving" :class="{ 'with-promotion': action === 'STATE' && canPromote(user, row) }">
           <a-form-item v-if="action === 'ADD'" label="追加分类" name="categoryIds" required>
             <CategorySelect
               v-model:value="draft.categoryIds"
@@ -165,6 +172,17 @@
       <a-space wrap>
         <a-button :disabled="saving || uploading" @click="requestClose">{{ canSave ? '取消' : '关闭' }}</a-button>
         <a-button v-if="canSave" type="primary" :loading="saving" :disabled="uploading || noReplacement" @click="save">{{ saveLabel }}</a-button>
+        <template v-if="row && mode === 'DETAIL' && allowActions">
+          <a-button
+            v-for="item in actions"
+            :key="item.value"
+            :danger="item.value === 'REMOVE'"
+            :disabled="saving || loading || !!item.issue"
+            :title="item.issue"
+            @click="row && !actionIssue(user, item.value, row) && emit('startAction', row, item.value)"
+            >{{ item.desc }}</a-button
+          >
+        </template>
         <a-popconfirm v-if="mayWithdraw" title="确认撤回本次申请？" ok-text="撤回" cancel-text="取消" @confirm="withdraw">
           <a-button danger :disabled="saving">撤回申请</a-button>
         </a-popconfirm>
@@ -192,10 +210,11 @@
   import { SRM_RELATION_ACTION_ENUM } from '/@/constants/business/srm/relation/relation-const';
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
   import { relationApi } from '/@/api/business/srm/relation/relation-api';
-  import type { Decision, RelationMode, RelationVO, RelationChangeVO } from '/@/api/business/srm/relation/relation-model';
+  import type { Decision, RelationAction, RelationMode, RelationVO, RelationChangeVO } from '/@/api/business/srm/relation/relation-model';
   import {
     actionIssue,
     buildChange,
+    relationActions,
     canDecide,
     canPromote,
     canReference,
@@ -207,8 +226,8 @@
   import { useInlineFields } from '/@/components/business/design/inline';
   import '/@/components/business/product/catalog.less';
 
-  const props = defineProps<{ id: Id; mode: RelationMode; archiveType?: 'SUPPLIER' | 'FACTORY'; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ close: []; reloadList: [] }>();
+  const props = defineProps<{ id: Id; mode: RelationMode; archiveType?: 'SUPPLIER' | 'FACTORY'; navigation?: RecordNavigation; allowActions?: boolean }>();
+  const emit = defineEmits<{ close: []; reloadList: []; startAction: [row: RelationVO, action: RelationAction] }>();
   const user = useUserStore();
   const action = props.mode === 'DETAIL' || props.mode === 'CHANGE' ? undefined : props.mode;
   const title = action ? SRM_RELATION_ACTION_ENUM[action].desc : props.mode === 'CHANGE' ? '变更与审批' : '供货组合详情';
@@ -236,6 +255,7 @@
   const uploading = ref(false);
   const failed = ref('');
   const row = shallowRef<RelationVO>();
+  const actions = computed(() => relationActions(user, row.value));
   const change = shallowRef<RelationChangeVO>();
   const siblings = shallowRef<RelationVO[]>([]);
   const impact = ref('');
@@ -454,6 +474,28 @@
   }
   .basic-form {
     overflow-wrap: anywhere;
+    :deep(.ant-descriptions-bordered .ant-descriptions-item-label) {
+      width: 9em;
+    }
+    :deep(.ant-form-item:last-child) {
+      margin-bottom: 0;
+    }
+  }
+  @container record-window (min-width: 740px) {
+    .basic-form :deep(.ant-descriptions-bordered table) {
+      table-layout: fixed;
+    }
+    .basic-form :deep(.ant-descriptions-bordered .ant-descriptions-item-label) {
+      width: 10.5em;
+    }
+    .with-promotion {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 16px;
+      > :nth-child(n+3) {
+        grid-column: 1 / -1;
+      }
+    }
   }
   .basic-form :deep(.ant-radio-wrapper) {
     margin-bottom: 8px;

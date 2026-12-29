@@ -26,27 +26,8 @@
               include-disabled
             />
           </a-form-item>
-          <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="分类属性">
-            <BooleanSelect v-model:value="query.primaryFlag" true-label="主要分类" false-label="其他分类" :width="120" placeholder="全部" />
-          </a-form-item>
-          <a-form-item v-if="view('enabled')" class="query-form-item" label="关联状态">
-            <BooleanSelect v-model:value="query.enabled" true-label="有效" false-label="已解除" :width="110" placeholder="全部" />
-          </a-form-item>
           <a-form-item v-if="view('cooperationState')" class="query-form-item" label="合作状态">
             <EnumSelect v-model:value="query.cooperationState" enum-name="SRM_RELATION_STATE_ENUM" width="140px" placeholder="全部" />
-          </a-form-item>
-          <a-form-item v-if="view('ownerId') && canSelectUser(user)" class="query-form-item" label="维护人">
-            <CommonSelect v-model:value="query.ownerId" type="user" width="160px" placeholder="全部人员" />
-          </a-form-item>
-          <a-form-item v-if="view('effectiveGrade')" class="query-form-item" label="等级">
-            <EnumSelect v-model:value="query.effectiveGrade" enum-name="SRM_SCORE_GRADE_ENUM" width="100px" placeholder="全部" />
-          </a-form-item>
-          <a-form-item
-            v-if="user.hasPermission('srm:review:query') && user.canViewField('srmReview', 'center')"
-            class="query-form-item"
-            label="待评中心"
-          >
-            <EnumSelect v-model:value="query.center" enum-name="SRM_REVIEW_CENTER_ENUM" width="150px" placeholder="全部" />
           </a-form-item>
         </template>
         <template v-else>
@@ -54,9 +35,9 @@
             <EnumSelect v-model:value="query.action" enum-name="SRM_RELATION_ACTION_ENUM" width="165px" placeholder="全部" />
           </a-form-item>
           <a-form-item v-if="!mine && view('status')" class="query-form-item" label="审批状态">
-            <EnumSelect v-model:value="query.status" enum-name="SRM_RELATION_STATUS_ENUM" width="130px" placeholder="全部" />
+            <EnumSelect v-model:value="query.status" enum-name="SRM_RELATION_STATUS_ENUM" width="130px" placeholder="全部" :disabled="query.mine" />
           </a-form-item>
-          <a-form-item v-if="!mine" class="query-form-item"><a-checkbox v-model:checked="query.mine">待我处理</a-checkbox></a-form-item>
+          <a-form-item v-if="!mine" class="query-form-item"><a-checkbox :checked="query.mine" @update:checked="setMine">待我处理</a-checkbox></a-form-item>
           <a-form-item v-if="query.relationId" class="query-form-item">
             <a-tag
               closable
@@ -69,10 +50,37 @@
           </a-form-item>
         </template>
         <a-form-item class="query-form-item">
-          <a-space><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">重置</a-button></a-space>
+          <a-space wrap>
+            <a-button type="primary" html-type="submit">查询</a-button>
+            <a-button @click="reset">重置</a-button>
+            <a-button v-if="!changes && hasMoreFilters" type="link" :aria-expanded="moreFilters" @click="moreFilters = !moreFilters">
+              {{ moreFilters ? '收起筛选' : '更多筛选' }}{{ !moreFilters && filterCount ? '（' + filterCount + '）' : '' }}
+            </a-button>
+          </a-space>
         </a-form-item>
         <a-form-item class="query-form-item">
           <QuickFilter :key="tab" :module="tab" :value="query.extensionFilter" @apply="applyFilter" />
+        </a-form-item>
+      </a-row>
+      <a-row v-if="!changes && moreFilters" class="query-form-row">
+        <a-form-item v-if="view('primaryFlag')" class="query-form-item" label="分类属性">
+          <BooleanSelect v-model:value="query.primaryFlag" true-label="主要分类" false-label="其他分类" :width="120" placeholder="全部" />
+        </a-form-item>
+        <a-form-item v-if="view('enabled')" class="query-form-item" label="关联状态">
+          <BooleanSelect v-model:value="query.enabled" true-label="有效" false-label="已解除" :width="110" placeholder="全部" />
+        </a-form-item>
+        <a-form-item v-if="view('ownerId') && canSelectUser(user)" class="query-form-item" label="维护人">
+          <CommonSelect v-model:value="query.ownerId" type="user" width="160px" placeholder="全部人员" />
+        </a-form-item>
+        <a-form-item v-if="view('effectiveGrade')" class="query-form-item" label="等级">
+          <EnumSelect v-model:value="query.effectiveGrade" enum-name="SRM_SCORE_GRADE_ENUM" width="100px" placeholder="全部" />
+        </a-form-item>
+        <a-form-item
+          v-if="canFilterCenter"
+          class="query-form-item"
+          label="待评中心"
+        >
+          <EnumSelect v-model:value="query.center" enum-name="SRM_REVIEW_CENTER_ENUM" width="150px" placeholder="全部" />
         </a-form-item>
       </a-row>
     </a-form>
@@ -184,7 +192,7 @@
         />
       </div>
     </a-card>
-    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" @reload-list="saved" />
+    <RelationForm :key="context" ref="form" :navigation="list.navigation" :archive-type="archiveType" :allow-actions="!scanFailed" @reload-list="saved" />
   </div>
   <a-result v-else status="403" title="请检查供货组合及往来单位查询和字段权限" />
 </template>
@@ -200,7 +208,6 @@
   import { canReadIncident } from '/@/api/business/srm/incident/incident-model';
   import IncidentRetry from '/@/views/business/srm/incident/components/retry.vue';
   import type { RelationQuery, ChangeQuery, RelationVO, RelationChangeVO, RelationAction } from '/@/api/business/srm/relation/relation-model';
-  import { SRM_RELATION_ACTION_ENUM } from '/@/constants/business/srm/relation/relation-const';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -218,7 +225,7 @@
   import RelationForm from '/@/views/business/srm/relation/form.vue';
   import {
     actionIssue,
-    canAct,
+    relationActions,
     canQueryDirectory,
     canSelectUser,
     canReference,
@@ -251,6 +258,22 @@
     (!['categoryId', 'categoryIds', 'replacementId'].includes(key) || canSeePath(user)) &&
     (key !== 'effectiveGrade' || canSeeGrade(user));
   const query = ref<RelationQuery & ChangeQuery>({ pageNum: 1, pageSize: PAGE_SIZE });
+  const moreFilters = ref(false);
+  const canFilterCenter = computed(() => user.hasPermission('srm:review:query') && user.canViewField('srmReview', 'center'));
+  const hasMoreFilters = computed(
+    () => ['primaryFlag', 'enabled', 'effectiveGrade'].some(view) || (view('ownerId') && canSelectUser(user)) || canFilterCenter.value
+  );
+  const filterCount = computed(() => {
+    const { primaryFlag, enabled, ownerId, effectiveGrade, center } = query.value;
+    return [primaryFlag, enabled, ownerId, effectiveGrade, center].filter((item) => item != null && item !== '').length;
+  });
+  function setMine(checked: boolean) {
+    query.value.mine = checked;
+    query.value.status = checked && view('status') ? 'PENDING' : undefined;
+    if (checked && query.value.headerFilters?.length) {
+      query.value.headerFilters = query.value.headerFilters.filter((item) => item.field !== 'status');
+    }
+  }
   const rows = shallowRef<Array<RelationVO | RelationChangeVO>>([]);
   const total = ref(0);
   const failed = ref(false);
@@ -268,11 +291,7 @@
     isOpen: () => !!form.value?.open,
     beforeLeave: () => form.value?.requestClose() ?? true,
   });
-  const actions = computed(() =>
-    Object.values(SRM_RELATION_ACTION_ENUM)
-      .filter((item) => canAct(user, item.value))
-      .map((item) => ({ ...item, issue: actionIssue(user, item.value, list.single) }))
-  );
+  const actions = computed(() => relationActions(user, list.single));
   const emptyText = computed(() => {
     if (loading.value) return '正在查询';
     if (props.scanFailed) return '暂无评估补扫异常';
@@ -451,6 +470,7 @@
       total.value = 0;
       summary.value = [];
       previousQuery = undefined;
+      moreFilters.value = false;
       expanded.value = false;
       loading.value = false;
       list.locate(undefined);
@@ -480,6 +500,11 @@
     margin: 0 0 12px;
     color: var(--di-secondary);
     overflow-wrap: anywhere;
+  }
+  @media screen and (max-width: 767px) {
+    .context-note {
+      display: none;
+    }
   }
   .overview {
     display: flex;

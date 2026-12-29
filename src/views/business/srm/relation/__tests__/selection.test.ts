@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   changes: vi.fn(),
   change: vi.fn(),
   queryDetail: vi.fn(),
+  impact: vi.fn(),
   accept: vi.fn(),
   decide: vi.fn(),
 }));
@@ -121,6 +122,52 @@ afterEach(() => {
   denied.clear();
 });
 describe('嵌入供货组合', () => {
+  it('更多筛选保留布尔否值，折叠后标记数量，重置清除隐藏条件', async () => {
+    const root = await mount({});
+    await click(root, '更多筛选');
+    const query = all(root).find((item) => item.type === 'table')!.props.query;
+    query.enabled = false;
+    query.primaryFlag = false;
+    await click(root, '收起筛选');
+    expect(content(root)).toContain('更多筛选（2）');
+    await click(root, '重置');
+    expect(content(root)).not.toContain('更多筛选（2）');
+    expect(api.queryPage.mock.lastCall?.[0]).not.toHaveProperty('enabled');
+  });
+  it('详情可以对当前组合发起状态变更，操作权限失效时同步隐藏入口', async () => {
+    api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });
+    api.impact.mockResolvedValue({ data: {} });
+    const root = await mount({});
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    await click(root, '详情');
+    await settle();
+    const detail = all(root).find((item) => item.type === 'panel')!;
+    expect(content(detail)).toContain('变更合作状态');
+    denied.add('srm:relation:state');
+    await settle();
+    expect(content(detail)).not.toContain('变更合作状态');
+    denied.clear();
+    await settle();
+    await click(detail, '变更合作状态');
+    await settle();
+    expect(api.impact).toHaveBeenCalledWith(active.id);
+    expect(content(all(root).find((item) => item.type === 'panel')!)).toContain('提交申请');
+  });
+  it('勾选待我处理时清理冲突状态和表头筛选，保留申请原因筛选', async () => {
+    const root = await mount({});
+    await all(root).find((item) => item.type === 'tabs')!.props.onChange('srmRelationChange');
+    await settle();
+    const query = all(root).find((item) => item.type === 'table')!.props.query;
+    query.status = 'APPROVED';
+    query.headerFilters = [{ field: 'status' }, { field: 'reason' }];
+    const toggle = all(root).find((item) => item.type === 'checkbox')!.props['onUpdate:checked'];
+    toggle(true);
+    expect(query).toMatchObject({ mine: true, status: 'PENDING', headerFilters: [{ field: 'reason' }] });
+    toggle(false);
+    expect(query.status).toBeUndefined();
+    expect(query.mine).toBe(false);
+  });
   it('异常中心保留失败范围，单条补扫成功后只刷新该范围', async () => {
     api.scans.mockResolvedValue({ data: { list: [active], total: 1 } });
     api.retryScan.mockResolvedValue({ data: { processed: 1, failed: 0, sent: 1 } });
@@ -138,6 +185,19 @@ describe('嵌入供货组合', () => {
     denied.add('srm:incident:retry');
     await settle();
     expect(content(root)).not.toContain('补扫所选组合');
+  });
+  it('异常中心打开组合详情时仍只读，不新增发起入口', async () => {
+    api.scans.mockResolvedValue({ data: { list: [active], total: 1 } });
+    api.queryDetail.mockResolvedValue({ data: { ...active, cooperationState: 'FORMAL', ownerId: '17' } });
+    const root = await mount({ scanFailed: true });
+    all(root).find((item) => item.type === 'table')!.props.rowSelection.onChange([active.id]);
+    await settle();
+    await click(root, '详情');
+    await settle();
+    const detail = all(root).find((item) => item.type === 'panel')!;
+    expect(content(detail)).toContain('面料 / 网纱');
+    expect(content(detail)).not.toContain('变更合作状态');
+    expect(content(detail)).not.toContain('移交维护人');
   });
   it('档案重置保留归属，摘要只计当前关联，无权不显示主次和计数', async () => {
     const root = await mount({ archiveId: '3', archiveType: 'SUPPLIER' });

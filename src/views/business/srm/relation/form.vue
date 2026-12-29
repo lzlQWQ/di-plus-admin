@@ -6,7 +6,9 @@
     :id="target.id"
     :mode="target.mode"
     :archive-type="archiveType"
+    :allow-actions="allowActions"
     :navigation="navigation"
+    @start-action="showModal"
     @close="target = undefined"
     @reload-list="emit('reloadList')"
   />
@@ -20,7 +22,7 @@
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
   import RelationEditor from '/@/views/business/srm/relation/components/relation-editor.vue';
 
-  defineProps<{ navigation?: RecordNavigation; archiveType?: 'SUPPLIER' | 'FACTORY' }>();
+  defineProps<{ navigation?: RecordNavigation; archiveType?: 'SUPPLIER' | 'FACTORY'; allowActions?: boolean }>();
   const emit = defineEmits<{ reloadList: [] }>();
   const user = useUserStore();
   const editor = shallowRef<InstanceType<typeof RelationEditor>>();
