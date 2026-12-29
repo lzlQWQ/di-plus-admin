@@ -9,26 +9,51 @@
     :draft="draft"
     :tracking-ready="ready"
     :change-labels="appLabels"
-    :save-changes="writable ? save : undefined"
+    :save-changes="writable && !recheck ? save : undefined"
     @close="leave"
   >
     <div class="content" v-if="ready">
       <template v-if="grant">
+        <a-alert v-if="recheck" type="warning" show-icon :message="recheck" />
         <div class="tools">
-          <a-radio-group v-if="view('level')" v-model:value="draft.level" :disabled="!write('level')" button-style="solid">
+          <a-radio-group v-if="view('level')" v-model:value="draft.level" :disabled="locked || !write('level')" button-style="solid">
             <a-radio-button value="READ">只读 · GET</a-radio-button><a-radio-button value="WRITE">允许读写</a-radio-button>
           </a-radio-group>
           <a-tag v-if="changes.length" color="processing">{{ changes.length }} 项变更待保存</a-tag>
         </div>
-        <a-tabs>
+        <a-tabs v-model:active-key="tab">
           <a-tab-pane v-if="draft.routes" key="routes" :tab="'接口授权 · ' + draft.routes.length">
-            <p>按接口选择可调用的操作。字段和数据范围请在用户管理中配置专用账号的角色或个人授权。只读应用仅允许 GET。</p>
-            <a-alert v-if="inactiveWrites" type="warning" show-icon :message="`已选的 ${inactiveWrites} 个非 GET 接口在只读级别下不能调用。改为读写后会同时生效，请先核对选择。`" />
-            <EndpointList v-if="can('catalog')" v-model="draft.routes" :disabled="!write('routes')" />
+            <p>按接口选择可调用的操作。用户管理决定账号的权限上限。选中接口后可单独限制字段，取消接口并保存会一并移除其字段限制。</p>
+            <a-alert
+              v-if="inactiveWrites"
+              type="warning"
+              show-icon
+              :message="`已选的 ${inactiveWrites} 个非 GET 接口在只读级别下不能调用。改为读写后会同时生效，请先核对选择。`"
+            />
+            <EndpointList
+              v-if="can('catalog')"
+              :model-value="draft.routes"
+              :route-fields="draft.routeFields"
+              :disabled="locked || !write('routes')"
+              @update:model-value="updateRoutes"
+              @fields="showFields"
+            />
             <a-alert v-else message="需要接口文档查看权才能选择接口" type="info" />
           </a-tab-pane>
+          <a-tab-pane v-if="draft.routes && draft.routeFields && can('catalog')" key="fields" :tab="'字段限制 · ' + draft.routeFields.length">
+            <RouteFieldPanel
+              v-if="draft.routes.length"
+              v-model:route="activeRoute"
+              :routes="draft.routes"
+              :model-value="draft.routeFields"
+              :baseline="base.routeFields || []"
+              :readonly="locked || !write('routes')"
+              @update:model-value="updateFields"
+            />
+            <a-empty v-else description="请先在接口授权中勾选接口" />
+          </a-tab-pane>
           <a-tab-pane v-if="draft.delegates" key="delegates" :tab="'代办人员 · ' + draft.delegates.length">
-            <p>代办人员须有对应业务权限。指定名单外人员时，供应商管理、其动态字段和收款账号原文接口拒绝执行，其他接口按应用身份记账。</p>
+            <p>代办人员须有对应业务权限。所有接口均拒绝名单外人员代办。未指定代办时以应用专用账号执行。</p>
             <p>移除人员仅影响之后发起的请求。</p>
             <a-select
               v-model:value="draft.delegates"
@@ -37,13 +62,13 @@
               placeholder="搜索可代办的普通人员"
               option-filter-prop="label"
               :options="people"
-              :disabled="!write('delegates')"
+              :disabled="locked || !write('delegates')"
               style="width: 100%"
             />
           </a-tab-pane>
           <a-tab-pane key="check" tab="核对变更">
             <a-empty v-if="!diff.length" description="没有待保存的修改" />
-            <div class="changes" v-for="line in changes" :key="line">{{ line }}</div>
+            <div class="changes" v-for="(line, i) in changes" :key="i">{{ line }}</div>
           </a-tab-pane>
         </a-tabs>
       </template>
@@ -89,9 +114,9 @@
     <template #footer="{ close }">
       <a-space
         ><a-button :disabled="busy" @click="close">关闭</a-button>
-        <a-button v-if="writable" type="primary" :disabled="!ready || (!diff.length && !!row)" :loading="busy" @click="save"
-          >保存</a-button
-        ></a-space
+        <a-button v-if="writable && !recheck" type="primary" :disabled="!ready || (!diff.length && !!row)" :loading="busy" @click="save">{{
+          grant && tab !== 'check' ? '核对变更' : '保存'
+        }}</a-button></a-space
       >
     </template>
   </RecordPanel>
@@ -106,24 +131,30 @@
 <script setup lang="ts">
   import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
   import { message, Modal } from 'ant-design-vue';
-  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import EndpointList from './components/endpoint-list.vue';
-  import { platform, appLabels, actions, type AppRow, type Grants } from '/@/api/system/open-api';
+  import RouteFieldPanel from './components/route-field-panel.vue';
+  import { fieldChanges, sortedFields } from './components/route-fields';
+  import { platform, appLabels, actions, type AppRow, type Grants, type RouteFields } from '/@/api/system/open-api';
   const props = defineProps<{ row?: AppRow; grant: boolean; navigation?: RecordNavigation }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   defineExpose({ requestClose: () => panel.value?.requestClose() });
-  const emit = defineEmits(['saved', 'close']);
+  const emit = defineEmits(['saved', 'close', 'refresh']);
   const user = useUserStore(),
     can = (op: string) => user.hasPermission('open:app:' + op);
   const view = (k: string) => user.canViewField(props.row ? 'openApp' : 'openAppCreate', k);
-  const write = (k: string) =>
-    view(k) &&
-    user.canEditField(props.row ? 'openApp' : 'openAppCreate', k) &&
-    can(!props.row ? 'add' : props.grant ? 'grant' : 'update') &&
-    (k !== 'routes' || can('catalog'));
+  const write = (field: string) => {
+    const k = field === 'routeFields' ? 'routes' : field;
+    return (
+      view(k) &&
+      user.canEditField(props.row ? 'openApp' : 'openAppCreate', k) &&
+      can(!props.row ? 'add' : props.grant ? 'grant' : 'update') &&
+      (k !== 'routes' || can('catalog'))
+    );
+  };
   const nums = ['rpm', 'successDays', 'failureDays'] as const;
   const info = ['name', 'appId', 'account', 'enabled', 'keyTime', 'created', 'updated'].filter(view);
   const title = (view('name') && props.row?.name) || (view('appId') && props.row?.appId) || '应用';
@@ -134,11 +165,47 @@
   const session = captureSession();
   let alive = true;
   const current = () => alive && isCurrentSession(session);
-  type Draft = { name?: string; level?: string; rpm?: number; successDays?: number; failureDays?: number; routes?: string[]; delegates?: string[] };
+  type Draft = { name?: string; level?: string; rpm?: number; successDays?: number; failureDays?: number } & Omit<Grants, 'people'>;
   const draft = ref<Draft>({}),
     base = ref<Draft>({});
-  const writable = computed(() => !props.row ? write('name') : Object.keys(draft.value).some(write));
-  const inactiveWrites = computed(() => draft.value.level === 'READ' ? draft.value.routes?.filter((route) => !route.startsWith('GET ')).length : 0);
+  const tab = ref('routes');
+  const recheck = ref('');
+  const locked = computed(() => busy.value || !!recheck.value);
+  const activeRoute = ref('');
+  // 取消后又勾回接口时恢复草稿，避免无意间放宽原有限制。
+  const removed = new Map<string, RouteFields[]>();
+  function updateRoutes(routes: string[]) {
+    if (locked.value || !current() || !write('routes')) return;
+    const next = new Set(routes);
+    const scopes = draft.value.routeFields;
+    if (scopes) {
+      const retained: RouteFields[] = [];
+      for (const scope of scopes) {
+        if (next.has(scope.route)) retained.push(scope);
+        else {
+          if (!removed.has(scope.route)) removed.set(scope.route, []);
+          removed.get(scope.route)!.push(scope);
+        }
+      }
+      for (const route of next) {
+        retained.push(...(removed.get(route) || []));
+        removed.delete(route);
+      }
+      draft.value.routeFields = sortedFields(retained);
+    }
+    draft.value.routes = routes;
+    if (!next.has(activeRoute.value)) activeRoute.value = routes[0] || '';
+  }
+  function updateFields(scopes: RouteFields[]) {
+    if (!locked.value && current() && draft.value.routeFields && write('routes')) draft.value.routeFields = sortedFields(scopes);
+  }
+  function showFields(route: string) {
+    if (!draft.value.routeFields || !draft.value.routes?.includes(route) || !can('catalog')) return;
+    activeRoute.value = route;
+    tab.value = 'fields';
+  }
+  const writable = computed(() => (!props.row ? write('name') : Object.keys(draft.value).some(write)));
+  const inactiveWrites = computed(() => (draft.value.level === 'READ' ? draft.value.routes?.filter((route) => !route.startsWith('GET ')).length : 0));
   const ops = computed(() =>
     [
       ...(view('keyTime') ? [props.row?.keyTime ? 'rotate' : 'issue'] : []),
@@ -150,13 +217,16 @@
   );
   const changes = computed(() =>
     diff.value.flatMap((k) => {
+      if (k === 'routeFields') return fieldChanges(base.value.routeFields || [], draft.value.routeFields || [], draft.value.routes || []);
       const from = base.value[k],
         to = draft.value[k];
       if (!Array.isArray(from) || !Array.isArray(to)) return [appLabels[k] + ' · ' + from + ' → ' + to];
       const label = (x: string) => (k === 'delegates' ? people.value?.find((p) => p.value === x)?.label || '已选人员' : x);
+      const oldSet = new Set(from),
+        newSet = new Set(to);
       return [
-        ...to.filter((v) => !from.includes(v)).map((v) => '新增 · ' + label(v)),
-        ...from.filter((v) => !to.includes(v)).map((v) => '移除 · ' + label(v)),
+        ...to.filter((v) => !oldSet.has(v)).map((v) => '新增 · ' + label(v)),
+        ...from.filter((v) => !newSet.has(v)).map((v) => '移除 · ' + label(v)),
       ];
     })
   );
@@ -169,11 +239,18 @@
         const { data } = await platform.grants(r.id);
         if (!current()) return;
         if (view('level')) value.level = r.level;
-        if (view('routes') && data.routes) value.routes = [...data.routes].sort();
+        if (view('routes') && data.routes) {
+          value.routes = [...data.routes].sort();
+          if (can('catalog') && data.routeFields) {
+            value.routeFields = sortedFields(data.routeFields);
+            activeRoute.value = value.routeFields[0]?.route || value.routes[0] || '';
+          }
+        }
         if (view('delegates') && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName') && data.delegates) {
           people.value = data.people || [];
           value.delegates = [...data.delegates].sort();
         }
+        tab.value = value.routes ? 'routes' : value.delegates ? 'delegates' : 'check';
       } catch {
         if (current()) leave();
         return;
@@ -192,7 +269,11 @@
     leave();
   }
   async function save() {
-    if (busy.value || !ready.value || !current() || !writable.value || !!secret.value || (props.row && !diff.value.length)) return false;
+    if (locked.value || !ready.value || !current() || !writable.value || !!secret.value || (props.row && !diff.value.length)) return false;
+    if (props.grant && tab.value !== 'check') {
+      tab.value = 'check';
+      return false;
+    }
     busy.value = true;
     try {
       const r = props.row;
@@ -214,6 +295,15 @@
         finish();
       }
       return true;
+    } catch (error) {
+      if (!props.grant) throw error;
+      if (!current()) return false;
+      const { code, msg } = readSaveFailure(error);
+      if (code == null || code === 409 || msg?.includes('应用状态已变更')) {
+        recheck.value = (code == null ? '授权结果未知' : '应用已被修改') + '，请关闭后重新打开授权核对。本次草稿仅供参考。';
+        emit('refresh');
+      }
+      return false;
     } finally {
       busy.value = false;
     }

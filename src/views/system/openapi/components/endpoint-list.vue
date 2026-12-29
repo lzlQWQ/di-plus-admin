@@ -83,6 +83,9 @@
               </button>
               <CopyIcon :value="endpointAddress(apiBase, origin, row.key.split(' ')[1])" label="复制地址" />
               <a-button type="link" size="small" @click="openDoc(row)">文档</a-button>
+              <a-button v-if="routeFields && chosen.has(row.key)" size="small" :disabled="busy" @click="emit('fields', row.key)">
+                字段{{ counts.has(row.key) ? ' · ' + counts.get(row.key) : '' }}
+              </a-button>
             </div>
           </template>
         </main>
@@ -93,15 +96,20 @@
 <script setup lang="ts">
   import { computed, ref, shallowRef, watch, onBeforeUnmount, onMounted } from 'vue';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { platform, applyVisible, type Endpoint, type EndpointGroup, type EndpointDoc } from '/@/api/system/open-api';
+  import { platform, applyVisible, type Endpoint, type EndpointGroup, type EndpointDoc, type RouteFields } from '/@/api/system/open-api';
   import { RightOutlined } from '@ant-design/icons-vue';
   import CopyIcon from '/@/components/framework/copy-icon/index.vue';
   import { endpointAddress } from './doc-code';
   import EndpointDetail from './endpoint-detail.vue';
   const apiBase = import.meta.env.VITE_APP_API_URL;
   const origin = window.location.origin;
-  const props = defineProps<{ fill?: boolean; modelValue?: string[]; disabled?: boolean }>();
-  const emit = defineEmits<{ (e: 'update:modelValue', value: string[]): void }>();
+  const props = defineProps<{ fill?: boolean; modelValue?: string[]; disabled?: boolean; routeFields?: RouteFields[] }>();
+  const emit = defineEmits<{ (e: 'update:modelValue', value: string[]): void; (e: 'fields', route: string): void }>();
+  const counts = computed(() => {
+    const result = new Map<string, number>();
+    for (const { route } of props.routeFields || []) result.set(route, (result.get(route) || 0) + 1);
+    return result;
+  });
   const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
   const keyword = ref(''),
     verb = ref(''),
@@ -409,6 +417,9 @@
     }
     .entry .ant-tag {
       margin-right: 0;
+    }
+    .desc {
+      flex-basis: 65%;
     }
     .intro {
       padding: 14px;

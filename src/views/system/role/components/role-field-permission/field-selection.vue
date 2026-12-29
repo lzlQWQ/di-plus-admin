@@ -7,7 +7,7 @@
 <template>
   <div class="field-selection">
     <template v-if="props.groups.length">
-      <div v-if="hasRelated" class="field-category" style="margin-bottom: 10px">
+      <div v-if="hasRelated && !singleResource" class="field-category" style="margin-bottom: 10px">
         <a-radio-group v-model:value="related" button-style="solid">
           <a-radio-button :value="false">业务字段</a-radio-button>
           <a-radio-button :value="true">本人关联只读</a-radio-button>
@@ -18,6 +18,7 @@
         <div class="field-toolbar-left">
           <a-input v-model:value="keyword" allow-clear placeholder="搜索模块、字段或编码" class="field-search-input"><template #prefix><SearchOutlined /></template></a-input>
           <a-select
+            v-if="!singleResource"
             v-model:value="modules"
             mode="multiple"
             show-search
@@ -163,6 +164,7 @@
                   <template v-if="column.dataIndex === 'fieldName'">
                     <div class="field-name-cell">
                       <span class="field-name-text">{{ field.fieldName }}</span>
+                      <code v-if="singleResource">{{ field.fieldCode }}</code>
                       <a-tag
                         v-if="
                           changed.has(group.resourceCode + '\0' + field.fieldCode) ||
@@ -218,7 +220,7 @@
             </div>
           </div>
         </div>
-        <div class="field-pagination-bar role-footer">
+        <div v-if="!singleResource" class="field-pagination-bar role-footer">
           <span class="field-pagination-summary">共 {{ visibleGroups.length }} 个模块 · {{ visibleFieldTargets.length }} 个字段</span>
           <a-pagination
             v-if="visibleGroups.length > pageSize || pageNum > 1"
@@ -285,6 +287,7 @@
       modelValue?: FieldPermission[];
       changedFields?: { resourceCode: string; fieldCode: string }[];
       readonly?: boolean;
+      singleResource?: boolean;
       defaultPageSize?: number;
     }>(),
     {
@@ -334,7 +337,7 @@
   const related = ref(false);
   const hasRelated = computed(() => props.groups.some(g => g.resourceCode.endsWith('Related')));
   const categoryGroups = computed(() => props.groups.filter(g => g.resourceCode.endsWith('Related') === related.value));
-  watch(hasRelated,has=>{ if(!has) related.value=false; });
+  watch(hasRelated,has=>{ if(!has || props.singleResource) related.value=has; }, { immediate: true });
   watch(related,()=>{ modules.value=[]; keyword.value=''; statusFilter.value='all'; pageNum.value=1; });
   const moduleOptions = computed(() => categoryGroups.value.map((group) => ({ value: group.resourceCode, label: group.resourceName })));
   const headers = ref<Record<string, HeaderQuery>>({});
@@ -363,7 +366,7 @@
   const keyword = ref('');
   const statusFilter = ref<StatusFilter>('all');
   // 默认全部折叠：仅记录用户主动展开的模块编码
-  const expandedGroups = ref<Set<string>>(new Set());
+  const expandedGroups = ref<Set<string>>(new Set(props.singleResource ? props.groups.map(group => group.resourceCode) : []));
   const collapsedMatches = ref<Set<string>>(new Set());
   const groupList = ref<HTMLElement>();
   const pageNum = ref(1);

@@ -156,12 +156,13 @@ X-App-Key: &lt;应用密钥&gt;
 X-Request-Id: erp-20261224-0001
 X-Act-As: &lt;可选，人员主键&gt;</pre
         >
-        <p>指定名单外人员代办时，供应商管理、其动态字段和收款账号原文接口返回 403，其他接口按应用身份执行。</p>
+        <p>未指定代办时以应用专用账号执行。指定 X-Act-As 时，所有接口均校验代办名单及业务权限，名单外人员返回 403。</p>
         <p>请核对响应头 X-Execution-Mode 和业务 code。超时先凭请求 ID 查日志和实际单据，勿换号盲重试。</p>
       </section>
       <section v-if="guide === 'help'">
         <h4>授权与异常处理</h4>
-        专用账号需有菜单、操作、字段、数据范围及对应仓库权限。只读级别仅允许 GET。401 检查密钥及状态，403 检查权限，409 请求重复，429
+        专用账号需有菜单、操作、字段、数据范围及对应仓库权限。只读级别仅允许 GET。可在应用授权中按接口、模块进一步限制字段。
+        401 检查密钥及状态，403 检查权限，409 请求重复，429
         等待限流窗口结束。成功和失败的日志分别按应用设置清理。
       </section>
     </div>
@@ -172,6 +173,7 @@ X-Act-As: &lt;可选，人员主键&gt;</pre
       :grant="editing.grant"
       :navigation="editing.row && !editing.grant && tab === 'apps' ? list.navigation : undefined"
       @close="editing = undefined"
+      @refresh="load"
       @saved="load"
     />
   </section>

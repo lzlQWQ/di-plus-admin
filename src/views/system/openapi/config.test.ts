@@ -39,6 +39,7 @@ vi.mock('/@/components/framework/record-panel/index.vue', () => ({
   },
 }));
 vi.mock('./components/endpoint-list.vue', () => ({ default: {} }));
+vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), postRequest: vi.fn(), putRequest: vi.fn() }));
 vi.mock('./components/doc-code.vue', () => ({ default: {} }));
 vi.mock('../webhook/delivery-log.vue', () => ({ default: {} }));
 vi.mock('../webhook/mapping-tree.vue', () => ({ default: {} }));
@@ -57,9 +58,10 @@ vi.mock('/@/api/system/open-api', () => ({
   appLabels: { name: '应用', rpm: '上限', successDays: '留存天数' },
   actions: {},
 }));
-vi.mock('../webhook/hooks', () => {
+vi.mock('../webhook/hooks', async (importOriginal) => {
   const item = { id: '991', resource: 'productItem', name: '款号通知', version: 1, disabled: true };
   return {
+    ...(await importOriginal<typeof import('../webhook/hooks')>()),
     archives: [{ value: 'productItem', label: '款号' }],
     hooksApi: {
       list: vi.fn(async () => ({ items: [item], sources: [], view: ['name', 'category'], edit: ['name'], add: [] })),

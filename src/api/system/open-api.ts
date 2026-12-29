@@ -1,5 +1,6 @@
 import { getRequest, postRequest, putRequest } from '/@/lib/axios';
 import type { ResponseModel } from '/@/api/base-model/response-model';
+import type { FieldPermissionCatalogItem } from './permission-model';
 
 export type AppRow = {
   id: string;
@@ -35,7 +36,10 @@ export type DocSchema = {
   enum?: unknown[];
 };
 export type EndpointDoc = { paths: Record<string, Record<string, OperationDoc>>; components: { schemas: Record<string, DocSchema> } };
-export type Grants = { routes?: string[]; delegates?: string[]; people?: { value: string; label: string }[] };
+export type RouteFields = { route: string; resourceCode: string; view: string[]; edit: string[] };
+export type FieldResource = { resourceCode: string; resourceName: string; count: number };
+export type ResourceField = Pick<FieldResource, 'resourceCode' | 'resourceName'> & FieldPermissionCatalogItem;
+export type Grants = { routes?: string[]; routeFields?: RouteFields[]; delegates?: string[]; people?: { value: string; label: string }[] };
 const result = <T>(promise: unknown) => promise as Promise<ResponseModel<T>>;
 export const platform = {
   list: () => result<AppRow[]>(getRequest('/admin/open-platform/apps')),
@@ -59,6 +63,8 @@ export const platform = {
     }
   },
   catalog: (query: RouteFilter) => result<EndpointGroup[]>(getRequest('/admin/open-platform/catalog', query)),
+  fieldResources: () => result<FieldResource[]>(getRequest('/admin/open-platform/catalog/fields')),
+  resourceFields: (resourceCode: string) => result<ResourceField[]>(getRequest('/admin/open-platform/catalog/fields', { resourceCode })),
   routes: (group: string, query: RouteFilter) => result<Endpoint[]>(getRequest('/admin/open-platform/catalog/routes', { group, ...query })),
   document: (key: string) => result<EndpointDoc>(getRequest('/admin/open-platform/catalog/document', { key })),
   logs: (query: object) => result<{ list: AppRow[]; total: number }>(getRequest('/admin/open-platform/calls', query)),
@@ -73,6 +79,7 @@ export const appLabels: Record<string, string> = {
   failureDays: '失败保留天数',
   level: '授权级别',
   routes: '接口清单',
+  routeFields: '接口字段范围',
   delegates: '可代办人员',
   keyTime: '密钥签发时间',
   created: '创建时间',
