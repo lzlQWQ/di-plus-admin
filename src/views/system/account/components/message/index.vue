@@ -21,7 +21,7 @@
         </a-radio-group>
       </a-form-item>
 
-      <a-form-item class="query-form-item margin-left10">
+      <a-form-item class="query-form-item">
         <a-space wrap>
           <a-button type="primary" html-type="submit">
             <template #icon>

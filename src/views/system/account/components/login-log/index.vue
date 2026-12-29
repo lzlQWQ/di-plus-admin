@@ -5,7 +5,7 @@
       <a-form-item label="时间" class="query-form-item">
         <a-range-picker @change="changeCreateDate" v-model:value="createDateRange" :presets="defaultChooseTimeRange" style="width: 240px" />
       </a-form-item>
-      <a-form-item class="query-form-item margin-left10">
+      <a-form-item class="query-form-item">
         <a-space wrap>
           <a-button type="primary" html-type="submit">
             <template #icon> <SearchOutlined /> </template> 查询

@@ -1,10 +1,10 @@
 <!--  * 头像  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-dropdown class="header-trigger" :get-popup-container="getPopupContainer">
-    <div class="wrapper">
-      <img class="avatar-image" :src="avatar" v-if="avatar" />
+  <a-dropdown class="header-trigger" :trigger="['click']" placement="bottomRight" :get-popup-container="getPopupContainer">
+    <button class="wrapper" type="button" aria-haspopup="menu" :aria-label="realName ? realName + '的账户菜单' : '账户菜单'">
+      <img class="avatar-image" :src="avatar" v-if="avatar" alt="" />
       <a-avatar v-else style="margin: 0 5px" :size="20" id="adminAvatar"> {{ avatarName }} </a-avatar> <span class="name">{{ realName }}</span>
-    </div>
+    </button>
     <template #overlay>
       <a-menu :class="['avatar-menu']">
         <a-menu-item @click="toAccount()"> <span>个人中心</span> </a-menu-item>
@@ -84,6 +84,11 @@
 </script>
 <style lang="less" scoped>
   .wrapper {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
     cursor: pointer;
     display: flex;
     align-items: center;

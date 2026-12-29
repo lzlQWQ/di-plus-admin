@@ -1,7 +1,8 @@
 <!--  *  定期强制修改密码  *  * @author lzl  * @date 2026-08-19-->
 <template>
-  <a-modal :open="visible" width="620px" :footer="null" :bodyStyle="{ height: '420px' }" title="" :closable="false" :maskClosable="true">
-    <a-alert style="width: 550px" message="根据《网络安全法》和《数据安全法》要求，需要定期修改密码保障数据安全！" type="warning" show-icon />
+  <a-modal :open="visible" centered width="min(620px, 96vw)" :footer="null" :body-style="{ maxHeight: 'calc(90dvh - 56px)', overflow: 'auto' }"
+    title="" :closable="false" :maskClosable="true">
+    <a-alert style="width: min(550px, 100%); overflow-wrap: anywhere" message="根据《网络安全法》和《数据安全法》要求，需要定期修改密码保障数据安全！" type="warning" show-icon />
     <Password @on-success="refresh" />
   </a-modal>
 </template>
