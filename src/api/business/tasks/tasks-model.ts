@@ -1,19 +1,39 @@
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
-import type { Order } from '/@/api/business/order/order-api';
+import type { Kind, Order } from '/@/api/business/order/order-api';
 import { BUSINESS_MESSAGE_BUSINESS_TYPE_ENUM } from '/@/constants/support/message-const';
 
 export const taskPath = '/business/tasks/list';
+export interface ApprovalHistory {
+  revision: number;
+  version: number;
+  retryable: boolean;
+  restartable: boolean;
+  pending: boolean;
+  records: { revision: number; action: string; opinion?: string; createTime?: string; copyUserName?: string }[];
+}
+export const decisions = { approve: '同意', reject: '驳回', restart: '重启审批', retry: '重试审核写回', copy: '抄送' };
+export type Decision = keyof typeof decisions;
+export interface TaskTransfer {
+  productionId: Id;
+  warehouseId: Id;
+  warehouseName: string;
+  reports: { value: string; label: string; [key: string]: unknown }[];
+}
 export const states = { PENDING: '待接收', ACCEPTED: '已接收', COMPLETED: '已完成', CANCELLED: '已撤销' };
 export const colors = { PENDING: 'gold', ACCEPTED: 'processing', COMPLETED: 'success', CANCELLED: 'default' };
 export const actions = { receive: '接收', complete: '完成', assign: '改派', remind: '催办', cancel: '撤销' };
 export type Action = keyof typeof actions;
+export type BatchAction = Extract<Action, 'receive' | 'complete' | 'remind'>;
+export const batchAction = (op: Action): op is BatchAction => op === 'receive' || op === 'complete' || op === 'remind';
+const approvalKinds: Kind[] = ['productionOrder', 'fabricRequisition', 'accessoryRequisition', 'fabricPurchase', 'accessoryPurchase'];
 export const commands = Object.keys(actions) as Action[];
 export const labels = {
   number: '任务单号',
   status: '任务状态',
   title: '任务名称',
   productionId: '生产订单',
+  warehouseId: '办理仓库',
   milestoneId: '周期节点',
   assigneeId: '责任人',
   dueDate: '截止日期',
@@ -35,6 +55,7 @@ export type Field = keyof typeof labels;
 export const fields = Object.keys(labels) as Field[];
 export const displayKey: Partial<Record<Field, keyof Task>> = {
   productionId: 'productionNo',
+  warehouseId: 'warehouseName',
   milestoneId: 'nodeName',
   assigneeId: 'assigneeName',
   createBy: 'createByName',
@@ -48,6 +69,8 @@ export interface Task {
   status?: keyof typeof states;
   productionId?: Id;
   productionNo?: string;
+  warehouseId?: Id;
+  warehouseName?: string;
   milestoneId?: Id;
   nodeName?: string;
   title?: string;
@@ -96,10 +119,18 @@ export const activeSource = (row?: Order) =>
 export function taskAccess(user: Rights) {
   const can = (op: string) => user.permissionsReady && user.hasPermission('order:task:query') && user.hasPermission('order:task:' + op);
   const order = (key: string) => user.hasPermission('order:productionorder:query') && user.canViewField('productionOrder', key);
-  const approval = () => can('query') && user.hasPermission('order:productionorder:approve') && order('status') && order('orderNo');
+  const approval = (kind: Kind = 'productionOrder') =>
+    can('query') &&
+    user.hasPermission(`order:${kind.toLowerCase()}:query`) &&
+    user.hasPermission(`order:${kind.toLowerCase()}:approve`) &&
+    user.canViewField(kind, 'status') &&
+    user.canViewField(kind, 'orderNo');
+  const approvals = () => approvalKinds.filter(approval);
   function view(key: Field): boolean {
     if (!can('query') || !user.canViewField('orderTask', key)) return false;
     if (key === 'productionId') return ['orderNo', 'status', 'adjustmentStatus'].every(order);
+    if (key === 'warehouseId') return view('productionId') && user.hasPermission('basic:warehouse:query') &&
+        ['code', 'name'].every((name) => user.canViewField('basicWarehouse', name));
     if (key === 'milestoneId') return view('productionId') && order('milestones') && user.canViewField('productionOrderMilestone', 'nodeName');
     if (key === 'assigneeId') return user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName');
     if (key === 'overdue') return view('status') && view('dueDate');
@@ -126,7 +157,25 @@ export function taskAccess(user: Rights) {
     }
     return manage(row) && (op !== 'remind' || !!row.assigneeId);
   };
-  return { can, view, write, approval, canSelect, create, edit, authorized, allowed };
+  return { can, view, write, approval, approvals, canSelect, create, edit, authorized, allowed };
+}
+export function approvalAccess(user: Rights, kind: Kind) {
+  const can = (op: string) => user.permissionsReady && user.hasPermission('order:task:' + op);
+  const source = (op: string) => user.hasPermission(`order:${kind.toLowerCase()}:${op}`);
+  const view = (key: string) => user.canViewField('tradeApproval', key);
+  const write = (key: string) => view(key) && user.canEditField('tradeApproval', key);
+  const visible = () => can('query') && can('approval') && source('query') && view('action') &&
+    user.canViewField(kind, 'status') && user.canViewField(kind, 'orderNo');
+  function allowed(op: Decision, history?: ApprovalHistory) {
+    if (!visible() || !can(op) || !history) return false;
+    if (op === 'copy') return write('copyUserName') && user.hasPermission('system:user:query') && user.canViewField('systemUser', 'realName');
+    if (op === 'restart') return history.restartable;
+    if (op === 'retry') return history.retryable && source('approve');
+    if (!history.pending) return false;
+    if (op === 'reject') return source('reject') && write('opinion') && user.canViewField(kind, 'reason') && user.canEditField(kind, 'reason');
+    return source('approve');
+  }
+  return { visible, view, write, allowed };
 }
 export function taskId(input: unknown): Id | undefined {
   return typeof input === 'string' && /^[1-9]\d{0,18}$/.test(input) ? input : undefined;
@@ -154,6 +203,13 @@ export interface ActionFields {
   assigneeId?: Id;
   result?: string;
   cancelReason?: string;
+}
+export function batchPatch(rows: Task[], op: BatchAction, result: string, access: ReturnType<typeof taskAccess>) {
+  if (rows.length < 2 || rows.length > 50 || rows.some((row) => !access.allowed(row, op))) return;
+  if (new Set(rows.map((row) => row.id)).size !== rows.length) return;
+  if (op === 'complete' && new Set(rows.map((row) => row.nodeName)).size > 1) return;
+  const tasks = rows.map(({ id, version }) => ({ id, version }));
+  return op === 'complete' && access.write('result') && result.trim() ? { tasks, result: result.trim() } : { tasks };
 }
 export function actionPatch(row: Task, op: Action, input: ActionFields, access: ReturnType<typeof taskAccess>) {
   if (!access.allowed(row, op)) return;

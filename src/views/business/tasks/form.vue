@@ -206,6 +206,7 @@
   const shown = (key: Field) => rights.view(key) && (required(key) || extra.design.shown(key));
   const headers: Field[] = ['productionId', 'milestoneId', 'title', 'assigneeId', 'dueDate', 'remark'];
   const history: Field[] = [
+    'warehouseId',
     'receivedAt',
     'completedAt',
     'result',

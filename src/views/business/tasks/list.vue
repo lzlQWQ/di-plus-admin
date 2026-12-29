@@ -1,10 +1,10 @@
 <template>
   <section v-if="can('query')" :key="sessionKey" class="task-list">
-    <a-tabs v-if="approval()" v-model:active-key="tab" size="small">
+    <a-tabs v-if="approvals().length" v-model:active-key="tab" size="small">
       <a-tab-pane key="tasks" tab="订单任务" />
       <a-tab-pane key="approval" tab="审批待办" :disabled="blocked || editing" />
     </a-tabs>
-    <TaskApproval v-if="tab === 'approval' && approval()" />
+    <TaskApproval v-if="tab === 'approval' && source" :key="source" :kind="source" @change="chosenSource = $event" />
     <template v-else>
       <a-form class="query-form" :model="query" :disabled="editing" @finish="search">
         <a-row class="query-form-row">
@@ -38,6 +38,9 @@
           <a-form-item class="query-form-item">
             <a-checkbox v-model:checked="query.mine" @change="search">只看我的</a-checkbox>
             <a-checkbox v-if="view('overdue')" v-model:checked="query.overdue" @change="search">仅逾期</a-checkbox>
+            <a-button v-if="view('overdue') && mineOverdue" type="link" danger :disabled="blocked" @click="showOverdue">
+              本人逾期 {{ mineOverdue }} 条
+            </a-button>
           </a-form-item>
           <FilterPins />
           <a-form-item class="query-form-item">
@@ -65,9 +68,18 @@
               ><PlusOutlined />新建</a-button
             >
             <a-button :disabled="blocked || !list.single" @click="list.open(list.single)">详情</a-button>
+            <TaskStock
+              v-if="view('warehouseId') && view('status') && (can('warehouse') || can('issue') || can('receipt'))"
+              ref="stock"
+              :rows="list.targets"
+              :disabled="blocked || editing"
+              @reload-list="refresh"
+            />
             <a-button v-for="op in operations" :key="op" :danger="op === 'cancel'" :disabled="!executable(op)" @click="execute(op)">
-              {{ actions[op] }}
+              {{ list.targets.length > 1 && batchAction(op) ? '批量' : '' }}{{ actions[op] }}
             </a-button>
+            <span v-if="list.selected.length > 50">每批最多选择 50 条任务</span>
+            <span v-else-if="list.selected.length > 1 && operations.includes('complete')">批量完成须为同一周期节点</span>
             <a-button v-if="can('history') && view('status')" :disabled="blocked || editing || !list.single" @click="history">变更记录</a-button>
             <a-button
               v-if="can('export') && view('productionId')"
@@ -141,6 +153,24 @@
         </div>
       </a-card>
       <TaskForm ref="editor" :navigation="list.navigation" @reload-list="refresh" />
+      <a-modal
+        v-if="batch"
+        open
+        :title="'批量' + actions[batch] + '订单任务'"
+        :ok-text="'确认' + actions[batch]"
+        :confirm-loading="working"
+        :cancel-button-props="{ disabled: working }"
+        :mask-closable="false"
+        :closable="!working"
+        @ok="submitBatch"
+        @cancel="!working && closeBatch()"
+      >
+        <p>确认{{ actions[batch] }}已选的 {{ batchRows.length }} 条任务？其中任一条无法办理时，本批全部取消。</p>
+        <p v-if="batch === 'remind'">每条任务都会向当前责任人发送一条站内提醒。</p>
+        <a-form-item v-if="batch === 'complete' && rights.write('result')" label="共同完成说明">
+          <a-textarea v-model:value="result" :maxlength="500" :rows="3" show-count :disabled="working" />
+        </a-form-item>
+      </a-modal>
       <a-modal v-model:open="historyOpen" title="变更记录" :footer="null">
         <a-list :data-source="events" size="small" :pagination="{ pageSize: PAGE_SIZE, showSizeChanger: false }">
           <template #renderItem="{ item }"
@@ -156,7 +186,7 @@
   <a-alert v-else-if="user.permissionsReady" type="warning" show-icon message="请申请订单任务查询权限" />
 </template>
 <script setup lang="ts">
-  import { computed, ref, reactive, watch, nextTick, onActivated, onBeforeUnmount } from 'vue';
+  import { computed, ref, reactive, watch, nextTick, onActivated, onBeforeUnmount, defineAsyncComponent } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
   import { DownOutlined, UpOutlined, SearchOutlined, ReloadOutlined, PlusOutlined, DownloadOutlined } from '@ant-design/icons-vue';
@@ -177,6 +207,7 @@
   import { provideDesign } from '/@/components/business/design/page-design';
   import { useUsageLink } from '/@/components/business/product/usage-link';
   import { taskApi } from '/@/api/business/tasks/tasks-api';
+  import type { Kind } from '/@/api/business/order/order-api';
   import {
     taskAccess,
     taskPath,
@@ -187,6 +218,9 @@
     labels,
     fields,
     actions,
+    batchAction,
+    batchPatch,
+    type BatchAction,
     commands,
     type Action,
     type TaskQuery,
@@ -197,14 +231,18 @@
   import TaskApproval from './components/task-approval.vue';
 
   defineOptions({ name: 'OrderTaskList' });
+  const TaskStock = defineAsyncComponent(() => import('/@/views/business/tasks/components/task-stock.vue'));
+  const stock = ref<{ active: boolean }>();
   const statusColor = (row: Task) => (row.status ? colors[row.status] : undefined);
   const statusName = (row: Task) => (row.status ? states[row.status] : '—');
   const router = useRouter(),
     route = useRoute();
   const user = useUserStore(),
     rights = taskAccess(user),
-    { can, view, approval } = rights;
+    { can, view, approvals } = rights;
   const tab = ref('tasks');
+  const chosenSource = ref<Kind>();
+  const source = computed(() => (chosenSource.value && rights.approval(chosenSource.value) ? chosenSource.value : approvals()[0]));
   const sessionKey = ref(0);
   const { searchable, activeCount, filters, schema } = provideDesign('orderTask', true);
   const expanded = ref(false);
@@ -217,11 +255,11 @@
     if (view('dueDate') && dates.value) [values.dueStart, values.dueEnd] = dates.value;
     return values;
   });
-  function applyDefaults(base: Record<string, string>) {
+  function applyDefaults(base: Record<string, string>, mineOnly = false) {
     query.status = view('status') && Object.hasOwn(states, base.status) ? base.status : '';
     query.number = view('number') ? base.number || '' : undefined;
     dates.value = view('dueDate') && base.dueStart && base.dueEnd ? [base.dueStart, base.dueEnd] : undefined;
-    query.overdue = query.mine = false;
+    query.overdue = query.mine = mineOnly;
     query.headerFilters = undefined;
     query.headerSort = undefined;
     search();
@@ -231,11 +269,17 @@
     search();
   }
   function reset() {
+    clearAndSearch(false);
+  }
+  function showOverdue() {
+    if (!blocked.value && !editing.value && view('overdue')) clearAndSearch(true);
+  }
+  function clearAndSearch(mineOnly: boolean) {
     query.productionId = undefined;
     filters.value = {};
     query.extensionFilter = undefined;
     expanded.value = false;
-    applyDefaults({});
+    applyDefaults({}, mineOnly);
   }
   const rows = ref<Task[]>([]),
     total = ref(0),
@@ -245,8 +289,11 @@
     exporting = ref(false);
   const editor = ref<InstanceType<typeof TaskForm>>(),
     company = ref<InstanceType<typeof CompanyTools>>();
-  const editing = computed(() => !!editor.value?.visible);
-  const blocked = computed(() => loading.value || working.value || !!editor.value?.busy || !can('query'));
+  const batch = ref<BatchAction>(),
+    batchRows = ref<Task[]>([]),
+    result = ref('');
+  const editing = computed(() => !!editor.value?.visible || !!batch.value || !!stock.value?.active);
+  const blocked = computed(() => loading.value || working.value || !!batch.value || !!editor.value?.busy || !!stock.value?.active || !can('query'));
   const list = useRecordList<Task>(() => rows.value, {
     disabled: () => blocked.value,
     open: (row) => (company.value ? company.value.detail(row.id, () => editor.value?.showModal(row.id)) : editor.value?.showModal(row.id)),
@@ -258,12 +305,46 @@
   }
   const operations = computed(() => commands.filter(rights.authorized));
   function executable(op: Action) {
-    return !blocked.value && !editing.value && !!list.single && rights.allowed(list.single, op);
+    if (blocked.value || editing.value) return false;
+    return list.single ? rights.allowed(list.single, op) : batchAction(op) && !!batchPatch(list.selected, op, '', rights);
   }
   function execute(op: Action) {
-    if (!executable(op) || !list.single) return;
+    if (!executable(op)) return;
+    if (!list.single) {
+      if (batchAction(op)) {
+        batchRows.value = list.selected.map((row) => ({ ...row }));
+        batch.value = op;
+      }
+      return;
+    }
     list.locate(list.single.id);
     void editor.value?.showModal(list.single.id, undefined, op);
+  }
+  function closeBatch() {
+    batch.value = undefined;
+    batchRows.value = [];
+    result.value = '';
+  }
+  async function submitBatch() {
+    const op = batch.value;
+    if (working.value || loading.value || !op) return;
+    const body = batchPatch(batchRows.value, op, result.value, rights);
+    if (!body) {
+      closeBatch();
+      return message.warning('请重新核对任务状态和权限');
+    }
+    const token = generation,
+      session = captureSession();
+    working.value = true;
+    try {
+      await taskApi.batch(op, body);
+      if (token === generation && isCurrentSession(session)) message.success(`已${actions[op]} ${body.tasks.length} 条任务`);
+    } catch {
+      if (token === generation && isCurrentSession(session)) message.warning('请核对整批办理结果后再操作');
+    } finally {
+      working.value = false;
+      if (token === generation && isCurrentSession(session)) await refresh();
+    }
   }
   const widths: Record<string, number> = {
     number: 208,
@@ -347,7 +428,25 @@
     query.pageNum = 1;
     void load(conditions());
   }
+  // 复用同一套逾期日界和本人责任范围，只展示计数，不在浏览器持久化任务数据。
+  const mineOverdue = ref(0);
+  let reminderGeneration = 0;
+  async function loadReminder() {
+    const token = ++reminderGeneration,
+      session = captureSession();
+    if (!view('overdue')) {
+      mineOverdue.value = 0;
+      return;
+    }
+    try {
+      const { data } = await taskApi.page({ pageNum: 1, pageSize: PAGE_SIZE, mine: true, overdue: true });
+      if (token === reminderGeneration && isCurrentSession(session) && view('overdue')) mineOverdue.value = Number(data.total);
+    } catch {
+      if (token === reminderGeneration) mineOverdue.value = 0;
+    }
+  }
   function refresh() {
+    void loadReminder();
     return load({ ...(applied.value ?? conditions()), pageNum: query.pageNum, pageSize: query.pageSize });
   }
   function page(num: number, size: number) {
@@ -360,6 +459,7 @@
       session = captureSession();
     list.clear();
     list.locate(undefined);
+    closeBatch();
     historyOpen.value = false;
     events.value = [];
     if (!can('query')) {
@@ -403,11 +503,14 @@
     [() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap, () => can('query'), columnKey],
     () => {
       sessionKey.value++;
+      chosenSource.value = undefined;
       tab.value = 'tasks';
       columns.value = [...base.value];
       rows.value = [];
       total.value = 0;
       applied.value = undefined;
+      mineOverdue.value = 0;
+      void loadReminder();
       reset();
     },
     { immediate: true }
@@ -454,6 +557,7 @@
   });
   onBeforeUnmount(() => {
     generation++;
+    reminderGeneration++;
   });
 </script>
 <style scoped>

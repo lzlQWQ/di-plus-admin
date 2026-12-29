@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { taskApi } from '../tasks-api';
-import { commands, taskAccess, taskPatch, actionPatch, activeSource, taskId, messageLink, type Task } from '../tasks-model';
+import { commands, taskAccess, taskPatch, actionPatch, batchPatch, activeSource, taskId, messageLink, type Task } from '../tasks-model';
 import { COMMON_SELECT_LOADER_MAP } from '/@/components/system/common-select/loaders';
 
 const http = vi.hoisted(() => ({ getRequest: vi.fn(), getDownload: vi.fn(), putRequest: vi.fn(), postRequest: vi.fn(), deleteRequest: vi.fn() }));
@@ -47,6 +47,41 @@ describe('订单任务与原单', () => {
       'productionOrder.orderNo',
     ])
       expect(access(denied).approval()).toBe(false);
+  });
+  it('申购与采购待办逐来源复核查询、审核和字段查看权限', () => {
+    expect(access().approvals()).toHaveLength(5);
+    expect(access('order:task:query').approvals()).toHaveLength(0);
+    expect(
+      access('order:productionorder:approve', 'order:fabricpurchase:query', 'accessoryRequisition.orderNo', 'fabricRequisition.status').approvals()
+    ).toEqual(['accessoryPurchase']);
+  });
+  it('批量提交只包含版本、主键和获权的完成说明，拦截同批混入的越权或跨节点任务', () => {
+    const first: Task = { ...row, status: 'ACCEPTED', nodeName: '裁剪' };
+    const second: Task = { ...first, id: '10', version: 0 };
+    const rows = [first, second];
+    const tasks = [identity, { id: '10', version: 0 }];
+    expect(batchPatch(rows, 'complete', ' 已核实 ', access())).toEqual({ tasks, result: '已核实' });
+    expect(batchPatch(rows, 'complete', '已核实', access('orderTask.result.edit'))).toEqual({ tasks });
+    expect(batchPatch([first, { ...second, nodeName: '包装' }], 'complete', '', access())).toBeUndefined();
+    expect(batchPatch([first, { ...second, mine: false }], 'complete', '', access())).toBeUndefined();
+    expect(batchPatch([first, first], 'remind', '', access())).toBeUndefined();
+    expect(batchPatch([first, { ...second, manageable: false }], 'remind', '', access())).toBeUndefined();
+    expect(
+      batchPatch(
+        Array.from({ length: 51 }, (_, i) => ({ ...row, id: String(i + 1) })),
+        'receive',
+        '',
+        access()
+      )
+    ).toBeUndefined();
+    for (const [op, path] of [
+      ['receive', 'receipts'],
+      ['complete', 'completions'],
+      ['remind', 'reminders'],
+    ] as const) {
+      taskApi.batch(op, { tasks });
+      expect(http.putRequest).toHaveBeenLastCalledWith('/admin/order/task/batch/' + path, { tasks });
+    }
   });
   it('仅已审生产订单可派发，调整中不可选，节点另控明细授权', () => {
     for (const status of ['APPROVED', 'FINANCED']) expect(activeSource({ id, status })).toBe(true);
