@@ -1,0 +1,86 @@
+<template>
+  <a-modal :open="open" title="选择已审核条码" width="min(920px, 96vw)" :mask-closable="false" @cancel="close">
+    <a-form layout="inline" :model="query" :disabled="busy" @finish="search">
+      <a-form-item v-if="view('itemCode')" label="款号"><a-input v-model:value.trim="query.itemCode" allow-clear :maxlength="160" /></a-form-item>
+      <a-form-item label="条码"><a-input v-model:value.trim="query.barcode" allow-clear :maxlength="64" /></a-form-item>
+      <a-form-item><a-space>
+        <a-button html-type="submit" type="primary">查询</a-button>
+        <a-button @click="reset">重置</a-button>
+      </a-space></a-form-item>
+    </a-form>
+    <p>只显示启用且条码已审核的规格。已选规格会自动跳过。</p>
+    <RecordTable row-key="id" :columns="columns" :data-source="rows" :loading="busy" :pagination="false" :query="query" @query-change="search"
+      :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_LABEL_PICKER" size="small" :scroll="{x:'max-content',y:'42vh'}" bordered>
+      <template #bodyCell="{column,record}">
+        <a-button v-if="column.dataIndex==='choose'" size="small" :disabled="busy || chosen(record)" @click="choose([record])">
+          {{ chosen(record)?'已选':'选入' }}
+        </a-button>
+      </template>
+    </RecordTable>
+    <div class="query-table-page">
+      <a-pagination size="small" :current="query.pageNum" :page-size="query.pageSize" :total="total" :page-size-options="PAGE_SIZE_OPTIONS" :show-total="showTableTotal" show-size-changer @change="page" />
+    </div>
+    <template #footer>
+      <a-space style="display:flex">
+        <a-button @click="close">关闭</a-button>
+        <a-button type="primary" :disabled="busy || !hasAvailable" @click="choose(rows)">选入本页未选条码</a-button>
+        <span>已选 {{ lines.length }} / 100</span>
+      </a-space>
+    </template>
+  </a-modal>
+</template>
+
+<script setup lang="ts">
+  import { computed, ref, shallowRef } from 'vue';
+  import { message } from 'ant-design-vue';
+  import { productBarcodeApi } from '/@/api/business/product/barcode/barcode-api';
+  import { type SkuQuery, type SkuRecord, labels } from '/@/api/business/product/sku-model';
+  import type { Line } from '/@/api/business/product/label/label-model';
+  import { skuAccess } from '/@/components/business/product/sku/access';
+  import RecordTable from '/@/components/framework/record-list/record-table.vue';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
+  import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { captureSession, isCurrentSession } from '/@/lib/session-response';
+  import { errorReporter } from '/@/lib/error-reporter';
+  import { useUserStore } from '/@/store/modules/system/user';
+
+  const props=defineProps<{lines:Line[]}>();
+  const emit=defineEmits<{choose:[lines:Line[]]}>();
+  const user=useUserStore(), source=skuAccess('productBarcode',user);
+  const keys=['itemCode','colorName','sizeName','barcode'] as const;
+  const view=(key:typeof keys[number])=>source.view(key)&&user.canViewField('productLabelLine',key);
+  const columns=computed(()=>[
+    ...keys.filter(view).map(dataIndex=>({title:labels[dataIndex],dataIndex,width:dataIndex==='barcode'?205:125,headerQuery:true})),
+    {title:'操作',dataIndex:'choose',width:86,headerQuery:false},
+  ]);
+  const open=ref(false), busy=ref(false), total=ref(0);
+  const query=ref<SkuQuery>({pageNum:1,pageSize:PAGE_SIZE});
+  const rows=shallowRef<SkuRecord[]>([]);
+  let epoch=0;
+  const chosen=(row:SkuRecord)=>props.lines.some(line=>line.skuId===row.id);
+  const hasAvailable=computed(()=>rows.value.some(row=>!chosen(row)));
+  function choose(selected:SkuRecord[]) {
+    const added=selected.filter(row=>!chosen(row)&&row.barcode);
+    if (added.length+props.lines.length>100) return message.warning('每单最多 100 个规格，请逐行选入');
+    emit('choose',added.map(row=>({
+      skuId:row.id,skuVersion:row.version,barcode:row.barcode??undefined,quantity:1,
+      itemCode:view('itemCode')?row.itemCode:undefined,colorName:view('colorName')?row.colorName:undefined,sizeName:view('sizeName')?row.sizeName:undefined,
+    })));
+  }
+  async function page(n:number,size:number) {
+    query.value.pageNum=n;query.value.pageSize=size;
+    const session=captureSession(),token=++epoch;
+    busy.value=true;rows.value=[];total.value=0;
+    try {
+      const {data}=await productBarcodeApi.page({...query.value,disabledFlag:false,barcodeApprovedFlag:true});
+      if(token!==epoch||!isCurrentSession(session))return;
+      rows.value=data.list;total.value=data.total;
+    }catch(e){if(token===epoch&&isCurrentSession(session))errorReporter.captureError(e);}
+    finally{if(token===epoch)busy.value=false;}
+  }
+  function search(){void page(1,query.value.pageSize);}
+  function reset(){query.value={pageNum:1,pageSize:PAGE_SIZE};search();}
+  function close(){epoch++;open.value=false;busy.value=false;rows.value=[];}
+  function showModal(){open.value=true;reset();}
+  defineExpose({showModal});
+</script>
