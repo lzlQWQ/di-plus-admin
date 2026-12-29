@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { effectScope, reactive } from 'vue';
 import type { Line, Order } from '/@/api/business/order/order-api';
-import { pricingAccess, pricingPatch, ruleMatch, lossMatch, purchaseMatch, canChangePrice, colorNumber } from '../rules';
+import { categoryOptions, pricingAccess, pricingPatch, ruleMatch, lossMatch, purchaseMatch, canChangePrice, colorNumber } from '../rules';
 import { usePriceDefaults } from '../defaults';
 
 const permission = (denied: string[] = []) =>
@@ -45,7 +45,39 @@ describe('阶梯损耗与采购价权限', () => {
     expect(permission(['material:item:query']).history(true)).toBe(true);
   });
 });
+describe('询报价授权', () => {
+  it('财审、同步与审批、调价权限独立，且受可行动作约束', () => {
+    const row = { id, version: 1, status: 'REVIEWED' as const, reviewActions: ['finance' as const] };
+    expect(permission(['material:pricing:finance']).canReview(row, 'finance')).toBe(false);
+    expect(permission(['material:pricing:approve', 'material:pricing:adjust']).canReview(row, 'finance')).toBe(true);
+    expect(permission().canReview(row, 'sync')).toBe(false);
+    expect(permission(['materialPricing.status']).canReview(row, 'finance')).toBe(false);
+  });
+  it('批量引价同时复核独立授权、原价和历史价权限', () => {
+    expect(permission().canImport('PRODUCTION_ORDER')).toBe(true);
+    expect(permission(['material:pricing:importPrice']).canImport('PRODUCTION_ORDER')).toBe(false);
+    expect(permission(['productionOrderBom.price']).canImport('PRODUCTION_ORDER')).toBe(false);
+    expect(permission(['material:pricing:history']).canImport('ACCESSORY_PURCHASE')).toBe(false);
+    expect(permission(['accessoryRequisitionLine.price']).canImport('ACCESSORY_REQUISITION')).toBe(false);
+  });
+});
 describe('阶梯适用条件', () => {
+  it('分类只列当前物料的有效祖先，隐藏上级时不允许选取', () => {
+    const groups = [
+      { id: '1', name: '面料', version: 1, parentId: '2' },
+      { id: '2', name: '梭织', version: 1, parentId: '1' },
+      { id: '3', name: '辅料', version: 1 },
+    ];
+    expect(categoryOptions(groups, '2').map((o) => o.value)).toEqual(['2', '1']);
+    expect(categoryOptions([{ ...groups[0], disabledFlag: true }, groups[1]], '2')).toHaveLength(1);
+    expect(permission(['materialCategory.parentId']).view('categoryName')).toBe(false);
+    expect(permission(['materialAccessory.categoryId']).category(true)).toBe(false);
+  });
+  it('试算区间采用右端点，支持固定量及按授权提交空值', () => {
+    expect(ruleMatch({ id, version: 0, minQty: '20', maxQty: '40' }, '2026-12-28').quantity).toBe('40');
+    expect(ruleMatch({ id, version: 0, minQty: '20', fixedLoss: '0' }, '2026-12-28').quantity).toBe('21');
+    expect(pricingPatch({ fixedLoss: '0', categoryId: id }, { maxQty: '3' }, (k) => k !== 'categoryId')).toEqual({ fixedLoss: '0', maxQty: null });
+  });
   it('最小量边界原样试算，通用档零起点默认试算 1', () => {
     expect(ruleMatch({ id, version: 0, minQty: '20' }, '2026-12-28').quantity).toBe('20');
     expect(ruleMatch({ id, version: 0, minQty: '0' }, '2026-12-28').quantity).toBe('1');
@@ -63,6 +95,7 @@ describe('阶梯适用条件', () => {
     };
     const bom = { itemId: '1', materialId: id, po: 'A', styleColor: 'B', styleSize: 'S', colorNumber: '藏青 （C01）', unitName: '米' };
     const style = { colors: [{ code: 'B', name: '蓝' }], sizes: [{ code: 'S', name: '小' }] };
+    expect(lossMatch(order, { ...bom, quantity: '1.25' }, style).singleQty).toBe('1.25');
     expect(lossMatch(order, bom, style)).toMatchObject({ quantity: '50', date: order.orderDate, materialId: id, colorCode: 'C01' });
     expect(lossMatch(order, { ...bom, po: '未指定' }, style).quantity).toBeUndefined();
     expect(() => lossMatch(order, bom, { ...style, colors: [...style.colors, { code: 'B2', name: '蓝' }] })).toThrow('重名');
@@ -113,6 +146,21 @@ describe('手工选料新行取价', () => {
     expect(line.price).toBe('20');
     expect(old.price).toBe('25');
     expect(api).toHaveBeenCalledTimes(2);
+    scope.stop();
+  });
+  it('异步匹配完成前明细已落库时禁止覆盖原价', async () => {
+    let resolve!: (s: string) => void;
+    const { scope, defaults, line } = setup(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done;
+        })
+    );
+    const pending = defaults.settle();
+    line.id = '88';
+    resolve('20');
+    await pending;
+    expect(line.price).toBe('24');
     scope.stop();
   });
   it('迟到的匹配响应不得覆盖人为修改或清空', async () => {

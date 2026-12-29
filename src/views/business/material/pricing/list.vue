@@ -50,6 +50,13 @@
             ><PlusOutlined />新建</a-button
           >
           <a-button :disabled="busy || !list.single" @click="list.single && list.open(list.single)">详情</a-button>
+          <a-button
+            v-if="view('parts') && view('price') && view('status')"
+            :disabled="blocked || list.single?.price == null"
+            @click="partRule = list.single"
+            >报价分项</a-button
+          >
+          <a-button v-if="sources.length" :disabled="blocked" @click="beginImport">批量引价</a-button>
           <a-button v-for="op in actions" :key="op" :danger="op === 'disable'" :disabled="!allowed(op)" @click="transition(op)">{{
             pricingActions[op]
           }}</a-button>
@@ -98,9 +105,11 @@
         @query-change="search"
       >
         <template #bodyCell="{ column, text, record }">
-          <a-tag v-if="column.dataIndex === 'status' && text" :color="text === 'DRAFT' ? 'gold' : text === 'APPROVED' ? 'green' : undefined">{{
-            statusName(record)
-          }}</a-tag>
+          <a-tag
+            v-if="column.dataIndex === 'status' && text"
+            :color="text === 'DRAFT' ? 'gold' : text === 'APPROVED' || text === 'FINANCED' ? 'green' : undefined"
+            >{{ statusName(record) }}</a-tag
+          >
           <a v-else-if="column.dataIndex === 'materialCode' && text" @click.stop="list.open(record)" @dblclick.stop>{{ text }}</a>
           <span v-else-if="column.dataIndex === 'accessoryFlag'">{{ text == null ? '—' : text ? '辅料' : '面料' }}</span>
           <span v-else-if="decimalKeys.includes(column.dataIndex)">{{ displayDecimal(text) }}</span>
@@ -122,6 +131,39 @@
         />
       </div>
     </a-card>
+    <a-modal
+      v-model:open="importOpen"
+      title="从已审原单引入采购价"
+      ok-text="生成草稿"
+      :confirm-loading="running"
+      :mask-closable="false"
+      :closable="!running"
+      :cancel-button-props="{ disabled: running }"
+      @ok="importPrices"
+    >
+      <a-form layout="vertical" :disabled="running">
+        <a-form-item label="来源类型" required><a-select v-model:value="sourceKind" :options="sources" /></a-form-item>
+        <a-form-item label="原单号" required>
+          <a-textarea v-model:value="orderNumbers" :rows="4" :maxlength="1300" placeholder="每行一张，最多 20 张单、100 行明细" />
+        </a-form-item>
+        <a-form-item label="报价供应商" required>
+          <PartnerSelect kind="supplier" :value="supplierId" :disabled="running" placeholder="与原单供应商一致" @pick="chooseSupplier" />
+        </a-form-item>
+        <a-form-item label="生效日" required>
+          <a-date-picker v-model:value="validFrom" value-format="YYYY-MM-DD" style="width: 100%" />
+        </a-form-item>
+        <a-alert type="info" show-icon message="按原单的币种、单位和价格建立零起点草稿。同档同价合并，缺价或价格冲突时整批取消。" />
+      </a-form>
+    </a-modal>
+    <PricingParts
+      v-if="partRule"
+      :rule="partRule"
+      @close="partRule = undefined"
+      @saved="
+        partRule = undefined;
+        reload();
+      "
+    />
     <PricingForm ref="form" :key="epoch" :navigation="list.navigation" @saved="saved" />
     <PricingPreview ref="preview" :key="'trial' + epoch" />
   </section>
@@ -130,6 +172,8 @@
 <script setup lang="ts">
   import { computed, ref, shallowRef, reactive, watch, nextTick, onBeforeUnmount } from 'vue';
   import dayjs from 'dayjs';
+  import { Modal, message } from 'ant-design-vue';
+  import type { Id } from '/@/types/id';
   import { SearchOutlined, ReloadOutlined, PlusOutlined, CloseOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
@@ -151,13 +195,14 @@
   import PricingPreview from '/@/components/business/material/pricing/preview.vue';
   import { pricingAccess, resource, ruleMatch } from '/@/components/business/material/pricing/rules';
   import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
-  import type { MaterialPricingVO, PricingQuery } from '/@/api/business/material/pricing/pricing-model';
-  import { pricingActions, pricingColumns, pricingStates, decimalKeys } from '/@/constants/business/material/pricing/pricing-const';
+  import type { MaterialPricingVO, PricingQuery, PricingSource } from '/@/api/business/material/pricing/pricing-model';
+  import { pricingSources, pricingActions, pricingColumns, pricingStates, decimalKeys } from '/@/constants/business/material/pricing/pricing-const';
   import PricingForm from './form.vue';
+  import PricingParts from './parts.vue';
 
   defineOptions({ name: 'MaterialPricingList' });
   const user = useUserStore();
-  const { can, view, material, match, history } = pricingAccess(user);
+  const { can, view, material, match, history, canReview, canImport } = pricingAccess(user);
   const states = Object.entries(pricingStates).map(([value, desc]) => ({ value, desc }));
   const statusName = (r: MaterialPricingVO) => r.status && pricingStates[r.status];
   const rows = ref<MaterialPricingVO[]>([]),
@@ -176,7 +221,56 @@
     running = ref(false),
     epoch = ref(0);
   const busy = computed(() => loading.value || running.value || exporting.value || !!form.value?.busy);
-  const blocked = computed(() => busy.value || !!form.value?.isOpen);
+  const partRule = shallowRef<MaterialPricingVO>();
+  const importOpen = ref(false);
+  const blocked = computed(() => busy.value || !!form.value?.isOpen || importOpen.value || !!partRule.value);
+  const sources = computed(() =>
+    (Object.keys(pricingSources) as PricingSource[]).filter(canImport).map((value) => ({
+      value,
+      label: pricingSources[value].label,
+    }))
+  );
+  const sourceKind = ref<PricingSource>();
+  const orderNumbers = ref('');
+  const supplierId = ref<Id>();
+  const validFrom = ref('');
+  function chooseSupplier(row?: { id: Id }) {
+    supplierId.value = row?.id;
+  }
+  function beginImport() {
+    if (blocked.value || !sources.value.length) return;
+    sourceKind.value = sources.value[0].value;
+    supplierId.value = undefined;
+    orderNumbers.value = '';
+    validFrom.value = dayjs().format('YYYY-MM-DD');
+    importOpen.value = true;
+  }
+  async function importPrices() {
+    const kind = sourceKind.value;
+    if (!importOpen.value || busy.value || !kind || !canImport(kind)) return;
+    const orderNos = orderNumbers.value
+      .split(/[\n,，]+/)
+      .map((no) => no.trim())
+      .filter(Boolean);
+    if (!supplierId.value || !validFrom.value || !orderNos.length || orderNos.length > 20 || new Set(orderNos).size !== orderNos.length) {
+      message.warning('请选择供应商和生效日，填写 1 至 20 个不重复的单号');
+      return;
+    }
+    const session = captureSession();
+    running.value = true;
+    try {
+      const result = await api.importPrices({ kind, orderNos, supplierId: supplierId.value, validFrom: validFrom.value });
+      if (!isCurrentSession(session)) return;
+      importOpen.value = false;
+      message.success(result.data ? `已新增 ${result.data} 条报价草稿` : '同档报价已存在，本次没有重复创建');
+      clear();
+      await reload();
+    } catch (error) {
+      if (isCurrentSession(session)) errorReporter.captureError(error);
+    } finally {
+      running.value = false;
+    }
+  }
   const list = useRecordList<MaterialPricingVO>(() => rows.value, {
     disabled: () => busy.value,
     isOpen: () => !!form.value?.isOpen,
@@ -187,8 +281,14 @@
     },
   });
   type Action = keyof typeof pricingActions;
-  const actions = computed(() => (view('status') ? (['approve', 'disable'] as Action[]).filter(can) : []));
-  const eligible = (row: MaterialPricingVO, op: Action) => actions.value.includes(op) && row.status === (op === 'approve' ? 'DRAFT' : 'APPROVED');
+  const actions = computed(() =>
+    view('status')
+      ? (Object.keys(pricingActions) as Action[]).filter(
+          (op) => can(op) && (op === 'disable' || op === 'approve' || list.targets.some((row) => canReview(row, op)))
+        )
+      : []
+  );
+  const eligible = (row: MaterialPricingVO, op: Action) => canReview(row, op);
   const allowed = (op: Action) => !blocked.value && !!list.targets.length && list.targets.every((r) => eligible(r, op));
   const label = (row: MaterialPricingVO) =>
     [
@@ -202,6 +302,32 @@
   async function transition(op: Action) {
     if (!allowed(op)) return;
     const revision = epoch.value;
+    if (op !== 'disable') {
+      const targets = list.targets.map(({ id, version }) => ({ id, version }));
+      if (targets.length > 100) return message.warning('每批最多办理 100 条规则');
+      const session = captureSession();
+      Modal.confirm({
+        title: `确认对选中的 ${targets.length} 条规则执行“${pricingActions[op]}”？`,
+        content: '全部通过后统一保存。已保存的单据保留原价。',
+        async onOk() {
+          if (!isCurrentSession(session) || revision !== epoch.value || !allowed(op)) return;
+          running.value = true;
+          try {
+            if (op === 'refreshColor') await api.refreshColor(targets);
+            else await api.review(op, targets);
+            if (isCurrentSession(session)) {
+              message.success(`${pricingActions[op]}成功`);
+              await reload();
+            }
+          } catch (error) {
+            if (isCurrentSession(session)) errorReporter.captureError(error);
+          } finally {
+            running.value = false;
+          }
+        },
+      });
+      return;
+    }
     await runRecordBatch({
       action: pricingActions[op],
       rows: list.targets,
@@ -210,7 +336,7 @@
       refresh: reload,
       execute: async (row) => {
         if (revision !== epoch.value || !eligible(row, op)) throw new Error('权限或规则状态已变化');
-        await api[op]({ id: row.id, version: row.version });
+        await api.disable({ id: row.id, version: row.version });
       },
     });
   }
@@ -218,7 +344,7 @@
   function trialAllowed(row?: MaterialPricingVO) {
     if (!row?.materialId || row.accessoryFlag == null || !row.unitName) return false;
     if (row.supplierId) return match(true, row.accessoryFlag) || history(row.accessoryFlag);
-    return row.lossRate != null && match(false, row.accessoryFlag);
+    return (row.lossRate != null || row.fixedLoss != null) && match(false, row.accessoryFlag);
   }
   function trial() {
     const row = list.single;
@@ -333,6 +459,8 @@
       rows.value = [];
       total.value = 0;
       applied.value = undefined;
+      importOpen.value = false;
+      partRule.value = undefined;
       clear();
       list.clear();
       columns.value = Object.entries(pricingColumns)
@@ -348,6 +476,7 @@
             'materialName',
             'materialCode',
             'supplierName',
+            'categoryName',
             'currencyName',
             'createByName',
             'updateByName',

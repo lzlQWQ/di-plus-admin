@@ -1,33 +1,70 @@
-import type { PricingInput, PricingStatus } from '/@/api/business/material/pricing/pricing-model';
+import type { PricingInput, PricingStatus, PricingSource, ReviewAction } from '/@/api/business/material/pricing/pricing-model';
 
 export const pricingLabels: Record<keyof PricingInput, string> = {
   materialId: '物料',
   supplierId: '供应商',
+  supplierColorCode: '供应商色号',
+  supplierColor: '供应商颜色',
   currencyId: '币种',
   spec: '规格',
   colorCode: '色号',
   unitName: '单位',
+  categoryId: '适用分类',
   minQty: '最小适用量',
+  maxQty: '最大适用量',
+  fixedLoss: '固定损耗量',
   lossRate: '损耗率（%）',
   price: '采购单价',
   validFrom: '生效日',
   validTo: '失效日',
   remark: '备注',
 };
-export const pricingStates: Record<PricingStatus, string> = { DRAFT: '草稿', APPROVED: '已审核', DISABLED: '已停用' };
-export const pricingActions = { approve: '审核', disable: '停用' };
+export const pricingStates: Record<PricingStatus, string> = {
+  DRAFT: '草稿',
+  SUBMITTED: '已提交',
+  REVIEWED: '已审待财审',
+  WAIT_SYNC: '已审待同步',
+  FIN_WAIT: '已财审待同步',
+  APPROVED: '已审生效',
+  FINANCED: '已财审生效',
+  DISABLED: '已停用',
+};
+export const pricingActions: Record<ReviewAction | 'disable' | 'refreshColor', string> = {
+  refreshColor: '刷新供方颜色',
+  submit: '提交',
+  withdraw: '撤回',
+  approve: '审核',
+  unapprove: '撤审',
+  finance: '财审',
+  unfinance: '撤销财审',
+  sync: '同步采购价',
+  unsync: '撤销同步',
+  disable: '停用',
+};
+export const pricingSources: Record<PricingSource, { label: string; resource: string }> = {
+  PRODUCTION_ORDER: { label: '生产订单 BOM', resource: 'productionOrder' },
+  FABRIC_REQUISITION: { label: '面料申购单', resource: 'fabricRequisition' },
+  ACCESSORY_REQUISITION: { label: '辅料申购单', resource: 'accessoryRequisition' },
+  FABRIC_PURCHASE: { label: '面料采购单', resource: 'fabricPurchase' },
+  ACCESSORY_PURCHASE: { label: '辅料采购单', resource: 'accessoryPurchase' },
+};
 export const auditLabels = { createByName: '创建人', createTime: '创建时间', updateByName: '更新人', updateTime: '更新时间' };
 export const pricingColumns = {
   status: '状态',
   accessoryFlag: '物料类别',
   materialCode: '物料编码',
   materialName: '物料名称',
+  categoryName: '适用分类',
   supplierName: '供应商',
+  supplierColorCode: '供应商色号',
+  supplierColor: '供应商颜色',
   currencyName: '币种',
   spec: '规格',
   colorCode: '色号',
   unitName: '单位',
   minQty: '最小适用量',
+  maxQty: '最大适用量',
+  fixedLoss: '固定损耗量',
   lossRate: '损耗率（%）',
   price: '采购单价',
   validFrom: '生效日',
@@ -40,8 +77,9 @@ export const pricingSourceKeys: Record<string, string> = {
   updateByName: 'updateBy',
   materialCode: 'materialId',
   materialName: 'materialId',
+  categoryName: 'categoryId',
   accessoryFlag: 'materialId',
   supplierName: 'supplierId',
   currencyName: 'currencyId',
 };
-export const decimalKeys = ['minQty', 'price', 'lossRate'];
+export const decimalKeys = ['minQty', 'maxQty', 'fixedLoss', 'price', 'lossRate'];

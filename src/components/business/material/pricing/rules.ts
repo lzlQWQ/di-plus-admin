@@ -1,9 +1,18 @@
 import Decimal from 'decimal.js';
+import type { MaterialCategoryVO } from '/@/api/business/material/category/category-model';
+import type { Id } from '/@/types/id';
 import { sameVariant, type VariantOption } from '/@/components/business/order/components/variant-match';
 import type { useUserStore } from '/@/store/modules/system/user';
 import type { Line, Order, SheetRow } from '/@/api/business/order/order-api';
-import type { PricingInput, PricingPatch, MaterialPricingVO, MatchQuery } from '/@/api/business/material/pricing/pricing-model';
-import { decimalKeys, pricingLabels, pricingSourceKeys } from '/@/constants/business/material/pricing/pricing-const';
+import type {
+  PricingSource,
+  ReviewAction,
+  PricingInput,
+  PricingPatch,
+  MaterialPricingVO,
+  MatchQuery,
+} from '/@/api/business/material/pricing/pricing-model';
+import { decimalKeys, pricingLabels, pricingSourceKeys, pricingSources } from '/@/constants/business/material/pricing/pricing-const';
 import { displayDecimal } from '/@/lib/decimal';
 
 export const resource = 'materialPricing';
@@ -13,6 +22,11 @@ export function pricingAccess(user: Access) {
   const material = (accessory = false) =>
     user.hasPermission(accessory ? 'material:accessory:query' : 'material:item:query') &&
     ['code', 'name'].every((k) => user.canViewField(accessory ? 'materialAccessory' : 'materialItem', k));
+  const category = (accessory = false) =>
+    material(accessory) &&
+    user.hasPermission('material:category:query') &&
+    user.canViewField(accessory ? 'materialAccessory' : 'materialItem', 'categoryId') &&
+    ['name', 'parentId', 'disabledFlag'].every((k) => user.canViewField('materialCategory', k));
   const supplier = () => user.hasPermission('partner:supplier:query') && user.canViewField('partnerSupplier', 'name');
   const currency = () => user.hasPermission('basic:currency:query') && user.canViewField('basicCurrency', 'name');
   function view(field: string) {
@@ -21,6 +35,7 @@ export function pricingAccess(user: Access) {
       can('query') &&
       user.canViewField(resource, key) &&
       (key !== 'materialId' || material() || material(true)) &&
+      (key !== 'categoryId' || category() || category(true)) &&
       (key !== 'supplierId' || supplier()) &&
       (key !== 'currencyId' || currency())
     );
@@ -60,7 +75,52 @@ export function pricingAccess(user: Access) {
       ['itemId', 'itemName', 'quantity', 'price', 'spec', 'colorCode', 'unitName'].every((k) => user.canViewField(order + 'Line', k))
     );
   }
-  return { can, view, write, material, match, history };
+  function canImport(kind: PricingSource) {
+    const head = pricingSources[kind].resource;
+    const bom = kind === 'PRODUCTION_ORDER';
+    return (
+      can('importPrice') &&
+      can('add') &&
+      (bom || material(kind.startsWith('ACCESSORY'))) &&
+      (!kind.endsWith('PURCHASE') || can('history')) &&
+      (['materialId', 'supplierId', 'currencyId', 'unitName', 'price', 'spec', 'colorCode', 'minQty', 'validFrom'] as const).every((k) =>
+        write(k, {})
+      ) &&
+      ['validTo', 'status'].every(view) &&
+      user.hasPermission('order:' + head.toLowerCase() + ':query') &&
+      ['orderNo', 'currencyId', 'status', ...(bom ? ['productionBom'] : ['lines', 'partyId'])].every((k) => user.canViewField(head, k)) &&
+      ['price', 'unitName', ...(bom ? ['materialId', 'specName', 'colorNumber'] : ['itemId', 'spec', 'colorCode'])].every((k) =>
+        user.canViewField(head + (bom ? 'Bom' : 'Line'), k)
+      )
+    );
+  }
+  function canReview(row: MaterialPricingVO, action: ReviewAction | 'disable' | 'refreshColor') {
+    if (!view('status')) return false;
+    if (action === 'refreshColor')
+      return (
+        row.status === 'DRAFT' &&
+        row.price != null &&
+        !!row.colorCode &&
+        can('refreshColor') &&
+        write('supplierColor', row) &&
+        write('supplierColorCode', row)
+      );
+    if (action === 'disable') return can('disable') && (row.status === 'APPROVED' || row.status === 'FINANCED');
+    return can(action) && !!row.reviewActions?.includes(action);
+  }
+  return { can, view, write, material, category, match, history, canImport, canReview };
+}
+export function categoryOptions(rows: MaterialCategoryVO[], start?: Id | null) {
+  const index = new Map(rows.map((item) => [item.id, item]));
+  const result: { value: Id; label: string }[] = [];
+  let current = start;
+  while (current) {
+    const row = index.get(current);
+    if (!row?.name || row.disabledFlag || result.some((option) => option.value === row.id)) break;
+    result.push({ value: row.id, label: row.name });
+    current = row.parentId;
+  }
+  return result;
 }
 export const inputKeys = Object.keys(pricingLabels) as (keyof PricingInput)[];
 export function pricingPatch(row: PricingInput, initial: PricingInput, allowed: (key: keyof PricingInput) => boolean) {
@@ -104,6 +164,7 @@ export function lossMatch(order: Order, row: SheetRow, style?: { colors?: Varian
     ) || [];
   return {
     materialId: row.materialId,
+    singleQty: typeof row.quantity === 'number' ? String(row.quantity) : text(row.quantity) || undefined,
     spec: text(row.specName),
     colorCode: colorNumber(text(row.colorNumber)),
     unitName: text(row.unitName),
@@ -116,7 +177,10 @@ export function lossMatch(order: Order, row: SheetRow, style?: { colors?: Varian
 }
 export function ruleMatch(row: MaterialPricingVO, date: string): MatchQuery {
   const { materialId, supplierId, currencyId, spec, colorCode, unitName, minQty } = row;
-  return { materialId, supplierId, currencyId, spec, colorCode, unitName, quantity: minQty && new Quantity(minQty).gt(0) ? minQty : '1', date };
+  const quantity =
+    row.maxQty ||
+    (row.fixedLoss != null || row.categoryId ? new Quantity(minQty || '0').plus(1).toFixed() : minQty && new Quantity(minQty).gt(0) ? minQty : '1');
+  return { materialId, supplierId, currencyId, spec, colorCode, unitName, quantity, date };
 }
 export function canChangePrice(line: Line, adjust: boolean) {
   return !line.id || adjust;

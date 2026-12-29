@@ -29,7 +29,7 @@
           :message="
             price
               ? '最小适用量含下限，按采购单位计价。币种留空只匹配未填币种的采购单。'
-              : '最小适用量含下限，按适用的生产订单件数计算。损耗率填 5 表示 5%。'
+              : '按适用件数匹配。普通损耗含下限。公司启用区间损耗后，件数须大于起点且不超过终点，分类、上限和固定量才生效。分类留空仅限当前物料。损耗率与固定量二选一。'
           "
         />
         <a-row :gutter="16">
@@ -52,6 +52,14 @@
                   @pick="pick"
                 />
               </div>
+              <a-select
+                v-else-if="key === 'categoryId'"
+                v-model:value="draft.categoryId"
+                :options="categoryChoices"
+                :disabled="busy || !draft.materialId"
+                allow-clear
+                placeholder="仅当前物料，或选择适用分类"
+              />
               <PartnerSelect
                 v-else-if="key === 'supplierId'"
                 kind="supplier"
@@ -85,6 +93,13 @@
                 value-format="YYYY-MM-DD"
                 :placeholder="key === 'validFrom' ? '选择生效日' : '长期有效'"
                 style="width: 100%"
+              />
+              <a-input
+                v-else-if="key === 'supplierColor' || key === 'supplierColorCode'"
+                v-model:value.trim="draft[key]"
+                :maxlength="key === 'supplierColor' ? 180 : 100"
+                allow-clear
+                placeholder="可由已生效报价刷新"
               />
               <a-textarea v-else-if="key === 'remark'" v-model:value="draft.remark" :rows="2" :maxlength="300" show-count />
               <a-auto-complete
@@ -125,6 +140,8 @@
   import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
+  import Decimal from 'decimal.js';
+  import { materialCategoryApi } from '/@/api/business/material/category/category-api';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import type { RecordNavigation } from '/@/components/framework/record-list';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -143,7 +160,7 @@
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { displayDecimal } from '/@/lib/decimal';
-  import { inputKeys, pricingAccess, pricingPatch, resource } from '/@/components/business/material/pricing/rules';
+  import { categoryOptions, inputKeys, pricingAccess, pricingPatch, resource } from '/@/components/business/material/pricing/rules';
   import { auditLabels, pricingLabels, pricingStates, decimalKeys } from '/@/constants/business/material/pricing/pricing-const';
   import { materialPricingApi as api } from '/@/api/business/material/pricing/pricing-api';
   import type { PricingInput, MaterialPricingVO } from '/@/api/business/material/pricing/pricing-model';
@@ -154,7 +171,7 @@
   type Key = keyof PricingInput;
   const user = useUserStore(),
     dict = useDictStore();
-  const { can, view, material, write } = pricingAccess(user);
+  const { can, view, material, category, write } = pricingAccess(user);
   const extra = useInlineFields(resource);
   const appearance = computed(() => extra.design.schema.value?.appearance);
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
@@ -167,7 +184,13 @@
     price = ref(false),
     accessory = ref(false);
   const busy = computed(() => loading.value || saving.value);
-  const canLoss = computed(() => write('lossRate', {}));
+  const canLoss = computed(() => write('lossRate', {}) || write('fixedLoss', {}));
+  const categories = ref<ReturnType<typeof categoryOptions>>([]);
+  const categoryChoices = computed(() => {
+    const { categoryId, categoryName } = draft.value;
+    if (!categoryId || categories.value.some((option) => option.value === categoryId)) return categories.value;
+    return [...categories.value, { value: categoryId, label: categoryName || '分类已失效', disabled: true }];
+  });
   const canPrice = computed(() => write('supplierId', {}) && write('price', {}));
   const editable = computed(
     () =>
@@ -187,17 +210,25 @@
       .filter((key) => view(key) && draft.value[key])
       .map((key) => ({ key, label: auditLabels[key], value: draft.value[key] }))
   );
-  const inScope = (key: Key) => (price.value ? key !== 'lossRate' : !['price', 'supplierId', 'currencyId'].includes(key));
+  const inScope = (key: Key) =>
+    price.value
+      ? !['lossRate', 'fixedLoss', 'categoryId', 'maxQty'].includes(key)
+      : !['price', 'supplierId', 'currencyId', 'supplierColor', 'supplierColorCode'].includes(key) &&
+        (key !== 'categoryId' || category(accessory.value));
   const fields = computed(() => inputKeys.filter((k) => inScope(k) && view(k) && extra.design.shown(k)));
   const writable = (key: Key) => editable.value && fields.value.includes(key) && write(key, initial.value);
   const required = (k: Key) =>
-    ['materialId', 'unitName', 'minQty', 'validFrom', 'supplierId', 'price', 'lossRate'].includes(k) || isRequired(appearance.value, k);
+    ['materialId', 'unitName', 'minQty', 'validFrom', 'supplierId', 'price'].includes(k) ||
+    (k === 'lossRate' && draft.value.fixedLoss == null && !writable('fixedLoss')) ||
+    (k === 'fixedLoss' && draft.value.lossRate == null && !writable('lossRate')) ||
+    isRequired(appearance.value, k);
   const patch = computed(() => pricingPatch(draft.value, initial.value, writable));
   const dirty = computed(() => editable.value && (!!Object.keys(patch.value).length || extra.dirty.value));
   const changeLabels = { ...pricingLabels, extensions: '动态字段' };
   const tracked = computed(() => ({ ...draft.value, extensions: extra.patch.value }));
   function display(key: Key) {
     if (key === 'materialId') return materialLabel.value || '—';
+    if (key === 'categoryId') return draft.value.categoryName || '仅当前物料';
     if (key === 'supplierId') return draft.value.supplierName || '—';
     if (key === 'currencyId') return draft.value.currencyName || '—';
     return decimalKeys.includes(key) ? displayDecimal(draft.value[key]) : draft.value[key] || '—';
@@ -207,6 +238,8 @@
     if (draft.value.id || busy.value || !(next ? canPrice.value : canLoss.value)) return;
     price.value = next;
     const row = draft.value;
+    row.supplierColor = row.supplierColorCode = undefined;
+    row.maxQty = row.fixedLoss = row.categoryId = row.categoryName = undefined;
     row.price = row.supplierName = row.supplierId = row.currencyName = row.currencyId = row.lossRate = undefined;
   }
   function changeKind(kind: string) {
@@ -239,6 +272,8 @@
   function resetVariants() {
     specs.value = [];
     colors.value = [];
+    categories.value = [];
+    if (writable('categoryId')) draft.value.categoryId = draft.value.categoryName = undefined;
     for (const k of ['unitName', 'spec', 'colorCode'] as const) if (writable(k)) draft.value[k] = undefined;
   }
   function pick(id: Id, code: string, name: string) {
@@ -271,6 +306,10 @@
       colors.value = variants.colors.flatMap((r) => (r.code ? [r.code] : []));
       if (fill && !busy.value && !row.unitName && writable('unitName') && source('purchaseUnitId'))
         row.unitName = units.value.find((u) => u.id === data.purchaseUnitId)?.dataLabel;
+      if (data.categoryId && category(flag) && view('categoryId') && write('categoryId', initial.value)) {
+        const response = await materialCategoryApi.queryList();
+        if (valid() && category(flag) && view('categoryId')) categories.value = categoryOptions(response.data || [], data.categoryId);
+      }
     } catch {
       if (valid()) message.warning('物料候选暂不可用，可手动填写');
     }
@@ -288,6 +327,7 @@
     if (busy.value || !can('query') || (!id && !can('add'))) return;
     const token = ++generation,
       session = captureSession();
+    categories.value = [];
     isOpen.value = loading.value = true;
     blocked.value = '';
     try {
@@ -331,6 +371,14 @@
       const missing = key || missingRequired(appearance.value, row, old.id ? old : undefined, allowed);
       if (issue || missing) {
         message.warning(issue?.message || '请填写' + pricingLabels[missing as Key]);
+        return;
+      }
+      if (!price.value && ((row.lossRate != null && row.fixedLoss != null) || (!row.id && row.lossRate == null && row.fixedLoss == null))) {
+        message.warning('损耗率和固定损耗量请填写其中一项');
+        return;
+      }
+      if (row.maxQty != null && row.minQty != null && !new Decimal(row.maxQty).gt(row.minQty)) {
+        message.warning('最大适用量须大于最小适用量');
         return;
       }
       if (row.validFrom && row.validTo && row.validTo < row.validFrom) {

@@ -34,6 +34,7 @@ export function usePriceDefaults(current: () => Order, allowed: (line: Line) => 
       return;
     }
     const valid = () =>
+      !line.id &&
       entries.get(line) === entry &&
       entry.revision === revision &&
       entry.signature === signature &&

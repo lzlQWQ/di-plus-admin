@@ -1,7 +1,15 @@
 import type { Id } from '/@/types/id';
 import type { PageParamModel } from '/@/api/base-model/page-param-model';
 
-export type PricingStatus = 'DRAFT' | 'APPROVED' | 'DISABLED';
+export type PricingStatus = 'DRAFT' | 'SUBMITTED' | 'REVIEWED' | 'WAIT_SYNC' | 'FIN_WAIT' | 'APPROVED' | 'FINANCED' | 'DISABLED';
+export type ReviewAction = 'submit' | 'withdraw' | 'approve' | 'unapprove' | 'finance' | 'unfinance' | 'sync' | 'unsync';
+export type PricingSource = 'PRODUCTION_ORDER' | 'FABRIC_REQUISITION' | 'ACCESSORY_REQUISITION' | 'FABRIC_PURCHASE' | 'ACCESSORY_PURCHASE';
+export interface PricingImport {
+  kind: PricingSource;
+  orderNos: string[];
+  supplierId: Id;
+  validFrom: string;
+}
 export interface PricingQuery extends PageParamModel {
   materialId?: Id;
   accessoryFlag?: boolean;
@@ -18,7 +26,12 @@ export interface PricingConditions {
   unitName?: string;
 }
 export interface PricingInput extends PricingConditions {
+  supplierColorCode?: string;
+  supplierColor?: string;
   minQty?: string;
+  maxQty?: string;
+  categoryId?: Id;
+  fixedLoss?: string;
   lossRate?: string;
   price?: string;
   validFrom?: string;
@@ -34,8 +47,10 @@ export interface MaterialPricingVO extends PricingInput, PricingKey {
   materialCode?: string;
   materialName?: string;
   supplierName?: string;
+  categoryName?: string;
   currencyName?: string;
   status?: PricingStatus;
+  reviewActions?: ReviewAction[];
   extensions?: Record<string, string[]>;
   createByName?: string;
   updateByName?: string;
@@ -43,6 +58,7 @@ export interface MaterialPricingVO extends PricingInput, PricingKey {
   updateTime?: string;
 }
 export interface MatchQuery extends PricingConditions {
+  singleQty?: string;
   quantity?: string;
   date?: string;
 }
@@ -53,3 +69,22 @@ export interface PriceHistory extends PricingConditions {
   quantity?: string;
 }
 export type PricingPatch = { [K in keyof PricingInput]?: PricingInput[K] | null } & { extensions?: Record<string, string[]> };
+
+export type PartKind = 'FACE' | 'BACK' | 'WORK' | 'OTHER';
+export interface PricingPart {
+  id?: Id;
+  kind?: PartKind;
+  code?: string;
+  name?: string;
+  processId?: Id;
+  processName?: string;
+  factoryId?: Id;
+  factoryName?: string;
+  quantity?: string;
+  price?: string;
+  materialCost?: string;
+  lossRate?: string;
+  amount?: string;
+  remark?: string;
+  rowExtensions?: Record<string, string[]>;
+}

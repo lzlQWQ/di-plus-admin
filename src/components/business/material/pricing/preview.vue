@@ -28,6 +28,12 @@
               <span v-else>{{ query.colorCode || '—' }}</span>
             </a-form-item></a-col
           >
+          <a-col v-if="!price && (source.trial || query.singleQty)" :xs="12" :md="6">
+            <a-form-item label="单耗（折算固定量）">
+              <DecimalNumber v-if="source.trial" v-model:value="query.singleQty" :min="0" :precision="8" :controls="false" style="width: 100%" />
+              <span v-else>{{ displayDecimal(query.singleQty) }}</span>
+            </a-form-item>
+          </a-col>
         </a-row>
       </a-form>
       <a-space wrap>
@@ -37,16 +43,28 @@
         <a-button v-if="historyAllowed" :loading="busy === 'history'" :disabled="!!busy" @click="run('history')">历史采购价</a-button>
       </a-space>
       <div v-if="result !== undefined" class="pricing-result">
-        <a-result v-if="!result || matchedValue == null" status="info" title="没有匹配的已审核规则" />
+        <a-result v-if="!result || (matchedValue == null && result.fixedLoss == null)" status="info" title="没有匹配的已审核规则" />
         <template v-else>
+          <p v-if="result.categoryName">适用分类 {{ result.categoryName }}</p>
+          <p v-if="result.fixedLoss != null">
+            固定损耗量 {{ displayDecimal(result.fixedLoss) }} {{ query.unitName }}
+            <span v-if="matchedValue == null"> · 填写单耗后可折算损耗率</span>
+          </p>
           <a-statistic
+            v-if="matchedValue != null"
             :title="price ? '适用采购单价' : '适用损耗率'"
             :value="displayDecimal(matchedValue)"
             :formatter="() => displayDecimal(matchedValue)"
             :suffix="price ? '' : '%'"
           />
-          <p>最小适用量 {{ displayDecimal(result.minQty) }} · {{ result.validFrom || '—' }} 至 {{ result.validTo || '长期' }}</p>
-          <a-button v-if="source.apply" type="primary" :disabled="!!busy || !source.allowed()" @click="apply">应用到当前明细</a-button>
+          <p>
+            最小适用量 {{ displayDecimal(result.minQty) }}
+            <span v-if="result.maxQty != null"> · 最大适用量 {{ displayDecimal(result.maxQty) }}</span>
+            · {{ result.validFrom || '—' }} 至 {{ result.validTo || '长期' }}
+          </p>
+          <a-button v-if="source.apply && matchedValue != null" type="primary" :disabled="!!busy || !source.allowed()" @click="apply"
+            >应用到当前明细</a-button
+          >
         </template>
       </div>
       <template v-if="history !== undefined && historyAllowed">
