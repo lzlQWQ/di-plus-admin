@@ -15,7 +15,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <a-form v-if="open && !loading && !readOnly" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('parentId')" :xs="24" :md="12">
             <a-form-item label="上级分类" name="parentId" data-change-field="parentId">
@@ -124,7 +124,9 @@
           </a-col>
         </a-row>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <ReferenceValues v-if="open && !loading && !unavailable && readOnly && view('parentId') && original.parentId && original.parentId !== '0'"
+        :source="color ? 'productColorCategory' : 'productCategory'" label="上级分类" :id="original.parentId" :enabled="user.hasPermission(color ? 'product:color:query' : 'product:category:query') && view('parentId')" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="details.length" :fields="details" />
         <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -139,6 +141,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveText from '/@/components/business/archive-text.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
@@ -158,6 +161,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,

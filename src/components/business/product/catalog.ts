@@ -507,9 +507,12 @@ export function useCatalogTable(resource: CatalogResource, baseColumns: CatalogC
     if (await leave()) await refresh();
   }
   function saved(id?: Id) {
-    pendingRefresh = refresh().then(() => {
-      if (!asking.value && id && current() && rows.value.some((r) => r.id === id)) list.locate(id);
-    });
+    const grants = user.fieldPermissionMap;
+    pendingRefresh = list.refreshAfterSave(async () => {
+      await refresh();
+      // 查询权限或字段范围变动时，不按旧列表重新定位和勾选。
+      return current() && grants === user.fieldPermissionMap && !loading.value && !failed.value;
+    }, asking.value ? undefined : id).then(() => undefined);
     return pendingRefresh;
   }
   async function create(seed: Values = {}, copy = false) {
@@ -699,9 +702,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const saving = ref(false);
   const loading = ref(false);
   const draft = ref<Values>({});
+  const unavailable = ref(false);
   // 仅标识已加载的原记录，不把未保存的名称、上条记录或无权查看的字段带到标题里。
   const panelTitle = computed(() => {
     const row = original.value;
+    if (unavailable.value) return title + '详情';
     if (!loading.value && !row.id) return '新建' + title;
     if (loading.value || !can('query')) return title + '详情';
     const key = (['code', 'shortCode', 'name'] as const).find((key) => fields.some((field) => field.key === key) && view(key) && row[key]);
@@ -709,7 +714,11 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     return (readOnly.value ? title + '详情' : '编辑' + title) + status + (key ? ' · ' + row[key] : '');
   });
   const session = captureSession();
-  const panel = shallowRef<{ requestClose: () => Promise<boolean> }>();
+  const panel = shallowRef<{
+    requestClose: () => Promise<boolean>;
+    captureScroll?: () => () => Promise<void>;
+    resetChanges?: () => void;
+  }>();
   const requestClose = async () => !open.value || (await panel.value?.requestClose()) === true;
   const blocked = ref('');
   const changeLabels = Object.fromEntries(fields.flatMap(({ key, title, linkedId }) =>
@@ -765,9 +774,12 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   let target: Id | undefined;
   let epoch = 0;
   let copyWarehouseRule = false;
+  let submitted = false;
 
   function close() {
     epoch++;
+    extra?.discardLoad();
+    unavailable.value = false;
     target = undefined;
     copyWarehouseRule = false;
     blocked.value = '';
@@ -827,13 +839,34 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
   const missing = (copyRule = copyWarehouseRule) => fields
     .filter((f) => (f.required || (copyRule && f.key !== 'remark')) && !createField(f.key))
     .map((f) => f.title);
+  // 写请求已经发出，撤权或回读失败时不能把旧草稿当成可再次提交的新建表单。
+  function clearUnavailable() {
+    if (unavailable.value) return;
+    unavailable.value = true;
+    blocked.value = '资料已不可访问，正在核对保存结果';
+    forceReadOnly.value = true;
+    related.value = undefined;
+    initial.value = {};
+    original.value = {};
+    draft.value = {};
+    if (extra) {
+      extra.discardLoad();
+      extra.ready.value = false;
+      extra.recordId.value = undefined;
+      if (extra.visible.value.length && !extra.problem.value) extra.problem.value = '动态字段暂不可用，请重新打开档案';
+    }
+    (design ?? extra?.design)?.reset({}, false);
+  }
   // 权限热更新后撤回失效草稿，防止稍后重新授权时把旧值写回。
   watch(
     () => [can('query'), can('add'), can('update'), can('move'), ...fields.map(({ key }) => edit(key)),
       ...(separateCreate || resource === 'materialItem' || resource === 'materialAccessory' ? fields.map(canChange) : [])],
     () => {
-      if (!open.value) return;
-      if (!can('query') || (!target && (!can('add') || missing().length))) return close();
+      if (!open.value || unavailable.value) return;
+      if (!can('query') || (!target && (!can('add') || missing().length))) {
+        if (submitted) return clearUnavailable();
+        return close();
+      }
       for (const field of fields) {
         if (!canChange(field)) {
           Object.assign(draft.value, { [field.key]: initial.value[field.key] });
@@ -845,8 +878,54 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     },
     { flush: 'sync' }
   );
+  // 打开和保存后的回读共用同一套记录、扩展、来源和业务状态判定。回读不重复触发详情动作。
+  async function readRecord(id: Id, request: number, detail: boolean, notifyOpen: boolean, saved?: { version?: number }) {
+    const permission = user.permissionVersion;
+    const grants = user.fieldPermissionMap;
+    const current = () => request === epoch && open.value && !unavailable.value && target === id &&
+      isCurrentSession(session) && can('query') && permission === user.permissionVersion && grants === user.fieldPermissionMap;
+    if (!current()) return false;
+    const { data } = await api.queryDetail(id);
+    if (!current() || data?.id !== id) return false;
+    // 服务端规范化后无实际变更可保留原版本，不允许旧响应倒退或猜测下一版本。
+    if (saved && (!Number.isSafeInteger(data.version) || data.version < 0 ||
+      (saved.version !== undefined && data.version < saved.version))) return false;
+    const rootCountry = resource === 'basicCountry' && id === '1';
+    if (extra && !rootCountry) {
+      if (resource === 'productApplication') {
+        const application = data as ProductApplicationVO;
+        await extra.load(data.id, data.version, false, application,
+          application.generatedFlag === false && application.withdrawnFlag !== undefined && can('update') && !detail, !!saved);
+      } else await extra.load(data.id, data.version, false, undefined, undefined, !!saved);
+      if (!current() || (saved && (!extra.ready.value || extra.problem.value || extra.recordId.value !== id))) return false;
+    }
+    related.value = undefined;
+    original.value = data;
+    forceReadOnly.value = detail || rootCountry ||
+      ((resource === 'materialItem' || resource === 'materialAccessory') &&
+        ((view('mergedIntoId') && original.value.mergedIntoId != null) || (view('changeState') && original.value.changeState === 'PENDING'))) ||
+      (resource === 'basicFreight' && !!original.value.approvedFlag) ||
+      (resource === 'productApplication' && (original.value.generatedFlag !== false || original.value.withdrawnFlag === undefined));
+    if (notifyOpen && design?.callable('详情', 'click')) void design.runHook('详情', [data.id]);
+    design?.reset(data, false, !!saved);
+    initial.value = data;
+    draft.value = resource === 'materialItem' || resource === 'materialAccessory' ? JSON.parse(JSON.stringify(data)) : { ...data };
+    if (detail || !fields.some(canChange)) {
+      const linkedId = relation && view(relation.key) && original.value[relation.key];
+      if (typeof linkedId === 'string' && linkedId && linkedId !== '0' && source.can('query')) {
+        try {
+          const linked = await source.api.queryDetail(linkedId);
+          if (!current()) return false;
+          if (linked.data.id === linkedId && source.can('query') && relation && view(relation.key)) related.value = linked.data;
+        } catch (error) {
+          if (current() && !isStaleSessionError(error)) errorReporter.captureError(error);
+        }
+      }
+    }
+    return current();
+  }
   async function showModal(row?: Pick<CatalogRow, 'id'>, seed: Values = {}, detail = false,notifyOpen=false, copy=false) {
-    if (saving.value || !isCurrentSession(session) || !can('query') || (!row && (detail || !can('add')))) return;
+    if (saving.value || submitted || !isCurrentSession(session) || !can('query') || (!row && (detail || !can('add')))) return;
     if (row && target === row.id && open.value) return;
     const copyingRule = resource === 'basicWarehouseRule' && !row && copy;
     // 缺失的关联不是“不限”。禁止将不可见的条件、无新增权的条件或优先级默认为全公司规则。
@@ -869,44 +948,9 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     loading.value = !!row;
     try {
       if (row) {
-        if (!can('query')) return close();
-        const { data } = await api.queryDetail(row.id);
-        if (request !== epoch || !isCurrentSession(session)) return;
-        if (data.id !== row.id || !can('query')) {
+        if (!(await readRecord(row.id, request, detail, notifyOpen)) && request === epoch && isCurrentSession(session)) {
           close();
           reload();
-          return;
-        }
-        if (extra && resource === 'productApplication') {
-          const application = data as ProductApplicationVO;
-          await extra.load(data.id, data.version, false, application,
-            application.generatedFlag === false && application.withdrawnFlag !== undefined && can('update') && !detail);
-        } else if (extra && !(resource==='basicCountry' && String(data.id)==='1')) await extra.load(data.id, data.version);
-        if (request !== epoch || !isCurrentSession(session)) return;
-        original.value = data;
-        if ((resource === 'materialItem' || resource === 'materialAccessory') &&
-          ((view('mergedIntoId') && original.value.mergedIntoId != null) || (view('changeState') && original.value.changeState === 'PENDING'))) {
-          forceReadOnly.value = true;
-        }
-        if (resource === 'basicFreight' && original.value.approvedFlag) forceReadOnly.value = true;
-        if(notifyOpen && design?.callable('详情','click'))void design.runHook('详情',[data.id]);
-        if (resource === 'productApplication' && (original.value.generatedFlag !== false || original.value.withdrawnFlag === undefined)) {
-          forceReadOnly.value = true;
-        }
-        design?.reset(data,false);
-        draft.value = resource==='materialItem' || resource==='materialAccessory' ? JSON.parse(JSON.stringify(data)) : { ...data };
-        initial.value = data;
-        if (detail || !fields.some(canChange)) {
-          const id = relation && view(relation.key) && original.value[relation.key];
-          if (typeof id === 'string' && id && id !== '0' && source.can('query')) {
-            try {
-              const linked = await source.api.queryDetail(id);
-              if (request !== epoch || !isCurrentSession(session) || !can('query')) return;
-              if (linked.data.id === id && source.can('query')) related.value = linked.data;
-            } catch (error) {
-              if (request === epoch && isCurrentSession(session) && !isStaleSessionError(error)) errorReporter.captureError(error);
-            }
-          }
         }
       } else {
         for (const field of fields) {
@@ -954,10 +998,13 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       if (request === epoch) loading.value = false;
     }
   }
-  async function save() {
-    if (readOnly.value || blocked.value || !open.value || !formRef.value || saving.value || loading.value || !isCurrentSession(session)) return;
+  async function save(): Promise<Id | false | undefined> {
+    if (readOnly.value || blocked.value || !open.value || !formRef.value || saving.value || submitted || loading.value || !isCurrentSession(session)) return;
     const request = epoch;
     const { id, version } = original.value;
+    const current = () => request === epoch && open.value && isCurrentSession(session);
+    let committed = false;
+    let focusInvalid = false;
     saving.value = true;
     try {
       if (extra && !extra.validate()) return;
@@ -997,34 +1044,65 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
       }
       const config=(design ?? extra?.design)?.actionConfig();
       const extraArgs=config?[config] as const:[] as const;
+      if (id && !Object.keys(body).length) {
+        message.info('没有需要保存的修改');
+        return;
+      }
+      const activeTab = tab.value;
+      const restore = panel.value?.captureScroll?.();
+      submitted = true;
       let savedId = id;
       if (id && version !== undefined) {
-        if (!Object.keys(body).length) {
-          message.info('没有需要保存的修改');
-          return;
-        }
         if (extra && onlyExtensions.value && !['productApplication', 'basicFreight', 'basicTrade'].includes(resource)) await extra.saveOnly();
         else await api.update({ id, version, ...body },...extraArgs);
       } else if (!id) savedId = (await api.create(body,...extraArgs))?.data;
       else throw new Error('编辑数据没有版本号，请刷新后再操作');
-      if (request !== epoch || !isCurrentSession(session)) return;
+      committed = true;
+      if (!current()) return;
+      // 写入成功后只能按本次返回的主键回读，不能用列表顺序推测新档案或沿用复制来源。
+      if (typeof savedId !== 'string' || savedId.trim() !== savedId || !savedId || savedId === '0') savedId = undefined;
+      target = savedId;
+      copyWarehouseRule = false;
+      let loaded = false;
+      try {
+        loaded = !!savedId && await readRecord(savedId, request, false, false, { version });
+      } catch (error) {
+        if (current() && !isStaleSessionError(error)) errorReporter.captureError(error);
+      }
+      if (!current()) return;
+      if (loaded && !unavailable.value) {
+        if (tabs.value.includes(activeTab)) tab.value = activeTab;
+        await nextTick();
+        if (current() && !unavailable.value) {
+          formRef.value?.clearValidate?.();
+          panel.value?.resetChanges?.();
+          await restore?.();
+        }
+      }
+      if (!current()) return;
+      if (!loaded || unavailable.value) {
+        clearUnavailable();
+        blocked.value = savedId ? '已保存，无法读取最新的完整档案，请关闭后刷新列表核对' : '已保存，未取得档案编号，请关闭后刷新列表核对';
+        message.warning(blocked.value);
+        if (can('query')) reload(savedId, false);
+        return false;
+      }
       message.success('保存成功');
-      close();
       reload(savedId, !!id && Object.keys(body).some((key) => key !== 'extensions'));
       return savedId;
     } catch (error) {
       if (request !== epoch || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (committed || unavailable.value) {
+        errorReporter.captureError(error);
+        blocked.value = committed ? '已保存，刷新页面内容时出错，请关闭后刷新列表核对' : '权限已变化，请关闭后刷新列表核对';
+        message.warning(blocked.value);
+        return false;
+      }
       if (error && typeof error === 'object' && 'errorFields' in error) {
         const first = Array.isArray(error.errorFields) && error.errorFields[0]?.name?.[0];
-        if (first && tabs.value.length) {
-          revealField(first);
-          void nextTick(() => {
-            if (request !== epoch) return;
-            const root = formRef.value?.$el as HTMLElement | undefined;
-            const item = root?.querySelector<HTMLElement>('.ant-form-item-has-error');
-            item?.scrollIntoView({ block: 'center' });
-            item?.querySelector<HTMLElement>('input,textarea')?.focus({ preventScroll: true });
-          });
+        if (first) {
+          if (tabs.value.length) revealField(first);
+          focusInvalid = true;
         }
         return;
       }
@@ -1035,7 +1113,19 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
         blocked.value = '数据或权限已发生变化，请核对修改，并关闭窗口后重新查询';
       }
     } finally {
+      if (request === epoch && !isCurrentSession(session)) close();
+      submitted = false;
       saving.value = false;
+      // 提交期间表单会禁用交互，解除后再聚焦校验失败的控件。
+      if (focusInvalid) {
+        await nextTick();
+        if (current() && !saving.value) {
+          const root = formRef.value?.$el as HTMLElement | undefined;
+          const item = root?.querySelector<HTMLElement>('.ant-form-item-has-error');
+          item?.scrollIntoView({ block: 'center' });
+          item?.querySelector<HTMLElement>('input,textarea')?.focus({ preventScroll: true });
+        }
+      }
     }
   }
   return {
@@ -1046,6 +1136,7 @@ export function useCatalogEditor(resource: CatalogResource, fields: FieldSpec[],
     onlyExtensions,
     revealField,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,

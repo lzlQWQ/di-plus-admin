@@ -12,7 +12,7 @@
     :draft="trackedDraft"
     :change-labels="CHANGE_LABELS"
     :tracking-ready="open"
-    :save-changes="canSubmit ? handleSave : undefined"
+    :save-changes="canSubmit && !blocked ? handleSave : undefined"
     :title="panelTitle"
     :dirty="isPanelDirty"
     :busy="saving || uploadingSlot !== ''"
@@ -21,7 +21,7 @@
     <div class="category-form-body">
       <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
 
-      <a-form v-if="open" ref="formRef" :model="draft" layout="vertical" :disabled="saving || formReadonly">
+      <a-form v-if="open && !refreshFailed" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving || formReadonly">
         <div class="form-section-card">
           <div class="form-section-title">基础信息与尺码组</div>
           <a-row :gutter="16">
@@ -30,6 +30,7 @@
                 <a-tree-select
                   v-model:value="draft.parentId"
                   :tree-data="parentTreeOptions"
+                  @dropdown-visible-change="referenceOpen = $event"
                   v-bind="treeScrollProps(parentTreeOptions)"
                   :disabled="isParentDisabled || saving"
                   tree-default-expand-all
@@ -37,7 +38,10 @@
                   tree-node-filter-prop="title"
                   placeholder="不选择则为顶级分类"
                   style="width: 100%"
-                />
+                >
+                  <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="parentFields(value)" /></template>
+                </a-tree-select>
+                <ReferenceValues v-if="draft.parentId && draft.parentId !== '0'" source="productSizePartCategory" label="上级分类" :id="draft.parentId" :enabled="canView('parentId')" inline />
                 <p v-if="showNoEditTip('parentId')" class="field-readonly-tip">【无修改权限】</p>
               </a-form-item>
             </a-col>
@@ -246,6 +250,9 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { useInlineFields } from '/@/components/business/design/inline';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
@@ -271,11 +278,12 @@
   import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
+  import { findSavedNode, refreshSaved } from '../../refresh-saved';
 
   defineOptions({ name: 'ProductSizePartCategoryForm' });
 
   const props = defineProps<{ treeNodes: ProductSizePartCategoryVO[] }>();
-  const emit = defineEmits<{ reloadTree: [] }>();
+  const emit = defineEmits<{ reloadTree: [nodes?: ProductSizePartCategoryVO[]] }>();
 
   const RESOURCE = 'productSizePartCategory';
   const userStore = useUserStore();
@@ -330,6 +338,7 @@
   const saving = ref(false);
   const uploadingSlot = ref<'' | 'front' | 'back'>('');
   const blocked = ref('');
+  const refreshFailed = ref(false);
   const extra = useInlineFields('productSizePartCategory');
   const original = ref<ProductSizePartCategoryVO | null>(null);
   const draft = ref<SizePartCategoryDraft>({});
@@ -364,7 +373,8 @@
     return true;
   }
 
-  const canSubmit = computed(() => (!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field)));
+  const canSubmit = computed(() => !refreshFailed.value &&
+    ((!!original.value && canUpdatePerm.value && extra.writable.value) || EDITABLE_FIELDS.some((field) => isWritableField(field))));
   const formReadonly = computed(() => !canSubmit.value);
 
   function isFieldReadonly(field: SizePartCategoryEditableField): boolean {
@@ -394,6 +404,7 @@
   });
 
   const panelTitle = computed(() => {
+    if (refreshFailed.value) return '尺寸部位分类已保存';
     if (!original.value) return '新建尺寸部位分类';
     const title = [canView('code') ? original.value.code : '', canView('name') ? original.value.name : ''].filter(Boolean).join(' · ');
     return title ? `尺寸部位分类详情 - ${title}` : '尺寸部位分类详情';
@@ -598,7 +609,7 @@
     return normalizeFieldValue(field, draft.value[field]) !== normalizeFieldValue(field, original.value[field]);
   }
 
-  const isPanelDirty = computed(() => mainDirty.value || (open.value && extra.dirty.value));
+  const isPanelDirty = computed(() => !refreshFailed.value && (mainDirty.value || (open.value && extra.dirty.value)));
   const mainDirty = computed(() => {
     if (!open.value) return false;
     if (!original.value) {
@@ -659,7 +670,9 @@
     });
   }
 
+  let openSeq = 0;
   async function showCreate(parentId: Id = '0') {
+    if (saving.value) return;
     if (!canCreatePerm.value) {
       message.warning('无尺寸部位分类新建权限');
       return;
@@ -669,7 +682,9 @@
       return;
     }
     revokeAllSketchUrls();
+    const seq = ++openSeq;
     blocked.value = '';
+    refreshFailed.value = false;
     original.value = null;
     frontFileName.value = '正面测量示意图.png';
     backFileName.value = '背面测量示意图.png';
@@ -682,12 +697,22 @@
     open.value = true;
     await extra.load(undefined, undefined);
     await nextTick();
-    panelRef.value?.resetChanges?.();
+    if (seq === openSeq) panelRef.value?.resetChanges?.();
   }
 
   async function showEdit(node: ProductSizePartCategoryVO) {
+    if (saving.value) return;
+    const seq = ++openSeq;
+    open.value = true;
+    await hydrateNode(node);
+    await nextTick();
+    if (seq === openSeq) panelRef.value?.resetChanges?.();
+  }
+
+  async function hydrateNode(node: ProductSizePartCategoryVO) {
     revokeAllSketchUrls();
     blocked.value = '';
+    refreshFailed.value = false;
     original.value = node;
     frontFileName.value = node.frontImageFile?.fileName || '正面测量示意图.png';
     backFileName.value = node.backImageFile?.fileName || '背面测量示意图.png';
@@ -702,47 +727,62 @@
       sortOrder: node.sortOrder ?? null,
       remark: node.remark ?? null,
     };
-    open.value = true;
     const session = captureSession();
     void loadSketchBlob('front', draft.value.frontImageFileId, session);
     void loadSketchBlob('back', draft.value.backImageFileId, session);
-    await extra.load(node.id, node.version);
-    await nextTick();
-    panelRef.value?.resetChanges?.();
+    await extra.load(node.id, node.version, false, undefined, undefined, saving.value);
   }
 
   async function handleSave(): Promise<boolean> {
-    if (saving.value || formReadonly.value || uploadingSlot.value !== '') return false;
+    if (!open.value || !!blocked.value || saving.value || formReadonly.value || uploadingSlot.value !== '') return false;
     saving.value = true;
     const session = captureSession();
+    const seq = openSeq;
+    const current = () => mounted && seq === openSeq && open.value && isCurrentSession(session);
+    const canQuery = () => userStore.hasPermission('product:sizePartCategory:query');
     try {
       if (!extra.validate()) return false;
       const onlyExtra = !!original.value && extra.dirty.value && !mainDirty.value;
       if (!onlyExtra) await formRef.value?.validate();
+      if (!current() || formReadonly.value || !canQuery()) return false;
+      const restore = panelRef.value?.captureScroll?.();
+      const previousVersion = original.value?.version;
+      let id = original.value?.id;
       if (!original.value) {
-        await productSizePartCategoryApi.create(extra.attach(buildCreatePayload()));
-        if (!mounted || !isCurrentSession(session)) return false;
-        message.success('尺寸部位分类已创建');
-        emit('reloadTree');
-        close();
-        return true;
+        id = (await productSizePartCategoryApi.create(extra.attach(buildCreatePayload())))?.data;
+      } else {
+        const { payload, hasChange } = buildUpdatePayload();
+        if (!hasChange && !extra.dirty.value) {
+          message.info('当前没有未保存的修改');
+          return true;
+        }
+        if (!(await confirmSizeGroupChangeIfNeeded()) || !current() || formReadonly.value) return false;
+        if (hasChange) await productSizePartCategoryApi.update(extra.attach(payload));
+        else await extra.saveOnly();
       }
-      const { payload, hasChange } = buildUpdatePayload();
-      if (!hasChange && !extra.dirty.value) {
-        message.info('当前没有未保存的修改');
-        return true;
-      }
-      const confirmed = await confirmSizeGroupChangeIfNeeded();
-      if (!confirmed || !mounted || !isCurrentSession(session)) return false;
-      if (hasChange) await productSizePartCategoryApi.update(extra.attach(payload));
-      else await extra.saveOnly();
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('尺寸部位分类已保存');
-      emit('reloadTree');
-      close();
-      return true;
+      if (!current()) return false;
+      message.success(previousVersion === undefined ? '尺寸部位分类已创建' : '尺寸部位分类已保存');
+      let tree: ProductSizePartCategoryVO[] | undefined;
+      const refreshed = await refreshSaved<ProductSizePartCategoryVO>({
+        id, previousVersion, current, canQuery, extra, restore,
+        panel: panelRef.value,
+        read: async (key) => {
+          tree = (await productSizePartCategoryApi.queryTree()).data;
+          return findSavedNode(tree, key);
+        },
+        apply: hydrateNode,
+        unavailable: (reason) => {
+          refreshFailed.value = true;
+          blocked.value = reason;
+          original.value = null;
+          draft.value = {};
+          revokeAllSketchUrls();
+        },
+      });
+      if (current()) emit('reloadTree', canQuery() ? tree : undefined);
+      return refreshed;
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!current() || isStaleSessionError(error)) return false;
       if (error && typeof error === 'object' && 'errorFields' in error) return false;
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
@@ -758,9 +798,12 @@
   }
 
   function close() {
+    openSeq++;
+    extra.discardLoad();
     revokeAllSketchUrls();
     open.value = false;
     blocked.value = '';
+    refreshFailed.value = false;
     original.value = null;
     draft.value = {};
   }
@@ -782,6 +825,13 @@
     handlePasteImage,
     clearSketch,
     close,
+  });
+
+  const referenceOpen = ref(false);
+  const parentFields = useReferenceOptions({
+    source: 'productSizePartCategory', label: '上级分类',
+    rows: () => parentTreeOptions.value,
+    enabled: () => referenceOpen.value && open.value && !refreshFailed.value && canView('parentId') && userStore.hasPermission('product:sizePartCategory:query'),
   });
 </script>
 

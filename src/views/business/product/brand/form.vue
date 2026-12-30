@@ -15,7 +15,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <a-form v-if="open && !loading && !readOnly" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('code')" :xs="24" :md="12">
             <a-form-item
@@ -78,7 +78,7 @@
           </a-col>
         </a-row>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="details.length" :fields="details" />
         <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -116,6 +116,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,

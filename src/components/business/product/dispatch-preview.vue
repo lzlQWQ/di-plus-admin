@@ -2,6 +2,8 @@
   <a-button v-if="allowed" :disabled="disabled || !record || pending" @click="start">{{ title }}</a-button>
   <a-modal :open="!!current" :title="title" :closable="!pending" :keyboard="!pending" :mask-closable="false" @cancel="cancel">
     <p>将校验当前档案的版本和权限。仅在本系统模拟，不会连接其他公司或外部服务。</p>
+    <ReferenceValues v-if="current" :source="resource" label="当前档案" :id="current.id"
+      :enabled="allowed && current.id === record?.id && current.version === record.version" />
     <a-form v-if="sending" layout="vertical">
       <a-form-item label="模拟接收公司" required>
         <a-input v-model:value.trim="target" :maxlength="100" :disabled="pending" placeholder="填写模拟接收公司名称" />
@@ -16,6 +18,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';

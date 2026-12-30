@@ -53,7 +53,14 @@
           />
         </div>
         <div class="table-setting-block">
-          <TableOperator :key="epoch" :model-value="columns" :table-id="tableId" :refresh="refresh" @update:model-value="setColumns" />
+          <TableOperator
+            :key="epoch"
+            :model-value="columns"
+            :table-id="tableId"
+            :refresh="refresh"
+            @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" type="error" show-icon :message="title + '加载失败，请重新查询'" />
@@ -61,7 +68,7 @@
         v-else
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         :loading="loading"
@@ -114,6 +121,8 @@
   />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { message, Modal } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -340,5 +349,17 @@
   onBeforeUnmount(() => {
     sequence++;
     epoch.value++;
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...warehouseFields.value, ...categoryFields.value],
+  );
+  const { columns: warehouseFields } = useReferenceFields<Rule>({
+    source: 'basicWarehouse', label: '车间仓库', slot: 'warehouse', rows: () => rows.value, id: (row) => row.warehouseId,
+    enabled: () => ratio && can('query') && view('warehouseId') && referenceVisible('warehouseId') && !loading.value && !failed.value,
+  });
+  const { columns: categoryFields } = useReferenceFields<Rule>({
+    source: 'productCategory', label: '款号分类', slot: 'category', rows: () => rows.value, id: (row) => row.categoryId,
+    enabled: () => ratio && can('query') && view('categoryId') && referenceVisible('categoryId') && !loading.value && !failed.value,
   });
 </script>

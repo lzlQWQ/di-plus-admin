@@ -9,7 +9,7 @@
     :tracking-ready="!loading"
     :save-changes="readOnly || blocked ? undefined : save"
     :title="panelTitle"
-    :navigation="(loading || original.id) && !continued ? navigation : undefined"
+    :navigation="loading || original.id ? navigation : undefined"
     :dirty="dirty"
     :busy="saving || childBusy"
     @close="close"
@@ -21,7 +21,7 @@
       <RecordSection v-show="!withSizes || split || section === '基本信息'" title="基本信息">
         <a-spin :spinning="loading">
           <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-          <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving || childBusy">
+          <a-form v-if="open && !loading && !readOnly" ref="formRef" :inert="saving || childBusy || undefined" :model="draft" layout="vertical" :disabled="saving || childBusy">
             <a-row :gutter="16">
               <a-col v-if="view('code')" :xs="24" :md="split ? 24 : 12">
                 <a-form-item
@@ -77,7 +77,7 @@
               </a-col>
             </a-row>
           </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly || childBusy" />
           <template v-if="open && !loading && original.id">
             <ArchiveSummary v-if="details.length" :single-column="split" :fields="details" />
             <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -145,6 +145,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,
@@ -172,7 +173,7 @@
   );
   const user = useUserStore();
   const canShowSizes = computed(
-    () => open.value && !loading.value && user.hasPermission('product:sizeGroup:query') && user.canViewField('productSize', 'groupId')
+    () => open.value && !loading.value && !unavailable.value && user.hasPermission('product:sizeGroup:query') && user.canViewField('productSize', 'groupId')
   );
   const withSizes = computed(() => canShowSizes.value && !!original.value.id);
   const workspace = ref<HTMLElement>();
@@ -204,6 +205,7 @@
     }
   );
   async function save() {
+    if (childBusy.value || saving.value) return;
     const id = await submit();
     if (open.value && formRef.value?.$el?.querySelector('.ant-form-item-has-error')) {
       section.value = '基本信息';
@@ -212,7 +214,6 @@
     }
     return id;
   }
-  const continued = ref<Id>();
   const canContinue = computed(
     () =>
       !original.value.id &&
@@ -225,18 +226,12 @@
   async function saveAndContinue() {
     if (!canContinue.value || saving.value) return;
     const id = await save();
-    if (!id || open.value) return;
-    continued.value = id;
-    await showModal({ id });
-    if (original.value.id === id) section.value = '组内尺码';
+    if (id && open.value && canShowSizes.value && original.value.id === id) section.value = '组内尺码';
   }
   const sizes = ref<InstanceType<typeof SizeList>>();
   const childBusy = computed(() => !!(sizes.value?.locked || sizes.value?.editing));
   defineExpose({
-    showModal: (...args: Parameters<typeof showModal>) => {
-      continued.value = undefined;
-      return showModal(...args);
-    },
+    showModal,
     open,
     dirty,
     saving: computed(() => saving.value || childBusy.value),

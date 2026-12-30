@@ -32,7 +32,9 @@
               placeholder="请选择基准尺码"
               :disabled="!canEditBaseSize || saving || loading"
               :options="baseSizeOptions"
-            />
+            >
+              <template #option="{ value, label }">{{ label }}<ReferenceLabel :detail="sizeFields(value)" /></template>
+            </a-select>
             <span v-if="!canEditCat('baseSizeId')" class="field-readonly-inline">【无修改权限】</span>
           </div>
 
@@ -63,6 +65,13 @@
           </div>
         </div>
       </div>
+      <template v-if="matrixCategory && readCategory">
+        <ReferenceValues source="productSizePartCategory" label="当前分类" :id="matrixCategory.id" :enabled="readCategory" />
+        <ReferenceValues v-if="canViewCat('sizeGroupId') && matrixCategory.sizeGroupId" source="productSizeGroup"
+          label="尺码组" :id="matrixCategory.sizeGroupId" :enabled="readCategory" />
+        <ReferenceValues v-if="hasSizeGroup && baseSizeIdDraft && canViewCat('baseSizeId')" source="productSize"
+          label="基准尺码" :id="baseSizeIdDraft" :enabled="readCategory && canViewCat('sizeGroupId')" />
+      </template>
     </a-card>
 
     <a-card size="small" :bordered="false">
@@ -71,11 +80,11 @@
           <MatrixSettings :disabled="locked || isDirty" />
           <CompanyTools compact module="productSizePart" :columns="matrixColumns" :rows="draftRows"
             :targets="selectedOrCurrentRows" :unsaved="locked || isDirty" inline-values />
-          <a-button v-if="canCreate" type="primary" :disabled="locked" @click="handleAddRow">
+          <a-button v-if="canCreate" type="primary" :disabled="locked || failed || !matrixCategory" @click="handleAddRow">
             <template #icon><PlusOutlined /></template>
             新增
           </a-button>
-          <a-button v-if="canAnySave" type="primary" :loading="saving" :disabled="loading || operating || !isDirty" @click="handleSaveBatch">
+          <a-button v-if="canAnySave" type="primary" :loading="saving" :disabled="locked || !!blocked || !!uploadingRowKey || !isDirty" @click="handleSaveBatch">
             <template #icon><SaveOutlined /></template>
             保存
           </a-button>
@@ -154,6 +163,11 @@
         :scroll="{ x: 'max-content' }"
         @local-rows="matrixVisibleRows = $event"
       >
+        <template #headerCell="{ column, title }">
+          {{ title ?? column.title }}
+          <ReferenceLabel v-if="showSizeHeader(column.key)" class="matrix-size-reference"
+            :detail="sizeFields(parseSizeColumnKey(column.key).sizeId)" />
+        </template>
         <template #bodyCell="{ column, record }">
           <MatrixFieldCell
             v-if="column.matrixFields"
@@ -330,6 +344,8 @@
     <GeneratedSizePreview
       v-if="preview"
       :changes="preview.plan.changes"
+      :part-ids="previewPartIds"
+      :enabled="readCategory && canViewCat('sizeGroupId') && canView('sizeValues')"
       :base="preview.plan.base"
       :detail-skip="preview.plan.detailSkip"
       @cancel="preview = undefined"
@@ -339,11 +355,14 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import MatrixSettings from '/@/components/business/design/matrix-settings.vue';
   import MatrixFieldCell from '/@/components/business/design/matrix-field-cell.vue';
   import { useMatrixFields } from '/@/components/business/design/matrix-fields';
-  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import Decimal from 'decimal.js';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -510,7 +529,7 @@
 
   const selectedRowKeys = ref<string[]>([]);
   const currentRowKey = ref<string>('');
-  const matrixTable = ref<{ hasQuery: boolean; reset(): void }>();
+  const matrixTable = ref<{ hasQuery: boolean; reset(): void; captureScroll?: () => () => Promise<void> }>();
   const matrixVisibleRows = shallowRef<MatrixDraftRow[]>([]);
   const blobUrls = ref<Record<string, string>>({});
 
@@ -1108,9 +1127,29 @@
     });
   }
 
-  async function loadMatrix() {
-    if (!canQuery.value || !props.categoryId) return;
+  function clearMatrix() {
+    matrixCategory.value = null;
+    originRowsById.value = new Map();
+    draftRows.value = [];
+    sizeColumns.value = [];
+    selectedRowKeys.value = [];
+    currentRowKey.value = '';
+    baseSizeIdDraft.value = undefined;
+    detailSkipFlagDraft.value = 0;
+    matrixFields.reset(new Map());
+    revokeAllBlobUrls();
+  }
+
+  async function loadMatrix(saved?: ProductSizePartBatchSaveDTO, retain = false) {
     const seq = ++loadSeq;
+    const categoryId = props.categoryId;
+    if (!canQuery.value || !categoryId) {
+      clearMatrix();
+      loading.value = false;
+      return false;
+    }
+    const checked = selectedRowKeys.value;
+    const current = currentRowKey.value;
     const session = captureSession();
     loading.value = true;
     failed.value = false;
@@ -1121,22 +1160,55 @@
         name: props.name?.trim() || undefined,
         status: props.status,
       });
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
-      const rows = res.data.rows ?? [];
+      if (!mounted || seq !== loadSeq || categoryId !== props.categoryId || !isCurrentSession(session)) return false;
+      const { category, rows } = res.data;
+      if (!canQuery.value || category?.id !== categoryId || !Array.isArray(rows) || !Number.isSafeInteger(category.version)) {
+        throw new Error('无法核对尺寸部位所属分类，请刷新重试');
+      }
+      if (saved) {
+        const versions = new Map(rows.map((row) => [row.id, row.version]));
+        if (rows.some((row) => !row.id || !Number.isSafeInteger(row.version)) ||
+          saved.deleteItems.some(({ id }) => versions.has(id)) ||
+          saved.rows.some(({ id, version }) => id && version !== undefined && versions.has(id) && versions.get(id)! <= version) ||
+          (('baseSizeId' in saved || 'detailSkipFlag' in saved) && category.version <= saved.categoryVersion)) {
+          throw new Error('未取得保存后的尺寸部位版本，请刷新核对');
+        }
+      }
       const source = await matrixFields.read(rows, props.extensionFilter);
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return;
+      if (!mounted || seq !== loadSeq || categoryId !== props.categoryId || !isCurrentSession(session)) return false;
+      if (!canQuery.value) throw new Error('没有尺寸部位查看权限');
       matrixFields.reset(source);
       hydrateMatrix({ ...res.data, rows: rows.filter((row) => source.has(row.id)) }, session);
+      if (saved || retain) {
+        // 批量新增没有返回临时键映射。只恢复仍可见的真实主键，不按序号推断新行身份。
+        selectedRowKeys.value = checked.filter((key) => originRowsById.value.has(key));
+        currentRowKey.value = originRowsById.value.has(current) ? current : '';
+      }
+      return true;
     } catch (error) {
-      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       failed.value = true;
+      clearMatrix();
       errorReporter.captureError(error);
+      return false;
     } finally {
       if (mounted && seq === loadSeq) loading.value = false;
     }
   }
 
+  async function reloadAfterUpdate() {
+    const session = captureSession();
+    const seq = loadSeq + 1;
+    const restore = matrixTable.value?.captureScroll?.();
+    if (!(await loadMatrix(undefined, true))) return false;
+    await nextTick();
+    if (!mounted || seq !== loadSeq || !isCurrentSession(session)) return false;
+    await restore?.();
+    return true;
+  }
+
   function confirmLeaveIfDirty(): Promise<boolean> {
+    if (saving.value || uploadingRowKey.value) return Promise.resolve(false);
     if (!isDirty.value) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
       Modal.confirm({
@@ -1157,7 +1229,7 @@
   }
 
   function handleAddRow() {
-    if (!canCreate.value || locked.value) return;
+    if (!canCreate.value || locked.value || failed.value || !matrixCategory.value) return;
     if (!canView('name') || !canEdit('name')) {
       message.warning('缺少必填字段「名称」的修改权限，无法新增尺寸部位');
       return;
@@ -1358,9 +1430,10 @@
   }
 
   async function handleSaveBatch(): Promise<boolean> {
-    if (!matrixCategory.value || saving.value || loading.value || operating.value) return false;
+    if (!matrixCategory.value || !canAnySave.value || !canQuery.value || matrixCategory.value.id !== props.categoryId ||
+      locked.value || uploadingRowKey.value || failed.value || blocked.value) return false;
     saving.value = true;
-    blocked.value = '';
+    const seq = loadSeq;
     const session = captureSession();
     try {
       const { payload, hasChange, errors } = buildBatchSavePayload();
@@ -1372,14 +1445,23 @@
         message.info('当前没有未保存的修改');
         return true;
       }
+      const restore = matrixTable.value?.captureScroll?.();
       await productSizePartApi.saveBatch(payload);
-      if (!mounted || !isCurrentSession(session)) return false;
-      message.success('尺寸部位已整分类原子保存');
+      if (!mounted || seq !== loadSeq || payload.categoryId !== props.categoryId || !isCurrentSession(session)) return false;
       emit('saved');
-      await loadMatrix();
+      const refreshed = await loadMatrix(payload);
+      if (!mounted || seq + 1 !== loadSeq || payload.categoryId !== props.categoryId || !isCurrentSession(session)) return false;
+      if (!refreshed) {
+        blocked.value = '尺寸部位已保存，未能读取最新资料。请刷新矩阵核对。';
+        message.warning(blocked.value);
+        return false;
+      }
+      message.success('尺寸部位已保存');
+      await nextTick();
+      if (mounted && seq + 1 === loadSeq && payload.categoryId === props.categoryId && isCurrentSession(session)) await restore?.();
       return true;
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return false;
+      if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return false;
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
       if (!code || code === 30004) {
@@ -1524,6 +1606,7 @@
 
   defineExpose({
     loadMatrix,
+    reloadAfterUpdate,
     confirmLeaveIfDirty,
     isDirty,
     draftRows,
@@ -1543,9 +1626,27 @@
     handlePasteRowImage,
     revokeAllBlobUrls,
   });
+
+  const readCategory = computed(() => canQuery.value && canView('categoryId') && !failed.value && !loading.value &&
+    userStore.hasPermission('product:sizePartCategory:query') && matrixCategory.value?.id === props.categoryId);
+  const sizeFields = useReferenceOptions({
+    source: 'productSize', label: '尺码', rows: () => baseSizeOptions.value,
+    enabled: () => readCategory.value && canViewCat('sizeGroupId') && (canViewCat('baseSizeId') || canView('sizeValues')),
+  });
+  function showSizeHeader(key?: string) {
+    return !!key && canView('sizeValues') && key.startsWith(detailSkipFlagDraft.value === 1 ? 'sizeGroup:' : 'sizeVal:');
+  }
+  const previewPartIds = computed(() => new Map(draftRows.value.flatMap((row) =>
+    row.id && !row.markedDelete ? [[row.rowKey, row.id] as const] : [])));
 </script>
 
 <style scoped lang="less">
+  .matrix-size-reference {
+    display: block;
+    max-width: 100%;
+    margin-inline-start: 0;
+    font-weight: normal;
+  }
   .size-part-matrix {
     display: flex;
     flex-direction: column;

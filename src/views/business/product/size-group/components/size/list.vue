@@ -67,6 +67,7 @@
             :table-id="tableId"
             :refresh="refreshAll"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -75,7 +76,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -115,6 +116,8 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
@@ -124,7 +127,7 @@
   import ArchiveImport from '/@/components/business/product/archive-import.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { computed, onMounted, watch } from 'vue';
-  import { useCatalogTable, useCatalogNames } from '/@/components/business/product/catalog';
+  import { type CatalogRow, useCatalogTable, useCatalogNames } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from './form.vue';
@@ -190,4 +193,13 @@
   }
 
   onMounted(reload);
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...referenceColumns.value],
+  );
+  const { columns: referenceColumns } = useReferenceFields<Pick<CatalogRow, 'id' | 'groupId'>>({
+    source: 'productSizeGroup', label: '尺码组', slot: 'groupId',
+    rows: () => displayRows.value, id: (row) => row.groupId,
+    enabled: () => user.permissionsReady && user.hasPermission('product:sizeGroup:query') && view('groupId') && referenceVisible('groupId') && !loading.value && !failed.value,
+  });
 </script>

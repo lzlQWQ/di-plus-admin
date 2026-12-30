@@ -74,6 +74,7 @@
             :table-id="tableId"
             :refresh="requestRefresh"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -81,7 +82,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :expanded-row-keys="manualKeys ?? expandedKeys"
         @expanded-rows-change="manualKeys = $event"
@@ -109,6 +110,8 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
@@ -186,4 +189,20 @@
   }
 
   onMounted(refresh);
+
+  // RecordTable 按树显示分类。取值时只展开当前可见树，不能漏掉非根层的父级。
+  function categoryRows(nodes: typeof displayRows.value): { parentId?: string | null }[] {
+    return nodes.flatMap((node) => {
+      const children = (node as { children?: typeof displayRows.value }).children;
+      return children?.length ? [node, ...categoryRows(children)] : [node];
+    });
+  }
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...referenceColumns.value],
+  );
+  const { columns: referenceColumns } = useReferenceFields({
+    source: props.color ? 'productColorCategory' : 'productCategory', label: '上级分类', slot: 'parentId',
+    rows: () => categoryRows(displayRows.value), id: (row) => row.parentId === '0' ? undefined : row.parentId,
+    enabled: () => user.permissionsReady && user.hasPermission(props.color ? 'product:color:query' : 'product:category:query') && view('parentId') && referenceVisible('code', 'name') && !loading.value && !failed.value,
+  });
 </script>

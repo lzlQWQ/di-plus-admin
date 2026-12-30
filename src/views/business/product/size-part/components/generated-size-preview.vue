@@ -8,9 +8,10 @@
     @cancel="emit('cancel')"
   >
     <RecordTable
+      @column-visibility="rowAnchors.changed"
       ref="table"
       :table-id="TABLE_ID_CONST.BUSINESS.PRODUCT_SIZE_PART_GENERATE_PREVIEW"
-      :columns="columns"
+      :columns="[...columns, ...sizeFields, ...partFields]"
       :data-source="changes"
       row-key="key"
       size="small"
@@ -50,6 +51,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, ref, shallowRef } from 'vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
@@ -67,7 +70,7 @@
     status: string;
   }
 
-  const props = defineProps<{ base: string; detailSkip: boolean; changes: GeneratedSizeChange[] }>();
+  const props = defineProps<{ base: string; detailSkip: boolean; changes: GeneratedSizeChange[]; partIds: ReadonlyMap<string, Id>; enabled: boolean }>();
   const emit = defineEmits<{ cancel: []; apply: [keys: string[], overwrite: boolean] }>();
   const columns = [
     { title: '部位', dataIndex: 'part', width: 230, configurable: false },
@@ -90,6 +93,16 @@
   function apply() {
     if (affected.value.length) emit('apply', affected.value.map((item) => item.key), overwrite.value);
   }
+
+  const rowAnchors = useReferenceAnchors();
+  const { columns: sizeFields } = useReferenceFields<GeneratedSizeChange>({
+    source: 'productSize', label: '尺码', slot: 'size', rows: () => props.changes,
+    id: (row) => row.sizeId, enabled: () => props.enabled && rowAnchors.visible('size'),
+  });
+  const { columns: partFields } = useReferenceFields<GeneratedSizeChange>({
+    source: 'productSizePart', label: '尺寸部位', slot: 'part', rows: () => props.changes,
+    id: (row) => props.partIds.get(row.rowKey), enabled: () => props.enabled && rowAnchors.visible('part'),
+  });
 </script>
 
 <style scoped>

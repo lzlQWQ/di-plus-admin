@@ -3,17 +3,19 @@
     ref="panel"
     :open="isOpen"
     :navigation="navigation"
-    :title="(original ? '查看 / 编辑' : '新建') + (pattern ? '版单与版型' : '工艺库')"
+    :title="(readError ? '已保存' : original ? '查看 / 编辑' : '新建') + (pattern ? '版单与版型' : '工艺库')"
     :busy="busy"
     :dirty="dirty"
     :draft="draft"
-    :save-changes="editable ? save : undefined"
+    :save-changes="editable && !uncertainSave ? save : undefined"
     :change-labels="labels"
     :dialog-width="1160"
     @close="close"
   >
-    <a-spin :spinning="loading">
-      <a-form v-if="isOpen && !loading" layout="vertical" :model="draft" class="pattern-form" :disabled="busy" @finish="save">
+    <a-alert v-if="readError" type="warning" :message="readError" show-icon />
+    <a-spin v-else :spinning="loading">
+      <a-form v-if="isOpen && !loading" layout="vertical" :model="draft" class="pattern-form" :disabled="busy" :inert="saving || undefined" @finish="save">
+        <a-alert v-if="uncertainSave" type="warning" message="保存结果未明，请关闭后刷新列表核对再操作。" show-icon />
         <a-alert v-if="original && !editable" type="info" message="当前资料只读。已审版单须先撤审，工时已审时还须撤审工时。" />
         <a-collapse v-model:active-key="opened">
           <a-collapse-panel key="main" header="基本资料">
@@ -54,13 +56,17 @@
                 </a-form-item>
               </a-col>
             </a-row>
+            <ReferenceValues v-if="pattern && draft.itemId && view('itemId')" source="productItem" label="款号"
+              :id="draft.itemId" :enabled="isOpen && can('query') && !loading" />
+            <ReferenceValues v-if="pattern && draft.bankId && view('bankId')" source="productCraftBank" label="工艺库"
+              :id="draft.bankId" :enabled="isOpen && can('query') && !loading" />
             <InlineFields :unsaved="dirty" :disabled="!editable || busy" />
           </a-collapse-panel>
         </a-collapse>
         <a-tabs v-if="visibleGroups.length || historyAllowed" v-model:active-key="tab">
           <a-tab-pane v-for="group in visibleGroups" :key="group" :tab="labels[group]">
             <div v-if="group === 'actions'" class="toolbar">
-              标准秒数按单次秒数 × 频次计算，工价按所选单位换算。保存后重新打开查看结果。
+              标准秒数按单次秒数 × 频次计算，工价按所选单位换算。保存后自动更新计算结果。
               <span v-if="hasReviewedNode">已审节点组锁定，所有组审完或全部撤审后才可继续按公司规则审核。</span>
             </div>
             <RecordTable
@@ -152,7 +158,7 @@
     <template #footer
       ><a-space>
         <a-button :disabled="busy" @click="requestClose">{{ editable ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="editable" data-design-button="保存" type="primary" :loading="saving" :disabled="busy || !extra.ready.value" @click="save"
+        <a-button v-if="editable" data-design-button="保存" type="primary" :loading="saving" :disabled="busy || uncertainSave || !extra.ready.value" @click="save"
           >保存</a-button
         >
       </a-space></template
@@ -160,6 +166,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, ref, shallowReactive, shallowRef, nextTick, onBeforeUnmount, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -167,6 +174,7 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { compareNumber, displayDecimal } from '/@/lib/decimal';
   import type { Id } from '/@/types/id';
+  import { refreshSaved } from '../refresh-saved';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import type { RecordNavigation, RecordTableHandle } from '/@/components/framework/record-list';
@@ -201,7 +209,7 @@
     uncertain,
   } from '/@/constants/business/product/pattern/pattern-const';
   const props = defineProps<{ resource: PatternResource; navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const user = useUserStore(),
     api = patternApi(props.resource),
     pattern = props.resource === 'productPattern';
@@ -217,6 +225,9 @@
     original = ref<PatternVO>(),
     draft = ref<PatternData>({}),
     tab = ref<string>();
+  const readError = ref('');
+  const uncertainSave = ref(false);
+  let historySeq = 0;
   const logs = ref<{ time: string; action: string }[]>();
   const historyLoading = ref(false);
   const historyFailed = ref(false);
@@ -224,6 +235,7 @@
   const editable = computed(
     () =>
       isOpen.value &&
+      !readError.value &&
       !loading.value &&
       (original.value ? can('update') && original.value.approved === false && (!pattern || original.value.ieApproved === false) : can('add'))
   );
@@ -270,6 +282,7 @@
   const canSubmitNode = computed(
     () =>
       nodeActionAllowed.value &&
+      !uncertainSave.value &&
       !!selectedNode.value &&
       nodeVisible.value &&
       !busy.value &&
@@ -392,7 +405,8 @@
     if (!id || !isOpen.value || loading.value || tab.value !== 'history' || !historyAllowed.value || historyLoading.value || logs.value) return;
     const token = seq;
     const session = captureSession();
-    const current = () => token === seq && original.value?.id === id && isCurrentSession(session) && historyAllowed.value;
+    const request = ++historySeq;
+    const current = () => request === historySeq && token === seq && original.value?.id === id && isCurrentSession(session) && historyAllowed.value;
     historyLoading.value = true;
     historyFailed.value = false;
     try {
@@ -403,7 +417,7 @@
       historyFailed.value = true;
       errorReporter.captureError(error);
     } finally {
-      if (token === seq) historyLoading.value = false;
+      if (request === historySeq && token === seq) historyLoading.value = false;
     }
   }
   watch([tab, loading, historyAllowed], () => {
@@ -412,6 +426,7 @@
   });
   function close() {
     ++seq;
+    extra.discardLoad();
     chosenNode.value = undefined;
     visibleActions.value = [];
     isOpen.value = false;
@@ -425,9 +440,38 @@
     if (busy.value) return false;
     return panel.value?.requestClose() ?? false;
   }
-  async function showModal(id?: Id) {
+  function unavailable(reason: string) {
+    readError.value = reason;
+    chosenNode.value = undefined;
+    visibleActions.value = [];
+    original.value = undefined;
+    draft.value = {};
+    logs.value = undefined;
+    historySeq++;
+    historyLoading.value = historyFailed.value = false;
+  }
+
+  async function fill(row?: PatternVO, retain = false) {
+    const chosen = retain ? chosenNode.value : undefined;
+    original.value = row;
+    chosenNode.value = nodes.value.some((group) => group.value === chosen)
+      ? chosen
+      : nodes.value.find((group) => can(group.approved ? 'unapproveNode' : 'approveNode'))?.value;
+    draft.value = row ? JSON.parse(JSON.stringify(row)) : { actions: [], sizes: [] };
+    if (!retain || !(visibleGroups.value.some((g) => g === tab.value) || (tab.value === 'history' && historyAllowed.value))) {
+      tab.value = visibleGroups.value[0] ?? 'history';
+    }
+    historySeq++;
+    logs.value = undefined;
+    historyLoading.value = historyFailed.value = false;
+    if (retain) void loadHistory();
+    const edit = row ? can('update') && row.approved === false && (!pattern || row.ieApproved === false) : can('add');
+    await extra.load(row?.id, row?.version, false, row, edit, retain);
+  }
+
+  async function showModal(id?: Id, copied = false) {
     if (busy.value || isOpen.value || !can('query')) return;
-    if (!id) {
+    if (!id && !copied) {
       const missing = required.filter((key) => !write(key, true));
       if (missing.length) {
         message.warning('缺少新增填写权：' + missing.map((k) => labels[k]).join('、'));
@@ -439,16 +483,22 @@
       active = () => token === seq && isCurrentSession(session);
     loading.value = true;
     isOpen.value = true;
+    readError.value = '';
+    uncertainSave.value = false;
     opened.value = ['main'];
     try {
-      const row = id ? (await api.detail(id)).data : undefined;
-      if (!active()) return;
-      original.value = row;
-      chosenNode.value = nodes.value.find((group) => can(group.approved ? 'unapproveNode' : 'approveNode'))?.value;
-      draft.value = row ? JSON.parse(JSON.stringify(row)) : { actions: [], sizes: [] };
-      tab.value = visibleGroups.value[0] ?? 'history';
-      const edit = row ? can('update') && row.approved === false && (!pattern || row.ieApproved === false) : can('add');
-      await extra.load(row?.id, row?.version, false, row, edit);
+      if (copied) {
+        await refreshSaved<PatternVO>({
+          id, current: active, canQuery: () => can('query'), extra, unavailable,
+          read: async (key) => (await api.detail(key)).data,
+          apply: (detail) => fill(detail),
+        });
+      } else {
+        const row = id ? (await api.detail(id)).data : undefined;
+        if (!active()) return;
+        if (id && row?.id !== id) throw new Error('未取得当前记录，请刷新列表核对');
+        await fill(row);
+      }
       if (!active()) return;
       loading.value = false;
       await nextTick();
@@ -463,7 +513,7 @@
     }
   }
   async function save() {
-    if (!editable.value || busy.value) return false;
+    if (!editable.value || busy.value || uncertainSave.value || !can('query')) return false;
     saving.value = true;
     const session = captureSession(),
       token = seq;
@@ -500,19 +550,26 @@
         return true;
       }
       const config = extra.design.actionConfig();
+      const restore = panel.value?.captureScroll?.();
+      let id = before?.id;
       if (before) await api.update(extra.attach({ ...patch.value, id: before.id, version: before.version }), config);
-      else await api.create(extra.attach(patch.value), config);
-      if (token !== seq || !isCurrentSession(session)) return false;
+      else id = (await api.create(extra.attach(patch.value), config))?.data;
+      const current = () => token === seq && isOpen.value && isCurrentSession(session);
+      if (!current()) return false;
       message.success('已保存');
-      close();
-      emit('reloadList');
-      return true;
+      emit('reloadList', id);
+      return await refreshSaved<PatternVO>({
+        id, previousVersion: before?.version, current, canQuery: () => can('query'), extra, unavailable,
+        panel: panel.value, restore,
+        read: async (key) => (await api.detail(key)).data,
+        apply: (row) => fill(row, true),
+      });
     } catch (error) {
       if (token === seq && isCurrentSession(session)) {
         errorReporter.captureError(error);
         if (uncertain(error)) {
           message.warning('保存结果未明，请刷新核对后再操作');
-          close();
+          uncertainSave.value = true;
           emit('reloadList');
         }
       }

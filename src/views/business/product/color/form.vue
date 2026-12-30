@@ -15,10 +15,10 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <div v-if="open && !loading && view('imageFileId')" class="color-photo" data-change-field="imageFileId">
+      <div v-if="open && !loading && !unavailable && view('imageFileId')" class="color-photo" :inert="saving || undefined" data-change-field="imageFileId">
         <ProductPhoto label="色图" :width="104" :editable="writable('imageFileId')" :file="photo" @pending="saving = $event" @change="onImage" />
       </div>
-      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <a-form v-if="open && !loading && !readOnly" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('code')" :xs="24" :md="12">
             <a-form-item
@@ -114,7 +114,9 @@
           </template>
         </a-row>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <ReferenceValues v-if="open && !loading && !unavailable && readOnly && view('categoryId') && original.categoryId"
+        source="productColorCategory" label="颜色分类" :id="original.categoryId" :enabled="user.hasPermission('product:color:query') && view('categoryId')" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="visibleDetails.length" :fields="visibleDetails" />
         <a-empty v-else-if="readOnly && !view('imageFileId')" description="暂无可查看字段" />
@@ -129,6 +131,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -150,6 +153,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,

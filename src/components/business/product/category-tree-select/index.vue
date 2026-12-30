@@ -16,7 +16,9 @@
       :tree-data="filtered"
       :selected-keys="value ? [value] : []"
       @select="select"
-    />
+    >
+      <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="candidateFields(value)" /></template>
+    </a-tree>
     <a-empty v-else-if="!loading" description="没有匹配的分类" />
   </aside>
   <a-tree-select
@@ -34,11 +36,22 @@
     tree-node-filter-prop="title"
     tree-default-expand-all
     :style="{ width }"
+    @dropdown-visible-change="treeOpen = $event"
     @change="handleTreeChange"
-  />
+  >
+    <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="candidateFields(value)" /></template>
+  </a-tree-select>
+  <ReferenceValues v-if="!sidebar && !multiple && value && value !== '0'" :source="source" :label="sourceTitle"
+    :id="value" :enabled="readable && selectedVisible && !awaitingLabel" inline />
+  <div v-if="selectedDetails.length" class="selected-category-references">
+    <div v-for="row in selectedDetails" :key="row.key"><strong>{{ row.title }}</strong> {{ row.detail }}</div>
+  </div>
   <a-button type="link" v-if="!sidebar && failed" @click="load">分类加载失败，点击重试</a-button>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions, visibleOptions } from '/@/components/business/design/reference-options';
   import { treeScrollProps } from '/@/utils/tree-select';
   import { TREE_SELECT_POPUP_WIDTH } from '/@/constants/common-const';
   import { computed, onMounted, ref, shallowRef } from 'vue';
@@ -85,7 +98,8 @@
     'update:values': [values: Id[]];
     changeMany: [values: Id[]];
   }>();
-  const { api, label, view, can } = useCatalogAccess(props.trade ? 'basicTrade' : props.delivery ? 'basicDeliveryCategory' : props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory');
+  const source = props.trade ? 'basicTrade' : props.delivery ? 'basicDeliveryCategory' : props.country ? 'basicCountry' : props.material ? 'materialCategory' : props.color ? 'productColorCategory' : 'productCategory';
+  const { api, label, view, can, title: sourceTitle } = useCatalogAccess(source);
   const rows = shallowRef<ProductCategoryVO[]>([]);
   // 分类载入前仅展示已获授权的名称，避免树选择器短暂显示主键。
   const awaitingLabel = computed(
@@ -149,9 +163,39 @@
     }
   }
   onMounted(load);
+
+  const readable = computed(() => can('query') && !failed.value && !loading.value);
+  const treeOpen = ref(false);
+  const availableOptions = computed(() => visibleOptions(nodes.value));
+  const selectedVisible = computed(() => availableOptions.value.some((row) => row.value === props.value));
+  const candidateFields = useReferenceOptions({
+    source, label: sourceTitle,
+    rows: () => {
+      if (props.sidebar) return filtered.value;
+      if (treeOpen.value) return availableOptions.value;
+      const chosen = new Set(props.values);
+      return availableOptions.value.filter((row) => chosen.has(row.value));
+    },
+    enabled: () => readable.value && !!(props.sidebar || treeOpen.value || (props.multiple && props.values?.length)),
+  });
+  const selectedDetails = computed(() => {
+    if (!readable.value || !props.multiple || props.sidebar || !props.values?.length) return [];
+    const selected = new Set(props.values);
+    return rows.value.flatMap((row) => {
+      const detail = selected.has(row.id) && candidateFields(row.id);
+      return detail ? [{ key: row.id, title: label(row), detail }] : [];
+    });
+  });
 </script>
 
 <style scoped lang="less">
+  .selected-category-references {
+    max-height: 7em;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--di-secondary);
+    font-size: 12px;
+  }
   .archive-tree {
     display: flex;
     flex-direction: column;

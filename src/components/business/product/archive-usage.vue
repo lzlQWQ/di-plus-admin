@@ -38,6 +38,7 @@
               :show-fullscreen="false"
               :refresh="refresh"
               @update:model-value="setColumns"
+              @columns-state="referenceSettingsChanged"
             />
             <a-button v-else :loading="loading" @click="refresh"><ReloadOutlined />刷新</a-button>
           </div>
@@ -50,7 +51,7 @@
           v-else
           v-bind="canOpen ? list.table : {}"
           row-key="id"
-          :columns="columns"
+          :columns="personalListColumns"
           :data-source="rows"
           :query="query"
           :loading="loading"
@@ -88,6 +89,8 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
@@ -298,6 +301,17 @@
     { immediate: true }
   );
   onBeforeUnmount(() => ++revision);
+
+  // 使用页以当前目标单据主键定位。库存台账 id 表示库存批次，不能查询成品档案。
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...relatedFields.value], () => false,
+  );
+  const { columns: relatedFields } = useReferenceFields<UsageRow>({
+    source: () => target.value === 'stockFinished' ? undefined : target.value,
+    label: '关联档案', slot: 'usage', rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.id,
+    enabled: () => !inactive && !loading.value && !failed.value && !lot.value && !!target.value &&
+      target.value !== 'stockFinished' && targets.value.includes(target.value) && referenceVisible('code', 'name'),
+  });
 </script>
 
 <style scoped lang="less">

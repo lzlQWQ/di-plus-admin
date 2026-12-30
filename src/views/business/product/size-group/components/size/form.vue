@@ -15,7 +15,7 @@
   >
     <a-spin :spinning="loading">
       <a-alert v-if="blocked" type="warning" :message="blocked" show-icon />
-      <a-form v-if="open && !loading && !readOnly" ref="formRef" :model="draft" layout="vertical" :disabled="saving">
+      <a-form v-if="open && !loading && !readOnly" ref="formRef" :inert="saving || undefined" :model="draft" layout="vertical" :disabled="saving">
         <a-row :gutter="20">
           <a-col v-if="view('code')" :xs="24" :md="12">
             <a-form-item
@@ -122,7 +122,9 @@
           </a-col>
         </a-row>
       </a-form>
-      <InlineFields :unsaved="dirty" v-if="open && !loading" :disabled="saving || readOnly" />
+      <ReferenceValues v-if="open && !loading && !unavailable && readOnly && view('groupId') && original.groupId"
+        source="productSizeGroup" label="尺码组" :id="original.groupId" :enabled="user.hasPermission('product:sizeGroup:query') && view('groupId')" />
+      <InlineFields :unsaved="dirty" v-if="open && !loading && !unavailable" :disabled="saving || readOnly" />
       <template v-if="open && !loading && original.id">
         <ArchiveSummary v-if="details.length" :fields="details" />
         <a-empty v-else-if="readOnly" description="暂无可查看字段" />
@@ -137,6 +139,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -154,6 +157,7 @@
     changeLabels,
     trackedDraft,
     blocked,
+    unavailable,
     formRef,
     open,
     saving,

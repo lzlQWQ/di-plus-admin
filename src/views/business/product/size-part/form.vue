@@ -21,15 +21,18 @@
       <ArchiveTabBar v-model="activeTab" :tabs="visibleTabs" />
     </template>
 
+    <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
     <div v-if="activeTab === TAB_BASIC && record" class="size-part-detail-body">
       <ArchiveSummary :fields="detailFields" />
+      <ReferenceValues v-if="record.categoryId && canView('categoryId')" source="productSizePartCategory"
+        label="尺寸部位分类" :id="record.categoryId" :enabled="open && userStore.hasPermission('product:sizePart:query')" />
       <a-alert
         v-if="mayUpdate && categoryVersion == null && visibleFields.some((field) => userStore.canEditField(RESOURCE, field.key))"
         type="warning"
         show-icon
         message="当前无法核对所属分类版本，基础资料只读。请核对所属分类查看权并刷新分类树后重试。"
       />
-      <a-form v-if="!logsOnly" :model="draft" layout="vertical">
+      <a-form v-if="!logsOnly" :model="draft" layout="vertical" :inert="saving || undefined">
         <a-row :gutter="16">
           <a-col v-for="field in visibleFields" :key="field.key" :xs="24" :sm="12" :lg="8">
             <a-form-item :label="field.label" :name="field.key" :required="editable(field.key) && ['code', 'name'].includes(field.key)">
@@ -80,7 +83,6 @@
         </div>
       </div>
 
-      <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
       <InlineFields :unsaved="dirty" v-if="!logsOnly" :disabled="saving || !canSave" />
       <ArchiveSummary v-if="auditFields.length" :fields="auditFields" />
     </div>
@@ -110,7 +112,10 @@
 </template>
 
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import { refreshSaved } from '../refresh-saved';
+  import type { Id } from '/@/types/id';
   import { message } from 'ant-design-vue';
   import type { PageResultModel } from '/@/api/base-model/page-result-model';
   import type { ResponseModel } from '/@/api/base-model/response-model';
@@ -135,7 +140,7 @@
 
   defineOptions({ name: 'ProductSizePartForm' });
 
-  defineProps<{ navigation?: RecordNavigation }>();
+  const props = defineProps<{ navigation?: RecordNavigation; reloadSaved?: (id: Id) => Promise<ProductSizePartVO | undefined> }>();
   const emit = defineEmits<{ saved: [] }>();
 
   const RESOURCE = 'productSizePart';
@@ -195,9 +200,10 @@
     }
     return patch;
   });
-  const dirty = computed(() => open.value && !logsOnly.value && (extra.dirty.value || Object.keys(changes.value).length > 0));
+  const dirty = computed(() => open.value && !!record.value && !logsOnly.value && (extra.dirty.value || Object.keys(changes.value).length > 0));
 
   let mounted = true;
+  let openSeq = 0;
   let logSeq = 0;
   let imageSeq = 0;
 
@@ -298,18 +304,24 @@
   }
 
   function showDetail(row: ProductSizePartVO, initialTab: 'basic' | 'logs' = 'basic', version?: number) {
+    if (saving.value) return;
+    openSeq++;
     logSeq += 1;
     logsOnly.value = initialTab === 'logs';
     blocked.value = '';
+    activeTab.value = initialTab === 'logs' && canQueryLogs.value ? TAB_LOGS : TAB_BASIC;
+    open.value = true;
+    return fill(row, version);
+  }
+
+  async function fill(row: ProductSizePartVO, version?: number) {
     record.value = row;
     categoryVersion.value = version;
     draft.value = {};
     if (canView('sortOrder')) draft.value.sortOrder = row.sortOrder ?? undefined;
     for (const field of visibleFields.value) draft.value[field.key] = normalized(field, row[field.key]) ?? undefined;
-    activeTab.value = initialTab === 'logs' && canQueryLogs.value ? TAB_LOGS : TAB_BASIC;
-    open.value = true;
     void loadMeasureBlob(row.measureImageFileId);
-    if (!logsOnly.value) return extra.load(row.id, row.version);
+    if (!logsOnly.value) await extra.load(row.id, row.version, false, undefined, undefined, saving.value);
   }
 
   async function handleQueryLogs(
@@ -335,20 +347,27 @@
 
   async function handleSave(): Promise<boolean> {
     if (!canSave.value || saving.value || !dirty.value) return false;
-    activeTab.value = TAB_BASIC;
     if (changes.value.code === null || changes.value.name === null) {
+      activeTab.value = TAB_BASIC;
       message.warning('尺寸部位编码和名称不能为空');
       return false;
     }
     if (changes.value.sortOrder === null) {
+      activeTab.value = TAB_BASIC;
       message.warning('请填写尺寸部位排序号');
       return false;
     }
-    if (!extra.validate()) return false;
+    if (!extra.validate()) {
+      activeTab.value = TAB_BASIC;
+      return false;
+    }
     const current = record.value;
-    if (!current) return false;
+    const canQuery = () => userStore.hasPermission('product:sizePart:query');
+    if (!current || !canQuery()) return false;
     const session = captureSession();
-    const targetId = record.value?.id;
+    const seq = openSeq;
+    const active = () => mounted && open.value && seq === openSeq && isCurrentSession(session);
+    const restore = panelRef.value?.captureScroll?.();
     saving.value = true;
     try {
       if (Object.keys(changes.value).length) {
@@ -362,13 +381,33 @@
       } else {
         await extra.saveOnly();
       }
-      if (!mounted || !isCurrentSession(session) || targetId !== record.value?.id) return false;
+      if (!active()) return false;
       message.success('尺寸部位已保存');
-      close();
       emit('saved');
-      return true;
+      const summary = canQuery() ? props.reloadSaved?.(current.id) : undefined;
+      let version: number | undefined;
+      return await refreshSaved<ProductSizePartVO>({
+        id: current.id, previousVersion: current.version, current: active, canQuery, restore, extra, panel: panelRef.value,
+        read: async (id) => {
+          // 汇总行没有独立详情接口。分类不可见时只在本次授权列表按主键核对，不用旧行猜版本。
+          if (!current.categoryId || !canView('categoryId') || !userStore.hasPermission('product:sizePartCategory:query')) return summary;
+          const { data } = await productSizePartApi.queryMatrix({ categoryId: current.categoryId });
+          if (data.category?.id !== current.categoryId || !Number.isSafeInteger(data.category.version) ||
+            !canView('categoryId') || !userStore.hasPermission('product:sizePartCategory:query')) return;
+          version = data.category.version;
+          return data.rows.find((row) => row.id === id);
+        },
+        apply: (row) => fill(row, version),
+        unavailable: (reason) => {
+          blocked.value = reason;
+          categoryVersion.value = undefined;
+          record.value = null;
+          draft.value = {};
+          revokeMeasureBlob();
+        },
+      });
     } catch (error) {
-      if (!mounted || !isCurrentSession(session) || targetId !== record.value?.id || isStaleSessionError(error)) return false;
+      if (!active() || isStaleSessionError(error)) return false;
       errorReporter.captureError(error);
       const { code, msg } = readSaveFailure(error);
       if (!code || code === 30004) blocked.value = '请求结果未知，请刷新核对后再操作';
@@ -380,6 +419,8 @@
   }
 
   function close() {
+    openSeq++;
+    extra.discardLoad();
     logSeq += 1;
     extra.reset();
     revokeMeasureBlob();

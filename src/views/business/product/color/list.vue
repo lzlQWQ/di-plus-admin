@@ -79,6 +79,7 @@
             :table-id="tableId"
             :refresh="refreshAll"
             @update:model-value="changeColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
@@ -87,7 +88,7 @@
       <a-alert v-if="failed" type="error" show-icon message="加载失败，请刷新重试" />
       <RecordTable
         v-else
-        :columns="companyTools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="displayRows"
         :pagination="false"
         :loading="loading"
@@ -139,6 +140,8 @@
   <a-result v-else status="403" title="没有查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import DispatchPreview from '/@/components/business/product/dispatch-preview.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import { defineAsyncComponent as companyComponent } from 'vue';
@@ -149,7 +152,7 @@
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { onMounted, ref } from 'vue';
-  import { useCatalogTable, translationColumns, useCatalogNames } from '/@/components/business/product/catalog';
+  import { type CatalogRow, useCatalogTable, translationColumns, useCatalogNames } from '/@/components/business/product/catalog';
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import CatalogForm from './form.vue';
@@ -219,4 +222,13 @@
   }
 
   onMounted(reload);
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...referenceColumns.value],
+  );
+  const { columns: referenceColumns } = useReferenceFields<Pick<CatalogRow, 'id' | 'categoryId'>>({
+    source: 'productColorCategory', label: '颜色分类', slot: 'categoryId',
+    rows: () => displayRows.value, id: (row) => row.categoryId,
+    enabled: () => user.permissionsReady && user.hasPermission('product:color:query') && view('categoryId') && referenceVisible('categoryId') && !loading.value && !failed.value,
+  });
 </script>

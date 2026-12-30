@@ -99,7 +99,7 @@
       </div>
     </a-card>
 
-    <ProductSuitPartForm ref="formRef" :navigation="list.navigation" @reload-list="queryPage" />
+    <ProductSuitPartForm ref="formRef" :navigation="list.navigation" @reload-list="reloadSaved" />
   </div>
   <a-result v-else status="403" title="没有查询权限" />
 </template>
@@ -127,6 +127,7 @@
   import TableOperator from '/@/components/support/table-operator/index.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import type { Id } from '/@/types/id';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -245,7 +246,11 @@
   let mounted = true;
   let querySeq = 0;
 
-  async function queryPage() {
+  function reloadSaved(id?: Id) {
+    return list.refreshAfterSave(() => queryPage(true), id);
+  }
+
+  async function queryPage(retain = false) {
     if (!canQuery.value) return;
     const seq = ++querySeq;
     const session = captureSession();
@@ -256,7 +261,7 @@
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!retain) list.clear();
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;

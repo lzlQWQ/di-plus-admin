@@ -70,6 +70,7 @@
           @request-import="openImport"
           @request-export="handleExportExcel"
           @open-logs="handleOpenRowLogs"
+          @saved="categoryTreeRef?.loadTree()"
         />
 
         <!-- 视图 A：未选具体分类 -> 全部分类汇总分页列表与独立删除 -->
@@ -102,7 +103,7 @@
                 导出
               </a-button>
 
-              <CompanyTools :targets="list.targets" ref="companyTools" module="productSizePart" :columns="columns" :rows="rows" @changed="queryPage" />
+              <CompanyTools :targets="list.targets" ref="companyTools" module="productSizePart" :columns="columns" :rows="rows" @changed="queryPage()" />
             </div>
 
             <div class="table-setting-block">
@@ -113,6 +114,7 @@
                 :table-id="tableId"
                 :refresh="queryPage"
                 @update:model-value="handleColumnsChange"
+                @columns-state="referenceSettingsChanged"
               />
             </div>
           </div>
@@ -120,7 +122,7 @@
           <a-alert v-if="failed" type="error" show-icon message="尺寸部位汇总列表加载失败，请刷新重试" style="margin-bottom: 12px" />
           <RecordTable
             v-else
-            :columns="companyTools?.arranged ?? columns"
+            :columns="personalListColumns"
             :data-source="rows"
             :pagination="false"
             :loading="loading"
@@ -160,7 +162,7 @@
       </div>
     </div>
 
-    <ProductSizePartForm ref="detailFormRef" :navigation="selectedCategoryId ? undefined : list.navigation" @saved="queryPage" />
+    <ProductSizePartForm ref="detailFormRef" :navigation="selectedCategoryId ? undefined : list.navigation" :reload-saved="reloadSaved" />
 
     <ExcelImport
       ref="importRef"
@@ -171,13 +173,16 @@
     />
 
     <a-modal
-      v-model:open="moveModalOpen"
+      :open="moveModalOpen"
       title="批量移动尺寸部位分类"
       :mask-closable="false"
       :closable="!operating"
-      @cancel="moveModalOpen = false"
+      :keyboard="!operating"
+      @cancel="!operating && (moveModalOpen = false)"
     >
-      <a-form layout="vertical">
+      <a-alert v-if="moveWarning" type="warning" :message="moveWarning" />
+      <a-alert v-else-if="moveReceipt" type="success" :message="moveReceipt" />
+      <a-form v-if="moveAction && canMove" layout="vertical">
         <a-form-item label="待移动尺寸部位">
           <span class="move-source">共 {{ moveSourceRows.length }} 条 · {{ targetNames(moveSourceRows) }}</span>
         </a-form-item>
@@ -186,20 +191,27 @@
             v-model:value="moveTargetCategoryId"
             :disabled="operating"
             :tree-data="moveCategoryTreeOptions"
+            @dropdown-visible-change="referenceOpen = $event"
             v-bind="treeScrollProps(moveCategoryTreeOptions)"
             tree-default-expand-all
             show-search
             tree-node-filter-prop="title"
             placeholder="请选择目标尺寸部位分类"
             style="width: 100%"
-          />
+          >
+            <template #title="{ title, value }">{{ title }}<ReferenceLabel :detail="moveFields(value)" /></template>
+          </a-tree-select>
+          <ReferenceValues v-if="moveTargetCategoryId && moveTarget" source="productSizePartCategory" label="目标分类"
+            :id="moveTargetCategoryId" :enabled="moveModalOpen && canMove && !!moveAction" inline />
           <a-alert v-if="moveTargetCategoryId && !moveTarget" type="warning" message="目标分类已变化，请重新选择。" />
         </a-form-item>
       </a-form>
       <template #footer>
         <a-space style="display: flex; justify-content: flex-start">
-          <a-button :disabled="operating" @click="moveModalOpen = false">取消</a-button>
-          <a-button type="primary" :loading="operating" :disabled="!moveTarget || !moveAction?.valid()" @click="handleConfirmMove">确认移动</a-button>
+          <a-button :disabled="operating" @click="moveModalOpen = false">{{ moveReceipt || moveWarning ? '关闭' : '取消' }}</a-button>
+          <a-button v-if="moveAction" type="primary" :loading="operating" :disabled="!canConfirmMove" @click="handleConfirmMove">
+            确认移动
+          </a-button>
         </a-space>
       </template>
     </a-modal>
@@ -208,6 +220,11 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { treeScrollProps } from '/@/utils/tree-select';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
   import {ref as filterRef} from 'vue';
@@ -251,7 +268,7 @@
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { displayDecimal } from '/@/lib/decimal';
   import { errorReporter } from '/@/lib/error-reporter';
-  import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
+  import { captureSession, isCurrentSession, isStaleSessionError, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ProductSizePartCategoryTree from './components/category-tree.vue';
@@ -300,7 +317,7 @@
   const canDelete = computed(() => userStore.hasPermission('product:sizePart:delete'));
   const canEnable = computed(() => userStore.hasPermission('product:sizePart:enable') && canEdit('status'));
   const canDisable = computed(() => userStore.hasPermission('product:sizePart:disable') && canEdit('status'));
-  const canMove = computed(() => canQueryCategory.value && userStore.hasPermission('product:sizePart:move') && canEdit('categoryId'));
+  const canMove = computed(() => canQueryCategory.value && userStore.hasPermission('product:sizePart:move') && canView('categoryId') && canEdit('categoryId'));
   const canImport = computed(() => userStore.hasPermission('product:sizePart:import'));
   const canExport = computed(() => userStore.hasPermission('product:sizePart:export'));
 
@@ -359,6 +376,8 @@
   const exporting = ref(false);
 
   const moveModalOpen = ref(false);
+  const moveReceipt = ref('');
+  const moveWarning = ref('');
   const moveTargetCategoryId = ref<Id | undefined>(undefined);
   const moveSourceRows = shallowRef<ProductSizePartVO[]>([]);
 
@@ -418,14 +437,23 @@
   });
   const moveAction = shallowRef<ReturnType<typeof moves.capture>>();
   const moveTarget = computed(() => findCategoryById(categoryTree.value, moveTargetCategoryId.value));
-  watch(() => !operating.value && moveAction.value?.valid() === false, (invalid) => {
-    if (invalid) moveModalOpen.value = false;
-  });
-  watch(moveModalOpen, (open) => {
-    if (open) return;
+  const canConfirmMove = computed(() => !!moveTarget.value && moveAction.value?.valid() &&
+    !moveSourceRows.value.some((row) => (row.categoryId || selectedCategoryId.value) === moveTargetCategoryId.value));
+  function clearMoveSource() {
     moveAction.value = undefined;
     moveSourceRows.value = [];
     moveTargetCategoryId.value = undefined;
+  }
+  watch(() => !operating.value && moveAction.value?.valid() === false, (invalid) => {
+    if (!invalid) return;
+    if (moveReceipt.value) clearMoveSource();
+    else moveModalOpen.value = false;
+  });
+  watch(moveModalOpen, (open) => {
+    if (open) return;
+    clearMoveSource();
+    moveReceipt.value = '';
+    moveWarning.value = '';
   });
 
   const canBatchEnable = computed(
@@ -487,7 +515,7 @@
   let mounted = true;
   let querySeq = 0;
 
-  async function queryPage() {
+  async function queryPage(retain = false) {
     if (!canQuery.value || selectedCategoryId.value) return;
     const seq = ++querySeq;
     const session = captureSession();
@@ -498,7 +526,7 @@
       if (!mounted || seq !== querySeq || !isCurrentSession(session)) return;
       rows.value = Array.isArray(res.data?.list) ? res.data.list : [];
       total.value = Number(res.data?.total ?? 0);
-      list.clear();
+      if (!retain) list.clear();
     } catch (error) {
       if (!mounted || seq !== querySeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -509,6 +537,14 @@
     } finally {
       if (mounted && seq === querySeq) loading.value = false;
     }
+  }
+
+  async function reloadSaved(id: Id) {
+    const session = captureSession();
+    const seq = querySeq + 1;
+    await list.refreshAfterSave(() => queryPage(true), id);
+    if (!mounted || seq !== querySeq || !isCurrentSession(session) || failed.value || !canQuery.value) return;
+    return rows.value.find((item) => item.id === id);
   }
 
   async function guardBeforeSwitch(): Promise<boolean> {
@@ -526,11 +562,12 @@
   }
 
   async function handleCategoryUpdated() {
-    if (selectedCategoryId.value) {
-      await matrixRef.value?.loadMatrix();
-    } else {
-      await queryPage();
+    if (matrixRef.value?.isDirty) {
+      message.warning('分类已保存。当前尺寸矩阵有未保存的修改，已保留，请核对后手动刷新。');
+      return;
     }
+    if (selectedCategoryId.value) await matrixRef.value?.reloadAfterUpdate();
+    else await list.refreshAfterSave(() => queryPage(true));
   }
 
   async function handleSelectCategory(categoryId?: Id) {
@@ -680,37 +717,71 @@
     }
   }
 
+  // 跨组移动会清除尺码明细。这里只为仍在原汇总选区、同组且取得新版本的记录准备下一次编辑。
+  function retainMovedRows(items: { id: Id; version: number }[], targetId: Id) {
+    if (!canMove.value || selectedCategoryId.value) return;
+    const before = new Map(items.map(({ id, version }) => [id, version]));
+    const fresh = list.targets;
+    if (fresh.length !== items.length || !fresh.every((row) => row.categoryId === targetId &&
+      before.has(row.id) && Number.isSafeInteger(row.version) && row.version > before.get(row.id)!)) return;
+    const next = moves.capture(() => canMove.value && !selectedCategoryId.value);
+    if (!next) return;
+    moveAction.value = next;
+    moveSourceRows.value = [...fresh];
+    moveTargetCategoryId.value = targetId;
+  }
+
   async function handleConfirmMove() {
     const source = moveAction.value;
     const targetId = moveTargetCategoryId.value;
     const tree = categoryTree.value;
     const target = moveTarget.value;
-    if (!target || !targetId || !source?.valid() || !moveModalOpen.value) return;
+    if (!target || !targetId || !source?.valid() || !moveModalOpen.value || !canConfirmMove.value) return;
     // 切换分类或改选目标后，旧的跨组清空确认不能授权新的移动。
     const action = moves.capture(() => moveModalOpen.value && moveAction.value === source && source.valid() &&
       moveTargetCategoryId.value === targetId && tree === categoryTree.value);
     if (!action) return;
     const { session, items } = action;
-    const submit = async () => {
-      operating.value = true;
-      try {
-        await productSizePartApi.move({ items, targetCategoryId: targetId });
-        if (!mounted || !isCurrentSession(session)) return;
-        message.success(`已移动 ${items.length} 条尺寸部位`);
-        moveModalOpen.value = false;
-        if (selectedCategoryId.value) await matrixRef.value?.loadMatrix();
-        else await queryPage();
-      } catch (error) {
-        if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-        errorReporter.captureError(error);
-      } finally {
-        if (mounted) operating.value = false;
-      }
-    };
     const groups = moveSourceRows.value.map((row) => findCategoryById(tree, row.categoryId || selectedCategoryId.value)?.sizeGroupId);
     const unknown = !userStore.canViewField(CATEGORY_RESOURCE, 'sizeGroupId') ||
       target.sizeGroupId === undefined || groups.includes(undefined);
-    if (!unknown && groups.every((group) => group === target.sizeGroupId)) return submit();
+    const sameGroup = !unknown && groups.every((group) => group === target.sizeGroupId);
+    const submit = async () => {
+      operating.value = true;
+      let committed = false;
+      let refreshed = false;
+      const current = () => mounted && isCurrentSession(session) && moveModalOpen.value && moveAction.value === source;
+      try {
+        await productSizePartApi.move({ items, targetCategoryId: targetId });
+        if (!current()) return;
+        committed = true;
+        moveReceipt.value = '已移动 ' + items.length + ' 条尺寸部位。';
+        message.success(moveReceipt.value);
+        if (selectedCategoryId.value) {
+          if (!(await matrixRef.value?.reloadAfterUpdate()) && current()) moveWarning.value = '已移动，当前分类刷新失败，请关闭后刷新核对。';
+        } else {
+          const seq = querySeq + 1;
+          await list.refreshAfterSave(() => queryPage(true));
+          if (!current()) return;
+          refreshed = seq === querySeq && !failed.value && canQuery.value;
+          if (!refreshed) moveWarning.value = '已移动，汇总列表刷新失败，请关闭后刷新核对。';
+        }
+      } catch (error) {
+        if (!current() || isStaleSessionError(error)) return;
+        errorReporter.captureError(error);
+        const { code } = readSaveFailure(error);
+        if (committed) moveWarning.value = '已移动，未能核对最新资料，请关闭后刷新核对。';
+        else if (!code || code === 30004) moveWarning.value = '移动结果未知，请关闭后刷新核对。';
+        else if ([30038, 30002, 30005].includes(code)) moveWarning.value = '分类或权限已变化，请关闭后刷新核对。';
+      } finally {
+        if (mounted) operating.value = false;
+      }
+      if (!current() || (!committed && !moveWarning.value)) return;
+      clearMoveSource();
+      if (sameGroup && refreshed && categoryTree.value === tree) retainMovedRows(items, targetId);
+      if (committed && !moveAction.value) moveReceipt.value += '如需继续移动，请关闭后重新选择。';
+    };
+    if (sameGroup) return submit();
     action.confirm({
       title: unknown ? '无法核对尺码组，确认移动？' : '目标分类尺码组不同，确认移动？',
       content: `本次移动 ${items.length} 条尺寸部位。跨尺码组的部位将清空已有的尺码与跳码明细。`,
@@ -777,6 +848,21 @@
     columns,
     rows,
     matrixRef,
+  });
+
+  const referenceOpen = ref(false);
+  const moveFields = useReferenceOptions({
+    source: 'productSizePartCategory', label: '目标分类', rows: () => moveCategoryTreeOptions.value,
+    enabled: () => referenceOpen.value && moveModalOpen.value && !!moveAction.value && canMove.value,
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => companyTools.value, () => [...(companyTools.value?.arranged ?? columns.value), ...referenceColumns.value],
+  );
+  const { columns: referenceColumns } = useReferenceFields({
+    source: 'productSizePartCategory', label: '尺寸部位分类', slot: 'category',
+    rows: () => rows.value, refreshKey: () => rows.value, id: (row) => row.categoryId,
+    enabled: () => !selectedCategoryId.value && canQuery.value && canQueryCategory.value && canView('categoryId') && referenceVisible('categoryName') && !failed.value && !loading.value,
   });
 </script>
 

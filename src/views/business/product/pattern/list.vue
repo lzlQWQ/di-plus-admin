@@ -56,7 +56,7 @@
             :rows="rows"
             :targets="list.targets"
             :unsaved="!!form?.dirty"
-            @changed="reload"
+            @changed="reload()"
           />
         </div>
         <div class="table-setting-block">
@@ -66,13 +66,14 @@
             :table-id="bank ? tables.PRODUCT_CRAFT_BANK : tables.PRODUCT_PATTERN"
             :refresh="reload"
             @update:model-value="setColumns"
+            @columns-state="referenceSettingsChanged"
           />
         </div>
       </div>
       <RecordTable
         v-bind="list.table"
         row-key="id"
-        :columns="company?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="query"
         @query-change="search"
@@ -103,7 +104,7 @@
         />
       </div>
     </a-card>
-    <PatternForm ref="form" :key="epoch" :resource="resource" :navigation="list.navigation" @reload-list="reload" />
+    <PatternForm ref="form" :key="epoch" :resource="resource" :navigation="list.navigation" @reload-list="reloadSaved" />
     <RecordPanel
       :open="!!command"
       :title="command ? commands[command] : ''"
@@ -122,9 +123,10 @@
         <a-input-search v-model:value.trim="term" placeholder="按工艺名称搜索" @search="findBanks" />
         <a-radio-group v-model:value="bankId"
           ><a-space direction="vertical"
-            ><a-radio v-for="entry in matches" :key="entry.id" :value="entry.id">{{ entry.name }} {{ entry.number }}</a-radio></a-space
+            ><a-radio v-for="entry in matches" :key="entry.id" :value="entry.id">{{ entry.name }} {{ entry.number }}<ReferenceLabel :detail="bankDetails(entry.id)" /></a-radio></a-space
           ></a-radio-group
         >
+        <ReferenceValues v-if="bankId" source="productCraftBank" label="工艺库" :id="bankId" :enabled="readingBank" />
         <div class="query-table-page">
           <a-pagination simple :current="pickPage" :total="pickTotal" :page-size="PAGE_SIZE" @change="findPage" />
         </div>
@@ -140,7 +142,8 @@
     <RecordPanel :open="linkedOpen" title="引用版单" :dirty="false" @close="linkedOpen = false">
       <a-list :data-source="matches"
         ><template #renderItem="{ item }"
-          ><a-list-item>{{ item.number }} {{ item.name }} {{ item.patternCode }} {{ item.revision }}</a-list-item></template
+          ><a-list-item>{{ item.number }} {{ item.name }} {{ item.patternCode }} {{ item.revision }}
+            <ReferenceLabel :detail="linkedDetails(item.id)" /></a-list-item></template
         ></a-list
       >
       <div class="query-table-page">
@@ -150,6 +153,11 @@
   </section>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
+  import { useReferenceFields } from '/@/components/business/design/reference-fields';
   import { computed, ref, reactive, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { message } from 'ant-design-vue';
   import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue';
@@ -237,14 +245,20 @@
   }
   let seq = 0,
     lookup = 0;
-  async function reload() {
+  function reloadSaved(id?: Id) {
+    return list.refreshAfterSave(() => reload(true), id);
+  }
+
+  async function reload(retain = false) {
     if (!can('query')) return;
     const key = ++seq,
       session = captureSession(),
       params = { ...query };
     loading.value = true;
-    list.clear();
-    list.locate(undefined);
+    if (!retain) {
+      list.clear();
+      list.locate(undefined);
+    }
     applied.value = undefined;
     try {
       const { data } = await api.page(params);
@@ -337,7 +351,7 @@
   async function execute() {
     const action = command.value,
       row = selected.value;
-    if (!row || !action || running.value || !can(action)) return;
+    if (!row || !action || running.value || !can(action) || (action === 'copy' && !can('add'))) return;
     const input: CommandInput = { id: row.id, version: row.version };
     if (action === 'copy') {
       if (!newName.value || (!props.bank && !revision.value)) {
@@ -359,11 +373,14 @@
     running.value = true;
     const session = captureSession();
     try {
-      await api.command(action, input);
-      if (!isCurrentSession(session)) return;
+      const result = await api.command(action, input);
+      if (!isCurrentSession(session) || command.value !== action || selected.value?.id !== row.id) return;
       message.success('操作成功');
       command.value = undefined;
-      await reload();
+      if (action === 'copy') {
+        const id = result?.data !== row.id ? result?.data : undefined;
+        await Promise.all([reloadSaved(id), form.value?.showModal(id, true)]);
+      } else await reload();
     } catch (error) {
       errorReporter.captureError(error);
       if (uncertain(error)) {
@@ -412,6 +429,26 @@
   onBeforeUnmount(() => {
     ++seq;
     ++lookup;
+  });
+
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...styleFields.value, ...bankFields.value],
+  );
+  const { columns: styleFields } = useReferenceFields<PatternVO>({
+    source: 'productItem', label: '款号', slot: 'item', rows: () => rows.value, id: (row) => row.itemId,
+    enabled: () => !props.bank && can('query') && view('itemId') && referenceVisible('itemId') && !loading.value,
+  });
+  const { columns: bankFields } = useReferenceFields<PatternVO>({
+    source: 'productCraftBank', label: '工艺库', slot: 'bank', rows: () => rows.value, id: (row) => row.bankId,
+    enabled: () => !props.bank && can('query') && view('bankId') && referenceVisible('bankId') && !loading.value,
+  });
+  const matchOptions = () => matches.value.map(({ id }) => ({ value: id }));
+  const readingBank = computed(() => !props.bank && can('query') && view('bankId') && command.value === 'applyBank');
+  const bankDetails = useReferenceOptions({
+    source: 'productCraftBank', label: '工艺库', rows: matchOptions, enabled: () => readingBank.value,
+  });
+  const linkedDetails = useReferenceOptions({
+    source: 'productPattern', label: '版单', rows: matchOptions, enabled: () => linkedOpen.value && reverseAllowed.value && can('query'),
   });
 </script>
 <style scoped>

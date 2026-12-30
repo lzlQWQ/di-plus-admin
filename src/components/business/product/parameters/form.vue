@@ -34,7 +34,9 @@
                 show-search
                 option-filter-prop="label"
                 placeholder="请选择车间仓库"
-              />
+              >
+                <template #option="{ value, label }">{{ label }}<ReferenceLabel :detail="warehouseFields(value)" /></template>
+              </a-select>
               <CategoryTreeSelect v-else-if="key === 'categoryId'" v-model:value="draft.categoryId" :historical-label="original?.categoryName" :disabled="locked" />
               <a-date-picker v-else-if="key === 'effectiveDate'" v-model:value="draft.effectiveDate" value-format="YYYY-MM-DD" style="width: 100%" />
               <EnumSelect v-else-if="key === 'specialType'" v-model:value="draft.specialType" :options="specials" width="100%" :disabled="locked" />
@@ -61,6 +63,10 @@
             </a-form-item>
           </a-col>
         </a-row>
+        <ReferenceValues v-if="ratio && draft.warehouseId && view('warehouseId')" source="basicWarehouse" label="车间仓库"
+          :id="draft.warehouseId" :enabled="can('query')" />
+        <ReferenceValues v-if="ratio && !writable('categoryId') && draft.categoryId && view('categoryId')"
+          source="productCategory" label="款号分类" :id="draft.categoryId" :enabled="can('query')" />
         <ArchiveSummary :fields="summary" />
         <InlineFields :unsaved="dirty" :disabled="!editableDraft || locked" />
       </a-form>
@@ -82,6 +88,9 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
+  import ReferenceLabel from '/@/components/business/design/reference-label.vue';
+  import { useReferenceOptions } from '/@/components/business/design/reference-options';
   import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
   import { message } from 'ant-design-vue';
   import dayjs from 'dayjs';
@@ -320,4 +329,9 @@
   });
   const recordId = computed(() => original.value?.id ?? retryTarget.value?.id);
   defineExpose({ open, isOpen, busy, dirty, recordId, requestClose });
+
+  const warehouseFields = useReferenceOptions({
+    source: 'basicWarehouse', label: '车间仓库', rows: () => warehouses.value,
+    enabled: () => ratio && can('query') && isOpen.value && !loading.value && !failed.value && view('warehouseId') && writable('warehouseId'),
+  });
 </script>
