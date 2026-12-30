@@ -54,7 +54,7 @@
             @click="execute(op)"
             >{{ actions[op] }}</a-button
           >
-          <a-button v-if="can('summary') && view('dispatchId')" :disabled="blocked || !applied || applied.project === true" @click="openSummary()"
+          <a-button v-if="canSummarize" :loading="summaryBusy && !summaryOpen" :disabled="blocked || !applied || applied.project === true" @click="openSummary()"
             >制单汇总</a-button
           >
           <a-button v-if="canHistory" :disabled="blocked || !list.single" :loading="historyLoading" @click="history">变更记录</a-button>
@@ -123,24 +123,14 @@
       </div>
     </a-card>
 
-    <a-modal v-model:open="summaryOpen" title="车间质检汇总" width="min(1220px, 96vw)" centered :footer="null"
+    <a-modal :open="summaryOpen" title="车间质检汇总" width="min(1220px, 96vw)" centered :footer="null" @cancel="closeSummary"
       :body-style="{ maxHeight: 'calc(90dvh - 82px)', overflow: 'auto' }">
-      <a-space class="summary-tools">
-        <a-button :disabled="summaryBusy || !drill.mpsId" @click="openSummary()">制单</a-button>
-        <a-button v-if="drill.mpsId" :disabled="summaryBusy || drill.itemCode == null" @click="openSummary({ mpsId: drill.mpsId })">款色</a-button>
-        <span v-if="drill.itemCode != null">尺码</span>
-        <a-button
-          v-if="can('export')"
-          v-privilege="meta.permission + 'export'"
-          :disabled="summaryBusy"
-          :loading="exporting"
-          @click="exportExcel(true)"
-          >导出当前层</a-button
-        >
-      </a-space>
       <RecordTable
+        v-if="summaryOpen"
         :key="level"
         :table-id="TABLE_ID_CONST.BUSINESS.QUALITY_WORKSHOP_SUMMARY"
+        :custom-row="summaryList.customRow"
+        :record-view="summaryList.table.recordView"
         :columns="summaryColumns"
         :data-source="totals"
         :loading="summaryBusy"
@@ -150,8 +140,18 @@
         :scroll="{ x: 'max-content', y: 'clamp(110px, 90dvh - 240px, 410px)' }"
         :pagination="false"
       >
+        <template #action>
+          <a-button :disabled="summaryBusy || !drill.mpsId" @click="openSummary()">制单</a-button>
+          <a-button v-if="drill.mpsId" :disabled="summaryBusy || drill.itemCode == null" @click="openSummary({ mpsId: drill.mpsId })">款色</a-button>
+          <span v-if="drill.itemCode != null">尺码</span>
+          <a-button v-if="canDrill" type="primary" :disabled="summaryBusy || !drillable(summaryList.current)" @click="summaryList.open()">
+            {{ level === 1 ? '查看款色' : '查看尺码' }}
+          </a-button>
+          <a-button v-if="can('export')" v-privilege="meta.permission + 'export'" :disabled="summaryBusy" :loading="exporting"
+            @click="exportExcel(true)">导出当前层</a-button>
+        </template>
         <template #bodyCell="{ column, text, record }">
-          <a v-if="column.dataIndex === 'mpsNo' && level < 3" @click="drillDown(record)">{{ text }}</a>
+          <a v-if="column.dataIndex === 'mpsNo' && text && drillable(record)" @click.stop="summaryList.open(record)" @dblclick.stop>{{ text }}</a>
           <span v-else-if="quantities.has(column.dataIndex)">{{ displayDecimal(text) }}</span>
           <span v-else>{{ text || '—' }}</span>
         </template>
@@ -360,6 +360,15 @@
   type Drill = Pick<Query, 'mpsId' | 'itemCode' | 'color'>;
   const drill = ref<Drill>({});
   const level = computed(() => (drill.value.itemCode != null ? 3 : drill.value.mpsId ? 2 : 1));
+  const canSummarize = computed(() => can('query') && can('summary') && ['dispatchId', 'status', 'mpsId', 'mpsNo', ...quantities].every(view));
+  const canSeeScope = (scope: Drill) => canSummarize.value && (!scope.mpsId || (view('itemCode') && view('color')))
+    && (scope.itemCode == null || view('sizeName'));
+  const canDrill = computed(() => level.value < 3 && canSeeScope(drill.value) && (level.value === 1 ? view('itemCode') && view('color') : view('sizeName')));
+  const summaryList = useRecordList<Summary>(() => totals.value, {
+    key: summaryKey,
+    disabled: () => !summaryOpen.value || summaryBusy.value || !canDrill.value,
+    open: drillDown,
+  });
   const summaryColumns = computed(() =>
     ['mpsNo', ...(level.value >= 2 ? ['itemCode', 'color'] : []), ...(level.value === 3 ? ['sizeName'] : []), ...quantities]
       .filter(view)
@@ -373,32 +382,45 @@
   function summaryKey(row: Summary) {
     return JSON.stringify([row.mpsId, row.itemCode, row.color, row.sizeName]);
   }
+  function drillable(row?: Summary) {
+    return canDrill.value && !!row?.mpsId && (level.value === 1 || (row.itemCode != null && row.color != null));
+  }
   function drillDown(row: Summary) {
-    if (!row.mpsId) return;
-    void openSummary(level.value === 1 ? { mpsId: row.mpsId } : { mpsId: row.mpsId, itemCode: row.itemCode, color: row.color });
+    if (!drillable(row)) return;
+    return openSummary(level.value === 1 ? { mpsId: row.mpsId } : { mpsId: row.mpsId, itemCode: row.itemCode, color: row.color });
   }
   function groupParams(scope: Drill) {
     return { ...applied.value, ...scope, status: 'RESULT', pageNum: 1, pageSize: query.pageSize, grouped: true };
   }
+  let summaryRequest = 0;
+  function closeSummary() {
+    summaryRequest++;
+    summaryList.locate(undefined);
+    summaryOpen.value = summaryBusy.value = false;
+    totals.value = [];
+    drill.value = {};
+  }
   async function openSummary(scope: Drill = {}) {
-    if (!can('summary') || !applied.value || summaryBusy.value) return;
-    const token = generation,
+    if (!canSeeScope(scope) || !applied.value || applied.value.project === true || summaryBusy.value) return;
+    const token = ++summaryRequest,
       session = captureSession();
     summaryBusy.value = true;
     try {
       const { data } = await api.summary(groupParams(scope));
-      if (token !== generation || !isCurrentSession(session) || !can('summary')) return;
+      if (token !== summaryRequest || !isCurrentSession(session) || !canSeeScope(scope)) return;
+      summaryList.locate(undefined);
       totals.value = data;
       drill.value = scope;
       summaryOpen.value = true;
     } catch {
-      message.warning('汇总未完成，请检查筛选与字段权限');
+      if (token === summaryRequest && isCurrentSession(session)) message.warning('汇总未完成，请检查筛选与字段权限');
     } finally {
-      summaryBusy.value = false;
+      if (token === summaryRequest) summaryBusy.value = false;
     }
   }
   async function exportExcel(grouped = false) {
     if (!applied.value || !can('export') || exporting.value) return;
+    if (grouped && (!summaryOpen.value || summaryBusy.value || !canSeeScope(drill.value))) return;
     exporting.value = true;
     try {
       await api.exportExcel(grouped ? groupParams(drill.value) : { ...applied.value, pageNum: 1, pageSize: query.pageSize });
@@ -443,8 +465,7 @@
     const token = ++generation,
       session = captureSession();
 
-    summaryOpen.value = false;
-    totals.value = [];
+    closeSummary();
     if (!can('query')) {
       loading.value = false;
       return;
@@ -493,15 +514,12 @@
   );
   onBeforeUnmount(() => {
     generation++;
+    summaryRequest++;
   });
 </script>
 <style scoped>
   .inspection-list {
     min-width: 0;
-  }
-  .summary-tools {
-    flex-wrap: wrap;
-    margin-bottom: 12px;
   }
   .decimal {
     font-variant-numeric: tabular-nums;
