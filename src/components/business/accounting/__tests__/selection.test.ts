@@ -16,6 +16,7 @@ vi.mock('/@/api/business/finance/finance-api', () => ({
 }));
 vi.mock('/@/api/business/cooperation/cooperation-api', () => ({ canView: vi.fn() }));
 vi.mock('/@/api/business/cost/share/share-api', () => ({ costShareApi: { page: api.cost } }));
+vi.mock('/@/lib/axios', () => import('/@/test-utils/no-http'));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: api.error } }));
 vi.mock('ant-design-vue', () => ({
@@ -63,9 +64,9 @@ const target = { id: '9007199254740993124', version: 0, name: '乙账套', numbe
 const template = { id: '9007199254740993125', version: 2, name: '收款模板', number: 'TMP-01', sourceType: 'receipt' };
 const source = { id: '9007199254740993126', version: 9, number: 'RE-01', date: '2026-12-30', baseAmount: '213.10' };
 const another = { ...source, id: '9007199254740993127', number: 'RE-财务' };
-function mount() {
+function mount(kind: 'voucher' | 'book' | 'template' = 'voucher') {
   const root = node('root');
-  const app = renderer.createApp(Form, { kind: 'voucher' });
+  const app = renderer.createApp(Form, { kind });
   for (const tag of [
     'a-form', 'a-form-item', 'a-button', 'a-spin', 'a-space', 'a-tag', 'a-tree-select', 'a-date-picker', 'a-pagination', 'a-typography-text',
     'a-select-option', 'a-select', 'a-alert', 'a-row',
@@ -121,6 +122,48 @@ async function generate(sourceType = 'receipt') {
 }
 
 describe('凭证详情与账套选择', () => {
+  it.each(['book', 'template'] as const)('%s 仅有新增权时保存后显示新编号，留在原记录只读', async (kind) => {
+    access.denied.add('finance:' + kind + ':update');
+    const { editor, root, panel } = mount(kind);
+    const fields = kind === 'book'
+      ? { name: '新增账套' }
+      : { name: '新增模板', bookId: target.id, sourceType: 'receipt', debitId: '5', creditId: '7' };
+    const saved = { ...fields, id: template.id, version: 1, status: 'DISABLED', number: 'NEW-01' };
+    api.save.mockResolvedValueOnce({ data: saved.id });
+    api.detail.mockResolvedValueOnce({ data: saved });
+    await editor.showModal('add');
+    await settle();
+    Object.assign(panel()!.draft, fields);
+    await settle();
+    await click(root, '保存');
+    expect(api.save).toHaveBeenCalledWith(kind, 'add', expect.objectContaining(fields));
+    expect(api.detail).toHaveBeenCalledWith(kind, saved.id);
+    expect(panel()?.draft).toMatchObject(saved);
+    expect(panel()?.dirty).toBe(false);
+    expect(all(root).some((el) => el.type === 'a-button' && content(el) === '保存')).toBe(false);
+    expect(editor.visible).toBe(true);
+  });
+  it('凭证回读中失去修改权，保留最新分录但不再允许保存', async () => {
+    const { editor, root, panel } = mount();
+    await editor.showModal('update', voucher.id);
+    await settle();
+    panel()!.draft.remark = '新摘要';
+    await settle();
+    const latest = { ...voucher, version: 1, remark: '新摘要' };
+    let finish!: () => void;
+    api.detail.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ data: latest }); }));
+    const saving = click(root, '保存');
+    await settle();
+    expect(api.detail).toHaveBeenCalledTimes(2);
+    access.denied.add('finance:voucher:update');
+    finish();
+    await saving;
+    await settle();
+    expect(panel()?.draft).toMatchObject(latest);
+    expect(panel()?.dirty).toBe(false);
+    expect(all(root).some((el) => el.type === 'a-button' && content(el) === '保存')).toBe(false);
+    expect(api.save).toHaveBeenCalledTimes(1);
+  });
   it('账套跨页查名称、排编号，快速条件取交集，重置不改凭证草稿', async () => {
     const { editor, root, panel, picker, find, header } = mount();
     api.page.mockResolvedValue({ data: { list: [target], total: PAGE_SIZE + 3 } });
@@ -204,11 +247,41 @@ describe('凭证详情与账套选择', () => {
     expect(panel()!.draft.sourceNumbers).toBeUndefined();
     await click(picker(), '确定选入 2 张');
     expect(panel()!.draft.sourceNumbers).toEqual([source.number, another.number]);
+    const stored = { ...voucher, version: 4, number: 'VCH-01', templateId: template.id, templateName: template.name };
+    api.detail.mockResolvedValueOnce({ data: stored });
     await click(root, '生成草稿');
     expect(api.save).toHaveBeenCalledWith('voucher', 'generate', expect.objectContaining({
       templateId: template.id, templateVersion: template.version,
       sources: [{ id: source.id, version: source.version }, { id: another.id, version: another.version }],
     }));
+    expect(api.detail).toHaveBeenCalledWith('voucher', voucher.id);
+    expect(panel()!.draft).toMatchObject(stored);
+    expect(panel()!.dirty).toBe(false);
+    expect(content(root)).not.toContain('生成草稿');
+    panel()!.draft.lines[0].memo = '复核借方';
+    await settle();
+    expect(panel()!.dirty).toBe(true);
+    api.detail.mockResolvedValueOnce({ data: { ...stored, version: 5, lines: [{ ...stored.lines[0], memo: '复核借方' }, stored.lines[1]] } });
+    await click(root, '保存');
+    expect(api.save).toHaveBeenLastCalledWith('voucher', 'update', {
+      id: stored.id, version: 4, lines: [{ id: '21', memo: '复核借方' }, { id: '22' }],
+    });
+    expect(panel()!.draft.version).toBe(5);
+    expect(panel()!.draft.lines[0].memo).toBe('复核借方');
+    expect(panel()!.dirty).toBe(false);
+  });
+  it('外来凭证保存后读取失败时留窗提示，不能重复建单', async () => {
+    const { editor, root, panel } = mount();
+    await editor.showModal('external');
+    await settle();
+    Object.assign(panel()!.draft, { bookId: voucher.bookId, externalNo: voucher.externalNo, date: voucher.date, lines: voucher.lines });
+    api.detail.mockRejectedValueOnce(new Error('offline'));
+    await click(root, '保存');
+    expect(editor.visible).toBe(true);
+    expect(all(root).find((el) => el.type === 'a-alert')?.props.message).toContain('已保存');
+    expect(panel()?.dirty).toBe(false);
+    expect(all(root).some((el) => el.type === 'a-button' && content(el) === '保存')).toBe(false);
+    expect(api.save).toHaveBeenCalledTimes(1);
   });
   it('分摊单按授权额和分摊单号查排，不向往来接口发送条件或回退使用其他金额', async () => {
     const { root, picker, find, header, panel } = await generate('costshare');
@@ -335,10 +408,14 @@ describe('凭证详情与账套选择', () => {
     expect(api.page).toHaveBeenCalledWith('book', expect.objectContaining({ status: 'ENABLED' }));
     await click(root, '选用');
     expect(draft).toMatchObject({ bookId: target.id, date: voucher.date, externalNo: voucher.externalNo, remark: '换账说明' });
+    api.detail.mockResolvedValueOnce({ data: { ...draft, version: 2, status: 'APPROVED' } });
     await click(root, '保存');
     expect(api.save).toHaveBeenCalledWith('voucher', 'update', {
       id: voucher.id, version: voucher.version, bookId: target.id, remark: '换账说明', lines: [{ id: '21', memo: '修订借方' }, { id: '22' }],
     });
+    expect(panel()?.draft).toMatchObject({ version: 2, status: 'APPROVED' });
+    expect(panel()?.dirty).toBe(false);
+    expect(all(root).some((el) => el.type === 'a-button' && content(el) === '保存')).toBe(false);
   });
   it('无外来号或账套编号查看权也可按名称换账套，不回传只读字段', async () => {
     access.denied.add('financeVoucher.externalNo').add('financeBook.number').add('write:financeVoucher.remark');
@@ -352,6 +429,7 @@ describe('凭证详情与账套选择', () => {
     await click(root, '选择');
     await click(root, '选用');
     panel()!.draft.remark = '未授权的改动';
+    api.detail.mockResolvedValueOnce({ data: { ...voucher, version: 1, bookId: target.id, externalNo: undefined } });
     await click(root, '保存');
     expect(api.save).toHaveBeenCalledWith('voucher', 'update', { id: voucher.id, version: 0, bookId: target.id });
   });

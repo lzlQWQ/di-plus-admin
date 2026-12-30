@@ -8,7 +8,7 @@ import Form from './form.vue';
 vi.mock('/@/lib/axios', () => ({ getRequest: vi.fn(), putRequest: vi.fn(), deleteRequest: vi.fn(), postRequest: vi.fn() }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => 1, isCurrentSession: () => true, isStaleSessionError: () => false }));
 vi.mock('/@/lib/error-reporter', () => ({ errorReporter: { captureError: vi.fn() } }));
-vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn() } }));
+vi.mock('ant-design-vue', () => ({ message: { warning: vi.fn(), success: vi.fn() } }));
 vi.mock('/@/components/framework/record-panel/index.vue', async () => {
   const { defineComponent, h } = await import('vue');
   return { default: defineComponent({
@@ -22,15 +22,24 @@ vi.mock('/@/components/business/design/inline-fields.vue', () => ({ default: con
 vi.mock('/@/components/business/archive-summary.vue', () => ({ default: container('summary') }));
 const extraDirty = ref(false);
 vi.mock('/@/components/business/design/inline', () => ({
-  useInlineFields: () => ({ load: vi.fn(), dirty: extraDirty, writable: { value: access.accountForm }, patch: { value: {} }, validate: () => true }),
+  useInlineFields: () => ({
+    load: access.load, ready: { value: true }, dirty: extraDirty, writable: { value: access.accountForm }, patch: { value: {} },
+    validate: () => true, attach: (body: object) => body, design: { actionConfig: () => undefined },
+  }),
 }));
 const access = vi.hoisted(() => ({
   update: true, code: true, queryDetail: vi.fn(), accounts: vi.fn(), supplier: vi.fn(), accountForm: false, hideAccount: false, denySupplier: false,
+  create: vi.fn(), save: vi.fn(), load: vi.fn(), move: vi.fn(), categories: vi.fn(),
 }));
 vi.mock('/@/api/business/partner/account/account-api', () => ({ accountApi: { queryList: access.accounts } }));
 vi.mock('/@/api/business/partner/account-change/account-change-api', () => ({ partnerAccountChangeApi: { queryDetail: access.queryDetail } }));
 vi.mock('/@/api/business/partner/supplier/supplier-api', () => ({ supplierApi: { queryDetail: access.supplier } }));
-vi.mock('/@/api/business/basic/purpose/purpose-api', () => ({ basicPurposeApi: { queryDetail: access.queryDetail } }));
+vi.mock('/@/api/business/basic/purpose/purpose-api', () => ({
+  basicPurposeApi: { queryDetail: access.queryDetail, create: access.create, update: access.save },
+}));
+vi.mock('/@/api/business/basic/pay-method/pay-method-api', () => ({
+  basicPayMethodApi: { queryDetail: access.queryDetail, move: access.move, categories: access.categories },
+}));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     hasPermission: (key: string) => key === 'partner:supplier:accountQuery' ? !access.denySupplier : !key.endsWith(':update') || access.update,
@@ -40,6 +49,85 @@ vi.mock('/@/store/modules/system/user', () => ({
 }));
 
 describe('结算与收款账户', () => {
+  function mount(resource: 'basicPurpose' | 'basicPayMethod') {
+    const root = node('root');
+    const app = renderer.createApp(Form, { resource });
+    app.component('a-form', defineComponent({
+      setup(_, { attrs, expose, slots }) {
+        expose({ validateFields: () => Promise.resolve() });
+        return () => h('form', attrs, slots.default?.() ?? []);
+      },
+    }));
+    for (const key of ['alert', 'form-item', 'row', 'col', 'space', 'spin', 'button', 'input', 'input-number', 'tree-select',
+      'radio-group', 'select', 'switch', 'textarea']) app.component('a-' + key, container(key));
+    const form = app.mount(root) as InstanceType<typeof Form>;
+    const model = () => all(root).find((item) => item.type === 'form')!.props.model;
+    const save = () => all(root).find((item) => item.type === 'button' && item.props.type === 'primary')?.props;
+    return { root, app, form, model, save };
+  }
+  it('付款方式连续移动时保留当前项目，重新加载分组并按最新版本保存', async () => {
+    access.accountForm = true;
+    const row = { id: '9007199254740993128', version: 1, category: true, name: '银行转账', parentId: '10', sortOrder: 3 };
+    const latest = { ...row, version: 4, parentId: '20', sortOrder: 6 };
+    access.categories.mockResolvedValue({ data: [] });
+    access.queryDetail.mockResolvedValueOnce({ data: row }).mockResolvedValueOnce({ data: latest })
+      .mockResolvedValueOnce({ data: { ...latest, version: 7, sortOrder: 8 } });
+    const { app, form, model, save } = mount('basicPayMethod');
+    try {
+      await form.showModal(row, true);
+      await settle();
+      model().parentId = latest.parentId;
+      await settle();
+      await save()!.onClick();
+      await settle();
+      expect(form.open).toBe(true);
+      expect(model()).toMatchObject(latest);
+      expect(save()!.disabled).toBe(true);
+      expect(access.move).toHaveBeenCalledWith({ id: row.id, version: row.version, parentId: latest.parentId, sortOrder: row.sortOrder });
+      model().sortOrder = 8;
+      await settle();
+      await save()!.onClick();
+      await settle();
+      expect(access.move).toHaveBeenLastCalledWith({ id: row.id, version: latest.version, parentId: latest.parentId, sortOrder: 8 });
+      expect(access.categories).toHaveBeenCalledTimes(3);
+      expect(model()).toMatchObject({ id: row.id, version: 7, sortOrder: 8 });
+      expect(form.open).toBe(true);
+    } finally {
+      access.accountForm = false;
+      app.unmount();
+    }
+  });
+  it('结算用途新建后原位回填编码、扩展和版本，二次保存只更新已建记录，回读失败不重提', async () => {
+    access.accountForm = true;
+    access.update = true;
+    const row = { id: '9007199254740993135', version: 3, systemPreset: false, code: 'AUTO-07', purposeType: 2, name: '采购付款' };
+    access.create.mockResolvedValueOnce({ data: row.id });
+    access.queryDetail.mockResolvedValueOnce({ data: row }).mockRejectedValueOnce(new Error('offline'));
+    const { root, app, form, model, save } = mount('basicPurpose');
+    try {
+      await form.showModal();
+      await settle();
+      Object.assign(model(), { name: row.name, purposeType: row.purposeType });
+      await save()!.onClick();
+      await settle();
+      expect(form.open).toBe(true);
+      expect(model()).toMatchObject(row);
+      expect(save()!.disabled).toBe(true);
+      expect(access.load).toHaveBeenLastCalledWith(row.id, row.version, false, row, true);
+      model().name = '采购与外协付款';
+      await settle();
+      await save()!.onClick();
+      await settle();
+      expect(access.save).toHaveBeenCalledWith({ id: row.id, version: row.version, name: '采购与外协付款' }, undefined);
+      expect(access.create).toHaveBeenCalledTimes(1);
+      expect(form.open).toBe(true);
+      expect(save()).toBeUndefined();
+      expect(all(root).find((item) => item.type === 'alert')?.props.message).toContain('已保存');
+    } finally {
+      access.accountForm = false;
+      app.unmount();
+    }
+  });
   it.each([
     { update: false, approved: false, editable: false },
     { update: true, approved: true, editable: false },

@@ -45,7 +45,7 @@ const response = (props: Partial<CostPage> = {}) => ({
 let cleanup: (() => void) | undefined;
 async function mount() {
   const app = renderer.createApp(CostList);
-  for (const name of ['modal', 'input-number', 'form', 'form-item', 'row', 'date-picker', 'select', 'input', 'button', 'checkbox', 'alert', 'empty', 'space', 'card', 'tag', 'pagination', 'descriptions', 'descriptions-item'])
+  for (const name of ['modal', 'spin', 'input-number', 'form', 'form-item', 'row', 'date-picker', 'select', 'input', 'button', 'checkbox', 'alert', 'empty', 'space', 'card', 'tag', 'pagination', 'descriptions', 'descriptions-item'])
     app.component('a-' + name, container(name));
   app.directive('privilege', {});
   app.component('a-popover', defineComponent({
@@ -135,11 +135,17 @@ describe('成本盘点与金额月结', () => {
     expect(find('input-number').precision).toBe(2);
     find('input-number')['onUpdate:value']('90071992547409937.05');
     await settle();
+    mocks.get.mockResolvedValueOnce(response({
+      version: 5, list: [{ ...lot, inbound: '0.00000010', inboundAmount: '90071992547409937.05' }],
+    }));
     await click(root, '保存入库成本');
     expect(mocks.put).toHaveBeenCalledWith(api + '/prices', {
       book: 'finished', warehouseId, month, version: 4, stockVersion: 9,
       prices: [{ lotId: lot.id, inboundAmount: '90071992547409937.05' }],
     });
+    expect(find('modal').open).toBe(true);
+    expect(find('input-number').value).toBe('90071992547409937.05');
+    expect(find('table').customRow(lot)['aria-current']).toBe(true);
   });
   it('核定金额后需明确填入单价并保存，才提交本批次调价', async () => {
     mocks.get.mockResolvedValue(response({ list: [{ ...lot, inboundAmount: '138.00', price: '1.02', weightedPrice: '3.1234' }] }));
@@ -151,7 +157,43 @@ describe('成本盘点与金额月结', () => {
     expect(find('input-number').value).toBe('1.02');
     await click(root, '填入单价');
     expect(mocks.put).not.toHaveBeenCalled();
+    const other = { ...lot, id: '9007199254740993803', price: '99' };
+    mocks.get.mockResolvedValueOnce(response({ version: 6, stockVersion: 11, list: [other, { ...lot, price: '3.1234' }] }));
     await click(root, '保存调价');
     expect(mocks.put).toHaveBeenCalledWith(api + '/prices', expect.objectContaining({ prices: [{ lotId: lot.id, price: '3.1234' }] }));
+    expect(find('modal').open).toBe(true);
+    expect(find('input-number').value).toBe('3.1234');
+    expect(find('table').customRow(lot)['aria-current']).toBe(true);
+    expect(find('table').customRow(other)['aria-current']).toBeUndefined();
+    find('input-number')['onUpdate:value']('3.1235');
+    await settle();
+    mocks.get.mockResolvedValueOnce(response({ version: 7, stockVersion: 11, list: [other] }));
+    await click(root, '保存调价');
+    expect(mocks.put).toHaveBeenLastCalledWith(api + '/prices', {
+      book: 'finished', warehouseId, month, version: 6, stockVersion: 11, prices: [{ lotId: lot.id, price: '3.1235' }],
+    });
+    expect(find('modal').open).toBe(true);
+    expect(find('input-number')).toBeUndefined();
+    expect(find('alert').message).toContain('已保存');
+    expect(find('table').customRow(other)['aria-current']).toBeUndefined();
+  });
+  it('月成本备注刷新保留原批次，下一次采用最新盘点和备注版本', async () => {
+    const first = { ...lot, note: { version: 0, extensions: {} } };
+    mocks.get.mockResolvedValueOnce(response({ list: [first] }));
+    const { query, find } = await mount();
+    await query();
+    find('table').rowSelection.onChange([lot.id]);
+    await settle();
+    const note = () => find('report-note');
+    expect(note().row.id).toBe(lot.id);
+    const extensions = { channel: ['核定'] };
+    await note().save({ version: 0, extensions });
+    mocks.get.mockResolvedValueOnce(response({
+      version: 5, list: [{ ...first, id: '9007199254740993903' }, { ...lot, note: { version: 1, extensions } }],
+    }));
+    await note()['refresh-after-save']();
+    expect(note().row).toMatchObject({ id: lot.id, note: { version: 1, extensions } });
+    await note().save({ version: 1, extensions: {} });
+    expect(mocks.put).toHaveBeenLastCalledWith(api + '/notes', expect.objectContaining({ lotId: lot.id, version: 5, noteVersion: 1 }));
   });
 });

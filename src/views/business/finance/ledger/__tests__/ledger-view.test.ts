@@ -8,10 +8,10 @@ import { all, click, container, content, node, renderer, settle } from '/@/test-
 import type { LedgerQuery, LedgerRow } from '/@/api/business/finance/ledger-model';
 import List from '../list.vue';
 
-const api = vi.hoisted(() => ({ page: vi.fn(), exportExcel: vi.fn(), showModal: vi.fn(), warning: vi.fn(), denied: new Set<string>() }));
+const api = vi.hoisted(() => ({ page: vi.fn(), saveNote: vi.fn(), exportExcel: vi.fn(), showModal: vi.fn(), warning: vi.fn(), denied: new Set<string>() }));
 vi.mock('/@/api/business/finance/ledger-api', () => ({ ledgerApi: api }));
 vi.mock('/@/lib/axios', () => ({}));
-vi.mock('/@/components/business/report-note/index.vue', () => ({ default: () => null }));
+vi.mock('/@/components/business/report-note/index.vue', () => ({ default: container('report-note') }));
 vi.mock('/@/components/business/report-note/notes', () => ({
   useReportNote: () => ({
     columns: { value: [] },
@@ -180,6 +180,26 @@ it('余额→台账→原单全程只读，返回汇总恢复原页码及对象'
   expect(table.customRow(neighbor)['aria-current']).toBeUndefined();
   expect(table.customRow(restored)['aria-current']).toBe(true);
   expect(table.customRow({ ...restored })['aria-current']).toBe(true);
+});
+it('流水备注保存后保持同一主键，刷新后不误选同名流水', async () => {
+  const { find, link } = await mount();
+  const first = { ...sample, note: { version: 1, extensions: {} } };
+  const other = { ...first, id: '9007199254741608' };
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [first, other] } });
+  await link();
+  find('table').props.rowSelection.onChange([first.id]);
+  await settle();
+  const note = () => find('report-note').props;
+  expect(note().row.id).toBe(first.id);
+  const extensions = { channel: ['门店'] };
+  await note().save({ version: 1, extensions });
+  expect(api.saveNote).toHaveBeenCalledWith({ id: first.id, version: 1, extensions });
+  api.page.mockResolvedValueOnce({ data: { total: 2, list: [other, { ...first, note: { version: 2, extensions } }] } });
+  await note()['refresh-after-save']();
+  expect(note().row).toMatchObject({ id: first.id, note: { version: 2, extensions } });
+  api.page.mockResolvedValueOnce({ data: { total: 1, list: [other] } });
+  await expect(note()['refresh-after-save']()).rejects.toThrow('该流水');
+  expect(note().row).toBeUndefined();
 });
 it('返回余额表时原行已离开当前页，不能定位或打开同名的其他档案', async () => {
   const { root, find, link, last } = await mount();

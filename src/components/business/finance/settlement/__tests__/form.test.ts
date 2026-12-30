@@ -42,9 +42,10 @@ const rows = ['9007199254740993124', '9007199254740993125'].map((lineId, i) => (
 }));
 let cleanup: () => void;
 async function mount(group: 'sale' | 'coop') {
-  const app = renderer.createApp(SettlementForm, { group, documentRow, disabled: false, onReloadList: mocks.reload });
+  const app = renderer.createApp(SettlementForm, { group, documentRow, disabled: false, onReloadList: mocks.reload,
+    refreshAfterSave: group === 'coop' ? mocks.reload : undefined });
   app.provide(VueRuntime.ssrContextKey, { modules: new Set() });
-  for (const name of ['button', 'modal', 'alert', 'tag', 'space', 'input-number', 'select', 'popconfirm']) {
+  for (const name of ['button', 'modal', 'alert', 'spin', 'tag', 'space', 'input-number', 'select', 'popconfirm']) {
     app.component('a-' + name, container(name));
   }
   const root = node('root');
@@ -63,6 +64,56 @@ beforeEach(() => {
 afterEach(() => cleanup?.());
 
 describe('出货与外协结算入口', () => {
+  it('外协调整结算后保留原明细，按新版本继续调整，回读不完整阻止重复提交', async () => {
+    const root = await mount('coop');
+    await click(root, '结算复核');
+    const table = () => all(root).find(el => el.type === 'table')!.props;
+    const delta = () => all(root).find(el => el.type === 'input-number')!.props;
+    const adjust = () => all(root).find(el => el.type === 'popconfirm' && content(el) === '调整结算')?.props;
+    const selected = rows[1];
+    (table().rowSelection ?? table()['row-selection']).onChange([selected.lineId]);
+    await settle();
+    delta()['onUpdate:value']('2.20');
+    await settle();
+    mocks.detail.mockResolvedValueOnce({ data: { ...documentRow, version: 6, number: 'COOP1',
+      rows: [{ ...selected, delta: '2.20', amount: '12.21' }, rows[0]], consumptions: [] } });
+    await adjust()!.onConfirm();
+    await settle();
+    expect(mocks.reload).toHaveBeenCalledWith(documentRow.id);
+    expect(delta().value).toBe('2.20');
+    expect(adjust()!.disabled).toBe(true);
+    expect((table().rowSelection ?? table()['row-selection']).selectedRowKeys).toEqual([selected.lineId]);
+    delta()['onUpdate:value']('3.30');
+    await settle();
+    mocks.detail.mockRejectedValueOnce(new Error('offline'));
+    await adjust()!.onConfirm();
+    await settle();
+    expect(mocks.submit).toHaveBeenLastCalledWith('/admin/finance/settlement/coop/adjustSettlement', {
+      id: documentRow.id, version: 6, lineIds: [selected.lineId], delta: '3.30',
+    });
+    expect(all(root).some(el => el.type === 'modal')).toBe(true);
+    expect(all(root).find(el => el.type === 'alert')?.props.message).toContain('已调整结算');
+    expect(adjust()).toBeUndefined();
+  });
+  it.each([undefined, 30004, 30005])('调整结算异常 %s 时原窗提示核对，不保留金额或允许重发', async (code) => {
+    const root = await mount('coop');
+    await click(root, '结算复核');
+    const table = all(root).find(el => el.type === 'table')!.props;
+    (table.rowSelection ?? table['row-selection']).onChange([rows[0].lineId]);
+    await settle();
+    all(root).find(el => el.type === 'input-number')!.props['onUpdate:value']('2.20');
+    await settle();
+    const confirm = all(root).find(el => el.type === 'popconfirm' && content(el) === '调整结算')!.props.onConfirm;
+    mocks.submit.mockRejectedValueOnce({ code });
+    await confirm();
+    await settle();
+    expect(mocks.reload).toHaveBeenCalledTimes(1);
+    expect(all(root).some(el => el.type === 'modal')).toBe(true);
+    expect(all(root).find(el => el.type === 'alert')?.props.message).toContain(code === 30005 ? '权限' : '结果未知');
+    expect(all(root).some(el => el.type === 'input-number' || el.type === 'popconfirm')).toBe(false);
+    await confirm();
+    expect(mocks.submit).toHaveBeenCalledTimes(1);
+  });
   it('授权后可以打开出货结算，筛选后按完整行键选齐并财审', async () => {
     const root = await mount('sale');
     await click(root, '出货结算');

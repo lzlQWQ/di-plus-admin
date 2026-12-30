@@ -146,6 +146,7 @@ function mount(kind: Kind, previewOnly = false) {
   app.provide(ssrContextKey, { modules: new Set() });
   for (const tag of [
     'a-button',
+    'a-spin',
     'a-space',
     'a-tag',
     'a-radio',
@@ -470,9 +471,12 @@ describe('双向核销与往来科目', () => {
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('超出本次可用额度 12.34'));
     expect(api.postRequest).not.toHaveBeenCalled();
     await click(root, '填入上限');
+    const saved = { ...row, id: '9007199254740993225', version: 0, sourceVersion: 1, targetVersion: 8,
+      amount: '12.34', remark: '', remaining: '0.00' };
+    api.postRequest.mockResolvedValueOnce({ data: saved.id });
     api.getRequest
       .mockResolvedValueOnce({ data: { ...posted, version: 1 } })
-      .mockResolvedValueOnce({ data: { version: 1, remaining: '19.63', list: [] } });
+      .mockResolvedValueOnce({ data: { version: 1, remaining: '19.63', list: [row, saved] } });
     await click(root, '保存草稿');
     expect(api.postRequest).toHaveBeenCalledWith('/admin/finance/advance/matches', {
       sourceId: id,
@@ -482,6 +486,39 @@ describe('双向核销与往来科目', () => {
       amount: '12.34',
     });
     expect(content(root)).toContain('19.63');
+    const matchPanel = () => all(root).filter((el) => el.type === 'panel' && el.props.open).at(-1)!.props;
+    expect(matchPanel().title).toContain('修改抵扣');
+    expect(matchPanel().draft).toMatchObject({ targetId: target.targetId, amount: saved.amount });
+    expect(all(root).some((el) => el.type === 'a-radio')).toBe(false);
+    all(root).find((el) => el.props['aria-label'] === '核销备注')!.props['onUpdate:value']('复核额度');
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: saved.id });
+    api.getRequest
+      .mockResolvedValueOnce({ data: { ...posted, version: 2 } })
+      .mockResolvedValueOnce({ data: { version: 2, remaining: '19.63', list: [
+        { ...saved, version: 1, targetVersion: 9, sourceVersion: 2, remark: '复核额度' },
+      ] } });
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/finance/advance/matches', {
+      id: saved.id, version: 0, sourceId: id, sourceVersion: 1, targetId: target.targetId, targetVersion: 8, remark: '复核额度',
+    });
+    expect(matchPanel().draft.remark).toBe('复核额度');
+    expect(all(root).find((el) => el.type === 'a-button' && content(el) === '保存草稿')?.props.disabled).toBe(true);
+  });
+  it('保存后核销记录消失，保留子窗并阻止再占用', async () => {
+    const root = await show();
+    await click(root, '修改草稿');
+    all(root).find((el) => el.props['aria-label'] === '核销备注')!.props['onUpdate:value']('补充');
+    await settle();
+    api.putRequest.mockResolvedValueOnce({ data: row.id });
+    api.getRequest
+      .mockResolvedValueOnce({ data: { ...posted, version: 1 } })
+      .mockResolvedValueOnce({ data: { version: 1, remaining: '19.63', list: [{ ...row, id: '9007199254740993255' }] } });
+    await click(root, '保存草稿');
+    expect(all(root).filter((el) => el.type === 'panel' && el.props.open)).toHaveLength(2);
+    expect(all(root).some((el) => el.type === 'a-alert' && el.props.message?.includes('草稿已保存'))).toBe(true);
+    expect(content(root)).not.toContain('保存草稿');
   });
   it('仅备注有修改权时支持清空，不回传金额', async () => {
     api.denied.add('write:financeAdvance.matchAmount');
@@ -836,6 +873,10 @@ describe('财务单据草稿', () => {
       draft.lines[0].reason = '金额核对';
       await settle();
       expect(content(root)).toContain('100.67');
+      const saved = { ...record, version: 3, partnerType: config(kind).payable ? 'SUPPLIER' : 'CUSTOMER', partnerId: id,
+        lines: [{ ...record.lines[0], amount: '100.17', reason: '金额核对' }] };
+      api.postRequest.mockResolvedValueOnce({ data: id });
+      api.getRequest.mockResolvedValueOnce({ data: saved });
       await click(root, '保存草稿');
       expect(api.postRequest).toHaveBeenCalledWith(
         '/admin/finance/' + kind,
@@ -848,7 +889,11 @@ describe('财务单据草稿', () => {
         }),
         undefined
       );
-      expect(editor.visible).toBe(false);
+      expect(editor.visible).toBe(true);
+      expect(api.getRequest).toHaveBeenLastCalledWith('/admin/finance/' + kind + '/' + id);
+      expect(panel().draft).toMatchObject(saved);
+      expect(panel().dirty).toBe(false);
+      expect(all(root).find((el) => el.type === 'a-button' && content(el) === '保存草稿')?.props.disabled).toBe(true);
     }
   );
   it('更新只传差异和稳定行键，拒绝清空必填项', async () => {
@@ -930,12 +975,47 @@ describe('财务单据草稿', () => {
     await settle();
     expect(panel().draft.receiptNo).toBeUndefined();
     expect(panel().draft.lines[0].id).toBeUndefined();
+    const saved = { ...record, id: '9007199254740993211', version: 3, number: 'R1002', receiptNo: null,
+      lines: [{ ...record.lines[0], id: '9007199254740993213' }] };
+    api.postRequest.mockResolvedValueOnce({ data: saved.id });
+    api.getRequest.mockResolvedValueOnce({ data: saved });
+    const tabs = () => all(root).find((el) => el.type === 'a-tabs')!.props;
+    tabs()['onUpdate:activeKey']('remark');
+    await settle();
     await click(root, '保存草稿');
     const body = api.postRequest.mock.calls[0][1];
     expect(body).not.toHaveProperty('number');
     expect(body).not.toHaveProperty('id');
     expect(body).not.toHaveProperty('receiptNo');
     expect(body.lines[0].amount).toBe('35.53');
+    expect(panel().draft).toMatchObject(saved);
+    expect(panel().dirty).toBe(false);
+    expect(panel().draft.receiptNo).toBeNull();
+    expect(tabs()['active-key'] ?? tabs().activeKey).toBe('remark');
+    panel().draft.lines[0].amount = '37';
+    api.putRequest.mockResolvedValueOnce({ data: saved.id });
+    api.getRequest.mockResolvedValueOnce({ data: { ...saved, version: 4, status: 'APPROVED' } });
+    await settle();
+    await click(root, '保存草稿');
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+    expect(api.putRequest).toHaveBeenCalledWith('/admin/finance/advance', {
+      id: saved.id, version: 3, lines: [{ id: saved.lines[0].id, amount: '37' }],
+    }, undefined);
+    expect(panel().draft.version).toBe(4);
+    expect(editor.visible).toBe(true);
+    expect(content(root)).not.toContain('保存草稿');
+  });
+  it('成功但未返回主键不猜测新单，保留窗口提示且不得重复保存', async () => {
+    api.getRequest.mockResolvedValueOnce({ data: record });
+    api.postRequest.mockResolvedValueOnce({ data: undefined });
+    const { editor, root } = mount('advance');
+    await editor.showModal(id, true);
+    await settle();
+    await click(root, '保存草稿');
+    expect(editor.visible).toBe(true);
+    expect(api.getRequest).toHaveBeenCalledTimes(1);
+    expect(all(root).some((el) => el.type === 'a-alert' && el.props.message?.includes('已保存草稿'))).toBe(true);
+    expect(content(root)).not.toContain('保存草稿');
   });
   it('已过账没有保存或反审核入口，冲销单独授权', async () => {
     api.getRequest.mockResolvedValueOnce({ data: { ...record, status: 'POSTED' } });
@@ -957,7 +1037,7 @@ describe('财务单据草稿', () => {
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('凭证科目'));
     expect(api.postRequest).not.toHaveBeenCalled();
   });
-  it('结果不明后关闭草稿并刷新，禁止连点', async () => {
+  it('结果不明后留窗提醒核对，禁止连点及后续盲目重提', async () => {
     api.getRequest.mockResolvedValueOnce({ data: record });
     api.putRequest.mockRejectedValueOnce({ data: { code: 30004 } });
     const { editor, root, panel } = mount('advance');
@@ -968,7 +1048,11 @@ describe('财务单据草稿', () => {
     const save = all(root).find((el) => el.props.onClick && content(el).trim() === '保存草稿')!.props.onClick;
     await Promise.all([save(), save()]);
     expect(api.putRequest).toHaveBeenCalledTimes(1);
-    expect(editor.visible).toBe(false);
+    expect(editor.visible).toBe(true);
+    await settle();
+    expect(content(root)).not.toContain('保存草稿');
+    await save();
+    expect(api.putRequest).toHaveBeenCalledTimes(1);
     expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('请求结果未知'));
   });
 });
@@ -982,6 +1066,61 @@ describe('对账与收付核销明细', () => {
     sourceAmount: '199.83',
     sourceRemaining: '187.52',
   };
+  it.each([true, false])('批量组单回填首张草稿，仅在返回完整主键时继续编辑 %s', async (complete) => {
+    const kind = 'receivablestatement';
+    const sourceType = config(kind).originTypes[0];
+    const { editor, root, panel } = mount(kind);
+    await editor.showModal();
+    await settle();
+    const line = { ...origin, sourceType, amount: origin.sourceAmount, subjectId: '201' };
+    const field = (label: string) => all(root).find((el) => el.props['aria-label'] === label)!.props;
+    field('往来对象')['onUpdate:value'](record.partnerId);
+    field('币种')['onUpdate:value'](record.currencyId);
+    field('汇率')['onUpdate:value'](record.exchangeRate);
+    await settle();
+    const origins = [line, { ...line, sourceId: '9007199254740993197', sourceLabel: 'SO-运河' }];
+    api.getRequest.mockResolvedValueOnce({ data: origins });
+    await click(root, '选择来源');
+    const picker = all(root).filter((el) => el.type === 'table').at(-1)!.props;
+    picker.rowSelection.onChange(origins.map((row) => sourceType + ':' + row.sourceId));
+    await settle();
+    await click(root, '带入 2 条');
+    panel().draft.lines[0].subjectId = '201';
+    panel().draft.lines[1].subjectId = '201';
+    const first = { ...record, number: 'AR-1007', lines: [{ ...line, id: record.lines[0].id }] };
+    api.postRequest.mockResolvedValueOnce({ data: complete ? [first.id, '9007199254740993193'] : [first.id] });
+    if (complete) api.getRequest.mockResolvedValueOnce({ data: first });
+    await settle();
+    await click(root, '批量组单');
+    const confirm = api.confirm.mock.calls[0][0];
+    await confirm.onOk();
+    confirm.afterClose();
+    await settle();
+    expect(api.postRequest).toHaveBeenCalledWith('/admin/finance/receivablestatement/reviews/group', expect.objectContaining({
+      lines: [expect.objectContaining({ sourceId: line.sourceId }), expect.objectContaining({ sourceId: '9007199254740993197' })],
+    }));
+    expect(editor.visible).toBe(true);
+    expect(content(root)).not.toContain('批量组单');
+    if (complete) {
+      expect(api.getRequest).toHaveBeenCalledWith('/admin/finance/receivablestatement/' + first.id);
+      expect(panel().draft).toMatchObject(first);
+      expect(panel().dirty).toBe(false);
+      all(root).find((el) => el.type === 'a-tabs')!.props['onUpdate:activeKey']('remark');
+      await settle();
+      field('备注')['onUpdate:value']('只改首张');
+      await settle();
+      api.putRequest.mockResolvedValueOnce({ data: first.id });
+      api.getRequest.mockResolvedValueOnce({ data: { ...first, version: 2, remark: '只改首张' } });
+      await click(root, '保存草稿');
+      expect(api.putRequest).toHaveBeenCalledTimes(1);
+      expect(panel().draft).toMatchObject({ id: first.id, version: 2, remark: '只改首张' });
+    } else {
+      expect(api.getRequest).toHaveBeenCalledTimes(1);
+      expect(content(root)).not.toContain('保存草稿');
+      expect(all(root).some((el) => String(el.props.message).includes('已保存'))).toBe(true);
+    }
+    expect(api.postRequest).toHaveBeenCalledTimes(1);
+  });
   it.each(['receivablestatement', 'payablestatement', 'receipt', 'payout', 'prepayment'] as const)(
     '%s 从实际选择器带入，保留金额与来源版本，禁止回传只读列',
     async (kind) => {

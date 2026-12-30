@@ -1,3 +1,4 @@
+import { RecordTable } from '/@/test-utils/reference-layout';
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
 import { ssrContextKey } from 'vue';
 import * as VueRuntime from 'vue';
@@ -10,11 +11,21 @@ import type { Origin } from '/@/api/business/finance/finance-api';
 
 const mocks = vi.hoisted(() => ({
   origins: vi.fn(),
+  reference: vi.fn(),
   picked: vi.fn(),
   canPick: vi.fn(),
   canViewInstallments: vi.fn(),
   view: vi.fn(),
   current: true,
+}));
+vi.mock('/@/lib/axios', () => ({ getRequest: mocks.reference }));
+vi.mock('/@/store/modules/system/user', () => ({
+  useUserStore: () => ({
+    permissionsReady: true,
+    dynamicResources: new Set(['stockSale', 'stockSalereturn']),
+    hasPermission: () => true,
+    canViewField: () => true,
+  }),
 }));
 vi.mock('ant-design-vue', () => ({
   theme: { useToken: () => ({ token: { value: {} } }) },
@@ -26,7 +37,7 @@ vi.mock('/@/api/business/finance/finance-model', () => ({
 }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => mocks.current }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({ default: container('panel') }));
-vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: container('table') }));
+vi.mock('/@/components/framework/record-list/record-table.vue', () => ({ default: RecordTable }));
 
 const component = Picker as unknown as Record<string, unknown>;
 if (!component.render && component.ssrRender) {
@@ -77,6 +88,7 @@ async function mount(excluded: string[] = [], prepayment = false) {
   return { root, picker, find, table, rows };
 }
 beforeEach(() => {
+  mocks.reference.mockReset().mockResolvedValue({ data: { columns: [], rows: [] } });
   mocks.origins.mockReset().mockResolvedValue({ data: [source] });
   mocks.picked.mockClear();
   mocks.canPick.mockReset().mockReturnValue(true);
@@ -86,6 +98,28 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('财务来源批量选取', () => {
+  it('来源字段按销售单头查询，选入后仍使用原始明细主键，保留单号且不写入引用值', async () => {
+    const record = { ...source, sourceDocumentId: '9007199254740993170' };
+    mocks.origins.mockResolvedValueOnce({ data: [record] });
+    mocks.reference.mockResolvedValueOnce({ data: {
+      columns: [{ code: 'ext_work', label: '跟单' }],
+      rows: [{ id: record.sourceDocumentId, values: { ext_work: '原单跟单人' } }],
+    } });
+    const { table, root, rows } = await mount();
+    await settle();
+    expect(mocks.reference).toHaveBeenCalledOnce();
+    expect(mocks.reference).toHaveBeenCalledWith('/admin/pageFields/stockSale/references', { ids: record.sourceDocumentId, view: 'list' });
+    const extra = table().columns.find((column: { reference?: boolean }) => column.reference);
+    expect(extra?.title).toBe('销售出库·跟单');
+    expect(extra?.companyDisplay(rows()[0])).toBe('原单跟单人');
+    expect(rows()[0].sourceLabel).toBe('SO-01');
+    table().rowSelection.onChange(['SALE:' + record.sourceId]);
+    await settle();
+    await click(root, '带入 1 条');
+    expect(mocks.picked).toHaveBeenCalledWith([record]);
+    expect(extra?.companyDisplay(record)).toBe('—');
+  });
+
   it.each([true, false])('采购分期提醒按字段权限显示且不带入预付款草稿 %s', async (allowed) => {
     mocks.canViewInstallments.mockReturnValue(allowed);
     const purchase = { ...source, sourceType: 'FABRIC_PURCHASE' };
