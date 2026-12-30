@@ -737,5 +737,7 @@ export const TABLE_ID_CONST = {
     SAMPLE_WAGE_CAPACITY_SOURCE: 31979, // 计件产能来源
     PRODUCT_SIZE_PART_GENERATE_PREVIEW: 31980, // 尺寸部位生成尺寸差异预览
     ITEM_SIZE_GROUP_SWITCH: 31982, // 款号换组来源核对
+    SAMPLE_BATCH_VARIANTS: 31983, // 同款批量报价色码选择
+    DISPATCH_TICKET_PROCESSES: 31984, // 扫码派工选择本制单工序
   },
 };
