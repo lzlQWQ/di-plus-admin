@@ -22,6 +22,14 @@
           >{{ checkedWebsite(row.website)?.host }}</a
         >
         <template v-else>{{ value(row, field) ?? '—' }}</template>
+        <template v-if="row && field === 'categoryIds'">
+          <template v-for="(id, i) in row.categoryIds" :key="id">
+            <div v-if="categoryText(id)" class="reference">{{ row.categoryPaths?.[i] }} · {{ categoryText(id) }}</div>
+          </template>
+        </template>
+        <div v-if="row && field === 'primaryCategoryId' && categoryText(row.primaryCategoryId)" class="reference">
+          {{ categoryText(row.primaryCategoryId) }}
+        </div>
       </div>
     </template>
   </div>
@@ -34,6 +42,7 @@
   import FilePreview from '/@/components/support/file-preview/index.vue';
   import { displayDecimal } from '/@/lib/decimal';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useIdReferences } from '/@/components/business/srm/references';
 
   const props = defineProps<{ previous?: Profile; proposed?: Profile; compare?: boolean; archiveType: ArchiveType }>();
   const user = useUserStore();
@@ -88,6 +97,16 @@
     return result;
   });
   const visibleFields = computed(() => [...changes.value, ...fields.value.filter((key) => !changes.value.has(key))]);
+  // 快照仍以审批当时的路径比较，当前源字段仅作对照，不参与差异判定。
+  const categoryText = useIdReferences({
+    source: 'srmDirectory', slot: 'snapshotCategory', label: '当前供货分类', view: 'detail',
+    enabled: () => user.hasPermission('srm:profile:query') &&
+      (fields.value.includes('categoryIds') || fields.value.includes('primaryCategoryId')),
+    ids: () => snapshots.value.flatMap((row) => [
+      ...(fields.value.includes('categoryIds') ? row?.categoryIds ?? [] : []),
+      ...(fields.value.includes('primaryCategoryId') && row?.primaryCategoryId ? [row.primaryCategoryId] : []),
+    ]),
+  });
   function value(row: Profile | undefined, key: Key) {
     if (!row) return;
     if (key === 'ownerId') return row.ownerName;
@@ -124,5 +143,10 @@
     color: var(--di-link);
     background: color-mix(in srgb, var(--di-link) 9%, var(--di-canvas));
     font-weight: 600;
+  }
+  .reference {
+    color: var(--di-secondary);
+    font-weight: normal;
+    margin-top: 4px;
   }
 </style>

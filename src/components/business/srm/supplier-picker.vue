@@ -22,14 +22,20 @@
       <div class="table-btn-block">
         <div class="table-operate-block">点击行选定供方。{{ options.itemIds ? '按所有明细的最低等级排序。' : '' }}限制合作排在最后。</div>
         <div class="table-setting-block">
-          <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.SRM.SELECTION_PICKER" :refresh="load" :show-fullscreen="false" />
+          <TableOperator
+            v-model="columns"
+            :table-id="TABLE_ID_CONST.SRM.SELECTION_PICKER"
+            :refresh="load"
+            :show-fullscreen="false"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="error" type="error" show-icon :message="error" />
       <a-alert v-else-if="conflicts.length" type="warning" show-icon message="请核对供货范围" :description="conflicts.join('；')" />
       <RecordTable
         v-if="!error && columns.length"
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :query="header"
         :pagination="false"
@@ -38,7 +44,7 @@
         :loading="loading"
         :custom-row="clickRow"
         row-key="archiveId"
-        :scroll="{ y: 'max(180px, calc(100dvh - 390px))' }"
+        :scroll="{ x: 'max-content', y: 'max(180px, calc(100dvh - 390px))' }"
         @query-change="page = 1"
       >
         <template #bodyCell="{ column, record }">
@@ -47,6 +53,7 @@
           <template v-else-if="column.dataIndex === 'lines'">
             <div v-for="(line, i) in record.lines" :key="i" class="basis">
               {{ basis(line) }}
+              <div v-if="lineText(line)" class="reference">{{ lineText(line) }}</div>
             </div>
           </template>
           <template v-else-if="column.dataIndex === 'website'">
@@ -73,9 +80,13 @@
     </div>
     <div v-if="pending" class="confirm">
       <strong>{{ pending.code }} · {{ pending.name }}</strong>
+      <div v-if="partyColumns.length" class="reference">{{ referenceText(partyColumns, pending) }}</div>
       <a-alert v-if="pending.warning" show-icon type="warning" message="请注意，当前选择为低等级供应商" />
       <a-alert v-if="pending.limited" show-icon type="warning" message="所选供方存在限制合作分类" />
-      <div v-for="(line, i) in pending.lines" :key="i">{{ basis(line) }}</div>
+      <div v-for="(line, i) in pending.lines" :key="i">
+        {{ basis(line) }}
+        <div v-if="lineText(line)" class="reference">{{ lineText(line) }}</div>
+      </div>
       <a-alert v-if="blocked" type="error" :message="blocked" />
       <a-textarea
         v-else-if="needReason"
@@ -106,6 +117,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { message } from 'ant-design-vue';
   import { selectionApi } from '/@/api/business/srm/selection/selection-api';
@@ -133,6 +145,7 @@
   import { captureSession, getSessionGeneration, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { archiveTypeOf, referenceText, usePartyReferences, useSelectionItems, useSrmReference } from './references';
 
   const emit = defineEmits<{ select: [choice: SupplierChoice] }>();
   const user = useUserStore();
@@ -209,6 +222,30 @@
     return [...group(false), ...group(true)];
   });
   const rows = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...columns.value, ...partyColumns.value],
+  );
+  const shown = (key: string) => !!pending.value || referenceVisible(key);
+  const currentRows = () => (pending.value ? [pending.value] : rows.value);
+  const selectedField = (key: string) => allowed.value && !error.value && user.canViewField('srmSelection', key);
+  const partyColumns = usePartyReferences<Candidate>({
+    rows: currentRows,
+    enabled: () => shown('name') && selectedField('archiveId') && selectedField('archiveName'),
+    id: (row) => row.archiveId,
+    type: (row) => {
+      if (options.value?.scene !== 'BID') return 1;
+      if (!selectedField('mainName')) return;
+      const type = archiveTypeOf(row.lines[0]?.mainName);
+      return row.lines.every((line) => archiveTypeOf(line.mainName) === type) ? type : undefined;
+    },
+  });
+  const basisRows = computed(() => currentRows().flatMap((row) => row.lines));
+  const categoryColumns = useSrmReference<CandidateLine>({
+    source: 'srmDirectory', slot: 'category', label: '供货分类', rows: () => basisRows.value, id: (line) => line.categoryId,
+    enabled: () => shown('lines') && selectedField('categoryId') && selectedField('categoryName'),
+  });
+  const itemColumns = useSelectionItems(() => basisRows.value, () => shown('lines') && selectedField('itemId') && selectedField('mainName'));
+  const lineText = (line: CandidateLine) => referenceText([...categoryColumns.value, ...itemColumns.value], line);
   const list = useRecordList(() => rows.value, { key: (r) => r.archiveId, disabled: () => loading.value, open: choose });
   function clickRow(row: Candidate, index: number) {
     const attrs = list.customRow(row, index);
@@ -323,6 +360,7 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
+  .reference,
   .picker .table-operate-block {
     color: var(--di-secondary);
   }

@@ -3,7 +3,7 @@
     ref="panel"
     :open="open"
     :title="title"
-    :navigation="batch && !justCreated ? navigation : undefined"
+    :navigation="batch && !blocked && navigation?.recordKey === batch.id ? navigation : undefined"
     :busy="busy || !!action"
     :tracking-ready="!loading"
     :draft="draft"
@@ -14,8 +14,8 @@
     @close="close"
   >
     <a-skeleton v-if="loading" active />
+    <a-alert v-else-if="blocked" show-icon type="warning" :message="blocked" />
     <template v-else>
-      <a-alert v-if="blocked" show-icon type="warning" :message="blocked" />
       <template v-if="creating">
         <RecordSection title="登记来源" hint="同批同内容可重复核对，更正原始数据请更换批次号。">
           <a-form class="fields" layout="vertical" :model="draft" :disabled="saving">
@@ -110,11 +110,12 @@
           </a-button>
         </div>
         <RecordTable
+          @column-visibility="rowAnchors.changed"
           ref="detailTable"
           :key="batch.id"
           v-bind="lineList.table"
           :table-id="TABLE_ID_CONST.SRM.MIGRATION_LINES"
-          :columns="lineColumns"
+          :columns="[...lineColumns, ...linkedColumns]"
           :data-source="details"
           :local-page="localPage"
           :local-value="lineText"
@@ -158,7 +159,7 @@
     <template #footer>
       <a-space wrap>
         <a-button :disabled="busy || !!action" @click="requestClose">{{ creating ? '取消' : '关闭' }}</a-button>
-        <a-button v-if="creating && can('precheck')" type="primary" :loading="saving" :disabled="!canPrecheck" @click="precheck(true)"
+        <a-button v-if="creating && can('precheck') && !blocked" type="primary" :loading="saving" :disabled="!canPrecheck" @click="precheck"
           >预检并查看差异</a-button
         >
         <a-button v-if="checked && can('retry')" :disabled="!canRetry" @click="ask('retry')">重跑预检</a-button>
@@ -207,6 +208,7 @@
   </a-modal>
 </template>
 <script setup lang="ts">
+  import { useReferenceAnchors } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
   import { message } from 'ant-design-vue';
   import type { Batch, BatchFields, MigrationLine, SourceLine } from '/@/api/business/srm/migration/migration-model';
@@ -220,6 +222,7 @@
   import { useRecordList, type RecordNavigation } from '/@/components/framework/record-list';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
+  import { validRecord, useSaveReceipt } from '../retained';
   import RecordSection from '/@/components/framework/record-panel/record-section.vue';
   import {
     resource,
@@ -239,10 +242,11 @@
   import { errorReporter } from '/@/lib/error-reporter';
   import { captureSession, isCurrentSession, readSaveFailure } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { usePartyReferences, useSrmReference } from '/@/components/business/srm/references';
   import type { Id } from '/@/types/id';
 
   defineProps<{ navigation?: RecordNavigation }>();
-  const emit = defineEmits<{ reloadList: [] }>();
+  const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
   const user = useUserStore();
   const extra = useInlineFields(resource);
@@ -257,10 +261,10 @@
   const saving = ref(false);
   const busy = computed(() => loading.value || saving.value);
   const blocked = ref('');
+  const { capture } = useSaveReceipt(panel, blocked);
   const collapsed = ref(false);
   const batch = ref<Batch>();
   const creating = ref(false);
-  const justCreated = ref(false);
   const draft = ref<Omit<BatchFields, 'cutoffTime'> & { cutoffTime?: string | null; lines?: string }>({});
   const hasSourceData = computed(() => !!draft.value.lines?.trim());
   function sourceChanged() {
@@ -268,7 +272,7 @@
   }
   const dirty = computed(
     () =>
-      creating.value &&
+      creating.value && !blocked.value &&
       (extra.dirty.value ||
         !!(draft.value.batchNo || draft.value.sourceSystem || draft.value.objectType || draft.value.lines || draft.value.cutoffTime))
   );
@@ -327,6 +331,41 @@
         width: ['difference', 'scores', 'reason'].includes(dataIndex) ? 300 : dataIndex === 'lineNo' ? 100 : 166,
       }));
   });
+  // 仅以服务端预检确认的本系统档案 ID 作关联。未校验或已跳过的导入值、原系统流水号不能用于查档。
+  const verified = computed(() => details.value.filter((line) =>
+    (line.result === 'READY' || line.result === 'SUCCESS') && !!line.source && !line.source.unreadable
+  ));
+  const mayReadSource = () => open.value && can('query') && !blocked.value && !loading.value && !!batch.value &&
+    ['objectType', 'lines', 'result'].every(view) && verified.value.length > 0;
+  const archiveBatch = () => ['SUPPLIER', 'FACTORY'].includes(batch.value?.objectType ?? '');
+  const verifiedRows = computed(() => new Set(verified.value));
+  const verifiedRow = (line: MigrationLine) => verifiedRows.value.has(line);
+  const rowAnchors = useReferenceAnchors();
+  const linked = (key: string) => view(key) && rowAnchors.visible(key);
+  const parties = usePartyReferences<MigrationLine>({
+    rows: () => verified.value, current: true, view: 'detail',
+    enabled: () => mayReadSource() && (archiveBatch() ? linked('targetId') :
+      ['HISTORY', 'RELATION', 'SCORE', 'RECONCILE', 'ACCOUNT', 'MATERIAL'].includes(batch.value?.objectType ?? '') && linked('archiveId')),
+    id: (line) => verifiedRow(line) ? (archiveBatch() ? line.source?.targetId : line.source?.archiveId) : undefined,
+    type: () => batch.value?.objectType === 'FACTORY' ? 2 : ['SUPPLIER', 'MATERIAL'].includes(batch.value?.objectType ?? '') ? 1 : 'both',
+  });
+  const categories = useSrmReference<MigrationLine>({
+    source: 'srmDirectory', slot: 'category', label: '当前供货分类', rows: () => verified.value, view: 'detail',
+    enabled: () => mayReadSource() && (batch.value?.objectType === 'CATEGORY' ? linked('targetId') :
+      ['RELATION', 'SCORE', 'RECONCILE', 'MATERIAL'].includes(batch.value?.objectType ?? '') && linked('categoryId')),
+    id: (line) => verifiedRow(line) ? (batch.value?.objectType === 'CATEGORY' ? line.source?.targetId : line.source?.categoryId) : undefined,
+  });
+  function useMaterialColumns(source: string, name: string) {
+    const match = (line: MigrationLine) => line.source?.mainName === name;
+    return useSrmReference<MigrationLine>({
+      source, slot: 'material', label: '当前' + name, view: 'detail', rows: () => verified.value.filter(match),
+      enabled: () => mayReadSource() && batch.value?.objectType === 'MATERIAL' && view('mainName') && linked('targetId') && verified.value.some(match),
+      id: (line) => verifiedRow(line) && match(line) ? line.source?.targetId : undefined,
+    });
+  }
+  const fabrics = useMaterialColumns('materialItem', '面料');
+  const accessories = useMaterialColumns('materialAccessory', '辅料');
+  const linkedColumns = computed(() => [...parties.value, ...categories.value, ...fabrics.value, ...accessories.value]);
   function lineText(row: MigrationLine, key: string) {
     if (!view('lines') || !view(key)) return;
     if (key === 'result') return row.result && SRM_MIGRATION_RESULT_ENUM[row.result].desc;
@@ -380,7 +419,6 @@
     blocked.value = '';
     collapsed.value = false;
     creating.value = !id;
-    justCreated.value = false;
     draft.value = id ? {} : { templateVersion: 'SRM-1' };
     tab.value = 'all';
     loading.value = true;
@@ -418,7 +456,7 @@
     errorReporter.captureError(error);
   }
   const canPrecheck = computed(() => creating.value && can('precheck') && !missing.value.length && !blocked.value && !loading.value);
-  async function precheck(review = false) {
+  async function precheck() {
     const ticket = sequence;
     if (!canPrecheck.value || !current(ticket) || saving.value) return;
     saving.value = true;
@@ -431,16 +469,21 @@
       if (parsed.value.issue) return message.warning(parsed.value.issue);
       if (!extra.validate()) return;
       const payload = extra.attach({ batchNo, sourceSystem, objectType, cutoffTime, templateVersion, lines: parsed.value.lines });
-      const { data } = await api.precheck(payload);
+      const retain = capture(() => ticket === sequence && open.value && isCurrentSession(session));
+      const data = (await api.precheck(payload))?.data;
       if (!current(ticket)) return;
       message.success('批次已登记，请核对逐行结果。');
-      emit('reloadList');
-      if (!review) return close();
-      justCreated.value = true;
+      emit('reloadList', data?.id);
       creating.value = false;
       draft.value = {};
-      batch.value = data;
-      await extra.load(data.id, data.version, false, data, false);
+      return await retain(async () => {
+        if (!validRecord(data, data?.id) || (data.batchNo && data.batchNo !== batchNo) ||
+            (data.objectType && data.objectType !== objectType) || (objectType === 'RECONCILE' && !can('reconcile'))) return false;
+        await extra.load(data.id, data.version, false, data, false, true);
+        if (!current(ticket) || !extra.ready.value || extra.problem.value) return false;
+        batch.value = data;
+        return true;
+      }, '批次已登记');
     } catch (error) {
       if (current(ticket)) handleFailure(error);
     } finally {
@@ -497,19 +540,27 @@
     if (op === 'resolve' && (!reason.value.trim() || !target.value || target.value.id !== lineList.single?.id)) return;
     saving.value = true;
     try {
-      const { data } =
+      const retain = capture(() => ticket === sequence && open.value && isCurrentSession(session));
+      const response =
         op === 'resolve'
           ? await api.resolve(row, target.value!.id, reason.value.trim())
           : op === 'retry'
           ? await api.retry(row)
           : await api.importBatch(row);
-      if (!current(ticket) || data.id !== row.id) return;
-      batch.value = data;
-      resetDetails();
-      await extra.load(data.id, data.version, false, data, false);
       if (!current(ticket)) return;
-      message.success(op === 'resolve' ? '已记录跳过原因' : op === 'retry' ? '已重跑预检' : '已处理，请核对逐行结果');
-      emit('reloadList');
+      const data = response?.data;
+      const label = op === 'resolve' ? '已记录跳过原因' : op === 'retry' ? '已重跑预检' : '已处理，请核对逐行结果';
+      message.success(label);
+      emit('reloadList', row.id);
+      await retain(async () => {
+        if (!validRecord(data, row.id, row.version) || (data.objectType === 'RECONCILE' && !can('reconcile'))) return false;
+        await extra.load(data.id, data.version, false, data, false, true);
+        if (!current(ticket) || !extra.ready.value || extra.problem.value) return false;
+        await lineList.refreshAfterSave(() => {
+          batch.value = data;
+        });
+        return current(ticket);
+      }, label);
     } catch (error) {
       if (current(ticket)) handleFailure(error);
     } finally {

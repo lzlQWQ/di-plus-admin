@@ -23,9 +23,10 @@
           placeholder="选择封存时间"
           @update:value="choose"
         />
-        <a-button :loading="loading" @click="showModal(selected)">刷新版本</a-button>
+        <a-button :loading="loading" @click="showModal(selected ?? requested, receipt)">刷新版本</a-button>
       </a-space>
-      <a-alert v-if="failed" type="error" show-icon message="封存记录加载失败，请刷新版本或核对权限" />
+      <a-alert v-if="!loading && receipt && !edition" type="warning" show-icon :message="receipt" />
+      <a-alert v-else-if="failed" type="error" show-icon message="封存记录加载失败，请刷新版本或核对权限" />
       <slot v-else-if="edition" :edition="edition" />
       <a-empty v-else-if="!loading" :description="options.length ? '请选择一个封存版本' : '暂无可查看的封存版本'" />
     </RecordPanel>
@@ -58,6 +59,8 @@
   const failed = ref(false);
   const items = shallowRef<SelectionEdition[]>([]);
   const selected = ref<Id>();
+  const requested = ref<Id>();
+  const receipt = ref('');
   const visible = computed(() => items.value.filter((item) =>
     item.report === props.params.report && (item.report !== 'DETAIL' || item.scene === props.params.scene) && canReadEditions(item)
   ));
@@ -73,30 +76,39 @@
   });
   function choose(value?: string | number) {
     selected.value = visible.value.find((item) => item.id === value)?.id;
+    if (selected.value) {
+      requested.value = selected.value;
+      receipt.value = '';
+    }
   }
   let sequence = 0;
   function close() {
     ++sequence;
     open.value = loading.value = failed.value = false;
     selected.value = undefined;
+    requested.value = undefined;
+    receipt.value = '';
     items.value = [];
   }
   watch([allowed, getSessionGeneration, () => user.fieldPermissions, () => user.permissionVersion, () => props.params.report, () => props.params.scene], close);
   onBeforeUnmount(close);
-  async function showModal(id?: Id) {
+  async function showModal(id?: Id, notice = '') {
     if (!allowed.value || loading.value) return;
     const session = captureSession();
     const ticket = ++sequence;
     const current = () => ticket === sequence && isCurrentSession(session) && allowed.value;
     open.value = loading.value = true;
     failed.value = false;
+    requested.value = id;
+    receipt.value = notice;
     items.value = [];
     selected.value = undefined;
     try {
       const { data } = await selectionApi.editions(props.params);
       if (!current()) return;
       items.value = data;
-      choose(id ?? visible.value[0]?.id);
+      // 只有用户主动打开历史记录时默认展示最近版本。新封存必须精确匹配返回的主键。
+      choose(id ?? (notice ? undefined : visible.value[0]?.id));
     } catch (error) {
       if (!current() || isStaleSessionError(error)) return;
       failed.value = true;
@@ -112,17 +124,17 @@
     const ticket = sequence;
     const current = () => ticket === sequence && isCurrentSession(session) && canSeal.value;
     try {
-      const { data } = await selectionApi.seal({ ...props.params });
+      const data = (await selectionApi.seal({ ...props.params }))?.data;
       if (!current()) return;
       message.success('已封存报表');
-      await showModal(data);
+      await showModal(data, '报表已封存，但无法读取本次版本。请刷新版本或核对权限。');
     } catch (error) {
       if (!current() || isStaleSessionError(error)) return;
       errorReporter.captureError(error);
       const { code } = readSaveFailure(error);
       if (!code || code === 30004) {
         message.warning('请求结果未知，请在封存记录中核对后再操作');
-        await showModal();
+        await showModal(undefined, '封存结果未确认，请手动选择版本核对。');
       }
     } finally {
       saving.value = false;

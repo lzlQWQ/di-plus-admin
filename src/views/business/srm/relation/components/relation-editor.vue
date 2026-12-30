@@ -17,6 +17,7 @@
       <div v-if="loading" class="relation-loading" role="status" :aria-label="'正在加载' + title" />
       <a-alert v-else-if="failed" type="error" :message="failed" show-icon />
       <div v-else class="basic-form">
+        <div v-if="(change || row) && linkedColumns.length" class="reference">{{ referenceText(linkedColumns, (change || row)!) }}</div>
         <a-descriptions v-if="row" bordered size="small" :column="{ xs: 1, sm: 1, md: 2 }">
           <a-descriptions-item v-if="view('archiveId')" label="供方">{{
             [canReference(user, archiveType, true) && row.archiveCode, row.archiveName].filter(Boolean).join(' · ') || '—'
@@ -92,6 +93,7 @@
             <CategorySelect
               v-model:value="draft.categoryIds"
               multiple
+              :reference-enabled="changeView('categoryIds')"
               :exclude-ids="excluded"
               :main-name="archiveType === 'FACTORY' ? '加工厂' : archiveType === 'SUPPLIER' ? '原料厂' : undefined"
               :disabled="saving"
@@ -120,7 +122,11 @@
           </a-form-item>
           <a-form-item v-if="action === 'REMOVE' && row.primaryFlag" label="替代主要分类" name="replacementId" required>
             <a-radio-group v-model:value="draft.replacementId">
-              <a-radio v-for="item in candidates" :key="item.id" :value="item.id">{{ item.categoryPath }}</a-radio>
+              <a-radio v-for="item in candidates" :key="item.id" :value="item.id">
+                {{ item.categoryPath }}
+                <span v-if="candidateValues(item.id)" class="reference">{{ candidateValues(item.id) }}</span>
+                <span v-if="categoryValues(item.categoryId)" class="reference">{{ categoryValues(item.categoryId) }}</span>
+              </a-radio>
             </a-radio-group>
             <a-alert v-if="!candidates.length" type="warning" message="没有可替代的有效分类。不能解除最后一个分类，请先追加其他分类或核对权限。" />
           </a-form-item>
@@ -172,7 +178,7 @@
       <a-space wrap>
         <a-button :disabled="saving || uploading" @click="requestClose">{{ canSave ? '取消' : '关闭' }}</a-button>
         <a-button v-if="canSave" type="primary" :loading="saving" :disabled="uploading || noReplacement" @click="save">{{ saveLabel }}</a-button>
-        <template v-if="row && mode === 'DETAIL' && allowActions">
+        <template v-if="!failed && row && mode === 'DETAIL' && allowActions">
           <a-button
             v-for="item in actions"
             :key="item.value"
@@ -183,7 +189,7 @@
             >{{ item.desc }}</a-button
           >
         </template>
-        <a-popconfirm v-if="mayWithdraw" title="确认撤回本次申请？" ok-text="撤回" cancel-text="取消" @confirm="withdraw">
+        <a-popconfirm v-if="!failed && mayWithdraw" title="确认撤回本次申请？" ok-text="撤回" cancel-text="取消" @confirm="withdraw">
           <a-button danger :disabled="saving">撤回申请</a-button>
         </a-popconfirm>
       </a-space>
@@ -211,6 +217,8 @@
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
   import { relationApi } from '/@/api/business/srm/relation/relation-api';
   import type { Decision, RelationAction, RelationMode, RelationVO, RelationChangeVO } from '/@/api/business/srm/relation/relation-model';
+  import { referenceText, useIdReferences } from '/@/components/business/srm/references';
+  import { useRelationReferences } from '../references';
   import {
     actionIssue,
     buildChange,
@@ -224,6 +232,7 @@
   } from '/@/views/business/srm/relation/change';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
+  import { readSaved, useSaveReceipt } from '../../retained';
   import '/@/components/business/product/catalog.less';
 
   const props = defineProps<{ id: Id; mode: RelationMode; archiveType?: 'SUPPLIER' | 'FACTORY'; navigation?: RecordNavigation; allowActions?: boolean;
@@ -231,7 +240,6 @@
   const emit = defineEmits<{ close: []; reloadList: []; startAction: [row: RelationVO, action: RelationAction] }>();
   const user = useUserStore();
   const action = props.mode === 'DETAIL' || props.mode === 'CHANGE' ? undefined : props.mode;
-  const title = action ? SRM_RELATION_ACTION_ENUM[action].desc : props.mode === 'CHANGE' ? '变更与审批' : '供货组合详情';
   const panel = shallowRef<InstanceType<typeof RecordPanel>>();
   const session = captureSession();
   const config = { sessionSnapshot: session };
@@ -255,9 +263,11 @@
   const saving = ref(false);
   const uploading = ref(false);
   const failed = ref('');
+  const { capture } = useSaveReceipt(panel, failed);
   const row = shallowRef<RelationVO>();
   const actions = computed(() => relationActions(user, row.value));
   const change = shallowRef<RelationChangeVO>();
+  const title = computed(() => change.value || props.mode === 'CHANGE' ? '变更与审批' : action ? SRM_RELATION_ACTION_ENUM[action].desc : '供货组合详情');
   const siblings = shallowRef<RelationVO[]>([]);
   const impact = ref('');
   const files = shallowRef<UploadPreviewFile[]>([]);
@@ -292,7 +302,7 @@
   );
   const canSave = computed(() => !loading.value && !failed.value && (mayDecide.value || (editable.value && (!!action || extra.writable.value))));
   const immediate = action && !['STATE', 'TRANSFER'].includes(action);
-  const saveLabel = action ? (immediate ? '确认变更' : '提交申请') : props.mode === 'CHANGE' ? '提交处理结果' : '保存';
+  const saveLabel = computed(() => change.value ? '提交处理结果' : action ? (immediate ? '确认变更' : '提交申请') : '保存');
   const canUpload = computed(() => user.hasPermission('support:file:upload') && user.canEditField('srmRelationChangeCreate', 'attachmentId'));
   function setFiles(next: UploadPreviewFile[]) {
     if (!current() || !canUpload.value) return;
@@ -301,7 +311,7 @@
   }
   const audit = computed(() => {
     const detail = change.value ?? row.value;
-    if (!detail || action) return [];
+    if (!detail || (action && !change.value)) return [];
     const allow = change.value ? changeView : view;
     return [
       { key: 'createBy', label: '创建人', value: detail.createByName },
@@ -315,6 +325,20 @@
     view('categoryId') ? siblings.value.filter((s) => s.id !== props.id && s.enabled && s.primaryFlag === false && s.categoryPath) : []
   );
   const noReplacement = computed(() => action === 'REMOVE' && row.value?.primaryFlag && !candidates.value.length);
+  const mayRead = () => current() && open.value && !loading.value && !failed.value;
+  const linkedColumns = useRelationReferences({
+    rows: () => (change.value ? [change.value] : row.value ? [row.value] : []),
+    changes: () => !!change.value, type: () => props.archiveType, view: 'detail', enabled: mayRead,
+    field: (key) => change.value ? changeView(key) : view(key) && (key !== 'categoryId' || action !== 'ADD'),
+  });
+  const mayReplace = () => mayRead() && action === 'REMOVE' && !!row.value?.primaryFlag && changeView('replacementId') && view('categoryId');
+  const candidateValues = useIdReferences({
+    source: 'srmRelation', slot: 'replacement', label: '供货组合', enabled: mayReplace, ids: () => candidates.value.map((item) => item.id),
+  });
+  const categoryValues = useIdReferences({
+    source: 'srmDirectory', slot: 'replacementCategory', label: '供货分类', enabled: mayReplace,
+    ids: () => candidates.value.flatMap((item) => item.categoryId ? [item.categoryId] : []),
+  });
   const delegated = computed(() => action === 'TRANSFER' && row.value?.ownerId !== user.id);
   const excludedOwners = computed(() => {
     const ids: Id[] = row.value?.ownerId ? [row.value.ownerId] : [];
@@ -340,7 +364,7 @@
         ? '开发环境演练。确认后，该分类和未完成的评估任务将实际转给所选接手人。'
         : '同意后，你将成为该分类的维护人，并接手未完成的评估任务。';
     }
-    switch (action) {
+    switch (change.value ? undefined : action) {
       case 'ADD':
         return '确认后立即追加为其他分类，每次最多 50 个。已解除的分类请从历史组合恢复。';
       case 'PRIMARY':
@@ -414,12 +438,37 @@
   function withdraw() {
     return submit(true);
   }
+  async function refreshSaved(item: RelationVO, id?: Id) {
+    const valid = () => current() && open.value && row.value === item;
+    if (!valid()) return false;
+    if (action) {
+      const submitted = await readSaved(id, relationApi.change);
+      if (!submitted || !valid() || (submitted.action && submitted.action !== action) ||
+          (submitted.archiveId && item.archiveId && submitted.archiveId !== item.archiveId) ||
+          (action !== 'ADD' && submitted.relationId && submitted.relationId !== item.id)) return false;
+      await extra.load(submitted.id, submitted.version, false, submitted, false, true);
+      if (!valid() || !extra.ready.value || extra.problem.value) return false;
+      change.value = submitted;
+      row.value = undefined;
+      files.value = [];
+      draft.value = {};
+    } else {
+      const detail = await readSaved(item.id, relationApi.queryDetail, item.version);
+      if (!detail || !valid() || (detail.archiveId && item.archiveId && detail.archiveId !== item.archiveId)) return false;
+      row.value = detail;
+      await extra.load(detail.id, detail.version, false, detail, editable.value, true);
+      if (!current() || !open.value || row.value !== detail || !extra.ready.value || extra.problem.value) return false;
+    }
+    return true;
+  }
   async function submit(withdrawing: boolean) {
-    if (saving.value || uploading.value || !current() || (withdrawing ? !mayWithdraw.value : !canSave.value)) return;
+    if (saving.value || uploading.value || failed.value || !open.value || !current() || (withdrawing ? !mayWithdraw.value : !canSave.value)) return;
     saving.value = true;
     try {
       const item = row.value;
       const request = change.value;
+      const retain = capture(() => active && open.value && isCurrentSession(session));
+      let id: Id | undefined;
       if (request) {
         const position = { id: request.id, version: request.version };
         if (withdrawing) await relationApi.withdraw(position, config);
@@ -436,19 +485,18 @@
         if (action) {
           const body = buildChange(user, action, item, draft.value, siblings.value);
           if (typeof body === 'string') return message.warning(body);
-          await relationApi.apply(extra.attach(body), config);
+          id = (await relationApi.apply(extra.attach(body), config))?.data;
         } else {
           if (!extra.dirty.value) return message.info('没有需要保存的修改');
           await relationApi.update(extra.attach({ id: item.id, version: item.version }), config);
         }
       } else return;
-      if (!current()) return;
-      if (withdrawing) message.success('已撤回');
-      else if (immediate) message.success('分类变更已生效');
-      else if (action) message.success(item?.adminTrial ? '已提交，请到「变更与审批」勾选「待我处理」继续办理' : '已提交，请在变更与审批中查看结果');
-      else message.success(request ? '已处理' : '已保存');
+      if (!active || !open.value || !isCurrentSession(session)) return false;
+      const label = request ? (withdrawing ? '已撤回' : '已处理') : immediate ? '分类变更已生效' : action ? '申请已提交' : '已保存';
+      message.success(label);
       // close 会卸载当前编辑器，卸载之后发出的重载事件不会再送到父表。
       emit('reloadList');
+      if (item && !request) return await retain(() => refreshSaved(item, id), label);
       await close();
     } catch (error) {
       if (!current() || isStaleSessionError(error)) return;
@@ -457,7 +505,7 @@
       if (code == null || code === 30004 || code === 30038 || code === 30039) {
         message.warning('处理结果待核实，请刷新「变更与审批」确认后再操作');
         emit('reloadList');
-        await close();
+        failed.value = '处理结果待核实，请关闭后从列表核对。';
       }
     } finally {
       saving.value = false;
@@ -470,6 +518,10 @@
 </script>
 
 <style scoped lang="less">
+  .reference {
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+  }
   .relation-loading {
     min-height: 160px;
   }

@@ -101,7 +101,7 @@
         />
       </div>
     </main>
-    <MigrationForm :key="signature" ref="form" :navigation="list.navigation" @reload-list="load" />
+    <MigrationForm :key="signature" ref="form" :navigation="list.navigation" @reload-list="saved" />
   </section>
   <a-result v-else-if="user.permissionsReady" status="403" title="没有迁移批次查询权限" />
 </template>
@@ -138,6 +138,8 @@
   const available = computed(() => can('query') && isCurrentSession(session) && (!props.failedOnly || canReadIncident('migration')));
   const signature = computed(() =>
     [
+      user.loginStamp,
+      user.permissionVersion,
       available.value,
       props.failedOnly,
       ...['precheck', 'reconcile', 'resolve', 'retry', 'import', 'exempt'].map(can),
@@ -169,9 +171,12 @@
   onBeforeUnmount(() => {
     sequence++;
   });
-  async function load() {
+  function saved(id?: string) {
+    return list.refreshAfterSave(() => load(true), id);
+  }
+  async function load(retain = false) {
     const token = ++sequence;
-    list.clear();
+    if (!retain) list.clear();
     failed.value = false;
     busy.value = available.value;
     if (!available.value) return;

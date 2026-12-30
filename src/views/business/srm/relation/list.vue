@@ -9,7 +9,13 @@
       <div v-else-if="!changes && overview.length" class="overview">
         <div v-for="group in overview" :key="group.title">
           <strong>{{ group.title }}（{{ group.paths.length }}）</strong>
-          {{ group.paths.slice(0, expanded ? undefined : 3).join('、') || '—' }}
+          <template v-if="group.paths.length">
+            <span v-for="(item, index) in group.paths.slice(0, expanded ? undefined : 3)" :key="item.id">
+              {{ index ? '、' : '' }}{{ item.categoryPath || '—' }}
+              <span v-if="summaryText(item.categoryId)" class="summary-reference">{{ summaryText(item.categoryId) }}</span>
+            </span>
+          </template>
+          <span v-else>—</span>
         </div>
         <a-button v-if="canExpand" type="link" @click="expanded = !expanded">{{ expanded ? '收起' : '展开全部' }}</a-button>
       </div>
@@ -33,6 +39,19 @@
           </a-form-item>
         </template>
         <template v-else>
+          <a-form-item v-for="kind in archiveKinds" :key="kind" class="query-form-item" :label="kind === 'supplier' ? '供应商' : '加工厂'">
+            <ReferenceSelect
+              :kind="kind"
+              :value="archive?.kind === kind ? archive.id : undefined"
+              :disabled="busy"
+              :placeholder="archivePlaceholder(kind)"
+              :aria-label="kind === 'supplier' ? '按供应商筛选变更' : '按加工厂筛选变更'"
+              style="width: min(208px, 100%)"
+              include-disabled
+              archive-filter
+              @pick="pickArchive(kind, $event?.id)"
+            />
+          </a-form-item>
           <a-form-item v-if="!transfers && view('action')" class="query-form-item" label="变更类型">
             <EnumSelect v-model:value="query.action" enum-name="SRM_RELATION_ACTION_ENUM" width="165px" placeholder="全部" />
           </a-form-item>
@@ -88,7 +107,10 @@
     </a-form>
     <a-card size="small" :bordered="false">
       <p v-if="!mine && !archiveId && !scanFailed" class="context-note">
-        <template v-if="changes">选择申请查看变更前后内容。勾选「待我处理」后查询，可集中办理审批和交接。</template>
+        <template v-if="changes">
+          <template v-if="archiveKinds.length > 1">供应商和加工厂限选一家，改选后替换当前档案。</template>
+          选择申请查看变更前后内容。勾选「待我处理」后查询，可集中办理审批和交接。
+        </template>
         <template v-else>每行代表一家供方的一个供货分类。选中一行后，可单独办理该分类的变更或交接。</template>
       </p>
       <div class="table-btn-block">
@@ -137,6 +159,7 @@
             :show-fullscreen="!archiveId && !mine"
             :model-value="columns"
             :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="changeColumns"
           />
         </div>
@@ -146,7 +169,7 @@
         v-else
         :key="tab"
         v-bind="list.table"
-        :columns="tools?.arranged ?? columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :loading="loading"
         size="small"
@@ -201,6 +224,7 @@
 </template>
 
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
@@ -211,6 +235,8 @@
   import { canReadIncident } from '/@/api/business/srm/incident/incident-model';
   import IncidentRetry from '/@/views/business/srm/incident/components/retry.vue';
   import type { RelationQuery, ChangeQuery, RelationVO, RelationChangeVO, RelationAction } from '/@/api/business/srm/relation/relation-model';
+  import { useRelationReferences } from './references';
+  import { useIdReferences } from '/@/components/business/srm/references';
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -219,6 +245,8 @@
   import type { TableColumn } from '/@/components/support/table-operator/table-column-merge';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { canReference as canSelectArchive, type PartnerKind } from '/@/components/business/partner/reference';
+  import ReferenceSelect from '/@/components/business/partner/reference-select.vue';
   import { permittedColumns } from '/@/components/business/design/company-order';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
@@ -286,6 +314,21 @@
   const tools = shallowRef<InstanceType<typeof CompanyTools>>();
   const retrying = ref(false);
   const busy = computed(() => loading.value || retrying.value || !!form.value?.saving);
+  // 申请查询只有一个档案主键。类型只用于选择候选，不能把组合主键或名称当成档案主键。
+  const archive = shallowRef<{ kind: PartnerKind; id: Id }>();
+  const archiveKinds = computed<PartnerKind[]>(() => {
+    if (!canQuery.value || !changes.value || props.archiveId !== undefined || props.mine || props.transfers || props.scanFailed) return [];
+    if (query.value.relationId || !view('archiveId')) return [];
+    return (['supplier', 'factory'] as const).filter(canSelectArchive);
+  });
+  function archivePlaceholder(kind: PartnerKind) {
+    if (archive.value && archive.value.kind !== kind) return '改选后替换当前档案';
+    return kind === 'factory' || user.canViewField('partnerSupplier', 'code') ? '编码或名称' : '档案名称';
+  }
+  function pickArchive(kind: PartnerKind, id?: Id) {
+    if (busy.value || !archiveKinds.value.includes(kind) || (!id && archive.value?.kind !== kind)) return;
+    archive.value = id ? { kind, id } : undefined;
+  }
   const list = useRecordList(() => rows.value, {
     disabled: () => busy.value,
     open: (row) => {
@@ -374,6 +417,18 @@
   });
   const signature = computed(() => context.value + tab.value + authorized.value.map((c) => c.dataIndex).join('|'));
   const columns = shallowRef<TableColumn[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => [...(tools.value?.arranged ?? columns.value), ...linkedColumns.value],
+  );
+  const linkedColumns = useRelationReferences({
+    rows: () => rows.value, changes: () => changes.value, type: () => props.archiveType, view: 'list',
+    refreshKey: () => rows.value,
+    enabled: () => canQuery.value && !failed.value && !loading.value && (!changes.value || mayQueryChanges.value),
+    field: (key) => {
+      const column = key === 'archiveId' ? 'archiveName' : key === 'replacementId' ? 'replacementPath' : 'categoryPath';
+      return view(key) && referenceVisible(column);
+    },
+  });
   watch(
     authorized,
     (current) => {
@@ -392,20 +447,28 @@
     if (!props.archiveId || changes.value || !['enabled', 'primaryFlag', 'categoryId'].every(view)) return [];
     return [true, false].map((flag) => ({
       title: flag ? '主要分类' : '其他分类',
-      paths: summary.value.filter((item) => item.enabled && item.primaryFlag === flag).map((item) => item.categoryPath || '—'),
+      paths: summary.value.filter((item) => item.enabled && item.primaryFlag === flag),
     }));
   });
   const canExpand = computed(() => overview.value.some((group) => group.paths.length > 3));
+  const summaryText = useIdReferences({
+    source: 'srmDirectory', slot: 'summary', label: '供货分类',
+    enabled: () => canQuery.value && !summaryFailed.value && !loading.value && !!overview.value.length,
+    ids: () => overview.value.flatMap((group) => group.paths.slice(0, expanded.value ? undefined : 3)
+      .flatMap((row) => row.categoryId ? [row.categoryId] : [])),
+  });
   let sequence = 0;
-  async function refresh() {
+  async function refresh(retain = false) {
     if (!canQuery.value || (props.archiveType && !props.archiveId) || (changes.value && !mayQueryChanges.value)) return;
     const session = captureSession();
     const ticket = ++sequence;
     const valid = () => ticket === sequence && isCurrentSession(session) && canQuery.value;
     loading.value = true;
     failed.value = summaryFailed.value = false;
-    list.clear();
-    const input = { ...query.value, archiveId: props.archiveId };
+    if (!retain) list.clear();
+    const selected = archive.value;
+    const archiveId = props.archiveId ?? (selected && archiveKinds.value.includes(selected.kind) ? selected.id : undefined);
+    const input = { ...query.value, archiveId };
     if (!input.effectiveGrade) delete input.effectiveGrade;
     if (props.mine) input.mine = true;
     if (props.transfers) input.action = 'TRANSFER';
@@ -446,6 +509,7 @@
     search();
   }
   function reset() {
+    archive.value = undefined;
     query.value = { pageNum: 1, pageSize: query.value.pageSize };
     void refresh();
   }
@@ -461,6 +525,7 @@
     if (form.value && !(await form.value.requestClose())) return;
     if (!isCurrentSession(session)) return;
     if (!changes.value) previousQuery = query.value;
+    archive.value = undefined;
     tab.value = next;
     list.locate(undefined);
     rows.value = [];
@@ -470,7 +535,7 @@
   }
   function saved() {
     emit('changed');
-    void refresh();
+    void list.refreshAfterSave(() => refresh(true));
   }
   watch(
     context,
@@ -480,6 +545,7 @@
       total.value = 0;
       summary.value = [];
       previousQuery = undefined;
+      archive.value = undefined;
       moreFilters.value = false;
       expanded.value = false;
       loading.value = false;
@@ -490,6 +556,13 @@
     },
     { immediate: true }
   );
+  watch(archiveKinds, (kinds) => {
+    if (!archive.value || kinds.includes(archive.value.kind)) return;
+    archive.value = undefined;
+    rows.value = [];
+    total.value = 0;
+    search();
+  });
   watch(
     () => PAGE_SIZE_OPTIONS.join(),
     () => {
@@ -530,6 +603,11 @@
     .context-note {
       display: none;
     }
+  }
+  .summary-reference {
+    color: var(--di-secondary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
   }
   .overview {
     display: flex;

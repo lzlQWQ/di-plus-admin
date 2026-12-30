@@ -33,6 +33,7 @@
           :refresh="load"
           :show-fullscreen="!embedded"
           @update:model-value="changeColumns"
+          @columns-state="referenceSettingsChanged"
         />
       </div>
     </div>
@@ -43,13 +44,13 @@
         size="small"
         bordered
         :query="query"
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="records"
         :row-key="rowKey"
         :loading="loading"
         v-bind="list.table"
         :pagination="false"
-        :scroll="embedded ? { y: 320 } : undefined"
+        :scroll="embedded ? { x: 'max-content', y: 320 } : { x: 'max-content' }"
         @query-change="pageChange(1, query.pageSize)"
       >
         <template #bodyCell="{ record, column }">
@@ -79,7 +80,7 @@
         />
       </div>
     </template>
-    <RecordPreview :title="titles[query.report]" :list="list" :columns="base">
+    <RecordPreview :title="titles[query.report]" :list="list" :columns="[...base, ...previewColumns]">
       <template #value="{ record, column }">{{ display(record, column.dataIndex) }}</template>
       <template v-if="$slots.related && list.current && (query.report !== 'RATIO' || query.editionId)" #children>
         <slot name="related" :record="list.current" :params="query" />
@@ -88,8 +89,10 @@
   </div>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
   import { selectionApi } from '/@/api/business/srm/selection/selection-api';
+  import { archiveTypeOf, usePartyReferences, useSelectionItems, useSrmReference } from '/@/components/business/srm/references';
   import ReportEditions from '/@/views/business/srm/selection/components/report-editions.vue';
   import { gradeLabel, stateLabel, canReadEditions, canReadReport, type SelectionQuery, type SelectionRow } from '/@/api/business/srm/selection/selection-model';
   import { permittedColumns } from '/@/components/business/design/company-order';
@@ -261,6 +264,45 @@
   const rowKey = (row: SelectionRow) =>
     row.id ?? JSON.stringify([row.mainName, row.firstName, row.categoryId, row.categoryName, row.grade, row.archiveId, row.archiveCode]);
   const list = useRecordList(() => records.value, { key: rowKey, disabled: () => loading.value || !allowed.value });
+  // 固化报表不可改写。所有实时投影明确标注当前来源，绝不将分组键、历史行 ID 或单号代作来源 ID。
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...linkedColumns.value], () => false,
+  );
+  function useReportReferences(detail: boolean) {
+    const rows = () => detail ? (list.current ? [list.current] : []) : records.value;
+    const available = () => allowed.value && !failed.value && !loading.value && (!detail || (list.previewOpen && !!list.current));
+    const shown = (key: string) => available() && view(key) &&
+      (detail ? base.value.some((column) => column.dataIndex === key) : referenceVisible(key));
+    const scope = {
+      rows, view: detail ? 'detail' as const : 'list' as const,
+      refreshKey: () => detail ? list.current : records.value,
+    };
+    const category = useSrmReference<SelectionRow>({
+      ...scope, source: 'srmDirectory', slot: 'category', label: '当前供货分类', id: (row) => row.categoryId,
+      enabled: () => shown('categoryName') && view('categoryId'),
+    });
+    const parties = usePartyReferences<SelectionRow>({
+      ...scope, current: true, id: (row) => row.archiveId, enabled: () => shown('archiveName') && view('archiveId'),
+      type: (row) => query.value.report === 'PARTNERS' ? (view('mainName') ? archiveTypeOf(row.mainName) : undefined) : 1,
+    });
+    const rule = useSrmReference<SelectionRow>({
+      ...scope, source: 'srmRules', slot: 'rule', label: '当前评分规则', id: (row) => row.ruleId, enabled: () => shown('ruleId'),
+    });
+    const items = useSelectionItems(rows, () => shown('itemName') && view('itemId') && view('mainName'), true, scope.view, scope.refreshKey);
+    function purchase(source: string, name: string) {
+      const matches = (row: SelectionRow) => row.scene === 'PURCHASE' && row.mainName === name;
+      return useSrmReference<SelectionRow>({
+        ...scope, source, slot: 'purchase', label: '当前' + name + '采购单',
+        enabled: () => shown('sourceNo') && ['sourceId', 'scene', 'mainName'].every(view) && rows().some(matches),
+        rows: () => rows().filter(matches), id: (row) => matches(row) ? row.sourceId : undefined,
+      });
+    }
+    const fabric = purchase('fabricPurchase', '面料');
+    const accessory = purchase('accessoryPurchase', '辅料');
+    return computed(() => [...parties.value, ...category.value, ...items.value, ...fabric.value, ...accessory.value, ...rule.value]);
+  }
+  const linkedColumns = useReportReferences(false);
+  const previewColumns = useReportReferences(true);
   let sequence = 0;
   function clear() {
     sequence++;

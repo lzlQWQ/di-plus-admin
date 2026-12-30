@@ -32,6 +32,25 @@
           </a-form-item>
         </template>
         <template v-else>
+          <a-form-item
+            v-if="canFilterArchive"
+            label="已有档案"
+            class="query-form-item"
+            :extra="query.archiveId ? '未关联档案的准入申请不在筛选结果中' : undefined"
+          >
+            <ReferenceSelect
+              :key="archiveKind"
+              :kind="archiveKind"
+              :value="query.archiveId"
+              :disabled="loading"
+              :placeholder="sourceView('code') ? '编码或名称' : '档案名称'"
+              aria-label="按已有档案筛选申请"
+              style="width: min(238px, 100%)"
+              include-disabled
+              archive-filter
+              @pick="query.archiveId = $event?.id"
+            />
+          </a-form-item>
           <a-form-item v-if="view('status') && !pending" label="办理状态" class="query-form-item">
             <EnumSelect v-model:value="query.status" enum-name="SRM_PROFILE_STATUS_ENUM" width="125px" placeholder="全部" :disabled="query.mine" />
           </a-form-item>
@@ -64,7 +83,7 @@
       <div class="table-btn-block">
         <div class="table-operate-block">
           <a-button v-if="canDetail" :disabled="loading || !list.single" title="选择一条查看详情" @click="list.open(list.single)">详情</a-button>
-          <ProfileActions v-if="!embedded && !changes" :archive-type="type" :targets="list.targets" :disabled="loading" @reload-list="refresh" />
+          <ProfileActions v-if="!embedded && !changes" :archive-type="type" :targets="list.targets" :disabled="loading" @reload-list="saved" />
           <a-button v-if="archiveId && canDetail" :disabled="loading" @click="form?.showModal(type, 'DETAIL', [archiveId])">供货资料</a-button>
           <CompanyTools
             v-if="!archiveId"
@@ -85,6 +104,7 @@
             :table-id="changes ? TABLE_ID_CONST.SRM.PROFILE_CHANGE : TABLE_ID_CONST.SRM.PROFILE"
             :show-fullscreen="!embedded"
             :refresh="refresh"
+            @columns-state="referenceSettingsChanged"
             @update:model-value="updateColumns"
           />
         </div>
@@ -95,7 +115,7 @@
         v-bind="list.table"
         row-key="id"
         :data-source="rows"
-        :columns="tools?.arranged ?? columns"
+        :columns="personalListColumns"
         :loading="loading"
         :pagination="false"
         size="small"
@@ -138,16 +158,20 @@
         />
       </div>
     </a-card>
-    <ProfileForm ref="form" :key="archiveId" :archive-id="archiveId" :navigation="archiveId ? undefined : list.navigation" @reload-list="refresh" />
+    <ProfileForm ref="form" :key="archiveId" :archive-id="archiveId" :navigation="archiveId ? undefined : list.navigation" @reload-list="saved" />
   </div>
 </template>
 
 <script setup lang="ts">
+  import { permittedColumns } from '/@/components/business/design/company-order';
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, ref, shallowRef, watch } from 'vue';
   import { profileApi } from '/@/api/business/srm/profile/profile-api';
   import { supplySignProgress, type Application, type Profile, type ArchiveType, type ProfileQuery } from '/@/api/business/srm/profile/profile-model';
   import CompanyTools from '/@/components/business/design/company-tools.vue';
   import QuickFilter from '/@/components/business/design/quick-filter.vue';
+  import { canReference, type PartnerKind } from '/@/components/business/partner/reference';
+  import ReferenceSelect from '/@/components/business/partner/reference-select.vue';
   import BooleanSelect from '/@/components/framework/boolean-select/index.vue';
   import EnumSelect from '/@/components/framework/enum-select/index.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
@@ -162,6 +186,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import ProfileForm from '/@/views/business/srm/profile/form.vue';
+  import { usePartyReferences } from '/@/components/business/srm/references';
   import ProfileActions from '/@/views/business/srm/profile/components/profile-actions.vue';
 
   const props = defineProps<{ pending?: boolean; archiveId?: Id; archiveType?: ArchiveType }>();
@@ -178,6 +203,8 @@
   );
   const canDetail = computed(() => user.hasPermission(type.value === 1 ? 'partner:supplier:detail' : 'partner:factory:detail'));
   const sourceView = (field: string) => user.canViewField(type.value === 1 ? 'partnerSupplier' : 'partnerFactory', field);
+  const archiveKind = computed<PartnerKind>(() => (type.value === 1 ? 'supplier' : 'factory'));
+  const canFilterArchive = computed(() => authorized.value && changes.value && !embedded.value && canReference(archiveKind.value));
   const view = (field: string) =>
     user.canViewField(resource.value, field) &&
     (field !== 'relationCount' || user.hasPermission('srm:relation:query')) &&
@@ -241,10 +268,11 @@
   });
   const columns = ref<TableColumn[]>([]);
   function updateColumns(next: TableColumn[]) {
-    columns.value = next.flatMap((item) => {
-      const match = allowed.value.find((col) => col.dataIndex === item.dataIndex);
-      return match ? [{ ...item, headerQuery: match.headerQuery }] : [];
-    });
+    const authorized = new Map(allowed.value.map((col) => [col.dataIndex, col]));
+    const selected = permittedColumns(next, (column) => authorized.has(column.dataIndex));
+    // 保留个人隐藏列的授权原始定义，重新打开列设置时仍可恢复。
+    for (const column of selected) Object.assign(column, { headerQuery: authorized.get(column.dataIndex)?.headerQuery });
+    columns.value = selected;
   }
   const signature = computed(() => [type.value, resource.value, ...allowed.value.map((col) => col.dataIndex)].join('|'));
   const form = ref<InstanceType<typeof ProfileForm>>();
@@ -254,6 +282,16 @@
   const total = ref(0);
   const failed = ref(false);
   const loading = ref(false);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => tools.value, () => [...(tools.value?.arranged ?? columns.value), ...archiveColumns.value], () => !props.archiveId,
+  );
+  const archiveColumns = usePartyReferences<Application | Profile>({
+    rows: () => rows.value, id: (row) => row.archiveId, type: (row) => row.archiveType,
+    refreshKey: () => rows.value,
+    enabled: () => authorized.value && !failed.value && !loading.value && sourceView('name') &&
+      referenceVisible(changes.value ? 'archiveName' : 'name'),
+    profile: () => changes.value, current: true,
+  });
   const list = useRecordList(() => rows.value, {
     disabled: () => loading.value,
     isOpen: () => !!form.value?.open,
@@ -261,6 +299,7 @@
     open: (row) => canDetail.value && form.value?.showModal(type.value, changes.value ? 'APPLICATION' : 'DETAIL', [row.id], row),
   });
   let sequence = 0;
+  const saved = () => list.refreshAfterSave(refresh);
   async function refresh() {
     const seq = ++sequence;
     if (!authorized.value) return;
@@ -269,8 +308,9 @@
     failed.value = false;
     try {
       const params = { ...query.value, archiveType: type.value };
+      if (!canFilterArchive.value) delete params.archiveId;
       const result = changes.value
-        ? await profileApi.changes({ ...params, archiveId: props.archiveId, mine: props.pending || query.value.mine || undefined })
+        ? await profileApi.changes({ ...params, archiveId: props.archiveId ?? params.archiveId, mine: props.pending || query.value.mine || undefined })
         : await profileApi.queryPage(params);
       if (seq !== sequence || !isCurrentSession(session)) return;
       rows.value = result.data.list;
@@ -286,7 +326,8 @@
     }
   }
   async function leave() {
-    return !form.value?.open || (await form.value.requestClose());
+    const session = captureSession();
+    return (!form.value?.open || (await form.value.requestClose())) && isCurrentSession(session);
   }
   async function page(pageNum: number, pageSize: number) {
     if (!(await leave())) return;
@@ -315,7 +356,10 @@
     }
   );
   watch(
-    () => [signature.value, authorized.value, props.archiveId, user.permissionVersion, user.fieldPermissionMap],
+    () => [
+      signature.value, authorized.value, canFilterArchive.value, props.archiveId, props.pending,
+      user.loginStamp, user.permissionVersion, user.fieldPermissionMap,
+    ],
     () => {
       sequence++;
       rows.value = [];

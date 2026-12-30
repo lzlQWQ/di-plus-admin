@@ -86,7 +86,7 @@ export function reviewAccess(user: Access) {
   const keep = (batch: boolean) =>
     can(batch ? 'batchKeep' : 'keep') && hasState() && view('kind') && view('reason') && user.canEditField(resource, 'reason');
   const score = () => view('relationId') && hasState() && user.hasPermission('srm:score:query') && user.hasPermission('srm:score:submit');
-  const source = () => view('applicationId') && user.hasPermission('srm:score:query');
+  const source = () => view('applicationId') && user.hasPermission('srm:score:query') && user.canViewField('srmScore', 'applicationId');
   const keepIssue = (row: ReviewTask) => {
     if (!keep(false)) return '需要保持原评分、中心与任务状态查看权及保持依据填写权限';
     if (row.status !== 'PENDING') return '仅能保持待评任务';

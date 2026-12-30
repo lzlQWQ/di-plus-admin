@@ -1,6 +1,8 @@
 <template>
   <a-space v-if="primary?.categoryPath" wrap>
     <strong>主要分类</strong>{{ primary.categoryPath }}
+    <ReferenceValues v-if="primary.categoryId" source="srmDirectory" label="供货分类" :id="primary.categoryId" :enabled="canView('categoryId')" inline />
+    <ReferenceValues v-if="primary.id" source="srmRelation" label="供货组合" :id="primary.id" :enabled="canView('archiveId') && canView('primaryFlag')" inline />
     <a-tag
       v-if="
         primary.effectiveGrade &&
@@ -18,6 +20,8 @@
 <script setup lang="ts">
   import { ref, shallowRef, watch } from 'vue';
   import { relationApi } from '/@/api/business/srm/relation/relation-api';
+  import type { RelationVO } from '/@/api/business/srm/relation/relation-model';
+  import ReferenceValues from '/@/components/business/design/reference-values.vue';
   import EnumTag from '/@/components/framework/enum-tag/index.vue';
   import { PAGE_SIZE } from '/@/constants/common-const';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
@@ -26,7 +30,7 @@
 
   const props = defineProps<{ archiveId: Id }>();
   const user = useUserStore();
-  const primary = shallowRef<{ categoryPath?: string | null; effectiveGrade?: string | null; cooperationState?: string | null }>();
+  const primary = shallowRef<RelationVO>();
   const failed = ref(false);
   const canView = (field: string) => user.canViewField('srmRelation', field);
   let request = 0;

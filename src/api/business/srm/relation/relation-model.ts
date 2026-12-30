@@ -59,6 +59,7 @@ export interface RelationVO extends ArchiveRow {
   effectiveGrade?: string;
 }
 export interface RelationChangeVO extends ArchiveRow {
+  categoryIds?: Id[];
   relationId?: Id;
   action?: RelationAction;
   status?: ChangeStatus;

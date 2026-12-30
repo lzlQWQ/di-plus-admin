@@ -13,8 +13,9 @@
     :navigation="original ? navigation : undefined"
     @close="close"
   >
-    <template #sections><ArchiveTabBar v-model="tab" :tabs="tabs" /></template>
-    <a-form v-if="open" class="basic-form" layout="vertical" :model="draft" :disabled="busy">
+    <template #sections><ArchiveTabBar v-if="!warning" v-model="tab" :tabs="tabs" /></template>
+    <a-alert v-if="warning" type="warning" show-icon :message="warning" />
+    <a-form v-else-if="open" class="basic-form" layout="vertical" :model="draft" :disabled="busy">
       <section v-show="tab === basic" class="basic-grid">
         <a-form-item
           v-for="key in basicFields"
@@ -66,7 +67,7 @@
           <div v-if="key === 'importance' && write(key)" class="hint">仅用于分类筛选，不影响评分。</div>
           <div v-else-if="lockedByUsage(key)" class="hint">已有供货组合或询价，不能变更编码或主分类</div>
           <div v-else-if="key === 'code' && write(key) && codeIssue(draft.code)" class="denied">{{ codeIssue(draft.code) }}</div>
-          <div v-else-if="!write(key)" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
+          <div v-else-if="(!original || editable) && !write(key)" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
         </a-form-item>
       </section>
       <section v-if="tabs.includes(mapping)" v-show="tab === mapping">
@@ -78,7 +79,7 @@
             :disabled="busy || !write('aliases')"
             placeholder="输入后回车确认，别名仅用于人工核对"
           />
-          <div v-if="!write('aliases')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
+          <div v-if="(!original || editable) && !write('aliases')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
         </a-form-item>
         <a-form-item v-if="showMaterials" label="物料节点" name="materialCategoryIds" data-change-field="materialCategoryIds">
           <CategoryTreeSelect
@@ -90,11 +91,12 @@
             placeholder="追加已启用的物料节点，首项为首选节点"
             @change="appendMaterial"
           />
-          <div v-else-if="!write('materialCategoryIds')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
-          <div v-else-if="!user.canViewField('materialCategory', 'kindId')" class="denied">需物料类型查看权限才能选择物料节点</div>
+          <div v-else-if="(!original || editable) && !write('materialCategoryIds')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
+          <div v-else-if="(!original || editable) && !user.canViewField('materialCategory', 'kindId')" class="denied">需物料类型查看权限才能选择物料节点</div>
           <div class="linked" v-for="(id, i) in draft.materialCategoryIds" :key="id">
             <a-tag v-if="i === 0" color="processing">首选</a-tag>
             <span>{{ materialNames.get(id) || '—' }}</span>
+            <span v-if="materialValues(id)" class="hint">{{ materialValues(id) }}</span>
             <a-space v-if="write('materialCategoryIds')">
               <a-button type="link" v-if="i" :disabled="busy" @click="promote(id)">设为首选</a-button>
               <a-button type="link" danger :disabled="busy" @click="remove('materialCategoryIds', id)">移除</a-button>
@@ -105,9 +107,10 @@
           <template v-if="write('craftIds') && draft.mainName === '加工厂'">
             <a-button :disabled="busy" @click="crafts?.showModal()">追加工艺</a-button>
           </template>
-          <div v-else-if="!write('craftIds')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
+          <div v-else-if="(!original || editable) && !write('craftIds')" class="denied">{{ original ? '无修改权限' : '无新增权限' }}</div>
           <div class="linked" v-for="id in draft.craftIds" :key="id">
             <span>{{ craftNames.get(id) || '—' }}</span>
+            <span v-if="craftValues(id)" class="hint">{{ craftValues(id) }}</span>
             <a-button v-if="write('craftIds')" type="link" danger :disabled="busy" @click="remove('craftIds', id)">移除</a-button>
           </div>
         </a-form-item>
@@ -135,7 +138,8 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, shallowRef, watch } from 'vue';
+  import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+  import { readSaved, useSaveReceipt } from '../retained';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
   import type { DirectoryInput, DirectoryQuery, DirectoryVO } from '/@/api/business/srm/directory/directory-model';
@@ -164,6 +168,7 @@
   import ArchiveTabBar from '/@/components/business/archive-tab-bar.vue';
   import ArchiveSummary from '/@/components/business/archive-summary.vue';
   import CategoryTreeSelect from '/@/components/business/product/category-tree-select/index.vue';
+  import { useIdReferences } from '/@/components/business/srm/references';
   import InlineFields from '/@/components/business/design/inline-fields.vue';
   import { useInlineFields } from '/@/components/business/design/inline';
   import { mainViolation } from '/@/components/business/design/value-rule';
@@ -172,6 +177,7 @@
   defineProps<{ navigation?: RecordNavigation }>();
   const emit = defineEmits<{ reloadList: [id?: Id] }>();
   const panel = ref<InstanceType<typeof RecordPanel>>();
+  const { warning, capture } = useSaveReceipt(panel);
   const crafts = ref<InstanceType<typeof CraftPicker>>();
   const open = ref(false);
   const loading = ref(false);
@@ -187,7 +193,7 @@
   const materialNames = ref(new Map<Id, string>());
   const craftNames = ref(new Map<Id, string>());
   const lockedByUsage = (key: string) => (key === 'code' || key === 'mainName') && original.value?.codeLocked === true;
-  const editable = computed(() => can('query') && can(original.value ? 'update' : 'add'));
+  const editable = computed(() => !warning.value && can('query') && can(original.value ? 'update' : 'add'));
   const mandatory = (key: string) => required.includes(key) || !!extra.design.schema.value?.appearance.requiredFields?.includes(key);
   const shown = (key: string) => view(key) && (mandatory(key) || extra.design.shown(key));
   const write = (key: string) =>
@@ -213,6 +219,14 @@
       (draft.value.mainName === '加工厂' || !!draft.value.craftIds?.length)
   );
   const tabs = computed(() => [basic, ...(shown('aliases') || showMaterials.value || showCrafts.value ? [mapping] : [])]);
+  const materialValues = useIdReferences({
+    source: 'materialCategory', slot: 'material', label: '物料分类', view: 'detail', ids: () => draft.value.materialCategoryIds,
+    enabled: () => open.value && can('query') && tab.value === mapping && showMaterials.value,
+  });
+  const craftValues = useIdReferences({
+    source: 'productCraft', slot: 'craft', label: '加工工艺', view: 'detail', ids: () => draft.value.craftIds,
+    enabled: () => open.value && can('query') && tab.value === mapping && showCrafts.value,
+  });
   const canSave = computed(
     () =>
       editable.value &&
@@ -229,7 +243,7 @@
     if (write(key) && !busy.value) draft.value[key] = draft.value[key]?.filter((value) => value !== id);
   }
   const title = computed(() =>
-    !original.value
+    warning.value ? '供货分类' : !original.value
       ? '新建供货分类'
       : [canSave.value ? '编辑供货分类' : '供货分类详情', view('code') && original.value.code, view('name') && original.value.name].filter(Boolean).join(' · ')
   );
@@ -241,17 +255,36 @@
   );
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const initial = ref('');
-  const dirty = computed(() => open.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
+  const dirty = computed(() => open.value && !warning.value && (extra.dirty.value || draftValue(draft.value) !== initial.value));
   const requestClose = () => panel.value?.requestClose() ?? true;
   let seq = 0;
+  let openedSession = captureSession();
   function close() {
     ++seq;
     open.value = false;
+    warning.value = '';
     original.value = undefined;
     draft.value = {};
     materialNames.value.clear();
     craftNames.value.clear();
     extra.design.reset({}, true);
+  }
+  onBeforeUnmount(close);
+  function fill(row?: DirectoryVO, scope?: DirectoryQuery) {
+    const input: DirectoryInput = {};
+    if (row) {
+      for (const key of fields.filter(view)) {
+        const value = row[key];
+        if (value != null) Reflect.set(input, key, Array.isArray(value) ? [...value] : value);
+      }
+    } else if (scope?.mainName && mainNames.includes(scope.mainName)) {
+      input.mainName = scope.mainName;
+      input.firstName = scope.firstName;
+    }
+    materialNames.value = new Map(row?.materialCategoryIds?.map((key, i) => [key, row.materialCategoryNames?.[i] || '—']));
+    craftNames.value = new Map(row?.craftIds?.map((key, i) => [key, row.craftNames?.[i] || '—']));
+    draft.value = input;
+    initial.value = draftValue(input);
   }
   async function showModal(id?: Id, scope?: DirectoryQuery) {
     if (busy.value || !can('query') || (!id && !can('add'))) return;
@@ -260,6 +293,7 @@
       if (missing.length) return message.warning('缺少新增权限：' + missing.map((k) => textLabels[k]).join('、'));
     }
     const session = captureSession();
+    openedSession = session;
     const token = ++seq;
     loading.value = true;
     try {
@@ -269,20 +303,7 @@
       await extra.load(id, row?.version, false, row, editable.value);
       if (!isCurrentSession(session) || token !== seq) return;
       if (!extra.ready.value || extra.problem.value) return message.warning(extra.problem.value || '无法加载扩展资料');
-      const input: DirectoryInput = {};
-      if (row) {
-        for (const key of fields.filter(view)) {
-          const value = row[key];
-          if (value != null) Reflect.set(input, key, Array.isArray(value) ? [...value] : value);
-        }
-      } else if (scope?.mainName && mainNames.includes(scope.mainName)) {
-        input.mainName = scope.mainName;
-        input.firstName = scope.firstName;
-      }
-      materialNames.value = new Map(row?.materialCategoryIds?.map((key, i) => [key, row.materialCategoryNames?.[i] || '—']));
-      craftNames.value = new Map(row?.craftIds?.map((key, i) => [key, row.craftNames?.[i] || '—']));
-      draft.value = input;
-      initial.value = draftValue(input);
+      fill(row, scope);
       tab.value = basic;
       open.value = true;
     } catch (error) {
@@ -331,10 +352,10 @@
     return false;
   }
   async function save() {
-    if (!open.value || !canSave.value || busy.value) return false;
+    if (!open.value || !canSave.value || busy.value || !isCurrentSession(openedSession)) return false;
     saving.value = true;
     const token = seq;
-    const session = captureSession();
+    const session = openedSession;
     try {
       const row = original.value;
       const data = draft.value;
@@ -366,18 +387,30 @@
         return false;
       }
       const config = extra.design.actionConfig();
-      const id = row?.id ?? (await directoryApi.create(patch, config)).data;
+      const active = () => token === seq && open.value && isCurrentSession(session);
+      const retain = capture(active);
+      const id = row?.id ?? (await directoryApi.create(patch, config))?.data;
       if (row) await directoryApi.update({ ...patch, id: row.id, version: row.version }, config);
-      if (token !== seq || !isCurrentSession(session)) return false;
+      if (!active()) return false;
       message.success('供货分类已保存');
-      close();
       emit('reloadList', id);
-      return true;
+      return await retain(async () => {
+        if (!can('query')) return false;
+        const detail = await readSaved(id, directoryApi.queryDetail, row?.version);
+        if (!detail || !active() || !can('query')) return false;
+        original.value = detail;
+        await extra.load(detail.id, detail.version, false, detail, editable.value, true);
+        if (!active() || !can('query') || !extra.ready.value || extra.problem.value) return false;
+        fill(detail);
+        return true;
+      });
     } catch (error) {
       if (token !== seq || !isCurrentSession(session)) return false;
       const { code } = readSaveFailure(error);
       if (code === 30004 || code === 30038 || code === 30039 || code === undefined) {
-        close();
+        warning.value = code == null || code === 30004
+          ? '未能确认保存结果，请关闭后从列表核对。'
+          : code === 30039 ? '已保存，请关闭后从列表核对最新结果。' : '资料或权限已变化，请关闭后从列表重新打开。';
         emit('reloadList');
       } else errorReporter.captureError(error);
       return false;
@@ -385,7 +418,7 @@
       saving.value = false;
     }
   }
-  watch([() => user.loginStamp, () => user.permissionVersion], close);
+  watch([() => user.loginStamp, () => user.permissionVersion, () => user.fieldPermissionMap], close);
   defineExpose({ open, busy, showModal, requestClose });
 </script>
 <style scoped>

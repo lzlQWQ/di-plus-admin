@@ -4,7 +4,13 @@
       <div class="table-btn-block">
         <div class="table-operate-block">按当前有效供货组合去重，仅显示有权查看的供方</div>
         <div class="table-setting-block">
-          <TableOperator v-model="columns" :table-id="TABLE_ID_CONST.SRM.DIRECTORY_PARTNERS" :refresh="load" :show-fullscreen="false" />
+          <TableOperator
+            v-model="columns"
+            :table-id="TABLE_ID_CONST.SRM.DIRECTORY_PARTNERS"
+            :refresh="load"
+            :show-fullscreen="false"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failed" show-icon type="error" message="供方名单加载失败，请刷新重试" />
@@ -13,7 +19,7 @@
         row-key="archiveId"
         size="small"
         bordered
-        :columns="columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         :loading="busy"
@@ -50,6 +56,7 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, reactive, ref, shallowRef, watch } from 'vue';
   import { directoryApi } from '/@/api/business/srm/directory/directory-api';
   import type { DirectoryVO, DirectoryPartner } from '/@/api/business/srm/directory/directory-model';
@@ -66,6 +73,7 @@
   import { PAGE_SIZE, PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
   import { countLabels, directoryLabel, inspectAllowed, filterPartners, type CountKey } from '/@/constants/business/srm/directory/directory-const';
   import { SRM_RELATION_STATE_ENUM } from '/@/constants/business/srm/relation/relation-const';
+  import { archiveTypeOf, usePartyReferences } from '/@/components/business/srm/references';
   const user = useUserStore();
   const category = shallowRef<DirectoryVO>();
   const key = ref<CountKey>('partnerCount');
@@ -76,6 +84,14 @@
   const page = reactive({ current: 1, pageSize: PAGE_SIZE });
   const columns = shallowRef<TableColumn[]>([]);
   const rows = shallowRef<DirectoryPartner[]>([]);
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => undefined, () => [...columns.value, ...partyColumns.value], () => false,
+  );
+  const partyColumns = usePartyReferences<DirectoryPartner>({
+    refreshKey: () => rows.value,
+    enabled: () => open.value && !busy.value && !failed.value && user.canViewField('srmRelation', 'archiveId') && referenceVisible('name', 'code'),
+    rows: () => rows.value, id: (row) => row.archiveId, type: () => archiveTypeOf(category.value?.mainName),
+  });
   const visible = shallowRef<DirectoryPartner[]>([]);
   const total = ref(0);
   const list = useRecordList(() => visible.value, { key: (row) => row.archiveId, disabled: () => busy.value, open: () => {} });

@@ -116,6 +116,7 @@
               :table-id="TABLE_ID_CONST.SRM.REVIEW"
               :show-fullscreen="!embedded"
               :refresh="refresh"
+              @columns-state="referenceSettingsChanged"
               @update:model-value="setColumns"
             />
           </div>
@@ -126,7 +127,7 @@
           :custom-row="list.customRow"
           :row-selection="selection"
           row-key="id"
-          :columns="company?.arranged ?? columns"
+          :columns="personalListColumns"
           :data-source="rows"
           :query="query"
           :loading="loading"
@@ -170,16 +171,17 @@
         :navigation="list.navigation"
         :allow-score="!incident && !supplyBlocked"
         :supply-blocked="supplyBlocked"
-        @reload-list="reload"
+        @reload-list="saved"
         @source="openSource"
         @score="startScore"
       />
-      <ScoreForm v-if="scoreAccess" ref="scoreForm" :key="'score' + epoch" :supply-blocked="supplyBlocked" @reload-list="reload" />
+      <ScoreForm v-if="scoreAccess" ref="scoreForm" :key="'score' + epoch" :supply-blocked="supplyBlocked" @reload-list="saved" />
     </template>
   </section>
   <a-result v-else-if="user.permissionsReady" status="403" title="没有评估任务查询权限" />
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { message } from 'ant-design-vue';
@@ -204,6 +206,7 @@
   import { canReadIncident, type TaskIncident } from '/@/api/business/srm/incident/incident-model';
   import IncidentRetry from '/@/views/business/srm/incident/components/retry.vue';
   import type { ReviewQuery, ReviewTask } from '/@/api/business/srm/review/review-model';
+  import { useEvaluationReferences } from '/@/components/business/srm/references';
   import enums, { reviewAccess, batchIssue, fields, headerFields, display, labels, resource } from '/@/constants/business/srm/review/review-const';
   import ReviewForm from '/@/views/business/srm/review/form.vue';
   import ScoreForm from '/@/views/business/srm/score/form.vue';
@@ -261,6 +264,20 @@
   const epoch = ref(0);
   const busy = computed(() => loading.value || scanning.value || !!form.value?.busy || !!scoreForm.value?.busy);
   const visible = computed(() => fields.filter(view));
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, () => company.value, () => [...(company.value?.arranged ?? columns.value), ...linkedColumns.value],
+  );
+  const linkedColumns = useEvaluationReferences<ReviewTask>({
+    mode: 'review', rows: () => rows.value,
+    enabled: () => can('query') && showReviews.value && !scopeDenied.value && !loading.value && !failed.value,
+    field: (key) => {
+      if (!view(key)) return false;
+      // 任务列表用分类路径显示供货组合，用“评分在审”显示关联申请。
+      if (key === 'relationId') return referenceVisible('categoryPath');
+      if (key === 'applicationId') return source() && referenceVisible('inApproval');
+      return referenceVisible('archiveName');
+    },
+  });
   const list = useRecordList<ReviewTask>(() => rows.value, {
     disabled: () => busy.value,
     isOpen: () => !!form.value?.isOpen,
@@ -319,6 +336,7 @@
   }
 
   let ticket = 0;
+  const saved = () => list.refreshAfterSave(reload);
   async function reload() {
     if (!can('query') || !showReviews.value || scopeDenied.value) return;
     const sequence = ++ticket;

@@ -4,19 +4,19 @@
     :open="open && !archiveForm?.open"
     :title="title"
     :dialog-width="1040"
-    :navigation="navigation"
+    :navigation="blocked ? undefined : navigation"
     :busy="busy"
-    :tracking-ready="!loading && !blocked"
+    :tracking-ready="!loading && (!blocked || batchComplete)"
     :draft="tracked"
     :change-labels="labels"
-    :save-changes="isRequest && !blocked ? submit : undefined"
-    :save-label="submitLabel"
+    :save-changes="(isRequest || canUpdate) && !blocked ? submit : undefined"
+    :save-label="isRequest ? submitLabel : '保存'"
     @close="close"
   >
     <a-spin :spinning="loading" :tip="mode === 'APPLICATION' ? '正在读取申请记录' : '正在读取供方资料'">
       <div v-if="loading" class="profile-loading" />
       <template v-else-if="blocked">
-        <a-alert type="warning" :message="blocked" show-icon />
+        <a-alert :type="batchComplete ? 'success' : 'warning'" :message="blocked" show-icon />
         <template v-if="results.length && targets.length > 1">
           <div v-for="(item, i) in targets" :key="item.id" class="impact">{{ i + 1 }}. {{ identity(item) }} · {{ results[i] || '未执行' }}</div>
         </template>
@@ -24,6 +24,8 @@
       <div v-else-if="open" class="profile-body">
         <a-alert v-if="approvalWarning" type="warning" show-icon :message="approvalWarning" />
         <a-alert v-if="archiveReadonly" type="info" show-icon message="当前档案仅供查阅。请到「供方准入与变更」或「供应商待办」办理申请。" />
+        <div v-if="application && partyColumns.length" class="reference">{{ referenceText(partyColumns, application) }}</div>
+        <div v-else-if="!statusMode && current && partyColumns.length" class="reference">{{ referenceText(partyColumns, current) }}</div>
         <template v-if="application">
           <div v-if="workflowHint" class="workflow" role="status">{{ workflowHint }}</div>
           <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2, lg: 3 }">
@@ -57,6 +59,7 @@
               <FilePreview :file-list="[application.attachment]" />
             </a-descriptions-item>
           </a-descriptions>
+          <a-alert v-if="approvalIssue" type="warning" show-icon :message="approvalIssue" description="可填写意见后退回或驳回。" />
           <a-form v-if="canDecide" :model="formModel" layout="vertical">
             <a-form-item label="本次审批意见" required name="opinion">
               <a-textarea v-model:value="opinion" :maxlength="1000" :disabled="saving" :rows="2" placeholder="请核对下方变更内容并填写审批意见" />
@@ -68,7 +71,7 @@
             :application="application"
           />
           <ProfileSnapshot :archive-type="kind" :previous="application.previous" :proposed="application.proposed" compare />
-          <ProfileFields resource="srmProfileChange" :record="application" :editable="false" />
+          <ProfileFields ref="changeExtra" resource="srmProfileChange" :record="application" :editable="false" />
         </template>
         <template v-else-if="mode === 'DETAIL'">
           <a-alert
@@ -116,6 +119,7 @@
             />
             <div v-for="(row, i) in targets" :key="row.id" class="impact">
               <strong>{{ i + 1 }}. {{ identity(row) }}</strong>
+              <span v-if="partyColumns.length" class="reference">{{ referenceText(partyColumns, row) }}</span>
               <EnumTag v-if="sourceView('status')" enum-name="PARTNER_SUPPLIER_STATUS_ENUM" :value="row.status" />
               <EnumTag
                 v-if="kind === 1 && sourceView('status') && row.externalMode"
@@ -241,6 +245,7 @@
                     <a-alert show-icon type="warning" message="发现相似档案，请检查是否重复。仅展示各检索条件的首屏匹配项。" />
                     <div v-for="item in matches" :key="item.id" class="impact">
                       {{ identity(item) }} <span v-if="sourceView('creditCode')">{{ item.creditCode }}</span>
+                      <span v-if="partyColumns.length" class="reference">{{ referenceText(partyColumns, item) }}</span>
                     </div>
                     <a-checkbox v-model:checked="confirmed">已核对，确需新建</a-checkbox>
                   </template>
@@ -257,6 +262,8 @@
                   <CategorySelect
                     :value="categoryIds"
                     multiple
+                    hide-selected
+                    :reference-enabled="view('categoryIds') && tab === 'categories'"
                     :placeholder="draft.supplyType ? '可选择多个二级分类' : '未选择供货类型'"
                     :main-name="mainName"
                     :disabled="saving || !draft.supplyType"
@@ -275,6 +282,7 @@
                     <CategorySelect
                       :value="[]"
                       multiple
+                      :reference-enabled="view('categoryIds') && tab === 'categories'"
                       :exclude-ids="categoryIds"
                       :main-name="mainName"
                       placeholder="选择二级分类，已解除的分类将恢复"
@@ -291,13 +299,17 @@
                   </div>
                 </template>
                 <div v-if="mode === 'CHANGE' && !adjustCategories" class="primary-options">
-                  <div v-for="item in selected" :key="item.id">{{ item.path }} <strong v-if="item.id === primaryCategoryId">（主要）</strong></div>
+                  <div v-for="item in selected" :key="item.id">
+                    {{ item.path }} <strong v-if="item.id === primaryCategoryId">（主要）</strong>
+                    <span v-if="categoryText(item.id)" class="reference">{{ categoryText(item.id) }}</span>
+                  </div>
                 </div>
                 <a-form-item v-else label="主要分类（仅选一项）" :required="canSetPrimary" name="primaryCategoryId">
                   <span v-if="!selected.length" class="previous">选择供货分类后，在此指定主要分类</span>
                   <a-radio-group v-model:value="primaryCategoryId" :disabled="saving || !canSetPrimary" class="primary-options">
                     <div v-for="item in selected" :key="item.id" class="category-row">
                       <a-radio :value="item.id">{{ item.path }}</a-radio>
+                      <span v-if="categoryText(item.id)" class="reference">{{ categoryText(item.id) }}</span>
                       <template v-if="mode === 'CHANGE'">
                         <a-tag v-if="!originalIds.includes(item.id)" color="processing">{{ isRestore(item.id) ? '将恢复' : '将新增' }}</a-tag>
                         <a-button v-if="canRemove(item.id)" type="link" danger :disabled="saving" @click="removeCategory(item.id)">{{
@@ -308,7 +320,7 @@
                   </a-radio-group>
                 </a-form-item>
                 <div v-if="mode === 'CHANGE' && categoriesChanged" class="category-summary">
-                  <span v-for="item in removed" :key="item.id">将解除 {{ item.path }}</span>
+                  <span v-for="item in removed" :key="item.id">将解除 {{ item.path }} {{ categoryText(item.id) }}</span>
                   <span v-if="primaryCategoryId !== current?.primaryCategoryId">主要分类已调整，请核对后提交。</span>
                   <a-button :disabled="saving" @click="resetCategories">撤销分类调整</a-button>
                 </div>
@@ -353,7 +365,7 @@
     </a-spin>
     <template #footer>
       <a-space wrap>
-        <a-button :disabled="busy" @click="requestClose">{{ mode === 'DETAIL' && !canUpdate ? '关闭' : '取消' }}</a-button>
+        <a-button :disabled="busy" @click="requestClose">{{ blocked || (!isRequest && !canDecide && !canUpdate) ? '关闭' : '取消' }}</a-button>
         <template v-if="!blocked && !loading">
           <a-button v-if="isRequest" type="primary" :loading="saving" :disabled="busy" @click="submit()">{{ submitLabel }}</a-button>
           <span v-if="pendingUploads.size" role="status">正在上传 {{ pendingUploads.size }} 份附件，请稍候</span>
@@ -364,7 +376,7 @@
           <template v-if="canDecide">
             <a-button :disabled="saving" @click="submit('RETURNED')">退回</a-button>
             <a-button danger :disabled="saving" @click="submit('REJECTED')">驳回</a-button>
-            <a-button type="primary" :loading="saving" @click="submit('APPROVED')">批准</a-button>
+            <a-button v-if="!approvalIssue" type="primary" :loading="saving" @click="submit('APPROVED')">批准</a-button>
           </template>
         </template>
       </a-space>
@@ -373,7 +385,8 @@
   <component :is="editor.component" v-if="editor" ref="archiveForm" v-bind="editor.props" :navigation="navigation" @reload-list="emit('reloadList')" />
 </template>
 <script setup lang="ts">
-  import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { computed, nextTick, reactive, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+  import { readSaved, useSaveReceipt } from '../retained';
   import { message } from 'ant-design-vue';
   import { profileApi } from '/@/api/business/srm/profile/profile-api';
   import { rulesApi } from '/@/api/business/srm/rules/rules-api';
@@ -406,6 +419,7 @@
   import type { UploadPreviewFile } from '/@/components/support/file-upload/file-preview';
   import CommonSelect from '/@/components/system/common-select/index.vue';
   import CategorySelect from '/@/views/business/srm/directory/components/category-select.vue';
+  import { referenceText, useIdReferences, usePartyReferences } from '/@/components/business/srm/references';
   import ProfileFields from '/@/views/business/srm/profile/components/profile-fields.vue';
   import ArchivedFinance from '/@/views/business/srm/profile/components/archived-finance.vue';
   import { useArchiveEditor } from '/@/views/business/srm/profile/components/archive-editor';
@@ -446,6 +460,8 @@
   const blocked = ref(''),
     opinion = ref(''),
     reason = ref('');
+  const { capture } = useSaveReceipt(panel, blocked);
+  const batchComplete = ref(false);
   const attachmentId = ref<Id>();
   const batchFiles = ref<Record<Id, Id | undefined>>({});
   const application = shallowRef<Application>();
@@ -498,6 +514,7 @@
   }));
   const title = computed(() => {
     const subject = kind.value === 1 ? '供应商' : '加工厂';
+    if (blocked.value) return subject + (batchComplete.value ? '批量办理结果' : '供货资料');
     if (mode.value === 'APPLICATION')
       return subject + '申请详情' + (changeView('number') && application.value?.number ? ' · ' + application.value.number : '');
     if (mode.value === 'DETAIL') return subject + '供货资料' + (current.value ? ' · ' + identity(current.value) : '');
@@ -515,6 +532,13 @@
   const createEdit = (field: string) => view(field) && user.canEditField('srmProfileCreate', field);
   const canAttach = computed(() => requestEdit('attachmentId') && has('proof') && user.hasPermission('support:file:upload'));
   const sourceNotice = computed(() => kind.value === 1 && current.value ? externalSupplierNotice(current.value, sourceView('status')) : '');
+  const canShowReferences = () => open.value && !loading.value && !blocked.value && has('query') && partner('query') && view('archiveType');
+  const partyColumns = usePartyReferences<Application | Profile>({
+    rows: () => (application.value ? [application.value] : [...targets.value, ...(tab.value === 'data' ? matches.value : [])]),
+    enabled: () => canShowReferences() && sourceView('name'),
+    id: (row) => row.archiveId, type: (row) => row.archiveType, view: 'detail', current: true,
+    profile: () => !!application.value || statusMode.value,
+  });
   // 外部同步账号不能代作引入人。只在关联准入时补选，不影响旧资料按差异修改。
   const needsIntroducer = computed(() => {
     const row = current.value;
@@ -550,6 +574,28 @@
       has(application.value.stage === 'FINANCE' ? 'finance' : 'approve') &&
       user.canEditField('srmProfileChange', 'opinion')
   );
+  // canDecide 只表示可以办理。批准还需核对原档、历史准入和财审字段，隐藏材料由服务端按原单复核。
+  const approvalIssue = computed(() => {
+    const row = application.value;
+    if (!row || !canDecide.value) return '';
+    if (!row.action) return '未读取到申请类型，请刷新核对。';
+    if (!sourceView('name')) return '缺少原档名称查看权限。';
+    if ((row.attachmentId || row.attachment) && (!has('proof') || !changeView('attachmentId'))) return '申请材料查看权限已变化，请重新核对。';
+    if (row.action !== 'ADMIT' && row.action !== 'CHANGE') return sourceView('status') ? '' : '缺少原档状态查看权限。';
+    const data = row.proposed;
+    if (
+      ((data?.licenseFileId || data?.licenseFile) && (!has('proof') || !view('licenseFileId'))) ||
+      ((data?.invoiceFileId || data?.invoiceFile) && (!has('proof') || !view('invoiceFileId')))
+    ) return '申请材料查看权限已变化，请重新核对。';
+    if (row.action === 'ADMIT' && (
+      !user.hasPermission('srm:directory:query') ||
+      !['categoryIds', 'primaryCategoryId', 'supplyType'].every(view) ||
+      !['mainName', 'firstName', 'name'].every((key) => user.canViewField('srmDirectory', key))
+    )) return '缺少供货类型或分类查看权限。';
+    if (row.stage === 'FINANCE' && !['invoiceAbility', 'invoiceKind', 'actualRate', 'invoiceRate'].every(view))
+      return '缺少票税信息查看权限。';
+    return '';
+  });
   const workflowHint = computed(() => {
     const row = application.value;
     if (!row || !['action', 'status', 'stage'].every(changeView)) return '';
@@ -743,6 +789,11 @@
   const canRemove = (id: Id) =>
     !originalIds.value.includes(id) || (canChangeCategory('remove') && (id !== current.value?.primaryCategoryId || canSetPrimary.value));
   const removed = computed(() => baseline.value.filter((item) => !categoryIds.value.includes(item.id)));
+  const categoryText = useIdReferences({
+    source: 'srmDirectory', slot: 'category', label: '供货分类', view: 'detail',
+    enabled: () => canShowReferences() && tab.value === 'categories' && showCategories.value && view('categoryIds'),
+    ids: () => [...categoryIds.value, ...removed.value.map((item) => item.id)],
+  });
   const categoriesChanged = computed(
     () =>
       mode.value === 'CHANGE' &&
@@ -903,7 +954,7 @@
     close();
   }, { flush: 'sync' });
   watch(
-    () => [user.permissionsReady, user.permissionVersion, user.fieldPermissionMap],
+    () => [user.loginStamp, user.permissionsReady, user.permissionVersion, user.fieldPermissionMap],
     () => {
       clearArchive();
       if (open.value) close();
@@ -933,6 +984,7 @@
     const token = ++seq;
     kind.value = type;
     mode.value = action;
+    batchComplete.value = false;
     isNew.value = action === 'ADMIT' && ids.length === 0;
     approvalWarning.value = '';
     adminTrial.value = false;
@@ -1052,20 +1104,25 @@
             return;
           }
         }
-        tab.value = groups.value[0]?.key ?? (showCategories.value ? 'categories' : 'data');
-        if (mode.value === 'CHANGE') resetCategories();
-        const initial: Fields = {};
-        for (const field of fields.value) initial[field] = row?.[field] ?? undefined;
-        if (kind.value === 2) initial.supplyType = 'FACTORY';
-        original.value = initial;
-        draft.value = { ...initial };
-        files.value = { licenseFileId: row?.licenseFile ? [row.licenseFile] : [], invoiceFileId: row?.invoiceFile ? [row.invoiceFile] : [] };
+        fillProfile(row);
       }
     } catch {
       if (valid(token)) blocked.value = '档案或申请读取失败，请重新打开';
     } finally {
       if (valid(token)) loading.value = false;
     }
+  }
+  function fillProfile(row?: Profile, preserve = false) {
+    const keepTab = groups.value.some(({ key }) => tab.value === key) || (showCategories.value && tab.value === 'categories') ||
+      (mode.value === 'CHANGE' && tab.value === 'original');
+    if (!preserve || !keepTab) tab.value = groups.value[0]?.key ?? (showCategories.value ? 'categories' : 'data');
+    if (mode.value === 'CHANGE') resetCategories();
+    const initial: Fields = {};
+    for (const field of fields.value) initial[field] = row?.[field] ?? undefined;
+    if (kind.value === 2) initial.supplyType = 'FACTORY';
+    original.value = initial;
+    draft.value = { ...initial };
+    files.value = { licenseFileId: row?.licenseFile ? [row.licenseFile] : [], invoiceFileId: row?.invoiceFile ? [row.invoiceFile] : [] };
   }
   defineExpose({ showModal, open: computed(() => open.value || !!archiveForm.value?.open), requestClose });
   watch(
@@ -1200,6 +1257,46 @@
     }
     return { ...body, ...patch, profileExtensions: profileExtra.value.patch() };
   }
+  async function refreshSaved(token: number, action: Action | 'DETAIL', applicationId?: Id) {
+    const type = kind.value;
+    const previous = current.value;
+    const active = () => valid(token) && kind.value === type && !permissionIssue('DETAIL', false);
+    if (!active()) return false;
+    let id = previous?.id;
+    if (action !== 'DETAIL') {
+      // 准入/变更返回的是申请主键。新建档案只能通过这次申请的 archiveId 找回。
+      const saved = await readSaved(applicationId, profileApi.change);
+      if (!saved || !active() || (saved.archiveType && saved.archiveType !== type) || (saved.action && saved.action !== action) ||
+          (id && saved.archiveId && saved.archiveId !== id)) return false;
+      if (statusMode.value) {
+        application.value = saved;
+        mode.value = 'APPLICATION';
+        approvalWarning.value = reason.value = opinion.value = '';
+        attachmentId.value = undefined;
+        await nextTick();
+        return active() && !!(await changeExtra.value?.settled());
+      }
+      // archiveId 是申请返回的定位主键（PLAIN）。详情查询权和原档操作权仍单独核验。
+      if (!id) {
+        if (!saved.archiveId) return false;
+        id = saved.archiveId;
+      }
+    }
+    const row = await readSaved(id, (key) => profileApi.detail(key, type), previous?.version);
+    if (!row || !active() || (row.archiveType && row.archiveType !== type) || !row.version || row.admitted === false ||
+        !Number.isSafeInteger(row.archiveVersion) || row.archiveVersion < 0 || (previous && row.archiveVersion < previous.archiveVersion) ||
+        (action === 'CHANGE' && row.version === previous?.version)) return false;
+    targets.value = [row];
+    isNew.value = false;
+    mode.value = action === 'DETAIL' || readOnlyReason.value ? 'DETAIL' : 'CHANGE';
+    reason.value = opinion.value = '';
+    attachmentId.value = undefined;
+    crafts.clear();
+    fillProfile(row, true);
+    await nextTick();
+    if (!active() || !(await profileExtra.value?.settled())) return false;
+    return active() && (mode.value !== 'CHANGE' || !!(await changeExtra.value?.settled(true)));
+  }
   async function submit(decision?: Decision | 'WITHDRAW') {
     if (archiveReadonly.value || !open.value || busy.value || blocked.value || !isCurrentSession(session) || !has('query') || !partner('query'))
       return;
@@ -1208,14 +1305,17 @@
     let written = 0;
     try {
       const item = application.value;
-      if (mode.value === 'APPLICATION') {
+      const action = mode.value;
+      const retain = capture(() => valid(token));
+      let applicationId: Id | undefined;
+      if (action === 'APPLICATION') {
         if (!item || !decision) return;
         const target = { id: item.id, version: item.version };
         if (decision === 'WITHDRAW') {
           if (!canWithdraw.value) return;
           await profileApi.withdraw(target);
         } else {
-          if (!canDecide.value) return;
+          if (!canDecide.value || (decision === 'APPROVED' && approvalIssue.value)) return;
           if (!opinion.value.trim()) {
             message.warning('请填写审批意见');
             return;
@@ -1223,12 +1323,11 @@
           const decide = item.stage === 'FINANCE' ? profileApi.finance : profileApi.decide;
           await decide({ ...target, decision, opinion: opinion.value.trim() });
         }
-      } else if (mode.value === 'DETAIL') {
+      } else if (action === 'DETAIL') {
         const row = current.value;
         if (!row || !canUpdate.value || !profileExtra.value?.dirty || !profileExtra.value.validate()) return;
         await profileApi.update({ id: row.id, archiveType: kind.value, version: row.version, extensions: profileExtra.value.patch() });
       } else {
-        const action = mode.value;
         const body = await prepare(action);
         if (!body || !valid(token)) return;
         const send = action === 'ADMIT' ? profileApi.admit : action === 'CHANGE' ? profileApi.submit : profileApi.status;
@@ -1237,23 +1336,35 @@
           if (!valid(token) || permissionIssue(action, !row)) return;
           const request = row ? { ...body, archiveId: row.id, archiveVersion: row.archiveVersion, version: row.version } : body;
           if (row && records.length > 1 && canAttach.value && batchFiles.value[row.id]) request.attachmentId = batchFiles.value[row.id];
-          await send(request);
+          applicationId = (await send(request))?.data;
           if (!valid(token)) return;
           results.value[written++] = '已提交';
         }
       }
       if (!valid(token)) return;
-      message.success(
-        mode.value === 'ADMIT'
+      const result =
+        action === 'ADMIT'
           ? '准入已生效'
-          : mode.value === 'CHANGE'
+          : action === 'CHANGE'
           ? '资料变更已生效'
           : statusMode.value
           ? '已提交 ' + written + ' 家申请，等待供应链总监会签'
-          : '操作成功'
-      );
-      close();
+          : action === 'DETAIL' ? '供方资料已保存' : '操作成功';
+      message.success(result);
+      if (action === 'APPLICATION') {
+        close();
+        emit('reloadList');
+        return;
+      }
       emit('reloadList');
+      if (written > 1) {
+        batchComplete.value = true;
+        blocked.value = result;
+        await nextTick();
+        panel.value?.resetChanges?.();
+        return true;
+      }
+      return await retain(() => refreshSaved(token, action, applicationId), result);
     } catch (error) {
       if (!valid(token)) return;
       const { code } = readSaveFailure(error);
@@ -1293,6 +1404,11 @@
   }
   .profile-loading {
     min-height: 200px;
+  }
+  .reference {
+    color: var(--di-secondary);
+    overflow-wrap: anywhere;
+    font-weight: normal;
   }
   .workflow,
   .category-row,

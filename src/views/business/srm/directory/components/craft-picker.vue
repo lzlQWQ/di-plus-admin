@@ -18,7 +18,13 @@
           <a-button :disabled="busy || !count" @click="clear">清空选择</a-button>
         </div>
         <div class="table-setting-block" :style="{ display: reviewing ? 'none' : undefined }">
-          <TableOperator v-model="columns" :refresh="load" :show-fullscreen="false" :table-id="TABLE_ID_CONST.SRM.DIRECTORY_CRAFTS" />
+          <TableOperator
+            v-model="columns"
+            :refresh="load"
+            :show-fullscreen="false"
+            :table-id="TABLE_ID_CONST.SRM.DIRECTORY_CRAFTS"
+            @columns-state="referenceSettingsChanged"
+          />
         </div>
       </div>
       <a-alert v-if="failure" type="error" show-icon :message="failure" />
@@ -27,7 +33,7 @@
         row-key="id"
         size="small"
         bordered
-        :columns="reviewing ? reviewColumns : columns"
+        :columns="personalListColumns"
         :data-source="rows"
         :pagination="false"
         :loading="busy"
@@ -68,10 +74,12 @@
   </RecordPanel>
 </template>
 <script setup lang="ts">
+  import { useReferenceTable } from '/@/components/business/design/reference-table';
   import { computed, reactive, ref, shallowRef, watch } from 'vue';
   import { productCraftApi } from '/@/api/business/product/craft/craft-api';
   import type { ProductCraftVO, ProductCraftQueryDTO } from '/@/api/business/product/craft/craft-model';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { useSrmReference } from '/@/components/business/srm/references';
   import { errorReporter } from '/@/lib/error-reporter';
   import type { Id } from '/@/types/id';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
@@ -108,6 +116,14 @@
     report: (error) => errorReporter.captureError(error),
   });
   const { busy, appending, failure, rows, tableBinding, targets, total, count, reviewing, needsReview, review, clear } = selection;
+  const { columns: personalListColumns, visible: referenceVisible, changed: referenceSettingsChanged } = useReferenceTable(
+    () => columns.value, undefined, () => [...(reviewing.value ? reviewColumns.value : columns.value), ...craftColumns.value],
+  );
+  const craftColumns = useSrmReference<ProductCraftVO>({
+    source: 'productCraft', slot: 'craft', label: '加工工艺', rows: () => rows.value, id: (row) => row.id,
+    enabled: () => open.value && allowed.value && !busy.value && !failure.value && referenceVisible('name', 'code') &&
+      user.canViewField('srmDirectory', 'craftIds'),
+  });
   const load = () => selection.load(query, (page) => { query.pageNum = page; });
   function pageChange(page: number, size: number) {
     if (reviewing.value || appending.value) return;

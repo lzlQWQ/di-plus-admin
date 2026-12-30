@@ -14,7 +14,11 @@
         :disabled="locked"
         :selected-keys="selected ? [selected] : []"
         @select="selectNode"
-      />
+      >
+        <template #title="node">
+          {{ node.title }} <span v-if="directoryText(node.value)" class="reference">{{ directoryText(node.value) }}</span>
+        </template>
+      </a-tree>
       <a-empty v-else-if="!treeBusy" description="没有匹配的分类" />
     </aside>
     <a-form class="query-form" :model="query" :disabled="locked" @finish="search">
@@ -31,8 +35,14 @@
             style="width: 200px"
             placeholder="全部分类"
             tree-default-expand-all
+            @dropdown-visible-change="treeExpanded = $event"
             @change="choose"
-          />
+          >
+            <template #title="node">
+              {{ node.title }} <span v-if="directoryText(node.value)" class="reference">{{ directoryText(node.value) }}</span>
+            </template>
+          </a-tree-select>
+          <span v-if="directoryText(selected)" class="reference">{{ directoryText(selected) }}</span>
           <a-button v-if="treeError" type="link" @click="loadTree">重新加载</a-button>
         </a-form-item>
         <a-form-item v-if="['code', 'name', 'firstName', 'mainName', 'remark'].some(view)" class="query-form-item" label="关键字">
@@ -155,6 +165,7 @@
   import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue';
   import { useUserStore } from '/@/store/modules/system/user';
   import { directoryApi } from '/@/api/business/srm/directory/directory-api';
+  import { useIdReferences } from '/@/components/business/srm/references';
   import type { DirectoryPage, DirectoryVO } from '/@/api/business/srm/directory/directory-model';
   import {
     columns,
@@ -240,6 +251,23 @@
   const treeError = ref(false);
   const treeBusy = ref(false);
   const treeRows = computed(() => filterCategories(tree.value.nodes, locate.value));
+  const treeExpanded = ref(false);
+  const directoryText = useIdReferences({
+    source: 'srmDirectory', slot: 'directory', label: '分类',
+    enabled: () => allowed.value && canTree.value && !treeError.value && !treeBusy.value && (wide.value || treeExpanded.value || !!selected.value),
+    ids: () => {
+      const { paths } = tree.value;
+      if (!wide.value) return treeExpanded.value ? [...paths.keys()] : selected.value && paths.has(selected.value) ? [selected.value] : [];
+      const nodes = [...treeRows.value];
+      const ids: Id[] = [];
+      while (nodes.length) {
+        const node = nodes.pop()!;
+        if (paths.has(node.id)) ids.push(node.id);
+        if (node.children) nodes.push(...node.children);
+      }
+      return ids;
+    },
+  });
   const scope = computed(() => (selected.value ? tree.value.parents.get(selected.value) ?? { id: selected.value } : {}));
   // 选中末级时列表按原记录过滤，新建只沿用上级路径。
   const creationPath = computed(() => (selected.value ? tree.value.paths.get(selected.value) ?? scope.value : undefined));
@@ -269,7 +297,7 @@
     return search();
   }
   let pageSeq = 0;
-  async function load(focus?: Id) {
+  async function load() {
     if (!allowed.value) return;
     const seq = ++pageSeq;
     const session = captureSession();
@@ -280,7 +308,6 @@
       failed.value = false;
       total.value = data.total;
       rows.value = data.list;
-      if (focus && data.list.some((row) => row.id === focus)) list.locate(focus);
     } catch (error) {
       if (seq !== pageSeq || !isCurrentSession(session)) return;
       failed.value = true;
@@ -317,7 +344,7 @@
       query.pageNum = 1;
       locate.value = '';
     }
-    void load(id);
+    void list.refreshAfterSave(load, id);
     void loadTree();
   }
   function canInspect(row: DirectoryVO, key: CountKey) {
@@ -358,6 +385,13 @@
   );
 </script>
 <style scoped>
+  .reference {
+    display: block;
+    font-size: 12px;
+    color: var(--di-secondary);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .archive-tree {
     display: flex;
     min-width: 0;
