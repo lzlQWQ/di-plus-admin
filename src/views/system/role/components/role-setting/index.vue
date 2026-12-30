@@ -180,6 +180,7 @@
   @container role-workspace (max-width: 600px) {
     .role-setting :deep(.ant-tabs-nav-list) {
       flex-wrap: wrap;
+      column-gap: 8px;
       transform: none !important;
       width: 100%;
     }
@@ -190,7 +191,14 @@
       padding-block: 6px;
     }
     .role-setting :deep(.ant-tabs-tab + .ant-tabs-tab) {
-      margin-left: 12px;
+      margin-left: 0;
+    }
+    // 换行后 Ant 的指示条仍固定在末行，改为由选中项自身标记。
+    .role-setting :deep(.ant-tabs-ink-bar) {
+      display: none;
+    }
+    .role-setting :deep(.ant-tabs-tab-active) {
+      box-shadow: inset 0 -2px var(--di-link);
     }
     .role-setting :deep(.ant-tabs-nav) {
       flex-wrap: wrap;

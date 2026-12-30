@@ -75,8 +75,8 @@
   const roleFormModal = ref<InstanceType<typeof RoleFormModal>>();
 
   const columns = [
-    { title: '角色名称', dataIndex: 'roleName', width: 150, ellipsis: true },
-    { title: '角色编码', dataIndex: 'roleCode', width: 140, ellipsis: true },
+    { title: '角色名称', dataIndex: 'roleName', width: 132, ellipsis: true },
+    { title: '角色编码', dataIndex: 'roleCode', width: 118, ellipsis: true },
   ];
   const shown = shallowRef<Role[]>([]);
   const list = useRecordList(() => shown.value, {
