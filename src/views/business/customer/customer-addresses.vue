@@ -3,6 +3,7 @@
     <div class="toolbar">
       <strong>收货地址 <span>{{ rows.length }} / {{ MAX_ADDRESSES }}</span></strong>
       <RowSettings group="addresses" :disabled="busy" />
+      <a-button v-if="table?.hasQuery" @click="table.reset()">清空表头条件</a-button>
       <a-button v-if="canAdd" type="primary" :disabled="busy || full" @click="append()">新增地址</a-button>
       <a-button v-if="canRemove" danger :disabled="busy || !selected.length" @click="remove">
         删除所选{{ selected.length ? '（' + selected.length + '）' : '' }}
@@ -20,8 +21,11 @@
     </div>
     <small>明细随客户档案保存。带入后可单独维护，不会自动改写联系资料。</small>
     <RecordTable
+      ref="table"
+      :table-id="TABLE_ID_CONST.EMBEDDED.CUSTOMER_ADDRESSES"
       row-key="localKey" size="small" bordered :pagination="false" :columns="columns"
       :data-source="tableRows" :row-selection="selection" :scroll="{ y: 'clamp(250px, 42vh, 520px)' }"
+      @local-rows="syncRows"
     >
       <template #bodyCell="{ column, record }">
         <RowCell
@@ -51,11 +55,12 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, ref, onBeforeUnmount } from 'vue';
+  import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
   import { Modal, message } from 'ant-design-vue';
   import { basicDeliveryAddressApi } from '/@/api/business/basic/delivery-address/delivery-address-api';
   import type { CustomerShippingRow } from '/@/api/business/customer/customer-model';
   import { useUserStore } from '/@/store/modules/system/user';
+  import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
   import { captureSession, isCurrentSession, isStaleSessionError } from '/@/lib/session-response';
   import { errorReporter } from '/@/lib/error-reporter';
   import CommonSelect from '/@/components/system/common-select/index.vue';
@@ -73,6 +78,7 @@
   const dynamic = useRowColumns();
   const sourceId = ref<Id>();
   const fetching = ref(false);
+  const table = ref<{ hasQuery: boolean; reset(): void }>();
   const selected = ref<string[]>([]);
   const full = computed(() => rows.value.length >= MAX_ADDRESSES);
   const canAdd = computed(() => props.access.edit && props.access.editAddress);
@@ -83,8 +89,10 @@
     ? rows.value.find((row) => row.preferred)?.shippingAddress?.trim() : undefined);
   const columns = computed(() => [
     { title: '行', dataIndex: 'position', width: 52, headerQuery: false },
-    ...(props.access.viewPreferred ? [{ title: '默认收货', dataIndex: 'preferred', width: 108, headerQuery: false }] : []),
-    ...(props.access.viewAddress ? [{ title: '收货地址 *', dataIndex: 'shippingAddress', width: 380, headerQuery: 'resize' }] : []),
+    ...(props.access.viewPreferred ? [{ title: '默认收货', dataIndex: 'preferred', width: 120,
+      headerValue: ({ row }: AddressRow) => row.preferred ? '是' : '否' }] : []),
+    ...(props.access.viewAddress ? [{ title: '收货地址 *', dataIndex: 'shippingAddress', width: 380,
+      headerValue: ({ row }: AddressRow) => row.shippingAddress ?? '' }] : []),
     ...dynamic.columns('addresses'),
   ]);
   let mounted = true;
@@ -95,11 +103,23 @@
   let counter = 0;
   const tableRows = computed(() => rows.value.map((row, index) => {
     if (!keys.has(row)) keys.set(row, row.id ?? 'new-' + (++counter));
-    return { row, position: index + 1, localKey: keys.get(row)! };
+    // RowCell 写入原草稿，动态列的表头取值也要始终读取同一行的最新值。
+    return { row, position: index + 1, localKey: keys.get(row)!, get rowExtensions() { return row.rowExtensions; } };
   }));
+  type AddressRow = (typeof tableRows.value)[number];
+  const visible = shallowRef<Set<string>>();
+  const candidates = computed(() => tableRows.value.filter(({ localKey, row }) => visible.value?.has(localKey) && removable(row)));
+  function syncRows(current: readonly AddressRow[]) {
+    visible.value = new Set(current.map(({ localKey }) => localKey));
+  }
+  function select(ids: string[]) {
+    const checked = new Set(ids);
+    selected.value = candidates.value.filter(({ localKey }) => checked.has(localKey)).map(({ localKey }) => localKey);
+  }
+  watch(candidates, () => select(selected.value));
   const selection = computed(() => canRemove.value ? {
     selectedRowKeys: selected.value,
-    onChange: (ids: string[]) => { selected.value = ids; },
+    onChange: (ids: string[]) => { if (!props.busy) select(ids); },
     getCheckboxProps: ({ row }: { row: CustomerShippingRow }) => ({ disabled: props.busy || !removable(row) }),
   } : undefined);
 
@@ -108,6 +128,7 @@
     const address = text.trim();
     if (address.length > 500 || /[\r\n]/.test(address)) return message.warning('每个地址限一行、500 字以内，请手动录入');
     if (address && rows.value.some((row) => row.shippingAddress?.trim() === address)) return message.warning('该收货地址已存在');
+    table.value?.reset();
     rows.value = [...rows.value, { shippingAddress: address }];
     sourceId.value = undefined;
   }
@@ -135,13 +156,19 @@
 
   function remove() {
     if (!selected.value.length || props.busy || !canRemove.value) return;
+    const session = captureSession();
     const removed = new Set(selected.value);
+    const targets = candidates.value.filter(({ localKey }) => removed.has(localKey));
+    if (targets.length !== removed.size) return;
     Modal.confirm({
       title: '删除选中的 ' + removed.size + ' 个收货地址？',
       content: '保存客户档案后生效，联系资料中的地址保留。',
       onOk: () => {
-        if (!mounted || props.busy || !canRemove.value) return;
-        rows.value = tableRows.value.filter(({ localKey, row }) => !removed.has(localKey) || !removable(row)).map(({ row }) => row);
+        if (!mounted || !isCurrentSession(session) || props.busy || !canRemove.value) return;
+        if (selected.value.length !== removed.size || !targets.every(({ localKey, row }) =>
+          selected.value.includes(localKey) && candidates.value.some((item) => item.localKey === localKey && item.row === row)
+        )) return message.warning('地址或勾选范围已变化，请重新核对');
+        rows.value = tableRows.value.filter(({ localKey }) => !removed.has(localKey)).map(({ row }) => row);
         selected.value = [];
       },
     });

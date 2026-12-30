@@ -1321,6 +1321,39 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     app.unmount();
   });
 
+  it('定位客户甲并单勾乙时，详情、调序都取乙，多勾后禁用单条操作', async () => {
+    const root = node('root');
+    const app = createTestApp(CustomerList);
+    app.mount(root);
+    await settle();
+    const table = () => findNode(root, (item) => item.type === 'record-table')!.props;
+    const button = (label: string) => findNode(root, (item) => item.type === 'a-button' && content(item).trim() === label)!.props;
+    const check = async (...ids: string[]) => {
+      (table().rowSelection as { onChange: (ids: Id[]) => void }).onChange(ids);
+      await settle();
+    };
+    const focus = table().customRow as (item: CustomerArchiveVO) => { onClick: (event: unknown) => void };
+    focus(SAMPLE_CUSTOMER_1).onClick({ target: null, detail: 1 });
+    await settle();
+    await check(SAMPLE_CUSTOMER_1.id, SAMPLE_CUSTOMER_2.id);
+    for (const label of ['上移', '下移', '详情']) expect(button(label).disabled).toBe(true);
+    await check(SAMPLE_CUSTOMER_2.id);
+    expect(button('上移').disabled).toBe(false);
+    expect(button('下移').disabled).toBe(true);
+    await (button('上移').onClick as () => Promise<void>)();
+    await settle();
+    expect(changeOrderMock).toHaveBeenCalledWith(expect.objectContaining({
+      currentTarget: { id: SAMPLE_CUSTOMER_2.id, version: SAMPLE_CUSTOMER_2.version },
+      adjacentTarget: { id: SAMPLE_CUSTOMER_1.id, version: SAMPLE_CUSTOMER_1.version },
+    }));
+    await check(SAMPLE_CUSTOMER_2.id);
+    queryDetailMock.mockResolvedValueOnce(ok(SAMPLE_CUSTOMER_2));
+    await (button('详情').onClick as () => Promise<void>)();
+    await settle();
+    expect(queryDetailMock).toHaveBeenCalledWith(SAMPLE_CUSTOMER_2.id);
+    app.unmount();
+  });
+
   it('客户确认框拒绝跨会话、撤权、选行和版本变化，页面关闭后不再提交', async () => {
     permState.permissions = VueRuntime.reactive(new Set(permState.permissions));
     permState.readonlyFields = VueRuntime.reactive(new Set<string>());

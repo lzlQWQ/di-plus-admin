@@ -82,7 +82,7 @@
             <template #icon><PlusOutlined /></template>
             新建
           </a-button>
-          <a-button :disabled="locked || !list.current" @click="companyTools ? companyTools.detail(list.current?.id, () => handleOpenDetail()) : handleOpenDetail()">
+          <a-button :disabled="locked || !list.single" @click="handleOpenDetail">
             <template #icon><EyeOutlined /></template>
             详情
           </a-button>
@@ -662,10 +662,7 @@
   }
 
   /** 批量操作目标：优先勾选行，未勾选取当前行 */
-  const actionCandidates = computed<CustomerArchiveVO[]>(() => {
-    if (list.selected.length) return list.selected;
-    return list.current ? [list.current] : [];
-  });
+  const actionCandidates = computed(() => list.targets);
 
   /** 批量操作按实际业务状态判断，来源标识仅用于追溯 */
   const canBatchEnable = computed(
@@ -725,8 +722,8 @@
   const orderBlockedTip = computed(() => (isCustomHeaderSortActive.value ? '表头自定义排序开启时不支持上移/下移' : ''));
 
   function canMoveCurrent(direction: CustomerOrderDirection): boolean {
-    if (isCustomHeaderSortActive.value || !list.current || !(direction === 'UP' ? canOrderUp.value : canOrderDown.value)) return false;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
+    if (isCustomHeaderSortActive.value || !list.single || !(direction === 'UP' ? canOrderUp.value : canOrderDown.value)) return false;
+    const index = rows.value.findIndex((item) => item.id === list.single?.id);
     if (index < 0) return false;
     const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
     if (adjacentIndex < 0 || adjacentIndex >= rows.value.length) return false;
@@ -876,9 +873,10 @@
   }
 
   async function handleOpenDetail() {
-    if (locked.value || !list.current) return;
-    if (!(await leaveEditor())) return;
-    await formRef.value?.showDetail(list.current.id);
+    const row = list.single;
+    if (locked.value || !canQuery.value || !row) return;
+    const open = () => list.open(row);
+    await (companyTools.value ? companyTools.value.detail(row.id, open) : open());
   }
 
   /** 确认框可能晚于页面或会话关闭。保存确认前的目标快照，提交前重验权限、状态和每条记录版本。 */
@@ -948,8 +946,8 @@
   }
 
   async function handleChangeOrder(direction: CustomerOrderDirection) {
-    if (locked.value || !canMoveCurrent(direction) || !list.current) return;
-    const index = rows.value.findIndex((item) => item.id === list.current?.id);
+    if (locked.value || !canQuery.value || !canMoveCurrent(direction) || !list.single) return;
+    const index = rows.value.findIndex((item) => item.id === list.single?.id);
     const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
     const currentRow = rows.value[index];
     const adjacentRow = rows.value[adjacentIndex];
@@ -963,7 +961,7 @@
         query: buildQueryParams(),
       });
       if (!mounted || !isCurrentSession(session)) return;
-      message.success(direction === 'UP' ? '已上移当前客户' : '已下移当前客户');
+      message.success(direction === 'UP' ? '已上移所选客户' : '已下移所选客户');
       await queryPage();
     } catch (error) {
       if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
