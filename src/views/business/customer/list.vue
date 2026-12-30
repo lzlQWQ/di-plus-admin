@@ -311,7 +311,7 @@
   const CompanyTools = companyComponent(() => import('/@/components/business/design/company-tools.vue'));
   import { shallowRef as companyRef } from 'vue';
   const companyTools = companyRef<InstanceType<typeof CompanyTools>>();
-  import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, type ComputedRef } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { Modal, message } from 'ant-design-vue';
   import {
@@ -342,7 +342,6 @@
   import CustomerForm from './form.vue';
   import { customerApi, customerImportApi, customerTranslationImportApi } from '/@/api/business/customer/customer-api';
   import {
-    isExternalCustomer,
     type CustomerArchiveQueryDTO,
     type CustomerArchiveVO,
     type CustomerConfigurationVO,
@@ -469,7 +468,7 @@
   const canManual = computed(() => userStore.hasPermission('customer:archive:manual'));
 
   const ALL_COLUMNS: CustomerColumnDef[] = [
-    { title: '编码', dataIndex: 'code', width: 150, permField: 'code' },
+    { title: '编码', dataIndex: 'code', width: 210, ellipsis: true, permField: 'code' },
     { title: '名称', dataIndex: 'name', width: 200, ellipsis: true, permField: 'name' },
     { title: '简称', dataIndex: 'shortName', width: 140, ellipsis: true, permField: 'shortName' },
     { title: '历史客户全称', dataIndex: 'historicalName', width: 180, ellipsis: true, permField: 'historicalName' },
@@ -668,57 +667,55 @@
     return list.current ? [list.current] : [];
   });
 
-  /** 批内任一条前置状态不合法或为外部下发记录时整批禁止 */
+  /** 批量操作按实际业务状态判断，来源标识仅用于追溯 */
   const canBatchEnable = computed(
     () =>
+      canEnable.value &&
       actionCandidates.value.length > 0 &&
-      actionCandidates.value.every(
-        (row) => !isExternalCustomer(row) && (row.status === undefined || row.status === null || row.status === CUSTOMER_STATUS_ENUM.DISABLED.value)
-      )
+      actionCandidates.value.every((row) => row.status === CUSTOMER_STATUS_ENUM.DISABLED.value)
   );
   const canBatchDisable = computed(
     () =>
+      canDisable.value &&
       actionCandidates.value.length > 0 &&
-      actionCandidates.value.every(
-        (row) => !isExternalCustomer(row) && (row.status === undefined || row.status === null || row.status === CUSTOMER_STATUS_ENUM.ENABLED.value)
-      )
+      actionCandidates.value.every((row) => row.status === CUSTOMER_STATUS_ENUM.ENABLED.value)
   );
   const canBatchApprove = computed(
     () =>
+      canApprove.value &&
       actionCandidates.value.length > 0 &&
       actionCandidates.value.every(
         (row) =>
-          !isExternalCustomer(row) &&
           (row.checkState === undefined || row.checkState === null || row.checkState === CUSTOMER_AUDIT_STATE_ENUM.UNCHECKED.value) &&
           row.financeState !== CUSTOMER_FINANCE_STATE_ENUM.CHECKED.value
       )
   );
   const canBatchRevoke = computed(
     () =>
+      canRevoke.value &&
       actionCandidates.value.length > 0 &&
       actionCandidates.value.every(
         (row) =>
-          !isExternalCustomer(row) &&
           (row.checkState === undefined || row.checkState === null || row.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value) &&
           (row.financeState === undefined || row.financeState === null || row.financeState === CUSTOMER_FINANCE_STATE_ENUM.UNCHECKED.value)
       )
   );
   const canBatchFinanceApprove = computed(
     () =>
+      canFinanceApprove.value &&
       actionCandidates.value.length > 0 &&
       actionCandidates.value.every(
         (row) =>
-          !isExternalCustomer(row) &&
           (row.checkState === undefined || row.checkState === null || row.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value) &&
           (row.financeState === undefined || row.financeState === null || row.financeState === CUSTOMER_FINANCE_STATE_ENUM.UNCHECKED.value)
       )
   );
   const canBatchFinanceRevoke = computed(
     () =>
+      canFinanceRevoke.value &&
       actionCandidates.value.length > 0 &&
       actionCandidates.value.every(
         (row) =>
-          !isExternalCustomer(row) &&
           (row.checkState === undefined || row.checkState === null || row.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value) &&
           (row.financeState === undefined || row.financeState === null || row.financeState === CUSTOMER_FINANCE_STATE_ENUM.CHECKED.value)
       )
@@ -728,14 +725,13 @@
   const orderBlockedTip = computed(() => (isCustomHeaderSortActive.value ? '表头自定义排序开启时不支持上移/下移' : ''));
 
   function canMoveCurrent(direction: CustomerOrderDirection): boolean {
-    if (isCustomHeaderSortActive.value || !list.current) return false;
+    if (isCustomHeaderSortActive.value || !list.current || !(direction === 'UP' ? canOrderUp.value : canOrderDown.value)) return false;
     const index = rows.value.findIndex((item) => item.id === list.current?.id);
     if (index < 0) return false;
     const adjacentIndex = direction === 'UP' ? index - 1 : index + 1;
     if (adjacentIndex < 0 || adjacentIndex >= rows.value.length) return false;
     const currentRow = rows.value[index];
     const adjacentRow = rows.value[adjacentIndex];
-    if (isExternalCustomer(currentRow) || isExternalCustomer(adjacentRow)) return false;
     if (currentRow.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value) return false;
     if (adjacentRow.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value) return false;
     return true;
@@ -885,19 +881,31 @@
     await formRef.value?.showDetail(list.current.id);
   }
 
-  function handleChangeStatus(targetStatus: number) {
-    const isEnable = targetStatus === CUSTOMER_STATUS_ENUM.ENABLED.value;
-    if (locked.value || !(isEnable ? canBatchEnable.value : canBatchDisable.value)) return;
-    const targets = actionCandidates.value;
-    const label = isEnable ? '启用' : '停用';
+  /** 确认框可能晚于页面或会话关闭。保存确认前的目标快照，提交前重验权限、状态和每条记录版本。 */
+  function confirmBatchAction(
+    label: string,
+    allowed: ComputedRef<boolean>,
+    submit: (targets: CustomerTargetDTO[]) => Promise<unknown>,
+    content?: string
+  ) {
+    if (!mounted || locked.value || !userStore.permissionsReady || !canQuery.value || !allowed.value) return;
+    const session = captureSession();
+    const targets = toTargets(actionCandidates.value);
     Modal.confirm({
-      title: `确认${label}选中的 ${targets.length} 条客户档案？`,
-      content: '启停状态变更不影响业务审核与财务审核状态。',
+      title: `确认对选中的 ${targets.length} 条客户档案执行${label}？`,
+      content,
       onOk: async () => {
+        if (!mounted || !isCurrentSession(session) || locked.value) return;
+        const current = actionCandidates.value;
+        const unchanged = targets.length === current.length &&
+          targets.every((target, index) => target.id === current[index].id && target.version === current[index].version);
+        if (!userStore.permissionsReady || !canQuery.value || !allowed.value || !unchanged) {
+          message.warning('所选客户、状态或权限已变化，请重新选择后再操作');
+          return;
+        }
         actionSubmitting.value = true;
-        const session = captureSession();
         try {
-          await customerApi.changeStatus({ targets: toTargets(targets), status: targetStatus });
+          await submit(targets);
           if (!mounted || !isCurrentSession(session)) return;
           message.success(`客户档案${label}成功`);
           await queryPage();
@@ -905,65 +913,38 @@
           if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
           errorReporter.captureError(error);
         } finally {
-          if (mounted) {
-            actionSubmitting.value = false;
-          }
+          if (mounted) actionSubmitting.value = false;
         }
       },
     });
+  }
+
+  function handleChangeStatus(targetStatus: number) {
+    const isEnable = targetStatus === CUSTOMER_STATUS_ENUM.ENABLED.value;
+    if (!isEnable && targetStatus !== CUSTOMER_STATUS_ENUM.DISABLED.value) return;
+    confirmBatchAction(
+      isEnable ? '启用' : '停用',
+      isEnable ? canBatchEnable : canBatchDisable,
+      (targets) => customerApi.changeStatus({ targets, status: targetStatus }),
+      '启停状态变更不影响业务审核与财务审核状态。'
+    );
   }
 
   function handleChangeApproval(approved: boolean) {
-    if (locked.value || !(approved ? canBatchApprove.value : canBatchRevoke.value)) return;
-    const targets = actionCandidates.value;
-    const label = approved ? '业务审核' : '撤销业务审核';
-    Modal.confirm({
-      title: `确认对选中的 ${targets.length} 条客户档案执行${label}？`,
-      content: approved ? '审核通过后将锁定基本资料编辑、列表调序与导入覆盖。' : '撤销业务审核后将解锁基本资料编辑。',
-      onOk: async () => {
-        actionSubmitting.value = true;
-        const session = captureSession();
-        try {
-          await customerApi.changeApproval({ targets: toTargets(targets), approved });
-          if (!mounted || !isCurrentSession(session)) return;
-          message.success(`客户档案${label}成功`);
-          await queryPage();
-        } catch (error) {
-          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-          errorReporter.captureError(error);
-        } finally {
-          if (mounted) {
-            actionSubmitting.value = false;
-          }
-        }
-      },
-    });
+    confirmBatchAction(
+      approved ? '业务审核' : '撤销业务审核',
+      approved ? canBatchApprove : canBatchRevoke,
+      (targets) => customerApi.changeApproval({ targets, approved }),
+      approved ? '审核通过后将锁定基本资料编辑、列表调序与导入覆盖。' : '撤销业务审核后将解锁基本资料编辑。'
+    );
   }
 
   function handleChangeFinanceApproval(approved: boolean) {
-    if (locked.value || !(approved ? canBatchFinanceApprove.value : canBatchFinanceRevoke.value)) return;
-    const targets = actionCandidates.value;
-    const label = approved ? '财务审核' : '撤销财务审核';
-    Modal.confirm({
-      title: `确认对选中的 ${targets.length} 条客户档案执行${label}？`,
-      onOk: async () => {
-        actionSubmitting.value = true;
-        const session = captureSession();
-        try {
-          await customerApi.changeFinanceApproval({ targets: toTargets(targets), approved });
-          if (!mounted || !isCurrentSession(session)) return;
-          message.success(`客户档案${label}成功`);
-          await queryPage();
-        } catch (error) {
-          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-          errorReporter.captureError(error);
-        } finally {
-          if (mounted) {
-            actionSubmitting.value = false;
-          }
-        }
-      },
-    });
+    confirmBatchAction(
+      approved ? '财务审核' : '撤销财务审核',
+      approved ? canBatchFinanceApprove : canBatchFinanceRevoke,
+      (targets) => customerApi.changeFinanceApproval({ targets, approved })
+    );
   }
 
   async function handleChangeOrder(direction: CustomerOrderDirection) {

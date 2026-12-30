@@ -1203,6 +1203,182 @@ describe('T3 客户档案管理端列表与表单单元测试', () => {
     app2.unmount();
   });
 
+  it('加载客户详情时立即提示，切换期间不显示上条客户或新建表单，也无法提交', async () => {
+    let form: CustomerFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup: () => () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed | null) }),
+      })
+    );
+    app.mount(root);
+    const panel = () => findNode(root, (item) => item.type === 'record-panel');
+    for (const record of [SAMPLE_CUSTOMER_1, SAMPLE_CUSTOMER_2]) {
+      let finish!: () => void;
+      queryDetailMock.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(ok(record)); }));
+      const opened = form!.showDetail(record.id);
+      await settle();
+      expect(panel()?.props).toMatchObject({ title: '客户档案详情', busy: true });
+      expect(findNode(root, (item) => item.type === 'a-form')).toBeUndefined();
+      expect(findNode(root, (item) => item.type === 'a-spin')?.props.tip).toBe('正在加载客户资料');
+      expect(await form!.handleSave()).toBe(false);
+      finish();
+      await opened;
+      await settle();
+      expect(panel()?.props.busy).toBe(false);
+      expect(findNode(root, (item) => item.type === 'a-form')).toBeDefined();
+    }
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(createMock).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('外部客户按原档权限保存差异，来源标识不回传，字段只读和已审限制仍生效', async () => {
+    const imported = { ...SAMPLE_CUSTOMER_2, sourceTenantId: 'DEMO', sourceId: 'C01' };
+    permState.readonlyFields.add('customer.code');
+    let form: CustomerFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup: () => () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed | null) }),
+      })
+    );
+    app.mount(root);
+    queryDetailMock.mockResolvedValueOnce(ok(imported));
+    await form!.showDetail(imported.id);
+    await settle();
+    expect(findNode(root, (item) => item.props.placeholder === '请输入客户编码')?.props.disabled).toBe(true);
+    form!.draft.code = '不可改码';
+    form!.draft.remark = '本地维护';
+    await form!.handleSave();
+    expect(updateMock).toHaveBeenCalledWith({ id: imported.id, version: imported.version, remark: '本地维护' });
+
+    queryDetailMock.mockResolvedValueOnce(ok({ ...imported, checkState: CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value }));
+    await form!.showDetail(imported.id);
+    await settle();
+    expect(findNodes(root, (item) => item.type === 'a-button' && content(item).includes('保存'))).toHaveLength(0);
+    expect(await form!.handleSave()).toBe(false);
+    expect(updateMock).toHaveBeenCalledTimes(1);
+    app.unmount();
+  });
+
+  it('外部客户缺少原档修改权限时只能查看', async () => {
+    permState.permissions.delete('customer:archive:update');
+    queryDetailMock.mockResolvedValueOnce(ok({ ...SAMPLE_CUSTOMER_2, sourceTenantId: 'DEMO' }));
+    let form: CustomerFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(
+      defineComponent({
+        setup: () => () => h(CustomerForm, { ref: (el: unknown) => (form = el as CustomerFormExposed | null) }),
+      })
+    );
+    app.mount(root);
+    await form!.showDetail(SAMPLE_CUSTOMER_2.id);
+    await settle();
+    expect(findNode(root, (item) => item.props.placeholder === '请输入客户编码')?.props.disabled).toBe(true);
+    expect(await form!.handleSave()).toBe(false);
+    expect(updateMock).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('外部客户可与本地客户调序，启停和两级审核按当前状态开放', async () => {
+    const active = { ...SAMPLE_CUSTOMER_1, sourceTenantId: 'DEMO' };
+    const checked = {
+      ...SAMPLE_CUSTOMER_2,
+      id: '1933058779095908009',
+      sourceTenantId: 'DEMO',
+      status: CUSTOMER_STATUS_ENUM.DISABLED.value,
+      checkState: CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value,
+    };
+    const approved = { ...checked, id: '1933058779095908010', financeState: CUSTOMER_FINANCE_STATE_ENUM.CHECKED.value };
+    const rows = [active, SAMPLE_CUSTOMER_2, checked, approved];
+    queryPageMock.mockResolvedValue(ok({ pageNum: 1, pageSize: 10, total: rows.length, pages: 1, list: rows }));
+    const root = node('root');
+    const app = createTestApp(CustomerList);
+    app.mount(root);
+    await settle();
+    const rowProps = findNode(root, (item) => item.type === 'record-table')?.props.customRow as (
+      row: CustomerArchiveVO, index: number
+    ) => { onClick: (e: unknown) => void };
+    const disabled = (name: string) => findNode(root, (item) => item.type === 'a-button' && content(item).trim() === name)?.props.disabled;
+    rowProps(active, 0).onClick({ target: null, detail: 1 });
+    await settle();
+    expect(disabled('下移')).toBe(false);
+    expect(disabled('停用')).toBe(false);
+    expect(disabled('启用')).toBe(true);
+    expect(disabled('批量审核')).toBe(false);
+    expect(disabled('批量财审')).toBe(true);
+    rowProps(checked, 2).onClick({ target: null, detail: 1 });
+    await settle();
+    expect(disabled('启用')).toBe(false);
+    expect(disabled('上移')).toBe(true);
+    expect(disabled('批量撤审')).toBe(false);
+    expect(disabled('批量财审')).toBe(false);
+    rowProps(approved, 3).onClick({ target: null, detail: 1 });
+    await settle();
+    expect(disabled('批量撤审')).toBe(true);
+    expect(disabled('批量撤财审')).toBe(false);
+    app.unmount();
+  });
+
+  it('客户确认框拒绝跨会话、撤权、选行和版本变化，页面关闭后不再提交', async () => {
+    permState.permissions = VueRuntime.reactive(new Set(permState.permissions));
+    permState.readonlyFields = VueRuntime.reactive(new Set<string>());
+    const active = { ...SAMPLE_CUSTOMER_1, sourceTenantId: 'DEMO' };
+    const other = { ...active, id: '1933058779095908011' };
+    const checked = { ...active, id: '1933058779095908012', checkState: CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value };
+    const rows = [active, other, checked];
+    queryPageMock.mockResolvedValue(ok({ pageNum: 1, pageSize: 10, total: rows.length, pages: 1, list: rows }));
+    const root = node('root');
+    const app = createTestApp(CustomerList);
+    app.mount(root);
+    await settle();
+    const rowProps = findNode(root, (item) => item.type === 'record-table')?.props.customRow as (
+      row: CustomerArchiveVO, index: number
+    ) => { onClick: (e: unknown) => void };
+    const choose = async (index: number) => {
+      rowProps(rows[index], index).onClick({ target: null, detail: 1 });
+      await settle();
+    };
+    const ask = (label: string): (() => Promise<void>) => {
+      const button = findNode(root, (item) => item.type === 'a-button' && content(item).trim() === label);
+      const count = modalConfirmMock.mock.calls.length;
+      (button?.props.onClick as () => void)();
+      expect(modalConfirmMock).toHaveBeenCalledTimes(count + 1);
+      return modalConfirmMock.mock.calls[count][0].onOk;
+    };
+    await choose(0);
+    const previousSession = ask('停用');
+    advanceSession();
+    await previousSession();
+    const lostField = ask('停用');
+    permState.readonlyFields.add('customer.status');
+    await lostField();
+    permState.readonlyFields.delete('customer.status');
+    const changedRow = ask('批量审核');
+    await choose(1);
+    await changedRow();
+    const changedVersion = ask('批量审核');
+    other.version += 1;
+    await changedVersion();
+    await choose(2);
+    const lostPermission = ask('批量财审');
+    permState.permissions.delete('customer:archive:financeApprove');
+    await lostPermission();
+    permState.permissions.add('customer:archive:financeApprove');
+    await settle();
+    expect(changeFinanceApprovalMock).not.toHaveBeenCalled();
+    await ask('批量财审')();
+    expect(changeFinanceApprovalMock).toHaveBeenCalledWith({ targets: [{ id: checked.id, version: checked.version }], approved: true });
+    await choose(2);
+    const staleBox = ask('批量财审');
+    app.unmount();
+    await staleBox();
+    expect(changeStatusMock).not.toHaveBeenCalled();
+    expect(changeApprovalMock).not.toHaveBeenCalled();
+    expect(changeFinanceApprovalMock).toHaveBeenCalledTimes(1);
+  });
+
   it('自动生成的客户编码仍可按修改权编辑，提交时保留前导零', async () => {
     let form: CustomerFormExposed | null = null;
     const root = node('root');

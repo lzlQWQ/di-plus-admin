@@ -18,28 +18,28 @@
     :busy="saving || loadingDetail || uploading"
     @close="close"
   >
-    <template v-if="savedId && canQueryLogs" #extra>
+    <template v-if="savedId && canQueryLogs && !loadingDetail && !loadFailed" #extra>
       <a-button :disabled="saving" @click="openLogPanel">
         <template #icon><HistoryOutlined /></template>
         变更记录
       </a-button>
     </template>
 
-    <a-spin :spinning="loadingDetail">
-      <div class="customer-form-body">
+    <a-spin :spinning="loadingDetail" tip="正在加载客户资料">
+      <div class="customer-form-body" :class="{ pending: loadingDetail }">
         <a-alert v-if="blocked" type="warning" show-icon :message="blocked" />
-        <a-alert v-else-if="businessLockBanner" type="warning" show-icon :message="businessLockBanner" />
+        <a-alert v-else-if="!loadingDetail && !loadFailed && businessLockBanner" type="warning" show-icon :message="businessLockBanner" />
         <a-alert v-if="loadFailed" type="error" show-icon message="客户档案详情加载失败，请关闭重试或刷新列表" />
 
         <a-form
-          v-if="open && !loadFailed"
+          v-if="open && !loadingDetail && !loadFailed"
           ref="formRef"
           :model="draft"
           layout="vertical"
           :disabled="saving || formReadonly"
           class="customer-form"
         >
-          <a-tabs v-if="tabs.length > 1" v-model:active-key="activeTab" class="customer-tabs">
+          <a-tabs v-if="tabs.length > 1" v-model:active-key="activeTab" :tab-bar-gutter="16" class="customer-tabs">
             <a-tab-pane v-for="tab in tabs" :key="tab.key" :tab="tab.title" />
           </a-tabs>
           <!-- 板块一：基本资料与组织关联 -->
@@ -451,7 +451,7 @@
             </a-row>
           </div>
 
-          <div v-if="shipping.view && !loadingDetail" :hidden="activeTab !== 'shipping'" class="form-section-card">
+          <div v-if="shipping.view" :hidden="activeTab !== 'shipping'" class="form-section-card">
             <CustomerAddresses
               :key="openSeq"
               v-model="draft.addresses"
@@ -1150,14 +1150,14 @@
             </a-row>
           </div>
           <div :hidden="activeTab !== 'base'" class="inline-design">
-            <InlineFields :unsaved="isPanelDirty" v-if="!loadingDetail && !loadFailed" :disabled="formReadonly || saving || !!blocked" />
+            <InlineFields :unsaved="isPanelDirty" :disabled="formReadonly || saving || !!blocked" />
           </div>
         </a-form>
 
         <!-- 只读状态、来源与审计信息板块（编辑已有客户时随正文滚动） -->
-        <div v-if="open && !loadFailed && original && hasAnyAuditView" class="form-section-card">
+        <div v-if="open && !loadingDetail && !loadFailed && original && hasAnyAuditView" class="form-section-card">
           <div class="form-section-title">状态、来源与审计信息</div>
-          <a-descriptions size="small" bordered :column="{ xs: 1, sm: 2 }">
+          <a-descriptions class="customer-audit" size="small" bordered :column="{ xs: 1, sm: 2 }">
             <a-descriptions-item v-if="canView('status')" label="启停状态">
               <a-tag v-if="original.status === CUSTOMER_STATUS_ENUM.ENABLED.value" :color="CUSTOMER_STATUS_ENUM.ENABLED.color">
                 {{ CUSTOMER_STATUS_ENUM.ENABLED.desc }}
@@ -1257,7 +1257,7 @@
     <template #footer="{ close: closePanel }">
       <div class="customer-form-footer">
         <a-space>
-          <a-button :disabled="saving || uploading" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
+          <a-button :disabled="saving || loadingDetail || uploading" @click="closePanel">{{ canSubmit ? '取消' : '关闭' }}</a-button>
           <a-button
             v-if="canSubmit"
             type="primary"
@@ -1307,7 +1307,6 @@
   import type { WarehouseVO } from '/@/api/business/basic/warehouse/warehouse-model';
   import { customerApi } from '/@/api/business/customer/customer-api';
   import {
-    isExternalCustomer,
     type CustomerArchiveAddDTO,
     type CustomerArchiveUpdateDTO,
     type CustomerArchiveVO,
@@ -1656,13 +1655,9 @@
   );
 
   const isApprovedLocked = computed(() => original.value?.checkState === CUSTOMER_AUDIT_STATE_ENUM.CHECKED.value);
-  const isExternalLocked = computed(() => isExternalCustomer(original.value));
   const isFactoryGenLocked = computed(() => original.value?.isFactoryGenCustomer === 1);
 
   const businessLockBanner = computed(() => {
-    if (isExternalLocked.value) {
-      return '该客户为外部企业下发记录，本地仅支持只读查看，不可编辑。';
-    }
     if (isApprovedLocked.value) {
       return '该客户已通过业务审核，基本资料已锁定，需撤销业务审核后方可修改。';
     }
@@ -1673,7 +1668,7 @@
   });
 
   const formReadonly = computed(() => {
-    if (!!blocked.value || isExternalLocked.value || isApprovedLocked.value) return true;
+    if (loadingDetail.value || loadFailed.value || !!blocked.value || isApprovedLocked.value) return true;
     return original.value ? !canUpdate.value : !canCreate.value;
   });
 
@@ -1929,13 +1924,14 @@
   });
 
   const canSubmit = computed(() => {
-    if (formReadonly.value || loadFailed.value) return false;
+    if (formReadonly.value) return false;
     return extra.writable.value || shipping.value.editAddress || shipping.value.editPreferred ||
       (shipping.value.edit && rowColumns.fields('addresses').some((item) => item.create || item.edit)) ||
       [...SCALAR_EDITABLE_FIELDS, ...ARRAY_EDITABLE_FIELDS].some((field) => canView(field) && isWritableField(field));
   });
 
   const panelTitle = computed(() => {
+    if (loadingDetail.value || loadFailed.value) return '客户档案详情';
     if (!original.value) return '新建客户档案';
     const label = (canView('name') && original.value.name) || (canView('code') && original.value.code) || '客户档案';
     return `客户档案详情 - ${label}`;
@@ -2442,7 +2438,7 @@
   }
 
   async function handleSave(): Promise<boolean> {
-    if (saving.value || uploading.value || formReadonly.value || loadFailed.value) return false;
+    if (saving.value || uploading.value || formReadonly.value) return false;
     // 防连点：在表单异步校验前立即置位 saving，并在 finally 无条件复位
     saving.value = true;
     const seq = openSeq;
@@ -2616,6 +2612,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--record-section-gap, 16px);
+    container-type: inline-size;
+
+    &.pending {
+      min-height: min(38vh, 300px);
+    }
   }
 
   .customer-form {
@@ -2640,6 +2641,16 @@
   .inline-design:not([hidden]) { display: contents; }
   @container (max-width: 720px) {
     .form-section-card > :deep(.ant-row > .ant-col) { max-width: 100%; flex: 1 1 230px; }
+    .customer-audit :deep(.ant-descriptions-item-label),
+    .customer-audit :deep(.ant-descriptions-item-content) {
+      padding-inline: 8px;
+      overflow-wrap: anywhere;
+    }
+  }
+  @container (min-width: 500px) {
+    .customer-audit :deep(.ant-descriptions-item-label) {
+      white-space: nowrap;
+    }
   }
 
   .form-section-card {

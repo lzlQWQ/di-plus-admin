@@ -356,8 +356,3 @@ export interface CustomerLogVO {
   operatorUserId?: Id | null;
   operatorUserName?: string | null;
 }
-
-/** 判断客户档案是否为外部跨企业下发只读记录 */
-export function isExternalCustomer(row?: Pick<CustomerArchiveVO, 'sourceTenantId'> | null): boolean {
-  return Boolean(row?.sourceTenantId && row.sourceTenantId.trim());
-}
