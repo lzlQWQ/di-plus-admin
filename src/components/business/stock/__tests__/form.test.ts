@@ -9,6 +9,9 @@ import { choices, difference, numberIssue, total, amount, exceeds, quotaTakes } 
 import Form from '/@/components/business/stock/form.vue';
 import SaleQuote from '../components/sale-quote.vue';
 import CountPicker from '../components/count-picker.vue';
+import SalesQuotaGrid from '/@/components/business/stock/components/sales-quota-grid.vue';
+import { outstanding, selectedQuotas } from '/@/components/business/stock/components/sales-quotas';
+import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
 import { configs, type Kind } from '/@/api/business/stock/stock-api';
 
 const api = vi.hoisted(() => ({
@@ -19,12 +22,18 @@ const api = vi.hoisted(() => ({
   confirm: vi.fn(),
   recommend: vi.fn(),
   settings: vi.fn(),
+  tableReset: vi.fn(),
+  filtered: false,
   denied: new Set<string>(),
 }));
 vi.mock('/@/lib/axios', () => api);
 vi.mock('/@/api/business/basic/warehouse-rule/warehouse-rule-api', () => ({ recommendWarehouse: api.recommend }));
 vi.mock('/@/lib/session-response', () => ({ captureSession: () => ({}), isCurrentSession: () => true }));
-vi.mock('ant-design-vue', () => ({ message: { warning: api.warning, success: vi.fn(), info: vi.fn() }, Modal: { confirm: api.confirm } }));
+vi.mock('ant-design-vue', () => ({
+  message: { warning: api.warning, success: vi.fn(), info: vi.fn() },
+  Modal: { confirm: api.confirm },
+  theme: { useToken: () => ({ token: { value: {} } }) },
+}));
 vi.mock('/@/store/modules/system/user', () => ({
   useUserStore: () => ({
     permissionsReady: true,
@@ -57,9 +66,9 @@ vi.mock('/@/components/business/design/row-cell.vue', () => ({ default: () => nu
 vi.mock('/@/components/business/design/row-settings.vue', () => ({ default: () => null }));
 vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
   default: defineComponent({
-    setup:
-      (_, { attrs, slots }) =>
-      () => {
+    setup(_, { attrs, slots, expose }) {
+      expose({ get hasQuery() { return api.filtered; }, reset: () => api.tableReset(attrs.tableId ?? attrs['table-id']) });
+      return () => {
         const columns = attrs.columns as object[];
         const rows = (attrs.dataSource ?? attrs['data-source']) as object[];
         const page = (attrs.localPage ?? attrs['local-page']) as { current: number; pageSize: number } | undefined;
@@ -69,7 +78,8 @@ vi.mock('/@/components/framework/record-list/record-table.vue', () => ({
           attrs,
           [slots.action?.(), ...visible.flatMap((record) => columns.map((column) => slots.bodyCell?.({ record, column })))]
         );
-      },
+      };
+    },
   }),
 }));
 vi.mock('/@/components/framework/record-panel/index.vue', () => ({
@@ -138,6 +148,7 @@ function renderVue(sfc: unknown, path: string) {
 renderVue(Form, '../form.vue');
 renderVue(SaleQuote, '../components/sale-quote.vue');
 renderVue(CountPicker, '../components/count-picker.vue');
+renderVue(SalesQuotaGrid, '../components/sales-quota-grid.vue');
 
 const cleanups: (() => void)[] = [];
 function mount(kind: Kind) {
@@ -186,6 +197,7 @@ function mount(kind: Kind) {
 }
 beforeEach(() => {
   api.denied.clear();
+  api.filtered = false;
   api.recommend.mockReset().mockResolvedValue(undefined);
   api.settings.mockReset();
   vi.clearAllMocks();
@@ -259,6 +271,108 @@ describe('库存单据', () => {
   const transfer = { salesOrderId: '124', version: 2, lineIds: ['920000000000000001'] };
   const order = { id: transfer.salesOrderId, status: 'APPROVED', number: 'XS-02', version: transfer.version, customerId: '205', customerName: '甲' };
   const quota = { id: transfer.lineIds[0], po: '海外', skuId: '802', styleCode: 'K1', available: '2.0000000001' };
+  const second = { ...quota, id: '920000000000000002', po: '直营', available: '3' };
+  async function openQuotas() {
+    const editor = mount('allocate');
+    api.getRequest.mockResolvedValueOnce({ data: { ...order, lines: [second, quota] } }).mockResolvedValueOnce({ data: [quota, second] });
+    await editor.editor.open({ sales: { ...transfer, lineIds: [quota.id, second.id] } });
+    await settle();
+    field(editor.root, 'warehouseId').onChange('33', { label: '成品仓', value: '33' });
+    await settle();
+    const table = () => all(editor.root).find((el) => el.type === 'table' &&
+      (el.props.tableId ?? el.props['table-id']) === TABLE_ID_CONST.BUSINESS.SALES_ALLOCATION_QUOTAS)!.props;
+    const rows = () => table().dataSource ?? table()['data-source'];
+    const select = (index: number) => (table().customRow ?? table()['custom-row'])(rows()[index], index);
+    return { ...editor, table, rows, select };
+  }
+  it('订单原行整表可比较，同规格不同 PO 分开累计，多批填量和超配定位不受表头筛选影响', async () => {
+    const { root, panel, table, rows, select } = await openQuotas();
+    expect(rows()).toMatchObject([{ lineNo: 2, po: '海外', remaining: quota.available }, { lineNo: 1, po: '直营', remaining: '3' }]);
+    expect(content(root)).toContain('已配齐 0 行');
+    expect(select(0)['aria-current']).toBe(true);
+    const detail = all(root).find((el) => el.type === 'table' &&
+      (el.props.tableId ?? el.props['table-id']) === TABLE_ID_CONST.STOCK_LINES.allocate)!.props;
+    expect(detail.columns.slice(1, 4).map((column: { dataIndex: string }) => column.dataIndex)).toEqual(['salesLineId', 'lotId', 'quantity']);
+    const lot = { styleId: '28', po: '海外', skuId: quota.skuId, value: '891', label: 'CP1', take: '2' };
+    await pick(root, [lot, { ...lot, value: '892', take: '0.0000000001' }]);
+    expect(rows()[0]).toMatchObject({ assigned: quota.available, remaining: '0' });
+    expect(content(root)).toContain('已配齐 1 行');
+    table().onLocalRows([rows()[1]]);
+    await settle();
+    expect(content(root)).toContain('请先在上表选择');
+    expect(all(root).find((el) => content(el) === '选择库存批次' && el.type === 'a-button')!.props.disabled).toBe(true);
+    select(1).onDblclick({});
+    await settle();
+    const picker = all(root).find((el) => el.type === 'picker')!.props;
+    expect(picker['sales-po'] ?? picker.salesPo).toBe(second.po);
+    expect(picker.quota).toBe('3');
+    picker.onAppend([lot]);
+    expect(panel().draft.lines).toHaveLength(2);
+    picker.onAppend([{ ...lot, value: '893', po: second.po }]);
+    await settle();
+    expect(rows()[1]).toMatchObject({ assigned: '2', remaining: '1' });
+    panel().draft.lines[1].quantity = '0.0000000002';
+    await settle();
+    expect(content(root)).toContain('超配 1 行');
+    await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(select(0)['aria-current']).toBe(true);
+    expect(api.tableReset).toHaveBeenCalledWith(TABLE_ID_CONST.BUSINESS.SALES_ALLOCATION_QUOTAS);
+    panel().draft.lines[1].quantity = '0.0000000001';
+    await click(root, '保存草稿');
+    expect(api.postRequest.mock.calls[0][1].lines).toEqual([
+      { salesLineId: quota.id, lotId: '891', quantity: '2' },
+      { salesLineId: quota.id, lotId: '892', quantity: '0.0000000001' },
+      { salesLineId: second.id, lotId: '893', quantity: '2' },
+    ]);
+  });
+  it('额度按主键计算，保留二十六位整数及十位小数，空数量不会误报配齐', () => {
+    const max = { ...quota, available: '99999999999999999999999999.0000000001' };
+    const selected = selectedQuotas(transfer, order, [max], () => '款号1')!;
+    expect(outstanding(selected, [
+      { salesLineId: quota.id, quantity: '99999999999999999999999999' },
+      { salesLineId: quota.id }, { salesLineId: second.id, quantity: '2' },
+    ])[0]).toMatchObject({ assigned: '99999999999999999999999999', remaining: '0.0000000001', incomplete: true });
+  });
+  it('取批期间不能切换订单行，撤销 PO 权限后不能向草稿带入批次', async () => {
+    const { root, panel, select } = await openQuotas();
+    select(1).onClick({ detail: 1 });
+    await settle();
+    await click(root, '选择库存批次');
+    select(0).onClick({ detail: 1 });
+    await settle();
+    expect(select(1)['aria-current']).toBe(true);
+    api.denied.add('salesOrder.po');
+    all(root).find((el) => el.type === 'picker')!.props.onAppend([{ styleId: '28', skuId: second.skuId, value: '891', po: second.po, take: '1' }]);
+    expect(panel().draft.lines).toHaveLength(0);
+  });
+  it('回车按原行选批，权限变化后不提交包含旧来源的草稿', async () => {
+    const { root, select } = await openQuotas();
+    const event = { key: 'Enter', preventDefault: vi.fn() };
+    select(1).onKeydown(event);
+    await settle();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    const picker = all(root).find((el) => el.type === 'picker')!.props;
+    expect(picker['sales-po'] ?? picker.salesPo).toBe(second.po);
+    picker.onAppend([{ styleId: '28', skuId: second.skuId, value: '891', po: second.po, take: '1' }]);
+    await settle();
+    api.denied.add('salesOrder.po');
+    await click(root, '保存草稿');
+    expect(api.postRequest).not.toHaveBeenCalled();
+    expect(api.warning).toHaveBeenCalledWith(expect.stringContaining('转配货权限已变化'));
+  });
+  it('满 500 行的订单按原始行号定位，重排和同规格不串行，重复选行整批不带入', () => {
+    const lines = Array.from({ length: 500 }, (_, index) => ({ ...quota, id: '920000000000000' + index }));
+    const doc = { ...order, lines };
+    const reversed = [...lines].reverse();
+    const input = { ...transfer, lineIds: reversed.map((line) => line.id) };
+    const selected = selectedQuotas(input, doc, reversed, (line) => line.styleCode!)!;
+    const result = outstanding(selected, [{ salesLineId: lines[499].id, quantity: '2' }]);
+    expect(result).toHaveLength(500);
+    expect(result[0]).toMatchObject({ lineNo: 500, remaining: '0.0000000001' });
+    expect(result[499]).toMatchObject({ lineNo: 1, remaining: quota.available });
+    expect(selectedQuotas({ ...input, lineIds: [lines[0].id, lines[0].id] }, doc, lines, () => '款号')).toBeUndefined();
+  });
   it('销售订单转配货锁定客户和规格，拆批累计限量，只提交主键及数量', async () => {
     const { editor, root, panel } = mount('allocate');
     api.getRequest.mockResolvedValueOnce({ data: { ...order, lines: [{ id: '708' }, quota] } }).mockResolvedValueOnce({ data: [quota] });
@@ -595,11 +709,65 @@ describe('库存单据', () => {
     const next = await create('count');
     expect(content(next.root)).not.toContain('PDA 扫码');
   });
-  it('盘点快填只填空值，保留实盘为零的行', async () => {
-    const { root, panel } = await create('count');
-    await pick(root, [item, { ...item, value: '123', take: '0' }]);
+  async function stocktake(kind: 'count' | 'toolcount' | 'consumecount') {
+    const { root, panel } = await create(kind);
+    await pick(root, [item, { ...item, value: '123', take: '0' }, { ...item, value: '124', balance: '0' },
+      { ...item, value: '125', take: '3.2' }, { ...item, value: '126', balance: '0.0000000001' }]);
+    const table = () => all(root).find((el) => el.type === 'table' &&
+      (el.props.tableId ?? el.props['table-id']) === TABLE_ID_CONST.STOCK_LINES[kind])!.props;
+    const rows = panel().draft.lines;
+    const select = async (...indices: number[]) => {
+      const props = table();
+      const rowKey = props.rowKey ?? props['row-key'];
+      (props.rowSelection ?? props['row-selection']).onChange(indices.map((index) => rowKey(rows[index])));
+      await settle();
+    };
+    const fill = () => all(root).find((el) => el.type === 'a-button' && content(el) === '带入账面数')!.props;
+    const values = () => rows.map((r: { quantity?: string }) => r.quantity);
+    return { root, table, rows, select, fill, values };
+  }
+  it.each(['count', 'toolcount', 'consumecount'] as const)('%s 带入账面数只填勾选的空实盘数，保留手填数量、零和未勾选行', async (kind) => {
+    const { root, select, fill, values } = await stocktake(kind);
+    expect(fill().disabled).toBe(true);
+    expect(fill().title).toContain('先勾选');
+    fill().onClick();
+    expect(values()).toEqual([undefined, '0', undefined, '3.2', undefined]);
+    await select(4, 3, 1, 2);
+    expect(content(root)).toContain('可带入 2 行');
     await click(root, '带入账面数');
-    expect(panel().draft.lines.map((r: { quantity: string }) => r.quantity)).toEqual(['6.01', '0']);
+    expect(values()).toEqual([undefined, '0', '0', '3.2', '0.0000000001']);
+    expect(fill().disabled).toBe(true);
+    await select(0);
+    await click(root, '带入账面数');
+    expect(values()).toEqual(['6.01', '0', '0', '3.2', '0.0000000001']);
+  });
+  it('盘点表头筛选后清理旧勾选，即使旧选择迟到也不改筛掉的原行', async () => {
+    api.filtered = true;
+    const { root, table, rows, select, fill, values } = await stocktake('count');
+    table().onLocalRows(rows);
+    await select(0, 2);
+    expect(fill().disabled).toBe(false);
+    table().onQueryChange();
+    table().onLocalRows([rows[4], rows[2]]);
+    await settle();
+    expect(fill().disabled).toBe(true);
+    await select(0, 2);
+    await click(root, '带入账面数');
+    expect(values()).toEqual([undefined, '0', '0', '3.2', undefined]);
+    await select(4);
+    table().onLocalRows([rows[2]]);
+    await settle();
+    expect(fill().disabled).toBe(true);
+    fill().onClick();
+    expect(values()[4]).toBeUndefined();
+  });
+  it.each(['stockCount.bookQuantity', 'stockCountCreate.quantity', 'stockCountCreate.lines'])('带入账面数前复查 %s 权限', async (field) => {
+    const { select, fill, values } = await stocktake('count');
+    await select(0);
+    const apply = fill().onClick;
+    api.denied.add(field);
+    apply();
+    expect(values()[0]).toBeUndefined();
   });
   it('配货承接和直接出库可以同单，承接只提交配货行、原批次和填写的数量', async () => {
     const { root } = await create('sale');
@@ -836,7 +1004,7 @@ describe('批次选择与权限', () => {
     const onAppend = vi.fn();
     const app = renderer.createApp(Picker, { kind, warehouse: '35', documentId, partyId, ...sales, sourceLine: kind === 'sale', previous: [], lines: [], onAppend });
     app.provide(ssrContextKey, { modules: new Set() });
-    for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert', 'a-radio-group', 'a-radio-button']) app.component(tag, container(tag));
+    for (const tag of ['a-modal', 'a-space', 'a-input-search', 'a-button', 'a-alert', 'a-radio-group', 'a-radio-button', 'a-pagination']) app.component(tag, container(tag));
     const root = node('root');
     app.mount(root);
     cleanups.push(() => app.unmount());
@@ -865,6 +1033,9 @@ describe('批次选择与权限', () => {
     await settle();
     expect(api.getRequest).toHaveBeenLastCalledWith('/admin/stock/allocate/options/lotId', expect.objectContaining({ parent: '987', warehouseId: '35' }));
     expect(all(root).filter((el) => el.type === 'quantity')).toHaveLength(1);
+    const table = all(root).find((el) => el.type === 'table')!.props;
+    (table.rowSelection ?? table['row-selection']).onChange([matched.value]);
+    await settle();
     await click(root, '按剩余可配量带入');
     await settle();
     await click(root, '带入所选（1）');
@@ -928,6 +1099,7 @@ describe('批次选择与权限', () => {
     unblock();
     await settle();
     expect(api.getRequest.mock.calls.map((c) => c[1].keyword)).toEqual(['', 'P-01', 'P-02', 'P-01']);
+    await click(root, '核对全部已选（2）');
     await click(root, '按账面带入实盘数');
     await click(root, '带入所选（2）');
     expect(onAppend.mock.calls[0][0].map((r: { value: string; take: string }) => [r.value, r.take])).toEqual([

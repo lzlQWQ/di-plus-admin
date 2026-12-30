@@ -33,12 +33,6 @@
         />
         <strong>{{ warehouseName }}</strong>
         <strong v-if="partyName">{{ partyName }}</strong>
-        <a-button v-if="count && view('bookQuantity') && view('balance')" :disabled="!rows.some((r: LotChoice) => r.balance != null)" @click="fill"
-          >按账面带入实盘数</a-button
-        >
-        <a-button v-else-if="!count && !signed && view('available')" :disabled="!rows.some((r: LotChoice) => r.available != null)" @click="fill">{{
-          quota ? '按剩余可配量带入' : '按' + availableTitle + '带入'
-        }}</a-button>
       </a-space>
       <span v-if="quota" class="hint">当前销售行可配 {{ displayDecimal(quota) }}，仅显示匹配规格{{ salesPo ? '且 PO 为 ' + salesPo : '' }}的批次。</span>
       <span v-if="selfin" class="hint">可跨次查询勾选多张报工单。按合格余量分批入库，保存时会再次核对生产订单余量。</span>
@@ -53,48 +47,80 @@
       >
       <a-alert v-if="failed" :message="'读取' + sourceName + '失败，已保留勾选。请重新查询。'" type="error" show-icon />
       <RecordTable
+        ref="detailTable"
         :table-id="TABLE_ID_CONST.EMBEDDED.STOCK_LOT"
         :loading="loading"
         row-key="value"
         :columns="columns"
         :data-source="rows"
-        :row-selection="{ selectedRowKeys: ids, onChange: select }"
+        :row-selection="{ selectedRowKeys: visibleIds, preserveSelectedRowKeys: true, onChange: select }"
+        :local-page="localPage"
         :pagination="false"
-        :scroll="{ x: 'max-content', y: 'min(48dvh, 480px)' }"
+        :scroll="{ x: 'max-content', y: 'min(38dvh, 400px)' }"
+        @local-rows="syncRows"
+        @query-change="queryChanged"
         size="small"
         bordered
       >
+        <template #action>
+          <a-button v-if="canFill" :disabled="loading || failed || !targets.length" @click="fill">
+            {{ count ? '按账面带入实盘数' : quota ? '按剩余可配量带入' : '按' + availableTitle + '带入' }}
+          </a-button>
+          <a-button v-if="reviewing || (selected.length && !hidden)" :disabled="loading" @click="review(!reviewing)">
+            {{ reviewing ? '返回查询结果' : '只看已选' }}
+          </a-button>
+          <span v-if="canFill" class="hint">仅填当前筛选中已勾选的空白数量（{{ targets.length }} 行）</span>
+        </template>
         <template #bodyCell="{ column, record }">
           <DecimalNumber
             v-if="column.dataIndex === 'take'"
             :value="record.take"
             :min="signed ? undefined : 0"
             :controls="false"
-            :aria-label="caption + ' · ' + record.label"
+            :disabled="loading || failed"
+            :aria-label="caption + ' · ' + (sourceLine ? record.sourceLineName : selfin ? record.label : record.lotName)"
             style="width: 100%"
-            :status="ids.includes(record.value) && issue(record) ? 'error' : undefined"
+            :status="ids.has(record.value) && issue(record) ? 'error' : undefined"
             @update:value="change(record, $event)"
           />
           <template v-else-if="column.dataIndex === 'product'">
             <strong>{{ productName(record) }}</strong>
             <div class="hint">{{ variants(record) }}</div>
           </template>
-          <template v-else-if="['available', 'balance', 'price'].includes(column.dataIndex)">{{ displayDecimal(record[column.dataIndex]) }}</template>
-          <span v-else class="choice-text">{{ record[column.dataIndex] || '—' }}</span>
+          <span v-else class="choice-text">{{ column.headerValue ? column.headerValue(record) || '—' : record[column.dataIndex] || '—' }}</span>
         </template>
         <template #emptyText>{{
-          sourceLine
+          !matched.length && rows.length ? '当前筛选无匹配行，请调整表头筛选' : sourceLine
             ? '没有可带入的' + sourceName + '，请核对客户、仓库、过账状态、余量与授权范围'
             : selfin ? '没有可带入的报工单，请核对审核状态、合格余量与授权范围' : '没有可带入的批次，请核对仓库、批号与授权范围'
         }}</template>
       </RecordTable>
+      <div class="query-table-page">
+        <span class="record-count" role="status">
+          {{ reviewing ? '已选清单' : lastQuery ? '查询“' + lastQuery + '”' : '查询结果' }} · 当前已选 {{ visibleIds.length }} 行
+          <strong v-if="hidden">，另有 {{ hidden }} 行在本次结果之外，带入前请核对全部已选。</strong>
+        </span>
+        <a-pagination
+          v-if="hasPages"
+          :total="matched.length"
+          :current="page"
+          :page-size="size"
+          :page-size-options="PAGE_SIZE_OPTIONS"
+          :show-total="showTableTotal"
+          show-size-changer
+          show-less-items
+          show-quick-jumper
+          @change="switchPage"
+        />
+      </div>
       <a-alert v-if="invalid" type="warning" show-icon :message="invalid" />
     </div>
     <template #footer>
       <a-space wrap class="actions">
         <a-button @click="emit('close')">取消</a-button>
-        <a-button type="primary" :disabled="loading || failed || !selected.length || !!invalid" @click="confirm">带入所选（{{ selected.length }}）</a-button>
-        <a-button v-if="selected.length" type="link" @click="select([])">清空勾选</a-button>
+        <a-button v-if="hidden" type="primary" :disabled="loading || failed" @click="review(true)">核对全部已选（{{ selected.length }}）</a-button>
+        <a-button v-else type="primary" :disabled="loading || failed || !selected.length || !!invalid" @click="confirm">带入所选（{{ selected.length }}）</a-button>
+        <a-button v-if="selected.length" type="link" :disabled="loading" @click="clearSelection">清空全部勾选</a-button>
       </a-space>
     </template>
   </a-modal>
@@ -104,7 +130,9 @@
   import { canScanStock } from '../document-permissions';
   import { message } from 'ant-design-vue';
   import { TABLE_ID_CONST } from '/@/constants/support/table-id-const';
-  import { detailHeader } from '/@/components/business/design/detail-page';
+  import { useUserStore } from '/@/store/modules/system/user';
+  import { PAGE_SIZE_OPTIONS, showTableTotal } from '/@/constants/common-const';
+  import { detailHeader, useDetailPage } from '/@/components/business/design/detail-page';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import DecimalNumber from '/@/components/framework/decimal-number.vue';
   import { stockApi, captions, can, canView, canViewRemainder, configs, type Kind, type Line } from '/@/api/business/stock/stock-api';
@@ -128,6 +156,8 @@
     previous: Line[];
   }>();
   const emit = defineEmits<{ append: [rows: LotChoice[]]; close: [] }>();
+  const user = useUserStore();
+  const session = captureSession();
   const caption = quantityTitle(props.kind);
   const selfin = props.kind === 'selfin';
   const sourceLine = props.kind === 'salereturn' || (props.kind === 'sale' && !!props.sourceLine);
@@ -157,8 +187,29 @@
     failed = ref(false);
   const selected = ref<LotChoice[]>([]),
     result = ref<LotChoice[]>([]);
-  const ids = computed(() => selected.value.map((r) => r.value));
-  const rows = computed(() => [...selected.value.filter((r) => !result.value.some((o) => o.value === r.value)), ...result.value]);
+  const reviewing = ref(false);
+  const lastQuery = ref('');
+  const rows = computed(() => reviewing.value ? selected.value : result.value);
+  const { detailTable, matched, page, size, hasPages, localPage, switchPage, syncRows, queryChanged, reveal } = useDetailPage(rows);
+  const ids = computed(() => new Set(selected.value.map((row) => row.value)));
+  const inScope = computed(() => new Set(matched.value.map((row) => row.value)));
+  const visibleIds = computed(() => selected.value.filter((row) => inScope.value.has(row.value)).map((row) => row.value));
+  const hidden = computed(() => selected.value.length - visibleIds.value.length);
+  const fillKey = count ? 'balance' : 'available';
+  const canFill = computed(() => !signed && view(fillKey) && (!count || view('bookQuantity')));
+  const targets = computed(() => canFill.value
+    ? matched.value.filter((row) => ids.value.has(row.value) && !row.take && row[fillKey] != null &&
+        view(fillKey, row) && (!count || view('bookQuantity', row)))
+    : []
+  );
+  function review(onlySelected: boolean) {
+    reviewing.value = onlySelected;
+    reveal(0);
+  }
+  function clearSelection() {
+    selected.value = [];
+    if (reviewing.value) review(false);
+  }
   function issue(row: LotChoice) {
     if (count && row.eventMark == null) return '无法获取账面快照，请刷新批次';
     if (!row.take) return;
@@ -167,26 +218,32 @@
       (!count && !signed && exceeds(row) ? '本次数量不能超过' + availableTitle : undefined)
     );
   }
-  const invalid = computed(() => selected.value.map(issue).find(Boolean));
+  const invalid = computed(() => {
+    if (selected.value.length + props.lines.length > 500) return '每单最多 500 行明细，请减少勾选或分单录入';
+    if (count && props.lines.some((row) => ids.value.has(String(row.lotId)))) return '批次已在盘点明细中，请重新查询';
+    return selected.value.map(issue).find(Boolean);
+  });
   const columns = computed(() => [
     {
       dataIndex: sourceLine ? 'sourceLineName' : selfin ? 'label' : 'lotName',
       title: sourceLine ? sourceName + '行' : captions[sourceKey],
-      width: selfin || sourceLine ? 220 : 175,
+      width: selfin || sourceLine ? 220 : 175, configurable: false,
     },
-    { dataIndex: 'product', title: configs[props.kind].finishedOnly ? '款号与配码' : '商品与规格', width: 242,
+    { dataIndex: 'product', title: configs[props.kind].finishedOnly ? '款号与配码' : '商品与规格', width: 282,
       headerValue: (row: Line) => [productName(row), variants(row)].filter(Boolean).join(' ') },
     ...(view('mpsLineId') && rows.value.some((r) => r.mpsLineName)
-      ? [{ dataIndex: 'mpsLineName', title: '制单号', width: 185 }]
+      ? [{ dataIndex: 'mpsLineName', title: '制单号', width: 185,
+           ...detailHeader(false, (row: Line) => view('mpsLineId', row) ? row.mpsLineName : '') }]
       : []),
-    ...(sourceLine && view('lotId') ? [{ dataIndex: 'lotName', title: '原批次', width: 160 }] : []),
+    ...(sourceLine && view('lotId') ? [{ dataIndex: 'lotName', title: '原批次', width: 160,
+      ...detailHeader(false, (row: Line) => view('lotId', row) ? row.lotName : '') }] : []),
     ...['binId', 'unit', sourceLine ? 'price' : 'balance', 'available']
       .filter((k) => configs[props.kind].derived.includes(k) && view(k))
       .map((k) => ({
         dataIndex: k.replace(/Id$/, 'Name'),
         title: k === 'available' ? availableTitle : captions[k],
-        width: k.endsWith('Id') ? 180 : 108,
-        ...detailHeader(['price', 'balance', 'available'].includes(k), (row: Line) => row[k.replace(/Id$/, 'Name')]),
+        width: k.endsWith('Id') ? 140 : 108,
+        ...detailHeader(['price', 'balance', 'available'].includes(k), (row: Line) => view(k, row) ? row[k.replace(/Id$/, 'Name')] : undefined),
       })),
     { dataIndex: 'take', title: quantityTitle(props.kind), width: 148, fixed: 'right', ...detailHeader(true, (row: Line) => row.take) },
   ]);
@@ -195,11 +252,12 @@
     return view(key, row) ? row[key.replace(/Id$/, 'Name')] || '—' : '—';
   }
   function variants(row: Line) {
-    return ['skuId', 'po', 'color', 'size', 'spec']
-      .filter((k) => view(k, row) && row[k] != null && row[k] !== '')
-      .map((k) => k === 'skuId' ? row.skuName : captions[k] + ' ' + row[k])
-      .filter(Boolean)
-      .join(' · ');
+    const sku = row.skuId && view('skuId', row) ? String(row.skuName ?? '') : '';
+    const parts = sku.split(' · ');
+    const extra = ['po', 'color', 'size', 'spec'].filter((key) =>
+      view(key, row) && row[key] != null && row[key] !== '' && (!['color', 'size'].includes(key) || !parts.includes(String(row[key])))
+    );
+    return [sku, ...extra.map((key) => captions[key] + ' ' + row[key])].filter(Boolean).join(' · ');
   }
   let epoch = 0;
   // 扫码枪连续回车时必须按输入次序处理，不能因上一批尚未响应就丢失勾选。
@@ -215,9 +273,11 @@
   }
   async function load() {
     const token = ++epoch,
-      session = captureSession(),
       { keyword, barcode } = backlog.shift() ?? { keyword: '', barcode: false };
-    if (!canPick()) return;
+    if (!canPick() || !isCurrentSession(session)) {
+      loading.value = false;
+      return;
+    }
     failed.value = false;
     loading.value = true;
     try {
@@ -231,6 +291,8 @@
           )).data;
       if (token !== epoch || !isCurrentSession(session) || !canPick() || (barcode && !canScanSku.value)) return;
       const data = props.skuId ? options.filter((item) => item.skuId === props.skuId && (!props.salesPo || props.salesPo === item.po)) : options;
+      review(false);
+      lastQuery.value = keyword;
       const prior = new Map(selected.value.map((r) => [r.value, r]));
       // 重查命中的行只保留手填数量。字段、余量均采用本次授权投影，旧值不得填补已撤权字段。
       result.value = choices(props.kind, data, props.lines, props.previous, view, sourceLine).map((r) => ({ ...r, take: prior.get(r.value)?.take }));
@@ -249,7 +311,9 @@
       } else if (keyword && !result.value.length) message.info('没有符合条件的新' + sourceName);
       else if (hits.length > 1) message.info(barcode ? '该条码匹配多个批次，请核对批号与货位后勾选' : '有多个同名' + sourceName + '，请核对货位与规格后勾选');
     } catch {
-      if (token === epoch) {
+      if (token === epoch && isCurrentSession(session)) {
+        review(false);
+        lastQuery.value = keyword;
         result.value = [];
         failed.value = true;
       }
@@ -260,30 +324,45 @@
       }
     }
   }
+  function ready() {
+    return !loading.value && !failed.value && isCurrentSession(session) && canPick();
+  }
   function select(keys: string[]) {
+    if (!ready()) return;
     const set = new Set(keys);
-    selected.value = rows.value.filter((r) => set.has(r.value));
+    // 表头筛选和跨单查询只更改当前范围的勾选。扫码顺序、其他单据和手填值均保留到核对清单。
+    const retained = selected.value.filter((row) => !inScope.value.has(row.value) || set.has(row.value));
+    const added = matched.value.filter((row) => set.has(row.value) && !ids.value.has(row.value));
+    selected.value = [...retained, ...added];
+    if (!selected.value.length && reviewing.value) review(false);
   }
   function change(row: LotChoice, value: string | null) {
+    if (!ready() || !inScope.value.has(row.value)) return;
     row.take = value ?? undefined;
-    if (!ids.value.includes(row.value)) selected.value.push(row);
+    if (row.take && !ids.value.has(row.value)) selected.value.push(row);
   }
   function fill() {
-    const key = count ? 'balance' : 'available';
-    const lines = selected.value.length ? selected.value : result.value;
+    if (!ready() || !canFill.value || !targets.value.length) return;
     if (props.quota) {
-      for (const [row, value] of quotaTakes(lines, props.quota)) change(row, value);
+      // 隐藏行已填的数量仍占用订单余量。空白隐藏行既不分配也不修改。
+      const entered = selected.value.filter((row) => row.take);
+      const takes = quotaTakes([...entered, ...targets.value], props.quota);
+      if (!takes.size) return message.warning('没有剩余可配量，请核对已选数量');
+      for (const [row, value] of takes) row.take = value;
       return;
     }
-    for (const row of lines) if (row[key] != null && !row.take) change(row, displayDecimal(row[key]));
+    for (const row of targets.value) row.take = displayDecimal(row[fillKey]);
   }
   function confirm() {
-    if (canPick() && !loading.value && !failed.value && selected.value.length && !invalid.value) emit('append', selected.value);
+    if (ready() && !hidden.value && selected.value.length && !invalid.value) emit('append', selected.value);
   }
   watch(
-    () => [props.kind, props.warehouse, props.documentId, props.partyId, props.skuId, props.salesPo],
+    () => [props.kind, props.warehouse, props.documentId, props.partyId, props.skuId, props.salesPo, props.task?.id,
+      props.task?.version, props.task?.warehouseId, user.permissionVersion],
     () => {
       backlog.length = 0;
+      lastQuery.value = '';
+      review(false);
       selected.value = [];
       result.value = [];
       void load();
@@ -304,6 +383,11 @@
   .pick :deep(.ant-space-item) {
     min-width: 0;
     max-width: 100%;
+  }
+  .record-count {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .pick strong,
   .choice-text,

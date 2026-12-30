@@ -188,6 +188,14 @@
             />
             <span class="summary">{{ kind === 'frame' ? '优先填当前空码，其余自动新增。数量请逐行核对。' : '优先填当前空卷号，其余自动新增。数量请逐卷核对。' }}</span>
           </a-space>
+          <SalesQuotaGrid
+            v-if="sales.length && canUseQuotas()"
+            v-model:value="activeSalesId"
+            :rows="unallocated"
+            :disabled="busy || !!picking"
+            :allow-pick="!!warehouse && showSalesPicker"
+            @pick="pickSalesRow"
+          />
           <p v-if="hint" class="hint">{{ hint }}</p>
           <RecordTable
             :table-id="TABLE_ID_CONST.STOCK_LINES[kind]"
@@ -206,17 +214,6 @@
             data-change-field="lines"
           >
             <template #action>
-              <a-select
-                v-if="salesOptions.length && write('salesLineId')"
-                v-model:value="activeSalesId"
-                class="sales-choice"
-                aria-label="本次配货的销售订单行"
-                :options="salesOptions"
-                :disabled="busy || !!picking"
-                :dropdown-match-select-width="false"
-                show-search
-                option-filter-prop="label"
-              />
               <a-button
                 v-if="mayAppend && config.sourceKey"
                 type="primary"
@@ -252,9 +249,15 @@
                 :lines="lines"
                 @append="appendCount"
               />
-              <a-button v-if="config.stocktake && write('quantity') && view('bookQuantity')" :disabled="busy || !bookRows.length" @click="fillBook"
-                >带入账面数</a-button
-              >
+              <a-button
+                v-if="config.stocktake && write('quantity') && view('bookQuantity')"
+                :disabled="busy || !!picking || !bookRows.length"
+                :title="bookHint"
+                @click="fillBook"
+              >带入账面数</a-button>
+              <span v-if="config.stocktake && write('quantity') && view('bookQuantity') && checkedRows.length" class="summary" role="status">
+                可带入 {{ bookRows.length }} 行
+              </span>
               <MaterialQuantity
                 v-if="measureSource"
                 :key="rowKey(checkedRows[0])"
@@ -284,8 +287,8 @@
               <span v-if="!hasPages && checkedRows.length">已选 {{ checkedRows.length }} 行</span>
               <span v-if="config.stocktake && view('difference') && lines.length">盘盈 {{ gains }} 行 · 盘亏 {{ losses }} 行</span>
             </template>
-            <template #bodyCell="{ record, column, index }">
-              <span v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</span>
+            <template #bodyCell="{ record, column }">
+              <span v-if="column.dataIndex === 'idx'">{{ rowNumber(record) }}</span>
 
               <template v-else-if="column.dataIndex === 'product'">
                 <div class="item-label">{{ productName(record) }}</div>
@@ -482,9 +485,10 @@
   import LotPicker from '/@/components/business/stock/components/lot-picker.vue';
   import CountPicker from '/@/components/business/stock/components/count-picker.vue';
   import SaleQuote from '/@/components/business/stock/components/sale-quote.vue';
+  import SalesQuotaGrid from '/@/components/business/stock/components/sales-quota-grid.vue';
   import { salesApi } from '/@/api/business/sales/order/order-api';
   import { skuAccess } from '/@/components/business/product/sku/access';
-  import { selectedQuotas, outstanding, type Quota, type SalesTransfer } from './components/sales-quotas';
+  import { selectedQuotas, outstanding, type Quota, type SalesTransfer } from '/@/components/business/stock/components/sales-quotas';
   import { canAllocateSales, canQuoteSale, transferIssue, transferTarget } from '/@/components/business/stock/document-permissions';
   import {
     amount,
@@ -581,7 +585,7 @@
   const sourceLimits = ref(new Map<string, string>());
   const canShowLimit = computed(() => canViewRemainder(kind) && sourceLimits.value.size > 0);
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+  const { detailTable, page, size, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage(lines, checked, rowKey);
   const tracked = computed(() => ({ ...draft.value, extensions: extra.design.values.value }));
   const pendingScan = computed(() => (kind === 'transfer' || kind === 'otherout') && !!scanner.value.trim() && canScanStock());
@@ -648,14 +652,22 @@
     return items;
   });
   const checkedRows = computed(() => lines.value.filter((r) => checked.value.includes(rowKey(r))));
-  const bookRows = computed(() =>
-    (checkedRows.value.length ? checkedRows.value : matched.value).filter(
-      (r) => canView(kind, 'bookQuantity', r) && rowWrite(r, 'quantity') && r.bookQuantity != null && !r.quantity
-    )
-  );
+  // 只处理筛选结果中明确勾选的原始行，翻页保留勾选。空实盘数与已录入的零必须区分。
+  function eligibleBookRows() {
+    if (!config.stocktake || !checked.value.length || !write('quantity') || !view('bookQuantity')) return [];
+    const matches = new Set(matched.value.map(rowKey));
+    return checkedRows.value.filter((row) =>
+      matches.has(rowKey(row)) && canView(kind, 'bookQuantity', row) && rowWrite(row, 'quantity') &&
+      (row.quantity == null || row.quantity === '') && !numberIssue(kind, 'quantity', row.bookQuantity)
+    );
+  }
+  const bookRows = computed(eligibleBookRows);
+  const bookHint = computed(() => !checkedRows.value.length
+    ? '请先勾选已核实的盘点行'
+    : bookRows.value.length ? '只填勾选行中的 ' + bookRows.value.length + ' 个空白实盘数' : '所选行没有可带入的空白实盘数');
   function fillBook() {
-    if (!write('quantity') || busy.value || !config.stocktake || !view('bookQuantity')) return;
-    for (const row of bookRows.value) row.quantity = displayDecimal(row.bookQuantity);
+    if (busy.value || picking.value) return;
+    for (const row of eligibleBookRows()) row.quantity = displayDecimal(row.bookQuantity);
   }
   const variance = (row: Line) => (!canView(kind, 'difference', row) ? undefined : editable.value ? difference(row) : text(row.difference));
   function varianceClass(row: Line) {
@@ -687,10 +699,10 @@
   const activeSalesId = ref<string>();
   const unallocated = computed(() => outstanding(sales.value, lines.value));
   const selectedSales = computed(() => unallocated.value.find((q) => q.value === activeSalesId.value));
-  const salesOptions = computed(() => unallocated.value.map((q) => ({
-    value: q.value,
-    label: q.label + ' · 剩余可配 ' + q.remaining,
-  })));
+  const canUseQuotas = () =>
+    kind === 'allocate' && write('salesLineId') && canAllocateSales() &&
+    (!sales.value.some((row) => row.po) || (user.canViewField('salesOrder', 'po') && view('po')));
+  const showSalesPicker = computed(() => !extra.design.designing?.value && !extra.design.schema.value?.appearance.buttons?.includes('详情·来源带入'));
   const mayAppend = computed(
     () => write('lines') && config.columns.filter(required).every(write) &&
       (kind !== 'selfin' || write('skuId')) &&
@@ -751,30 +763,42 @@
   );
   function canPick(key: string) {
     if (busy.value || !mayAppend.value || !warehouse.value || !write(key)) return false;
-    if (sales.value.length && (!write('salesLineId') || !selectedSales.value || numberIssue('allocate', 'quantity', selectedSales.value.remaining))) return false;
+    if (sales.value.length && (!canUseQuotas() || !selectedSales.value || numberIssue('allocate', 'quantity', selectedSales.value.remaining))) return false;
     if (key === 'sourceLineId') return !!draft.value.customerId;
     return key === config.sourceKey && (kind !== 'factoryreject' || !!draft.value.factoryId);
   }
   function openPicker(key: string) {
     if (canPick(key)) picking.value = key;
   }
+  function pickSalesRow(id: string) {
+    if (picking.value || !showSalesPicker.value || !config.sourceKey || selectedSales.value?.value !== id) return;
+    openPicker(config.sourceKey);
+  }
   const hint = computed(() => {
     if (!editable.value) return '';
     if (!mayAppend.value) return '缺少明细新增所需的字段权限';
-    if (sales.value.length && warehouse.value) return '切换销售订单行后选择对应规格的批次，可分批配货。保存后预占销售余量与库存。';
+    if (sales.value.length && warehouse.value) {
+      if (!canUseQuotas()) return '销售订单转配货权限已变化，请重新打开。';
+      const source = selectedSales.value;
+      if (!source) return '请先在上表选择一条销售订单行。';
+      const line = '订单第 ' + source.lineNo + ' 行';
+      if (source.remaining.startsWith('-')) return line + '超出可配量 ' + displayDecimal(source.remaining.slice(1)) + '，请调整配货明细。';
+      if (source.remaining === '0') return line + '已用完可配量。可调整配货明细或选择其他订单行。';
+      return line + ' · 剩余可配 ' + displayDecimal(source.remaining) + '。保存草稿后预占销售余量与库存。';
+    }
     if (config.sourceKey && !warehouse.value) return '请先选择' + names.warehouseId + '，再' + pickLabel + '。';
+    if (kind === 'count' || kind === 'toolcount' || kind === 'consumecount') return (write('quantity') && view('bookQuantity')
+      ? '勾选已核实的行后可带入账面数，只填空白实盘数，保留手填的 0。'
+      : '实盘数可为零。') + '盘点期间发生收发时请重新选批复盘。';
     if (kind === 'factoryreject' && !draft.value.factoryId) return '请先选择加工厂，再选择原厂入库批次。';
     if (kind === 'salereturn' && !draft.value.customerId) return '请先选择客户，再选择已过账的销售出库单。';
     return {
       toolin: '从对应物料分类选择入库物料，按采购单位计量。批号留空时自动生成。',
       toolout: '按批次选择物料。保存草稿即预占，过账后扣减实存。',
       tooltransfer: '调出仓和调入仓须不同。原批扣减和新批入库同时过账。',
-      toolcount: '实盘可为零。盘点期间库存发生变化时，请重新选批复盘。',
       consumein: '从对应物料分类选择入库物料，按采购单位计量。批号留空时自动生成。',
       consumeout: '按批次选择物料。保存草稿即预占，过账后扣减实存。',
       consumetransfer: '调出仓和调入仓须不同。原批扣减和新批入库同时过账。',
-      consumecount: '实盘可为零。盘点期间库存发生变化时，请重新选批复盘。',
-      count: '实盘数可为零。带入账面数只填所选行中的空值，未勾选时填筛选结果内的空值。盘点期间发生收发时请重新选批复盘。',
       adjust: '正数调增，负数调减。请在单头填写调整原因。',
       transfer: '同仓可换色规、记色系、变批或整批释放跟单，保留原库位。跨仓新批号留空自动生成。强制审核须先填写原因。',
       frame: '一行一个辅料唯一码。勾选单行可连续扫码。同框须在同一库位，框码留空时只登记唯一码。',
@@ -845,6 +869,11 @@
   ];
   // 保留批次、商品、卷号、数量和单位在同一视野，长标识允许折行。
   function columnWidth(key: string) {
+    if (sales.value.length) {
+      if (key === 'salesLineId') return 126;
+      if (key === 'lotId') return 152;
+      if (key === 'product') return 158;
+    }
     if (key === 'unit') return 74;
     if (key === 'product' || key === 'materialBarcode') return 200;
     // 原厂入库等长批号需要完整展示，短批号仍为相邻的配码和数量留出空间。
@@ -855,9 +884,11 @@
     if (key.endsWith('Id') || key === 'batch' || key === 'lineRemark') return 198;
     return editable.value ? 130 : 114;
   }
+  // 转单时先核对原订单行、批次和数量，避免窄窗必须横滚才看得到配货输入框。
+  const allocationFields = ['salesLineId', 'lotId', 'quantity'];
   const columns = computed(() => [
     { dataIndex: 'idx', title: '行', width: 50, headerQuery: false },
-    ...fields
+    ...(sales.value.length ? [...allocationFields, ...fields.filter((key) => !allocationFields.includes(key))] : fields)
       .filter((key) => {
         if (key === 'product') return !!config.sourceKey && dimensions.some(view);
         if (config.sourceKey && dimensions.includes(key)) return false;
@@ -1399,8 +1430,8 @@
     const rights = skuAccess('productBarcode', user);
     const rows = selectedQuotas(input, order, quota, (line) => [
       line.styleCode, rights.view('brandName') && line.brandName, rights.view('subItemCode') && line.subItemCode,
-      view('color') && line.color, view('size') && line.size, user.canViewField('salesOrder', 'po') && line.po,
-    ].filter(Boolean).join(' / '));
+      view('color') && line.color, view('size') && line.size,
+    ].filter(Boolean).join('/'));
     if (!rows) {
       message.warning('销售订单状态、版本或可配余量已变化，请刷新后重新选择');
       return false;
@@ -1505,10 +1536,15 @@
   }
   function lineIssue(row: Line, issue: string) {
     tab.value = 'lines';
-    reveal(lines.value.indexOf(row));
-    message.warning('明细第 ' + (lines.value.indexOf(row) + 1) + ' 行，' + issue);
+    const number = rowNumber(row);
+    if (number) reveal(number - 1);
+    message.warning((number ? '明细第 ' + number + ' 行，' : '') + issue);
   }
   function buildPayload() {
+    if (sales.value.length && !canUseQuotas()) {
+      message.warning('销售订单转配货权限已变化，请重新打开');
+      return;
+    }
     const old = original.value;
     if (kind === 'frame' && draft.value.frameCode !== old?.frameCode &&
         (!canReadFrame() || (!!old?.frameCode && !can('unpack')) || (!!draft.value.frameCode && !can('pack')))) {
@@ -1676,8 +1712,7 @@
       const missing = rowFields.missing(draft.value, old, () => write('lines'));
       if (missing) {
         tab.value = 'lines';
-        const found = /第 (\d+) 行/.exec(missing.message);
-        if (found) reveal(Number(found[1]) - 1);
+        reveal(missing.index);
         message.warning(missing.message);
         return;
       }
@@ -1894,9 +1929,5 @@
   }
   .gain {
     color: var(--ant-color-success);
-  }
-  .sales-choice {
-    width: min(400px, 100%);
-    max-width: 100%;
   }
 </style>

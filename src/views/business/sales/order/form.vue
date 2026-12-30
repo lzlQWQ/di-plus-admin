@@ -145,8 +145,8 @@
             bordered
             data-change-field="lines"
           >
-            <template #bodyCell="{ record, column, index }">
-              <span v-if="column.dataIndex === 'idx'">{{ offset + index + 1 }}</span>
+            <template #bodyCell="{ record, column }">
+              <span v-if="column.dataIndex === 'idx'">{{ rowNumber(record) }}</span>
               <RowCell v-else-if="column.dynamic" :item="column.dynamic" :rows="[record]" group="lines" :editable="write('lines') && !busy" />
               <template v-else-if="view(column.dataIndex)">
                 <template v-if="column.dataIndex === 'skuId'">
@@ -534,7 +534,7 @@
     () => original.value
   );
   // 仅渲染当前页的控件，勾选、校验、提交始终以整单为准。
-  const { detailTable, page, size, offset, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
+  const { detailTable, page, size, rowNumber, matched, hasPages, localPage, switchPage, queryChanged, syncRows, reveal } =
     useDetailPage(lines, checked, rowKey);
   function ask(title: string, action: () => void | Promise<void>, danger = false) {
     if (confirm || busy.value) return;
@@ -700,8 +700,7 @@
       const invalid = rows.missing(draft.value, old, (group) => group === 'lines' && write('lines'));
       if (invalid) {
         tab.value = 'lines';
-        const found = /第 (\d+) 行/.exec(invalid.message);
-        if (found) reveal(Number(found[1]) - 1);
+        reveal(invalid.index);
         message.warning(invalid.message);
         return;
       }
@@ -731,6 +730,7 @@
       const invalid = rows.missing(draft.value, old, (group) => group === 'costs' && write('costs'));
       if (invalid) {
         tab.value = 'costs';
+        void nextTick(() => costTable.value?.reveal(invalid.index));
         message.warning(invalid.message);
         return;
       }
