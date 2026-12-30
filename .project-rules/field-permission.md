@@ -19,6 +19,7 @@ const canMoveUsers = computed(() =>
 ```
 
 - 页面、操作和字段权限分别核对。操作入口和发送请求时使用一致的操作权；修改受控字段的专用动作还要检查修改权。不能从角色名、部门、菜单、接口是否返回值或超级管理员标记推算字段权，也不在页面重算角色和个人权限的并集。
+- `PLAIN` 属性（如 `productItemSize.name`、`productItemSize.code`）不在字段权限目录中，`canViewField`/`canEditField` 对其恒为 `false`，禁止用它们作为 `PLAIN` 列、字段或来源引用的门禁；行启停或状态限制使用对应的受控字段（如 `disabledFlag`）或业务状态判断。
 - 展示关联资料时沿用来源字段标识。例如部门的 `managerName` 使用 `systemUser.realName`，而非创建新字段权。只展示服务端在允许范围内返回的值，不从其他接口、缓存或历史选项补齐。登录与个人中心的本人资料按各自契约处理。
 - [接口模型](../src/api/system/user-api.ts) 中受控响应属性允许缺失，如 `disabledFlag?: boolean`。未返回和业务上的 `null`、`false`、`0` 含义不同，缺失状态不能当成启用。ID 使用 `Id`，高精度数值遵守项目的跨端序列化契约。
 
