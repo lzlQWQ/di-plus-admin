@@ -257,6 +257,7 @@ vi.mock('/@/components/support/table-operator/index.vue', async () => {
         return () =>
           createH('table-operator', {
             tableId: props.tableId,
+            refresh: props.refresh,
             columns: props.modelValue,
             onEmitColumns: (cols: unknown[]) => emit('update:modelValue', cols),
           });
@@ -293,11 +294,14 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
       name: 'RecordTable',
       props: ['columns', 'dataSource', 'loading', 'rowKey', 'customRow', 'rowSelection', 'query'],
       emits: ['queryChange'],
-      setup(props, { slots }) {
+      setup(props, { slots, expose }) {
+        const reset = vi.fn();
+        const focusRow = vi.fn();
+        expose({ reset, focusRow });
         return () =>
           createH(
             'record-table',
-            { columns: props.columns, dataSource: props.dataSource, loading: props.loading },
+            { columns: props.columns, dataSource: props.dataSource, loading: props.loading, rowSelection: props.rowSelection, reset, focusRow },
             [
               ...(props.columns || []).map((col: { dataIndex: string; title?: string }) =>
                 createH('record-header-cell', { field: col.dataIndex }, [
@@ -309,6 +313,7 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
                   'record-row',
                   {
                     rowId: row.id ?? row.localKey,
+                    current: props.customRow?.(row, rowIndex)?.['aria-current'],
                     onClick: () => props.customRow?.(row, rowIndex)?.onClick?.({ detail: 1 }),
                     onSelect: () => props.rowSelection?.onChange?.([row.id ?? row.localKey], [row]),
                   },
@@ -839,6 +844,17 @@ describe('供应商档案管理端组件与契约测试', () => {
     expect(all(root).some((n) => n.type === 'a-alert' && String(n.props.message).includes(hint))).toBe(true);
     unmount();
   });
+  it('准入页转入未准入原档时复用当次完整详情，按最新审核锁控制修改', async () => {
+    const detail = makeSupplier({ admitted: false, basicWritable: false, supplierTypeWritable: false, extensionVersion: 6 });
+    const { root, vm, unmount } = mountComponent(SupplierForm, { configuration: defaultConfiguration(), categories: [] });
+    await (vm.openDetail as (id: Id, tab: string, initial: PartnerSupplierVO) => Promise<void>)(detail.id, 'basic', detail);
+    await settle();
+    expect(queryDetailMock).not.toHaveBeenCalled();
+    expect(supplyTypeSelect(root)?.props.disabled).toBe(true);
+    expect(all(root).find((n) => n.type === 'a-input' && n.props.value === detail.name)?.props.disabled).toBe(true);
+    unmount();
+  });
+
   it('历史来源档案可按授权改名和改供货类型，撤销字段或操作权后旧按钮不能越权提交', async () => {
     const detail = makeSupplier({ sourceTenantId: 'DEMO-ERP', sourceId: 'SUP-DEMO-01' });
     queryDetailMock.mockResolvedValue(okResponse(detail));
@@ -1386,6 +1402,117 @@ describe('供应商档案管理端组件与契约测试', () => {
     await settle();
     expect(roleQueryAllMock).not.toHaveBeenCalled();
     second.unmount();
+  });
+
+  it.each([
+    ['新增行', SupplierPayTypes],
+    ['新增附件行', SupplierAttachments],
+  ] as const)('%s 后勾选第二条草稿只移除该条，未选行时不自动删除第一条', async (add, component) => {
+    queryPayTypesMock.mockResolvedValue(okResponse<PartnerSupplierPayTypeVO[]>([]));
+    queryAttachmentsMock.mockResolvedValue(okResponse<PartnerSupplierAttachmentVO[]>([]));
+    const { root, unmount } = mountComponent(component, {
+      archiveId: '1933058779095904301', archiveVersion: 2, extensionVersion: 1, filesState: 0,
+    });
+    const button = (label: string) => all(root).find((n) => n.type === 'a-button' && content(n).trim() === label)!;
+    const rows = () => all(root).filter((n) => n.type === 'record-row');
+    await settle();
+    for (let i = 0; i < 2; i++) {
+      button(add).props.onClick();
+      await settle();
+    }
+    expect(button('删除').props.disabled).toBe(true);
+    expect(rows()).toHaveLength(2);
+    const first = rows()[0].props.rowId;
+    rows()[1].props.onSelect();
+    await settle();
+    expect(button('删除').props.disabled).toBe(false);
+    await button('删除').props.onClick();
+    await settle();
+    expect(rows().map((n) => n.props.rowId)).toEqual([first]);
+    expect(button('删除').props.disabled).toBe(true);
+    rows()[0].props.onSelect();
+    await settle();
+    await button('删除').props.onClick();
+    await settle();
+    expect(rows()).toHaveLength(0);
+    expect(button('删除').props.disabled).toBe(true);
+    button(add).props.onClick();
+    await settle();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].props.current).toBe(true);
+    expect(all(root).find(n => n.type === 'record-table')!.props.focusRow).toHaveBeenLastCalledWith(rows()[0].props.rowId, 'name', true);
+    expect(rows()[0].props.rowId).not.toBe(first);
+    expect(button('删除').props.disabled).toBe(true);
+    const operator = all(root).find(n => n.type === 'table-operator')!.props;
+    const columns = operator.columns;
+    rows()[0].props.onSelect();
+    operator.onEmitColumns([]);
+    await settle();
+    expect(button('删除').props.disabled).toBe(true);
+    button(add).props.onClick();
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('列设置'));
+    operator.onEmitColumns(columns);
+    await settle();
+    expect(rows()).toHaveLength(1);
+    expect(button('删除').props.disabled).toBe(true);
+    expect(deletePayTypesMock).not.toHaveBeenCalled();
+    expect(deleteAttachmentsMock).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it.each([
+    ['付款方式', SupplierPayTypes, queryPayTypesMock],
+    ['附件', SupplierAttachments, queryAttachmentsMock],
+  ] as const)('%s 修改第一行后不允许删除另一已存行，刷新取消时原值仍可编辑', async (_, component, query) => {
+    query.mockResolvedValue(okResponse([
+      { id: '71', name: '甲', version: 1, remark: '修改前' },
+      { id: '72', name: '乙', version: 2 },
+    ]));
+    const { root, unmount } = mountComponent(component, {
+      archiveId: '1933058779095904301', archiveVersion: 2, extensionVersion: 1, filesState: 0,
+    });
+    await settle();
+    const note = all(root).find(n => n.type === 'a-input' && n.props.value === '修改前')!;
+    note.props['onUpdate:value']('尚未保存');
+    note.props.onChange();
+    all(root).find(n => n.type === 'record-row' && n.props.rowId === '72')!.props.onSelect();
+    await settle();
+    await all(root).find(n => n.type === 'a-button' && content(n).trim() === '删除')!.props.onClick();
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('先保存或放弃'));
+    expect(modalConfirmMock).not.toHaveBeenCalled();
+    modalConfirmMock.mockImplementationOnce(() => undefined);
+    const refresh = all(root).find(n => n.type === 'table-operator')!.props.refresh();
+    modalConfirmMock.mock.calls[0][0].onCancel?.();
+    await refresh;
+    await settle();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(all(root).some(n => n.type === 'a-input' && n.props.value === '尚未保存')).toBe(true);
+    expect(deletePayTypesMock).not.toHaveBeenCalled();
+    expect(deleteAttachmentsMock).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('批量上传附件只在取得有效文件后清空查排和旧勾选并定位新增行', async () => {
+    queryAttachmentsMock.mockResolvedValue(okResponse([{ id: '71', version: 1, name: '原附件' }]));
+    const { root, unmount } = mountComponent(SupplierAttachments, {
+      archiveId: '1933058779095904301', archiveVersion: 2, extensionVersion: 1, filesState: 0,
+    });
+    await settle();
+    const table = () => all(root).find(n => n.type === 'record-table')!;
+    const upload = all(root).find(n => n.type === 'file-upload' && n.props.multiple)!.props.onMockUpload;
+    all(root).find(n => n.type === 'record-row')!.props.onSelect();
+    upload({ fileName: '无文件编号' });
+    await settle();
+    expect(table().props.reset).not.toHaveBeenCalled();
+    expect(table().props.rowSelection.selectedRowKeys).toEqual(['71']);
+    upload({ fileName: '补充附件', fileId: '100' });
+    await settle();
+    expect(table().props.reset).toHaveBeenCalledTimes(1);
+    expect(table().props.rowSelection.selectedRowKeys).toEqual([]);
+    expect(table().props.dataSource[1]).toMatchObject({ name: '补充附件', fileId: '100' });
+    expect(table().props.focusRow).toHaveBeenCalledExactlyOnceWith(table().props.dataSource[1].localKey, undefined, false);
+    expect(all(root).filter(n => n.type === 'record-row')[1].props.current).toBe(true);
+    unmount();
   });
 
   it('付款方式页签支持默认单选/取消并触发主档刷新，附件页签在已审时锁批传与编辑并支持撤审', async () => {

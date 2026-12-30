@@ -11,7 +11,7 @@
     <template v-else>
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="canCreate" type="primary" :disabled="locked || !canCreateLineFields" @click="handleAddRow">
+          <a-button v-if="canCreate" type="primary" :disabled="locked || failed || !canCreateLineFields" @click="handleAddRow">
             <template #icon><PlusOutlined /></template>
             新增行
           </a-button>
@@ -26,7 +26,7 @@
             保存更改
           </a-button>
           <a-button :disabled="locked || !hasDirtyRows" @click="handleCancelChanges">取消更改</a-button>
-          <a-button v-if="canDelete || selectedDraftKeys.length" danger :disabled="locked || !deletableSelectedKeys.length" @click="handleDelete">
+          <a-button v-if="canDelete || hasSelectedDraft" danger :disabled="locked || failed || !canRemove" @click="handleDelete">
             <template #icon><DeleteOutlined /></template>
             删除
           </a-button>
@@ -52,8 +52,10 @@
         style="margin-bottom: 12px"
       />
       <a-alert v-if="failed" type="error" show-icon message="生产线数据加载失败，请刷新重试" />
+      <a-alert v-else-if="!columns.length" type="info" show-icon message="所有列已隐藏，请在列设置中重新勾选" />
       <RecordTable
         v-else
+        ref="childTable"
         :columns="columns"
         :data-source="rows"
         :pagination="false"
@@ -92,6 +94,7 @@
             <a-input
               v-if="isRowFieldEditable(record, 'factoryPremises')"
               v-model:value="record.factoryPremises"
+              data-field="factoryPremises"
               :maxlength="100"
               :disabled="locked"
               placeholder="必填"
@@ -200,7 +203,7 @@
 <script setup lang="ts">
   import { displayDecimal, decimalInput } from '/@/lib/decimal';
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -219,6 +222,8 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { usePartnerRows } from '../../partner-rows';
+  import { useChildTable } from '../../archive/child-table';
+  import { permittedColumns } from '/@/components/business/design/company-order';
 
   type EditableLineField =
     | 'sortOrder'
@@ -319,10 +324,12 @@
   let loadSeq = 0;
   let draftSeed = 0;
 
-  const canQuery = computed(() => userStore.hasPermission('partner:factory:lineQuery'));
+  const allowQuery = () => userStore.hasPermission('partner:factory:lineQuery');
+  const canQuery = computed(allowQuery);
   const canCreate = computed(() => userStore.hasPermission('partner:factory:lineCreate'));
   const canUpdate = computed(() => userStore.hasPermission('partner:factory:lineUpdate'));
-  const canDelete = computed(() => userStore.hasPermission('partner:factory:lineDelete'));
+  const allowDelete = () => userStore.hasPermission('partner:factory:lineDelete');
+  const canDelete = computed(allowDelete);
   const canView = (field: string) => userStore.canViewField(RESOURCE_CODE, field.replace(/ByName$/, 'By'));
   const canEdit = (field: EditableLineField) => userStore.canEditField(RESOURCE_CODE, field);
   const canCreateLineFields = computed(() => canEdit('factoryPremises') && canEdit('groupName'));
@@ -343,7 +350,8 @@
 
   function handleColumnsChange(next: LineColumnDef[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    columns.value = next.filter((col) => allowedSet.has(col.dataIndex));
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
+    if (!columns.value.length) clearSelection();
   }
 
   const list = useRecordList<EditableLineRow>(() => rows.value, {
@@ -461,15 +469,24 @@
   });
 
   const hasDirtyRows = computed(() => dirtyRows.value.length > 0);
-  const selectedDraftKeys = computed(() => list.selected.filter((row) => row._isNew).map((row) => row._rowKey));
-  const selectedPersistedRows = computed(() => list.selected.filter((row) => !row._isNew && row.id && row.version !== undefined));
-  const deletableSelectedKeys = computed(() => {
-    const keys: string[] = [...selectedDraftKeys.value];
-    if (canDelete.value) {
-      selectedPersistedRows.value.forEach((row) => keys.push(row._rowKey));
-    }
-    return keys;
+  const { childTable, append, clearSelection, targets, requestRefresh, confirmDiscard, handleDelete } = useChildTable(props, rows, list, {
+    name: '生产线',
+    deleteHint: '删除不会修改基本信息中的“线数”。',
+    checkedOnly: true,
+    key: row => row._rowKey,
+    draft: row => row._isNew,
+    dirty: () => dirtyRows.value,
+    locked: () => locked.value,
+    failed: () => failed.value,
+    canQuery: allowQuery,
+    canDelete: allowDelete,
+    deleting,
+    remove: factoryApi.deleteLines,
+    refresh,
+    changed: () => emit('changed'),
   });
+  const hasSelectedDraft = computed(() => targets.value.some(row => row._isNew));
+  const canRemove = computed(() => targets.value.length > 0 && targets.value.every(row => row._isNew || canDelete.value));
 
   function localCellValue(row: EditableLineRow, key: string) {
     return extra.label(row, key) ?? row[key as keyof EditableLineRow];
@@ -503,7 +520,7 @@
       rows.value = [];
       baselineById.value = new Map();
       failed.value = false;
-      list.clear();
+      clearSelection();
       return;
     }
     const seq = ++loadSeq;
@@ -519,7 +536,7 @@
       baselineById.value = nextBaseline;
       extra.reset(listData);
       rows.value = listData.map(toEditableRow);
-      list.clear();
+      clearSelection();
     } catch (error) {
       if (!mounted || seq !== loadSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -531,40 +548,30 @@
     }
   }
 
-  async function requestRefresh() {
-    if (hasDirtyRows.value) {
-      const ok = await confirmDiscard();
-      if (!ok) return;
-    }
-    await refresh();
-  }
 
   function handleAddRow() {
     if (locked.value || !canCreate.value || !canCreateLineFields.value) return;
     draftSeed += 1;
     const nextOrder = rows.value.length ? Math.max(...rows.value.map((item) => Number(item.sortOrder ?? 0))) + 1 : 1;
-    rows.value = [
-      ...rows.value,
-      {
-        _rowKey: `draft-${draftSeed}`,
-        _isNew: true,
-        sortOrder: nextOrder,
-        factoryPremises: '',
-        groupName: '',
-        peopleQty: null,
-        defaultWorkingHours: null,
-        defaultDays: null,
-        defaultAttendanceRate: null,
-        averageEfficiency: null,
-        remark: null,
-      },
-    ];
+    append({
+      _rowKey: `draft-${draftSeed}`,
+      _isNew: true,
+      sortOrder: nextOrder,
+      factoryPremises: '',
+      groupName: '',
+      peopleQty: null,
+      defaultWorkingHours: null,
+      defaultDays: null,
+      defaultAttendanceRate: null,
+      averageEfficiency: null,
+      remark: null,
+    }, 'factoryPremises');
   }
 
   function handleCancelChanges() {
     if (locked.value) return;
     rows.value = Array.from(baselineById.value.values()).map(toEditableRow);
-    list.clear();
+    clearSelection();
   }
 
   function validateDirtyRows(targets: EditableLineRow[]): string | null {
@@ -666,59 +673,6 @@
     }
   }
 
-  function handleDelete() {
-    if (locked.value || !deletableSelectedKeys.value.length) return;
-    const draftKeySet = new Set(selectedDraftKeys.value);
-    const persisted = canDelete.value ? [...selectedPersistedRows.value] : [];
-    if (!persisted.length) {
-      rows.value = rows.value.filter((row) => !draftKeySet.has(row._rowKey));
-      list.clear();
-      return;
-    }
-    Modal.confirm({
-      title: '确认删除所选生产线？',
-      content: `即将删除 ${persisted.length} 条已保存生产线${draftKeySet.size ? `及 ${draftKeySet.size} 条未保存草稿行` : ''}，删除不会修改基本信息中的“线数”。`,
-      onOk: async () => {
-        if (!props.archiveId || props.archiveVersion === undefined || props.extensionVersion === undefined) return;
-        deleting.value = true;
-        const session = captureSession();
-        try {
-          await factoryApi.deleteLines({
-            archiveId: props.archiveId,
-            version: props.archiveVersion,
-            extensionVersion: props.extensionVersion,
-            rows: persisted.map((row) => ({ id: row.id!, version: row.version! })),
-          });
-          if (!mounted || !isCurrentSession(session)) return;
-          if (draftKeySet.size) {
-            rows.value = rows.value.filter((row) => !draftKeySet.has(row._rowKey));
-          }
-          message.success('生产线已删除');
-          await refresh(props.archiveId);
-          emit('changed');
-        } catch (error) {
-          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-          errorReporter.captureError(error);
-        } finally {
-          if (mounted) {
-            deleting.value = false;
-          }
-        }
-      },
-    });
-  }
-
-  function confirmDiscard(): Promise<boolean> {
-    if (!hasDirtyRows.value) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      Modal.confirm({
-        title: '放弃未保存的生产线修改？',
-        content: '离开后未保存的生产线新增或修改内容将被丢弃。',
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
-  }
 
   async function requestClose(): Promise<boolean> {
     if (saving.value || deleting.value) return false;
@@ -732,7 +686,7 @@
       rows.value = [];
       baselineById.value = new Map();
       failed.value = false;
-      list.clear();
+      clearSelection();
       if (nextArchiveId && queryable) {
         void refresh(nextArchiveId);
       }
@@ -746,7 +700,7 @@
   });
 
   defineExpose({
-    refresh,
+    refresh: requestRefresh,
     requestClose,
     isDirty: () => hasDirtyRows.value,
   });

@@ -49,7 +49,7 @@
 
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="canAddRow" type="primary" :disabled="locked" @click="handleAddRow">
+          <a-button v-if="canAddRow" type="primary" :disabled="locked || failed" @click="handleAddRow">
             <template #icon><PlusOutlined /></template>
             新增附件行
           </a-button>
@@ -61,7 +61,8 @@
             :max-upload-size="20"
             :folder="PARTNER_ARCHIVE_FOLDER"
             :business-id="String(archiveId)"
-            :disabled="locked"
+            :disabled="locked || failed || !columns.length || childTable?.allColumnsHidden"
+            :title="!columns.length || childTable?.allColumnsHidden ? '请先在列设置中恢复需要填写的列' : undefined"
             :default-file-list="[]"
             @uploaded="handleBatchFileUploaded"
           />
@@ -69,7 +70,7 @@
             <template #icon><SaveOutlined /></template>
             保存附件
           </a-button>
-          <a-button v-if="canUpdate" danger :disabled="locked || !selectedTargets.length" @click="handleDeleteSelected">
+          <a-button v-if="canUpdate" danger :disabled="locked || failed || !selectedTargets.length" @click="handleDelete">
             <template #icon><DeleteOutlined /></template>
             删除
           </a-button>
@@ -81,15 +82,17 @@
             :key="columnSignature"
             :model-value="columns"
             :table-id="tableId"
-            :refresh="refresh"
+            :refresh="requestRefresh"
             @update:model-value="handleColumnsChange"
           />
         </div>
       </div>
 
       <a-alert v-if="failed" type="error" show-icon message="供应商附件列表加载失败，请刷新重试" />
+      <a-alert v-else-if="!columns.length" type="info" show-icon message="所有列已隐藏，请在列设置中重新勾选" />
       <RecordTable
         v-else
+        ref="childTable"
         :columns="columns"
         :data-source="rows"
         :pagination="false"
@@ -128,6 +131,7 @@
             <a-input
               v-if="canEditColumn('name')"
               v-model:value="record.name"
+              data-field="name"
               :maxlength="160"
               :disabled="locked"
               allow-clear
@@ -195,7 +199,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import { CheckCircleOutlined, DeleteOutlined, PlusOutlined, RollbackOutlined, SaveOutlined } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -214,6 +218,8 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { usePartnerRows } from '../../partner-rows';
+  import { useChildTable } from '../../archive/child-table';
+  import { permittedColumns } from '/@/components/business/design/company-order';
 
   interface AttachmentColumn {
     title: string;
@@ -297,12 +303,11 @@
     return '';
   });
 
-  const canQuery = computed(
-    () => userStore.hasPermission('partner:supplier:attachmentList') && userStore.hasPermission('partner:supplier:attachmentQuery')
-  );
-  const canUpdate = computed(() => canQuery.value && !isFilesApproved.value && userStore.hasPermission('partner:supplier:attachmentUpdate') &&
-    (props.writable ?? (canSeeAudit.value && props.filesState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value))
-  );
+  const allowQuery = () => userStore.hasPermission('partner:supplier:attachmentList') && userStore.hasPermission('partner:supplier:attachmentQuery');
+  const allowUpdate = () => allowQuery() && !isFilesApproved.value && userStore.hasPermission('partner:supplier:attachmentUpdate') &&
+    (props.writable ?? (canSeeAudit.value && props.filesState === PARTNER_SUPPLIER_AUDIT_STATE_ENUM.UNCHECKED.value));
+  const canQuery = computed(allowQuery);
+  const canUpdate = computed(allowUpdate);
   const canAddRow = computed(() => canUpdate.value && userStore.canEditField(RESOURCE_CODE, 'name'));
   const canBatchUpload = computed(
     () => canAddRow.value && userStore.canEditField(RESOURCE_CODE, 'fileId') && userStore.hasPermission('support:file:upload')
@@ -312,7 +317,6 @@
   const locked = computed(() => !mounted || loading.value || saving.value || auditing.value);
 
   const persistedRowCount = computed(() => rows.value.filter((item) => !item.isNew && Boolean(item.id)).length);
-  const hasDirtyChanges = computed(() => rows.value.some((item) => item.isNew || item.dirtyFields.size > 0 || extra.patch(item)));
 
   const BASE_COLUMNS: AttachmentColumn[] = [
     { title: '序号', dataIndex: 'sortOrder', width: 90 },
@@ -344,19 +348,34 @@
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   const list = useRecordList<EditableAttachmentRow>(() => rows.value, {
+    key: (row) => row.localKey,
     disabled: () => locked.value,
+  });
+  const dirtyRows = computed(() => rows.value.filter(row => row.isNew || row.dirtyFields.size > 0 || extra.patch(row)));
+  const hasDirtyChanges = computed(() => dirtyRows.value.length > 0);
+  const { childTable, append, clearSelection, targets: selectedTargets, requestRefresh, handleDelete } = useChildTable(props, rows, list, {
+    name: '供应商附件',
+    key: row => row.localKey,
+    draft: row => row.isNew,
+    dirty: () => dirtyRows.value,
+    locked: () => locked.value,
+    failed: () => failed.value,
+    canQuery: allowQuery,
+    canDelete: allowUpdate,
+    deleting: saving,
+    remove: supplierApi.deleteAttachments,
+    refresh,
+    changed: () => emit('updated'),
   });
 
   watch(
     allowedColumns,
     () => {
       columns.value = [...allowedColumns.value];
-      list.clear();
+      clearSelection();
     },
     { immediate: true }
   );
-
-  const selectedTargets = computed(() => (list.selected.length ? list.selected : list.current ? [list.current] : []));
 
   function canEditColumn(field: string): boolean {
     return canUpdate.value && userStore.canEditField(RESOURCE_CODE, field);
@@ -364,8 +383,8 @@
 
   function handleColumnsChange(next: AttachmentColumn[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : [...allowedColumns.value];
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
+    if (!columns.value.length) clearSelection();
   }
 
   function localCellValue(row: EditableAttachmentRow, key: string) {
@@ -392,21 +411,18 @@
   function handleAddRow() {
     if (!canAddRow.value || locked.value) return;
     const maxOrder = rows.value.reduce((acc, item) => Math.max(acc, Number(item.sortOrder ?? 0)), 0);
-    rows.value = [
-      ...rows.value,
-      {
-        localKey: `new-${localRowSeq++}`,
-        sortOrder: maxOrder + 1,
-        name: '',
-        fileId: null,
-        fileName: null,
-        fileKey: null,
-        isErect: 0,
-        remark: '',
-        isNew: true,
-        dirtyFields: new Set(['name', 'sortOrder', 'isErect']),
-      },
-    ];
+    append({
+      localKey: `new-${localRowSeq++}`,
+      sortOrder: maxOrder + 1,
+      name: '',
+      fileId: null,
+      fileName: null,
+      fileKey: null,
+      isErect: 0,
+      remark: '',
+      isNew: true,
+      dirtyFields: new Set(['name', 'sortOrder', 'isErect']),
+    }, 'name');
   }
 
   /** 单行上传或替换公共文件 */
@@ -430,21 +446,18 @@
     const uploadedId = file.id ?? file.fileId ?? null;
     if (!uploadedId) return;
     const maxOrder = rows.value.reduce((acc, item) => Math.max(acc, Number(item.sortOrder ?? 0)), 0);
-    rows.value = [
-      ...rows.value,
-      {
-        localKey: `new-${localRowSeq++}`,
-        sortOrder: maxOrder + 1,
-        name: file.fileName ?? '未命名附件',
-        fileId: uploadedId,
-        fileName: file.fileName ?? null,
-        fileKey: file.fileKey ?? null,
-        isErect: 0,
-        remark: '',
-        isNew: true,
-        dirtyFields: new Set(['name', 'fileId', 'sortOrder', 'isErect']),
-      },
-    ];
+    append({
+      localKey: `new-${localRowSeq++}`,
+      sortOrder: maxOrder + 1,
+      name: file.fileName ?? '未命名附件',
+      fileId: uploadedId,
+      fileName: file.fileName ?? null,
+      fileKey: file.fileKey ?? null,
+      isErect: 0,
+      remark: '',
+      isNew: true,
+      dirtyFields: new Set(['name', 'fileId', 'sortOrder', 'isErect']),
+    });
   }
 
   /** 查询当前供应商有效附件列表并拦截换档/跨会话迟到响应 */
@@ -452,6 +465,7 @@
     const targetArchiveId = props.archiveId;
     if (!targetArchiveId || !canQuery.value) {
       rows.value = [];
+      clearSelection();
       return;
     }
     const seq = ++requestSeq;
@@ -467,7 +481,7 @@
       extra.reset(listData);
       rows.value = listData.map((item) => ({
         rowExtensions: item.rowExtensions,
-        localKey: String(item.id),
+        localKey: item.id,
         id: item.id,
         version: item.version,
         sortOrder: item.sortOrder ?? null,
@@ -484,7 +498,7 @@
         isNew: false,
         dirtyFields: new Set<string>(),
       }));
-      list.clear();
+      clearSelection();
     } catch (error) {
       if (!mounted || seq !== requestSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -589,57 +603,6 @@
     }
   }
 
-  /** 批量删除选中的附件行 */
-  function handleDeleteSelected() {
-    const { archiveId, archiveVersion, extensionVersion } = props;
-    if (!canUpdate.value || locked.value || !archiveId) return;
-    const targets = selectedTargets.value;
-    if (!targets.length) return;
-    const draftKeys = new Set(targets.filter((item) => item.isNew).map((item) => item.localKey));
-    const persisted = targets.filter((item) => !item.isNew && item.id && item.version !== undefined);
-
-    if (!persisted.length) {
-      rows.value = rows.value.filter((item) => !draftKeys.has(item.localKey));
-      list.clear();
-      return;
-    }
-    if (archiveVersion === undefined || extensionVersion === undefined) {
-      message.warning('供应商版本信息缺失，请刷新后重试');
-      return;
-    }
-
-    const session = captureSession();
-    Modal.confirm({
-      title: `确认删除选中的 ${targets.length} 条附件记录？`,
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        if (locked.value || !canUpdate.value || !isCurrentSession(session) || archiveId !== props.archiveId) return;
-        saving.value = true;
-        try {
-          await supplierApi.deleteAttachments({
-            archiveId,
-            version: archiveVersion,
-            extensionVersion,
-            rows: persisted.map((item) => ({ id: item.id as Id, version: item.version as number })),
-          });
-          if (!mounted || !isCurrentSession(session)) return;
-          if (draftKeys.size) {
-            rows.value = rows.value.filter((item) => !draftKeys.has(item.localKey));
-          }
-          message.success('供应商附件删除成功');
-          await refresh();
-          emit('updated');
-        } catch (error) {
-          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-          errorReporter.captureError(error);
-        } finally {
-          if (mounted) {
-            saving.value = false;
-          }
-        }
-      },
-    });
-  }
 
   /** 独立办理供应商附件审核或撤销附件审核（与基本资料普通审核独立） */
   async function handleAuditFiles(approved: boolean) {
@@ -689,7 +652,7 @@
       requestSeq += 1;
       rows.value = [];
       failed.value = false;
-      list.clear();
+      clearSelection();
       if (nextArchiveId && queryable) {
         void refresh();
       }
@@ -702,7 +665,7 @@
     requestSeq += 1;
   });
 
-  defineExpose({ refresh, hasDirtyChanges });
+  defineExpose({ refresh: requestRefresh, hasDirtyChanges });
 </script>
 
 <style scoped lang="less">

@@ -1714,8 +1714,8 @@
     if (seq === detailSeq && !original.value) baselineJson.value = JSON.stringify(draft);
   }
 
-  /** 按主键加载最新详情，准入列表和档案页共用操作权限。 */
-  async function openDetail(id: Id, initialTab = 'basic') {
+  /** 仅复用准入页本次读取的同一供应商原档。其他入口按主键读取最新详情。 */
+  async function openDetail(id: Id, initialTab = 'basic', initial?: PartnerSupplierVO) {
     if (!canDetail.value) return;
     const seq = ++detailSeq;
     refreshingChild.value = false;
@@ -1727,16 +1727,18 @@
     open.value = true;
     detailLoading.value = true;
     try {
-      const detailRes = await supplierApi.queryDetail(id);
+      const detail = initial?.id === id && initial.archiveType === 1 && initial.admitted === false
+        ? initial
+        : (await supplierApi.queryDetail(id)).data;
       if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
-      if (detailRes.data.id !== id || !canDetail.value) {
+      if (detail.id !== id || !canDetail.value) {
         close();
         message.warning('供应商详情或访问权限已变化，请刷新列表后重试');
         return;
       }
-      original.value = detailRes.data;
-      applyDetailToDraft(detailRes.data);
-      await Promise.all([extra.load(id, detailRes.data.version), loadRoles(draft.pcRoleIds.length > 0)]);
+      original.value = detail;
+      applyDetailToDraft(detail);
+      await Promise.all([extra.load(id, detail.version), loadRoles(draft.pcRoleIds.length > 0)]);
       if (!mounted || seq !== detailSeq || !isCurrentSession(session)) return;
       formRef.value?.clearValidate();
     } catch (error) {

@@ -243,6 +243,7 @@ vi.mock('/@/components/support/table-operator/index.vue', async () => {
         return () =>
           createH('table-operator', {
             tableId: props.tableId,
+            refresh: props.refresh,
             columns: props.modelValue,
             onEmitColumns: (cols: unknown[]) => emit('update:modelValue', cols),
           });
@@ -284,13 +285,19 @@ vi.mock('/@/components/framework/record-list/record-table.vue', async () => {
   return {
     default: dc({
       name: 'RecordTable',
-      props: ['columns', 'dataSource', 'loading', 'rowKey', 'rowSelection', 'query'],
+      props: ['columns', 'dataSource', 'loading', 'rowKey', 'rowSelection', 'query', 'customRow'],
       emits: ['query-change'],
-      setup(props, { slots }) {
+      setup(props, { slots, expose }) {
+        const reset = vi.fn();
+        const focusRow = vi.fn();
+        expose({ reset, focusRow });
         return () =>
           createH(
             'record-table',
             {
+              reset,
+              focusRow,
+              customRow: props.customRow,
               columns: props.columns,
               dataSource: props.dataSource,
               rowSelection: props.rowSelection,
@@ -646,7 +653,7 @@ interface FactoryFormExposed {
   saving: boolean;
   draft: Record<string, unknown>;
   showCreate: (seedTypeId?: Id | null) => Promise<void>;
-  showDetail: (id: Id, detailOnly?: boolean) => Promise<void>;
+  showDetail: (id: Id, detailOnly?: boolean, initial?: PartnerFactoryVO) => Promise<void>;
   handleSave: () => Promise<boolean>;
   requestClose: () => Promise<boolean>;
   close: () => void;
@@ -844,6 +851,29 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     app.unmount();
   });
 
+  it.each([true, false])('加工厂详情复用当次权威原档，类型已加载 %s 时区分空表和未加载', async (loaded) => {
+    const detail = { ...SAMPLE_FACTORY, archiveType: 2, admitted: false, codeWritable: false, nameWritable: true };
+    let form: FactoryFormExposed | null = null;
+    const root = node('root');
+    const app = createTestApp(defineComponent({
+      setup() {
+        return () => h(FactoryForm, {
+          configuration: BASE_CONFIG, factoryTypes: loaded ? [] : undefined,
+          ref: (value: unknown) => { form = value as FactoryFormExposed | null; },
+        });
+      },
+    }));
+    app.mount(root);
+    await settle();
+    await form!.showDetail(detail.id, false, detail);
+    await settle();
+    expect(queryDetailMock).not.toHaveBeenCalled();
+    expect(categoryQueryTypesMock).toHaveBeenCalledTimes(loaded ? 0 : 1);
+    expect(findNode(root, (n) => n.type === 'a-input' && n.props.value === detail.code)?.props.disabled).toBe(true);
+    expect(findNode(root, (n) => n.type === 'a-input' && n.props.value === detail.name)?.props.disabled).toBe(false);
+    app.unmount();
+  });
+
   it.each([[false, true], [false, false], [true, true]])('加工厂准入和客户绑定状态隐藏时，改码 %s 和改名 %s 分别复核', async (codeWritable, nameWritable) => {
     queryDetailMock.mockResolvedValue(ok({ ...SAMPLE_FACTORY, codeWritable, nameWritable, isGenCustomer: undefined, admitted: undefined }));
     let form: FactoryFormExposed | null = null;
@@ -948,6 +978,52 @@ describe('T5 加工厂档案与生产线前端单元测试', () => {
     expect(content(root)).not.toContain('基本图片与备注');
     expect(findNode(root, (item) => item.type === 'account-list-stub' || item.type === 'archive-log-stub')).toBeUndefined();
     expect(findNode(root, (item) => item.props.tab === '生产线')).toBeUndefined();
+    app.unmount();
+  });
+
+  it('生产线新增定位时清空旧勾选，未选中的修改和草稿不会因删除或取消刷新而丢失', async () => {
+    queryLinesMock.mockResolvedValue(ok([
+      { id: '71', version: 1, factoryPremises: '厂区甲', groupName: '一组' },
+      { id: '72', version: 2, factoryPremises: '厂区乙', groupName: '二组' },
+    ]));
+    const root = node('root');
+    const app = createTestApp({
+      render: () => h(FactoryLines, { archiveId: SAMPLE_FACTORY.id, archiveVersion: 2, extensionVersion: 3 }),
+    });
+    app.mount(root);
+    await settle();
+    const table = () => findNode(root, n => n.type === 'record-table')!.props;
+    const button = (label: string) => findNode(root, n => n.type === 'a-button' && content(n).trim() === label)!.props;
+    table().rowSelection.onChange(['72']);
+    button('新增行').onClick();
+    await settle();
+    expect(table().reset).toHaveBeenCalledTimes(1);
+    expect(table().rowSelection.selectedRowKeys).toEqual([]);
+    const draft = table().dataSource[2];
+    expect(table().focusRow).toHaveBeenCalledExactlyOnceWith(draft._rowKey, 'factoryPremises', true);
+    expect(table().customRow(draft)['aria-current']).toBe(true);
+    table().rowSelection.onChange(['72']);
+    await settle();
+    await button('删除').onClick();
+    expect(messageWarningMock).toHaveBeenCalledWith(expect.stringContaining('先保存或放弃'));
+    table().rowSelection.onChange([draft._rowKey]);
+    await settle();
+    await button('删除').onClick();
+    await settle();
+    expect(table().dataSource).toHaveLength(2);
+    table().dataSource[0].groupName = '手改组别';
+    table().rowSelection.onChange(['72']);
+    await settle();
+    await button('删除').onClick();
+    expect(messageWarningMock).toHaveBeenCalledTimes(2);
+    expect(modalConfirmMock).not.toHaveBeenCalled();
+    const refresh = findNode(root, n => n.type === 'table-operator')!.props.refresh();
+    modalConfirmMock.mock.calls[0][0].onCancel();
+    await refresh;
+    await settle();
+    expect(table().dataSource[0].groupName).toBe('手改组别');
+    expect(queryLinesMock).toHaveBeenCalledTimes(1);
+    expect(deleteLinesMock).not.toHaveBeenCalled();
     app.unmount();
   });
 

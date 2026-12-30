@@ -18,7 +18,7 @@
       />
       <div class="table-btn-block">
         <div class="table-operate-block">
-          <a-button v-if="canAddRow" type="primary" :disabled="locked" @click="handleAddRow">
+          <a-button v-if="canAddRow" type="primary" :disabled="locked || failed" @click="handleAddRow">
             <template #icon><PlusOutlined /></template>
             新增行
           </a-button>
@@ -26,7 +26,7 @@
             <template #icon><SaveOutlined /></template>
             保存明细
           </a-button>
-          <a-button v-if="canUpdate" danger :disabled="locked || !deletableSelectedRows.length" @click="handleDeleteSelected">
+          <a-button v-if="canUpdate" danger :disabled="locked || failed || !deletableSelectedRows.length" @click="handleDelete">
             <template #icon><DeleteOutlined /></template>
             删除
           </a-button>
@@ -38,15 +38,17 @@
             :key="columnSignature"
             :model-value="columns"
             :table-id="tableId"
-            :refresh="refresh"
+            :refresh="requestRefresh"
             @update:model-value="handleColumnsChange"
           />
         </div>
       </div>
 
       <a-alert v-if="failed" type="error" show-icon message="付款方式明细加载失败，请刷新重试" />
+      <a-alert v-else-if="!columns.length" type="info" show-icon message="所有列已隐藏，请在列设置中重新勾选" />
       <RecordTable
         v-else
+        ref="childTable"
         :columns="columns"
         :data-source="rows"
         :pagination="false"
@@ -85,6 +87,7 @@
             <a-select
               v-if="canEditColumn('name')"
               v-model:value="record.name"
+              data-field="name"
               :options="payTypeOptions"
               :disabled="locked"
               show-search
@@ -132,7 +135,7 @@
 
 <script setup lang="ts">
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
-  import { Modal, message } from 'ant-design-vue';
+  import { message } from 'ant-design-vue';
   import { DeleteOutlined, PlusOutlined, SaveOutlined } from '@ant-design/icons-vue';
   import RecordTable from '/@/components/framework/record-list/record-table.vue';
   import { useRecordList } from '/@/components/framework/record-list';
@@ -149,6 +152,8 @@
   import RowCell from '/@/components/business/design/row-cell.vue';
   import RowSettings from '/@/components/business/design/row-settings.vue';
   import { usePartnerRows } from '../../partner-rows';
+  import { useChildTable } from '../../archive/child-table';
+  import { permittedColumns } from '/@/components/business/design/company-order';
 
   interface PayTypeColumn {
     title: string;
@@ -208,8 +213,10 @@
   let localRowSeq = 1;
   let mounted = true;
 
-  const canQuery = computed(() => userStore.hasPermission('partner:supplier:payTypeQuery'));
-  const canUpdate = computed(() => !props.readonly && userStore.hasPermission('partner:supplier:payTypeUpdate'));
+  const allowQuery = () => userStore.hasPermission('partner:supplier:payTypeQuery');
+  const allowUpdate = () => !props.readonly && allowQuery() && userStore.hasPermission('partner:supplier:payTypeUpdate');
+  const canQuery = computed(allowQuery);
+  const canUpdate = computed(allowUpdate);
   const canAddRow = computed(() => canUpdate.value && userStore.canEditField(RESOURCE_CODE, 'name'));
   const locked = computed(() => !mounted || loading.value || saving.value);
 
@@ -243,23 +250,35 @@
   const columnSignature = computed(() => allowedColumns.value.map((col) => col.dataIndex).join(','));
 
   const list = useRecordList<EditablePayTypeRow>(() => rows.value, {
+    key: (row) => row.localKey,
     disabled: () => locked.value,
+  });
+  const dirtyRows = computed(() => rows.value.filter(row => row.isNew || row.dirtyFields.size > 0 || extra.patch(row)));
+  const hasDirtyChanges = computed(() => dirtyRows.value.length > 0);
+  const { childTable, append, clearSelection, targets: deletableSelectedRows, requestRefresh, handleDelete } = useChildTable(props, rows, list, {
+    name: '付款方式明细',
+    deleteHint: '删除默认付款方式后将保留供应商主档原有默认付款方式不变。',
+    key: row => row.localKey,
+    draft: row => row.isNew,
+    dirty: () => dirtyRows.value,
+    locked: () => locked.value,
+    failed: () => failed.value,
+    canQuery: allowQuery,
+    canDelete: allowUpdate,
+    deleting: saving,
+    remove: supplierApi.deletePayTypes,
+    refresh,
+    changed: () => emit('updated'),
   });
 
   watch(
     allowedColumns,
     () => {
       columns.value = [...allowedColumns.value];
-      list.clear();
+      clearSelection();
     },
     { immediate: true }
   );
-
-  const hasDirtyChanges = computed(() => rows.value.some((row) => row.isNew || row.dirtyFields.size > 0 || extra.patch(row)));
-  const deletableSelectedRows = computed(() => {
-    const selected = list.selected.length ? list.selected : list.current ? [list.current] : [];
-    return selected;
-  });
 
   function canEditColumn(field: string): boolean {
     return canUpdate.value && userStore.canEditField(RESOURCE_CODE, field);
@@ -267,8 +286,8 @@
 
   function handleColumnsChange(next: PayTypeColumn[]) {
     const allowedSet = new Set(allowedColumns.value.map((col) => col.dataIndex));
-    const filtered = next.filter((col) => allowedSet.has(col.dataIndex));
-    columns.value = filtered.length ? filtered : [...allowedColumns.value];
+    columns.value = permittedColumns(next, (col) => allowedSet.has(col.dataIndex));
+    if (!columns.value.length) clearSelection();
   }
 
   function localCellValue(row: EditablePayTypeRow, key: string) {
@@ -306,18 +325,15 @@
   function handleAddRow() {
     if (!canAddRow.value || locked.value) return;
     const maxOrder = rows.value.reduce((acc, item) => Math.max(acc, Number(item.sortOrder ?? 0)), 0);
-    rows.value = [
-      ...rows.value,
-      {
-        localKey: `new-${localRowSeq++}`,
-        sortOrder: maxOrder + 1,
-        name: undefined,
-        isDefault: 0,
-        remark: '',
-        isNew: true,
-        dirtyFields: new Set(['name', 'sortOrder', 'isDefault']),
-      },
-    ];
+    append({
+      localKey: `new-${localRowSeq++}`,
+      sortOrder: maxOrder + 1,
+      name: undefined,
+      isDefault: 0,
+      remark: '',
+      isNew: true,
+      dirtyFields: new Set(['name', 'sortOrder', 'isDefault']),
+    }, 'name');
   }
 
   /** 加载当前供应商有效付款方式明细并校验会话与换档代次 */
@@ -325,6 +341,7 @@
     const targetArchiveId = props.archiveId;
     if (!targetArchiveId || !canQuery.value) {
       rows.value = [];
+      clearSelection();
       return;
     }
     const seq = ++requestSeq;
@@ -340,7 +357,7 @@
       extra.reset(listData);
       rows.value = listData.map((item) => ({
         rowExtensions: item.rowExtensions,
-        localKey: String(item.id),
+        localKey: item.id,
         id: item.id,
         version: item.version,
         sortOrder: item.sortOrder ?? null,
@@ -352,7 +369,7 @@
         isNew: false,
         dirtyFields: new Set<string>(),
       }));
-      list.clear();
+      clearSelection();
     } catch (error) {
       if (!mounted || seq !== requestSeq || !isCurrentSession(session) || isStaleSessionError(error)) return;
       failed.value = true;
@@ -453,56 +470,6 @@
     }
   }
 
-  /** 批量删除选中的付款方式明细（本地草稿直接移除，已持久化行调删除接口） */
-  function handleDeleteSelected() {
-    if (!canUpdate.value || locked.value || !props.archiveId) return;
-    const targets = deletableSelectedRows.value;
-    if (!targets.length) return;
-    const draftKeys = new Set(targets.filter((item) => item.isNew).map((item) => item.localKey));
-    const persisted = targets.filter((item) => !item.isNew && item.id && item.version !== undefined);
-
-    if (!persisted.length) {
-      rows.value = rows.value.filter((item) => !draftKeys.has(item.localKey));
-      list.clear();
-      return;
-    }
-    if (props.archiveVersion === undefined || props.extensionVersion === undefined) {
-      message.warning('供应商版本信息缺失，请刷新后重试');
-      return;
-    }
-
-    Modal.confirm({
-      title: `确认删除选中的 ${targets.length} 条付款方式明细？`,
-      content: '删除默认付款方式后将保留供应商主档原有默认付款方式不变。',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        const session = captureSession();
-        saving.value = true;
-        try {
-          await supplierApi.deletePayTypes({
-            archiveId: props.archiveId as Id,
-            version: props.archiveVersion as number,
-            extensionVersion: props.extensionVersion as number,
-            rows: persisted.map((item) => ({ id: item.id as Id, version: item.version as number })),
-          });
-          if (!mounted || !isCurrentSession(session)) return;
-          if (draftKeys.size) {
-            rows.value = rows.value.filter((item) => !draftKeys.has(item.localKey));
-          }
-          message.success('付款方式明细删除成功');
-          await refresh();
-          emit('updated');
-        } catch (error) {
-          if (!mounted || !isCurrentSession(session) || isStaleSessionError(error)) return;
-          errorReporter.captureError(error);
-        } finally {
-          if (mounted) {
-            saving.value = false;
-          }
-        }
-      },
-    });
-  }
 
   watch(
     () => [props.archiveId, canQuery.value] as const,
@@ -510,7 +477,7 @@
       requestSeq += 1;
       rows.value = [];
       failed.value = false;
-      list.clear();
+      clearSelection();
       if (nextArchiveId && queryable) {
         void refresh();
       }
@@ -523,7 +490,7 @@
     requestSeq += 1;
   });
 
-  defineExpose({ refresh, hasDirtyChanges });
+  defineExpose({ refresh: requestRefresh, hasDirtyChanges });
 </script>
 
 <style scoped lang="less">

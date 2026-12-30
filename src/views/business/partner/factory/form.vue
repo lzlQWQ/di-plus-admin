@@ -1374,7 +1374,6 @@
     }>(),
     {
       configuration: null,
-      factoryTypes: () => [],
       navigation: undefined,
     }
   );
@@ -1647,7 +1646,7 @@
   });
 
   const factoryTypeOptions = computed(() => {
-    const source = props.factoryTypes?.length ? props.factoryTypes : localFactoryTypes.value;
+    const source = props.factoryTypes ?? localFactoryTypes.value;
     return source.map((item) => ({
       value: item.id,
       label: item.name || item.id,
@@ -2162,7 +2161,8 @@
 
   async function loadReferenceOptions(seq: number, session: ReturnType<typeof captureSession>) {
     const tasks: Promise<void>[] = [];
-    if (!props.factoryTypes?.length && canView('typeIds') && userStore.hasPermission('partner:factoryType:query')) {
+    // 空数组表示上层已取到空结果。仅未提供类型数据时由本表单读取。
+    if (props.factoryTypes === undefined && canView('typeIds') && userStore.hasPermission('partner:factoryType:query')) {
       tasks.push(
         categoryApi
           .queryTypes()
@@ -2224,8 +2224,8 @@
     panelRef.value?.resetChanges?.();
   }
 
-  /** 打开已有加工厂详情/编辑面板，按 ID 重新读取受控完整详情 */
-  async function showDetail(id: Id, detailOnly = false) {
+  /** 仅复用准入页本次读取的同一加工厂原档。其他入口按主键读取最新详情。 */
+  async function showDetail(id: Id, detailOnly = false, initial?: PartnerFactoryVO) {
     const seq = ++openSeq;
     clearChildState();
     resetRoles();
@@ -2237,7 +2237,10 @@
     open.value = true;
     loadingDetail.value = true;
     try {
-      const detail = factoryApi.queryDetail(id).then(async ({ data }) => {
+      const request = initial?.id === id && initial.archiveType === 2 && initial.admitted === false
+        ? Promise.resolve({ data: initial })
+        : factoryApi.queryDetail(id);
+      const detail = request.then(async ({ data }) => {
         if (!mounted || seq !== openSeq || !isCurrentSession(session)) return;
         if (data.id !== id || !userStore.hasPermission('partner:factory:detail')) {
           loadFailed.value = true;

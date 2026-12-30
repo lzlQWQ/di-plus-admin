@@ -540,7 +540,7 @@
   let activeLeftPanelMode: 'type' | 'category' = 'type';
   const selectedTypeId = ref<Id | null>(null);
   const selectedCategoryId = ref<Id | null>(null);
-  const factoryTypes = shallowRef<PartnerFactoryTypeVO[]>([]);
+  const factoryTypes = shallowRef<PartnerFactoryTypeVO[]>();
 
   const configuration = ref<PartnerConfigurationVO>({
     autoCodeEnabled: true,
@@ -644,7 +644,7 @@
 
   const handoverFilterOptions = computed(() => PARTNER_FACTORY_HANDOVER_POINT_OPTIONS.map((item) => ({ value: item.value, label: item.desc })));
 
-  const factoryTypeSelectOptions = computed(() => factoryTypes.value.map((item) => ({ value: item.id, label: item.name || item.id })));
+  const factoryTypeSelectOptions = computed(() => (factoryTypes.value ?? []).map((item) => ({ value: item.id, label: item.name || item.id })));
 
   // 先按当前账号字段查看权与跨模块查询权裁剪列目录，避免个人表头设置恢复无权列
   const allowedColumns = computed<FactoryColumnDef[]>(() =>
@@ -849,7 +849,7 @@
   }
 
   function handleTypesRefresh(items: PartnerFactoryTypeVO[]) {
-    factoryTypes.value = Array.isArray(items) ? items : [];
+    factoryTypes.value = Array.isArray(items) ? items : undefined;
   }
 
   async function handleCategorySelect(payload: { id: Id | null }) {
