@@ -4,7 +4,7 @@ import { getRequest, putRequest } from '/@/lib/axios';
 import { captureSession, isCurrentSession } from '/@/lib/session-response';
 import { useUserStore } from '/@/store/modules/system/user';
 import { canCreateRecord, extensionOnly, modules, type Module } from './modules';
-import { changedValues, fieldIssue, provideDesign, type Values } from './page-design';
+import { changedValues, fieldIssue, provideDesign, reconcileDraft, type Values } from './page-design';
 
 interface Detail {
   id: string;
@@ -19,7 +19,7 @@ export const useInlineRecord = () => inject(inlineKey)!;
 
 export function useInlineFields(resource: Module) {
   const design = provideDesign(resource, true);
-  const { schema, fields, creating, values, initial, shown } = design;
+  const { schema, fields, creating, values, initial, shown, layoutStale } = design;
   const fromDetail = extensionOnly(resource);
   const canWrite = ref(false);
   const user = useUserStore();
@@ -27,12 +27,16 @@ export function useInlineFields(resource: Module) {
   const ready = ref(false);
   const retaining = ref(false);
   const problem = ref('');
+  const reviewDraft = ref(false);
   const invalid = ref('');
   const record = ref<Entry>();
   const recordId = ref<string>();
   const section = ref<HTMLElement>();
-  const visible = computed(() => fields.value.filter(({ field }) => (!fromDetail || field.active) && shown(field.code)));
-  const patch = fromDetail ? computed(() => changedValues(visible.value, values.value, initial.value, creating.value)) : design.patch;
+  // 设置重读期间隐藏旧字段，脏状态仍按上一次已核准的布局判断，避免关闭时遗漏未保存输入。
+  const baselineFields = computed(() => fields.value.filter(({ field }) => (!fromDetail || field.active) &&
+    (layoutStale.value ? !schema.value?.appearance.formHidden.includes(field.code) : shown(field.code))));
+  const visible = computed(() => layoutStale.value ? [] : baselineFields.value);
+  const patch = fromDetail ? computed(() => changedValues(baselineFields.value, values.value, initial.value, creating.value)) : design.patch;
   const allowed = computed(() => {
     if (fromDetail) return design.access.value.query && canWrite.value;
     return creating.value ? canCreateRecord(resource, user) : record.value?.editable === true;
@@ -40,12 +44,13 @@ export function useInlineFields(resource: Module) {
   const writable = computed(
     () =>
       ready.value &&
+      !layoutStale.value &&
       !problem.value &&
       modules[resource].source === resource &&
       allowed.value &&
       visible.value.some((f) => (creating.value ? f.create : f.edit))
   );
-  const dirty = computed(() => (writable.value || !!problem.value) && Object.keys(patch.value).length > 0);
+  const dirty = computed(() => (writable.value || !!problem.value || layoutStale.value) && Object.keys(patch.value).length > 0);
   let seq = 0;
   let active: { id?: string; version?: number; copy: boolean; detail?: Detail; editable?: boolean } | undefined;
   function discardLoad() {
@@ -61,7 +66,7 @@ export function useInlineFields(resource: Module) {
   // 仅预读已授权列表中的一条记录。主单返回前不回填、不改变当前编辑状态、不登记详情通知。
   function prepareDetail(id: string, version: number) {
     const layout = schema.value;
-    if (fromDetail || modules[resource].source !== resource || !design.access.value.query || !layout || !fields.value.length ||
+    if (layoutStale.value || fromDetail || modules[resource].source !== resource || !design.access.value.query || !layout || !fields.value.length ||
       !id || !Number.isSafeInteger(version) || version < 0) return;
     const session = captureSession();
     const token = seq;
@@ -87,14 +92,14 @@ export function useInlineFields(resource: Module) {
   async function refreshVersion(id: string, before: number, version: number, current: () => boolean) {
     const target = active;
     if (!Number.isSafeInteger(version) || version < before) return false;
-    if (fromDetail || !target || target.copy || target.id !== id || target.version !== before || !ready.value || problem.value || !current()) return false;
+    if (layoutStale.value || fromDetail || !target || target.copy || target.id !== id || target.version !== before || !ready.value || problem.value || !current()) return false;
     if (before === version) return true;
     if (fields.value.length) {
       const session = captureSession();
       const revision = schema.value?.revision;
       const row = await readEntry(id);
       if (target !== active || target.version !== before || !current() || !isCurrentSession(session)) return false;
-      if (!ready.value || problem.value || schema.value?.revision !== revision) return false;
+      if (layoutStale.value || !ready.value || problem.value || schema.value?.revision !== revision) return false;
       if (!row || row.id !== id || row.version !== version) return false;
       const latest = row.extensions ?? {};
       const changes = patch.value;
@@ -124,14 +129,16 @@ export function useInlineFields(resource: Module) {
     canWrite.value = false;
     ready.value = false;
     problem.value = '';
+    reviewDraft.value = false;
     invalid.value = '';
     record.value = undefined;
     recordId.value = undefined;
     design.reset({}, copy || !key, keepDesigner);
     try {
       // 字段定义首次到达时由本次打开继续加载。库存台账等来源的查询权限由设计组件统一判断。
-      if (!schema.value && user.permissionsReady) await design.refresh();
+      if ((!schema.value || layoutStale.value) && user.permissionsReady) await design.refresh();
       if (token !== seq || !isCurrentSession(session)) return;
+      if (layoutStale.value) return;
       if (fromDetail) {
         if (!design.access.value.query || !schema.value) {
           problem.value = '未取得动态字段权限或设置，请重新打开详情';
@@ -154,7 +161,7 @@ export function useInlineFields(resource: Module) {
           row = { id: key, version: detail.version, editable: canWrite.value, extensions };
         } else if (!fromDetail) {
           row = await read(key);
-          if (token !== seq || !isCurrentSession(session)) return;
+          if (token !== seq || !isCurrentSession(session) || layoutStale.value) return;
         }
         if (!row) {
           problem.value = '未查到该记录的动态字段，请刷新列表并核对查看权限';
@@ -192,6 +199,7 @@ export function useInlineFields(resource: Module) {
     if (!now) {
       seq++;
       ready.value = false;
+      reviewDraft.value = false;
       record.value = undefined;
       if (active) {
         active = undefined;
@@ -201,17 +209,32 @@ export function useInlineFields(resource: Module) {
     } else if (active && old && now.revision !== old.revision) {
       // 按旧字段权检查草稿。新布局中已隐藏的动态字段不应被当成无改动而覆盖。
       const previous = old.fields.filter(f => !f.field.anchor?.startsWith('rows.'));
-      if (ready.value && Object.keys(changedValues(previous, values.value, initial.value, creating.value)).length) {
-        problem.value = '页面设置已变化，请重新打开详情后再编辑';
+      const draft = reconcileDraft(previous, visible.value, values.value, initial.value, creating.value, allowed.value);
+      if (ready.value && (draft.count || draft.discarded)) {
+        initial.value = draft.initial;
+        values.value = draft.values;
+        if (draft.discarded) message.warning('已移除隐藏、失权或类型变化的字段修改');
+        reviewDraft.value = draft.count > 0;
+        problem.value = reviewDraft.value ? '页面设置已变化，仍可填写的修改已保留。请核对后继续编辑。' : '';
       } else void loadWith(readEntry, active.id, active.version, active.copy, active.detail, active.editable, true);
     }
   });
+  // 仅解除本次布局变更提示。主记录版本、原值、写权限及必填校验仍在保存时重新核对。
+  function resumeDraft() {
+    if (!reviewDraft.value || !active || !ready.value || !allowed.value || layoutStale.value || !design.access.value.query) return;
+    reviewDraft.value = false;
+    problem.value = '';
+  }
   function detailIssue() {
     if (!ready.value || problem.value || !design.access.value.query || (!writable.value && Object.keys(patch.value).length)) {
       return problem.value || '动态字段状态已变化，请重新打开业务详情';
     }
   }
   function validate() {
+    if (layoutStale.value) {
+      message.warning('请先重新读取页面设置再保存');
+      return false;
+    }
     if (!ready.value || problem.value) {
       message.warning(problem.value || '请等待动态字段加载完成');
       return false;
@@ -233,6 +256,8 @@ export function useInlineFields(resource: Module) {
     return false;
   }
   function attach<T>(body: T) {
+    if (layoutStale.value) throw new Error('请先重新读取页面设置再保存');
+    if (reviewDraft.value) throw new Error(problem.value);
     if (fromDetail) {
       const issue = detailIssue();
       if (issue) throw new Error(issue);
@@ -260,6 +285,8 @@ export function useInlineFields(resource: Module) {
     visible,
     ready,
     retaining,
+    reviewDraft,
+    resumeDraft,
     problem,
     invalid,
     section,

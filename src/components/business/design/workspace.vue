@@ -1,5 +1,10 @@
 <template>
   <a-drawer :open="true" :width="'min(1150px, 100vw)'" :title="meta.title + (readonly ? ' · 来源动态字段' : ' · 动态字段')" :closable="!saving" :keyboard="!current" @close="closeWorkspace">
+    <div v-if="layoutStale" role="status" class="bar">
+      页面设置已变化，请重新读取后再操作。
+      <a-button :loading="readingLayout" @click="design.retryLayout()">重新读取设置</a-button>
+    </div>
+    <template v-else>
     <div class="query-form">
       <a-form @submit="load(1)">
         <a-row class="query-form-row">
@@ -55,10 +60,15 @@
         @change="load"
       />
     </div>
-    <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="current && title(current)" :closable="!saving" :keyboard="!saving" :mask-closable="!saving" @close="close">
-      <a-alert v-if="blocked" type="warning" show-icon message="动态字段已保存，未能读取最新记录。请关闭后刷新列表并核对查看权限。" />
-      <FieldHistory v-if="current && !blocked && !readonly && design.access.value.query" :resource="design.resource" :record-id="current.id" :version="current.version" />
-      <a-form v-if="current && !blocked" layout="vertical">
+    </template>
+    <a-drawer :open="!!current" :width="'min(480px,100vw)'" :title="layoutStale ? '动态字段' : current && title(current)" :closable="!saving" :keyboard="!saving" :mask-closable="!saving" @close="close">
+      <div v-if="layoutStale" role="status" class="bar">
+        页面设置已变化，暂不能提交。
+        <a-button :loading="readingLayout" @click="design.retryLayout()">重新读取设置</a-button>
+      </div>
+      <a-alert v-else-if="blocked" type="warning" show-icon message="动态字段已保存，未能读取最新记录。请关闭后刷新列表并核对查看权限。" />
+      <FieldHistory v-if="current && !layoutStale && !blocked && !readonly && design.access.value.query" :resource="design.resource" :record-id="current.id" :version="current.version" />
+      <a-form v-if="current && !layoutStale && !blocked" layout="vertical">
         <a-form-item v-for="f in shownFields" :key="f.field.code" :label="f.field.name"
           :required="editable(current) && f.edit && f.field.required">
           <FieldInput
@@ -87,7 +97,7 @@
   import { message, Modal } from 'ant-design-vue';
   import { getDownload, getRequest, putRequest, postRequest } from '/@/lib/axios';
   import { captureSession, isCurrentSession } from '/@/lib/session-response';
-  import { fieldIssue, useDesign, type Values } from './page-design';
+  import { fieldIssue, reconcileDraft, useDesign, type Values } from './page-design';
   import { modules } from './modules';
   import FieldInput from './field-input.vue';
   import FieldHistory from './field-history.vue';
@@ -96,6 +106,7 @@
   // 工作簿与外层业务列表可同时打开，不能互相替换动态筛选入口。
   provideHeaderFilters();
   const design = useDesign();
+  const { layoutStale, readingLayout } = design;
   const meta = modules[design.resource];
   const readonly = meta.source !== design.resource;
   const base = '/admin/pageFields/' + design.resource;
@@ -112,11 +123,11 @@
     blocked = ref(false),
     file = ref<HTMLInputElement>();
   const shownFields = computed(() => design.fields.value.filter((item) => design.shown(item.field.code)));
-  const canExport = computed(() => !!design.fields.value.length && design.access.value.export);
-  const canUpdate = computed(() => !!design.fields.value.length && design.access.value.import && design.writable.value);
+  const canExport = computed(() => !layoutStale.value && !!design.fields.value.length && design.access.value.export);
+  const canUpdate = computed(() => !layoutStale.value && !!design.fields.value.length && design.access.value.import && design.writable.value);
   const dirty = computed(() => Object.keys(design.patch.value).length > 0);
   const title = (r: Entry) => [r.code, r.label].filter(Boolean).join(' · ') || '记录 ' + r.id;
-  const editable = (r: Entry) => design.access.value.update && r.editable && design.writable.value;
+  const editable = (r: Entry) => !layoutStale.value && design.access.value.update && r.editable && design.writable.value;
   const headerQuery: HeaderQuery = {
     get headerFilters() {
       return keyword.value ? [{ field: 'record', value: keyword.value }] : [];
@@ -133,7 +144,7 @@
   let seq = 0;
   const params = () => ({ keyword: keyword.value || undefined, extensionFilter: filter.value });
   async function load(n = 1) {
-    if (!design.access.value.query) return;
+    if (layoutStale.value || !design.access.value.query) return;
     const session = captureSession(),
       token = ++seq;
     loading.value = true;
@@ -141,7 +152,7 @@
       const { data } = (await getRequest(base + '/page', { ...params(), page: n, size: PAGE_SIZE })) as unknown as {
         data: { rows: Entry[]; total: number };
       };
-      if (token !== seq || !isCurrentSession(session)) return;
+      if (token !== seq || !isCurrentSession(session) || layoutStale.value || !design.access.value.query) return;
       rows.value = data.rows;
       total.value = Number(data.total);
       page.value = n;
@@ -153,10 +164,28 @@
     seq++;
     current.value = undefined;
   });
+  watch(layoutStale, stale => {
+    if (!stale) return;
+    seq++;
+    loading.value = false;
+    rows.value = [];
+  });
   watch(design.schema, (now, previous) => {
     if (now && now.revision === previous?.revision && design.access.value.query) return;
     seq++;
     rows.value = [];
+    if (now && previous && design.access.value.query && current.value && !blocked.value) {
+      // 重新读到布局后，只保留仍可见、类型未变且仍有修改权的输入，原记录版本继续参与保存校验。
+      const row = current.value;
+      const draft = reconcileDraft(previous.fields, shownFields.value, design.values.value, design.initial.value, false, editable(row));
+      current.value = { ...row, extensions: draft.initial };
+      design.reset(current.value, false);
+      design.values.value = draft.values;
+      if (draft.discarded) message.warning('部分字段权限或定义已变化，已移除不可提交的值');
+      else if (draft.count) message.warning('页面设置已变化，未保存的修改已保留，请核对后再保存');
+      void load(page.value);
+      return;
+    }
     current.value = undefined;
     emit('close');
   });
@@ -170,7 +199,7 @@
     void load();
   }
   function select(row: Entry) {
-    if (saving.value || current.value || !design.access.value.query) return;
+    if (layoutStale.value || saving.value || current.value || !design.access.value.query) return;
     blocked.value = false;
     design.reset(row, false);
     current.value = row;
@@ -198,16 +227,22 @@
     const session = captureSession();
     const row = current.value;
     const revision = design.schema.value?.revision;
-    const active = () => isCurrentSession(session) && row === current.value && design.access.value.query && revision === design.schema.value?.revision;
+    const active = () => !layoutStale.value && isCurrentSession(session) && row === current.value && design.access.value.query && revision === design.schema.value?.revision;
+    function blockCommitted() {
+      if (!isCurrentSession(session) || current.value?.id !== row.id) return;
+      blocked.value = true;
+      design.reset({}, false);
+      current.value = { id: row.id, version: row.version, editable: false, extensions: {} };
+    }
     saving.value = true;
     try {
       const { id, version } = row;
       await putRequest(base + '/values', { id, version, revision, values: design.patch.value });
-      if (!active()) return;
+      if (!active()) return blockCommitted();
       // 保存后可能不再匹配当前列表条件，必须按主键单独回读，不依赖列表页或猜测新版本。
       const response = await getRequest(base + '/page', { ids: id, size: 1 }).catch(() => undefined) as unknown as
         { data: { rows: Entry[] } } | undefined;
-      if (!active()) return;
+      if (!active()) return blockCommitted();
       const latest = response?.data?.rows?.[0];
       if (latest && latest.id === id && Number.isSafeInteger(latest.version) && latest.version >= version) {
         design.reset(latest, false);

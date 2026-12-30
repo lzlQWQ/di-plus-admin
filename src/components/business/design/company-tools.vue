@@ -6,18 +6,21 @@
       :ids="printIds"
       :disabled="unsaved"
     />
-    <a-button v-if="showWorkspace && !draft" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
-    <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema" @click="start"
+    <div v-if="blocked && !saving" class="design-strip" role="status">
+      <span class="design-tip">{{ readingLayout ? '正在读取最新页面设置' : conflict ? '其他窗口已更新布局，未发布的修改仍保留。' : '页面设置已变化，请重新读取后再操作。' }}</span>
+      <a-button size="small" :loading="readingLayout || opening" @click="confirmDiscard(retry)">重新读取设置</a-button>
+    </div>
+    <a-button v-if="showWorkspace && !draft && !blocked" @click="workspace = true">{{ projection ? '来源字段' : '动态字段' }}</a-button>
+    <a-button v-if="rights.edit && !projection && !draft" type="dashed" :loading="opening" :disabled="!schema || blocked" @click="start"
       ><template #icon><EditOutlined /></template>{{ designName }}</a-button
     >
-    <a-button v-if="!projection && !embedded && (design.callable('列表·独立发送') || draft && appearance.flows?.['列表·独立发送'])"
+    <a-button v-if="!blocked && !projection && !embedded && (design.callable('列表·独立发送') || draft && appearance.flows?.['列表·独立发送'])"
       :class="{'company-target':draft,'design-muted':draft && appearance.buttons.includes('列表·独立发送')}"
       :loading="design.busy.value" :disabled="draft ? !rights.buttons : !targets?.length || unsaved"
       @click="standalone">{{appearance.aliases?.['列表·独立发送'] || '发送通知'}}</a-button>
     <template v-if="draft">
       <div class="design-strip" role="group" aria-label="公司布局操作">
         <a-button v-if="rights.publish" type="primary" @click="publish" :loading="saving" :disabled="blocked">发布到全公司</a-button>
-        <span v-if="blocked" class="design-tip">已发布，未能读取最新设置，请退出设计后重新打开。</span>
         <span v-if="!rights.publish" class="design-tip">仅预览，未获发布权限</span>
         <a-button v-if="rights.fields || rights.required || rights.layout || (rights.buttons && !businessOnly)" @click="openFields()" :disabled="saving || blocked"
           ><template #icon><FormOutlined /></template>字段管理</a-button
@@ -28,7 +31,7 @@
         <a-button v-if="rights.layout || rights.buttons || rights.required" @click="settings(rights.layout || rights.required ? 'form' : 'buttons')" :disabled="saving || blocked"
           ><template #icon><EyeOutlined /></template>显示与隐藏</a-button
         >
-        <a-button @click="cancel" :disabled="saving">退出设计</a-button>
+        <a-button @click="confirmDiscard(cancel)" :disabled="saving">退出设计</a-button>
       </div>
       <div v-if="selected && !blocked" class="design-strip" role="group" aria-label="选中项操作">
         <strong>{{ selected.label }}</strong>
@@ -127,7 +130,7 @@
       </a-drawer>
     </template>
     <DesignTools v-if="!projection" ref="editor" embedded :disabled="saving || blocked" :anchors="anchors" @published="published" />
-    <Workspace v-if="workspace && showWorkspace" @close="workspace = false" @saved="saved" />
+    <Workspace v-if="workspace && design.access.value.query" @close="workspace = false" @saved="saved" />
     <a-button v-for="key in children" :key="key" @click="child = key">{{ modules[key].title }}字段</a-button>
     <a-drawer v-if="child" :open="true" :width="'min(800px,100vw)'" :title="modules[child].title" @close="child = undefined">
       <CompanyTools :key="child" :module="child" :columns="[]" :rows="[]" embedded />
@@ -186,7 +189,7 @@
   const inline = computed(() => businessOnly || props.inlineValues);
   const original = ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const design = provideDesign(resource, true);
-  const { fields, schema, rights } = design;
+  const { fields, schema, rights, layoutStale, readingLayout } = design;
   // 只有明细动态列的原单也可以逐条查看历史，不为来源投影打开审计入口。
   const showWorkspace = computed(() => !businessOnly && design.access.value.query &&
     (fields.value.length > 0 || (design.rowFields.value.length > 0 && canReadFieldHistory(resource, user))));
@@ -205,14 +208,17 @@
     restore = ref(false),
     saving = ref(false);
   const draft = ref<Designer['page']>();
-  const blocked = ref(false);
+  const editorStale = ref(false);
+  const conflict = ref(false);
+  const blocked = computed(() => layoutStale.value || editorStale.value);
+  const referencesReady = computed(() => design.access.value.query && !!schema.value && !draft.value && !blocked.value);
   const settingsTab = ref('columns');
   function settings(tab: string) {
     settingsTab.value = tab;
     restore.value = true;
   }
   // 设计时纳入尚未加入列表的动态定义，预览值仍取业务接口的可见字段。
-  const headerFields = computed(() => (draft.value?.fields ?? []).filter(
+  const headerFields = computed(() => blocked.value ? [] : (draft.value?.fields ?? []).filter(
     (f): f is typeof f & { code: string } => !!f.code && f.active && !f.anchor.startsWith('rows.')
   ));
   function listed(key: string) {
@@ -282,8 +288,9 @@
   const keyOf = (c: Column) => String(c.dataIndex ?? c.key ?? '');
   const extras = ref<Record<string, Row>>({});
   let seq = 0;
+  // 款工艺路线的左表是 ProductItemRouteItemSummaryVO，该表的 id 即所属款号。
   function rowId(row: Row) {
-    return String(resource === 'productItemRoute' ? row.itemId ?? row.id : row.id);
+    return (resource === 'productItemRoute' ? row.itemId ?? row.id : row.id) ?? '';
   }
   function collect(rows: readonly Row[]): string[] {
     return rows.flatMap((r) => [...(r.id || r.itemId ? [rowId(r)] : []), ...collect(r.children ?? [])]);
@@ -292,7 +299,7 @@
     const token = ++seq,
       session = captureSession();
     extras.value = {};
-    if (original || inline.value || props.compact || !design.columns.value.length) return;
+    if (original || inline.value || props.compact || !design.access.value.query || layoutStale.value || !design.columns.value.length) return;
     const ids = [...new Set(collect(props.rows))].filter((id) => /^[0-9]+$/.test(id));
     const result: Record<string, Row> = {};
     for (let i = 0; i < ids.length; i += 150) {
@@ -300,16 +307,17 @@
         ids: ids.slice(i, i + 150).join(','),
         size: 150,
       })) as unknown as { data: { rows: Row[] } };
-      if (token !== seq || !isCurrentSession(session)) return;
-      for (const r of data.rows) result[String(r.id)] = r;
+      if (token !== seq || !isCurrentSession(session) || layoutStale.value || !design.access.value.query) return;
+      for (const r of data.rows) if (r.id) result[r.id] = r;
     }
     extras.value = result;
   }
-  watch([() => props.rows, schema], populate, { immediate: true });
+  watch([() => props.rows, schema, layoutStale], populate, { immediate: true });
   watch(
     () => parent?.schema.value?.revision,
     (revision, old) => {
-      if ((original || inline.value) && old !== undefined && revision !== undefined && revision !== schema.value?.revision) void design.refresh();
+      if (parent?.resource === resource && (original || inline.value) && old !== undefined && revision !== undefined &&
+        revision > (schema.value?.revision ?? -1) && !layoutStale.value) void design.retryLayout();
     }
   );
   if (!original && !props.compact) {
@@ -319,20 +327,26 @@
   }
   const available = computed(() => {
     const list: Column[] = [...(draft.value ? designColumns(props.columns) : props.columns)];
+    if (blocked.value) return list.filter(c => !keyOf(c).startsWith('ext_') && !keyOf(c).startsWith('reference.'));
     const snapshots = extras.value;
+    const layout = schema.value;
+    const display = (key: string, row: Row) => {
+      if (layout !== schema.value || snapshots !== extras.value || blocked.value || !design.access.value.query) return '';
+      return design.display(key, original || inline.value ? row : snapshots[rowId(row)] ?? {});
+    };
     if (!original)
       list.splice(
         Math.min(3, list.length),
         0,
         ...design.columns.value.map((c) => ({
           ...c,
-          companyDisplay: (r: Row) => design.display(c.dataIndex, inline.value ? r : snapshots[rowId(r)] ?? {}),
-          customRender: ({ record }: { record: Row }) => design.display(c.dataIndex, inline.value ? record : snapshots[rowId(record)] ?? {}),
+          companyDisplay: (r: Row) => display(c.dataIndex, r),
+          customRender: ({ record }: { record: Row }) => display(c.dataIndex, record),
         }))
       );
     for (const field of headerFields.value) {
       if (list.some(c => keyOf(c) === field.code)) continue;
-      const render = (row: Row) => design.display(field.code, original || inline.value ? row : snapshots[rowId(row)] ?? {});
+      const render = (row: Row) => display(field.code, row);
       const column = { title: field.name, dataIndex: field.code, width: 156, headerQuery: 'resize' as const,
         companyDisplay: render, customRender: ({record}: {record: Row}) => render(record) };
       list.push(column);
@@ -346,15 +360,24 @@
   const visibleKeys = computed(() => keys.value.filter(listed));
   const visiblePosition = computed(() => visibleKeys.value.indexOf(selected.value?.key ?? ''));
   const position = computed(() => keys.value.indexOf(selected.value?.key ?? ''));
+  function currentColumn(key: string) {
+    return draft.value && !blocked.value && listed(key) ? ordered().find(c => keyOf(c) === key) : undefined;
+  }
+  watch(() => selectedColumn.value && currentColumn(selectedColumn.value)?.title, title => {
+    if (!selected.value || selected.value.button) return;
+    if (!title) selected.value = undefined;
+    else selected.value.label = String(title);
+  });
   const arranged = computed(() => {
     const all = ordered();
     const list = all.filter((c) => listed(keyOf(c)));
-    if (!draft.value) return list;
+    if (!draft.value || blocked.value) return list;
     return list.map((c) => ({
       ...c,
       companySelected: selectedColumn.value === keyOf(c),
       companySelect: () => {
-        selected.value = { key: keyOf(c), label: String(c.title), button: false };
+        const active = currentColumn(keyOf(c));
+        if (active && !saving.value) selected.value = { key: keyOf(active), label: String(active.title), button: false };
       },
     }));
   });
@@ -368,7 +391,7 @@
   }
   const selectionEnabled = computed(() => !projection && !props.embedded && design.callable('列表·独立发送'));
   const hasCreateFields = computed(() => fields.value.some((f) => f.create));
-  defineExpose({ arranged, detail, selectionEnabled, hasCreateFields });
+  defineExpose({ arranged, detail, selectionEnabled, hasCreateFields, referencesReady });
   const columnList = ref<HTMLElement>();
   const previousOrder = ref<string[]>([]);
   const orderChanged = computed(() => JSON.stringify(previousOrder.value) !== JSON.stringify(appearance.value.order));
@@ -388,7 +411,7 @@
     }
   });
   function reorder(from: number, to: number) {
-    if (!draft.value || saving.value || from === to || from < 0 || to < 0 || to >= keys.value.length) return;
+    if (!draft.value || saving.value || blocked.value || from === to || from < 0 || to < 0 || to >= keys.value.length) return;
     appearance.value.order = moveColumn(keys.value, from, to, appearance.value.order);
   }
   function move(delta: number) {
@@ -421,6 +444,7 @@
     { flush: 'post' }
   );
   function toggle(group: 'hidden' | 'buttons' | 'formHidden', key: string) {
+    if (!draft.value || saving.value || blocked.value) return;
     const list = appearance.value[group];
     const dynamic = group === 'hidden' && headerFields.value.find(f => f.code === key);
     if (dynamic) {
@@ -442,7 +466,8 @@
     }
   }
   function hide() {
-    if (selected.value) toggle(selected.value.button ? 'buttons' : 'hidden', selected.value.key);
+    if (selected.value && (selected.value.button || currentColumn(selected.value.key)))
+      toggle(selected.value.button ? 'buttons' : 'hidden', selected.value.key);
   }
   let host: HTMLElement | undefined, observer: MutationObserver | undefined;
   function switchButton(key:string){
@@ -508,6 +533,7 @@
   watch([appearance, draft, selected], repaint, { deep: true });
   onBeforeUnmount(() => {
     requestNo++;
+    seq++;
     observer?.disconnect();
     host?.removeEventListener('click', pick, true);
     for (const b of buttons()) b.classList.remove('company-hidden', 'company-target', 'company-picked');
@@ -518,41 +544,90 @@
     child.value = undefined;
   });
   watch(rights, cancel);
+  watch(blocked, value => {
+    if (!value) return;
+    selected.value = undefined;
+    buttonOpen.value = false;
+    restore.value = false;
+  });
   watch(schema, (_new, previous) => {
-    if (previous && (!_new || (!design.publishing.value && previous.revision !== _new.revision))) cancel();
-    if (parent?.resource === resource && parent.schema.value?.revision !== schema.value?.revision) void parent.refresh();
+    if (previous && !_new) cancel();
+    else if (previous && _new && !design.publishing.value && !editorStale.value && previous.revision !== _new.revision) {
+      if (draft.value && JSON.stringify(draft.value) !== initialLayout) {
+        conflict.value = true;
+        editorStale.value = true;
+      } else cancel();
+    }
+    // 发布事件已同时通知父子视图。仅向落后的实例补读，避免两个端点不同步时反复互刷。
+    if (_new && parent?.resource === resource && !parent.layoutStale.value &&
+      _new.revision > (parent.schema.value?.revision ?? -1)) void parent.retryLayout();
   });
   function install(data: Designer) {
     candidates.value = data.requiredCandidates ?? [];
     initialLayout = JSON.stringify(data.page);
     // 字段抽屉可继续编辑，不能让它未发布的修改进入公司布局草稿。
     draft.value = JSON.parse(initialLayout);
+    conflict.value = false;
     previousOrder.value = [...data.page.appearance.order];
-    blocked.value = false;
+    editorStale.value = false;
   }
   function published(data?: Designer) {
     if (!draft.value || !rights.value.edit) return;
     if (data) install(data);
-    else blocked.value = true;
+    else editorStale.value = true;
+  }
+  async function retry() {
+    if (opening.value || saving.value || readingLayout.value || !blocked.value) return;
+    const session = captureSession(), current = requestNo;
+    opening.value = true;
+    try {
+      if (layoutStale.value && !await design.retryLayout()) return;
+      if (current !== requestNo || !isCurrentSession(session) || !editorStale.value || !draft.value || !rights.value.edit) return;
+      const { data } = await design.configure();
+      if (current !== requestNo || !isCurrentSession(session) || !draft.value || !rights.value.edit) return;
+      if (!layoutStale.value && data.page.revision === schema.value?.revision) install(data);
+      else message.warning('页面设置已再次更新，请重新读取');
+    } finally {
+      if (current === requestNo) opening.value = false;
+    }
   }
   async function start() {
-    if (!rights.value.edit || opening.value || !schema.value) return;
+    if (!rights.value.edit || opening.value || !schema.value || blocked.value) return;
     const session = captureSession();
     const current = ++requestNo;
     opening.value = true;
     try {
       const { data } = await design.configure();
-      if (current !== requestNo || !isCurrentSession(session)) return;
+      if (current !== requestNo || !isCurrentSession(session) || !rights.value.edit || blocked.value) return;
+      if (data.page.revision !== schema.value?.revision) {
+        await design.retryLayout();
+        if (current !== requestNo || !isCurrentSession(session) || !rights.value.edit || blocked.value) return;
+        if (data.page.revision !== schema.value?.revision) return message.warning('页面设置已更新，请重新打开设计');
+      }
       install(data);
     } finally {
       if (current === requestNo) opening.value = false;
     }
   }
+  function confirmDiscard(done: () => void) {
+    const page = draft.value;
+    if (!page || (editorStale.value && !conflict.value) || JSON.stringify(page) === initialLayout) return done();
+    Modal.confirm({
+      title: '放弃未发布的布局修改？',
+      content: '放弃后无法恢复本次的列顺序和显示设置。',
+      okText: '放弃修改',
+      cancelText: '保留修改',
+      onOk: () => {
+        if (draft.value === page && rights.value.edit && !saving.value && !opening.value) return done();
+      },
+    });
+  }
   function cancel() {
     requestNo++;
     opening.value = false;
     draft.value = undefined;
-    blocked.value = false;
+    conflict.value = false;
+    editorStale.value = false;
     candidates.value = [];
     initialLayout = '';
     buttonOpen.value=false;
@@ -583,10 +658,11 @@
     });
   }
   async function openFields(code?: string, op?: string) {
-    if (blocked.value) return;
+    if (blocked.value || (code && !currentColumn(code))) return;
     if (JSON.stringify(draft.value) !== initialLayout)
       return message.info('请先发布布局调整，或退出设计后重试');
     await nextTick();
+    if (blocked.value || (code && !currentColumn(code))) return;
     await editor.value?.openEditor(undefined, code, op);
   }
   function saved() {

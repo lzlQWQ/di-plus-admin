@@ -1,5 +1,8 @@
 <template>
   <span v-if="!embedded" ref="mountPoint" hidden />
+  <a-button v-if="!embedded && layoutStale" :loading="readingLayout" @click="retryLayout">
+    {{ readingLayout ? '正在读取页面设置' : '重新读取页面设置' }}
+  </a-button>
   <div v-if="rights.edit || (schema?.buttons?.length && id) || callable('详情·独立发送') || hasDetailFlow" class="design-actions">
     <a-button
       v-if="schema?.buttons?.length && id"
@@ -36,9 +39,10 @@
         @close="close"
       >
         <a-spin :spinning="saving">
+          <a-alert v-if="blocked" show-icon message="已发布，未能读取最新设置。请关闭后重新打开。" type="warning" />
+          <a-alert v-else-if="outdated" show-icon message="其他窗口已更新页面设置。此处的修改尚未发布，请核对后关闭并重新打开。" type="warning" />
           <div v-if="draft" :inert="saving || blocked">
-            <a-alert v-if="blocked" show-icon message="已发布，未能读取最新设置。请关闭后重新打开。" type="warning" />
-            <a-alert v-else show-icon message="发布后全公司共用此布局，数据按档案和字段权限显示。" type="info" />
+            <a-alert v-if="!blocked && !outdated" show-icon message="发布后全公司共用此布局，数据按档案和字段权限显示。" type="info" />
             <a-tabs v-model:active-key="tab">
               <a-tab-pane v-if="picked" key="picked" :tab="picked.label">
                 <div class="quick-detail">
@@ -237,7 +241,7 @@
         <template #footer>
           <a-space wrap>
             <a-button :disabled="saving" @click="close">取消</a-button>
-            <a-button v-if="rights.publish" type="primary" :loading="saving" :disabled="!draft || blocked || disabled" @click="save">发布页面</a-button>
+            <a-button v-if="rights.publish" type="primary" :loading="saving" :disabled="!draft || blocked || disabled || outdated" @click="save">发布页面</a-button>
             <small v-else>仅预览，未获发布权限</small>
           </a-space>
         </template>
@@ -264,7 +268,8 @@
   import { isRequired, systemRequired, systemFieldOptions } from './required-fields';
   const props = defineProps<{ section?: string; embedded?: boolean; id?: string; disabled: boolean; snapshot?:()=>string; anchors: { label: string; value: string }[] }>();
   const emit = defineEmits<{ published: [design: Designer | undefined] }>();
-  const { rights, designing, anchor, resource, schema, busy, notify, callable,runHook,queue,configure, publish } = useDesign();
+  const { rights, designing, anchor, resource, schema, busy, notify, callable,runHook,queue,configure, publish,
+    layoutStale, readingLayout, retryLayout } = useDesign();
   const original = !props.section && ['productItem', 'materialItem', 'materialAccessory'].includes(resource);
   const generated = generatedByWorkflow(resource);
   const manage = computed(() => props.section ? rights.value.rows : rights.value.fields);
@@ -291,6 +296,8 @@
   const blocked = ref(false);
   const tab = ref('fields');
   const draft = ref<Designer>();
+  const outdated = computed(() => !!draft.value && !saving.value &&
+    (layoutStale?.value || (schema.value?.revision ?? -1) > draft.value.page.revision));
   const requiredSearch = ref('');
   const requiredOptions = computed(() => {
     const fixed = systemFieldOptions(resource, props.anchors);
@@ -544,7 +551,7 @@
     return fields;
   }
   async function openEditor(after?: string, code?: string, action?: string, target?: DetailTarget) {
-    if (!rights.value.edit || saving.value || props.disabled) return;
+    if (!rights.value.edit || saving.value || props.disabled || layoutStale?.value) return;
     const session = captureSession();
     const request = ++seq;
     sections.value = [];
@@ -593,7 +600,7 @@
     } else open.value = false;
   }
   async function save() {
-    if (!rights.value.publish || !open.value || !draft.value || saving.value || blocked.value || props.disabled) return;
+    if (!rights.value.publish || !open.value || !draft.value || saving.value || blocked.value || outdated.value || props.disabled) return;
     const page = draft.value.page;
     if (baseline === JSON.stringify(page)) {
       message.info('页面设置没有变化');

@@ -1,13 +1,13 @@
 <template>
   <DesignTools v-if="!projection && !admin && !buttonAccess && ready" :id="recordId" :disabled="true" :anchors="[]" />
-  <section v-if="problem || visible.length || admin || buttonAccess" ref="section" class="inline-fields" aria-label="动态字段">
+  <section v-if="layoutStale || problem || visible.length || admin || buttonAccess" ref="section" class="inline-fields" aria-label="动态字段">
     <div class="inline-title">
       <strong v-if="problem || visible.length || admin">{{ projection ? '来源动态字段' : '动态字段' }}</strong>
       <a-button
         v-if="admin"
         size="small"
         type="dashed"
-        :disabled="!ready || dirty || !!unsaved"
+        :disabled="layoutStale || !ready || dirty || !!unsaved"
         @click="editor?.openEditor(visible.length || !design.rights.value.fields ? undefined : 'record')"
       >
         {{ visible.length || !design.rights.value.fields ? '字段设置' : '＋ 新增字段' }}
@@ -17,7 +17,7 @@
         ref="editor"
         :embedded="false"
         :id="recordId"
-        :disabled="!ready || dirty || !!unsaved"
+        :disabled="layoutStale || !ready || dirty || !!unsaved"
         :anchors="[{ value: 'record', label: '主记录 · 动态字段' }]"
       />
       <a-pagination
@@ -32,9 +32,17 @@
       />
       <span v-if="admin && dirty">保存修改后可设置字段</span>
     </div>
-    <a-alert v-if="problem" type="warning" :message="problem" />
+    <div v-if="layoutStale" role="status">
+      页面设置已变化，请重新读取后再保存。
+      <a-button size="small" :loading="readingLayout" @click="design.retryLayout()">重新读取设置</a-button>
+    </div>
+    <a-alert v-else-if="problem" type="warning" :message="problem">
+      <template v-if="reviewDraft" #action>
+        <a-button size="small" @click="resumeDraft">继续编辑</a-button>
+      </template>
+    </a-alert>
     <a-skeleton v-else-if="!ready && visible.length" active :title="false" :paragraph="{ rows: 1 }" />
-    <div v-else-if="visible.length" class="inline-grid">
+    <div v-if="ready && visible.length && (!problem || reviewDraft)" class="inline-grid">
       <div
         v-for="f in displayed"
         :key="f.field.code"
@@ -62,14 +70,14 @@
   import FieldInput from './field-input.vue';
   import DesignTools from './design-tools.vue';
   const props = defineProps<{ disabled?: boolean; unsaved?: boolean; projectionOnly?: boolean }>();
-  const { design, section, recordId, visible, writable, problem, invalid, dirty, ready, retaining } = useInlineRecord();
-  const { values, creating, resource } = design;
+  const { design, section, recordId, visible, writable, problem, invalid, dirty, ready, retaining, reviewDraft, resumeDraft } = useInlineRecord();
+  const { values, creating, resource, layoutStale, readingLayout } = design;
   const perPage = 8;
   const page = ref(1);
   const displayed = computed(() => visible.value.slice((page.value - 1) * perPage, page.value * perPage));
   let previousId: string | undefined;
   watch([ready, recordId, () => visible.value.length], ([loaded, id, count]) => {
-    if (!loaded) return;
+    if (!loaded || layoutStale.value) return;
     page.value = retaining.value || (id && id === previousId) ? Math.min(page.value, Math.max(1, Math.ceil(count / perPage))) : 1;
     previousId = id;
   }, { immediate: true });
