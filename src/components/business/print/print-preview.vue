@@ -49,7 +49,8 @@
   import { PrinterOutlined } from '@ant-design/icons-vue';
   import { message } from 'ant-design-vue';
   import type { Id } from '/@/types/id';
-  import type { Module } from '/@/components/business/design/modules';
+  import { modules, type Module } from '/@/components/business/design/modules';
+  import { published } from '/@/components/business/design/published';
   import RecordPanel from '/@/components/framework/record-panel/index.vue';
   import { captureSession, getSessionGeneration, isCurrentSession } from '/@/lib/session-response';
   import { useUserStore } from '/@/store/modules/system/user';
@@ -111,6 +112,8 @@
     }
   }
   watch([visible, () => props.module, () => user.permissionVersion, () => user.fieldPermissions, getSessionGeneration], close);
+  // 只改公司布局也可能撤下票面列。同步作废本来源的旧响应，重开再按新布局取值。
+  watch(() => visible.value && published.value[modules[props.module].source], close, { flush: 'sync' });
   onBeforeUnmount(close);
   onDeactivated(close);
   defineExpose({ showModal, close });

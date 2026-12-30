@@ -96,6 +96,7 @@ export default defineConfig({
         '**/user-department-modal.test.ts',
         '**/config.test.ts',
         '**/warehouse.test.ts',
+        '**/components/business/design/__tests__/readonly-windows.test.ts',
         '**/business/__tests__/initial-draft.test.ts',
         '**/supply/schedule/__tests__/form.test.ts',
         '**/supply/__tests__/delivery-batch.test.ts',

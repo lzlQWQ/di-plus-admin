@@ -30,6 +30,7 @@
   import { useUserStore } from '/@/store/modules/system/user';
   import type { Id } from '/@/types/id';
   import { canReadFieldHistory, type Module } from './modules';
+  import { published } from './published';
 
   const props = defineProps<{ resource: Module; recordId: Id; version?: number }>();
   const user = useUserStore();
@@ -59,7 +60,9 @@
     busy.value = false;
   }
   watch(
-    [allowed, () => props.resource, () => props.recordId, () => user.sessionGeneration, () => user.permissionVersion, () => user.fieldPermissionMap],
+    // 目录授权收窄时 Map 会原地更新。旧摘要的标题和计数须随授权或本来源发布一起失效。
+    [allowed, () => props.resource, () => props.recordId, () => user.sessionGeneration, () => user.permissionVersion,
+      () => user.fieldPermissionMap, () => user.fieldPermissions, () => published.value[props.resource]],
     reset
   );
   onBeforeUnmount(reset);

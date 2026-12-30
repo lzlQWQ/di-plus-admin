@@ -35,7 +35,7 @@
   import { hooksApi, type HookRow } from '/@/views/system/webhook/hooks';
   import { rowLabel, useDesign } from './page-design';
   const props = defineProps<{ id: string; disabled: boolean }>();
-  const { resource, schema, busy, callable, designing, runHook } = useDesign();
+  const { resource, schema, busy, callable, designing, layoutStale, runHook } = useDesign();
   const available = computed(() => Object.keys(schema.value?.appearance.flows ?? {}).filter((key) =>
     key.startsWith('明细·') && (designing.value || callable(key, 'manual')) &&
       !(resource === 'productItem' && ['明细·sizes', '明细·colors', '明细·techConsumption',
@@ -86,7 +86,8 @@
     if (loading.value || busy.value || props.disabled || !active.value || !available.value.includes(active.value)) return;
     if (await runHook(active.value, [props.id], { section: active.value.slice(3), ids: [...keys.value] })) close();
   }
-  watch([() => props.id, () => props.disabled, schema, designing], close, { flush: 'sync' });
+  // 公司设置已过期时不能保留原明细，重读失败也必须清空选行和待处理的选项请求。
+  watch([() => props.id, () => props.disabled, schema, designing, layoutStale], close, { flush: 'sync' });
   onBeforeUnmount(close);
 </script>
 <style scoped>
