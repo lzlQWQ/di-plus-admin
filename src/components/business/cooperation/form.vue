@@ -119,8 +119,8 @@
           :editable="!busy && cellWrite('quantity')"
           @change="changeMatrix"
         />
-        <template v-else-if="view('lines') && (tab === 'OUTPUT' || tab === 'BOM')">
-          <div class="table-btn-block">
+        <div v-else-if="view('lines') && (tab === 'OUTPUT' || tab === 'BOM')" class="line-grid">
+          <div class="table-btn-block line-actions" :class="{ 'can-edit-lines': editable }">
             <div class="table-operate-block">
               <a-button
                 v-if="sourced && kind !== 'material' && mayAppend"
@@ -178,7 +178,7 @@
                 placeholder="已审核的外协加工单号"
                 enter-button="套用工价"
                 :disabled="busy || !outputs.length || !draft.factoryId || !draft.processId"
-                style="width: 270px"
+                style="width: min(270px, 100%)"
                 @search="applyPrices"
               />
               <RowSettings group="lines" :disabled="busy || dirty" />
@@ -194,7 +194,11 @@
             </div>
           </div>
           <p v-if="hint" class="hint">{{ hint }}</p>
+          <div v-if="!editable && !activeRows.length" class="line-empty" role="status">
+            {{ tab === 'BOM' ? '暂无用料明细' : '暂无明细' }}
+          </div>
           <RecordTable
+            v-else
             :table-id="detailTableId"
             @query-change="checked = []"
             :key="tab"
@@ -203,7 +207,7 @@
             :data-source="activeRows"
             :pagination="false"
             :row-selection="write('lines') ? { selectedRowKeys: checked, onChange: select } : undefined"
-            :scroll="{ x: 'max-content', y: collapsed ? 'max(260px,calc(100dvh - 350px))' : 'max(260px,calc(100dvh - 510px))' }"
+            :scroll="{ x: 'max-content', y: detailHeight }"
             size="small"
             bordered
             data-change-field="lines"
@@ -230,9 +234,9 @@
                 >
               </template>
             </template>
-            <template #emptyText>{{ emptyMessage }}</template>
+            <template #emptyText>{{ activeRows.length ? '暂无符合筛选条件的明细' : emptyMessage }}</template>
           </RecordTable>
-        </template>
+        </div>
       </section>
       <ArchiveSummary :fields="audit" />
     </div>
@@ -522,6 +526,10 @@
     };
   });
   const activeRows = computed(() => (tab.value === 'BOM' ? materials.value : outputs.value));
+  const detailHeight = computed(() => {
+    if (activeRows.value.length < 2) return undefined;
+    return collapsed.value ? 'max(260px,calc(100dvh - 350px))' : 'max(260px,calc(100dvh - 510px))';
+  });
   const detailTableId = computed(() => {
     if (tab.value !== 'BOM') return TABLE_ID_CONST.COOPERATION_LINES[kind];
     return kind === 'process' ? TABLE_ID_CONST.EMBEDDED.COOPERATION_PROCESS_BOM : TABLE_ID_CONST.EMBEDDED.COOPERATION_MATERIAL_BOM;
@@ -1376,6 +1384,40 @@
   }
   .work :deep(.ant-tabs-nav) {
     margin: 0 0 14px;
+  }
+  /* 固定表头为系统滚动条预留了宽度。短表保留该位置，不显示不能操作的滚动条。 */
+  @supports (scrollbar-gutter: stable) {
+    .work :deep(.ant-table-body) {
+      scrollbar-gutter: stable;
+      overflow-y: auto !important;
+    }
+  }
+  .line-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .line-grid > :deep(*) {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  /* RecordTable 在有列设置权限时生成独立的工具栏，与明细操作共享首行。 */
+  .line-grid > .line-actions {
+    grid-area: 1 / 1;
+    &.can-edit-lines .table-operate-block {
+      flex-basis: 260px;
+    }
+  }
+  .line-grid > :deep(.table-btn-block:not(.line-actions)) {
+    grid-area: 1 / 2;
+    align-self: start;
+    align-items: center;
+    margin-inline-start: 8px;
+    min-height: var(--table-control-height, 32px);
+  }
+  .line-empty {
+    color: var(--di-secondary);
+    text-align: center;
+    padding: 16px;
   }
   .table-btn-block,
   .table-operate-block,

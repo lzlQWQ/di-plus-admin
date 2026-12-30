@@ -197,6 +197,35 @@ const item = {
   styleName: '短袖',
 };
 describe('外协单据明细', () => {
+  it('已审加工单的空用料页不渲染孤立行号，返回单行产出后仍能查看明细', async () => {
+    const { editor, root } = mount('process');
+    api.getRequest.mockResolvedValueOnce({ data: { id: '123', status: 'APPROVED', lines: [{ lineType: 'OUTPUT', quantity: '2' }] } });
+    await editor.open({ id: '123' });
+    await settle();
+    const switchTab = async (name: string) => {
+      all(root).find((el) => el.type === 'a-tabs')!.props['onUpdate:activeKey'](name);
+      await settle();
+    };
+    await switchTab('BOM');
+    expect(all(root).some((el) => el.props.role === 'status' && el.text.includes('暂无用料明细'))).toBe(true);
+    expect(all(root).some((el) => el.type === 'table')).toBe(false);
+    await switchTab('OUTPUT');
+    const table = all(root).find((el) => el.type === 'table')!;
+    expect(table.props.scroll.y).toBeUndefined();
+    expect(all(root).some((el) => el.props.field === 'quantity' && el.props.readonly)).toBe(true);
+  });
+  it('可录入的空用料页保留表头和添加入口，多行恢复独立表体滚动', async () => {
+    const { editor, root } = mount('process');
+    await editor.open();
+    await settle();
+    all(root).find((el) => el.type === 'a-tabs')!.props['onUpdate:activeKey']('BOM');
+    await settle();
+    const table = () => all(root).find((el) => el.type === 'table')!;
+    expect(table().props.scroll.y).toBeUndefined();
+    await click(root, '添加明细');
+    await click(root, '添加明细');
+    expect(table().props.scroll.y).toBeDefined();
+  });
   it('加工单用料带入保留产出工价，提交不含物料标签和订单占用键', async () => {
     const { editor, root, panel } = mount('material');
     await editor.open();
