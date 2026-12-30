@@ -14,6 +14,27 @@ describe('款色图受控读取', () => {
     imageContent.mockReset();
     vi.restoreAllMocks();
   });
+  it('缩略图连接失败不自动重发，手动重试一次且重查权限', async () => {
+    const scope = effectScope();
+    const allowed = ref(true);
+    imageContent.mockRejectedValue(new Error('network'));
+    const photo = scope.run(() => useProductThumbnail(() => file, () => allowed.value, () => 1))!;
+    await settle();
+    expect(imageContent).toHaveBeenCalledTimes(1);
+    expect(photo.hint.value).toBe('图片加载失败');
+    photo.retry();
+    photo.retry();
+    expect(photo.hint.value).toBe('图片加载中');
+    await settle();
+    expect(imageContent).toHaveBeenCalledTimes(2);
+    expect(photo.preview.value).toBeUndefined();
+    allowed.value = false;
+    photo.retry();
+    await settle();
+    expect(photo.hint.value).toBe('无图片查看权限');
+    expect(imageContent).toHaveBeenCalledTimes(2);
+    scope.stop();
+  });
   it('缺少原件时保留占位提示，不回退到私有文件的旧链接', async () => {
     imageContent.mockRejectedValueOnce({ thumbnailMissing: true });
     const source = ref<typeof file>();

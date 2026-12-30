@@ -271,6 +271,14 @@ httpClient.interceptors.response.use(
         return Promise.reject(error);
       }
       const method = (config?.method || 'get').toLowerCase();
+      // 只有后台缩略图断网时由图片格提示重试。请求继续拒绝，主动下载和服务端拒绝仍在此提示。
+      if (
+        mode === 'authenticated' && method === 'get' && config?.privateThumbnail === true &&
+        config.responseType === 'blob' && config.url?.startsWith('/admin/support/file/content/private/common/') &&
+        !error?.response && ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)
+      ) {
+        return Promise.reject(error);
+      }
       const text = error?.message || '';
       const content =
         method !== 'get'

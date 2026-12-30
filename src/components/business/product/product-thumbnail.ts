@@ -9,7 +9,13 @@ const pending = new Map<string, Promise<Blob>>();
 export function useProductThumbnail(file: () => UploadPreviewFile | null | undefined, allowed: () => boolean, revision: () => unknown) {
   const preview = shallowRef<UploadPreviewFile>();
   const hint = shallowRef('');
-  watch([file, allowed, revision], async ([source, canRead], _, cleanup) => {
+  const retries = shallowRef(0);
+  function retry() {
+    if (hint.value !== '图片加载失败' || !file()?.fileKey?.startsWith('private/common/') || !allowed()) return;
+    hint.value = '图片加载中';
+    retries.value++;
+  }
+  watch([file, allowed, revision, retries], async ([source, canRead], _, cleanup) => {
     preview.value = undefined;
     hint.value = '暂无图片';
     if (!source) return;
@@ -49,5 +55,5 @@ export function useProductThumbnail(file: () => UploadPreviewFile | null | undef
     preview.value = undefined;
     hint.value = '图片加载失败';
   }
-  return { preview, hint, failed };
+  return { preview, hint, failed, retry };
 }

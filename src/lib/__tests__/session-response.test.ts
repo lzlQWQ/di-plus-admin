@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import localKey from '/@/constants/local-storage-key-const';
 import { fileApi } from '/@/api/support/file-api';
+import { bindModalEscape } from '/@/components/framework/record-panel/modal-escape';
 import {
   advanceSession,
   bindTabSession,
@@ -167,6 +168,7 @@ function compileAppComponent(mockUserStore: {
     '/@/theme/color': { useBrandTheme: () => Vue.computed(() => ({})) },
     '/@/components/framework/copy-icon/index.vue': { default: defineComponent({ props: ['value'], setup: () => () => h('copy-icon') }) },
     '/@/api/system/user-api': { userApi: { revokeSessions: effects.revokeSessions } },
+    '/@/components/framework/record-panel/modal-escape': { bindModalEscape },
     '/@/lib/error-reporter': { errorReporter: { captureError: vi.fn() } },
     '/@/lib/session-response': {
       captureSession,
@@ -219,6 +221,28 @@ describe('会话响应边界与清理重试', () => {
     expect(effects.notify).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'])('缩略图连接中断仅在原图格提示，其他读取仍有全局反馈 %s', async (code) => {
+    instance.defaults.adapter = async (config) => { throw Object.assign(new Error('network'), { config, code }); };
+    const key = 'private/common/demo.png';
+    await expect(fileApi.imageContent(key)).rejects.toMatchObject({ code });
+    expect(effects.notify).not.toHaveBeenCalled();
+    await expect(getRequest('/admin/support/file/content/' + key, undefined, { responseType: 'blob' })).rejects.toMatchObject({ code });
+    await expect(fileApi.download(key)).rejects.toMatchObject({ code });
+    await expect(getRequest('/admin/product/image-search/style/100/200/content', undefined, {
+      responseType: 'blob', privateThumbnail: true,
+    })).rejects.toMatchObject({ code });
+    await expect(getRequest('/admin/user/page', undefined, { privateThumbnail: true })).rejects.toMatchObject({ code });
+    expect(effects.notify).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([403, 500])('缩略图收到 HTTP %i 时仍需统一提示', async (status) => {
+    instance.defaults.adapter = async (config) => {
+      throw Object.assign(new Error('request'), { config, code: 'ERR_NETWORK', response: { status, data: {} } });
+    };
+    await expect(fileApi.imageContent('private/common/demo.png')).rejects.toMatchObject({ response: { status } });
+    expect(effects.notify).toHaveBeenCalledWith(expect.objectContaining({ key: status === 403 ? 'forbidden' : 'network-error' }));
+  });
+
   it('只有被动缩略图缺原件时局部提示，主动读取及下载保留全局错误', async () => {
     const key = 'private/common/missing.png';
     respond(30002, '文件不存在', true);
@@ -234,6 +258,7 @@ describe('会话响应边界与清理重试', () => {
     await expect(fileApi.imageContent('private/common/blocked.png')).rejects.toMatchObject({ data: { code } });
     expect(effects.notify).toHaveBeenCalledOnce();
     expect(effects.logout).toHaveBeenCalledTimes(code === 30007 ? 1 : 0);
+    if (code === 30007) expect(effects.logout.mock.invocationCallOrder[0]).toBeLessThan(effects.notify.mock.invocationCallOrder[0]);
   });
 
   it('复制新增及保存联动的数组按查询参数编码，服务端能原样还原', async () => {
@@ -489,6 +514,10 @@ describe('会话响应边界与清理重试', () => {
         return perm === 'system:user:disabled' && this.canDisable;
       },
     });
+    const doc = new EventTarget();
+    const listen = vi.spyOn(doc, 'addEventListener');
+    vi.stubGlobal('document', doc);
+    cleanups.push(() => { vi.unstubAllGlobals(); });
     const AppComponent = compileAppComponent(mockStore);
     const mountedViews: number[] = [];
     const unmountedViews: number[] = [];
@@ -498,6 +527,7 @@ describe('会话响应边界与清理重试', () => {
     const app = renderer.createApp(AppComponent);
     app.component('a-config-provider', container('a-config-provider'));
     app.component('a-spin', container('a-spin'));
+    app.component('a-result', container('a-result'));
     app.component(
       'a-alert',
       defineComponent({
@@ -534,7 +564,13 @@ describe('会话响应边界与清理重试', () => {
       })
     );
     const instanceProxy = app.mount(root) as unknown as { retrySessionCleanup: (id: string) => Promise<void> };
-    cleanups.push(() => app.unmount());
+    cleanups.unshift(() => app.unmount());
+    const keyboard = () => listen.mock.calls.filter(([name]) => name === 'keydown');
+    expect(keyboard()).toHaveLength(1);
+    const options = keyboard()[0][2] as AddEventListenerOptions;
+    expect(options.capture).toBe(true);
+    expect(options.signal?.aborted).toBe(false);
+    cleanups.push(() => { expect(options.signal?.aborted).toBe(true); });
     await settle();
     expect(mountedViews).toEqual([1]);
 
@@ -543,6 +579,8 @@ describe('会话响应边界与清理重试', () => {
     await settle();
     expect(unmountedViews).toEqual([1]);
     expect(mountedViews).toEqual([1, 2]);
+    expect(keyboard()).toHaveLength(1);
+    expect(options.signal?.aborted).toBe(false);
 
     // 模拟原保存仅发送一次且返回 30039
     const saveRequests = vi.fn();

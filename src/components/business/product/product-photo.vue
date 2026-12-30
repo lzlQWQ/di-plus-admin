@@ -4,6 +4,20 @@
     <div class="frame">
       <FilePreview v-if="preview" :key="preview.fileUrl || preview.id" class="photo-preview" type="image"
         :file-list="[preview]" :label="label" :width="width" @error.capture="failed" />
+      <button
+        v-else-if="hint === '图片加载失败' && file?.fileKey?.startsWith('private/common/')"
+        type="button"
+        class="retry-photo"
+        :aria-label="(label || '图片') + '加载失败，重试'"
+        title="图片加载失败，点击重试"
+        :disabled="pending"
+        @click.stop="retry"
+        @dblclick.stop
+        @keydown.enter.stop
+        @keydown.space.stop
+      >
+        <span v-if="width >= 74">加载失败</span>重试
+      </button>
       <PictureOutlined v-else class="placeholder" :title="hint" :aria-label="hint" />
       <a-button
         v-if="editable && file"
@@ -47,7 +61,7 @@
   const props = withDefaults(defineProps<{ label?: string; file?: UploadPreviewFile | null; editable?: boolean; width?: number }>(), { width: 48 });
   const emit = defineEmits<{ change: [file?: UploadPreviewFile]; pending: [busy: boolean] }>();
   const user = useUserStore();
-  const { preview, hint, failed } = useProductThumbnail(() => props.file,
+  const { preview, hint, failed, retry } = useProductThumbnail(() => props.file,
     () => user.hasPermission('support:file:query'), () => user.loginStamp + '/' + user.permissionVersion);
   const canUpload = computed(() => props.editable && user.hasPermission('support:file:upload'));
   const pending = ref(false);
@@ -95,6 +109,21 @@
     .placeholder {
       opacity: 0.4;
       font-size: 19px;
+    }
+    .retry-photo {
+      cursor: pointer;
+      display: grid;
+      place-content: center;
+      color: var(--di-link);
+      border: 0;
+      background: transparent;
+      font: inherit;
+      font-size: 12px;
+      line-height: 16px;
+      max-width: 100%;
+      min-height: 24px;
+      padding: 0 2px;
+      &:hover, &:focus-visible { text-decoration: underline; }
     }
     .remove {
       position: absolute;
