@@ -52,6 +52,41 @@ export const TABLE_ID_CONST = {
   GENERATED: {} as Partial<Record<string, number>>,
 
   /** 嵌入式表格。不同业务的明细、选择器及快照独立保存列设置。 */
+  FABRIC_DETAILS: {
+    specs: 31910,
+    seasons: 31911,
+    units: 31912,
+    locations: 31913,
+    elements: 31914,
+    attributes: 31915,
+    risks: 31916,
+  },
+  ACCESSORY_DETAILS: {
+    specs: 31917,
+    seasons: 31918,
+    units: 31919,
+    locations: 31920,
+    elements: 31921,
+    attributes: 31922,
+    risks: 31923,
+  },
+  ORDER_SHEET_PICK: {
+    ratioPlans: 31944, // 按款号生成尺码组
+    productionBom: 31945, // 带入生产用料
+    measurements: 31946, // 带入生产尺寸
+  },
+  ORDER_RATE_REVIEW: {
+    fabricRequisition: 31968, // 面料申购供应商单位换算预览
+    accessoryRequisition: 31969, // 辅料申购供应商单位换算预览
+    fabricPurchase: 31970, // 面料采购供应商单位换算预览
+    accessoryPurchase: 31971, // 辅料采购供应商单位换算预览
+  },
+  ORDER_PRICE_REVIEW: {
+    fabricRequisition: 31972, // 面料申购档案单价更新预览
+    accessoryRequisition: 31973, // 辅料申购档案单价更新预览
+    fabricPurchase: 31974, // 面料采购档案单价更新预览
+    accessoryPurchase: 31975, // 辅料采购档案单价更新预览
+  },
   MPS_PICK: {
     lines: 31500,
     steps: 31501,
@@ -66,12 +101,30 @@ export const TABLE_ID_CONST = {
     packs: 31508,
   },
   ITEM_MEASURE: {
+    gradeSource: 31942, // 尺寸推码带入尺寸表
+    gradePlan: 31943, // 按基码推算
     grade: 31509,
     fitting: 31510,
     fill: 31511,
     customer: 31635, // 客户尺寸
   },
   ITEM_TECH: {
+    copyPack: 31932, // 复制包装
+    copyWash: 31933, // 复制洗唛
+    copyFee: 31934, // 复制费用
+    copyStandard: 31935, // 复制标准包装
+    copyCustoms: 31936, // 复制报关
+    copyPaper: 31937, // 复制纸样
+    copyPattern: 31938, // 复制图样
+    expandColor: 31939, // 展开款色
+    expandSize: 31940, // 展开款码
+    expandPack: 31941, // 展开套装
+    measurements: 31924, // 款号部位与尺寸
+    crafts: 31925, // 款号工艺说明
+    operations: 31926, // 款号工序
+    measurementPicker: 31927, // 款号尺寸引用
+    craftPicker: 31928, // 款号工艺引用
+    packingSizePicker: 31947, // 款号箱规展开款码
     consumption: 31512,
     pack: 31513,
     wash: 31514,
@@ -274,6 +327,8 @@ export const TABLE_ID_CONST = {
     SAMPLE_QUOTE_PICTURES: 31664,
     SAMPLE_STOCK: 31665,
     ORDER_HOLD_LOTS: 31666,
+    STOCK_COUNT_COLLECTION: 31952, // 按条件建盘明细
+    CUSTOMER_ADDRESSES: 31981, // 客户收货地址明细
   },
 
   /** 档案使用记录。各目标同名列含义不同，按目标模块独立保存。 */
@@ -339,6 +394,9 @@ export const TABLE_ID_CONST = {
 
   /** 业务 */
   BUSINESS: {
+    QUALITY_CRITERION_PICKER: 31929, // 检验项目候选
+    QUALITY_CRITERION_SELECTED: 31930, // 待带入检验项目
+    PRODUCT_SIZE_GROUP_PICKER: 31931, // 款号组内尺码候选
     PIECE_STOCK_RECEIPTS: 31903, // 裁片半成品按箱收货工票
     MATERIAL_CATEGORY: 30101, // 物料分类
     MATERIAL_CONVERSION: 30103, // 单位换算
@@ -375,6 +433,19 @@ export const TABLE_ID_CONST = {
     SUPPLY_FABRIC_DELIVERY_BATCH: 31403, // 面料批量送货
     SUPPLY_ACCESSORY_DELIVERY_BATCH: 31404, // 辅料批量送货
     PRODUCT_MATERIAL_PREVIEW: 31405, // 款号用料试算
+    PRODUCT_MATERIAL_LINES: 31406, // 款号面辅料明细
+    PRODUCT_MATERIAL_PICKER: 31407, // 款号引用面辅料
+    WARNING_PURCHASE_OVERVIEW: 31408, // 预警转采购测算明细
+    NOTICE_ALLOCATION_OVERVIEW: 31409, // 通知手工选批明细
+    SRM_BID_DEMAND: 31497, // 内部询价需求明细
+    PROGRESS_BATCH_NOTE: 31498, // 采购进度批量跟进备注
+    STOCK_BATCH_NOTE: 31499, // 成品库存批量备注
+    SALES_ALLOCATION_QUOTAS: 31904, // 销售订单转配货额度对照
+    SAMPLE_DISPATCH_TASKS: 31905, // 样板排期派工任务
+    SAMPLE_BATCH_STYLES: 31906, // 批量报价款号对照
+    SAMPLE_QUOTE_MATERIALS_PICKER: 31907, // 样板报价引用用料
+    TRADE_FEE_INVOICE_LINES: 31908, // 合票明细
+    TRADE_FEE_ALLOCATIONS: 31909, // 多批费用分摊
     BASIC_WAREHOUSE_RULE: 30038, // 默认仓库规则
     BASIC_COMPANY: 30020, // 公司档案
     PRODUCT_BRAND: 30003, // 品牌档案
@@ -641,5 +712,30 @@ export const TABLE_ID_CONST = {
     APS_NODE: 30801, // 生产节点
     APS_WORKFLOW: 30802, // 生产流程
     APS_PERIOD: 30803, // 生产周期
+    ORDER_CUSTOM_TECHNICAL: 31948, // 定制与生产通知按款技术资料
+    ORDER_CUSTOM_MEASUREMENTS: 31949, // 定制与生产通知按款尺寸
+    ORDER_CUSTOM_CRAFTS: 31950, // 定制与生产通知按款工艺说明
+    ORDER_CUSTOM_OPERATIONS: 31951, // 定制与生产通知按款工序
+    FINANCE_SUBJECT_PREVIEW: 31953, // 财务往来科目带入核对
+    STOCK_TRANSPORT_SOURCE: 31954, // 预约与装运货品候选
+    STOCK_TRANSPORT_SELECTED: 31955, // 预约与装运已勾选
+    INBOUND_FRAME_RECEIPTS: 31956, // 辅料多框入库明细
+    PRODUCT_ITEM_SKU_GENERATION: 31957, // 按品牌与款色款码选择生成规格
+    PRODUCT_ITEM_SKU_PRICE_REFRESH: 31958, // 未审规格价格刷新预览
+    MATERIAL_PRICING_SOURCE_ORDERS: 31959, // 阶梯损耗与采购价来源单据
+    MATERIAL_PRICING_SOURCE_LINES: 31960, // 阶梯损耗与采购价来源明细
+    COOPERATION_PRICE_SOURCE: 31961, // 外协加工工价来源
+    COOPERATION_PRICE_PREVIEW: 31962, // 外协加工工价核对
+    SAMPLE_CRAFT_SOURCE: 31963, // 样品订单来源
+    SAMPLE_CRAFT_PREVIEW: 31964, // 报价复制工序预览
+    SAMPLE_HISTORY_MATERIAL: 31965, // 历史报价用料选择
+    SAMPLE_SCHEDULE_TASK_PICK: 31966, // 排期转填报选择
+    MPS_COLOR_ISSUE: 31967, // 生产制单按色下达
+    BID_AWARD_RESULT: 31976, // 投标项目标段结果登记
+    SAMPLE_HISTORY_SOURCE: 31977, // 历史报价来源
+    SAMPLE_WAGE_PROGRESS_SOURCE: 31978, // 计件进度来源
+    SAMPLE_WAGE_CAPACITY_SOURCE: 31979, // 计件产能来源
+    PRODUCT_SIZE_PART_GENERATE_PREVIEW: 31980, // 尺寸部位生成尺寸差异预览
+    ITEM_SIZE_GROUP_SWITCH: 31982, // 款号换组来源核对
   },
 };

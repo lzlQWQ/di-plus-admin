@@ -11,6 +11,19 @@ const tables = {
   SUPPLY_FABRIC_DELIVERY_BATCH: 31403,
   SUPPLY_ACCESSORY_DELIVERY_BATCH: 31404,
   PRODUCT_MATERIAL_PREVIEW: 31405,
+  PRODUCT_MATERIAL_LINES: 31406,
+  PRODUCT_MATERIAL_PICKER: 31407,
+  WARNING_PURCHASE_OVERVIEW: 31408,
+  NOTICE_ALLOCATION_OVERVIEW: 31409,
+  SRM_BID_DEMAND: 31497,
+  PROGRESS_BATCH_NOTE: 31498,
+  STOCK_BATCH_NOTE: 31499,
+  SALES_ALLOCATION_QUOTAS: 31904,
+  SAMPLE_DISPATCH_TASKS: 31905,
+  SAMPLE_BATCH_STYLES: 31906,
+  SAMPLE_QUOTE_MATERIALS_PICKER: 31907,
+  TRADE_FEE_INVOICE_LINES: 31908,
+  TRADE_FEE_ALLOCATIONS: 31909,
   FABRIC_REQUISITION: 30033,
   ACCESSORY_REQUISITION: 30034,
   ORDER_TASK: 31000,
@@ -143,6 +156,83 @@ const tables = {
   SKU_TIER_PRICE_PICKER: 31293,
   PIECE_STOCK_RECEIPTS: 31903,
 } satisfies Partial<typeof TABLE_ID_CONST.BUSINESS>;
+
+it('款号工艺与面辅料各项明细沿用独立的个人列设置', () => {
+  expect(TABLE_ID_CONST.ITEM_TECH).toMatchObject({ measurements: 31924, crafts: 31925, operations: 31926, measurementPicker: 31927, craftPicker: 31928 });
+  expect(TABLE_ID_CONST.FABRIC_DETAILS).toEqual({ specs: 31910, seasons: 31911, units: 31912, locations: 31913, elements: 31914, attributes: 31915, risks: 31916 });
+  expect(TABLE_ID_CONST.ACCESSORY_DETAILS).toEqual({ specs: 31917, seasons: 31918, units: 31919, locations: 31920, elements: 31921, attributes: 31922, risks: 31923 });
+});
+
+it('筛选、勾选、核对和原表分别保留列设置', () => {
+  expect(TABLE_ID_CONST.BUSINESS).toMatchObject({
+    ITEM_SIZE_GROUP_SWITCH: 31982,
+    PRODUCT_SIZE_PART_GENERATE_PREVIEW: 31980,
+    SAMPLE_HISTORY_SOURCE: 31977,
+    SAMPLE_WAGE_PROGRESS_SOURCE: 31978,
+    SAMPLE_WAGE_CAPACITY_SOURCE: 31979,
+    BID_AWARD_RESULT: 31976,
+    COOPERATION_PRICE_SOURCE: 31961,
+    COOPERATION_PRICE_PREVIEW: 31962,
+    SAMPLE_CRAFT_SOURCE: 31963,
+    SAMPLE_CRAFT_PREVIEW: 31964,
+    SAMPLE_HISTORY_MATERIAL: 31965,
+    SAMPLE_SCHEDULE_TASK_PICK: 31966,
+    MPS_COLOR_ISSUE: 31967,
+    PRODUCT_ITEM_SKU_GENERATION: 31957,
+    PRODUCT_ITEM_SKU_PRICE_REFRESH: 31958,
+    MATERIAL_PRICING_SOURCE_ORDERS: 31959,
+    MATERIAL_PRICING_SOURCE_LINES: 31960,
+    STOCK_TRANSPORT_SOURCE: 31954,
+    STOCK_TRANSPORT_SELECTED: 31955,
+    INBOUND_FRAME_RECEIPTS: 31956,
+    FINANCE_SUBJECT_PREVIEW: 31953,
+    QUALITY_CRITERION_PICKER: 31929,
+    QUALITY_CRITERION_SELECTED: 31930,
+    PRODUCT_SIZE_GROUP_PICKER: 31931,
+    ORDER_CUSTOM_TECHNICAL: 31948,
+    ORDER_CUSTOM_MEASUREMENTS: 31949,
+    ORDER_CUSTOM_CRAFTS: 31950,
+    ORDER_CUSTOM_OPERATIONS: 31951,
+  });
+  expect(TABLE_ID_CONST.ITEM_TECH).toMatchObject({
+    copyPack: 31932,
+    copyWash: 31933,
+    copyFee: 31934,
+    copyStandard: 31935,
+    copyCustoms: 31936,
+    copyPaper: 31937,
+    copyPattern: 31938,
+    expandColor: 31939,
+    expandSize: 31940,
+    expandPack: 31941,
+    packingSizePicker: 31947,
+  });
+  expect(TABLE_ID_CONST.ITEM_MEASURE).toMatchObject({
+    gradeSource: 31942,
+    gradePlan: 31943,
+  });
+  expect(TABLE_ID_CONST.ORDER_SHEET_PICK).toMatchObject({
+    ratioPlans: 31944,
+    productionBom: 31945,
+    measurements: 31946,
+  });
+  expect(TABLE_ID_CONST.EMBEDDED).toMatchObject({
+    CUSTOMER_ADDRESSES: 31981,
+    STOCK_COUNT_COLLECTION: 31952,
+  });
+  expect(TABLE_ID_CONST.ORDER_RATE_REVIEW).toMatchObject({
+    fabricRequisition: 31968,
+    accessoryRequisition: 31969,
+    fabricPurchase: 31970,
+    accessoryPurchase: 31971,
+  });
+  expect(TABLE_ID_CONST.ORDER_PRICE_REVIEW).toMatchObject({
+    fabricRequisition: 31972,
+    accessoryRequisition: 31973,
+    fabricPurchase: 31974,
+    accessoryPurchase: 31975,
+  });
+});
 
 it('所有登记表格与其他模块之间均不共用列偏好编号', () => {
   const ids = Object.values(TABLE_ID_CONST).flatMap((group) => Object.values(group));
