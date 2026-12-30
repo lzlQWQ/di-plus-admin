@@ -6,7 +6,7 @@
     :options="options"
     show-search
     option-filter-prop="label"
-    :placeholder="filter ? '全部' : '请选择或搜索'"
+    :placeholder="emptyHint ?? (filter ? '全部' : '请选择或搜索')"
     allow-clear
     :disabled="disabled"
     :max-tag-count="filter ? 1 : 2"
@@ -17,6 +17,7 @@
     v-else-if="item.field.kind === 'DATE'"
     :value="value?.[0]"
     value-format="YYYY-MM-DD"
+    :placeholder="emptyHint"
     :disabled="disabled"
     allow-clear
     @change="change"
@@ -26,7 +27,7 @@
     string-mode
     :value="value?.[0]"
     :disabled="disabled"
-    placeholder="请输入数值"
+    :placeholder="emptyHint ?? '请输入数值'"
     @change="change"
   />
   <a-input
@@ -35,7 +36,7 @@
     :maxlength="500"
     :disabled="disabled"
     allow-clear
-    :placeholder="filter ? '包含文字' : '请输入'"
+    :placeholder="emptyHint ?? (filter ? '包含文字' : '请输入')"
     @update:value="change"
   />
 </template>
@@ -45,6 +46,8 @@
   import { personField, type Visible } from './page-design';
   const props = defineProps<{ item: Visible; value?: string[]; disabled?: boolean; filter?: boolean }>();
   const emit = defineEmits<{ 'update:value': [value: string[]] }>();
+  // 来源投影、审核锁和权限只读都沿用控件的禁用条件。筛选框保留当前筛选语义。
+  const emptyHint = computed(() => props.disabled && !props.filter ? '—' : undefined);
   const multi = computed(() => props.filter || ['MULTI','USERS'].includes(props.item.field.kind));
   const options = computed(() => {
     const options = props.item.options.map((o) => ({ value: o.id, label: o.label === o.code ? o.label : o.label + ' · ' + o.code }));
