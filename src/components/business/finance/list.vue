@@ -35,6 +35,8 @@
             :key="partnerType + epoch"
             v-model:value="query.partnerId"
             type="finance"
+            :dropdown-match-select-width="false"
+            :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
             :params="partnerParams"
             remote-search
             :historical-labels="{}"
@@ -50,6 +52,8 @@
             :key="epoch"
             v-model:value="query.currencyId"
             type="finance"
+            :dropdown-match-select-width="false"
+            :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
             :params="currencyParams"
             remote-search
             class="currency"
@@ -64,6 +68,8 @@
             :key="epoch"
             v-model:value="query.accountId"
             type="finance"
+            :dropdown-match-select-width="false"
+            :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
             :params="accountParams"
             remote-search
             class="reference"

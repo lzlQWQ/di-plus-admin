@@ -68,6 +68,8 @@
                 @update:value="changePartner"
                 @option-change="rememberPartner"
                 type="finance"
+                :dropdown-match-select-width="false"
+                :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
                 remote-search
                 :params="partnerParams"
                 :disabled="locked || contextLocked || !!draft.advanceSalesId"
@@ -80,6 +82,8 @@
                 v-model:value="draft.currencyId"
                 @option-change="rememberCurrency"
                 type="finance"
+                :dropdown-match-select-width="false"
+                :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
                 remote-search
                 :params="currencyParams"
                 :disabled="locked || contextLocked"
@@ -99,6 +103,8 @@
                 v-else-if="key === 'accountId'"
                 v-model:value="draft.accountId"
                 type="finance"
+                :dropdown-match-select-width="false"
+                :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
                 remote-search
                 :params="accountParams"
                 :disabled="busy"
@@ -239,6 +245,8 @@
                   v-else-if="column.dataIndex === 'subjectId'"
                   v-model:value="record.subjectId"
                   type="finance"
+                  :dropdown-match-select-width="false"
+                  :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
                   :disabled="busy"
                   remote-search
                   @option-change="rememberSubject"
@@ -304,6 +312,8 @@
                   :key="key + ':' + selectionEpoch"
                   :value="draft[key]"
                   type="finance"
+                  :dropdown-match-select-width="false"
+                  :dropdown-style="{ maxWidth: 'min(640px, 90vw)' }"
                   remote-search
                   :disabled="locked"
                   :params="linkParams[key]"
